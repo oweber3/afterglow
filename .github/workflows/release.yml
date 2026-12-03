@@ -60,7 +60,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npx --yes -p semantic-release@24 -p conventional-changelog-conventionalcommits@8 \
+          npx --yes -p semantic-release@24.2.9 -p conventional-changelog-conventionalcommits@8.0.0 \
             semantic-release --dry-run | tee release-dry-run.log
           version=$(sed -n 's/.*The next release version is \([0-9][0-9.]*[0-9]\).*/\1/p' release-dry-run.log | head -n 1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -174,7 +174,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EXPECTED: ${{ needs.version.outputs.version }}
         run: |
-          npx --yes -p semantic-release@24 -p conventional-changelog-conventionalcommits@8 \
+          npx --yes -p semantic-release@24.2.9 -p conventional-changelog-conventionalcommits@8.0.0 \
             semantic-release | tee release.log
           if ! grep -q "Published release $EXPECTED" release.log; then
             echo "::error::semantic-release did not publish v$EXPECTED (main may have moved on; the next run releases it)."
