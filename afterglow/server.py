@@ -314,6 +314,12 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     app.state.audio = pump
     app.state.audio_feed = feed
 
+    @app.get("/health")
+    async def health() -> dict[str, Any]:
+        # Lets the desktop app tell an Afterglow backend from another program
+        # that happens to use the port (README.md, HTTP).
+        return {"app": "afterglow"}
+
     @app.get("/")
     async def root() -> RedirectResponse:
         return RedirectResponse("/test/")

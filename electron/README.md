@@ -29,7 +29,7 @@ While developing, use the mock on a spare port so you don't clash with the real 
 $env:AFTERGLOW_MOCK = "1"; $env:AFTERGLOW_PORT = "8805"; npm start
 ```
 
-If something already answers HTTP on the port when the app starts (for example the backend started by `run.ps1`), the app uses it instead of starting a second one, and leaves it running on quit.
+If an Afterglow backend or the mock feed already answers on the port when the app starts (for example the backend started by `run.ps1`; it is recognized by `GET /health`), the app uses it instead of starting a second one, and leaves it running on quit. If another program answers there, the app says "Port N is in use by another program" and quits instead of waiting.
 
 ## What it does
 
