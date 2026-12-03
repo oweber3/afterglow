@@ -2,6 +2,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { frameGate } from "../../shared/framecap.js";
 import { timingAt, wordTimings, splitWords } from "../../shared/timing.js";
+import { textScale, accentFor } from "../../shared/prefs.js";
 
 autoHideCursor();
 
@@ -63,8 +64,9 @@ function mixWhite(hex, k) {
 }
 let lastColorKey = "";
 function applyColors(track) {
-  const color = (track && track.color) || "#ffffff";
-  const pal = (track && Array.isArray(track.palette) && track.palette.length) ? track.palette : [color, color, color];
+  const acc = accentFor(track, ag.settings);
+  const color = acc.color || "#ffffff";
+  const pal = (Array.isArray(acc.palette) && acc.palette.length) ? acc.palette : [color, color, color];
   const key = color + "|" + pal.join(",");
   if (key === lastColorKey) return;
   lastColorKey = key;
@@ -97,6 +99,13 @@ function makeWord(text, cls) {
 }
 
 const lines = new Map(); // key -> line
+let ts = 1;   // lyrics_text_scale, read when the settings change
+ag.on("settings", () => {
+  const v = textScale(ag.settings);
+  if (v === ts) return;
+  ts = v;
+  for (const l of lines.values()) l.layoutW = 0;   // lay every line out again at the new size
+});
 
 function makeLine(key, wordTexts) {
   const el = document.createElement("div");
@@ -125,23 +134,29 @@ function layoutLine(ln) {
   const maxW = W * 0.9;
   const gap = 0.3;
   const maxFs = minDim * 0.19;
-  let fs = maxFs, rows = [];
-  for (let tries = 0; tries < 60; tries++) {
-    rows = [];
-    let cur = [], used = 0;
-    for (let i = 0; i < ln.words.length; i++) {
-      const wpx = (ln.words[i].width * fs) / 100;
-      const add = cur.length ? wpx + gap * fs : wpx;
-      if (cur.length && used + add > maxW) { rows.push(cur); cur = []; used = 0; }
-      used += cur.length ? wpx + gap * fs : wpx;
-      cur.push(i);
+  const fitFrom = (start) => {
+    let fs = start, rows = [];
+    for (let tries = 0; tries < 60; tries++) {
+      rows = [];
+      let cur = [], used = 0;
+      for (let i = 0; i < ln.words.length; i++) {
+        const wpx = (ln.words[i].width * fs) / 100;
+        const add = cur.length ? wpx + gap * fs : wpx;
+        if (cur.length && used + add > maxW) { rows.push(cur); cur = []; used = 0; }
+        used += cur.length ? wpx + gap * fs : wpx;
+        cur.push(i);
+      }
+      if (cur.length) rows.push(cur);
+      const widest = Math.max(...rows.map((r) => r.reduce((a, i, k) => a + (ln.words[i].width * fs) / 100 + (k ? gap * fs : 0), 0)));
+      const tall = rows.length * fs * 1.22;
+      if (rows.length <= MAX_ROWS && widest <= maxW && tall <= H * 0.7) break;
+      fs *= 0.94;
     }
-    if (cur.length) rows.push(cur);
-    const widest = Math.max(...rows.map((r) => r.reduce((a, i, k) => a + (ln.words[i].width * fs) / 100 + (k ? gap * fs : 0), 0)));
-    const tall = rows.length * fs * 1.22;
-    if (rows.length <= MAX_ROWS && widest <= maxW && tall <= H * 0.7) break;
-    fs *= 0.94;
-  }
+    return { fs, rows };
+  };
+  // The text-size setting scales the size the line would have had, then it is fitted again.
+  let { fs, rows } = fitFrom(maxFs);
+  if (ts !== 1) ({ fs, rows } = fitFrom(ts < 1 ? fs * ts : maxFs * ts));
   ln.fs = fs;
   ln.el.style.fontSize = fs.toFixed(2) + "px";
   rows.forEach((r, ri) => {

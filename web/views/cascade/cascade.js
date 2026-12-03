@@ -2,6 +2,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { wordTimings } from "../../shared/timing.js";
 import { frameGate } from "../../shared/framecap.js";
+import { textScale, accentFor } from "../../shared/prefs.js";
 import {
   clamp01,
   DROP_MS,
@@ -77,6 +78,14 @@ function invalidateMeasurements() {
   cardCacheKey = "";
 }
 
+let ts = 1;   // lyrics_text_scale, read when the settings change
+ag.on("settings", () => {
+  const v = textScale(ag.settings);
+  if (v === ts) return;
+  ts = v;
+  invalidateMeasurements();   // every line is laid out again at the new size
+});
+
 window.addEventListener("resize", () => {
   W = window.innerWidth;
   H = window.innerHeight;
@@ -93,7 +102,8 @@ if (document.fonts && document.fonts.ready) {
 // ---------- colours ----------
 let lastColorKey = "";
 function applyColors(track) {
-  const c = pickColors(track);
+  const acc = accentFor(track, ag.settings);
+  const c = pickColors(track ? { ...track, color: acc.color, palette: acc.palette } : track);
   const key = `${c.accent}|${c.accentLight}|${c.pal1}|${c.pal2}`;
   if (key === lastColorKey) return;
   lastColorKey = key;
@@ -157,7 +167,18 @@ function ensureLineLayout(trackId, idx, line) {
   const groups = wordGroups(line.text, timings);
   const groupTexts = groups.map((g) => g.map((e) => e.text).join(""));
   const groupWidths100 = groupTexts.map((t) => measureAt100(t));
-  const plan = planCascadeRows(groupWidths100, W, H);
+  let plan = planCascadeRows(groupWidths100, W, H);
+  if (ts < 1) {
+    // smaller: plan again with the size the line had, times the factor, as the cap
+    plan = planCascadeRows(groupWidths100, W, H, { maxFs: plan.fs * ts });
+  } else if (ts > 1) {
+    // bigger: a higher size cap and a little more width; the height limit keeps the block clear of the echo below
+    const m = viewportMetrics(W, H);
+    plan = planCascadeRows(groupWidths100, W, H, {
+      maxFs: m.maxFs * ts,
+      maxBlockW: Math.min(m.maxBlockW * (1 + (ts - 1) * 0.5), W * 0.9),
+    });
+  }
 
   const el = document.createElement("div");
   el.className = "line";

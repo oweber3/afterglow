@@ -4,6 +4,7 @@ import { timingAt, wordTimings } from "../../shared/timing.js";
 import { loadIconData, iconFor } from "../../shared/icons.js";
 import { spring } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
+import { textScale, accentFor } from "../../shared/prefs.js";
 
 autoHideCursor();
 
@@ -50,6 +51,14 @@ let lastColor = "";
 let vmin = 1;
 let driftPx = 20;
 let blurPx = 8;
+let ts = 1;   // lyrics_text_scale, read when the settings change
+ag.on("settings", () => {
+  const v = textScale(ag.settings);
+  if (v === ts) return;
+  ts = v;
+  document.documentElement.style.setProperty("--ts", String(ts));
+  for (const r of rows.values()) r.natural = 0;   // widths change with the font size
+});
 
 function lerpSlot(slot, key) {
   const s = slot < 0 ? 0 : slot > 3 ? 3 : slot;
@@ -146,7 +155,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
   const ff = 1 + (fit - 1) * clamp01(1 - slot);
 
   let sc = p.s * ff;
-  let y = (BASE_Y + p.y) * vmin;
+  let y = (BASE_Y + p.y) * vmin * ts;
   let op = p.o;
   let blur = moveBlur * blurPx;
 
@@ -250,7 +259,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (!gate(now)) return;
   const track = ag.track;
-  const color = (track && track.color) || "#ffffff";
+  const color = accentFor(track, ag.settings).color || "#ffffff";
   if (color !== lastColor) {
     lastColor = color;
     document.documentElement.style.setProperty("--accent", color);

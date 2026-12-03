@@ -3,6 +3,7 @@ import { AfterglowClient } from "../../shared/client.js";
 import { timingAt, wordTimings } from "../../shared/timing.js";
 import { spring } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
+import { textScale, accentFor } from "../../shared/prefs.js";
 
 autoHideCursor();
 
@@ -115,6 +116,8 @@ function planLine(texts) {
   const ww = texts.map(wordWidth);
   const tot = ww.reduce((a, b) => a + b, 0) + SPACE * (m - 1);
   const fsMax = (portrait ? 0.19 : 0.16) * MN;
+  // lyrics_text_scale: above 1 the cap rises (the fit limits below still hold); below 1 the
+  // fitted size shrinks by the factor.
   const maxN = Math.min(m, portrait ? 4 : 3);
   let best = null;
   for (let n = 1; n <= maxN; n++) {
@@ -131,7 +134,7 @@ function planLine(texts) {
     for (const r of rows) maxW = Math.max(maxW, r.reduce((a, i) => a + ww[i], 0) + SPACE * (r.length - 1));
     const fsW = (100 * baseL * 0.94) / maxW;
     const fsH = (0.86 * H - 2 * A) / ((cnt - 1) * 1.5 + 1.25);
-    const fs = Math.min(fsW, fsH, fsMax);
+    const fs = ts < 1 ? Math.min(fsW, fsH, fsMax) * ts : Math.min(fsW, fsH, fsMax * ts);
     const score = fs * (1 - 0.12 * (cnt - 1));
     if (!best || score > best.score + 1e-6) best = { rows, fs, score };
   }
@@ -140,6 +143,14 @@ function planLine(texts) {
 
 // ---------- layouts (DOM + geometry for one line) ----------
 const layouts = new Map(); // key -> layout
+let ts = 1;   // lyrics_text_scale, read when the settings change
+ag.on("settings", () => {
+  const v = textScale(ag.settings);
+  if (v === ts) return;
+  ts = v;
+  for (const l of layouts.values()) l.el.remove();   // every line is laid out again at the new size
+  layouts.clear();
+});
 
 // rowsSpec: [{ words: [string], fs, cy, cls }]
 function buildLayout(key, rowsSpec, sign, isStatic) {
@@ -300,14 +311,15 @@ function hexRgb(h) {
 }
 let colorKey = null;
 function setColors(track) {
-  const key = JSON.stringify([track && track.palette, track && track.color]);
+  const acc = accentFor(track, ag.settings);
+  const key = JSON.stringify([acc.palette, acc.color]);
   if (key === colorKey) return;
   colorKey = key;
-  const p = (track && track.palette && track.palette.length ? track.palette : [track && track.color]).map(hexRgb);
-  const c0 = hexRgb(track && track.color);
+  const p = (acc.palette && acc.palette.length ? acc.palette : [acc.color]).map(hexRgb);
+  const c0 = hexRgb(acc.color);
   pal = [p[1] || c0, p[0] || c0, p[2] || p[1] || c0]; // main color in the middle
   accent = c0;
-  document.documentElement.style.setProperty("--accent", (track && track.color) || "#ffffff");
+  document.documentElement.style.setProperty("--accent", acc.color || "#ffffff");
 }
 function palAt(u) {
   const t = clamp01(u) * 2, i = Math.min(1, Math.floor(t)), f = t - i;
