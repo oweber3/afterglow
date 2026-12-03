@@ -429,3 +429,52 @@ def test_motion_not_served_while_the_setting_is_off(tmp_path):
     app, _, _ = make_motion_app(tmp_path, on=False)
     with TestClient(app) as client:
         assert client.get("/motion/123-square.mp4").status_code == 404
+
+
+def test_audio_pump_passes_active_only_to_factories_that_take_it():
+    from afterglow.server import AudioPump
+
+    seen = []
+
+    async def with_active(active=None):
+        seen.append(("with", active() if active else None))
+        if False:
+            yield {}
+
+    async def without_active():
+        seen.append(("without", None))
+        if False:
+            yield {}
+
+    async def run(factory, active):
+        hub = Hub()
+        pump = AudioPump(hub, lambda: True, factory, active=active)
+        await pump._run()
+
+    asyncio.run(run(with_active, lambda: False))
+    asyncio.run(run(without_active, lambda: False))
+    asyncio.run(run(with_active, None))
+    assert seen == [("with", False), ("without", None), ("with", None)]
+
+
+def test_audio_capture_is_active_only_while_a_track_is_loaded(tmp_path):
+    from afterglow import server as S
+
+    captured = {}
+    real = S.AudioPump.__init__
+
+    def spy(self, hub, enabled, stream_factory=None, active=None):
+        captured["active"] = active
+        real(self, hub, enabled, stream_factory, active)
+
+    S.AudioPump.__init__ = spy
+    try:
+        engine = Engine(Config(tmp_path / "config.json"), lambda msg: None, cache_dir=tmp_path / "cache")
+        create_app(engine, Hub(), "127.0.0.1", 0)
+    finally:
+        S.AudioPump.__init__ = real
+    assert captured["active"] is not None
+    engine.track = None
+    assert captured["active"]() is False
+    engine.track = object()
+    assert captured["active"]() is True

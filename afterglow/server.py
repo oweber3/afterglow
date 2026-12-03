@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import json
 import logging
 import os
@@ -242,11 +243,17 @@ class AudioPump:
     """
 
     def __init__(self, hub: Hub, enabled: Callable[[], bool],
-                 stream_factory: AudioStreamFactory | None = None) -> None:
-        """`stream_factory` None = load afterglow.audio when first needed."""
+                 stream_factory: AudioStreamFactory | None = None,
+                 active: Callable[[], bool] | None = None) -> None:
+        """`stream_factory` None = load afterglow.audio when first needed.
+
+        `active` (optional): whether anything needs audio right now. It is
+        passed to a stream factory that accepts an `active` argument (the real
+        one does), which then releases the capture while it returns False."""
         self.hub = hub
         self.enabled = enabled
         self.stream_factory = stream_factory
+        self.active = active
         self.failed = False
         self._task: asyncio.Task[None] | None = None
 
@@ -276,7 +283,11 @@ class AudioPump:
             if self.stream_factory is None:
                 self.stream_factory = await load_audio_stream()
             log.info("audio: started")
-            async with contextlib.aclosing(self.stream_factory()) as stream:
+            if self.active is not None and _accepts_active(self.stream_factory):
+                stream_gen = self.stream_factory(active=self.active)
+            else:
+                stream_gen = self.stream_factory()
+            async with contextlib.aclosing(stream_gen) as stream:
                 async for msg in stream:
                     self.hub.send_stream(msg)
         except asyncio.CancelledError:
@@ -290,9 +301,19 @@ class AudioPump:
             log.exception("audio capture failed; continuing without audio")
 
 
+def _accepts_active(factory: Any) -> bool:
+    try:
+        return "active" in inspect.signature(factory).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 def create_app(engine: Engine, hub: Hub, host: str, port: int,
                audio_stream_factory: AudioStreamFactory | None = None) -> FastAPI:
-    pump = AudioPump(hub, lambda: engine.config.audio_enabled, audio_stream_factory)
+    # Audio is captured only while a song is loaded: with nothing playing
+    # (track null) the capture is released and no `audio` messages are sent.
+    pump = AudioPump(hub, lambda: engine.config.audio_enabled, audio_stream_factory,
+                     active=lambda: engine.track is not None)
     hub.on_clients_changed(pump.update)
     engine.add_config_listener(pump.update)
 
