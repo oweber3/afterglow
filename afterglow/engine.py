@@ -30,6 +30,9 @@ log = logging.getLogger(__name__)
 LYRICS_RANK = {"loading": -1, "not_found": 0, "instrumental": 1, "plain": 1, "synced": 2}
 
 POLL_INTERVAL_S = 0.25
+# Settings-message fields added after protocol.settings_msg: motion_artwork
+# (README "Motion artwork (unofficial)") and the bubbles view's options.
+SETTINGS_EXTRA_KEYS = ("motion_artwork", "bubbles_header", "bubbles_background")
 MONITOR_INTERVAL_S = 3.0
 HEARTBEAT_MS = 2000
 # Album art can arrive a while after the title changes: re-check it often at
@@ -149,9 +152,10 @@ class Engine:
 
     def _settings_msg(self) -> dict[str, Any]:
         s = self.config.settings
-        motion = s.pop("motion_artwork")
+        # (added) fields protocol.settings_msg doesn't take, appended in order
+        extra = {k: s.pop(k) for k in SETTINGS_EXTRA_KEYS}
         msg = P.settings_msg(s.pop("lyrics_offset_ms"), s.pop("reduced_motion"), **s)
-        msg["motion_artwork"] = bool(motion)  # (added) README "Motion artwork (unofficial)"
+        msg.update(extra)
         return msg
 
     def _status_msg(self) -> dict[str, Any]:

@@ -87,11 +87,31 @@
       </div>
     </section>
 
+    <section aria-labelledby="h-bubbles">
+      <h2 id="h-bubbles">Bubbles</h2>
+      <fieldset class="segmented four first" id="bubbles-header">
+        <legend>Header</legend>
+        <label><input type="radio" name="bubbles-header" value="song"><span>Song</span></label>
+        <label><input type="radio" name="bubbles-header" value="clock"><span>Clock</span></label>
+        <label><input type="radio" name="bubbles-header" value="both"><span>Song + clock</span></label>
+        <label><input type="radio" name="bubbles-header" value="none"><span>None</span></label>
+      </fieldset>
+      <fieldset class="segmented two" id="bubbles-background">
+        <legend>Background</legend>
+        <label><input type="radio" name="bubbles-background" value="black"><span>Black</span></label>
+        <label><input type="radio" name="bubbles-background" value="art"><span>Album art</span></label>
+      </fieldset>
+    </section>
+
     <section aria-labelledby="h-general">
       <h2 id="h-general">General</h2>
       <label class="switch-row wide">
         <span>Reduced motion<small>Calmer animation in every view</small></span>
         <input type="checkbox" role="switch" id="reduced-motion">
+      </label>
+      <label class="switch-row wide">
+        <span>Motion artwork (unofficial)<small>Looks up Apple Music's animated covers using Apple's website token. Unofficial; may stop working.</small></span>
+        <input type="checkbox" role="switch" id="motion-artwork">
       </label>
       <label class="switch-row wide">
         <span>Launch at Windows startup<small id="startup-note"></small></span>

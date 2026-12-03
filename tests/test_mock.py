@@ -459,3 +459,61 @@ def test_playback_ticks_and_keys_logic():
         assert any(ln["text"] == "" for ln in lines)
         assert sum(1 for ln in lines if ln["end_ms"] - ln["start_ms"] <= 1500) >= 4
         assert lines[-1]["end_ms"] == spec["duration_ms"]
+
+
+def test_web_dir_is_served_no_cache(mock):
+    r = httpx.get(f"http://127.0.0.1:{mock}/views/album/album.js")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+
+
+def test_bubbles_options_settings_and_control(mock):
+    base = f"http://127.0.0.1:{mock}"
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+        first = [recv(ws) for _ in range(6)]
+        s = first[3]
+        assert (s["bubbles_header"], s["bubbles_background"]) == ("song", "black")
+        ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {
+            "bubbles_header": "both", "bubbles_background": "sparkly"}}))
+        s = recv_until(ws, lambda m: m["type"] == "settings")
+        assert (s["bubbles_header"], s["bubbles_background"]) == ("both", "black")  # bad value rejected
+        r = httpx.post(f"{base}/mock/control", json={"bubbles_header": "clock", "bubbles_background": "art"})
+        assert r.status_code == 200
+        assert (r.json()["bubbles_header"], r.json()["bubbles_background"]) == ("clock", "art")
+        s = recv_until(ws, lambda m: m["type"] == "settings")
+        assert (s["bubbles_header"], s["bubbles_background"]) == ("clock", "art")
+        for bad in ({"bubbles_header": "title"}, {"bubbles_background": True}):
+            assert httpx.post(f"{base}/mock/control", json=bad).status_code == 400, bad
+        httpx.post(f"{base}/mock/control", json={"bubbles_header": "song", "bubbles_background": "black"})
+
+
+def test_bubbles_options_logic_without_server():
+    sys.path.insert(0, str(ROOT / "mock"))
+    import feed
+
+    st = feed.State(track=0)
+    assert st.set_settings({"bubbles_header": "none", "bubbles_background": "white"}) == ["bubbles_background"]
+    assert st.settings_msg()["bubbles_header"] == "none"
+    assert st.settings_msg()["bubbles_background"] == "black"
+
+
+def test_motion_field_and_video(mock):
+    sys.path.insert(0, str(ROOT / "mock"))
+    import shutil
+
+    base = f"http://127.0.0.1:{mock}"
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+        assert "motion" not in recv(ws)["track"]  # off by default
+        r = httpx.post(f"{base}/mock/control", json={"motion": True})
+        if shutil.which("ffmpeg") is None:
+            assert r.status_code == 400 and "ffmpeg" in r.json()["error"]
+            pytest.skip("ffmpeg not on PATH")
+        assert r.status_code == 200 and r.json()["motion"] is True
+        t = recv_until(ws, lambda m: m["type"] == "track")["track"]
+        assert t["motion"] == {"square": "/motion/mock-square.mp4", "tall": "/motion/mock-tall.mp4"}
+        v = httpx.get(base + t["motion"]["square"], headers={"Range": "bytes=0-99"})
+        assert v.status_code == 206 and len(v.content) == 100 and v.content[4:8] == b"ftyp"
+        assert httpx.get(f"{base}/motion/../feed.py").status_code == 404
+        assert httpx.get(f"{base}/motion/other.mp4").status_code == 404
+        assert httpx.post(f"{base}/mock/control", json={"motion": "yes"}).status_code == 400
+        httpx.post(f"{base}/mock/control", json={"motion": False})
+        assert "motion" not in recv_until(ws, lambda m: m["type"] == "track")["track"]

@@ -54,6 +54,10 @@ REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat c
 GLOW_STYLES = ("orbit", "pulse")
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
+# The bubbles view's options (settings window), with their allowed values.
+BUBBLES_DEFAULTS = {"bubbles_header": "song", "bubbles_background": "black"}
+BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
+                   "bubbles_background": ("black", "art")}
 # Made-up "motion artwork" (the real backend's optional, unofficial feature):
 # a few seconds of a colour-cycling gradient, made once with ffmpeg. Never a
 # real Apple video.
@@ -278,6 +282,8 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
         return isinstance(value, bool), value
     if key == "glow_style":
         return value in GLOW_STYLES, value
+    if key in BUBBLES_CHOICES:
+        return isinstance(value, str) and value in BUBBLES_CHOICES[key], value
     if key == "glow_border_px":
         n = _number(value)
         return (True, int(n)) if n is not None and n == int(n) and 4 <= n <= 8 else (False, None)
@@ -302,6 +308,7 @@ class State:
         self.offset_ms = offset_ms
         self.reduced_motion = reduced_motion
         self.glow: dict[str, Any] = dict(GLOW_DEFAULTS)
+        self.bubbles: dict[str, str] = dict(BUBBLES_DEFAULTS)
         self.lyrics_status = lyrics_status  # "auto" or one of STATUSES
         self.controls = {a: True for a in CONTROL_ACTIONS}  # what the fake player supports
         self.shuffle = False
@@ -405,8 +412,8 @@ class State:
                 rejected += self._set_monitors(value)
                 continue
             ok, v = validate_setting(key, value)
-            if key not in GLOW_DEFAULTS and key not in ("lyrics_offset_ms", "reduced_motion",
-                                                        "all_monitors_enabled"):
+            if key not in GLOW_DEFAULTS and key not in BUBBLES_DEFAULTS and key not in (
+                    "lyrics_offset_ms", "reduced_motion", "all_monitors_enabled"):
                 continue  # unknown key: ignored
             if not ok:
                 rejected.append(key)
@@ -416,6 +423,8 @@ class State:
                 self.reduced_motion = v
             elif key == "all_monitors_enabled":
                 self.all_monitors_enabled = v
+            elif key in BUBBLES_DEFAULTS:
+                self.bubbles[key] = v
             else:
                 self.glow[key] = v
         self.dirty |= {"settings", "monitors"}
@@ -490,7 +499,7 @@ class State:
 
     def settings_msg(self) -> dict[str, Any]:
         return {"v": 1, "type": "settings", "lyrics_offset_ms": self.offset_ms,
-                "reduced_motion": self.reduced_motion, **self.glow}
+                "reduced_motion": self.reduced_motion, **self.glow, **self.bubbles}
 
     def monitors_msg(self) -> dict[str, Any]:
         on = self.all_monitors_enabled
@@ -517,7 +526,7 @@ class State:
             "lyrics_offset_ms": self.offset_ms, "reduced_motion": self.reduced_motion,
             "controls": dict(self.controls), "shuffle": self.shuffle, "repeat": self.repeat,
             "motion": self.motion,
-            **self.glow,
+            **self.glow, **self.bubbles,
             "tracks": [{"index": i, "id": t["id"], "title": t["title"],
                         "duration_ms": t["duration_ms"], "word_synced": word_synced(t)}
                        for i, t in enumerate(TRACKS)],
@@ -641,6 +650,11 @@ def parse_control(body: Any) -> tuple[dict[str, Any] | None, str | None]:
         if body["lyrics_status"] not in STATUSES + ("auto",):
             return None, "lyrics_status must be one of " + ", ".join(STATUSES + ("auto",))
         out["lyrics_status"] = body["lyrics_status"]
+    for key, allowed in BUBBLES_CHOICES.items():
+        if key in body:
+            if body[key] not in allowed:
+                return None, f"{key} must be one of " + ", ".join(allowed)
+            out[key] = body[key]
     if "controls" in body:
         c = body["controls"]
         if not isinstance(c, dict) or any(k not in CONTROL_ACTIONS or not isinstance(v, bool)
@@ -718,6 +732,10 @@ def create_app(state: State) -> FastAPI:
         if "controls" in changes:
             state.controls.update(changes["controls"])
             state.dirty.add("playback")
+        for key in BUBBLES_DEFAULTS:
+            if key in changes:
+                state.bubbles[key] = changes[key]
+                state.dirty.add("settings")
         if "motion" in changes and changes["motion"] != state.motion:
             if changes["motion"]:
                 why = await asyncio.to_thread(make_motion_videos)

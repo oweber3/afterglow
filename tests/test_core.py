@@ -273,7 +273,8 @@ def test_glow_defaults_and_hand_edits(tmp_path):
     cfg = Config(path)
     assert cfg.settings == {"lyrics_offset_ms": 0, "reduced_motion": False, "glow_enabled": True,
                             "glow_style": "orbit", "glow_border_px": 6, "glow_brightness": 1.0,
-                            "glow_beat_sensitivity": 0.7, "motion_artwork": False}
+                            "glow_beat_sensitivity": 0.7, "motion_artwork": False,
+                            "bubbles_header": "song", "bubbles_background": "black"}
     saved = json.loads(path.read_text())
     assert saved["glow_style"] == "orbit" and saved["glow_border_px"] == 6
     # Hand edits: numbers out of range are clamped, nonsense falls back to the default.

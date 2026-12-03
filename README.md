@@ -97,6 +97,9 @@ Created at the repo root on first run (it is not committed, since it is specific
   "glow_border_px": 6,
   "glow_brightness": 1.0,
   "glow_beat_sensitivity": 0.7,
+  "motion_artwork": false,
+  "bubbles_header": "song",
+  "bubbles_background": "black",
   "monitors": {
     "ACR1202-2e552a": { "name": "XV275U F5",    "view": "kinetic",   "enabled": true },
     "GSM5CE4-863495": { "name": "LG ULTRAGEAR", "view": "album_art", "enabled": true },
@@ -117,16 +120,30 @@ Created at the repo root on first run (it is not committed, since it is specific
 | `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
 | `glow_brightness` | 0 to 1. Default `1`. |
 | `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
+| `motion_artwork` | `true` turns on the **unofficial** Apple Music motion artwork lookup (see [Motion artwork (unofficial)](#motion-artwork-unofficial)). Default `false`; only a real `true` turns it on. |
+| `bubbles_header` | What the Bubbles view shows at the top: `song`, `clock`, `both` (song + clock) or `none`. Default `song`. |
+| `bubbles_background` | The Bubbles view's background: `black` or `art` (the album art). Default `black`. |
 | `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
 
-A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
+A hand-edited `bubbles_header` / `bubbles_background` that isn't one of its values falls back to the default. A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
 
 A monitor shows Afterglow only when `all_monitors_enabled` is true, its `enabled` is true, and its `view` is not `off`.
 
 Monitors are detected automatically every 3 seconds. A monitor seen for the first time is added with a default view: the main monitor gets `kinetic`, a portrait monitor gets `bubbles`, and any other gets `album_art`. A monitor's ID comes from its EDID maker and product code plus its connection path, so it stays the same across reboots and when other monitors are plugged in or out. Entries for unplugged monitors are kept, so their settings come back when they are reconnected.
 
 Album art is cached in `%LOCALAPPDATA%\Afterglow\cache\art` and lyrics in `%LOCALAPPDATA%\Afterglow\cache\lyrics` (outside the repo). A "not found" answer is remembered for 24 hours; a failed lookup (no network) is not remembered. Lyrics cached before word timing or the AMLL source was added are looked up once more (the old copy is kept if that fails). The AMLL index is cached in `%LOCALAPPDATA%\Afterglow\cache\amll` and refreshed at most weekly.
+
+### Motion artwork (unofficial)
+
+Some Apple Music albums have "motion artwork": a short, silent, looping video in place of the still cover. With this switch on, the Album view's expanded cover (click the cover) plays it when the album has one; the normal cover stays a still image with a small wave badge when a moving version exists.
+
+- **Off by default.** Turn it on in the desktop app's settings (General → "Motion artwork (unofficial)"), or set `"motion_artwork": true` in `config.json`. Turning it off stops lookups at once and the views go back to the still cover.
+- **Unofficial.** Windows only reports title, artist, album and duration, so the video is looked up in Apple's catalog using the developer token that Apple's public Apple Music website embeds in its JavaScript (the same one every visitor gets). No Apple account, login, cookie or personal token is used or asked for. This is not sanctioned by Apple and can stop working at any time; when it does, Afterglow just shows the still cover.
+- What it sends: the song's title and artist (as a catalog search) and album ids to Apple, at most 2 requests a second, one lookup at a time, in the background (lyrics and playback never wait for it). Any error pauses lookups for 10 minutes.
+- Which album: the matching song's edition whose name best matches the player's album text. Another edition's video is used only when the names are the same apart from edition words such as "Deluxe" or "Explicit", so the video matches the cover. Many albums have none; singles never do.
+- Files: the H.264 rendition nearest 1080 px (square and, when there is one, tall 3:4 for portrait screens) is downloaded whole (at most 60 MB each) to `%LOCALAPPDATA%\Afterglow\cache\motion` and served at `/motion/<file>.mp4`. "This album has none" is remembered for 30 days, videos until the cache passes 1 GB (oldest removed first). The token is kept there too (`token.json`), never in the repo or the logs.
+- Reduced motion (setting, Windows animation effects or `?motion=reduced`): the video never plays.
 
 ### Lyrics sources and coverage
 
@@ -192,6 +209,7 @@ Sent when the song changes, and again for the same song when its details are cor
 - `art_url`: a path on the same server, or `null` if there's no art yet. The file name is a hash of the image, so a new URL means a new image.
 - `color`: the album's dominant, most saturated color, brightened if needed so it shows on black. `palette`: always 3 distinct colors, `color` first.
 - If Apple Music puts "Artist — Album" in the artist field and leaves the album empty, the backend splits it.
+- `motion` (added, optional): `{"square": "/motion/<file>.mp4" | null, "tall": "/motion/<file>.mp4" | null}`, only when the unofficial `motion_artwork` setting is on and the album has motion artwork (see [Motion artwork (unofficial)](#motion-artwork-unofficial)). Left out otherwise. It is found in the background, so it arrives in a second `track` message for the same `id` (update in place); when the setting is turned off the track is sent again without it. `square` is 1:1, `tall` 3:4; muted, silent H.264 MP4 loops.
 
 ### `playback` (server → client)
 
@@ -261,12 +279,15 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 ```json
 { "v": 1, "type": "settings", "lyrics_offset_ms": 0, "reduced_motion": false,
   "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
-  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7 }
+  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7, "motion_artwork": false,
+  "bubbles_header": "song", "bubbles_background": "black" }
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`).
 - `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
 - `glow_enabled`, `glow_style` (`orbit` | `pulse`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
+- `bubbles_header` (`song` | `clock` | `both` | `none`), `bubbles_background` (`black` | `art`) (added): the Bubbles view's options, same meaning as in `config.json`; set from the settings window.
+- `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on. A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 
 ### `status` (server → client)
 
@@ -339,7 +360,7 @@ Opt-in streams. The only topic is `debug`.
   "settings": { "glow_style": "pulse", "glow_border_px": 5,
                 "monitors": { "AUS2489-401af5": { "view": "neon", "enabled": true } } } }
 ```
-(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working.
+(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working.
 
 ### `audio` (server → client)
 
@@ -357,6 +378,8 @@ About 30 per second, from system audio loopback (whatever plays on the default o
 ### HTTP
 
 - `GET /art/<hash>.jpg`: album art (content-addressed, cached forever)
+- `GET /motion/<file>.mp4`: motion artwork videos (unofficial, only while `motion_artwork` is on; only files listed in the motion cache; Range requests supported; long cache lifetime)
+- Everything served from `web/` (views, shared modules, the test page) carries `Cache-Control: no-cache`, so the browser revalidates each time (a cheap 304 when unchanged) and an updated view is picked up at once
 - `GET /test/`: the test page
 - `GET /views/<name>/`: the views (`album_art` is in `views/album/`)
 - `GET /shared/...`: shared browser modules
@@ -388,6 +411,7 @@ afterglow/            Python backend
   engine.py           polling, state, lyrics lookups, and pushing messages
   lyrics.py           provider chain, LRCLIB lookup, LRC parser, lyrics cache
   lyrics_amll.py      AMLL TTML DB provider (index lookup, TTML parser)
+  motion_art.py       unofficial Apple Music motion artwork lookup and cache (off by default)
   audio.py            system audio level and beat detection (WASAPI loopback)
   trackinfo.py        track id, "Artist — Album" split
   protocol.py         message format v1 (source of truth)

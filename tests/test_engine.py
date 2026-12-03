@@ -291,7 +291,7 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
         engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
         assert engine.snapshot()[3] == {"v": 1, "type": "settings", "lyrics_offset_ms": 0,
                                         "reduced_motion": False, **GLOW_DEFAULTS,
-                                        "motion_artwork": False}
+                                        **ADDED_DEFAULTS}
         calls = []
         engine.add_config_listener(lambda: calls.append(engine.config.audio_enabled))
         await engine.sync_monitors([])
@@ -308,13 +308,14 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
         assert calls and calls[-1] is False  # listeners see the new config
         await engine.set_lyrics_offset(120)  # offset changes keep the flag
         assert sent[-1] == {"v": 1, "type": "settings", "lyrics_offset_ms": 120, "reduced_motion": True,
-                            **GLOW_DEFAULTS, "motion_artwork": False}
+                            **GLOW_DEFAULTS, **ADDED_DEFAULTS}
 
     run(go())
 
 
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
+ADDED_DEFAULTS = {"motion_artwork": False, "bubbles_header": "song", "bubbles_background": "black"}
 
 
 def test_glow_settings_hot_reload(tmp_path):
@@ -879,5 +880,27 @@ def test_motion_waits_for_a_held_duration(tmp_path, monkeypatch):
         await engine.poll_media()
         await settle()
         assert len(motion.calls) == 2 and motion.calls[1].args[3] == 187_000
+
+    run(go())
+
+
+def test_bubbles_options_sent_set_and_hot_reloaded(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        s = engine.snapshot()[3]
+        assert (s["bubbles_header"], s["bubbles_background"]) == ("song", "black")
+        await engine.set_settings({"bubbles_header": "both", "bubbles_background": "art"})
+        s = [m for m in sent if m["type"] == "settings"][-1]
+        assert (s["bubbles_header"], s["bubbles_background"]) == ("both", "art")
+        await engine.set_settings({"bubbles_header": "title", "bubbles_background": "white"})
+        s = [m for m in sent if m["type"] == "settings"][-1]
+        assert (s["bubbles_header"], s["bubbles_background"]) == ("both", "art")  # rejected
+        data = json.loads(engine.config.path.read_text())
+        data.update(bubbles_header="clock", bubbles_background="black")
+        engine.config.path.write_text(json.dumps(data))
+        engine._config_mtime = -1
+        await engine.sync_monitors([])
+        s = [m for m in sent if m["type"] == "settings"][-1]
+        assert (s["bubbles_header"], s["bubbles_background"]) == ("clock", "black")
 
     run(go())

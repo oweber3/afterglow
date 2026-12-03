@@ -102,3 +102,25 @@ def test_motion_artwork_is_off_by_default_and_strict(tmp_path):
     assert cfg.motion_artwork is True
     assert cfg.apply_settings({"motion_artwork": False}) == []
     assert json.loads(path.read_text())["motion_artwork"] is False
+
+
+def test_bubbles_options_defaults_validation_and_hand_edits(tmp_path):
+    from afterglow.config import validate_setting as v
+
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert (cfg.settings["bubbles_header"], cfg.settings["bubbles_background"]) == ("song", "black")
+    for value in ("song", "clock", "both", "none"):
+        assert v("bubbles_header", value) == (True, value)
+    for value in ("black", "art"):
+        assert v("bubbles_background", value) == (True, value)
+    for key, bad in (("bubbles_header", "Song"), ("bubbles_header", None), ("bubbles_header", ["song"]),
+                     ("bubbles_background", "white"), ("bubbles_background", True)):
+        assert v(key, bad)[0] is False, (key, bad)
+    assert cfg.apply_settings({"bubbles_header": "none", "bubbles_background": "nope"}) == ["bubbles_background"]
+    saved = json.loads(path.read_text())
+    assert (saved["bubbles_header"], saved["bubbles_background"]) == ("none", "black")
+    # Hand edits: anything unknown falls back to the default.
+    path.write_text(json.dumps({"bubbles_header": "everything", "bubbles_background": "art"}))
+    cfg.reload()
+    assert (cfg.settings["bubbles_header"], cfg.settings["bubbles_background"]) == ("song", "art")
