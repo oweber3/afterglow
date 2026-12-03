@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import {
   connectionView, playerName, screensHint, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
   SETUP_STEPS, setupStep, setupMusicCopy, setupScreensLead, setupViewOptions, setupTips,
+  uiAccent, onColour, BRAND_ACCENT, livePosition, formatTime, tileSize,
 } from "../home/renderer/model.mjs";
+import { PREVIEW_VIEWS } from "../home/renderer/previews.mjs";
+import { VIEWS } from "../settings/renderer/model.mjs";
 
 const APPLE = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
 const status = (over = {}) => ({
@@ -26,7 +29,7 @@ test("Apple Music paused", () => {
   const v = view({ status: status({ playing: false }) });
   assert.equal(v.kind, "paused");
   assert.match(v.title, /Paused in Apple Music/);
-  assert.match(v.detail, /press play/i);
+  assert.equal(v.detail, "", "the paused state needs no explaining");
   assert.equal(v.showTrack, true);
 });
 
@@ -103,13 +106,14 @@ test("playerName", () => {
 
 test("button label, screens hint, close note, track line, art url", () => {
   assert.equal(primaryLabel(false), "Start full screen");
-  assert.equal(primaryLabel(true), "Stop full screen");
+  assert.equal(primaryLabel(false, 2), "Show lyrics on 2 screens");
+  assert.equal(primaryLabel(false, 1), "Show lyrics on 1 screen");
+  assert.equal(primaryLabel(true, 2), "Stop full screen");
   const screens = [{ active: true }, { active: true }, { active: false }];
-  assert.match(screensHint({ screens }), /covers 2 screens/);
+  assert.equal(screensHint({ screens }), "", "nothing to say: the page shows the Esc tip");
   assert.match(screensHint({ screens, fullScreen: true }), /Showing lyrics on 2 screens/);
-  assert.match(screensHint({ screens: [{ active: true }] }), /1 screen with/);
-  assert.match(screensHint({ screens: [{ active: false }] }), /switched off/);
-  assert.match(screensHint({ screens, notice: "no-screens" }), /switched off/);
+  assert.match(screensHint({ screens: [{ active: false }] }), /Every screen is off/);
+  assert.match(screensHint({ screens, notice: "no-screens" }), /Every screen is off/);
   assert.match(screensHint({ screens: [] }), /Looking for your monitors/);
   assert.match(closeNote({}), /keeps Afterglow running in the tray/);
   assert.match(closeNote({ closeQuits: true }), /quits/);
@@ -176,4 +180,55 @@ test("setup: tips use the platform's keys and names", () => {
   assert.ok(mac.some((t) => t.keys === "Menu bar"));
   assert.ok(win.some((t) => /Settings/.test(t.text)), "mentions the Settings button");
   assert.ok(win.some((t) => t.keys === "Bubbles"), "mentions the clickable bubbles header");
+});
+
+// -- colour, progress, screen pictures ---------------------------------------------------
+
+const lum = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+test("accent: the album's colour, readable on the window, with readable button text", () => {
+  assert.equal(uiAccent(null).accent, BRAND_ACCENT);
+  assert.equal(uiAccent({ color: "nope" }).accent, BRAND_ACCENT);
+  for (const color of ["#e0457b", "#1a0f40", "#ffffe0", "#00ff00", "#0000ff", "#777777", "#3b2a1c"]) {
+    const { accent, onAccent } = uiAccent({ color, palette: [color, "#000000", "#ffffff"] });
+    assert.match(accent, /^#[0-9a-f]{6}$/);
+    assert.ok(contrast(accent, "#141015") >= 4.5, `${color} -> ${accent} reads on the window`);
+    assert.ok(contrast(accent, onAccent) >= 4.5, `${color} -> ${accent} / ${onAccent} button text reads`);
+  }
+  // A colour keeps its hue: a pink album gives a pink accent.
+  const pink = uiAccent({ color: "#e0457b" }).accent;
+  assert.ok(parseInt(pink.slice(1, 3), 16) > parseInt(pink.slice(5, 7), 16));
+  assert.equal(onColour("#ffffff"), "#16100c");
+  assert.equal(onColour("#000000"), "#ffffff");
+});
+
+test("live position and time format", () => {
+  const track = { id: "t1", duration_ms: 200000 };
+  const pb = { track_id: "t1", playing: true, position_ms: 60000, sampled_at_ms: 1000, rate: 1 };
+  assert.equal(livePosition(pb, track, 3000), 62000);
+  assert.equal(livePosition({ ...pb, rate: 0.9 }, track, 11000), 69000);
+  assert.equal(livePosition({ ...pb, playing: false }, track, 99999), 60000);
+  assert.equal(livePosition({ ...pb, position_ms: 199000 }, track, 1e9), 200000, "kept within the song");
+  assert.equal(livePosition({ ...pb, track_id: "other" }, track, 3000), null, "another song's position");
+  assert.equal(livePosition(null, track), null);
+  assert.equal(formatTime(83412), "1:23");
+  assert.equal(formatTime(0), "0:00");
+  assert.equal(formatTime(3723000), "1:02:03");
+  assert.equal(formatTime(NaN), "0:00");
+});
+
+test("screen pictures keep the monitor's shape, within limits", () => {
+  assert.deepEqual(tileSize({ width: 1920, height: 1080 }, 96), { width: 171, height: 96 });
+  assert.deepEqual(tileSize({ width: 1080, height: 1920 }, 96), { width: 54, height: 96 });
+  assert.equal(tileSize({ width: 5120, height: 1440 }, 96).width, 230, "ultrawide capped");
+  assert.equal(tileSize({}, 96).width, 171, "unknown: 16:9");
+});
+
+test("every view the backend accepts has a drawing", () => {
+  for (const v of VIEWS) assert.ok(PREVIEW_VIEWS.includes(v), v);
 });

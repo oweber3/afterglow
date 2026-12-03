@@ -41,9 +41,9 @@ function screensForHome(layout, monitorsMsg) {
 const BACKEND_STATES = ['starting', 'running', 'restarting', 'failed'];
 
 // main -> home page messages:
-//   { type: 'snapshot', app, status, track, connected }
+//   { type: 'snapshot', app, status, track, playback, connected }
 //   { type: 'app', ...app }          (app state below)
-//   { type: 'status' | 'track', ... } (feed messages)
+//   { type: 'status' | 'track' | 'playback', ... } (feed messages)
 //   { type: 'connection', connected }
 // app: { fullScreen, backend, screens, hotkeys, introOpen, setup, closeQuits,
 //        mock, port, notice, platform, update }   notice: null | 'no-screens'
