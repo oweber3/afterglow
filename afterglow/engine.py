@@ -43,6 +43,10 @@ ART_CACHE_KEEP = 300
 # next periodic check tries again. Art is fetched in the background, so a slow
 # read never holds up a track change, its lyrics or the media poll loop.
 ART_READ_TIMEOUT_S = 2.0
+# A new track waits this long for its cover, so the usual fast read goes out
+# with the track itself (no flash of the fallback colors); a slower one follows
+# in a second `track` message.
+ART_INLINE_WAIT_S = 0.3
 
 # A report that disagrees with recent reports by more than this means the
 # position really moved. Measured on Apple Music: reports every ~1026 ms with
@@ -123,6 +127,7 @@ class Engine:
         self.monitors: list[dict[str, Any]] = []
         self._art_hash: str | None = None
         self._art_task: asyncio.Task[None] | None = None
+        self._track_announced = False  # the current track's `track` message is out
         self._track_started_ms = 0
         self._next_art_check_ms = 0
         self._last_playback_sent_ms = 0
@@ -496,7 +501,17 @@ class Engine:
         self._cancel_lyrics()
         self._cancel_motion()
         self.lyrics = P.Lyrics(track_id=tid, status="loading")
+        # The cover, in the background. A fast read lands in the track message
+        # below; a slow one is announced on its own when it arrives.
+        self._track_announced = False
+        self._start_art_check(snap, now)
+        task = self._art_task
+        if task is not None:
+            await asyncio.wait({task}, timeout=ART_INLINE_WAIT_S)  # never cancels it
+        if self.track is None or self.track.id != tid:
+            return
         log.info("track: %s — %s — %s [%s]", self.track.title, artist, album, snap.source_app)
+        self._track_announced = True  # set first: the art may land during the sends
         await self._send_track_change(now)
         # Started after `loading` is out, so a cached result can't overtake it.
         # With the duration held, the lookup starts once it is accepted.
@@ -504,10 +519,6 @@ class Engine:
                 and not self._lyrics_waiting):
             self._start_lyrics()
             self._start_motion()
-        # Album art last, in the background: announced with a `track` message
-        # when it arrives (never blocks the track change or the poll loop).
-        if self.track is not None and self.track.id == tid:
-            self._start_art_check(snap, now)
 
     # -- lyrics --------------------------------------------------------------
     def _start_lyrics(self, refresh: bool = False) -> None:
@@ -673,7 +684,7 @@ class Engine:
 
     async def _art_job(self, snap: MediaSnapshot, tid: str) -> None:
         try:
-            if await self._refresh_art(snap, tid):
+            if await self._refresh_art(snap, tid) and self._track_announced:
                 assert self.track is not None
                 await self._broadcast(P.track_msg(self.track), None)
         except asyncio.CancelledError:
