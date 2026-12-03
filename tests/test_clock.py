@@ -563,3 +563,34 @@ def test_old_tracks_last_report_never_seen_under_the_old_title():
     u = sim.c.update(0, at + 37, True, at + 59)  # the new track's "0 s"
     assert u.reason != "seek"
     assert sim.c.position(at + 59) < 500
+
+
+# Measured gapless start (relative ms, position): a burst of fresh reports,
+# then the timer (stale) from +3288 ms. Song time 0 was at -78 ms.
+FREEEE_START = [(0, 0), (38, 0), (209, 0), (586, 0), (629, 0), (689, 0), (814, 0), (862, 0), (891, 0),
+                (1122, 0), (1372, 1000), (1530, 1000), (1670, 1000), (1952, 1000), (2031, 2000),
+                (2201, 2000), (2264, 2000), (3288, 2000)] + [(3288 + 1027 * k, 2000 + 1000 * k) for k in range(1, 15)]
+
+
+@pytest.mark.parametrize("guard", [True, False])
+@pytest.mark.parametrize("poll", [50, 250])
+def test_gapless_start_burst_at_any_poll_phase(monkeypatch, guard, poll):
+    """Whatever subset of the burst the engine's polls happen to see, the
+    clock never seeks or steps back in the first seconds (with the start guard,
+    and also without it: the burst-aware reading alone must hold)."""
+    if not guard:
+        monkeypatch.setattr(clock_mod, "START_GUARD_MS", 0)
+    for phase in range(0, poll, 10):
+        c = PositionClock(25, 400)
+        c.forget_player(APP)
+        c.reset(0, T0, True, T0 + 20 + phase)
+        line = (T0 + 20 + phase, c.position(T0 + 20 + phase), c.rate())
+        for now in range(T0 + 20 + phase + poll, T0 + 16_000, poll):
+            at, pos = [(T0 + d, p) for d, p in FREEEE_START if T0 + d + 15 <= now][-1]
+            u = c.update(pos, at, True, now)
+            assert u.reason != "seek", (phase, now - T0)
+            if u.changed:
+                expected = line[1] + line[2] * (now - line[0])
+                assert c.position(now) >= expected - 2, (phase, now - T0)  # never back
+                line = (now, c.position(now), c.rate())
+        assert abs(c.position(T0 + 15_990 - 15_990 % poll) - (15_990 - 15_990 % poll + 78)) < 150

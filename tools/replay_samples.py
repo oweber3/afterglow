@@ -514,8 +514,8 @@ def describe(reports: list[Report], audio: list[tuple[float, float]], truth: Tru
         zero = next((r for r in reports[i:i + 5] if r.tid == b.tid and r.pos == 0), None)
         if seg is None or zero is None:
             continue
-        nxt = [r for r in reports[i:i + 8] if r.tid == b.tid and r.pos == 0]
-        first_adv = next((r for r in reports[i:i + 12] if r.tid == b.tid and r.pos >= 1000 and r.at > zero.at),
+        nxt = [r for r in reports[i:i + 40] if r.tid == b.tid and r.pos == 0]
+        first_adv = next((r for r in reports[i:i + 40] if r.tid == b.tid and r.pos >= 1000 and r.at > zero.at),
                          None)
         line = (f"   track start {b.title[:24]!r}: first 0 s report at T; reports stay at 0 s until "
                 f"{nxt[-1].at - zero.at:+.0f} ms; first 1 s report {first_adv.at - zero.at if first_adv else 0:+.0f} ms; "

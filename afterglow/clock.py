@@ -162,6 +162,7 @@ class PositionClock:
         self._paused_pos = 0.0
         self._last_sample: tuple[int, int] | None = None
         self._prev_at: int | None = None  # timestamp of the previous report while playing
+        self._prev_gap: int | None = None  # interval before that report (None: after an event)
         self._event: tuple[int, int] | None = None  # (pos, at) of the last start / resume report
         self._event_window: tuple[float, float] | None = None
         self._seen_fine = False  # player has reported a non-whole-second position
@@ -275,7 +276,12 @@ class PositionClock:
             return fresh, fresh
         if prev is None or at_ms <= prev:
             return fresh, fresh
-        if CADENCE_MS[0] <= at_ms - prev <= CADENCE_MS[1]:
+        # The previous report must itself have been a timer report: right after
+        # an event or a burst of reports (measured at gapless starts and skips:
+        # 10-15 reports 20-300 ms apart) the engine's polls can miss some, so
+        # "the previous report" may not be the one this report describes.
+        after_timer = self._prev_gap is not None and self._prev_gap >= CADENCE_MS[0]
+        if after_timer and CADENCE_MS[0] <= at_ms - prev <= CADENCE_MS[1]:
             return fresh, (pos_ms - prev, pos_ms - prev + q)
         # Off the timer's cadence: a late or early timer report (stale) or an
         # event's own report (fresh). Allow both.
@@ -352,6 +358,7 @@ class PositionClock:
         self._started_at = now_ms
         self._last_sample = (pos_ms, at_ms)
         self._prev_at = None
+        self._prev_gap = None
         self._need_start = False
         self._windows.clear()
         self._alt.clear()
@@ -383,6 +390,7 @@ class PositionClock:
                 lo, hi = lo + 900, hi + 1150
             self._restart_playing(lo, hi, now_ms, prior)
             self._prev_at = at_ms
+            self._prev_gap = None
             self._event = (pos_ms, at_ms)
         else:
             self._paused_pos = pos_ms + q / 2
@@ -456,6 +464,7 @@ class PositionClock:
         if playing != self.playing:
             self._resumed_at = None if not playing else now_ms
             self._prev_at = None
+            self._prev_gap = None
             if not playing:  # paused
                 self.playing = False
                 self._resume_pending = False
@@ -477,6 +486,7 @@ class PositionClock:
                     start = pos_ms + q / 2  # moved while paused
                 t0 = at_ms
                 self._prev_at = at_ms
+                self._prev_gap = None
                 self._event = (pos_ms, at_ms)
             else:
                 t0 = now_ms  # provisional: up to one poll late
@@ -517,17 +527,20 @@ class PositionClock:
                     self._prev_at = at_ms - 1025
                     lo = pos_ms - self._prev_at
                     self._prev_at = at_ms
+                    self._prev_gap = 1025
                     self._playing_report((lo, lo + q), (pos_ms - at_ms, pos_ms - at_ms + q), now_ms)
                     return moved()
                 # The player's resume report: it says when playback really restarted.
                 start = self._paused_pos
                 self._restart_playing(start - at_ms - RESUME_SLACK_MS, start - at_ms + RESUME_SLACK_MS, now_ms)
                 self._prev_at = at_ms
+                self._prev_gap = None
                 self._event = (pos_ms, at_ms)
                 return moved()
 
         self._learn_staleness(pos_ms, at_ms, q, fresh, stale, now_ms)
         win = stale if self.stale_reports else fresh
+        self._prev_gap = at_ms - self._prev_at if self._prev_at is not None else None
         self._prev_at = at_ms
         self._playing_report(win, fresh, now_ms)
         return moved()
