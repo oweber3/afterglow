@@ -56,6 +56,10 @@ GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 
 # a fast section (short lines), and a line naming a real city.
 # lines: (start_seconds, text); "" is an instrumental gap. A line ends where the
 # next starts; the last ends at the track's end.
+# word_times (tracks 1 and 2: word-synced; track 0 stays line-only, like a song
+# LRCLIB has no word timing for): line start -> (start of each word, end of the
+# sung line), in seconds, hand-written. On slow lines the singing ends well
+# before the next line.
 
 TRACKS: list[dict[str, Any]] = [
     {
@@ -104,6 +108,23 @@ TRACKS: list[dict[str, Any]] = [
             (52.0, "Everything's softer when the lights hang low"),
             (58.0, "Neon weather don't let go"),
         ],
+        "word_times": {
+            8.0: ([8.00, 8.42, 8.66, 8.84, 9.40, 9.82, 10.04, 10.48], 11.90),
+            13.0: ([13.00, 13.62, 13.90, 14.55, 14.78, 15.30, 15.52], 16.60),
+            18.0: ([18.00, 18.75, 19.60, 20.35], 21.50),
+            23.0: ([23.00, 23.38, 23.70, 24.10, 24.80, 25.40, 25.62], 26.90),
+            31.0: ([31.00, 31.40, 31.80, 32.00, 32.70, 32.92, 33.40, 33.80], 35.10),
+            36.0: ([36.00, 36.55, 37.20, 37.75, 37.95, 38.70], 39.80),
+            41.0: ([41.00, 41.22, 41.38, 41.55, 41.95, 42.15, 42.30, 42.48], 42.95),
+            43.0: ([43.00, 43.30, 43.55, 43.70, 43.95], 44.15),
+            44.2: ([44.20, 44.45, 44.70, 44.82, 44.92, 45.15], 45.38),
+            45.4: ([45.40, 45.65, 45.90, 46.25], 46.55),
+            46.6: ([46.60, 46.85, 47.00, 47.30, 47.52], 47.78),
+            47.8: ([47.80, 48.00, 48.12, 48.35, 48.48, 48.68, 48.80], 48.98),
+            49.0: ([49.00, 49.25, 49.40, 49.75, 50.10, 50.55], 51.20),
+            52.0: ([52.00, 52.80, 53.45, 53.70, 53.90, 54.40, 54.85], 56.20),
+            58.0: ([58.00, 58.60, 59.30, 59.70, 60.10], 62.50),
+        },
     },
     {
         "id": "a1c0de000003", "title": "Slow Cartography", "artist": "Ines Calloway",
@@ -126,6 +147,22 @@ TRACKS: list[dict[str, Any]] = [
             (52.0, "The only place on earth is here"),
             (58.0, "Slow cartography"),
         ],
+        "word_times": {
+            10.0: ([10.00, 10.25, 10.60, 10.75, 11.20, 11.45, 11.60, 12.30], 13.40),
+            15.0: ([15.00, 15.70, 16.10, 16.35, 17.10], 18.20),
+            20.0: ([20.00, 20.60, 21.00, 21.35, 21.80, 22.05], 23.40),
+            28.0: ([28.00, 28.30, 29.10, 29.60, 29.80, 30.50], 31.70),
+            33.0: ([33.00, 33.25, 33.85, 34.40, 35.00, 35.25], 36.20),
+            37.0: ([37.00, 37.18, 37.36, 37.54, 37.75, 37.92, 38.05], 38.28),
+            38.3: ([38.30, 38.55, 38.80, 38.95, 39.20, 39.32], 39.58),
+            39.6: ([39.60, 39.85, 40.10, 40.40, 40.55], 40.88),
+            40.9: ([40.90, 41.15, 41.28, 41.55, 41.68, 41.88, 42.00], 42.18),
+            42.2: ([42.20, 42.42, 42.55, 42.85, 42.98, 43.18, 43.30], 43.48),
+            43.5: ([43.50, 43.85, 44.15, 44.30, 44.75], 45.40),
+            46.0: ([46.00, 46.40, 46.60, 47.20, 47.70, 47.90, 48.30, 48.50], 49.60),
+            52.0: ([52.00, 52.25, 52.70, 53.20, 53.45, 53.90, 54.15], 55.60),
+            58.0: ([58.00, 58.80], 61.50),
+        },
     },
 ]
 
@@ -142,13 +179,33 @@ MONITORS = [
 ]
 
 
+def _ms(seconds: float) -> int:
+    return int(round(seconds * 1000))
+
+
 def build_lines(spec: dict[str, Any]) -> list[dict[str, Any]]:
-    rows = [(int(round(s * 1000)), text) for s, text in spec["lines"]]
+    """Lines as in the `lyrics` message. Word-synced tracks also get, per sung
+    line, `words` ([{text, start_ms, end_ms}]) and `sung_end_ms`."""
+    rows = [(_ms(s), text) for s, text in spec["lines"]]
+    times = spec.get("word_times", {})
     out = []
-    for i, (start, text) in enumerate(rows):
+    for i, ((start, text), (start_s, _)) in enumerate(zip(rows, spec["lines"])):
         end = rows[i + 1][0] if i + 1 < len(rows) else spec["duration_ms"]
-        out.append({"start_ms": start, "end_ms": end, "text": text})
+        line: dict[str, Any] = {"start_ms": start, "end_ms": end, "text": text}
+        if text and start_s in times:
+            starts, sung_end = times[start_s]
+            words = text.split()
+            assert len(words) == len(starts), f"word_times for {text!r}"
+            ends = [_ms(s) for s in starts[1:]] + [_ms(sung_end)]
+            line["sung_end_ms"] = _ms(sung_end)
+            line["words"] = [{"text": w, "start_ms": _ms(s), "end_ms": e}
+                             for w, s, e in zip(words, starts, ends)]
+        out.append(line)
     return out
+
+
+def word_synced(spec: dict[str, Any]) -> bool:
+    return bool(spec.get("word_times"))
 
 
 def plain_text(spec: dict[str, Any]) -> str:
@@ -372,8 +429,13 @@ class State:
         status = self.effective_status()
         lines = build_lines(s) if s and status == "synced" else []
         plain = plain_text(s) if s and status == "plain" else None
-        return {"v": 1, "type": "lyrics", "track_id": s["id"] if s else None,
-                "status": status, "lines": lines, "plain": plain}
+        msg = {"v": 1, "type": "lyrics", "track_id": s["id"] if s else None,
+               "status": status, "lines": lines, "plain": plain}
+        if s and status == "synced":
+            msg["word_synced"] = word_synced(s)
+        if s and status in ("synced", "plain", "instrumental"):
+            msg["source"] = "mock"
+        return msg
 
     def playback_msg(self) -> dict[str, Any]:
         s = self.spec
@@ -411,8 +473,9 @@ class State:
             "lyrics_offset_ms": self.offset_ms, "reduced_motion": self.reduced_motion,
             "controls": dict(self.controls), "shuffle": self.shuffle, "repeat": self.repeat,
             **self.glow,
-            "tracks":[{"index": i, "id": t["id"], "title": t["title"],
-                        "duration_ms": t["duration_ms"]} for i, t in enumerate(TRACKS)],
+            "tracks": [{"index": i, "id": t["id"], "title": t["title"],
+                        "duration_ms": t["duration_ms"], "word_synced": word_synced(t)}
+                       for i, t in enumerate(TRACKS)],
         }
 
 

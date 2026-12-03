@@ -1,7 +1,9 @@
 // Current line / current word from a playback position. Pure functions, no DOM.
 //
-// Word timing: a line's [start_ms, end_ms) is split across its words, each
-// weighted by (letters + 2), so short words like "a" still get a beat.
+// Word timing: when a line carries real per-word timing from the server
+// (`line.words`, word-synced lyrics), those exact times are used. Otherwise a
+// line's time is split across its words, each weighted by (letters + 2), so
+// short words like "a" still get a beat.
 // Pass positions that already include lyrics_offset_ms (client.livePositionMs()).
 //
 //   currentLine(lines, posMs) -> { index, line, progress, gap }
@@ -9,8 +11,31 @@
 
 const LETTER = /[\p{L}\p{N}]/gu;
 
-export function splitWords(text) {
-  return String(text || "").split(/\s+/).filter(Boolean);
+// The server's words for a line, or null when it has none usable (then the
+// estimate is used). Needs texts and non-decreasing finite start times.
+function realWords(line) {
+  const ws = line && line.words;
+  if (!Array.isArray(ws) || !ws.length) return null;
+  let prev = -Infinity;
+  for (const w of ws) {
+    if (!w || typeof w.text !== "string" || !w.text.trim()) return null;
+    if (!Number.isFinite(w.start_ms) || w.start_ms < prev) return null;
+    prev = w.start_ms;
+  }
+  return ws;
+}
+
+// A line's words, in the order the views index them. Pass a line object to
+// get the server's words when it has them (they may be tokenised differently
+// from a space split, e.g. punctuation or hyphens); pass a string to split it
+// on whitespace. Always agrees with wordTimings(line).map((w) => w.text).
+export function splitWords(textOrLine) {
+  if (textOrLine && typeof textOrLine === "object") {
+    const ws = realWords(textOrLine);
+    if (ws) return ws.map((w) => w.text.trim());
+    textOrLine = textOrLine.text;
+  }
+  return String(textOrLine || "").split(/\s+/).filter(Boolean);
 }
 
 export function wordWeight(word) {
@@ -36,20 +61,50 @@ export const MS_PER_LETTER = 42;
 // 150-250 ms and an exactly-on-time start reads as late.
 export const WORD_LEAD_MS = 70;
 
+// The same visual lead for real (server) word times, which are exact, so a
+// smaller lead is enough. Capped like WORD_LEAD_MS, so words never overlap.
+export const REAL_WORD_LEAD_MS = 40;
+
 function letterCount(word) {
   return (word.match(LETTER) || []).length;
 }
 
+// Server word times with the visual lead. Each word ends where the next one
+// (shifted) starts, or at its own end_ms if that is earlier; the last word
+// ends at its end_ms (the line's sung end), else sung_end_ms, else end_ms.
+function realTimings(line, ws, opts) {
+  const lead = opts && Number.isFinite(opts.leadMs) ? Math.max(0, opts.leadMs) : REAL_WORD_LEAD_MS;
+  const lineEnd = Number.isFinite(line.sung_end_ms) ? line.sung_end_ms : line.end_ms;
+  const out = ws.map((w, i) => {
+    const next = i + 1 < ws.length ? ws[i + 1].start_ms : lineEnd;
+    const end = Number.isFinite(w.end_ms) ? Math.min(w.end_ms, next) : next;
+    return { text: w.text.trim(), start_ms: w.start_ms, end_ms: Math.max(w.start_ms, end) };
+  });
+  for (let i = 1; i < out.length; i++) {
+    const shift = Math.min(lead, 0.4 * (ws[i].start_ms - ws[i - 1].start_ms));
+    out[i].start_ms = ws[i].start_ms - shift;
+    out[i - 1].end_ms = Math.min(out[i - 1].end_ms, out[i].start_ms);
+  }
+  return out;
+}
+
 // [{text, start_ms, end_ms}] for one line. Empty for gap lines (text "").
-// Timings are floats. The words are spread over the estimated sung duration
-// (msPerWord + msPerLetter * letters per word), capped at the line's span; the
-// last word may run to 1.5x its share, but the sung part ends by
-// min(span, estimate * 1.15). If the span is shorter than the estimate the
-// words fill the whole span (the old behaviour). After the sung part the
-// last word's end_ms is the end of the words; the line itself still ends at
-// line.end_ms.
+// With server words (line.words): one entry per server word, at its exact
+// time, every word after the first REAL_WORD_LEAD_MS earlier (at most 40% of
+// the previous word's duration).
+// Otherwise estimated (timings are floats): the words are spread over the
+// estimated sung duration (msPerWord + msPerLetter * letters per word),
+// capped at the line's span; the last word may run to 1.5x its share, but
+// the sung part ends by min(span, estimate * 1.15). If the span is shorter
+// than the estimate the words fill the whole span (the old behaviour). If the
+// line has sung_end_ms (its real end, without word data) the words fill
+// [start_ms, sung_end_ms] instead of guessing. WORD_LEAD_MS lead.
+// After the sung part the last word's end_ms is the end of the words; the
+// line itself still ends at line.end_ms.
 export function wordTimings(line, opts) {
   if (!line) return [];
+  const ws = realWords(line);
+  if (ws) return realTimings(line, ws, opts);
   const words = splitWords(line.text);
   if (!words.length) return [];
   const msPerWord = opts && Number.isFinite(opts.msPerWord) ? opts.msPerWord : MS_PER_WORD;
@@ -61,7 +116,9 @@ export function wordTimings(line, opts) {
   const last = words.length - 1;
   let base = span;      // time the first n-1 words are spread over
   let sung = span;      // end of the last word
-  if (span > estimate) {
+  if (Number.isFinite(line.sung_end_ms)) {
+    base = sung = Math.min(span, Math.max(0, line.sung_end_ms - line.start_ms));
+  } else if (span > estimate) {
     base = estimate;
     const lastShare = (estimate * weights[last]) / total;
     sung = Math.min(span, estimate + Math.min(0.5 * lastShare, 0.15 * estimate));

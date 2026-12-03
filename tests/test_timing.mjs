@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  currentLine, currentWord, wordTimings, wordWeight, lineIndexAt, timingAt,
-  MS_PER_WORD, MS_PER_LETTER, WORD_LEAD_MS,
+  currentLine, currentWord, wordTimings, wordWeight, lineIndexAt, timingAt, splitWords,
+  MS_PER_WORD, MS_PER_LETTER, WORD_LEAD_MS, REAL_WORD_LEAD_MS,
 } from "../web/shared/timing.js";
 
 // Estimated sung time of a text under the exported constants.
@@ -292,4 +292,135 @@ test("fast lines get the same lead rule; leadMs overrides", () => {
   }
   const c = wordTimings(line, { leadMs: 10 });
   near(a[1].start_ms - c[1].start_ms, Math.min(10, 0.4 * (a[0].end_ms - a[0].start_ms)), 1e-6);
+});
+
+// ---- real word timing from the server (line.words) ----
+
+// Made-up line as the server sends it: words trimmed, end_ms filled in.
+const REAL = {
+  start_ms: 10000, end_ms: 16000, sung_end_ms: 12800, text: "Lanterns drift on water",
+  words: [
+    { text: "Lanterns", start_ms: 10040, end_ms: 10700 },
+    { text: "drift", start_ms: 10700, end_ms: 11300 },
+    { text: "on", start_ms: 11300, end_ms: 11350 },   // 50 ms word
+    { text: "water", start_ms: 11350, end_ms: 12800 },
+  ],
+};
+
+test("real words are used exactly (no lead)", () => {
+  const w = wordTimings(REAL, NO_LEAD);
+  assert.deepEqual(w, REAL.words);
+  assert.equal(REAL_WORD_LEAD_MS, 40);
+});
+
+test("real words: constant lead after the first, capped so words never overlap", () => {
+  const w = wordTimings(REAL);
+  assert.equal(w.length, 4);
+  assert.equal(w[0].start_ms, 10040);                  // first word: exact
+  near(w[1].start_ms, 10700 - REAL_WORD_LEAD_MS);
+  near(w[3].start_ms, 11350 - 0.4 * 50);              // capped by the 50 ms word
+  near(w[2].start_ms, 11300 - REAL_WORD_LEAD_MS);
+  assert.equal(w[3].end_ms, 12800);                    // last word ends at the sung end
+  for (let i = 1; i < w.length; i++) {
+    assert.equal(w[i - 1].end_ms, w[i].start_ms);
+    assert.ok(w[i].start_ms >= w[i - 1].start_ms);
+  }
+  assert.deepEqual(wordTimings(REAL, { leadMs: 0 }), REAL.words);
+});
+
+test("real words: currentWord and timingAt", () => {
+  const w = wordTimings(REAL);
+  let r = currentWord(REAL, 9999);
+  assert.equal(r.index, -1);
+  r = currentWord(REAL, 10010);                         // line started, first word not yet
+  assert.equal(r.index, 0);
+  assert.equal(r.progress, 0);
+  r = currentWord(REAL, (w[1].start_ms + w[1].end_ms) / 2);
+  assert.equal(r.index, 1);
+  assert.equal(r.word.text, "drift");
+  near(r.progress, 0.5, 1e-9);
+  // after the sung end: holds the last word at progress 1 until end_ms
+  for (const pos of [12801, 15999]) {
+    r = currentWord(REAL, pos);
+    assert.equal(r.index, 3);
+    assert.equal(r.progress, 1);
+  }
+  const lines = [REAL, { start_ms: 16000, end_ms: 17000, text: "next" }];
+  const t = timingAt(lines, 14000);
+  assert.equal(t.lineIndex, 0);
+  assert.equal(t.inLine, true);
+  assert.equal(t.wordIndex, 3);
+  assert.equal(t.wordProgress, 1);
+  assert.equal(t.words.length, 4);
+  near(currentLine(lines, 13000).progress, 0.5);       // line semantics unchanged
+});
+
+test("server words that tokenise differently from a space split", () => {
+  const line = {
+    start_ms: 0, end_ms: 3000, sung_end_ms: 2000, text: "Don't-stop, now",
+    words: [
+      { text: "Don't-", start_ms: 0, end_ms: 400 },
+      { text: "stop,", start_ms: 400, end_ms: 1200 },
+      { text: "now", start_ms: 1200, end_ms: 2000 },
+    ],
+  };
+  assert.equal(splitWords(line.text).length, 2);
+  assert.deepEqual(splitWords(line), ["Don't-", "stop,", "now"]);
+  const w = wordTimings(line);
+  assert.deepEqual(w.map((x) => x.text), splitWords(line));
+  const r = currentWord(line, 1500);
+  assert.equal(r.index, 2);
+  assert.equal(r.word.text, "now");
+  assert.equal(r.words.length, 3);
+  assert.deepEqual(timingAt([line], 500).words.map((x) => x.text), ["Don't-", "stop,", "now"]);
+});
+
+test("splitWords of a line without words, and of a string, is the space split", () => {
+  assert.deepEqual(splitWords({ text: " a  bc " }), ["a", "bc"]);
+  assert.deepEqual(splitWords(" a  bc "), ["a", "bc"]);
+  assert.deepEqual(splitWords(null), []);
+  assert.deepEqual(splitWords({ text: "", words: [] }), []);
+});
+
+test("unusable server words fall back to the estimate", () => {
+  const base = { start_ms: 0, end_ms: 3000, text: "one two" };
+  const est = wordTimings(base);
+  for (const words of [
+    [],
+    [{ text: "one", start_ms: 500 }, { text: "two", start_ms: 100 }],     // out of order
+    [{ text: "one", start_ms: 0 }, { text: "  ", start_ms: 100 }],        // empty text
+    [{ text: "one", start_ms: 0 }, { text: "two", start_ms: NaN }],
+    "nope",
+  ]) {
+    assert.deepEqual(wordTimings({ ...base, words }), est);
+  }
+});
+
+test("real words without end_ms end at the next word, then sung_end_ms", () => {
+  const line = { start_ms: 0, end_ms: 5000, sung_end_ms: 1500, text: "a b",
+    words: [{ text: "a", start_ms: 0 }, { text: "b", start_ms: 600 }] };
+  assert.deepEqual(wordTimings(line, NO_LEAD), [
+    { text: "a", start_ms: 0, end_ms: 600 }, { text: "b", start_ms: 600, end_ms: 1500 }]);
+  const noSung = { ...line, sung_end_ms: undefined };
+  assert.equal(wordTimings(noSung, NO_LEAD)[1].end_ms, 5000);
+});
+
+test("no words but sung_end_ms: the estimate fills [start_ms, sung_end_ms]", () => {
+  const line = { start_ms: 1000, end_ms: 1000 + estOf(HOLD) * 6, sung_end_ms: 3000, text: HOLD };
+  const w = wordTimings(line, NO_LEAD);
+  assert.equal(w.length, 4);
+  assert.equal(w[0].start_ms, 1000);
+  assert.equal(w[3].end_ms, 3000);
+  // same split as a line that really ended at the sung end
+  assert.deepEqual(w, oldTimings({ start_ms: 1000, end_ms: 3000, text: HOLD }));
+  const d = wordTimings(line);                         // default estimate lead still applies
+  assert.equal(d[3].end_ms, 3000);
+  assert.ok(d[1].start_ms < w[1].start_ms);
+  // held at progress 1 after the sung end, until end_ms
+  const r = currentWord(line, 3500);
+  assert.equal(r.index, 3);
+  assert.equal(r.progress, 1);
+  // a sung_end_ms past end_ms is capped at end_ms
+  const over = { start_ms: 0, end_ms: 1000, sung_end_ms: 9000, text: "a b" };
+  assert.equal(wordTimings(over, NO_LEAD)[1].end_ms, 1000);
 });
