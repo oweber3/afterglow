@@ -1,10 +1,14 @@
 # Task: view-lens
 
-Branch: `feat/view-lens`. Port 8924.
+Branch: `feat/view-lens` (already created for you in the folder `afterglow-lens` next to the main checkout; work only there). Port 8924.
 
-Owns: a new web/views/lens/ folder, a new tests/test_lens.mjs, and these small registrations: `VIEWS` in afterglow/protocol.py (insert `lens` after `cascade`), `lens_background` in afterglow/config.py, mock/feed.py, the view list in electron/settings/renderer/model.mjs (label "Lens") and anything else in electron/ that lists the views (search for `"cascade"`), README.md (view list, `lens_background`), and the tests those touch. Nothing else.
+Python setup in that folder: `py -3.12 -m venv .venv`, then `.venv\Scripts\python -m pip install -r requirements-dev.txt`. Mock: `.venv\Scripts\python mock\feed.py --port 8924`; stop it by its port when done.
 
-Read first: docs/agents/custom-common.md, docs/agents/overnight-common.md, docs/agents/views-common.md, the Kinetic view (web/views/kinetic/) for how a lyric view is built here, web/shared/backdrop.js, web/shared/controlbar.js and web/shared/prefs.js (use the shared background, player bar, text scale, accent, lyric font helpers like the other views do).
+Owns: a new web/views/lens/ folder and a new tests/test_lens.mjs. Nothing else, not even to register the view: other tasks are editing the backend, settings window and README at the same time. The lead adds `lens` to the view lists, its `lens_background` setting, and the shared background and player bar when merging. Write those under "Requested changes" in your final message.
+
+Read first: CLAUDE.md, docs/agents/custom-common.md, docs/agents/overnight-common.md, docs/agents/views-common.md, the Kinetic view (web/views/kinetic/) for how a lyric view is built here, web/shared/client.js, web/shared/timing.js, web/shared/prefs.js (text scale and accent colour: use them like the other views do), web/shared/cursor.js and web/shared/framecap.js (use both, like the other views).
+
+Open it in a browser at http://127.0.0.1:8924/views/lens/ (the mock serves every folder under web/views/). The view's background is plain black for now.
 
 ## The idea (from the owner)
 A lyric style related to Kinetic but moving differently: as if the lyrics are seen through a fish-eye lens, the lines roll in. Build an original view on that idea:
@@ -15,6 +19,6 @@ A lyric style related to Kinetic but moving differently: as if the lyrics are se
 - Handles every lyrics status, plain (unsynced) lyrics (a slow roll), instrumental, nothing playing, both screen shapes, reduced motion (no roll: cross-fade between lines), `[` / `]` offset keys.
 
 ## Checks
-Mock on port 8924. Screenshots at 2560x1440 and 1080x1920 through a line change (frames every 50 ms), synced, word-synced, plain, instrumental, nothing playing; look at every frame (smooth roll, nothing clipped, readable). fps headed for 10 s. Pure geometry (angle to y/scale/opacity) tested in tests/test_lens.mjs. Electron: the Lens view can be picked for a monitor in the settings window and the hotkey cycle includes it. All suites pass.
+Mock on port 8924. Screenshots at 2560x1440 and 1080x1920 through a line change (frames every 50 ms), synced, word-synced, plain, instrumental, nothing playing; look at every frame (smooth roll, nothing clipped, readable). fps headed for 10 s. Pure geometry (angle to y/scale/opacity) tested in tests/test_lens.mjs. `node --test tests/test_*.mjs` and `.venv\Scripts\python -m pytest` pass.
 
 Commit: `feat: Lens, a new lyric view where lines roll in as if seen through a fish-eye lens`.
