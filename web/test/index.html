@@ -53,6 +53,7 @@
   dt { color: #8b8b9c; } dd { margin: 0; font-family: ui-monospace, Consolas, monospace; }
   .log { margin-top: 12px; max-height: 220px; overflow-y: auto; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #b8b8c8; }
   .log .seek, .log .pause, .log .play { color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
   button { background: #23232e; color: inherit; border: 1px solid #33333f; border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; font-size: 12px; }
 </style>
 </head>
@@ -73,6 +74,12 @@
   <div class="time"><span id="pos">0:00.0</span> <small>/ <span id="dur">–</span></small></div>
   <div class="bar"><div id="bar"></div></div>
   <div class="state" id="state">–</div>
+  <div class="state">
+    <button id="c-previous" data-action="previous">⏮</button>
+    <button id="c-play_pause" data-action="play_pause">⏯</button>
+    <button id="c-next" data-action="next">⏭</button>
+    <span id="controls">–</span>
+  </div>
 </section>
 
 <section>
@@ -81,6 +88,8 @@
   <h2 style="margin-top:22px">Lyrics</h2>
   <div class="state" id="lyrics">–</div>
   <div class="state">Lyrics offset: <span id="offset">0</span> ms · reduced motion <span id="motion">off</span></div>
+  <div class="state" id="glow">–</div>
+  <div class="state" id="srvstatus">–</div>
   <h2 style="margin-top:22px">Audio</h2>
   <div class="bar"><div id="level"></div></div>
   <div class="state" id="audio">no audio yet</div>
@@ -157,6 +166,28 @@ ag.on("lyrics", () => {
 ag.on("settings", () => {
   $("offset").textContent = ag.lyricsOffsetMs;
   $("motion").textContent = ag.settings && ag.settings.reduced_motion ? "on" : "off";
+  const s = ag.settings || {};
+  $("glow").textContent = "glow_style" in s
+    ? `Glow ${s.glow_enabled ? "on" : "off"} · ${s.glow_style} · ${s.glow_border_px} px · brightness ${s.glow_brightness} · beat sensitivity ${s.glow_beat_sensitivity}`
+    : "–";
+});
+// The server's status message (the client also emits {connected} on this event).
+ag.on("status", (m) => {
+  if (!m || m.type !== "status") return;
+  $("srvstatus").textContent = `Audio ${m.audio} · lyrics ${m.lyrics_status} · backend ${m.version}`;
+});
+
+// Player controls. client.js has no public control() yet, so send it directly.
+const CONTROL_KEYS = ["play_pause", "next", "previous", "seek", "shuffle", "repeat"];
+for (const b of document.querySelectorAll("button[data-action]")) {
+  b.disabled = true;
+  b.addEventListener("click", () => ag._send({ type: "control", action: b.dataset.action }));
+}
+ag.on("playback", (p) => {
+  const c = p.controls || {};
+  for (const a of ["play_pause", "next", "previous"]) $(`c-${a}`).disabled = !c[a];
+  const on = CONTROL_KEYS.filter((a) => c[a]);
+  $("controls").textContent = `controls: ${on.length ? on.join(", ") : "none"} · shuffle ${p.shuffle ?? "–"} · repeat ${p.repeat ?? "–"}`;
 });
 
 let audioFrames = 0, beats = 0, audioSince = performance.now();

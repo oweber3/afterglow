@@ -16,6 +16,11 @@ PROTOCOL_VERSION = 1
 
 LyricsStatus = Literal["loading", "synced", "plain", "instrumental", "not_found"]
 VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "album_art", "off")
+# Client -> server "control" actions; also the keys of playback.controls.
+CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
+REPEAT_MODES = ("none", "track", "list")
+GLOW_STYLES = ("orbit", "pulse")
+AUDIO_STATES = ("on", "off", "unavailable")
 
 
 @dataclass
@@ -68,14 +73,21 @@ def track_msg(track: Track | None) -> dict[str, Any]:
 
 
 def playback_msg(
-    track_id: str | None, playing: bool, position_ms: int, sampled_at_ms: int
+    track_id: str | None, playing: bool, position_ms: int, sampled_at_ms: int,
+    controls: dict[str, bool] | None = None, shuffle: bool | None = None, repeat: str | None = None,
 ) -> dict[str, Any]:
+    """`controls`: which CONTROL_ACTIONS the player supports (all False when
+    None); `shuffle` / `repeat` ("none" | "track" | "list"): its current
+    state, None when unknown."""
     return _msg(
         "playback",
         track_id=track_id,
         playing=playing,
         position_ms=int(position_ms),
         sampled_at_ms=int(sampled_at_ms),
+        controls={a: bool((controls or {}).get(a, False)) for a in CONTROL_ACTIONS},
+        shuffle=None if shuffle is None else bool(shuffle),
+        repeat=repeat if repeat in REPEAT_MODES else None,
     )
 
 
@@ -92,8 +104,32 @@ def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:
     )
 
 
-def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False) -> dict[str, Any]:
-    return _msg("settings", lyrics_offset_ms=int(lyrics_offset_ms), reduced_motion=bool(reduced_motion))
+def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
+                 glow_enabled: bool = True, glow_style: str = "orbit", glow_border_px: int = 6,
+                 glow_brightness: float = 1.0, glow_beat_sensitivity: float = 0.7) -> dict[str, Any]:
+    return _msg(
+        "settings",
+        lyrics_offset_ms=int(lyrics_offset_ms),
+        reduced_motion=bool(reduced_motion),
+        glow_enabled=bool(glow_enabled),
+        glow_style=glow_style,
+        glow_border_px=int(glow_border_px),
+        glow_brightness=float(glow_brightness),
+        glow_beat_sensitivity=float(glow_beat_sensitivity),
+    )
+
+
+def status_msg(source_app: str | None, track_title: str | None, track_artist: str | None,
+               lyrics_status: str, audio: str, version: str) -> dict[str, Any]:
+    """For the settings window. `audio`: "on" | "off" (config) | "unavailable" (failed).
+
+    Carries `connected: true` as well: web/shared/client.js reports its own
+    connection changes as a "status" event shaped {connected}, and this
+    message arrives through the same event, so its listeners stay correct.
+    """
+    return _msg("status", source_app=source_app, track_title=track_title,
+                track_artist=track_artist, lyrics_status=lyrics_status, audio=audio,
+                version=version, connected=True)
 
 
 def audio_msg(level: float, beat: bool) -> dict[str, Any]:

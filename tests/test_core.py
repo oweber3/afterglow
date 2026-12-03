@@ -221,13 +221,26 @@ def test_message_shapes():
     assert P.track_msg(t) == {"v": 1, "type": "track", "track": t.to_dict()}
     assert P.track_msg(None)["track"] is None
     pb = P.playback_msg("abc", True, 1234.6, 99)
+    no_controls = {"play_pause": False, "next": False, "previous": False, "seek": False,
+                   "shuffle": False, "repeat": False}
     assert pb == {"v": 1, "type": "playback", "track_id": "abc", "playing": True,
-                  "position_ms": 1234, "sampled_at_ms": 99}
+                  "position_ms": 1234, "sampled_at_ms": 99,
+                  "controls": no_controls, "shuffle": None, "repeat": None}
+    pb = P.playback_msg("abc", True, 0, 99, {"play_pause": True, "seek": 1}, False, "list")
+    assert pb["controls"] == {**no_controls, "play_pause": True, "seek": True}
+    assert (pb["shuffle"], pb["repeat"]) == (False, "list")
+    assert P.playback_msg("abc", True, 0, 99, repeat="sometimes")["repeat"] is None
     ly = P.lyrics_msg(P.Lyrics("abc", "synced", [P.LyricLine(0, 500, "hi")]))
     assert ly["lines"] == [{"start_ms": 0, "end_ms": 500, "text": "hi"}] and ly["plain"] is None
     assert P.settings_msg(5) == {"v": 1, "type": "settings", "lyrics_offset_ms": 5,
-                                 "reduced_motion": False}
+                                 "reduced_motion": False, "glow_enabled": True,
+                                 "glow_style": "orbit", "glow_border_px": 6,
+                                 "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
     assert P.settings_msg(5, True)["reduced_motion"] is True
+    st = P.status_msg("app", "T", "A", "synced", "on", "0.1.0")
+    assert st == {"v": 1, "type": "status", "source_app": "app", "track_title": "T",
+                  "track_artist": "A", "lyrics_status": "synced", "audio": "on",
+                  "version": "0.1.0", "connected": True}
     assert P.audio_msg(0.12345, 1) == {"v": 1, "type": "audio", "level": 0.123, "beat": True}
 
 
@@ -250,6 +263,69 @@ def test_reduced_motion_and_audio_enabled_defaults(tmp_path):
     path.write_text(json.dumps({"reduced_motion": True, "audio_enabled": False}))
     cfg.reload()
     assert cfg.reduced_motion is True and cfg.audio_enabled is False
+
+
+def test_glow_defaults_and_hand_edits(tmp_path):
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert cfg.settings == {"lyrics_offset_ms": 0, "reduced_motion": False, "glow_enabled": True,
+                            "glow_style": "orbit", "glow_border_px": 6, "glow_brightness": 1.0,
+                            "glow_beat_sensitivity": 0.7}
+    saved = json.loads(path.read_text())
+    assert saved["glow_style"] == "orbit" and saved["glow_border_px"] == 6
+    # Hand edits: numbers out of range are clamped, nonsense falls back to the default.
+    path.write_text(json.dumps({"glow_border_px": 12, "glow_brightness": -1, "glow_beat_sensitivity": "x",
+                                "glow_style": "sparkle", "glow_enabled": 0, "my_note": "keep"}))
+    cfg.reload()
+    assert cfg.settings["glow_border_px"] == 8 and cfg.settings["glow_brightness"] == 0.0
+    assert cfg.settings["glow_beat_sensitivity"] == 0.7 and cfg.settings["glow_style"] == "orbit"
+    assert cfg.settings["glow_enabled"] is False and cfg.data["my_note"] == "keep"
+
+
+def test_validate_setting():
+    from afterglow.config import validate_setting as v
+
+    assert v("lyrics_offset_ms", 99999) == (True, 10_000)
+    assert v("lyrics_offset_ms", -120.4) == (True, -120)
+    for key, bad in (("lyrics_offset_ms", "5"), ("lyrics_offset_ms", True),
+                     ("lyrics_offset_ms", float("nan")), ("reduced_motion", 1),
+                     ("glow_enabled", "yes"), ("all_monitors_enabled", None),
+                     ("glow_style", "sparkle"), ("glow_border_px", 3), ("glow_border_px", 9),
+                     ("glow_border_px", 5.5), ("glow_border_px", "6"), ("glow_brightness", 1.01),
+                     ("glow_brightness", -0.1), ("glow_beat_sensitivity", None), ("host", "0.0.0.0")):
+        assert v(key, bad)[0] is False, (key, bad)
+    assert v("glow_border_px", 4) == (True, 4) and v("glow_border_px", 8.0) == (True, 8)
+    assert v("glow_brightness", 0) == (True, 0.0) and v("glow_beat_sensitivity", 1) == (True, 1.0)
+    assert v("glow_style", "pulse") == (True, "pulse")
+    assert v("glow_enabled", False) == (True, False)
+
+
+def test_apply_settings_validates_per_key_and_saves_atomically(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"my_note": "keep me", "port": 9000, "monitors": {
+        "A": {"name": "Left", "view": "kinetic", "enabled": True},
+        "B": {"name": "Right", "view": "bubbles", "enabled": True}}}))
+    cfg = Config(path)
+    rejected = cfg.apply_settings({
+        "glow_style": "pulse", "glow_border_px": 9, "glow_brightness": 0.5,
+        "reduced_motion": True, "lyrics_offset_ms": 250, "all_monitors_enabled": False,
+        "port": 1234, "who_knows": 1,  # not settable / unknown: ignored, not saved
+        "monitors": {"A": {"view": "neon", "enabled": False}, "B": {"view": "nope", "enabled": "no"},
+                     "ZZZ": {"view": "kinetic"}},
+    })
+    assert sorted(rejected) == ["glow_border_px", "monitors.B.enabled", "monitors.B.view", "monitors.ZZZ"]
+    saved = json.loads(path.read_text())
+    assert saved["glow_style"] == "pulse" and saved["glow_brightness"] == 0.5
+    assert saved["glow_border_px"] == 6  # rejected: unchanged
+    assert saved["reduced_motion"] is True and saved["lyrics_offset_ms"] == 250
+    assert saved["all_monitors_enabled"] is False
+    assert saved["my_note"] == "keep me" and saved["port"] == 9000 and "who_knows" not in saved
+    assert saved["monitors"]["A"] == {"name": "Left", "view": "neon", "enabled": False}
+    assert saved["monitors"]["B"] == {"name": "Right", "view": "bubbles", "enabled": True}
+    assert "ZZZ" not in saved["monitors"]
+    assert not (tmp_path / "config.json.tmp").exists()
+    assert cfg.apply_settings({"monitors": [1]}) == ["monitors"]
+    assert cfg.apply_settings({}) == []
 
 
 # -- server ------------------------------------------------------------------

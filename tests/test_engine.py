@@ -289,7 +289,7 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
     async def go():
         engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
         assert engine.snapshot()[3] == {"v": 1, "type": "settings", "lyrics_offset_ms": 0,
-                                        "reduced_motion": False}
+                                        "reduced_motion": False, **GLOW_DEFAULTS}
         calls = []
         engine.add_config_listener(lambda: calls.append(engine.config.audio_enabled))
         await engine.sync_monitors([])
@@ -305,6 +305,91 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
         assert engine.snapshot()[3]["reduced_motion"] is True
         assert calls and calls[-1] is False  # listeners see the new config
         await engine.set_lyrics_offset(120)  # offset changes keep the flag
-        assert sent[-1] == {"v": 1, "type": "settings", "lyrics_offset_ms": 120, "reduced_motion": True}
+        assert sent[-1] == {"v": 1, "type": "settings", "lyrics_offset_ms": 120, "reduced_motion": True,
+                            **GLOW_DEFAULTS}
+
+    run(go())
+
+
+GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
+                 "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
+
+
+def test_glow_settings_hot_reload(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        await engine.sync_monitors([])
+        data = json.loads(engine.config.path.read_text())
+        data.update(glow_style="pulse", glow_border_px=4, glow_brightness=0.25)
+        engine.config.path.write_text(json.dumps(data))
+        engine._config_mtime = -1
+        await engine.sync_monitors([])
+        s = [m for m in sent if m["type"] == "settings"][-1]
+        assert (s["glow_style"], s["glow_border_px"], s["glow_brightness"]) == ("pulse", 4, 0.25)
+
+    run(go())
+
+
+def test_set_settings_applies_valid_keys_and_broadcasts(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        mon = {"id": "MON1-a", "name": "Desk", "primary": True, "x": 0, "y": 0, "width": 2560,
+               "height": 1440, "rotation": 0, "orientation": "landscape", "scale": 1.0}
+        await engine.sync_monitors([mon])
+        sent.clear()
+        await engine.set_settings({"glow_enabled": False, "glow_beat_sensitivity": 2,
+                                   "lyrics_offset_ms": -300, "nonsense": True,
+                                   "monitors": {"MON1-a": {"view": "ribbon"}}})
+        assert [m["type"] for m in sent] == ["settings", "monitors"]
+        s = sent[0]
+        assert s["glow_enabled"] is False and s["lyrics_offset_ms"] == -300
+        assert s["glow_beat_sensitivity"] == 0.7  # 2 is out of range: rejected, the rest applied
+        assert sent[1]["monitors"][0]["view"] == "ribbon"
+        saved = json.loads(engine.config.path.read_text())
+        assert saved["glow_enabled"] is False and saved["monitors"]["MON1-a"]["view"] == "ribbon"
+        assert "nonsense" not in saved
+        sent.clear()
+        await engine.set_settings("not an object")
+        assert sent == []
+
+    run(go())
+
+
+# -- status --------------------------------------------------------------------
+def test_status_on_connect_and_throttled(tmp_path):
+    from afterglow import __version__
+
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher())
+        first = engine.snapshot()
+        assert [m["type"] for m in first][-1] == "status"
+        assert first[-1] == {"v": 1, "type": "status", "source_app": None, "track_title": None,
+                             "track_artist": None, "lyrics_status": "not_found", "audio": "on",
+                             "version": __version__, "connected": True}
+        t = 10_000_000
+        await engine.maybe_send_status(t)
+        assert [m["type"] for m in sent] == ["status"]
+        await engine.maybe_send_status(t + 2000)  # unchanged: nothing
+        assert len(sent) == 1
+
+        engine.reader.snap = snap()
+        await engine.poll_media()  # new track: title and lyrics status change
+        sent.clear()
+        await engine.maybe_send_status(t + 2100)
+        st = [m for m in sent if m["type"] == "status"]
+        assert st[-1]["track_title"] == "Paper Lanterns" and st[-1]["track_artist"] == "Made Up Band"
+        assert st[-1]["lyrics_status"] == "loading" and st[-1]["source_app"] == "app"
+
+        engine.config.data["audio_enabled"] = False  # changes within a second wait...
+        await engine.maybe_send_status(t + 2500)
+        await engine.maybe_send_status(t + 3000)
+        assert len([m for m in sent if m["type"] == "status"]) == 1
+        await engine.maybe_send_status(t + 3100)  # ...then go out once
+        st = [m for m in sent if m["type"] == "status"]
+        assert len(st) == 2 and st[-1]["audio"] == "off"
+        engine.audio_state = lambda: "unavailable"
+        await engine.maybe_send_status(t + 5000)
+        assert [m for m in sent if m["type"] == "status"][-1]["audio"] == "unavailable"
+        engine._cancel_lyrics()
 
     run(go())

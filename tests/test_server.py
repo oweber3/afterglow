@@ -77,8 +77,8 @@ def test_audio_flows_only_while_clients_are_connected(tmp_path):
         assert audio.starts == 0  # nobody connected: no capture
         with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
             for ws in (a, b):
-                types = [recv(ws)["type"] for _ in range(5)]
-                assert types == ["track", "lyrics", "playback", "settings", "monitors"]
+                types = [recv(ws)["type"] for _ in range(6)]
+                assert types == ["track", "lyrics", "playback", "settings", "monitors", "status"]
             for ws in (a, b):
                 frames = [recv(ws) for _ in range(10)]
                 assert all(f["type"] == "audio" and f["v"] == 1 for f in frames)
@@ -87,7 +87,7 @@ def test_audio_flows_only_while_clients_are_connected(tmp_path):
         assert wait_until(lambda: audio.stops == 1)  # last client gone: stopped
         assert not app.state.audio.running
         with client.websocket_connect("/ws") as c:  # and starts again
-            for _ in range(5):
+            for _ in range(6):
                 recv(c)
             assert recv(c)["type"] == "audio"
             assert audio.starts == 2
@@ -99,7 +99,7 @@ def test_audio_enabled_false_sends_no_audio(tmp_path):
     app, _ = make_app(tmp_path, audio, audio_enabled=False)
     with TestClient(app) as client:
         with client.websocket_connect("/ws") as ws:
-            for _ in range(5):
+            for _ in range(6):
                 recv(ws)
             time.sleep(0.2)
             assert audio.starts == 0
@@ -110,7 +110,7 @@ def test_audio_enabled_hot_reload(tmp_path):
     app, engine = make_app(tmp_path, audio, audio_enabled=True)
     with TestClient(app) as client:
         with client.websocket_connect("/ws") as ws:
-            for _ in range(5):
+            for _ in range(6):
                 recv(ws)
             assert recv(ws)["type"] == "audio"
             engine.config.path.write_text(json.dumps({"audio_enabled": False}))
@@ -125,11 +125,11 @@ def test_capture_failure_never_takes_the_server_down(tmp_path, caplog):
     with caplog.at_level(logging.ERROR, logger="afterglow.server"):
         with TestClient(app) as client:
             with client.websocket_connect("/ws") as ws:
-                for _ in range(5):
+                for _ in range(6):
                     recv(ws)
                 assert wait_until(lambda: app.state.audio.failed)
             with client.websocket_connect("/ws") as ws:  # still serving, no retry storm
-                assert [recv(ws)["type"] for _ in range(5)][0] == "track"
+                assert [recv(ws)["type"] for _ in range(6)][0] == "track"
             assert client.get("/shared/client.js").status_code == 200
     assert audio.starts == 1
     assert len([r for r in caplog.records if "audio capture failed" in r.getMessage()]) == 1
@@ -241,7 +241,7 @@ def test_audio_that_cannot_load_is_skipped_and_the_server_keeps_going(tmp_path, 
         with TestClient(app) as client:
             for _ in range(2):
                 with client.websocket_connect("/ws") as ws:
-                    assert [recv(ws)["type"] for _ in range(5)][-1] == "monitors"
+                    assert [recv(ws)["type"] for _ in range(6)][-1] == "status"
                     assert wait_until(lambda: app.state.audio.failed)
     assert len([r for r in caplog.records if "audio unavailable" in r.getMessage()]) == 1
 
@@ -323,3 +323,24 @@ def test_failed_stream_send_removes_client():
         assert hub.clients == {} and changes == [1, 0]
 
     asyncio.run(go())
+
+
+def test_ws_protocol_ignores_a_client_already_closing_at_shutdown(monkeypatch):
+    from uvicorn.protocols.websockets.websockets_sansio_impl import WebSocketsSansIOProtocol
+    from websockets.exceptions import InvalidState
+
+    from afterglow.server import ws_protocol
+
+    cls = ws_protocol()
+    assert issubclass(cls, WebSocketsSansIOProtocol)
+    calls = []
+
+    def closing(self):
+        calls.append(self)
+        raise InvalidState("connection is closing")
+
+    monkeypatch.setattr(WebSocketsSansIOProtocol, "shutdown", closing)
+    conn = object.__new__(cls)
+    conn.transport = type("T", (), {"closed": False, "close": lambda self: setattr(self, "closed", True)})()
+    conn.shutdown()  # used to abort uvicorn's shutdown half-way
+    assert calls == [conn] and conn.transport.closed

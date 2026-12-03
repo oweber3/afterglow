@@ -15,6 +15,9 @@ from websockets.sync.client import connect
 
 ROOT = Path(__file__).resolve().parent.parent
 FEED = ROOT / "mock" / "feed.py"
+CONTROLS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
+GLOW = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
+        "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 
 
 def free_port() -> int:
@@ -72,10 +75,16 @@ def recv_until(ws, pred, timeout=5):
 
 def test_connect_order_and_shapes(mock):
     with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
-        first = [recv(ws) for _ in range(5)]
-        assert [m["type"] for m in first] == ["track", "lyrics", "playback", "settings", "monitors"]
+        first = [recv(ws) for _ in range(6)]
+        assert [m["type"] for m in first] == ["track", "lyrics", "playback", "settings", "monitors", "status"]
         assert all(m["v"] == 1 for m in first)
-        track, lyrics, playback, settings, monitors = first
+        track, lyrics, playback, settings, monitors, status = first
+        assert playback["controls"] == {a: True for a in CONTROLS}
+        assert playback["shuffle"] is False and playback["repeat"] == "none"
+        assert {k: settings[k] for k in GLOW} == GLOW
+        assert status == {"v": 1, "type": "status", "source_app": "Mock Feed",
+                          "track_title": track["track"]["title"], "track_artist": track["track"]["artist"],
+                          "lyrics_status": "synced", "audio": "on", "version": "mock", "connected": True}
         t = track["track"]
         assert len(t["id"]) == 12 and t["art_url"] == f"/art/{t['id']}.jpg"
         assert len(t["palette"]) == 3 and t["palette"][0] == t["color"]
@@ -226,10 +235,123 @@ def test_control_reduced_motion(mock):
         assert recv_until(ws, lambda m: m["type"] == "settings")["reduced_motion"] is False
 
 
+def test_playback_controls_over_websocket(mock):
+    base = f"http://127.0.0.1:{mock}"
+    httpx.post(f"{base}/mock/control", json={"track": 1, "position_ms": 5000, "playing": True})
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+        for _ in range(6):
+            recv(ws)
+
+        def send(**body):
+            ws.send(json.dumps({"v": 1, "type": "control", **body}))
+
+        def playback(pred):
+            return recv_until(ws, lambda m: m["type"] == "playback" and pred(m))
+
+        send(action="play_pause")
+        assert playback(lambda m: m["playing"] is False)
+        send(action="play_pause")
+        assert playback(lambda m: m["playing"] is True)
+        send(action="seek", position_ms=30_000)
+        assert abs(playback(lambda m: m["position_ms"] >= 30_000)["position_ms"] - 30_000) < 500
+        send(action="play_pause")  # paused, so reaching the end doesn't start the next track
+        assert playback(lambda m: m["playing"] is False)
+        send(action="seek", position_ms=10_000_000)  # clamped to the track
+        assert playback(lambda m: m["position_ms"] >= 69_000)["position_ms"] == 70_000
+        tids = [t["id"] for t in httpx.get(f"{base}/mock/state").json()["tracks"]]
+        send(action="next")
+        assert recv_until(ws, lambda m: m["type"] == "track")["track"]["id"] == tids[2]
+        send(action="previous")
+        assert recv_until(ws, lambda m: m["type"] == "track")["track"]["id"] == tids[1]
+        send(action="shuffle")
+        assert playback(lambda m: m["shuffle"] is True)
+        for want in ("list", "track", "none"):
+            send(action="repeat")
+            assert playback(lambda m, w=want: m["repeat"] == w)
+        send(action="explode")  # unknown: ignored
+        send(action="seek")  # no position: ignored
+
+        # Unsupported buttons: reported false and ignored.
+        r = httpx.post(f"{base}/mock/control", json={"controls": {"next": False, "seek": False}})
+        assert r.status_code == 200 and r.json()["controls"]["next"] is False
+        pb = playback(lambda m: m["controls"]["next"] is False)
+        assert pb["controls"]["seek"] is False and pb["controls"]["play_pause"] is True
+        send(action="next")
+        send(action="seek", position_ms=50_000)
+        send(action="shuffle")  # supported: proves the two above were skipped, in order
+        pb = playback(lambda m: m["shuffle"] is False)
+        assert pb["track_id"] == tids[1] and pb["position_ms"] < 20_000
+        httpx.post(f"{base}/mock/control", json={"controls": {a: True for a in CONTROLS}})
+
+        # Nothing playing: no controls, null state.
+        httpx.post(f"{base}/mock/control", json={"track": None})
+        pb = playback(lambda m: m["track_id"] is None)
+        assert pb["controls"] == {a: False for a in CONTROLS}
+        assert pb["shuffle"] is None and pb["repeat"] is None
+        httpx.post(f"{base}/mock/control", json={"track": 0, "position_ms": 1000, "playing": True})
+
+
+def test_set_settings_and_status(mock):
+    base = f"http://127.0.0.1:{mock}"
+    httpx.post(f"{base}/mock/control", json={"track": 0, "playing": True})
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws, connect(f"ws://127.0.0.1:{mock}/ws") as other:
+        for _ in range(6):
+            recv(ws); recv(other)
+        ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {
+            "glow_style": "pulse", "glow_border_px": 11, "glow_brightness": 0.4, "whatever": 1,
+            "all_monitors_enabled": True,
+            "monitors": {"AUS2489-401af5": {"view": "neon", "enabled": False},
+                         "nope": {"view": "kinetic"}}}}))
+        for client in (ws, other):  # every screen gets the result
+            s = recv_until(client, lambda m: m["type"] == "settings")
+            assert s["glow_style"] == "pulse" and s["glow_brightness"] == 0.4
+            assert s["glow_border_px"] == 6  # out of range: rejected, the rest applied
+            mons = recv_until(client, lambda m: m["type"] == "monitors")["monitors"]
+            portrait = [m for m in mons if m["id"] == "AUS2489-401af5"][0]
+            assert portrait["view"] == "neon" and portrait["enabled"] is False and portrait["active"] is False
+        ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {"all_monitors_enabled": False}}))
+        m = recv_until(ws, lambda m: m["type"] == "monitors")
+        assert m["all_enabled"] is False and not any(x["active"] for x in m["monitors"])
+        # status follows the track, at most once a second
+        httpx.post(f"{base}/mock/control", json={"track": 2})
+        t0 = time.time()
+        st = recv_until(ws, lambda m: m["type"] == "status" and m["track_title"] == "Slow Cartography",
+                        timeout=3)
+        t1 = time.time()
+        assert t1 - t0 < 1.5 and st["lyrics_status"] == "synced"
+        httpx.post(f"{base}/mock/control", json={"lyrics_status": "plain"})
+        httpx.post(f"{base}/mock/control", json={"lyrics_status": "instrumental"})
+        st2 = recv_until(ws, lambda m: m["type"] == "status", timeout=3)
+        assert st2["lyrics_status"] == "instrumental"  # the in-between change was folded in
+        assert time.time() - t1 >= 0.8  # not sooner than a second after the last one
+        # back to defaults for the other tests
+        ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {
+            "glow_style": "orbit", "glow_brightness": 1, "all_monitors_enabled": True,
+            "monitors": {"AUS2489-401af5": {"view": "bubbles", "enabled": True}}}}))
+        recv_until(ws, lambda m: m["type"] == "monitors")
+        httpx.post(f"{base}/mock/control", json={"track": 0, "lyrics_status": "auto"})
+
+
+def test_mock_control_logic_without_server():
+    sys.path.insert(0, str(ROOT / "mock"))
+    import feed
+
+    st = feed.State(track=0, playing=True, position_ms=1000)
+    assert st.control("play_pause") and not st.playing
+    assert st.control("seek", -50) and st.position() == 0
+    assert not st.control("seek", "x") and not st.control("dance")
+    st.controls["repeat"] = False
+    assert not st.control("repeat") and st.repeat == "none"
+    assert st.set_settings({"glow_beat_sensitivity": 0.2, "lyrics_offset_ms": 50_000,
+                            "reduced_motion": "yes", "monitors": "all"}) == ["reduced_motion", "monitors"]
+    assert st.glow["glow_beat_sensitivity"] == 0.2 and st.offset_ms == 10_000
+
+
 def test_control_rejects_bad_input(mock):
     base = f"http://127.0.0.1:{mock}"
     for bad in ({"track": 9}, {"track": "x"}, {"playing": "yes"}, {"lyrics_status": "weird"},
-                {"position_ms": "soon"}, {"reduced_motion": "yes"}, [1, 2]):
+                {"position_ms": "soon"}, {"reduced_motion": "yes"}, [1, 2],
+                {"controls": {"next": "no"}}, {"controls": {"fly": True}}, {"controls": [1]}):
         assert httpx.post(f"{base}/mock/control", json=bad).status_code == 400, bad
     assert httpx.post(f"{base}/mock/control", content="{nope").status_code == 400
 

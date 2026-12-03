@@ -73,7 +73,8 @@ The first command prints how far each report strays from a steady clock and save
 
 - title, artist, album, album art and source app
 - the album color and 3-color palette
-- the lyrics status, lyrics offset and reduced-motion setting
+- the lyrics status, lyrics offset and reduced-motion setting, the glow settings, and the `status` message (audio on/off/unavailable, version)
+- which player controls are available, shuffle and repeat, with play/pause, previous and next buttons
 - the live audio level, frames per second and beats
 - the live position, ticking, with a progress bar
 - a timing debug panel: the raw reported position, how old it is, drift against our clock, and a log of play/pause/seek/adjust events
@@ -91,6 +92,11 @@ Created at the repo root on first run (it is not committed, since it is specific
   "all_monitors_enabled": true,
   "reduced_motion": false,
   "audio_enabled": true,
+  "glow_enabled": true,
+  "glow_style": "orbit",
+  "glow_border_px": 6,
+  "glow_brightness": 1.0,
+  "glow_beat_sensitivity": 0.7,
   "monitors": {
     "ACR1202-2e552a": { "name": "XV275U F5",    "view": "kinetic",   "enabled": true },
     "GSM5CE4-863495": { "name": "LG ULTRAGEAR", "view": "album_art", "enabled": true },
@@ -106,14 +112,27 @@ Created at the repo root on first run (it is not committed, since it is specific
 | `all_monitors_enabled` | Master on/off for every monitor. |
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
+| `glow_enabled` | Glow overlay on/off. Default `true`. |
+| `glow_style` | `orbit` (light travelling round the border) or `pulse`. Default `orbit`. |
+| `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
+| `glow_brightness` | 0 to 1. Default `1`. |
+| `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
 | `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
+
+A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
 
 A monitor shows Afterglow only when `all_monitors_enabled` is true, its `enabled` is true, and its `view` is not `off`.
 
 Monitors are detected automatically every 3 seconds. A monitor seen for the first time is added with a default view: the main monitor gets `kinetic`, a portrait monitor gets `bubbles`, and any other gets `album_art`. A monitor's ID comes from its EDID maker and product code plus its connection path, so it stays the same across reboots and when other monitors are plugged in or out. Entries for unplugged monitors are kept, so their settings come back when they are reconnected.
 
 Album art is cached in `%LOCALAPPDATA%\Afterglow\cache\art` and lyrics in `%LOCALAPPDATA%\Afterglow\cache\lyrics` (outside the repo). A "not found" answer is remembered for 24 hours; a failed lookup (no network) is not remembered.
+
+## Troubleshooting
+
+### Glow doesn't react to music?
+
+Afterglow listens to the Windows default output device. Music routed to another device, muted in the volume mixer, or played in exclusive mode is not heard.
 
 ## Message format v1
 
@@ -127,7 +146,7 @@ All messages are JSON objects with `"v": 1` and a `"type"`. Times are in millise
 
 **Compatibility rule:** later versions may add message types and fields. Existing types and fields are never renamed or removed. Clients must ignore types and fields they don't know.
 
-When a client connects it immediately receives, in order: `track`, `lyrics`, `playback`, `settings`, `monitors`. After that, `audio` about 30 times a second (unless turned off), and the other types as things change.
+When a client connects it immediately receives, in order: `track`, `lyrics`, `playback`, `settings`, `monitors`, `status` (`status` added later, so older clients may stop counting at `monitors`). After that, `audio` about 30 times a second (unless turned off), and the other types as things change.
 
 ### `track` (server → client)
 
@@ -163,8 +182,14 @@ Sent on play, pause, seek and song change, plus a heartbeat every 2 s.
 
 ```json
 { "v": 1, "type": "playback", "track_id": "a1b2c3d4e5f6",
-  "playing": true, "position_ms": 83412, "sampled_at_ms": 1764700000123 }
+  "playing": true, "position_ms": 83412, "sampled_at_ms": 1764700000123,
+  "controls": { "play_pause": true, "next": true, "previous": true,
+                "seek": false, "shuffle": false, "repeat": false },
+  "shuffle": null, "repeat": null }
 ```
+
+- `controls` (added): which `control` actions the player accepts right now, as the player reports them. All `false` when nothing is playing. Apple Music for Windows reports some as unsupported (seen: `seek`, `shuffle`, `repeat`), so hide or disable those buttons.
+- `shuffle` (added): `true` / `false`, or `null` if the player doesn't say. `repeat` (added): `none`, `track`, `list`, or `null`. Both `null` when nothing is playing. A change of `controls`, `shuffle` or `repeat` is sent at once.
 
 Live position:
 
@@ -204,11 +229,30 @@ Sent once per song (and again when its status changes, e.g. `loading` → `synce
 Sent on connect and whenever a setting changes (including hand edits of `config.json`, picked up within a few seconds).
 
 ```json
-{ "v": 1, "type": "settings", "lyrics_offset_ms": 0, "reduced_motion": false }
+{ "v": 1, "type": "settings", "lyrics_offset_ms": 0, "reduced_motion": false,
+  "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
+  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7 }
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`).
 - `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
+- `glow_enabled`, `glow_style` (`orbit` | `pulse`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
+
+### `status` (server → client)
+
+(added) A summary for the settings window. Sent on connect (after `monitors`) and whenever it changes, at most once a second (changes in between are folded into the next one).
+
+```json
+{ "v": 1, "type": "status", "source_app": "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App",
+  "track_title": "Song", "track_artist": "Artist", "lyrics_status": "synced",
+  "audio": "on", "version": "0.1.0", "connected": true }
+```
+
+- `source_app`, `track_title`, `track_artist`: `null` when nothing is playing.
+- `lyrics_status`: as in `lyrics`.
+- `audio`: `on`, `off` (`audio_enabled` is `false`) or `unavailable` (capture failed or the audio library could not load).
+- `version`: the backend's version.
+- `connected` is always `true`. `web/shared/client.js` reports its own connection changes as a `status` event shaped `{connected}`, and this message arrives through the same event; the field keeps listeners that only read `connected` correct. To tell the two apart, check `msg.type === "status"`.
 
 ### `monitors` (server → client)
 
@@ -236,7 +280,6 @@ Raw timing data for the test page, sent on each new position report from the pla
 - `drift_ms`: how far our position is outside the window this report allows (0 = consistent).
 - `seek_threshold_ms`: the tolerance from [Timing](#timing).
 - `event`: `""`, `play`, `pause`, `seek` (the estimate moved more than 400 ms), or `adjust` (a smaller correction, pushed right away). In the first 10 s after a resume, a bigger re-centre is also `adjust` when the report is within 1.5 s of our estimate: that is the clock settling on when audio really restarted, not a seek.
-
 ```json
 { "v": 1, "type": "debug", "source_app": "...", "playing": true,
   "reported_pos_ms": 83000, "reported_age_ms": 412, "reported_live_ms": 83412,
@@ -256,6 +299,18 @@ Changes the shared lyrics offset for every screen and saves it to `config.json`.
 ```
 Opt-in streams. The only topic is `debug`.
 
+```json
+{ "v": 1, "type": "control", "action": "seek", "position_ms": 61000 }
+```
+(added) Controls the player: `action` is `play_pause`, `next`, `previous`, `seek`, `shuffle` (turns shuffle on/off) or `repeat` (cycles none → list → track → none). `position_ms` is only for `seek`; it is clamped to the song (0 to `duration_ms`). Unknown actions, a seek without a number, and anything the player refuses are ignored (no error is sent back). The resulting play/pause/seek arrives as a fresh `playback` message within a fraction of a second; check `playback.controls` to see which buttons to show.
+
+```json
+{ "v": 1, "type": "set_settings",
+  "settings": { "glow_style": "pulse", "glow_border_px": 5,
+                "monitors": { "AUS2489-401af5": { "view": "neon", "enabled": true } } } }
+```
+(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working.
+
 ### `audio` (server → client)
 
 ```json
@@ -268,7 +323,6 @@ About 30 per second, from system audio loopback (whatever plays on the default o
 - `beat`: `true` on the frame where a low-end (kick/bass) onset is detected; at most one every 250 ms.
 - Capture runs only while at least one client is connected, and not at all when `audio_enabled` is `false` in `config.json`. If capture fails, the backend logs it once and carries on without audio.
 - Frames are not queued: a client that can't keep up skips frames instead of falling behind.
-- Known issue: when the desktop app starts the backend, audio is currently off (logged as "audio unavailable"). The app's process guard keeps a blocking read on the backend's stdin, which makes loading the audio library hang on Windows, so the backend skips it. `.\run.ps1` is not affected.
 
 ### HTTP
 

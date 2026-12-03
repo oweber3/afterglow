@@ -112,6 +112,34 @@ async def load_audio_stream(timeout_s: float = AUDIO_LOAD_TIMEOUT_S) -> AudioStr
         raise AudioUnavailable(f"loading the audio module took over {timeout_s:.0f} s") from None
 
 
+def ws_protocol() -> Any:
+    """uvicorn's WebSocket protocol, fixed for a shutdown race.
+
+    When the server stops (Ctrl+C, or the desktop app quitting) uvicorn
+    sends every open WebSocket a close frame. A client that started closing
+    a moment earlier (a view window closing with the app) makes that raise
+    InvalidState, which aborts uvicorn's shutdown half-way: the remaining
+    connections are then cancelled and logged as "Exception in ASGI
+    application" / CancelledError. Such a connection is already closing, so
+    the error is ignored. Falls back to uvicorn's default ("auto") if its
+    internals differ from what this expects.
+    """
+    try:
+        from uvicorn.protocols.websockets.websockets_sansio_impl import WebSocketsSansIOProtocol
+        from websockets.exceptions import InvalidState
+    except ImportError:
+        return "auto"
+
+    class Protocol(WebSocketsSansIOProtocol):  # type: ignore[misc, valid-type]
+        def shutdown(self) -> None:
+            try:
+                super().shutdown()
+            except InvalidState:
+                self.transport.close()  # the client was already closing it
+
+    return Protocol
+
+
 def _dumps(msg: dict[str, Any]) -> str:
     return json.dumps(msg, separators=(",", ":"))
 
@@ -257,6 +285,13 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     hub.on_clients_changed(pump.update)
     engine.add_config_listener(pump.update)
 
+    def audio_state() -> str:
+        if not engine.config.audio_enabled:
+            return "off"
+        return "unavailable" if pump.failed else "on"
+
+    engine.audio_state = audio_state
+
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
@@ -332,7 +367,13 @@ async def handle_client_message(engine: Engine, hub: Hub, ws: WebSocket, raw: st
         kind = msg.get("type")
     except (ValueError, AttributeError):
         return
-    if kind == "set_offset":
+    if kind == "control":
+        # Runs in the background: this client's next message isn't held up
+        # by a slow player, and the polling loop never waits on it.
+        engine.request_control(msg.get("action"), msg.get("position_ms"))
+    elif kind == "set_settings":
+        await engine.set_settings(msg.get("settings"))
+    elif kind == "set_offset":
         try:
             value = int(msg["lyrics_offset_ms"])
         except (KeyError, TypeError, ValueError):

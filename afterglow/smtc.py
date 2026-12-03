@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from winrt.windows.media.control import (
@@ -14,10 +14,24 @@ from winrt.windows.media.control import (
 )
 from winrt.windows.storage.streams import Buffer, InputStreamOptions
 
+from .protocol import CONTROL_ACTIONS
+
 log = logging.getLogger(__name__)
 
 APPLE_MUSIC_MARKER = "applemusic"
 MAX_ART_BYTES = 20 * 1024 * 1024
+
+# Windows.Media.MediaPlaybackAutoRepeatMode values. Plain ints work, so the
+# winrt-Windows.Media package that holds the enum isn't needed.
+REPEAT_NONE, REPEAT_TRACK, REPEAT_LIST = 0, 1, 2
+REPEAT_NAMES = {REPEAT_NONE: "none", REPEAT_TRACK: "track", REPEAT_LIST: "list"}
+# The repeat control cycles none -> list -> track -> none.
+REPEAT_NEXT = {REPEAT_NONE: REPEAT_LIST, REPEAT_LIST: REPEAT_TRACK, REPEAT_TRACK: REPEAT_NONE}
+TICKS_PER_MS = 10_000  # WinRT TimeSpan: 100 ns ticks
+
+
+def no_controls() -> dict[str, bool]:
+    return {a: False for a in CONTROL_ACTIONS}
 
 
 @dataclass
@@ -31,6 +45,54 @@ class MediaSnapshot:
     updated_at_ms: int  # wall-clock ms when the session last reported position
     playing: bool
     thumbnail: Any  # IRandomAccessStreamReference or None
+    # What the session supports, and its shuffle/repeat state (None = not reported).
+    controls: dict[str, bool] = field(default_factory=no_controls)
+    shuffle: bool | None = None
+    repeat: str | None = None  # "none" | "track" | "list"
+
+
+def _repeat_value(mode: Any) -> int | None:
+    if mode is None:
+        return None
+    try:
+        return int(mode)
+    except (TypeError, ValueError):
+        return None
+
+
+def read_controls(info: Any) -> tuple[dict[str, bool], bool | None, str | None]:
+    """(controls, shuffle, repeat) from a session's playback info."""
+    if info is None:
+        return no_controls(), None, None
+    c = info.controls
+    controls = no_controls()
+    if c is not None:
+        controls = {
+            "play_pause": bool(c.is_play_pause_toggle_enabled),
+            "next": bool(c.is_next_enabled),
+            "previous": bool(c.is_previous_enabled),
+            "seek": bool(c.is_playback_position_enabled),
+            "shuffle": bool(c.is_shuffle_enabled),
+            "repeat": bool(c.is_repeat_enabled),
+        }
+    shuffle = _optional(lambda: info.is_shuffle_active)
+    repeat = _repeat_value(_optional(lambda: info.auto_repeat_mode))
+    return (controls, None if shuffle is None else bool(shuffle),
+            None if repeat is None else REPEAT_NAMES.get(repeat))
+
+
+def _optional(read: Any) -> Any:
+    """An optional playback-info field, or None if reading it fails.
+
+    auto_repeat_mode's type lives in Windows.Media, a winrt package this
+    project doesn't install: a player that reports a repeat mode could make
+    the read raise. That must never break reading the track.
+    """
+    try:
+        return read()
+    except Exception as e:
+        log.debug("playback info field unreadable: %r", e)
+        return None
 
 
 def _ms(td: Any) -> int:
@@ -78,6 +140,7 @@ class MediaReader:
         info = session.get_playback_info()
         if props is None or not (props.title or "").strip():
             return None
+        controls, shuffle, repeat = read_controls(info)
         duration = _ms(timeline.end_time) - _ms(timeline.start_time)
         position = max(0, _ms(timeline.position))
         app = session.source_app_user_model_id or ""
@@ -96,7 +159,43 @@ class MediaReader:
             updated_at_ms=updated_at,
             playing=info is not None and info.playback_status == Status.PLAYING,
             thumbnail=props.thumbnail,
+            controls=controls,
+            shuffle=shuffle,
+            repeat=repeat,
         )
+
+    async def control(self, action: str, position_ms: int | None = None) -> bool:
+        """Ask the current session to do `action` (one of CONTROL_ACTIONS).
+
+        `position_ms` is the seek target (the caller clamps it to the track).
+        True if the session accepted. Unknown actions, no session, and calls
+        the player refuses are False; WinRT errors propagate to the caller.
+        """
+        if action not in CONTROL_ACTIONS or (action == "seek" and position_ms is None):
+            return False
+        if self._mgr is None:
+            await self.start()
+        session = self._pick_session()
+        if session is None:
+            return False
+        if action == "play_pause":
+            op = session.try_toggle_play_pause_async()
+        elif action == "next":
+            op = session.try_skip_next_async()
+        elif action == "previous":
+            op = session.try_skip_previous_async()
+        elif action == "seek":
+            assert position_ms is not None
+            op = session.try_change_playback_position_async(max(0, int(position_ms)) * TICKS_PER_MS)
+        elif action == "shuffle":
+            info = session.get_playback_info()
+            active = _optional(lambda: info.is_shuffle_active) if info is not None else None
+            op = session.try_change_shuffle_active_async(not bool(active))
+        else:  # repeat
+            info = session.get_playback_info()
+            mode = _repeat_value(_optional(lambda: info.auto_repeat_mode)) if info is not None else None
+            op = session.try_change_auto_repeat_mode_async(REPEAT_NEXT.get(mode or REPEAT_NONE, REPEAT_NONE))
+        return bool(await op)
 
     @staticmethod
     async def read_thumbnail(thumbnail: Any) -> bytes | None:
