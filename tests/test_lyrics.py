@@ -5,8 +5,10 @@ import asyncio
 import json
 import os
 import time
+from pathlib import Path
 
 import httpx
+import yaml
 
 from afterglow import lyrics
 from afterglow.lyrics import (
@@ -147,15 +149,18 @@ def test_get_hit_synced(tmp_path):
     fake = FakeLrclib(get=record())
     res = run_fetch(fake, tmp_path)
     assert res.status == STATUS_SYNCED
-    assert res.plain is None
+    assert res.plain is None and res.word_synced is False and res.source == "lrclib"
     assert res.lines[0] == {"start_ms": 12340, "end_ms": 15800, "text": "First made-up line"}
     assert res.lines[-1]["end_ms"] == 215000
-    assert fake.paths == ["/api/get"]
+    # line-synced from /api/get: /api/search is checked for word sync once
+    assert fake.paths == ["/api/get", "/api/search"]
     req = fake.requests[0]
     assert req.headers["user-agent"] == "Afterglow"
     q = dict(req.url.params)
     assert q == {"track_name": "Paper Lanterns", "artist_name": "Made Up Band",
                  "album_name": "Imaginary", "duration": "215"}
+    assert dict(fake.requests[1].url.params) == {"track_name": "Paper Lanterns",
+                                                  "artist_name": "Made Up Band"}
 
 
 def test_message_shape(tmp_path):
@@ -163,8 +168,11 @@ def test_message_shape(tmp_path):
     msg = res.to_message("abc123abc123")
     assert msg["v"] == 1 and msg["type"] == "lyrics" and msg["track_id"] == "abc123abc123"
     assert msg["status"] == "synced" and msg["plain"] is None
+    assert msg["word_synced"] is False and msg["source"] == "lrclib"
     assert set(msg["lines"][0]) == {"start_ms", "end_ms", "text"}
     json.dumps(msg)
+    nf = lyrics.LyricsResult().to_message("t")
+    assert "word_synced" not in nf and "source" not in nf
 
 
 def test_plain_only(tmp_path):
@@ -208,13 +216,29 @@ def test_404_falls_back_to_search_best_match(tmp_path):
     assert fake.paths == ["/api/get", "/api/search"]
 
 
-def test_search_prefers_synced_over_plain_even_if_plain_duration_matches(tmp_path):
+def test_search_rejects_synced_more_than_2s_off(tmp_path):
     hits = [
         record(id=1, duration=215, syncedLyrics=None, plainLyrics="plain exact"),
-        record(id=2, duration=240, syncedLyrics="[00:01.00]synced far"),
+        record(id=2, duration=218, syncedLyrics="[00:01.00]synced 3 s off"),
     ]
     res = run_fetch(FakeLrclib(search=hits), tmp_path)
-    assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "synced far"
+    assert res.status == STATUS_PLAIN and res.plain == "plain exact"
+
+
+def test_search_prefers_synced_over_plain_when_both_match(tmp_path):
+    hits = [
+        record(id=1, duration=215, syncedLyrics=None, plainLyrics="plain exact"),
+        record(id=2, duration=217, syncedLyrics="[00:01.00]synced near"),
+    ]
+    res = run_fetch(FakeLrclib(search=hits), tmp_path)
+    assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "synced near"
+
+
+def test_get_record_for_another_song_is_not_used(tmp_path):
+    fake = FakeLrclib(get=record(trackName="Some Other Song", artistName="Someone Else"))
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_NOT_FOUND
+    assert fake.paths == ["/api/get", "/api/search", "/api/search"]
 
 
 def test_search_similarity_breaks_ties(tmp_path):
@@ -306,7 +330,7 @@ def test_empty_title_is_not_found_without_requests(tmp_path):
 def test_cache_hit_skips_network(tmp_path):
     fake = FakeLrclib(get=record())
     first = run_fetch(fake, tmp_path)
-    assert len(fake.requests) == 1
+    assert fake.requests
     second_fake = FakeLrclib(fail=httpx.ConnectError("offline"))
     second = run_fetch(second_fake, tmp_path)
     assert second_fake.requests == []
@@ -342,9 +366,10 @@ def test_cache_key_is_normalized_and_ignores_title_noise(tmp_path):
 
 
 def test_cache_stores_plain_and_instrumental(tmp_path):
-    run_fetch(FakeLrclib(get=record(syncedLyrics=None, plainLyrics="abc")), tmp_path,
-              title="Song P", artist="Art")
-    run_fetch(FakeLrclib(get=record(instrumental=True)), tmp_path, title="Song I", artist="Art")
+    run_fetch(FakeLrclib(get=record(syncedLyrics=None, plainLyrics="abc", trackName="Song P",
+                                    artistName="Art")), tmp_path, title="Song P", artist="Art")
+    run_fetch(FakeLrclib(get=record(instrumental=True, trackName="Song I", artistName="Art")),
+              tmp_path, title="Song I", artist="Art")
     offline = FakeLrclib(fail=httpx.ConnectError("offline"))
     assert run_fetch(offline, tmp_path, title="Song P", artist="Art").plain == "abc"
     assert run_fetch(offline, tmp_path, title="Song I", artist="Art").status == STATUS_INSTRUMENTAL
@@ -367,7 +392,7 @@ def test_not_found_cached_for_24h_only(tmp_path):
     # now it is looked up again, and can be found
     found = FakeLrclib(get=record())
     assert run_fetch(found, tmp_path).status == STATUS_SYNCED
-    assert len(found.requests) == 1
+    assert found.paths == ["/api/get", "/api/search"]
 
 
 def test_corrupt_cache_file_is_ignored(tmp_path):
@@ -376,7 +401,7 @@ def test_corrupt_cache_file_is_ignored(tmp_path):
     path.write_text("{not json", encoding="utf-8")
     fake = FakeLrclib(get=record())
     assert run_fetch(fake, tmp_path).status == STATUS_SYNCED
-    assert len(fake.requests) == 1
+    assert fake.paths == ["/api/get", "/api/search"]
 
 
 def test_default_cache_dir_uses_localappdata(monkeypatch, tmp_path):
@@ -397,3 +422,403 @@ def test_tests_do_not_touch_real_cache(tmp_path, monkeypatch):
     run_fetch(FakeLrclib(get=record()), tmp_path)
     after = sorted(os.listdir(real)) if real.exists() else None
     assert before == after
+
+
+# ================================================================ word sync
+# Made-up lyrics only. A lyricsfile as LRCLIB serves it: word texts keep their
+# trailing space, words have a start only.
+
+def wline(text, start, end, starts, tokens=None):
+    tokens = tokens or [w + " " for w in text.split()]
+    tokens[-1] = tokens[-1].rstrip()
+    assert len(tokens) == len(starts)
+    return {"text": text, "start_ms": start, "end_ms": end,
+            "words": [{"text": t, "start_ms": s} for t, s in zip(tokens, starts)]}
+
+
+def lyricsfile(lines, **meta):
+    return yaml.safe_dump({"version": "1.0",
+                           "metadata": {"title": "Paper Lanterns", "artist": "Made Up Band",
+                                        "duration_ms": 215000, "instrumental": False, **meta},
+                           "lines": lines, "plain": "unused"}, sort_keys=False)
+
+
+WORD_LINES = [
+    wline("Lanterns drift on silver water", 12000, 14500, [12030, 12600, 13100, 13300, 13900]),
+    wline("Hold the flame", 15000, 16200, [15000, 15400, 15700]),
+    # 16.2 s -> 24 s is a long silence: a gap line goes in between
+    wline("Morning finds us", 24000, 26000, [24000, 24500, 25100]),
+]
+
+
+def word_record(lines=WORD_LINES, **kw):
+    return record(hasWordSync=True, lyricsfile=lyricsfile(lines), **kw)
+
+
+def test_parse_lyricsfile_good():
+    lines = lyrics.parse_lyricsfile(lyricsfile(WORD_LINES), 215000)
+    texts = [l["text"] for l in lines]
+    assert texts == ["Lanterns drift on silver water", "Hold the flame", "",
+                     "Morning finds us", ""]
+    first = lines[0]
+    assert first["start_ms"] == 12000 and first["end_ms"] == 15000  # end = next start
+    assert first["sung_end_ms"] == 14500
+    assert first["words"][0] == {"text": "Lanterns", "start_ms": 12030, "end_ms": 12600}
+    assert first["words"][-1] == {"text": "water", "start_ms": 13900, "end_ms": 14500}
+    assert [w["text"] for w in first["words"]] == ["Lanterns", "drift", "on", "silver", "water"]
+    for line in lines:
+        for a, b in zip(line.get("words", []), line.get("words", [])[1:]):
+            assert a["end_ms"] == b["start_ms"]
+    gap = lines[2]
+    assert gap == {"start_ms": 16200 + lyrics.GAP_HOLD_MS, "end_ms": 24000, "text": ""}
+    assert lines[1]["end_ms"] == gap["start_ms"]
+    # long outro: trailing gap; the last line ends at the song's end
+    assert lines[-1]["start_ms"] == 26000 + lyrics.GAP_HOLD_MS and lines[-1]["end_ms"] == 215000
+    for a, b in zip(lines, lines[1:]):
+        assert a["end_ms"] == b["start_ms"]
+
+
+def test_parse_lyricsfile_short_silence_has_no_gap():
+    lines = lyrics.parse_lyricsfile(lyricsfile(WORD_LINES[:2]), 17000)
+    assert [l["text"] for l in lines] == ["Lanterns drift on silver water", "Hold the flame"]
+    assert lines[-1]["end_ms"] == 17000
+
+
+def test_parse_lyricsfile_line_without_words_keeps_timing():
+    bad = dict(WORD_LINES[1])
+    del bad["words"]
+    lines = lyrics.parse_lyricsfile(lyricsfile([WORD_LINES[0], bad, WORD_LINES[2]]), 215000)
+    hold = lines[1]
+    assert hold["text"] == "Hold the flame" and "words" not in hold
+    assert hold["sung_end_ms"] == 16200
+    assert "words" in lines[0] and "words" in lines[3]
+
+
+def test_parse_lyricsfile_words_out_of_order_or_outside_drop_that_line_only():
+    disordered = wline("Hold the flame", 15000, 16200, [15000, 15700, 15400])
+    early = wline("Hold the flame", 15000, 16200, [14900, 15400, 15700])
+    late = wline("Hold the flame", 15000, 16200, [15000, 15400, 16300])
+    for bad in (disordered, early, late):
+        lines = lyrics.parse_lyricsfile(lyricsfile([WORD_LINES[0], bad]), 20000)
+        assert "words" in lines[0] and "words" not in lines[1]
+
+
+def test_parse_lyricsfile_words_must_join_to_the_line():
+    wrong = wline("Hold the flame", 15000, 16200, [15000, 15400, 15700],
+                  tokens=["Hold ", "a ", "flame"])
+    lines = lyrics.parse_lyricsfile(lyricsfile([WORD_LINES[0], wrong]), 20000)
+    assert "words" not in lines[1]
+
+
+def test_parse_lyricsfile_tokens_that_differ_from_a_space_split():
+    # 3 server words where a space split gives 2
+    odd = wline("Don't-stop, now", 15000, 16200, [15000, 15300, 15800],
+                tokens=["Don't-", "stop, ", "now"])
+    lines = lyrics.parse_lyricsfile(lyricsfile([odd]), 20000)
+    assert [w["text"] for w in lines[0]["words"]] == ["Don't-", "stop,", "now"]
+    assert len(lines[0]["text"].split()) == 2
+
+
+def test_parse_lyricsfile_bad_input_is_none():
+    good = lyricsfile(WORD_LINES)
+    no_words = [{k: v for k, v in l.items() if k != "words"} for l in WORD_LINES]
+    for bad in (None, "", 42, "lines: [unclosed", ": : :\n\t- x", "just a string",
+                yaml.safe_dump({"lines": "nope"}), yaml.safe_dump({"lines": []}),
+                yaml.safe_dump({"lines": [{"text": "x"}]}),             # no start
+                yaml.safe_dump({"lines": [{"text": 5, "start_ms": 0}]}),
+                yaml.safe_dump({"lines": [{"text": "x", "start_ms": True}]}),
+                lyricsfile(no_words),                                   # nothing word-timed
+                "!!python/object/apply:os.system ['echo hi']",          # unsafe tag
+                good[: len(good) // 3] + "\n  - [[[\n"):
+        assert lyrics.parse_lyricsfile(bad, 215000) is None, bad
+
+
+def test_parse_enhanced_lrc():
+    lrc = ("[00:10.00]<00:10.00>Paper <00:10.50>moon <00:11.20>rising <00:12.00>\n"
+           "[00:15.00]no tags on this made-up line\n"
+           "[00:20.00][00:30.00]<00:20.00>Echo <00:20.40>again\n")
+    lines = lyrics.parse_enhanced_lrc(lrc, 40000)
+    assert lines[0]["text"] == "Paper moon rising" and lines[0]["sung_end_ms"] == 12000
+    assert lines[0]["words"] == [{"text": "Paper", "start_ms": 10000, "end_ms": 10500},
+                                 {"text": "moon", "start_ms": 10500, "end_ms": 11200},
+                                 {"text": "rising", "start_ms": 11200, "end_ms": 12000}]
+    assert "words" not in lines[1] and lines[1]["end_ms"] == 20000
+    # no closing tag: the last word runs to the line's end; repeats are shifted
+    assert lines[2]["words"][-1] == {"text": "again", "start_ms": 20400, "end_ms": 30000}
+    assert [w["start_ms"] for w in lines[3]["words"]] == [30000, 30400]
+    assert lines[3]["end_ms"] == 40000
+    assert lyrics.parse_enhanced_lrc("[00:01.00]no tags", 5000) is None
+    # the line parser still strips the tags
+    assert lyrics.parse_lrc(lrc, 40000)[0] == {"start_ms": 10000, "end_ms": 15000,
+                                                "text": "Paper moon rising"}
+
+
+# ----------------------------------------------------------------- matching
+
+def test_score_candidate():
+    from afterglow.lyrics import MATCH_THRESHOLD, TrackQuery, score_candidate
+    wanted = TrackQuery("Paper Lanterns (feat. Guest)", "Made Up Band", "Imaginary", 215000)
+    exact = TrackQuery("Paper Lanterns", "Made Up Band", "Imaginary", 215000)
+    assert score_candidate(wanted, exact) > 0.95
+    other_album = TrackQuery("Paper Lanterns", "Made Up Band", "Greatest Hits", 215000)
+    off_1s = TrackQuery("Paper Lanterns", "Made Up Band", "Imaginary", 216000)
+    assert MATCH_THRESHOLD <= score_candidate(wanted, other_album) < score_candidate(wanted, exact)
+    assert MATCH_THRESHOLD <= score_candidate(wanted, off_1s) < score_candidate(wanted, exact)
+    assert score_candidate(wanted, TrackQuery("Paper Lanterns", "Made Up Band", "", 217000)) > 0
+    # hard rejections
+    assert score_candidate(wanted, TrackQuery("Paper Lanterns", "Made Up Band", "", 217001)) == 0
+    assert score_candidate(wanted, TrackQuery("Paper Lanterns", "Made Up Band", "", None)) == 0
+    assert score_candidate(wanted, TrackQuery("Glass Rivers", "Made Up Band", "", 215000)) == 0
+    assert score_candidate(wanted, TrackQuery("Paper Lanterns", "Nobody Else", "", 215000)) == 0
+    # duration unknown on the player side: not a requirement
+    loose = TrackQuery("Paper Lanterns", "Made Up Band")
+    assert score_candidate(loose, TrackQuery("Paper Lanterns", "Made Up Band", "", 300000)) \
+        >= MATCH_THRESHOLD
+
+
+# --------------------------------------------------------- preference order
+
+def test_get_word_synced_is_used_without_search(tmp_path):
+    fake = FakeLrclib(get=word_record())
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED and res.word_synced and res.source == "lrclib"
+    assert res.score > 0.9
+    assert fake.paths == ["/api/get"]
+    msg = res.to_message("t")
+    assert msg["word_synced"] is True
+    assert msg["lines"][0]["words"][0]["text"] == "Lanterns"
+    assert "words" not in msg["lines"][2]  # gap line
+    json.dumps(msg)
+
+
+def test_get_line_synced_upgrades_to_matching_word_synced_search_hit(tmp_path):
+    hits = [record(id=7), word_record(id=8, duration=216)]
+    fake = FakeLrclib(get=record(id=7), search=hits)
+    res = run_fetch(fake, tmp_path)
+    assert res.word_synced and res.lines[0]["text"] == "Lanterns drift on silver water"
+    assert fake.paths == ["/api/get", "/api/search"]
+
+
+def test_word_synced_hit_must_match_duration(tmp_path):
+    hits = [word_record(id=8, duration=225)]  # 10 s off: another version
+    res = run_fetch(FakeLrclib(get=record(id=7), search=hits), tmp_path)
+    assert res.status == STATUS_SYNCED and not res.word_synced
+    assert res.lines[0]["text"] == "First made-up line"
+
+
+def test_word_synced_hit_must_match_song(tmp_path):
+    hits = [word_record(id=8, trackName="Different Song", artistName="Other Band")]
+    res = run_fetch(FakeLrclib(get=record(id=7), search=hits), tmp_path)
+    assert not res.word_synced
+
+
+def test_plain_from_get_upgrades_to_synced_hit(tmp_path):
+    fake = FakeLrclib(get=record(syncedLyrics=None, plainLyrics="plain words"),
+                      search=[record(id=9)])
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "First made-up line"
+
+
+def test_order_lyricsfile_then_enhanced_then_line(tmp_path):
+    enhanced = record(id=2, syncedLyrics="[00:01.00]<00:01.00>Glowing <00:01.50>made-up "
+                                         "<00:02.20>words <00:03.00>")
+    line = record(id=3, syncedLyrics="[00:01.00]Glowing made-up words")
+    word = word_record(id=4)
+    res = run_fetch(FakeLrclib(search=[line, enhanced, word]), tmp_path / "a")
+    assert res.word_synced and res.lines[0]["text"] == "Lanterns drift on silver water"
+    res = run_fetch(FakeLrclib(search=[line, enhanced]), tmp_path / "b")
+    assert res.word_synced and res.lines[0]["words"][1]["text"] == "made-up"
+    assert res.lines[0]["sung_end_ms"] == 3000
+    res = run_fetch(FakeLrclib(search=[line]), tmp_path / "c")
+    assert res.status == STATUS_SYNCED and not res.word_synced
+    assert "words" not in res.lines[0]
+
+
+def test_bad_lyricsfile_falls_back_to_synced_lyrics(tmp_path):
+    fake = FakeLrclib(get=record(hasWordSync=True, lyricsfile="lines: [oops"))
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED and not res.word_synced
+    assert res.lines[0]["text"] == "First made-up line"
+
+
+def test_has_word_sync_false_ignores_lyricsfile(tmp_path):
+    fake = FakeLrclib(get=record(hasWordSync=False, lyricsfile=lyricsfile(WORD_LINES)))
+    res = run_fetch(fake, tmp_path)
+    assert not res.word_synced and res.lines[0]["text"] == "First made-up line"
+
+
+def test_failed_word_sync_search_uses_get_result_but_does_not_cache_it(tmp_path):
+    class Flaky(FakeLrclib):
+        def __call__(self, request):
+            if request.url.path.endswith("/api/search"):
+                self.requests.append(request)
+                raise httpx.ConnectError("flaky")
+            return super().__call__(request)
+    res = run_fetch(Flaky(get=record()), tmp_path)
+    assert res.status == STATUS_SYNCED and not res.word_synced
+    assert list(tmp_path.glob("*.json")) == []
+
+
+# ------------------------------------------------------------- cache version
+
+def write_v1_entry(tmp_path, **body):
+    key = lyrics.cache_key("Paper Lanterns", "Made Up Band")
+    data = {"v": 1, "key": key, "saved_at": time.time(), "status": "synced",
+            "lines": [{"start_ms": 1000, "end_ms": 2000, "text": "old made-up line"}],
+            "plain": None, **body}
+    lyrics._cache_path(tmp_path, key).write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_old_cache_entry_is_looked_up_again_once(tmp_path):
+    write_v1_entry(tmp_path)
+    fake = FakeLrclib(get=word_record())
+    res = run_fetch(fake, tmp_path)
+    assert res.word_synced and fake.requests
+    again = FakeLrclib(fail=httpx.ConnectError("offline"))
+    res2 = run_fetch(again, tmp_path)
+    assert again.requests == [] and res2.word_synced and res2.to_dict() == res.to_dict()
+    (path,) = tmp_path.glob("*.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["v"] == lyrics.CACHE_VERSION and data["source"] == "lrclib"
+
+
+def test_old_cache_entry_still_used_when_the_new_lookup_fails(tmp_path):
+    write_v1_entry(tmp_path)
+    res = run_fetch(FakeLrclib(fail=httpx.ConnectError("offline")), tmp_path)
+    assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "old made-up line"
+    # and it is tried again next time
+    fake = FakeLrclib(get=word_record())
+    assert run_fetch(fake, tmp_path).word_synced
+
+
+def test_old_cache_entry_kept_when_lrclib_has_nothing_now(tmp_path):
+    write_v1_entry(tmp_path)
+    nothing = FakeLrclib(get=None, search=[])
+    assert run_fetch(nothing, tmp_path).lines[0]["text"] == "old made-up line"
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(offline, tmp_path).lines[0]["text"] == "old made-up line"
+    assert offline.requests == []  # now current: not looked up again
+
+
+def test_old_not_found_entry_is_looked_up_again(tmp_path):
+    write_v1_entry(tmp_path, status="not_found", lines=[])
+    fake = FakeLrclib(get=record())
+    assert run_fetch(fake, tmp_path).status == STATUS_SYNCED
+
+
+def test_cache_from_the_future_is_ignored(tmp_path):
+    write_v1_entry(tmp_path, v=lyrics.CACHE_VERSION + 1)
+    fake = FakeLrclib(get=record())
+    assert run_fetch(fake, tmp_path).lines[0]["text"] == "First made-up line"
+
+
+# ------------------------------------------------------------------ chain
+
+class FakeProvider:
+    def __init__(self, name, result=None, fail=False):
+        self.name, self.result, self.fail, self.calls = name, result, fail, 0
+
+    async def fetch(self, query, client):
+        self.calls += 1
+        assert isinstance(query, lyrics.TrackQuery) and query.title == "Paper Lanterns"
+        if self.fail:
+            raise lyrics.LookupFailed("down")
+        return self.result
+
+
+def synced(source, word=False):
+    line = {"start_ms": 0, "end_ms": 1000, "text": f"{source} made-up"}
+    return lyrics.LyricsResult(STATUS_SYNCED, [line], None, word, source, 0.9)
+
+
+def run_chain(providers, tmp_path):
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(FakeLrclib())) as client:
+            return await fetch_lyrics("Paper Lanterns", "Made Up Band", "Imaginary", 215000,
+                                      cache_dir=tmp_path, client=client, providers=providers)
+    return asyncio.run(go())
+
+
+def test_chain_prefers_word_synced_from_a_later_provider(tmp_path):
+    a, b = FakeProvider("a", synced("a")), FakeProvider("b", synced("b", word=True))
+    res = run_chain([a, b], tmp_path)
+    assert res.source == "b" and res.word_synced
+
+
+def test_chain_stops_at_word_synced(tmp_path):
+    a, b = FakeProvider("a", synced("a", word=True)), FakeProvider("b", synced("b", word=True))
+    assert run_chain([a, b], tmp_path).source == "a" and b.calls == 0
+
+
+def test_chain_equal_rank_keeps_the_earlier_provider(tmp_path):
+    a, b = FakeProvider("a", synced("a")), FakeProvider("b", synced("b"))
+    assert run_chain([a, b], tmp_path).source == "a" and b.calls == 1
+
+
+def test_chain_failed_provider_means_not_found_is_not_cached(tmp_path):
+    res = run_chain([FakeProvider("a", fail=True), FakeProvider("b")], tmp_path)
+    assert res.status == STATUS_NOT_FOUND and list(tmp_path.glob("*.json")) == []
+    res = run_chain([FakeProvider("a", fail=True), FakeProvider("b", synced("b"))], tmp_path)
+    assert res.source == "b"
+    cached = run_chain([FakeProvider("x", fail=True)], tmp_path)  # served from the cache
+    assert cached.source == "b"
+
+
+def test_chain_crashing_provider_does_not_break_the_chain(tmp_path):
+    class Boom(FakeProvider):
+        async def fetch(self, query, client):
+            raise RuntimeError("bug")
+    res = run_chain([Boom("boom"), FakeProvider("b", synced("b"))], tmp_path)
+    assert res.source == "b"
+
+
+def test_word_data_reaches_the_protocol_message(tmp_path):
+    from afterglow import protocol as P
+    from afterglow.engine import _to_lyrics
+    res = run_fetch(FakeLrclib(get=word_record()), tmp_path)
+    msg = P.lyrics_msg(_to_lyrics("abc", res))
+    assert msg["word_synced"] is True and msg["source"] == "lrclib"
+    first = msg["lines"][0]
+    assert first["sung_end_ms"] == 14500 and first["end_ms"] == 15000
+    assert first["words"][1] == {"text": "drift", "start_ms": 12600, "end_ms": 13100}
+    assert set(msg["lines"][2]) == {"start_ms", "end_ms", "text"}  # gap line unchanged
+    assert msg == {**res.to_message("abc")}
+    # line-only lines have no new keys; loading / not_found carry neither field
+    line_only = P.lyrics_msg(_to_lyrics("abc", run_fetch(FakeLrclib(get=record()), tmp_path / "b")))
+    assert line_only["word_synced"] is False
+    assert all(set(l) == {"start_ms", "end_ms", "text"} for l in line_only["lines"])
+    for status in ("loading", "not_found"):
+        m = P.lyrics_msg(P.Lyrics("abc", status))
+        assert "word_synced" not in m and "source" not in m
+    plain = P.lyrics_msg(_to_lyrics("abc", lyrics.LyricsResult(STATUS_PLAIN, [], "x",
+                                                               source="lrclib")))
+    assert plain["source"] == "lrclib" and "word_synced" not in plain
+
+
+def test_default_chain_is_lrclib():
+    assert [p.name for p in lyrics.DEFAULT_PROVIDERS] == ["lrclib"]
+
+
+# --------------------------------------------------------------- mock data
+
+def test_mock_word_data_is_valid():
+    """The mock's hand-written word times pass the real validator."""
+    import importlib.util
+    path = Path(__file__).resolve().parent.parent / "mock" / "feed.py"
+    spec = importlib.util.spec_from_file_location("afterglow_mock_feed", path)
+    feed = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(feed)
+    worded = []
+    for track in feed.TRACKS:
+        lines = feed.build_lines(track)
+        has = [l for l in lines if "words" in l]
+        worded.append(bool(has))
+        for line in has:
+            raw = [{"text": w["text"] + " ", "start_ms": w["start_ms"]} for w in line["words"]]
+            again = lyrics._words_for_line(raw, line["text"], line["start_ms"], line["sung_end_ms"])
+            assert again == line["words"], line["text"]
+            assert line["start_ms"] <= line["sung_end_ms"] <= line["end_ms"]
+        for line in lines:
+            if line["text"]:
+                assert ("words" in line) == bool(has), "a worded track has words on every line"
+    assert worded.count(True) == 2 and worded.count(False) == 1

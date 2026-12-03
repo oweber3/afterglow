@@ -449,7 +449,10 @@ class Engine:
         if refresh and LYRICS_RANK[lyrics.status] <= LYRICS_RANK[self.lyrics.status]:
             log.info("lyrics re-check: still %s", self.lyrics.status)
         else:
-            log.info("lyrics: %s%s", lyrics.status, f" ({len(lyrics.lines)} lines)" if lyrics.lines else "")
+            log.info("lyrics: %s%s%s%s", lyrics.status,
+                     f" ({len(lyrics.lines)} lines)" if lyrics.lines else "",
+                     ", word-synced" if lyrics.word_synced else "",
+                     f", from {lyrics.source}" if lyrics.source else "")
             self.lyrics = lyrics
             await self._broadcast(P.lyrics_msg(lyrics), None)
         # The duration was corrected while we were looking: try again with it.
@@ -517,12 +520,26 @@ class Engine:
 def _to_lyrics(tid: str, result: Any) -> P.Lyrics:
     """A fetcher result (lyrics.LyricsResult) as the protocol's Lyrics."""
     status = getattr(result, "status", "not_found")
+    source = getattr(result, "source", None)
+    source = source if isinstance(source, str) and source else None
     if status == "synced":
-        lines = [P.LyricLine(int(ln["start_ms"]), int(ln["end_ms"]), str(ln["text"]))
-                 for ln in result.lines]
-        return P.Lyrics(track_id=tid, status="synced", lines=lines)
+        lines = [_to_line(ln) for ln in result.lines]
+        word_synced = bool(getattr(result, "word_synced", False)) and any(ln.words for ln in lines)
+        return P.Lyrics(track_id=tid, status="synced", lines=lines, word_synced=word_synced,
+                        source=source)
     if status == "plain" and isinstance(result.plain, str):
-        return P.Lyrics(track_id=tid, status="plain", plain=result.plain)
+        return P.Lyrics(track_id=tid, status="plain", plain=result.plain, source=source)
     if status == "instrumental":
-        return P.Lyrics(track_id=tid, status="instrumental")
+        return P.Lyrics(track_id=tid, status="instrumental", source=source)
     return P.Lyrics(track_id=tid, status="not_found")
+
+
+def _to_line(ln: dict[str, Any]) -> P.LyricLine:
+    """One fetcher line; `words` / `sung_end_ms` are passed through when present."""
+    words = None
+    if ln.get("words"):
+        words = [P.LyricWord(str(w["text"]), int(w["start_ms"]), int(w["end_ms"]))
+                 for w in ln["words"]]
+    sung = ln.get("sung_end_ms")
+    return P.LyricLine(int(ln["start_ms"]), int(ln["end_ms"]), str(ln["text"]),
+                       words=words, sung_end_ms=None if sung is None else int(sung))

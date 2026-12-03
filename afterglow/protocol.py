@@ -50,10 +50,30 @@ class Track:
 
 
 @dataclass
+class LyricWord:
+    text: str       # trimmed
+    start_ms: int
+    end_ms: int     # the next word's start; the last word ends at the line's sung_end_ms
+
+
+@dataclass
 class LyricLine:
     start_ms: int
-    end_ms: int
+    end_ms: int     # the next line's start (the song's end for the last line)
     text: str
+    # Real per-word timing (word-synced lyrics only); None when the line has none.
+    words: list[LyricWord] | None = None
+    sung_end_ms: int | None = None  # when the line is actually finished being sung
+
+    def to_dict(self) -> dict[str, Any]:
+        """Optional keys only when present, so line-only lines are unchanged."""
+        d: dict[str, Any] = {"start_ms": self.start_ms, "end_ms": self.end_ms, "text": self.text}
+        if self.sung_end_ms is not None:
+            d["sung_end_ms"] = self.sung_end_ms
+        if self.words:
+            d["words"] = [{"text": w.text, "start_ms": w.start_ms, "end_ms": w.end_ms}
+                          for w in self.words]
+        return d
 
 
 @dataclass
@@ -62,6 +82,8 @@ class Lyrics:
     status: LyricsStatus
     lines: list[LyricLine] = field(default_factory=list)
     plain: str | None = None
+    word_synced: bool = False  # lines carry real per-word timing
+    source: str | None = None  # the lyric provider, e.g. "lrclib"; None when nothing was found
 
 
 def _msg(type_: str, **body: Any) -> dict[str, Any]:
@@ -92,16 +114,21 @@ def playback_msg(
 
 
 def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:
-    return _msg(
+    """`word_synced` is sent with `synced` lyrics only; `source` only with a
+    found result (`synced`, `plain`, `instrumental`), never with `loading` /
+    `not_found`."""
+    msg = _msg(
         "lyrics",
         track_id=lyrics.track_id,
         status=lyrics.status,
-        lines=[
-            {"start_ms": ln.start_ms, "end_ms": ln.end_ms, "text": ln.text}
-            for ln in lyrics.lines
-        ],
+        lines=[ln.to_dict() for ln in lyrics.lines],
         plain=lyrics.plain,
     )
+    if lyrics.status == "synced":
+        msg["word_synced"] = bool(lyrics.word_synced)
+    if lyrics.source and lyrics.status in ("synced", "plain", "instrumental"):
+        msg["source"] = lyrics.source
+    return msg
 
 
 def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,

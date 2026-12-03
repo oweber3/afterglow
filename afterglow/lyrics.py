@@ -1,12 +1,29 @@
-"""Lyrics lookup from LRCLIB, with an LRC parser and a small on-disk cache.
+"""Lyrics lookup: a chain of lyric providers, parsers, matching and a small cache.
 
 Standalone: nothing here knows about the server or engine. The result maps
 directly onto the ``lyrics`` message of README "Message format v1"
-(``status``, ``lines``, ``plain``); see ``LyricsResult.to_message``.
+(``status``, ``lines``, ``plain``, ``word_synced``, ``source``); see
+``LyricsResult.to_message``.
+
+Providers
+    A provider is a small unit with a ``name`` and
+    ``async fetch(query: TrackQuery, client: httpx.AsyncClient) -> LyricsResult | None``
+    (see ``LyricsProvider``). It returns its best match for the song, None when
+    it has nothing, and raises ``LookupFailed`` when a request failed (so a
+    "not found" is not cached). Every candidate is scored with
+    ``score_candidate`` and rejected below ``MATCH_THRESHOLD``. Only LRCLIB
+    exists so far (``LrclibProvider``).
+
+Chain
+    ``fetch_lyrics`` runs the providers in order. A later provider's result
+    replaces an earlier one only if it ranks higher (word-synced > line-synced
+    > plain / instrumental), so a word-synced result beats a line-synced one
+    from an earlier provider. It stops at the first word-synced result. The
+    chosen result (with its ``source``) is cached per song.
 
 ``fetch_lyrics`` never raises for network or parse problems. A lookup that
-failed because of an error (as opposed to LRCLIB really having no entry) is
-returned as ``not_found`` and is not cached.
+failed because of an error (as opposed to the providers really having no
+entry) is returned as ``not_found`` and is not cached.
 """
 from __future__ import annotations
 
@@ -14,6 +31,7 @@ import difflib
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -21,11 +39,16 @@ import time
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Protocol
 
 import httpx
+import yaml
 
 log = logging.getLogger("afterglow.lyrics")
+
+# The C build of PyYAML's safe loader when present (about 7x faster), else the
+# pure-Python one. Both only build plain dicts / lists / scalars.
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 LRCLIB_URL = "https://lrclib.net/api"
 USER_AGENT = "Afterglow"
@@ -36,28 +59,67 @@ STATUS_PLAIN = "plain"
 STATUS_INSTRUMENTAL = "instrumental"
 STATUS_NOT_FOUND = "not_found"
 
+SOURCE_LRCLIB = "lrclib"
+
 NOT_FOUND_TTL_S = 24 * 60 * 60
-DURATION_TOLERANCE_MS = 3000
-# A search hit must look like the requested song at all to be considered.
+# Matching (score_candidate). When the player reports a duration, a candidate
+# must be within this of it.
+DURATION_TOLERANCE_MS = 2000
 MIN_TITLE_SIMILARITY = 0.6
 MIN_ARTIST_SIMILARITY = 0.5
-# Used for the last line when neither the player nor LRCLIB gives a duration.
+MATCH_THRESHOLD = 0.5
+# Used for the last line when neither the player nor the provider gives a duration.
 DEFAULT_LAST_LINE_MS = 5000
-CACHE_VERSION = 1
+# Word-synced files have no empty (gap) lines. A silence of at least this long
+# between the end of one sung line and the start of the next becomes a gap
+# line (text ""), starting GAP_HOLD_MS after the sung end, so views behave as
+# with an LRC gap. Measured on LRCLIB files: silences where the LRC had a gap
+# line were 4.4 s and longer; elsewhere almost all were under 4 s.
+GAP_MIN_SILENCE_MS = 4000
+GAP_HOLD_MS = 1000
+# 2: word sync and source. Entries written by older versions are looked up again once.
+CACHE_VERSION = 2
+
+
+# --------------------------------------------------------------------------
+# Common types
+# --------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class TrackQuery:
+    """A song: what is playing (wanted), or what a provider offers (candidate)."""
+    title: str
+    artist: str
+    album: str = ""
+    duration_ms: int | None = None
 
 
 @dataclass
 class LyricsResult:
+    """A provider's (or the chain's) answer.
+
+    ``lines``: ``[{start_ms, end_ms, text, sung_end_ms?, words?}]`` with
+    ``words`` = ``[{text, start_ms, end_ms}]`` (only for synced).
+    ``score``: the match score of the candidate it came from (0..1).
+    ``complete``: False when the provider could not finish checking for a
+    better version (a request failed): used, but not cached.
+    """
     status: str = STATUS_NOT_FOUND
     lines: list[dict[str, Any]] = field(default_factory=list)
     plain: str | None = None
+    word_synced: bool = False
+    source: str | None = None
+    score: float = 0.0
+    complete: bool = field(default=True, compare=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"status": self.status, "lines": self.lines, "plain": self.plain}
+        return {"status": self.status, "lines": self.lines, "plain": self.plain,
+                "word_synced": self.word_synced, "source": self.source, "score": self.score}
 
     def to_message(self, track_id: str) -> dict[str, Any]:
-        """The ``lyrics`` message of Message format v1."""
-        return {
+        """The ``lyrics`` message of Message format v1. ``word_synced`` is
+        sent with ``synced`` only; ``source`` only when something was found."""
+        msg: dict[str, Any] = {
             "v": 1,
             "type": "lyrics",
             "track_id": track_id,
@@ -65,6 +127,33 @@ class LyricsResult:
             "lines": self.lines if self.status == STATUS_SYNCED else [],
             "plain": self.plain if self.status == STATUS_PLAIN else None,
         }
+        if self.status == STATUS_SYNCED:
+            msg["word_synced"] = self.word_synced
+        if self.status != STATUS_NOT_FOUND and self.source:
+            msg["source"] = self.source
+        return msg
+
+
+class LookupFailed(Exception):
+    """A provider's request failed (network, timeout, server error, bad JSON)."""
+
+
+class LyricsProvider(Protocol):
+    """One source of lyrics. See the module docstring for the contract."""
+    name: str
+
+    async def fetch(self, query: TrackQuery, client: httpx.AsyncClient) -> LyricsResult | None:
+        ...
+
+
+def result_rank(result: LyricsResult | None) -> int:
+    """How good a result is, across providers: word-synced 3, line-synced 2,
+    plain or instrumental 1, nothing 0."""
+    if result is None:
+        return 0
+    if result.status == STATUS_SYNCED:
+        return 3 if result.word_synced else 2
+    return 1 if result.status in (STATUS_PLAIN, STATUS_INSTRUMENTAL) else 0
 
 
 _NOT_FOUND = LyricsResult()
@@ -76,7 +165,7 @@ def default_cache_dir() -> Path:
 
 
 # --------------------------------------------------------------------------
-# Text helpers
+# Text helpers and matching
 # --------------------------------------------------------------------------
 
 _NOISE_WORDS = (
@@ -116,16 +205,91 @@ def _similarity(a: str, b: str) -> float:
     return ratio
 
 
+def score_candidate(wanted: TrackQuery, candidate: TrackQuery) -> float:
+    """How well a provider's candidate matches the wanted song, 0..1.
+
+    0 (rejected) when the title or artist is too different, or when the
+    wanted duration is known and the candidate's is unknown or more than
+    DURATION_TOLERANCE_MS away. Otherwise a weighted mix: title 0.45 (noise
+    like "(feat. X)" ignored), artist 0.35, album 0.1 and duration 0.1 (each
+    0.5 when unknown on either side). Use a candidate only if the score is
+    at least MATCH_THRESHOLD. Pure.
+    """
+    title_sim = max(_similarity(wanted.title, candidate.title),
+                    _similarity(clean_title(wanted.title), clean_title(candidate.title)))
+    artist_sim = _similarity(wanted.artist, candidate.artist)
+    if title_sim < MIN_TITLE_SIMILARITY or artist_sim < MIN_ARTIST_SIMILARITY:
+        return 0.0
+    if wanted.duration_ms:
+        if not candidate.duration_ms:
+            return 0.0
+        diff = abs(candidate.duration_ms - wanted.duration_ms)
+        if diff > DURATION_TOLERANCE_MS:
+            return 0.0
+        duration_score = 1.0 - 0.5 * diff / DURATION_TOLERANCE_MS
+    else:
+        duration_score = 0.5
+    album_score = (_similarity(wanted.album, candidate.album)
+                   if wanted.album and candidate.album else 0.5)
+    return 0.45 * title_sim + 0.35 * artist_sim + 0.1 * album_score + 0.1 * duration_score
+
+
 def cache_key(title: str, artist: str) -> str:
     return _normalize(artist) + "\n" + _normalize(clean_title(title))
 
 
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _ms(value: Any) -> int | None:
+    """A non-negative millisecond value, or None for anything else (bools too)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return int(round(value))
+
+
+def _words_for_line(raw: Any, text: str, start: int,
+                    sung_end: int | None) -> list[dict[str, Any]] | None:
+    """Validated words of one line, or None if they can't be trusted.
+
+    ``raw``: ``[{text, start_ms}]``. Words must be in order, inside
+    [start, sung_end], and their texts must join to the line's text. Each
+    word ends where the next starts; the last ends at sung_end. Texts are
+    trimmed.
+    """
+    if sung_end is None or not isinstance(raw, list) or not raw:
+        return None
+    texts: list[str] = []
+    starts: list[int] = []
+    for w in raw:
+        if not isinstance(w, dict) or not isinstance(w.get("text"), str):
+            return None
+        t, s = w["text"], _ms(w.get("start_ms"))
+        if s is None or not t.strip():
+            return None
+        texts.append(t)
+        starts.append(s)
+    if starts[0] < start or starts[-1] > sung_end:
+        return None
+    if any(b < a for a, b in zip(starts, starts[1:])):
+        return None
+    if _squash("".join(texts)) != text:
+        return None
+    ends = starts[1:] + [sung_end]
+    return [{"text": _squash(t), "start_ms": s, "end_ms": e}
+            for t, s, e in zip(texts, starts, ends)]
+
+
 # --------------------------------------------------------------------------
-# LRC parser
+# LRC parsers (plain LRC and enhanced LRC with <mm:ss.xx> word tags)
 # --------------------------------------------------------------------------
 
 _TIMESTAMP = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 _WORD_TAG = re.compile(r"<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>")
+_WORD_TAG_PARTS = re.compile(r"<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>")
 
 
 def _timestamp_ms(minutes: str, seconds: str, fraction: str | None) -> int:
@@ -136,15 +300,10 @@ def _timestamp_ms(minutes: str, seconds: str, fraction: str | None) -> int:
     return (int(minutes) * 60 + int(seconds)) * 1000 + ms
 
 
-def parse_lrc(lrc: str, duration_ms: int | None = None) -> list[dict[str, Any]]:
-    """Parse LRC text into ``[{start_ms, end_ms, text}]``.
-
-    Handles ``[mm:ss.xx]`` and ``[mm:ss.xxx]``, several timestamps on one line,
-    and ignores metadata tags such as ``[ar:Artist]``. Empty lines are kept
-    (text ""). ``end_ms`` is the next line's start; the last line ends at
-    ``duration_ms`` (or a few seconds after it starts if that is unknown).
-    """
-    entries: list[tuple[int, str]] = []
+def _lrc_entries(lrc: str) -> list[tuple[int, int, str]]:
+    """``(start, first stamp of its source line, raw text after the stamps)``,
+    sorted by start (stable). A line with several stamps gives several entries."""
+    entries: list[tuple[int, int, str]] = []
     for raw in (lrc or "").splitlines():
         raw = raw.strip()
         stamps: list[int] = []
@@ -159,20 +318,150 @@ def parse_lrc(lrc: str, duration_ms: int | None = None) -> list[dict[str, Any]]:
                 pos += 1
         if not stamps:
             continue  # metadata tag, blank line without a timestamp, or junk
-        text = re.sub(r"\s+", " ", _WORD_TAG.sub("", raw[pos:])).strip()
         for start in stamps:
-            entries.append((start, text))
-    entries.sort(key=lambda e: e[0])  # stable: keeps file order for equal times
+            entries.append((start, stamps[0], raw[pos:]))
+    entries.sort(key=lambda e: e[0])
+    return entries
 
-    lines: list[dict[str, Any]] = []
-    for i, (start, text) in enumerate(entries):
-        if i + 1 < len(entries):
-            end = entries[i + 1][0]
-        elif duration_ms and duration_ms > start:
-            end = duration_ms
+
+def _line_ends(starts: list[int], duration_ms: int | None,
+               last_sung_end: int | None = None) -> list[int]:
+    """Each line ends where the next starts; the last at the song's end."""
+    ends = starts[1:]
+    if starts:
+        last = starts[-1]
+        if duration_ms and duration_ms > last:
+            ends.append(duration_ms)
         else:
-            end = start + DEFAULT_LAST_LINE_MS
-        lines.append({"start_ms": start, "end_ms": end, "text": text})
+            ends.append(max(last_sung_end or 0, last + DEFAULT_LAST_LINE_MS))
+    return ends
+
+
+def parse_lrc(lrc: str, duration_ms: int | None = None) -> list[dict[str, Any]]:
+    """Parse LRC text into ``[{start_ms, end_ms, text}]``.
+
+    Handles ``[mm:ss.xx]`` and ``[mm:ss.xxx]``, several timestamps on one line,
+    and ignores metadata tags such as ``[ar:Artist]`` and inline word tags.
+    Empty lines are kept (text ""). ``end_ms`` is the next line's start; the
+    last line ends at ``duration_ms`` (or a few seconds after it starts if
+    that is unknown).
+    """
+    entries = _lrc_entries(lrc)
+    ends = _line_ends([e[0] for e in entries], duration_ms)
+    return [{"start_ms": start, "end_ms": end, "text": _squash(_WORD_TAG.sub("", raw))}
+            for (start, _, raw), end in zip(entries, ends)]
+
+
+def _tagged_words(raw: str, start: int, shift: int) -> tuple[list[dict[str, Any]], int | None] | None:
+    """Words of one enhanced-LRC line as ``([{text, start_ms}], sung_end)``,
+    or None if it has no word tags. Text before the first tag starts with the
+    line; a final tag with no text after it is the sung end. ``shift`` moves
+    the tags for a repeat of the line under another timestamp."""
+    parts = _WORD_TAG_PARTS.split(raw)
+    if len(parts) == 1:
+        return None
+    segs: list[tuple[str, int]] = []
+    if parts[0].strip():
+        segs.append((parts[0], start))
+    for i in range(1, len(parts), 4):
+        segs.append((parts[i + 3], _timestamp_ms(parts[i], parts[i + 1], parts[i + 2]) + shift))
+    sung_end = None
+    if segs and not segs[-1][0].strip():
+        sung_end = segs.pop()[1]
+    words = [{"text": t, "start_ms": s} for t, s in segs if t.strip()]
+    return words, sung_end
+
+
+def parse_enhanced_lrc(lrc: str, duration_ms: int | None = None) -> list[dict[str, Any]] | None:
+    """Enhanced LRC (``[mm:ss.xx]<mm:ss.xx>word <mm:ss.xx>word <mm:ss.xx>``)
+    into lines like ``parse_lrc``'s plus ``words`` and, when the line ends
+    with a bare tag, ``sung_end_ms``. A line whose words fail validation
+    keeps its timing without words. None when no line has usable words."""
+    entries = _lrc_entries(lrc)
+    if not any(_WORD_TAG.search(raw) for _, _, raw in entries):
+        return None
+    lines = parse_lrc(lrc, duration_ms)
+    found = False
+    for line, (start, first, raw) in zip(lines, entries):
+        tagged = _tagged_words(raw, start, start - first)
+        if not tagged or not line["text"]:
+            continue
+        raw_words, sung_end = tagged
+        limit = line["end_ms"]
+        if sung_end is not None and start <= sung_end:
+            limit = min(sung_end, limit)
+            line["sung_end_ms"] = limit
+        words = _words_for_line(raw_words, line["text"], start, limit)
+        if words:
+            line["words"] = words
+            found = True
+    return lines if found else None
+
+
+# --------------------------------------------------------------------------
+# Word-synced YAML (LRCLIB "lyricsfile")
+# --------------------------------------------------------------------------
+
+def parse_lyricsfile(lyricsfile: Any, duration_ms: int | None = None) -> list[dict[str, Any]] | None:
+    """Lines with real word timing from an LRCLIB ``lyricsfile`` (YAML).
+
+    Returns ``[{start_ms, end_ms, text, sung_end_ms?, words?}]`` like
+    ``parse_lrc`` plus, per line, ``sung_end_ms`` (the file's end of the sung
+    line) and ``words`` (``[{text, start_ms, end_ms}]``). ``end_ms`` keeps its
+    meaning: the next line's start (``duration_ms`` for the last line). Gap
+    lines (text "") are added for long silences. A line whose words fail
+    validation keeps its timing but loses its words. Returns None (never
+    raises) when the YAML is bad, oddly shaped, or no line has usable words.
+    """
+    if not isinstance(lyricsfile, str) or not lyricsfile.strip():
+        return None
+    try:
+        doc = yaml.load(lyricsfile, Loader=_YAML_LOADER)  # a safe loader: see _YAML_LOADER
+    except Exception:  # YAMLError, RecursionError on absurd nesting, ...
+        return None
+    raw_lines = doc.get("lines") if isinstance(doc, dict) else None
+    if not isinstance(raw_lines, list) or not raw_lines:
+        return None
+
+    rows: list[tuple[int, str, int | None, Any]] = []  # start, text, sung end, raw words
+    for raw in raw_lines:
+        if not isinstance(raw, dict) or not isinstance(raw.get("text"), str):
+            return None
+        start = _ms(raw.get("start_ms"))
+        if start is None:
+            return None
+        end = _ms(raw.get("end_ms"))
+        rows.append((start, _squash(raw["text"]), end if end is not None and end >= start else None,
+                     raw.get("words")))
+    rows.sort(key=lambda r: r[0])  # stable
+
+    # Gap lines for long silences (and for a long outro, when the length is known).
+    laid: list[tuple[int, str, int | None, Any]] = []
+    for i, row in enumerate(rows):
+        laid.append(row)
+        _, text, sung_end, _ = row
+        if not text or sung_end is None:
+            continue
+        if i + 1 < len(rows):
+            nxt_start, nxt_text = rows[i + 1][0], rows[i + 1][1]
+            if nxt_text and nxt_start - sung_end >= GAP_MIN_SILENCE_MS:
+                laid.append((sung_end + GAP_HOLD_MS, "", None, None))
+        elif duration_ms and duration_ms - sung_end >= GAP_MIN_SILENCE_MS:
+            laid.append((sung_end + GAP_HOLD_MS, "", None, None))
+
+    ends = _line_ends([r[0] for r in laid], duration_ms, laid[-1][2])
+    lines: list[dict[str, Any]] = []
+    for (start, text, sung_end, raw_words), end in zip(laid, ends):
+        line: dict[str, Any] = {"start_ms": start, "end_ms": end, "text": text}
+        if text and sung_end is not None:
+            sung = min(sung_end, end)
+            line["sung_end_ms"] = sung
+            words = _words_for_line(raw_words, text, start, sung)
+            if words:
+                line["words"] = words
+        lines.append(line)
+    if not any("words" in line for line in lines):
+        return None
     return lines
 
 
@@ -184,26 +473,40 @@ def _cache_path(cache_dir: Path, key: str) -> Path:
     return cache_dir / (hashlib.sha1(key.encode("utf-8")).hexdigest()[:20] + ".json")
 
 
-def _cache_read(cache_dir: Path, key: str, now: float) -> LyricsResult | None:
+def _cache_read(cache_dir: Path, key: str, now: float) -> tuple[LyricsResult | None, bool]:
+    """``(result, current)``. ``current`` is False for an entry written by an
+    older cache version: it should be looked up again (once), and is only a
+    fallback if that fails. ``(None, False)`` when there is nothing usable."""
     path = _cache_path(cache_dir, key)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("v") != CACHE_VERSION or data.get("key") != key:
-            return None
+        version = data.get("v")
+        if (isinstance(version, bool) or not isinstance(version, int)
+                or version > CACHE_VERSION or data.get("key") != key):
+            return None, False
+        current = version == CACHE_VERSION
         status = data["status"]
         if status == STATUS_NOT_FOUND:
-            if now - float(data["saved_at"]) > NOT_FOUND_TTL_S:
-                return None
-            return LyricsResult(STATUS_NOT_FOUND)
+            if not current or now - float(data["saved_at"]) > NOT_FOUND_TTL_S:
+                return None, False
+            return LyricsResult(STATUS_NOT_FOUND), True
         if status not in (STATUS_SYNCED, STATUS_PLAIN, STATUS_INSTRUMENTAL):
-            return None
+            return None, False
         lines = data.get("lines") or []
         plain = data.get("plain")
+        source = data.get("source")
         if not isinstance(lines, list) or not (plain is None or isinstance(plain, str)):
-            return None
-        return LyricsResult(status, lines, plain)
+            return None, False
+        score = data.get("score")
+        return LyricsResult(
+            status, lines, plain,
+            word_synced=data.get("word_synced") is True,
+            # v1 entries predate providers: everything came from LRCLIB then.
+            source=source if isinstance(source, str) else SOURCE_LRCLIB,
+            score=float(score) if isinstance(score, (int, float)) else 0.0,
+        ), current
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
+        return None, False
 
 
 def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float) -> None:
@@ -227,49 +530,43 @@ def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float) ->
 
 
 # --------------------------------------------------------------------------
-# LRCLIB
+# LRCLIB provider
 # --------------------------------------------------------------------------
 
-class _LookupError(Exception):
-    """A request failed (network, timeout, server error, bad JSON)."""
-
-
-async def _get_json(client: httpx.AsyncClient, path: str, params: dict[str, Any]) -> Any:
-    """GET and decode JSON. Returns None on 404; raises _LookupError on any failure."""
+async def _get_json(client: httpx.AsyncClient, url: str, params: dict[str, Any]) -> Any:
+    """GET and decode JSON. Returns None on 404; raises LookupFailed on any failure."""
     try:
-        resp = await client.get(f"{LRCLIB_URL}/{path}", params=params,
-                                headers={"User-Agent": USER_AGENT})
+        resp = await client.get(url, params=params, headers={"User-Agent": USER_AGENT})
     except httpx.HTTPError as exc:
-        raise _LookupError(f"{path}: {exc!r}") from exc
+        raise LookupFailed(f"{url}: {exc!r}") from exc
     if resp.status_code == 404:
         return None
     if resp.status_code != 200:
-        raise _LookupError(f"{path}: HTTP {resp.status_code}")
+        raise LookupFailed(f"{url}: HTTP {resp.status_code}")
     try:
         return resp.json()
     except ValueError as exc:
-        raise _LookupError(f"{path}: bad JSON") from exc
+        raise LookupFailed(f"{url}: bad JSON") from exc
 
 
-def _record_to_result(record: Any, duration_ms: int | None) -> LyricsResult | None:
-    """Turn one LRCLIB record into a result, or None if it holds no lyrics."""
-    if not isinstance(record, dict):
-        return None
-    if record.get("instrumental"):
-        return LyricsResult(STATUS_INSTRUMENTAL)
-    if not duration_ms:
-        rec_dur = record.get("duration")
-        if isinstance(rec_dur, (int, float)) and rec_dur > 0:
-            duration_ms = int(rec_dur * 1000)
-    synced = record.get("syncedLyrics")
-    if isinstance(synced, str) and synced.strip():
-        lines = parse_lrc(synced, duration_ms)
-        if any(line["text"] for line in lines):
-            return LyricsResult(STATUS_SYNCED, lines, None)
-    plain = record.get("plainLyrics")
-    if isinstance(plain, str) and plain.strip():
-        return LyricsResult(STATUS_PLAIN, [], plain.replace("\r\n", "\n").strip())
+# Kinds of LRCLIB record, best first.
+_KIND_WORD_FILE = 4    # lyricsfile with per-word timing
+_KIND_ENHANCED = 3     # syncedLyrics with inline <mm:ss.xx> word tags
+_KIND_LINE = 2         # syncedLyrics, one timestamp per line
+_KIND_PLAIN = 1        # plainLyrics, or instrumental
+
+
+def _record_duration_ms(record: dict[str, Any]) -> int | None:
+    rec_dur = record.get("duration")
+    if isinstance(rec_dur, (int, float)) and not isinstance(rec_dur, bool) and rec_dur > 0:
+        return int(rec_dur * 1000)
     return None
+
+
+def _record_candidate(record: dict[str, Any]) -> TrackQuery:
+    return TrackQuery(str(record.get("trackName") or record.get("name") or ""),
+                      str(record.get("artistName") or ""), str(record.get("albumName") or ""),
+                      _record_duration_ms(record))
 
 
 def _has_synced(record: dict[str, Any]) -> bool:
@@ -277,70 +574,165 @@ def _has_synced(record: dict[str, Any]) -> bool:
     return isinstance(synced, str) and bool(synced.strip())
 
 
-def _pick_best(records: Any, title: str, artist: str,
-               duration_ms: int | None) -> dict[str, Any] | None:
-    """Best search hit: synced first, duration within +-3 s, then title/artist similarity."""
-    if not isinstance(records, list):
-        return None
-    best: dict[str, Any] | None = None
-    best_key: tuple[Any, ...] | None = None
-    for rec in records:
+def _optimistic_kind(record: dict[str, Any]) -> int:
+    """The best kind a record could turn out to be (0: nothing usable)."""
+    if record.get("hasWordSync") is True:
+        return _KIND_WORD_FILE
+    if _has_synced(record):
+        return _KIND_ENHANCED if _WORD_TAG.search(record["syncedLyrics"]) else _KIND_LINE
+    if record.get("instrumental") or record.get("plainLyrics"):
+        return _KIND_PLAIN
+    return 0
+
+
+def _record_to_result(record: Any, duration_ms: int | None) -> tuple[LyricsResult | None, int]:
+    """One LRCLIB record as ``(result, kind)``, or ``(None, 0)`` if it holds no lyrics.
+
+    Word-synced lyricsfile, else enhanced LRC, else line-synced, else plain.
+    """
+    if not isinstance(record, dict):
+        return None, 0
+    if record.get("instrumental"):
+        return LyricsResult(STATUS_INSTRUMENTAL, source=SOURCE_LRCLIB), _KIND_PLAIN
+    if not duration_ms:
+        duration_ms = _record_duration_ms(record)
+    if record.get("hasWordSync") is True:
+        lines = parse_lyricsfile(record.get("lyricsfile"), duration_ms)
+        if lines:
+            return LyricsResult(STATUS_SYNCED, lines, None, True, SOURCE_LRCLIB), _KIND_WORD_FILE
+    if _has_synced(record):
+        synced = record["syncedLyrics"]
+        lines = parse_enhanced_lrc(synced, duration_ms)
+        if lines:
+            return LyricsResult(STATUS_SYNCED, lines, None, True, SOURCE_LRCLIB), _KIND_ENHANCED
+        lines = parse_lrc(synced, duration_ms)
+        if any(line["text"] for line in lines):
+            return LyricsResult(STATUS_SYNCED, lines, None, False, SOURCE_LRCLIB), _KIND_LINE
+    plain = record.get("plainLyrics")
+    if isinstance(plain, str) and plain.strip():
+        return (LyricsResult(STATUS_PLAIN, [], plain.replace("\r\n", "\n").strip(),
+                             source=SOURCE_LRCLIB), _KIND_PLAIN)
+    return None, 0
+
+
+def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult | None, int]:
+    """Best record as ``(result, kind)``: among those scoring at least
+    MATCH_THRESHOLD, the best kind, then the highest score; ties go to the
+    earlier record. A record's lyrics are only parsed when it could still win."""
+    ranked: list[tuple[tuple[int, float], int, dict[str, Any]]] = []
+    for i, rec in enumerate(records):
         if not isinstance(rec, dict):
             continue
-        title_sim = max(_similarity(title, str(rec.get("trackName") or "")),
-                        _similarity(title, str(rec.get("name") or "")))
-        artist_sim = _similarity(artist, str(rec.get("artistName") or ""))
-        if title_sim < MIN_TITLE_SIMILARITY or artist_sim < MIN_ARTIST_SIMILARITY:
+        kind = _optimistic_kind(rec)
+        if not kind:
             continue
-        if not (rec.get("instrumental") or _has_synced(rec) or rec.get("plainLyrics")):
+        score = score_candidate(wanted, _record_candidate(rec))
+        if score < MATCH_THRESHOLD:
             continue
-        duration_ok = False
-        rec_dur = rec.get("duration")
-        if duration_ms and isinstance(rec_dur, (int, float)):
-            duration_ok = abs(rec_dur * 1000 - duration_ms) <= DURATION_TOLERANCE_MS
-        key = (_has_synced(rec), duration_ok, title_sim + artist_sim)
-        if best_key is None or key > best_key:
-            best, best_key = rec, key
-    return best
+        ranked.append(((kind, score), i, rec))
+    ranked.sort(key=lambda r: (r[0], -r[1]), reverse=True)
+
+    best: LyricsResult | None = None
+    best_key: tuple[int, float] | None = None
+    for key, _, rec in ranked:
+        if best_key is not None and key <= best_key:
+            break  # nothing further down can beat what we have
+        result, kind = _record_to_result(rec, wanted.duration_ms)
+        if result is None:
+            continue
+        real = (kind, key[1])
+        if best_key is None or real > best_key:
+            result.score = key[1]
+            best, best_key = result, real
+    return best, best_key[0] if best_key else 0
 
 
-async def _lookup_one_title(client: httpx.AsyncClient, title: str, artist: str,
-                            album: str, duration_ms: int | None) -> LyricsResult | None:
-    """Try /api/get, then /api/search, for one spelling of the title.
+class LrclibProvider:
+    """LRCLIB (lrclib.net): /api/get, then /api/search, for the title as given
+    and, if that finds nothing, with noise like "(feat. X)" removed.
 
-    Returns None when LRCLIB has nothing. Raises _LookupError on request failure.
+    If /api/get finds the song without a word-synced lyricsfile, /api/search
+    is checked for a matching record with better timing before settling.
     """
-    params: dict[str, Any] = {"track_name": title, "artist_name": artist}
-    if album:
-        params["album_name"] = album
-    if duration_ms:
-        params["duration"] = round(duration_ms / 1000)
-    result = _record_to_result(await _get_json(client, "get", params), duration_ms)
-    if result:
-        return result
+    name = SOURCE_LRCLIB
 
-    for search_params in ({"track_name": title, "artist_name": artist},
-                          {"q": f"{artist} {title}".strip()}):
-        hits = await _get_json(client, "search", search_params)
-        best = _pick_best(hits, title, artist, duration_ms)
-        result = _record_to_result(best, duration_ms) if best else None
-        if result:
-            return result
-    return None
+    def __init__(self, base_url: str = LRCLIB_URL) -> None:
+        self.base_url = base_url
 
+    async def fetch(self, query: TrackQuery, client: httpx.AsyncClient) -> LyricsResult | None:
+        titles = [query.title]
+        cleaned = clean_title(query.title)
+        if cleaned != query.title:
+            titles.append(cleaned)
+        had_error = False
+        for title in titles:
+            try:
+                result = await self._fetch_title(query, title, client)
+            except LookupFailed as exc:
+                log.warning("lyrics lookup failed: %s", exc)
+                had_error = True
+                continue
+            if result:
+                return result
+        if had_error:
+            raise LookupFailed("lrclib: no answer for any spelling of the title")
+        return None
+
+    async def _fetch_title(self, query: TrackQuery, title: str,
+                           client: httpx.AsyncClient) -> LyricsResult | None:
+        params: dict[str, Any] = {"track_name": title, "artist_name": query.artist}
+        if query.album:
+            params["album_name"] = query.album
+        if query.duration_ms:
+            params["duration"] = round(query.duration_ms / 1000)
+        record = await _get_json(client, f"{self.base_url}/get", params)
+        found, kind = _pick_best([record], query)
+        if found and (kind == _KIND_WORD_FILE or found.status == STATUS_INSTRUMENTAL):
+            return found
+
+        searches: list[dict[str, Any]] = [{"track_name": title, "artist_name": query.artist}]
+        if not found:
+            searches.append({"q": f"{query.artist} {title}".strip()})
+        for search_params in searches:
+            try:
+                hits = await _get_json(client, f"{self.base_url}/search", search_params)
+            except LookupFailed:
+                if not found:
+                    raise
+                log.warning("lyrics word-sync search failed; using /api/get's result")
+                found.complete = False
+                return found
+            pool = ([record] if found else []) + (hits if isinstance(hits, list) else [])
+            best, _ = _pick_best(pool, query)
+            if best:
+                return best
+        return found
+
+
+DEFAULT_PROVIDERS: tuple[LyricsProvider, ...] = (LrclibProvider(),)
+
+
+# --------------------------------------------------------------------------
+# Chain runner
+# --------------------------------------------------------------------------
 
 async def fetch_lyrics(title: str, artist: str, album: str = "",
                        duration_ms: int | None = None, *,
                        cache_dir: Path | str | None = None,
                        client: httpx.AsyncClient | None = None,
-                       refresh: bool = False) -> LyricsResult:
+                       refresh: bool = False,
+                       providers: Iterable[LyricsProvider] | None = None) -> LyricsResult:
     """Look up lyrics for a song. Never raises for network or data problems.
 
     ``cache_dir`` overrides the cache location (default
     ``%LOCALAPPDATA%\\Afterglow\\cache\\lyrics``). ``client`` lets callers (and
     tests) supply their own ``httpx.AsyncClient``. ``refresh`` skips reading
     the cache (the result is still saved), e.g. to retry once the player has
-    corrected a placeholder duration.
+    corrected a placeholder duration. ``providers`` overrides the chain
+    (default ``DEFAULT_PROVIDERS``).
+
+    A cache entry written by an older cache version (before word sync) is
+    looked up again once; if that lookup fails the old entry is still used.
     """
     title = (title or "").strip()
     artist = (artist or "").strip()
@@ -352,32 +744,33 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     directory = Path(cache_dir) if cache_dir is not None else default_cache_dir()
     key = cache_key(title, artist)
     now = time.time()
-    cached = None if refresh else _cache_read(directory, key, now)
-    if cached is not None:
+    cached, current = (None, False) if refresh else _cache_read(directory, key, now)
+    if cached is not None and current:
         return cached
+    stale = cached  # an older version's find: replaced by this lookup
 
-    titles = [title]
-    cleaned = clean_title(title)
-    if cleaned != title:
-        titles.append(cleaned)
-
+    query = TrackQuery(title, artist, album, duration_ms)
+    chain = tuple(DEFAULT_PROVIDERS if providers is None else providers)
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S))
     had_error = False
     result: LyricsResult | None = None
     try:
-        for candidate in titles:
+        for provider in chain:
             try:
-                result = await _lookup_one_title(http, candidate, artist, album, duration_ms)
-            except _LookupError as exc:
-                log.warning("lyrics lookup failed: %s", exc)
+                found = await provider.fetch(query, http)
+            except LookupFailed as exc:
+                log.warning("lyrics provider %s failed: %s", getattr(provider, "name", "?"), exc)
                 had_error = True
                 continue
-            if result:
-                break
-    except Exception:  # last line of defence: never raise out of fetch_lyrics
-        log.exception("unexpected error during lyrics lookup")
-        had_error = True
+            except Exception:  # a broken provider must not break the chain
+                log.exception("lyrics provider %s crashed", getattr(provider, "name", "?"))
+                had_error = True
+                continue
+            if found is not None and result_rank(found) > result_rank(result):
+                result = found
+            if result is not None and result.word_synced:
+                break  # nothing ranks higher
     finally:
         if own_client:
             try:
@@ -386,8 +779,13 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                 pass
 
     if result:
-        _cache_write(directory, key, result, now)
+        if result.complete:
+            _cache_write(directory, key, result, now)
         return result
+    if stale is not None:
+        if not had_error:  # nothing found now: keep the old find, as current
+            _cache_write(directory, key, stale, now)
+        return stale
     if not had_error and not refresh:  # a retry never overwrites an earlier find
         _cache_write(directory, key, _NOT_FOUND, now)
     return LyricsResult(STATUS_NOT_FOUND)

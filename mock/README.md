@@ -2,6 +2,16 @@
 
 No music app or backend needed. The mock speaks message format v1 on the same address as the real backend (`ws://127.0.0.1:8765/ws`), serves the repo's `web/` folder at `/` the same way, and has three made-up tracks with original synced lyrics. Each track has an instrumental intro, a gap line, a fast section and a line naming a real city (Lisbon, Tokyo, Chicago). Album art is a solid-color JPEG at `/art/<id>.jpg`. When a track ends, the next one starts.
 
+Word timing, so both paths of `web/shared/timing.js` get exercised:
+
+| Track | Lyrics |
+|---|---|
+| 0 Paper Lanterns | line-synced only (`word_synced: false`, no `words`): views estimate word times |
+| 1 Neon Weather | word-synced (`word_synced: true`): every sung line has `words` and `sung_end_ms` (hand-written; on slow lines the singing ends well before the next line) |
+| 2 Slow Cartography | word-synced, like track 1 |
+
+The `lyrics` message carries `source: "mock"` whenever something is "found". `GET /mock/state` lists `word_synced` per track.
+
 Stop the real backend first (same port), then:
 
 ```powershell
@@ -75,7 +85,7 @@ Bad input returns HTTP 400 with `{"error": "..."}`. `GET /mock/state` returns th
   "controls": { "play_pause": true, "next": true, "previous": true, "seek": true, "shuffle": true, "repeat": true },
   "shuffle": false, "repeat": "none", "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
   "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7,
-  "tracks": [{ "index": 0, "id": "...", "title": "...", "duration_ms": 64000 }] }
+  "tracks": [{ "index": 0, "id": "...", "title": "...", "duration_ms": 64000, "word_synced": false }] }
 ```
 
 Example, frozen at 40 s on track 2 with loading lyrics:
@@ -95,7 +105,7 @@ const ag = new AfterglowClient();               // reconnects on its own
 function frame() {
   const pos = ag.livePositionMs();
   const { index, line, progress } = currentLine(ag.syncedLines, pos);
-  const word = currentWord(line, pos);          // {index, word, progress}
+  const word = currentWord(line, pos);          // {index, word, progress}; uses line.words when present
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
