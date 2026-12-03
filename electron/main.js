@@ -13,7 +13,7 @@ const { FeedClient } = require('./lib/feed');
 const { Controller } = require('./lib/controller');
 const { WindowManager } = require('./lib/windows');
 const { physicalRect } = require('./lib/match');
-const { resolvePort, editConfigFile } = require('./lib/config');
+const { resolvePort, editConfigFile, configPathFor, ensureConfigDir } = require('./lib/config');
 const { VIEWS, viewLabel } = require('./lib/views');
 const { createTrayIcon } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed } = require('./lib/settingsbridge');
@@ -26,7 +26,9 @@ const { SettingsWindow } = require('./settings');
 const { HomeWindow } = require('./home');
 
 const ROOT = path.resolve(__dirname, '..');
-const CONFIG_PATH = path.join(ROOT, 'config.json');
+// config.json: the repo root in development; the per-user file (APPDATA) in the installed app. See lib/config.js.
+const CONFIG_PATH = configPathFor({ root: ROOT, packaged: app.isPackaged });
+if (app.isPackaged) ensureConfigDir(CONFIG_PATH); // first run: the app may save its preferences before the backend creates the file
 const FALLBACK_AFTER_MS = 3000; // connected but no `monitors` message: use defaults
 const MAX_RESTARTS = 5;
 
@@ -119,7 +121,7 @@ async function start() {
   fullScreen = mode.fullScreen;
   log(`starting ${fullScreen ? 'in full screen' : 'with the home window'}${atLogin ? ' (launched at sign-in)' : ''}`);
 
-  backend = new Backend({ root: ROOT, mock: MOCK, port: PORT, log, onUnexpectedExit: restartBackend });
+  backend = new Backend({ root: ROOT, mock: MOCK, port: PORT, configPath: CONFIG_PATH, log, onUnexpectedExit: restartBackend });
   feed = new FeedClient(WS_URL);
   controller = new Controller({
     persist: MOCK ? 'memory' : 'config',
