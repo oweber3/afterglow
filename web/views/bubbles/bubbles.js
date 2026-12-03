@@ -5,6 +5,8 @@ import { findPlace, ready as placesReady } from "../../shared/places.js";
 import { spring, clamp01 } from "./spring.js";
 import * as M from "./motion.js";
 import { createBackground } from "./background.js";
+import * as P from "./placecard.js";
+import { pickOption, staleKeys, HEADER_VALUES, BG_VALUES } from "./options.js";
 
 autoHideCursor();
 
@@ -30,58 +32,15 @@ const reduced = () => ag.settings.reduced_motion === true || mq.matches || qs.ge
 const FADE_MS = M.FADE_MS;
 const REDUCED_CSS = () => document.documentElement.classList.toggle("reduced", reduced());
 
-// ---- per-monitor options (header, background) ----------------------------------
-const store = {
-  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode etc. */ } },
-};
-const monitorKey = () => {   // same key as the album view's Lyrics pill
-  const m = qs.get("monitor");
-  if (m) return m;
-  const s = window.screen || {};
-  return `${s.availLeft ?? 0},${s.availTop ?? 0},${s.width}x${s.height}`;
-};
-// URL wins, then the choice stored on this monitor, then the feed's setting, then the default.
-function option(name, values, urlKey, settingsKey) {
-  const key = `afterglow.bubbles.${name}.${monitorKey()}`;
-  const fromUrl = values.includes(qs.get(urlKey)) ? qs.get(urlKey) : null;
-  let picked = null;
-  return {
-    get() {
-      if (picked) return picked;
-      if (fromUrl) return fromUrl;
-      const s = store.get(key);
-      if (values.includes(s)) return s;
-      const f = ag.settings && ag.settings[settingsKey];
-      return values.includes(f) ? f : values[0];
-    },
-    cycle() {
-      picked = values[(values.indexOf(this.get()) + 1) % values.length];
-      store.set(key, picked);
-      return picked;
-    },
-  };
-}
-const headerOpt = option("header", ["song", "clock", "both", "none"], "header", "bubbles_header");
-const bgOpt = option("background", ["black", "art"], "bg", "bubbles_background");
-const LABEL = { song: "Song", clock: "Clock", both: "Both", none: "None", black: "Black", art: "Album art" };
-
-function wirePill(el, opt, what) {
-  const show = () => {
-    const v = LABEL[opt.get()];
-    el.querySelector("span").textContent = `${what}: ${v}`;
-    el.title = `${what}: ${v} (click to change)`;
-    el.setAttribute("aria-label", `${what}: ${v}. Click to change.`);
-  };
-  el.addEventListener("click", (e) => { opt.cycle(); show(); e.currentTarget.blur(); });
-  return show;
-}
-const showHeadPill = wirePill($("pHead"), headerOpt, "Header");
-const showBgPill = wirePill($("pBg"), bgOpt, "Background");
-// the pills appear with the mouse and fade with the cursor after 2 s idle
-body.classList.add("ui-idle");
-addEventListener("mousemove", () => body.classList.remove("ui-idle"), { passive: true });
-addEventListener("afterglow:idle", (e) => body.classList.toggle("ui-idle", !!(e.detail && e.detail.idle)));
+// ---- header and background options: from the settings window (URL overrides) ------
+const headerOpt = { get: () => pickOption(HEADER_VALUES, qs.get("header"), ag.settings && ag.settings.bubbles_header) };
+const bgOpt = { get: () => pickOption(BG_VALUES, qs.get("bg"), ag.settings && ag.settings.bubbles_background) };
+// an earlier version stored a per-monitor choice here; it must not linger
+try {
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+  for (const k of staleKeys(keys)) localStorage.removeItem(k);
+} catch { /* storage unavailable */ }
 
 // ---- header -------------------------------------------------------------------
 let shownTrackId = null, shownMode = "", clockKey = "";
@@ -114,7 +73,7 @@ function updateHeader() {
       $("title").textContent = t.title || "";
       $("artist").textContent = t.artist || "";
       $("avatar").style.backgroundImage = t.art_url ? `url("${t.art_url}")` : "none";
-      $("cSong").textContent = [t.title, t.artist].filter(Boolean).join(" · ");
+      $("cSong").textContent = [t.title, t.artist].filter(Boolean).join(" Â· ");
       $("head").style.setProperty("--tc", /^#[0-9a-f]{6}$/i.test(t.color || "") ? t.color : "#ffffff");
     }
     shownMode = "";
@@ -126,7 +85,6 @@ function updateHeader() {
   $("hSong").classList.toggle("on", mode === "song" && !!t);
   $("hClock").classList.toggle("on", mode === "clock" || mode === "both");
   $("cSong").classList.toggle("on", mode === "both" && !!t);
-  showHeadPill();
 }
 
 // ---- background ---------------------------------------------------------------
@@ -176,7 +134,7 @@ function computeWanted(pos) {
   }
   if (ly.status === "instrumental") return { wanted: [], caption: "Instrumental", synced: false };
   if (ly.status === "not_found") return { wanted: [], caption: "No lyrics found", synced: false };
-  if (ly.status === "plain") return { wanted: [], caption: "These lyrics aren’t timed", synced: false };
+  if (ly.status === "plain") return { wanted: [], caption: "These lyrics arenâ€™t timed", synced: false };
   const lines = ag.syncedLines;
   if (!lines.length) return { wanted: [], caption: "No lyrics found", synced: false };
 
@@ -217,7 +175,6 @@ function stepsOfLines(lines) {
 }
 
 // ---- items ------------------------------------------------------------------
-const PIN_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#ff453a" d="M12 2C7.6 2 4.5 5.2 4.5 9.3c0 5.2 6 11.6 7.1 12.7a.6.6 0 0 0 .8 0c1.1-1.1 7.1-7.5 7.1-12.7C19.5 5.2 16.4 2 12 2Z"/><circle cx="12" cy="9.3" r="2.8" fill="#1c1c1e"/></svg>`;
 
 const items = new Map(); // key -> item
 let ghosts = [];         // items of the previous track, fading out by wall clock
@@ -269,22 +226,7 @@ function makeItem(w, lines) {
     const line = lines[w.idx];
     const text = line.text;
     const place = findPlace(text);
-    if (place) {
-      const card = document.createElement("div");
-      card.className = "card";
-      const q = document.createElement("div");
-      q.className = "quote";
-      q.textContent = text;
-      const p = document.createElement("div");
-      p.className = "place";
-      p.innerHTML = PIN_SVG;
-      const s = document.createElement("span");
-      s.textContent = place.display || place.name;
-      p.appendChild(s);
-      card.append(q, p);
-      el.appendChild(card);
-      item.cardEl = card;
-    }
+    if (place) item.place = makePlaceCard(item, place);
     const b = document.createElement("div");
     b.className = "bubble";
     const hl = document.createElement("b");
@@ -326,6 +268,7 @@ function makeItem(w, lines) {
     item.end = line.end_ms;
     const last = wt[wt.length - 1];
     item.sungEnd = Math.min(line.sung_end_ms || (last ? last.end_ms : line.end_ms), line.end_ms);
+    if (item.place) item.place.dropT = P.pinDropMs(wt, item.place.data.matched, line.start_ms, item.sungEnd);
   }
   stack.appendChild(el);
   measure(item);
@@ -343,6 +286,7 @@ function measure(it) {
   }
   it.lastW = "";
   for (const r of it.rings) r.last = "";
+  if (it.place) layoutPlace(it.place);
 }
 function measureAll() {
   unit = Math.min(innerWidth, innerHeight) / 100;
@@ -443,8 +387,8 @@ function drawStack(S, pos, lines, now, rd) {
       if (to) {                        // dots turning into the line
         const m = M.morphOf(e, rd);
         sx *= 1 + (to.bw / it.bw - 1) * m.p;
-        sy *= 1 + (to.h / it.bh - 1) * m.p;
-        op *= 1 - clamp01(e / (rd ? FADE_MS : 120));
+        sy *= 1 + (to.bh / it.bh - 1) * m.p;   // to the new bubble, not its place card
+        op *= 1 - clamp01(e / (rd ? FADE_MS : to.place ? 80 : 120));
       } else {
         const ex = M.exitOf(e, rd);
         op *= ex.op; sx *= ex.sc; sy *= ex.sc;
@@ -460,7 +404,7 @@ function drawStack(S, pos, lines, now, rd) {
     if (it.kind === "line") {
       drawBubble(it, pos, key === activeKey && !rd, rd);
       drawWords(it, pos, rd);
-      drawCard(it, cardE, rd);
+      drawCard(it, cardE, rd, pos, now);
       drawRings(it, pos, rd);
     }
   }
@@ -602,7 +546,7 @@ function drawWords(it, pos, rd) {
 }
 
 // Place card: enters with its bubble as one unit, slightly ahead of it.
-function drawCard(it, e, rd) {
+function drawCard(it, e, rd, pos, now) {
   const c = it.cardEl;
   if (!c) return;
   let sig, op, tf = "none";
@@ -615,10 +559,104 @@ function drawCard(it, e, rd) {
     tf = `scale(${(0.9 + 0.1 * sp).toFixed(3)})`;
     sig = op.toFixed(2) + tf;
   }
-  if (sig === it.lastC) return;
-  it.lastC = sig;
-  c.style.opacity = op;
-  c.style.transform = tf;
+  if (sig !== it.lastC) {
+    it.lastC = sig;
+    c.style.opacity = op;
+    c.style.transform = tf;
+  }
+  drawPlace(it, e, rd, pos, now);
+}
+
+// The map fades in and settles; the pin drops onto it when the place is sung, squashes,
+// bounces once and sends a ripple over the ground; the name fades in as it lands.
+function drawPlace(it, e, rd, pos, now) {
+  const pc = it.place;
+  const m = P.mapIn(e, rd);
+  let dx = 0, dy = 0;
+  if (!rd && !STILL) {   // very slow drift of the map (wall clock: an idle effect)
+    const t = now / 1000 + pc.phase;
+    dx = 1.6 * Math.sin(t / 9); dy = 1.1 * Math.sin(t / 13 + 1);
+  }
+  const mt = `translate3d(${dx.toFixed(2)}%,${dy.toFixed(2)}%,0) scale(${m.sc.toFixed(4)})`;
+  const mo = m.op.toFixed(3);
+  if (mt !== pc.lastMT) { pc.canvas.style.transform = mt; pc.lastMT = mt; }
+  if (mo !== pc.lastMO) { pc.canvas.style.opacity = mo; pc.lastMO = mo; }
+
+  const p = P.pinAt(pos - pc.dropT, rd);
+  const sig = [p.y, p.sx, p.sy, p.op, p.shadow, p.ripple.k, p.ripple.op, p.name].map((v) => v.toFixed(3)).join();
+  if (sig === pc.lastP) return;
+  pc.lastP = sig;
+  const lift = -p.y * pc.dropPx;
+  pc.pin.style.transform = `translate3d(0,${lift.toFixed(1)}px,0) scale(${p.sx.toFixed(3)},${p.sy.toFixed(3)})`;
+  pc.pin.style.opacity = p.op.toFixed(3);
+  const sh = clamp01(p.shadow);
+  pc.shadow.style.transform = `scale(${(0.35 + 0.65 * sh).toFixed(3)})`;
+  pc.shadow.style.opacity = (0.15 + 0.55 * sh * p.op).toFixed(3);
+  pc.ripple.style.transform = `scale(${(0.3 + 2.6 * p.ripple.k).toFixed(3)})`;
+  pc.ripple.style.opacity = p.ripple.op.toFixed(3);
+  pc.infoEl.style.opacity = p.name.toFixed(3);
+  const landed = !rd && p.name >= 1 && p.ripple.op < 0.05;
+  if (landed !== pc.pulsing) { pc.pulsing = landed; pc.pulse.classList.toggle("on", landed); }
+}
+
+const PIN_SVG = (color) => `<svg viewBox="0 0 24 32" aria-hidden="true">
+  <path fill="${color}" d="M12 31.2C10.6 28.6 2.2 20.2 2.2 12a9.8 9.8 0 0 1 19.6 0c0 8.2-8.4 16.6-9.8 19.2Z"/>
+  <path fill="#fff" opacity=".18" d="M6.2 7.4A8 8 0 0 1 14.6 3c-3.6.4-6.8 2.6-8 6.4Z"/>
+  <circle cx="12" cy="12" r="3.9" fill="#fff"/></svg>`;
+
+function makePlaceCard(item, place) {
+  const color = (ag.track && ag.track.color) || "#888888";
+  const card = document.createElement("div");
+  card.className = "card";
+  const map = document.createElement("div");
+  map.className = "map";
+  const canvas = document.createElement("canvas");
+  canvas.className = "mapc";
+  const pulse = document.createElement("b"); pulse.className = "pulse";
+  const ripple = document.createElement("b"); ripple.className = "ripple";
+  const shadow = document.createElement("b"); shadow.className = "pshadow";
+  const pin = document.createElement("b"); pin.className = "pin";
+  const pc = P.pinColor(color);
+  pin.innerHTML = PIN_SVG(pc);
+  map.style.setProperty("--pc", pc);
+  const clip = document.createElement("div");
+  clip.className = "mapclip";
+  clip.appendChild(canvas);
+  map.append(clip, pulse, ripple, shadow, pin);   // the pin is not clipped: it drops in from above
+  const info = document.createElement("div");
+  info.className = "pinfo";
+  const name = document.createElement("div");
+  name.className = "pname";
+  name.textContent = place.display || place.name;
+  const kind = document.createElement("div");
+  kind.className = "pkind";
+  kind.textContent = P.KIND_LABEL[place.kind] || "Place";
+  info.append(name, kind);
+  card.append(map, info);
+  item.el.appendChild(card);
+  item.cardEl = card;
+  return {
+    data: place, infoEl: info, el: card, map, canvas, pin, shadow, ripple, pulse, color, phase: P.hashSeed(place.name) % 100,
+    spec: null, size: "", dropPx: 0, dropT: 0, lastP: "", lastMT: "", lastMO: "", pulsing: false,
+  };
+}
+
+// (Re)draw the map when the card's size changes; place the pin on its spot.
+function layoutPlace(pc) {
+  const w = pc.map.clientWidth, h = pc.map.clientHeight;
+  if (!w || !h) return;
+  const key = w + "x" + h;
+  if (key === pc.size) return;
+  pc.size = key;
+  const k = Math.min(1.5, devicePixelRatio || 1);
+  const cw = Math.round(w * 1.08 * k), ch = Math.round(h * 1.08 * k);   // a little extra for the drift
+  pc.canvas.width = cw; pc.canvas.height = ch;
+  if (!pc.spec) pc.spec = P.mapSpec(pc.data.name, pc.data.kind, w / h);
+  P.drawMap(pc.canvas, pc.spec, pc.color);
+  const [x, y] = pc.spec.pin;
+  for (const el of [pc.pin, pc.shadow, pc.ripple, pc.pulse]) { el.style.left = (x * 100).toFixed(2) + "%"; el.style.top = (y * 100).toFixed(2) + "%"; }
+  pc.dropPx = y * h + pc.pin.offsetHeight * 0.3;   // from the top edge of the card
+  pc.lastP = "";
 }
 
 // ---- main loop ----------------------------------------------------------------
@@ -632,7 +670,7 @@ function frame(now) {
   REDUCED_CSS();
   const rd = reduced();
   const bgMode = bgOpt.get();
-  if (bgMode !== bgShown) { bgShown = bgMode; body.classList.toggle("bg-art", bgMode === "art"); showBgPill(); }
+  if (bgMode !== bgShown) { bgShown = bgMode; body.classList.toggle("bg-art", bgMode === "art"); }
   if (bgMode === "art") {
     const playing = !!(ag.playback && ag.playback.playing);
     background.frame(now, dt, ag.track, { playing, reduced: rd, level: ag.audio ? ag.audio.level || 0 : 0, beatAgo: now - beatT });
