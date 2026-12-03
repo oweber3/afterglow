@@ -310,3 +310,59 @@ def test_exact_player_whole_second_not_rounded():
     c.reset(12_345, 1_000_000, True, 1_000_000)  # exact reporter
     c.update(0, 2_000_000, False, 2_000_000)  # paused at exactly 0
     assert c.position(2_000_100) < 10
+
+
+# -- engine: config.json reload race -----------------------------------------
+def test_config_write_during_reload_is_not_missed(tmp_path):
+    """Electron writes a view change while the engine is reloading
+    config.json. The next monitor pass must pick it up, not revert it."""
+    import asyncio
+    import os
+
+    from afterglow.engine import Engine
+
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    detected = [{**m, "x": 0, "y": 0, "width": 2560, "height": 1440} for m in MONS]
+    sent = []
+
+    async def broadcast(msg, topic=None):
+        sent.append(msg)
+
+    def write_view(view, mtime):
+        data = json.loads(path.read_text())
+        data["monitors"]["GSM1-b"]["view"] = view
+        path.write_text(json.dumps(data))
+        os.utime(path, (mtime, mtime))
+
+    def last_view():
+        msgs = [m for m in sent if m["type"] == "monitors"]
+        return {m["id"]: m["view"] for m in msgs[-1]["monitors"]}["GSM1-b"]
+
+    async def run():
+        engine = Engine(cfg, broadcast, cache_dir=tmp_path / "cache")
+        await engine.sync_monitors(detected)  # first pass: registers monitors
+        await engine.sync_monitors(detected)  # re-reads its own write
+        base = path.stat().st_mtime
+
+        write_view("constellation", base + 10)  # hotkey press 1
+        real_reload = cfg.reload
+
+        def reload_then_race():
+            data = real_reload()  # engine has read the file...
+            write_view("kinetic", base + 20)  # ...then hotkey press 2 lands
+            return data
+
+        cfg.reload = reload_then_race
+        await engine.sync_monitors(detected)
+        cfg.reload = real_reload
+        assert last_view() == "constellation"
+
+        await engine.sync_monitors(detected)  # must notice the second write
+        assert last_view() == "kinetic"
+        assert cfg.data["monitors"]["GSM1-b"]["view"] == "kinetic"
+
+        await engine.sync_monitors(detected)  # and stays there
+        assert last_view() == "kinetic"
+
+    asyncio.run(run())

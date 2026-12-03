@@ -94,7 +94,9 @@ class Engine:
 
     async def set_lyrics_offset(self, ms: int) -> None:
         value = await asyncio.to_thread(self.config.set_lyrics_offset, ms)
-        self._config_mtime = self._mtime()
+        # _config_mtime is deliberately not updated here: recording the mtime
+        # after our write could hide another program's write that lands just
+        # after it. The monitor loop re-reads our own write once, harmlessly.
         await self._broadcast(P.settings_msg(value), None)
 
     # -- main loops ----------------------------------------------------------
@@ -118,27 +120,36 @@ class Engine:
         while True:
             try:
                 detected = await asyncio.to_thread(detect_monitors)
-                config_changed = self._mtime() != self._config_mtime
-                if config_changed:
-                    old_offset = self.config.lyrics_offset_ms
-                    await asyncio.to_thread(self.config.reload)
-                    if self.config.lyrics_offset_ms != old_offset:
-                        await self._broadcast(P.settings_msg(self.config.lyrics_offset_ms), None)
-                if detected != self.monitors or config_changed:
-                    known = set(self.config.data["monitors"])
-                    if any(m["id"] not in known for m in detected):
-                        await asyncio.to_thread(self.config.register_monitors, detected)
-                    self._config_mtime = self._mtime()
-                    if detected != self.monitors:
-                        log.info("monitors: %s", ", ".join(
-                            f"{m['name']} {m['width']}x{m['height']} @{m['x']},{m['y']}" for m in detected))
-                    self.monitors = detected
-                    await self._broadcast(self._monitors_msg(), None)
+                await self.sync_monitors(detected)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception("monitor detection failed")
             await asyncio.sleep(MONITOR_INTERVAL_S)
+
+    async def sync_monitors(self, detected: list[dict[str, Any]]) -> None:
+        """Pick up config.json edits and monitor changes; broadcast if any."""
+        # Record the mtime BEFORE reading the file. If another program (the
+        # Electron hotkeys) writes while we reload, the next pass sees a
+        # newer mtime and reloads again instead of missing that write.
+        mtime = self._mtime()
+        config_changed = mtime != self._config_mtime
+        if config_changed:
+            self._config_mtime = mtime
+            old_offset = self.config.lyrics_offset_ms
+            await asyncio.to_thread(self.config.reload)
+            if self.config.lyrics_offset_ms != old_offset:
+                await self._broadcast(P.settings_msg(self.config.lyrics_offset_ms), None)
+        if detected != self.monitors or config_changed:
+            known = set(self.config.data["monitors"])
+            if any(m["id"] not in known for m in detected):
+                # Our own write; the next pass re-reads it once, harmlessly.
+                await asyncio.to_thread(self.config.register_monitors, detected)
+            if detected != self.monitors:
+                log.info("monitors: %s", ", ".join(
+                    f"{m['name']} {m['width']}x{m['height']} @{m['x']},{m['y']}" for m in detected))
+            self.monitors = detected
+            await self._broadcast(self._monitors_msg(), None)
 
     def _mtime(self) -> float:
         try:
