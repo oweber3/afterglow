@@ -13,7 +13,7 @@ const { FeedClient } = require('./lib/feed');
 const { Controller } = require('./lib/controller');
 const { WindowManager } = require('./lib/windows');
 const { physicalRect } = require('./lib/match');
-const { resolvePort, editConfigFile, configPathFor, ensureConfigDir } = require('./lib/config');
+const { resolvePort, editConfigFile, configPathFor, ensureConfigDir, claimPort } = require('./lib/config');
 const { VIEWS, viewLabel } = require('./lib/views');
 const { createTrayIcon, createMenuBarIcon, createAppIcon, ringPixels } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed } = require('./lib/settingsbridge');
@@ -36,6 +36,8 @@ const IS_MAC = process.platform === 'darwin';
 const CHANNEL = require('./lib/channel').channelOf(require('./package.json')); // Afterglow or Afterglow Dev
 const CONFIG_PATH = configPathFor({ root: ROOT, packaged: app.isPackaged, appDir: CHANNEL.appDir });
 if (app.isPackaged) ensureConfigDir(CONFIG_PATH); // first run: the app may save its preferences before the backend creates the file
+// Afterglow Dev: its config.json keeps its own port, not the backend's default 8765 (lib/config.js).
+if (app.isPackaged && CHANNEL.id === 'dev' && !process.env.AFTERGLOW_CONFIG) claimPort(CONFIG_PATH, CHANNEL.defaultPort);
 const FALLBACK_AFTER_MS = 3000; // connected but no `monitors` message: use defaults
 const MAX_RESTARTS = 5;
 
