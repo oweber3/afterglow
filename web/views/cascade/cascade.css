@@ -1,0 +1,236 @@
+:root {
+  --accent: #ffffff;
+  --underline: #d9b8ff;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000000;
+  color: #ffffff;
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #000000;
+}
+
+#lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* One lyric line: left-aligned stair-step block positioned via transform. */
+.line {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 50% 50%;
+  translate: 0 0;
+  scale: 1;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.row {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.26em;
+  white-space: nowrap;
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+
+.grp {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.tok {
+  position: relative;
+  display: inline-block;
+  transform-origin: 50% 85%;
+  translate: 0 0;
+  scale: 1;
+  opacity: 0;
+  will-change: transform, opacity, filter;
+}
+
+.tok-base {
+  display: inline-block;
+  color: #ffffff;
+  opacity: 0;
+  will-change: opacity;
+}
+
+.tok-lit,
+.tok-glow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  color: var(--accent);
+}
+
+.tok-lit {
+  text-shadow: 0 0 0.24em color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 1;
+  will-change: opacity;
+}
+
+.tok-glow {
+  text-shadow: 0 0 0.42em var(--accent), 0 0 0.16em var(--accent);
+  opacity: 0;
+  will-change: opacity;
+}
+
+.u-wrap {
+  position: absolute;
+  left: 0;
+  top: 1.15em;
+  height: 0.042em;
+  pointer-events: none;
+  transform-origin: 0% 50%;
+  opacity: 0.86;
+  will-change: transform, opacity;
+}
+
+.u-bar,
+.u-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 0.03em;
+  background: var(--underline);
+}
+
+.u-bar {
+  box-shadow: 0 0 0.12em color-mix(in srgb, var(--underline) 45%, transparent);
+}
+
+.u-glow {
+  opacity: 0;
+  filter: blur(0.08em);
+  will-change: opacity;
+}
+
+/* Faint breathing horizontal line for gaps and before the first lyric line. */
+#idle-line {
+  position: fixed;
+  left: 0;
+  top: 0;
+  height: clamp(3px, 0.42vmin, 7px);
+  transform-origin: 0% 50%;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+#idle-bar,
+#idle-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 1vmin;
+  background: var(--accent);
+}
+
+#idle-glow {
+  opacity: 0.72;
+  filter: blur(0.9vmin);
+}
+
+/* Static dim stair-step card when timed lyrics are unavailable. */
+#card {
+  position: fixed;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+#card.on {
+  opacity: 0.50;
+}
+
+.card-block {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+.card-row {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.card-artist {
+  font-weight: 600;
+  color: var(--accent);
+  opacity: 0.92;
+}
+
+.card-rule {
+  position: absolute;
+  left: 0;
+  height: 0.045em;
+  border-radius: 0.03em;
+  background: var(--underline);
+  opacity: 0.75;
+}
+
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 4vh;
+  transform: translate(-50%, 1vmin);
+  padding: 0.8vmin 1.8vmin;
+  border-radius: 999px;
+  background: rgba(24, 24, 28, 0.88);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: clamp(1.3rem, 2vmin, 2.2rem);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+#toast.on {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.reduced #toast,
+.still #toast {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #toast {
+    transition: none;
+  }
+}
