@@ -1,6 +1,6 @@
 # Task: perf-glow-backend
 
-Branch: `perf-glow-backend`. Owns: `electron/overlay/` (all files, including its tests), `afterglow/audio.py`, `tests/test_audio.py`. Nothing else (another task is changing electron/ outside overlay/ and afterglow/engine.py at the same time: if you need a change there, describe it under "Requested changes").
+Branch: `perf-glow-backend`. Owns: `afterglow/audio.py`, `tests/test_audio.py`. Nothing else. The overlay part (item 1 below) moved to the glow-polish task: do NOT change electron/overlay/ and skip item 1. If you need a change in engine.py or server.py, describe it exactly under "Requested changes". Use `npm run backend` from tests/perf for before/after numbers.
 
 Read first: docs/agents/overnight-common.md, docs/agents/overnight-orchestrator.md section 1, electron/overlay/README.md and all of electron/overlay/, afterglow/audio.py, afterglow/server.py and afterglow/engine.py (read only: how audio capture is started and stopped), tests/perf/README.md.
 
