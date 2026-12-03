@@ -45,7 +45,7 @@ $env:AFTERGLOW_PORT = "8913"; $env:AFTERGLOW_QUIT_AFTER_MS = "60000"
 .\packaging\test-install.ps1     # newest setup file in packaging\out; ports 8913 (mock) and 8914 (backend)
 ```
 
-It installs silently into a temporary folder, starts the bundled backend alone with `APPDATA` / `LOCALAPPDATA` pointed at temporary folders (checks that it serves the pages and reads and writes the per-user `config.json`, never one in the install folder), runs the installed app against the mock in full screen for about 20 seconds (it quits by itself), uninstalls silently and checks that the folder, shortcuts, Installed apps entry and startup entry are gone. It removes anything it left behind and prints where its logs are. It needs the development `.venv` (for the mock) and must not run while the installed Afterglow is open.
+It installs silently into a temporary folder, starts the bundled backend alone with `APPDATA` / `LOCALAPPDATA` pointed at temporary folders (checks that it serves the pages and reads and writes the per-user `config.json`, never one in the install folder), runs the installed app against the mock in full screen for about 20 seconds and then with its home window for about 8 (it quits by itself; checks that its own preferences land in the per-user `config.json`), uninstalls silently and checks that the folder, shortcuts, Installed apps entry and startup entry are gone. It removes anything it left behind and prints where its logs are. It needs the development `.venv` (for the mock) and must not run while the installed Afterglow is open.
 
 The same steps by hand:
 

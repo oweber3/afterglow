@@ -178,7 +178,9 @@ def default_view(monitor: dict[str, Any]) -> str:
 
 def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     out = {**DEFAULTS, **data}
-    if not isinstance(out.get("monitors"), dict):
+    if not isinstance(out.get("monitors"), dict) or out["monitors"] is DEFAULTS["monitors"]:
+        # A file without "monitors" must not share (and then change) the default's dict:
+        # the change would also land in self.data, look like "nothing changed" and never be saved.
         out["monitors"] = {}
     for entry in out["monitors"].values():
         if entry.get("view") not in VIEWS:

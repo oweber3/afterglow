@@ -7,7 +7,8 @@
 #    LOCALAPPDATA pointed at temporary folders, and checks that it serves the web pages and
 #    reads and writes config.json in the per-user location (not the install folder).
 # 3. Starts the installed app against the mock feed on -MockPort (from this checkout's .venv)
-#    in full screen for about 20 seconds; it quits by itself.
+#    in full screen for about 20 seconds, then with its home window for about 8 seconds; it
+#    quits by itself each time. Checks that it saves its preferences per user.
 # 4. Uninstalls silently and checks that the folder, the shortcuts and the registry entries
 #    are gone. Removes anything the test itself left behind.
 #
@@ -139,37 +140,48 @@ try {
     if (-not (WaitFor "electron.exe" 900 { -not (Get-Process -Name electron -ErrorAction SilentlyContinue) })) {
         throw "a development copy of Afterglow (electron.exe) kept running for 15 minutes; skipped the app check"
     }
-    $saveEnv = @{}
-    $envs = @{ AFTERGLOW_PORT = "$MockPort"; AFTERGLOW_QUIT_AFTER_MS = "$QuitAfterMs"; AFTERGLOW_START = "fullscreen"; APPDATA = $fakeRoaming; LOCALAPPDATA = $fakeLocal; AFTERGLOW_MOCK = $null; AFTERGLOW_CONFIG = $null }
-    foreach ($k in $envs.Keys) { $saveEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process"); [Environment]::SetEnvironmentVariable($k, $envs[$k], "Process") }
-    $appLog = Join-Path $tmp "app.log"
-    try {
-        $app = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $appLog -RedirectStandardError (Join-Path $tmp "app.err.log")
-    } finally {
-        foreach ($k in $saveEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $saveEnv[$k], "Process") }
+    # Runs the installed app (start: fullscreen | home) until it quits by itself; returns its log.
+    function RunApp($start, $quitMs, $name) {
+        $saveEnv = @{}
+        $envs = @{ AFTERGLOW_PORT = "$MockPort"; AFTERGLOW_QUIT_AFTER_MS = "$quitMs"; AFTERGLOW_START = $start; APPDATA = $fakeRoaming; LOCALAPPDATA = $fakeLocal; AFTERGLOW_MOCK = $null; AFTERGLOW_CONFIG = $null }
+        foreach ($k in $envs.Keys) { $saveEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process"); [Environment]::SetEnvironmentVariable($k, $envs[$k], "Process") }
+        $appLog = Join-Path $tmp "$name.log"
+        try {
+            $app = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $appLog -RedirectStandardError (Join-Path $tmp "$name.err.log")
+            $null = $app.Handle  # keeps the exit code readable
+        } finally {
+            foreach ($k in $saveEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $saveEnv[$k], "Process") }
+        }
+        $limit = [math]::Ceiling($quitMs / 1000) + 30
+        $titles = @()
+        $end = (Get-Date).AddSeconds($limit)
+        while (-not $app.HasExited -and (Get-Date) -lt $end) {
+            $titles += @(Get-Process -Name Afterglow -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle })
+            Start-Sleep -Milliseconds 500
+        }
+        if ($app.HasExited) { Ok "quit by itself (exit $($app.ExitCode))" } else { Bad "still running after $limit s; ending it"; taskkill /PID $app.Id /T /F | Out-Null }
+        if ($titles.Count) { Ok "window titles seen: $((($titles | Sort-Object -Unique) -join ', '))" }
+        Start-Sleep -Seconds 2
+        if (Get-Process -Name afterglow-backend -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir*" }) { Bad "a bundled backend is still running" }
+        return (Get-Content -Raw $appLog -ErrorAction SilentlyContinue)
     }
-    $limit = [math]::Ceiling($QuitAfterMs / 1000) + 30
-    $titles = @()
-    $end = (Get-Date).AddSeconds($limit)
-    while (-not $app.HasExited -and (Get-Date) -lt $end) {
-        $titles += @(Get-Process -Name Afterglow -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle })
-        Start-Sleep -Milliseconds 500
-    }
-    if ($app.HasExited) { Ok "quit by itself (exit $($app.ExitCode))" } else { Bad "still running after $limit s; ending it"; taskkill /PID $app.Id /T /F | Out-Null }
-    Start-Sleep -Seconds 2
-    $log = Get-Content -Raw $appLog -ErrorAction SilentlyContinue
+
+    $log = RunApp "fullscreen" $QuitAfterMs "app-fullscreen"
     if ($log -match "already answers on port $MockPort") { Ok "used the running mock (no backend of its own)" } else { Bad "did not report using the mock" }
     if ($log -match "feed connected") { Ok "connected to the feed" } else { Bad "no feed connection in its log" }
     $opened = ([regex]::Matches("$log", "opened .* window: ")).Count
     if ($opened -gt 0) { Ok "opened $opened full-screen window(s)" } else { Bad "no full-screen windows opened" }
     if ($log -match "bye") { Ok "shut down cleanly" } else { Bad "no clean shutdown in its log" }
-    if ($titles.Count) { Ok "window titles seen: $((($titles | Sort-Object -Unique) -join ', '))" }
-    if (Get-Process -Name afterglow-backend -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir*" }) { Bad "a bundled backend is still running" }
+
+    Say "Installed app with its home window (about 8 s)"
+    $log = RunApp "home" 8000 "app-home"
+    if ($log -match "starting with the home window" -and $log -notmatch "opened .* window: ") { Ok "opened the home window only" } else { Bad "home window run did not look right" }
+    if ($log -match "bye") { Ok "shut down cleanly" } else { Bad "no clean shutdown in its log" }
     $prefsUser = Join-Path $fakeRoaming "Afterglow\config.json"
-    $prefsInstall = Join-Path $installDir "resources\config.json"
-    if (Test-Path $prefsInstall) { Bad "the app wrote config.json into the install folder ($prefsInstall)" }
-    elseif ((Test-Path $prefsUser) -and ((Get-Content -Raw $prefsUser) -match "desktop_app")) { Ok "the app keeps its preferences in the per-user config.json" }
-    else { Write-Host "   note: the app saved no preferences this run" }
+    $stray = @(Get-ChildItem -Recurse -Filter "config.json" $installDir -ErrorAction SilentlyContinue)
+    if ($stray.Count) { Bad "the app wrote config.json into the install folder ($($stray[0].FullName))" }
+    elseif ((Test-Path $prefsUser) -and ((Get-Content -Raw $prefsUser) -match '"intro_seen": true')) { Ok "the app saved its preferences (desktop_app) in the per-user config.json, not the install folder" }
+    else { Bad "the app's preferences were not saved in the per-user config.json" }
 } catch {
     Bad "app check: $($_.Exception.Message)"
 } finally {

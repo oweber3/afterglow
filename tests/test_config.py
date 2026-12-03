@@ -206,6 +206,19 @@ def test_first_run_creates_the_per_user_folder(tmp_path):
     assert sorted(p.name for p in path.parent.iterdir()) == ["config.json"]
 
 
+def test_a_file_without_monitors_gets_them_saved(tmp_path):
+    """A hand-written config.json with no "monitors" key: newly seen monitors are
+    saved, and the defaults are not changed for anyone else."""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"lyrics_offset_ms": -123, "my_note": "keep me"}))
+    cfg = Config(path)
+    cfg.register_monitors([{"id": "MON-1", "name": "Screen", "primary": True}])
+    saved = json.loads(path.read_text())
+    assert saved["monitors"] == {"MON-1": {"name": "Screen", "view": "kinetic", "enabled": True}}
+    assert (saved["my_note"], saved["lyrics_offset_ms"]) == ("keep me", -123)
+    assert config_mod.DEFAULTS["monitors"] == {}
+
+
 def test_main_uses_the_config_argument(tmp_path, monkeypatch):
     """`afterglow --config PATH` (what the installed app runs) uses that file;
     without it a development copy still uses the repo root."""

@@ -43,9 +43,11 @@ if (-not $SkipBackend) {
     $webStage = Join-Path $stage "web"
     New-Item -ItemType Directory -Force $webStage | Out-Null
     $tracked = @()
-    if (Get-Command git -ErrorAction SilentlyContinue) {
+    if ((Test-Path (Join-Path $root ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $ErrorActionPreference = "Continue"  # git's stderr must not stop the script (Windows PowerShell 5.1)
         $tracked = @(git -C $root ls-files -- web 2>$null)
         if ($LASTEXITCODE -ne 0) { $tracked = @() }
+        $ErrorActionPreference = "Stop"
     }
     if ($tracked.Count -gt 0) {
         foreach ($f in $tracked) {
