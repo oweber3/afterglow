@@ -68,19 +68,19 @@ function drawBackground(t) {
 }
 
 // ---------- layout: seeded random walk ----------
-const baseR = () => VMIN * 0.03;
-const baseFont = () => VMIN * 0.034;
+const baseR = () => VMIN * 0.04;
+const baseFont = () => VMIN * 0.052;
 
 function layoutLine(seedStr, words) {
   const r = rng(hash(seedStr));
   const R = baseR(), fs = baseFont();
-  ctx.font = `700 ${fs * 1.25}px ${FONT}`;
+  ctx.font = `700 ${fs * 1.1}px ${FONT}`;
   const items = words.map((w) => {
     const tw = ctx.measureText(w.text).width;
     return { text: w.text, hw: Math.max(tw / 2, R * 1.3) };
   });
-  const labelH = fs * 1.6;
-  const padX = VMIN * 0.04, padY = VMIN * 0.05;
+  const labelH = fs * 1.5;
+  const padX = W * 0.1, padY = H * 0.1;
   const placed = [];
   let ang = r() * Math.PI * 2, px = 0, py = 0;
   const bounds = (it) => ({
@@ -103,12 +103,13 @@ function layoutLine(seedStr, words) {
         y: b.y0 + (b.y1 - b.y0) * (0.2 + r() * 0.6),
       };
     } else {
-      const dist0 = VMIN * (0.14 + r() * 0.14);
-      for (let k = 0; k < 40 && !pos; k++) {
-        const a = ang + (r() - 0.5) * (1.8 + k * 0.2);
-        const d = dist0 * (1 + k * 0.03);
-        const x = px + Math.cos(a) * d * (W > H ? 1.15 : 0.9);
-        const y = py + Math.sin(a) * d * (W > H ? 0.85 : 1.15);
+      const dist0 = VMIN * (0.3 + r() * 0.3);
+      const wide = W > H;
+      for (let k = 0; k < 60 && !pos; k++) {
+        const a = ang + (r() - 0.5) * (1.8 + k * 0.15);
+        const d = dist0 * (1 + k * 0.02);
+        const x = px + Math.cos(a) * d * (wide ? 1.7 : 0.7);
+        const y = py + Math.sin(a) * d * (wide ? 0.7 : 1.7);
         if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) continue;
         if (overlaps(x, y, it)) continue;
         pos = { x, y }; ang = a;
@@ -126,6 +127,23 @@ function layoutLine(seedStr, words) {
     it.x = pos.x; it.y = pos.y; px = pos.x; py = pos.y;
     placed.push(it);
   }
+  // Fit: stretch (never shrink) the walk so its box, labels included, is centred
+  // and fills the middle ~80% of the viewport. Stretching only grows distances,
+  // so no overlaps appear.
+  const maxHw = Math.max(...items.map((i) => i.hw));
+  const fit = (key, lo, hi) => {
+    const vals = items.map((i) => i[key]);
+    const mn = Math.min(...vals), mx = Math.max(...vals);
+    const span = mx - mn, tgt = hi - lo;
+    if (span < 1 || tgt <= span) {
+      const off = (lo + hi) / 2 - (mn + mx) / 2;
+      for (const i of items) i[key] += off;
+    } else {
+      for (const i of items) i[key] = lo + ((i[key] - mn) / span) * tgt;
+    }
+  };
+  fit("x", W * 0.1 + maxHw, W * 0.9 - maxHw);
+  fit("y", H * 0.1 + R * 1.4, H * 0.9 - R * 1.4 - labelH);
   return items;
 }
 
@@ -169,7 +187,7 @@ function drawConstellation(items, wordIndex, trans, enter, accent, alphaMul, now
   if (n < 0) return;
   const dist = (i) => (i === n ? 0 : (n - i) - 1 + trans);
   const sizeOf = (d) => Math.max(0.3, 1 - 0.28 * d);
-  const alphaOf = (d) => Math.max(0.2, 1 - 0.3 * d);
+  const alphaOf = (d) => Math.max(0.4, 1 - 0.25 * d);
 
   ctx.lineWidth = Math.max(1, VMIN * 0.0014);
   for (let i = 1; i <= n; i++) {
@@ -190,7 +208,7 @@ function drawConstellation(items, wordIndex, trans, enter, accent, alphaMul, now
     al *= alphaMul;
     if (al <= 0.003) continue;
     const r = drawStar(it.x, it.y, size, al, accent, isCur, now, i);
-    const fs = baseFont() * (isCur ? 1.25 : 0.55 + 0.45 * size);
+    const fs = baseFont() * (isCur ? 1.25 : 0.5 + 0.5 * size);
     ctx.save();
     ctx.globalAlpha = al * (isCur ? 1 : 0.9);
     ctx.font = `${isCur ? 700 : 500} ${fs}px ${FONT}`;
