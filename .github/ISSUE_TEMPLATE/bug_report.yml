@@ -1,0 +1,47 @@
+name: Bug report
+description: Something in Afterglow doesn't work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      description: The steps that lead to it, if you know them.
+      placeholder: |
+        1. Play a song in ...
+        2. Switch to the ... view
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Afterglow version
+      description: The number in the downloaded file's name (.exe or .dmg).
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Computer
+      options:
+        - Windows
+        - Mac
+    validations:
+      required: true
+  - type: input
+    id: player
+    attributes:
+      label: Music app
+      description: Which app was playing (Spotify, Apple Music, ...).
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots, a screen recording or the log help. Please leave out album art and song lyrics.
