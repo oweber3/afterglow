@@ -65,6 +65,26 @@ Start-Process "$dir\Uninstall Afterglow.exe" -ArgumentList "/S" -Wait
 
 What only a person can check: the SmartScreen prompt and the normal (not silent) install, the app with real Apple Music, and "Launch at Windows startup" across a sign-out and sign-in (the tests never turn it on).
 
+## Publishing a release
+
+The website's download buttons fetch the newest release's files directly
+(`https://github.com/oweber3/afterglow/releases/latest/download/<name>`), so
+each release must carry its installers under the same two names, without the
+version: **`Afterglow-Setup.exe`** (Windows) and **`Afterglow-Mac.dmg`** (Apple
+silicon Mac). The builds name them with the version, so copy them to those names
+and upload the copies:
+
+```
+cp Afterglow-Setup-0.2.0.exe Afterglow-Setup.exe
+cp Afterglow-0.2.0-arm64.dmg Afterglow-Mac.dmg
+gh release create v0.2.0 --title "Afterglow 0.2.0" --notes-file notes.md Afterglow-Setup.exe Afterglow-Mac.dmg
+```
+
+(A `file#label` suffix in `gh` only sets the label shown on the page; the
+download link uses the file name.) The Windows installer comes from the "Windows build" workflow (its
+`windows-installer` artifact: `gh run download <run id> --name windows-installer`),
+the Mac one from `packaging/build.sh` on a Mac.
+
 ## The Mac app
 
 One command builds `packaging/out/Afterglow-<version>-arm64.dmg` (on an Intel Mac `-x64`) and the app itself, `packaging/out/mac-arm64/Afterglow.app` (Intel: `packaging/out/mac/`):

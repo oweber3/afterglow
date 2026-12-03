@@ -8,6 +8,7 @@ name: Windows build
 on:
   pull_request:
     branches: [main]
+    paths-ignore: ["site/**", ".github/workflows/pages.yml"]  # site-only changes build no installer
   push:
     tags: ["v*"]
   workflow_dispatch:
