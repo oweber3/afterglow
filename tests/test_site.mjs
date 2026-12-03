@@ -57,7 +57,14 @@ for (const file of htmlFiles) {
     if (!html.includes('id="download"')) return;
     const latest = "https://github.com/oweber3/afterglow/releases/latest/download/";
     // Version-free names, so the buttons never change between releases (packaging/README.md "Publishing a release").
-    for (const file of ["Afterglow-Setup.exe", "Afterglow-Mac.dmg"]) assert.ok(refs(html).includes(latest + file), file);
+    for (const file of ["Afterglow-Setup.exe", "Afterglow-Mac.dmg", "Afterglow-Mac-Intel.dmg"]) assert.ok(refs(html).includes(latest + file), file);
+  });
+
+  test(`${name}: the Intel Mac link is labelled as one`, () => {
+    if (!html.includes('id="download"')) return;
+    const m = /<a [^>]*href="[^"]*\/Afterglow-Mac-Intel\.dmg"[^>]*>([^<]+)<\/a>/.exec(html);
+    assert.ok(m, "an Intel Mac download link");
+    assert.match(m[1], /Intel Mac/);
   });
 
   test(`${name}: GitHub links point at this project`, () => {
