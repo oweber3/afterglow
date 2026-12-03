@@ -1,6 +1,6 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
-import { timingAt, wordTimings } from "../../shared/timing.js";
+import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { loadIconData, iconFor } from "../../shared/icons.js";
 import { spring } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
@@ -270,7 +270,7 @@ function frame(now) {
   blurPx = minDim * (8 / 1440);
 
   const lyr = ag.lyrics;
-  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced";
+  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
   for (const r of rows.values()) r.used = false;
 
   if (synced) {

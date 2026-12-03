@@ -1,7 +1,7 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 // Constellation view: each word of the current line becomes a 4-point star.
 import { AfterglowClient } from "../../shared/client.js";
-import { currentLine, currentWord } from "../../shared/timing.js";
+import { currentLine, currentWord, hasLyricText } from "../../shared/timing.js";
 import { spring, bloom } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
 import { textScale, accentFor } from "../../shared/prefs.js";
@@ -397,6 +397,7 @@ function frame(now) {
   else if (lyr.status === "instrumental") message = [track.title, "Instrumental"];
   else if (lyr.status === "not_found") message = [track.title, "No lyrics found"];
   else if (lyr.status === "plain") message = [track.title, "Lyrics aren't synced for this song"];
+  else if (lyr.status === "synced" && !hasLyricText(ag.syncedLines)) message = [track.title, "No lyrics found"];
   else if (lyr.status === "synced") {
     // Everything below is a pure function of the lyric position (seek-safe).
     const pos = ag.livePositionMs();

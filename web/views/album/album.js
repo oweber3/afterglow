@@ -5,6 +5,7 @@ import { splitTitle } from "./title.js";
 import { chooseArt, coverGeometry, normMode, ASPECT } from "./motionart.js";
 import { frameGate } from "../../shared/framecap.js";
 import { expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM } from "./expand.js";
+import { hasLyricText } from "../../shared/timing.js";
 
 autoHideCursor({ idleMs: 3000 });
 
@@ -312,7 +313,7 @@ function updateLyrics(force) {
   const ok = !!(l && t && l.track_id === t.id);
   let mode = "", text = "", note = "";
   let ls = [];
-  if (ok && l.status === "synced" && Array.isArray(l.lines) && l.lines.length) { mode = "synced"; ls = l.lines; }
+  if (ok && l.status === "synced" && hasLyricText(l.lines)) { mode = "synced"; ls = l.lines; }
   else if (ok && l.status === "plain" && l.plain) { mode = "plain"; text = l.plain; }
   else if (t) {
     mode = "note";
