@@ -6,6 +6,7 @@ import { chooseArt, coverGeometry, normMode, ASPECT } from "./motionart.js";
 import { frameGate } from "../../shared/framecap.js";
 import { expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM } from "./expand.js";
 import { createArtSwap } from "./artswap.js";
+import { createSeekDrag } from "./seekdrag.js";
 import { hasLyricText } from "../../shared/timing.js";
 
 autoHideCursor({ idleMs: 3000 });
@@ -117,6 +118,7 @@ function showTrack(t) {
     shownId = t.id;
     springStart = performance.now();
     lastSec = -1; lastTotal = ""; lastFill = -1;
+    endDrag(false);   // a drag on the old song's bar must not seek the new one
     pendingSeek = null;
     applyColors(t);
     setArt(t.art_url || null);
@@ -186,7 +188,7 @@ function renderControls() {
   const seekable = canDo("seek") && !!(ag.track && ag.track.duration_ms);
   els.progress.classList.toggle("seekable", seekable);
   els.lyr.classList.toggle("seekable", canDo("seek"));
-  if (!seekable && dragging) endDrag(false);
+  if (!seekable && drag.active) endDrag(false);
 }
 
 $("controls").addEventListener("click", (e) => {
@@ -197,7 +199,8 @@ $("controls").addEventListener("click", (e) => {
 });
 
 // ---- seeking on the progress bar ----
-let dragging = false, dragFrac = 0, pendingSeek = null, dragPointer = -1;
+const drag = createSeekDrag();
+let pendingSeek = null;
 let barW = 0;
 const measureBar = () => { barW = els.bar.clientWidth; lastFill = -1; };
 if (typeof ResizeObserver === "function") new ResizeObserver(measureBar).observe(els.bar);
@@ -208,39 +211,37 @@ function fracFromEvent(e) {
   return r.width ? clamp((e.clientX - r.left) / r.width, 0, 1) : 0;
 }
 function endDrag(commit) {
-  if (!dragging) return;
-  dragging = false;
+  if (!drag.active) return;
+  const frac = drag.end(commit, ag.track ? ag.track.id : null);
   els.progress.classList.remove("dragging");
   const dur = ag.track && ag.track.duration_ms;
-  if (commit && dur && canDo("seek")) {
-    const ms = Math.round(dragFrac * dur);
+  if (frac !== null && dur && canDo("seek")) {
+    const ms = Math.round(frac * dur);
     if (ag.control("seek", ms)) pendingSeek = { ms, at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
   }
   lastSec = -1;
 }
 els.barHit.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || !els.progress.classList.contains("seekable")) return;
-  dragging = true;
-  dragPointer = e.pointerId;
-  dragFrac = fracFromEvent(e);
+  drag.start(e.pointerId, fracFromEvent(e), ag.track ? ag.track.id : null);
   measureBar();
   els.progress.classList.add("dragging");
   try { els.barHit.setPointerCapture(e.pointerId); } catch { /* ignore */ }
   e.preventDefault();
 });
-els.barHit.addEventListener("pointermove", (e) => { if (dragging && e.pointerId === dragPointer) dragFrac = fracFromEvent(e); });
+els.barHit.addEventListener("pointermove", (e) => { if (drag.owns(e.pointerId)) drag.move(e.pointerId, fracFromEvent(e)); });
 els.barHit.addEventListener("pointerup", (e) => {
-  if (!dragging || e.pointerId !== dragPointer) return;
-  dragFrac = fracFromEvent(e);
+  if (!drag.owns(e.pointerId)) return;
+  drag.move(e.pointerId, fracFromEvent(e));
   endDrag(true);
 });
 els.barHit.addEventListener("pointercancel", () => endDrag(false));
-els.barHit.addEventListener("lostpointercapture", () => { if (dragging) endDrag(false); });
+els.barHit.addEventListener("lostpointercapture", () => { if (drag.active) endDrag(false); });
 
 // position shown on the bar: the drag, a just-requested seek, or the live position
 function shownPositionMs(now) {
   const dur = ag.track && ag.track.duration_ms;
-  if (dragging) return dragFrac * (dur || 0);
+  if (drag.active) return drag.frac * (dur || 0);
   if (pendingSeek) {
     const live = ag.positionMs();
     // the player has reported the new position (or we gave up waiting)
@@ -877,14 +878,14 @@ function frame(now) {
     const f = t.duration_ms ? Math.min(pos / t.duration_ms, 1) : 0;
     if (!barW && typeof ResizeObserver !== "function") measureBar();
     // redraw the bar only when it moves by a visible amount (a quarter pixel)
-    if (Math.abs(f - lastFill) * (barW || 1000) > 0.25 || (dragging && f !== lastFill)) {
+    if (Math.abs(f - lastFill) * (barW || 1000) > 0.25 || (drag.active && f !== lastFill)) {
       lastFill = f;
       setStyle(els.fill, "transform", `scaleX(${f.toFixed(5)})`);
       const x = f * barW;
       setStyle(els.thumb, "transform", `translate3d(${x.toFixed(1)}px,0,0)`);
       setStyle(els.tip, "transform", `translate3d(${x.toFixed(1)}px,0,0)`);
     }
-    if (dragging) { const tip = fmt(pos); if (els.tip.textContent !== tip) els.tip.textContent = tip; }
+    if (drag.active) { const tip = fmt(pos); if (els.tip.textContent !== tip) els.tip.textContent = tip; }
     lyricsFrame(ag.positionMs(), dt);
   }
 }
