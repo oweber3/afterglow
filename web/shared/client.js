@@ -7,7 +7,7 @@
 //   ag.onLyrics = (msg, ag) => ...;          // onTrack onPlayback onLyrics onSettings
 //   ag.on("audio", (msg) => ...);            //   onAudio onMonitors onStatus onBackendStatus
 //   ag.control("play_pause");                // control("seek", ms), setSettings({...})
-//   const pos = ag.livePositionMs();         // use this for lyric lookup
+//   const pos = ag.livePositionMs();         // use this for lyric lookup (song position + built-in lead + user offset)
 //   ag.setOffset(ag.lyricsOffsetMs - 50);    // shared across all screens
 //
 // Event payloads are the full v1 message ({v, type, ...}); the latest message
@@ -41,6 +41,23 @@ export function resolveUrl(loc = typeof location !== "undefined" ? location : nu
 }
 
 const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
+
+// Built-in lyrics lead, in ms (positive = lyrics shown earlier), applied on
+// top of the user's lyrics_offset_ms, so an offset of 0 is right for most
+// setups. Measured end to end (tests/latency, tools/lyric_source_offsets.py,
+// the backend's recordings; README "Timing"): without it a new line showed
+// about 90 ms after it was heard on a typical 60 Hz screen with wired audio
+// and the words inside a line about 30 ms after. People notice lyrics that
+// come late far sooner than lyrics that come early, so this aims slightly
+// early: line starts near 0, words 40-75 ms ahead. The same for both lyric
+// sources (LRCLIB and AMLL differ by about 30 ms on average) and every view.
+export const LYRICS_LEAD_MS = 80;
+
+// The built-in lead for a lyrics message: LYRICS_LEAD_MS for synced lyrics,
+// 0 for anything else (nothing is timed).
+export function builtInLeadMs(lyrics) {
+  return lyrics && lyrics.status === "synced" ? LYRICS_LEAD_MS : 0;
+}
 
 export class AfterglowClient {
   // options: url, topics (e.g. ["debug"]), reconnectMinMs, reconnectMaxMs,
@@ -220,6 +237,16 @@ export class AfterglowClient {
 
   get lyricsOffsetMs() { return this.settings.lyrics_offset_ms || 0; }
 
+  // Built-in lead for the lyrics now shown (LYRICS_LEAD_MS for synced lyrics
+  // of the current track, else 0).
+  get builtInLeadMs() {
+    return this.syncedLines.length ? builtInLeadMs(this.lyrics) : 0;
+  }
+
+  // Everything added to the song position for lyric timing: the built-in
+  // lead plus the user's lyrics_offset_ms. Positive shows lyrics earlier.
+  get lyricsShiftMs() { return this.builtInLeadMs + this.lyricsOffsetMs; }
+
   // Live playback position in ms: interpolated while playing (at the
   // message's `rate`, 1 when absent), clamped to [0, duration] when the
   // duration is known. No lyrics offset. 0 before the first playback message.
@@ -242,13 +269,14 @@ export class AfterglowClient {
       || (this.playback && !!this.playback.playing !== !!msg.playing)) g.holdStart = null; // play/pause: restart timer only
   }
 
-  // Position to look lyrics up with: positionMs() + lyrics_offset_ms. Never
-  // moves backward without a real seek or track change (see guardPosition).
+  // Position to look lyrics up with: positionMs() + lyricsShiftMs (the
+  // built-in lead plus lyrics_offset_ms). Never moves backward without a real
+  // seek or track change (see guardPosition).
   livePositionMs(now = Date.now()) {
-    const raw = this.positionMs(now) + this.lyricsOffsetMs;
+    const offset = this.lyricsShiftMs;
+    const raw = this.positionMs(now) + offset;
     if (!this.guardPosition || !this.playback) return raw;
     const tid = this.playback.track_id ?? (this.track && this.track.id) ?? null;
-    const offset = this.lyricsOffsetMs;
     let g = this._g;
     const reset = () => { this._g = { tid, offset, high: raw, holdStart: null, now }; return raw; };
     if (!g || g.tid !== tid || g.offset !== offset) return reset();
