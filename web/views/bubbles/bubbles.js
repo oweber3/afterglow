@@ -590,8 +590,9 @@ function drawPlace(it, e, rd, pos, now) {
   pc.pin.style.transform = `translate3d(0,${lift.toFixed(1)}px,0) scale(${p.sx.toFixed(3)},${p.sy.toFixed(3)})`;
   pc.pin.style.opacity = p.op.toFixed(3);
   const sh = clamp01(p.shadow);
-  pc.shadow.style.transform = `scale(${(0.35 + 0.65 * sh).toFixed(3)})`;
-  pc.shadow.style.opacity = (0.15 + 0.55 * sh * p.op).toFixed(3);
+  // high up: wide and faint; landed: tight and dark
+  pc.shadow.style.transform = `scale(${(1.7 - 0.7 * sh).toFixed(3)})`;
+  pc.shadow.style.opacity = (0.12 + 0.68 * sh * p.op).toFixed(3);
   pc.ripple.style.transform = `scale(${(0.3 + 2.6 * p.ripple.k).toFixed(3)})`;
   pc.ripple.style.opacity = p.ripple.op.toFixed(3);
   pc.infoEl.style.opacity = p.name.toFixed(3);
@@ -599,10 +600,7 @@ function drawPlace(it, e, rd, pos, now) {
   if (landed !== pc.pulsing) { pc.pulsing = landed; pc.pulse.classList.toggle("on", landed); }
 }
 
-const PIN_SVG = (color) => `<svg viewBox="0 0 24 32" aria-hidden="true">
-  <path fill="${color}" d="M12 31.2C10.6 28.6 2.2 20.2 2.2 12a9.8 9.8 0 0 1 19.6 0c0 8.2-8.4 16.6-9.8 19.2Z"/>
-  <path fill="#fff" opacity=".18" d="M6.2 7.4A8 8 0 0 1 14.6 3c-3.6.4-6.8 2.6-8 6.4Z"/>
-  <circle cx="12" cy="12" r="3.9" fill="#fff"/></svg>`;
+let pinUid = 0;
 
 function makePlaceCard(item, place) {
   const color = (ag.track && ag.track.color) || "#888888";
@@ -616,9 +614,8 @@ function makePlaceCard(item, place) {
   const ripple = document.createElement("b"); ripple.className = "ripple";
   const shadow = document.createElement("b"); shadow.className = "pshadow";
   const pin = document.createElement("b"); pin.className = "pin";
-  const pc = P.pinColor(color);
-  pin.innerHTML = PIN_SVG(pc);
-  map.style.setProperty("--pc", pc);
+  pin.innerHTML = P.pinSvg(place.kind, ++pinUid);
+  map.style.setProperty("--pc", P.PIN_TINT);
   const clip = document.createElement("div");
   clip.className = "mapclip";
   clip.appendChild(canvas);
@@ -653,7 +650,8 @@ function layoutPlace(pc) {
   pc.canvas.width = cw; pc.canvas.height = ch;
   if (!pc.spec) pc.spec = P.mapSpec(pc.data.name, pc.data.kind, w / h);
   P.drawMap(pc.canvas, pc.spec, pc.color);
-  const [x, y] = pc.spec.pin;
+  const x = pc.spec.pin[0];
+  const y = Math.min(0.8, Math.max(0.64, pc.spec.pin[1]));   // low enough that the head stays on the map
   for (const el of [pc.pin, pc.shadow, pc.ripple, pc.pulse]) { el.style.left = (x * 100).toFixed(2) + "%"; el.style.top = (y * 100).toFixed(2) + "%"; }
   pc.dropPx = y * h + pc.pin.offsetHeight * 0.3;   // from the top edge of the card
   pc.lastP = "";

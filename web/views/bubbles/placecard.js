@@ -169,11 +169,40 @@ export function drawMap(canvas, spec, color) {
   ctx.fillRect(0, 0, W, H);
 }
 
-// Pin colour: the track colour, or a warm red when that is too dark to read.
-export function pinColor(hex) {
-  const [r, g, b] = hexRgb(hex);
-  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-  return lum < 0.28 || !/^#?[0-9a-f]{6}$/i.test(hex || "") ? "#ff5a4f" : `rgb(${r},${g},${b})`;
+// ---- the pin: our own balloon marker, always red --------------------------------
+export const PIN_RED = "#f2301f", PIN_TOP = "#ff5a4c", PIN_BOTTOM = "#e3241a", PIN_RIM = "#a9160d";
+export const PIN_TINT = "#ff8f86";   // the ground ripple
+// viewBox 40 x 50: head circle r 19 at (20,20); the point at (20,49).
+// Height / head width = 50 / 38 ~ 1.3; the white centre is 38 % of the head's width.
+const PIN_BODY = "M20 49C17.6 44.6 9.4 38 5.64 32.44A19 19 0 1 1 34.36 32.44C30.6 38 22.4 44.6 20 49Z";
+// Tiny glyphs in the white centre (about 9 units across, centred on 20,20), one per kind.
+export const GLYPHS = {
+  city: `<path d="M15.6 24.4V19.2h2.6v5.2M18.8 24.4V15.8h2.8v8.6M22.2 24.4V18h2.4v6.4" fill="${PIN_RED}"/>`,
+  // suspension bridge: two towers, a deck and the cable sagging between them
+  bridge: `<path d="M14.6 22H25.4M17.2 16.6V24.2M22.8 16.6V24.2M14.6 20.6 17.2 16.8Q20 21.4 22.8 16.8L25.4 20.6" fill="none" stroke="${PIN_RED}" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>`,
+  landmark: `<path d="M20 15.2l1.4 3 3.3.4-2.4 2.2.6 3.3-2.9-1.6-2.9 1.6.6-3.3-2.4-2.2 3.3-.4z" fill="${PIN_RED}"/>`,
+  house: `<path d="M15.4 20.4 20 16.2l4.6 4.2V24.5h-3.3v-2.8h-2.6v2.8h-3.3z" fill="${PIN_RED}"/>`,
+  flag: `<path d="M16.6 15.4V24.8" stroke="${PIN_RED}" stroke-width="1.5" stroke-linecap="round"/><path d="M17.2 15.8h7.2l-1.7 2.5 1.7 2.5h-7.2z" fill="${PIN_RED}"/>`,
+  dot: `<circle cx="20" cy="20" r="3.1" fill="${PIN_RED}"/>`,
+};
+export function glyphFor(kind) {
+  if (kind === "city") return "city";
+  if (kind === "bridge") return "bridge";
+  if (kind === "landmark" || kind === "arena") return "landmark";
+  if (kind === "neighborhood" || kind === "street") return "house";
+  if (kind === "country" || kind === "state" || kind === "region") return "flag";
+  return "dot";
+}
+// The pin as SVG markup; uid keeps gradient ids unique in the page.
+export function pinSvg(kind, uid) {
+  const g = `pg${uid}`, h = `ph${uid}`;
+  return `<svg viewBox="0 0 40 50" aria-hidden="true">
+<defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${PIN_TOP}"/><stop offset="1" stop-color="${PIN_BOTTOM}"/></linearGradient>
+<radialGradient id="${h}" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<path d="${PIN_BODY}" fill="url(#${g})" stroke="${PIN_RIM}" stroke-width="1"/>
+<ellipse cx="12.6" cy="11.4" rx="7.4" ry="4.6" transform="rotate(-32 12.6 11.4)" fill="url(#${h})"/>
+<circle cx="20" cy="20" r="7.2" fill="#fff"/>
+${GLYPHS[glyphFor(kind)]}</svg>`;
 }
 
 // ---- timing and motion (pure functions of lyric time) ----------------------------
@@ -221,11 +250,14 @@ export function pinAt(e, reduced = false) {
   const t = e - FALL_MS;
   // landed: one bounce (a small hop) and a squash that rings out
   const hop = 0.16 * Math.exp(-t / 140) * Math.abs(Math.sin((Math.PI * t) / 190));
-  const sq = 0.28 * Math.exp(-t / 75) * Math.cos((2 * Math.PI * t) / 210);
+  // squash from the point, kept small so the head stays round; the head overshoots a
+  // little (uniform scale) on the bounce
+  const sq = 0.15 * Math.exp(-t / 75) * Math.cos((2 * Math.PI * t) / 210);
+  const over = 0.07 * Math.exp(-t / 160) * Math.sin((Math.PI * t) / 200);
   const rk = clamp01(t / RIPPLE_MS);
   return {
     y: t > LAND_MS ? 0 : hop,
-    sx: 1 + 0.75 * sq, sy: 1 - sq,
+    sx: (1 + 0.6 * sq) * (1 + over), sy: (1 - sq) * (1 + over),
     op: 1,
     shadow: 1 - hop * 2,
     ripple: { k: 1 - (1 - rk) ** 3, op: 0.75 * (1 - rk) ** 1.4 },
