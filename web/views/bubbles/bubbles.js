@@ -237,7 +237,7 @@ function drawStack(S, P, pos, lines, now, rd) {
     });
   }
 
-  const lineOrder = S.wanted.filter((w) => w.kind === "line").map((w) => w.key); // newest first
+  const activeKey = S.current >= 0 ? "l" + S.current : null;
   for (const [key, it] of items) {
     const d = draw.get(key);
     if (!d) { it.el.remove(); items.delete(key); continue; }
@@ -246,17 +246,7 @@ function drawStack(S, P, pos, lines, now, rd) {
     const o = d.op.toFixed(3);
     if (o !== it.lastO) { it.el.style.opacity = o; it.lastO = o; }
     let B = 0, T = 0;
-    if (it.kind === "line" && !rd) {
-      [B, T] = bubbleBump(it, pos);
-      const k = lineOrder.indexOf(key);
-      if (k > 0) { // ripple from the (up to) two newer bubbles below
-        for (let r = 0; r < RIPPLE.length && k - 1 - r >= 0; r++) {
-          const src = items.get(lineOrder[k - 1 - r]);
-          const [b2, t2] = bubbleBump(src, pos - RIPPLE[r][1]);
-          B += RIPPLE[r][0] * b2; T += RIPPLE[r][0] * t2;
-        }
-      }
-    }
+    if (key === activeKey && !rd) [B, T] = bubbleBump(it, pos); // only the active bubble bounces
     const sc = d.sc * (1 + BUMP_SCALE * B);
     const sx = sc * (1 + BUMP_SQUASH * B), sy = sc * (1 - BUMP_SQUASH * B);
     const lift = -unit * BUMP_LIFT * B;
@@ -296,7 +286,6 @@ function wordState(it, i, pos) {
 // settle time. Pure function of pos.
 const BUMP_MS = 340, BUMP_SETTLE = 320;
 const BUMP_SCALE = 0.08, BUMP_SQUASH = 0.0075, BUMP_LIFT = 0.6, BUMP_TILT = 0.5, BUMP_BRIGHT = 0.10;
-const RIPPLE = [[0.35, 40], [0.15, 80]];   // [share, delay ms] for the bubbles above
 function bumpKernel(e) { // 0 -> 1 peak (~40 ms) -> -0.3 rebound -> 0
   return 1.7 * Math.exp(-e / 80) * Math.sin((2 * Math.PI * e) / 190);
 }
