@@ -17,4 +17,4 @@ Goal: an automated test of the app's own lyric display delay: how long after a w
 
 ## Checks
 - Run both commands once on the current code and put the full result tables in your final report. These are the "before" numbers.
-- Ports 8901 and 8902 only. No changes outside tests/latency.
+- Ports 8901 (and 8906 if a second mock is truly needed) only. No changes outside tests/latency.
