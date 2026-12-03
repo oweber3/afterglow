@@ -54,6 +54,7 @@ Read from the backend's `settings` message when present. Missing or invalid valu
 | `glow_beat_sensitivity` | 0..1. Scales the beat flare (pulse), push and comet flash (orbit); 0 = ignore beats | `0.7` (the strength described above) |
 | `glow_border_px` | 4..8 | `6` (or `AFTERGLOW_GLOW_BORDER_PX`) |
 | `reduced_motion` | bool | `false` |
+| `accent_color` | `"album"` or a fixed `"#rrggbb"`. A fixed colour replaces the album's palette with `paletteFromAccent(color)` (copied from `web/shared/prefs.js`, kept in step by `test/accent.test.mjs`), cross-fading over 800 ms like a track change; "album" fades back | `"album"` |
 
 ## Cost
 
@@ -134,7 +135,7 @@ renderer/overlay.mjs messages and settings -> model -> layer opacities and comet
 renderer/glow.mjs    pure logic: smoothing, springs, flare, beat wave and pulse layers, beat push,
                      perimeter positions, colours (OKLab), ring stops, falloff, comet profile, depths,
                      style and color cross-fades, pause fade
-test/                node --test: glow.test.mjs (logic), manager.test.js (windows, fake BrowserWindow)
+test/                node --test: glow.test.mjs (logic), accent.test.mjs (accent copy matches web/shared/prefs.js), manager.test.js (windows, fake BrowserWindow)
 ```
 
 The feed runs once in the main process instead of in each page. That way the page can load from `file://` (the backend refuses WebSocket connections from `file://` pages), all screens share one connection, and the page gets no network access at all.

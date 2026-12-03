@@ -9,7 +9,8 @@
 // Settings message fields read (all optional): glow_style ("orbit" | "pulse",
 // default "orbit"), glow_enabled (bool, default true), glow_brightness (0..1,
 // default 1), glow_beat_sensitivity (0..1, default 0.7), glow_border_px (4..8,
-// default 6), reduced_motion (bool, default false).
+// default 6), reduced_motion (bool, default false), accent_color ("album" or "#rrggbb",
+// default "album": a fixed colour replaces the track's palette).
 
 import {
   GlowModel, normStyle, edgeHeads, pulseLayers, ringStops, fadeStops, fadeAt, cometAt, layerDepths, glowTone,
@@ -59,6 +60,7 @@ function handleSettings(s) {
   model.setEnabled(s.glow_enabled !== false);
   model.setBrightness(typeof s.glow_brightness === "number" ? s.glow_brightness : 1);
   model.setBeatSensitivity(typeof s.glow_beat_sensitivity === "number" ? s.glow_beat_sensitivity : undefined);
+  model.setAccent(s, performance.now());
   applyReduced();
 }
 

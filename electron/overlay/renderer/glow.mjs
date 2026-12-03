@@ -182,6 +182,57 @@ export function paletteOf(track) {
   return out;
 }
 
+// -- fixed accent colour ----------------------------------------------------------
+// COPIED from web/shared/prefs.js (fixedAccent, paletteFromAccent and their helpers): the
+// overlay page cannot import web/shared over file://. Keep them in step with that file;
+// test/accent.test.mjs checks both give the same results.
+const MIN_BRIGHTNESS = 0.55; // every colour must stay visible on black, as in afterglow/color.py
+
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function rgbToHex(rgb) {
+  return "#" + rgb.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("");
+}
+function rgbToHsv([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d > 0) {
+    if (mx === r) h = ((g - b) / d + 6) % 6;
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  return [h, mx === 0 ? 0 : d / mx, mx];
+}
+function hsvToRgb(h, s, v) {
+  h = ((h % 360) + 360) % 360;
+  const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+}
+
+// A 3-colour palette from one colour: [the colour, a hue-shifted companion, a lighter
+// opposite-shifted one], all lifted to at least the backend's minimum brightness so they glow
+// on black. The first entry is the accent itself (lifted if it was too dark).
+export function paletteFromAccent(hex) {
+  if (typeof hex !== "string" || !/^#[0-9a-f]{6}$/i.test(hex)) return null;
+  const [h, s, v] = rgbToHsv(hexToRgb(hex));
+  const lift = (x) => Math.max(x, MIN_BRIGHTNESS);
+  const main = rgbToHex(hsvToRgb(h, s, lift(v)));
+  const second = rgbToHex(hsvToRgb(h + 28, s, lift(v * 0.85)));
+  const third = rgbToHex(hsvToRgb(h - 28, s * 0.5, 1));
+  return [main, second, third];
+}
+
+// accent_color: "#rrggbb" (any case) -> lower-case hex; "album" or anything else -> null.
+export function fixedAccent(settings) {
+  const v = settings ? settings.accent_color : undefined;
+  return typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null;
+}
+
 const samePalette = (a, b) => !!a && !!b && a.length === b.length && a.every((c, i) => c.toLowerCase() === b[i].toLowerCase());
 
 // Two palette slots cross-faded linearly (eased on output) over `durationMs`.
@@ -268,6 +319,7 @@ export class GlowModel {
     this.reduced = false;
     this.connected = false;
     this.track = null;
+    this.accent = null;               // fixed accent_color palette, or null: follow the album
     this.playing = false;
     this.pausedSinceMs = -Infinity;   // -Infinity: hidden (never seen playing)
     this.rawLevel = 0;
@@ -340,7 +392,21 @@ export class GlowModel {
       this._pause(nowMs);
       return;
     }
-    const pal = paletteOf(this.track);
+    this._showPalette(nowMs);
+  }
+
+  // accent_color from settings: "#rrggbb" fixes the palette, anything else follows the album.
+  // A change cross-fades like a track change.
+  setAccent(settings, nowMs) {
+    const pal = paletteFromAccent(fixedAccent(settings));
+    const same = pal ? this.accent && samePalette(pal, this.accent) : !this.accent;
+    if (same) return;
+    this.accent = pal;
+    if (this.track) this._showPalette(nowMs);
+  }
+
+  _showPalette(nowMs) {
+    const pal = this.accent || paletteOf(this.track);
     this.fade.set(pal, nowMs, this.vis <= 0);
   }
 
