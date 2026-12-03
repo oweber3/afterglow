@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const path = require('node:path');
 const os = require('node:os');
-const { Backend, backendCommand, httpAnswers, isPackaged, bundledBackendPath, backendExeName } = require('../lib/backend');
+const { Backend, backendCommand, httpAnswers, probe, isPackaged, bundledBackendPath, backendExeName } = require('../lib/backend');
 
 function freePort() {
   return new Promise((resolve) => {
@@ -15,13 +15,16 @@ function freePort() {
   });
 }
 
+// Answers like an Afterglow backend: GET /health -> {"app":"afterglow"}.
+const afterglowHandler = (q, r) => (q.url === '/health' ? r.end('{"app":"afterglow"}') : r.end('ok'));
+
 // A stand-in backend: serves HTTP after a short delay and exits when its stdin
 // closes, like backend_guard.py does.
 const FAKE = `
 const http = require('node:http');
 const port = Number(process.argv[1]);
 setTimeout(() => {
-  http.createServer((q, r) => r.end('ok')).listen(port, '127.0.0.1', () => console.log('listening'));
+  http.createServer((q, r) => (q.url === '/health' ? r.end('{"app":"afterglow"}') : r.end('ok'))).listen(port, '127.0.0.1', () => console.log('listening'));
 }, 300);
 process.stdin.resume();
 process.stdin.on('end', () => { console.log('stdin closed'); process.exit(0); });
@@ -73,12 +76,44 @@ test('a backend that dies after start is reported; stop() is not', async () => {
 
 test('an already running server on the port is reused and not stopped', async (t) => {
   const port = await freePort();
-  const server = http.createServer((q, r) => r.end('ok'));
+  const server = http.createServer(afterglowHandler);
   await new Promise((r) => server.listen(port, '127.0.0.1', r));
   t.after(() => server.close());
   const b = new Backend({ root: process.cwd(), port, command: 'does-not-exist', log: () => {} });
   assert.deepEqual(await b.start(), { reused: true });
   await b.stop();
+  assert.equal(await httpAnswers(port), true);
+});
+
+for (const [what, handler] of [
+  ['a 404', (q, r) => { r.statusCode = 404; r.end('not found'); }],
+  ['a plain page', (q, r) => r.end('<html>hello</html>')],
+  ['other JSON', (q, r) => r.end('{"app":"something-else"}')],
+]) {
+  test(`another program on the port (${what}) fails start() with a clear error and is not reused`, async (t) => {
+    const port = await freePort();
+    const server = http.createServer(handler);
+    await new Promise((r) => server.listen(port, '127.0.0.1', r));
+    t.after(() => server.close());
+    assert.equal(await probe(port), 'other');
+    const b = new Backend({ root: process.cwd(), port, command: process.execPath, args: ['-e', FAKE, String(port)], log: () => {} });
+    await assert.rejects(b.start(), (err) => {
+      assert.equal(err.code, 'PORT_IN_USE');
+      assert.match(err.message, new RegExp(`Port ${port} is in use by another program`));
+      return true;
+    });
+    assert.equal(b.child, null); // nothing was spawned
+  });
+}
+
+test('probe tells nothing, Afterglow and other programs apart', async (t) => {
+  const port = await freePort();
+  assert.equal(await probe(port), 'none');
+  assert.equal(await httpAnswers(port), false);
+  const server = http.createServer(afterglowHandler);
+  await new Promise((r) => server.listen(port, '127.0.0.1', r));
+  t.after(() => server.close());
+  assert.equal(await probe(port), 'afterglow');
   assert.equal(await httpAnswers(port), true);
 });
 

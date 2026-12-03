@@ -1010,3 +1010,156 @@ def test_apple_music_installed_looks_for_the_package_folder(tmp_path):
     (tmp_path / "Packages" / "AppleInc.AppleMusicWin_madeuphash").mkdir()
     assert apple_music_installed(str(tmp_path)) is True
     assert apple_music_installed("") is None
+
+
+# -- album art: never blocks, never stops startup -------------------------------
+def _png(color=(200, 40, 40)):
+    import io
+
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+async def until(cond, timeout=2.0):
+    """Wait for `cond()` (the art is stored on a worker thread)."""
+    end = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < end, "timed out"
+        await asyncio.sleep(0.01)
+
+
+class SlowArtReader(FakeReader):
+    """read_thumbnail waits until the test releases it (or forever)."""
+
+    def __init__(self, data=None):
+        super().__init__()
+        self.data = data
+        self.release = asyncio.Event()
+        self.calls = 0
+
+    async def read_thumbnail(self, thumbnail):
+        self.calls += 1
+        await self.release.wait()
+        return self.data
+
+
+def test_a_slow_cover_does_not_hold_up_the_track_change_or_lyrics(tmp_path):
+    async def go():
+        fetcher = FakeFetcher(auto=SYNCED)
+        engine, sent = make(tmp_path, fetcher)
+        engine.reader = SlowArtReader(_png())
+        engine.reader.snap = snap()
+        await asyncio.wait_for(engine.poll_media(), 0.5)  # used to wait for the cover
+        assert [m["type"] for m in sent] == ["track", "lyrics", "playback"]
+        assert sent[0]["track"]["art_url"] is None
+        tid = sent[0]["track"]["id"]
+        await settle()
+        assert len(fetcher.calls) == 1  # lyrics started without the cover
+        for _ in range(3):  # the poll loop carries on too
+            await asyncio.wait_for(engine.poll_media(), 0.5)
+        assert engine.reader.calls == 1  # one cover read at a time
+        engine.reader.release.set()  # the cover arrives: announced with a track message
+        await until(lambda: engine._art_task.done())
+        arts = [m for m in sent if m["type"] == "track" and m["track"]["art_url"]]
+        assert len(arts) == 1 and arts[0]["track"]["id"] == tid
+        assert arts[0]["track"]["art_url"].startswith("/art/")
+        assert (engine.art_dir / arts[0]["track"]["art_url"][5:]).is_file()
+    run(go())
+
+
+def test_a_fast_cover_goes_out_with_the_track_itself(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        engine.reader = SlowArtReader(_png())
+        engine.reader.release.set()  # the usual case: the cover reads at once
+        engine.reader.snap = snap()
+        await engine.poll_media()
+        await settle()
+        tracks = [m["track"] for m in sent if m["type"] == "track"]
+        assert len(tracks) == 1  # one message, no flash of the fallback colors
+        assert tracks[0]["art_url"].startswith("/art/")
+        assert tracks[0]["color"] == engine.track.color
+        assert [m["type"] for m in sent][:3] == ["track", "lyrics", "playback"]
+    run(go())
+
+
+def test_a_slow_cover_is_announced_late_within_the_grace_period(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        engine.reader = SlowArtReader(_png())
+        engine.reader.snap = snap()
+        t0 = time.monotonic()
+        await engine.poll_media()
+        assert time.monotonic() - t0 < 0.45  # announced after ~ART_INLINE_WAIT_S
+        assert sent[0]["type"] == "track" and sent[0]["track"]["art_url"] is None
+        engine.reader.release.set()
+        await until(lambda: engine._art_task.done())
+        tracks = [m["track"] for m in sent if m["type"] == "track"]
+        assert len(tracks) == 2 and tracks[1]["art_url"].startswith("/art/")
+    run(go())
+
+
+def test_a_cover_for_the_previous_song_is_discarded(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        reader = SlowArtReader(_png())
+        engine.reader = reader
+        reader.snap = snap("First Song")
+        await engine.poll_media()
+        task = engine._art_task
+        reader.snap = snap("Second Song", duration_ms=180_000)
+        await engine.poll_media()  # the song changed while the first cover was loading
+        await settle()
+        assert task.cancelled() or task.done()
+        reader.release.set()
+        await until(lambda: engine._art_task is None or engine._art_task.done())
+        tracks = [m["track"] for m in sent if m["type"] == "track"]
+        assert all(t["art_url"] is None for t in tracks if t["title"] == "First Song")
+        assert engine.track.title == "Second Song"
+        with_art = [t for t in tracks if t["art_url"]]
+        assert all(t["title"] == "Second Song" for t in with_art)
+    run(go())
+
+
+def test_a_stalled_cover_read_times_out(tmp_path, monkeypatch):
+    import afterglow.engine as engine_mod
+    monkeypatch.setattr(engine_mod, "ART_READ_TIMEOUT_S", 0.05)
+
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        engine.reader = SlowArtReader(_png())  # never released
+        engine.reader.snap = snap()
+        await engine.poll_media()
+        task = engine._art_task
+        await asyncio.wait_for(task, 1)  # gave up instead of hanging
+        assert engine.track.art_url is None
+        engine._next_art_check_ms = 0
+        await engine.poll_media()  # the next periodic check tries again
+        assert engine._art_task is not task
+    run(go())
+
+
+def test_an_unusable_art_cache_does_not_stop_the_engine(tmp_path):
+    async def go():
+        cache = tmp_path / "cache"
+        cache.mkdir()
+        (cache / "art").write_text("not a folder")  # mkdir fails here
+        sent = []
+
+        async def broadcast(msg, topic=None):
+            sent.append(msg)
+
+        engine = Engine(Config(tmp_path / "config.json"), broadcast, cache_dir=cache,
+                        lyrics_fetcher=FakeFetcher(auto=NOT_FOUND))  # used to raise
+        engine.reader = SlowArtReader(_png((10, 200, 30)))
+        engine.reader.release.set()
+        engine.reader.snap = snap()
+        await engine.poll_media()
+        await until(lambda: engine._art_task.done())
+        assert engine.track is not None and engine.track.art_url is None  # no cache, no file to serve
+        from afterglow.color import FALLBACK_COLOR
+        assert engine.track.color != FALLBACK_COLOR  # colors still come from the cover
+        assert sent[0]["track"]["color"] == engine.track.color
+    run(go())
