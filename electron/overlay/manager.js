@@ -87,9 +87,8 @@ class OverlayWindows {
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
     wc.on('will-navigate', (ev) => ev.preventDefault());
     wc.on('did-start-loading', () => { entry.ready = false; });
-    wc.on('console-message', (ev, level, message) => {
-      const lvl = ev && ev.level !== undefined ? ev.level : level;
-      if (lvl === 'error' || lvl === 3) this.log(`glow: ${entry.name}: page error: ${ev && ev.message !== undefined ? ev.message : message}`);
+    wc.on('console-message', (ev) => {
+      if (ev && ev.level === 'error') this.log(`glow: ${entry.name}: page error: ${ev.message}`);
     });
     wc.on('did-fail-load', (_ev, code, desc, _url, isMainFrame) => {
       if (!isMainFrame || code === -3) return;
