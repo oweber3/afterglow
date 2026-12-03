@@ -1,0 +1,21 @@
+# Reference screenshots contain copyrighted album art
+docs/reference/
+
+# Per-machine config (monitor IDs, offsets); auto-created on first run
+config.json
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node / Electron (later steps)
+node_modules/
+dist/
+
+# Logs
+*.log
+
+# Claude Code worktrees (other sessions' checkouts)
+.claude/worktrees/

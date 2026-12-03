@@ -1,0 +1,272 @@
+"""Polls the media session and monitors, keeps state, and pushes messages."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import io
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from PIL import Image
+
+from . import protocol as P
+from .clock import PositionClock
+from .color import FALLBACK_COLOR, extract_colors
+from .config import Config
+from .smtc import MediaReader, MediaSnapshot
+from .trackinfo import split_artist_album, track_id
+
+log = logging.getLogger(__name__)
+
+POLL_INTERVAL_S = 0.25
+MONITOR_INTERVAL_S = 3.0
+HEARTBEAT_MS = 2000
+# Album art can arrive a while after the title changes: re-check it often at
+# the start of a track, then occasionally.
+ART_FAST_WINDOW_MS = 15_000
+ART_FAST_INTERVAL_MS = 1000
+ART_SLOW_INTERVAL_MS = 5000
+ART_CACHE_KEEP = 300
+
+# Set from measured drift; see README "Timing".
+SEEK_THRESHOLD_MS = 750
+
+Broadcast = Callable[[dict[str, Any], str | None], Awaitable[None]]
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def default_cache_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "Afterglow" / "cache"
+
+
+class Engine:
+    def __init__(self, config: Config, broadcast: Broadcast, cache_dir: Path | None = None) -> None:
+        self.config = config
+        self._broadcast = broadcast
+        self.art_dir = (cache_dir or default_cache_dir()) / "art"
+        self.art_dir.mkdir(parents=True, exist_ok=True)
+        self.reader = MediaReader()
+        self.clock = PositionClock(SEEK_THRESHOLD_MS)
+
+        self.track: P.Track | None = None
+        self.lyrics = P.Lyrics(track_id=None, status="not_found")
+        self.monitors: list[dict[str, Any]] = []
+        self._art_hash: str | None = None
+        self._track_started_ms = 0
+        self._next_art_check_ms = 0
+        self._last_playback_sent_ms = 0
+        self._config_mtime = self._mtime()
+
+    # -- snapshot for newly connected clients --------------------------------
+    def snapshot(self) -> list[dict[str, Any]]:
+        return [
+            P.track_msg(self.track),
+            P.lyrics_msg(self.lyrics),
+            self._playback(now_ms()),
+            P.settings_msg(self.config.lyrics_offset_ms),
+            self._monitors_msg(),
+        ]
+
+    def _playback(self, at: int) -> dict[str, Any]:
+        return P.playback_msg(
+            self.track.id if self.track else None,
+            self.clock.playing if self.track else False,
+            self.clock.position(at) if self.track else 0,
+            at,
+        )
+
+    async def set_lyrics_offset(self, ms: int) -> None:
+        value = await asyncio.to_thread(self.config.set_lyrics_offset, ms)
+        self._config_mtime = self._mtime()
+        await self._broadcast(P.settings_msg(value), None)
+
+    # -- main loops ----------------------------------------------------------
+    async def run(self) -> None:
+        await asyncio.gather(self._media_loop(), self._monitor_loop())
+
+    async def _media_loop(self) -> None:
+        while True:
+            try:
+                await self.poll_media()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # keep running whatever the media session does
+                log.exception("media poll failed")
+                await asyncio.sleep(1)
+            await asyncio.sleep(POLL_INTERVAL_S)
+
+    async def _monitor_loop(self) -> None:
+        from .monitors import detect_monitors
+
+        while True:
+            try:
+                detected = await asyncio.to_thread(detect_monitors)
+                config_changed = self._mtime() != self._config_mtime
+                if config_changed:
+                    old_offset = self.config.lyrics_offset_ms
+                    await asyncio.to_thread(self.config.reload)
+                    if self.config.lyrics_offset_ms != old_offset:
+                        await self._broadcast(P.settings_msg(self.config.lyrics_offset_ms), None)
+                if detected != self.monitors or config_changed:
+                    known = set(self.config.data["monitors"])
+                    if any(m["id"] not in known for m in detected):
+                        await asyncio.to_thread(self.config.register_monitors, detected)
+                    self._config_mtime = self._mtime()
+                    if detected != self.monitors:
+                        log.info("monitors: %s", ", ".join(
+                            f"{m['name']} {m['width']}x{m['height']} @{m['x']},{m['y']}" for m in detected))
+                    self.monitors = detected
+                    await self._broadcast(self._monitors_msg(), None)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("monitor detection failed")
+            await asyncio.sleep(MONITOR_INTERVAL_S)
+
+    def _mtime(self) -> float:
+        try:
+            return self.config.path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def _monitors_msg(self) -> dict[str, Any]:
+        cfg = self.config.data
+        all_on = cfg["all_monitors_enabled"]
+        out = []
+        for m in self.monitors:
+            entry = cfg["monitors"].get(m["id"], {})
+            view = entry.get("view", "off")
+            enabled = entry.get("enabled", True)
+            out.append({**m, "view": view, "enabled": enabled,
+                        "active": all_on and enabled and view != "off"})
+        return P.monitors_msg(all_on, out)
+
+    # -- media ---------------------------------------------------------------
+    async def poll_media(self) -> None:
+        snap = await self.reader.read()
+        now = now_ms()
+        if snap is None:
+            if self.track is not None:
+                log.info("nothing playing")
+                self.track = None
+                self._art_hash = None
+                self.lyrics = P.Lyrics(track_id=None, status="not_found")
+                self.clock.playing = False
+                await self._send_track_change(now)
+            return
+
+        artist, album = split_artist_album(snap.artist, snap.album)
+        tid = track_id(snap.title, artist, album)
+
+        if self.track is None or tid != self.track.id:
+            await self._new_track(snap, tid, artist, album, now)
+            return
+
+        meta_changed = False
+        if snap.duration_ms != self.track.duration_ms:
+            log.info("duration update: %s -> %s", self.track.duration_ms, snap.duration_ms)
+            self.track.duration_ms = snap.duration_ms
+            self.clock.duration_ms = snap.duration_ms
+            meta_changed = True
+        if now >= self._next_art_check_ms:
+            meta_changed |= await self._refresh_art(snap, now)
+        if meta_changed:
+            await self._broadcast(P.track_msg(self.track), None)
+
+        upd = self.clock.update(snap.position_ms, snap.updated_at_ms, snap.playing, now)
+        if upd.new_sample:
+            await self._broadcast(P.debug_msg(
+                source_app=snap.source_app,
+                playing=snap.playing,
+                reported_pos_ms=snap.position_ms,
+                reported_age_ms=now - snap.updated_at_ms,
+                reported_live_ms=upd.reported_live_ms,
+                predicted_ms=upd.predicted_ms,
+                drift_ms=upd.drift_ms,
+                event=upd.reason,
+                seek_threshold_ms=self.clock.seek_threshold_ms,
+                at_ms=now,
+            ), "debug")
+            log.debug("sample drift=%+dms event=%s", upd.drift_ms, upd.reason or "-")
+        if upd.changed:
+            log.info("%s at %.1fs (drift %+dms)", upd.reason, self.clock.position(now) / 1000, upd.drift_ms)
+        if upd.changed or now - self._last_playback_sent_ms >= HEARTBEAT_MS:
+            await self._send_playback(now)
+
+    async def _new_track(self, snap: MediaSnapshot, tid: str, artist: str, album: str, now: int) -> None:
+        self.track = P.Track(
+            id=tid, title=snap.title.strip(), artist=artist, album=album,
+            duration_ms=snap.duration_ms, art_url=None, color=FALLBACK_COLOR,
+            palette=[FALLBACK_COLOR] * 3, source_app=snap.source_app,
+        )
+        self._art_hash = None
+        self._track_started_ms = now
+        self.clock.duration_ms = snap.duration_ms
+        self.clock.reset(snap.position_ms, snap.updated_at_ms, snap.playing, now)
+        await self._refresh_art(snap, now)
+        # Lyrics arrive in step 2; until then every track reports not_found.
+        self.lyrics = P.Lyrics(track_id=tid, status="not_found")
+        log.info("track: %s — %s — %s [%s]", self.track.title, artist, album, snap.source_app)
+        await self._send_track_change(now)
+
+    async def _send_track_change(self, now: int) -> None:
+        await self._broadcast(P.track_msg(self.track), None)
+        await self._broadcast(P.lyrics_msg(self.lyrics), None)
+        await self._send_playback(now)
+
+    async def _send_playback(self, now: int) -> None:
+        self._last_playback_sent_ms = now
+        await self._broadcast(self._playback(now), None)
+
+    async def _refresh_art(self, snap: MediaSnapshot, now: int) -> bool:
+        """Re-read the cover; if it changed, update art_url and colors."""
+        assert self.track is not None
+        fast = now - self._track_started_ms < ART_FAST_WINDOW_MS
+        self._next_art_check_ms = now + (ART_FAST_INTERVAL_MS if fast else ART_SLOW_INTERVAL_MS)
+        data = await self.reader.read_thumbnail(snap.thumbnail)
+        if not data:
+            return False
+        digest = hashlib.sha1(data).hexdigest()[:12]
+        if digest == self._art_hash:
+            return False
+        try:
+            color, palette = await asyncio.to_thread(self._store_art, data, digest)
+        except Exception:
+            log.exception("could not process album art")
+            return False
+        first = self._art_hash is None
+        self._art_hash = digest
+        self.track.art_url = f"/art/{digest}.jpg"
+        self.track.color = color
+        self.track.palette = palette
+        if not first:
+            log.info("album art changed; color now %s", color)
+        return True
+
+    def _store_art(self, data: bytes, digest: str) -> tuple[str, list[str]]:
+        path = self.art_dir / f"{digest}.jpg"
+        if not path.exists():
+            img = Image.open(io.BytesIO(data)).convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=92)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(buf.getvalue())
+            os.replace(tmp, path)
+            self._prune_art()
+        return extract_colors(data)
+
+    def _prune_art(self) -> None:
+        files = sorted(self.art_dir.glob("*.jpg"), key=lambda p: p.stat().st_mtime)
+        for old in files[:-ART_CACHE_KEEP]:
+            try:
+                old.unlink()
+            except OSError:
+                pass

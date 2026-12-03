@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Afterglow · test page</title>
+<style>
+  :root { --accent: #8a8aff; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: #0b0b0f; color: #e8e8ee;
+    font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+    padding: clamp(16px, 3vw, 40px);
+    display: grid; gap: 24px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+    align-content: start;
+  }
+  section { background: #15151c; border: 1px solid #23232e; border-radius: 14px; padding: 20px; min-width: 0; }
+  h2 { margin: 0 0 14px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: #8b8b9c; font-weight: 600; }
+  .status { position: fixed; top: 10px; right: 14px; font-size: 12px; color: #8b8b9c; }
+  .status b { color: #e66; } .status b.ok { color: #6d6; }
+
+  .now { display: grid; grid-template-columns: minmax(120px, 200px) 1fr; gap: 20px; align-items: center; }
+  .art { width: 100%; aspect-ratio: 1; border-radius: 12px; background: #222 center/cover;
+         box-shadow: 0 0 60px -10px var(--accent); transition: box-shadow .6s; }
+  .title { font-size: 24px; font-weight: 700; line-height: 1.2; word-break: break-word; }
+  .artist { color: #c8c8d4; margin-top: 4px; } .album { color: #8b8b9c; }
+  .meta { color: #6f6f80; font-size: 12px; margin-top: 8px; word-break: break-all; }
+
+  .time { font: 600 clamp(28px, 5vw, 44px)/1 ui-monospace, "Cascadia Mono", Consolas, monospace; margin: 22px 0 10px; font-variant-numeric: tabular-nums; }
+  .time small { font-size: .5em; color: #8b8b9c; }
+  .bar { height: 6px; background: #2a2a36; border-radius: 3px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); }
+  .state { margin-top: 10px; color: #8b8b9c; font-size: 13px; }
+
+  .swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+  .sw { flex: 1 1 90px; border-radius: 10px; overflow: hidden; border: 1px solid #2a2a36; }
+  .sw div { height: 64px; } .sw span { display: block; padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; }
+  .sw.main div { height: 96px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #23232e; white-space: nowrap; }
+  th { color: #8b8b9c; font-weight: 600; }
+  td.off { color: #6f6f80; }
+  .tablewrap { overflow-x: auto; }
+  .map { position: relative; margin-top: 16px; width: 100%; }
+  .map div { position: absolute; border: 2px solid #3a3a4a; border-radius: 6px; background: #1c1c26;
+             display: grid; place-items: center; text-align: center; font-size: 11px; color: #b8b8c8; padding: 4px; overflow: hidden; }
+  .map div.active { border-color: var(--accent); }
+  .map div.primary::after { content: "main"; position: absolute; top: 4px; left: 6px; font-size: 10px; color: #8b8b9c; }
+
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 13px; }
+  dt { color: #8b8b9c; } dd { margin: 0; font-family: ui-monospace, Consolas, monospace; }
+  .log { margin-top: 12px; max-height: 220px; overflow-y: auto; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #b8b8c8; }
+  .log .seek, .log .pause, .log .play { color: var(--accent); }
+  button { background: #23232e; color: inherit; border: 1px solid #33333f; border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="status">server <b id="conn">offline</b></div>
+
+<section>
+  <h2>Now playing</h2>
+  <div class="now">
+    <div class="art" id="art"></div>
+    <div>
+      <div class="title" id="title">Nothing playing</div>
+      <div class="artist" id="artist"></div>
+      <div class="album" id="album"></div>
+      <div class="meta" id="meta"></div>
+    </div>
+  </div>
+  <div class="time"><span id="pos">0:00.0</span> <small>/ <span id="dur">–</span></small></div>
+  <div class="bar"><div id="bar"></div></div>
+  <div class="state" id="state">–</div>
+</section>
+
+<section>
+  <h2>Album color</h2>
+  <div class="swatches" id="swatches"></div>
+  <h2 style="margin-top:22px">Lyrics</h2>
+  <div class="state" id="lyrics">–</div>
+  <div class="state">Lyrics offset: <span id="offset">0</span> ms</div>
+</section>
+
+<section>
+  <h2>Timing debug</h2>
+  <dl>
+    <dt>Reported position</dt><dd id="d-rep">–</dd>
+    <dt>Report age</dt><dd id="d-age">–</dd>
+    <dt>Drift (reported − ours)</dt><dd id="d-drift">–</dd>
+    <dt>Seek threshold</dt><dd id="d-thr">–</dd>
+    <dt>Max |drift| this track</dt><dd id="d-max">–</dd>
+    <dt>Samples this track</dt><dd id="d-n">–</dd>
+  </dl>
+  <div class="log" id="log"></div>
+</section>
+
+<section>
+  <h2>Monitors <span id="allmon" style="text-transform:none;letter-spacing:0"></span></h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Name</th><th>ID</th><th>Resolution</th><th>Position</th><th>Orientation</th><th>Scale</th><th>View</th></tr></thead>
+    <tbody id="mons"></tbody>
+  </table></div>
+  <div class="map" id="map"></div>
+</section>
+
+<script type="module">
+import { AfterglowClient } from "/shared/afterglow-client.js";
+
+const $ = (id) => document.getElementById(id);
+const ag = new AfterglowClient({ topics: ["debug"] });
+
+const fmt = (ms, tenths = true) => {
+  if (ms == null) return "–";
+  const neg = ms < 0; ms = Math.abs(ms);
+  const m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60, t = Math.floor(ms / 100) % 10;
+  return (neg ? "-" : "") + `${m}:${String(s).padStart(2, "0")}` + (tenths ? `.${t}` : "");
+};
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+ag.addEventListener("connection", () => {
+  $("conn").textContent = ag.connected ? "connected" : "offline";
+  $("conn").className = ag.connected ? "ok" : "";
+});
+
+let maxDrift = 0, samples = 0;
+ag.addEventListener("track", () => {
+  const t = ag.track;
+  document.title = t ? `${t.title} · Afterglow test` : "Afterglow · test page";
+  $("title").textContent = t ? t.title : "Nothing playing";
+  $("artist").textContent = t ? t.artist : "";
+  $("album").textContent = t ? t.album : "";
+  $("meta").textContent = t ? `id ${t.id} · ${t.source_app}` : "";
+  $("art").style.backgroundImage = t && t.art_url ? `url("${t.art_url}")` : "none";
+  $("dur").textContent = t && t.duration_ms ? fmt(t.duration_ms, false) : "–";
+  const color = t ? t.color : "#8a8aff";
+  document.documentElement.style.setProperty("--accent", color);
+  const pal = t ? t.palette : [];
+  $("swatches").innerHTML =
+    `<div class="sw main"><div style="background:${esc(color)}"></div><span>color ${esc(color)}</span></div>` +
+    pal.map((c, i) => `<div class="sw"><div style="background:${esc(c)}"></div><span>palette[${i}] ${esc(c)}</span></div>`).join("");
+});
+ag.addEventListener("track", (e) => {
+  // Reset per-track drift stats only when the id actually changes.
+  const id = e.detail.track && e.detail.track.id;
+  if (id !== ag._statsId) { ag._statsId = id; maxDrift = 0; samples = 0; $("log").innerHTML = ""; }
+});
+
+ag.addEventListener("lyrics", () => {
+  const l = ag.lyrics;
+  $("lyrics").textContent = l ? `${l.status}${l.lines.length ? ` · ${l.lines.length} lines` : ""}` : "–";
+});
+ag.addEventListener("settings", () => { $("offset").textContent = ag.settings.lyrics_offset_ms; });
+
+ag.addEventListener("debug", (e) => {
+  const d = e.detail;
+  $("d-rep").textContent = `${fmt(d.reported_pos_ms)}  (${d.reported_pos_ms} ms)`;
+  $("d-age").textContent = `${d.reported_age_ms} ms`;
+  $("d-drift").textContent = `${d.drift_ms > 0 ? "+" : ""}${d.drift_ms} ms`;
+  $("d-thr").textContent = `${d.seek_threshold_ms} ms`;
+  if (d.playing && !d.event) { maxDrift = Math.max(maxDrift, Math.abs(d.drift_ms)); samples++; }
+  $("d-max").textContent = `${maxDrift} ms`;
+  $("d-n").textContent = samples;
+  const row = document.createElement("div");
+  row.className = d.event;
+  const time = new Date(d.at_ms).toLocaleTimeString([], { hour12: false });
+  row.textContent = `${time}  drift ${String(d.drift_ms).padStart(6)} ms  age ${String(d.reported_age_ms).padStart(6)} ms  ${d.playing ? "▶" : "❚❚"} ${d.event}`;
+  $("log").prepend(row);
+  while ($("log").childElementCount > 200) $("log").lastChild.remove();
+});
+
+ag.addEventListener("monitors", () => {
+  const m = ag.monitors;
+  $("allmon").textContent = `· all monitors ${m.all_enabled ? "on" : "off"}`;
+  $("mons").innerHTML = m.monitors.map((x) => `<tr>
+    <td>${esc(x.name)}${x.primary ? " (main)" : ""}</td><td>${esc(x.id)}</td>
+    <td>${x.width}×${x.height}</td><td>${x.x}, ${x.y}</td>
+    <td>${x.orientation}${x.rotation ? ` (${x.rotation}°)` : ""}</td><td>${Math.round(x.scale * 100)}%</td>
+    <td class="${x.active ? "" : "off"}">${esc(x.view)}${x.active ? "" : " (off)"}</td></tr>`).join("");
+  // Scaled map of the desktop layout.
+  const xs = m.monitors.flatMap((x) => [x.x, x.x + x.width]), ys = m.monitors.flatMap((x) => [x.y, x.y + x.height]);
+  const minX = Math.min(...xs), minY = Math.min(...ys), w = Math.max(...xs) - minX, h = Math.max(...ys) - minY;
+  const map = $("map");
+  map.style.aspectRatio = `${w} / ${h}`;
+  map.innerHTML = m.monitors.map((x) => `<div class="${x.active ? "active" : ""} ${x.primary ? "primary" : ""}" style="
+    left:${(x.x - minX) / w * 100}%; top:${(x.y - minY) / h * 100}%;
+    width:${x.width / w * 100}%; height:${x.height / h * 100}%">${esc(x.name)}<br>${esc(x.view)}</div>`).join("");
+});
+
+function frame() {
+  const t = ag.track, p = ag.playback;
+  const pos = t ? ag.position() : 0;
+  $("pos").textContent = fmt(pos);
+  $("bar").style.width = t && t.duration_ms ? `${(pos / t.duration_ms) * 100}%` : "0";
+  $("state").textContent = !t ? "–" : (p && p.playing ? "▶ playing" : "❚❚ paused");
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
