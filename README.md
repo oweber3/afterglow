@@ -460,7 +460,9 @@ App → server:
 
 ### Security
 
-The server listens on `127.0.0.1` only by default. WebSocket connections from web pages are accepted only if the page itself is served from this PC (`127.0.0.1`, `localhost` or `[::1]`, any port), so a website you visit can't read or control Afterglow.
+The server listens on `127.0.0.1` only by default. WebSocket connections (`/ws` and `/audio-in`) from web pages are accepted only if the page was served by this backend itself: `http://127.0.0.1:<port>`, `http://localhost:<port>`, `http://[::1]:<port>` or the configured host and port. Pages from the internet, `null` origins and pages on any other local port (another local web app or dev server) are refused, so neither a website you visit nor some other program's local page can read or control Afterglow. Clients that send no `Origin` header (the desktop app's main process, Python tools, tests) are accepted.
+
+Development only: `AFTERGLOW_DEV_ORIGINS` (environment variable) adds exact origins, comma-separated, e.g. `AFTERGLOW_DEV_ORIGINS=http://127.0.0.1:5173` for a view served by a separate dev server. Leave it unset otherwise.
 
 ## Timing
 
