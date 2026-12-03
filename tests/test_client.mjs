@@ -144,3 +144,74 @@ test("state survives a reconnect until replaced", async () => {
   assert.equal(ag.track.id, "a");
   ag.close();
 });
+
+test("control sends a control message; seek carries a rounded, non-negative position", () => {
+  const { ag, ws } = make();
+  assert.equal(ag.control("play_pause"), true);
+  assert.deepEqual(ws.sent.at(-1), { v: 1, type: "control", action: "play_pause" });
+  ag.control("seek", 61000.6);
+  assert.deepEqual(ws.sent.at(-1), { v: 1, type: "control", action: "seek", position_ms: 61001 });
+  ag.control("seek", -50);
+  assert.equal(ws.sent.at(-1).position_ms, 0);
+  const n = ws.sent.length;
+  assert.equal(ag.control("seek"), false);      // seek without a number: not sent
+  assert.equal(ag.control("seek", "abc"), false);
+  assert.equal(ag.control(""), false);
+  assert.equal(ws.sent.length, n);
+  ag.control("next", 5000);                      // position only for seek
+  assert.deepEqual(ws.sent.at(-1), { v: 1, type: "control", action: "next" });
+});
+
+test("control and setSettings while disconnected return false and do not throw", () => {
+  FakeWS.all = [];
+  const ag = new AfterglowClient({ WebSocketImpl: FakeWS });
+  assert.equal(ag.control("next"), false);
+  assert.equal(ag.setSettings({ glow_enabled: false }), false);
+  ag.close();
+});
+
+test("setSettings sends set_settings with the partial", () => {
+  const { ag, ws } = make();
+  assert.equal(ag.setSettings({ glow_enabled: false, monitors: { m1: { view: "neon" } } }), true);
+  assert.deepEqual(ws.sent.at(-1), {
+    v: 1, type: "set_settings", settings: { glow_enabled: false, monitors: { m1: { view: "neon" } } },
+  });
+  const n = ws.sent.length;
+  assert.equal(ag.setSettings(null), false);
+  assert.equal(ag.setSettings([1]), false);
+  assert.equal(ag.setSettings("x"), false);
+  assert.equal(ws.sent.length, n);
+});
+
+test("server status message: ag.backendStatus + backendStatus event, never the status event", () => {
+  const { ag, ws } = make();
+  const conn = [], back = [], viaOn = [], all = [];
+  ag.onStatus = (s) => conn.push(s);
+  ag.onBackendStatus = (s) => back.push(s);
+  ag.on("backendStatus", (s) => viaOn.push(s));
+  ag.on("message", (m) => all.push(m.type));
+  const msg = { v: 1, type: "status", source_app: "X", audio: "on", connected: true };
+  ws.recv(msg);
+  assert.deepEqual(ag.backendStatus, msg);
+  assert.deepEqual(back, [msg]);
+  assert.deepEqual(viaOn, [msg]);
+  assert.deepEqual(conn, []);                    // connection listeners see nothing
+  assert.deepEqual(all, ["status"]);             // generic listeners still see it
+  ws.recv({ ...msg, audio: "off" });
+  assert.equal(ag.backendStatus.audio, "off");
+  assert.equal(ag.connected, true);
+});
+
+test("connection event keeps its {connected} shape and backendStatus starts null", () => {
+  FakeWS.all = [];
+  const ag = new AfterglowClient({ WebSocketImpl: FakeWS });
+  assert.equal(ag.backendStatus, null);
+  const conn = [], back = [];
+  ag.onStatus = (s) => conn.push(s);
+  ag.onBackendStatus = (s) => back.push(s);
+  FakeWS.all[0].open();
+  FakeWS.all[0].drop();
+  assert.deepEqual(conn, [{ connected: true }, { connected: false }]);
+  assert.deepEqual(back, []);
+  ag.close();
+});
