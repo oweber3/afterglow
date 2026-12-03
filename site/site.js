@@ -1,0 +1,70 @@
+// The view picker and the download highlight. The page reads fine without this file.
+(function () {
+  var stage = document.getElementById("stage");
+  var img = document.getElementById("stage-img");
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.picker [role="tab"]'));
+  var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var timer = null;
+
+  // Preload so switching is instant.
+  tabs.forEach(function (t) { new Image().src = "img/views/" + t.dataset.view + ".jpg"; });
+
+  function show(i, focus) {
+    var t = tabs[i];
+    tabs.forEach(function (o) {
+      var on = o === t;
+      o.setAttribute("aria-selected", on ? "true" : "false");
+      o.tabIndex = on ? 0 : -1;
+    });
+    stage.dataset.view = t.dataset.view;
+    stage.style.setProperty("--glow", t.dataset.color);
+    document.documentElement.style.setProperty("--accent", t.dataset.color);
+    img.classList.add("swap");
+    setTimeout(function () {
+      img.src = "img/views/" + t.dataset.view + ".jpg";
+      img.alt = t.dataset.alt;
+      img.classList.remove("swap");
+    }, still ? 0 : 160);
+    if (focus) t.focus();
+  }
+
+  function current() {
+    for (var i = 0; i < tabs.length; i++) if (tabs[i].getAttribute("aria-selected") === "true") return i;
+    return 0;
+  }
+
+  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+
+  tabs.forEach(function (t, i) {
+    t.tabIndex = i === 0 ? 0 : -1;
+    t.addEventListener("click", function () { stop(); show(i); });
+    t.addEventListener("keydown", function (e) {
+      var n = tabs.length, j = null;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % n;
+      if (e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + n) % n;
+      if (e.key === "Home") j = 0;
+      if (e.key === "End") j = n - 1;
+      if (j !== null) { e.preventDefault(); stop(); show(j, true); }
+    });
+  });
+
+  // Step through the views on its own until someone picks one.
+  if (!still && tabs.length) {
+    timer = setInterval(function () { show((current() + 1) % tabs.length); }, 4500);
+    document.querySelector(".picker").addEventListener("focusin", stop);
+  }
+
+  // Put the visitor's platform first.
+  var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
+  var os = p.indexOf("win") !== -1 ? "windows" : p.indexOf("mac") !== -1 ? "mac" : null;
+  var note = document.getElementById("os-note");
+  var match = os && document.querySelector('.platform[data-os="' + os + '"]');
+  if (match && note) {
+    match.classList.add("yours");
+    // Move it first only when there's something to download for it.
+    if (match.querySelector("a.button")) match.parentNode.insertBefore(match, match.parentNode.firstChild);
+    note.textContent = os === "mac"
+      ? "You're on a Mac. The Mac version is on its way; the Windows version is ready now."
+      : "You're on Windows.";
+  }
+})();
