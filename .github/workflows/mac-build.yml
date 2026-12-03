@@ -1,0 +1,66 @@
+# Test Mac apps from any branch, without releasing: run it by hand from the
+# Actions tab (Mac build -> Run workflow -> pick the branch). It builds the
+# Apple Silicon and the Intel disk images (packaging/build.sh on each kind of
+# Mac -> packaging/out/Afterglow-<version>-arm64.dmg / -x64.dmg), kept as the
+# run's "mac-apple-silicon" and "mac-intel" artifacts for 30 days. Releases
+# build their own (release.yml); this one is only for trying a build first.
+# The tests run on every push (tests.yml), so this only builds; build.sh checks
+# the frozen backend and the app's signature itself.
+name: Mac build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    strategy:
+      fail-fast: false # one failing Mac does not cancel the other
+      matrix:
+        include:
+          - name: mac-apple-silicon
+            runner: macos-latest # Apple Silicon
+            arch: arm64
+          - name: mac-intel
+            runner: macos-15-intel # GitHub's x86_64 macOS image (replaced macos-13)
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Build environment
+        # build.sh reuses this environment instead of looking for python3.12.
+        run: python -m venv packaging/.venv-build
+
+      - name: Build the app
+        run: ./packaging/build.sh
+
+      - name: Built for the expected CPU
+        run: |
+          ls packaging/out/Afterglow-*-${{ matrix.arch }}.dmg
+          app=packaging/out/mac$([ "${{ matrix.arch }}" = arm64 ] && echo -arm64)/Afterglow.app
+          lipo -archs "$app/Contents/MacOS/Afterglow"
+          file "$app/Contents/Resources/backend/afterglow-backend"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: packaging/out/Afterglow-*-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+          retention-days: 30

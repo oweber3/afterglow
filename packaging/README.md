@@ -69,15 +69,24 @@ What only a person can check: the SmartScreen prompt and the normal (not silent)
 ## Publishing a release
 
 Releases are automatic: pushing `main` runs `.github/workflows/release.yml`,
-which tests, picks the version from the commit messages, builds both installers
-on GitHub's machines and publishes the release (see "Branches, bugs and
+which tests, picks the version from the commit messages, builds the Windows
+installer and both Mac disk images on GitHub's machines and publishes the release (see "Branches, bugs and
 releases" in CLAUDE.md).
 
 The website's download buttons fetch the newest release's files directly
 (`https://github.com/oweber3/afterglow/releases/latest/download/<name>`), so
-every release carries its installers under the same two names, without the
-version: **`Afterglow-Setup.exe`** (Windows) and **`Afterglow-Mac.dmg`** (Apple
-silicon Mac). release.yml renames the builds to those names before uploading.
+every release carries its installers under the same names, without the
+version: **`Afterglow-Setup.exe`** (Windows), **`Afterglow-Mac.dmg`** (Apple
+silicon Mac) and **`Afterglow-Mac-Intel.dmg`** (Intel Mac). release.yml renames
+the builds to those names before uploading.
+
+The two Mac images come from two jobs, because `build.sh` builds for the Mac it
+runs on: `build-mac` on `macos-latest` (Apple Silicon) and `build-mac-intel` on
+`macos-15-intel` (GitHub's x86_64 macOS image, which replaced the retired
+`macos-13`; GitHub says it is the last Intel image, supported until about
+August 2027, after which the Intel build has to go). The Intel build is extra:
+if it fails, the release is still published with the other files and the run
+shows the failed job. The Intel image has not been tried on a real Intel Mac.
 
 ### What the app's updater needs
 
@@ -135,7 +144,11 @@ What happened is in the app's log lines starting `updates:` and `updater:`
 
 To try an installer before releasing, run the "Windows build" workflow by hand
 from the Actions tab on any branch, then download its `windows-installer`
-artifact (`gh run download <run id> --name windows-installer`).
+artifact (`gh run download <run id> --name windows-installer`). For the Mac,
+the "Mac build" workflow (`.github/workflows/mac-build.yml`) does the same with
+both disk images: artifacts `mac-apple-silicon` and `mac-intel`
+(`gh workflow run "Mac build" --ref <branch>`, then
+`gh run download <run id> --name mac-intel`).
 
 ## Afterglow Dev (the develop branch, installed)
 
@@ -155,7 +168,7 @@ One command builds `packaging/out/Afterglow-<version>-arm64.dmg` (on an Intel Ma
 ./packaging/build.sh --skip-backend # reuse the frozen backend (only the Electron side changed)
 ```
 
-It builds for the Mac it runs on (Apple Silicon or Intel, not both). Needs Python 3.12 (`python3.12`, for example from python.org), Node 24, no Apple Developer account and no certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, the disk image tool), so it takes longer the first time on a Mac; a build from a fresh clone took about 1 minute on an Apple Silicon Mac that had those downloads cached, and later builds take about the same. Everything it writes is git-ignored: `packaging/out/`, `packaging/.venv-build/` and `electron/build/icon.icns`. The disk image is about 145 MB, the app about 305 MB on disk (Electron about 245 MB, the frozen backend about 56 MB).
+It builds for the Mac it runs on (Apple Silicon or Intel, not both); releases build each on its own kind of Mac ("Publishing a release" above). Needs Python 3.12 (`python3.12`, for example from python.org), Node 24, no Apple Developer account and no certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, the disk image tool), so it takes longer the first time on a Mac; a build from a fresh clone took about 1 minute on an Apple Silicon Mac that had those downloads cached, and later builds take about the same. Everything it writes is git-ignored: `packaging/out/`, `packaging/.venv-build/` and `electron/build/icon.icns`. The disk image is about 145 MB, the app about 305 MB on disk (Electron about 245 MB, the frozen backend about 56 MB).
 
 ### What it does
 

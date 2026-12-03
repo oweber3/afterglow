@@ -86,12 +86,38 @@ test("release: the Windows job uploads the updater files and the release publish
     assert.ok(win.includes(f), f);
   }
   const publish = wf.slice(wf.indexOf("  publish:"));
-  assert.match(publish, /needs: \[version, build-windows, build-mac\]/, "publishes only once both builds succeeded");
+  assert.match(publish, /needs: \[version, build-windows, build-mac, build-mac-intel\]/);
+  // Publishes only once the Windows and Apple Silicon builds succeeded; the Intel one may fail.
+  assert.match(publish, /!cancelled\(\)/);
+  assert.match(publish, /needs\.build-windows\.result == 'success'/);
+  assert.match(publish, /needs\.build-mac\.result == 'success'/);
+  assert.doesNotMatch(publish, /needs\.build-mac-intel\.result/);
   assert.match(publish, /node packaging\/updater-files\.mjs release-files "\$VERSION"/);
   assert.ok(publish.indexOf("updater-files.mjs") < publish.indexOf("semantic-release |"), "checked before anything is published");
 
   const assets = JSON.parse(read(".releaserc.json")).plugins.find((p) => Array.isArray(p) && p[0] === "@semantic-release/github")[1].assets.map((a) => a.path);
-  assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml"]);
+  assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Mac-Intel.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml"]);
 
   assert.match(read("packaging/build.ps1"), /--publish", "never"/, "electron-builder never uploads by itself");
+});
+
+test("release: an Intel Mac build, published as Afterglow-Mac-Intel.dmg when it succeeded", () => {
+  const wf = read(".github/workflows/release.yml").replace(/\r\n/g, "\n");
+  const arm = wf.slice(wf.indexOf("  build-mac:"), wf.indexOf("  build-mac-intel:"));
+  assert.match(arm, /runs-on: macos-latest/);
+  assert.match(arm, /-arm64\.dmg/);
+  const intel = wf.slice(wf.indexOf("  build-mac-intel:"), wf.indexOf("  publish:"));
+  assert.match(intel, /runs-on: macos-15-intel/);
+  assert.match(intel, /\.\/packaging\/build\.sh/);
+  assert.match(intel, /name: mac-intel/);
+  assert.match(intel, /-x64\.dmg/);
+  assert.doesNotMatch(intel, /continue-on-error/, "a failed Intel build shows as a failed job");
+  const publish = wf.slice(wf.indexOf("  publish:"));
+  assert.match(publish, /mv "release-files\/Afterglow-\$VERSION-arm64\.dmg" release-files\/Afterglow-Mac\.dmg/);
+  assert.match(publish, /if \[ -f "release-files\/Afterglow-\$VERSION-x64\.dmg" \]; then\n\s+mv "release-files\/Afterglow-\$VERSION-x64\.dmg" release-files\/Afterglow-Mac-Intel\.dmg/);
+
+  const manual = read(".github/workflows/mac-build.yml");
+  assert.match(manual, /^on:\s*\n\s+workflow_dispatch:/m);
+  assert.doesNotMatch(manual, /semantic-release|gh release/, "never releases");
+  for (const label of ["macos-latest", "macos-15-intel"]) assert.ok(manual.includes(`runner: ${label}`), label);
 });
