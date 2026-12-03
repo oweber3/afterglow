@@ -171,3 +171,30 @@ test('Afterglow Dev keeps its own settings folder and port (lib/channel.js)', ()
   assert.equal(resolvePort({ mock: false, configPath: null, defaultPort: dev.defaultPort }), 8766);
   assert.equal(resolvePort({ mock: false, configPath: null }), 8765);
 });
+
+test('Afterglow Dev claims its own port in its config.json, once, and keeps a chosen one', (t) => {
+  const { claimPort } = require('../lib/config');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afterglow-claim-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'config.json');
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  // first run: no file yet, so the backend will keep the port we write
+  assert.equal(claimPort(file, 8766), 'created');
+  assert.deepEqual(read(), { port: 8766 });
+  assert.equal(resolvePort({ mock: false, configPath: file, defaultPort: 8766 }), 8766);
+  // the backend's own default (8765) written by an earlier run: changed, other keys kept
+  fs.writeFileSync(file, JSON.stringify({ host: '127.0.0.1', port: 8765, lyrics_offset_ms: -200, monitors: { a: { view: 'neon' } } }));
+  assert.equal(claimPort(file, 8766), 'changed');
+  assert.deepEqual(read(), { host: '127.0.0.1', port: 8766, lyrics_offset_ms: -200, monitors: { a: { view: 'neon' } } });
+  // already right, or a port the user chose: left alone
+  assert.equal(claimPort(file, 8766), 'kept');
+  fs.writeFileSync(file, JSON.stringify({ port: 9100 }));
+  assert.equal(claimPort(file, 8766), 'kept');
+  assert.deepEqual(read(), { port: 9100 });
+  // the normal app never rewrites anything; a damaged file is left for the backend to handle
+  assert.equal(claimPort(file, 8765), 'kept');
+  fs.writeFileSync(file, '{ not json');
+  assert.equal(claimPort(file, 8766), 'skipped');
+  assert.equal(fs.readFileSync(file, 'utf8'), '{ not json');
+  assert.deepEqual(fs.readdirSync(dir), ['config.json'], 'no temp files left');
+});
