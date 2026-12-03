@@ -77,6 +77,7 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 | `lyrics_offset_ms` | shared lyrics offset, clamped to +-10000 |
 | `reduced_motion` | `true` / `false`: sent as `settings.reduced_motion` |
 | `bubbles_header`, `bubbles_background` | the Bubbles view's options (`song` / `clock` / `both` / `none`; `black` / `art`), sent in `settings`; also accepted in `set_settings` |
+| `bubbles_place_card`, `lyrics_text_scale`, `accent_color` | look options, sent in `settings` and accepted in `set_settings`: `true` / `false` (default `true`); a number 0.75 to 1.5 (default 1.0); `"album"` (default) or a lower-case `"#rrggbb"`. Bad values: 400 here, rejected in `set_settings`. |
 | `motion` | `true` / `false`: tracks carry `motion` (as `--motion`); the current track is sent again. `true` without ffmpeg returns 400. |
 | `controls` | which player buttons work, e.g. `{"seek": false, "shuffle": false}` (keys: `play_pause`, `next`, `previous`, `seek`, `shuffle`, `repeat`; unnamed keys keep their value). Sent as `playback.controls`; a disabled control sent by a client is ignored. |
 
@@ -86,7 +87,7 @@ Bad input returns HTTP 400 with `{"error": "..."}`. `GET /mock/state` returns th
 { "track": 0, "position_ms": 12345, "playing": true, "lyrics_status": "auto",
   "lyrics_offset_ms": 0, "reduced_motion": false,
   "controls": { "play_pause": true, "next": true, "previous": true, "seek": true, "shuffle": true, "repeat": true },
-  "shuffle": false, "repeat": "none", "motion": false, "bubbles_header": "song", "bubbles_background": "black", "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
+  "shuffle": false, "repeat": "none", "motion": false, "bubbles_header": "song", "bubbles_background": "black", "bubbles_place_card": true, "lyrics_text_scale": 1.0, "accent_color": "album", "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
   "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7,
   "tracks": [{ "index": 0, "id": "...", "title": "...", "duration_ms": 64000, "word_synced": false }] }
 ```

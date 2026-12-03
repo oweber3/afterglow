@@ -144,7 +144,12 @@ def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:
 
 def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  glow_enabled: bool = True, glow_style: str = "orbit", glow_border_px: int = 6,
-                 glow_brightness: float = 1.0, glow_beat_sensitivity: float = 0.7) -> dict[str, Any]:
+                 glow_brightness: float = 1.0, glow_beat_sensitivity: float = 0.7,
+                 motion_artwork: bool = False, bubbles_header: str = "song",
+                 bubbles_background: str = "black", bubbles_place_card: bool = True,
+                 lyrics_text_scale: float = 1.0, accent_color: str = "album") -> dict[str, Any]:
+    """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
+    that); the order here is the order on the wire."""
     return _msg(
         "settings",
         lyrics_offset_ms=int(lyrics_offset_ms),
@@ -154,6 +159,12 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         glow_border_px=int(glow_border_px),
         glow_brightness=float(glow_brightness),
         glow_beat_sensitivity=float(glow_beat_sensitivity),
+        motion_artwork=bool(motion_artwork),
+        bubbles_header=bubbles_header,
+        bubbles_background=bubbles_background,
+        bubbles_place_card=bool(bubbles_place_card),
+        lyrics_text_scale=float(lyrics_text_scale),
+        accent_color=accent_color,
     )
 
 

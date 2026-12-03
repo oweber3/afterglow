@@ -517,3 +517,42 @@ def test_motion_field_and_video(mock):
         assert httpx.post(f"{base}/mock/control", json={"motion": "yes"}).status_code == 400
         httpx.post(f"{base}/mock/control", json={"motion": False})
         assert "motion" not in recv_until(ws, lambda m: m["type"] == "track")["track"]
+
+
+def test_look_options_settings_and_control(mock):
+    base = f"http://127.0.0.1:{mock}"
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+        first = [recv(ws) for _ in range(6)]
+        s = first[3]
+        assert (s["bubbles_place_card"], s["lyrics_text_scale"], s["accent_color"]) == (True, 1.0, "album")
+        ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {
+            "lyrics_text_scale": 1.2, "accent_color": "#336699", "bubbles_place_card": False}}))
+        s = recv_until(ws, lambda m: m["type"] == "settings")
+        assert (s["bubbles_place_card"], s["lyrics_text_scale"], s["accent_color"]) == (False, 1.2, "#336699")
+        ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {
+            "lyrics_text_scale": 2, "accent_color": "blue", "bubbles_place_card": "no"}}))
+        s = recv_until(ws, lambda m: m["type"] == "settings")
+        assert (s["bubbles_place_card"], s["lyrics_text_scale"], s["accent_color"]) == (False, 1.2, "#336699")
+        st = httpx.get(f"{base}/mock/state").json()
+        assert (st["bubbles_place_card"], st["lyrics_text_scale"], st["accent_color"]) == (False, 1.2, "#336699")
+        r = httpx.post(f"{base}/mock/control", json={"lyrics_text_scale": 0.8, "accent_color": "album",
+                                                      "bubbles_place_card": True})
+        assert r.status_code == 200
+        assert (r.json()["lyrics_text_scale"], r.json()["accent_color"], r.json()["bubbles_place_card"]) == (0.8, "album", True)
+        s = recv_until(ws, lambda m: m["type"] == "settings")
+        assert (s["bubbles_place_card"], s["lyrics_text_scale"], s["accent_color"]) == (True, 0.8, "album")
+        for bad in ({"lyrics_text_scale": 1.6}, {"lyrics_text_scale": "1"}, {"accent_color": "#FFF"},
+                    {"bubbles_place_card": 1}):
+            assert httpx.post(f"{base}/mock/control", json=bad).status_code == 400, bad
+        httpx.post(f"{base}/mock/control", json={"lyrics_text_scale": 1.0})
+
+
+def test_look_options_logic_without_server():
+    sys.path.insert(0, str(ROOT / "mock"))
+    import feed
+
+    st = feed.State(track=0)
+    assert st.set_settings({"lyrics_text_scale": 1.5, "accent_color": "#FF0000",
+                            "bubbles_place_card": False}) == ["accent_color"]
+    m = st.settings_msg()
+    assert (m["lyrics_text_scale"], m["accent_color"], m["bubbles_place_card"]) == (1.5, "album", False)

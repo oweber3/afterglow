@@ -79,12 +79,31 @@
           <button type="button" id="offset-reset">Reset</button>
         </div>
       </div>
+      <div class="setting stack">
+        <div class="row">
+          <label for="text-scale" class="text">Text size<small id="text-scale-hint">Size of the lyric text in the lyric views</small></label>
+          <output id="text-scale-value" for="text-scale">100%</output>
+        </div>
+        <div class="slider-row">
+          <input type="range" id="text-scale" min="0.75" max="1.5" step="0.05" aria-describedby="text-scale-hint">
+          <button type="button" id="text-scale-reset">Reset</button>
+        </div>
+      </div>
     </section>
   </div>
 
   <div class="col">
     <section aria-labelledby="h-look">
       <div class="head"><h2 id="h-look">Look</h2></div>
+      <fieldset class="setting choice two" id="accent-mode">
+        <legend>Accent colour<small>Used for the highlighted lyric line</small></legend>
+        <label><input type="radio" name="accent-mode" value="album"><span>Follow the album</span></label>
+        <label><input type="radio" name="accent-mode" value="fixed"><span>Fixed colour</span></label>
+      </fieldset>
+      <div class="setting accent-pick" id="accent-pick">
+        <input type="color" id="accent-color" aria-label="Pick a colour">
+        <div class="swatches" id="accent-swatches" role="group" aria-label="Preset colours"></div>
+      </div>
       <fieldset class="setting choice four" id="bubbles-header">
         <legend>Bubbles header<small>What the Bubbles view shows at the top</small></legend>
         <label><input type="radio" name="bubbles-header" value="song"><span>Song</span></label>
@@ -97,6 +116,10 @@
         <label><input type="radio" name="bubbles-background" value="black"><span>Black</span></label>
         <label><input type="radio" name="bubbles-background" value="art"><span>Album art</span></label>
       </fieldset>
+      <label class="setting">
+        <span class="text">Show the place card<small>When a lyric names a place</small></span>
+        <input type="checkbox" role="switch" id="bubbles-place-card">
+      </label>
     </section>
 
     <section aria-labelledby="h-glow">
@@ -111,6 +134,12 @@
         <legend>Style</legend>
         <label><input type="radio" name="glow-style" value="orbit"><span>Orbit</span></label>
         <label><input type="radio" name="glow-style" value="pulse"><span>Pulse</span></label>
+      </fieldset>
+      <fieldset class="setting choice three" id="glow-preset">
+        <legend>Preset<small id="glow-preset-note">Sets thickness, brightness and beat sensitivity together</small></legend>
+        <label><input type="radio" name="glow-preset" value="calm"><span>Calm</span></label>
+        <label><input type="radio" name="glow-preset" value="normal"><span>Normal</span></label>
+        <label><input type="radio" name="glow-preset" value="lively"><span>Lively</span></label>
       </fieldset>
       <div class="setting slider">
         <label for="glow-border" class="text">Thickness</label>

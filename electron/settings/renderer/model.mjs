@@ -32,7 +32,40 @@ export const DEFAULTS = Object.freeze({
   motion_artwork: false, // unofficial Apple Music motion artwork; off by default
   bubbles_header: "song",
   bubbles_background: "black",
+  bubbles_place_card: true,
+  lyrics_text_scale: 1,
+  accent_color: "album", // "album" follows the album; or a fixed "#rrggbb"
 });
+
+// Lyric text size: a factor (the slider shows it as a percentage).
+export const TEXT_SCALE = { min: 0.75, max: 1.5, step: 0.05 };
+export const ACCENT_ALBUM = "album";
+export const isHexColor = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/.test(v);
+export const ACCENT_SWATCHES = [
+  { value: "#ff5a5f", label: "Coral" },
+  { value: "#ff9f1c", label: "Amber" },
+  { value: "#f4d35e", label: "Gold" },
+  { value: "#4ade80", label: "Green" },
+  { value: "#22d3ee", label: "Cyan" },
+  { value: "#8a8aff", label: "Violet" },
+  { value: "#f472b6", label: "Pink" },
+  { value: "#ffffff", label: "White" },
+];
+
+// Glow presets: set the three glow numbers together. "normal" is the default look.
+export const GLOW_PRESETS = Object.freeze({
+  calm: Object.freeze({ glow_brightness: 0.6, glow_beat_sensitivity: 0.3, glow_border_px: 5 }),
+  normal: Object.freeze({ glow_brightness: 1, glow_beat_sensitivity: 0.7, glow_border_px: 6 }),
+  lively: Object.freeze({ glow_brightness: 1, glow_beat_sensitivity: 1, glow_border_px: 8 }),
+});
+
+// The preset whose numbers match `values` (flat settings), or null ("Custom").
+export function glowPresetOf(values) {
+  for (const [name, p] of Object.entries(GLOW_PRESETS)) {
+    if (Object.entries(p).every(([k, v]) => typeof values[k] === "number" && Math.abs(values[k] - v) < 1e-6)) return name;
+  }
+  return null;
+}
 
 // The bubbles view's options (picked here, read by the view from `settings`).
 export const BUBBLES_HEADERS = ["song", "clock", "both", "none"];
@@ -53,6 +86,9 @@ const RULES = {
   motion_artwork: bool,
   bubbles_header: (v) => (BUBBLES_HEADERS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_background: (v) => (BUBBLES_BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD),
+  bubbles_place_card: bool,
+  lyrics_text_scale: (v) => (isNum(v) && v >= TEXT_SCALE.min && v <= TEXT_SCALE.max ? { ok: true, value: v } : BAD),
+  accent_color: (v) => (v === ACCENT_ALBUM || isHexColor(v) ? { ok: true, value: v } : BAD),
 };
 const BAD = { ok: false };
 function bool(v) {

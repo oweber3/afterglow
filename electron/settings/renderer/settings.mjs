@@ -6,6 +6,7 @@
 import {
   VIEW_CHOICES, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, diagramLayout, sortMonitors,
   viewLabel, formatOffset, percent, statusParts, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
+  TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor,
 } from "./model.mjs";
 
 const bridge = window.afterglowSettings;
@@ -116,6 +117,28 @@ function render() {
   $("offset-value").textContent = formatOffset(eff.lyrics_offset_ms);
   $("offset-reset").disabled = !live || eff.lyrics_offset_ms === 0;
 
+  // Lyric text size
+  setRange($("text-scale"), eff.lyrics_text_scale, !live);
+  $("text-scale-value").textContent = percent(eff.lyrics_text_scale);
+  $("text-scale-reset").disabled = !live || Math.abs(eff.lyrics_text_scale - 1) < 1e-6;
+
+  // Accent colour
+  const fixed = isHexColor(eff.accent_color);
+  if (fixed) lastFixed = eff.accent_color;
+  for (const r of document.querySelectorAll('input[name="accent-mode"]')) {
+    r.checked = r.value === (fixed ? "fixed" : "album");
+    r.disabled = !live;
+  }
+  const picker = $("accent-color");
+  const shown = fixed ? eff.accent_color : lastFixed || accentColor(server.track);
+  if (picker.value !== shown) picker.value = shown;
+  picker.disabled = !live || !fixed;
+  $("accent-pick").classList.toggle("disabled", !fixed);
+  for (const b of $("accent-swatches").children) {
+    b.disabled = !live || !fixed;
+    b.setAttribute("aria-pressed", String(fixed && eff.accent_color === b.dataset.color));
+  }
+
   // Glow
   setChecked($("glow-on"), eff.glow_enabled, !live);
   for (const r of document.querySelectorAll('input[name="glow-style"]')) {
@@ -128,6 +151,12 @@ function render() {
   $("glow-brightness-value").textContent = percent(eff.glow_brightness);
   setRange($("glow-beat"), eff.glow_beat_sensitivity, !live);
   $("glow-beat-value").textContent = percent(eff.glow_beat_sensitivity);
+  const preset = glowPresetOf(eff);
+  for (const r of document.querySelectorAll('input[name="glow-preset"]')) {
+    r.checked = r.value === preset;
+    r.disabled = !live;
+  }
+  $("glow-preset-note").textContent = preset ? "Sets thickness, brightness and beat sensitivity together" : "Custom: the sliders below are not on a preset";
   $("glow-on").closest("section").classList.toggle("dim", !eff.glow_enabled);
 
   // Bubbles view
@@ -137,6 +166,8 @@ function render() {
       r.disabled = !live;
     }
   }
+
+  setChecked($("bubbles-place-card"), eff.bubbles_place_card !== false, !live);
 
   // General
   setChecked($("reduced-motion"), eff.reduced_motion, !live);
@@ -161,6 +192,7 @@ function setRange(el, value, disabled) {
   if (String(el.value) !== String(value)) el.value = value;
 }
 let dragging = null;
+let lastFixed = null; // the last fixed accent colour (kept for the greyed-out picker)
 document.addEventListener("pointerdown", (e) => { if (e.target.matches('input[type="range"]')) dragging = e.target; });
 document.addEventListener("pointerup", () => { dragging = null; });
 
@@ -287,6 +319,39 @@ $("bubbles-header").addEventListener("change", (e) => {
 });
 $("bubbles-background").addEventListener("change", (e) => {
   if (e.target.name === "bubbles-background") send({ bubbles_background: e.target.value });
+});
+$("bubbles-place-card").addEventListener("change", (e) => send({ bubbles_place_card: e.target.checked }));
+
+const scale = $("text-scale");
+const scaleValue = () => Math.round(Number(scale.value) * 100) / 100;
+scale.min = TEXT_SCALE.min;
+scale.max = TEXT_SCALE.max;
+scale.step = TEXT_SCALE.step;
+scale.addEventListener("input", () => sendThrottled("scale", { lyrics_text_scale: scaleValue() }));
+scale.addEventListener("change", () => sendThrottled("scale", { lyrics_text_scale: scaleValue() }, true));
+$("text-scale-reset").addEventListener("click", () => send({ lyrics_text_scale: 1 }));
+
+$("accent-mode").addEventListener("change", (e) => {
+  if (e.target.name !== "accent-mode") return;
+  send({ accent_color: e.target.value === "fixed" ? lastFixed || accentColor(server.track) : ACCENT_ALBUM });
+});
+const accentPicker = $("accent-color");
+accentPicker.addEventListener("input", () => sendThrottled("accent", { accent_color: accentPicker.value }));
+accentPicker.addEventListener("change", () => sendThrottled("accent", { accent_color: accentPicker.value }, true));
+for (const sw of ACCENT_SWATCHES) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.dataset.color = sw.value;
+  b.title = sw.label;
+  b.setAttribute("aria-label", sw.label);
+  b.style.background = sw.value;
+  b.addEventListener("click", () => send({ accent_color: sw.value }));
+  $("accent-swatches").append(b);
+}
+
+$("glow-preset").addEventListener("change", (e) => {
+  const p = GLOW_PRESETS[e.target.value];
+  if (e.target.name === "glow-preset" && p) send({ ...p });
 });
 $("reduced-motion").addEventListener("change", (e) => send({ reduced_motion: e.target.checked }));
 $("motion-artwork").addEventListener("change", (e) => send({ motion_artwork: e.target.checked }));
