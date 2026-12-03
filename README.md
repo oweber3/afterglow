@@ -464,6 +464,8 @@ The server listens on `127.0.0.1` only by default. WebSocket connections (`/ws` 
 
 Development only: `AFTERGLOW_DEV_ORIGINS` (environment variable) adds exact origins, comma-separated, e.g. `AFTERGLOW_DEV_ORIGINS=http://127.0.0.1:5173` for a view served by a separate dev server. Leave it unset otherwise.
 
+Views honour the `?ws=<url>` query parameter (point a page at another feed, e.g. a mock on another port) only for `ws://` or `wss://` URLs on `127.0.0.1`, `localhost` or `[::1]`; any other `?ws=` is ignored and the page uses its default feed.
+
 ## Timing
 
 **What Apple Music reports.** Whole seconds, rounded down, on a timer of about 1025 ms. Each timer report carries the position at the *previous* report's time ("one report stale"); reports caused by an event (track start, resume, pause, seek) carry the position at their own time. A track's audio starts at its first "0 s" report; the next report still says 0 s about 1.25 s later because it is stale. Read at face value the reports put the position about 1 s behind the audio, and they disagree with each other by up to 90 ms. Read as stale, every stretch agrees to within a few ms and matches the PC's audio output to within ±40 ms (measured against the system audio at 4 track starts). At a track change the title can arrive with the old track's position, and its duration, for a moment.
