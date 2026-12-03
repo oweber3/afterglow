@@ -58,9 +58,13 @@ GLOW_STYLES = ("orbit", "pulse")
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 # The bubbles view's options (settings window), with their allowed values.
-BUBBLES_DEFAULTS = {"bubbles_header": "song", "bubbles_background": "black"}
+# (The clock and song font styles are carried here too: same kind of choice.)
+FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed")
+BUBBLES_DEFAULTS = {"bubbles_header": "song", "bubbles_background": "black",
+                    "bubbles_clock_font": "rounded", "bubbles_song_font": "system"}
 BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
-                   "bubbles_background": ("black", "art")}
+                   "bubbles_background": ("black", "art"),
+                   "bubbles_clock_font": FONT_STYLES, "bubbles_song_font": FONT_STYLES}
 # Look options (settings window); the views use them, the mock just carries them.
 LOOK_DEFAULTS = {"bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album"}
 TEXT_SCALE_RANGE = (0.75, 1.5)

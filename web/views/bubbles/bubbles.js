@@ -9,6 +9,7 @@ import { createBackground } from "./background.js";
 import * as P from "./placecard.js";
 import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES } from "./options.js";
 import { textScale, accentFor, placeCardOn } from "../../shared/prefs.js";
+import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT } from "../../shared/fonts.js";
 
 autoHideCursor();
 
@@ -59,6 +60,16 @@ try {
   for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
   for (const k of staleKeys(keys)) localStorage.removeItem(k);
 } catch { /* storage unavailable */ }
+
+// ---- font styles: the clock and the song header (?clockfont= / ?songfont= override, for testing) ----
+function setFonts() {
+  $("hClock").dataset.font = fontStyle(ag.settings, "bubbles_clock_font", CLOCK_FONT_DEFAULT, qs.get("clockfont"));
+  const song = fontStyle(ag.settings, "bubbles_song_font", SONG_FONT_DEFAULT, qs.get("songfont"));
+  $("hSong").dataset.font = song;
+  $("cSong").dataset.font = song;
+}
+setFonts();
+ag.on("settings", setFonts);
 
 // ---- look settings: text size, accent colour, place card (read when the settings change) ----
 const accentColor = () => accentFor(ag.track, ag.settings).color;

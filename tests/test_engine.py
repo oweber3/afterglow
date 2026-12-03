@@ -319,7 +319,8 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 ADDED_DEFAULTS = {"motion_artwork": False, "bubbles_header": "song", "bubbles_background": "black",
-                  "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album"}
+                  "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
+                  "bubbles_clock_font": "rounded", "bubbles_song_font": "system"}
 
 
 def test_glow_settings_hot_reload(tmp_path):
@@ -922,13 +923,14 @@ def test_settings_message_is_pinned(tmp_path):
             "v", "type", "lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_style",
             "glow_border_px", "glow_brightness", "glow_beat_sensitivity", "motion_artwork",
             "bubbles_header", "bubbles_background", "bubbles_place_card", "lyrics_text_scale",
-            "accent_color"]
+            "accent_color", "bubbles_clock_font", "bubbles_song_font"]
         assert msg == {
             "v": 1, "type": "settings", "lyrics_offset_ms": 0, "reduced_motion": False,
             "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
             "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7, "motion_artwork": False,
             "bubbles_header": "song", "bubbles_background": "black",
-            "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album"}
+            "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
+            "bubbles_clock_font": "rounded", "bubbles_song_font": "system"}
 
     run(go())
 
