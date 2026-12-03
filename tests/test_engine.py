@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from afterglow.config import Config
 from afterglow.engine import Engine
-from afterglow.smtc import MediaSnapshot
+from afterglow.platform.base import MediaSnapshot
 
 LINES = [
     {"start_ms": 1000, "end_ms": 4000, "text": "Made-up first line"},
@@ -995,6 +998,7 @@ def test_status_reports_apple_music_open_installed_and_paused(tmp_path, monkeypa
     run(go())
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Apple Music for Windows' package folder")
 def test_apple_music_installed_looks_for_the_package_folder(tmp_path):
     from afterglow.smtc import apple_music_installed
 
