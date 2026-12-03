@@ -17,7 +17,7 @@ const {
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).href;
-const SIZE = { width: 920, height: 680 };
+const SIZE = { width: 920, height: 820 }; // taller than before so every section fits without scrolling on a normal screen
 
 class SettingsWindow {
   // feed: FeedClient, controller: Controller, windows: WindowManager (view
@@ -125,8 +125,8 @@ class SettingsWindow {
 
     const win = new BrowserWindow({
       ...bounds,
-      minWidth: 720,
-      minHeight: 540,
+      minWidth: 640,
+      minHeight: 520,
       show: false,
       title: 'Afterglow settings',
       backgroundColor: '#0b0b0f',
