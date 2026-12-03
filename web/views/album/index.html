@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Afterglow - Album</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="album.css">
 </head>
 <body class="idle">
@@ -21,6 +22,8 @@
     <symbol id="i-motion" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c1.700-4.500 3.300-4.500 4.500 0s2.800 4.500 4.500 0 3.300-4.500 4.500 0 2.800 4.500 4.500 0"/></g></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.300"/><circle cx="9" cy="17" r="2.300"/></g></symbol>
     <symbol id="i-screens" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.500" y="5" width="12" height="9" rx="1.600"/><path d="M6 18.500h5M8.500 14v4.500M18 8.500h1.400a1.600 1.600 0 0 1 1.600 1.600v7.400a1.600 1.600 0 0 1-1.600 1.600H15"/></g></symbol>
+    <symbol id="i-fill" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></g></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></g></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </defs>
 </svg>
@@ -71,10 +74,11 @@
     <button type="button" class="tb" id="tAll" title="All monitors" aria-label="All monitors" aria-pressed="true"><svg aria-hidden="true"><use href="#i-screens"/></svg></button>
   </div>
   <div id="expand" aria-hidden="true">
-    <div id="bigBg"><img id="bigBgImg" alt=""></div>
+    <div id="bigBg"><img id="bigBgImg" alt=""><div id="bigBgMotion"></div></div>
     <div id="bigArt"><img id="bigArtImg" alt=""></div>
     <div id="bigMotion"></div>
-    <div id="bigInfo"><div id="bigTitle"></div><div id="bigArtist"></div></div>
+    <div id="bigInfo"><div id="bigTitle"></div><div id="bigArtist"></div><div id="bigCtl"></div></div>
+    <button type="button" class="tb ui" id="modeBtn" title="Fill screen (F)" aria-label="Fill screen" aria-pressed="false"><svg aria-hidden="true"><use href="#i-fill"/></svg></button>
   </div>
 </div>
 <script type="module" src="album.js"></script>
