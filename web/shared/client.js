@@ -44,15 +44,21 @@ const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
 
 export class AfterglowClient {
   // options: url, topics (e.g. ["debug"]), reconnectMinMs, reconnectMaxMs,
-  //          autoConnect (default true), WebSocketImpl (for tests)
+  //          autoConnect (default true), guardPosition (default true: the lyric
+  //          position never moves backward without a real seek), WebSocketImpl
   constructor({
     url,
     topics = [],
     reconnectMinMs = 500,
     reconnectMaxMs = 5000,
     autoConnect = true,
+    guardPosition = true,
     WebSocketImpl,
   } = {}) {
+    this.guardPosition = !!guardPosition;
+    this.guardStats = { holds: 0, lastHoldMs: 0 };
+    this._g = null;          // position guard state
+    this._hasReason = false; // backend sends playback.reason
     this.url = url || resolveUrl();
     this.topics = topics;
     this.reconnectMinMs = reconnectMinMs;
@@ -154,7 +160,7 @@ export class AfterglowClient {
   _handle(msg) {
     switch (msg.type) {
       case "track": this.track = msg.track || null; break;
-      case "playback": this.playback = msg; break;
+      case "playback": this._notePlayback(msg); this.playback = msg; break;
       case "lyrics": this.lyrics = msg; break;
       case "settings": this.settings = { ...this.settings, ...msg }; break;
       case "audio": this.audio = msg; break;
@@ -187,6 +193,7 @@ export class AfterglowClient {
     const value = Math.round(clamp(Number(ms) || 0, -MAX_OFFSET_MS, MAX_OFFSET_MS));
     if (this._send({ type: "set_offset", lyrics_offset_ms: value })) {
       this.settings = { ...this.settings, lyrics_offset_ms: value };
+      this._g = null;
     }
     return value;
   }
@@ -225,9 +232,36 @@ export class AfterglowClient {
     return Math.max(pos, 0);
   }
 
-  // Position to look lyrics up with: positionMs() + lyrics_offset_ms.
+  _notePlayback(msg) {
+    if ("reason" in msg) this._hasReason = true;
+    const g = this._g;
+    if (!g) return;
+    if (msg.reason === "seek") this._g = null;                    // follow at once
+    else if (this.playback && !!this.playback.playing !== !!msg.playing) g.holdStart = null; // play/pause: restart timer only
+  }
+
+  // Position to look lyrics up with: positionMs() + lyrics_offset_ms. Never
+  // moves backward without a real seek or track change (see guardPosition).
   livePositionMs(now = Date.now()) {
-    return this.positionMs(now) + this.lyricsOffsetMs;
+    const raw = this.positionMs(now) + this.lyricsOffsetMs;
+    if (!this.guardPosition || !this.playback) return raw;
+    const tid = this.playback.track_id ?? (this.track && this.track.id) ?? null;
+    const offset = this.lyricsOffsetMs;
+    let g = this._g;
+    const reset = () => { this._g = { tid, offset, high: raw, holdStart: null, now }; return raw; };
+    if (!g || g.tid !== tid || g.offset !== offset) return reset();
+    if (now < g.now) return raw;                                   // out-of-order query time: not a live clock
+    g.now = now;
+    if (raw >= g.high) { g.high = raw; g.holdStart = null; return raw; }
+    const behind = g.high - raw;
+    if (!this.playback.playing) return reset();                    // paused: a seek
+    if (!this._hasReason && behind > 1500) return reset();         // no reason field: big jump is a seek
+    if (raw <= 1500 && behind > 1500) return reset();             // restarted from near 0 (repeat)
+    if (g.holdStart === null) g.holdStart = now;
+    if (now - g.holdStart > 2500) return reset();                  // never hide a real change forever
+    this.guardStats.holds++;
+    this.guardStats.lastHoldMs = behind;
+    return g.high;
   }
 
   lyricsPositionMs(now = Date.now()) { return this.livePositionMs(now); }
