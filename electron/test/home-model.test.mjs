@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  connectionView, playerName, screensHint, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic,
+  connectionView, playerName, screensHint, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
 } from "../home/renderer/model.mjs";
 
 const APPLE = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
@@ -112,10 +112,28 @@ test("button label, screens hint, close note, track line, art url", () => {
   assert.match(screensHint({ screens: [] }), /Looking for your monitors/);
   assert.match(closeNote({}), /keeps Afterglow running in the tray/);
   assert.match(closeNote({ closeQuits: true }), /quits/);
+  assert.match(closeNote({ platform: "darwin" }), /menu bar/);
+  assert.doesNotMatch(closeNote({ platform: "darwin" }), /taskbar/);
   assert.deepEqual(trackLine(status(), null), { title: "Paper Lanterns", artist: "Made Up Band" });
   assert.deepEqual(trackLine(null, { title: "A", artist: "B" }), { title: "A", artist: "B" });
   assert.equal(artUrl({ art_url: "/art/abc.jpg" }, "http://127.0.0.1:8912"), "http://127.0.0.1:8912/art/abc.jpg");
   assert.equal(artUrl({ art_url: null }, "http://127.0.0.1:8912"), null);
   assert.equal(artUrl({ art_url: "/art/abc.jpg" }, null), null);
   assert.equal(artUrl(null, "http://x"), null);
+});
+
+test("Mac wording: menu bar instead of the tray, no Windows or Microsoft Store", () => {
+  const mac = howHints("darwin");
+  assert.match(mac.keys, /⌃/);
+  assert.match(mac.tray, /menu bar/);
+  assert.doesNotMatch(mac.keys + mac.tray, /Windows|taskbar/);
+  assert.match(howHints("win32").keys, /Windows/);
+  assert.equal(trayPlace("darwin").short, "menu bar icon");
+  const status = { type: "status", track_title: null, apple_music_open: false, apple_music_installed: false };
+  const v = connectionView({ connected: true, status, platform: "darwin" });
+  assert.equal(v.kind, "not-installed");
+  assert.doesNotMatch(v.detail, /Microsoft Store/);
+  assert.match(connectionView({ connected: true, status }).detail, /Microsoft Store/);
+  const playing = { type: "status", track_title: "T", source_app: "com.apple.Music", playing: true };
+  assert.equal(connectionView({ connected: true, status: playing, platform: "darwin" }).kind, "playing");
 });

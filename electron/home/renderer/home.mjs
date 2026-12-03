@@ -3,7 +3,7 @@
 // is in model.mjs.
 
 import {
-  connectionView, screensHint, primaryLabel, closeNote, trackLine, artUrl, viewLabel,
+  connectionView, screensHint, primaryLabel, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
 } from "./model.mjs";
 import { diagramLayout, sortMonitors, accentColor } from "../../settings/renderer/model.mjs";
 
@@ -42,7 +42,7 @@ function render() {
   const { app, status, track, connected } = state;
 
   // now playing
-  const v = connectionView({ backend: app.backend || "starting", connected, status });
+  const v = connectionView({ backend: app.backend || "starting", connected, status, platform: app.platform });
   // The accent follows the track while one is shown, like the settings window.
   document.documentElement.style.setProperty("--accent", accentColor(v.showTrack ? track : null));
   $("state-dot").className = `dot ${v.tone === "ok" ? "ok" : v.tone}`;
@@ -76,9 +76,12 @@ function render() {
     introApplied = true;
     $("how").open = app.introOpen;
   }
-  renderKeys(app.hotkeys || []);
+  renderKeys(app.hotkeys || [], app.platform);
+  const hints = howHints(app.platform);
+  $("keys-hint").textContent = hints.keys;
+  $("tray-hint").textContent = hints.tray;
 
-  $("close-note").textContent = closeNote({ closeQuits: Boolean(app.closeQuits) });
+  $("close-note").textContent = closeNote({ closeQuits: Boolean(app.closeQuits), platform: app.platform });
 }
 
 function renderDiagram(screens) {
@@ -105,8 +108,8 @@ function renderDiagram(screens) {
 }
 
 let keysSig = "";
-function renderKeys(rows) {
-  const sig = JSON.stringify(rows);
+function renderKeys(rows, platform) {
+  const sig = JSON.stringify([rows, platform]);
   if (sig === keysSig) return;
   keysSig = sig;
   const table = $("keys");
@@ -122,7 +125,7 @@ function renderKeys(rows) {
     if (!r.ok) {
       const busy = document.createElement("span");
       busy.className = "busy";
-      busy.textContent = " (another app uses this key; use the tray instead)";
+      busy.textContent = ` (another app uses this key; use the ${trayPlace(platform).short} instead)`;
       d.append(busy);
     }
     tr.append(k, d);

@@ -34,7 +34,8 @@ export function playerName(id) {
 //   status:    the backend's last `status` message (or null)
 // Returns { kind, tone, title, detail, showTrack }.
 //   tone: 'ok' (green), 'wait' (amber), 'warn' (amber, needs you), 'bad' (red)
-export function connectionView({ backend = "running", connected = false, status = null } = {}) {
+//   platform:  process.platform of the app ("darwin": Mac wording)
+export function connectionView({ backend = "running", connected = false, status = null, platform = "win32" } = {}) {
   if (backend === "failed") {
     return {
       kind: "failed", tone: "bad", showTrack: false,
@@ -109,7 +110,9 @@ export function connectionView({ backend = "running", connected = false, status 
     return {
       kind: "not-installed", tone: "warn", showTrack: false,
       title: "Apple Music isn't installed",
-      detail: "Afterglow shows lyrics for Apple Music. Get Apple Music from the Microsoft Store, then play a song.",
+      detail: platform === "darwin"
+        ? "Afterglow shows lyrics for Apple Music, and the Music app wasn't found on this Mac."
+        : "Afterglow shows lyrics for Apple Music. Get Apple Music from the Microsoft Store, then play a song.",
     };
   }
   return {
@@ -135,11 +138,29 @@ export function screensHint({ fullScreen = false, screens = [], notice = null } 
 
 export const primaryLabel = (fullScreen) => (fullScreen ? "Stop full screen" : "Start full screen");
 
+// Where the app keeps running with no window: the tray (Windows) or the menu bar (Mac).
+export function trayPlace(platform = "win32") {
+  return platform === "darwin"
+    ? { short: "menu bar icon", long: "the menu bar (the ring icon at the top right of the screen)" }
+    : { short: "tray", long: "the tray (bottom right of the taskbar)" };
+}
+
 // What closing this window does, for the small note at the bottom.
-export function closeNote({ closeQuits = false } = {}) {
+export function closeNote({ closeQuits = false, platform = "win32" } = {}) {
   return closeQuits
     ? "Closing this window quits Afterglow."
-    : "Closing this window keeps Afterglow running in the tray (bottom right of the taskbar).";
+    : `Closing this window keeps Afterglow running in ${trayPlace(platform).long}.`;
+}
+
+// The "How it works" panel's two lines around the hotkey table.
+export function howHints(platform = "win32") {
+  const mac = platform === "darwin";
+  return {
+    keys: mac ? "These keys work in any app (⌃ Control, ⌥ Option):" : "These keys work from anywhere in Windows:",
+    tray: mac
+      ? "Afterglow keeps running in the menu bar (the ring icon at the top right of the screen). Click it for the same actions, and to quit."
+      : "Afterglow keeps running in the tray (the icon at the bottom right of the taskbar). Click it for the same actions, and to quit.",
+  };
 }
 
 // Track line: "Title — Artist".

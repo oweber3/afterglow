@@ -100,7 +100,16 @@ function centredBounds(workArea, { width = 920, height = 680 } = {}) {
 // Never the mock flag. legacyArgs: what earlier versions registered (no
 // flag), so an existing entry is still recognised and replaced.
 // Returns { supported, path, args, legacyArgs, note }.
+// macOS: login items take no arguments (the app asks wasOpenedAtLogin instead),
+// so only a packaged app can be one; a development copy would start bare Electron.
+// `label`: what the settings window calls the switch on this platform.
 function loginItemSpec({ platform, isPackaged, execPath, appPath, mock }) {
+  if (platform === 'darwin') {
+    const label = 'Open at login';
+    if (mock) return { supported: false, path: null, args: [], legacyArgs: null, note: 'Not available with the mock feed.', label };
+    if (!isPackaged) return { supported: false, path: null, args: [], legacyArgs: null, note: 'Only the installed app can open at login on a Mac.', label };
+    return { supported: true, path: execPath, args: [], legacyArgs: null, note: 'Starts quietly in the menu bar.', label };
+  }
   if (platform !== 'win32') return { supported: false, path: null, args: [], legacyArgs: null, note: 'Only on Windows.' };
   if (mock) return { supported: false, path: null, args: [], legacyArgs: null, note: 'Not available with the mock feed.' };
   if (isPackaged) return { supported: true, path: execPath, args: [LOGIN_ARG], legacyArgs: [], note: 'Starts quietly in the tray.' };

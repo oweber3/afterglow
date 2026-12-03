@@ -176,7 +176,9 @@ function render() {
   const li = server.loginItem || { supported: false, openAtLogin: false, note: "" };
   setChecked($("startup"), li.openAtLogin, !li.supported);
   $("startup").closest("label").classList.toggle("disabled", !li.supported);
+  if (li.label) $("startup-label").textContent = li.label;
   $("startup-note").textContent = li.note || "Starts Afterglow when you sign in to Windows";
+  if (li.platform === "darwin") $("close-quits-note").textContent = "Otherwise it keeps running in the menu bar";
   const ap = server.appPrefs;
   setChecked($("start-full-screen"), ap && ap.start_full_screen, !ap);
   setChecked($("close-quits"), ap && ap.close_quits, !ap);

@@ -480,7 +480,7 @@ docs/mac-port.md      what a Mac port needs and what is done
 
 ## Mac
 
-In progress. The backend runs on a Mac: it reads and controls Apple Music (the Music app) through AppleScript and detects monitors through CoreGraphics (`afterglow/platform/macos/`). There is no system audio capture yet, so the glow doesn't react to the beat, and the desktop app's window behaviour hasn't been adapted. Start the backend with `./run.sh` (creates `.venv` on first run). The first time it reads Music, macOS asks whether the app running it (Terminal, or Electron) may control Music: allow it. What works, what doesn't and the plan are in [docs/mac-port.md](docs/mac-port.md).
+In progress. The backend runs on a Mac: it reads and controls Apple Music (the Music app) through AppleScript and detects monitors through CoreGraphics (`afterglow/platform/macos/`). The desktop app runs too (`cd electron; npm install; npm start`): full screen, the glow, the menu bar icon and the hotkeys (⌃⌥F and so on) are adapted to the Mac (electron/README.md "Mac"). There is no system audio capture yet, so the glow doesn't react to the beat, and there is no Mac installer. Start the backend alone with `./run.sh` (creates `.venv` on first run). The first time it reads Music, macOS asks whether the app running it (Terminal, or Electron) may control Music: allow it. What works, what doesn't and the plan are in [docs/mac-port.md](docs/mac-port.md).
 
 ## Roadmap
 
@@ -493,4 +493,4 @@ In progress. The backend runs on a Mac: it reads and controls Apple Music (the M
 7. ✅ Glow overlay (orbit and pulse, presets in the settings window)
 8. ✅ Home window, Start/Stop full screen, settings window, text size, accent colour and glow presets
 9. ✅ Windows installer (`packaging\build.ps1`)
-10. Mac port: platform boundary and the Mac backend (Apple Music reader, monitors) done; audio capture and Electron changes still to do (see [docs/mac-port.md](docs/mac-port.md))
+10. Mac port: platform boundary and the Mac backend (Apple Music reader, monitors) done; desktop app adapted; audio capture, multi-display checks and a Mac installer still to do (see [docs/mac-port.md](docs/mac-port.md))

@@ -30,4 +30,29 @@ function createTrayIcon(nativeImage) {
   return nativeImage.createFromBitmap(ringPixels(SIZE), { width: SIZE, height: SIZE, scaleFactor: 2 });
 }
 
-module.exports = { createTrayIcon, ringPixels };
+// macOS menu bar: a plain black ring (a "template" image: macOS recolours it
+// for light and dark menu bars), 18 pt high at 2x.
+const MENU_BAR_SIZE = 36;
+
+function ringTemplatePixels(size = MENU_BAR_SIZE) {
+  const buf = Buffer.alloc(size * size * 4);
+  const c = (size - 1) / 2;
+  const radius = size * 0.3;
+  const width = size * 0.085;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.abs(Math.hypot(x - c, y - c) - radius);
+      const a = Math.max(0, Math.min(1, (width - d) / 1.2 + 0.5));
+      buf[(y * size + x) * 4 + 3] = Math.round(255 * a); // black, alpha only
+    }
+  }
+  return buf;
+}
+
+function createMenuBarIcon(nativeImage) {
+  const img = nativeImage.createFromBitmap(ringTemplatePixels(), { width: MENU_BAR_SIZE, height: MENU_BAR_SIZE, scaleFactor: 2 });
+  img.setTemplateImage(true);
+  return img;
+}
+
+module.exports = { createTrayIcon, createMenuBarIcon, ringPixels, ringTemplatePixels };

@@ -95,6 +95,21 @@ The main process accepts these only from its own view windows showing a page fro
 
 The same preload adds Esc and the "Exit full screen" corner button to every view, so no view has to do anything. **A view that uses Esc for itself** keeps it if, when Esc goes down, it has an element with `aria-hidden="false"` or `data-afterglow-esc="open"` (what the album view's expanded cover has), or if it calls `preventDefault()` on that Esc keydown; then that press is the view's and the next one leaves full screen. The button is a closed shadow-DOM element `#afterglow-exit-host` at the top left; it hides when the page's `<html>` gets the `cursor-idle` class (`web/shared/cursor.js`).
 
+## Mac
+
+Runs on a Mac from this folder (`npm install`, then `npm start`; the Python environment comes from `../run.sh`). What differs from Windows:
+
+- **Full screen** is macOS "simple" full screen (`setSimpleFullScreen`): each lyric window covers its display, and the menu bar and Dock hide while Afterglow is in front. Native full screen is off for these windows, so nothing slides into a Space of its own.
+- **The glow** windows get `enableLargerThanScreen`, otherwise macOS moves them below the menu bar (measured: 38 pt down, hanging off the bottom edge).
+- **Menu bar icon** instead of the tray: a black ring drawn as a template image (macOS colours it for light and dark menu bars). A click opens the menu, as menu bar icons do.
+- **App menu:** Afterglow (About, Settings… ⌘,, Hide, Quit ⌘Q), Edit, View (Open Afterglow, Start or Stop Full Screen), Window. A development copy's menu is titled "Electron".
+- **Dock:** clicking the Dock icon opens the home window (unless full screen is on). The one-time "still running" notice is a macOS notification instead of a tray balloon.
+- **Hotkeys** are the same keys, Control+Option (⌃⌥F, ⌃⌥S, ...), and the home window shows them with those symbols. Global shortcuts need no permission.
+- **Open at login** (the settings window's name for it) only works for a packaged app: macOS login items take no arguments, so a development copy would start bare Electron, and the switch is shown disabled. A packaged app knows it was opened at login from `app.getLoginItemSettings().wasOpenedAtLogin`.
+- **Apple Music permission:** the backend controls Music through AppleScript, so the first time macOS asks whether "Electron" (or the packaged Afterglow) may control Music.
+
+Not checked yet on a Mac: more than one display, the menu bar icon and the notification by eye, a packaged build.
+
 ## For other main-process modules (the glow overlay)
 
 ```js
