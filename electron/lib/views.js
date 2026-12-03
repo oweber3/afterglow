@@ -2,7 +2,7 @@
 // View names, folders, URLs and the cycle order. Pure functions, no Electron.
 
 // Order used by Ctrl+Alt+1..3 and the tray. Matches the backend's view names.
-const VIEWS = ['kinetic', 'bubbles', 'constellation', 'ribbon', 'neon', 'album_art', 'off'];
+const VIEWS = ['kinetic', 'bubbles', 'constellation', 'ribbon', 'neon', 'cascade', 'album_art', 'off'];
 
 // Backend view name -> folder under web/views/. Anything not listed uses its own name.
 const FOLDERS = { album_art: 'album' };
@@ -13,6 +13,7 @@ const LABELS = {
   constellation: 'Constellation',
   ribbon: 'Ribbon',
   neon: 'Neon',
+  cascade: 'Cascade',
   album_art: 'Album art',
   off: 'Off',
 };

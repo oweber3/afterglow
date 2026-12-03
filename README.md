@@ -2,7 +2,7 @@
 
 A free Windows 11 app that shows the song playing in Apple Music as animated synced lyrics, a full-screen album art view, and a glowing border around your screens.
 
-**Status:** the backend sends live synced lyrics (AMLL TTML DB and LRCLIB) and system audio levels. Six views (kinetic, bubbles, constellation, ribbon, neon, album art) run in the desktop app, one full-screen window per monitor. The glow overlay is still to come (see [Roadmap](#roadmap)).
+**Status:** the backend sends live synced lyrics (AMLL TTML DB and LRCLIB) and system audio levels. Seven views (kinetic, bubbles, constellation, ribbon, neon, cascade, album art) run in the desktop app, one full-screen window per monitor. The glow overlay is still to come (see [Roadmap](#roadmap)).
 
 ## Requirements
 
@@ -117,7 +117,7 @@ Created at the repo root on first run (it is not committed, since it is specific
 | `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
 | `glow_brightness` | 0 to 1. Default `1`. |
 | `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
-| `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `album_art`, or `off` (the hotkey cycle uses this order) |
+| `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
 
 A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
@@ -392,7 +392,7 @@ afterglow/            Python backend
   trackinfo.py        track id, "Artist — Album" split
   protocol.py         message format v1 (source of truth)
   server.py           FastAPI HTTP + WebSocket server, audio broadcast
-web/views/<name>/     the views: kinetic, bubbles, constellation, ribbon, neon, album
+web/views/<name>/     the views: kinetic, bubbles, constellation, ribbon, neon, cascade, album
 web/shared/           browser modules shared by views (feed client, lyric timing, icons, places)
 web/test/             test page
 electron/             desktop app (see electron/README.md)

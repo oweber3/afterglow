@@ -248,7 +248,7 @@ def test_message_shapes():
 
 
 def test_views_in_cycle_order():
-    assert P.VIEWS == ("kinetic", "bubbles", "constellation", "ribbon", "neon", "album_art", "off")
+    assert P.VIEWS == ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "album_art", "off")
 
 
 def test_new_views_survive_config_normalize(tmp_path):

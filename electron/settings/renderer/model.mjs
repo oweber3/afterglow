@@ -9,6 +9,7 @@ export const VIEW_CHOICES = [
   { value: "album_art", label: "Album" },
   { value: "ribbon", label: "Ribbon" },
   { value: "neon", label: "Neon" },
+  { value: "cascade", label: "Cascade" },
 ];
 // Every view the backend accepts (the picker offers all but "off").
 export const VIEWS = [...VIEW_CHOICES.map((v) => v.value), "off"];
