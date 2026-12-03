@@ -1,0 +1,201 @@
+// Settings window: the page's pure logic (validation, pending edits, diagram maths, labels).
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  sanitizePatch, flattenState, flattenPatch, PendingEdits, diagramLayout, sortMonitors, viewLabel,
+  formatOffset, percent, prettySourceApp, statusParts, accentColor, monitorOn, monitorSwitchPatch,
+  monitorViewPatch, VIEW_CHOICES, VIEWS, SETTING_KEYS, isMonitorId,
+} from "../settings/renderer/model.mjs";
+import fixtures from "./fixtures.js";
+
+const { MONITORS, monitorsMsg } = fixtures;
+const settingsMsg = (o = {}) => ({
+  v: 1, type: "settings", lyrics_offset_ms: 0, reduced_motion: false, glow_enabled: true,
+  glow_style: "orbit", glow_border_px: 6, glow_brightness: 1, glow_beat_sensitivity: 0.7, ...o,
+});
+
+test("view picker offers the six views in the spec's order", () => {
+  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon"]);
+  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "off"]);
+});
+
+test("sanitizePatch keeps valid values and rejects bad ones, key by key", () => {
+  const r = sanitizePatch({
+    glow_style: "pulse", glow_border_px: 9, glow_brightness: 0.35, glow_beat_sensitivity: -0.1,
+    reduced_motion: "yes", glow_enabled: false, lyrics_offset_ms: 12345.6, all_monitors_enabled: true, bogus: 1,
+  });
+  assert.deepEqual(r.settings, {
+    glow_style: "pulse", glow_brightness: 0.35, glow_enabled: false, lyrics_offset_ms: 10000, all_monitors_enabled: true,
+  });
+  assert.deepEqual(r.rejected.sort(), ["bogus", "glow_beat_sensitivity", "glow_border_px", "reduced_motion"]);
+});
+
+test("sanitizePatch: offset rounding/clamping, border must be a whole number 4..8", () => {
+  assert.equal(sanitizePatch({ lyrics_offset_ms: -250.4 }).settings.lyrics_offset_ms, -250);
+  assert.equal(sanitizePatch({ lyrics_offset_ms: -99999 }).settings.lyrics_offset_ms, -10000);
+  assert.equal(sanitizePatch({ lyrics_offset_ms: NaN }).settings, null);
+  assert.equal(sanitizePatch({ glow_border_px: 4 }).settings.glow_border_px, 4);
+  assert.equal(sanitizePatch({ glow_border_px: 8 }).settings.glow_border_px, 8);
+  assert.equal(sanitizePatch({ glow_border_px: 5.5 }).settings, null);
+  assert.equal(sanitizePatch({ glow_border_px: "6" }).settings, null);
+  assert.equal(sanitizePatch({ glow_brightness: 0 }).settings.glow_brightness, 0);
+  assert.equal(sanitizePatch({ glow_brightness: true }).settings, null);
+  assert.equal(sanitizePatch({ glow_style: "ORBIT" }).settings, null);
+});
+
+test("sanitizePatch: monitors", () => {
+  const r = sanitizePatch({
+    monitors: {
+      "AUS2489-401af5": { view: "neon", enabled: true },
+      "ACR1202-2e552a": { view: "nope", enabled: "no", extra: 1 },
+      "../evil": { view: "neon" },
+      "GSM5CE4-863495": { view: "off" },
+    },
+  });
+  assert.deepEqual(r.settings, { monitors: { "AUS2489-401af5": { view: "neon", enabled: true }, "GSM5CE4-863495": { view: "off" } } });
+  assert.ok(r.rejected.includes("monitors.ACR1202-2e552a.view"));
+  assert.ok(r.rejected.includes("monitors.ACR1202-2e552a.enabled"));
+  assert.ok(r.rejected.includes("monitors.ACR1202-2e552a.extra"));
+  assert.ok(r.rejected.includes("monitors.../evil"));
+  assert.deepEqual(sanitizePatch({ monitors: [] }).rejected, ["monitors"]);
+  assert.deepEqual(sanitizePatch(null), { settings: null, rejected: ["settings"] });
+  assert.deepEqual(sanitizePatch([1]), { settings: null, rejected: ["settings"] });
+  assert.equal(isMonitorId("__proto__"), false);
+  assert.equal(isMonitorId("display-12345"), true);
+});
+
+test("every settings key in the README is handled", () => {
+  assert.deepEqual(SETTING_KEYS.sort(), [
+    "all_monitors_enabled", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled",
+    "glow_style", "lyrics_offset_ms", "reduced_motion",
+  ]);
+});
+
+test("flattenState and flattenPatch use the same keys", () => {
+  const flat = flattenState(settingsMsg({ glow_style: "pulse" }), monitorsMsg({ all_enabled: false }));
+  assert.equal(flat.glow_style, "pulse");
+  assert.equal(flat.all_monitors_enabled, false);
+  assert.equal(flat["monitors.AUS2489-401af5.view"], "bubbles");
+  assert.equal(flat["monitors.AUS2489-401af5.enabled"], true);
+  assert.deepEqual(flattenPatch({ glow_border_px: 5, monitors: { X: { view: "neon", enabled: false } } }),
+    { glow_border_px: 5, "monitors.X.view": "neon", "monitors.X.enabled": false });
+  assert.deepEqual(flattenState(null, null), {});
+});
+
+test("PendingEdits: shows the pending value, confirms on echo, fails after the timeout", () => {
+  const p = new PendingEdits({ timeoutMs: 3000 });
+  const server = flattenState(settingsMsg(), monitorsMsg());
+  p.add({ glow_brightness: 0.35, monitors: { "AUS2489-401af5": { view: "neon" } } }, 1000);
+  assert.equal(p.effective(server).glow_brightness, 0.35);
+  assert.equal(p.effective(server)["monitors.AUS2489-401af5.view"], "neon");
+
+  // An older echo doesn't confirm (and isn't shown).
+  assert.deepEqual(p.reconcile(server, 1500), { confirmed: [], failed: [] });
+  assert.equal(p.effective(server).glow_brightness, 0.35);
+
+  // Brightness echoed (float noise tolerated); the view never is.
+  const echoed = flattenState(settingsMsg({ glow_brightness: 0.35000000001 }), monitorsMsg());
+  assert.deepEqual(p.reconcile(echoed, 2000), { confirmed: ["glow_brightness"], failed: [] });
+  assert.deepEqual(p.reconcile(echoed, 4000), { confirmed: [], failed: ["monitors.AUS2489-401af5.view"] });
+  assert.equal(p.size, 0);
+  assert.equal(p.effective(echoed)["monitors.AUS2489-401af5.view"], "bubbles");
+});
+
+test("PendingEdits: a newer edit of the same key replaces the older one (dragging a slider)", () => {
+  const p = new PendingEdits();
+  p.add({ lyrics_offset_ms: 50 }, 0);
+  p.add({ lyrics_offset_ms: 100 }, 100);
+  const echo50 = flattenState(settingsMsg({ lyrics_offset_ms: 50 }), null);
+  assert.deepEqual(p.reconcile(echo50, 200).confirmed, []);
+  assert.equal(p.effective(echo50).lyrics_offset_ms, 100);
+  assert.deepEqual(p.reconcile(flattenState(settingsMsg({ lyrics_offset_ms: 100 }), null), 300).confirmed, ["lyrics_offset_ms"]);
+});
+
+test("diagramLayout: the mock's three monitors, to scale and centred", () => {
+  const { scale, rects } = diagramLayout(MONITORS, 400, 200, { padding: 10, gap: 0 });
+  // Span: x -2560..3640 (6200 wide), y 0..2012 (2012 tall). Width limits: 380/6200.
+  assert.ok(Math.abs(scale - 380 / 6200) < 1e-9);
+  const byId = Object.fromEntries(rects.map((r) => [r.id, r]));
+  const lg = byId["GSM5CE4-863495"];
+  const main = byId["ACR1202-2e552a"];
+  const portrait = byId["AUS2489-401af5"];
+  assert.equal(lg.left, 10); // leftmost touches the padding
+  // Same size for the two 2560x1440 screens, side by side.
+  assert.equal(lg.width, main.width);
+  assert.ok(Math.abs(main.left - (lg.left + lg.width)) < 0.02);
+  // Portrait monitor taller than wide, 92 px lower.
+  assert.ok(portrait.height > portrait.width);
+  assert.ok(Math.abs(portrait.top - main.top - 92 * scale) < 0.02);
+  // Vertically centred.
+  const top = Math.min(...rects.map((r) => r.top));
+  const bottom = Math.max(...rects.map((r) => r.top + r.height));
+  assert.ok(Math.abs(top - (200 - bottom)) < 0.05);
+  // Aspect ratios kept.
+  assert.ok(Math.abs(main.width / main.height - 2560 / 1440) < 0.01);
+});
+
+test("diagramLayout: gap insets each monitor; empty and bad input", () => {
+  const one = [{ id: "a", x: 0, y: 0, width: 1920, height: 1080 }];
+  const { rects } = diagramLayout(one, 200, 200, { padding: 0, gap: 3 });
+  assert.equal(rects[0].left, 3);
+  assert.equal(rects[0].width, 194);
+  assert.deepEqual(diagramLayout([], 100, 100), { scale: 0, rects: [] });
+  assert.deepEqual(diagramLayout([{ id: "x", x: 0, y: 0, width: 0, height: 10 }], 100, 100).rects, []);
+  assert.deepEqual(diagramLayout(one, 0, 100).rects, []);
+});
+
+test("sortMonitors: left to right, like the tray numbers", () => {
+  assert.deepEqual(sortMonitors(MONITORS).map((m) => m.name), ["LG ULTRAGEAR", "XV275U F5", "VG249Q3A"]);
+});
+
+test("monitor switch and view picker patches", () => {
+  assert.equal(monitorOn(true, "neon"), true);
+  assert.equal(monitorOn(true, "off"), false);
+  assert.equal(monitorOn(false, "neon"), false);
+  assert.deepEqual(monitorSwitchPatch("M", false, "neon"), { monitors: { M: { enabled: false } } });
+  assert.deepEqual(monitorSwitchPatch("M", true, "neon"), { monitors: { M: { enabled: true } } });
+  assert.deepEqual(monitorSwitchPatch("M", true, "off", "ribbon"), { monitors: { M: { enabled: true, view: "ribbon" } } });
+  assert.deepEqual(monitorSwitchPatch("M", true, "off"), { monitors: { M: { enabled: true, view: "kinetic" } } });
+  assert.deepEqual(monitorViewPatch("M", "neon"), { monitors: { M: { view: "neon", enabled: true } } });
+  // Every patch the page builds passes the main process's check unchanged.
+  for (const patch of [monitorSwitchPatch("M", true, "off"), monitorViewPatch("M", "album_art"), { lyrics_offset_ms: -2000 }]) {
+    assert.deepEqual(sanitizePatch(patch), { settings: patch, rejected: [] });
+  }
+});
+
+test("labels", () => {
+  assert.equal(viewLabel("album_art"), "Album");
+  assert.equal(viewLabel("off"), "Off");
+  assert.equal(formatOffset(0), "0 ms");
+  assert.equal(formatOffset(250), "+250 ms");
+  assert.equal(formatOffset(-1500), "−1500 ms");
+  assert.equal(percent(0.35), "35%");
+  assert.equal(prettySourceApp("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"), "Apple Music");
+  assert.equal(prettySourceApp("Spotify.exe"), "Spotify");
+  assert.equal(prettySourceApp("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
+  assert.equal(prettySourceApp("Contoso.CoolPlayer_abcdefghij1234!App"), "CoolPlayer");
+  assert.equal(prettySourceApp("C:\\Program Files\\Foo\\foobar2000.exe"), "foobar2000");
+  assert.equal(prettySourceApp("Mock Feed"), "Mock Feed");
+  assert.equal(prettySourceApp(null), null);
+});
+
+test("statusParts: source app, track, lyrics, backend state", () => {
+  const status = { type: "status", source_app: "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", track_title: "Paper Moons",
+    track_artist: "The Made Up Band", lyrics_status: "synced", audio: "on", version: "0.1.0", connected: true };
+  assert.deepEqual(statusParts({ status, connected: true }), {
+    backend: "connected", connected: true, source: "Apple Music", track: "Paper Moons — The Made Up Band", lyrics: "synced lyrics",
+  });
+  const idle = statusParts({ status: { ...status, source_app: null, track_title: null, track_artist: null, lyrics_status: "not_found" }, connected: false });
+  assert.equal(idle.backend, "reconnecting…");
+  assert.equal(idle.track, "Nothing playing");
+  assert.equal(idle.source, "no player");
+  assert.equal(idle.lyrics, "–");
+  // Before the first status message, fall back to the track message.
+  assert.equal(statusParts({ track: { title: "T", artist: "A", source_app: "Spotify" }, connected: true }).track, "T — A");
+});
+
+test("accentColor: the track colour when it is a plain hex colour", () => {
+  assert.equal(accentColor({ color: "#e0457b" }), "#e0457b");
+  assert.equal(accentColor({ color: "red; background:url(x)" }), "#8a8aff");
+  assert.equal(accentColor(null), "#8a8aff");
+});

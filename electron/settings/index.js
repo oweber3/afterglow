@@ -1,0 +1,267 @@
+'use strict';
+// Settings window (main process). One window at most; a second request
+// focuses it. The page (renderer/) is a local file, so it can't open the
+// backend's WebSocket (the backend only accepts local http pages, on
+// purpose): this module relays the feed's `settings`, `monitors`, `status`
+// and `track` messages to it, and its changes back as `set_settings`.
+// Also handles window.afterglow.openSettings() / cycleView() from view pages.
+// See README.md in electron/.
+
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const {
+  CHANNELS, FORWARD_TYPES, snapshotMessage, connectionMessage, setSettingsMessage,
+  layoutChanges, monitorsForWindow, centredBounds, loginItemSpec, senderAllowed,
+} = require('../lib/settingsbridge');
+
+const PAGE = path.join(__dirname, 'renderer', 'index.html');
+const PRELOAD = path.join(__dirname, 'preload.js');
+const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).href;
+const SIZE = { width: 920, height: 680 };
+
+class SettingsWindow {
+  // feed: FeedClient, controller: Controller, windows: WindowManager (view
+  // windows), httpOrigin: the backend's origin (view pages), icon: nativeImage.
+  constructor({ feed, controller, windows, httpOrigin, mock = false, icon = null, log = () => {} }) {
+    this.feed = feed;
+    this.controller = controller;
+    this.windows = windows;
+    this.httpOrigin = httpOrigin;
+    this.mock = mock;
+    this.icon = icon;
+    this.log = log;
+    this.win = null;
+    this.pageReady = false;
+    this.last = { settings: null, monitors: null, status: null, track: null };
+    this.offs = [];
+    this.sanitize = null;
+  }
+
+  start() {
+    const { ipcMain, app } = require('electron');
+    this.app = app;
+    import(MODEL_URL).then((m) => (this.sanitize = m.sanitizePatch))
+      .catch((err) => this.log(`settings: could not load model.mjs: ${err.message}`));
+
+    const onMessage = (msg) => {
+      if (!FORWARD_TYPES.includes(msg.type)) return;
+      if (msg.type === 'track') this.last.track = msg.track || null;
+      else this.last[msg.type] = msg;
+      // monitors: wait until main.js has given it to the controller.
+      if (msg.type === 'monitors') setImmediate(() => this.sendMonitors());
+      else this.send(msg);
+    };
+    const onOpen = () => this.send(connectionMessage(true));
+    const onClose = () => this.send(connectionMessage(false));
+    const onLayout = () => this.sendMonitors();
+    this.feed.on('message', onMessage);
+    this.feed.on('open', onOpen);
+    this.feed.on('close', onClose);
+    this.controller.on('change', onLayout);
+    this.offs.push(() => this.feed.removeListener('message', onMessage));
+    this.offs.push(() => this.feed.removeListener('open', onOpen));
+    this.offs.push(() => this.feed.removeListener('close', onClose));
+    this.offs.push(() => this.controller.removeListener('change', onLayout));
+
+    const fromPage = (ev) => this.win && !this.win.isDestroyed() && ev.sender === this.win.webContents;
+    // A view window's own page: returns its monitor id, else null.
+    const fromView = (ev) => {
+      const id = this.windows ? this.windows.monitorIdFor(ev.sender) : null;
+      if (id === null) return null;
+      const frameUrl = ev.senderFrame && ev.senderFrame.url;
+      return senderAllowed(frameUrl, { origins: [this.httpOrigin] }) ? id : null;
+    };
+
+    const on = (channel, fn) => {
+      ipcMain.on(channel, fn);
+      this.offs.push(() => ipcMain.removeListener(channel, fn));
+    };
+    on(CHANNELS.ready, (ev) => {
+      if (!fromPage(ev)) return;
+      this.pageReady = true;
+      this.send(snapshotMessage({
+        ...this.last,
+        monitors: this.monitorsForPage(),
+        connected: this.feed.connected,
+        loginItem: this.loginItemState(),
+        mock: this.mock,
+      }));
+    });
+    on(CHANNELS.set, (ev, patch) => {
+      if (fromPage(ev)) this.apply(patch);
+    });
+    ipcMain.handle(CHANNELS.loginItem, (ev, arg) => {
+      if (!fromPage(ev)) return this.loginItemState();
+      return this.setLoginItem(Boolean(arg && arg.openAtLogin));
+    });
+    this.offs.push(() => ipcMain.removeHandler(CHANNELS.loginItem));
+    on(CHANNELS.openSettings, (ev) => {
+      if (fromView(ev) === null) return;
+      this.open({ fromWebContents: ev.sender });
+    });
+    on(CHANNELS.cycleView, (ev) => {
+      const id = fromView(ev);
+      if (id === null) return;
+      const entry = this.controller.getLayout().entries.find((e) => e.id === id);
+      if (entry) Promise.resolve(this.controller.cycleView(entry.number)).catch((err) => this.log(`cycle view failed: ${err.message}`));
+    });
+  }
+
+  // fromWebContents: centre on that window's display; otherwise on the
+  // display under the mouse pointer (tray, hotkey).
+  open({ fromWebContents = null } = {}) {
+    const { BrowserWindow, screen } = require('electron');
+    if (this.win && !this.win.isDestroyed()) {
+      if (this.win.isMinimized()) this.win.restore();
+      this.win.show();
+      this.win.focus();
+      return this.win;
+    }
+    let display = null;
+    const owner = fromWebContents && BrowserWindow.fromWebContents(fromWebContents);
+    if (owner && !owner.isDestroyed()) display = screen.getDisplayMatching(owner.getBounds());
+    if (!display) display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const bounds = centredBounds(display.workArea, SIZE);
+
+    const win = new BrowserWindow({
+      ...bounds,
+      minWidth: 720,
+      minHeight: 540,
+      show: false,
+      title: 'Afterglow settings',
+      backgroundColor: '#0b0b0f',
+      autoHideMenuBar: true,
+      ...(this.icon ? { icon: this.icon } : {}),
+      webPreferences: {
+        preload: PRELOAD,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        spellcheck: false,
+      },
+    });
+    this.win = win;
+    this.pageReady = false;
+    win.setMenu(null);
+    const wc = win.webContents;
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (ev) => ev.preventDefault());
+    wc.on('did-start-loading', () => { this.pageReady = false; });
+    wc.on('before-input-event', (ev, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape' && !input.alt && !input.control && !input.shift && !input.meta) {
+        ev.preventDefault();
+        win.close();
+      }
+    });
+    wc.on('console-message', (ev) => {
+      if (ev && ev.level === 'error') this.log(`settings page error: ${ev.message}`);
+    });
+    wc.on('render-process-gone', (_ev, details) => {
+      this.log(`settings page crashed (${details.reason}); reloading`);
+      if (!win.isDestroyed()) win.loadFile(PAGE).catch(() => {});
+    });
+    win.once('ready-to-show', () => {
+      if (win.isDestroyed()) return;
+      win.setBounds(bounds); // again: across displays with different scaling the first try can be off
+      win.show();
+      win.focus();
+    });
+    win.on('closed', () => {
+      if (this.win === win) {
+        this.win = null;
+        this.pageReady = false;
+      }
+    });
+    win.loadFile(PAGE).catch((err) => this.log(`settings page failed to load: ${err.message}`));
+    this.log('settings window opened');
+    return win;
+  }
+
+  // Back in front of the view windows (one just opened full screen), without
+  // taking focus.
+  raise() {
+    const win = this.win;
+    if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) win.moveTop();
+  }
+
+  apply(patch) {
+    if (!this.sanitize) return;
+    const msg = setSettingsMessage(patch, this.sanitize);
+    if (!msg) return;
+    if (!this.feed.send(msg)) {
+      this.log('settings: not connected; change not sent');
+      return;
+    }
+    this.log(`settings: ${JSON.stringify(msg.settings)}`);
+    this.controller.noteSent(layoutChanges(msg.settings));
+  }
+
+  monitorsForPage() {
+    return monitorsForWindow(this.last.monitors, this.controller.getLayout());
+  }
+
+  sendMonitors() {
+    const m = this.monitorsForPage();
+    if (m) this.send({ ...m, type: 'monitors' });
+  }
+
+  send(msg) {
+    if (!this.pageReady || !this.win || this.win.isDestroyed()) return;
+    try {
+      this.win.webContents.send(CHANNELS.msg, msg);
+    } catch {
+      // window going away
+    }
+  }
+
+  loginSpec() {
+    return loginItemSpec({
+      platform: process.platform,
+      isPackaged: this.app.isPackaged,
+      execPath: process.execPath,
+      appPath: this.app.getAppPath(),
+      mock: this.mock,
+    });
+  }
+
+  loginItemState() {
+    const spec = this.loginSpec();
+    if (!spec.supported) return { supported: false, openAtLogin: false, note: spec.note };
+    let openAtLogin = false;
+    try {
+      openAtLogin = Boolean(this.app.getLoginItemSettings({ path: spec.path, args: spec.args }).openAtLogin);
+    } catch (err) {
+      this.log(`could not read the startup setting: ${err.message}`);
+    }
+    return { supported: true, openAtLogin, note: spec.note };
+  }
+
+  setLoginItem(openAtLogin) {
+    const spec = this.loginSpec();
+    if (spec.supported) {
+      try {
+        this.app.setLoginItemSettings({ openAtLogin, path: spec.path, args: spec.args });
+        this.log(`launch at startup ${openAtLogin ? 'on' : 'off'}`);
+      } catch (err) {
+        this.log(`could not change the startup setting: ${err.message}`);
+      }
+    }
+    const state = this.loginItemState();
+    this.send({ type: 'login_item', ...state });
+    return state;
+  }
+
+  stop() {
+    for (const off of this.offs.splice(0)) {
+      try {
+        off();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.win && !this.win.isDestroyed()) this.win.destroy();
+    this.win = null;
+  }
+}
+
+module.exports = { SettingsWindow, PAGE, PRELOAD };

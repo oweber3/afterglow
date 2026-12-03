@@ -1,0 +1,290 @@
+// Settings page. Feed messages arrive from the main process through the
+// preload bridge (window.afterglowSettings); every change goes straight back
+// as a `set_settings` patch. Nothing is saved here: the backend saves and
+// echoes the result, which turns the "Saving…" note into "Saved".
+
+import {
+  VIEW_CHOICES, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, diagramLayout, sortMonitors,
+  viewLabel, formatOffset, percent, statusParts, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
+} from "./model.mjs";
+
+const bridge = window.afterglowSettings;
+const $ = (id) => document.getElementById(id);
+
+const server = { settings: null, monitors: null, status: null, track: null, connected: false, loginItem: null };
+const pending = new PendingEdits({ timeoutMs: 3000 });
+const lastViews = new Map(); // monitor id -> last view other than "off"
+let selectedId = null;
+
+// -- sending -----------------------------------------------------------------------
+
+function send(patch) {
+  pending.add(patch, Date.now());
+  bridge.setSettings(patch);
+  showSaved("saving");
+  render();
+}
+
+// Sliders send at most every 120 ms while dragging, and once more when let go.
+const throttles = new Map();
+function sendThrottled(key, patch, final = false) {
+  let t = throttles.get(key);
+  if (!t) throttles.set(key, (t = { timer: null, last: 0, patch: null, sent: "" }));
+  t.patch = patch;
+  pending.add(patch, Date.now()); // show the value at once
+  render();
+  const go = () => {
+    clearTimeout(t.timer);
+    t.timer = null;
+    t.last = Date.now();
+    const json = JSON.stringify(t.patch);
+    if (t.patch && json !== t.sent) {
+      t.sent = json;
+      send(t.patch);
+    }
+    t.patch = null;
+  };
+  if (final) {
+    go();
+    t.sent = ""; // only skip repeats within one drag
+  } else if (Date.now() - t.last >= 120) go();
+  else if (!t.timer) t.timer = setTimeout(go, 120 - (Date.now() - t.last));
+}
+
+let savedTimer = null;
+function showSaved(state) {
+  const el = $("saved");
+  clearTimeout(savedTimer);
+  el.classList.remove("fade", "ok", "err");
+  if (state === "saving") el.textContent = "Saving…";
+  else if (state === "ok") {
+    el.textContent = "✓ Saved";
+    el.classList.add("ok");
+    savedTimer = setTimeout(() => el.classList.add("fade"), 1500);
+  } else if (state === "err") {
+    el.textContent = server.connected ? "Not saved (the backend didn't accept it)" : "Not saved (backend not connected)";
+    el.classList.add("err");
+    savedTimer = setTimeout(() => el.classList.add("fade"), 4000);
+  }
+}
+
+function reconcile() {
+  if (!pending.size) return;
+  const { confirmed, failed } = pending.reconcile(flattenState(server.settings, server.monitors), Date.now());
+  if (failed.length) showSaved("err");
+  else if (confirmed.length && !pending.size) showSaved("ok");
+  if (confirmed.length || failed.length) render();
+}
+setInterval(reconcile, 500);
+
+// -- incoming ----------------------------------------------------------------------
+
+bridge.onMessage((msg) => {
+  if (!msg || typeof msg !== "object") return;
+  switch (msg.type) {
+    case "snapshot":
+      Object.assign(server, {
+        settings: msg.settings, monitors: msg.monitors, status: msg.status,
+        track: msg.track, connected: msg.connected, loginItem: msg.loginItem,
+      });
+      break;
+    case "settings": server.settings = msg; break;
+    case "monitors": server.monitors = msg; break;
+    case "status": server.status = msg; break;
+    case "track": server.track = msg.track || null; break;
+    case "connection": server.connected = msg.connected; break;
+    case "login_item": server.loginItem = msg; break;
+    default: return;
+  }
+  reconcile();
+  render();
+});
+
+// -- rendering ---------------------------------------------------------------------
+
+function render() {
+  const eff = { ...DEFAULTS, ...pending.effective(flattenState(server.settings, server.monitors)) };
+  const live = server.connected && Boolean(server.settings);
+  document.documentElement.style.setProperty("--accent", accentColor(server.track));
+
+  renderScreens(eff, live && Boolean(server.monitors));
+
+  // Lyrics offset
+  const off = $("offset");
+  setRange(off, Math.max(OFFSET_SLIDER.min, Math.min(OFFSET_SLIDER.max, eff.lyrics_offset_ms)));
+  off.disabled = !live;
+  $("offset-value").textContent = formatOffset(eff.lyrics_offset_ms);
+  $("offset-reset").disabled = !live || eff.lyrics_offset_ms === 0;
+
+  // Glow
+  setChecked($("glow-on"), eff.glow_enabled, !live);
+  for (const r of document.querySelectorAll('input[name="glow-style"]')) {
+    r.checked = r.value === eff.glow_style;
+    r.disabled = !live;
+  }
+  setRange($("glow-border"), eff.glow_border_px, !live);
+  $("glow-border-value").textContent = `${eff.glow_border_px} px`;
+  setRange($("glow-brightness"), eff.glow_brightness, !live);
+  $("glow-brightness-value").textContent = percent(eff.glow_brightness);
+  setRange($("glow-beat"), eff.glow_beat_sensitivity, !live);
+  $("glow-beat-value").textContent = percent(eff.glow_beat_sensitivity);
+  $("glow-on").closest("section").classList.toggle("dim", !eff.glow_enabled);
+
+  // General
+  setChecked($("reduced-motion"), eff.reduced_motion, !live);
+  const li = server.loginItem || { supported: false, openAtLogin: false, note: "" };
+  setChecked($("startup"), li.openAtLogin, !li.supported);
+  $("startup").closest("label").classList.toggle("disabled", !li.supported);
+  $("startup-note").textContent = li.note || "Starts Afterglow when you sign in to Windows";
+
+  renderStatus();
+}
+
+function setChecked(el, value, disabled) {
+  el.checked = Boolean(value);
+  if (disabled !== undefined) el.disabled = disabled;
+}
+
+// Don't move a slider under the user's pointer.
+function setRange(el, value, disabled) {
+  if (disabled !== undefined) el.disabled = disabled;
+  if (dragging === el) return;
+  if (String(el.value) !== String(value)) el.value = value;
+}
+let dragging = null;
+document.addEventListener("pointerdown", (e) => { if (e.target.matches('input[type="range"]')) dragging = e.target; });
+document.addEventListener("pointerup", () => { dragging = null; });
+
+function renderScreens(eff, live) {
+  setChecked($("all-monitors"), eff.all_monitors_enabled, !live);
+  const mons = sortMonitors(server.monitors ? server.monitors.monitors : []);
+  $("no-monitors").hidden = mons.length > 0;
+  $("monitor").hidden = mons.length === 0;
+  for (const m of mons) {
+    const v = eff[`monitors.${m.id}.view`];
+    if (v && v !== "off") lastViews.set(m.id, v);
+  }
+  if (!mons.some((m) => m.id === selectedId)) {
+    const main = mons.find((m) => m.primary) || mons[0];
+    selectedId = main ? main.id : null;
+  }
+  renderDiagram(mons, eff);
+  const sel = mons.find((m) => m.id === selectedId);
+  if (!sel) return;
+
+  const view = eff[`monitors.${sel.id}.view`];
+  const enabled = eff[`monitors.${sel.id}.enabled`];
+  $("mon-name").textContent = `${mons.indexOf(sel) + 1}: ${sel.name || sel.id}`;
+  $("mon-detail").textContent = [
+    `${sel.width}×${sel.height}`, sel.orientation, sel.primary ? "main monitor" : null,
+    eff.all_monitors_enabled ? null : "all monitors are off",
+  ].filter(Boolean).join(" · ");
+  setChecked($("mon-on"), monitorOn(enabled, view), !live);
+
+  const box = $("mon-views");
+  if (!box.querySelector("input")) {
+    for (const c of VIEW_CHOICES) {
+      const label = document.createElement("label");
+      label.innerHTML = `<input type="radio" name="mon-view"><span></span>`;
+      label.querySelector("input").value = c.value;
+      label.querySelector("span").textContent = c.label;
+      box.append(label);
+    }
+  }
+  for (const r of box.querySelectorAll("input")) {
+    r.checked = r.value === view;
+    r.disabled = !live;
+  }
+}
+
+let diagramKey = "";
+function renderDiagram(mons, eff) {
+  const box = $("diagram");
+  const { width, height } = box.getBoundingClientRect();
+  const key = JSON.stringify([width, height, mons.map((m) => [m.id, m.x, m.y, m.width, m.height, m.name])]);
+  if (key !== diagramKey) {
+    diagramKey = key;
+    const focusedId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
+    const { rects } = diagramLayout(mons, width, height, { padding: 14, gap: 3 });
+    box.replaceChildren(...rects.map((r) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "mon";
+      b.dataset.id = r.id;
+      Object.assign(b.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+      b.innerHTML = `<span class="num"></span><b></b><span class="view"></span>`;
+      b.addEventListener("click", () => { selectedId = r.id; render(); });
+      return b;
+    }));
+    if (focusedId) box.querySelector(`[data-id="${CSS.escape(focusedId)}"]`)?.focus();
+  }
+  for (const b of box.querySelectorAll(".mon")) {
+    const i = mons.findIndex((m) => m.id === b.dataset.id);
+    const m = mons[i];
+    const view = eff[`monitors.${m.id}.view`];
+    const active = eff.all_monitors_enabled && monitorOn(eff[`monitors.${m.id}.enabled`], view);
+    b.querySelector(".num").textContent = String(i + 1);
+    b.querySelector("b").textContent = m.name || m.id;
+    b.querySelector(".view").textContent = active ? viewLabel(view) : "Off";
+    b.classList.toggle("active", active);
+    b.classList.toggle("off", !active);
+    b.classList.toggle("selected", m.id === selectedId);
+    b.setAttribute("aria-pressed", String(m.id === selectedId));
+    b.setAttribute("aria-label", `Monitor ${i + 1}, ${m.name || m.id}${m.primary ? " (main)" : ""}: ${active ? viewLabel(view) : "off"}`);
+  }
+}
+new ResizeObserver(() => render()).observe($("diagram"));
+
+function renderStatus() {
+  const p = statusParts(server);
+  $("conn-dot").classList.toggle("ok", p.connected);
+  $("st-backend").textContent = `Backend ${p.backend}`;
+  $("st-source").textContent = p.source;
+  $("st-track").textContent = p.track;
+  $("st-track").title = p.track;
+  $("st-lyrics").textContent = p.lyrics;
+}
+
+// -- controls ----------------------------------------------------------------------
+
+$("all-monitors").addEventListener("change", (e) => send({ all_monitors_enabled: e.target.checked }));
+$("mon-on").addEventListener("change", (e) => {
+  if (!selectedId) return;
+  const flat = pending.effective(flattenState(server.settings, server.monitors));
+  send(monitorSwitchPatch(selectedId, e.target.checked, flat[`monitors.${selectedId}.view`], lastViews.get(selectedId)));
+});
+$("mon-views").addEventListener("change", (e) => {
+  if (selectedId && e.target.name === "mon-view") send(monitorViewPatch(selectedId, e.target.value));
+});
+
+const offset = $("offset");
+offset.addEventListener("input", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }));
+offset.addEventListener("change", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }, true));
+$("offset-reset").addEventListener("click", () => send({ lyrics_offset_ms: 0 }));
+
+$("glow-on").addEventListener("change", (e) => send({ glow_enabled: e.target.checked }));
+$("glow-style").addEventListener("change", (e) => {
+  if (e.target.name === "glow-style") send({ glow_style: e.target.value });
+});
+for (const [id, key] of [["glow-border", "glow_border_px"], ["glow-brightness", "glow_brightness"], ["glow-beat", "glow_beat_sensitivity"]]) {
+  const el = $(id);
+  const value = () => (key === "glow_border_px" ? Math.round(Number(el.value)) : Math.round(Number(el.value) * 100) / 100);
+  el.addEventListener("input", () => sendThrottled(key, { [key]: value() }));
+  el.addEventListener("change", () => sendThrottled(key, { [key]: value() }, true));
+}
+
+$("reduced-motion").addEventListener("change", (e) => send({ reduced_motion: e.target.checked }));
+$("startup").addEventListener("change", async (e) => {
+  const want = e.target.checked;
+  showSaved("saving");
+  try {
+    server.loginItem = await bridge.setLaunchAtStartup(want);
+    showSaved(server.loginItem && server.loginItem.openAtLogin === want ? "ok" : "err");
+  } catch {
+    showSaved("err");
+  }
+  render();
+});
+
+render();
+bridge.ready();
