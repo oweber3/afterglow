@@ -25,4 +25,8 @@ contextBridge.exposeInMainWorld('afterglowSettings', {
   setAppPrefs(patch) {
     return ipcRenderer.invoke('settings:app-prefs', patch);
   },
+  // 'check' (Check for updates) or 'act' (Restart now / Download update / Open download page).
+  updates(action) {
+    return ipcRenderer.invoke('settings:updates', { action: String(action) });
+  },
 });

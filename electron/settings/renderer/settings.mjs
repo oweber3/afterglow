@@ -6,13 +6,13 @@
 import {
   VIEW_CHOICES, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, diagramLayout, sortMonitors,
   viewLabel, formatOffset, percent, statusParts, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
-  TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor,
+  TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
 } from "./model.mjs";
 
 const bridge = window.afterglowSettings;
 const $ = (id) => document.getElementById(id);
 
-const server = { settings: null, monitors: null, status: null, track: null, connected: false, loginItem: null, appPrefs: null };
+const server = { settings: null, monitors: null, status: null, track: null, connected: false, loginItem: null, appPrefs: null, updates: null };
 const pending = new PendingEdits({ timeoutMs: 3000 });
 const lastViews = new Map(); // monitor id -> last view other than "off"
 let selectedId = null;
@@ -87,7 +87,7 @@ bridge.onMessage((msg) => {
       Object.assign(server, {
         settings: msg.settings, monitors: msg.monitors, status: msg.status,
         track: msg.track, connected: msg.connected, loginItem: msg.loginItem,
-        appPrefs: msg.appPrefs || null,
+        appPrefs: msg.appPrefs || null, updates: msg.updates || null,
       });
       break;
     case "settings": server.settings = msg; break;
@@ -96,6 +96,7 @@ bridge.onMessage((msg) => {
     case "track": server.track = msg.track || null; break;
     case "connection": server.connected = msg.connected; break;
     case "login_item": server.loginItem = msg; break;
+    case "updates": server.updates = msg; break;
     default: return;
   }
   reconcile();
@@ -181,8 +182,25 @@ function render() {
   const ap = server.appPrefs;
   setChecked($("start-full-screen"), ap && ap.start_full_screen, !ap);
   setChecked($("close-quits"), ap && ap.close_quits, !ap);
+  renderUpdates(ap);
 
   renderStatus();
+}
+
+// Version, "Check for updates", the button for what comes next, and the
+// "Install updates automatically" switch (Windows only: a Mac can't install by itself).
+function renderUpdates(ap) {
+  const u = updatesView(server.updates);
+  $("app-version").textContent = u.version;
+  $("update-line").textContent = u.line;
+  const act = $("update-action");
+  act.hidden = !u.actionLabel;
+  act.textContent = u.actionLabel || "";
+  const check = $("update-check");
+  check.disabled = !u.canCheck || u.busy;
+  $("auto-update-row").hidden = !u.showAutoInstall;
+  setChecked($("auto-update"), ap ? ap.auto_update !== false : true, !ap || !u.canCheck);
+  $("auto-update-row").classList.toggle("disabled", !ap || !u.canCheck);
 }
 
 function setChecked(el, value, disabled) {
@@ -386,6 +404,16 @@ async function setAppPref(key, value) {
 }
 $("start-full-screen").addEventListener("change", (e) => setAppPref("start_full_screen", e.target.checked));
 $("close-quits").addEventListener("change", (e) => setAppPref("close_quits", e.target.checked));
+$("auto-update").addEventListener("change", (e) => setAppPref("auto_update", e.target.checked));
+async function updatesAction(action) {
+  try {
+    const res = await bridge.updates(action);
+    if (res) server.updates = res;
+  } catch { /* the main process answers with an updates message anyway */ }
+  render();
+}
+$("update-check").addEventListener("click", () => updatesAction("check"));
+$("update-action").addEventListener("click", () => updatesAction("act"));
 
 // -- side menu: one page at a time (the last one shown is remembered) ----------------
 const PAGE_KEY = "afterglow.settings.page";

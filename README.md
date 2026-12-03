@@ -17,6 +17,8 @@ No admin rights, accounts, API keys or paid services.
 
 Afterglow can be installed like a normal Windows app from a single setup file. The installed app needs no Python or Node: the backend is bundled.
 
+**Download** `Afterglow-Setup.exe` from the [latest release](https://github.com/oweber3/afterglow/releases/latest) (Mac: `Afterglow-Mac.dmg`), or build it yourself:
+
 **Build the setup file** (on a PC with Python 3.12 and Node 24; the first build downloads its tools; after that a build takes about a minute):
 
 ```powershell
@@ -28,6 +30,7 @@ It writes `packaging\out\Afterglow-Setup-<version>.exe` (about 135 MB; about 380
 **Install:** double-click the setup file. It installs for your Windows account only (no admin rights) into `%LOCALAPPDATA%\Programs\Afterglow`, adds Afterglow to the Start menu and the desktop, and opens it. The setup file is not code-signed, so Windows shows **"Windows protected your PC"** (SmartScreen) the first time: click **More info**, then **Run anyway**. Do that only for a setup file you built yourself or got from someone you trust.
 
 - **Your settings** are in `%APPDATA%\Afterglow\config.json` (the installed app never uses the repo's `config.json`), lyric and artwork caches in `%LOCALAPPDATA%\Afterglow`. Updating or uninstalling keeps both; delete those folders by hand to remove them.
+- **Updates:** the installed app checks GitHub for a new release shortly after it starts and every few hours, downloads it in the background and installs it when Afterglow quits (or at once with **Restart now** in the Afterglow window). Settings > General shows the version, has **Check for updates**, and **Install updates automatically** (on by default; off: it only tells you, and downloads when you click). Your settings are kept. On a Mac it tells you about a new version and opens the download page: the Mac app isn't signed with an Apple Developer certificate, so it can't replace itself. Copies run with `npm start` never update. Afterglow 0.1.0 has no updater yet: install the next version by hand once.
 - **Launch at Windows startup** (in Settings) registers the installed `Afterglow.exe`; uninstalling removes that entry.
 - **Uninstall:** Windows Settings → Apps → Installed apps → Afterglow → Uninstall.
 - Run either the installed app or a development copy (`npm start`), not both: both use port 8765 by default.

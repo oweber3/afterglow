@@ -19,7 +19,7 @@ const loadModel = () => import(pathToFileURL(path.join(ROOT, 'settings', 'render
 
 test('preload scripts use the same channel names as the main process', () => {
   const settingsPreload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
-  for (const ch of [CHANNELS.ready, CHANNELS.msg, CHANNELS.set, CHANNELS.loginItem, CHANNELS.appPrefs]) {
+  for (const ch of [CHANNELS.ready, CHANNELS.msg, CHANNELS.set, CHANNELS.loginItem, CHANNELS.appPrefs, CHANNELS.updates]) {
     assert.ok(settingsPreload.includes(`'${ch}'`), `settings/preload.js uses ${ch}`);
   }
   const viewPreload = fs.readFileSync(path.join(ROOT, 'viewpreload.js'), 'utf8');
@@ -58,8 +58,9 @@ test('message shapes', async () => {
   const { sanitizePatch } = await loadModel();
   assert.deepEqual(connectionMessage(1), { type: 'connection', connected: true });
   const snap = snapshotMessage({ settings: { type: 'settings' }, connected: true, loginItem: { supported: false } });
-  assert.deepEqual(Object.keys(snap).sort(), ['appPrefs', 'connected', 'loginItem', 'mock', 'monitors', 'settings', 'status', 'track', 'type']);
+  assert.deepEqual(Object.keys(snap).sort(), ['appPrefs', 'connected', 'loginItem', 'mock', 'monitors', 'settings', 'status', 'track', 'type', 'updates']);
   assert.equal(snap.appPrefs, null);
+  assert.equal(snap.updates, null);
   assert.equal(snap.type, 'snapshot');
   assert.equal(snap.monitors, null);
   assert.deepEqual(FORWARD_TYPES, ['settings', 'monitors', 'status', 'track']);

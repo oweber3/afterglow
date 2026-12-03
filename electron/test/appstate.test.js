@@ -194,14 +194,17 @@ test('view preload API: exitFullScreen sends the exit request', () => {
 // -- preferences ----------------------------------------------------------------------
 
 test('prefs: defaults, development default, bad values, patches', () => {
-  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false });
+  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true });
   assert.equal(defaultPrefs({ startFullScreenDefault: true }).start_full_screen, true);
   const d = defaultPrefs({ startFullScreenDefault: true });
   assert.deepEqual(readPrefs({}, d), d);
   assert.deepEqual(readPrefs(null, d), d);
   assert.deepEqual(readPrefs({ desktop_app: 'x' }, d), d);
   assert.deepEqual(readPrefs({ desktop_app: { start_full_screen: false, close_quits: 'yes', intro_seen: true } }, d),
-    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false, setup_done: false });
+    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false, setup_done: false, auto_update: true });
+  assert.equal(readPrefs({ desktop_app: { auto_update: false } }, d).auto_update, false, '"Install updates automatically" turned off');
+  assert.equal(readPrefs({ desktop_app: { auto_update: 'no' } }, d).auto_update, true, 'a bad value: on (the default)');
+  assert.deepEqual(sanitizePrefsPatch({ auto_update: false }), { auto_update: false });
   assert.equal(readPrefs({ desktop_app: { setup_done: true } }, d).setup_done, true);
   assert.deepEqual(sanitizePrefsPatch({ close_quits: true, junk: 1, intro_seen: 'y' }), { close_quits: true });
   assert.equal(sanitizePrefsPatch({ junk: true }), null);

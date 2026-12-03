@@ -71,7 +71,7 @@ Every control applies at once through `set_settings` (no Save button). "Saving�
 - **Lyrics:** lyrics offset (-2000 to +2000 ms in 50 ms steps, Reset) and **text size** (75% to 150%, Reset; `lyrics_text_scale`).
 - **Look:** **accent colour** ("Follow the album", or a fixed colour from a picker or preset swatches; `accent_color`), and the Bubbles view's header (song, clock, both, none), background (black or album art) and **place card** on/off.
 - **Glow:** on/off, style (orbit or pulse), **presets** Calm / Normal / Lively (one `set_settings` message with the three numbers below; the note under it says "Custom" when the numbers match none), and thickness, brightness and beat sensitivity.
-- **General:** reduced motion, motion artwork (unofficial), launch at Windows startup, **start in full screen when Afterglow opens** and **closing the Afterglow window quits** (these two are the app's own, saved by the main process: see "App preferences").
+- **General:** reduced motion, motion artwork (unofficial), launch at Windows startup, **start in full screen when Afterglow opens** and **closing the Afterglow window quits** (these two are the app's own, saved by the main process: see "App preferences"), then the version with **Check for updates** and **Install updates automatically** (see "Updates").
 - A status line at the bottom: backend connection, player, track, lyrics status.
 
 The home and settings windows share one look (`settings/renderer/settings.css`: flat greys, one fixed blue, colours as CSS variables at the top). It no longer follows the track's colour; the accent colour setting only colours the lyric views.
@@ -94,6 +94,17 @@ window.afterglow.exitFullScreen() // leave full screen, back to the home window
 The main process accepts these only from its own view windows showing a page from the backend's origin.
 
 The same preload adds Esc and the "Exit full screen" and "Settings" corner buttons to every view, so no view has to do anything. **A view that uses Esc for itself** keeps it if, when Esc goes down, it has an element with `aria-hidden="false"` or `data-afterglow-esc="open"` (what the album view's expanded cover has), or if it calls `preventDefault()` on that Esc keydown; then that press is the view's and the next one leaves full screen. The buttons sit in a closed shadow-DOM element `#afterglow-exit-host` at the top left; it hides when the page's `<html>` gets the `cursor-idle` class (`web/shared/cursor.js`).
+
+## Updates
+
+The installed app updates itself from this repo's GitHub releases (`lib/updates.js`; main.js wires it to the tray, the home window and Settings > General).
+
+- **When:** 30 seconds after start, then every 4 hours, quietly. **Check for updates** (Settings > General, and "Check for updates…" in the tray menu, "Check for Updates…" in the Mac app menu) checks at once; from the tray a notification gives the answer.
+- **Windows:** [electron-updater](https://www.electron.build/auto-update) reads `latest.yml` from the latest release (where to look comes from `resources\app-update.yml`, written by electron-builder from `build.win.publish` in package.json). With **Install updates automatically** on (the default, `auto_update` in "App preferences") a new version downloads in the background (the hash in `latest.yml` is checked), then the home window says "Afterglow x.y.z is ready to install" with **Restart now**, the tray menu gets "Restart to update to x.y.z", and Settings says it installs when Afterglow quits. Quitting installs it silently (the installer stops the backend with the app); Restart now installs silently and starts Afterglow again. With the setting off it only says a version is available, with **Download update**.
+- **Mac:** the app is only ad-hoc signed, and macOS's updater (Squirrel.Mac) installs only Developer ID-signed apps, so a Mac copy can't replace itself. It checks GitHub's latest release the same way and offers **Open download page** (the release page) instead; the auto-install setting is hidden.
+- **Never:** in a development copy (`npm start`, `app.isPackaged` false; Settings shows the controls greyed out with "Updates are off in a development copy"), with the mock feed, or on Linux.
+- **Errors** (offline, GitHub rate limits, a release without `latest.yml` yet) are logged (`updates:` / `updater:` lines) and never shown, except after **Check for updates**: "Couldn't check for updates". A failed background download is retried at the next check.
+- Downloads go to `%LOCALAPPDATA%\afterglow-electron-updater\pending`. The release side (`latest.yml`, the `.blockmap`, the fixed file names) is in [../packaging/README.md](../packaging/README.md).
 
 ## Mac
 
@@ -147,6 +158,7 @@ home/preload.js       bridge for the home page
 home/renderer/        the home page (index.html, home.css, home.mjs, model.mjs = pure logic)
 lib/appstate.js       home vs full screen rules: startup modes, transitions, Esc, close, hotkeys
 lib/appprefs.js       the app's own preferences (config.json "desktop_app", or a temp file with the mock)
+lib/updates.js        updates: when to check, download and install (electron-updater), the Mac check, the texts
 lib/homebridge.js     the screens the home window draws, its message shapes
 settings/index.js     the settings window: feed relay, IPC, startup setting
 settings/preload.js   bridge for the settings page
@@ -174,6 +186,6 @@ cd electron
 npm test
 ```
 
-Covers monitor-to-display matching, view cycling, the layout rules, `config.json` editing, the in-memory (mock) mode, backend start/stop, the feed client, and the settings window's pure parts (setting validation, pending/saved logic, monitor diagram maths, labels, IPC message shapes, window placement, the startup command line), and the home window and full screen (startup modes incl. launch at sign-in, start/stop transitions, the Esc ordering run through the real view preload in a fake page, close behaviour, the first-run flag, app preferences in `config.json`, the connection card's texts for every state). Manual check: run with the mock on port 8805, confirm one window per screen at exactly the screen's size, try each hotkey, then quit (and once, end the Electron process in Task Manager): in both cases no `python.exe` running `backend_guard.py` should be left and port 8805 should be free.
+Covers monitor-to-display matching, view cycling, the layout rules, `config.json` editing, the in-memory (mock) mode, backend start/stop, the feed client, and the settings window's pure parts (setting validation, pending/saved logic, monitor diagram maths, labels, IPC message shapes, window placement, the startup command line), and the home window and full screen (startup modes incl. launch at sign-in, start/stop transitions, the Esc ordering run through the real view preload in a fake page, close behaviour, the first-run flag, app preferences in `config.json`, the connection card's texts for every state), and updates (`test/updates.test.js`: development copies skipped, check timing, background download and install on quit, the setting, quiet errors, the Mac release check, every message, the electron-updater settings, the build's publish settings). Manual check: run with the mock on port 8805, confirm one window per screen at exactly the screen's size, try each hotkey, then quit (and once, end the Electron process in Task Manager): in both cases no `python.exe` running `backend_guard.py` should be left and port 8805 should be free.
 
 The glow border around each screen is documented in [overlay/README.md](overlay/README.md).

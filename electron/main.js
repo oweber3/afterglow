@@ -6,7 +6,7 @@
 
 const os = require('node:os');
 const path = require('node:path');
-const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain } = require('electron');
+const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell } = require('electron');
 
 const { Backend } = require('./lib/backend');
 const { FeedClient } = require('./lib/feed');
@@ -26,6 +26,7 @@ const audioCapture = require('./audio');
 const { SettingsWindow } = require('./settings');
 const { HomeWindow } = require('./home');
 const audioHelper = require('./lib/audiohelper');
+const updates = require('./lib/updates');
 
 const ROOT = path.resolve(__dirname, '..');
 const IS_MAC = process.platform === 'darwin';
@@ -62,6 +63,7 @@ let tray = null;
 let settings = null;
 let home = null;
 let prefs = null;
+let updater = null; // lib/updates.js
 let shuttingDown = false;
 let backendStopped = false;
 
@@ -134,6 +136,7 @@ async function start() {
     setup: setupOpen,
   });
   introOpen = appstate.introOpen({ introSeen: p.intro_seen });
+  updater = createUpdater(p);
   fullScreen = mode.fullScreen;
   log(`starting ${fullScreen ? 'in full screen' : 'with the home window'}${atLogin ? ' (launched at sign-in)' : ''}`);
 
@@ -168,6 +171,7 @@ async function start() {
       if (action === 'setView') return actions.setViewFromHome(arg);
       if (action === 'finishSetup') return actions.finishSetup(arg);
       if (action === 'runSetup') return actions.runSetup();
+      if (action === 'update') return actions.update();
       return undefined;
     },
     onClose: onHomeClose,
@@ -181,7 +185,11 @@ async function start() {
     icon: createAppIcon(nativeImage),
     log,
     prefs,
-    onPrefsChanged: () => pushApp(),
+    updater,
+    onPrefsChanged: (pr) => {
+      updater.setAutoInstall(pr.auto_update);
+      pushApp();
+    },
   });
 
   controller.on('change', (layout) => {
@@ -201,6 +209,12 @@ async function start() {
   createTray();
   pushApp();
   if (mode.showHome) showHome();
+  updater.on('change', () => {
+    if (shuttingDown) return;
+    if (controller) updateTray(controller.getLayout());
+    pushApp();
+  });
+  updater.start();
 
   await backend.start();
   if (shuttingDown) return;
@@ -374,7 +388,53 @@ function pushApp() {
     port: PORT,
     notice,
     platform: process.platform,
+    update: homeUpdate(),
   });
+}
+
+// -- updates (lib/updates.js) ------------------------------------------------------
+
+function createUpdater(p) {
+  const mode = updates.updateMode({ platform: process.platform, packaged: app.isPackaged, mock: MOCK });
+  const currentVersion = app.getVersion();
+  let engine = null;
+  try {
+    if (mode === 'install') {
+      engine = updates.electronUpdaterEngine({ autoUpdater: require('electron-updater').autoUpdater, log });
+    } else if (mode === 'notify') {
+      engine = updates.releasePageEngine({ fetchFn: (url, opts) => net.fetch(url, opts), currentVersion, openUrl: (url) => shell.openExternal(url) });
+    }
+  } catch (err) {
+    log(`updates: could not start the updater (${err.message})`);
+  }
+  return new updates.Updater({ mode: engine ? mode : 'off', currentVersion, engine, autoInstall: p.auto_update, log });
+}
+
+// The home window's note: only when there is something to do.
+function homeUpdate() {
+  if (!updater) return null;
+  const t = updates.updateText(updater.getState());
+  return t.banner ? { text: t.banner, button: t.actionLabel } : null;
+}
+
+// "Check for updates…" in the tray (or the Mac app menu): no window shows the
+// result, so a notification says it.
+async function checkForUpdatesFromMenu() {
+  if (!updater) return;
+  const state = await updater.check({ manual: true });
+  const t = updates.updateText(state);
+  const body = state.status === 'up-to-date' ? `You have the latest version (${state.current}).` : t.line;
+  notify('Afterglow updates', body);
+}
+
+function notify(title, body) {
+  if (shuttingDown) return;
+  try {
+    if (IS_MAC || !tray || tray.isDestroyed()) new Notification({ title, body }).show();
+    else tray.displayBalloon({ title, content: body, iconType: 'info' });
+  } catch (err) {
+    log(`notification failed: ${err.message}`);
+  }
 }
 
 // IPC from the view pages (viewpreload.js): exit control, Esc, page ready.
@@ -435,6 +495,10 @@ const actions = {
     pushApp();
     showHome();
   },
+  // Restart now (Windows, downloaded), Download update (Windows, setting off),
+  // Open download page (Mac).
+  update: () => updater && !shuttingDown && updater.act(),
+  checkForUpdates: () => checkForUpdatesFromMenu(),
   quit: () => app.quit(),
 };
 
@@ -476,9 +540,11 @@ function createTray() {
 function updateTray(layout) {
   if (!tray || tray.isDestroyed()) return;
   const header = MOCK ? `Afterglow - mock feed :${PORT}` : `Afterglow - port ${PORT}`;
+  const upd = updater ? updates.updateText(updater.getState()) : null;
   const template = [
     { label: header, enabled: false },
     { type: 'separator' },
+    ...(upd && upd.tray ? [{ label: upd.tray, click: () => actions.update() }, { type: 'separator' }] : []),
     { label: 'Open Afterglow', click: () => actions.showHome() },
     {
       label: fullScreen ? 'Stop full screen' : 'Start full screen',
@@ -521,6 +587,7 @@ function updateTray(layout) {
   template.push(
     { type: 'separator' },
     { label: 'Settings…', accelerator: 'Ctrl+Alt+S', registerAccelerator: false, click: () => actions.openSettings() },
+    { label: 'Check for updates…', enabled: Boolean(upd && upd.canCheck), click: () => actions.checkForUpdates() },
     { label: 'Quit Afterglow', accelerator: 'Ctrl+Alt+Q', registerAccelerator: false, click: actions.quit },
   );
   tray.setContextMenu(Menu.buildFromTemplate(template));
@@ -533,6 +600,7 @@ function buildMacMenu() {
       label: 'Afterglow',
       submenu: [
         { role: 'about', label: 'About Afterglow' },
+        { label: 'Check for Updates…', enabled: updates.updateMode({ platform: process.platform, packaged: app.isPackaged, mock: MOCK }) !== 'off', click: () => actions.checkForUpdates() },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'Cmd+,', click: () => actions.openSettings() },
         { type: 'separator' },
@@ -571,6 +639,7 @@ function startAudioCapture() {
 async function shutdown() {
   log('quitting');
   globalShortcut.unregisterAll();
+  if (updater) updater.stop();
   if (settings) settings.stop();
   if (home) home.stop();
   if (feed) feed.stop();
