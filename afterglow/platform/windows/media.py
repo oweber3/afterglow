@@ -156,7 +156,9 @@ class MediaReader:
         props = await session.try_get_media_properties_async()
         timeline = session.get_timeline_properties()
         info = session.get_playback_info()
-        if props is None or not (props.title or "").strip():
+        # Apple Music now and then gives no timeline for one poll, mid-song.
+        # Skip that poll; the engine waits a grace period before "nothing playing".
+        if props is None or timeline is None or not (props.title or "").strip():
             return None
         controls, shuffle, repeat = read_controls(info)
         duration = _ms(timeline.end_time) - _ms(timeline.start_time)
