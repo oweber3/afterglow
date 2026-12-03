@@ -26,7 +26,6 @@ if (STILL) document.documentElement.classList.add("still");
 const mq = matchMedia("(prefers-reduced-motion: reduce)");
 const reduced = () => ag.settings.reduced_motion === true || mq.matches || qs.get("motion") === "reduced";
 const ANIM_MS = 1000;   // after this many ms into a line, everything is settled
-const WORD_MS = 280;    // one word's fade-in
 const FADE_MS = 120;    // reduced-motion fade
 const POP_RATE = 1.15;  // spring time scale: the pop settles in about 350 ms
 const REDUCED_CSS = () => document.documentElement.classList.toggle("reduced", reduced());
@@ -160,12 +159,13 @@ function makeItem(w, lines) {
   }
   stack.appendChild(el);
   item.h = el.offsetHeight;
+  measureWords(item);
   return item;
 }
 
 function measureAll() {
   unit = Math.min(innerWidth, innerHeight) / 100;
-  for (const it of items.values()) it.h = it.el.offsetHeight;
+  for (const it of items.values()) { it.h = it.el.offsetHeight; measureWords(it); it.lastW = ""; }
 }
 new ResizeObserver(measureAll).observe(stack);
 addEventListener("resize", measureAll);
@@ -203,7 +203,7 @@ function drawStack(S, P, pos, lines, now, rd) {
   const el = S.t == null ? Infinity : pos - S.t;
   const LS = layoutOf(S.wanted);
   const LP = P === S ? LS : layoutOf(P.wanted);
-  const sm = rd ? 1 : spring(el);          // slide spring
+  const sm = rd ? 1 : spring(el, 300, 17);          // slide spring
   const sf = rd ? clamp01(el / FADE_MS) : clamp01(sm);
 
   const draw = new Map(); // key -> {y, op, sc}
@@ -233,7 +233,7 @@ function drawStack(S, P, pos, lines, now, rd) {
     draw.set(w.key, {
       y: a.y,
       op: a.op * clamp01(e / (rd ? FADE_MS : 130)),
-      sc: rd ? 1 : 0.3 + 0.7 * spring(e * POP_RATE),
+      sc: rd ? 1 : 0.3 + 0.7 * spring(e * POP_RATE, 320, 15),
     });
   }
 
@@ -244,40 +244,96 @@ function drawStack(S, P, pos, lines, now, rd) {
     if (t !== it.lastT) { it.el.style.transform = t; it.lastT = t; }
     const o = d.op.toFixed(3);
     if (o !== it.lastO) { it.el.style.opacity = o; it.lastO = o; }
-    const s = d.sc === 1 ? "" : `scale(${d.sc.toFixed(3)})`;
+    const B = it.kind === "line" && !rd ? bubbleBump(it, pos) : 0;
+    const sc = d.sc * (1 + 0.035 * B);
+    const lift = -unit * 0.2 * B;
+    const s = sc === 1 && !lift ? "" : `translate3d(0,${lift.toFixed(2)}px,0) scale(${sc.toFixed(4)})`;
     if (s !== it.lastS) { it.bubEl.style.transform = s; it.lastS = s; }
+    const br = B > 0.01 ? `brightness(${(1 + 0.05 * B).toFixed(3)})` : "";
+    if (br !== it.lastB) { it.bubEl.style.filter = br; it.lastB = br; }
     const f = d.bl > 0.05 ? `blur(${d.bl.toFixed(1)}px)` : "";
     if (f !== it.lastF) { it.el.style.filter = f; it.lastF = f; }
     if (it.kind === "line") { drawWords(it, pos, rd); drawCard(it, pos, rd); }
   }
 }
 
-function wordOpacity(it, i, pos, rd) {
-  if (rd) return clamp01((pos - it.start) / FADE_MS);
-  const x = clamp01((pos - it.wt[i].start_ms) / WORD_MS);
-  return 1 - (1 - x) * (1 - x) * (1 - x);
+// Per-word pop: a bouncy spring (stiffness 260, damping 11) on scale 0.55 -> ~1.14 -> 1,
+// a small hop, and the blur clearing. The word being sung stays 4% bigger and fully white.
+const WORD_K = 260, WORD_C = 11, SUNG_OP = 0.92, DIM_OP = 0.28;
+function wordState(it, i, pos) {
+  const w = it.wt[i];
+  const e = pos - w.start_ms;
+  if (e <= 0) return { op: DIM_OP, sc: 1, hop: 0, bl: 0 };
+  const s = spring(e, WORD_K, WORD_C);
+  const settle = clamp01((pos - w.end_ms) / 160);        // 0 while being sung, 1 once passed
+  const emph = e < 1 ? 0 : 1 - settle;
+  const o = DIM_OP + (1 - DIM_OP) * clamp01(e / 90);
+  return {
+    op: o - (1 - SUNG_OP) * settle * (o > 0.99 ? 1 : 0),
+    sc: 1 - 0.45 * (1 - s) + 0.04 * emph * clamp01(e / 120),
+    hop: unit * 0.9 * (1 - s),                           // starts below, hops above, settles
+    bl: unit * 0.32 * (1 - clamp01(e / 200)),
+  };
+}
+
+// Bubble reaction to the words landing: one small swell + lift per word, damped when
+// words are closer together than the bump's settle time. Pure function of pos.
+const BUMP_MS = 360, BUMP_SETTLE = 220;
+function bubbleBump(it, pos) {
+  let B = 0;
+  const wt = it.wt;
+  for (let i = 0; i < wt.length; i++) {
+    const e = pos - wt[i].start_ms;
+    if (e <= 0) break;
+    if (e >= BUMP_MS) continue;
+    const gap = i === 0 ? 1e9 : wt[i].start_ms - wt[i - 1].start_ms;
+    const wgt = Math.max(0.3, Math.min(1, gap / BUMP_SETTLE));
+    B += wgt * 2 * Math.sin((2 * Math.PI * e) / 240) * Math.exp(-e / 90);
+  }
+  return Math.max(-0.6, Math.min(1.4, B));
+}
+
+function measureWords(it) {
+  if (!it.wordEls.length) return;
+  it.ww = it.wordEls.map((x) => x.offsetWidth);
+  it.rows = it.wordEls.map((x) => x.offsetTop);
 }
 
 function drawWords(it, pos, rd) {
   if (it.lastW === "done" && pos > it.end) return;
   const w = it.wordEls;
-  const os = [];
+  const n = w.length;
+  const st = [];
   let sig = "";
-  let allDone = true;
-  for (let i = 0; i < w.length; i++) {
-    const o = wordOpacity(it, i, pos, rd);
-    os.push(o);
-    if (o < 1) allDone = false;
-    sig += ((o * 40) | 0) + ",";
+  if (rd) {
+    const o = clamp01((pos - it.start) / FADE_MS);
+    sig = o.toFixed(3);
+    for (let i = 0; i < n; i++) st.push([o, "", ""]);
+  } else {
+    const S = [];
+    for (let i = 0; i < n; i++) S.push(wordState(it, i, pos));
+    // keep neighbours clear of a growing word: push them apart along the row
+    for (let j = 0; j < n; j++) {
+      let dx = 0;
+      for (let i = 0; i < n; i++) {
+        if (i === j || it.rows[i] !== it.rows[j]) continue;
+        const extra = Math.max(0, it.ww[i] * (S[i].sc - 1));
+        dx += (i < j ? 0.5 : -0.5) * extra;
+      }
+      const v = S[j];
+      const tf = `translate3d(${dx.toFixed(1)}px,${v.hop.toFixed(2)}px,0) scale(${v.sc.toFixed(3)})`;
+      st.push([v.op, tf, v.bl > 0.05 ? `blur(${v.bl.toFixed(2)}px)` : ""]);
+      sig += v.op.toFixed(3) + tf + st[j][2] + "|";
+    }
   }
-  if (allDone && pos > it.end) sig = "done";
+  const last = it.wt[n - 1];
+  if (pos > (rd ? it.start + FADE_MS : last.end_ms + 200) && pos > it.end) sig = "done";
   if (sig === it.lastW) return;
   it.lastW = sig;
-  const blurPx = unit * 0.32;
-  for (let i = 0; i < w.length; i++) {
-    const o = os[i];
-    w[i].style.opacity = o;
-    w[i].style.filter = rd || o >= 0.98 ? "" : `blur(${((1 - o) * blurPx).toFixed(2)}px)`;
+  for (let i = 0; i < n; i++) {
+    w[i].style.opacity = st[i][0];
+    w[i].style.transform = st[i][1];
+    w[i].style.filter = st[i][2];
   }
 }
 
