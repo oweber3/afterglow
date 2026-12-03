@@ -32,11 +32,19 @@ import asyncio
 import collections
 import logging
 import math
+import os
 import threading
 import time
-from typing import Any, AsyncIterator, Protocol
+from typing import Any, AsyncIterator, Callable, Protocol
 
-import numpy as np
+# numpy's OpenBLAS pre-allocates about 32 MB of private memory per CPU thread
+# when it is imported (380 MB on a 12-thread PC). Nothing here uses BLAS (only
+# FFT, mean and square), so one thread is enough. Must be set before numpy is
+# first imported in this process; an explicit setting by the user wins.
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+
+import numpy as np  # noqa: E402
 
 from afterglow.protocol import audio_msg
 
@@ -66,6 +74,7 @@ DEVICE_CHECK_S = 2.0  # how often to look for a new default output device
 RETRY_S = 2.0  # wait between attempts when no device is usable
 MAX_BUFFER_S = 1.0  # captured audio kept if nobody reads it
 MAX_BLOCK_S = 0.25  # most audio analysed in one tick (after a stall)
+IDLE_POLL_S = 0.25  # how often a paused stream checks whether it should resume
 
 
 def to_mono(samples: np.ndarray) -> np.ndarray:
@@ -332,18 +341,37 @@ def _com_init() -> None:
 
 
 # -- stream ------------------------------------------------------------------
-async def audio_stream(fps: float = FPS, source: Source | None = None) -> AsyncIterator[dict[str, Any]]:
-    """Yield audio messages at ``fps`` until the consumer stops iterating."""
+async def audio_stream(fps: float = FPS, source: Source | None = None,
+                       active: Callable[[], bool] | None = None) -> AsyncIterator[dict[str, Any]]:
+    """Yield audio messages at ``fps`` until the consumer stops iterating.
+
+    ``active`` (optional) says whether anything needs audio right now. While
+    it returns False the capture is released and no analysis runs: one final
+    level-0 message is yielded when pausing, then nothing until it returns
+    True again (it is polled every ``IDLE_POLL_S``). Without it, always on."""
     src: Source = source if source is not None else LoopbackCapture()
     analyzer = Analyzer(src.sample_rate)
     max_block = int(src.sample_rate * MAX_BLOCK_S)
     period = 1.0 / fps
     silence = np.zeros(max(1, round(src.sample_rate * period)), dtype=np.float32)
     loop = asyncio.get_running_loop()
-    src.start()
+    running = False
     try:
         next_t = loop.time()
         while True:
+            if active is not None and not active():
+                if running:
+                    src.stop()
+                    running = False
+                    analyzer.reset()
+                    yield audio_msg(0.0, False)
+                await asyncio.sleep(IDLE_POLL_S)
+                next_t = loop.time()
+                continue
+            if not running:
+                src.start()
+                running = True
+                next_t = loop.time()
             next_t += period
             delay = next_t - loop.time()
             if delay < -period:  # fell far behind (sleep/suspend): resync

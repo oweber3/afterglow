@@ -319,3 +319,47 @@ def test_loopback_stop_does_not_block_the_caller():
     assert time.perf_counter() - t0 < 0.5  # used to join for up to 2 s
     assert cap._stop.is_set()
     release.set()
+
+
+def test_stream_releases_capture_while_inactive_and_resumes():
+    state = {"on": True}
+    src = FakeSource([sine(440, 0.1)] * 400)
+    starts = []
+    orig_start = src.start
+    src.start = lambda: (starts.append(1), orig_start())[1]
+
+    async def go():
+        gen = audio_stream(fps=500, source=src, active=lambda: state["on"])
+        out = []
+        async for msg in gen:
+            out.append(msg)
+            if len(out) == 10:
+                state["on"] = False
+            if len(out) == 11:  # the single level-0 message on pausing
+                break
+        assert msg["level"] == 0.0 and src.stopped
+        reads = len(src.blocks)
+        # Paused: nothing is yielded and nothing is read from the source.
+        nxt = asyncio.ensure_future(gen.__anext__())
+        await asyncio.sleep(audio.IDLE_POLL_S * 2.5)
+        assert not nxt.done() and len(src.blocks) == reads
+        state["on"] = True
+        got = await asyncio.wait_for(nxt, 2)
+        await gen.aclose()
+        return got
+
+    got = asyncio.run(go())
+    assert got["type"] == "audio"
+    assert len(starts) == 2  # started, released, started again
+
+
+def test_importing_audio_keeps_openblas_to_one_thread():
+    # Each OpenBLAS thread pre-commits ~32 MB when numpy is imported.
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k not in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS")}
+    code = "import afterglow.audio, os; print(os.environ['OPENBLAS_NUM_THREADS'], os.environ['OMP_NUM_THREADS'])"
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+    assert out.stdout.split() == ["1", "1"]
