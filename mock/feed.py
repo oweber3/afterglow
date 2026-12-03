@@ -730,6 +730,12 @@ def create_app(state: State) -> FastAPI:
     app = FastAPI(title="Afterglow mock", docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan)
 
+    @app.get("/health")
+    async def health() -> dict[str, Any]:
+        # Lets the desktop app tell an Afterglow backend from another program
+        # that happens to use the port (README.md, HTTP).
+        return {"app": "afterglow", "mock": True}
+
     @app.get("/")
     async def root() -> RedirectResponse:
         return RedirectResponse("/test/")
