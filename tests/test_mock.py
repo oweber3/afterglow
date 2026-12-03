@@ -612,3 +612,26 @@ def test_disconnect_drops_clients_and_refuses_new_ones_for_a_while(mock):
 def test_health_identifies_the_mock_as_afterglow(mock):
     r = httpx.get(f"http://127.0.0.1:{mock}/health")
     assert r.status_code == 200 and r.json() == {"app": "afterglow", "mock": True}
+
+
+def test_view_backgrounds_logic_without_server():
+    sys.path.insert(0, str(ROOT / "mock"))
+    import feed
+
+    st = feed.State(track=0)
+    m = st.settings_msg()
+    assert {k: m[k] for k in feed.VIEW_BACKGROUND_DEFAULTS} == {
+        "kinetic_background": "black", "constellation_background": "black", "ribbon_background": "black",
+        "neon_background": "black", "cascade_background": "black", "album_background": "color"}
+    assert st.set_settings({"neon_background": "art", "bubbles_background": "color",
+                            "album_background": "white"}) == ["album_background"]
+    m = st.settings_msg()
+    assert (m["neon_background"], m["bubbles_background"], m["album_background"]) == ("art", "color", "color")
+
+
+def test_view_backgrounds_over_control(mock):
+    base = f"http://127.0.0.1:{mock}"
+    r = httpx.post(f"{base}/mock/control", json={"constellation_background": "color"})
+    assert r.status_code == 200 and r.json()["constellation_background"] == "color"
+    assert httpx.post(f"{base}/mock/control", json={"constellation_background": "rainbow"}).status_code == 400
+    httpx.post(f"{base}/mock/control", json={"constellation_background": "black"})

@@ -426,3 +426,7 @@ function frame(now) {
   if (message) drawMessage(message[0], message[1]);
 }
 requestAnimationFrame(frame);
+
+// ---- background behind the view (settings.constellation_background: black, art or color) ----
+import { mountBackdrop } from "../../shared/backdrop.js";
+mountBackdrop(ag, "constellation", { reduced: reducedMotion });

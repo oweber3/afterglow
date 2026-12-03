@@ -347,3 +347,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
   else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
 });
+
+// ---- background behind the view (settings.neon_background: black, art or color) ----
+import { mountBackdrop } from "../../shared/backdrop.js";
+mountBackdrop(ag, "neon", { reduced: reduced });

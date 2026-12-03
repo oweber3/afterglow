@@ -1044,3 +1044,7 @@ renderToolbar();
 renderControls();
 measureBar();
 requestAnimationFrame(frame);
+
+// ---- background behind the view (settings.album_background: black, art or color) ----
+import { mountBackdrop } from "../../shared/backdrop.js";
+mountBackdrop(ag, "album", { reduced: reducedNow });

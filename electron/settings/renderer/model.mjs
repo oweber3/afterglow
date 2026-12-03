@@ -36,6 +36,12 @@ export const DEFAULTS = Object.freeze({
   lyrics_text_scale: 1,
   bubbles_clock_font: "rounded",
   bubbles_song_font: "system",
+  kinetic_background: "black",
+  constellation_background: "black",
+  ribbon_background: "black",
+  neon_background: "black",
+  cascade_background: "black",
+  album_background: "color", // the Album view shows album colours unless told otherwise
   accent_color: "album", // "album" follows the album; or a fixed "#rrggbb"
 });
 
@@ -71,7 +77,11 @@ export function glowPresetOf(values) {
 
 // The bubbles view's options (picked here, read by the view from `settings`).
 export const BUBBLES_HEADERS = ["song", "clock", "both", "none"];
-export const BUBBLES_BACKGROUNDS = ["black", "art"];
+export const BUBBLES_BACKGROUNDS = ["black", "art", "color"];
+// What a view shows behind its lyrics: black, the blurred album art, or soft album colours.
+export const BACKGROUNDS = ["black", "art", "color"];
+// The views with a `<view>_background` setting (Bubbles has bubbles_background above).
+export const BACKGROUND_VIEWS = ["kinetic", "constellation", "ribbon", "neon", "cascade", "album"];
 // Font styles of the Bubbles clock and song header (same list as web/shared/fonts.js).
 export const FONT_STYLES = ["system", "rounded", "clean", "thin", "serif", "condensed"];
 
@@ -93,6 +103,7 @@ const RULES = {
   bubbles_place_card: bool,
   bubbles_clock_font: (v) => (FONT_STYLES.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_song_font: (v) => (FONT_STYLES.includes(v) ? { ok: true, value: v } : BAD),
+  ...Object.fromEntries(BACKGROUND_VIEWS.map((view) => [`${view}_background`, (v) => (BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD)])),
   lyrics_text_scale: (v) => (isNum(v) && v >= TEXT_SCALE.min && v <= TEXT_SCALE.max ? { ok: true, value: v } : BAD),
   accent_color: (v) => (v === ACCENT_ALBUM || isHexColor(v) ? { ok: true, value: v } : BAD),
 };
