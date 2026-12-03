@@ -27,6 +27,7 @@ const { SettingsWindow } = require('./settings');
 const { HomeWindow } = require('./home');
 const audioHelper = require('./lib/audiohelper');
 const updates = require('./lib/updates');
+const feedback = require('./lib/feedback');
 
 const ROOT = path.resolve(__dirname, '..');
 const IS_MAC = process.platform === 'darwin';
@@ -499,6 +500,8 @@ const actions = {
   // Open download page (Mac).
   update: () => updater && !shuttingDown && updater.act(),
   checkForUpdates: () => checkForUpdatesFromMenu(),
+  // "Report a problem…" / "Suggest an idea…": the GitHub issue form in the browser.
+  feedback: (kind) => shell.openExternal(feedback.issueUrl(kind, { version: app.getVersion(), platform: process.platform })),
   quit: () => app.quit(),
 };
 
@@ -588,6 +591,9 @@ function updateTray(layout) {
     { type: 'separator' },
     { label: 'Settings…', accelerator: 'Ctrl+Alt+S', registerAccelerator: false, click: () => actions.openSettings() },
     { label: 'Check for updates…', enabled: Boolean(upd && upd.canCheck), click: () => actions.checkForUpdates() },
+    { label: 'Report a problem…', click: () => actions.feedback('bug') },
+    { label: 'Suggest an idea…', click: () => actions.feedback('idea') },
+    { type: 'separator' },
     { label: 'Quit Afterglow', accelerator: 'Ctrl+Alt+Q', registerAccelerator: false, click: actions.quit },
   );
   tray.setContextMenu(Menu.buildFromTemplate(template));
@@ -620,6 +626,13 @@ function buildMacMenu() {
       ],
     },
     { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [
+        { label: 'Report a Problem…', click: () => actions.feedback('bug') },
+        { label: 'Suggest an Idea…', click: () => actions.feedback('idea') },
+      ],
+    },
   ]);
 }
 
