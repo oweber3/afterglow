@@ -110,5 +110,6 @@ test('the packaged app, installer, uninstaller and Mac build all use the generat
   assert.equal(build.win.icon, 'build/icon.ico');
   assert.equal(build.nsis.installerIcon, 'build/icon.ico');
   assert.equal(build.nsis.uninstallerIcon, 'build/icon.ico');
-  assert.equal(build.mac.icon, 'build/icon.png');
+  // Mac: the logo on Apple's icon grid (packaging/make-icon.js --icns, run by packaging/build.sh).
+  assert.equal(build.mac.icon, 'build/icon.icns');
 });

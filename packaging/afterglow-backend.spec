@@ -1,19 +1,26 @@
-# PyInstaller recipe for the installed app's backend (run by packaging/build.ps1).
+# PyInstaller recipe for the installed app's backend (run by packaging/build.ps1 on
+# Windows and packaging/build.sh on a Mac).
 #
 # One-folder build (starts faster than one-file): afterglow-backend\afterglow-backend.exe
 # plus its _internal\ folder. The entry point is electron\backend_guard.py, which in a
 # frozen build runs the backend in-process and stops it when the desktop app goes away.
 # web\ is bundled next to the afterglow package (_internal\web), where server.py looks.
 #
+# On a Mac the same folder holds afterglow-backend (no .exe), plus the Mac platform code
+# and PyObjC; the Apple Music reader starts this same executable again as
+# `afterglow-backend --macos-script-host` (its AppleScript helper process).
+#
 # AFTERGLOW_WEB_DIR: the web folder to bundle (build.ps1 passes a copy holding only the
 # files tracked by git); default: the repo's web\.
 import os
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 WEB = Path(os.environ.get("AFTERGLOW_WEB_DIR") or ROOT / "web")
+MAC = sys.platform == "darwin"
 ICON = ROOT / "electron" / "build" / "icon.ico"
 
 hidden = (
@@ -22,13 +29,17 @@ hidden = (
     + collect_submodules("uvicorn")
     + ["websockets.legacy", "websockets.asyncio.server", "httptools", "watchfiles"]
 )
+if MAC:
+    # afterglow/platform/macos imports PyObjC inside functions; uvicorn uses uvloop there.
+    hidden += ["objc", "Foundation", "AppKit", "Quartz", "CoreFoundation", "uvloop"]
 
 a = Analysis(
     [str(ROOT / "electron" / "backend_guard.py")],
     pathex=[str(ROOT)],
     datas=[(str(WEB), "web")] + collect_data_files("soundcard"),
     hiddenimports=hidden,
-    excludes=["tkinter", "pytest", "IPython", "matplotlib", "test", "unittest.test"],
+    excludes=["tkinter", "pytest", "IPython", "matplotlib", "test", "unittest.test"]
+    + (["winrt"] if MAC else []),
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -39,7 +50,7 @@ exe = EXE(
     exclude_binaries=True,
     name="afterglow-backend",
     console=True,  # started hidden by the app (windowsHide); stdout/stderr go to the app's log
-    icon=str(ICON) if ICON.exists() else None,
+    icon=str(ICON) if ICON.exists() and not MAC else None,  # the Mac app's icon is the .app's
     upx=False,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="afterglow-backend", upx=False)
