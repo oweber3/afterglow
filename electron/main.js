@@ -1,10 +1,12 @@
 'use strict';
 // Afterglow desktop app (Electron main process).
-// Starts the backend, follows its `monitors` message, and keeps one
-// full-screen view window per active monitor. See README.md in this folder.
+// Opens the home window, starts the backend, follows its `monitors` message,
+// and while full screen is on keeps one full-screen view window per active
+// monitor (plus the glow). See README.md in this folder.
 
+const os = require('node:os');
 const path = require('node:path');
-const { app, screen, globalShortcut, Tray, Menu, nativeImage, dialog, session } = require('electron');
+const { app, screen, globalShortcut, Tray, Menu, nativeImage, dialog, session, ipcMain } = require('electron');
 
 const { Backend } = require('./lib/backend');
 const { FeedClient } = require('./lib/feed');
@@ -14,9 +16,14 @@ const { physicalRect } = require('./lib/match');
 const { resolvePort, editConfigFile } = require('./lib/config');
 const { VIEWS, viewLabel } = require('./lib/views');
 const { createTrayIcon } = require('./lib/trayicon');
+const { CHANNELS, senderAllowed } = require('./lib/settingsbridge');
+const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
+const appstate = require('./lib/appstate');
+const { screensForHome } = require('./lib/homebridge');
 const displaysApi = require('./displays');
 const overlay = require('./overlay');
 const { SettingsWindow } = require('./settings');
+const { HomeWindow } = require('./home');
 
 const ROOT = path.resolve(__dirname, '..');
 const CONFIG_PATH = path.join(ROOT, 'config.json');
@@ -33,6 +40,12 @@ const MOCK = process.env.AFTERGLOW_MOCK === '1' || argv.includes('--mock');
 const PORT = resolvePort({ envPort: process.env.AFTERGLOW_PORT, argPort, mock: MOCK, configPath: CONFIG_PATH });
 const HTTP_URL = `http://127.0.0.1:${PORT}`;
 const WS_URL = `ws://127.0.0.1:${PORT}/ws`;
+const HTTP_ORIGIN = new URL(HTTP_URL).origin;
+// The app's own preferences (lib/appprefs.js): config.json, or with the mock a
+// file in the temp folder (config.json is never touched in mock mode).
+const PREFS_PATH = MOCK
+  ? (process.env.AFTERGLOW_APP_STATE || path.join(os.tmpdir(), 'afterglow-mock-app-state.json'))
+  : CONFIG_PATH;
 
 const log = (...args) => console.log('[afterglow]', ...args);
 
@@ -42,16 +55,31 @@ let controller = null;
 let windows = null;
 let tray = null;
 let settings = null;
+let home = null;
+let prefs = null;
 let shuttingDown = false;
 let backendStopped = false;
+
+// Full screen: the lyric windows and the glow are showing (else: home window or tray only).
+let fullScreen = false;
+let backendState = 'starting'; // lib/homebridge.js BACKEND_STATES
+let notice = null; // home window note: null | 'no-screens'
+let introOpen = false; // "How it works" open in this run's home window
+let failedHotkeys = [];
+let lastMonitorsMsg = null;
 
 if (!app.requestSingleInstanceLock()) {
   log('already running');
   app.exit(0);
 }
 
+// Started again (Start menu, desktop shortcut) while already running: show the home window.
+app.on('second-instance', () => {
+  if (!shuttingDown && home) showHome();
+});
+
 app.on('window-all-closed', () => {
-  // Keep running in the tray with no windows (all monitors off).
+  // Keep running in the tray with no windows.
 });
 
 app.on('before-quit', (ev) => {
@@ -76,25 +104,84 @@ async function start() {
   // reuse old copies of view scripts for a while after an update. Start from a clean cache.
   try { await session.defaultSession.clearCache(); } catch (_err) { /* not fatal */ }
 
-  backend = new Backend({ root: ROOT, mock: MOCK, port: PORT, log, onUnexpectedExit: restartBackend });
-  await backend.start();
-  if (shuttingDown) return;
+  // A development copy with the real backend starts in full screen until the
+  // setting is changed (the owner's `npm start` stays as it was); a fresh
+  // install and the mock open the home window first.
+  prefs = new PrefsStore({ path: PREFS_PATH, defaults: defaultPrefs({ startFullScreenDefault: !MOCK && !app.isPackaged }), log });
+  const p = prefs.load();
+  const atLogin = appstate.launchedAtLogin(process.argv);
+  const mode = appstate.startupMode({
+    launchedAtLogin: atLogin,
+    startFullScreen: p.start_full_screen,
+    override: appstate.parseStartOverride(process.env.AFTERGLOW_START),
+  });
+  introOpen = appstate.introOpen({ introSeen: p.intro_seen });
+  fullScreen = mode.fullScreen;
+  log(`starting ${fullScreen ? 'in full screen' : 'with the home window'}${atLogin ? ' (launched at sign-in)' : ''}`);
 
+  backend = new Backend({ root: ROOT, mock: MOCK, port: PORT, log, onUnexpectedExit: restartBackend });
+  feed = new FeedClient(WS_URL);
   controller = new Controller({
     persist: MOCK ? 'memory' : 'config',
     writeConfig: (change) => editConfigFile(CONFIG_PATH, change),
     log,
   });
-  displaysApi._attach(controller, { port: PORT, httpUrl: HTTP_URL, wsUrl: WS_URL, mock: MOCK });
-  // A view window that opens full screen would cover an open settings window.
-  windows = new WindowManager({ baseUrl: HTTP_URL, log, onShown: () => settings && settings.raise() });
+  // The glow (overlay) follows the same list as the lyric windows: empty unless full screen.
+  displaysApi._attach({ getEnabledDisplays: enabledForWindows }, { port: PORT, httpUrl: HTTP_URL, wsUrl: WS_URL, mock: MOCK });
+  windows = new WindowManager({
+    baseUrl: HTTP_URL,
+    log,
+    // A view window that opens full screen would cover an open settings window.
+    onShown: () => settings && settings.raise(),
+    onExitRequest: (why) => {
+      log(`leaving full screen (${why === 'close' ? 'Alt+F4' : 'Esc'})`);
+      actions.stopFullScreen();
+    },
+  });
+  home = new HomeWindow({
+    feed,
+    icon: createTrayIcon(nativeImage),
+    httpOrigin: HTTP_ORIGIN,
+    log,
+    onAction: (action) => {
+      if (action === 'toggleFullScreen') return actions.toggleFullScreen();
+      if (action === 'openSettings') return actions.openSettings();
+      if (action === 'quit') return actions.quit();
+      return undefined;
+    },
+    onClose: onHomeClose,
+  });
+  settings = new SettingsWindow({
+    feed,
+    controller,
+    windows,
+    httpOrigin: HTTP_ORIGIN,
+    mock: MOCK,
+    icon: createTrayIcon(nativeImage),
+    log,
+    prefs,
+    onPrefsChanged: () => pushApp(),
+  });
 
   controller.on('change', (layout) => {
     if (shuttingDown) return;
-    windows.reconcile(controller.getEnabledDisplays());
+    windows.reconcile(enabledForWindows());
     displaysApi._notify();
+    if (notice && controller.getEnabledDisplays().length) notice = null;
     updateTray(layout);
+    pushApp();
   });
+
+  listenToViews();
+  home.start();
+  settings.start(); // before feed.start(), so it sees the first messages
+  registerHotkeys();
+  createTray();
+  pushApp();
+  if (mode.showHome) showHome();
+
+  await backend.start();
+  if (shuttingDown) return;
 
   refreshDisplays();
   let pending = null;
@@ -107,9 +194,9 @@ async function start() {
   screen.on('display-metrics-changed', onDisplays);
 
   let fallbackTimer = null;
-  feed = new FeedClient(WS_URL);
   feed.on('open', () => {
     log('feed connected');
+    setBackendState('running'); // 'starting' / 'restarting' until the feed is really up
     clearTimeout(fallbackTimer);
     fallbackTimer = setTimeout(() => {
       log('no monitors message from the feed; using default views');
@@ -119,22 +206,11 @@ async function start() {
   feed.on('close', () => log('feed disconnected; reconnecting'));
   feed.on('monitors', (msg) => {
     clearTimeout(fallbackTimer);
+    lastMonitorsMsg = msg;
     controller.setMonitors(msg);
+    pushApp(); // positions may change without the layout changing
   });
-  settings = new SettingsWindow({
-    feed,
-    controller,
-    windows,
-    httpOrigin: new URL(HTTP_URL).origin,
-    mock: MOCK,
-    icon: createTrayIcon(nativeImage),
-    log,
-  });
-  settings.start(); // before feed.start(), so it sees the first messages
   feed.start();
-
-  registerHotkeys();
-  createTray();
   overlay.start();
 
   const quitAfter = Number(process.env.AFTERGLOW_QUIT_AFTER_MS);
@@ -148,19 +224,28 @@ async function restartBackend() {
   if (shuttingDown) return;
   restarts += 1;
   if (restarts > MAX_RESTARTS) {
+    setBackendState('failed');
     fail(new Error(`The ${MOCK ? 'mock feed' : 'backend'} keeps stopping (restarted ${MAX_RESTARTS} times). See the log for details.`));
     return;
   }
+  setBackendState('restarting');
   log(`restarting backend (try ${restarts} of ${MAX_RESTARTS})`);
   await new Promise((r) => setTimeout(r, 2000));
   if (shuttingDown) return;
   try {
     await backend.start();
+    if (feed.connected) setBackendState('running'); // else when the feed reconnects
     setTimeout(() => (restarts = 0), 60000).unref();
   } catch (err) {
     log(`restart failed: ${err.message}`);
     restartBackend();
   }
+}
+
+function setBackendState(s) {
+  if (backendState === s) return;
+  backendState = s;
+  pushApp();
 }
 
 function refreshDisplays() {
@@ -179,9 +264,112 @@ function refreshDisplays() {
   controller.setDisplays(list);
 }
 
+// -- full screen and the home window ------------------------------------------------
+
+// The screens that get a lyric window (and a glow): none unless full screen.
+function enabledForWindows() {
+  return fullScreen && controller ? controller.getEnabledDisplays() : [];
+}
+
+function setFullScreen(action) {
+  if (shuttingDown || !controller) return;
+  const layout = controller.getLayout();
+  const t = appstate.fullScreenTransition({
+    current: fullScreen,
+    action,
+    enabledCount: controller.getEnabledDisplays().length,
+    layoutKnown: layout.source !== 'none',
+  });
+  notice = t.refused;
+  if (t.fullScreen !== fullScreen) {
+    fullScreen = t.fullScreen;
+    log(fullScreen ? 'full screen on' : 'full screen off');
+    if (fullScreen) windows.focusNextShown();
+    windows.reconcile(enabledForWindows());
+    displaysApi._notify();
+  }
+  if (t.showHome) showHome();
+  else if (home) home.hide();
+  updateTray(controller.getLayout());
+  pushApp();
+}
+
+function showHome() {
+  if (!home || shuttingDown) return;
+  home.show();
+  if (!prefs.get().intro_seen) prefs.set({ intro_seen: true }); // "How it works" closed from the next run on
+}
+
+// The home window's close button. Returns true to let it close for real.
+function onHomeClose() {
+  const p = prefs.get();
+  const a = appstate.closeHomeAction({ closeQuits: p.close_quits, noticeShown: p.close_notice_shown });
+  if (a.action === 'quit') {
+    app.quit();
+    return false; // shutdown destroys it
+  }
+  home.hide();
+  if (a.showNotice && tray && !tray.isDestroyed()) {
+    try {
+      tray.displayBalloon({
+        title: 'Afterglow is still running',
+        content: 'It stays in the tray. Click the tray icon to open it again, or right-click it to quit.',
+        iconType: 'info',
+      });
+    } catch (err) {
+      log(`tray notice failed: ${err.message}`);
+    }
+    prefs.set({ close_notice_shown: true });
+  }
+  return false;
+}
+
+// Everything the home window shows besides the feed's own messages.
+function pushApp() {
+  if (!home || !controller || !prefs) return;
+  home.setApp({
+    fullScreen,
+    backend: backendState,
+    screens: screensForHome(controller.getLayout(), lastMonitorsMsg),
+    hotkeys: appstate.hotkeyRows(failedHotkeys),
+    introOpen,
+    closeQuits: prefs.get().close_quits,
+    mock: MOCK,
+    port: PORT,
+    notice,
+  });
+}
+
+// IPC from the view pages (viewpreload.js): exit control, Esc, page ready.
+function listenToViews() {
+  const fromView = (ev) => {
+    if (!windows || windows.monitorIdFor(ev.sender) === null) return false;
+    return senderAllowed(ev.senderFrame && ev.senderFrame.url, { origins: [HTTP_ORIGIN] });
+  };
+  ipcMain.on(CHANNELS.exitFullScreen, (ev) => {
+    if (!fromView(ev)) return;
+    log('leaving full screen (exit control)');
+    actions.stopFullScreen();
+  });
+  ipcMain.on(CHANNELS.escape, (ev, arg) => {
+    if (!fromView(ev)) return;
+    const a = arg && typeof arg === 'object' ? arg : {};
+    if (appstate.escapeAction({ pageOpen: a.pageOpen === true, defaultPrevented: a.defaultPrevented === true }) === 'exit') {
+      log('leaving full screen (Esc)');
+      actions.stopFullScreen();
+    }
+  });
+  ipcMain.on(CHANNELS.viewReady, (ev) => {
+    if (fromView(ev)) windows.markViewReady(ev.sender);
+  });
+}
+
 // -- actions -------------------------------------------------------------------
 
 const actions = {
+  toggleFullScreen: () => setFullScreen('toggle'),
+  stopFullScreen: () => setFullScreen('stop'),
+  showHome: () => showHome(),
   toggleAll: () => controller && controller.toggleAll(),
   cycle: (n) => controller && controller.cycleView(n),
   setView: (n, view) => controller && controller.setView(n, view),
@@ -189,28 +377,37 @@ const actions = {
   quit: () => app.quit(),
 };
 
+const HOTKEY_ACTIONS = {
+  toggleFullScreen: actions.toggleFullScreen,
+  cycle1: () => actions.cycle(1),
+  cycle2: () => actions.cycle(2),
+  cycle3: () => actions.cycle(3),
+  toggleAll: actions.toggleAll,
+  openSettings: actions.openSettings,
+  quit: actions.quit,
+};
+
 function registerHotkeys() {
-  const keys = [
-    ['Ctrl+Alt+S', actions.openSettings],
-    ['Ctrl+Alt+A', actions.toggleAll],
-    ['Ctrl+Alt+1', () => actions.cycle(1)],
-    ['Ctrl+Alt+2', () => actions.cycle(2)],
-    ['Ctrl+Alt+3', () => actions.cycle(3)],
-    ['Ctrl+Alt+Q', actions.quit],
-  ];
-  for (const [accel, fn] of keys) {
+  failedHotkeys = [];
+  for (const { accel, action } of appstate.HOTKEYS) {
+    const fn = HOTKEY_ACTIONS[action];
     const ok = globalShortcut.register(accel, () => {
       log(`hotkey ${accel}`);
       Promise.resolve(fn()).catch((err) => log(`${accel} failed: ${err.message}`));
     });
-    if (!ok) log(`could not register ${accel} (another app is using it); use the tray menu instead`);
+    if (!ok) {
+      failedHotkeys.push(accel);
+      log(`could not register ${accel} (another app is using it); use the tray menu instead`);
+    }
   }
 }
 
 function createTray() {
   tray = new Tray(createTrayIcon(nativeImage));
   tray.setToolTip(MOCK ? `Afterglow (mock feed, port ${PORT})` : 'Afterglow');
-  tray.on('click', () => tray.popUpContextMenu());
+  // Click: the home window. Right-click: the menu (Windows shows it by itself).
+  tray.on('click', () => showHome());
+  tray.on('balloon-click', () => showHome());
   updateTray(controller.getLayout());
 }
 
@@ -219,6 +416,14 @@ function updateTray(layout) {
   const header = MOCK ? `Afterglow - mock feed :${PORT}` : `Afterglow - port ${PORT}`;
   const template = [
     { label: header, enabled: false },
+    { type: 'separator' },
+    { label: 'Open Afterglow', click: () => actions.showHome() },
+    {
+      label: fullScreen ? 'Stop full screen' : 'Start full screen',
+      accelerator: 'Ctrl+Alt+F',
+      registerAccelerator: false,
+      click: () => actions.toggleFullScreen(),
+    },
     { type: 'separator' },
     {
       label: 'All monitors on',
@@ -265,6 +470,7 @@ async function shutdown() {
   log('quitting');
   globalShortcut.unregisterAll();
   if (settings) settings.stop();
+  if (home) home.stop();
   if (feed) feed.stop();
   overlay.stop();
   if (windows) windows.closeAll();

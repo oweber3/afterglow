@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import io
 import json
 import math
@@ -48,6 +49,8 @@ HEARTBEAT_MS = 2000
 MAX_OFFSET_MS = 10000
 STATUS_MIN_INTERVAL_MS = 1000
 VERSION = "mock"
+MOCK_SOURCE_APP = "Mock Feed"  # status/track source_app until /mock/control sets another
+MAX_DISCONNECT_MS = 120_000  # /mock/control disconnect_ms upper bound
 VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "album_art", "off")
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat control's cycle
@@ -326,6 +329,12 @@ class State:
         self.all_monitors_enabled = True
         self.monitors = [dict(m) for m in MONITORS]
         self.motion = motion  # tracks carry `motion` (the test videos must exist)
+        # Connection states for the desktop app's home window (status fields;
+        # see mock/README.md). The player's app id, as SMTC would report it.
+        self.source_app = MOCK_SOURCE_APP
+        self.apple_music_open: bool | None = None
+        self.apple_music_installed: bool | None = None
+        self.offline_until = 0.0  # time.monotonic(): refuse WebSocket clients until then
         self.dirty: set[str] = set()
         self.set_position(position_ms)
         # Why the next playback message goes out ("" = heartbeat or track change).
@@ -477,7 +486,7 @@ class State:
         track = {
             "id": s["id"], "title": s["title"], "artist": s["artist"], "album": s["album"],
             "duration_ms": s["duration_ms"], "art_url": f"/art/{s['id']}.jpg",
-            "color": s["color"], "palette": list(s["palette"]), "source_app": "Mock Feed"}
+            "color": s["color"], "palette": list(s["palette"]), "source_app": self.source_app}
         if self.motion:
             track["motion"] = {v: f"/motion/{f}" for v, (f, _, _) in MOTION_FILES.items()}
         return {"v": 1, "type": "track", "track": track}
@@ -521,10 +530,12 @@ class State:
 
     def status_msg(self) -> dict[str, Any]:
         s = self.spec
-        return {"v": 1, "type": "status", "source_app": "Mock Feed" if s else None,
+        return {"v": 1, "type": "status", "source_app": self.source_app if s else None,
                 "track_title": s["title"] if s else None, "track_artist": s["artist"] if s else None,
                 "lyrics_status": self.effective_status(), "audio": "on", "version": VERSION,
-                "connected": True}
+                "connected": True, "playing": self.is_playing,
+                "apple_music_open": self.apple_music_open,
+                "apple_music_installed": self.apple_music_installed}
 
     def snapshot(self) -> list[dict[str, Any]]:
         """What every client gets on connect, in the order the README promises."""
@@ -537,7 +548,9 @@ class State:
             "playing": self.is_playing, "lyrics_status": self.lyrics_status,
             "lyrics_offset_ms": self.offset_ms, "reduced_motion": self.reduced_motion,
             "controls": dict(self.controls), "shuffle": self.shuffle, "repeat": self.repeat,
-            "motion": self.motion,
+            "motion": self.motion, "source_app": self.source_app,
+            "apple_music_open": self.apple_music_open,
+            "apple_music_installed": self.apple_music_installed,
             **self.glow, **self.bubbles, **self.look,
             "tracks": [{"index": i, "id": t["id"], "title": t["title"],
                         "duration_ms": t["duration_ms"], "word_synced": word_synced(t)}
@@ -673,6 +686,21 @@ def parse_control(body: Any) -> tuple[dict[str, Any] | None, str | None]:
             if not ok:
                 return None, f"{key} is not a valid value"
             out[key] = v
+    if "source_app" in body:
+        v = body["source_app"]
+        if not isinstance(v, str) or not v.strip() or len(v) > 200:
+            return None, "source_app must be a non-empty string (an app id, e.g. Spotify.exe)"
+        out["source_app"] = v
+    for key in ("apple_music_open", "apple_music_installed"):
+        if key in body:
+            if body[key] is not None and not isinstance(body[key], bool):
+                return None, f"{key} must be true, false or null"
+            out[key] = body[key]
+    if "disconnect_ms" in body:
+        v = body["disconnect_ms"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= MAX_DISCONNECT_MS:
+            return None, f"disconnect_ms must be a number 0..{MAX_DISCONNECT_MS}"
+        out["disconnect_ms"] = int(v)
     if "controls" in body:
         c = body["controls"]
         if not isinstance(c, dict) or any(k not in CONTROL_ACTIONS or not isinstance(v, bool)
@@ -765,11 +793,29 @@ def create_app(state: State) -> FastAPI:
                     return JSONResponse({"error": why}, status_code=400)
             state.motion = changes["motion"]
             state.dirty.add("track")  # the same track again, with or without `motion`
+        if "source_app" in changes and changes["source_app"] != state.source_app:
+            state.source_app = changes["source_app"]
+            if state.spec is not None:
+                state.dirty.add("track")  # as the backend: the track now comes from another player
+        for key in ("apple_music_open", "apple_music_installed"):
+            if key in changes:
+                setattr(state, key, changes[key])  # goes out with the next `status`
         await hub.flush()  # messages are out before the reply
+        if "disconnect_ms" in changes:
+            # Like a backend that stopped: drop every client and refuse new ones for a while.
+            state.offline_until = time.monotonic() + changes["disconnect_ms"] / 1000
+            clients = list(hub.clients)
+            hub.clients.clear()
+            for ws in clients:
+                with contextlib.suppress(Exception):
+                    await ws.close(code=1012)
         return JSONResponse(state.as_json())
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
+        if time.monotonic() < state.offline_until:
+            await ws.close(code=1013)  # refused before accepting: the client sees a failed connect
+            return
         await ws.accept()
         try:
             for msg in state.snapshot():

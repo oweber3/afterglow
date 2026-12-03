@@ -7,7 +7,8 @@ const path = require('node:path');
 const { BrowserWindow } = require('electron');
 const { viewUrl } = require('./views');
 
-// Gives view pages window.afterglow (openSettings, cycleView, isDesktopApp).
+// Gives view pages window.afterglow (openSettings, cycleView, exitFullScreen,
+// isDesktopApp), Esc to leave full screen and the "Exit full screen" control.
 const PRELOAD = path.join(__dirname, '..', 'viewpreload.js');
 
 const RETRY_MS = 2000;
@@ -19,12 +20,33 @@ function sameBounds(a, b) {
 class WindowManager {
   // onShown(): called after a window is shown or moved (it is then on top of
   // other windows; main.js puts the settings window back in front).
-  constructor({ baseUrl, log = console.log, onShown = () => {} }) {
+  // onExitRequest(reason): Alt+F4 on a lyric window, or Esc on one whose page
+  // never loaded (so the view preload can't handle it): leave full screen.
+  constructor({ baseUrl, log = console.log, onShown = () => {}, onExitRequest = () => {} }) {
     this.baseUrl = baseUrl;
     this.onShown = onShown;
+    this.onExitRequest = onExitRequest;
     this.origin = new URL(baseUrl).origin;
     this.log = log;
-    this.wins = new Map(); // monitor id -> {win, url, bounds}
+    this.wins = new Map(); // monitor id -> {win, url, bounds, ready}
+    this.focusPending = false;
+  }
+
+  // The next window that appears (the primary display's, if it is among
+  // them) gets keyboard focus, so Esc works at once. Used when the user
+  // starts full screen; at sign-in and on display changes windows open
+  // without taking focus.
+  focusNextShown() {
+    this.focusPending = true;
+    const t = setTimeout(() => (this.focusPending = false), 5000);
+    if (t.unref) t.unref();
+  }
+
+  // The view preload runs on this window's page (it handles Esc itself).
+  markViewReady(webContents) {
+    for (const e of this.wins.values()) {
+      if (!e.win.isDestroyed() && e.win.webContents === webContents) e.ready = true;
+    }
   }
 
   // wanted: [{monitorId, name, bounds, view}] (Controller.getEnabledDisplays()).
@@ -84,13 +106,24 @@ class WindowManager {
         preload: PRELOAD,
       },
     });
-    const entry = { win, url, bounds };
+    const entry = { win, url, bounds, ready: false, primary: isPrimary(w.display) };
     this.wins.set(w.monitorId, entry);
 
     const wc = win.webContents;
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
     wc.on('will-navigate', (ev, target) => {
       if (safeOrigin(target) !== this.origin) ev.preventDefault();
+    });
+    wc.on('did-start-navigation', (details) => {
+      if (details && details.isMainFrame && !details.isSameDocument) entry.ready = false;
+    });
+    // Esc while the page isn't running (failed to load, backend restarting):
+    // the view preload can't take it, so leave full screen from here.
+    wc.on('before-input-event', (_ev, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape' && !entry.ready
+          && !input.alt && !input.control && !input.shift && !input.meta) {
+        this.onExitRequest('escape');
+      }
     });
     wc.on('did-fail-load', (_ev, code, desc, failedUrl, isMainFrame) => {
       if (!isMainFrame || code === -3) return; // -3: aborted by a newer load
@@ -108,13 +141,24 @@ class WindowManager {
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       this.place(win, entry.bounds);
-      win.showInactive(); // don't steal focus from what you're doing
+      // Focus goes to the primary display's window, or the first one if none is there.
+      const primaryHasOne = [...this.wins.values()].some((e) => e.primary);
+      if (this.focusPending && (entry.primary || !primaryHasOne)) {
+        // The user just asked for full screen: take focus so Esc works at once.
+        this.focusPending = false;
+        win.show();
+        win.focus();
+      } else {
+        win.showInactive(); // don't steal focus from what you're doing
+      }
       this.onShown();
     });
-    // Alt+F4 would leave a screen empty until the next change: screens are
-    // turned off with the hotkeys or the tray instead. We remove windows with
-    // destroy(), which skips this event.
-    win.on('close', (ev) => ev.preventDefault());
+    // Alt+F4 would leave a screen empty: it leaves full screen instead (back
+    // to the home window). We remove windows with destroy(), which skips this event.
+    win.on('close', (ev) => {
+      ev.preventDefault();
+      this.onExitRequest('close');
+    });
     win.on('closed', () => {
       if (this.wins.get(w.monitorId) === entry) this.wins.delete(w.monitorId);
     });
@@ -146,6 +190,15 @@ class WindowManager {
 
   get count() {
     return this.wins.size;
+  }
+}
+
+function isPrimary(display) {
+  try {
+    const { screen } = require('electron');
+    return Boolean(display && display.id === screen.getPrimaryDisplay().id);
+  } catch {
+    return false;
   }
 }
 

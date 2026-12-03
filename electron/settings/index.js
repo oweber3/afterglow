@@ -22,7 +22,10 @@ const SIZE = { width: 920, height: 820 }; // taller than before so every section
 class SettingsWindow {
   // feed: FeedClient, controller: Controller, windows: WindowManager (view
   // windows), httpOrigin: the backend's origin (view pages), icon: nativeImage.
-  constructor({ feed, controller, windows, httpOrigin, mock = false, icon = null, log = () => {} }) {
+  // prefs: PrefsStore (lib/appprefs.js), the app's own settings ("Start in
+  // full screen", what closing the home window does); onPrefsChanged(prefs)
+  // after the page changed one.
+  constructor({ feed, controller, windows, httpOrigin, mock = false, icon = null, log = () => {}, prefs = null, onPrefsChanged = () => {} }) {
     this.feed = feed;
     this.controller = controller;
     this.windows = windows;
@@ -30,6 +33,8 @@ class SettingsWindow {
     this.mock = mock;
     this.icon = icon;
     this.log = log;
+    this.prefs = prefs;
+    this.onPrefsChanged = onPrefsChanged;
     this.win = null;
     this.pageReady = false;
     this.last = { settings: null, monitors: null, status: null, track: null };
@@ -85,8 +90,18 @@ class SettingsWindow {
         connected: this.feed.connected,
         loginItem: this.loginItemState(),
         mock: this.mock,
+        appPrefs: this.prefs ? this.prefs.get() : null,
       }));
     });
+    ipcMain.handle(CHANNELS.appPrefs, async (ev, patch) => {
+      if (!this.prefs) return null;
+      if (!fromPage(ev)) return this.prefs.get();
+      const ok = await this.prefs.set(patch);
+      const prefs = this.prefs.get();
+      if (ok) this.onPrefsChanged(prefs);
+      return { ...prefs, saved: ok };
+    });
+    this.offs.push(() => ipcMain.removeHandler(CHANNELS.appPrefs));
     on(CHANNELS.set, (ev, patch) => {
       if (fromPage(ev)) this.apply(patch);
     });
@@ -230,6 +245,14 @@ class SettingsWindow {
     let openAtLogin = false;
     try {
       openAtLogin = Boolean(this.app.getLoginItemSettings({ path: spec.path, args: spec.args }).openAtLogin);
+      if (!openAtLogin && spec.legacyArgs && this.app.getLoginItemSettings({ path: spec.path, args: spec.legacyArgs }).openAtLogin) {
+        // Registered by an earlier version (without --launched-at-login):
+        // still on; switch it to the new command line so it starts in the tray.
+        this.app.setLoginItemSettings({ openAtLogin: false, path: spec.path, args: spec.legacyArgs });
+        this.app.setLoginItemSettings({ openAtLogin: true, path: spec.path, args: spec.args });
+        this.log('launch at startup: updated to start quietly in the tray');
+        openAtLogin = true;
+      }
     } catch (err) {
       this.log(`could not read the startup setting: ${err.message}`);
     }
@@ -240,6 +263,7 @@ class SettingsWindow {
     const spec = this.loginSpec();
     if (spec.supported) {
       try {
+        if (!openAtLogin && spec.legacyArgs) this.app.setLoginItemSettings({ openAtLogin: false, path: spec.path, args: spec.legacyArgs });
         this.app.setLoginItemSettings({ openAtLogin, path: spec.path, args: spec.args });
         this.log(`launch at startup ${openAtLogin ? 'on' : 'off'}`);
       } catch (err) {

@@ -3,18 +3,28 @@
 // names and message shapes, window placement, the startup (login item)
 // command line, and the monitors list the window shows.
 
-// IPC channels. The preload scripts (settings/preload.js, viewpreload.js)
-// repeat these strings because sandboxed preloads can't require local files;
-// test/settings.test.js checks they match.
+const { LOGIN_ARG } = require('./appstate');
+
+// IPC channels. The preload scripts (settings/preload.js, viewpreload.js,
+// home/preload.js) repeat these strings because sandboxed preloads can't
+// require local files; test/settings.test.js checks they match.
 const CHANNELS = Object.freeze({
   // settings page <-> main
   ready: 'settings:ready',         // page -> main: send me a snapshot
   msg: 'settings:msg',             // main -> page: a message (see shapes below)
   set: 'settings:set',             // page -> main: a set_settings patch
   loginItem: 'settings:login-item', // page -> main (invoke): {openAtLogin} -> login item state
+  appPrefs: 'settings:app-prefs',   // page -> main (invoke): prefs patch -> prefs (lib/appprefs.js)
   // view pages -> main
   openSettings: 'afterglow:open-settings',
   cycleView: 'afterglow:cycle-view',
+  exitFullScreen: 'afterglow:exit-full-screen', // the exit control, or window.afterglow.exitFullScreen()
+  escape: 'afterglow:escape',                   // Esc on a view: {pageOpen, defaultPrevented}
+  viewReady: 'afterglow:view-ready',            // the view preload runs on a loaded page
+  // home page <-> main
+  homeReady: 'home:ready',   // page -> main: send me a snapshot
+  homeMsg: 'home:msg',       // main -> page: a message (see home/index.js)
+  homeAction: 'home:action', // page -> main: {action} (see home/index.js)
 });
 
 // Feed message types forwarded to the settings page as they are.
@@ -25,8 +35,9 @@ const FORWARD_TYPES = ['settings', 'monitors', 'status', 'track'];
 //   { type: 'settings' | 'monitors' | 'status' | 'track', ... }  (feed messages)
 //   { type: 'connection', connected }
 //   { type: 'login_item', ...loginItem }
-function snapshotMessage({ settings = null, monitors = null, status = null, track = null, connected = false, loginItem = null, mock = false } = {}) {
-  return { type: 'snapshot', settings, monitors, status, track, connected: Boolean(connected), loginItem, mock: Boolean(mock) };
+//   { type: 'app_prefs', prefs }  (lib/appprefs.js)
+function snapshotMessage({ settings = null, monitors = null, status = null, track = null, connected = false, loginItem = null, mock = false, appPrefs = null } = {}) {
+  return { type: 'snapshot', settings, monitors, status, track, connected: Boolean(connected), loginItem, mock: Boolean(mock), appPrefs };
 }
 
 function connectionMessage(connected) {
@@ -83,19 +94,22 @@ function centredBounds(workArea, { width = 920, height = 680 } = {}) {
   };
 }
 
-// What "launch at Windows startup" registers. Packaged: the app's own exe, no
-// arguments. Development: electron.exe plus this app's folder (that is what
-// `npm start` runs). Never the mock flag.
-// Returns { supported, path, args, note }.
+// What "launch at Windows startup" registers. Packaged: the app's own exe.
+// Development: electron.exe plus this app's folder (that is what `npm start`
+// runs). Both add --launched-at-login so the app starts quietly in the tray.
+// Never the mock flag. legacyArgs: what earlier versions registered (no
+// flag), so an existing entry is still recognised and replaced.
+// Returns { supported, path, args, legacyArgs, note }.
 function loginItemSpec({ platform, isPackaged, execPath, appPath, mock }) {
-  if (platform !== 'win32') return { supported: false, path: null, args: [], note: 'Only on Windows.' };
-  if (mock) return { supported: false, path: null, args: [], note: 'Not available with the mock feed.' };
-  if (isPackaged) return { supported: true, path: execPath, args: [], note: null };
+  if (platform !== 'win32') return { supported: false, path: null, args: [], legacyArgs: null, note: 'Only on Windows.' };
+  if (mock) return { supported: false, path: null, args: [], legacyArgs: null, note: 'Not available with the mock feed.' };
+  if (isPackaged) return { supported: true, path: execPath, args: [LOGIN_ARG], legacyArgs: [], note: 'Starts quietly in the tray.' };
   return {
     supported: true,
     path: execPath,
-    args: [appPath],
-    note: 'Development copy: starts Electron with this folder.',
+    args: [appPath, LOGIN_ARG],
+    legacyArgs: [appPath],
+    note: 'Starts quietly in the tray. Development copy: starts Electron with this folder.',
   };
 }
 

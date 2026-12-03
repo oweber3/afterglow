@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -19,6 +20,10 @@ from .protocol import CONTROL_ACTIONS
 log = logging.getLogger(__name__)
 
 APPLE_MUSIC_MARKER = "applemusic"
+# Apple Music for Windows is a Store app; Windows keeps a per-user data folder
+# for every installed Store app under %LOCALAPPDATA%\Packages, named after its
+# package family ("AppleInc.AppleMusicWin_<publisher hash>").
+APPLE_MUSIC_PACKAGE_PREFIX = "appleinc.applemusicwin_"
 MAX_ART_BYTES = 20 * 1024 * 1024
 
 # Windows.Media.MediaPlaybackAutoRepeatMode values. Plain ints work, so the
@@ -110,10 +115,31 @@ def _epoch_ms(dt: Any, now: int) -> int | None:
     return ms
 
 
+def apple_music_installed(local_appdata: str | None = None) -> bool | None:
+    """Is Apple Music for Windows installed for this user? None = can't tell.
+
+    Read-only and cheap: looks for the app's package data folder in the
+    Packages folder of %LOCALAPPDATA% (no admin rights, no account, no WinRT
+    call). Best effort: a reset or removed app may leave the folder behind.
+    """
+    base = local_appdata if local_appdata is not None else os.environ.get("LOCALAPPDATA")
+    if not base:
+        return None
+    try:
+        with os.scandir(os.path.join(base, "Packages")) as it:
+            return any(e.name.lower().startswith(APPLE_MUSIC_PACKAGE_PREFIX) and e.is_dir() for e in it)
+    except OSError:
+        return None
+
+
+def is_apple_music(app_id: str | None) -> bool:
+    return APPLE_MUSIC_MARKER in (app_id or "").lower()
+
+
 def pick_session(mgr: Any) -> Session | None:
     """The session Afterglow follows: Apple Music if it has one, else Windows' current."""
     for s in list(mgr.get_sessions()):
-        if APPLE_MUSIC_MARKER in (s.source_app_user_model_id or "").lower():
+        if is_apple_music(s.source_app_user_model_id):
             return s
     return mgr.get_current_session()
 
@@ -124,6 +150,10 @@ class MediaReader:
         # For players that don't timestamp their reports: when the reported
         # position last changed.
         self._pos_seen: tuple[str, str, str, str, int, int] | None = None
+        # Did Apple Music have a media session at the last read()? None until
+        # the first read. (Apple Music registers one while it is open with a
+        # song loaded, playing or paused.)
+        self.apple_music_open: bool | None = None
 
     async def start(self) -> None:
         self._mgr = await SessionManager.request_async()
@@ -136,6 +166,7 @@ class MediaReader:
         if self._mgr is None:
             await self.start()
         session = self._pick_session()
+        self.apple_music_open = session is not None and is_apple_music(session.source_app_user_model_id)
         if session is None:
             return None
         now = int(time.time() * 1000)

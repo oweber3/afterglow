@@ -12,7 +12,7 @@ import {
 const bridge = window.afterglowSettings;
 const $ = (id) => document.getElementById(id);
 
-const server = { settings: null, monitors: null, status: null, track: null, connected: false, loginItem: null };
+const server = { settings: null, monitors: null, status: null, track: null, connected: false, loginItem: null, appPrefs: null };
 const pending = new PendingEdits({ timeoutMs: 3000 });
 const lastViews = new Map(); // monitor id -> last view other than "off"
 let selectedId = null;
@@ -87,6 +87,7 @@ bridge.onMessage((msg) => {
       Object.assign(server, {
         settings: msg.settings, monitors: msg.monitors, status: msg.status,
         track: msg.track, connected: msg.connected, loginItem: msg.loginItem,
+        appPrefs: msg.appPrefs || null,
       });
       break;
     case "settings": server.settings = msg; break;
@@ -176,6 +177,9 @@ function render() {
   setChecked($("startup"), li.openAtLogin, !li.supported);
   $("startup").closest("label").classList.toggle("disabled", !li.supported);
   $("startup-note").textContent = li.note || "Starts Afterglow when you sign in to Windows";
+  const ap = server.appPrefs;
+  setChecked($("start-full-screen"), ap && ap.start_full_screen, !ap);
+  setChecked($("close-quits"), ap && ap.close_quits, !ap);
 
   renderStatus();
 }
@@ -366,6 +370,21 @@ $("startup").addEventListener("change", async (e) => {
   }
   render();
 });
+
+// The app's own settings: kept by the main process (config.json "desktop_app"), not the backend.
+async function setAppPref(key, value) {
+  showSaved("saving");
+  try {
+    const res = await bridge.setAppPrefs({ [key]: value });
+    if (res) server.appPrefs = res;
+    showSaved(res && res.saved && res[key] === value ? "ok" : "err");
+  } catch {
+    showSaved("err");
+  }
+  render();
+}
+$("start-full-screen").addEventListener("change", (e) => setAppPref("start_full_screen", e.target.checked));
+$("close-quits").addEventListener("change", (e) => setAppPref("close_quits", e.target.checked));
 
 render();
 bridge.ready();

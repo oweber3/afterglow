@@ -19,24 +19,38 @@ const loadModel = () => import(pathToFileURL(path.join(ROOT, 'settings', 'render
 
 test('preload scripts use the same channel names as the main process', () => {
   const settingsPreload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
-  for (const ch of [CHANNELS.ready, CHANNELS.msg, CHANNELS.set, CHANNELS.loginItem]) {
+  for (const ch of [CHANNELS.ready, CHANNELS.msg, CHANNELS.set, CHANNELS.loginItem, CHANNELS.appPrefs]) {
     assert.ok(settingsPreload.includes(`'${ch}'`), `settings/preload.js uses ${ch}`);
   }
   const viewPreload = fs.readFileSync(path.join(ROOT, 'viewpreload.js'), 'utf8');
-  for (const ch of [CHANNELS.openSettings, CHANNELS.cycleView]) {
+  for (const ch of [CHANNELS.openSettings, CHANNELS.cycleView, CHANNELS.exitFullScreen, CHANNELS.escape, CHANNELS.viewReady]) {
     assert.ok(viewPreload.includes(`'${ch}'`), `viewpreload.js uses ${ch}`);
+  }
+  const homePreload = fs.readFileSync(path.join(ROOT, 'home', 'preload.js'), 'utf8');
+  for (const ch of [CHANNELS.homeReady, CHANNELS.homeMsg, CHANNELS.homeAction]) {
+    assert.ok(homePreload.includes(`'${ch}'`), `home/preload.js uses ${ch}`);
   }
 });
 
-test('view preload exposes only openSettings, cycleView and isDesktopApp', () => {
+// The object passed to exposeInMainWorld(name, {...}): its top-level keys.
+function exposedKeys(src, name) {
+  const start = src.indexOf(`exposeInMainWorld('${name}', {`);
+  assert.ok(start >= 0);
+  const body = src.slice(start, src.indexOf('\n});', start));
+  return [...body.matchAll(/^ {2}(\w+)[(:]/gm)].map((m) => m[1]).sort();
+}
+
+test('view preload exposes only openSettings, cycleView, exitFullScreen and isDesktopApp', () => {
   const src = fs.readFileSync(path.join(ROOT, 'viewpreload.js'), 'utf8');
-  const exposed = [];
-  const calls = src.match(/exposeInMainWorld\(/g) || [];
-  assert.equal(calls.length, 1);
-  // Collect the object's top-level keys.
-  const body = src.slice(src.indexOf("exposeInMainWorld('afterglow', {") + 33);
-  for (const m of body.matchAll(/^ {2}(\w+)[(:]/gm)) exposed.push(m[1]);
-  assert.deepEqual(exposed.sort(), ['cycleView', 'isDesktopApp', 'openSettings']);
+  assert.equal((src.match(/exposeInMainWorld\(/g) || []).length, 1);
+  assert.deepEqual(exposedKeys(src, 'afterglow'), ['cycleView', 'exitFullScreen', 'isDesktopApp', 'openSettings']);
+  assert.ok(!/require\((?!'electron')/.test(src), 'requires nothing but electron');
+});
+
+test('home preload exposes only onMessage, ready and action', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'home', 'preload.js'), 'utf8');
+  assert.equal((src.match(/exposeInMainWorld\(/g) || []).length, 1);
+  assert.deepEqual(exposedKeys(src, 'afterglowHome'), ['action', 'onMessage', 'ready']);
   assert.ok(!/require\((?!'electron')/.test(src), 'requires nothing but electron');
 });
 
@@ -44,7 +58,8 @@ test('message shapes', async () => {
   const { sanitizePatch } = await loadModel();
   assert.deepEqual(connectionMessage(1), { type: 'connection', connected: true });
   const snap = snapshotMessage({ settings: { type: 'settings' }, connected: true, loginItem: { supported: false } });
-  assert.deepEqual(Object.keys(snap).sort(), ['connected', 'loginItem', 'mock', 'monitors', 'settings', 'status', 'track', 'type']);
+  assert.deepEqual(Object.keys(snap).sort(), ['appPrefs', 'connected', 'loginItem', 'mock', 'monitors', 'settings', 'status', 'track', 'type']);
+  assert.equal(snap.appPrefs, null);
   assert.equal(snap.type, 'snapshot');
   assert.equal(snap.monitors, null);
   assert.deepEqual(FORWARD_TYPES, ['settings', 'monitors', 'status', 'track']);
@@ -121,10 +136,15 @@ test('centredBounds centres on the work area and never exceeds it', () => {
 
 test('loginItemSpec: packaged, development, mock, other platforms', () => {
   const base = { platform: 'win32', execPath: 'C:\\x\\electron.exe', appPath: 'C:\\repo\\electron' };
-  assert.deepEqual(loginItemSpec({ ...base, isPackaged: true, mock: false }), { supported: true, path: 'C:\\x\\electron.exe', args: [], note: null });
+  const packaged = loginItemSpec({ ...base, isPackaged: true, mock: false });
+  assert.equal(packaged.supported, true);
+  assert.equal(packaged.path, 'C:\\x\\electron.exe');
+  assert.deepEqual(packaged.args, ['--launched-at-login'], 'starts quietly in the tray');
+  assert.deepEqual(packaged.legacyArgs, [], 'what earlier versions registered');
   const dev = loginItemSpec({ ...base, isPackaged: false, mock: false });
   assert.equal(dev.supported, true);
-  assert.deepEqual(dev.args, ['C:\\repo\\electron']);
+  assert.deepEqual(dev.args, ['C:\\repo\\electron', '--launched-at-login']);
+  assert.deepEqual(dev.legacyArgs, ['C:\\repo\\electron']);
   assert.ok(!dev.args.includes('--mock'));
   assert.match(dev.note, /Development/);
   assert.equal(loginItemSpec({ ...base, isPackaged: false, mock: true }).supported, false);

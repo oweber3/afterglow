@@ -365,11 +365,13 @@ def test_status_on_connect_and_throttled(tmp_path):
 
     async def go():
         engine, sent = make(tmp_path, FakeFetcher())
+        engine.check_apple_music_installed = lambda: None
         first = engine.snapshot()
         assert [m["type"] for m in first][-1] == "status"
         assert first[-1] == {"v": 1, "type": "status", "source_app": None, "track_title": None,
                              "track_artist": None, "lyrics_status": "not_found", "audio": "on",
-                             "version": __version__, "connected": True}
+                             "version": __version__, "connected": True, "playing": False,
+                             "apple_music_open": None, "apple_music_installed": None}
         t = 10_000_000
         await engine.maybe_send_status(t)
         assert [m["type"] for m in sent] == ["status"]
@@ -383,6 +385,7 @@ def test_status_on_connect_and_throttled(tmp_path):
         st = [m for m in sent if m["type"] == "status"]
         assert st[-1]["track_title"] == "Paper Lanterns" and st[-1]["track_artist"] == "Made Up Band"
         assert st[-1]["lyrics_status"] == "loading" and st[-1]["source_app"] == "app"
+        assert st[-1]["playing"] is True
 
         engine.config.data["audio_enabled"] = False  # changes within a second wait...
         await engine.maybe_send_status(t + 2500)
@@ -952,3 +955,52 @@ def test_look_options_set_rejected_and_hot_reloaded(tmp_path):
         assert (s["lyrics_text_scale"], s["accent_color"], s["bubbles_place_card"]) == (0.9, "#00ff00", True)
 
     run(go())
+
+
+def test_status_reports_apple_music_open_installed_and_paused(tmp_path, monkeypatch):
+    import afterglow.engine as engine_mod
+
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher())
+        calls = []
+
+        def installed():
+            calls.append(1)
+            return True
+
+        engine.check_apple_music_installed = installed
+        engine.reader.apple_music_open = False  # another player, or none
+        st = engine._status_msg()
+        assert st["apple_music_open"] is False and st["apple_music_installed"] is True
+        assert st["playing"] is False  # nothing playing
+        engine.reader.apple_music_open = True
+        engine.reader.snap = snap(playing=False)
+        await engine.poll_media()
+        st = engine._status_msg()
+        assert st["apple_music_open"] is True and st["playing"] is False
+        assert st["track_title"] == "Paper Lanterns"
+        # The install check is a folder listing: done once a minute, not on every poll.
+        for _ in range(5):
+            engine._status_msg()
+        assert len(calls) == 1
+        monkeypatch.setattr(engine_mod, "now_ms", lambda: now_ms() + engine_mod.INSTALL_CHECK_INTERVAL_MS + 1)
+        engine._status_msg()
+        assert len(calls) == 2
+        # A failing check never breaks the status message.
+        engine.check_apple_music_installed = lambda: 1 / 0
+        engine._am_installed = None
+        assert engine._status_msg()["apple_music_installed"] is None
+        engine._cancel_lyrics()
+
+    run(go())
+
+
+def test_apple_music_installed_looks_for_the_package_folder(tmp_path):
+    from afterglow.smtc import apple_music_installed
+
+    assert apple_music_installed(str(tmp_path)) is None  # no Packages folder: can't tell
+    (tmp_path / "Packages" / "SomeOther.App_madeuphash").mkdir(parents=True)
+    assert apple_music_installed(str(tmp_path)) is False
+    (tmp_path / "Packages" / "AppleInc.AppleMusicWin_madeuphash").mkdir()
+    assert apple_music_installed(str(tmp_path)) is True
+    assert apple_music_installed("") is None
