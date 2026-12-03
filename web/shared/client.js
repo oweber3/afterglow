@@ -1,112 +1,209 @@
-// Afterglow WebSocket client (message format v1).
-// Keeps the latest track / playback / lyrics / settings in memory, reconnects
-// automatically, and answers "where are we in the song right now?".
+// Afterglow WebSocket client (message format v1). ES module, no dependencies.
+// Keeps the latest track / playback / lyrics / settings / audio / monitors
+// messages, reconnects with backoff, and answers "where are we in the song?".
 //
-//   import { AfterglowClient } from "./client.js";
-//   const ag = new AfterglowClient();          // ws://127.0.0.1:8765/ws
-//   ag.on("lyrics", () => ...);                // also: track, playback, settings, status, message
-//   ag.positionMs()        // live playback position
-//   ag.lyricsPositionMs()  // live position + lyrics_offset_ms (use this for lyric lookup)
+//   import { AfterglowClient } from "../../shared/client.js";
+//   const ag = new AfterglowClient();
+//   ag.onLyrics = (msg, ag) => ...;          // onTrack onPlayback onLyrics onSettings
+//   ag.on("audio", (msg) => ...);            //   onAudio onMonitors onStatus
+//   const pos = ag.livePositionMs();         // use this for lyric lookup
+//   ag.setOffset(ag.lyricsOffsetMs - 50);    // shared across all screens
+//
+// Event payloads are the full v1 message ({v, type, ...}); the latest message
+// of each type is also kept on the client: ag.track (the Track object or
+// null), ag.playback, ag.lyrics, ag.settings, ag.audio, ag.monitors (messages).
+// Unknown message types and unknown fields are ignored.
 
-export const DEFAULT_URL = "ws://127.0.0.1:8765/ws";
+export const FALLBACK_URL = "ws://127.0.0.1:8765/ws";
+export const DEFAULT_URL = FALLBACK_URL; // kept for older imports
+export const MAX_OFFSET_MS = 10000;
+
+const EVENTS = ["track", "playback", "lyrics", "settings", "audio", "monitors", "status"];
+
+// Where to connect. ?ws=<url> wins. When the page is served over http(s) use
+// the page's own host (ws:// or wss://), otherwise 127.0.0.1:8765. Safe in Node
+// (no window/location): pass `loc` ({protocol, host, search}) to simulate a page.
+export function resolveUrl(loc = typeof location !== "undefined" ? location : null) {
+  if (loc) {
+    try {
+      const q = new URLSearchParams(loc.search || "").get("ws");
+      if (q) return q;
+    } catch { /* ignore */ }
+    if (loc.protocol === "http:" || loc.protocol === "https:") {
+      return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}/ws`;
+    }
+  }
+  return FALLBACK_URL;
+}
+
+const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
 
 export class AfterglowClient {
-  constructor({ url = DEFAULT_URL, reconnectMinMs = 500, reconnectMaxMs = 5000 } = {}) {
-    this.url = url;
+  // options: url, topics (e.g. ["debug"]), reconnectMinMs, reconnectMaxMs,
+  //          autoConnect (default true), WebSocketImpl (for tests)
+  constructor({
+    url,
+    topics = [],
+    reconnectMinMs = 500,
+    reconnectMaxMs = 5000,
+    autoConnect = true,
+    WebSocketImpl,
+  } = {}) {
+    this.url = url || resolveUrl();
+    this.topics = topics;
     this.reconnectMinMs = reconnectMinMs;
     this.reconnectMaxMs = reconnectMaxMs;
-    this.track = null;      // Track object or null
+    this._WS = WebSocketImpl || (typeof WebSocket !== "undefined" ? WebSocket : null);
+
+    this.track = null;      // Track object or null (nothing playing)
     this.playback = null;   // {track_id, playing, position_ms, sampled_at_ms}
     this.lyrics = null;     // {track_id, status, lines, plain}
     this.settings = { lyrics_offset_ms: 0 };
-    this.monitors = null;
+    this.audio = null;      // {level, beat}
+    this.monitors = null;   // {all_enabled, monitors: [...]}
     this.connected = false;
-    this._handlers = {};
+
+    this.onTrack = null;
+    this.onPlayback = null;
+    this.onLyrics = null;
+    this.onSettings = null;
+    this.onAudio = null;
+    this.onMonitors = null;
+    this.onStatus = null;   // {connected: bool}
+
+    this._listeners = {};
     this._ws = null;
     this._retry = reconnectMinMs;
     this._timer = null;
     this._closed = false;
-    this.connect();
+    if (autoConnect) this.connect();
   }
 
+  // Subscribe to "track" | "playback" | "lyrics" | "settings" | "audio" |
+  // "monitors" | "status" | "message" (every message). Returns an unsubscribe fn.
   on(event, fn) {
-    (this._handlers[event] ||= new Set()).add(fn);
-    return () => this._handlers[event].delete(fn);
+    (this._listeners[event] ||= new Set()).add(fn);
+    return () => this._listeners[event].delete(fn);
   }
 
   _emit(event, data) {
-    for (const fn of this._handlers[event] || []) {
+    const direct = EVENTS.includes(event) ? this["on" + event[0].toUpperCase() + event.slice(1)] : null;
+    const fns = [];
+    if (typeof direct === "function") fns.push(direct);
+    if (this._listeners[event]) fns.push(...this._listeners[event]);
+    for (const fn of fns) {
       try { fn(data, this); } catch (e) { console.error(e); }
     }
   }
 
   connect() {
-    if (this._closed) return;
+    if (this._closed || !this._WS) return;
     clearTimeout(this._timer);
     let ws;
-    try { ws = new WebSocket(this.url); } catch (e) { return this._scheduleReconnect(); }
+    try { ws = new this._WS(this.url); } catch { return this._scheduleReconnect(); }
     this._ws = ws;
     ws.onopen = () => {
+      if (this._ws !== ws) return;
       this._retry = this.reconnectMinMs;
       this.connected = true;
+      if (this.topics.length) this.subscribe(this.topics);
       this._emit("status", { connected: true });
     };
     ws.onmessage = (ev) => {
+      if (this._ws !== ws) return;
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
-      this._handle(msg);
+      if (msg && typeof msg === "object") this._handle(msg);
     };
     ws.onclose = () => {
       if (this._ws !== ws) return;
+      this._ws = null;
+      const was = this.connected;
       this.connected = false;
-      this._emit("status", { connected: false });
+      if (was) this._emit("status", { connected: false });
       this._scheduleReconnect();
     };
-    ws.onerror = () => { try { ws.close(); } catch {} };
+    ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
   }
 
   _scheduleReconnect() {
     if (this._closed) return;
     clearTimeout(this._timer);
     this._timer = setTimeout(() => this.connect(), this._retry);
-    this._retry = Math.min(this._retry * 2, this.reconnectMaxMs);
+    this._retry = Math.min(this._retry * 2, this.reconnectMaxMs); // exponential backoff
   }
 
   close() {
     this._closed = true;
     clearTimeout(this._timer);
-    if (this._ws) this._ws.close();
+    const ws = this._ws;
+    this._ws = null;
+    if (ws) { try { ws.close(); } catch { /* ignore */ } }
+    if (this.connected) {
+      this.connected = false;
+      this._emit("status", { connected: false });
+    }
   }
 
   _handle(msg) {
-    // Unknown types / fields are ignored: format v1 only ever adds.
     switch (msg.type) {
-      case "track": this.track = msg.track; break;
+      case "track": this.track = msg.track || null; break;
       case "playback": this.playback = msg; break;
       case "lyrics": this.lyrics = msg; break;
       case "settings": this.settings = { ...this.settings, ...msg }; break;
+      case "audio": this.audio = msg; break;
       case "monitors": this.monitors = msg; break;
+      default: break; // unknown types: still offered to "message" listeners
     }
-    this._emit(msg.type, msg);
+    if (typeof msg.type === "string") this._emit(msg.type, msg);
     this._emit("message", msg);
   }
 
-  // Live playback position in ms (null if nothing has been received).
-  positionMs(now = Date.now()) {
-    const p = this.playback;
-    if (!p) return null;
-    return p.playing ? p.position_ms + (now - p.sampled_at_ms) : p.position_ms;
+  _send(obj) {
+    const ws = this._ws;
+    if (!ws || ws.readyState !== 1) return false;
+    ws.send(JSON.stringify({ v: 1, ...obj }));
+    return true;
+  }
+
+  // Ask for opt-in streams, e.g. ["debug"].
+  subscribe(topics) {
+    return this._send({ type: "subscribe", topics });
+  }
+
+  // Set the shared lyrics offset (ms, clamped to +-10000) for every screen.
+  // Positive shows lyrics earlier. The new value is applied locally at once and
+  // confirmed by the server's settings message.
+  setOffset(ms) {
+    const value = Math.round(clamp(Number(ms) || 0, -MAX_OFFSET_MS, MAX_OFFSET_MS));
+    if (this._send({ type: "set_offset", lyrics_offset_ms: value })) {
+      this.settings = { ...this.settings, lyrics_offset_ms: value };
+    }
+    return value;
   }
 
   get lyricsOffsetMs() { return this.settings.lyrics_offset_ms || 0; }
 
-  // Position to look lyrics up with: live position + lyrics_offset_ms.
-  lyricsPositionMs(now = Date.now()) {
-    const p = this.positionMs(now);
-    return p === null ? null : p + this.lyricsOffsetMs;
+  // Live playback position in ms: interpolated while playing, clamped to
+  // [0, duration] when the duration is known. No lyrics offset. 0 before the
+  // first playback message.
+  positionMs(now = Date.now()) {
+    const p = this.playback;
+    if (!p) return 0;
+    let pos = p.playing ? p.position_ms + (now - p.sampled_at_ms) : p.position_ms;
+    const dur = this.track && this.track.duration_ms;
+    if (dur) pos = Math.min(pos, dur);
+    return Math.max(pos, 0);
   }
 
-  // Synced lines, only if they belong to the track currently playing.
+  // Position to look lyrics up with: positionMs() + lyrics_offset_ms.
+  livePositionMs(now = Date.now()) {
+    return this.positionMs(now) + this.lyricsOffsetMs;
+  }
+
+  lyricsPositionMs(now = Date.now()) { return this.livePositionMs(now); }
+
+  // Synced lines, only if they belong to the track currently shown.
   get syncedLines() {
     const l = this.lyrics;
     if (!l || l.status !== "synced") return [];
