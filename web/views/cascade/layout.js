@@ -6,11 +6,12 @@ import {
   clamp01,
   EARLY_MS,
   ECHO_FADE_MS,
-  ECHO_LEAD_MS,
   FADE_MS,
   GAP_FADE_MS,
+  ROW_EXIT_STAGGER_MS,
   SINK_DAMPING,
   SINK_STIFFNESS,
+  smoothstep,
   spring,
 } from "./spring.js";
 
@@ -19,6 +20,8 @@ export const SPACE_EM = 0.26;
 export const ROW_PITCH_EM = 1.40;
 export const UNDERLINE_TOP_EM = 1.15;
 export const MAX_ROWS = 4;
+export const ECHO_SCALE = 0.55;
+export const ECHO_OPACITY = 0.22;
 
 // Group a line's word timings into real, unbreakable words: consecutive entries
 // with no whitespace between them in the line text (e.g. syllables, attached
@@ -50,6 +53,28 @@ function hexToRgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
+function rgbToHex(r, g, b) {
+  return (
+    "#" +
+    [r, g, b]
+      .map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+export function mixColor(hexA, hexB, t) {
+  const a = hexToRgb(hexA);
+  const b = hexToRgb(hexB);
+  if (!a) return hexB || "#ffffff";
+  if (!b) return hexA || "#ffffff";
+  const k = clamp01(t);
+  return rgbToHex(
+    a[0] + (b[0] - a[0]) * k,
+    a[1] + (b[1] - a[1]) * k,
+    a[2] + (b[2] - a[2]) * k
+  );
+}
+
 // Relative perceptual luminance (WCAG) 0..1.
 export function luminance(hex) {
   const rgb = hexToRgb(hex);
@@ -61,14 +86,33 @@ export function luminance(hex) {
   return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
 }
 
-// Pick colors from track.color and track.palette.
-// Returns { accent, underline } where `underline` is a track.palette color visible
-// on pure black even at 25% echo opacity.
+function ensureLuminance(hex, minLum) {
+  let out = hex;
+  if (!hexToRgb(out)) return "#ffffff";
+  for (let i = 0; i < 8 && luminance(out) < minLum; i++) {
+    out = mixColor(out, "#ffffff", 0.22);
+  }
+  return out;
+}
+
+// Pick rich gradient, palette, row-tint, and underline colors from track.color and track.palette.
 export function pickColors(track) {
   const accent = (track && track.color) || "#ffffff";
-  const pal = (track && Array.isArray(track.palette) && track.palette.length)
-    ? track.palette
-    : [accent];
+  const pal =
+    track && Array.isArray(track.palette) && track.palette.length
+      ? track.palette
+      : [accent];
+  const accentLight = mixColor(accent, "#ffffff", 0.50);
+  const rawPal1 = pal[1] || accent;
+  const rawPal2 = pal[2] || mixColor(accent, "#ffffff", 0.55);
+  const pal1 = ensureLuminance(rawPal1, 0.20);
+  const pal2 = ensureLuminance(rawPal2, 0.42);
+
+  // Sung words carry a subtle palette tint alternating between palette[2] and palette[1].
+  const rowTint0 = mixColor(pal2, "#ffffff", 0.70);
+  const rowTint1 = mixColor(pal1, "#ffffff", 0.74);
+
+  // Pick the brightest distinct secondary palette entry for legacy callers / rule accents.
   const secondary = pal.slice(1).filter((c) => c && c.toLowerCase() !== accent.toLowerCase());
   const candidates = secondary.length ? secondary : pal;
   let underline = candidates[0] || accent;
@@ -80,7 +124,8 @@ export function pickColors(track) {
       underline = c;
     }
   }
-  return { accent, underline };
+
+  return { accent, accentLight, pal1, pal2, rowTint0, rowTint1, underline };
 }
 
 // Layout parameters derived from viewport dimensions (no fixed px constants).
@@ -92,24 +137,23 @@ export function viewportMetrics(W, H) {
     H,
     minDim,
     portrait,
-    indentEm: portrait ? 0.54 : 0.72,
-    maxFs: minDim * (portrait ? 0.112 : 0.115),
-    maxBlockW: W * (portrait ? 0.84 : 0.82),
-    maxBlockH: H * 0.40,
-    // Comfortable single-row width target at maxFs; wider lines split into stair steps.
-    preferredRowW: W * (portrait ? 0.62 : 0.58),
+    indentEm: portrait ? 0.90 : 0.96,
+    maxFs: minDim * (portrait ? 0.145 : 0.165),
+    maxBlockW: W * (portrait ? 0.87 : 0.80),
+    maxBlockH: H * (portrait ? 0.43 : 0.44),
+    preferredBlockW: W * (portrait ? 0.84 : 0.75),
   };
 }
 
 // Solve contiguous partition of `groupWidths100` into `n` non-empty rows.
 // Pass 1 minimizes max_r(r * indent100 + rowW(r)) (exact minimax -> largest font size).
-// Pass 2 minimizes variance in row widths subject to keeping that same font size.
-function bestSplitForRows(groupWidths100, space100, indent100, n, widthCap100) {
+// Pass 2 minimizes variance in row widths while avoiding 1-word rows when multi-word fits.
+function bestSplitForRows(groupWidths100, space100, indent100, n, widthCap100, portrait) {
   const G = groupWidths100.length;
   const pref = new Array(G + 1).fill(0);
   for (let i = 0; i < G; i++) pref[i + 1] = pref[i] + groupWidths100[i];
 
-  const rowW = (i, j) => (pref[j] - pref[i]) + space100 * (j - i - 1);
+  const rowW = (i, j) => pref[j] - pref[i] + space100 * (j - i - 1);
 
   if (n === 1) {
     const w = rowW(0, G);
@@ -140,7 +184,7 @@ function bestSplitForRows(groupWidths100, space100, indent100, n, widthCap100) {
   const minBlockW = dp[n][G];
   const cap = Math.max(minBlockW * 1.002, Math.min(widthCap100, minBlockW * 1.18));
 
-  // Pass 2: balance row widths while staying under `cap` (and avoiding 1-char crumbs when balanced fits).
+  // Pass 2: balance row widths while staying under `cap` and avoiding short 1-word rows.
   const avgRowW = (pref[G] + space100 * Math.max(0, G - n)) / n;
   const dp2 = Array.from({ length: n + 1 }, () => new Float64Array(G + 1).fill(INF));
   const cut = Array.from({ length: n + 1 }, () => new Int32Array(G + 1).fill(-1));
@@ -156,8 +200,9 @@ function bestSplitForRows(groupWidths100, space100, indent100, n, widthCap100) {
         const w = rowW(i, j);
         if (off + w > cap) continue;
         const diff = w - avgRowW;
-        // Mildly prefer descending or balanced stair-step (slightly discourage trailing orphan growth).
-        const cost = prev + diff * diff + (j - i === 1 && w < avgRowW * 0.35 ? avgRowW * avgRowW * 0.2 : 0);
+        const isShortSingle = j - i === 1 && w < (portrait ? 540 : 420) && G >= n * 2;
+        const orphanPen = isShortSingle ? avgRowW * avgRowW * 0.45 : 0;
+        const cost = prev + diff * diff + orphanPen;
         if (cost < best) {
           best = cost;
           bestI = i;
@@ -168,7 +213,6 @@ function bestSplitForRows(groupWidths100, space100, indent100, n, widthCap100) {
     }
   }
 
-  // Fallback to pure minimax trace if numerical rounding blocked Pass 2.
   if (cut[n][G] < 0) {
     let curJ = G;
     const rows = new Array(n);
@@ -204,8 +248,8 @@ function bestSplitForRows(groupWidths100, space100, indent100, n, widthCap100) {
 }
 
 // Plan a cascade layout for `groupWidths100` (each real word's width at 100 px).
-// Guarantees 1..4 rows, never clips horizontally or vertically, and adapts to
-// portrait (more, shorter rows) vs landscape.
+// Guarantees 1..4 rows, never clips horizontally or vertically, targets 70-80% width
+// in landscape and 82-88% in portrait, and prefers 2-3 words/row in portrait.
 export function planCascadeRows(groupWidths100, W, H, opts = {}) {
   const G = groupWidths100.length;
   const m = viewportMetrics(W, H);
@@ -234,30 +278,42 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
   let best = null;
 
   for (let n = 1; n <= upperN; n++) {
-    const split = bestSplitForRows(groupWidths100, space100, indent100, n, widthCapAtMaxFs);
+    const split = bestSplitForRows(groupWidths100, space100, indent100, n, widthCapAtMaxFs, m.portrait);
     const blockH100 = n * ROW_PITCH_EM * REF_FS;
     const fsW = (maxBlockW * REF_FS) / Math.max(1, split.blockW100);
     const fsH = (maxBlockH * REF_FS) / Math.max(1, blockH100);
     const fs = Math.min(maxFs, fsW, fsH);
 
     const renderedRowWidths = split.rowWidths100.map((w) => (w * fs) / REF_FS);
-    const widestRow = Math.max(...renderedRowWidths);
+    const blockW = (split.blockW100 * fs) / REF_FS;
 
-    // Score prefers maximum readable font size; when tied (both hit maxFs),
-    // penalize overly wide single rows and in portrait reward breaking into
-    // shorter stair-step rows, while keeping short 1-2 word lines compact.
-    const widePenalty = widestRow > m.preferredRowW
-      ? (widestRow - m.preferredRowW) / Math.max(1, W)
-      : 0;
-    let stairBonus = 0;
-    if (m.portrait) {
-      // Portrait favors more, shorter rows when type size stays high.
-      stairBonus = (n - 1) * 0.035;
-    } else if (G >= 4 && n >= 2 && widestRow <= m.preferredRowW) {
-      // Landscape favors a gentle 2-3 row cascade over one very wide flat row.
-      stairBonus = n === 2 ? 0.03 : n === 3 ? 0.022 : 0.008;
+    // Count avoidable single-word rows (when the word is not unusually long).
+    let singleWordShortRows = 0;
+    if (G >= 3 || (m.portrait && G >= 2)) {
+      for (const r of split.rows) {
+        if (r.length === 1 && groupWidths100[r[0]] < 560) {
+          singleWordShortRows++;
+        }
+      }
     }
-    const score = fs * (1 + stairBonus - widePenalty * 0.25);
+
+    // Score balances readable type size, cascade row count, and block width coverage.
+    let score = fs;
+    if (m.portrait) {
+      // Portrait prefers 2-3 words per row over 1-word rows unless words are long.
+      score *= 1 - 0.14 * singleWordShortRows;
+      // Reward reaching 80-88% of portrait width and avoiding a single crammed row on 4+ word lines.
+      const fillRatio = clamp01(blockW / maxBlockW);
+      score *= 0.92 + 0.08 * fillRatio;
+      if (n === 1 && G >= 4) score *= 0.82;
+      if (n >= 2 && singleWordShortRows === 0) score *= 1.12;
+    } else {
+      // Landscape: short 1-2 word lines look great in 1 row; 3+ words look great in 2-3 stair rows.
+      if (G >= 4 && n === 1) score *= 0.86;
+      if (G >= 3 && n === 2) score *= 1.06;
+      if (G >= 6 && n === 3) score *= 1.04;
+      score *= 1 - 0.06 * singleWordShortRows;
+    }
 
     if (!best || score > best.score + 1e-6) {
       best = {
@@ -266,7 +322,7 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
         fs,
         indentPx: m.indentEm * fs,
         rowPitch: ROW_PITCH_EM * fs,
-        blockW: (split.blockW100 * fs) / REF_FS,
+        blockW,
         blockH: (blockH100 * fs) / REF_FS,
         rowWidths: renderedRowWidths,
       };
@@ -277,12 +333,14 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
   return best;
 }
 
-// Compute active center Y and echo center Y so active and echo blocks never collide.
+// Compute active center Y (~44% of screen height) and echo center Y (~0.55x scale)
+// so active and echo blocks never collide and leave comfortable space between them.
 export function computeVerticalPositions(curBlockH, prevBlockH, H, minDim) {
   const safeTop = H * 0.06;
-  const safeBottom = H * 0.95;
-  const activeCenter = H * 0.36;
-  const activeTop = Math.max(safeTop, activeCenter - curBlockH / 2);
+  const safeBottom = H * 0.955;
+  const activeCenter = H * 0.44;
+  const maxActiveCenter = H * 0.56 - curBlockH / 2;
+  const activeTop = Math.max(safeTop, Math.min(activeCenter - curBlockH / 2, maxActiveCenter));
   const actualActiveCenter = activeTop + curBlockH / 2;
   const activeBottom = activeTop + curBlockH;
 
@@ -290,11 +348,11 @@ export function computeVerticalPositions(curBlockH, prevBlockH, H, minDim) {
     return { activeTop, activeCenter: actualActiveCenter, echoCenter: actualActiveCenter };
   }
 
-  const gap = Math.max(H * 0.045, minDim * 0.032);
-  const minSinkDy = H * 0.20;
-  const prevActiveTop = Math.max(safeTop, activeCenter - prevBlockH / 2);
+  const gap = Math.max(H * 0.052, minDim * 0.042);
+  const minSinkDy = H * 0.24;
+  const prevActiveTop = Math.max(safeTop, Math.min(activeCenter - prevBlockH / 2, H * 0.56 - prevBlockH / 2));
   const prevActiveCenter = prevActiveTop + prevBlockH / 2;
-  const echoHalfH = 0.4 * prevBlockH; // scale 0.8 -> half height is 0.4 * full height
+  const echoHalfH = 0.5 * ECHO_SCALE * prevBlockH;
 
   const minEchoFromActive = activeBottom + gap + echoHalfH;
   const minEchoFromSelf = prevActiveCenter + minSinkDy;
@@ -352,9 +410,20 @@ export function exitStartFor(lines, k, red = false) {
   return line.end_ms;
 }
 
+// Per-row sink progress for a leaving line (top row leaves first, staggered by ROW_EXIT_STAGGER_MS).
+export function rowExitProgress(posMs, exitAt, rowIdx, red = false) {
+  if (red) return 1;
+  const elapsed = posMs - (exitAt + rowIdx * ROW_EXIT_STAGGER_MS);
+  if (elapsed <= 0) return 0;
+  return spring(elapsed, SINK_STIFFNESS, SINK_DAMPING);
+}
+
 // Pure lyric-driven state machine for all visible lines and the idle breathing line.
-// Returns { visibleLines: [{ index, role, sinkT, opacity, scale, driftFrac, aboveIndex }],
-//           idle: { visible, opacity, targetLineIndex } }.
+// Returns {
+//   visibleLines: [{ index, role, exitAt, sinkBaseMs, rowSinking, opacity, extraSinkFrac,
+//                    aboveIndex, exitProgress }],
+//   idle: { visible, opacity, targetLineIndex }
+// }.
 export function computeCascadeState(lines, posMs, red = false) {
   if (!lines || !lines.length) {
     return { visibleLines: [], idle: { visible: false, opacity: 0, targetLineIndex: -1 } };
@@ -388,27 +457,28 @@ export function computeCascadeState(lines, posMs, red = false) {
       const fadeDur = red ? FADE_MS : GAP_FADE_MS;
       if (f >= 0 && f < fadeDur) {
         const u = clamp01(f / fadeDur);
-        const sinkT = red ? 0 : spring(f, SINK_STIFFNESS, SINK_DAMPING);
         visibleLines.push({
           index: prevIdx,
           role: "gap-exit",
-          sinkT,
+          exitAt: gapLine.start_ms,
+          sinkElapsedMs: f,
           opacity: 1 - u,
-          scale: red ? 1 : 1 - 0.14 * u,
-          driftFrac: red ? 0 : u,
+          extraSinkFrac: red ? 0 : u,
           aboveIndex: -1,
+          exitProgress: u,
         });
         if (prevIdx - 1 >= 0 && isSungLine(lines[prevIdx - 1])) {
-          const echoOp = 0.25 * (1 - clamp01(f / (red ? FADE_MS : ECHO_FADE_MS)));
+          const echoOp = ECHO_OPACITY * (1 - clamp01(f / (red ? FADE_MS : ECHO_FADE_MS)));
           if (echoOp > 0.002) {
             visibleLines.push({
               index: prevIdx - 1,
               role: "echo-exit",
-              sinkT: 1,
+              exitAt: gapLine.start_ms,
+              sinkElapsedMs: 1e6,
               opacity: echoOp,
-              scale: 0.8,
-              driftFrac: red ? 0 : clamp01(f / ECHO_FADE_MS),
+              extraSinkFrac: red ? 0 : clamp01(f / ECHO_FADE_MS),
               aboveIndex: prevIdx,
+              exitProgress: 1,
             });
           }
         }
@@ -433,111 +503,59 @@ export function computeCascadeState(lines, posMs, red = false) {
 
   if (posMs < exitAt) {
     if (hasEcho) {
-      if (k - 2 >= 0 && isSungLine(lines[k - 2])) {
-        const fadeDur = red ? FADE_MS : ECHO_FADE_MS;
-        const fadeStart = red
-          ? exitStartFor(lines, k - 1, true)
-          : Math.max(lines[k - 1].start_ms, exitStartFor(lines, k - 1, false) - ECHO_LEAD_MS);
-        const f = posMs - fadeStart;
-        if (f >= 0 && f < fadeDur) {
-          const u = clamp01(f / fadeDur);
-          const op2 = 0.25 * (1 - u);
-          if (op2 > 0.002) {
-            visibleLines.push({
-              index: k - 2,
-              role: "echo-exit",
-              sinkT: 1,
-              opacity: op2,
-              scale: red ? 0.8 : 0.8 * (1 - 0.08 * u),
-              driftFrac: red ? 0 : u,
-              aboveIndex: k - 1,
-              exitProgress: 1,
-            });
-          }
-        }
-      }
-
       const prevExitAt = exitStartFor(lines, k - 1, red);
-      const echoStartFade = hasNextSung && !red ? Math.max(lines[k].start_ms, exitAt - ECHO_LEAD_MS) : Infinity;
+      const lineSpan = Math.max(1, (hasNextSung ? exitAt : lines[k].end_ms) - lines[k].start_ms);
+      // Echo stays at ECHO_OPACITY through the middle of line k, then sinks further & fades out
+      // cleanly as line k completes (reaching 0 right before exitAt).
+      const uLine = clamp01((posMs - lines[k].start_ms) / lineSpan);
+      const tailFade = hasNextSung ? smoothstep((uLine - 0.58) / 0.40) : 0;
 
       if (red) {
-        const echoOp = 0.25 * clamp01((posMs - (lines[k].start_ms - 30)) / FADE_MS);
+        const echoIn = clamp01((posMs - (lines[k].start_ms - 30)) / FADE_MS);
+        const echoOp = ECHO_OPACITY * echoIn * (1 - tailFade);
         if (echoOp > 0.002) {
           visibleLines.push({
             index: k - 1,
             role: "echo",
-            sinkT: 1,
+            exitAt: prevExitAt,
+            sinkElapsedMs: 1e6,
             opacity: echoOp,
-            scale: 0.8,
-            driftFrac: 0,
-            aboveIndex: k,
-            exitProgress: 1,
-          });
-        }
-      } else if (posMs >= echoStartFade) {
-        const u = clamp01((posMs - echoStartFade) / ECHO_FADE_MS);
-        const op = 0.25 * (1 - u);
-        if (op > 0.002) {
-          visibleLines.push({
-            index: k - 1,
-            role: "echo-exit",
-            sinkT: 1,
-            opacity: op,
-            scale: 0.8 * (1 - 0.08 * u),
-            driftFrac: u,
+            extraSinkFrac: 0,
             aboveIndex: k,
             exitProgress: 1,
           });
         }
       } else {
         const eSink = posMs - prevExitAt;
-        const sp = spring(eSink, SINK_STIFFNESS, SINK_DAMPING);
-        const tNorm = clamp01(sp);
-        visibleLines.push({
-          index: k - 1,
-          role: "echo",
-          sinkT: sp,
-          opacity: 1 - 0.75 * tNorm,
-          scale: 1 - 0.2 * sp,
-          driftFrac: 0,
-          aboveIndex: k,
-          exitProgress: clamp01(eSink / 95),
-        });
+        const echoOp = ECHO_OPACITY * (1 - tailFade);
+        if (echoOp > 0.002) {
+          visibleLines.push({
+            index: k - 1,
+            role: "echo",
+            exitAt: prevExitAt,
+            sinkElapsedMs: eSink,
+            opacity: echoOp,
+            extraSinkFrac: tailFade,
+            aboveIndex: k,
+            exitProgress: clamp01(eSink / 95),
+          });
+        }
       }
     }
 
     visibleLines.push({
       index: k,
       role: "active",
-      sinkT: 0,
+      exitAt: Infinity,
+      sinkElapsedMs: -1,
       opacity: 1,
-      scale: 1,
-      driftFrac: 0,
+      extraSinkFrac: 0,
       aboveIndex: -1,
       exitProgress: 0,
     });
   } else {
-    // Early exit window shortly before k + 1 begins.
+    // Early staggered exit window shortly before k + 1 begins.
     const f = posMs - exitAt;
-    if (hasEcho) {
-      const fadeDur = red ? FADE_MS : ECHO_FADE_MS;
-      const fadeStart = red ? exitAt : Math.max(lines[k].start_ms, exitAt - ECHO_LEAD_MS);
-      const u = clamp01((posMs - fadeStart) / fadeDur);
-      const opPrev = 0.25 * (1 - u);
-      if (opPrev > 0.002) {
-        visibleLines.push({
-          index: k - 1,
-          role: "echo-exit",
-          sinkT: 1,
-          opacity: opPrev,
-          scale: red ? 0.8 : 0.8 * (1 - 0.08 * u),
-          driftFrac: red ? 0 : u,
-          aboveIndex: k,
-          exitProgress: 1,
-        });
-      }
-    }
-
     if (red) {
       const u = clamp01(f / FADE_MS);
       const op = 1 - u;
@@ -545,40 +563,37 @@ export function computeCascadeState(lines, posMs, red = false) {
         visibleLines.push({
           index: k,
           role: "active",
-          sinkT: 0,
+          exitAt: Infinity,
+          sinkElapsedMs: -1,
           opacity: op,
-          scale: 1,
-          driftFrac: 0,
+          extraSinkFrac: 0,
           aboveIndex: -1,
           exitProgress: 0,
         });
       } else {
-        // After the 120 ms fade-out ends (at nextStart - 30 ms), fade the echo in cleanly.
         const echoStart = exitAt + FADE_MS;
-        const echoOp = 0.25 * clamp01((posMs - echoStart) / FADE_MS);
+        const echoOp = ECHO_OPACITY * clamp01((posMs - echoStart) / FADE_MS);
         if (echoOp > 0.002) {
           visibleLines.push({
             index: k,
             role: "echo",
-            sinkT: 1,
+            exitAt,
+            sinkElapsedMs: 1e6,
             opacity: echoOp,
-            scale: 0.8,
-            driftFrac: 0,
+            extraSinkFrac: 0,
             aboveIndex: k + 1,
             exitProgress: 1,
           });
         }
       }
     } else {
-      const sp = spring(f, SINK_STIFFNESS, SINK_DAMPING);
-      const tNorm = clamp01(sp);
       visibleLines.push({
         index: k,
         role: "echo",
-        sinkT: sp,
-        opacity: 1 - 0.75 * tNorm,
-        scale: 1 - 0.2 * sp,
-        driftFrac: 0,
+        exitAt,
+        sinkElapsedMs: f,
+        opacity: ECHO_OPACITY,
+        extraSinkFrac: 0,
         aboveIndex: k + 1,
         exitProgress: clamp01(f / 95),
       });
@@ -587,4 +602,3 @@ export function computeCascadeState(lines, posMs, red = false) {
 
   return { visibleLines, idle: { visible: false, opacity: 0, targetLineIndex: -1 } };
 }
-
