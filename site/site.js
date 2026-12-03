@@ -1,4 +1,4 @@
-// The view picker and the download highlight. The page reads fine without this file.
+// The view picker, the singing headline and the phone menu. The page reads fine without this file.
 (function () {
   var stage = document.getElementById("stage");
   var img = document.getElementById("stage-img");
@@ -87,19 +87,5 @@
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && menu.classList.contains("open")) { setOpen(false); toggle.focus(); }
     });
-  }
-
-  // Put the visitor's platform first.
-  var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
-  var os = p.indexOf("win") !== -1 ? "windows" : p.indexOf("mac") !== -1 ? "mac" : null;
-  var note = document.getElementById("os-note");
-  var match = os && document.querySelector('.platform[data-os="' + os + '"]');
-  if (match && note) {
-    match.classList.add("yours");
-    // Move it first only when there's something to download for it.
-    if (match.querySelector("a.button")) match.parentNode.insertBefore(match, match.parentNode.firstChild);
-    note.textContent = os === "mac"
-      ? "You're on a Mac. The Mac version is on its way; the Windows version is ready now."
-      : "You're on Windows.";
   }
 })();
