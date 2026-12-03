@@ -376,7 +376,7 @@ function layoutOf(wanted) {
     if (off + it.h > H + 1) break;   // never into the header
     const op = rankOpacity(rank, nMax);
     // over album art, see-through bubbles lose their contrast: fade older ones less
-    out.set(w.key, { y: -off, op: bgShown === "art" ? 0.5 + 0.5 * op : op, rank, kind: w.kind });
+    out.set(w.key, { y: -off, op: bgShown !== "black" ? 0.5 + 0.5 * op : op, rank, kind: w.kind });
     off += it.h + gap;
   }
   return out;
@@ -728,7 +728,11 @@ function frame(now) {
   REDUCED_CSS();
   const rd = reduced();
   const bgMode = bgOpt.get();
-  if (bgMode !== bgShown) { bgShown = bgMode; body.classList.toggle("bg-art", bgMode === "art"); }
+  if (bgMode !== bgShown) {
+    bgShown = bgMode;
+    body.classList.toggle("bg-art", bgMode === "art");
+    body.classList.toggle("bg-color", bgMode === "color");
+  }
   if (bgMode === "art") {
     const playing = !!(ag.playback && ag.playback.playing);
     background.frame(now, dt, ag.track, { playing, reduced: rd, level: ag.audio ? ag.audio.level || 0 : 0, beatAgo: now - beatT });
@@ -779,3 +783,8 @@ addEventListener("keydown", (e) => {
 
 unit = Math.min(innerWidth, innerHeight) / 100;
 placesReady.then(() => requestAnimationFrame(frame));
+
+// ---- "color" background: the shared backdrop (album colours, as in the other views) ----
+// ("art" stays this view's own background.js: it breathes with the music.)
+import { mountBackdrop } from "../../shared/backdrop.js";
+mountBackdrop(ag, "bubbles", { reduced, modeFor: () => (bgOpt.get() === "color" ? "color" : "black") });

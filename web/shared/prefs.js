@@ -1,4 +1,5 @@
-// Look settings the views follow: lyric text size, fixed accent colour, Bubbles place card.
+// Look settings the views follow: lyric text size, fixed accent colour, Bubbles place card,
+// each view's background.
 // Pure helpers, no imports and no DOM, so the palette function can be copied as is (the glow
 // overlay does that). A missing or invalid field means the default, so an older backend works.
 
@@ -17,6 +18,17 @@ export function textScale(settings) {
 export function fixedAccent(settings) {
   const v = settings ? settings.accent_color : undefined;
   return typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null;
+}
+
+// <view>_background: "black", "art" (blurred album art) or "color" (soft album colours).
+// A missing or unknown value means the view's default: "color" for the Album view, else "black".
+export const BACKGROUNDS = ["black", "art", "color"];
+export function backgroundDefault(view) {
+  return view === "album" ? "color" : "black";
+}
+export function backgroundMode(settings, view) {
+  const v = settings ? settings[view + "_background"] : undefined;
+  return BACKGROUNDS.includes(v) ? v : backgroundDefault(view);
 }
 
 // bubbles_place_card: false only when it is exactly false.

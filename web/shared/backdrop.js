@@ -1,0 +1,350 @@
+// Shared background layer behind a view's content: "black" (nothing), "art" (the cover,
+// enlarged, heavily blurred and darkened) or "color" (two or three large, soft fields of the
+// album's colours on a dark base, drifting very slowly).
+//
+//   import { mountBackdrop } from "../../shared/backdrop.js";
+//   mountBackdrop(ag, "neon", { reduced: () => isReduced() });
+//
+// It follows `settings.<view>_background` (prefs.js backgroundMode) and the track by itself.
+// Cheap by design: every picture is painted once (per track) into a small canvas that CSS
+// stretches over the screen, so no blur is ever animated; the drift moves three small canvases
+// with transforms, at most 30 times a second, and stops under reduced motion and ?still=1.
+// Changes cross-fade with CSS opacity transitions. With "black" the layer is removed entirely and
+// the page is exactly as it was without it.
+//
+// The layer is a fixed element at z-index -1 (under everything the view draws). While it shows,
+// <html> gets the class `ag-bd`: the page background moves to <html> (black) and <body> turns
+// transparent; a view whose own elements paint an opaque base adds `html.ag-bd` rules to make
+// that base transparent, so its own effects (vignettes, glows) stay on top of the backdrop.
+//
+// URL overrides for testing: ?bg=black|art|color, ?still=1.
+
+import { backgroundMode, BACKGROUNDS } from "./prefs.js";
+import { createGate, frameCap } from "./framecap.js";
+
+// ---- pure helpers (tests/test_backdrop.mjs) -------------------------------------------
+
+const HEX = /^#[0-9a-f]{6}$/i;
+export const FIELD_VALUE = [0.34, 0.27, 0.22]; // HSV value (brightness) cap of each colour field
+export const BASE_VALUE = 0.075;               // the dark base under the fields
+export const ART_TARGET = 0.12;                // mean brightness the art is darkened to
+export const ART_DIM_MIN = 0.5, ART_DIM_MAX = 0.88;
+export const FADE_TRACK_MS = 1200, FADE_MODE_MS = 500, FADE_REDUCED_MS = 200;
+export const DRIFT_FPS = 30;
+
+export function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+export function rgbToHex(rgb) {
+  return "#" + rgb.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("");
+}
+export function rgbToHsv([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d > 0) {
+    if (mx === r) h = ((g - b) / d + 6) % 6;
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  return [h, mx === 0 ? 0 : d / mx, mx];
+}
+export function hsvToRgb(h, s, v) {
+  h = ((h % 360) + 360) % 360;
+  const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+}
+
+// WCAG relative luminance of a "#rrggbb" (0 black .. 1 white).
+export function relativeLuminance(hex) {
+  const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const [r, g, b] = hexToRgb(hex).map(lin);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+// WCAG contrast ratio between two colours (1..21).
+export function contrast(a, b) {
+  const [x, y] = [relativeLuminance(a), relativeLuminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+// The colour cut down to at most brightness `maxV` (HSV value), hue kept, saturation nudged up
+// a little so the darkened colour still reads as a colour rather than grey-brown.
+export function darken(hex, maxV) {
+  const [h, s, v] = rgbToHsv(hexToRgb(hex));
+  return rgbToHex(hsvToRgb(h, Math.min(1, s * 1.08), Math.min(v, maxV)));
+}
+
+// The colours of the "color" backdrop for a track: {base, fields: [3 colours]}, all dark enough
+// for white (and accent-coloured) lyrics. From track.palette, else track.color, else a neutral
+// dark grey. Invalid entries are skipped.
+export function backdropColors(track) {
+  const src = [];
+  if (track && Array.isArray(track.palette)) for (const c of track.palette) if (typeof c === "string" && HEX.test(c)) src.push(c.toLowerCase());
+  if (!src.length && track && typeof track.color === "string" && HEX.test(track.color)) src.push(track.color.toLowerCase());
+  if (!src.length) src.push("#5a5a66");
+  while (src.length < 3) src.push(src[src.length - 1]);
+  const fields = src.slice(0, 3).map((c, i) => darken(c, FIELD_VALUE[i]));
+  const [h, s] = rgbToHsv(hexToRgb(src[1]));
+  const base = rgbToHex(hsvToRgb(h, Math.min(1, s * 0.9), BASE_VALUE));
+  return { base, fields };
+}
+
+// How much black goes over the blurred art (0..1) for a picture of mean brightness `lum` (0..1):
+// enough to bring it to ART_TARGET, never less than ART_DIM_MIN or more than ART_DIM_MAX.
+export function artDim(lum) {
+  const l = Number.isFinite(lum) ? Math.max(0, Math.min(1, lum)) : 0.5;
+  const d = l > 0 ? 1 - ART_TARGET / l : 0;
+  return Math.max(ART_DIM_MIN, Math.min(ART_DIM_MAX, d));
+}
+
+// What a scene shows; a new key means a new scene (cross-fade). Black, or nothing playing,
+// is the empty key "".
+export function sceneKey(mode, track) {
+  if (!track || mode === "black" || !BACKGROUNDS.includes(mode)) return "";
+  if (mode === "art") return "art|" + (track.art_url || "") + "|" + (track.art_url ? "" : (track.palette || []).join());
+  return "color|" + backdropColors(track).fields.join();
+}
+
+// Where colour field i is at time t (ms): a slow Lissajous loop, in percent of the screen's
+// larger side and a scale factor. Periods are long (three to four minutes: a few pixels a
+// second) so the motion is barely noticed.
+const LOOPS = [
+  { x: -22, y: -18, ax: 9, ay: 7, px: 197000, py: 163000, ps: 211000, o: 0.0 },
+  { x: 24, y: 16, ax: 8, ay: 9, px: 179000, py: 223000, ps: 181000, o: 2.1 },
+  { x: 6, y: 30, ax: 10, ay: 6, px: 239000, py: 181000, ps: 251000, o: 4.2 },
+];
+export function fieldPose(i, t) {
+  const L = LOOPS[i % LOOPS.length], T = 2 * Math.PI;
+  return {
+    x: L.x + L.ax * Math.sin((T * t) / L.px + L.o),
+    y: L.y + L.ay * Math.sin((T * t) / L.py + L.o * 1.3),
+    s: 1 + 0.12 * Math.sin((T * t) / L.ps + L.o * 0.7),
+  };
+}
+
+// ---- DOM -----------------------------------------------------------------------------
+
+const CSS = `
+html.ag-bd { background: #000 !important; }
+html.ag-bd body { background: transparent !important; }
+.ag-backdrop { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; contain: strict; }
+.ag-bd-scene { position: absolute; inset: 0; opacity: 0; transition: opacity var(--ag-bd-fade, 500ms) ease; overflow: hidden; }
+.ag-bd-scene.on { opacity: 1; }
+.ag-bd-art { position: absolute; left: -6%; top: -6%; width: 112%; height: 112%; }
+.ag-bd-field { position: absolute; left: 50%; top: 50%; width: 120vmax; height: 120vmax;
+  margin: -60vmax 0 0 -60vmax; will-change: transform; }
+`;
+
+function addStyle() {
+  if (document.getElementById("ag-backdrop-css")) return;
+  const st = document.createElement("style");
+  st.id = "ag-backdrop-css";
+  st.textContent = CSS;
+  document.head.appendChild(st);
+}
+
+// One soft round colour field, painted once on a small canvas (the CSS stretches it).
+function fieldCanvas(color) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 96;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(48, 48, 0, 48, 48, 48);
+  const [r, gg, b] = hexToRgb(color);
+  // a smooth (roughly gaussian) falloff instead of a linear one: no visible ring
+  for (const [at, a] of [[0, 1], [0.25, 0.86], [0.5, 0.52], [0.75, 0.18], [0.9, 0.05], [1, 0]]) {
+    g.addColorStop(at, `rgba(${r},${gg},${b},${a})`);
+  }
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 96, 96);
+  c.className = "ag-bd-field";
+  return c;
+}
+
+// The art, blurred on a small canvas and darkened (more for bright covers), with a vignette.
+function paintArt(canvas, img, track) {
+  const ctx = canvas.getContext("2d");
+  const cw = canvas.width, ch = canvas.height;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, cw, ch);
+  const r = Math.min(cw, ch) * 0.08;
+  if (img) {
+    ctx.filter = `blur(${r.toFixed(1)}px) saturate(1.15)`;
+    const s = Math.max(cw / img.naturalWidth, ch / img.naturalHeight) * 1.25;
+    const w = img.naturalWidth * s, h = img.naturalHeight * s;
+    ctx.drawImage(img, (cw - w) / 2, (ch - h) / 2, w, h);
+    ctx.filter = "none";
+  } else {
+    const { fields } = backdropColors(track);
+    const g = ctx.createLinearGradient(0, 0, cw, ch);
+    g.addColorStop(0, fields[0]);
+    g.addColorStop(1, fields[1]);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, cw, ch);
+  }
+  let lum = 0.5;
+  try {
+    const d = ctx.getImageData(0, 0, cw, ch).data;
+    let sum = 0, n = 0;
+    for (let i = 0; i < d.length; i += 16) { sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; n++; }
+    lum = sum / n / 255;
+  } catch { /* a cross-origin picture: keep the middle value */ }
+  ctx.fillStyle = `rgba(0,0,0,${artDim(lum).toFixed(3)})`;
+  ctx.fillRect(0, 0, cw, ch);
+  const v = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.3, cw / 2, ch / 2, Math.max(cw, ch) * 0.75);
+  v.addColorStop(0, "rgba(0,0,0,0)");
+  v.addColorStop(1, "rgba(0,0,0,0.45)");
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, cw, ch);
+}
+
+// The layer itself. Usually through mountBackdrop below.
+export function createBackdrop({ still = false } = {}) {
+  addStyle();
+  const root = document.createElement("div");
+  root.className = "ag-backdrop";
+  root.setAttribute("aria-hidden", "true");
+  document.body.prepend(root);
+
+  let mode = "black", track = null, reduced = false;
+  let key = null;            // what the newest scene shows (null: nothing applied yet)
+  let scenes = [];           // [{el, key, fields: [canvas]}], oldest first
+  let raf = 0, gate = null, t0 = performance.now();
+  const T_STILL = 20000;     // the frozen pose under ?still=1
+
+  function setHtmlClass() {
+    document.documentElement.classList.toggle("ag-bd", scenes.some((s) => s.key !== ""));
+  }
+
+  function poseFields(t) {
+    for (const s of scenes) {
+      s.fields.forEach((el, i) => {
+        const p = fieldPose(i, t);
+        el.style.transform = `translate3d(${p.x.toFixed(3)}vmax,${p.y.toFixed(3)}vmax,0) scale(${p.s.toFixed(4)})`;
+      });
+    }
+  }
+
+  function wantLoop() {
+    return !still && !reduced && scenes.some((s) => s.fields.length);
+  }
+  function loop(now) {
+    raf = 0;
+    if (!wantLoop()) return;
+    raf = requestAnimationFrame(loop);
+    if (gate(now)) poseFields(now - t0);
+  }
+  function syncLoop() {
+    if (wantLoop()) {
+      if (!raf) { gate = createGate(Math.min(DRIFT_FPS, frameCap())); raf = requestAnimationFrame(loop); }
+    } else if (raf) { cancelAnimationFrame(raf); raf = 0; }
+  }
+
+  function makeScene(k) {
+    const el = document.createElement("div");
+    el.className = "ag-bd-scene";
+    const s = { el, key: k, fields: [], ready: null };
+    if (k === "") {
+      el.style.background = "#000";
+    } else if (k.startsWith("color|")) {
+      const { base, fields } = backdropColors(track);
+      el.style.background = base;
+      s.fields = fields.map(fieldCanvas);
+      el.append(...s.fields);
+    } else {
+      const canvas = document.createElement("canvas");
+      const W = innerWidth || 1, H = innerHeight || 1, B = 200;
+      canvas.width = W >= H ? B : Math.max(1, Math.round((B * W) / H));
+      canvas.height = W >= H ? Math.max(1, Math.round((B * H) / W)) : B;
+      canvas.className = "ag-bd-art";
+      el.appendChild(canvas);
+      const t = track;
+      if (t.art_url) {
+        s.ready = new Promise((resolve) => {   // fade in once the picture is painted
+          const img = new Image();
+          img.onload = () => { paintArt(canvas, img, t); resolve(); };
+          img.onerror = () => { paintArt(canvas, null, t); resolve(); };
+          img.src = t.art_url;
+        });
+      } else {
+        paintArt(canvas, null, t);
+      }
+    }
+    return s;
+  }
+
+  function apply() {
+    const k = sceneKey(mode, track);
+    if (k === key) return;
+    const first = key === null;
+    const modeChange = key !== null && key.split("|")[0] !== k.split("|")[0];
+    key = k;
+    if (first && k === "") return;           // black from the start: nothing to add
+    const s = makeScene(k);
+    const ms = still || first ? 0 : reduced ? FADE_REDUCED_MS : modeChange ? FADE_MODE_MS : FADE_TRACK_MS;
+    s.el.style.setProperty("--ag-bd-fade", ms + "ms");
+    root.appendChild(s.el);
+    scenes.push(s);
+    setHtmlClass();
+    poseFields(still ? T_STILL : performance.now() - t0);
+    const done = () => {
+      // fully covered: drop the older scenes; a finished fade to black removes everything
+      const i = scenes.indexOf(s);
+      if (i < 0) return;
+      for (const old of scenes.slice(0, i)) old.el.remove();
+      scenes = scenes.slice(i);
+      if (s.key === "") { s.el.remove(); scenes = []; }
+      setHtmlClass();
+      syncLoop();
+    };
+    const show = () => {
+      if (!s.el.isConnected) return;
+      if (ms === 0) { s.el.classList.add("on"); done(); return; }
+      void s.el.offsetWidth;                 // commit opacity 0 first so the transition runs
+      s.el.classList.add("on");
+      setTimeout(done, ms + 60);
+    };
+    if (s.ready) s.ready.then(show); else show();
+    syncLoop();
+  }
+
+  return {
+    // Any of {mode, track, reduced}; applied together (one cross-fade at most).
+    update(o) {
+      if ("mode" in o) mode = BACKGROUNDS.includes(o.mode) ? o.mode : "black";
+      if ("track" in o) track = o.track || null;
+      if ("reduced" in o) reduced = !!o.reduced;
+      apply();
+      syncLoop();
+    },
+    get mode() { return mode; },
+    get element() { return root; },
+    destroy() {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      root.remove();
+      scenes = [];
+      document.documentElement.classList.remove("ag-bd");
+    },
+  };
+}
+
+// Wire a backdrop to a view: follows `settings.<view>_background` (or `modeFor(settings)` when
+// given; a view with its own ?bg= handling decides it there), the track, and reduced motion
+// (`reduced()`, re-read on every settings message and on the OS setting changing). Otherwise
+// ?bg= overrides the mode. ?still=1 freezes the drift.
+export function mountBackdrop(ag, view, { reduced = () => false, modeFor = null } = {}) {
+  const qs = new URLSearchParams(location.search);
+  const still = qs.has("still") && qs.get("still") !== "0";
+  const urlMode = BACKGROUNDS.includes(qs.get("bg")) ? qs.get("bg") : null;
+  const bd = createBackdrop({ still });
+  const pick = () => (modeFor ? modeFor(ag.settings) : urlMode || backgroundMode(ag.settings, view));
+  const sync = () => bd.update({ mode: pick(), track: ag.track, reduced: reduced() });
+  ag.on("settings", sync);
+  ag.on("track", sync);
+  try { matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", sync); } catch { /* old engine */ }
+  sync();
+  return bd;
+}

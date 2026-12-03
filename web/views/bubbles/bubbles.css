@@ -28,7 +28,7 @@ html, body {
   background: linear-gradient(#000 70%, transparent);
   z-index: 5; cursor: pointer;   /* a click switches song / clock / both */
 }
-.bg-art .head { background: linear-gradient(rgba(0,0,0,.45) 55%, transparent); }
+.bg-art .head, .bg-color .head { background: linear-gradient(rgba(0,0,0,.45) 55%, transparent); }
 .hpart {
   position: absolute; inset: 0; padding-top: calc(var(--u) * 1.5);
   display: flex; align-items: center; justify-content: center; gap: calc(var(--u) * 2.4);
@@ -118,7 +118,7 @@ html, body {
 }
 .s0 .bubble { background: var(--gray); border-bottom-left-radius: calc(var(--u) * 0.8); }
 .s1 .bubble { background: var(--blue); border-bottom-right-radius: calc(var(--u) * 0.8); }
-.bg-art .s0 .bubble { background: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
+.bg-art .s0 .bubble, .bg-color .s0 .bubble { background: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
 /* sung-emphasis highlight (behind the text) and ripple rings: driven by bubbles.js */
 .bubble .hl, .bubble .ring {
   position: absolute; pointer-events: none; border-radius: inherit; opacity: 0;

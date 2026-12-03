@@ -526,3 +526,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
 });
 resize();
+
+// ---- background behind the view (settings.ribbon_background: black, art or color) ----
+import { mountBackdrop } from "../../shared/backdrop.js";
+mountBackdrop(ag, "ribbon", { reduced: reduced });
