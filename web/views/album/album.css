@@ -1,0 +1,68 @@
+:root {
+  --c1: #4a4a58; --c2: #2a2a34; --c3: #6a6a78;
+  --cover: 55vmin;
+  --fade: 600ms;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; background: #000; color: #fff; overflow: hidden;
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+
+#glows { position: absolute; inset: 0; pointer-events: none; }
+.glow { position: absolute; left: 50%; top: 50%; width: calc(var(--cover) * 1.9); height: calc(var(--cover) * 1.9);
+  margin: calc(var(--cover) * -0.95) 0 0 calc(var(--cover) * -0.95); border-radius: 50%;
+  opacity: 0; transition: opacity var(--fade) ease; filter: blur(9vmin); will-change: opacity; }
+.glow.on { opacity: .75; }
+
+#stage { position: fixed; inset: 0; display: grid; place-items: center; }
+#content { transition: opacity .5s ease; width: 100%; height: 100%; display: grid; place-items: center; }
+body.paused #content { opacity: .55; }
+body.idle #content { opacity: 0; }
+#idle { position: absolute; font-size: 3vmin; letter-spacing: .08em; color: #fff8; opacity: 0; transition: opacity .5s; }
+body.idle #idle { opacity: 1; }
+
+#main { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6vmin;
+  width: 100%; height: 100%; padding: 4vmin; }
+#left { display: flex; flex-direction: column; align-items: center; width: var(--cover); flex: none; }
+#coverWrap { position: relative; width: var(--cover); height: var(--cover); }
+#cover { position: absolute; inset: 0; border-radius: 3vmin; overflow: hidden; background: #111;
+  box-shadow: 0 2vmin 6vmin #0008; }
+.art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
+  transition: opacity var(--fade) ease; }
+.art.on { opacity: 1; }
+.ph { display: grid; place-items: center; color: #fff9;
+  background: linear-gradient(135deg, var(--c1), var(--c2) 60%, var(--c3)); }
+.ph svg { width: 32%; height: 32%; }
+#pause { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 2.2vmin;
+  opacity: 0; transition: opacity .4s ease; pointer-events: none; }
+#pause i { width: 3vmin; height: 10vmin; border-radius: .8vmin; background: #fff; box-shadow: 0 0 3vmin #0009; }
+body.paused:not(.idle) #pause { opacity: .9; }
+
+#info { width: 100%; margin-top: 4vmin; transition: opacity .3s ease; }
+#info.swap { opacity: 0; }
+#title { font-weight: 700; font-size: 4.4vmin; line-height: 1.2; text-align: center;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#artist { font-size: 3vmin; line-height: 1.3; margin-top: .8vmin; color: #fffb; text-align: center;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#progress { margin-top: 3.4vmin; }
+#bar { height: .7vmin; min-height: 3px; border-radius: 1vmin; background: #fff3; overflow: hidden; }
+#fill { height: 100%; width: 100%; background: #fff; border-radius: inherit; transform-origin: 0 50%;
+  transform: scaleX(0); will-change: transform; }
+#times { display: flex; justify-content: space-between; margin-top: 1.2vmin; font-size: 2.1vmin;
+  color: #fff9; font-variant-numeric: tabular-nums; }
+
+/* plain-lyrics fallback (?lyrics=1) */
+#lyr { display: none; }
+body.lyr-on #lyr { display: block; position: relative; overflow: hidden; flex: 0 1 auto;
+  width: min(42vmin, 40vw); height: var(--cover); opacity: 0; transition: opacity .6s ease;
+  -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+          mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
+body.lyr-on #lyr.has { opacity: 1; }
+#lyrScroll { position: absolute; left: 0; right: 0; top: 0; padding: 0 1vmin; font-size: 2.5vmin; line-height: 1.55;
+  color: #fffd; white-space: pre-wrap; will-change: transform; }
+
+@media (orientation: portrait) {
+  #main { flex-direction: column; gap: 4vmin; }
+  body.lyr-on #main { justify-content: flex-start; padding-top: 8vh; }
+  body.lyr-on #lyr { width: 100%; max-width: 80vmin; height: auto; flex: 1 1 0; min-height: 0; }
+  body.lyr-on #lyrScroll { text-align: center; }
+}
