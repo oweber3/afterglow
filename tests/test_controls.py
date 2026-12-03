@@ -465,3 +465,108 @@ def test_config_save_retries_while_the_file_is_locked(tmp_path, monkeypatch):
     monkeypatch.setattr(config_mod.os, "replace", flaky)
     assert cfg.apply_settings({"glow_style": "pulse"}) == []
     assert json.loads((tmp_path / "config.json").read_text())["glow_style"] == "pulse"
+
+
+# -- picking the session, and tools.probe_controls ----------------------------
+def test_pick_session_prefers_apple_music_over_windows_current():
+    from afterglow.smtc import pick_session
+
+    other = FakeSession()
+    other.source_app_user_model_id = "SomeOtherPlayer.madeup"
+    apple = FakeSession()
+    mgr = SimpleNamespace(get_sessions=lambda: [other, apple], get_current_session=lambda: other)
+    assert pick_session(mgr) is apple
+    mgr = SimpleNamespace(get_sessions=lambda: [other], get_current_session=lambda: other)
+    assert pick_session(mgr) is other
+    mgr = SimpleNamespace(get_sessions=lambda: [], get_current_session=lambda: None)
+    assert pick_session(mgr) is None
+
+
+def test_probe_describe_reports_every_flag_and_the_timeline():
+    from tools import probe_controls as probe
+
+    data = probe.describe(FakeSession(supported=("play_pause", "next"), playing=False))
+    assert data["status"] == "PAUSED"
+    assert data["controls"]["is_play_pause_toggle_enabled"] is True
+    assert data["controls"]["is_playback_position_enabled"] is False
+    assert len(data["controls"]) == 6
+    assert data["timeline"]["position_ms"] == 30_000 and data["timeline"]["end_ms"] == DURATION_MS
+    assert data["timeline"]["min_seek_ms"] is None  # not reported: None, not a crash
+
+
+def test_probe_watch_prints_changes_and_unsubscribes(capsys):
+    from tools import probe_controls as probe
+
+    session = FakeSession(supported=("play_pause",), playing=False)
+    handlers, removed = {}, []
+    for ev in ("playback_info", "timeline_properties", "media_properties"):
+        setattr(session, f"add_{ev}_changed", lambda h, ev=ev: handlers.setdefault(ev, h) and ev)
+        setattr(session, f"remove_{ev}_changed", removed.append)
+
+    async def go():
+        task = asyncio.create_task(probe.watch(None, session, 0.6, as_json=True))
+        await asyncio.sleep(0.2)
+        session.supported.add("seek")
+        handlers["playback_info"](session, None)  # as WinRT would, from another thread's view
+        await task
+
+    asyncio.run(go())
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert len(lines) == 2  # first state, then the change (an unchanged poll prints nothing)
+    assert lines[1]["why"] == "playback_info"
+    assert lines[1]["controls"]["is_playback_position_enabled"] is True
+    assert sorted(removed) == ["media_properties", "playback_info", "timeline_properties"]
+
+
+def _probe_try_seek(monkeypatch, session, capsys):
+    from tools import probe_controls as probe
+
+    monkeypatch.setattr(probe, "SETTLE_S", 0)
+    asyncio.run(probe.try_seek(session, as_json=True))
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+def test_probe_try_seek_never_touches_a_playing_session(monkeypatch, capsys):
+    session = FakeSession(playing=True)
+    lines = _probe_try_seek(monkeypatch, session, capsys)
+    assert session.calls == []
+    assert lines[-1]["skipped"] is True
+
+
+def test_probe_try_seek_never_touches_other_players(monkeypatch, capsys):
+    session = FakeSession(playing=False)
+    session.source_app_user_model_id = "SomeOtherPlayer.madeup"
+    lines = _probe_try_seek(monkeypatch, session, capsys)
+    assert session.calls == [] and lines[-1]["skipped"] is True
+
+
+def test_probe_try_seek_goes_away_and_back_while_paused(monkeypatch, capsys):
+    session = FakeSession(playing=False)
+    lines = _probe_try_seek(monkeypatch, session, capsys)
+    # Only seeks, forward 5 s then back to the exact original position; never play/pause/skip.
+    assert session.calls == [("seek", 35_000 * 10_000), ("seek", 30_000 * 10_000)]
+    steps = {line["step"]: line for line in lines}
+    assert steps["seek_away"]["returned"] is True and steps["seek_away"]["moved"] is True
+    assert steps["seek_back"]["at_original"] is True
+    assert session.playing is False
+
+
+def test_probe_try_seek_stops_if_playback_starts_between_calls(monkeypatch, capsys):
+    session = FakeSession(playing=False)
+    real = session.try_change_playback_position_async
+
+    def seek_then_someone_presses_play(ticks):
+        session.playing = True
+        return real(ticks)
+
+    session.try_change_playback_position_async = seek_then_someone_presses_play
+    lines = _probe_try_seek(monkeypatch, session, capsys)
+    assert len(session.calls) == 1  # the way back is not attempted while playing
+    assert lines[-1]["step"] == "seek_back" and lines[-1]["skipped"] is True
+
+
+def test_probe_try_seek_goes_backward_near_the_end(monkeypatch, capsys):
+    session = FakeSession(playing=False)
+    session.position_ms = DURATION_MS - 2_000
+    _probe_try_seek(monkeypatch, session, capsys)
+    assert session.calls[0] == ("seek", (DURATION_MS - 7_000) * 10_000)
