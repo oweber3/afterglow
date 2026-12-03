@@ -9,9 +9,12 @@ const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const RETRY_MS = 2000;
 
-function windowOptions(bounds) {
+// platform 'darwin': enableLargerThanScreen stops macOS from moving the window
+// below the menu bar (measured: 38 pt down, hanging off the bottom edge).
+function windowOptions(bounds, platform = process.platform) {
   return {
     ...bounds,
+    ...(platform === 'darwin' ? { enableLargerThanScreen: true } : {}),
     show: false,
     frame: false,
     transparent: true,

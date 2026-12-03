@@ -114,8 +114,17 @@ test('parsePort accepts 1..65535 integers only', () => {
 });
 
 test('userConfigPath: %APPDATA%\\Afterglow\\config.json (home folder fallback)', () => {
-  assert.equal(userConfigPath({ APPDATA: 'C:\\Users\\x\\AppData\\Roaming' }), path.join('C:\\Users\\x\\AppData\\Roaming', 'Afterglow', 'config.json'));
-  assert.equal(userConfigPath({}), path.join(os.homedir(), 'AppData', 'Roaming', 'Afterglow', 'config.json'));
+  assert.equal(userConfigPath({ APPDATA: 'C:\\Users\\x\\AppData\\Roaming' }, 'win32'), path.join('C:\\Users\\x\\AppData\\Roaming', 'Afterglow', 'config.json'));
+  assert.equal(userConfigPath({}, 'win32'), path.join(os.homedir(), 'AppData', 'Roaming', 'Afterglow', 'config.json'));
+});
+
+test('userConfigPath on a Mac: ~/Library/Application Support/Afterglow/config.json', () => {
+  assert.equal(userConfigPath({ HOME: '/Users/x', APPDATA: 'C:\\ignored' }, 'darwin'), path.join('/Users/x', 'Library', 'Application Support', 'Afterglow', 'config.json'));
+  assert.equal(userConfigPath({}, 'darwin'), path.join(os.homedir(), 'Library', 'Application Support', 'Afterglow', 'config.json'));
+  const root = '/Applications/Afterglow.app/Contents/Resources/app.asar';
+  const user = configPathFor({ root, packaged: true, env: { HOME: '/Users/x' }, platform: 'darwin' });
+  assert.equal(user, path.join('/Users/x', 'Library', 'Application Support', 'Afterglow', 'config.json'));
+  assert.equal(configPathFor({ root: '/repo', packaged: false, env: { HOME: '/Users/x' }, platform: 'darwin' }), path.join('/repo', 'config.json'));
 });
 
 test('configPathFor: repo root in development, per-user when packaged, AFTERGLOW_CONFIG wins', () => {
@@ -123,7 +132,7 @@ test('configPathFor: repo root in development, per-user when packaged, AFTERGLOW
   const root = 'C:\\repo';
   assert.equal(configPathFor({ root, packaged: false, env }), path.join(root, 'config.json'));
   assert.equal(configPathFor({ root, env }), path.join(root, 'config.json')); // packaged defaults to false
-  const user = configPathFor({ root, packaged: true, env });
+  const user = configPathFor({ root, packaged: true, env, platform: 'win32' });
   assert.equal(user, path.join('C:\\Users\\x\\AppData\\Roaming', 'Afterglow', 'config.json'));
   assert.ok(!user.startsWith(root), 'never in the install folder');
   const other = path.resolve('C:\\elsewhere\\my.json');
@@ -133,7 +142,9 @@ test('configPathFor: repo root in development, per-user when packaged, AFTERGLOW
 
 test('ensureConfigDir: a first-run per-user config can then be written', async (t) => {
   const dir = tempDir(t);
-  const file = configPathFor({ root: 'C:\\unused', packaged: true, env: { APPDATA: dir } });
+  // HOME as well as APPDATA: on a Mac the per-user file is under HOME.
+  const file = configPathFor({ root: 'C:\\unused', packaged: true, env: { APPDATA: dir, HOME: dir } });
+  assert.ok(file.startsWith(dir), file);
   assert.equal(fs.existsSync(path.dirname(file)), false);
   await assert.rejects(editConfigFile(file, () => {})); // editConfigFile never creates folders
   assert.equal(ensureConfigDir(file), true);

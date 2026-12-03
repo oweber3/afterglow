@@ -5,8 +5,9 @@
 // atomically.
 //
 // Where it is (configPathFor): a development copy uses the repo root; the
-// installed app uses %APPDATA%\Afterglow\config.json (never the install
-// folder); AFTERGLOW_CONFIG names another file. The backend picks the same
+// installed app uses %APPDATA%\Afterglow\config.json on Windows and
+// ~/Library/Application Support/Afterglow/config.json on a Mac (never the
+// install folder or app bundle); AFTERGLOW_CONFIG names another file. The backend picks the same
 // file (afterglow/config.py resolve_config_path; lib/backend.js passes it as
 // --config to the installed app's backend).
 
@@ -18,22 +19,29 @@ const nodePath = require('node:path');
 const CONFIG_ENV = 'AFTERGLOW_CONFIG';
 const APP_DIR = 'Afterglow';
 
-// The installed app's per-user config.json: %APPDATA%\Afterglow\config.json.
-function userConfigPath(env = process.env) {
+// The installed app's per-user config.json: %APPDATA%\Afterglow\config.json
+// on Windows, ~/Library/Application Support/Afterglow/config.json on a Mac
+// (where Electron keeps the app's own data too: app.getPath('userData')).
+function userConfigPath(env = process.env, platform = process.platform) {
+  if (platform === 'darwin') {
+    const home = env.HOME || os.homedir();
+    return nodePath.join(home, 'Library', 'Application Support', APP_DIR, 'config.json');
+  }
   const base = env.APPDATA || nodePath.join(os.homedir(), 'AppData', 'Roaming');
   return nodePath.join(base, APP_DIR, 'config.json');
 }
 
 // config.json to use: AFTERGLOW_CONFIG, else the per-user file when packaged,
 // else <root>/config.json (development, exactly as before).
-function configPathFor({ root, packaged = false, env = process.env }) {
+function configPathFor({ root, packaged = false, env = process.env, platform = process.platform }) {
   if (env[CONFIG_ENV]) return nodePath.resolve(env[CONFIG_ENV]);
-  if (packaged) return userConfigPath(env);
+  if (packaged) return userConfigPath(env, platform);
   return nodePath.join(root, 'config.json');
 }
 
 // Create the folder of a config.json that does not exist yet (the installed
-// app's first run: %APPDATA%\Afterglow), so the app can save its own
+// app's first run: %APPDATA%\Afterglow or ~/Library/Application
+// Support/Afterglow), so the app can save its own
 // preferences before the backend has created the file. editConfigFile itself
 // never creates folders. Returns false if that is not possible.
 function ensureConfigDir(file) {

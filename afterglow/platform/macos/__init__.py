@@ -1,11 +1,16 @@
-"""macOS implementation of the platform boundary: STUBS ONLY.
+"""The macOS implementation of the platform boundary (see afterglow/platform/__init__.py).
 
-Nothing here is implemented: it was prepared on a Windows PC, where macOS code
-cannot be run or tested. Every function raises NotImplementedError, which
-afterglow/platform/__init__.py catches and answers with a harmless fallback
-(nothing playing, no audio, no monitors, the old cache path), so the backend
-starts. Fill these in on a Mac; the plan is docs/mac-port.md (sections 2 and 4).
-Names and signatures must match afterglow/platform/windows/__init__.py.
+Names and signatures match afterglow/platform/windows/__init__.py. Each
+function imports its module only when called, so choosing this package loads
+nothing heavy (PyObjC) by itself. The plan and what is still open:
+docs/mac-port.md.
+
+- media.py: Apple Music through AppleScript (section 2.1).
+- monitors.py: CoreGraphics (section 2.4).
+- System audio (section 2.3, option C): the desktop app captures it and sends
+  the samples in over the `/audio-in` WebSocket; create_audio_source returns
+  that feed (afterglow/audiofeed.py). Without the app (./run.sh alone) the
+  feed has no device and the backend reports `audio: "unavailable"`.
 """
 
 from __future__ import annotations
@@ -13,43 +18,50 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-_WHERE = "docs/mac-port.md"
-
-
-def _todo(what: str) -> NotImplementedError:
-    return NotImplementedError(f"macOS {what} is not written yet: see {_WHERE}")
-
 
 def create_media_reader() -> Any:
-    """TODO(mac): Apple Music reader (docs/mac-port.md section 2.1)."""
-    raise _todo("media reader")
+    import AppKit  # noqa: F401  (PyObjC: fail here, so the boundary falls back, not at every read)
+    import Foundation  # noqa: F401
+
+    from .media import MediaReader
+
+    return MediaReader()
 
 
 def apple_music_installed() -> bool | None:
-    """TODO(mac): is the Music app present (docs/mac-port.md section 2.1)."""
-    raise _todo("Apple Music check")
+    from .media import apple_music_installed as _installed
+
+    return _installed()
 
 
 def detect_monitors() -> list[dict[str, Any]]:
-    """TODO(mac): CoreGraphics monitor list (docs/mac-port.md section 2.4)."""
-    raise _todo("monitor detection")
+    from .monitors import detect_monitors as _detect
+
+    return _detect()
 
 
 def enable_dpi_awareness() -> None:
-    """TODO(mac): probably nothing to do (docs/mac-port.md section 2.4)."""
-    raise _todo("DPI awareness")
+    """Nothing to do: macOS gives every process real (point and pixel) sizes."""
 
 
 def create_audio_source() -> Any:
-    """TODO(mac): system audio capture, or none (docs/mac-port.md section 2.3)."""
-    raise _todo("system audio capture")
+    """The samples the desktop app sends in (afterglow/audiofeed.py)."""
+    from ...audiofeed import FEED
+
+    return FEED
+
+
+def audio_from_app() -> bool:
+    """System audio comes from the desktop app's /audio-in feed, not from this process."""
+    return True
 
 
 def stdin_read_pending(timeout_s: float | None = None) -> bool:
-    """TODO(mac): almost certainly just `return False` (docs/mac-port.md section 2.6)."""
-    raise _todo("stdin probe")
+    """The stdin probe works around a Windows-only hang (windows/process.py); not needed here."""
+    return False
 
 
 def cache_dir(name: str = "") -> Path:
-    """TODO(mac): ~/Library/Caches/Afterglow[/name] (docs/mac-port.md section 2.5)."""
-    raise _todo("cache folder")
+    """~/Library/Caches/Afterglow[/name]."""
+    path = Path.home() / "Library" / "Caches" / "Afterglow"
+    return path / name if name else path

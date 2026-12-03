@@ -97,7 +97,9 @@ if (-not $SkipBackend) {
     if (-not (Test-Path (Join-Path $out "backend\afterglow-backend\afterglow-backend.exe"))) {
         throw "-SkipBackend: no frozen backend in packaging\out\backend yet. Run without -SkipBackend once."
     }
-    if (-not (Test-Path (Join-Path $electron "build\icon.ico"))) { node (Join-Path $pack "make-icon.js"); Check "make-icon.js" }
+    # Always redraw the icon, so a changed logo never ships with an old icon.ico.
+    node (Join-Path $pack "make-icon.js")
+    Check "make-icon.js"
 }
 
 Step "Electron app and installer (electron-builder)"

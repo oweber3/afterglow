@@ -197,6 +197,7 @@ test("labels", () => {
   assert.equal(formatOffset(-1500), "−1500 ms");
   assert.equal(percent(0.35), "35%");
   assert.equal(prettySourceApp("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"), "Apple Music");
+  assert.equal(prettySourceApp("com.apple.Music"), "Apple Music");  // macOS
   assert.equal(prettySourceApp("Spotify.exe"), "Spotify");
   assert.equal(prettySourceApp("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
   assert.equal(prettySourceApp("Contoso.CoolPlayer_abcdefghij1234!App"), "CoolPlayer");

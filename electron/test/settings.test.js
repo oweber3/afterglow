@@ -134,6 +134,19 @@ test('centredBounds centres on the work area and never exceeds it', () => {
   assert.deepEqual(centredBounds({ x: 2560, y: 92, width: 800, height: 600 }), { x: 2560, y: 92, width: 800, height: 600 });
 });
 
+test('loginItemSpec on a Mac: only the packaged app, no arguments, Mac wording', () => {
+  const base = { platform: 'darwin', execPath: '/Applications/Afterglow.app/Contents/MacOS/Afterglow', appPath: '/repo/electron' };
+  const packaged = loginItemSpec({ ...base, isPackaged: true, mock: false });
+  assert.equal(packaged.supported, true);
+  assert.deepEqual(packaged.args, []);
+  assert.equal(packaged.label, 'Open at login');
+  assert.match(packaged.note, /menu bar/);
+  const dev = loginItemSpec({ ...base, isPackaged: false, mock: false });
+  assert.equal(dev.supported, false); // it would register bare Electron, not this app
+  assert.match(dev.note, /installed app/);
+  assert.equal(loginItemSpec({ ...base, isPackaged: true, mock: true }).supported, false);
+});
+
 test('loginItemSpec: packaged, development, mock, other platforms', () => {
   const base = { platform: 'win32', execPath: 'C:\\x\\electron.exe', appPath: 'C:\\repo\\electron' };
   const packaged = loginItemSpec({ ...base, isPackaged: true, mock: false });

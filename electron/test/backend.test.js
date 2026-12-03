@@ -3,7 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const path = require('node:path');
-const { Backend, backendCommand, httpAnswers, isPackaged, bundledBackendPath } = require('../lib/backend');
+const os = require('node:os');
+const { Backend, backendCommand, httpAnswers, isPackaged, bundledBackendPath, backendExeName } = require('../lib/backend');
 
 function freePort() {
   return new Promise((resolve) => {
@@ -131,9 +132,9 @@ test('a crash is still reported after a restart attempt timed out', async () => 
 
 test('backendCommand, installed app: the bundled exe with the per-user config, run from its folder', () => {
   const res = 'C:\\Users\\x\\AppData\\Local\\Programs\\Afterglow\\resources';
-  const cmd = backendCommand({ root: 'C:\\ignored', mock: false, port: 8765, packaged: true, resourcesPath: res, configPath: 'C:\\u\\Afterglow\\config.json' });
+  const cmd = backendCommand({ root: 'C:\\ignored', mock: false, port: 8765, platform: 'win32', packaged: true, resourcesPath: res, configPath: 'C:\\u\\Afterglow\\config.json' });
   assert.equal(cmd.command, path.join(res, 'backend', 'afterglow-backend.exe'));
-  assert.equal(cmd.command, bundledBackendPath(res));
+  assert.equal(cmd.command, bundledBackendPath(res, 'win32'));
   assert.deepEqual(cmd.args, ['backend', '--port', '8765', '--config', 'C:\\u\\Afterglow\\config.json']);
   assert.equal(cmd.cwd, path.join(res, 'backend'));
   // Without configPath: %APPDATA%\Afterglow\config.json, never the install folder.
@@ -142,6 +143,24 @@ test('backendCommand, installed app: the bundled exe with the per-user config, r
   assert.ok(i > 0);
   assert.match(def.args[i + 1], /[\\/]Afterglow[\\/]config\.json$/);
   assert.ok(!def.args[i + 1].startsWith(res));
+});
+
+test('backendCommand, installed Mac app: Contents/Resources/backend/afterglow-backend, per-user config', () => {
+  const res = '/Applications/Afterglow.app/Contents/Resources';
+  assert.equal(backendExeName('darwin'), 'afterglow-backend');
+  assert.equal(backendExeName('win32'), 'afterglow-backend.exe');
+  const prev = process.env.AFTERGLOW_CONFIG;
+  delete process.env.AFTERGLOW_CONFIG;
+  try {
+    const cmd = backendCommand({ root: '/ignored', mock: false, port: 8765, platform: 'darwin', packaged: true, resourcesPath: res });
+    assert.equal(cmd.command, path.join(res, 'backend', 'afterglow-backend'));
+    assert.equal(cmd.cwd, path.join(res, 'backend'));
+    const i = cmd.args.indexOf('--config');
+    assert.deepEqual(cmd.args.slice(0, 3), ['backend', '--port', '8765']);
+    assert.equal(cmd.args[i + 1], path.join(os.homedir(), 'Library', 'Application Support', 'Afterglow', 'config.json'));
+  } finally {
+    if (prev !== undefined) process.env.AFTERGLOW_CONFIG = prev;
+  }
 });
 
 test('backendCommand, development: unchanged unless a config path is given', () => {

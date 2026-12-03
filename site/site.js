@@ -1,0 +1,91 @@
+// The view picker, the singing headline and the phone menu. The page reads fine without this file.
+(function () {
+  var stage = document.getElementById("stage");
+  var img = document.getElementById("stage-img");
+  var what = document.getElementById("view-what");
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.picker [role="tab"]'));
+  var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var timer = null;
+
+  // Preload so switching is instant.
+  tabs.forEach(function (t) { new Image().src = "img/views/" + t.dataset.view + ".jpg"; });
+
+  function show(i, focus) {
+    var t = tabs[i];
+    tabs.forEach(function (o) {
+      var on = o === t;
+      o.setAttribute("aria-selected", on ? "true" : "false");
+      o.tabIndex = on ? 0 : -1;
+    });
+    stage.dataset.view = t.dataset.view;
+    stage.style.setProperty("--glow", t.dataset.color);
+    document.documentElement.style.setProperty("--accent", t.dataset.color);
+    img.classList.add("swap");
+    setTimeout(function () {
+      img.src = "img/views/" + t.dataset.view + ".jpg";
+      img.alt = t.dataset.alt;
+      if (what) what.textContent = t.dataset.what;
+      img.classList.remove("swap");
+    }, still ? 0 : 160);
+    if (focus) t.focus();
+  }
+
+  function current() {
+    for (var i = 0; i < tabs.length; i++) if (tabs[i].getAttribute("aria-selected") === "true") return i;
+    return 0;
+  }
+
+  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+
+  tabs.forEach(function (t, i) {
+    t.tabIndex = i === 0 ? 0 : -1;
+    t.addEventListener("click", function () { stop(); show(i); });
+    t.addEventListener("keydown", function (e) {
+      var n = tabs.length, j = null;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % n;
+      if (e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + n) % n;
+      if (e.key === "Home") j = 0;
+      if (e.key === "End") j = n - 1;
+      if (j !== null) { e.preventDefault(); stop(); show(j, true); }
+    });
+  });
+
+  // Step through the views on its own until someone picks one.
+  if (!still && tabs.length) {
+    timer = setInterval(function () { show((current() + 1) % tabs.length); }, 4500);
+    document.querySelector(".picker").addEventListener("focusin", stop);
+  }
+
+  // The headline sings: each word lights up in turn, then it starts again.
+  var line = document.querySelector(".sing");
+  if (line && !still) {
+    var words = Array.prototype.slice.call(line.querySelectorAll("span"));
+    var w = 0;
+    line.classList.add("live");
+    (function step() {
+      words.forEach(function (s, k) {
+        s.classList.toggle("sung", k < w);
+        s.classList.toggle("now", k === w);
+      });
+      w++;
+      if (w > words.length) { w = 0; setTimeout(step, 2600); }
+      else setTimeout(step, w === words.length ? 900 : 420);
+    })();
+  }
+
+  // The menu button on narrow screens.
+  var menu = document.querySelector(".menu");
+  var toggle = menu && menu.querySelector(".menu-toggle");
+  if (toggle) {
+    function setOpen(open) {
+      menu.classList.toggle("open", open);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.textContent = open ? "Close" : "Menu";
+    }
+    toggle.addEventListener("click", function () { setOpen(!menu.classList.contains("open")); });
+    menu.addEventListener("click", function (e) { if (e.target.closest("a")) setOpen(false); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && menu.classList.contains("open")) { setOpen(false); toggle.focus(); }
+    });
+  }
+})();
