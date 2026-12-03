@@ -7,7 +7,7 @@ One command builds `packaging\out\Afterglow-Setup-<version>.exe` (the version is
 .\packaging\build.ps1 -SkipBackend # reuse the frozen backend (only the Electron side changed)
 ```
 
-Needs Python 3.12 (`py -3.12`), Node 24, no admin rights and no code-signing certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, NSIS); later builds take about 2 minutes. Everything it writes is git-ignored: `packaging\out\`, `packaging\.venv-build\` and `electron\build\icon.ico`.
+Needs Python 3.12 (`py -3.12`), Node 24, no admin rights and no code-signing certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, NSIS); later builds take about a minute. Everything it writes is git-ignored: `packaging\out\`, `packaging\.venv-build\` and `electron\build\icon.ico`.
 
 ## What it does
 

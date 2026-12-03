@@ -16,13 +16,13 @@ No admin rights, accounts, API keys or paid services.
 
 Afterglow can be installed like a normal Windows app from a single setup file. The installed app needs no Python or Node: the backend is bundled.
 
-**Build the setup file** (on a PC with Python 3.12 and Node 24; the first build downloads its tools, about 2 minutes after that):
+**Build the setup file** (on a PC with Python 3.12 and Node 24; the first build downloads its tools; after that a build takes about a minute):
 
 ```powershell
 .\packaging\build.ps1
 ```
 
-It writes `packaging\out\Afterglow-Setup-<version>.exe` (about 140 MB). See [packaging/README.md](packaging/README.md) for what it does and how to test a build.
+It writes `packaging\out\Afterglow-Setup-<version>.exe` (about 135 MB; about 380 MB once installed). See [packaging/README.md](packaging/README.md) for what it does and how to test a build.
 
 **Install:** double-click the setup file. It installs for your Windows account only (no admin rights) into `%LOCALAPPDATA%\Programs\Afterglow`, adds Afterglow to the Start menu and the desktop, and opens it. The setup file is not code-signed, so Windows shows **"Windows protected your PC"** (SmartScreen) the first time: click **More info**, then **Run anyway**. Do that only for a setup file you built yourself or got from someone you trust.
 
