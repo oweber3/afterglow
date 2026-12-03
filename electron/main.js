@@ -25,6 +25,7 @@ const overlay = require('./overlay');
 const audioCapture = require('./audio');
 const { SettingsWindow } = require('./settings');
 const { HomeWindow } = require('./home');
+const { FlyoutWindow } = require('./flyout');
 const audioHelper = require('./lib/audiohelper');
 const updates = require('./lib/updates');
 
@@ -62,6 +63,7 @@ let windows = null;
 let tray = null;
 let settings = null;
 let home = null;
+let flyout = null; // the tray icon's panel (Windows; the Mac menu bar icon opens the menu)
 let prefs = null;
 let updater = null; // lib/updates.js
 let shuttingDown = false;
@@ -176,6 +178,23 @@ async function start() {
     },
     onClose: onHomeClose,
   });
+  if (!IS_MAC) {
+    flyout = new FlyoutWindow({
+      feed,
+      icon: createAppIcon(nativeImage),
+      httpOrigin: HTTP_ORIGIN,
+      log,
+      onAction: (action, arg) => {
+        if (action === 'setView') return actions.setViewFromHome(arg);
+        flyout.hide();
+        if (action === 'toggleFullScreen') return actions.toggleFullScreen();
+        if (action === 'openHome') return actions.showHome();
+        if (action === 'openSettings') return actions.openSettings();
+        if (action === 'quit') return actions.quit();
+        return undefined; // 'close'
+      },
+    });
+  }
   settings = new SettingsWindow({
     feed,
     controller,
@@ -203,6 +222,7 @@ async function start() {
 
   listenToViews();
   home.start();
+  if (flyout) flyout.start();
   settings.start(); // before feed.start(), so it sees the first messages
   registerHotkeys();
   if (IS_MAC) Menu.setApplicationMenu(buildMacMenu());
@@ -362,7 +382,7 @@ function onHomeClose() {
     try {
       tray.displayBalloon({
         title: 'Afterglow is still running',
-        content: 'It stays in the tray. Click the tray icon to open it again, or right-click it to quit.',
+        content: 'It stays in the tray. Click the tray icon for quick controls and to open it again, or right-click it to quit.',
         iconType: 'info',
       });
     } catch (err) {
@@ -376,7 +396,7 @@ function onHomeClose() {
 // Everything the home window shows besides the feed's own messages.
 function pushApp() {
   if (!home || !controller || !prefs) return;
-  home.setApp({
+  const state = {
     fullScreen,
     backend: backendState,
     screens: screensForHome(controller.getLayout(), lastMonitorsMsg),
@@ -389,7 +409,9 @@ function pushApp() {
     notice,
     platform: process.platform,
     update: homeUpdate(),
-  });
+  };
+  home.setApp(state);
+  if (flyout) flyout.setApp(state);
 }
 
 // -- updates (lib/updates.js) ------------------------------------------------------
@@ -530,9 +552,9 @@ function registerHotkeys() {
 function createTray() {
   tray = new Tray(IS_MAC ? createMenuBarIcon(nativeImage) : createTrayIcon(nativeImage));
   tray.setToolTip(MOCK ? `Afterglow (mock feed, port ${PORT})` : 'Afterglow');
-  // Windows: click opens the home window, right-click the menu (Windows shows
-  // it by itself). macOS: a click opens the menu, as menu bar icons do.
-  if (!IS_MAC) tray.on('click', () => showHome());
+  // Windows: click opens the flyout (the quick panel), right-click the menu
+  // (Windows shows it by itself). macOS: a click opens the menu, as menu bar icons do.
+  if (!IS_MAC) tray.on('click', () => (flyout ? flyout.toggle(tray.getBounds()) : showHome()));
   tray.on('balloon-click', () => showHome());
   updateTray(controller.getLayout());
 }
@@ -642,6 +664,7 @@ async function shutdown() {
   if (updater) updater.stop();
   if (settings) settings.stop();
   if (home) home.stop();
+  if (flyout) flyout.stop();
   if (feed) feed.stop();
   audioCapture.stop();
   if (audioHelperRun) audioHelperRun.stop();

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src http://127.0.0.1:*">
+<title>Afterglow</title>
+<link rel="stylesheet" href="../../home/renderer/look.css">
+<link rel="stylesheet" href="flyout.css">
+</head>
+<body>
+<div id="panel" class="panel">
+  <section class="now" aria-live="polite" aria-label="Now playing">
+    <div class="glow" aria-hidden="true"></div>
+    <div class="now-row">
+      <div class="art"><img id="art-img" alt="" hidden><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></div>
+      <div class="now-text">
+        <b class="title" id="title"></b>
+        <span class="sub" id="sub"></span>
+        <span class="state"><span class="dot" id="dot"></span><span id="state"></span></span>
+      </div>
+    </div>
+    <div class="bar" id="bar" hidden><i id="bar-fill"></i></div>
+  </section>
+
+  <div class="go-wrap">
+    <button type="button" class="go" id="go">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      <span class="go-text"><span class="go-title" id="go-title">Start full screen</span><span class="go-sub" id="go-sub"></span></span>
+      <span class="go-key" id="go-key"></span>
+    </button>
+  </div>
+
+  <section class="screens" aria-labelledby="h-screens">
+    <h2 id="h-screens">Screens</h2>
+    <div id="rows"></div>
+  </section>
+
+  <footer class="foot">
+    <svg class="logo" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>
+    <button type="button" class="open" id="open-home">Open Afterglow</button>
+    <span class="spacer"></span>
+    <button type="button" class="icon-btn" id="open-settings" aria-label="Settings" title="Settings">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2 4h7M12 4h2M2 12h2M7 12h7"/><circle cx="10.5" cy="4" r="1.6"/><circle cx="5.5" cy="12" r="1.6"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="quit" aria-label="Quit Afterglow" title="Quit Afterglow">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M8 2v6"/><path d="M4.6 4.2a5 5 0 1 0 6.8 0"/></svg>
+    </button>
+  </footer>
+</div>
+<script type="module" src="flyout.mjs"></script>
+</body>
+</html>

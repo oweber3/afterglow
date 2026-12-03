@@ -4,114 +4,135 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src http://127.0.0.1:*">
 <title>Afterglow</title>
-<link rel="stylesheet" href="../../settings/renderer/settings.css">
+<link rel="stylesheet" href="look.css">
 <link rel="stylesheet" href="home.css">
 </head>
 <body>
-<header>
-  <h1>Afterglow</h1>
-  <button type="button" id="open-settings">Settings</button>
+<div class="glow" aria-hidden="true"></div>
+
+<header class="titlebar">
+  <svg class="logo" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>
+  <span class="app-name">Afterglow</span>
+  <span id="mock-note" class="pill" hidden></span>
+  <span class="spacer"></span>
+  <button type="button" class="icon-btn" id="open-help" aria-label="How it works" title="How it works">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.4"/><circle cx="8" cy="11.6" r=".4" fill="currentColor"/></svg>
+  </button>
+  <button type="button" class="icon-btn" id="open-settings" aria-label="Settings" title="Settings">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2 4h7M12 4h2M2 12h2M7 12h7"/><circle cx="10.5" cy="4" r="1.6"/><circle cx="5.5" cy="12" r="1.6"/></svg>
+  </button>
 </header>
+
+<section class="update-note" id="update-note" role="status" hidden>
+  <span id="update-text"></span>
+  <button type="button" id="update-button" class="btn"></button>
+</section>
 
 <main id="setup" class="setup" hidden aria-labelledby="setup-title">
   <div class="setup-progress" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-  <p class="setup-count small" id="setup-count"></p>
+  <p class="setup-count" id="setup-count"></p>
 
   <section class="step" data-step="1">
-    <h2 class="step-title" id="setup-title">Welcome to Afterglow</h2>
+    <h1 class="step-title" id="setup-title">Welcome to Afterglow</h1>
     <p class="lead">Afterglow turns the song playing in Apple Music into moving, synced lyrics, full screen on your monitors, with a soft glow around the edges that pulses with the beat.</p>
     <p class="hint">Three quick steps get it ready. You can change everything later in Settings.</p>
     <div class="step-buttons">
       <button type="button" class="link" data-setup="skip">Skip setup</button>
-      <button type="button" class="primary next" data-setup="next">Get started</button>
+      <button type="button" class="btn main next" data-setup="next">Get started</button>
     </div>
   </section>
 
   <section class="step" data-step="2" hidden>
-    <h2 class="step-title">Play a song in Apple Music</h2>
+    <h1 class="step-title">Play a song in Apple Music</h1>
     <p class="lead" id="setup-music-lead"></p>
-    <div class="now-body setup-now" aria-live="polite">
-      <div class="art" aria-hidden="true"><img id="setup-art" alt="" hidden></div>
+    <div class="setup-now" aria-live="polite">
+      <div class="art"><img id="setup-art" alt="" hidden><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></div>
       <div class="now-text">
         <div class="state"><span class="dot" id="setup-dot"></span><span id="setup-state"></span></div>
-        <div class="track" id="setup-track" hidden><b id="setup-track-title"></b><span id="setup-track-artist"></span></div>
+        <div class="track" id="setup-track" hidden><b id="setup-track-title"></b> <span id="setup-track-artist"></span></div>
         <p class="hint" id="setup-detail"></p>
       </div>
     </div>
     <div class="step-buttons">
       <button type="button" class="link" data-setup="back">Back</button>
-      <button type="button" class="primary next" data-setup="next" id="setup-music-next">Next</button>
+      <button type="button" class="btn main next" data-setup="next" id="setup-music-next">Next</button>
     </div>
   </section>
 
   <section class="step" data-step="3" hidden>
-    <h2 class="step-title">Pick a look for each screen</h2>
+    <h1 class="step-title">Pick a look for each screen</h1>
     <p class="lead" id="setup-screens-lead"></p>
-    <div id="setup-diagram" class="diagram home-diagram" role="img" aria-label="Your monitors and the view each one shows"></div>
-    <div id="setup-screens" class="setup-screens"></div>
+    <div id="setup-tiles" class="tiles"></div>
     <div class="step-buttons">
       <button type="button" class="link" data-setup="back">Back</button>
-      <button type="button" class="primary next" data-setup="next">Next</button>
+      <button type="button" class="btn main next" data-setup="next">Next</button>
     </div>
   </section>
 
   <section class="step" data-step="4" hidden>
-    <h2 class="step-title">Getting around</h2>
+    <h1 class="step-title">Getting around</h1>
     <ul class="tips" id="setup-tips"></ul>
     <div class="step-buttons">
       <button type="button" class="link" data-setup="back">Back</button>
       <span class="spacer"></span>
-      <button type="button" class="secondary" data-setup="done">Go to the home screen</button>
-      <button type="button" class="primary next" data-setup="start">Start full screen</button>
+      <button type="button" class="btn" data-setup="done">Go to the home screen</button>
+      <button type="button" class="btn main next" data-setup="start">Start full screen</button>
     </div>
   </section>
 </main>
 
 <main class="home" id="home">
-  <section class="update-note" id="update-note" role="status" hidden>
-    <span id="update-text"></span>
-    <button type="button" id="update-button" class="main"></button>
-  </section>
-  <section class="now" aria-labelledby="h-now" aria-live="polite">
-    <div class="head"><h2 id="h-now">Now playing</h2><span id="mock-note" class="small" hidden></span></div>
-    <div class="now-body">
-      <div class="art" id="art" aria-hidden="true"><img id="art-img" alt="" hidden></div>
-      <div class="now-text">
-        <div class="state"><span class="dot" id="state-dot"></span><span id="state-title">Starting…</span></div>
-        <div class="track" id="track" hidden><b id="track-title"></b><span id="track-artist"></span></div>
-        <p class="hint" id="state-detail"></p>
+  <section class="hero" aria-live="polite" aria-label="Now playing">
+    <div class="art cover" id="art"><img id="art-img" alt="" hidden><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></div>
+    <div class="hero-text">
+      <div class="state" id="state"><span class="dot" id="state-dot"></span><span id="state-title">Starting…</span></div>
+      <h1 class="title" id="hero-title">Starting…</h1>
+      <p class="byline" id="hero-byline"></p>
+      <div class="progress" id="progress" hidden>
+        <span id="pos">0:00</span>
+        <div class="bar"><i id="bar-fill"></i></div>
+        <span id="dur">0:00</span>
       </div>
+      <p class="detail" id="state-detail"></p>
     </div>
   </section>
 
   <section class="screens" aria-labelledby="h-screens">
-    <div class="head"><h2 id="h-screens">Your screens</h2></div>
-    <div id="diagram" class="diagram home-diagram" role="img" aria-label="Your monitors and the view each one shows"></div>
-    <button type="button" id="primary" class="primary">Start full screen</button>
-    <p class="hint center" id="screens-hint"></p>
+    <h2 id="h-screens">Screens</h2>
+    <div id="tiles" class="tiles"></div>
   </section>
-
-  <details id="how" class="how">
-    <summary><h2>How it works</h2></summary>
-    <div class="how-body">
-      <p>Afterglow shows the song playing in Apple Music as moving, synced lyrics, full screen on your monitors.</p>
-      <ol>
-        <li>Play a song in Apple Music. Afterglow finds it by itself; the card above says what it sees.</li>
-        <li>Press <b>Start full screen</b>. Each monitor shows the view in the picture above (pick them in Settings).</li>
-        <li>To come back here, press <b>Esc</b> on a lyric screen, or move the mouse and click <b>Exit full screen</b> in the top-left corner (<b>Settings</b> is right next to it).</li>
-      </ol>
-      <p class="hint" id="keys-hint">These keys work from anywhere in Windows:</p>
-      <table class="keys" id="keys"></table>
-      <p class="hint" id="tray-hint">Afterglow keeps running in the tray (the icon at the bottom right of the taskbar). Click it for the same actions, and to quit.</p>
-      <p class="hint"><button type="button" class="link" id="run-setup">Run the first-time setup again</button></p>
-    </div>
-  </details>
 </main>
 
-<footer class="home-footer" id="home-footer">
-  <span id="close-note"></span>
-  <button type="button" id="quit">Quit Afterglow</button>
+<footer class="actionbar" id="home-footer">
+  <p class="tip" id="screens-hint"></p>
+  <p class="tip" id="esc-tip">Press <kbd>Esc</kbd> on any screen to come back</p>
+  <button type="button" id="primary" class="btn main">
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.8v10.4L13 8z" fill="currentColor"/></svg>
+    <span id="primary-label">Start full screen</span>
+  </button>
 </footer>
+
+<dialog id="help" class="help" aria-labelledby="help-title">
+  <div class="help-head">
+    <h2 id="help-title">How it works</h2>
+    <button type="button" class="icon-btn" id="close-help" aria-label="Close">
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <ol>
+    <li>Play a song in Apple Music. Afterglow finds it by itself.</li>
+    <li>Pick a look for each screen, then press the big button. Each screen shows its look full screen.</li>
+    <li>To come back, press <kbd>Esc</kbd> on a lyric screen, or move the mouse and click <b>Exit full screen</b> in the top-left corner (<b>Settings</b> is right next to it).</li>
+  </ol>
+  <p class="hint" id="keys-hint">These keys work from anywhere in Windows:</p>
+  <table class="keys" id="keys"></table>
+  <p class="hint" id="tray-hint"></p>
+  <p class="hint" id="close-note"></p>
+  <div class="help-foot">
+    <button type="button" class="link" id="run-setup">Run the first-time setup again</button>
+    <button type="button" class="btn" id="quit">Quit Afterglow</button>
+  </div>
+</dialog>
 
 <script type="module" src="home.mjs"></script>
 </body>
