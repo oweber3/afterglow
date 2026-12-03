@@ -4,10 +4,12 @@ import { frameGate } from "../../shared/framecap.js";
 import { timingAt, wordTimings, splitWords, hasLyricText } from "../../shared/timing.js";
 import { textScale, accentFor } from "../../shared/prefs.js";
 import { cardFontSize, splitLongWord, MIN_SCALE } from "./cardfit.js";
+import { mountControlBar } from "../../shared/controlbar.js";
 
 autoHideCursor();
 
 const ag = new AfterglowClient();
+mountControlBar(ag);
 
 const params = new URLSearchParams(location.search);
 const STILL = params.get("still") === "1";
