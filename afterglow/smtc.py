@@ -110,6 +110,14 @@ def _epoch_ms(dt: Any, now: int) -> int | None:
     return ms
 
 
+def pick_session(mgr: Any) -> Session | None:
+    """The session Afterglow follows: Apple Music if it has one, else Windows' current."""
+    for s in list(mgr.get_sessions()):
+        if APPLE_MUSIC_MARKER in (s.source_app_user_model_id or "").lower():
+            return s
+    return mgr.get_current_session()
+
+
 class MediaReader:
     def __init__(self) -> None:
         self._mgr: SessionManager | None = None
@@ -122,11 +130,7 @@ class MediaReader:
 
     def _pick_session(self) -> Session | None:
         assert self._mgr is not None
-        sessions = list(self._mgr.get_sessions())
-        for s in sessions:
-            if APPLE_MUSIC_MARKER in (s.source_app_user_model_id or "").lower():
-                return s
-        return self._mgr.get_current_session()
+        return pick_session(self._mgr)
 
     async def read(self) -> MediaSnapshot | None:
         if self._mgr is None:
