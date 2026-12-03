@@ -1,0 +1,14 @@
+{
+  "name": "afterglow-latency-tests",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node steady.mjs",
+    "chain": "node chain.mjs",
+    "setup": "playwright install chromium"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}
