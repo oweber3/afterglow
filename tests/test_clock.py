@@ -594,3 +594,55 @@ def test_gapless_start_burst_at_any_poll_phase(monkeypatch, guard, poll):
                 assert c.position(now) >= expected - 2, (phase, now - T0)  # never back
                 line = (now, c.position(now), c.rate())
         assert abs(c.position(T0 + 15_990 - 15_990 % poll) - (15_990 - 15_990 % poll + 78)) < 150
+
+
+# -- a seek's re-report (Apple Music on the Mac, streamed songs) -------------------
+def _exact_seek_rereport(back: int, after: int, poll: int = 250):
+    """An exact (ms) player like Music on the Mac: a seek to 60 s reported at
+    once, then `after` ms later the position re-reported `back` ms earlier.
+    Returns [(ms since the seek, reason, shown - true)] for every change."""
+    c = PositionClock(25, 400)
+    c.forget_player(None)
+    c.duration_ms = 300_000
+    c.reset(10_123, T0, True, T0)
+    seek_t = T0 + 5000
+
+    def truth(t: int) -> int:
+        if t < seek_t:
+            return 10_123 + (t - T0)
+        if t < seek_t + after:
+            return 60_000 + (t - seek_t)
+        return 60_000 - back + (t - seek_t)
+
+    out = []
+    for now in range(T0 + poll, T0 + 9000, poll):
+        u = c.update(truth(now - 8), now - 8, True, now)
+        if u.changed:
+            out.append((now - seek_t, u.reason, c.position(now) - truth(now)))
+    return out
+
+
+@pytest.mark.parametrize("back", [385, 630])
+@pytest.mark.parametrize("after", [440, 700])
+def test_small_step_back_right_after_a_seek_is_part_of_it(back, after):
+    """Live on the Mac: Music re-reports a seek 0.38-0.63 s earlier about
+    0.4-0.7 s later. The clock follows it (exact again) but says "adjust",
+    so client.js holds the lyric position instead of jumping back."""
+    out = _exact_seek_rereport(back, after)
+    seeks = [t for t, r, _ in out if r == "seek"]
+    assert len(seeks) == 1 and 0 < seeks[0] <= 250  # the seek itself, at once
+    later = [(t, r, err) for t, r, err in out if t > seeks[0]]
+    assert later and all(r == "adjust" for _, r, _ in later)
+    assert abs(out[-1][2]) <= 2  # and the clock is exact again
+
+
+def test_a_bigger_step_back_after_a_seek_is_still_a_seek():
+    out = _exact_seek_rereport(back=2000, after=600)
+    assert [r for _, r, _ in out].count("seek") == 2
+
+
+def test_a_small_step_back_long_after_a_seek_is_still_followed_as_a_seek():
+    """Outside the re-report window the usual rule applies (a step back of
+    more than seek_report_ms is a seek)."""
+    out = _exact_seek_rereport(back=630, after=2500)
+    assert [r for _, r, _ in out].count("seek") == 2
