@@ -15,7 +15,7 @@ const { WindowManager } = require('./lib/windows');
 const { physicalRect } = require('./lib/match');
 const { resolvePort, editConfigFile, configPathFor, ensureConfigDir } = require('./lib/config');
 const { VIEWS, viewLabel } = require('./lib/views');
-const { createTrayIcon, createMenuBarIcon } = require('./lib/trayicon');
+const { createTrayIcon, createMenuBarIcon, createAppIcon } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed } = require('./lib/settingsbridge');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
@@ -150,7 +150,7 @@ async function start() {
   });
   home = new HomeWindow({
     feed,
-    icon: createTrayIcon(nativeImage),
+    icon: createAppIcon(nativeImage),
     httpOrigin: HTTP_ORIGIN,
     log,
     onAction: (action) => {
@@ -167,7 +167,7 @@ async function start() {
     windows,
     httpOrigin: HTTP_ORIGIN,
     mock: MOCK,
-    icon: createTrayIcon(nativeImage),
+    icon: createAppIcon(nativeImage),
     log,
     prefs,
     onPrefsChanged: () => pushApp(),

@@ -1,71 +1,22 @@
 'use strict';
-// Writes the app icon (electron/build/icon.ico) from the tray icon's design
-// (electron/lib/trayicon.js: a glowing magenta ring), on a dark rounded square
-// so it reads on light and dark backgrounds. Generated at build time, so no
-// image file is kept in git. Sizes 16..256; 256 is PNG, the rest classic BMP
-// entries (what every Windows tool, NSIS included, reads).
+// Writes the app icon (electron/build/icon.ico) from the logo
+// (electron/lib/logo.js: an arc of light on a near-black rounded square).
+// Generated at build time, so no image file is kept in git. Sizes 16..256;
+// 256 is PNG, the rest classic BMP entries (what every Windows tool, NSIS
+// included, reads).
 //
 //   node packaging/make-icon.js [out.ico]
 
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { ringPixels } = require('../electron/lib/trayicon');
+const { logoRgba } = require('../electron/lib/logo');
 
 const SIZES = [16, 24, 32, 48, 64, 128, 256];
-const BG = [15, 12, 20]; // RGB, the app's dark background
-
-// Coverage of a rounded square (anti-aliased), 0..1.
-function squareCoverage(x, y, size) {
-  const r = size * 0.22;
-  const cx = Math.min(Math.max(x + 0.5, r), size - r);
-  const cy = Math.min(Math.max(y + 0.5, r), size - r);
-  const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
-  return Math.max(0, Math.min(1, r - d + 0.5));
-}
-
-// The tray ring (same colours: a pale pink core in a magenta glow), drawn
-// thinner for large sizes; the tray's own pixels (ringPixels) are used as they
-// are at the sizes the tray uses. Premultiplied, 0..1: [r, g, b, a].
-function ringAt(x, y, size) {
-  const c = (size - 1) / 2;
-  const radius = size * 0.3;
-  const half = Math.max(0.7, size * 0.045);
-  const d = Math.abs(Math.hypot(x - c, y - c) - radius);
-  const core = Math.max(0, Math.min(1, half - d + 0.5));
-  const glow = Math.exp(-((d / (half * 3.2)) ** 2)) * 0.75 * (1 - core);
-  return [
-    (core * 245 + glow * 225) / 255,
-    (core * 175 + glow * 60) / 255,
-    (core * 245 + glow * 225) / 255,
-    core + glow,
-  ];
-}
 
 // Straight (not premultiplied) RGBA pixels, top row first.
 function iconRgba(size) {
-  const tray = size <= 32 ? ringPixels(size) : null; // premultiplied BGRA
-  const out = Buffer.alloc(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4;
-      const bgA = squareCoverage(x, y, size);
-      const [rr, rg, rb, sa] = tray
-        ? [tray[i + 2] / 255, tray[i + 1] / 255, tray[i] / 255, tray[i + 3] / 255]
-        : ringAt(x, y, size);
-      // src over dst, premultiplied
-      const pr = rr + (BG[0] / 255) * bgA * (1 - sa);
-      const pg = rg + (BG[1] / 255) * bgA * (1 - sa);
-      const pb = rb + (BG[2] / 255) * bgA * (1 - sa);
-      const a = sa + bgA * (1 - sa);
-      const un = (v) => (a > 0 ? Math.round(Math.min(1, v / a) * 255) : 0);
-      out[i] = un(pr);
-      out[i + 1] = un(pg);
-      out[i + 2] = un(pb);
-      out[i + 3] = Math.round(a * 255);
-    }
-  }
-  return out;
+  return logoRgba(size);
 }
 
 function pngChunk(type, data) {

@@ -60,3 +60,11 @@ for (const file of htmlFiles) {
     }
   });
 }
+
+test("site logo matches the app's logo drawing", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const { logoSvg } = require("../electron/lib/logo.js");
+  const onDisk = readFileSync(join(root, "img", "logo.svg"), "utf8").trim();
+  assert.equal(onDisk, logoSvg(), "regenerate site/img/logo.svg from electron/lib/logo.js");
+});

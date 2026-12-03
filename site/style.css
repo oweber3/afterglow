@@ -39,9 +39,9 @@ a:hover { text-decoration: underline; }
   border-bottom: 1px solid rgba(0, 0, 0, .08);
 }
 .bar-inner { max-width: var(--wrap); margin: 0 auto; padding: 0 22px; height: 48px; display: flex; align-items: center; justify-content: space-between; }
-.wordmark { color: var(--ink); font-weight: 600; font-size: 1.05rem; letter-spacing: -0.02em; }
+.wordmark { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 600; font-size: 1.1rem; letter-spacing: -0.03em; }
 .wordmark:hover { text-decoration: none; }
-.wordmark::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 2px; border-radius: 50%; background: var(--accent); transition: background .6s; }
+.wordmark img { display: block; border-radius: 6px; }
 .menu ul { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 30px; }
 .menu a { color: rgba(0, 0, 0, .8); font-size: .8rem; letter-spacing: -0.01em; }
 .menu a:hover { color: #000; text-decoration: none; }
@@ -214,7 +214,8 @@ kbd {
 .foot { background: var(--grey); color: var(--dim); font-size: .78rem; padding: 22px 0 40px; }
 .foot .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--rule); padding-top: 18px; }
 .foot p { margin: 0; }
-.foot-mark { font-weight: 600; color: var(--ink); letter-spacing: -0.02em; }
+.foot-mark { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--ink); letter-spacing: -0.02em; }
+.foot-mark img { border-radius: 4px; }
 
 /* ---------- Narrow screens ---------- */
 @media (max-width: 760px) {

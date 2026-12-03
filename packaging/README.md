@@ -15,7 +15,7 @@ Needs Python 3.12 (`py -3.12`), Node 24, no admin rights and no code-signing cer
 
 1. **Python build environment** `packaging\.venv-build` with the exact versions in `requirements-build.txt` (the backend's packages plus PyInstaller). Change a version there, rebuild and test to update.
 2. **Web files**: a copy of `web\` holding only the files tracked by git (so nothing local or private ends up in the installer).
-3. **Icon**: `make-icon.js` draws `electron\build\icon.ico` from the tray icon's glowing ring.
+3. **Icon**: `make-icon.js` draws `electron\build\icon.ico` from the logo in `electron\lib\logo.js` (an arc of light on a dark rounded square).
 4. **Backend**: PyInstaller freezes `electron\backend_guard.py` with the `afterglow` package, its libraries and the web files into `packaging\out\backend\afterglow-backend\` (one folder, starts faster than one file); recipe in `afterglow-backend.spec`. A quick `--help` run checks that it starts.
 5. **App and installer**: electron-builder (settings in the `build` section of `electron\package.json`) packages the Electron app with the frozen backend in `resources\backend\` and writes the NSIS installer. `electron\build\installer.nsh` removes the "Launch at Windows startup" entry on uninstall.
 
