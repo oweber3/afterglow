@@ -115,7 +115,7 @@ class MediaReader:
         self._mgr: SessionManager | None = None
         # For players that don't timestamp their reports: when the reported
         # position last changed.
-        self._pos_seen: tuple[str, int, int] | None = None
+        self._pos_seen: tuple[str, str, str, str, int, int] | None = None
 
     async def start(self) -> None:
         self._mgr = await SessionManager.request_async()
@@ -146,9 +146,10 @@ class MediaReader:
         app = session.source_app_user_model_id or ""
         updated_at = _epoch_ms(timeline.last_updated_time, now)
         if updated_at is None:
-            if self._pos_seen is None or self._pos_seen[:2] != (app, position):
-                self._pos_seen = (app, position, now)
-            updated_at = self._pos_seen[2]
+            key = (app, props.title or "", props.artist or "", props.album_title or "", position)
+            if self._pos_seen is None or self._pos_seen[:5] != key:
+                self._pos_seen = (*key, now)
+            updated_at = self._pos_seen[5]
         return MediaSnapshot(
             source_app=app,
             title=props.title or "",

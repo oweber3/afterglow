@@ -114,6 +114,29 @@ class FakeManager:
         return self.session
 
 
+def test_untimestamped_position_is_not_reused_across_tracks():
+    session = FakeSession()
+    session.updated = None  # this player gives no last-updated time
+    session.position_ms = 0
+    reader = MediaReader()
+    reader._mgr = FakeManager(session)
+
+    async def go():
+        first = await reader.read()
+        await asyncio.sleep(0.05)
+        same = await reader.read()
+        assert same.updated_at_ms == first.updated_at_ms  # unchanged position: same stamp
+        session.try_get_media_properties_async = lambda: _props("Another Song")
+        return first, await reader.read()
+
+    async def _props(title):
+        return SimpleNamespace(title=title, artist="The Quiet Engines", album_title="Static Gardens",
+                               thumbnail=None)
+
+    first, second = asyncio.run(go())
+    assert second.updated_at_ms > first.updated_at_ms  # new track at position 0: fresh stamp
+
+
 def make(tmp_path, session):
     sent = []
 

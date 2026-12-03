@@ -77,8 +77,8 @@ def test_audio_flows_only_while_clients_are_connected(tmp_path):
         assert audio.starts == 0  # nobody connected: no capture
         with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
             for ws in (a, b):
-                types = [recv(ws)["type"] for _ in range(6)]
-                assert types == ["track", "lyrics", "playback", "settings", "monitors", "status"]
+                types = [recv(ws)["type"] for _ in range(7)]
+                assert types == ["track", "lyrics", "playback", "settings", "monitors", "status", "playback"]
             for ws in (a, b):
                 frames = [recv(ws) for _ in range(10)]
                 assert all(f["type"] == "audio" and f["v"] == 1 for f in frames)
@@ -87,11 +87,31 @@ def test_audio_flows_only_while_clients_are_connected(tmp_path):
         assert wait_until(lambda: audio.stops == 1)  # last client gone: stopped
         assert not app.state.audio.running
         with client.websocket_connect("/ws") as c:  # and starts again
-            for _ in range(6):
+            for _ in range(7):
                 recv(c)
             assert recv(c)["type"] == "audio"
             assert audio.starts == 2
     assert wait_until(lambda: audio.stops == 2)
+
+
+def test_ws_catch_up_always_sends_fresh_playback(tmp_path):
+    app, engine = make_app(tmp_path, FakeAudio())
+    real = engine.snapshot
+    calls = []
+
+    def snapshot():
+        msgs = real()
+        calls.append(1)
+        if len(calls) == 2:  # something happened while the first was being sent
+            msgs[2] = {**msgs[2], "marker": "fresh"}
+        return msgs
+
+    engine.snapshot = snapshot
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            got = [recv(ws) for _ in range(7)]
+            assert [m["type"] for m in got[:6]] == ["track", "lyrics", "playback", "settings", "monitors", "status"]
+            assert got[6]["type"] == "playback" and got[6].get("marker") == "fresh"
 
 
 def test_audio_enabled_false_sends_no_audio(tmp_path):
@@ -99,7 +119,7 @@ def test_audio_enabled_false_sends_no_audio(tmp_path):
     app, _ = make_app(tmp_path, audio, audio_enabled=False)
     with TestClient(app) as client:
         with client.websocket_connect("/ws") as ws:
-            for _ in range(6):
+            for _ in range(7):
                 recv(ws)
             time.sleep(0.2)
             assert audio.starts == 0
@@ -110,7 +130,7 @@ def test_audio_enabled_hot_reload(tmp_path):
     app, engine = make_app(tmp_path, audio, audio_enabled=True)
     with TestClient(app) as client:
         with client.websocket_connect("/ws") as ws:
-            for _ in range(6):
+            for _ in range(7):
                 recv(ws)
             assert recv(ws)["type"] == "audio"
             engine.config.path.write_text(json.dumps({"audio_enabled": False}))
@@ -125,7 +145,7 @@ def test_capture_failure_never_takes_the_server_down(tmp_path, caplog):
     with caplog.at_level(logging.ERROR, logger="afterglow.server"):
         with TestClient(app) as client:
             with client.websocket_connect("/ws") as ws:
-                for _ in range(6):
+                for _ in range(7):
                     recv(ws)
                 assert wait_until(lambda: app.state.audio.failed)
             with client.websocket_connect("/ws") as ws:  # still serving, no retry storm

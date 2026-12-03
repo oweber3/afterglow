@@ -333,7 +333,8 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
             # Anything that changed while the snapshot was being sent was
             # broadcast before this client joined: send the current state.
             for i, msg in enumerate(engine.snapshot()):
-                if i != 2 and msg != snap[i]:  # [2] playback: its timestamp always differs
+                # [2] is playback: always sent fresh (its timestamp differs anyway).
+                if i == 2 or msg != snap[i]:
                     await ws.send_text(_dumps(msg))
             while True:
                 raw = await ws.receive_text()

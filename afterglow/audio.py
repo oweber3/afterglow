@@ -221,17 +221,16 @@ class LoopbackCapture:
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
+        self._stop.clear()  # also revives a thread that stop() has not yet ended
         if self._thread and self._thread.is_alive():
             return
-        self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="afterglow-audio", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        # Signal only: this runs on the event loop. The thread is a daemon and
+        # exits by itself; start() restarts it if it is still alive.
         self._stop.set()
-        if self._thread:
-            self._thread.join(timeout=2.0)
-            self._thread = None
 
     def read(self) -> np.ndarray | None:
         with self._lock:
