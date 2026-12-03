@@ -14,7 +14,7 @@ Read README.md (message format v1 is the contract: add, never rename or remove),
 - Same WebSocket origin rule as today applies (local pages only).
 
 ## 2. Settings (config.json keys and `settings` message fields, all additive)
-Add, with validation, defaults, hot reload and README docs: `glow_enabled` (true), `glow_style` ("orbit" | "pulse", default "orbit"), `glow_border_px` (4..8, default 6), `glow_brightness` (0..1, default 1), `glow_beat_sensitivity` (0..1, default 0.6). Keep `reduced_motion` and `lyrics_offset_ms` as they are. All of these go out on the `settings` message.
+Add, with validation, defaults, hot reload and README docs: `glow_enabled` (true), `glow_style` ("orbit" | "pulse", default "orbit"), `glow_border_px` (4..8, default 6), `glow_brightness` (0..1, default 1), `glow_beat_sensitivity` (0..1, default 0.7). Keep `reduced_motion` and `lyrics_offset_ms` as they are. All of these go out on the `settings` message.
 Add a client → server message `{"v":1,"type":"set_settings","settings":{...}}` that validates and applies any subset of: lyrics_offset_ms, reduced_motion, glow_*, all_monitors_enabled, and `monitors: {"<id>": {"view": ..., "enabled": ...}}`; saves config.json atomically, preserving unknown keys; and broadcasts the resulting `settings` and `monitors` messages. Unknown keys are ignored; invalid values are rejected per key without failing the rest. `set_offset` keeps working.
 
 ## 3. Status for the settings window
