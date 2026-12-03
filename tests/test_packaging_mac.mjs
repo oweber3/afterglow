@@ -3,6 +3,7 @@
 // the build itself is checked by build.sh (smoke tests, codesign --verify).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -12,7 +13,20 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const { buildIcns, buildIco, macIconRgba, ICNS_TYPES } = require('../packaging/make-icon.js');
-const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+// Line endings as committed (a Windows checkout may turn them into CRLF).
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
+
+// Is the file committed as executable? Git's mode, so the answer doesn't
+// depend on the checkout's file system (Windows has no executable bit).
+function committedExecutable(rel) {
+  try {
+    const line = execFileSync('git', ['ls-files', '-s', '--', rel], { cwd: ROOT, encoding: 'utf8' });
+    if (line.trim()) return line.startsWith('100755');
+  } catch {
+    // no git: fall back to the file system
+  }
+  return Boolean(fs.statSync(path.join(ROOT, rel)).mode & 0o111);
+}
 
 function pngSize(buf) {
   assert.deepEqual([...buf.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -88,8 +102,7 @@ test('Mac build Python packages: PyObjC and PyInstaller pinned, no Windows-only 
 });
 
 test('build.sh: executable, uses the shared spec and the Mac pins, checks the frozen script host', () => {
-  const file = path.join(ROOT, 'packaging', 'build.sh');
-  assert.ok(fs.statSync(file).mode & 0o111, 'build.sh is executable');
+  assert.ok(committedExecutable('packaging/build.sh'), 'build.sh is executable');
   const sh = read('packaging/build.sh');
   assert.match(sh, /^#!\/bin\/bash/);
   assert.match(sh, /set -euo pipefail/);
