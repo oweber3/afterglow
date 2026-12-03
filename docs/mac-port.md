@@ -10,7 +10,10 @@
 > - **Permission:** the first reads wait for the Automation prompt (they time out after 2 s each until it is answered), then work.
 > - **Lyrics** came through (LRCLIB, synced), art served, status correct.
 >
-> **Still open:** the controls (play/pause, next, previous = Music's "back track", seek, shuffle, repeat) are covered by tests but were not sent to Music live, so as not to interrupt the music; the Electron window/hotkey/tray/login-item work (2.7); audio (2.3); the developer tools (2.10); packaging (4.3).
+> - **Controls, sent to Music live:** play/pause, next, previous, seek, shuffle and repeat all work (each 16-34 ms). "Previous" is Music's "back track": within the first seconds of a song it goes to the previous song, later it restarts the song. Through the backend's websocket, pause/resume/seek show up as a playback change 130-260 ms after the request.
+> - **Seeking a streamed song:** Music reports the new position at once, then about 0.7 s later reports it about 0.63 s earlier (seen on both a forward and a backward seek), presumably while the stream buffers. The clock follows that as a second small "seek", so the lyrics step back once by about 0.6 s. Music's own behaviour, not the reader's; worth a look in the clock (e.g. treat a small backward re-report within a second of our own seek as part of it) if it shows in the views.
+>
+> **Still open:** the Electron window/hotkey/tray/login-item work (2.7); audio (2.3); the developer tools (2.10); packaging (4.3).
 >
 > **Earlier (2026-12-03, on the PC): the platform boundary is in place.** The backend now reaches the operating system only through `afterglow/platform/` (section 3's layout; `afterglow/smtc.py` and `afterglow/monitors.py` are one-line shims for the old import paths). The Windows code moved unchanged; checked on the PC with identical monitor IDs, the real reader and the real backend before and after. `import afterglow.engine` no longer needs winrt, and on a non-Windows system the backend starts with nothing playing, no audio and no monitors.
 >
