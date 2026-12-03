@@ -42,6 +42,14 @@ AUDIO_HZ = 30
 BEAT_EVERY_MS = 500
 HEARTBEAT_MS = 2000
 MAX_OFFSET_MS = 10000
+STATUS_MIN_INTERVAL_MS = 1000
+VERSION = "mock"
+VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "album_art", "off")
+CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
+REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat control's cycle
+GLOW_STYLES = ("orbit", "pulse")
+GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
+                 "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 
 # --- made-up tracks, original lyrics ------------------------------------------
 # Each track: instrumental intro (first line starts late), a gap line (""),
@@ -165,6 +173,31 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
+    """set_settings rules, same as the backend's: offset clamped, other
+    out-of-range or wrongly typed values rejected."""
+    if key == "lyrics_offset_ms":
+        n = _number(value)
+        return (False, None) if n is None else (True, max(-MAX_OFFSET_MS, min(MAX_OFFSET_MS, int(round(n)))))
+    if key in ("reduced_motion", "glow_enabled", "all_monitors_enabled"):
+        return isinstance(value, bool), value
+    if key == "glow_style":
+        return value in GLOW_STYLES, value
+    if key == "glow_border_px":
+        n = _number(value)
+        return (True, int(n)) if n is not None and n == int(n) and 4 <= n <= 8 else (False, None)
+    if key in ("glow_brightness", "glow_beat_sensitivity"):
+        n = _number(value)
+        return (True, n) if n is not None and 0 <= n <= 1 else (False, None)
+    return False, None
+
+
 # --- state ---------------------------------------------------------------------
 
 class State:
@@ -179,7 +212,13 @@ class State:
         self.base_at = now_ms()
         self.offset_ms = offset_ms
         self.reduced_motion = reduced_motion
+        self.glow: dict[str, Any] = dict(GLOW_DEFAULTS)
         self.lyrics_status = lyrics_status  # "auto" or one of STATUSES
+        self.controls = {a: True for a in CONTROL_ACTIONS}  # what the fake player supports
+        self.shuffle = False
+        self.repeat = "none"
+        self.all_monitors_enabled = True
+        self.monitors = [dict(m) for m in MONITORS]
         self.dirty: set[str] = set()
         self.set_position(position_ms)
 
@@ -234,6 +273,80 @@ class State:
         self.reduced_motion = bool(on)
         self.dirty.add("settings")
 
+    def effective_controls(self) -> dict[str, bool]:
+        """Nothing playing: nothing to control."""
+        return {a: self.spec is not None and self.controls[a] for a in CONTROL_ACTIONS}
+
+    def control(self, action: Any, position_ms: Any = None) -> bool:
+        """A client's `control` message. Unknown or unsupported: ignored (False)."""
+        if action not in CONTROL_ACTIONS or not self.effective_controls()[action]:
+            return False
+        if action == "play_pause":
+            self.set_playing(not self.playing)
+        elif action == "seek":
+            n = _number(position_ms)
+            if n is None:
+                return False
+            self.set_position(int(n))  # clamped to [0, duration]
+        elif action in ("next", "previous"):
+            self.step_track(1 if action == "next" else -1)
+        elif action == "shuffle":
+            self.shuffle = not self.shuffle
+            self.dirty.add("playback")
+        else:  # repeat: none -> list -> track -> none
+            self.repeat = REPEAT_NEXT[self.repeat]
+            self.dirty.add("playback")
+        return True
+
+    def set_settings(self, changes: Any) -> list[str]:
+        """A client's `set_settings`: each key validated on its own (not saved
+        to disk). Returns the rejected keys; settings and monitors go out."""
+        if not isinstance(changes, dict):
+            return ["settings"]
+        rejected = []
+        for key, value in changes.items():
+            if key == "monitors":
+                rejected += self._set_monitors(value)
+                continue
+            ok, v = validate_setting(key, value)
+            if key not in GLOW_DEFAULTS and key not in ("lyrics_offset_ms", "reduced_motion",
+                                                        "all_monitors_enabled"):
+                continue  # unknown key: ignored
+            if not ok:
+                rejected.append(key)
+            elif key == "lyrics_offset_ms":
+                self.offset_ms = v
+            elif key == "reduced_motion":
+                self.reduced_motion = v
+            elif key == "all_monitors_enabled":
+                self.all_monitors_enabled = v
+            else:
+                self.glow[key] = v
+        self.dirty |= {"settings", "monitors"}
+        return rejected
+
+    def _set_monitors(self, value: Any) -> list[str]:
+        if not isinstance(value, dict):
+            return ["monitors"]
+        rejected = []
+        by_id = {m["id"]: m for m in self.monitors}
+        for mid, patch in value.items():
+            m = by_id.get(mid)
+            if m is None or not isinstance(patch, dict):
+                rejected.append(f"monitors.{mid}")
+                continue
+            if "view" in patch:
+                if patch["view"] in VIEWS:
+                    m["view"] = patch["view"]
+                else:
+                    rejected.append(f"monitors.{mid}.view")
+            if "enabled" in patch:
+                if isinstance(patch["enabled"], bool):
+                    m["enabled"] = patch["enabled"]
+                else:
+                    rejected.append(f"monitors.{mid}.enabled")
+        return rejected
+
     def advance_if_ended(self) -> None:
         spec = self.spec
         if spec and self.playing and self.position() >= spec["duration_ms"]:
@@ -266,26 +379,38 @@ class State:
         s = self.spec
         return {"v": 1, "type": "playback", "track_id": s["id"] if s else None,
                 "playing": self.is_playing, "position_ms": self.position(),
-                "sampled_at_ms": now_ms()}
+                "sampled_at_ms": now_ms(), "controls": self.effective_controls(),
+                "shuffle": self.shuffle if s else None, "repeat": self.repeat if s else None}
 
     def settings_msg(self) -> dict[str, Any]:
         return {"v": 1, "type": "settings", "lyrics_offset_ms": self.offset_ms,
-                "reduced_motion": self.reduced_motion}
+                "reduced_motion": self.reduced_motion, **self.glow}
 
     def monitors_msg(self) -> dict[str, Any]:
-        return {"v": 1, "type": "monitors", "all_enabled": True,
-                "monitors": [dict(m) for m in MONITORS]}
+        on = self.all_monitors_enabled
+        return {"v": 1, "type": "monitors", "all_enabled": on,
+                "monitors": [{**m, "active": on and m["enabled"] and m["view"] != "off"}
+                             for m in self.monitors]}
+
+    def status_msg(self) -> dict[str, Any]:
+        s = self.spec
+        return {"v": 1, "type": "status", "source_app": "Mock Feed" if s else None,
+                "track_title": s["title"] if s else None, "track_artist": s["artist"] if s else None,
+                "lyrics_status": self.effective_status(), "audio": "on", "version": VERSION,
+                "connected": True}
 
     def snapshot(self) -> list[dict[str, Any]]:
         """What every client gets on connect, in the order the README promises."""
         return [self.track_msg(), self.lyrics_msg(), self.playback_msg(),
-                self.settings_msg(), self.monitors_msg()]
+                self.settings_msg(), self.monitors_msg(), self.status_msg()]
 
     def as_json(self) -> dict[str, Any]:
         return {
             "track": self.track_index, "position_ms": self.position(),
             "playing": self.is_playing, "lyrics_status": self.lyrics_status,
             "lyrics_offset_ms": self.offset_ms, "reduced_motion": self.reduced_motion,
+            "controls": dict(self.controls), "shuffle": self.shuffle, "repeat": self.repeat,
+            **self.glow,
             "tracks":[{"index": i, "id": t["id"], "title": t["title"],
                         "duration_ms": t["duration_ms"]} for i, t in enumerate(TRACKS)],
         }
@@ -298,6 +423,8 @@ class Hub:
         self._lock = asyncio.Lock()
         self._beat_n = -1
         self._last_beat_at = 0.0
+        self._last_status: dict[str, Any] | None = None
+        self._last_status_at = 0
 
     async def send_all(self, msgs: list[dict[str, Any]]) -> None:
         if not self.clients or not msgs:
@@ -324,7 +451,17 @@ class Hub:
                 msgs.append(st.playback_msg())
             if "settings" in dirty:
                 msgs.append(st.settings_msg())
+            if "monitors" in dirty:
+                msgs.append(st.monitors_msg())
             await self.send_all(msgs)
+
+    async def maybe_send_status(self, now: int) -> None:
+        """`status` when it changed, at most once per STATUS_MIN_INTERVAL_MS."""
+        msg = self.state.status_msg()
+        if msg == self._last_status or now - self._last_status_at < STATUS_MIN_INTERVAL_MS:
+            return
+        self._last_status, self._last_status_at = msg, now
+        await self.send_all([msg])
 
     def audio_msg(self, elapsed_ms: float) -> dict[str, Any]:
         """Fake loopback: silent when paused; otherwise a pulse on every beat."""
@@ -354,6 +491,7 @@ class Hub:
                 last_hb = elapsed
                 st.dirty.add("playback")
             await self.flush()
+            await self.maybe_send_status(now_ms())
             await self.send_all([self.audio_msg(elapsed)])
 
 
@@ -384,6 +522,12 @@ def parse_control(body: Any) -> tuple[dict[str, Any] | None, str | None]:
         if body["lyrics_status"] not in STATUSES + ("auto",):
             return None, "lyrics_status must be one of " + ", ".join(STATUSES + ("auto",))
         out["lyrics_status"] = body["lyrics_status"]
+    if "controls" in body:
+        c = body["controls"]
+        if not isinstance(c, dict) or any(k not in CONTROL_ACTIONS or not isinstance(v, bool)
+                                          for k, v in c.items()):
+            return None, "controls must be an object of " + ", ".join(CONTROL_ACTIONS) + ": true/false"
+        out["controls"] = c
     return out, None
 
 
@@ -395,6 +539,10 @@ def create_app(state: State) -> FastAPI:
         task = asyncio.create_task(hub.run())
         yield
         task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
     app = FastAPI(title="Afterglow mock", docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan)
@@ -438,16 +586,19 @@ def create_app(state: State) -> FastAPI:
             state.set_offset(changes["lyrics_offset_ms"])
         if "reduced_motion" in changes:
             state.set_reduced_motion(changes["reduced_motion"])
+        if "controls" in changes:
+            state.controls.update(changes["controls"])
+            state.dirty.add("playback")
         await hub.flush()  # messages are out before the reply
         return JSONResponse(state.as_json())
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         await ws.accept()
-        for msg in state.snapshot():
-            await ws.send_text(json.dumps(msg, separators=(",", ":")))
-        hub.clients.add(ws)
         try:
+            for msg in state.snapshot():
+                await ws.send_text(json.dumps(msg, separators=(",", ":")))
+            hub.clients.add(ws)
             while True:
                 event = await ws.receive()
                 if event["type"] == "websocket.disconnect":
@@ -465,13 +616,18 @@ def create_app(state: State) -> FastAPI:
 
 
 async def handle_client_message(state: State, raw: str | None) -> None:
-    """set_offset changes the shared offset; subscribe and unknown types are ignored."""
+    """set_offset, set_settings and control act on the mock's state (the hub
+    sends the results); subscribe and unknown types are ignored."""
     try:
         msg = json.loads(raw or "")
         kind = msg.get("type")
     except (ValueError, AttributeError):
         return
-    if kind == "set_offset":
+    if kind == "control":
+        state.control(msg.get("action"), msg.get("position_ms"))
+    elif kind == "set_settings":
+        state.set_settings(msg.get("settings"))
+    elif kind == "set_offset":
         try:
             state.set_offset(int(msg["lyrics_offset_ms"]))
         except (KeyError, TypeError, ValueError):
@@ -540,6 +696,28 @@ def key_thread(state: State, server: uvicorn.Server) -> None:
         return  # no usable terminal: the keys just don't work, the server keeps going
 
 
+def ws_protocol() -> Any:
+    """uvicorn's WebSocket protocol, fixed for a shutdown race (same as
+    afterglow.server.ws_protocol): a client already closing when the server
+    stops made uvicorn's shutdown raise InvalidState half-way, so the other
+    connections were cancelled and logged as "Exception in ASGI application"
+    / CancelledError."""
+    try:
+        from uvicorn.protocols.websockets.websockets_sansio_impl import WebSocketsSansIOProtocol
+        from websockets.exceptions import InvalidState
+    except ImportError:
+        return "auto"
+
+    class Protocol(WebSocketsSansIOProtocol):  # type: ignore[misc, valid-type]
+        def shutdown(self) -> None:
+            try:
+                super().shutdown()
+            except InvalidState:
+                pass  # the client is already closing this connection
+
+    return Protocol
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="127.0.0.1")
@@ -564,7 +742,8 @@ def main() -> None:
             ap.error(f"--track must be 0..{len(TRACKS) - 1}")
 
     state = State(track, not a.paused, a.position, a.offset, a.lyrics_status, a.reduced_motion)
-    server = uvicorn.Server(uvicorn.Config(create_app(state), host=a.host, port=a.port, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(create_app(state), host=a.host, port=a.port, log_level="warning",
+                                            ws=ws_protocol()))
 
     interactive = bool(sys.stdin) and sys.stdin.isatty()
     if interactive:

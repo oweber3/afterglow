@@ -8,7 +8,14 @@ Stop the real backend first (same port), then:
 .venv\Scripts\python.exe mock\feed.py
 ```
 
-On connect a client gets `track`, `lyrics`, `playback`, `settings`, `monitors` (a fake 3-monitor desk: 2560x1440 primary `kinetic`, 2560x1440 `album_art`, 1080x1920 portrait rotated 270 `bubbles`). After that: `audio` at 30 Hz with a beat every 500 ms (silent while paused), and `playback` on every change plus a heartbeat every 2 s. `set_offset` is applied and broadcast as `settings` (not saved to disk). `subscribe` is accepted (the mock sends no `debug`). Unknown messages are ignored.
+On connect a client gets `track`, `lyrics`, `playback`, `settings`, `monitors` (a fake 3-monitor desk: 2560x1440 primary `kinetic`, 2560x1440 `album_art`, 1080x1920 portrait rotated 270 `bubbles`), `status`. After that: `audio` at 30 Hz with a beat every 500 ms (silent while paused), `playback` on every change plus a heartbeat every 2 s, and `status` when it changes (at most once a second; `source_app` "Mock Feed", `audio` "on", `version` "mock"). Unknown messages are ignored.
+
+Client messages, as in the real backend (nothing is saved to disk):
+
+- `set_offset`: applied and broadcast as `settings`.
+- `set_settings`: each key validated like the backend (wrong or out-of-range values rejected, the rest applied); `settings` and `monitors` are broadcast. `monitors` changes the fake desk's `view` / `enabled`; `all_monitors_enabled` sets `all_enabled`.
+- `control`: `play_pause`, `seek` (clamped to the track), `next` and `previous` act on the mock's own playback; `shuffle` and `repeat` (none → list → track → none) toggle fake state sent in `playback`. Every control starts out supported (`playback.controls` all `true`, `shuffle` false, `repeat` "none"); a control turned off with `/mock/control` is ignored. With nothing playing, every control is `false` and `shuffle` / `repeat` are `null`.
+- `subscribe`: accepted (the mock sends no `debug`).
 
 ### Opening a view
 
@@ -58,12 +65,17 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 | `lyrics_status` | `loading`, `synced`, `plain`, `instrumental`, `not_found`, or `auto` (= `synced`). Stays until changed or the track changes. `plain` sends the lyrics as plain text. |
 | `lyrics_offset_ms` | shared lyrics offset, clamped to +-10000 |
 | `reduced_motion` | `true` / `false`: sent as `settings.reduced_motion` |
+| `controls` | which player buttons work, e.g. `{"seek": false, "shuffle": false}` (keys: `play_pause`, `next`, `previous`, `seek`, `shuffle`, `repeat`; unnamed keys keep their value). Sent as `playback.controls`; a disabled control sent by a client is ignored. |
 
 Bad input returns HTTP 400 with `{"error": "..."}`. `GET /mock/state` returns the current state, including the track list:
 
 ```json
 { "track": 0, "position_ms": 12345, "playing": true, "lyrics_status": "auto",
-  "lyrics_offset_ms": 0, "reduced_motion": false, "tracks": [{ "index": 0, "id": "...", "title": "...", "duration_ms": 64000 }] }
+  "lyrics_offset_ms": 0, "reduced_motion": false,
+  "controls": { "play_pause": true, "next": true, "previous": true, "seek": true, "shuffle": true, "repeat": true },
+  "shuffle": false, "repeat": "none", "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
+  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7,
+  "tracks": [{ "index": 0, "id": "...", "title": "...", "duration_ms": 64000 }] }
 ```
 
 Example, frozen at 40 s on track 2 with loading lyrics:
@@ -91,4 +103,4 @@ requestAnimationFrame(frame);
 
 ### Tests
 
-`.venv\Scripts\python -m pytest tests/test_mock.py` starts the mock on a free port and checks every message type, the order on connect, audio, `set_offset`, art and the control endpoint.
+`.venv\Scripts\python -m pytest tests/test_mock.py` starts the mock on a free port and checks every message type, the order on connect, audio, `set_offset`, `set_settings`, `control`, `status`, art and the control endpoint.

@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from .protocol import VIEWS
+from .protocol import GLOW_STYLES, VIEWS
 
 log = logging.getLogger(__name__)
 
@@ -29,10 +29,74 @@ DEFAULTS: dict[str, Any] = {
     "all_monitors_enabled": True,
     "reduced_motion": False,
     "audio_enabled": True,
+    "glow_enabled": True,
+    "glow_style": "orbit",
+    "glow_border_px": 6,
+    "glow_brightness": 1.0,
+    "glow_beat_sensitivity": 0.7,
     "monitors": {},
 }
 
 OFFSET_LIMIT_MS = 10_000
+BORDER_PX_RANGE = (4, 8)
+# Settings sent on the `settings` message, in message order.
+SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_style",
+                 "glow_border_px", "glow_brightness", "glow_beat_sensitivity")
+# What a client may change with set_settings (plus "monitors").
+SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
+_BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled")
+_UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
+
+
+def _number(value: Any) -> float | None:
+    """A finite JSON number (not a bool), else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    return float(value)
+
+
+def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
+    """Strict check for a client's set_settings value: (ok, normalized value).
+
+    lyrics_offset_ms is clamped to +-10000 like set_offset; every other
+    out-of-range or wrongly typed value is rejected.
+    """
+    if key == "lyrics_offset_ms":
+        n = _number(value)
+        if n is None:
+            return False, None
+        return True, max(-OFFSET_LIMIT_MS, min(OFFSET_LIMIT_MS, int(round(n))))
+    if key in _BOOL_KEYS:
+        return isinstance(value, bool), value
+    if key == "glow_style":
+        return value in GLOW_STYLES, value
+    if key == "glow_border_px":
+        n = _number(value)
+        if n is None or n != int(n) or not BORDER_PX_RANGE[0] <= n <= BORDER_PX_RANGE[1]:
+            return False, None
+        return True, int(n)
+    if key in _UNIT_KEYS:
+        n = _number(value)
+        if n is None or not 0.0 <= n <= 1.0:
+            return False, None
+        return True, n
+    return False, None
+
+
+def _lenient_glow(key: str, value: Any) -> Any:
+    """A hand-edited glow value: numbers are clamped into range, anything
+    else invalid falls back to the default."""
+    ok, v = validate_setting(key, value)
+    if ok:
+        return v
+    n = _number(value)
+    if key == "glow_border_px" and n is not None:
+        return max(BORDER_PX_RANGE[0], min(BORDER_PX_RANGE[1], int(round(n))))
+    if key in _UNIT_KEYS and n is not None:
+        return max(0.0, min(1.0, n))
+    return DEFAULTS[key]
 
 
 def default_view(monitor: dict[str, Any]) -> str:
@@ -61,8 +125,10 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         off = 0
     out["lyrics_offset_ms"] = max(-OFFSET_LIMIT_MS, min(OFFSET_LIMIT_MS, off))
-    for key in ("all_monitors_enabled", "reduced_motion", "audio_enabled"):
+    for key in ("all_monitors_enabled", "reduced_motion", "audio_enabled", "glow_enabled"):
         out[key] = bool(out[key])
+    for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:
+        out[key] = _lenient_glow(key, out[key])
     return out
 
 
@@ -116,6 +182,56 @@ class Config:
     @property
     def audio_enabled(self) -> bool:
         return self.data["audio_enabled"]
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        """The fields of the `settings` message."""
+        return {k: self.data[k] for k in SETTINGS_KEYS}
+
+    def apply_settings(self, changes: dict[str, Any]) -> list[str]:
+        """Apply a client's set_settings: any subset of SETTABLE_KEYS plus
+        `monitors: {id: {"view", "enabled"}}`, each validated on its own.
+
+        Saves only if something changed; unknown keys (and keys this file
+        doesn't own) are left alone. Returns the rejected keys, e.g.
+        ["glow_border_px", "monitors.X.view"]. Unknown top-level keys are
+        ignored, not rejected.
+        """
+        rejected: list[str] = []
+        accepted: dict[str, Any] = {}
+        for key, value in changes.items():
+            if key in SETTABLE_KEYS:
+                ok, v = validate_setting(key, value)
+                if ok:
+                    accepted[key] = v
+                else:
+                    rejected.append(key)
+        monitors = changes.get("monitors")
+        if "monitors" in changes and not isinstance(monitors, dict):
+            rejected.append("monitors")
+            monitors = None
+
+        def change(d: dict[str, Any]) -> None:
+            d.update(accepted)
+            entries = d.get("monitors")
+            for mid, patch in (monitors or {}).items():
+                entry = entries.get(mid) if isinstance(entries, dict) else None
+                if not isinstance(entry, dict) or not isinstance(patch, dict):
+                    rejected.append(f"monitors.{mid}")  # unknown monitor id
+                    continue
+                if "view" in patch:
+                    if patch["view"] in VIEWS:
+                        entry["view"] = patch["view"]
+                    else:
+                        rejected.append(f"monitors.{mid}.view")
+                if "enabled" in patch:
+                    if isinstance(patch["enabled"], bool):
+                        entry["enabled"] = patch["enabled"]
+                    else:
+                        rejected.append(f"monitors.{mid}.enabled")
+
+        self.update(change)
+        return rejected
 
     def set_lyrics_offset(self, ms: int) -> int:
         def change(d: dict[str, Any]) -> None:

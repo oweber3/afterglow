@@ -15,7 +15,7 @@ import uvicorn
 from .config import Config
 from .engine import Engine
 from .monitors import enable_dpi_awareness
-from .server import Hub, create_app
+from .server import Hub, create_app, ws_protocol
 
 log = logging.getLogger("afterglow")
 
@@ -40,7 +40,7 @@ async def main(args: argparse.Namespace) -> int:
     engine = Engine(config, hub.broadcast)
     app = create_app(engine, hub, host, port)
     server = uvicorn.Server(uvicorn.Config(
-        app, host=host, port=port, log_level="warning", ws_ping_interval=20,
+        app, host=host, port=port, log_level="warning", ws_ping_interval=20, ws=ws_protocol(),
     ))
 
     url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}/"

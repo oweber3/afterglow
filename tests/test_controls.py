@@ -1,0 +1,372 @@
+"""Playback control: the real MediaReader and Engine against a fake SMTC
+session manager. No real media session is used or touched. Song data is made up."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+import afterglow.engine as engine_mod
+from afterglow.config import Config
+from afterglow.engine import Engine
+from afterglow.server import Hub, create_app
+from afterglow.smtc import MediaReader, Status
+
+ALL = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
+DURATION_MS = 215_000
+
+
+class FakeSession:
+    """Behaves like GlobalSystemMediaTransportControlsSession for what the
+    backend uses. `supported` controls are enabled and accepted; others are
+    reported disabled and refused (False). `mode` "raise" / "hang" makes
+    every control call fail / never finish."""
+
+    def __init__(self, supported=ALL, shuffle=False, repeat=0, playing=True, mode="ok"):
+        self.source_app_user_model_id = "AppleInc.AppleMusicWin_madeup!App"
+        self.supported = set(supported)
+        self.shuffle = shuffle
+        self.repeat = repeat
+        self.playing = playing
+        self.position_ms = 30_000
+        self.updated = datetime.now(timezone.utc)
+        self.mode = mode
+        self.calls = []
+
+    # -- reading ----------------------------------------------------------
+    async def try_get_media_properties_async(self):
+        return SimpleNamespace(title="Paper Lanterns", artist="The Quiet Engines",
+                               album_title="Static Gardens", thumbnail=None)
+
+    def get_timeline_properties(self):
+        return SimpleNamespace(start_time=timedelta(0), end_time=timedelta(milliseconds=DURATION_MS),
+                               position=timedelta(milliseconds=self.position_ms),
+                               last_updated_time=self.updated)
+
+    def get_playback_info(self):
+        on = lambda name: name in self.supported  # noqa: E731
+        controls = SimpleNamespace(
+            is_play_pause_toggle_enabled=on("play_pause"), is_next_enabled=on("next"),
+            is_previous_enabled=on("previous"), is_playback_position_enabled=on("seek"),
+            is_shuffle_enabled=on("shuffle"), is_repeat_enabled=on("repeat"))
+        return SimpleNamespace(
+            controls=controls,
+            playback_status=Status.PLAYING if self.playing else Status.PAUSED,
+            is_shuffle_active=self.shuffle if "shuffle" in self.supported else None,
+            auto_repeat_mode=self.repeat if "repeat" in self.supported else None)
+
+    # -- controls -----------------------------------------------------------
+    async def _do(self, action, arg, effect):
+        self.calls.append((action, arg))
+        if self.mode == "raise":
+            raise OSError("fake WinRT failure")
+        if self.mode == "hang":
+            await asyncio.Event().wait()
+        if action not in self.supported:
+            return False
+        effect()
+        self.updated = datetime.now(timezone.utc)
+        return True
+
+    def try_toggle_play_pause_async(self):
+        def effect():
+            self.playing = not self.playing
+        return self._do("play_pause", None, effect)
+
+    def try_skip_next_async(self):
+        return self._do("next", None, lambda: None)
+
+    def try_skip_previous_async(self):
+        return self._do("previous", None, lambda: None)
+
+    def try_change_playback_position_async(self, ticks):
+        def effect():
+            self.position_ms = ticks // 10_000
+        return self._do("seek", ticks, effect)
+
+    def try_change_shuffle_active_async(self, active):
+        def effect():
+            self.shuffle = active
+        return self._do("shuffle", active, effect)
+
+    def try_change_auto_repeat_mode_async(self, mode):
+        def effect():
+            self.repeat = mode
+        return self._do("repeat", mode, effect)
+
+
+class FakeManager:
+    def __init__(self, session):
+        self.session = session
+
+    def get_sessions(self):
+        return [self.session] if self.session else []
+
+    def get_current_session(self):
+        return self.session
+
+
+def make(tmp_path, session):
+    sent = []
+
+    async def broadcast(msg, topic=None):
+        sent.append(msg)
+
+    async def no_lyrics(*args, **kwargs):
+        return SimpleNamespace(status="not_found", lines=[], plain=None)
+
+    engine = Engine(Config(tmp_path / "config.json"), broadcast, cache_dir=tmp_path / "cache",
+                    lyrics_fetcher=no_lyrics)
+    engine.reader = MediaReader()
+    engine.reader._mgr = FakeManager(session)
+    return engine, sent
+
+
+def run(coro):
+    asyncio.run(asyncio.wait_for(coro, 10))
+
+
+def playbacks(sent):
+    return [m for m in sent if m["type"] == "playback"]
+
+
+# -- reading what the player supports ---------------------------------------
+def test_playback_reports_controls_shuffle_and_repeat(tmp_path):
+    async def go():
+        session = FakeSession(supported=("play_pause", "next", "shuffle", "repeat"), shuffle=True, repeat=2)
+        engine, sent = make(tmp_path, session)
+        await engine.poll_media()
+        pb = playbacks(sent)[-1]
+        assert pb["controls"] == {"play_pause": True, "next": True, "previous": False,
+                                  "seek": False, "shuffle": True, "repeat": True}
+        assert pb["shuffle"] is True and pb["repeat"] == "list"
+        # A change of what's supported or of the state is pushed at once, not at the heartbeat.
+        session.supported.add("seek")
+        session.repeat = 1
+        n = len(playbacks(sent))
+        await engine.poll_media()
+        assert len(playbacks(sent)) == n + 1
+        pb = playbacks(sent)[-1]
+        assert pb["controls"]["seek"] is True and pb["repeat"] == "track"
+
+    run(go())
+
+
+def test_unreported_shuffle_and_repeat_are_null(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeSession(supported=("play_pause",)))
+        await engine.poll_media()
+        pb = playbacks(sent)[-1]
+        assert pb["shuffle"] is None and pb["repeat"] is None
+        assert pb["controls"]["play_pause"] and not pb["controls"]["seek"]
+
+    run(go())
+
+
+def test_no_session_means_no_controls(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine_mod, "NOTHING_PLAYING_GRACE_MS", 0)
+
+    async def go():
+        session = FakeSession(shuffle=True, repeat=1)
+        engine, sent = make(tmp_path, session)
+        await engine.poll_media()
+        assert playbacks(sent)[-1]["controls"]["seek"] is True
+        engine.reader._mgr.session = None  # the player closed
+        await engine.poll_media()
+        pb = playbacks(sent)[-1]
+        assert pb["track_id"] is None and pb["playing"] is False
+        assert pb["controls"] == {a: False for a in ALL}
+        assert pb["shuffle"] is None and pb["repeat"] is None
+        assert engine.snapshot()[2]["controls"] == {a: False for a in ALL}
+        # A fresh engine with no session at all.
+        engine2, _ = make(tmp_path, None)
+        snap = engine2.snapshot()[2]
+        assert snap["controls"] == {a: False for a in ALL} and snap["shuffle"] is None
+        assert await engine2.reader.control("play_pause") is False
+
+    run(go())
+
+
+# -- every action -------------------------------------------------------------
+@pytest.mark.parametrize("action,position,expected", [
+    ("play_pause", None, ("play_pause", None)),
+    ("next", None, ("next", None)),
+    ("previous", None, ("previous", None)),
+    ("seek", 61_234, ("seek", 61_234 * 10_000)),  # 100 ns ticks
+    ("shuffle", None, ("shuffle", True)),  # off -> on
+    ("repeat", None, ("repeat", 2)),  # none -> list
+])
+def test_each_action_calls_the_session(tmp_path, action, position, expected):
+    async def go():
+        session = FakeSession()
+        engine, _ = make(tmp_path, session)
+        await engine.poll_media()
+        task = engine.request_control(action, position)
+        assert task is not None
+        await task
+        assert session.calls == [expected]
+
+    run(go())
+
+
+def test_shuffle_toggles_and_repeat_cycles(tmp_path):
+    async def go():
+        session = FakeSession(shuffle=False, repeat=0)
+        engine, _ = make(tmp_path, session)
+        await engine.poll_media()
+        for _ in range(2):
+            await engine.request_control("shuffle")
+        assert [a for _, a in session.calls] == [True, False]
+        session.calls.clear()
+        for _ in range(3):
+            await engine.request_control("repeat")
+        assert [a for _, a in session.calls] == [2, 1, 0]  # none -> list -> track -> none
+        assert session.repeat == 0
+
+    run(go())
+
+
+def test_seek_is_clamped_and_bad_requests_are_ignored(tmp_path):
+    async def go():
+        session = FakeSession()
+        engine, _ = make(tmp_path, session)
+        await engine.poll_media()
+        await engine.request_control("seek", 10_000_000)
+        await engine.request_control("seek", -5000)
+        await engine.request_control("seek", 1500.7)
+        assert [t for _, t in session.calls] == [DURATION_MS * 10_000, 0, 1500 * 10_000]
+        for action, pos in (("seek", None), ("seek", "soon"), ("seek", True), ("seek", float("nan")),
+                            ("rewind", None), (None, None), (["play_pause"], None)):
+            assert engine.request_control(action, pos) is None, (action, pos)
+        await asyncio.sleep(0.01)
+        assert len(session.calls) == 3
+
+    run(go())
+
+
+# -- results ----------------------------------------------------------------------
+def test_play_pause_pushes_playback_promptly(tmp_path):
+    """With the real polling loop: the new state is out well before the 2 s heartbeat."""
+    async def go():
+        session = FakeSession(playing=True)
+        engine, sent = make(tmp_path, session)
+        loop_task = asyncio.create_task(engine._media_loop())
+        try:
+            for _ in range(100):
+                await asyncio.sleep(0.01)
+                if playbacks(sent):
+                    break
+            assert playbacks(sent)[-1]["playing"] is True
+            engine._last_playback_sent_ms = engine_mod.now_ms()  # heartbeat just went out
+            for want in (False, True):
+                t0 = time.monotonic()
+                await engine.request_control("play_pause")
+                while not (playbacks(sent) and playbacks(sent)[-1]["playing"] is want):
+                    await asyncio.sleep(0.005)
+                    assert time.monotonic() - t0 < 0.5, "playback not pushed promptly"
+            # seek: the new position goes out promptly too
+            t0 = time.monotonic()
+            await engine.request_control("seek", 120_000)
+            while not (playbacks(sent) and abs(playbacks(sent)[-1]["position_ms"] - 120_000) < 700):
+                await asyncio.sleep(0.005)
+                assert time.monotonic() - t0 < 0.5, "seek not pushed promptly"
+        finally:
+            loop_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await loop_task
+
+    run(go())
+
+
+def test_unsupported_failing_and_hanging_controls_are_ignored(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(engine_mod, "CONTROL_TIMEOUT_S", 0.1)
+
+    async def go():
+        for session in (FakeSession(supported=("play_pause",)), FakeSession(mode="raise"),
+                        FakeSession(mode="hang")):
+            engine, sent = make(tmp_path, session)
+            await engine.poll_media()
+            await asyncio.sleep(0.01)  # the lyrics lookup finishes
+            n = len(sent)
+            for action in ("next", "previous", "seek", "shuffle", "repeat"):
+                await engine.request_control(action, 1000)  # never raises
+            assert len(sent) == n  # nothing pushed
+            assert not engine._force_playback and engine._fast_poll_until == 0
+            assert len(session.calls) == 5
+            await engine.poll_media()  # the engine carries on
+
+    with caplog.at_level(logging.DEBUG, logger="afterglow.engine"):
+        run(go())
+    msgs = [r.getMessage() for r in caplog.records if r.name == "afterglow.engine"]
+    assert any("not accepted" in m for m in msgs)
+    assert any("failed" in m and "fake WinRT failure" in m for m in msgs)
+    assert any("failed" in m and "TimeoutError" in m for m in msgs)
+    assert all(r.levelno == logging.DEBUG for r in caplog.records
+               if r.name == "afterglow.engine" and "control" in r.getMessage())
+
+
+def test_control_does_not_block_polling(tmp_path):
+    async def go():
+        session = FakeSession(mode="hang")
+        engine, _ = make(tmp_path, session)
+        await engine.poll_media()
+        task = engine.request_control("play_pause")  # returns at once
+        t0 = time.monotonic()
+        for _ in range(5):
+            await engine.poll_media()
+        assert time.monotonic() - t0 < 0.5 and not task.done()
+        task.cancel()
+
+    run(go())
+
+
+# -- over the WebSocket ---------------------------------------------------------------
+def test_control_and_set_settings_over_websocket(tmp_path):
+    session = FakeSession(playing=True)
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"audio_enabled": False}))
+    hub = Hub()
+
+    async def broadcast(msg, topic=None):
+        await hub.broadcast(msg, topic)
+
+    engine = Engine(Config(path), broadcast, cache_dir=tmp_path / "cache")
+    engine.reader = MediaReader()
+    engine.reader._mgr = FakeManager(session)
+    app = create_app(engine, hub, "127.0.0.1", 8765)
+
+    def recv_until(ws, pred):
+        for _ in range(50):
+            m = json.loads(ws.receive_text())
+            if pred(m):
+                return m
+        raise AssertionError("message not received")
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            first = [json.loads(ws.receive_text()) for _ in range(6)]
+            assert [m["type"] for m in first] == ["track", "lyrics", "playback", "settings", "monitors", "status"]
+            assert first[5]["audio"] == "off"
+            ws.send_text(json.dumps({"v": 1, "type": "control", "action": "play_pause"}))
+            ws.send_text(json.dumps({"v": 1, "type": "control", "action": "explode"}))
+            ws.send_text(json.dumps({"v": 1, "type": "set_settings",
+                                     "settings": {"glow_style": "pulse", "glow_border_px": "wide"}}))
+            s = recv_until(ws, lambda m: m["type"] == "settings")
+            assert s["glow_style"] == "pulse" and s["glow_border_px"] == 6
+            assert recv_until(ws, lambda m: m["type"] == "monitors")["type"] == "monitors"
+            for _ in range(100):  # the control ran in the background
+                if session.calls:
+                    break
+                time.sleep(0.01)
+            assert session.calls == [("play_pause", None)] and session.playing is False
+            ws.send_text(json.dumps({"v": 1, "type": "set_offset", "lyrics_offset_ms": 40}))
+            assert recv_until(ws, lambda m: m["type"] == "settings")["lyrics_offset_ms"] == 40
+    assert json.loads(path.read_text())["glow_style"] == "pulse"

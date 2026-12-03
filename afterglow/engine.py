@@ -13,12 +13,13 @@ from typing import Any, Awaitable, Callable
 
 from PIL import Image
 
+from . import __version__
 from . import protocol as P
 from .clock import PositionClock
 from .color import FALLBACK_COLOR, extract_colors
 from .config import Config
 from .lyrics import fetch_lyrics
-from .smtc import MediaReader, MediaSnapshot
+from .smtc import MediaReader, MediaSnapshot, no_controls
 from .trackinfo import split_artist_album, track_id
 
 log = logging.getLogger(__name__)
@@ -46,6 +47,14 @@ SEEK_THRESHOLD_MS = 25
 SEEK_REPORT_MS = 400
 # Players briefly report nothing between tracks; only clear after this long.
 NOTHING_PLAYING_GRACE_MS = 2000
+# After a control the player accepted, poll this often for a while so the
+# resulting play/pause/seek reaches clients at once.
+FAST_POLL_INTERVAL_S = 0.05
+FAST_POLL_WINDOW_MS = 1500
+# A control call the player hasn't answered by then is given up (logged at debug).
+CONTROL_TIMEOUT_S = 5.0
+# `status` goes out at most this often.
+STATUS_MIN_INTERVAL_MS = 1000
 
 Broadcast = Callable[[dict[str, Any], str | None], Awaitable[None]]
 # fetch(title, artist, album, duration_ms, *, cache_dir, refresh) -> object with
@@ -88,6 +97,18 @@ class Engine:
         self._nothing_since: int | None = None
         self._source_app = ""
         self._config_mtime = self._mtime()
+        # Player controls as last read: what it supports, shuffle, repeat.
+        self._controls: dict[str, bool] = no_controls()
+        self._shuffle: bool | None = None
+        self._repeat: str | None = None
+        self._control_tasks: set[asyncio.Task[None]] = set()
+        self._wake = asyncio.Event()  # interrupts the media loop's sleep
+        self._fast_poll_until = 0
+        self._force_playback = False  # send playback on the next poll
+        # "on" | "off" | "unavailable"; server.create_app wires in the audio pump.
+        self.audio_state: Callable[[], str] = lambda: "on" if self.config.audio_enabled else "off"
+        self._last_status: dict[str, Any] | None = None
+        self._last_status_sent_ms = 0
 
     # -- snapshot for newly connected clients --------------------------------
     def snapshot(self) -> list[dict[str, Any]]:
@@ -97,10 +118,34 @@ class Engine:
             self._playback(now_ms()),
             self._settings_msg(),
             self._monitors_msg(),
+            self._status_msg(),
         ]
 
     def _settings_msg(self) -> dict[str, Any]:
-        return P.settings_msg(self.config.lyrics_offset_ms, self.config.reduced_motion)
+        s = self.config.settings
+        return P.settings_msg(s.pop("lyrics_offset_ms"), s.pop("reduced_motion"), **s)
+
+    def _status_msg(self) -> dict[str, Any]:
+        t = self.track
+        return P.status_msg(
+            source_app=t.source_app if t else None,
+            track_title=t.title if t else None,
+            track_artist=t.artist if t else None,
+            lyrics_status=self.lyrics.status,
+            audio=self.audio_state(),
+            version=__version__,
+        )
+
+    async def maybe_send_status(self, now: int) -> None:
+        """Broadcast `status` if it changed, at most once per STATUS_MIN_INTERVAL_MS.
+        A change inside that interval goes out on a later call (the media
+        loop calls this on every poll)."""
+        msg = self._status_msg()
+        if msg == self._last_status or now - self._last_status_sent_ms < STATUS_MIN_INTERVAL_MS:
+            return
+        self._last_status = msg
+        self._last_status_sent_ms = now
+        await self._broadcast(msg, None)
 
     def add_config_listener(self, listener: Callable[[], None]) -> None:
         """Call `listener()` after config.json has been re-read (hot reload)."""
@@ -112,6 +157,9 @@ class Engine:
             self.clock.playing if self.track else False,
             self.clock.position(at) if self.track else 0,
             at,
+            self._controls,
+            self._shuffle,
+            self._repeat,
         )
 
     async def set_lyrics_offset(self, ms: int) -> None:
@@ -121,23 +169,86 @@ class Engine:
         # after it. The monitor loop re-reads our own write once, harmlessly.
         await self._broadcast(self._settings_msg(), None)
 
+    async def set_settings(self, changes: Any) -> None:
+        """A client's set_settings: validate and save each key on its own,
+        then broadcast the resulting settings and monitors."""
+        if not isinstance(changes, dict):
+            log.info("set_settings ignored: settings must be an object")
+            return
+        rejected = await asyncio.to_thread(self.config.apply_settings, changes)
+        if rejected:
+            log.info("set_settings: rejected invalid %s", ", ".join(rejected))
+        for listener in self._config_listeners:
+            try:
+                listener()
+            except Exception:
+                log.exception("config listener failed")
+        # As in set_lyrics_offset, the monitor loop re-reads our write once.
+        await self._broadcast(self._settings_msg(), None)
+        await self._broadcast(self._monitors_msg(), None)
+
+    # -- playback control ------------------------------------------------------
+    def request_control(self, action: Any, position_ms: Any = None) -> asyncio.Task[None] | None:
+        """Start a control (play_pause, next, previous, seek, shuffle, repeat)
+        on the player in the background; returns its task, or None if the
+        request is ignored (unknown action, seek without a valid position)."""
+        if action not in P.CONTROL_ACTIONS:
+            return None
+        pos: int | None = None
+        if action == "seek":
+            if isinstance(position_ms, bool) or not isinstance(position_ms, (int, float)) \
+                    or position_ms != position_ms or position_ms in (float("inf"), float("-inf")):
+                return None
+            pos = max(0, int(position_ms))
+            if self.track is not None and self.track.duration_ms:
+                pos = min(pos, self.track.duration_ms)
+        task = asyncio.create_task(self._control(action, pos), name=f"afterglow-control-{action}")
+        self._control_tasks.add(task)
+        task.add_done_callback(self._control_tasks.discard)
+        return task
+
+    async def _control(self, action: str, pos: int | None) -> None:
+        try:
+            ok = await asyncio.wait_for(self.reader.control(action, pos), CONTROL_TIMEOUT_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # WinRT errors, timeouts: a control just didn't happen
+            log.debug("control %s failed: %r", action, e)
+            return
+        if not ok:
+            log.debug("control %s not accepted by the player", action)
+            return
+        log.debug("control %s%s", action, f" to {pos} ms" if pos is not None else "")
+        # Poll fast for a moment and push a fresh playback at once.
+        self._fast_poll_until = now_ms() + FAST_POLL_WINDOW_MS
+        self._force_playback = True
+        self._wake.set()
+
     # -- main loops ----------------------------------------------------------
     async def run(self) -> None:
         try:
             await asyncio.gather(self._media_loop(), self._monitor_loop())
         finally:
             self._cancel_lyrics()
+            for task in list(self._control_tasks):
+                task.cancel()
 
     async def _media_loop(self) -> None:
         while True:
             try:
                 await self.poll_media()
+                await self.maybe_send_status(now_ms())
             except asyncio.CancelledError:
                 raise
             except Exception:  # keep running whatever the media session does
                 log.exception("media poll failed")
                 await asyncio.sleep(1)
-            await asyncio.sleep(POLL_INTERVAL_S)
+            fast = now_ms() < self._fast_poll_until
+            try:
+                await asyncio.wait_for(self._wake.wait(), FAST_POLL_INTERVAL_S if fast else POLL_INTERVAL_S)
+            except asyncio.TimeoutError:
+                pass
+            self._wake.clear()
 
     async def _monitor_loop(self) -> None:
         from .monitors import detect_monitors
@@ -213,9 +324,13 @@ class Engine:
                 self._cancel_lyrics()
                 self.lyrics = P.Lyrics(track_id=None, status="not_found")
                 self.clock.playing = False
+                self._controls, self._shuffle, self._repeat = no_controls(), None, None
                 await self._send_track_change(now)
             return
         self._nothing_since = None
+        controls = (dict(snap.controls), snap.shuffle, snap.repeat)
+        controls_changed = controls != (self._controls, self._shuffle, self._repeat)
+        self._controls, self._shuffle, self._repeat = controls
         if snap.source_app != self._source_app:
             self._source_app = snap.source_app
             self.clock.forget_player()
@@ -256,7 +371,8 @@ class Engine:
             log.debug("sample drift=%+dms event=%s", upd.drift_ms, upd.reason or "-")
         if upd.changed and upd.reason != "adjust":
             log.info("%s at %.1fs (drift %+dms)", upd.reason, self.clock.position(now) / 1000, upd.drift_ms)
-        if upd.changed or now - self._last_playback_sent_ms >= HEARTBEAT_MS:
+        if (upd.changed or controls_changed or self._force_playback
+                or now - self._last_playback_sent_ms >= HEARTBEAT_MS):
             await self._send_playback(now)
 
     async def _new_track(self, snap: MediaSnapshot, tid: str, artist: str, album: str, now: int) -> None:
@@ -342,6 +458,7 @@ class Engine:
 
     async def _send_playback(self, now: int) -> None:
         self._last_playback_sent_ms = now
+        self._force_playback = False
         await self._broadcast(self._playback(now), None)
 
     async def _refresh_art(self, snap: MediaSnapshot, now: int) -> bool:
