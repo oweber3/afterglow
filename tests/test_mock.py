@@ -291,6 +291,61 @@ def test_playback_controls_over_websocket(mock):
         httpx.post(f"{base}/mock/control", json={"track": 0, "position_ms": 1000, "playing": True})
 
 
+def test_playback_rate_and_reason(mock):
+    base = f"http://127.0.0.1:{mock}"
+    httpx.post(f"{base}/mock/control", json={"track": 1, "position_ms": 5000, "playing": True})
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+        first = [recv(ws) for _ in range(6)]
+        assert (first[2]["rate"], first[2]["reason"]) == (1.0, "")  # on connect: no reason
+
+        def send(**body):
+            ws.send(json.dumps({"v": 1, "type": "control", **body}))
+
+        def playback(pred):
+            return recv_until(ws, lambda m: m["type"] == "playback" and pred(m))
+
+        send(action="play_pause")
+        pb = playback(lambda m: m["playing"] is False)
+        assert (pb["reason"], pb["rate"]) == ("pause", 0.0)
+        send(action="play_pause")
+        pb = playback(lambda m: m["playing"] is True)
+        assert (pb["reason"], pb["rate"]) == ("play", 1.0)
+        send(action="seek", position_ms=30_000)
+        pb = playback(lambda m: m["position_ms"] >= 30_000)
+        assert (pb["reason"], pb["rate"]) == ("seek", 1.0)
+        pb = playback(lambda m: True)  # the next one is a heartbeat
+        assert (pb["reason"], pb["rate"]) == ("", 1.0)
+        httpx.post(f"{base}/mock/control", json={"position_ms": 10_000})
+        assert playback(lambda m: m["position_ms"] < 12_000)["reason"] == "seek"
+        httpx.post(f"{base}/mock/control", json={"track": 0})
+        pb = playback(lambda m: m["track_id"] != first[2]["track_id"])
+        assert pb["reason"] == ""  # a track change
+    httpx.post(f"{base}/mock/control", json={"track": 0, "position_ms": 1000, "playing": True})
+
+
+def test_reason_logic_without_server():
+    sys.path.insert(0, str(ROOT / "mock"))
+    import feed
+
+    st = feed.State(track=0, playing=True, position_ms=1000)
+    assert st.reason == ""
+    st.set_playing(True)  # no change: no reason
+    assert st.reason == ""
+    st.set_position(20_000)
+    st.set_playing(False)  # in the same flush as a seek: the seek wins
+    assert st.reason == "seek"
+    st.reason = ""
+    st.set_playing(True)
+    assert st.reason == "play"
+    feed.handle_key(st, "space")
+    assert st.reason == "pause"
+    feed.handle_key(st, "right")
+    assert st.reason == "seek"
+    feed.handle_key(st, "n")
+    assert st.reason == ""
+    assert st.playback_msg()["reason"] == "" and st.playback_msg("seek")["reason"] == "seek"
+
+
 def test_set_settings_and_status(mock):
     base = f"http://127.0.0.1:{mock}"
     httpx.post(f"{base}/mock/control", json={"track": 0, "playing": True})

@@ -278,6 +278,8 @@ class State:
         self.monitors = [dict(m) for m in MONITORS]
         self.dirty: set[str] = set()
         self.set_position(position_ms)
+        # Why the next playback message goes out ("" = heartbeat or track change).
+        self.reason = ""
 
     @property
     def spec(self) -> dict[str, Any] | None:
@@ -299,11 +301,14 @@ class State:
         top = spec["duration_ms"] if spec else 0
         self.base_pos = max(0, min(int(ms), top))
         self.base_at = now_ms()
+        self.reason = "seek"
         self.dirty.add("playback")
 
     def set_playing(self, playing: bool) -> None:
         self.base_pos = self.position()
         self.base_at = now_ms()
+        if playing != self.playing and self.reason != "seek":  # a seek in the same message wins
+            self.reason = "play" if playing else "pause"
         self.playing = playing
         self.dirty.add("playback")
 
@@ -311,6 +316,7 @@ class State:
         self.track_index = index
         self.lyrics_status = "auto"
         self.base_pos, self.base_at = 0, now_ms()
+        self.reason = ""
         self.dirty |= {"track", "playback"}
 
     def step_track(self, delta: int) -> None:
@@ -437,12 +443,14 @@ class State:
             msg["source"] = "mock"
         return msg
 
-    def playback_msg(self) -> dict[str, Any]:
+    def playback_msg(self, reason: str = "") -> dict[str, Any]:
+        """The mock's clock is exact: `rate` is always 1.0 (0 while paused)."""
         s = self.spec
         return {"v": 1, "type": "playback", "track_id": s["id"] if s else None,
                 "playing": self.is_playing, "position_ms": self.position(),
                 "sampled_at_ms": now_ms(), "controls": self.effective_controls(),
-                "shuffle": self.shuffle if s else None, "repeat": self.repeat if s else None}
+                "shuffle": self.shuffle if s else None, "repeat": self.repeat if s else None,
+                "rate": 1.0 if self.is_playing else 0.0, "reason": reason}
 
     def settings_msg(self) -> dict[str, Any]:
         return {"v": 1, "type": "settings", "lyrics_offset_ms": self.offset_ms,
@@ -511,7 +519,8 @@ class Hub:
             elif "lyrics" in dirty:
                 msgs.append(st.lyrics_msg())
             if "playback" in dirty or "track" in dirty:
-                msgs.append(st.playback_msg())
+                msgs.append(st.playback_msg(st.reason))
+            st.reason = ""
             if "settings" in dirty:
                 msgs.append(st.settings_msg())
             if "monitors" in dirty:
@@ -645,6 +654,8 @@ def create_app(state: State) -> FastAPI:
             state.set_playing(changes["playing"])
         if "position_ms" in changes:
             state.set_position(changes["position_ms"])
+        if "track" in changes:
+            state.reason = ""  # a track change (with or without a start position)
         if "lyrics_offset_ms" in changes:
             state.set_offset(changes["lyrics_offset_ms"])
         if "reduced_motion" in changes:

@@ -97,10 +97,13 @@ def track_msg(track: Track | None) -> dict[str, Any]:
 def playback_msg(
     track_id: str | None, playing: bool, position_ms: int, sampled_at_ms: int,
     controls: dict[str, bool] | None = None, shuffle: bool | None = None, repeat: str | None = None,
+    rate: float = 1.0, reason: str = "",
 ) -> dict[str, Any]:
     """`controls`: which CONTROL_ACTIONS the player supports (all False when
     None); `shuffle` / `repeat` ("none" | "track" | "list"): its current
-    state, None when unknown."""
+    state, None when unknown. `rate`: how fast position_ms advances from
+    sampled_at_ms (1.0 = real time, 0 while paused). `reason`: why this
+    message was sent ("", "play", "pause", "seek", "adjust")."""
     return _msg(
         "playback",
         track_id=track_id,
@@ -110,6 +113,8 @@ def playback_msg(
         controls={a: bool((controls or {}).get(a, False)) for a in CONTROL_ACTIONS},
         shuffle=None if shuffle is None else bool(shuffle),
         repeat=repeat if repeat in REPEAT_MODES else None,
+        rate=round(float(rate), 4),
+        reason=reason,
     )
 
 

@@ -316,3 +316,87 @@ test("guard: off returns raw positions", () => {
   assert.equal(ag.livePositionMs(1000), 10700);
   assert.equal(ag.guardStats.holds, 0);
 });
+
+// ---- playback.rate and the backend's real reasons ----
+test("positionMs advances at playback.rate (1 when absent or not a number)", () => {
+  const { ag, ws } = guarded();
+  pb(ws, { rate: 1.05 });
+  assert.equal(ag.positionMs(1000), 11050);
+  pb(ws, { rate: 0.9 });
+  assert.equal(ag.positionMs(1000), 10900);
+  pb(ws, {});                                    // older backend: no rate
+  assert.equal(ag.positionMs(1000), 11000);
+  pb(ws, { rate: "fast" });
+  assert.equal(ag.positionMs(1000), 11000);
+  pb(ws, { rate: null });
+  assert.equal(ag.positionMs(1000), 11000);
+  pb(ws, { playing: false, rate: 0 });           // paused: unchanged
+  assert.equal(ag.positionMs(1000), 10000);
+});
+
+test("livePositionMs uses the rate too", () => {
+  const { ag, ws } = guarded();
+  pb(ws, { rate: 0.9, reason: "adjust" });
+  assert.equal(ag.livePositionMs(1000), 10900);
+  assert.equal(ag.livePositionMs(2000), 11800);
+});
+
+test("guard: a slewed line re-pushed with its rate never holds or steps back", () => {
+  const { ag, ws } = guarded();
+  // The backend's line: re-anchored every 250 ms at a changing rate,
+  // "adjust" on each change, "" on heartbeats.
+  const rates = [1, 0.95, 0.9, 0.9, 0.95, 1, 1.05, 1.1, 1.05, 1, 0.97, 1];
+  let pos = 10000, at = 0, rate = 1, last = -Infinity;
+  pb(ws, { position_ms: pos, sampled_at_ms: at, rate, reason: "" });
+  for (let i = 0; i < 48; i++) {
+    pos += 250 * rate;
+    at += 250;
+    rate = rates[i % rates.length];
+    pb(ws, { position_ms: Math.round(pos), sampled_at_ms: at, rate, reason: i % 8 === 0 ? "" : "adjust" });
+    for (let t = at; t < at + 250; t += 25) {
+      const p = ag.livePositionMs(t);
+      assert.ok(p >= last, `stepped back at ${t}: ${p} < ${last}`);
+      last = p;
+    }
+  }
+  assert.equal(ag.guardStats.holds, 0);
+});
+
+test("guard: backward reason adjust (or a heartbeat) is held, seek is followed", () => {
+  const { ag, ws } = guarded();
+  pb(ws, { rate: 1, reason: "" });
+  assert.equal(ag.livePositionMs(1000), 11000);
+  pb(ws, { position_ms: 10960, sampled_at_ms: 1000, rate: 1, reason: "adjust" }); // 40 ms behind
+  assert.equal(ag.livePositionMs(1000), 11000);
+  assert.equal(ag.livePositionMs(1020), 11000);
+  assert.equal(ag.livePositionMs(1060), 11020);  // caught up: released
+  pb(ws, { position_ms: 9000, sampled_at_ms: 1100, rate: 1, reason: "adjust" }); // 2 s behind
+  assert.equal(ag.livePositionMs(1100), 11020);  // held: only a seek goes back
+  pb(ws, { position_ms: 9000, sampled_at_ms: 1100, rate: 1, reason: "" });
+  assert.equal(ag.livePositionMs(1150), 11020);
+  pb(ws, { position_ms: 10500, sampled_at_ms: 1200, rate: 1, reason: "seek" });
+  assert.equal(ag.livePositionMs(1200), 10500);
+});
+
+test("guard: play and pause only restart the hold timer", () => {
+  const { ag, ws } = guarded();
+  pb(ws, { reason: "" });
+  assert.equal(ag.livePositionMs(1000), 11000);
+  pb(ws, { position_ms: 5000, sampled_at_ms: 1000, reason: "adjust" });
+  assert.equal(ag.livePositionMs(1000), 11000);   // hold starts at 1000
+  assert.equal(ag.livePositionMs(3000), 11000);
+  pb(ws, { position_ms: 5500, sampled_at_ms: 3000, reason: "play" }); // reason play, still behind
+  assert.equal(ag.livePositionMs(3000), 11000);   // not followed back
+  assert.equal(ag.livePositionMs(5400), 11000);   // timer restarted at 3000, not 1000
+  assert.equal(ag.livePositionMs(5501), 8001);    // 2500 ms after the restart: accepted
+
+  // A real pause, then a resume a little behind it: the resume is held, not followed.
+  const r = guarded();
+  pb(r.ws, { reason: "" });
+  r.ag.livePositionMs(1000);
+  pb(r.ws, { playing: false, position_ms: 11000, sampled_at_ms: 1000, rate: 0, reason: "pause" });
+  assert.equal(r.ag.livePositionMs(1500), 11000);
+  pb(r.ws, { playing: true, position_ms: 10900, sampled_at_ms: 2000, rate: 1, reason: "play" });
+  assert.equal(r.ag.livePositionMs(2000), 11000);
+  assert.equal(r.ag.livePositionMs(2150), 11050);
+});
