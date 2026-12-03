@@ -1,0 +1,153 @@
+# Publishes a release whenever main moves (see "Releases" in CLAUDE.md).
+#
+#   1. tests      every suite, as in tests.yml
+#   2. version    semantic-release (dry run) reads the commit messages since the
+#                 last v* tag: fix/perf -> 0.0.x, feat -> 0.x.0. No releasable
+#                 commits: nothing else runs.
+#   3. build      the Windows installer and the Mac .dmg, stamped with that version
+#   4. publish    only once both builds exist: semantic-release tags the commit,
+#                 writes the notes and creates the GitHub release with both files
+#
+# Nothing is committed back: the version lives in the tag; the builds stamp it
+# into electron/package.json on GitHub's machine only.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  version:
+    needs: tests
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # semantic-release checks it could push the tag, even in a dry run
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: A version tag exists
+        run: |
+          if [ -z "$(git tag --list 'v*')" ]; then
+            echo "::error::No v* tag yet. Tag the first release (for example v0.1.0) so versions continue from it instead of starting at 1.0.0."
+            exit 1
+          fi
+      - name: Next version
+        id: next
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npx --yes -p semantic-release@24 -p conventional-changelog-conventionalcommits@8 \
+            semantic-release --dry-run | tee release-dry-run.log
+          version=$(sed -n 's/.*The next release version is \([0-9][0-9.]*[0-9]\).*/\1/p' release-dry-run.log | head -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -n "$version" ]; then
+            echo "Next release: v$version" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No feat/fix/perf commits since the last release: nothing to publish." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  build-windows:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Stamp the version
+        working-directory: electron
+        run: npm version "${{ needs.version.outputs.version }}" --no-git-tag-version --allow-same-version
+      - name: Build environment
+        # build.ps1 reuses this environment instead of looking for `py -3.12`.
+        run: python -m venv packaging\.venv-build
+      - name: Build the installer
+        run: .\packaging\build.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: packaging/out/Afterglow-Setup-${{ needs.version.outputs.version }}.exe
+          if-no-files-found: error
+
+  build-mac:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: macos-latest # Apple Silicon
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Stamp the version
+        working-directory: electron
+        run: npm version "${{ needs.version.outputs.version }}" --no-git-tag-version --allow-same-version
+      - name: Build environment
+        # build.sh reuses this environment instead of looking for python3.12.
+        run: python -m venv packaging/.venv-build
+      - name: Build the app
+        run: ./packaging/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: packaging/out/Afterglow-${{ needs.version.outputs.version }}-arm64.dmg
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build-windows, build-mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # tag and release
+      issues: write # comment on issues a release fixes
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-files
+          merge-multiple: true
+      - name: Files to publish
+        run: ls -l release-files
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED: ${{ needs.version.outputs.version }}
+        run: |
+          npx --yes -p semantic-release@24 -p conventional-changelog-conventionalcommits@8 \
+            semantic-release | tee release.log
+          if ! grep -q "Published release $EXPECTED" release.log; then
+            echo "::error::semantic-release did not publish v$EXPECTED (main may have moved on; the next run releases it)."
+            exit 1
+          fi
