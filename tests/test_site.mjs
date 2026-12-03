@@ -53,6 +53,13 @@ for (const file of htmlFiles) {
     for (const m of html.matchAll(/<img\b[^>]*>/g)) assert.match(m[0], /\salt="/, m[0]);
   });
 
+  test(`${name}: download buttons fetch the latest release's files directly`, () => {
+    if (!html.includes('id="download"')) return;
+    const latest = "https://github.com/oweber3/afterglow/releases/latest/download/";
+    // Version-free names, so the buttons never change between releases (packaging/README.md "Publishing a release").
+    for (const file of ["Afterglow-Setup.exe", "Afterglow-Mac.dmg"]) assert.ok(refs(html).includes(latest + file), file);
+  });
+
   test(`${name}: GitHub links point at this project`, () => {
     for (const ref of refs(html)) {
       const gh = ref.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)/);
