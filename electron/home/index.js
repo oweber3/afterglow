@@ -16,8 +16,9 @@ const { appMessage } = require('../lib/homebridge');
 
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
-const SIZE = { width: 780, height: 720 };
-const FORWARD = ['status', 'track'];
+const SIZE = { width: 780, height: 640 };
+const FORWARD = ['status', 'track', 'playback'];
+const BG = '#141015'; // the page's background (look.css --bg)
 const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'finishSetup', 'runSetup', 'update'];
 
 class HomeWindow {
@@ -25,6 +26,10 @@ class HomeWindow {
   // onClose(): the window's close button (return true to let it close for real).
   constructor({ feed, icon = null, httpOrigin = null, log = () => {}, onAction = () => {}, onClose = () => false }) {
     this.feed = feed;
+    // IPC channels and the page's actions (the tray flyout, flyout/index.js, has its own).
+    this.channels = { ready: CHANNELS.homeReady, msg: CHANNELS.homeMsg, action: CHANNELS.homeAction };
+    this.actions = ACTIONS;
+    this.name = 'home';
     this.icon = icon;
     this.httpOrigin = httpOrigin;
     this.log = log;
@@ -32,7 +37,7 @@ class HomeWindow {
     this.onClose = onClose;
     this.win = null;
     this.pageReady = false;
-    this.last = { status: null, track: null };
+    this.last = { status: null, track: null, playback: null };
     this.app = {};
     this.offs = [];
     this.allowClose = false;
@@ -43,13 +48,14 @@ class HomeWindow {
     const onMessage = (msg) => {
       if (!FORWARD.includes(msg.type)) return;
       if (msg.type === 'track') this.last.track = msg.track || null;
-      else this.last.status = msg;
+      else this.last[msg.type] = msg;
       this.send(msg);
     };
     const onOpen = () => this.send({ type: 'connection', connected: true });
     const onClose = () => {
       // A new connection starts over: the old status may be stale.
       this.last.status = null;
+      this.last.playback = null;
       this.send({ type: 'connection', connected: false });
     };
     this.feed.on('message', onMessage);
@@ -64,7 +70,7 @@ class HomeWindow {
       ipcMain.on(channel, fn);
       this.offs.push(() => ipcMain.removeListener(channel, fn));
     };
-    on(CHANNELS.homeReady, (ev) => {
+    on(this.channels.ready, (ev) => {
       if (!fromPage(ev)) return;
       this.pageReady = true;
       this.send({
@@ -72,12 +78,13 @@ class HomeWindow {
         app: { ...this.app, httpOrigin: this.httpOrigin },
         status: this.last.status,
         track: this.last.track,
+        playback: this.last.playback,
         connected: this.feed.connected,
       });
     });
-    on(CHANNELS.homeAction, (ev, msg) => {
-      if (!fromPage(ev) || !msg || !ACTIONS.includes(msg.action)) return;
-      Promise.resolve(this.onAction(msg.action, msg.arg)).catch((err) => this.log(`home: ${msg.action} failed: ${err.message}`));
+    on(this.channels.action, (ev, msg) => {
+      if (!fromPage(ev) || !msg || !this.actions.includes(msg.action)) return;
+      Promise.resolve(this.onAction(msg.action, msg.arg)).catch((err) => this.log(`${this.name}: ${msg.action} failed: ${err.message}`));
     });
   }
 
@@ -108,8 +115,14 @@ class HomeWindow {
       minHeight: 520,
       show: false,
       title: 'Afterglow',
-      backgroundColor: '#0b0b0f',
+      backgroundColor: BG,
       autoHideMenuBar: true,
+      // The page draws the title bar (it blends into the window); the system's own
+      // buttons stay, on top of it.
+      titleBarStyle: 'hidden',
+      ...(process.platform === 'darwin'
+        ? { titleBarOverlay: true, trafficLightPosition: { x: 14, y: 13 } }
+        : { titleBarOverlay: { color: BG, symbolColor: '#cfc8d2', height: 40 } }),
       ...(this.icon ? { icon: this.icon } : {}),
       webPreferences: {
         preload: PRELOAD,
@@ -167,7 +180,7 @@ class HomeWindow {
   send(msg) {
     if (!this.pageReady || !this.win || this.win.isDestroyed()) return;
     try {
-      this.win.webContents.send(CHANNELS.homeMsg, msg);
+      this.win.webContents.send(this.channels.msg, msg);
     } catch {
       // window going away
     }
@@ -186,4 +199,4 @@ class HomeWindow {
   }
 }
 
-module.exports = { HomeWindow, PAGE, PRELOAD, ACTIONS };
+module.exports = { HomeWindow, PAGE, PRELOAD, ACTIONS, FORWARD };

@@ -82,7 +82,7 @@ export function connectionView({ backend = "running", connected = false, status 
         return {
           kind: "paused", tone: "ok", showTrack: true,
           title: `Paused${where}`,
-          detail: "Press play in Apple Music and the lyrics carry on.",
+          detail: "",
         };
       }
       return {
@@ -122,21 +122,24 @@ export function connectionView({ backend = "running", connected = false, status 
   };
 }
 
-// The line under the big button.
+// The short line beside the big button, or "" when there is nothing to say
+// (the page then shows the Esc tip).
 //   fullScreen: lyric windows showing; screens: [{active, ...}]; notice: null | 'no-screens'
 export function screensHint({ fullScreen = false, screens = [], notice = null } = {}) {
   const n = screens.filter((s) => s.active).length;
-  if (notice === "no-screens" || (screens.length && n === 0)) {
-    return "Every screen is switched off. Pick a view for a screen in Settings, then start full screen.";
-  }
+  if (notice === "no-screens" || (screens.length && n === 0)) return "Every screen is off. Pick a look for one first.";
   if (!screens.length) return "Looking for your monitors…";
-  const which = n === 1 ? "1 screen" : `${n} screens`;
-  return fullScreen
-    ? `Showing lyrics on ${which}. Press Esc on a lyric screen, or Stop full screen, to come back here.`
-    : `Full screen covers ${which} with lyrics. Press Esc on any of them to come back here.`;
+  if (fullScreen) return `Showing lyrics on ${countScreens(n)}.`;
+  return "";
 }
 
-export const primaryLabel = (fullScreen) => (fullScreen ? "Stop full screen" : "Start full screen");
+const countScreens = (n) => (n === 1 ? "1 screen" : `${n} screens`);
+
+// The big button. active: how many screens would show lyrics.
+export function primaryLabel(fullScreen, active = 0) {
+  if (fullScreen) return "Stop full screen";
+  return active > 0 ? `Show lyrics on ${countScreens(active)}` : "Start full screen";
+}
 
 // Where the app keeps running with no window: the tray (Windows) or the menu bar (Mac).
 export function trayPlace(platform = "win32") {
@@ -159,7 +162,7 @@ export function howHints(platform = "win32") {
     keys: mac ? "These keys work in any app (⌃ Control, ⌥ Option):" : "These keys work from anywhere in Windows:",
     tray: mac
       ? "Afterglow keeps running in the menu bar (the ring icon at the top right of the screen). Click it for the same actions, and to quit."
-      : "Afterglow keeps running in the tray (the icon at the bottom right of the taskbar). Click it for the same actions, and to quit.",
+      : "Afterglow keeps running in the tray (the icon at the bottom right of the taskbar). Click it for quick controls; right-click it for every action, and to quit.",
   };
 }
 
@@ -227,7 +230,99 @@ export function setupTips(platform = "win32") {
       keys: mac ? "Menu bar" : "Tray",
       text: mac
         ? "Afterglow keeps running in the menu bar (the ring icon at the top right). Click it to open Afterglow or quit."
-        : "Afterglow keeps running in the tray (bottom right of the taskbar). Click it to open Afterglow; right-click to quit.",
+        : "Afterglow keeps running in the tray (bottom right of the taskbar). Click it for quick controls; right-click to quit.",
     },
   ];
+}
+
+// -- colour and progress -----------------------------------------------------------------
+
+// The window's accent: the album's colour, made readable on the dark window, plus the
+// text colour for a button filled with it. With no song (or no colour): Afterglow's amber.
+// track: the backend's `track` (color, palette). Returns { accent, onAccent } as "#rrggbb".
+export const BRAND_ACCENT = "#f2955a";
+export function uiAccent(track) {
+  const pick = [track && track.color, ...((track && Array.isArray(track.palette)) ? track.palette : [])]
+    .find((c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c));
+  if (!pick) return { accent: BRAND_ACCENT, onAccent: onColour(BRAND_ACCENT) };
+  let [h, s, l] = rgbToHsl(hexRgb(pick));
+  // Greys stay grey; colours keep their hue with enough life to read as a colour.
+  if (s > 0.12) s = Math.min(0.85, Math.max(0.5, s));
+  l = Math.min(0.78, Math.max(0.62, l));
+  let accent = rgbHex(hslToRgb(h, s, l));
+  // Dark hues (blue, violet) need more light to read on the window.
+  while (contrastRatio(accent, WINDOW_BG) < 4.5 && l < 0.92) {
+    l += 0.02;
+    accent = rgbHex(hslToRgb(h, s, l));
+  }
+  return { accent, onAccent: onColour(accent) };
+}
+
+const WINDOW_BG = "#141015"; // look.css --bg
+
+function luminance(hex) {
+  const [r, g, b] = hexRgb(hex).map((c) => {
+    const x = c / 255;
+    return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+// WCAG contrast ratio of two "#rrggbb" colours (1..21).
+export function contrastRatio(a, b) {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+// Near-black or white, whichever reads better on `hex`.
+export function onColour(hex) {
+  return contrastRatio(hex, "#16100c") >= contrastRatio(hex, "#ffffff") ? "#16100c" : "#ffffff";
+}
+
+function hexRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function rgbHex(rgb) {
+  return "#" + rgb.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("");
+}
+function rgbToHsl([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (d === 0) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  return [h, s, l];
+}
+function hslToRgb(h, s, l) {
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+}
+
+// Where the song is now, in ms, from the backend's `playback` message (README: "Live
+// position"), or null when it isn't for this track or there is none.
+export function livePosition(playback, track, now = Date.now()) {
+  if (!playback || !track || playback.track_id !== track.id || !Number.isFinite(playback.position_ms)) return null;
+  const rate = Number.isFinite(playback.rate) ? playback.rate : 1;
+  let pos = playback.playing ? playback.position_ms + (now - (playback.sampled_at_ms || now)) * rate : playback.position_ms;
+  pos = Math.max(pos, 0);
+  if (Number.isFinite(track.duration_ms) && track.duration_ms > 0) pos = Math.min(pos, track.duration_ms);
+  return pos;
+}
+
+// 83412 -> "1:23"; 3723000 -> "1:02:03".
+export function formatTime(ms) {
+  const t = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = String(t % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+// A screen's picture size in the home window: `height` px tall, as wide as the monitor's
+// shape (kept between a tall portrait and a wide ultrawide).
+export function tileSize(screen, height = 96) {
+  const w = Number(screen && screen.width), h = Number(screen && screen.height);
+  const ratio = w > 0 && h > 0 ? w / h : 16 / 9;
+  return { width: Math.round(height * Math.min(2.4, Math.max(0.5, ratio))), height };
 }

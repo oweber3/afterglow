@@ -26,6 +26,11 @@ const CHANNELS = Object.freeze({
   homeReady: 'home:ready',   // page -> main: send me a snapshot
   homeMsg: 'home:msg',       // main -> page: a message (see home/index.js)
   homeAction: 'home:action', // page -> main: {action} (see home/index.js)
+  // tray flyout page <-> main (flyout/index.js)
+  flyoutReady: 'flyout:ready',
+  flyoutMsg: 'flyout:msg',
+  flyoutAction: 'flyout:action',
+  flyoutSize: 'flyout:size', // page -> main: {height} of its content
 });
 
 // Feed message types forwarded to the settings page as they are.
