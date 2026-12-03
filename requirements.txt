@@ -2,11 +2,11 @@ fastapi>=0.115
 uvicorn[standard]>=0.30
 pillow>=11
 httpx>=0.27
-winrt-runtime>=3.0
-winrt-Windows.Media.Control>=3.0
-winrt-Windows.Storage.Streams>=3.0
-winrt-Windows.Foundation>=3.0
-winrt-Windows.Foundation.Collections>=3.0
+winrt-runtime>=3.0; sys_platform == "win32"
+winrt-Windows.Media.Control>=3.0; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=3.0; sys_platform == "win32"
+winrt-Windows.Foundation>=3.0; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=3.0; sys_platform == "win32"
 numpy>=1.26
 soundcard>=0.4.6
 pyyaml>=6.0
