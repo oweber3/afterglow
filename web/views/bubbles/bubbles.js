@@ -8,6 +8,7 @@ import * as M from "./motion.js";
 import { createBackground } from "./background.js";
 import * as P from "./placecard.js";
 import { pickOption, staleKeys, HEADER_VALUES, BG_VALUES } from "./options.js";
+import { textScale, accentFor, placeCardOn } from "../../shared/prefs.js";
 
 autoHideCursor();
 
@@ -43,6 +44,26 @@ try {
   for (const k of staleKeys(keys)) localStorage.removeItem(k);
 } catch { /* storage unavailable */ }
 
+// ---- look settings: text size, accent colour, place card (read when the settings change) ----
+const accentColor = () => accentFor(ag.track, ag.settings).color;
+let ts = 1, cardsOn = true, accentSeen = "";
+ag.on("settings", () => {
+  const v = textScale(ag.settings);
+  if (v !== ts) {
+    ts = v;
+    document.documentElement.style.setProperty("--ts", String(ts));
+    measureAll();   // bubbles are taller or shorter now; the layout follows the new heights
+  }
+  const c = placeCardOn(ag.settings);
+  if (c !== cardsOn) { cardsOn = c; lastTrackKey = ""; }   // the thread is built again, with or without cards
+  const a = accentColor();
+  if (a !== accentSeen) {
+    accentSeen = a;
+    for (const it of items.values()) setRingColor(it);
+    shownTrackId = null;   // the header's colour follows
+  }
+});
+
 // ---- header -------------------------------------------------------------------
 let shownTrackId = null, shownMode = "", clockKey = "";
 // Lock-screen clock: "Sun Nov 29" small on top, "12:16" large under it (no seconds, no
@@ -75,7 +96,8 @@ function updateHeader() {
       $("artist").textContent = t.artist || "";
       $("avatar").style.backgroundImage = t.art_url ? `url("${t.art_url}")` : "none";
       $("cSong").textContent = [t.title, t.artist].filter(Boolean).join(" Â· ");
-      $("head").style.setProperty("--tc", /^#[0-9a-f]{6}$/i.test(t.color || "") ? t.color : "#ffffff");
+      const ac = accentColor();
+      $("head").style.setProperty("--tc", /^#[0-9a-f]{6}$/i.test(ac || "") ? ac : "#ffffff");
     }
     shownMode = "";
   }
@@ -209,11 +231,20 @@ function tint(hex, k) {
   return `rgb(${c.join(",")})`;
 }
 
+function ringColorFor(side) {
+  return side ? "#d6ebff" : tint(accentColor(), 0.75);
+}
+function setRingColor(it) {
+  if (it.kind !== "line") return;
+  const c = ringColorFor(it.side);
+  for (const r of it.rings) r.el.style.setProperty("--rc", c);
+}
+
 function makeItem(w, lines) {
   const el = document.createElement("div");
   el.className = `item s${w.side}`;
   const item = {
-    key: w.key, kind: w.kind, idx: w.idx, el, h: 0, bw: 0, bh: 0, born: performance.now(),
+    key: w.key, kind: w.kind, idx: w.idx, side: w.side, el, h: 0, bw: 0, bh: 0, born: performance.now(),
     bubEl: null, wordEls: [], wt: null, cardEl: null, rings: [], hl: null,
     lastT: "", lastO: "", lastS: "", lastW: "", lastC: "", lastF: "", lastB: "", lastH: "",
   };
@@ -226,7 +257,7 @@ function makeItem(w, lines) {
   } else {
     const line = lines[w.idx];
     const text = line.text;
-    const place = findPlace(text);
+    const place = cardsOn ? findPlace(text) : null;
     if (place) item.place = makePlaceCard(item, place);
     const b = document.createElement("div");
     b.className = "bubble";
@@ -234,11 +265,10 @@ function makeItem(w, lines) {
     hl.className = "hl";
     b.appendChild(hl);
     item.hl = hl;
-    const ringColor = w.side ? "#d6ebff" : tint(ag.track && ag.track.color, 0.75);
     for (let r = 0; r < 2; r++) {
       const ring = document.createElement("b");
       ring.className = "ring";
-      ring.style.setProperty("--rc", ringColor);
+      ring.style.setProperty("--rc", ringColorFor(w.side));
       b.appendChild(ring);
       item.rings.push({ el: ring, last: "", id: null });
     }

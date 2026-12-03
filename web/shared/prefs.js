@@ -1,0 +1,78 @@
+// Look settings the views follow: lyric text size, fixed accent colour, Bubbles place card.
+// Pure helpers, no imports and no DOM, so the palette function can be copied as is (the glow
+// overlay does that). A missing or invalid field means the default, so an older backend works.
+
+export const TEXT_SCALE_MIN = 0.75;
+export const TEXT_SCALE_MAX = 1.5;
+const MIN_BRIGHTNESS = 0.55; // every colour must stay visible on black, as in afterglow/color.py
+
+// lyrics_text_scale: a finite number, clamped to 0.75..1.5; anything else is 1.
+export function textScale(settings) {
+  const v = settings ? settings.lyrics_text_scale : undefined;
+  if (typeof v !== "number" || !Number.isFinite(v)) return 1;
+  return Math.min(TEXT_SCALE_MAX, Math.max(TEXT_SCALE_MIN, v));
+}
+
+// accent_color: "#rrggbb" (any case) -> lower-case hex; "album" or anything else -> null.
+export function fixedAccent(settings) {
+  const v = settings ? settings.accent_color : undefined;
+  return typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null;
+}
+
+// bubbles_place_card: false only when it is exactly false.
+export function placeCardOn(settings) {
+  return !(settings && settings.bubbles_place_card === false);
+}
+
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function rgbToHex(rgb) {
+  return "#" + rgb.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("");
+}
+function rgbToHsv([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d > 0) {
+    if (mx === r) h = ((g - b) / d + 6) % 6;
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  return [h, mx === 0 ? 0 : d / mx, mx];
+}
+function hsvToRgb(h, s, v) {
+  h = ((h % 360) + 360) % 360;
+  const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+}
+
+// A 3-colour palette from one colour: [the colour, a hue-shifted companion, a lighter
+// opposite-shifted one], all lifted to at least the backend's minimum brightness so they glow
+// on black. The first entry is the accent itself (lifted if it was too dark).
+export function paletteFromAccent(hex) {
+  if (typeof hex !== "string" || !/^#[0-9a-f]{6}$/i.test(hex)) return null;
+  const [h, s, v] = rgbToHsv(hexToRgb(hex));
+  const lift = (x) => Math.max(x, MIN_BRIGHTNESS);
+  const main = rgbToHex(hsvToRgb(h, s, lift(v)));
+  const second = rgbToHex(hsvToRgb(h + 28, s, lift(v * 0.85)));
+  const third = rgbToHex(hsvToRgb(h - 28, s * 0.5, 1));
+  return [main, second, third];
+}
+
+// What a view uses as its accent: {color, palette}. A fixed accent_color wins; otherwise the
+// track's own values (undefined when there is no track, so each view's own fallback applies).
+export function accentFor(track, settings) {
+  const fixed = fixedAccent(settings);
+  if (fixed) {
+    const palette = paletteFromAccent(fixed);
+    return { color: palette[0], palette };
+  }
+  return {
+    color: track ? track.color : undefined,
+    palette: track ? track.palette : undefined,
+  };
+}

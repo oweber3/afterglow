@@ -1,0 +1,63 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { textScale, fixedAccent, placeCardOn, accentFor, paletteFromAccent } from "../web/shared/prefs.js";
+
+test("textScale: default, clamp, invalid", () => {
+  assert.equal(textScale(undefined), 1);
+  assert.equal(textScale({}), 1);
+  assert.equal(textScale({ lyrics_text_scale: 1.25 }), 1.25);
+  assert.equal(textScale({ lyrics_text_scale: 0.1 }), 0.75);
+  assert.equal(textScale({ lyrics_text_scale: 9 }), 1.5);
+  for (const bad of ["1.2", null, NaN, Infinity, {}, true]) assert.equal(textScale({ lyrics_text_scale: bad }), 1);
+});
+
+test("placeCardOn: only false turns it off", () => {
+  assert.equal(placeCardOn(undefined), true);
+  assert.equal(placeCardOn({}), true);
+  assert.equal(placeCardOn({ bubbles_place_card: true }), true);
+  assert.equal(placeCardOn({ bubbles_place_card: false }), false);
+  assert.equal(placeCardOn({ bubbles_place_card: 0 }), true);
+  assert.equal(placeCardOn({ bubbles_place_card: "no" }), true);
+});
+
+test("fixedAccent: album and invalid values mean none", () => {
+  assert.equal(fixedAccent({ accent_color: "album" }), null);
+  assert.equal(fixedAccent({}), null);
+  assert.equal(fixedAccent(undefined), null);
+  for (const bad of ["red", "#fff", "#12345g", "ff8800", 5, null]) assert.equal(fixedAccent({ accent_color: bad }), null);
+  assert.equal(fixedAccent({ accent_color: "#FF8800" }), "#ff8800");
+});
+
+test("accentFor: album passes the track's own values through", () => {
+  const track = { color: "#8a4fff", palette: ["#8a4fff", "#4b2a99", "#d9b8ff"] };
+  assert.deepEqual(accentFor(track, { accent_color: "album" }), { color: track.color, palette: track.palette });
+  assert.deepEqual(accentFor(track, undefined), { color: track.color, palette: track.palette });
+  assert.deepEqual(accentFor(null, {}), { color: undefined, palette: undefined });
+});
+
+test("accentFor: a fixed colour replaces both colour and palette", () => {
+  const track = { color: "#8a4fff", palette: ["#8a4fff", "#4b2a99", "#d9b8ff"] };
+  const a = accentFor(track, { accent_color: "#ff8800" });
+  assert.equal(a.color, "#ff8800");
+  assert.equal(a.palette.length, 3);
+  assert.equal(a.palette[0], a.color);
+  assert.deepEqual(accentFor(null, { accent_color: "#ff8800" }), a, "no track needed");
+  for (const c of a.palette) assert.match(c, /^#[0-9a-f]{6}$/);
+});
+
+test("palette: three colours, all bright enough for black, deterministic", () => {
+  for (const hex of ["#ff8800", "#00ff88", "#3366ff", "#ffffff", "#808080", "#ff0000", "#112233", "#000000"]) {
+    const p = paletteFromAccent(hex);
+    assert.equal(p.length, 3);
+    assert.deepEqual(paletteFromAccent(hex), p);
+    for (const c of p) {
+      assert.match(c, /^#[0-9a-f]{6}$/);
+      const n = parseInt(c.slice(1), 16);
+      assert.ok(Math.max(n >> 16, (n >> 8) & 255, n & 255) / 255 >= 0.55 - 0.01, `${hex} -> ${c} too dark`);
+    }
+  }
+  assert.equal(paletteFromAccent("#ff8800")[0], "#ff8800", "a bright colour is kept as it is");
+  const [a, b, c] = paletteFromAccent("#ff8800");
+  assert.ok(a !== b && b !== c && a !== c);
+  assert.equal(paletteFromAccent("nope"), null);
+});

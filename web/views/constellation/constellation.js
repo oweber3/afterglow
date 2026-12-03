@@ -4,6 +4,7 @@ import { AfterglowClient } from "../../shared/client.js";
 import { currentLine, currentWord } from "../../shared/timing.js";
 import { spring, bloom } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
+import { textScale, accentFor } from "../../shared/prefs.js";
 
 autoHideCursor();
 
@@ -82,7 +83,8 @@ function drawBackground(idleT, reduced) {
 
 // ---------- layout: seeded random walk, crossing-averse ----------
 const baseR = () => VMIN * 0.04;
-const baseFont = () => VMIN * 0.052;
+let ts = 1;   // lyrics_text_scale, read when the settings change
+const baseFont = () => VMIN * 0.052 * ts;
 
 // proper intersection of segments ab and cd (shared endpoints do not count)
 function segCross(a, b, c, d) {
@@ -341,6 +343,12 @@ function drawMessage(main, sub) {
 
 // ---------- state ----------
 const layouts = new Map(); // `${W}x${H}|${lineKey}` -> laid-out items (deterministic, so safe to cache)
+ag.on("settings", () => {
+  const v = textScale(ag.settings);
+  if (v === ts) return;
+  ts = v;
+  layouts.clear();   // label sizes changed: every line is laid out again
+});
 function layoutFor(lineKey, words) {
   const key = `${W}x${H}|${lineKey}`;
   let items = layouts.get(key);
@@ -381,7 +389,7 @@ function frame(now) {
   ctx.restore();
 
   const track = ag.track, lyr = ag.lyrics;
-  const accent = (track && track.color) || "#ffd9a0";
+  const accent = accentFor(track, ag.settings).color || "#ffd9a0";
   let message = null;
 
   if (!track) message = ["Nothing playing", null];

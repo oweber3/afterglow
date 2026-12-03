@@ -9,6 +9,7 @@
   --col: 44vw;   /* landscape column, centred */
   --bw: 80%;
   --k: 1;
+  --ts: 1;   /* lyrics_text_scale, set by bubbles.js */
   --head-h: calc(var(--u) * 21);   /* same for every header option, so the thread never moves */
   --anchor: 72%;   /* bottom edge of the newest bubble, from the top of the screen */
   color-scheme: dark;
@@ -94,9 +95,9 @@ html, body {
 
 .bubble {
   max-width: var(--bw);
-  padding: calc(var(--u) * 1.7 * var(--k)) calc(var(--u) * 2.6 * var(--k));
-  border-radius: calc(var(--u) * 3.6 * var(--k));
-  font-size: calc(var(--u) * 4.4 * var(--k)); line-height: 1.22; font-weight: 500;
+  padding: calc(var(--u) * 1.7 * var(--k) * var(--ts)) calc(var(--u) * 2.6 * var(--k) * var(--ts));
+  border-radius: calc(var(--u) * 3.6 * var(--k) * var(--ts));
+  font-size: calc(var(--u) * 4.4 * var(--k) * var(--ts)); line-height: 1.22; font-weight: 500;
   overflow-wrap: anywhere; text-wrap: pretty;
   position: relative; isolation: isolate;
 }
