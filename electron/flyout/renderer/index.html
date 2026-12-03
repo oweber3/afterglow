@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src http://127.0.0.1:*">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src http://127.0.0.1:* data:">
 <title>Afterglow</title>
 <link rel="stylesheet" href="../../home/renderer/look.css">
 <link rel="stylesheet" href="flyout.css">
@@ -12,7 +12,7 @@
   <section class="now" aria-live="polite" aria-label="Now playing">
     <div class="glow" aria-hidden="true"></div>
     <div class="now-row">
-      <div class="art"><img id="art-img" alt="" hidden><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></div>
+      <div class="art"><img id="art-img" alt="" hidden><img class="ring" data-logo alt=""></div>
       <div class="now-text">
         <b class="title" id="title"></b>
         <span class="sub" id="sub"></span>
@@ -36,7 +36,7 @@
   </section>
 
   <footer class="foot">
-    <svg class="logo" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>
+    <img class="logo" data-logo alt="" width="14" height="14">
     <button type="button" class="open" id="open-home">Open Afterglow</button>
     <span class="spacer"></span>
     <button type="button" class="icon-btn" id="open-settings" aria-label="Settings" title="Settings">

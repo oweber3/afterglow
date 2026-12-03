@@ -46,8 +46,16 @@ bridge.onMessage((msg) => {
   render();
 });
 
+// The real logo (lib/logo.js), drawn by the main process, in every img[data-logo].
+function showLogo(url) {
+  if (typeof url !== "string" || !url.startsWith("data:image/png")) return;
+  document.querySelectorAll("img[data-logo]").forEach((i) => { if (i.getAttribute("src") !== url) i.src = url; });
+}
+
 function render() {
   const { app, status, track, connected } = state;
+  showLogo(app.logo);
+  document.body.classList.toggle("mac", app.platform === "darwin");
   const v = connectionView({ backend: app.backend || "starting", connected, status, platform: app.platform });
   const { title, artist } = trackLine(status, track);
   const showTrack = Boolean(v.showTrack && title);

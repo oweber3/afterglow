@@ -11,13 +11,16 @@ main { grid-row: 3; }
 /* -- title bar (the window draws its own; Windows' buttons sit on the right) -------------- */
 .titlebar {
   position: relative; z-index: 1; display: flex; align-items: center; gap: 4px;
-  height: env(titlebar-area-height, 40px); min-height: 36px;
-  padding-left: max(16px, calc(env(titlebar-area-x, 0px) + 12px));
-  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px);
+  height: 40px;
+  /* Room for the system's own window buttons, fixed: the overlay's env() values read 0
+     while the window is hidden or covered. Windows: three 46 px buttons on the right
+     (home/index.js titleBarOverlay); Mac: the traffic lights on the left. */
+  padding-left: 16px; padding-right: 146px;
   -webkit-app-region: drag; app-region: drag;
 }
 .titlebar button { -webkit-app-region: no-drag; app-region: no-drag; }
-.titlebar .logo { color: var(--accent); flex: none; }
+body.mac .titlebar { padding-left: 84px; padding-right: 12px; }
+.titlebar .logo { flex: none; }
 .app-name { margin-left: 8px; font-size: 12px; color: var(--muted); }
 .titlebar .spacer { flex: 1; }
 .pill { margin-left: 10px; font-size: 11px; color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 99px; padding: 0 8px; }

@@ -61,7 +61,7 @@ html, body { height: auto; background: var(--panel); overflow: hidden; }
 
 /* footer */
 .foot { display: flex; align-items: center; gap: 2px; padding: 6px 8px; border-top: 1px solid var(--line); background: rgba(0, 0, 0, 0.18); }
-.foot .logo { color: var(--accent); margin: 0 6px 0 8px; flex: none; }
+.foot .logo { margin: 0 6px 0 8px; flex: none; }
 .foot .open { border: 0; border-radius: 6px; background: none; padding: 6px 8px; color: var(--muted); font-size: 12px; }
 .foot .open:hover { background: var(--raise-hi); color: var(--text-hi); }
 .foot .spacer { flex: 1; }
