@@ -364,3 +364,68 @@ def test_ws_protocol_ignores_a_client_already_closing_at_shutdown(monkeypatch):
     conn.transport = type("T", (), {"closed": False, "close": lambda self: setattr(self, "closed", True)})()
     conn.shutdown()  # used to abort uvicorn's shutdown half-way
     assert calls == [conn] and conn.transport.closed
+
+
+def test_web_files_revalidate_and_art_stays_immutable(tmp_path):
+    app, engine = make_app(tmp_path, FakeAudio(), audio_enabled=False)
+    (engine.art_dir / "0123456789ab.jpg").write_bytes(b"\xff\xd8made-up\xff\xd9")
+    with TestClient(app) as client:
+        for url in ("/views/album/album.js", "/views/album/", "/shared/client.js"):
+            r = client.get(url)
+            assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", url
+        etag = client.get("/views/album/album.js").headers["etag"]
+        r = client.get("/views/album/album.js", headers={"If-None-Match": etag})
+        assert r.status_code == 304  # revalidation stays cheap
+        r = client.get("/art/0123456789ab.jpg")
+        assert r.status_code == 200
+        assert r.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+# -- motion artwork (unofficial) -------------------------------------------------
+def make_motion_app(tmp_path, on=True):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"audio_enabled": False, "motion_artwork": on}))
+    hub = Hub()
+
+    async def broadcast(msg, topic=None):
+        await hub.broadcast(msg, topic)
+
+    engine = Engine(Config(path), broadcast, cache_dir=tmp_path / "cache")
+    motion = tmp_path / "cache" / "motion"
+    motion.mkdir(parents=True)
+    video = bytes(range(256)) * 40  # 10240 made-up bytes
+    (motion / "123-square.mp4").write_bytes(video)
+    (motion / "999-square.mp4").write_bytes(video)  # on disk, not in the index
+    (motion / "index.json").write_text(json.dumps({"version": 1, "queries": {}, "albums": {
+        "123": {"name": "Made Up", "artist": "Nobody", "variants": {"square": "123-square.mp4"},
+                "fetched_at": 1}}}))
+    (motion / "token.json").write_text('{"token": "not-a-real-token", "exp": 1}')
+    return create_app(engine, hub, "127.0.0.1", 8765), engine, video
+
+
+def test_motion_files_served_with_range(tmp_path):
+    app, _, video = make_motion_app(tmp_path)
+    with TestClient(app) as client:
+        r = client.get("/motion/123-square.mp4")
+        assert r.status_code == 200 and r.content == video
+        assert r.headers["content-type"] == "video/mp4"
+        assert "max-age=31536000" in r.headers["cache-control"]
+        assert r.headers.get("accept-ranges") == "bytes"
+        r = client.get("/motion/123-square.mp4", headers={"Range": "bytes=100-199"})
+        assert r.status_code == 206 and r.content == video[100:200]
+        assert r.headers["content-range"] == f"bytes 100-199/{len(video)}"
+
+
+def test_motion_rejects_unknown_names_and_traversal(tmp_path):
+    app, _, _ = make_motion_app(tmp_path)
+    with TestClient(app) as client:
+        for bad in ("999-square.mp4", "index.json", "token.json", "..%2Findex.json",
+                    "..%5C123-square.mp4", "%2E%2E%2Fconfig.json", "123-square.MP4", "x.mp4"):
+            assert client.get(f"/motion/{bad}").status_code == 404, bad
+        assert client.get("/motion/../config.json").status_code == 404
+
+
+def test_motion_not_served_while_the_setting_is_off(tmp_path):
+    app, _, _ = make_motion_app(tmp_path, on=False)
+    with TestClient(app) as client:
+        assert client.get("/motion/123-square.mp4").status_code == 404

@@ -32,6 +32,17 @@ STDIN_PROBE_S = 0.5
 SEND_TIMEOUT_S = 2.0
 
 
+class NoCacheStaticFiles(StaticFiles):
+    """web/ with `Cache-Control: no-cache`: the browser revalidates every
+    time (cheap: ETag / Last-Modified give a 304), so an updated view is
+    picked up at once instead of after Chromium's heuristic cache expires."""
+
+    async def get_response(self, path: str, scope: Any) -> Any:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 class AudioUnavailable(RuntimeError):
     """Audio can't be loaded in this process."""
 
@@ -315,6 +326,19 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
         return FileResponse(path, media_type="image/jpeg",
                             headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
+    @app.get("/motion/{name}")
+    async def motion(name: str) -> FileResponse:
+        # Unofficial motion artwork. Only a plain file name listed in the cache
+        # index is served (engine.motion_file checks), and only while the
+        # setting is on. FileResponse answers Range requests (video seeking).
+        path = engine.motion_file(name)
+        if path is None:
+            raise HTTPException(404)
+        # The name is per album and variant and its file is never rewritten
+        # while listed, so it can be cached for a long time.
+        return FileResponse(path, media_type="video/mp4",
+                            headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
         # Browsers send Origin on WebSocket handshakes; refuse other websites
@@ -344,7 +368,7 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
         finally:
             hub.remove(ws)
 
-    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    app.mount("/", NoCacheStaticFiles(directory=WEB_DIR, html=True), name="web")
     return app
 
 

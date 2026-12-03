@@ -7,6 +7,7 @@ real backend first (same port). Standalone: does not import the backend.
 
     python mock/feed.py
     python mock/feed.py --track 1 --position 20000 --paused --port 8766
+    python mock/feed.py --motion     (tracks carry a made-up motion artwork video; needs ffmpeg)
 
 Keys (when run in a terminal): space pause/resume, left/right seek -/+10 s,
 n next track, b previous track, q quit.
@@ -22,7 +23,10 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -31,7 +35,7 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
@@ -50,6 +54,11 @@ REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat c
 GLOW_STYLES = ("orbit", "pulse")
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
+# Made-up "motion artwork" (the real backend's optional, unofficial feature):
+# a few seconds of a colour-cycling gradient, made once with ffmpeg. Never a
+# real Apple video.
+MOTION_DIR = Path(tempfile.gettempdir()) / "afterglow-mock-motion"
+MOTION_FILES = {"square": ("mock-square.mp4", 320, 320), "tall": ("mock-tall.mp4", 240, 320)}
 
 # --- made-up tracks, original lyrics ------------------------------------------
 # Each track: instrumental intro (first line starts late), a gap line (""),
@@ -215,6 +224,29 @@ def plain_text(spec: dict[str, Any]) -> str:
 _art_cache: dict[str, bytes] = {}
 
 
+def make_motion_videos(out_dir: Path = MOTION_DIR) -> str | None:
+    """Make the test videos (once). Returns None when ready, else why not."""
+    if all((out_dir / f).is_file() for f, _, _ in MOTION_FILES.values()):
+        return None
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        return "ffmpeg is not on PATH, so the mock cannot make its test video; motion stays off"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, w, h in MOTION_FILES.values():
+        tmp = out_dir / f"tmp-{name}"
+        # A two-colour gradient whose hue turns once in 4 s: loops seamlessly.
+        src = (f"gradients=s={w}x{h}:d=4:r=30:speed=0.00001:nb_colors=2:c0=0x8a4fff:c1=0xff9f1c"
+               f":x0=0:y0=0:x1={w}:y1={h},hue=H=2*PI*t/4,format=yuv420p")
+        cmd = [ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", src, "-an", "-c:v", "libx264",
+               "-preset", "veryfast", "-crf", "28", "-movflags", "+faststart", str(tmp)]
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=60)
+            os.replace(tmp, out_dir / name)
+        except (OSError, subprocess.SubprocessError) as e:
+            return f"ffmpeg could not make the test video ({type(e).__name__}); motion stays off"
+    return None
+
+
 def art_jpeg(track_id: str) -> bytes | None:
     spec = next((t for t in TRACKS if t["id"] == track_id), None)
     if spec is None:
@@ -262,7 +294,7 @@ class State:
 
     def __init__(self, track: int | None = 0, playing: bool = True,
                  position_ms: int = 0, offset_ms: int = 0, lyrics_status: str = "auto",
-                 reduced_motion: bool = False):
+                 reduced_motion: bool = False, motion: bool = False):
         self.track_index = track
         self.playing = playing
         self.base_pos = 0
@@ -276,6 +308,7 @@ class State:
         self.repeat = "none"
         self.all_monitors_enabled = True
         self.monitors = [dict(m) for m in MONITORS]
+        self.motion = motion  # tracks carry `motion` (the test videos must exist)
         self.dirty: set[str] = set()
         self.set_position(position_ms)
         # Why the next playback message goes out ("" = heartbeat or track change).
@@ -420,10 +453,13 @@ class State:
         s = self.spec
         if s is None:
             return {"v": 1, "type": "track", "track": None}
-        return {"v": 1, "type": "track", "track": {
+        track = {
             "id": s["id"], "title": s["title"], "artist": s["artist"], "album": s["album"],
             "duration_ms": s["duration_ms"], "art_url": f"/art/{s['id']}.jpg",
-            "color": s["color"], "palette": list(s["palette"]), "source_app": "Mock Feed"}}
+            "color": s["color"], "palette": list(s["palette"]), "source_app": "Mock Feed"}
+        if self.motion:
+            track["motion"] = {v: f"/motion/{f}" for v, (f, _, _) in MOTION_FILES.items()}
+        return {"v": 1, "type": "track", "track": track}
 
     def effective_status(self) -> str:
         if self.spec is None:
@@ -480,6 +516,7 @@ class State:
             "playing": self.is_playing, "lyrics_status": self.lyrics_status,
             "lyrics_offset_ms": self.offset_ms, "reduced_motion": self.reduced_motion,
             "controls": dict(self.controls), "shuffle": self.shuffle, "repeat": self.repeat,
+            "motion": self.motion,
             **self.glow,
             "tracks": [{"index": i, "id": t["id"], "title": t["title"],
                         "duration_ms": t["duration_ms"], "word_synced": word_synced(t)}
@@ -569,6 +606,16 @@ class Hub:
 
 # --- app -------------------------------------------------------------------------
 
+class NoCacheStaticFiles(StaticFiles):
+    """web/ with `Cache-Control: no-cache` (as the real server): browsers
+    revalidate each time, so an edited view is picked up at once."""
+
+    async def get_response(self, path: str, scope: Any) -> Any:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def parse_control(body: Any) -> tuple[dict[str, Any] | None, str | None]:
     """Validate a /mock/control body. Returns (changes, error)."""
     if not isinstance(body, dict):
@@ -585,7 +632,7 @@ def parse_control(body: Any) -> tuple[dict[str, Any] | None, str | None]:
             if isinstance(v, bool) or not isinstance(v, (int, float)):
                 return None, f"{key} must be a number"
             out[key] = int(v)
-    for key in ("playing", "reduced_motion"):
+    for key in ("playing", "reduced_motion", "motion"):
         if key in body:
             if not isinstance(body[key], bool):
                 return None, f"{key} must be true or false"
@@ -631,6 +678,14 @@ def create_app(state: State) -> FastAPI:
         return Response(data, media_type="image/jpeg",
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
+    @app.get("/motion/{name}")
+    async def motion(name: str) -> Response:
+        files = {f for f, _, _ in MOTION_FILES.values()}
+        path = MOTION_DIR / name
+        if name not in files or not path.is_file():
+            return Response(status_code=404)
+        return FileResponse(path, media_type="video/mp4")
+
     @app.get("/mock/state")
     async def get_state() -> dict[str, Any]:
         return state.as_json()
@@ -663,6 +718,13 @@ def create_app(state: State) -> FastAPI:
         if "controls" in changes:
             state.controls.update(changes["controls"])
             state.dirty.add("playback")
+        if "motion" in changes and changes["motion"] != state.motion:
+            if changes["motion"]:
+                why = await asyncio.to_thread(make_motion_videos)
+                if why:
+                    return JSONResponse({"error": why}, status_code=400)
+            state.motion = changes["motion"]
+            state.dirty.add("track")  # the same track again, with or without `motion`
         await hub.flush()  # messages are out before the reply
         return JSONResponse(state.as_json())
 
@@ -685,7 +747,7 @@ def create_app(state: State) -> FastAPI:
 
     # Same as the real server: the web/ folder at "/", registered last so the
     # routes above win.
-    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    app.mount("/", NoCacheStaticFiles(directory=WEB_DIR, html=True), name="web")
     return app
 
 
@@ -803,6 +865,8 @@ def main() -> None:
                     help="force the lyrics status (default: synced)")
     ap.add_argument("--offset", type=int, default=0, help="lyrics_offset_ms")
     ap.add_argument("--reduced-motion", action="store_true", help="send settings.reduced_motion = true")
+    ap.add_argument("--motion", action="store_true",
+                    help="tracks carry a `motion` field with a made-up test video (needs ffmpeg)")
     a = ap.parse_args()
 
     if a.track.lower() in ("none", "null"):
@@ -815,7 +879,13 @@ def main() -> None:
         if not 0 <= track < len(TRACKS):
             ap.error(f"--track must be 0..{len(TRACKS) - 1}")
 
-    state = State(track, not a.paused, a.position, a.offset, a.lyrics_status, a.reduced_motion)
+    motion = a.motion
+    if motion:
+        why = make_motion_videos()
+        if why:
+            print(f"mock: --motion ignored: {why}", flush=True)
+            motion = False
+    state = State(track, not a.paused, a.position, a.offset, a.lyrics_status, a.reduced_motion, motion)
     server = uvicorn.Server(uvicorn.Config(create_app(state), host=a.host, port=a.port, log_level="warning",
                                             ws=ws_protocol()))
 

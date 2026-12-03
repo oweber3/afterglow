@@ -67,14 +67,14 @@ class FakeFetcher:
         self.calls[i].done.set()
 
 
-def make(tmp_path, fetcher):
+def make(tmp_path, fetcher, motion=None):
     sent = []
 
     async def broadcast(msg, topic=None):
         sent.append(msg)
 
     engine = Engine(Config(tmp_path / "config.json"), broadcast, cache_dir=tmp_path / "cache",
-                    lyrics_fetcher=fetcher)
+                    lyrics_fetcher=fetcher, motion_fetcher=motion)
     engine.reader = FakeReader()
     return engine, sent
 
@@ -290,7 +290,8 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
     async def go():
         engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
         assert engine.snapshot()[3] == {"v": 1, "type": "settings", "lyrics_offset_ms": 0,
-                                        "reduced_motion": False, **GLOW_DEFAULTS}
+                                        "reduced_motion": False, **GLOW_DEFAULTS,
+                                        "motion_artwork": False}
         calls = []
         engine.add_config_listener(lambda: calls.append(engine.config.audio_enabled))
         await engine.sync_monitors([])
@@ -307,7 +308,7 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
         assert calls and calls[-1] is False  # listeners see the new config
         await engine.set_lyrics_offset(120)  # offset changes keep the flag
         assert sent[-1] == {"v": 1, "type": "settings", "lyrics_offset_ms": 120, "reduced_motion": True,
-                            **GLOW_DEFAULTS}
+                            **GLOW_DEFAULTS, "motion_artwork": False}
 
     run(go())
 
@@ -669,5 +670,214 @@ def test_first_track_and_track_after_nothing_playing_are_not_held(tmp_path, monk
         await engine.poll_media()
         await settle()
         assert tracks(sent)[-1]["duration_ms"] == 215_000 and len(fetcher.calls) == 2
+
+    run(go())
+
+
+# -- motion artwork (unofficial, optional) ----------------------------------------
+class FakeMotion:
+    """Motion lookup stand-in: holds each call until the test finishes it."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, title, artist, album, duration_ms):
+        call = SimpleNamespace(args=(title, artist, album, duration_ms), done=asyncio.Event(),
+                               result=None, cancelled=False)
+        self.calls.append(call)
+        try:
+            await call.done.wait()
+        except asyncio.CancelledError:
+            call.cancelled = True
+            raise
+        return call.result
+
+    def finish(self, i, square=None, tall=None):
+        self.calls[i].result = SimpleNamespace(album_id="1", album_name="Imaginary",
+                                               square=square, tall=tall)
+        self.calls[i].done.set()
+
+
+def track_msgs(sent):
+    return [m for m in sent if m["type"] == "track"]
+
+
+def set_motion_setting(engine, on, reload=True):
+    """Hand-edit config.json; with reload, as if the engine started that way."""
+    data = json.loads(engine.config.path.read_text())
+    data["motion_artwork"] = on
+    engine.config.path.write_text(json.dumps(data))
+    if reload:
+        engine.config.reload()
+        engine._motion_on = on
+
+
+def test_motion_off_by_default_makes_no_lookup_and_no_field(tmp_path):
+    async def go():
+        motion = FakeMotion()
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND), motion)
+        assert engine.config.motion_artwork is False
+        assert engine.snapshot()[3]["motion_artwork"] is False
+        engine.reader.snap = snap()
+        await engine.poll_media()
+        await settle()
+        assert motion.calls == []
+        assert all("motion" not in m["track"] for m in track_msgs(sent))
+        assert engine.motion_file("1-square.mp4") is None  # nothing served while off
+        assert engine._motion_finder is None  # afterglow.motion_art never used
+
+    run(go())
+
+
+def test_motion_result_resends_track_with_field(tmp_path):
+    async def go():
+        motion = FakeMotion()
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND), motion)
+        set_motion_setting(engine, True)
+        engine.reader.snap = snap()
+        await engine.poll_media()  # returns while the lookup runs
+        await settle()
+        assert len(motion.calls) == 1
+        assert motion.calls[0].args == ("Paper Lanterns", "Made Up Band", "Imaginary", 215_000)
+        first = track_msgs(sent)
+        assert len(first) == 1 and "motion" not in first[0]["track"]
+        for _ in range(3):  # polling carries on
+            await engine.poll_media()
+        motion.finish(0, square="1-square.mp4", tall=None)
+        await settle()
+        last = track_msgs(sent)[-1]
+        assert last["track"]["id"] == first[0]["track"]["id"]
+        assert last["track"]["motion"] == {"square": "/motion/1-square.mp4", "tall": None}
+        assert engine.snapshot()[0] == last  # new clients get it too
+
+    run(go())
+
+
+def test_motion_none_found_sends_nothing_more(tmp_path):
+    async def go():
+        motion = FakeMotion()
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND), motion)
+        set_motion_setting(engine, True)
+        engine.reader.snap = snap()
+        await engine.poll_media()
+        await settle()
+        before = len(track_msgs(sent))
+        motion.calls[0].done.set()  # result None
+        await settle()
+        assert len(track_msgs(sent)) == before
+
+    run(go())
+
+
+def test_stale_motion_result_is_dropped(tmp_path):
+    async def go():
+        motion = FakeMotion()
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND), motion)
+        set_motion_setting(engine, True)
+        engine.reader.snap = snap("Paper Lanterns")
+        await engine.poll_media()
+        await settle()
+        engine.reader.snap = snap("Neon Weather", duration_ms=187_000)
+        await engine.poll_media()
+        await settle()
+        assert motion.calls[0].cancelled
+        # A late result for the old track (one that ignored cancellation) is dropped.
+        before = len(sent)
+        old_gen = engine._motion_gen - 1
+
+        async def late(*a):
+            return SimpleNamespace(square="1-square.mp4", tall="1-tall.mp4")
+
+        engine._fetch_motion = late
+        await engine._motion_job(old_gen, "someoldid", "Paper Lanterns", "Made Up Band", "Imaginary", 1)
+        assert len(sent) == before
+        assert engine.track.motion is None
+        motion.finish(1, tall="2-tall.mp4")
+        await settle()
+        assert track_msgs(sent)[-1]["track"]["motion"] == {"square": None, "tall": "/motion/2-tall.mp4"}
+
+    run(go())
+
+
+def test_motion_lookup_error_is_harmless(tmp_path):
+    async def go():
+        async def broken(*a):
+            raise RuntimeError("boom")
+
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND), broken)
+        set_motion_setting(engine, True)
+        engine.reader.snap = snap()
+        await engine.poll_media()
+        await settle()
+        assert all("motion" not in m["track"] for m in track_msgs(sent))
+        await engine.poll_media()  # still polling
+
+    run(go())
+
+
+def test_motion_setting_hot_toggle(tmp_path):
+    async def go():
+        motion = FakeMotion()
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND), motion)
+        engine.reader.snap = snap()
+        await engine.poll_media()
+        await settle()
+        assert motion.calls == []
+        # Turned on with set_settings: the current track is looked up at once.
+        await engine.set_settings({"motion_artwork": True})
+        await settle()
+        assert [m for m in sent if m["type"] == "settings"][-1]["motion_artwork"] is True
+        assert len(motion.calls) == 1
+        motion.finish(0, square="1-square.mp4", tall="1-tall.mp4")
+        await settle()
+        assert track_msgs(sent)[-1]["track"]["motion"]["tall"] == "/motion/1-tall.mp4"
+        # Turned off by a hand edit: the track goes out again without `motion`.
+        set_motion_setting(engine, False, reload=False)
+        engine._config_mtime = -1
+        await engine.sync_monitors([])
+        await settle()
+        assert "motion" not in track_msgs(sent)[-1]["track"]
+        assert [m for m in sent if m["type"] == "settings"][-1]["motion_artwork"] is False
+        # Rejected values leave it alone.
+        await engine.set_settings({"motion_artwork": "yes"})
+        assert engine.config.motion_artwork is False
+
+    run(go())
+
+
+def test_motion_setting_off_mid_lookup_drops_result(tmp_path):
+    async def go():
+        motion = FakeMotion()
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND), motion)
+        set_motion_setting(engine, True)
+        engine.reader.snap = snap()
+        await engine.poll_media()
+        await settle()
+        await engine.set_settings({"motion_artwork": False})
+        await settle()
+        assert motion.calls[0].cancelled
+        assert all("motion" not in m["track"] for m in track_msgs(sent))
+
+    run(go())
+
+
+def test_motion_waits_for_a_held_duration(tmp_path, monkeypatch):
+    import afterglow.engine as engine_mod
+
+    async def go():
+        motion = FakeMotion()
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND), motion)
+        set_motion_setting(engine, True)
+        engine.reader.snap = snap("Paper Lanterns", duration_ms=200_000)
+        await engine.poll_media()
+        await settle()
+        engine.reader.snap = snap("Neon Weather", duration_ms=200_000)  # old length: held
+        await engine.poll_media()
+        await settle()
+        assert len(motion.calls) == 1  # only the first track so far
+        engine.reader.snap = snap("Neon Weather", duration_ms=187_000)
+        await engine.poll_media()
+        await settle()
+        assert len(motion.calls) == 2 and motion.calls[1].args[3] == 187_000
 
     run(go())

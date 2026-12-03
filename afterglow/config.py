@@ -1,4 +1,4 @@
-"""config.json: host/port, lyrics offset, motion/audio switches, and the monitor -> view map.
+"""config.json: host/port, lyrics offset, motion/audio/motion-artwork switches, and the monitor -> view map.
 
 The file lives at the repo root, is created on first run, and is safe to edit
 by hand. Every write re-reads the file first and changes only the keys it
@@ -35,6 +35,8 @@ DEFAULTS: dict[str, Any] = {
     "glow_border_px": 6,
     "glow_brightness": 1.0,
     "glow_beat_sensitivity": 0.7,
+    # Unofficial Apple Music motion artwork lookup (afterglow/motion_art.py). Off by default.
+    "motion_artwork": False,
     "monitors": {},
 }
 
@@ -46,10 +48,10 @@ READ_RETRY_S = 0.1
 BORDER_PX_RANGE = (4, 8)
 # Settings sent on the `settings` message, in message order.
 SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_style",
-                 "glow_border_px", "glow_brightness", "glow_beat_sensitivity")
+                 "glow_border_px", "glow_brightness", "glow_beat_sensitivity", "motion_artwork")
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
-_BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled")
+_BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork")
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 
 
@@ -132,6 +134,8 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     out["lyrics_offset_ms"] = max(-OFFSET_LIMIT_MS, min(OFFSET_LIMIT_MS, off))
     for key in ("all_monitors_enabled", "reduced_motion", "audio_enabled", "glow_enabled"):
         out[key] = bool(out[key])
+    # Unofficial feature: only a real `true` turns it on (not "false", 1, ...).
+    out["motion_artwork"] = out["motion_artwork"] is True
     for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:
         out[key] = _lenient_glow(key, out[key])
     return out
@@ -227,6 +231,10 @@ class Config:
     @property
     def audio_enabled(self) -> bool:
         return self.data["audio_enabled"]
+
+    @property
+    def motion_artwork(self) -> bool:
+        return self.data["motion_artwork"]
 
     @property
     def settings(self) -> dict[str, Any]:

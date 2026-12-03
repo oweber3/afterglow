@@ -84,3 +84,21 @@ def test_backup_failure_does_not_crash(tmp_path, monkeypatch):
 
     monkeypatch.setattr(config_mod.shutil, "copyfile", boom)
     assert Config(path).data["port"] == 8765
+
+
+def test_motion_artwork_is_off_by_default_and_strict(tmp_path):
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert cfg.motion_artwork is False and cfg.settings["motion_artwork"] is False
+    assert json.loads(path.read_text())["motion_artwork"] is False
+    # Hand edits: only a real `true` turns the unofficial lookup on.
+    for value in ("true", "yes", 1, [1], {"on": True}, None):
+        path.write_text(json.dumps({"motion_artwork": value}))
+        assert cfg.reload()["motion_artwork"] is False, value
+    path.write_text(json.dumps({"motion_artwork": True}))
+    assert cfg.reload()["motion_artwork"] is True
+    # set_settings: a bool only.
+    assert cfg.apply_settings({"motion_artwork": "false"}) == ["motion_artwork"]
+    assert cfg.motion_artwork is True
+    assert cfg.apply_settings({"motion_artwork": False}) == []
+    assert json.loads(path.read_text())["motion_artwork"] is False

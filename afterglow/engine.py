@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import io
 import logging
@@ -65,6 +66,9 @@ Broadcast = Callable[[dict[str, Any], str | None], Awaitable[None]]
 # fetch(title, artist, album, duration_ms, *, cache_dir, refresh) -> object with
 # .status, .lines ([{start_ms, end_ms, text}]) and .plain, like lyrics.LyricsResult.
 LyricsFetcher = Callable[..., Awaitable[Any]]
+# find(title, artist, album, duration_ms) -> object with .square / .tall (file
+# names in the motion cache, or None), like motion_art.MotionArt; or None.
+MotionFetcher = Callable[[str, str, str, "int | None"], Awaitable[Any]]
 
 
 def now_ms() -> int:
@@ -78,7 +82,8 @@ def default_cache_dir() -> Path:
 
 class Engine:
     def __init__(self, config: Config, broadcast: Broadcast, cache_dir: Path | None = None,
-                 lyrics_fetcher: LyricsFetcher | None = None) -> None:
+                 lyrics_fetcher: LyricsFetcher | None = None,
+                 motion_fetcher: MotionFetcher | None = None) -> None:
         self.config = config
         self._broadcast = broadcast
         base = cache_dir or default_cache_dir()
@@ -89,6 +94,16 @@ class Engine:
         self._lyrics_task: asyncio.Task[None] | None = None
         self._lyrics_gen = 0  # bumped whenever a running lookup becomes stale
         self._config_listeners: list[Callable[[], None]] = []
+        # Motion artwork (unofficial, off by default): nothing from
+        # afterglow.motion_art is loaded or called while the setting is off.
+        self.motion_dir = base / "motion"
+        self._motion_finder: Any = None  # motion_art.MotionFinder, made on first use
+        self._fetch_motion: MotionFetcher = motion_fetcher or self._default_motion_fetch
+        self._motion_task: asyncio.Task[None] | None = None
+        self._motion_gen = 0
+        self._motion_on = config.motion_artwork
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self._config_listeners.append(self._motion_setting_changed)
         self.reader = MediaReader()
         self.clock = PositionClock(SEEK_THRESHOLD_MS, SEEK_REPORT_MS)
 
@@ -134,7 +149,10 @@ class Engine:
 
     def _settings_msg(self) -> dict[str, Any]:
         s = self.config.settings
-        return P.settings_msg(s.pop("lyrics_offset_ms"), s.pop("reduced_motion"), **s)
+        motion = s.pop("motion_artwork")
+        msg = P.settings_msg(s.pop("lyrics_offset_ms"), s.pop("reduced_motion"), **s)
+        msg["motion_artwork"] = bool(motion)  # (added) README "Motion artwork (unofficial)"
+        return msg
 
     def _status_msg(self) -> dict[str, Any]:
         t = self.track
@@ -250,8 +268,12 @@ class Engine:
             await asyncio.gather(self._media_loop(), self._monitor_loop())
         finally:
             self._cancel_lyrics()
-            for task in list(self._control_tasks):
+            self._cancel_motion()
+            for task in list(self._control_tasks) + list(self._bg_tasks):
                 task.cancel()
+            if self._motion_finder is not None:
+                with contextlib.suppress(Exception):
+                    await self._motion_finder.aclose()
 
     async def _media_loop(self) -> None:
         while True:
@@ -342,6 +364,7 @@ class Engine:
                 self.track = None
                 self._art_hash = None
                 self._cancel_lyrics()
+                self._cancel_motion()
                 self.lyrics = P.Lyrics(track_id=None, status="not_found")
                 self._held_duration = None
                 self._lyrics_waiting = False
@@ -379,6 +402,7 @@ class Engine:
             self._lyrics_waiting = False
             if self._lyrics_task is None:
                 self._start_lyrics()
+            self._start_motion()
         if now >= self._next_art_check_ms:
             meta_changed |= await self._refresh_art(snap, now)
         if meta_changed:
@@ -444,6 +468,7 @@ class Engine:
         self.clock.duration_ms = duration
         self.clock.reset(snap.position_ms, snap.updated_at_ms, snap.playing, now)
         self._cancel_lyrics()
+        self._cancel_motion()
         self.lyrics = P.Lyrics(track_id=tid, status="loading")
         try:
             await self._refresh_art(snap, now)
@@ -456,6 +481,7 @@ class Engine:
         if (self.track is not None and self.track.id == tid and self._lyrics_task is None
                 and not self._lyrics_waiting):
             self._start_lyrics()
+            self._start_motion()
 
     # -- lyrics --------------------------------------------------------------
     def _start_lyrics(self, refresh: bool = False) -> None:
@@ -513,6 +539,85 @@ class Engine:
                 and self.track.duration_ms != duration_ms and self._lyrics_task is None):
             log.info("duration changed during lookup; looking up lyrics again")
             self._start_lyrics(refresh=True)
+
+    # -- motion artwork (unofficial, optional) -----------------------------------
+    async def _default_motion_fetch(self, title: str, artist: str, album: str,
+                                    duration_ms: int | None) -> Any:
+        return await self._motion().find_motion(title, artist, album, duration_ms)
+
+    def _motion(self) -> Any:
+        if self._motion_finder is None:
+            from .motion_art import MotionFinder
+            self._motion_finder = MotionFinder(self.motion_dir)
+        return self._motion_finder
+
+    def motion_file(self, name: str) -> Path | None:
+        """A cached motion artwork file to serve, or None (setting off, not a
+        plain file name listed in the cache index, or missing)."""
+        if not self.config.motion_artwork:
+            return None
+        try:
+            return self._motion().file_path(name)
+        except Exception:
+            log.exception("motion artwork: cache lookup failed")
+            return None
+
+    def _start_motion(self) -> None:
+        """Look up the current track's motion artwork in the background, if
+        the setting is on. The result is sent as a fresh `track` message."""
+        if not self.config.motion_artwork or self.track is None:
+            return
+        self._cancel_motion()
+        t = self.track
+        self._motion_task = asyncio.create_task(
+            self._motion_job(self._motion_gen, t.id, t.title, t.artist, t.album, t.duration_ms),
+            name="afterglow-motion")
+
+    def _cancel_motion(self) -> None:
+        self._motion_gen += 1
+        task, self._motion_task = self._motion_task, None
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    async def _motion_job(self, gen: int, tid: str, title: str, artist: str, album: str,
+                          duration_ms: int | None) -> None:
+        try:
+            art = await self._fetch_motion(title, artist, album, duration_ms)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # find_motion shouldn't raise; never let it break the engine
+            log.exception("motion artwork lookup failed")
+            art = None
+        if (gen != self._motion_gen or self.track is None or self.track.id != tid
+                or not self.config.motion_artwork):
+            log.debug("dropping stale motion artwork for %s", tid)
+            return
+        self._motion_task = None
+        square, tall = getattr(art, "square", None), getattr(art, "tall", None)
+        if not square and not tall:
+            return
+        self.track.motion = {"square": f"/motion/{square}" if square else None,
+                             "tall": f"/motion/{tall}" if tall else None}
+        await self._broadcast(P.track_msg(self.track), None)
+
+    def _motion_setting_changed(self) -> None:
+        """Config listener: start a lookup when turned on; when turned off,
+        stop and send the track again without `motion`."""
+        on = self.config.motion_artwork
+        if on == self._motion_on:
+            return
+        self._motion_on = on
+        log.info("motion artwork (unofficial): %s", "on" if on else "off")
+        if on:
+            if self.track is not None and not self._lyrics_waiting:
+                self._start_motion()
+            return
+        self._cancel_motion()
+        if self.track is not None and self.track.motion:
+            self.track.motion = None
+            task = asyncio.get_running_loop().create_task(self._broadcast(P.track_msg(self.track), None))
+            self._bg_tasks.add(task)
+            task.add_done_callback(self._bg_tasks.discard)
 
     async def _send_track_change(self, now: int) -> None:
         await self._broadcast(P.track_msg(self.track), None)
