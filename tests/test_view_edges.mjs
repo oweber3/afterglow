@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { hasLyricText } from "../web/shared/timing.js";
 import { createSeekDrag } from "../web/views/album/seekdrag.js";
 import { createArtSwap, RETRY_MS } from "../web/views/album/artswap.js";
+import { cardFontSize, splitLongWord, FIT_SAFETY, MIN_SCALE } from "../web/views/neon/cardfit.js";
 
 // --- synced lyrics with nothing to show ---------------------------------------
 
@@ -136,4 +137,39 @@ test("art: a cover already in the cache shows at once", () => {
   s.a.complete = true; s.a.naturalWidth = 300;
   s.art.set("/art/cached.jpg");
   assert.equal(shown(s), "/art/cached.jpg");
+});
+
+// --- neon: title card fit -------------------------------------------------------
+
+test("cardFontSize keeps titles that fit and shrinks ones that do not", () => {
+  assert.equal(cardFontSize(92, 400, 2048), 92, "fits: unchanged");
+  assert.equal(cardFontSize(92, 2048, 2048), 92, "exactly fits");
+  const fs = cardFontSize(92, 4096, 2048);
+  assert.ok(Math.abs(fs - 46 * FIT_SAFETY) < 1e-9, String(fs));
+  assert.ok((4096 * fs) / 92 <= 2048, "the widest word now fits the box");
+  assert.equal(cardFontSize(92, 0, 2048), 92, "nothing measured yet");
+  assert.equal(cardFontSize(92, 500, 0), 92, "box not laid out");
+  assert.equal(cardFontSize(0, 500, 100), 0);
+});
+
+test("splitLongWord: a word wider than the card is cut into pieces that fit", () => {
+  assert.deepEqual(splitLongWord("Lanterns", 300, 1000), ["Lanterns"], "fits: whole");
+  assert.deepEqual(splitLongWord("", 300, 100), [""]);
+  assert.deepEqual(splitLongWord("X", 3000, 100), ["X"], "one character cannot be split");
+  const title = "夜明けまでずっと続く紙の灯籠の長い長い歌のタイトル";
+  const n = [...title].length;
+  const parts = splitLongWord(title, n * 100, 1000);   // 100 px per character
+  assert.equal(parts.join(""), title, "nothing lost");
+  assert.ok(parts.length >= 3);
+  for (const p of parts) assert.ok([...p].length * 100 <= 1000, p);
+  const long = "Wanderlightsoverthequietharbour";
+  const lp = splitLongWord(long, long.length * 50, 500);
+  assert.equal(lp.join(""), long);
+  for (const p of lp) assert.ok(p.length * 50 <= 500, p);
+  // an emoji with a skin tone stays in one piece
+  const wave = "👋🏽";
+  const e = splitLongWord("ab" + wave + "cd", 500, 260);
+  assert.equal(e.join(""), "ab" + wave + "cd");
+  assert.ok(e.some((p) => p.includes(wave)), JSON.stringify(e));
+  assert.ok(MIN_SCALE > 0 && MIN_SCALE < 1);
 });
