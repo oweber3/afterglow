@@ -7,7 +7,8 @@
 //   2. wraps requestAnimationFrame so that right AFTER the view's frame callback
 //      has run, it reads what the view has put on screen (see OBS below).
 //   3. matches that against the true word start times (line.words[i].start_ms
-//      from the lyrics message, no visual lead).
+//      from the lyrics message, no visual lead). Line-synced lyrics (no
+//      words): only each line's first word, against the line's start_ms.
 // Clock: Date.now() (page clock, same epoch as Node's Date.now()). Position:
 // lyric position in ms at the moment of the frame callback.
 (() => {
@@ -48,21 +49,38 @@
   function buildExpected(m) {
     const exp = [];
     if (m.status === "synced") {
+      let prevTexts = [];
       (m.lines || []).forEach((line, k) => {
         const ws = line.words;
-        if (!Array.isArray(ws) || !ws.length) return;
-        const texts = ws.map((w) => w.text.trim());
-        const sig = texts.join("\u0001");
-        ws.forEach((w, i) => exp.push({
-          track: m.track_id, k, i, text: texts[i], line: sig,
-          start: w.start_ms, done: false, missed: false, delay: null, wall: null, amb: false,
-        }));
+        if (Array.isArray(ws) && ws.length) {
+          // Word-synced: every word has a true start time.
+          const texts = ws.map((w) => w.text.trim());
+          const sig = texts.join("\u0001");
+          ws.forEach((w, i) => exp.push({
+            track: m.track_id, k, i, text: texts[i], line: sig, src: "word", first: i === 0,
+            start: w.start_ms, done: false, missed: false, delay: null, wall: null, amb: false,
+          }));
+          prevTexts = texts;
+          return;
+        }
+        // Line-synced: only the line's start is true (the later words' times
+        // are the views' own estimate), so only each line's first word counts.
+        const texts = String(line.text || "").split(/\s+/).filter(Boolean);
+        if (!texts.length) { prevTexts = []; return; } // instrumental gap
+        exp.push({
+          track: m.track_id, k, i: 0, text: texts[0], line: texts.join("\u0001"), src: "line", first: true,
+          start: line.start_ms, done: false, missed: false, delay: null, wall: null, amb: false,
+          // Text-only views can't tell it from the same word elsewhere in this
+          // line or at the end of the previous one (those words have no true time).
+          ambLocal: texts.slice(1).includes(texts[0]) || prevTexts.includes(texts[0]),
+        });
+        prevTexts = texts;
       });
     }
     exp.sort((a, b) => a.start - b.start);
     // Words whose text also occurs within 1.5 s elsewhere cannot be told apart by
     // views that only expose "the current word's text" (kinetic, constellation).
-    for (const e of exp) e.amb = exp.some((o) => o !== e && o.text === e.text && Math.abs(o.start - e.start) < 1500);
+    for (const e of exp) e.amb = !!e.ambLocal || exp.some((o) => o !== e && o.text === e.text && Math.abs(o.start - e.start) < 1500);
     S.expected = exp;
     S.expectedTrack = m.track_id;
     S.byTrack[m.track_id] = exp;
