@@ -1,7 +1,7 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { frameGate } from "../../shared/framecap.js";
-import { timingAt, wordTimings, splitWords } from "../../shared/timing.js";
+import { timingAt, wordTimings, splitWords, hasLyricText } from "../../shared/timing.js";
 import { textScale, accentFor } from "../../shared/prefs.js";
 
 autoHideCursor();
@@ -235,7 +235,7 @@ function frame(now) {
   applyColors(track);
 
   const lyr = ag.lyrics;
-  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced";
+  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
   for (const l of lines.values()) l.used = false;
   let lit = 0;
 

@@ -1,6 +1,6 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
-import { currentLine, wordTimings } from "../../shared/timing.js";
+import { currentLine, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate } from "../../shared/framecap.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
 import { spring, clamp01 } from "./spring.js";
@@ -186,7 +186,7 @@ function computeWanted(pos) {
   if (ly.status === "not_found") return { wanted: [], caption: "No lyrics found", synced: false };
   if (ly.status === "plain") return { wanted: [], caption: "These lyrics arenâ€™t timed", synced: false };
   const lines = ag.syncedLines;
-  if (!lines.length) return { wanted: [], caption: "No lyrics found", synced: false };
+  if (!hasLyricText(lines)) return { wanted: [], caption: "No lyrics found", synced: false };
 
   const m = metaOf(lines);
   const cl = currentLine(lines, pos);
