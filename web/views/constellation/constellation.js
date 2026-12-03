@@ -272,7 +272,7 @@ function drawStar(x, y, size, alpha, accent, cur, scale, flash, idleT, idx) {
 
 // A pure function of lyric time: age = pos - start_ms of word `wordIndex`.
 // Earlier words step down on a spring; the newest node blooms, its link draws
-// itself, and only then does its label fade in.
+// itself; its label fades in with the star (about 60 ms).
 function drawConstellation(items, wordIndex, age, accent, alphaMul, idleT, reduced) {
   const n = Math.min(wordIndex, items.length - 1);
   if (n < 0) return;
@@ -282,7 +282,7 @@ function drawConstellation(items, wordIndex, age, accent, alphaMul, idleT, reduc
   const sizeOf = (d) => Math.max(0.3, 1 - 0.28 * d);
   const alphaOf = (d) => Math.max(0.4, 1 - 0.25 * d);
   const drawP = reduced ? 1 : easeOut(clamp01(age / LINE_DRAW_MS));
-  const labelT = reduced ? fadeT : clamp01((age - (n > 0 ? LINE_DRAW_MS : 100)) / 160);
+  const labelT = reduced ? fadeT : clamp01(age / 60); // the label arrives with the star, not after the link has drawn
 
   ctx.lineWidth = Math.max(1, VMIN * 0.0014);
   for (let i = 1; i <= n; i++) {
