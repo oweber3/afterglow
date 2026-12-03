@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Afterglow - Album</title>
+<link rel="stylesheet" href="album.css">
+</head>
+<body class="idle">
+<div id="stage">
+  <div id="content">
+    <div id="main">
+      <div id="left">
+        <div id="coverWrap">
+          <div id="glows"><div class="glow on" id="glowA"></div><div class="glow" id="glowB"></div></div>
+          <div id="cover">
+            <div class="art ph on" id="artPh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <img class="art" id="artA" alt="">
+            <img class="art" id="artB" alt="">
+          </div>
+          <div id="pause" aria-hidden="true"><i></i><i></i></div>
+        </div>
+        <div id="info">
+          <div id="title"></div>
+          <div id="artist"></div>
+          <div id="progress">
+            <div id="bar"><div id="fill"></div></div>
+            <div id="times"><span id="elapsed">0:00</span><span id="total">--:--</span></div>
+          </div>
+        </div>
+      </div>
+      <div id="lyr"><div id="lyrScroll"></div></div>
+    </div>
+  </div>
+  <div id="idle">Nothing playing</div>
+</div>
+<script type="module" src="album.js"></script>
+</body>
+</html>
