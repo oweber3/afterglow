@@ -2,13 +2,14 @@
 
 A free Windows 11 app that shows the song playing in Apple Music as animated synced lyrics, a full-screen album art view, and a glowing border around your screens.
 
-**Status:** the backend sends live synced lyrics (AMLL TTML DB and LRCLIB) and system audio levels. Seven views (kinetic, bubbles, constellation, ribbon, neon, cascade, album art) run in the desktop app, one full-screen window per monitor. The glow overlay is still to come (see [Roadmap](#roadmap)).
+**Status:** working on Windows 11. The backend sends live synced lyrics (AMLL TTML DB and LRCLIB) and system audio levels. Seven views (kinetic, bubbles, constellation, ribbon, neon, cascade, album art) run in the desktop app, one full-screen window per monitor, with the glow border (orbit or pulse) around each screen. The app opens a home window first, has a settings window (views per monitor, text size, accent colour, glow presets and more), and can be built into a per-user Windows installer. The Mac is not supported yet (see [Mac](#mac)).
 
 ## Requirements
 
 - Windows 11
-- Python 3.12 or newer (`py -3.12` must work)
 - Apple Music for Windows (other players that show up in Windows' media controls also work as a fallback)
+
+To run from a repo checkout (development) you also need Python 3.12 or newer (`py -3.12` must work) and, for the desktop app, Node 24. The installed app needs neither: Python and the backend are bundled (see [Install](#install)).
 
 No admin rights, accounts, API keys or paid services.
 
@@ -53,7 +54,7 @@ py -3.12 -m venv .venv
 
 ### Desktop app
 
-The Electron app starts the backend for you and opens the Afterglow window: what is playing, whether Apple Music is connected, your monitors, and a **Start full screen** button that opens a full-screen view on each monitor (Esc, or the "Exit full screen" button that appears when you move the mouse, comes back). It keeps running in the tray, with global hotkeys (Ctrl+Alt+F toggles full screen). "Start in full screen when Afterglow opens" in Settings skips the window; this development copy (`npm start`, real backend) starts in full screen until you change that setting once. Needs Node 24 and the Python environment above.
+The Electron app starts the backend for you and opens its **home window** first: what is playing, whether Apple Music is connected, your monitors, and a **Start full screen** button. Start full screen (also **Ctrl+Alt+F**, or the tray menu) opens a lyric view on each monitor plus the glow border. **Esc**, or the "Exit full screen" control in the top left corner that appears when you move the mouse, goes back to the home window (the same Ctrl+Alt+F stops it too). The app keeps running in the tray, with global hotkeys, and closing the home window only hides it. The **"Start in full screen when Afterglow opens"** setting skips the home window. A development copy started with `npm start` against the real backend starts in full screen until that setting is changed once in Settings; after that the saved choice wins (the installed app and the mock start with the home window). Needs Node 24 and the Python environment above.
 
 ```powershell
 cd electron
@@ -61,7 +62,7 @@ npm install
 npm start
 ```
 
-See [electron/README.md](electron/README.md) for hotkeys, the tray and options.
+See [electron/README.md](electron/README.md) for hotkeys, the tray, the settings window and options. The glow border is described in [electron/overlay/README.md](electron/overlay/README.md).
 
 ### Running against the mock
 
@@ -74,6 +75,12 @@ See [electron/README.md](electron/README.md) for hotkeys, the tray and options.
 node --test tests/test_*.mjs
 cd electron; npm test
 ```
+
+Three more suites open real Chromium windows and need a quiet machine (each has its own `npm install`, see its README):
+
+- **Visual tests** (`tests/visual`): screenshots of every view at 2560x1440 and 1080x1920 against saved baselines, plus status, reconnect, console-error and frame-rate checks. See [tests/visual/README.md](tests/visual/README.md).
+- **Latency test** (`tests/latency`): how long after a word's true start each lyric view shows it, and the delay from a mock control to the view. Headed only. See [tests/latency/README.md](tests/latency/README.md).
+- **Performance measurements** (`tests/perf`): CPU, memory and frame rate per view, of the app and of the backend, written to JSON so runs can be compared. Headed only. See [tests/perf/README.md](tests/perf/README.md).
 
 ### Measuring timing drift
 
@@ -150,6 +157,8 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `accent_color` | `"album"` (default: the colour follows the album, as before) or a fixed colour `"#rrggbb"` (lower case). Used by the lyric views. |
 | `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
+
+The desktop app also keeps its own preferences in this file under a `"desktop_app"` key (`start_full_screen`, `close_quits`, and two "shown once" flags). Only the app writes it; the backend keeps it untouched and does not send it in `settings`. Don't hand-edit it while the app runs.
 
 A hand-edited `bubbles_header` / `bubbles_background` that isn't one of its values falls back to the default. A hand-edited `lyrics_text_scale` outside 0.75 to 1.5 is clamped; one of the wrong type falls back to `1.0`. A hand-edited `accent_color` that is not `"album"` or a `#rrggbb` colour (upper-case digits are lower-cased) falls back to `"album"`; a `bubbles_place_card` that is not `true` or `false` falls back to `true`. A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
 
@@ -406,7 +415,7 @@ About 30 per second, from system audio loopback (whatever plays on the default o
 
 - `level`: 0..1, smoothed and normalized to recent loudness. 0 in silence or when there is no output device.
 - `beat`: `true` on the frame where a low-end (kick/bass) onset is detected; at most one every 250 ms.
-- Capture runs only while at least one client is connected, and not at all when `audio_enabled` is `false` in `config.json`. If capture fails, the backend logs it once and carries on without audio.
+- Capture runs only while at least one client is connected **and** a song is loaded (`track` is not `null`); when nothing is loaded it is released and no `audio` messages are sent. It does not run at all when `audio_enabled` is `false` in `config.json`. If capture fails, the backend logs it once and carries on without audio.
 - Frames are not queued: a client that can't keep up skips frames instead of falling behind.
 
 ### HTTP
@@ -450,14 +459,27 @@ afterglow/            Python backend
   trackinfo.py        track id, "Artist — Album" split
   protocol.py         message format v1 (source of truth)
   server.py           FastAPI HTTP + WebSocket server, audio broadcast
+  platform/           the only code that talks to the operating system: windows/ (media session, monitors, audio, process), macos/ (stubs, see docs/mac-port.md)
+  smtc.py, monitors.py  one-line shims for the old import paths
 web/views/<name>/     the views: kinetic, bubbles, constellation, ribbon, neon, cascade, album
-web/shared/           browser modules shared by views (feed client, lyric timing, icons, places)
+web/shared/           browser modules shared by views (feed client, lyric timing, icons, places, framecap.js = 60 fps cap, prefs.js = text size / accent colour settings, cursor)
 web/test/             test page
 electron/             desktop app (see electron/README.md)
+  home/               the home window
+  overlay/            the glow border (see electron/overlay/README.md)
 mock/                 mock feed with made-up songs (see mock/README.md)
-tools/                measure_drift.py, replay_samples.py, build_places.py, lyrics_coverage.py
+packaging/            Windows installer build and test (see packaging/README.md)
+tools/                measure_drift.py, replay_samples.py, build_places.py, lyrics_coverage.py, probe_controls.py, record_smtc.py
 tests/                Python (pytest) and JavaScript (node --test) tests
+  visual/             screenshot tests of every view (Playwright)
+  latency/            lyric display delay tests
+  perf/               performance measurements
+docs/mac-port.md      what a Mac port needs and what is done
 ```
+
+## Mac
+
+Not supported yet. The backend now reaches Windows only through `afterglow/platform/`, so the Mac parts (reading Apple Music, monitors, audio, Electron details) have a defined place to go. What works, what doesn't and the plan are in [docs/mac-port.md](docs/mac-port.md).
 
 ## Roadmap
 
@@ -467,4 +489,7 @@ tests/                Python (pytest) and JavaScript (node --test) tests
 4. ✅ Album art view
 5. ✅ Bubbles view
 6. ✅ Constellation view, plus ribbon and neon views
-7. Glow overlay (system audio levels are already sent as `audio`)
+7. ✅ Glow overlay (orbit and pulse, presets in the settings window)
+8. ✅ Home window, Start/Stop full screen, settings window, text size, accent colour and glow presets
+9. ✅ Windows installer (`packaging\build.ps1`)
+10. Mac port: platform boundary done, Mac code and Electron changes still to do (see [docs/mac-port.md](docs/mac-port.md))
