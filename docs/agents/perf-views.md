@@ -32,3 +32,6 @@ Goal: each view uses as little processor and graphics as it can **without lookin
 4. Report a before/after table per view from tests/perf (same columns as above) and the latency numbers.
 
 All suites that your change can affect pass (`node --test tests/test_*.mjs`). No console errors.
+
+## perf-views-a only: constellation lyric delay (separate commit)
+The new lyric-delay test (tests/latency) fails for constellation: the current word's bold label only reaches half opacity about 240 ms after the word starts (median 240, p95 245; bar: median within ±50 ms, p95 under 120), because the label fades in after the line-drawing animation (`labelT`). Make the current word's label readable promptly (fully or mostly visible within about 40-60 ms of the word's start, matching the other views' small visual lead), keeping the star and line animation as they are and keeping the motion rules (a pure function of lyric position). This is the one intended visible change in these tasks: constellation's motion-frame baselines (`tests/visual/baselines/constellation-*-motion-*.png`) may then differ; you may regenerate those constellation motion baselines only (and you own exactly those files for this), after looking at the old and new frames yourself, and say so in the report. `cd tests/latency; npm test -- --views constellation` must pass.
