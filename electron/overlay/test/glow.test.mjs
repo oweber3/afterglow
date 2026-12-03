@@ -680,3 +680,18 @@ test("layer depths: whole px, grow with the border width, sized to the screen", 
   assert.ok(a.bloom < b.bloom && b.bloom < c.bloom);
   assert.equal(b.bloom, 144, "border 6 on 2560x1440 keeps the original bloom depth");
 });
+
+test("ringStops: the colours run all the way round at any screen size and start angle", () => {
+  const pal = ["#ff0000", "#00ff00", "#0000ff"];
+  const sizes = [[3840, 2160], [1536, 864], [1280, 720], [1920, 1080], [2560, 1440], [1080, 1920], [1440, 2560]];
+  for (let w = 600; w <= 3840; w += 37) sizes.push([w, Math.round(w * 0.5625)]);
+  for (const [w, h] of sizes) {
+    for (const from of [0, 1, 3, 4, 7, 90, 200, 271, 359]) {
+      const { stops } = ringStops(pal, w, h, from, 48);
+      assert.equal(stops[0][1], 0);
+      let maxGap = 0;
+      for (let i = 1; i < stops.length; i++) maxGap = Math.max(maxGap, stops[i][1] - stops[i - 1][1]);
+      assert.ok(maxGap < 60, `${w}x${h} from ${from}: gap ${maxGap}`);
+    }
+  }
+});

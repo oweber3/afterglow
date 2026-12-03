@@ -174,7 +174,8 @@ function measure() {
       const n = Math.ceil(d.bloom / CORNER_SCALE); // soft content: half resolution, scaled up
       c.node.width = c.node.height = n;
       c.img = c.ctx.createImageData(n, n); // reused every frame
-      c.active = true; // cleared or drawn on the next placement
+      c.active = false; // resizing cleared it; hidden until a comet is in it
+      c.node.classList.add("vacant");
     }
   }
   cornerMaps = null;

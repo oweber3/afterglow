@@ -592,13 +592,14 @@ export function ringStops(palette, w, h, fromDeg = 200, n = 48, tone = vivid) {
   for (let i = 0; i <= n; i++) {
     const f = i / n;
     const { x, y } = perimeterPoint((s0 + f * P) / P, w, h);
-    let deg = i === n ? 360 : mod(angleOf(x, y) - fromDeg, 360);
+    // Stop 0 is the start direction itself (0); computed, float error can put it at 359.99..
+    let deg = i === 0 ? 0 : i === n ? 360 : mod(angleOf(x, y) - fromDeg, 360);
+    if (i > 0 && i < n && deg > 350 && i < n / 2) deg = 0; // same float wrap just after the start
     if (i > 0 && deg < stops[i - 1][1]) deg = stops[i - 1][1];
     const seg = f * 3;
     const j = Math.min(2, Math.floor(seg));
     stops.push([mixOklab(pal[j], pal[(j + 1) % 3], seg - j), deg]);
   }
-  stops[0][1] = 0;
   return { fromDeg, stops };
 }
 
