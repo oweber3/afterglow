@@ -3,8 +3,19 @@ import { AfterglowClient } from "../../shared/client.js";
 import { spring, breath, smoothStep } from "./motion.js";
 import { splitTitle } from "./title.js";
 import { chooseArt, coverGeometry, normMode, ASPECT } from "./motionart.js";
+import { frameGate } from "../../shared/framecap.js";
 
 autoHideCursor({ idleMs: 3000 });
+
+// style writes that skip values already set (most per-frame values settle and stop changing)
+const styleCache = new WeakMap();
+function setStyle(el, prop, val) {
+  let c = styleCache.get(el);
+  if (!c) { c = {}; styleCache.set(el, c); }
+  if (c[prop] === val) return;
+  c[prop] = val;
+  el.style[prop] = val;
+}
 
 const $ = (id) => document.getElementById(id);
 const rootStyle = document.documentElement.style;
@@ -210,7 +221,7 @@ $("controls").addEventListener("click", (e) => {
 // ---- seeking on the progress bar ----
 let dragging = false, dragFrac = 0, pendingSeek = null, dragPointer = -1;
 let barW = 0;
-const measureBar = () => { barW = els.bar.clientWidth; };
+const measureBar = () => { barW = els.bar.clientWidth; lastFill = -1; };
 if (typeof ResizeObserver === "function") new ResizeObserver(measureBar).observe(els.bar);
 addEventListener("resize", measureBar);
 
@@ -316,7 +327,7 @@ function updateLyrics(force) {
   lyrText = text;
   lines = ls; lineEls = []; lineTop = []; lineH = [];
   els.scroll.textContent = "";
-  els.scroll.style.transform = "translate3d(0,0,0)";
+  setStyle(els.scroll, "transform", "translate3d(0,0,0)");
   if (mode === "synced") {
     const frag = document.createDocumentFragment();
     ls.forEach((ln, i) => {
@@ -332,6 +343,7 @@ function updateLyrics(force) {
     needMeasure = true;
   } else if (mode === "plain") {
     els.scroll.textContent = text;
+    needMeasure = true;
   } else if (mode === "note") {
     els.note.textContent = note;
   }
@@ -346,9 +358,11 @@ els.scroll.addEventListener("click", (e) => {
   if (ag.control("seek", ms)) pendingSeek = { ms, at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
 });
 
+let plainH = 0;
 function measureLines() {
   needMeasure = false;
   boxH = els.lyr.clientHeight;
+  plainH = lyrMode === "plain" ? els.scroll.offsetHeight : 0;
   lineTop = lineEls.map((d) => d.offsetTop);
   lineH = lineEls.map((d) => d.offsetHeight);
   snapNext = true;
@@ -366,15 +380,18 @@ function lineAt(pos) {
 }
 
 function lyricsFrame(pos, dt) {
-  if (!lyricsOpen || !els.lyr.offsetParent) return;
+  // the panel is laid out whenever it is open (body.lyr-open); sizes are measured
+  // only when its content or size changes, not every frame
+  if (!lyricsOpen) return;
   if (lyrMode === "plain") {
-    const box = els.lyr.clientHeight, h = els.scroll.offsetHeight;
+    if (needMeasure) measureLines();
+    const box = boxH, h = plainH;
     const dur = ag.track && ag.track.duration_ms;
     const frac = Math.min(pos / (dur || 240000), 1);
     // slow scroll spread over the whole song; short text stays put
     const startY = box * 0.12, endY = Math.min(startY, box * 0.88 - h);
     const y = startY + (endY - startY) * frac;
-    els.scroll.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
+    setStyle(els.scroll, "transform", `translate3d(0,${y.toFixed(1)}px,0)`);
     return;
   }
   if (lyrMode !== "synced" || !lineEls.length) return;
@@ -394,7 +411,7 @@ function lyricsFrame(pos, dt) {
   const target = boxH / 2 - (lineTop[k] + lineH[k] / 2);
   if (still || reduced || snapNext) { scrollY = target; snapNext = false; }
   else scrollY += (target - scrollY) * (1 - Math.exp(-dt / 220));
-  els.scroll.style.transform = `translate3d(0,${scrollY.toFixed(1)}px,0)`;
+  setStyle(els.scroll, "transform", `translate3d(0,${scrollY.toFixed(1)}px,0)`);
 }
 
 // ---- expanded cover ----
@@ -508,7 +525,7 @@ function setExpanded(on) {
     expandEl.setAttribute("aria-hidden", "true");
     moveControls(false);
     syncMotion();
-    if (still || reduced) { expP = 0; expV = 0; expandEl.classList.remove("open"); bigArt.style.transform = ""; }
+    if (still || reduced) { expP = 0; expV = 0; expandEl.classList.remove("open"); setStyle(bigArt, "transform", ""); }
     else expandEl.classList.add("closing");
   }
 }
@@ -531,7 +548,7 @@ function expandFrame(dt, now) {
     if (expTarget === 0 && Math.abs(expP) < 0.004 && Math.abs(expV) < 0.05) {
       expP = 0; expV = 0;
       expandEl.classList.remove("open", "closing");
-      bigArt.style.transform = "";
+      setStyle(bigArt, "transform", "");
       return;
     }
   } else { expP = expTarget; modeP = modeTarget; modeV = 0; }
@@ -544,13 +561,13 @@ function expandFrame(dt, now) {
   const sc = s0 + (m - s0) * expP;
   const dx = (coverRect.x - W / 2) * (1 - expP) + gStill.offX * modeP * expP;
   const dy = (coverRect.y - H / 2) * (1 - expP) + gStill.offY * modeP * expP;
-  bigArt.style.transform = `translate3d(${dx.toFixed(1)}px,${dy.toFixed(1)}px,0) scale(${sc.toFixed(4)})`;
+  setStyle(bigArt, "transform", `translate3d(${dx.toFixed(1)}px,${dy.toFixed(1)}px,0) scale(${sc.toFixed(4)})`);
   const rad = Math.max(0, (0.03 * Math.min(W, H)) / sc) * (1 - clamp(expP, 0, 1));
-  bigArt.style.borderRadius = `${rad.toFixed(1)}px`;
+  setStyle(bigArt, "borderRadius", `${rad.toFixed(1)}px`);
   // motion video: appears once the cover has landed, so it follows the mode only
   if (mv && gVid) {
     const mvS = gVid.fitScale + (1 - gVid.fitScale) * modeP;
-    bigMotion.style.transform = `translate3d(${(gVid.offX * modeP).toFixed(1)}px,${(gVid.offY * modeP).toFixed(1)}px,0) scale(${mvS.toFixed(4)})`;
+    setStyle(bigMotion, "transform", `translate3d(${(gVid.offX * modeP).toFixed(1)}px,${(gVid.offY * modeP).toFixed(1)}px,0) scale(${mvS.toFixed(4)})`);
   }
 }
 $("cover").addEventListener("click", () => setExpanded(true));
@@ -767,7 +784,7 @@ function motionFrame(now, dt) {
   // cover spring on track change (jumps to end state with ?still=1)
   let sc = 1;
   if (!still && !reduced) sc = 0.92 + 0.08 * spring(now - springStart);
-  coverEl.style.transform = sc === 1 ? "" : `scale(${sc.toFixed(4)})`;
+  setStyle(coverEl, "transform", sc === 1 ? "" : `scale(${sc.toFixed(4)})`);
 
   // breathing glow
   let s, p = 0;
@@ -781,14 +798,18 @@ function motionFrame(now, dt) {
     p = fresh && !reduced ? pulse * pulse : 0;
   }
   const op = 0.62 + 0.38 * s;
-  glowsEl.style.opacity = op.toFixed(3);
-  glowsEl.style.transform = reduced ? "" : `scale(${(0.97 + 0.07 * s + 0.025 * p).toFixed(4)})`;
+  setStyle(glowsEl, "opacity", op.toFixed(3));
+  setStyle(glowsEl, "transform", reduced ? "" : `scale(${(0.97 + 0.07 * s + 0.025 * p).toFixed(4)})`);
 }
 const coverEl = $("cover"), glowsEl = $("glows");
 
 // ---- frame loop ----
+// One requestAnimationFrame loop, rendering at most 60 times a second (?fps=0 lifts the cap).
+const gate = frameGate();
 function frame(now) {
+  requestAnimationFrame(frame);
   now = now || performance.now();
+  if (!gate(now)) return;
   const dt = Math.min(100, Math.max(0, now - lastT));
   lastT = now;
   motionFrame(now, dt);
@@ -801,18 +822,18 @@ function frame(now) {
     const tot = t.duration_ms ? fmt(t.duration_ms) : "--:--";
     if (tot !== lastTotal) { lastTotal = tot; els.total.textContent = tot; }
     const f = t.duration_ms ? Math.min(pos / t.duration_ms, 1) : 0;
-    if (Math.abs(f - lastFill) > 0.0001 || dragging) {
+    if (!barW && typeof ResizeObserver !== "function") measureBar();
+    // redraw the bar only when it moves by a visible amount (a quarter pixel)
+    if (Math.abs(f - lastFill) * (barW || 1000) > 0.25 || (dragging && f !== lastFill)) {
       lastFill = f;
-      els.fill.style.transform = `scaleX(${f.toFixed(5)})`;
-      if (!barW) measureBar();
+      setStyle(els.fill, "transform", `scaleX(${f.toFixed(5)})`);
       const x = f * barW;
-      els.thumb.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
-      els.tip.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
-      if (dragging) els.tip.textContent = fmt(pos);
+      setStyle(els.thumb, "transform", `translate3d(${x.toFixed(1)}px,0,0)`);
+      setStyle(els.tip, "transform", `translate3d(${x.toFixed(1)}px,0,0)`);
     }
+    if (dragging) { const tip = fmt(pos); if (els.tip.textContent !== tip) els.tip.textContent = tip; }
     lyricsFrame(ag.positionMs(), dt);
   }
-  requestAnimationFrame(frame);
 }
 
 ag.on("track", () => { showTrack(ag.track); updatePaused(); });
