@@ -172,6 +172,22 @@ body.lyr-open #lyr { display: block; position: relative; overflow: hidden; flex:
 #bigArtist { font-size: 3.2vmin; margin-top: .8vmin; color: #fffd; text-shadow: 0 .2vmin 2vmin #000a;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #bigArtist .feat { color: #fff9; }
+/* motion artwork (optional, unofficial): a looping video over the expanded cover */
+#bigArt { transition: opacity .6s ease; }
+#expand.motion-cover #bigArt { opacity: 0; }
+#bigMotion { position: absolute; left: 50%; top: 50%; overflow: hidden; opacity: 0; pointer-events: none;
+  transform: translate(-50%, -50%); transition: opacity .6s ease; background: #000; box-shadow: 0 2vmin 8vmin #000a; }
+#bigMotion.square { width: min(100vw, 100vh); height: min(100vw, 100vh); }
+/* 3:4: as wide as fits, up to the full height */
+#bigMotion.tall { width: min(100vw, 75vh); height: min(133.334vw, 100vh); }
+#bigMotion.on { opacity: 1; }
+#bigMotion.closing { transition-duration: .2s; }
+#bigMotion video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#motionBadge { position: absolute; right: 1.4vmin; bottom: 1.4vmin; z-index: 1; width: 3.8vmin; height: 3.8vmin;
+  display: grid; place-items: center; border-radius: 50%; color: #fffe; background: #0007;
+  box-shadow: 0 0 0 .12vmin #ffffff2a; pointer-events: none; }
+#motionBadge svg { width: 62%; height: 62%; }
+
 body.reduced #bigBg { transition-duration: .12s; }
 body.reduced #bigInfo { transition-duration: .12s; transition-delay: 0s; }
 

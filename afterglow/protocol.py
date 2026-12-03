@@ -34,9 +34,12 @@ class Track:
     color: str
     palette: list[str]
     source_app: str
+    # (added, optional) Unofficial motion artwork: {"square": url | None,
+    # "tall": url | None}. None (the key is left out) when there is none.
+    motion: dict[str, str | None] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "id": self.id,
             "title": self.title,
             "artist": self.artist,
@@ -47,6 +50,9 @@ class Track:
             "palette": list(self.palette),
             "source_app": self.source_app,
         }
+        if self.motion and (self.motion.get("square") or self.motion.get("tall")):
+            d["motion"] = {"square": self.motion.get("square"), "tall": self.motion.get("tall")}
+        return d
 
 
 @dataclass

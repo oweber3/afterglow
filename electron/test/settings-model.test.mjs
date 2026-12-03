@@ -66,9 +66,34 @@ test("sanitizePatch: monitors", () => {
 
 test("every settings key in the README is handled", () => {
   assert.deepEqual(SETTING_KEYS.sort(), [
-    "all_monitors_enabled", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled",
-    "glow_style", "lyrics_offset_ms", "reduced_motion",
+    "all_monitors_enabled", "bubbles_background", "bubbles_header", "glow_beat_sensitivity", "glow_border_px",
+    "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms", "motion_artwork", "reduced_motion",
   ]);
+});
+
+test("bubbles options: the four headers and two backgrounds only; saved like the others", async () => {
+  const { DEFAULTS } = await import("../settings/renderer/model.mjs");
+  assert.equal(DEFAULTS.bubbles_header, "song");
+  assert.equal(DEFAULTS.bubbles_background, "black");
+  for (const h of ["song", "clock", "both", "none"]) assert.deepEqual(sanitizePatch({ bubbles_header: h }).settings, { bubbles_header: h });
+  for (const b of ["black", "art"]) assert.deepEqual(sanitizePatch({ bubbles_background: b }).settings, { bubbles_background: b });
+  const r = sanitizePatch({ bubbles_header: "Song", bubbles_background: "white" });
+  assert.equal(r.settings, null);
+  assert.deepEqual(r.rejected.sort(), ["bubbles_background", "bubbles_header"]);
+  // pending edit -> confirmed by the backend's settings message ("Saved")
+  const p = new PendingEdits({ timeoutMs: 3000 });
+  p.add({ bubbles_header: "clock" }, 0);
+  assert.deepEqual(p.reconcile(flattenState(settingsMsg({ bubbles_header: "song" }), null), 100), { confirmed: [], failed: [] });
+  assert.deepEqual(p.reconcile(flattenState(settingsMsg({ bubbles_header: "clock" }), null), 200),
+    { confirmed: ["bubbles_header"], failed: [] });
+});
+
+test("motion artwork switch: a bool only, off by default", async () => {
+  const { DEFAULTS } = await import("../settings/renderer/model.mjs");
+  assert.equal(DEFAULTS.motion_artwork, false);
+  assert.deepEqual(sanitizePatch({ motion_artwork: true }).settings, { motion_artwork: true });
+  assert.deepEqual(sanitizePatch({ motion_artwork: "true" }), { settings: null, rejected: ["motion_artwork"] });
+  assert.equal(flattenState(settingsMsg({ motion_artwork: true }), null).motion_artwork, true);
 });
 
 test("flattenState and flattenPatch use the same keys", () => {

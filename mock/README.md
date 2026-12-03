@@ -46,6 +46,7 @@ Start the mock, then open the view in a browser. Pages are served by the mock it
 | `--lyrics-status S` | force `loading`, `synced`, `plain`, `instrumental` or `not_found` |
 | `--offset MS` | starting `lyrics_offset_ms` |
 | `--reduced-motion` | send `settings.reduced_motion: true` |
+| `--motion` | every track carries `motion` (the backend's optional, unofficial motion artwork) pointing at a made-up test video: a 4 s colour-cycling gradient, `/motion/mock-square.mp4` (320x320) and `/motion/mock-tall.mp4` (240x320). Made once with ffmpeg into `%TEMP%\afterglow-mock-motion`; without ffmpeg on PATH the flag is ignored with a message. Never a real Apple video. |
 
 ### Keys
 
@@ -75,6 +76,8 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 | `lyrics_status` | `loading`, `synced`, `plain`, `instrumental`, `not_found`, or `auto` (= `synced`). Stays until changed or the track changes. `plain` sends the lyrics as plain text. |
 | `lyrics_offset_ms` | shared lyrics offset, clamped to +-10000 |
 | `reduced_motion` | `true` / `false`: sent as `settings.reduced_motion` |
+| `bubbles_header`, `bubbles_background` | the Bubbles view's options (`song` / `clock` / `both` / `none`; `black` / `art`), sent in `settings`; also accepted in `set_settings` |
+| `motion` | `true` / `false`: tracks carry `motion` (as `--motion`); the current track is sent again. `true` without ffmpeg returns 400. |
 | `controls` | which player buttons work, e.g. `{"seek": false, "shuffle": false}` (keys: `play_pause`, `next`, `previous`, `seek`, `shuffle`, `repeat`; unnamed keys keep their value). Sent as `playback.controls`; a disabled control sent by a client is ignored. |
 
 Bad input returns HTTP 400 with `{"error": "..."}`. `GET /mock/state` returns the current state, including the track list:
@@ -83,7 +86,7 @@ Bad input returns HTTP 400 with `{"error": "..."}`. `GET /mock/state` returns th
 { "track": 0, "position_ms": 12345, "playing": true, "lyrics_status": "auto",
   "lyrics_offset_ms": 0, "reduced_motion": false,
   "controls": { "play_pause": true, "next": true, "previous": true, "seek": true, "shuffle": true, "repeat": true },
-  "shuffle": false, "repeat": "none", "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
+  "shuffle": false, "repeat": "none", "motion": false, "bubbles_header": "song", "bubbles_background": "black", "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
   "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7,
   "tracks": [{ "index": 0, "id": "...", "title": "...", "duration_ms": 64000, "word_synced": false }] }
 ```

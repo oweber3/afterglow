@@ -2,6 +2,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { spring, breath, smoothStep } from "./motion.js";
 import { splitTitle } from "./title.js";
+import { pickMotion } from "./motionart.js";
 
 autoHideCursor({ idleMs: 3000 });
 
@@ -116,6 +117,7 @@ function showTrack(t) {
     body.classList.remove("paused");
     shownId = null;
     setExpanded(false);
+    syncMotion();
     renderControls();
     return;
   }
@@ -143,6 +145,7 @@ function showTrack(t) {
     applyColors(t);
     setArt(t.art_url || null);
   }
+  syncMotion();
 }
 
 function updatePaused() {
@@ -416,8 +419,10 @@ function setExpanded(on) {
     expandEl.classList.add("open");
     expandEl.setAttribute("aria-hidden", "false");
     if (still || reduced) { expP = 1; expV = 0; }
+    syncMotion();
   } else {
     expandEl.setAttribute("aria-hidden", "true");
+    syncMotion();
     if (still || reduced) { expP = 0; expV = 0; expandEl.classList.remove("open"); bigArt.style.transform = ""; }
     else expandEl.classList.add("closing");
   }
@@ -440,6 +445,7 @@ function expandFrame(dt) {
       return;
     }
   } else expP = expTarget;
+  motionArtFrame();
   if (!coverRect) return;
   const S = Math.min(innerWidth, innerHeight);
   const s0 = coverRect.w / S;
@@ -451,6 +457,89 @@ function expandFrame(dt) {
   bigArt.style.borderRadius = `${rad.toFixed(1)}px`;
 }
 $("cover").addEventListener("click", () => setExpanded(true));
+
+// ---- motion artwork (optional, unofficial; see README) ----
+// While the cover is expanded and the track has a motion video for this
+// window's shape, a muted looping <video> fades in over the still cover once
+// it can play through. Paused while the page is hidden or the song is paused;
+// removed on track change, error, collapse, or when the setting turns off.
+// Reduced motion: never played (and no badge).
+const bigMotion = $("bigMotion"), motionBadge = $("motionBadge");
+let mv = null;                   // { url, trackId, variant, video, ready, shown }
+const motionFailed = new Set();  // urls that errored (not retried by this page)
+
+function wantedMotion() {
+  const t = ag.track;
+  if (!t || still || reduced || ag.settings.motion_artwork === false) return null;
+  const m = pickMotion(t.motion, innerWidth, innerHeight);
+  return m && !motionFailed.has(m.url) ? m : null;
+}
+// the video box hides the still cover completely (else the still fades out)
+const motionCovers = (variant) => variant === "square" || innerHeight >= innerWidth;
+function dropMotion() {
+  if (!mv) return;
+  const old = mv;
+  mv = null;
+  expandEl.classList.remove("motion-cover");
+  bigMotion.classList.remove("on");
+  bigMotion.classList.add("closing");
+  try { old.video.pause(); } catch { /* ignore */ }
+  setTimeout(() => {  // after the fade-out
+    old.video.removeAttribute("src");
+    try { old.video.load(); } catch { /* ignore */ }  // frees the decoder
+    old.video.remove();
+    if (!mv) bigMotion.classList.remove("closing", "square", "tall");
+  }, 250);
+}
+function syncMotion() {
+  const want = wantedMotion();
+  motionBadge.hidden = !want;
+  if (!want || expTarget !== 1) { dropMotion(); return; }
+  // same song, same video: keep playing; a new song starts over from the still cover
+  if (mv && mv.url === want.url && mv.trackId === ag.track.id && bigMotion.classList.contains(want.variant)) {
+    motionPlayState();
+    return;
+  }
+  dropMotion();
+  const video = document.createElement("video");
+  video.muted = true;
+  video.loop = true;
+  video.playsInline = true;
+  video.autoplay = true;
+  video.preload = "auto";
+  video.setAttribute("muted", "");
+  video.setAttribute("playsinline", "");
+  video.disablePictureInPicture = true;
+  const cur = { url: want.url, trackId: ag.track.id, variant: want.variant, video, ready: false, shown: false };
+  mv = cur;
+  video.addEventListener("canplaythrough", () => { if (mv === cur) { cur.ready = true; motionPlayState(); } });
+  video.addEventListener("error", () => {
+    if (mv !== cur) return;
+    motionFailed.add(cur.url);
+    dropMotion();
+    motionBadge.hidden = true;
+  });
+  bigMotion.classList.remove("closing", "square", "tall", "on");
+  bigMotion.classList.add(want.variant);
+  bigMotion.appendChild(video);
+  video.src = want.url;
+  motionPlayState();
+}
+function motionPlayState() {
+  if (!mv) return;
+  const run = !document.hidden && !!(ag.playback && ag.playback.playing);
+  if (run && mv.ready) { const p = mv.video.play(); if (p && p.catch) p.catch(() => {}); }
+  else if (!run) mv.video.pause();
+}
+// every frame while expanded: show once it can play and the cover has landed
+function motionArtFrame() {
+  if (!mv || mv.shown || !mv.ready || expTarget !== 1 || Math.abs(expP - 1) > 0.02) return;
+  mv.shown = true;
+  bigMotion.classList.add("on");
+  if (!motionCovers(mv.variant)) expandEl.classList.add("motion-cover");
+}
+document.addEventListener("visibilitychange", motionPlayState);
+addEventListener("resize", () => { if (mv || expTarget === 1) syncMotion(); });
 expandEl.addEventListener("click", () => setExpanded(false));
 
 // ---- toolbar ----
@@ -493,8 +582,8 @@ function syncReduced() {
   reduced = r;
   body.classList.toggle("reduced", r);
 }
-ag.on("settings", () => { syncReduced(); renderToolbar(); });
-mq.addEventListener && mq.addEventListener("change", syncReduced);
+ag.on("settings", () => { syncReduced(); renderToolbar(); syncMotion(); });
+mq.addEventListener && mq.addEventListener("change", () => { syncReduced(); syncMotion(); });
 syncReduced();
 
 let springStart = -1e9;      // performance.now() of the last track change
@@ -565,6 +654,7 @@ ag.on("track", () => { showTrack(ag.track); updatePaused(); });
 ag.on("playback", () => {
   updatePaused();
   renderControls();
+  motionPlayState();
   // a playback message that confirms a requested seek lets the bar follow the player again
 });
 ag.on("lyrics", () => updateLyrics(false));

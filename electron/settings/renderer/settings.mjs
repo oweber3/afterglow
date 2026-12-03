@@ -130,8 +130,17 @@ function render() {
   $("glow-beat-value").textContent = percent(eff.glow_beat_sensitivity);
   $("glow-on").closest("section").classList.toggle("dim", !eff.glow_enabled);
 
+  // Bubbles view
+  for (const [name, key] of [["bubbles-header", "bubbles_header"], ["bubbles-background", "bubbles_background"]]) {
+    for (const r of document.querySelectorAll(`input[name="${name}"]`)) {
+      r.checked = r.value === eff[key];
+      r.disabled = !live;
+    }
+  }
+
   // General
   setChecked($("reduced-motion"), eff.reduced_motion, !live);
+  setChecked($("motion-artwork"), eff.motion_artwork === true, !live);
   const li = server.loginItem || { supported: false, openAtLogin: false, note: "" };
   setChecked($("startup"), li.openAtLogin, !li.supported);
   $("startup").closest("label").classList.toggle("disabled", !li.supported);
@@ -273,7 +282,14 @@ for (const [id, key] of [["glow-border", "glow_border_px"], ["glow-brightness", 
   el.addEventListener("change", () => sendThrottled(key, { [key]: value() }, true));
 }
 
+$("bubbles-header").addEventListener("change", (e) => {
+  if (e.target.name === "bubbles-header") send({ bubbles_header: e.target.value });
+});
+$("bubbles-background").addEventListener("change", (e) => {
+  if (e.target.name === "bubbles-background") send({ bubbles_background: e.target.value });
+});
 $("reduced-motion").addEventListener("change", (e) => send({ reduced_motion: e.target.checked }));
+$("motion-artwork").addEventListener("change", (e) => send({ motion_artwork: e.target.checked }));
 $("startup").addEventListener("change", async (e) => {
   const want = e.target.checked;
   showSaved("saving");

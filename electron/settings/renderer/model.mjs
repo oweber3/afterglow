@@ -29,7 +29,14 @@ export const DEFAULTS = Object.freeze({
   glow_brightness: 1,
   glow_beat_sensitivity: 0.7,
   all_monitors_enabled: true,
+  motion_artwork: false, // unofficial Apple Music motion artwork; off by default
+  bubbles_header: "song",
+  bubbles_background: "black",
 });
+
+// The bubbles view's options (picked here, read by the view from `settings`).
+export const BUBBLES_HEADERS = ["song", "clock", "both", "none"];
+export const BUBBLES_BACKGROUNDS = ["black", "art"];
 
 // One rule per top-level `set_settings` key (same rules as the backend:
 // the offset is clamped, anything else out of range is rejected).
@@ -43,6 +50,9 @@ const RULES = {
   glow_border_px: (v) => (Number.isInteger(v) && v >= 4 && v <= 8 ? { ok: true, value: v } : BAD),
   glow_brightness: unit,
   glow_beat_sensitivity: unit,
+  motion_artwork: bool,
+  bubbles_header: (v) => (BUBBLES_HEADERS.includes(v) ? { ok: true, value: v } : BAD),
+  bubbles_background: (v) => (BUBBLES_BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD),
 };
 const BAD = { ok: false };
 function bool(v) {

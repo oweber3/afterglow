@@ -1,4 +1,4 @@
-"""config.json: host/port, lyrics offset, motion/audio switches, and the monitor -> view map.
+"""config.json: host/port, lyrics offset, motion/audio/motion-artwork switches, and the monitor -> view map.
 
 The file lives at the repo root, is created on first run, and is safe to edit
 by hand. Every write re-reads the file first and changes only the keys it
@@ -35,6 +35,11 @@ DEFAULTS: dict[str, Any] = {
     "glow_border_px": 6,
     "glow_brightness": 1.0,
     "glow_beat_sensitivity": 0.7,
+    # Unofficial Apple Music motion artwork lookup (afterglow/motion_art.py). Off by default.
+    "motion_artwork": False,
+    # Bubbles view options (set in the settings window).
+    "bubbles_header": "song",
+    "bubbles_background": "black",
     "monitors": {},
 }
 
@@ -46,11 +51,18 @@ READ_RETRY_S = 0.1
 BORDER_PX_RANGE = (4, 8)
 # Settings sent on the `settings` message, in message order.
 SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_style",
-                 "glow_border_px", "glow_brightness", "glow_beat_sensitivity")
+                 "glow_border_px", "glow_brightness", "glow_beat_sensitivity", "motion_artwork",
+                 "bubbles_header", "bubbles_background")
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
-_BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled")
+_BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork")
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
+# Keys with a fixed set of values.
+CHOICES: dict[str, tuple[str, ...]] = {
+    "glow_style": GLOW_STYLES,
+    "bubbles_header": ("song", "clock", "both", "none"),
+    "bubbles_background": ("black", "art"),
+}
 
 
 def _number(value: Any) -> float | None:
@@ -75,8 +87,8 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
         return True, max(-OFFSET_LIMIT_MS, min(OFFSET_LIMIT_MS, int(round(n))))
     if key in _BOOL_KEYS:
         return isinstance(value, bool), value
-    if key == "glow_style":
-        return value in GLOW_STYLES, value
+    if key in CHOICES:
+        return isinstance(value, str) and value in CHOICES[key], value
     if key == "glow_border_px":
         n = _number(value)
         if n is None or n != int(n) or not BORDER_PX_RANGE[0] <= n <= BORDER_PX_RANGE[1]:
@@ -132,8 +144,13 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     out["lyrics_offset_ms"] = max(-OFFSET_LIMIT_MS, min(OFFSET_LIMIT_MS, off))
     for key in ("all_monitors_enabled", "reduced_motion", "audio_enabled", "glow_enabled"):
         out[key] = bool(out[key])
+    # Unofficial feature: only a real `true` turns it on (not "false", 1, ...).
+    out["motion_artwork"] = out["motion_artwork"] is True
     for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:
         out[key] = _lenient_glow(key, out[key])
+    for key in ("bubbles_header", "bubbles_background"):  # anything else: the default
+        if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
+            out[key] = DEFAULTS[key]
     return out
 
 
@@ -227,6 +244,10 @@ class Config:
     @property
     def audio_enabled(self) -> bool:
         return self.data["audio_enabled"]
+
+    @property
+    def motion_artwork(self) -> bool:
+        return self.data["motion_artwork"]
 
     @property
     def settings(self) -> dict[str, Any]:
