@@ -72,6 +72,9 @@ app.whenReady().then(start).catch((err) => fail(err));
 async function start() {
   log(`${MOCK ? 'mock feed' : 'backend'} on port ${PORT}`);
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  // View pages are served by the local backend with no cache headers, so Chromium would
+  // reuse old copies of view scripts for a while after an update. Start from a clean cache.
+  try { await session.defaultSession.clearCache(); } catch (_err) { /* not fatal */ }
 
   backend = new Backend({ root: ROOT, mock: MOCK, port: PORT, log, onUnexpectedExit: restartBackend });
   await backend.start();
