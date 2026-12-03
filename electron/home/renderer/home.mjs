@@ -6,7 +6,7 @@ import {
   connectionView, screensHint, primaryLabel, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
   SETUP_STEPS, setupStep, setupMusicCopy, setupScreensLead, setupViewOptions, setupTips,
 } from "./model.mjs";
-import { diagramLayout, sortMonitors, accentColor } from "../../settings/renderer/model.mjs";
+import { diagramLayout, sortMonitors } from "../../settings/renderer/model.mjs";
 
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
@@ -46,8 +46,6 @@ function render() {
 
   // now playing
   const v = connectionView({ backend: app.backend || "starting", connected, status, platform: app.platform });
-  // The accent follows the track while one is shown, like the settings window.
-  document.documentElement.style.setProperty("--accent", accentColor(v.showTrack ? track : null));
   $("state-dot").className = `dot ${v.tone === "ok" ? "ok" : v.tone}`;
   $("state-title").textContent = v.title;
   $("state-detail").textContent = v.detail;

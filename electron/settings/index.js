@@ -17,7 +17,7 @@ const {
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).href;
-const SIZE = { width: 920, height: 820 }; // taller than before so every section fits without scrolling on a normal screen
+const SIZE = { width: 860, height: 640 }; // one page at a time (side menu), so it needs less room than before
 
 class SettingsWindow {
   // feed: FeedClient, controller: Controller, windows: WindowManager (view

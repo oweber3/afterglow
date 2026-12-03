@@ -2,7 +2,7 @@
 <!--
   HOW TO ADD A SETTING (one row = one line of markup, plus one line in settings.mjs):
 
-  1. Pick the section it belongs to below (Screens, Lyrics, Look, Glow, General) and paste ONE row:
+  1. Pick the page it belongs to below (Screens, Lyrics, Look, Glow, General) and paste ONE row:
 
      On/off switch:
        <label class="setting"><span class="text">Name<small>One line of help</small></span><input type="checkbox" role="switch" id="my-switch"></label>
@@ -32,14 +32,22 @@
 <link rel="stylesheet" href="settings.css">
 </head>
 <body>
-<header>
-  <h1>Afterglow settings</h1>
+<header class="titlebar">
+  <h1>Settings</h1>
   <span id="saved" class="saved" role="status" aria-live="polite"></span>
 </header>
 
+<div class="shell">
+<nav class="sidenav" aria-label="Settings pages">
+  <button type="button" data-page="screens" aria-current="page">Screens</button>
+  <button type="button" data-page="lyrics">Lyrics</button>
+  <button type="button" data-page="look">Look</button>
+  <button type="button" data-page="glow">Glow</button>
+  <button type="button" data-page="general">General</button>
+</nav>
+
 <main>
-  <div class="col">
-    <section class="screens" aria-labelledby="h-screens">
+    <section class="page screens" data-page="screens" aria-labelledby="h-screens">
       <div class="head">
         <h2 id="h-screens">Screens</h2>
         <label class="switch-row">
@@ -67,7 +75,7 @@
       </div>
     </section>
 
-    <section aria-labelledby="h-lyrics">
+    <section class="page" data-page="lyrics" aria-labelledby="h-lyrics" hidden>
       <div class="head"><h2 id="h-lyrics">Lyrics</h2></div>
       <div class="setting stack">
         <div class="row">
@@ -90,10 +98,8 @@
         </div>
       </div>
     </section>
-  </div>
 
-  <div class="col">
-    <section aria-labelledby="h-look">
+    <section class="page" data-page="look" aria-labelledby="h-look" hidden>
       <div class="head"><h2 id="h-look">Look</h2></div>
       <fieldset class="setting choice two" id="accent-mode">
         <legend>Accent colour<small>Used for the highlighted lyric line</small></legend>
@@ -122,7 +128,7 @@
       </label>
     </section>
 
-    <section aria-labelledby="h-glow">
+    <section class="page" data-page="glow" aria-labelledby="h-glow" hidden>
       <div class="head">
         <h2 id="h-glow">Glow</h2>
         <label class="switch-row">
@@ -158,7 +164,7 @@
       </div>
     </section>
 
-    <section aria-labelledby="h-general">
+    <section class="page" data-page="general" aria-labelledby="h-general" hidden>
       <div class="head"><h2 id="h-general">General</h2></div>
       <label class="setting">
         <span class="text">Reduced motion<small>Calmer animation in every view</small></span>
@@ -181,8 +187,8 @@
         <input type="checkbox" role="switch" id="close-quits">
       </label>
     </section>
-  </div>
 </main>
+</div>
 
 <footer id="status" aria-live="polite">
   <span class="dot" id="conn-dot"></span>
