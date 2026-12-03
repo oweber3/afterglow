@@ -486,3 +486,62 @@ def test_old_tracks_position_under_the_new_title_is_ignored():
         reasons.append(u.reason)
         assert sim.c.position(tt) < 3000, (k, sim.c.position(tt))
     assert "seek" not in reasons
+
+
+# -- track starts ------------------------------------------------------------------
+def test_gapless_transition_burst_of_zero_reports():
+    """Measured (gapless album transition): after the "0 s" start report
+    the session sends a burst of further "0 s" reports 20-300 ms apart, then
+    1 s at +1.44 s, 1 s again at +2.28 s, then the usual timer."""
+    t = T0
+    burst = [0, 22, 47, 181, 289, 336, 398, 445, 507, 553, 580, 757, 818, 1114]
+    reports = [(t + d, 0) for d in burst] + [(t + 1441, 1000), (t + 2281, 1000)]
+    reports += [(t + 2281 + 1027 * k, 1000 + 1000 * k) for k in range(1, 12)]
+    c = PositionClock(25, 400)
+    c.forget_player(APP)
+    c.reset(0, t, True, t + 20)
+    last = None
+    shown = []
+    for now in range(t + 50, t + 14_000, 50):
+        r = [x for x in reports if x[0] + 15 <= now][-1]
+        u = c.update(r[1], r[0], True, now)
+        assert u.reason != "seek"
+        shown.append(c.position(now))
+        last = u
+    assert all(b >= a for a, b in zip(shown, shown[1:]))  # never backward
+    assert abs(c.position(t + 13_950) - (13_950 + 8)) < 60  # truth: song time 0 at t - 8 ms
+
+
+@pytest.mark.parametrize("off", [850, -600, 1500])
+def test_no_seek_and_no_step_back_in_a_tracks_first_seconds(off):
+    """Live run: two "seek"s 2 s and 4 s into a track (+852 ms, then -587 ms),
+    seen by views as a 1 s jump back. Two reports agreeing on a position up to
+    ~2 s off, in the first 5 s, are slewed (forward) or wait; never a step."""
+    p = Player(start_pos=0)
+    sim = Sim(p)
+    sim.run(T0 + 1800)
+    # Two odd timer reports in a row, `off` ms away from the truth.
+    for k in range(2):
+        p.advance(p.next_tick)
+        at, pos, pl = p.reports[-1]
+        p.reports[-1] = (at, pos + off // 1000 * 1000 + (1000 if off % 1000 else 0) * (off > 0), pl)
+        sim.run(at + 300)
+    sim.run(T0 + 20_000)
+    early = [(t, u) for t, u in sim.updates if t < T0 + 5000]
+    assert all(u.reason != "seek" for _, u in early)
+    assert all(u.rate >= 1.0 for _, u in early)
+    assert min(sim.steps(until=T0 + 5000), default=0) > -2
+    assert max(sim.steps(until=T0 + 5000), default=0) < 2
+    assert abs(sim.error(T0 + 20_000)) < 200
+
+
+def test_unmistakable_seek_in_the_first_seconds_still_follows():
+    p = Player(start_pos=0)
+    sim = Sim(p)
+    sim.run(T0 + 2000)
+    t = T0 + 2300
+    p.seek(t, 60_000, immediate=True)
+    sim.run(T0 + 8000)
+    seeks = [tt for tt, u in sim.updates if u.reason == "seek"]
+    assert seeks and seeks[0] - t <= 1300  # confirmed by the next report
+    assert abs(sim.error(T0 + 8000)) <= 1100
