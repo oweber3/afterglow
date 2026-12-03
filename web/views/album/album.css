@@ -152,6 +152,11 @@ body.lyr-open #lyr { display: block; position: relative; overflow: hidden; flex:
 /* expanded cover */
 #expand { position: fixed; inset: 0; z-index: 20; visibility: hidden; cursor: zoom-out; overflow: hidden; }
 #expand.open { visibility: visible; }
+/* Fill: the artwork can be dragged to choose the crop (album.js) */
+#expand { user-select: none; -webkit-user-select: none; }
+#expand img { -webkit-user-drag: none; }
+#expand[data-mode="fill"].pannable { cursor: grab; }
+#expand[data-mode="fill"].pannable.panning, #expand.panning * { cursor: grabbing; }
 /* open/close: album.js drives every opacity and transform here from one progress value (expand.js) */
 #bigBg { position: absolute; inset: 0; overflow: hidden; background: #000; opacity: 0; }
 #expand.open #bigBg, #expand.open #bigInfo, #expand.open #bigChrome { will-change: opacity; }
