@@ -39,6 +39,10 @@ ART_FAST_WINDOW_MS = 15_000
 ART_FAST_INTERVAL_MS = 1000
 ART_SLOW_INTERVAL_MS = 5000
 ART_CACHE_KEEP = 300
+# A cover read (WinRT stream, AppleScript) that takes longer is given up; the
+# next periodic check tries again. Art is fetched in the background, so a slow
+# read never holds up a track change, its lyrics or the media poll loop.
+ART_READ_TIMEOUT_S = 2.0
 
 # A report that disagrees with recent reports by more than this means the
 # position really moved. Measured on Apple Music: reports every ~1026 ms with
@@ -90,7 +94,12 @@ class Engine:
         self._broadcast = broadcast
         base = cache_dir or default_cache_dir()
         self.art_dir = base / "art"
-        self.art_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.art_dir.mkdir(parents=True, exist_ok=True)
+            self._art_cache_ok = True
+        except OSError as e:  # e.g. cache/art is a file, or no permission
+            log.warning("album art cache %s is unusable (%s); running without it", self.art_dir, e)
+            self._art_cache_ok = False
         self.lyrics_dir = base / "lyrics"
         self._fetch_lyrics: LyricsFetcher = lyrics_fetcher or fetch_lyrics
         self._lyrics_task: asyncio.Task[None] | None = None
@@ -113,6 +122,7 @@ class Engine:
         self.lyrics = P.Lyrics(track_id=None, status="not_found")
         self.monitors: list[dict[str, Any]] = []
         self._art_hash: str | None = None
+        self._art_task: asyncio.Task[None] | None = None
         self._track_started_ms = 0
         self._next_art_check_ms = 0
         self._last_playback_sent_ms = 0
@@ -284,6 +294,7 @@ class Engine:
         finally:
             self._cancel_lyrics()
             self._cancel_motion()
+            self._cancel_art()
             for task in list(self._control_tasks) + list(self._bg_tasks):
                 task.cancel()
             if self._motion_finder is not None:
@@ -376,6 +387,7 @@ class Engine:
                 log.info("nothing playing")
                 self.track = None
                 self._art_hash = None
+                self._cancel_art()
                 self._cancel_lyrics()
                 self._cancel_motion()
                 self.lyrics = P.Lyrics(track_id=None, status="not_found")
@@ -417,7 +429,7 @@ class Engine:
                 self._start_lyrics()
             self._start_motion()
         if now >= self._next_art_check_ms:
-            meta_changed |= await self._refresh_art(snap, now)
+            self._start_art_check(snap, now)
         if meta_changed:
             await self._broadcast(P.track_msg(self.track), None)
 
@@ -477,16 +489,13 @@ class Engine:
             palette=[FALLBACK_COLOR] * 3, source_app=snap.source_app,
         )
         self._art_hash = None
+        self._cancel_art()
         self._track_started_ms = now
         self.clock.duration_ms = duration
         self.clock.reset(snap.position_ms, snap.updated_at_ms, snap.playing, now)
         self._cancel_lyrics()
         self._cancel_motion()
         self.lyrics = P.Lyrics(track_id=tid, status="loading")
-        try:
-            await self._refresh_art(snap, now)
-        except Exception:  # never lose the track change over album art
-            log.exception("album art read failed")
         log.info("track: %s — %s — %s [%s]", self.track.title, artist, album, snap.source_app)
         await self._send_track_change(now)
         # Started after `loading` is out, so a cached result can't overtake it.
@@ -495,6 +504,10 @@ class Engine:
                 and not self._lyrics_waiting):
             self._start_lyrics()
             self._start_motion()
+        # Album art last, in the background: announced with a `track` message
+        # when it arrives (never blocks the track change or the poll loop).
+        if self.track is not None and self.track.id == tid:
+            self._start_art_check(snap, now)
 
     # -- lyrics --------------------------------------------------------------
     def _start_lyrics(self, refresh: bool = False) -> None:
@@ -644,32 +657,64 @@ class Engine:
         self._force_playback = False
         await self._broadcast(self._playback(now, reason), None)
 
-    async def _refresh_art(self, snap: MediaSnapshot, now: int) -> bool:
-        """Re-read the cover; if it changed, update art_url and colors."""
-        assert self.track is not None
+    # -- album art -----------------------------------------------------------
+    def _start_art_check(self, snap: MediaSnapshot, now: int) -> None:
+        """Check the cover in the background (one check at a time)."""
+        if self.track is None or (self._art_task is not None and not self._art_task.done()):
+            return
         fast = now - self._track_started_ms < ART_FAST_WINDOW_MS
         self._next_art_check_ms = now + (ART_FAST_INTERVAL_MS if fast else ART_SLOW_INTERVAL_MS)
-        data = await self.reader.read_thumbnail(snap.thumbnail)
-        if not data:
+        self._art_task = asyncio.get_running_loop().create_task(self._art_job(snap, self.track.id))
+
+    def _cancel_art(self) -> None:
+        if self._art_task is not None:
+            self._art_task.cancel()
+            self._art_task = None
+
+    async def _art_job(self, snap: MediaSnapshot, tid: str) -> None:
+        try:
+            if await self._refresh_art(snap, tid):
+                assert self.track is not None
+                await self._broadcast(P.track_msg(self.track), None)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # never lose the poll loop over album art
+            log.exception("album art read failed")
+
+    async def _refresh_art(self, snap: MediaSnapshot, tid: str) -> bool:
+        """Re-read the cover; if it changed (and the track is still `tid`),
+        update art_url and colors."""
+        try:
+            data = await asyncio.wait_for(self.reader.read_thumbnail(snap.thumbnail), ART_READ_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            log.debug("album art read timed out after %.1f s", ART_READ_TIMEOUT_S)
+            return False
+        if not data or self.track is None or self.track.id != tid:
             return False
         digest = hashlib.sha1(data).hexdigest()[:12]
         if digest == self._art_hash:
             return False
         try:
-            color, palette = await asyncio.to_thread(self._store_art, data, digest)
+            stored, color, palette = await asyncio.to_thread(self._store_art, data, digest)
         except Exception:
             log.exception("could not process album art")
             return False
+        if self.track is None or self.track.id != tid:  # the song changed meanwhile
+            return False
         first = self._art_hash is None
         self._art_hash = digest
-        self.track.art_url = f"/art/{digest}.jpg"
+        self.track.art_url = f"/art/{digest}.jpg" if stored else None
         self.track.color = color
         self.track.palette = palette
         if not first:
             log.info("album art changed; color now %s", color)
         return True
 
-    def _store_art(self, data: bytes, digest: str) -> tuple[str, list[str]]:
+    def _store_art(self, data: bytes, digest: str) -> tuple[bool, str, list[str]]:
+        """(stored in the art cache, color, palette). Without a usable art
+        cache the colors are still taken from the cover."""
+        if not self._art_cache_ok:
+            return (False, *extract_colors(data))
         path = self.art_dir / f"{digest}.jpg"
         if not path.exists():
             img = Image.open(io.BytesIO(data)).convert("RGB")
@@ -679,7 +724,7 @@ class Engine:
             tmp.write_bytes(buf.getvalue())
             os.replace(tmp, path)
             self._prune_art()
-        return extract_colors(data)
+        return (True, *extract_colors(data))
 
     def _prune_art(self) -> None:
         files = sorted(self.art_dir.glob("*.jpg"), key=lambda p: p.stat().st_mtime)
