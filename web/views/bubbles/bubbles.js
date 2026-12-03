@@ -2,7 +2,8 @@ import { AfterglowClient } from "../../shared/client.js";
 import { currentLine, currentWord } from "../../shared/timing.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
 
-const MAX_VISIBLE = 4;          // bubbles on screen, newest included
+const portrait = () => innerHeight > innerWidth;
+const maxVisible = () => (portrait() ? 7 : 4);   // bubbles on screen, newest included
 const DOTS_LEAD_MS = 3000;      // dots before the first line only if it is further away than this
 const RANK_OPACITY = [1, 0.72, 0.46, 0.22];
 
@@ -73,7 +74,7 @@ function computeWanted(pos) {
 
   // real lines started so far, newest first
   let n = 0;
-  for (let k = m.real.length - 1; k >= 0 && wanted.length < MAX_VISIBLE; k--) {
+  for (let k = m.real.length - 1; k >= 0 && wanted.length < maxVisible(); k--) {
     const i = m.real[k];
     if (i > cl.index) continue;
     wanted.push({ key: "l" + i, kind: "line", idx: i, side: m.side.get(i) });
@@ -180,8 +181,15 @@ function reconcile(wanted, current, lines) {
   return created;
 }
 
+function rankOpacity(rank, n) {
+  if (rank >= n) return 0;
+  if (n <= RANK_OPACITY.length) return RANK_OPACITY[rank];
+  return 1 - (0.78 * rank) / (n - 1); // newest 1 -> oldest 0.22
+}
+
 function layout(dt, created) {
   const gap = unit * 1.2;
+  const nMax = maxVisible();
   const H = stack.clientHeight;
   const live = [...items.values()].filter((i) => !i.leaving).sort((a, b) => a.rank - b.rank);
   let off = 0;
@@ -189,7 +197,7 @@ function layout(dt, created) {
     it.ty = -off;
     const topEdge = off + it.h;
     off = topEdge + gap;
-    it.tOp = it.rank < RANK_OPACITY.length ? RANK_OPACITY[it.rank] : 0;
+    it.tOp = rankOpacity(it.rank, nMax);
     if (topEdge > H) it.tOp = 0;
     if (it.fresh) {
       it.fresh = false;
