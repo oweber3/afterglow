@@ -355,7 +355,7 @@ els.scroll.addEventListener("click", (e) => {
   if (!d || !canDo("seek")) return;
   const ln = lines[Number(d.dataset.i)];
   if (!ln) return;
-  const ms = Math.max(0, ln.start_ms - ag.lyricsOffsetMs);
+  const ms = Math.max(0, ln.start_ms - ag.lyricsShiftMs);
   if (ag.control("seek", ms)) pendingSeek = { ms, at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
 });
 
@@ -397,7 +397,7 @@ function lyricsFrame(pos, dt) {
   }
   if (lyrMode !== "synced" || !lineEls.length) return;
   if (needMeasure) measureLines();
-  const lp = pos + ag.lyricsOffsetMs;
+  const lp = pos + ag.lyricsShiftMs;
   const idx = lineAt(lp);
   if (idx !== curIdx) {
     for (let i = 0; i < lineEls.length; i++) {

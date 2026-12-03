@@ -140,7 +140,7 @@ ag.on("audio", () => {
   prevLevel = a.level || 0;
   if (a.beat) beatT = performance.now();
   if ((a.beat || jump) && ag.playback && ag.playback.playing) {
-    accents.push(ag.livePositionMs());
+    accents.push(ag.positionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
     if (accents.length > 64) accents.shift();
   }
 });
