@@ -1,10 +1,15 @@
-"""config.json robustness: BOM, unreadable files, backups."""
+"""config.json robustness: BOM, unreadable files, backups; where the file lives."""
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
+import afterglow.__main__ as main_mod
 import afterglow.config as config_mod
-from afterglow.config import Config
+from afterglow.config import Config, resolve_config_path, user_config_path
+
+GUARD = Path(__file__).resolve().parent.parent / "electron" / "backend_guard.py"
 
 
 @pytest.fixture(autouse=True)
@@ -165,3 +170,99 @@ def test_look_options_defaults_validation_clamp_and_hand_edits(tmp_path):
     assert (cfg.settings["lyrics_text_scale"], cfg.settings["accent_color"]) == (1.0, "album")
     cfg.apply_settings({"accent_color": "#123456"})
     assert json.loads(path.read_text())["my_note"] == 1
+
+
+# -- where config.json lives (development: repo root; installed app: per user) ---------------
+
+def test_development_default_is_the_repo_root():
+    assert resolve_config_path(env={}, frozen=False) == config_mod.ROOT / "config.json"
+    assert config_mod.DEFAULT_PATH == config_mod.ROOT / "config.json"
+    assert resolve_config_path(None, env={"APPDATA": "C:/x"}, frozen=False) == config_mod.DEFAULT_PATH
+
+
+def test_installed_backend_uses_the_per_user_file(tmp_path):
+    env = {"APPDATA": str(tmp_path / "Roaming")}
+    path = resolve_config_path(env=env, frozen=True)
+    assert path == tmp_path / "Roaming" / "Afterglow" / "config.json"
+    assert path == user_config_path(env)
+    assert user_config_path({}) == Path.home() / "AppData" / "Roaming" / "Afterglow" / "config.json"
+
+
+def test_config_argument_then_environment_variable_win(tmp_path):
+    env = {"APPDATA": str(tmp_path), "AFTERGLOW_CONFIG": str(tmp_path / "env.json")}
+    assert resolve_config_path(str(tmp_path / "arg.json"), env=env, frozen=True) == tmp_path / "arg.json"
+    assert resolve_config_path(None, env=env, frozen=True) == tmp_path / "env.json"
+    assert resolve_config_path(None, env=env, frozen=False) == tmp_path / "env.json"
+    assert resolve_config_path("", env={}, frozen=False) == config_mod.DEFAULT_PATH
+
+
+def test_first_run_creates_the_per_user_folder(tmp_path):
+    path = resolve_config_path(env={"APPDATA": str(tmp_path / "Roaming")}, frozen=True)
+    assert not path.parent.exists()
+    cfg = Config(path)
+    assert json.loads(path.read_text("utf-8"))["port"] == 8765
+    cfg.set_lyrics_offset(-300)
+    assert json.loads(path.read_text("utf-8"))["lyrics_offset_ms"] == -300
+    assert sorted(p.name for p in path.parent.iterdir()) == ["config.json"]
+
+
+def test_a_file_without_monitors_gets_them_saved(tmp_path):
+    """A hand-written config.json with no "monitors" key: newly seen monitors are
+    saved, and the defaults are not changed for anyone else."""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"lyrics_offset_ms": -123, "my_note": "keep me"}))
+    cfg = Config(path)
+    cfg.register_monitors([{"id": "MON-1", "name": "Screen", "primary": True}])
+    saved = json.loads(path.read_text())
+    assert saved["monitors"] == {"MON-1": {"name": "Screen", "view": "kinetic", "enabled": True}}
+    assert (saved["my_note"], saved["lyrics_offset_ms"]) == ("keep me", -123)
+    assert config_mod.DEFAULTS["monitors"] == {}
+
+
+def test_main_uses_the_config_argument(tmp_path, monkeypatch):
+    """`afterglow --config PATH` (what the installed app runs) uses that file;
+    without it a development copy still uses the repo root."""
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    class FakeConfig:
+        def __init__(self, path):
+            seen["path"] = path
+            raise Stop
+
+    monkeypatch.setattr(main_mod, "Config", FakeConfig)
+    monkeypatch.delenv("AFTERGLOW_CONFIG", raising=False)
+    args = main_mod.argparse.Namespace(config=str(tmp_path / "c.json"), host=None, port=None, open=False, verbose=False)
+    with pytest.raises(Stop):
+        main_mod.asyncio.run(main_mod.main(args))
+    assert seen["path"] == tmp_path / "c.json"
+    args.config = None
+    with pytest.raises(Stop):
+        main_mod.asyncio.run(main_mod.main(args))
+    assert seen["path"] == config_mod.DEFAULT_PATH
+
+
+def _load_guard():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("backend_guard_under_test", GUARD)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_frozen_guard_runs_the_bundled_backend_and_has_no_mock(monkeypatch):
+    guard = _load_guard()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(guard, "_watch_parent", lambda: None)  # no stdin watching in a test
+    ran = {}
+    monkeypatch.setattr(main_mod, "run", lambda: ran.setdefault("argv", list(sys.argv)))
+    monkeypatch.setattr(sys, "argv", ["afterglow-backend.exe", "backend", "--port", "8914", "--config", "C:/u/c.json"])
+    guard.main()
+    assert ran["argv"] == ["afterglow", "--port", "8914", "--config", "C:/u/c.json"]
+    monkeypatch.setattr(sys, "argv", ["afterglow-backend.exe", "mock", "--port", "8914"])
+    with pytest.raises(SystemExit) as e:
+        guard.main()
+    assert "not part of the installed app" in str(e.value)

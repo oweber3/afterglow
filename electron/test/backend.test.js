@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const path = require('node:path');
-const { Backend, backendCommand, httpAnswers } = require('../lib/backend');
+const { Backend, backendCommand, httpAnswers, isPackaged, bundledBackendPath } = require('../lib/backend');
 
 function freePort() {
   return new Promise((resolve) => {
@@ -127,4 +127,45 @@ test('a crash is still reported after a restart attempt timed out', async () => 
   await b.start(); // restart succeeds
   await p; // crash 2 must still be reported
   assert.deepEqual(codes, [7, 7]);
+});
+
+test('backendCommand, installed app: the bundled exe with the per-user config, run from its folder', () => {
+  const res = 'C:\\Users\\x\\AppData\\Local\\Programs\\Afterglow\\resources';
+  const cmd = backendCommand({ root: 'C:\\ignored', mock: false, port: 8765, packaged: true, resourcesPath: res, configPath: 'C:\\u\\Afterglow\\config.json' });
+  assert.equal(cmd.command, path.join(res, 'backend', 'afterglow-backend.exe'));
+  assert.equal(cmd.command, bundledBackendPath(res));
+  assert.deepEqual(cmd.args, ['backend', '--port', '8765', '--config', 'C:\\u\\Afterglow\\config.json']);
+  assert.equal(cmd.cwd, path.join(res, 'backend'));
+  // Without configPath: %APPDATA%\Afterglow\config.json, never the install folder.
+  const def = backendCommand({ root: 'C:\\ignored', mock: false, port: 1, packaged: true, resourcesPath: res });
+  const i = def.args.indexOf('--config');
+  assert.ok(i > 0);
+  assert.match(def.args[i + 1], /[\\/]Afterglow[\\/]config\.json$/);
+  assert.ok(!def.args[i + 1].startsWith(res));
+});
+
+test('backendCommand, development: unchanged unless a config path is given', () => {
+  const dev = backendCommand({ root: 'C:\\repo', mock: false, port: 8765, platform: 'win32' });
+  assert.deepEqual(dev.args.slice(2), ['backend', '--port', '8765']);
+  assert.equal(dev.cwd, 'C:\\repo');
+  const withCfg = backendCommand({ root: 'C:\\repo', mock: false, port: 8765, platform: 'win32', configPath: 'C:\\repo\\config.json' });
+  assert.deepEqual(withCfg.args.slice(2), ['backend', '--port', '8765', '--config', 'C:\\repo\\config.json']);
+  const mock = backendCommand({ root: 'C:\\repo', mock: true, port: 8805, platform: 'win32', configPath: 'C:\\x.json' });
+  assert.deepEqual(mock.args.slice(2), ['mock', '--port', '8805']); // the mock has no config.json
+});
+
+test('isPackaged: only a packaged Electron app', () => {
+  assert.equal(isPackaged({ versions: { node: '24' } }), false); // plain Node (these tests)
+  assert.equal(isPackaged({ versions: { electron: '45' }, defaultApp: true }), false); // `electron .`
+  assert.equal(isPackaged({ versions: { electron: '45' } }), true); // installed Afterglow.exe
+  assert.equal(isPackaged(), false);
+  assert.equal(new Backend({ root: process.cwd(), port: 1 }).packaged, false);
+});
+
+test('installed app: a missing bundled backend and the mock give clear errors', async () => {
+  const port = await freePort();
+  const missing = new Backend({ root: process.cwd(), port, packaged: true, resourcesPath: path.join(process.cwd(), 'no-such-dir'), log: () => {} });
+  await assert.rejects(missing.start(), /backend is missing .*Reinstall Afterglow/);
+  const mock = new Backend({ root: process.cwd(), port, mock: true, packaged: true, resourcesPath: process.cwd(), log: () => {} });
+  await assert.rejects(mock.start(), /mock feed is not part of the installed app/);
 });

@@ -1,0 +1,126 @@
+# Build the Afterglow Windows installer: packaging\out\Afterglow-Setup-<version>.exe
+#
+#   .\packaging\build.ps1
+#
+# Steps: a Python build environment with pinned versions (packaging\.venv-build),
+# the backend frozen with PyInstaller (no Python needed on the target PC), the
+# app icon, then the Electron app packaged by electron-builder into a per-user
+# NSIS installer. Needs Python 3.12 (py -3.12), Node 24 and an internet
+# connection the first time (pip and npm downloads). No admin rights, no
+# code-signing certificate. Everything it writes is git-ignored.
+param(
+    # Skip freezing the backend and reuse packaging\out\backend (faster when only the Electron side changed).
+    [switch]$SkipBackend
+)
+
+$ErrorActionPreference = "Stop"
+$started = Get-Date
+$root = Split-Path -Parent $PSScriptRoot
+$pack = $PSScriptRoot
+$out = Join-Path $pack "out"
+$electron = Join-Path $root "electron"
+$venv = Join-Path $pack ".venv-build"
+$py = Join-Path $venv "Scripts\python.exe"
+
+function Step($text) { Write-Host ""; Write-Host "== $text" -ForegroundColor Cyan }
+function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)" } }
+
+Set-Location $root
+New-Item -ItemType Directory -Force $out | Out-Null
+
+if (-not $SkipBackend) {
+    Step "Python build environment ($venv)"
+    if (-not (Test-Path $py)) {
+        py -3.12 -m venv $venv
+        Check "Creating the Python 3.12 environment (is Python 3.12 installed? py -3.12 must work)"
+    }
+    & $py -m pip install --quiet --disable-pip-version-check -r (Join-Path $pack "requirements-build.txt")
+    Check "pip install"
+
+    Step "Web files (only those tracked by git)"
+    $stage = Join-Path $out "stage"
+    if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+    $webStage = Join-Path $stage "web"
+    New-Item -ItemType Directory -Force $webStage | Out-Null
+    $tracked = @()
+    if ((Test-Path (Join-Path $root ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $ErrorActionPreference = "Continue"  # git's stderr must not stop the script (Windows PowerShell 5.1)
+        $tracked = @(git -C $root ls-files -- web 2>$null)
+        if ($LASTEXITCODE -ne 0) { $tracked = @() }
+        $ErrorActionPreference = "Stop"
+    }
+    if ($tracked.Count -gt 0) {
+        foreach ($f in $tracked) {
+            $src = Join-Path $root $f
+            if (-not (Test-Path $src -PathType Leaf)) { continue }
+            $dst = Join-Path $stage $f
+            New-Item -ItemType Directory -Force (Split-Path -Parent $dst) | Out-Null
+            Copy-Item $src $dst
+        }
+        Write-Host "$($tracked.Count) files"
+    } else {
+        Write-Host "not a git checkout: copying web\ as it is"
+        Copy-Item -Recurse (Join-Path $root "web\*") $webStage
+    }
+
+    Step "App icon"
+    node (Join-Path $pack "make-icon.js")
+    Check "make-icon.js"
+
+    Step "Freezing the backend (PyInstaller)"
+    $dist = Join-Path $out "backend"
+    if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
+    $env:AFTERGLOW_WEB_DIR = $webStage
+    & $py -m PyInstaller (Join-Path $pack "afterglow-backend.spec") --noconfirm --clean --log-level WARN `
+        --distpath $dist --workpath (Join-Path $out "pyinstaller")
+    Check "PyInstaller"
+    Remove-Item Env:\AFTERGLOW_WEB_DIR
+
+    $exe = Join-Path $dist "afterglow-backend\afterglow-backend.exe"
+    # Smoke test: the frozen backend loads its code and prints its options. Its
+    # stdin must be an open pipe (as when the app starts it): when stdin closes,
+    # the guard stops the backend at once.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo $exe, "backend --help"
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $help = $proc.StandardOutput.ReadToEnd()
+    if (-not $proc.WaitForExit(60000)) { $proc.Kill(); throw "The frozen backend did not answer --help within 60 s" }
+    $proc.StandardInput.Close()
+    if ($proc.ExitCode -ne 0 -or $help -notmatch "--config") { throw "The frozen backend does not start:`n$help`n$($errTask.Result)" }
+    Write-Host "frozen backend OK: $exe"
+} else {
+    if (-not (Test-Path (Join-Path $out "backend\afterglow-backend\afterglow-backend.exe"))) {
+        throw "-SkipBackend: no frozen backend in packaging\out\backend yet. Run without -SkipBackend once."
+    }
+    if (-not (Test-Path (Join-Path $electron "build\icon.ico"))) { node (Join-Path $pack "make-icon.js"); Check "make-icon.js" }
+}
+
+Step "Electron app and installer (electron-builder)"
+Push-Location $electron
+try {
+    npm install --no-audit --no-fund
+    Check "npm install"
+    foreach ($old in @("win-unpacked")) {
+        $p = Join-Path $out $old
+        if (Test-Path $p) { Remove-Item -Recurse -Force $p }
+    }
+    $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"  # no code-signing certificate: build unsigned
+    npx --no-install electron-builder --win nsis --x64 --publish never
+    Check "electron-builder"
+} finally {
+    Remove-Item Env:\CSC_IDENTITY_AUTO_DISCOVERY -ErrorAction SilentlyContinue
+    Pop-Location
+}
+
+$version = (Get-Content (Join-Path $electron "package.json") -Raw | ConvertFrom-Json).version
+$setup = Join-Path $out "Afterglow-Setup-$version.exe"
+if (-not (Test-Path $setup)) { throw "electron-builder finished but $setup is missing" }
+$mb = [math]::Round((Get-Item $setup).Length / 1MB, 1)
+$mins = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)
+Write-Host ""
+Write-Host "Done in $mins min: $setup ($mb MB)" -ForegroundColor Green

@@ -2,6 +2,10 @@
 
     python backend_guard.py backend [--port N]
     python backend_guard.py mock [--port N]
+    afterglow-backend.exe backend [--port N] [--config PATH]   (installed app)
+
+In the installed app this file is frozen (with the backend and web/) into
+afterglow-backend.exe by packaging/build.ps1; there it does the same job.
 
 The backend runs in this same process. A thread watches stdin, which is a pipe
 from Electron: when it closes (Electron quit normally, or crashed and Windows
@@ -100,10 +104,28 @@ def _watch_parent() -> None:
         os._exit(0)
 
 
+def is_frozen() -> bool:
+    """True in the installed app, where this file is the entry point of the
+    bundled backend (packaging/afterglow-backend.spec)."""
+    return bool(getattr(sys, "frozen", False))
+
+
 def main() -> None:
     if len(sys.argv) < 2 or sys.argv[1] not in ("backend", "mock"):
         sys.exit("usage: backend_guard.py backend|mock [args...]")
     mode, rest = sys.argv[1], sys.argv[2:]
+    if is_frozen():
+        # The installed app: the backend is bundled with this exe (it serves
+        # the bundled web/ folder and, without --config, uses the per-user
+        # config.json). The mock feed is a development tool and not included.
+        if mode == "mock":
+            sys.exit("The mock feed is not part of the installed app.")
+        threading.Thread(target=_watch_parent, name="parent-watch", daemon=True).start()
+        from afterglow.__main__ import run
+
+        sys.argv = ["afterglow", *rest]
+        run()
+        return
     threading.Thread(target=_watch_parent, name="parent-watch", daemon=True).start()
     os.chdir(ROOT)
     sys.path.insert(0, str(ROOT))

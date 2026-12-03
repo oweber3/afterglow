@@ -1,4 +1,4 @@
-"""Run Afterglow: python -m afterglow [--host H] [--port P] [--open] [--verbose]"""
+"""Run Afterglow: python -m afterglow [--host H] [--port P] [--config PATH] [--open] [--verbose]"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import webbrowser
 
 import uvicorn
 
-from .config import Config
+from .config import Config, resolve_config_path
 from .engine import Engine
 from .monitors import enable_dpi_awareness
 from .server import Hub, create_app, ws_protocol
@@ -30,7 +30,8 @@ def _is_loopback(host: str) -> bool:
 
 
 async def main(args: argparse.Namespace) -> int:
-    config = Config()
+    config = Config(resolve_config_path(args.config))
+    log.info("settings: %s", config.path)
     host = args.host or config.data["host"]
     port = args.port or int(config.data["port"])
     if not _is_loopback(host):
@@ -64,6 +65,8 @@ def run() -> None:
     parser = argparse.ArgumentParser(prog="afterglow")
     parser.add_argument("--host", help="override config.json host (default 127.0.0.1)")
     parser.add_argument("--port", type=int, help="override config.json port (default 8765)")
+    parser.add_argument("--config", help="config.json to use (default: the repo root; the installed app: "
+                        "%%APPDATA%%/Afterglow/config.json; also AFTERGLOW_CONFIG)")
     parser.add_argument("--open", action="store_true", help="open the test page in your browser")
     parser.add_argument("--verbose", "-v", action="store_true", help="log every timing sample")
     args = parser.parse_args()

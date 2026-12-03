@@ -1,10 +1,49 @@
 'use strict';
-// Edits to the backend's config.json (repo root). The backend owns the file;
-// we only change `all_monitors_enabled` and `monitors.<id>.view`, keep every
-// other key as it is, and replace the file atomically.
+// Edits to the backend's config.json. The backend owns the file; we only
+// change `all_monitors_enabled`, `monitors.<id>.view` and the app's own
+// `desktop_app` section, keep every other key as it is, and replace the file
+// atomically.
+//
+// Where it is (configPathFor): a development copy uses the repo root; the
+// installed app uses %APPDATA%\Afterglow\config.json (never the install
+// folder); AFTERGLOW_CONFIG names another file. The backend picks the same
+// file (afterglow/config.py resolve_config_path; lib/backend.js passes it as
+// --config to the installed app's backend).
 
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
+const os = require('node:os');
+const nodePath = require('node:path');
+
+const CONFIG_ENV = 'AFTERGLOW_CONFIG';
+const APP_DIR = 'Afterglow';
+
+// The installed app's per-user config.json: %APPDATA%\Afterglow\config.json.
+function userConfigPath(env = process.env) {
+  const base = env.APPDATA || nodePath.join(os.homedir(), 'AppData', 'Roaming');
+  return nodePath.join(base, APP_DIR, 'config.json');
+}
+
+// config.json to use: AFTERGLOW_CONFIG, else the per-user file when packaged,
+// else <root>/config.json (development, exactly as before).
+function configPathFor({ root, packaged = false, env = process.env }) {
+  if (env[CONFIG_ENV]) return nodePath.resolve(env[CONFIG_ENV]);
+  if (packaged) return userConfigPath(env);
+  return nodePath.join(root, 'config.json');
+}
+
+// Create the folder of a config.json that does not exist yet (the installed
+// app's first run: %APPDATA%\Afterglow), so the app can save its own
+// preferences before the backend has created the file. editConfigFile itself
+// never creates folders. Returns false if that is not possible.
+function ensureConfigDir(file) {
+  try {
+    fs.mkdirSync(nodePath.dirname(file), { recursive: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -92,4 +131,4 @@ async function editConfigFile(path, change) {
   return data;
 }
 
-module.exports = { parsePort, parseConfigText, resolvePort, setAllEnabled, setMonitorView, editConfigFile };
+module.exports = { CONFIG_ENV, userConfigPath, configPathFor, ensureConfigDir, parsePort, parseConfigText, resolvePort, setAllEnabled, setMonitorView, editConfigFile };

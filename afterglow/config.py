@@ -1,8 +1,11 @@
 """config.json: host/port, lyrics offset, motion/audio/motion-artwork switches, and the monitor -> view map.
 
-The file lives at the repo root, is created on first run, and is safe to edit
-by hand. Every write re-reads the file first and changes only the keys it
-owns, so hand edits made while Afterglow runs are not thrown away.
+Where the file lives (resolve_config_path): a development copy uses the repo
+root; the installed app (a frozen backend) uses %APPDATA%/Afterglow/config.json;
+`--config PATH` or the AFTERGLOW_CONFIG environment variable name another
+file. It is created on first run and is safe to edit by hand. Every write
+re-reads the file first and changes only the keys it owns, so hand edits made
+while Afterglow runs are not thrown away.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 from pathlib import Path
@@ -23,6 +27,30 @@ log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PATH = ROOT / "config.json"
+CONFIG_ENV = "AFTERGLOW_CONFIG"
+APP_DIR = "Afterglow"
+
+
+def user_config_path(env: Any = None) -> Path:
+    """The per-user config file of the installed app: %APPDATA%/Afterglow/config.json."""
+    env = os.environ if env is None else env
+    base = env.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    return Path(base) / APP_DIR / "config.json"
+
+
+def resolve_config_path(arg: str | None = None, env: Any = None, frozen: bool | None = None) -> Path:
+    """Which config.json to use: `--config`, else AFTERGLOW_CONFIG, else the
+    per-user file for the installed (frozen) backend, else the repo root."""
+    env = os.environ if env is None else env
+    if frozen is None:
+        frozen = bool(getattr(sys, "frozen", False))
+    if arg:
+        return Path(arg)
+    if env.get(CONFIG_ENV):
+        return Path(env[CONFIG_ENV])
+    if frozen:
+        return user_config_path(env)
+    return DEFAULT_PATH
 
 DEFAULTS: dict[str, Any] = {
     "host": "127.0.0.1",
@@ -150,7 +178,9 @@ def default_view(monitor: dict[str, Any]) -> str:
 
 def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     out = {**DEFAULTS, **data}
-    if not isinstance(out.get("monitors"), dict):
+    if not isinstance(out.get("monitors"), dict) or out["monitors"] is DEFAULTS["monitors"]:
+        # A file without "monitors" must not share (and then change) the default's dict:
+        # the change would also land in self.data, look like "nothing changed" and never be saved.
         out["monitors"] = {}
     for entry in out["monitors"].values():
         if entry.get("view") not in VIEWS:
@@ -220,6 +250,7 @@ class Config:
             return getattr(self, "data", None) or _normalize({})
 
     def _write(self, data: dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)  # %APPDATA%\Afterglow on a first run
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         # Windows refuses the swap while another program (the desktop app,

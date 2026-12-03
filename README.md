@@ -12,6 +12,25 @@ A free Windows 11 app that shows the song playing in Apple Music as animated syn
 
 No admin rights, accounts, API keys or paid services.
 
+## Install
+
+Afterglow can be installed like a normal Windows app from a single setup file. The installed app needs no Python or Node: the backend is bundled.
+
+**Build the setup file** (on a PC with Python 3.12 and Node 24; the first build downloads its tools; after that a build takes about a minute):
+
+```powershell
+.\packaging\build.ps1
+```
+
+It writes `packaging\out\Afterglow-Setup-<version>.exe` (about 135 MB; about 380 MB once installed). See [packaging/README.md](packaging/README.md) for what it does and how to test a build.
+
+**Install:** double-click the setup file. It installs for your Windows account only (no admin rights) into `%LOCALAPPDATA%\Programs\Afterglow`, adds Afterglow to the Start menu and the desktop, and opens it. The setup file is not code-signed, so Windows shows **"Windows protected your PC"** (SmartScreen) the first time: click **More info**, then **Run anyway**. Do that only for a setup file you built yourself or got from someone you trust.
+
+- **Your settings** are in `%APPDATA%\Afterglow\config.json` (the installed app never uses the repo's `config.json`), lyric and artwork caches in `%LOCALAPPDATA%\Afterglow`. Updating or uninstalling keeps both; delete those folders by hand to remove them.
+- **Launch at Windows startup** (in Settings) registers the installed `Afterglow.exe`; uninstalling removes that entry.
+- **Uninstall:** Windows Settings → Apps → Installed apps → Afterglow → Uninstall.
+- Run either the installed app or a development copy (`npm start`), not both: both use port 8765 by default.
+
 ## Setup and run
 
 ```powershell
@@ -82,7 +101,7 @@ The first command prints how far each report strays from a steady clock and save
 
 ## config.json
 
-Created at the repo root on first run (it is not committed, since it is specific to your PC). You can edit it while Afterglow runs; changes are picked up within a few seconds.
+Created on first run: at the repo root for a development copy (it is not committed, since it is specific to your PC), in `%APPDATA%\Afterglow\config.json` for the installed app (see [Install](#install)). `--config <path>` or the `AFTERGLOW_CONFIG` environment variable picks another file. You can edit it while Afterglow runs; changes are picked up within a few seconds.
 
 ```json
 {

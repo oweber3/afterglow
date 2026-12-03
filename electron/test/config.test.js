@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { editConfigFile, setAllEnabled, setMonitorView, resolvePort, parsePort } = require('../lib/config');
+const { editConfigFile, setAllEnabled, setMonitorView, resolvePort, parsePort, userConfigPath, configPathFor, ensureConfigDir } = require('../lib/config');
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afterglow-electron-'));
@@ -111,4 +111,35 @@ test('parsePort accepts 1..65535 integers only', () => {
   assert.equal(parsePort('70000'), null);
   assert.equal(parsePort('88.5'), null);
   assert.equal(parsePort(''), null);
+});
+
+test('userConfigPath: %APPDATA%\\Afterglow\\config.json (home folder fallback)', () => {
+  assert.equal(userConfigPath({ APPDATA: 'C:\\Users\\x\\AppData\\Roaming' }), path.join('C:\\Users\\x\\AppData\\Roaming', 'Afterglow', 'config.json'));
+  assert.equal(userConfigPath({}), path.join(os.homedir(), 'AppData', 'Roaming', 'Afterglow', 'config.json'));
+});
+
+test('configPathFor: repo root in development, per-user when packaged, AFTERGLOW_CONFIG wins', () => {
+  const env = { APPDATA: 'C:\\Users\\x\\AppData\\Roaming' };
+  const root = 'C:\\repo';
+  assert.equal(configPathFor({ root, packaged: false, env }), path.join(root, 'config.json'));
+  assert.equal(configPathFor({ root, env }), path.join(root, 'config.json')); // packaged defaults to false
+  const user = configPathFor({ root, packaged: true, env });
+  assert.equal(user, path.join('C:\\Users\\x\\AppData\\Roaming', 'Afterglow', 'config.json'));
+  assert.ok(!user.startsWith(root), 'never in the install folder');
+  const other = path.resolve('C:\\elsewhere\\my.json');
+  assert.equal(configPathFor({ root, packaged: true, env: { ...env, AFTERGLOW_CONFIG: other } }), other);
+  assert.equal(configPathFor({ root, packaged: false, env: { AFTERGLOW_CONFIG: other } }), other);
+});
+
+test('ensureConfigDir: a first-run per-user config can then be written', async (t) => {
+  const dir = tempDir(t);
+  const file = configPathFor({ root: 'C:\\unused', packaged: true, env: { APPDATA: dir } });
+  assert.equal(fs.existsSync(path.dirname(file)), false);
+  await assert.rejects(editConfigFile(file, () => {})); // editConfigFile never creates folders
+  assert.equal(ensureConfigDir(file), true);
+  assert.equal(ensureConfigDir(file), true); // already there: fine
+  await editConfigFile(file, (d) => { d.desktop_app = { intro_seen: true }; });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { desktop_app: { intro_seen: true } });
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['config.json']); // no temp file left
+  assert.equal(resolvePort({ mock: false, configPath: file }), 8765);
 });
