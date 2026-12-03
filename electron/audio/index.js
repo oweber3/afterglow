@@ -90,6 +90,9 @@ class CaptureWindow {
     wc.on('render-process-gone', (_ev, details) => {
       if (this.win !== win) return;
       this.log(`audio capture: page process gone (${details.reason})`);
+      // Destroy the crashed window here: once this.win is cleared, stop()
+      // (the feed's retry) can no longer reach it, and it would stay hidden forever.
+      if (!win.isDestroyed()) win.destroy();
       this.win = null;
       this.onState('failed');
     });
