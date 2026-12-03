@@ -1,0 +1,15 @@
+﻿{
+  "name": "afterglow-electron",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Afterglow desktop app: one full-screen view window per monitor, hotkeys and tray",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "mock": "electron . --mock",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "devDependencies": {
+    "electron": "^45.6.0"
+  }
+}

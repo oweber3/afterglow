@@ -1,0 +1,146 @@
+'use strict';
+// One borderless full-screen BrowserWindow per enabled display, loading the
+// view over HTTP from the backend. reconcile() opens, moves, reloads and
+// closes windows to match the wanted list.
+
+const { BrowserWindow } = require('electron');
+const { viewUrl } = require('./views');
+
+const RETRY_MS = 2000;
+
+function sameBounds(a, b) {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+class WindowManager {
+  constructor({ baseUrl, log = console.log }) {
+    this.baseUrl = baseUrl;
+    this.origin = new URL(baseUrl).origin;
+    this.log = log;
+    this.wins = new Map(); // monitor id -> {win, url, bounds}
+  }
+
+  // wanted: [{monitorId, name, bounds, view}] (Controller.getEnabledDisplays()).
+  reconcile(wanted) {
+    const keep = new Set();
+    for (const w of wanted) {
+      const url = viewUrl(this.baseUrl, w.view);
+      if (!url) continue;
+      keep.add(w.monitorId);
+      const cur = this.wins.get(w.monitorId);
+      if (!cur || cur.win.isDestroyed()) {
+        this.open(w, url);
+        continue;
+      }
+      if (!sameBounds(cur.bounds, w.bounds)) {
+        cur.bounds = { ...w.bounds };
+        this.place(cur.win, cur.bounds);
+        this.log(`moved ${w.name} window to ${fmt(cur.bounds)}`);
+      }
+      if (cur.url !== url) {
+        cur.url = url;
+        cur.win.loadURL(url).catch(() => {}); // did-fail-load retries
+        this.log(`${w.name}: ${w.view}`);
+      }
+    }
+    for (const [id, cur] of this.wins) {
+      if (!keep.has(id)) {
+        this.wins.delete(id);
+        if (!cur.win.isDestroyed()) cur.win.destroy();
+        this.log(`closed window ${id}`);
+      }
+    }
+  }
+
+  open(w, url) {
+    const bounds = { ...w.bounds };
+    const win = new BrowserWindow({
+      ...bounds,
+      show: false,
+      frame: false,
+      // Must stay resizable (and keep the default thick frame): on Windows a
+      // non-resizable frameless window comes out 14x7 px too big in full
+      // screen, spilling onto the next monitor, and without the thick frame
+      // setFullScreen() does nothing. Full-screen windows can't be resized anyway.
+      resizable: true,
+      fullscreenable: true,
+      skipTaskbar: true,
+      autoHideMenuBar: true,
+      backgroundColor: '#000000',
+      title: `Afterglow - ${w.name}`,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: false,
+      },
+    });
+    const entry = { win, url, bounds };
+    this.wins.set(w.monitorId, entry);
+
+    const wc = win.webContents;
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (ev, target) => {
+      if (safeOrigin(target) !== this.origin) ev.preventDefault();
+    });
+    wc.on('did-fail-load', (_ev, code, desc, failedUrl, isMainFrame) => {
+      if (!isMainFrame || code === -3) return; // -3: aborted by a newer load
+      this.log(`${w.name}: could not load ${failedUrl} (${desc}); retrying`);
+      setTimeout(() => {
+        if (!win.isDestroyed() && this.wins.get(w.monitorId) === entry) win.loadURL(entry.url).catch(() => {});
+      }, RETRY_MS);
+    });
+    wc.on('render-process-gone', (_ev, details) => {
+      this.log(`${w.name}: page crashed (${details.reason}); reloading`);
+      setTimeout(() => {
+        if (!win.isDestroyed()) win.loadURL(entry.url).catch(() => {});
+      }, RETRY_MS);
+    });
+    win.once('ready-to-show', () => {
+      if (win.isDestroyed()) return;
+      this.place(win, entry.bounds);
+      win.showInactive(); // don't steal focus from what you're doing
+    });
+    // Alt+F4 would leave a screen empty until the next change: screens are
+    // turned off with the hotkeys or the tray instead. We remove windows with
+    // destroy(), which skips this event.
+    win.on('close', (ev) => ev.preventDefault());
+    win.on('closed', () => {
+      if (this.wins.get(w.monitorId) === entry) this.wins.delete(w.monitorId);
+    });
+    win.loadURL(url).catch(() => {});
+    this.log(`opened ${w.name} window: ${w.view} at ${fmt(bounds)}`);
+  }
+
+  // Put the window on its display, then make it full screen there.
+  place(win, bounds) {
+    if (win.isFullScreen()) win.setFullScreen(false);
+    win.setBounds(bounds);
+    win.setFullScreen(true);
+  }
+
+  closeAll() {
+    for (const { win } of this.wins.values()) {
+      if (!win.isDestroyed()) win.destroy();
+    }
+    this.wins.clear();
+  }
+
+  get count() {
+    return this.wins.size;
+  }
+}
+
+function safeOrigin(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+function fmt(b) {
+  return `${b.width}x${b.height} @${b.x},${b.y}`;
+}
+
+module.exports = { WindowManager };
