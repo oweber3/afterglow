@@ -15,7 +15,7 @@ On connect a client gets `track`, `lyrics`, `playback`, `settings`, `monitors` (
 Start the mock, then open the view in a browser. Pages are served by the mock itself, so the client finds the feed on its own:
 
 - `http://127.0.0.1:8765/views/<name>/` (for example `views/kinetic`)
-- `http://127.0.0.1:8765/test/` (the step 1 test page)
+- `http://127.0.0.1:8765/test/` (the test page)
 - the client's `?ws=ws://127.0.0.1:8766/ws` query parameter points a page at a different feed
 
 ### Flags
@@ -28,6 +28,7 @@ Start the mock, then open the view in a browser. Pages are served by the mock it
 | `--paused` | start paused |
 | `--lyrics-status S` | force `loading`, `synced`, `plain`, `instrumental` or `not_found` |
 | `--offset MS` | starting `lyrics_offset_ms` |
+| `--reduced-motion` | send `settings.reduced_motion: true` |
 
 ### Keys
 
@@ -46,7 +47,7 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 
 ```json
 { "track": 1, "position_ms": 20000, "playing": false,
-  "lyrics_status": "plain", "lyrics_offset_ms": 0 }
+  "lyrics_status": "plain", "lyrics_offset_ms": 0, "reduced_motion": false }
 ```
 
 | Field | Values |
@@ -56,12 +57,13 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 | `playing` | `true` / `false` |
 | `lyrics_status` | `loading`, `synced`, `plain`, `instrumental`, `not_found`, or `auto` (= `synced`). Stays until changed or the track changes. `plain` sends the lyrics as plain text. |
 | `lyrics_offset_ms` | shared lyrics offset, clamped to +-10000 |
+| `reduced_motion` | `true` / `false`: sent as `settings.reduced_motion` |
 
 Bad input returns HTTP 400 with `{"error": "..."}`. `GET /mock/state` returns the current state, including the track list:
 
 ```json
 { "track": 0, "position_ms": 12345, "playing": true, "lyrics_status": "auto",
-  "lyrics_offset_ms": 0, "tracks": [{ "index": 0, "id": "...", "title": "...", "duration_ms": 64000 }] }
+  "lyrics_offset_ms": 0, "reduced_motion": false, "tracks": [{ "index": 0, "id": "...", "title": "...", "duration_ms": 64000 }] }
 ```
 
 Example, frozen at 40 s on track 2 with loading lyrics:

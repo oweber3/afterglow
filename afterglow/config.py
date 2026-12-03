@@ -1,4 +1,4 @@
-"""config.json: host/port, lyrics offset, and the monitor -> view map.
+"""config.json: host/port, lyrics offset, motion/audio switches, and the monitor -> view map.
 
 The file lives at the repo root, is created on first run, and is safe to edit
 by hand. Every write re-reads the file first and changes only the keys it
@@ -27,6 +27,8 @@ DEFAULTS: dict[str, Any] = {
     "port": 8765,
     "lyrics_offset_ms": 0,
     "all_monitors_enabled": True,
+    "reduced_motion": False,
+    "audio_enabled": True,
     "monitors": {},
 }
 
@@ -59,7 +61,8 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         off = 0
     out["lyrics_offset_ms"] = max(-OFFSET_LIMIT_MS, min(OFFSET_LIMIT_MS, off))
-    out["all_monitors_enabled"] = bool(out["all_monitors_enabled"])
+    for key in ("all_monitors_enabled", "reduced_motion", "audio_enabled"):
+        out[key] = bool(out[key])
     return out
 
 
@@ -105,6 +108,14 @@ class Config:
     @property
     def lyrics_offset_ms(self) -> int:
         return self.data["lyrics_offset_ms"]
+
+    @property
+    def reduced_motion(self) -> bool:
+        return self.data["reduced_motion"]
+
+    @property
+    def audio_enabled(self) -> bool:
+        return self.data["audio_enabled"]
 
     def set_lyrics_offset(self, ms: int) -> int:
         def change(d: dict[str, Any]) -> None:

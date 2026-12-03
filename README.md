@@ -2,7 +2,7 @@
 
 A free Windows 11 app that shows the song playing in Apple Music as animated synced lyrics, a full-screen album art view, and a glowing border around your screens.
 
-**Status:** step 1 of 7. The backend and a plain test page work. Lyrics, views and the glow overlay come later.
+**Status:** the backend sends live synced lyrics (LRCLIB) and system audio levels. Six views (kinetic, bubbles, constellation, ribbon, neon, album art) run in the desktop app, one full-screen window per monitor. The glow overlay is still to come (see [Roadmap](#roadmap)).
 
 ## Requirements
 
@@ -32,10 +32,28 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m afterglow --open
 ```
 
+### Desktop app
+
+The Electron app starts the backend for you and opens a full-screen view on each monitor, with global hotkeys and a tray icon. Needs Node 24 and the Python environment above.
+
+```powershell
+cd electron
+npm install
+npm start
+```
+
+See [electron/README.md](electron/README.md) for hotkeys, the tray and options.
+
+### Running against the mock
+
+`mock/feed.py` speaks the same message format with made-up songs, so views can be developed without Apple Music. See [mock/README.md](mock/README.md).
+
 ### Tests
 
 ```powershell
 .venv\Scripts\python -m pytest
+node --test tests/test_*.mjs
+cd electron; npm test
 ```
 
 ### Measuring timing drift
@@ -55,8 +73,10 @@ The first command prints how far each report strays from a steady clock and save
 
 - title, artist, album, album art and source app
 - the album color and 3-color palette
+- the lyrics status, lyrics offset and reduced-motion setting
+- the live audio level, frames per second and beats
 - the live position, ticking, with a progress bar
-- a timing debug panel: the raw reported position, how old it is, drift against our clock, and a log of play/pause/seek events
+- a timing debug panel: the raw reported position, how old it is, drift against our clock, and a log of play/pause/seek/adjust events
 - detected monitors (ID, name, resolution, position, orientation, scale, assigned view) and a map of the desktop layout
 
 ## config.json
@@ -69,6 +89,8 @@ Created at the repo root on first run (it is not committed, since it is specific
   "port": 8765,
   "lyrics_offset_ms": 0,
   "all_monitors_enabled": true,
+  "reduced_motion": false,
+  "audio_enabled": true,
   "monitors": {
     "ACR1202-2e552a": { "name": "XV275U F5",    "view": "kinetic",   "enabled": true },
     "GSM5CE4-863495": { "name": "LG ULTRAGEAR", "view": "album_art", "enabled": true },
@@ -80,16 +102,18 @@ Created at the repo root on first run (it is not committed, since it is specific
 | Key | Meaning |
 |---|---|
 | `host`, `port` | Where the server listens. Keep `127.0.0.1` unless you want other devices on your network to reach it. `--host` / `--port` on the command line override these. |
-| `lyrics_offset_ms` | Lyrics timing offset, from −10000 to 10000. Positive shows lyrics earlier. Set with `[` / `]` (from step 2) and saved here. |
+| `lyrics_offset_ms` | Lyrics timing offset, from −10000 to 10000. Positive shows lyrics earlier. Set with `[` / `]` (50 ms steps) in a view that has keyboard focus, and saved here. |
 | `all_monitors_enabled` | Master on/off for every monitor. |
-| `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `album_art`, or `off` |
+| `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
+| `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
+| `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
 
 A monitor shows Afterglow only when `all_monitors_enabled` is true, its `enabled` is true, and its `view` is not `off`.
 
 Monitors are detected automatically every 3 seconds. A monitor seen for the first time is added with a default view: the main monitor gets `kinetic`, a portrait monitor gets `bubbles`, and any other gets `album_art`. A monitor's ID comes from its EDID maker and product code plus its connection path, so it stays the same across reboots and when other monitors are plugged in or out. Entries for unplugged monitors are kept, so their settings come back when they are reconnected.
 
-Album art is cached in `%LOCALAPPDATA%\Afterglow\cache\art` (outside the repo).
+Album art is cached in `%LOCALAPPDATA%\Afterglow\cache\art` and lyrics in `%LOCALAPPDATA%\Afterglow\cache\lyrics` (outside the repo). A "not found" answer is remembered for 24 hours; a failed lookup (no network) is not remembered.
 
 ## Message format v1
 
@@ -103,7 +127,7 @@ All messages are JSON objects with `"v": 1` and a `"type"`. Times are in millise
 
 **Compatibility rule:** later versions may add message types and fields. Existing types and fields are never renamed or removed. Clients must ignore types and fields they don't know.
 
-When a client connects it immediately receives, in order: `track`, `lyrics`, `playback`, `settings`, `monitors`.
+When a client connects it immediately receives, in order: `track`, `lyrics`, `playback`, `settings`, `monitors`. After that, `audio` about 30 times a second (unless turned off), and the other types as things change.
 
 ### `track` (server → client)
 
@@ -167,7 +191,9 @@ Sent once per song (and again when its status changes, e.g. `loading` → `synce
 }
 ```
 
-- `status`: `loading`, `synced`, `plain`, `instrumental`, or `not_found`. In step 1 it is always `not_found`; lyrics arrive in step 2.
+- `status`: `loading`, `synced`, `plain`, `instrumental`, or `not_found`. On a new song the backend sends `loading` at once, looks the lyrics up on [LRCLIB](https://lrclib.net) in the background, then sends the result. Nothing playing (`track` null) is `not_found` with `track_id` null.
+- If Apple Music corrects a placeholder duration after the song starts and the first result was not `synced`, the backend looks again with the real duration and sends the new result only if it is better (e.g. `plain` → `synced`).
+- A result that arrives after the song has changed is dropped. Always check `track_id` against the current track anyway.
 - `lines`: only for `synced`. `end_ms` is when the next line starts (the song's end for the last line). Empty `text` is an instrumental gap; the bubbles view shows typing dots there.
 - `plain`: the unsynced text when `status` is `plain`, otherwise `null`.
 - Word timing is computed by each view: a line's time is split across its words, weighted by word length.
@@ -175,11 +201,14 @@ Sent once per song (and again when its status changes, e.g. `loading` → `synce
 
 ### `settings` (server → client)
 
-Sent on connect and whenever a setting changes.
+Sent on connect and whenever a setting changes (including hand edits of `config.json`, picked up within a few seconds).
 
 ```json
-{ "v": 1, "type": "settings", "lyrics_offset_ms": 0 }
+{ "v": 1, "type": "settings", "lyrics_offset_ms": 0, "reduced_motion": false }
 ```
+
+- `lyrics_offset_ms`: shared lyrics offset (see `config.json`).
+- `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
 
 ### `monitors` (server → client)
 
@@ -206,7 +235,7 @@ Raw timing data for the test page, sent on each new position report from the pla
 
 - `drift_ms`: how far our position is outside the window this report allows (0 = consistent).
 - `seek_threshold_ms`: the tolerance from [Timing](#timing).
-- `event`: `""`, `play`, `pause`, `seek` (the estimate moved more than 400 ms), or `adjust` (a smaller correction, pushed right away).
+- `event`: `""`, `play`, `pause`, `seek` (the estimate moved more than 400 ms), or `adjust` (a smaller correction, pushed right away). In the first 10 s after a resume, a bigger re-centre is also `adjust` when the report is within 1.5 s of our estimate: that is the clock settling on when audio really restarted, not a seek.
 
 ```json
 { "v": 1, "type": "debug", "source_app": "...", "playing": true,
@@ -227,17 +256,25 @@ Changes the shared lyrics offset for every screen and saves it to `config.json`.
 ```
 Opt-in streams. The only topic is `debug`.
 
-### Reserved for step 7: `audio`
+### `audio` (server → client)
 
 ```json
 { "v": 1, "type": "audio", "level": 0.42, "beat": true }
 ```
-About 30 per second, from system audio loopback, to drive the glow. Not sent yet.
+
+About 30 per second, from system audio loopback (whatever plays on the default output device), to drive the glow and audio-reactive views.
+
+- `level`: 0..1, smoothed and normalized to recent loudness. 0 in silence or when there is no output device.
+- `beat`: `true` on the frame where a low-end (kick/bass) onset is detected; at most one every 250 ms.
+- Capture runs only while at least one client is connected, and not at all when `audio_enabled` is `false` in `config.json`. If capture fails, the backend logs it once and carries on without audio.
+- Frames are not queued: a client that can't keep up skips frames instead of falling behind.
+- Known issue: when the desktop app starts the backend, audio is currently off (logged as "audio unavailable"). The app's process guard keeps a blocking read on the backend's stdin, which makes loading the audio library hang on Windows, so the backend skips it. `.\run.ps1` is not affected.
 
 ### HTTP
 
 - `GET /art/<hash>.jpg`: album art (content-addressed, cached forever)
 - `GET /test/`: the test page
+- `GET /views/<name>/`: the views (`album_art` is in `views/album/`)
 - `GET /shared/...`: shared browser modules
 
 ### Security
@@ -293,21 +330,27 @@ afterglow/            Python backend
   color.py            album color and palette (Pillow)
   monitors.py         monitor detection (no admin)
   config.py           config.json
-  engine.py           polling, state, and pushing messages
+  engine.py           polling, state, lyrics lookups, and pushing messages
+  lyrics.py           LRCLIB lookup, LRC parser, lyrics cache
+  audio.py            system audio level and beat detection (WASAPI loopback)
+  trackinfo.py        track id, "Artist — Album" split
   protocol.py         message format v1 (source of truth)
-  server.py           FastAPI HTTP + WebSocket server
-web/test/             step 1 test page
-web/shared/           browser modules shared by views
-tools/               measure_drift.py, replay_samples.py
-tests/
+  server.py           FastAPI HTTP + WebSocket server, audio broadcast
+web/views/<name>/     the views: kinetic, bubbles, constellation, ribbon, neon, album
+web/shared/           browser modules shared by views (feed client, lyric timing, icons, places)
+web/test/             test page
+electron/             desktop app (see electron/README.md)
+mock/                 mock feed with made-up songs (see mock/README.md)
+tools/                measure_drift.py, replay_samples.py, build_places.py
+tests/                Python (pytest) and JavaScript (node --test) tests
 ```
 
 ## Roadmap
 
 1. ✅ Backend + test page (final eye check against Apple Music pending)
-2. LRCLIB synced lyrics, `[` / `]` offset keys
-3. Kinetic type view (Electron, one window per monitor)
-4. Album art view
-5. Bubbles view
-6. Constellation view
-7. Glow overlay
+2. ✅ LRCLIB synced lyrics, `[` / `]` offset keys
+3. ✅ Kinetic type view (Electron, one window per monitor)
+4. ✅ Album art view
+5. ✅ Bubbles view
+6. ✅ Constellation view, plus ribbon and neon views
+7. Glow overlay (system audio levels are already sent as `audio`)

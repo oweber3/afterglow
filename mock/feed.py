@@ -171,12 +171,14 @@ class State:
     """Shared player state. Mutations mark what changed in `dirty`; flush() sends it."""
 
     def __init__(self, track: int | None = 0, playing: bool = True,
-                 position_ms: int = 0, offset_ms: int = 0, lyrics_status: str = "auto"):
+                 position_ms: int = 0, offset_ms: int = 0, lyrics_status: str = "auto",
+                 reduced_motion: bool = False):
         self.track_index = track
         self.playing = playing
         self.base_pos = 0
         self.base_at = now_ms()
         self.offset_ms = offset_ms
+        self.reduced_motion = reduced_motion
         self.lyrics_status = lyrics_status  # "auto" or one of STATUSES
         self.dirty: set[str] = set()
         self.set_position(position_ms)
@@ -228,6 +230,10 @@ class State:
         self.offset_ms = max(-MAX_OFFSET_MS, min(MAX_OFFSET_MS, int(ms)))
         self.dirty.add("settings")
 
+    def set_reduced_motion(self, on: bool) -> None:
+        self.reduced_motion = bool(on)
+        self.dirty.add("settings")
+
     def advance_if_ended(self) -> None:
         spec = self.spec
         if spec and self.playing and self.position() >= spec["duration_ms"]:
@@ -263,7 +269,8 @@ class State:
                 "sampled_at_ms": now_ms()}
 
     def settings_msg(self) -> dict[str, Any]:
-        return {"v": 1, "type": "settings", "lyrics_offset_ms": self.offset_ms}
+        return {"v": 1, "type": "settings", "lyrics_offset_ms": self.offset_ms,
+                "reduced_motion": self.reduced_motion}
 
     def monitors_msg(self) -> dict[str, Any]:
         return {"v": 1, "type": "monitors", "all_enabled": True,
@@ -278,8 +285,8 @@ class State:
         return {
             "track": self.track_index, "position_ms": self.position(),
             "playing": self.is_playing, "lyrics_status": self.lyrics_status,
-            "lyrics_offset_ms": self.offset_ms,
-            "tracks": [{"index": i, "id": t["id"], "title": t["title"],
+            "lyrics_offset_ms": self.offset_ms, "reduced_motion": self.reduced_motion,
+            "tracks":[{"index": i, "id": t["id"], "title": t["title"],
                         "duration_ms": t["duration_ms"]} for i, t in enumerate(TRACKS)],
         }
 
@@ -368,10 +375,11 @@ def parse_control(body: Any) -> tuple[dict[str, Any] | None, str | None]:
             if isinstance(v, bool) or not isinstance(v, (int, float)):
                 return None, f"{key} must be a number"
             out[key] = int(v)
-    if "playing" in body:
-        if not isinstance(body["playing"], bool):
-            return None, "playing must be true or false"
-        out["playing"] = body["playing"]
+    for key in ("playing", "reduced_motion"):
+        if key in body:
+            if not isinstance(body[key], bool):
+                return None, f"{key} must be true or false"
+            out[key] = body[key]
     if "lyrics_status" in body:
         if body["lyrics_status"] not in STATUSES + ("auto",):
             return None, "lyrics_status must be one of " + ", ".join(STATUSES + ("auto",))
@@ -428,6 +436,8 @@ def create_app(state: State) -> FastAPI:
             state.set_position(changes["position_ms"])
         if "lyrics_offset_ms" in changes:
             state.set_offset(changes["lyrics_offset_ms"])
+        if "reduced_motion" in changes:
+            state.set_reduced_motion(changes["reduced_motion"])
         await hub.flush()  # messages are out before the reply
         return JSONResponse(state.as_json())
 
@@ -540,6 +550,7 @@ def main() -> None:
     ap.add_argument("--lyrics-status", default="auto", choices=("auto",) + STATUSES,
                     help="force the lyrics status (default: synced)")
     ap.add_argument("--offset", type=int, default=0, help="lyrics_offset_ms")
+    ap.add_argument("--reduced-motion", action="store_true", help="send settings.reduced_motion = true")
     a = ap.parse_args()
 
     if a.track.lower() in ("none", "null"):
@@ -552,7 +563,7 @@ def main() -> None:
         if not 0 <= track < len(TRACKS):
             ap.error(f"--track must be 0..{len(TRACKS) - 1}")
 
-    state = State(track, not a.paused, a.position, a.offset, a.lyrics_status)
+    state = State(track, not a.paused, a.position, a.offset, a.lyrics_status, a.reduced_motion)
     server = uvicorn.Server(uvicorn.Config(create_app(state), host=a.host, port=a.port, log_level="warning"))
 
     interactive = bool(sys.stdin) and sys.stdin.isatty()

@@ -8,6 +8,27 @@ test('album_art maps to the album folder; others use their own name', () => {
   assert.equal(viewFolder('kinetic'), 'kinetic');
   assert.equal(viewFolder('bubbles'), 'bubbles');
   assert.equal(viewFolder('constellation'), 'constellation');
+  assert.equal(viewFolder('ribbon'), 'ribbon');
+  assert.equal(viewFolder('neon'), 'neon');
+});
+
+test('every view except off has a folder under web/views/', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const v of VIEWS.filter((x) => x !== 'off')) {
+    const index = path.join(__dirname, '..', '..', 'web', 'views', viewFolder(v), 'index.html');
+    assert.ok(fs.existsSync(index), `${v}: ${index}`);
+  }
+});
+
+test('the cycle matches the backend (afterglow/protocol.py VIEWS)', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'afterglow', 'protocol.py'), 'utf8');
+  const m = src.match(/^VIEWS = \(([^)]*)\)/m);
+  assert.ok(m, 'VIEWS tuple in protocol.py');
+  const backend = [...m[1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]);
+  assert.deepEqual(VIEWS, backend);
 });
 
 test('viewUrl builds the HTTP view URL and refuses off and unsafe names', () => {
@@ -26,7 +47,7 @@ test('nextView walks the whole cycle, off included, and wraps', () => {
     v = nextView(v);
     seen.push(v);
   }
-  assert.deepEqual(seen, ['kinetic', 'bubbles', 'constellation', 'album_art', 'off', 'kinetic']);
+  assert.deepEqual(seen, ['kinetic', 'bubbles', 'constellation', 'ribbon', 'neon', 'album_art', 'off', 'kinetic']);
 });
 
 test('nextView of an unknown view starts at the first view', () => {

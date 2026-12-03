@@ -17,7 +17,12 @@ we saw late). The history is then stale and is dropped, so the
 estimate follows the new position at once instead of averaging old and new.
 
 A move of the estimate by more than `seek_report_ms` is reported as a
-"seek"; smaller corrections are pushed to clients without a label.
+"seek"; smaller corrections are reported as "adjust". In the first seconds
+after a resume the player's audio may restart a little away from where its
+resume report says, and the clock re-centres once the reports show it
+(typically ~3 s in). Such a move, when the report is within
+POST_RESUME_ADJUST_MS of our estimate, is labelled "adjust", not "seek".
+Only the label differs: the clock moves exactly the same way.
 """
 
 from __future__ import annotations
@@ -33,6 +38,11 @@ PAUSED_SEEK_THRESHOLD_MS = 150
 RESUME_SLACK_MS = 100
 # Estimate moves bigger than this are pushed to clients right away.
 PUSH_MOVE_MS = 60
+# For this long after a resume, a big re-centre whose report lies within
+# POST_RESUME_ADJUST_MS of our estimate is the clock settling ("adjust"), not
+# a seek. Real seeks (a scrub, the +-10 s keys) are farther than that.
+POST_RESUME_MS = 10_000
+POST_RESUME_ADJUST_MS = 1_500
 
 
 @dataclass
@@ -58,6 +68,7 @@ class PositionClock:
         self._seen_fine = False  # player has reported a non-whole-second position
         self._pause_pending = False  # paused, but the player's pause report hasn't come yet
         self._resume_pending = False  # resumed, but the player's resume report hasn't come yet
+        self._resumed_at: int | None = None  # wall time of the last resume (labelling only)
 
     # -- model -------------------------------------------------------------
     def quantum(self, pos_ms: int) -> int:
@@ -121,6 +132,7 @@ class PositionClock:
         q = self.quantum(pos_ms)
         self.playing = playing
         self._pause_pending = self._resume_pending = False
+        self._resumed_at = None
         if playing:
             self._restart_playing(pos_ms - at_ms, pos_ms - at_ms + q)
         else:
@@ -145,6 +157,12 @@ class PositionClock:
         def moved(reason_if_big: str = "seek") -> ClockUpdate:
             delta = self._raw_position(now_ms) - predicted
             if abs(delta) > self.seek_report_ms:
+                settling = (self._resumed_at is not None
+                            and now_ms - self._resumed_at <= POST_RESUME_MS
+                            and abs(drift) <= POST_RESUME_ADJUST_MS)
+                if settling:
+                    return result(True, "adjust")
+                self._resumed_at = None  # a real seek ends the settling period
                 return result(True, reason_if_big)
             if abs(delta) > PUSH_MOVE_MS:
                 return result(True, "adjust")
@@ -153,6 +171,7 @@ class PositionClock:
         # -- play / pause transitions ------------------------------------
         if playing != self.playing:
             self.playing = playing
+            self._resumed_at = None if not playing else now_ms
             if not playing:  # paused
                 was_offset = self._offset
                 self._resume_pending = False

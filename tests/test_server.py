@@ -1,0 +1,325 @@
+"""Server: audio broadcasting (fake audio source) and the slow-client rule."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import threading
+import time
+
+from fastapi.testclient import TestClient
+
+from afterglow.config import Config
+from afterglow.engine import Engine
+from afterglow.protocol import audio_msg
+from afterglow.server import Hub, create_app
+
+
+class FakeAudio:
+    """Stream factory: yields audio frames quickly; records starts and stops."""
+
+    def __init__(self, fail=False):
+        self.fail = fail
+        self.starts = 0
+        self.stops = 0
+        self.lock = threading.Lock()
+
+    def __call__(self):
+        return self._stream()
+
+    async def _stream(self):
+        with self.lock:
+            self.starts += 1
+        try:
+            n = 0
+            while True:
+                await asyncio.sleep(0.01)
+                if self.fail:
+                    raise RuntimeError("fake capture failure")
+                n += 1
+                yield audio_msg((n % 10) / 10, n % 15 == 0)
+        finally:
+            with self.lock:
+                self.stops += 1
+
+
+def wait_until(pred, timeout=3.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if pred():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def make_app(tmp_path, audio, audio_enabled=True):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"audio_enabled": audio_enabled}))
+    hub = Hub()
+
+    async def broadcast(msg, topic=None):
+        await hub.broadcast(msg, topic)
+
+    engine = Engine(Config(path), broadcast, cache_dir=tmp_path / "cache")
+    return create_app(engine, hub, "127.0.0.1", 8765, audio_stream_factory=audio), engine
+
+
+def recv(ws):
+    return json.loads(ws.receive_text())
+
+
+def test_audio_flows_only_while_clients_are_connected(tmp_path):
+    audio = FakeAudio()
+    app, _ = make_app(tmp_path, audio)
+    with TestClient(app) as client:
+        time.sleep(0.1)
+        assert audio.starts == 0  # nobody connected: no capture
+        with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+            for ws in (a, b):
+                types = [recv(ws)["type"] for _ in range(5)]
+                assert types == ["track", "lyrics", "playback", "settings", "monitors"]
+            for ws in (a, b):
+                frames = [recv(ws) for _ in range(10)]
+                assert all(f["type"] == "audio" and f["v"] == 1 for f in frames)
+                assert all(set(f) == {"v", "type", "level", "beat"} for f in frames)
+            assert audio.starts == 1  # one capture shared by every client
+        assert wait_until(lambda: audio.stops == 1)  # last client gone: stopped
+        assert not app.state.audio.running
+        with client.websocket_connect("/ws") as c:  # and starts again
+            for _ in range(5):
+                recv(c)
+            assert recv(c)["type"] == "audio"
+            assert audio.starts == 2
+    assert wait_until(lambda: audio.stops == 2)
+
+
+def test_audio_enabled_false_sends_no_audio(tmp_path):
+    audio = FakeAudio()
+    app, _ = make_app(tmp_path, audio, audio_enabled=False)
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            for _ in range(5):
+                recv(ws)
+            time.sleep(0.2)
+            assert audio.starts == 0
+
+
+def test_audio_enabled_hot_reload(tmp_path):
+    audio = FakeAudio()
+    app, engine = make_app(tmp_path, audio, audio_enabled=True)
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            for _ in range(5):
+                recv(ws)
+            assert recv(ws)["type"] == "audio"
+            engine.config.path.write_text(json.dumps({"audio_enabled": False}))
+            engine._config_mtime = -1
+            client.portal.call(engine.sync_monitors, [])
+            assert wait_until(lambda: audio.stops == 1)
+
+
+def test_capture_failure_never_takes_the_server_down(tmp_path, caplog):
+    audio = FakeAudio(fail=True)
+    app, _ = make_app(tmp_path, audio)
+    with caplog.at_level(logging.ERROR, logger="afterglow.server"):
+        with TestClient(app) as client:
+            with client.websocket_connect("/ws") as ws:
+                for _ in range(5):
+                    recv(ws)
+                assert wait_until(lambda: app.state.audio.failed)
+            with client.websocket_connect("/ws") as ws:  # still serving, no retry storm
+                assert [recv(ws)["type"] for _ in range(5)][0] == "track"
+            assert client.get("/shared/client.js").status_code == 200
+    assert audio.starts == 1
+    assert len([r for r in caplog.records if "audio capture failed" in r.getMessage()]) == 1
+
+
+def test_audio_module_is_loaded_off_the_event_loop(monkeypatch):
+    import sys
+    import types
+
+    from afterglow import audio, server
+
+    assert asyncio.run(server.load_audio_stream()) is audio.audio_stream
+
+    class SlowModule(types.ModuleType):  # an import that never finishes in time
+        def __getattr__(self, name):
+            time.sleep(1.0)
+            raise AttributeError(name)
+
+    monkeypatch.setitem(sys.modules, "afterglow.audio", SlowModule("afterglow.audio"))
+
+    async def go():
+        t0 = time.monotonic()
+        ticks = 0
+
+        async def ticker():  # the loop keeps running meanwhile
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.01)
+                ticks += 1
+
+        tick_task = asyncio.create_task(ticker())
+        try:
+            await server.load_audio_stream(timeout_s=0.3)
+        except server.AudioUnavailable as e:
+            assert "took over" in str(e)
+        else:
+            raise AssertionError("expected AudioUnavailable")
+        finally:
+            tick_task.cancel()
+        assert time.monotonic() - t0 < 1.5 and ticks >= 10
+
+    asyncio.run(go())
+
+
+PROBE_CHILD = r"""
+import sys, threading, time
+from afterglow.server import stdin_read_pending
+if sys.argv[1] == "reader":
+    def read():
+        try:
+            while sys.stdin.buffer.read(4096):
+                pass
+        except Exception:
+            pass
+    threading.Thread(target=read, daemon=True).start()
+    time.sleep(0.3)
+print(stdin_read_pending(0.5), flush=True)
+"""
+
+
+def test_stdin_probe_detects_a_blocked_reader_on_a_stdin_pipe():
+    import os
+    import subprocess
+    import sys
+
+    import pytest
+
+    if os.name != "nt":
+        pytest.skip("Windows only")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    results = {}
+    for mode in ("reader", "none"):
+        p = subprocess.Popen([sys.executable, "-c", PROBE_CHILD, mode], cwd=root,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        line = p.stdout.readline().decode().strip()  # stdin stays open meanwhile
+        p.stdin.close()
+        p.wait(10)
+        p.stdout.close()
+        p.stderr.close()
+        results[mode] = line
+    assert results == {"reader": "True", "none": "False"}
+
+
+def test_audio_is_skipped_when_stdin_is_being_read(monkeypatch):
+    from afterglow import server
+
+    monkeypatch.setattr(server, "stdin_read_pending", lambda timeout_s=0: True)
+
+    async def go():
+        try:
+            await server.load_audio_stream()
+        except server.AudioUnavailable as e:
+            assert "backend_guard" in str(e)
+        else:
+            raise AssertionError("expected AudioUnavailable")
+
+    asyncio.run(go())
+
+
+def test_audio_that_cannot_load_is_skipped_and_the_server_keeps_going(tmp_path, monkeypatch, caplog):
+    from afterglow import server
+
+    async def never(timeout_s=0):
+        raise server.AudioUnavailable("loading the audio module took too long")
+
+    monkeypatch.setattr(server, "load_audio_stream", never)
+    app, _ = make_app(tmp_path, None)
+    with caplog.at_level(logging.ERROR, logger="afterglow.server"):
+        with TestClient(app) as client:
+            for _ in range(2):
+                with client.websocket_connect("/ws") as ws:
+                    assert [recv(ws)["type"] for _ in range(5)][-1] == "monitors"
+                    assert wait_until(lambda: app.state.audio.failed)
+    assert len([r for r in caplog.records if "audio unavailable" in r.getMessage()]) == 1
+
+
+class FakeWS:
+    def __init__(self, slow=False):
+        self.slow = slow
+        self.got = []
+        self.release = asyncio.Event()
+
+    async def send_text(self, text):
+        if self.slow:
+            await self.release.wait()
+        self.got.append(json.loads(text))
+
+
+def test_slow_client_drops_audio_frames_and_does_not_stall_others():
+    async def go():
+        hub = Hub()
+        fast, slow = FakeWS(), FakeWS(slow=True)
+        hub.add(fast)
+        hub.add(slow)
+        for i in range(10):
+            hub.send_stream(audio_msg(i / 10, False))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+        assert len(fast.got) == 10  # the fast client got everything
+        assert slow.got == []  # the slow one is stuck on frame 0...
+        slow.release.set()
+        await asyncio.sleep(0.01)
+        assert [m["level"] for m in slow.got] == [0.0]  # ...and nothing queued behind it
+        hub.send_stream(audio_msg(0.5, True))
+        await asyncio.sleep(0.01)
+        assert slow.got[-1]["level"] == 0.5 and fast.got[-1]["level"] == 0.5
+
+    asyncio.run(go())
+
+
+def test_broadcast_drops_a_client_that_stopped_reading(monkeypatch):
+    from afterglow import server
+
+    monkeypatch.setattr(server, "SEND_TIMEOUT_S", 0.1)
+
+    class Stuck(FakeWS):
+        closed = False
+
+        async def close(self, code=1000):
+            self.closed = True
+
+    async def go():
+        hub = Hub()
+        fast, stuck = FakeWS(), Stuck(slow=True)
+        hub.add(fast)
+        hub.add(stuck)
+        t0 = time.monotonic()
+        await hub.broadcast({"v": 1, "type": "settings"})
+        assert time.monotonic() - t0 < 1.0
+        assert fast.got and stuck not in hub.clients
+        await asyncio.sleep(0.01)
+        assert stuck.closed
+        await hub.broadcast({"v": 1, "type": "track"})  # no longer waits on it
+        assert len(fast.got) == 2
+
+    asyncio.run(go())
+
+
+def test_failed_stream_send_removes_client():
+    class Broken:
+        async def send_text(self, text):
+            raise RuntimeError("closed")
+
+    async def go():
+        hub = Hub()
+        changes = []
+        hub.on_clients_changed(lambda: changes.append(len(hub.clients)))
+        hub.add(Broken())
+        hub.send_stream(audio_msg(0.1, False))
+        await asyncio.sleep(0.01)
+        assert hub.clients == {} and changes == [1, 0]
+
+    asyncio.run(go())

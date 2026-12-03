@@ -225,7 +225,31 @@ def test_message_shapes():
                   "position_ms": 1234, "sampled_at_ms": 99}
     ly = P.lyrics_msg(P.Lyrics("abc", "synced", [P.LyricLine(0, 500, "hi")]))
     assert ly["lines"] == [{"start_ms": 0, "end_ms": 500, "text": "hi"}] and ly["plain"] is None
-    assert P.settings_msg(5) == {"v": 1, "type": "settings", "lyrics_offset_ms": 5}
+    assert P.settings_msg(5) == {"v": 1, "type": "settings", "lyrics_offset_ms": 5,
+                                 "reduced_motion": False}
+    assert P.settings_msg(5, True)["reduced_motion"] is True
+    assert P.audio_msg(0.12345, 1) == {"v": 1, "type": "audio", "level": 0.123, "beat": True}
+
+
+def test_views_in_cycle_order():
+    assert P.VIEWS == ("kinetic", "bubbles", "constellation", "ribbon", "neon", "album_art", "off")
+
+
+def test_new_views_survive_config_normalize(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"monitors": {"a": {"view": "ribbon"}, "b": {"view": "neon"}}}))
+    cfg = Config(path)
+    assert cfg.data["monitors"]["a"]["view"] == "ribbon"
+    assert cfg.data["monitors"]["b"]["view"] == "neon"
+
+
+def test_reduced_motion_and_audio_enabled_defaults(tmp_path):
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert cfg.reduced_motion is False and cfg.audio_enabled is True
+    path.write_text(json.dumps({"reduced_motion": True, "audio_enabled": False}))
+    cfg.reload()
+    assert cfg.reduced_motion is True and cfg.audio_enabled is False
 
 
 # -- server ------------------------------------------------------------------
@@ -303,6 +327,55 @@ def test_resume_noticed_before_report_is_refined():
     c.update(paused_report, t_pause, True, t_resume + 250)  # status flips first
     c.update(paused_report, t_resume, True, t_resume + 300)  # then the resume report
     assert abs(c.position(t_resume + 2000) - (true_at_pause + 2000)) < 120
+
+
+def _resume_late(late_ms, phase, seek_at=None, seek_ms=0, reports=8):
+    """Pause, resume; the player's audio really restarts `late_ms` after its
+    resume report. Optionally a real seek of `seek_ms` at report `seek_at`.
+    Returns [(reason, how far the estimate moved)] for each report after the resume."""
+    true_offset = 37_000 + phase - 1_000_000
+    c, t = _converged_clock(true_offset)
+    t_pause = t + 600
+    true_at_pause = t_pause + true_offset
+    paused_report = true_at_pause // 1000 * 1000
+    c.update(paused_report, t_pause, False, t_pause + 40)
+    t_resume = t_pause + 10_000
+    assert c.update(paused_report, t_resume, True, t_resume + 40).reason == "play"
+    out = []
+    for i in range(1, reports + 1):
+        at = t_resume + i * 1025
+        true = true_at_pause + (at - t_resume - late_ms)
+        if seek_at is not None and i >= seek_at:
+            true += seek_ms
+        before = c.position(at + 40)
+        u = c.update(true // 1000 * 1000, at, True, at + 40)
+        out.append((u.reason, c.position(at + 40) - before))
+    return out
+
+
+def test_post_resume_recentre_is_adjust_not_seek(monkeypatch):
+    import afterglow.clock as clock_mod
+
+    for late, phase in ((700, 0), (900, 250), (500, 750), (-500, 0)):
+        moves = _resume_late(late, phase)
+        big = [(r, m) for r, m in moves if abs(m) > 400]
+        assert big, (late, phase, moves)  # the clock does re-centre by > 400 ms...
+        assert all(r == "adjust" for r, _ in big), (late, phase, moves)  # ...labelled adjust
+        assert "seek" not in [r for r, _ in moves]
+    # Only the label changed: the same moves, which used to be called seeks.
+    labelled = _resume_late(700, 0)
+    monkeypatch.setattr(clock_mod, "POST_RESUME_MS", -1)
+    unlabelled = _resume_late(700, 0)
+    assert [m for _, m in labelled] == [m for _, m in unlabelled]
+    old_labels = [r for r, m in unlabelled if abs(m) > 400]
+    assert old_labels and set(old_labels) == {"seek"}
+
+
+def test_real_seek_after_resume_is_still_seek():
+    for seek_ms in (10_000, -10_000, 3_000):
+        moves = _resume_late(700, 0, seek_at=3, seek_ms=seek_ms)
+        assert moves[2][0] == "seek", (seek_ms, moves)
+        assert abs(moves[2][1] - seek_ms) < 1500
 
 
 def test_exact_player_whole_second_not_rounded():

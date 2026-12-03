@@ -1,8 +1,8 @@
 """System audio level and beat detection from WASAPI loopback.
 
 Produces ``{"v": 1, "type": "audio", "level": 0..1, "beat": bool}`` at about
-30 Hz (README: "Reserved for step 7: audio"). Standalone: not wired into the
-server or engine yet.
+30 Hz (README: "audio"). The server (``server.AudioPump``) runs
+``audio_stream()`` while at least one client is connected.
 
 Layout:
 - ``LevelMeter`` / ``BeatDetector`` / ``Analyzer``: pure signal analysis on
@@ -38,7 +38,7 @@ from typing import Any, AsyncIterator, Protocol
 
 import numpy as np
 
-from afterglow.protocol import PROTOCOL_VERSION
+from afterglow.protocol import audio_msg
 
 log = logging.getLogger(__name__)
 
@@ -193,10 +193,6 @@ class Analyzer:
         mono = to_mono(samples)
         dt = mono.size / self.sample_rate
         return self.level.process(mono, dt), self.beat.process(mono)
-
-
-def audio_msg(level: float, beat: bool) -> dict[str, Any]:
-    return {"v": PROTOCOL_VERSION, "type": "audio", "level": round(float(level), 3), "beat": bool(beat)}
 
 
 # -- capture -----------------------------------------------------------------

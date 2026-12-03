@@ -313,6 +313,26 @@ def test_cache_hit_skips_network(tmp_path):
     assert second.to_dict() == first.to_dict()
 
 
+def test_refresh_skips_cache_read_but_never_overwrites_a_find_with_not_found(tmp_path):
+    def fetch(fake, refresh):
+        async def go():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+                return await fetch_lyrics("Paper Lanterns", "Made Up Band", "Imaginary", 215000,
+                                          cache_dir=tmp_path, client=client, refresh=refresh)
+        return asyncio.run(go())
+
+    plain = FakeLrclib(get=record(syncedLyrics=None))
+    assert fetch(plain, False).status == STATUS_PLAIN
+    nothing = FakeLrclib(get=None, search=[])
+    assert fetch(nothing, True).status == STATUS_NOT_FOUND  # asked LRCLIB again
+    assert nothing.requests
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert fetch(offline, False).status == STATUS_PLAIN  # the plain find is still cached
+    synced = FakeLrclib(get=record())
+    assert fetch(synced, True).status == STATUS_SYNCED
+    assert fetch(offline, False).status == STATUS_SYNCED  # a better find replaces it
+
+
 def test_cache_key_is_normalized_and_ignores_title_noise(tmp_path):
     run_fetch(FakeLrclib(get=record()), tmp_path)
     offline = FakeLrclib(fail=httpx.ConnectError("offline"))

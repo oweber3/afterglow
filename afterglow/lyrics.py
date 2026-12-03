@@ -332,12 +332,15 @@ async def _lookup_one_title(client: httpx.AsyncClient, title: str, artist: str,
 async def fetch_lyrics(title: str, artist: str, album: str = "",
                        duration_ms: int | None = None, *,
                        cache_dir: Path | str | None = None,
-                       client: httpx.AsyncClient | None = None) -> LyricsResult:
+                       client: httpx.AsyncClient | None = None,
+                       refresh: bool = False) -> LyricsResult:
     """Look up lyrics for a song. Never raises for network or data problems.
 
     ``cache_dir`` overrides the cache location (default
     ``%LOCALAPPDATA%\\Afterglow\\cache\\lyrics``). ``client`` lets callers (and
-    tests) supply their own ``httpx.AsyncClient``.
+    tests) supply their own ``httpx.AsyncClient``. ``refresh`` skips reading
+    the cache (the result is still saved), e.g. to retry once the player has
+    corrected a placeholder duration.
     """
     title = (title or "").strip()
     artist = (artist or "").strip()
@@ -349,7 +352,7 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     directory = Path(cache_dir) if cache_dir is not None else default_cache_dir()
     key = cache_key(title, artist)
     now = time.time()
-    cached = _cache_read(directory, key, now)
+    cached = None if refresh else _cache_read(directory, key, now)
     if cached is not None:
         return cached
 
@@ -385,6 +388,6 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     if result:
         _cache_write(directory, key, result, now)
         return result
-    if not had_error:
+    if not had_error and not refresh:  # a retry never overwrites an earlier find
         _cache_write(directory, key, _NOT_FOUND, now)
     return LyricsResult(STATUS_NOT_FOUND)
