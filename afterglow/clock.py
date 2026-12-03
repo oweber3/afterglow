@@ -50,7 +50,13 @@ line is "adjust" (including the start or end of a slew). In the first seconds
 after a resume a big re-centre whose report lies within POST_RESUME_ADJUST_MS
 of our estimate is labelled "adjust": the clock settling, not a seek. So is
 a small step back right after a seek (SEEK_REREPORT_MS): the player
-re-reporting where the seek really landed.
+re-reporting where the seek really landed, and the step back when a track's
+audio turns out to have started late (LATE_START_MS).
+
+Scrubs (whole-second stale players). A report under BURST_GAP_MS after the
+previous one and far off the estimate (or the third such report in a row) is a drag of the progress bar: the line is
+held as it is until the burst ends, then stepped once to the burst's last
+report, read as fresh (minus SCRUB_RESTART_MS while the audio restarts).
 """
 
 from __future__ import annotations
@@ -128,6 +134,24 @@ OLD_TIMELINE_MS = 1500  # how close to the old timeline counts as "fits"
 # be a late or early timer report (stale) or an event's own report (fresh),
 # so both readings are allowed for it.
 CADENCE_MS = (900, 1150)
+# Late track start (Apple Music for Windows, measured on 4 starts): normally
+# "0 s" is reported twice (the start report, then the first timer report
+# ~1.2 s later); when the audio starts ~1 s late it is reported a third time,
+# ~2.2 s after the start. A "0 s" report at least LATE_START_MS after the
+# start report means song time 0 was near the previous (first timer) report:
+# measured 188 ms before it to 25 ms after it.
+LATE_START_MS = 1700
+LATE_START_LEAD_MS = 80
+# Scrubbing Apple Music's progress bar (Windows, 11 measured scrubs): while
+# dragging, reports come every 15-20 ms, mixing the dragged position and the
+# old one. The burst's last report carries the release position at its own
+# time, and the audio restarts from it about SCRUB_RESTART_MS later. Reports
+# closer than BURST_GAP_MS are a burst.
+BURST_GAP_MS = 300
+# Report bursts are normal in a track's first seconds (gapless starts, skips):
+# there only a far-off report in a burst counts as a scrub.
+SCRUB_RUN_AFTER_START_MS = 5000
+SCRUB_RESTART_MS = 200
 # Player ids known to report stale positions.
 STALE_PLAYERS = ("applemusic",)
 
@@ -188,6 +212,9 @@ class PositionClock:
         self._noticed_at = 0  # wall time we noticed a resume before its report
         # (playing, offset or paused position) of the track before the last reset
         self._old_timeline: tuple[bool, float] | None = None
+        self._late_watch: int | None = None  # time of a "0 s" start report, until the position moves
+        self._scrub: tuple[int, int] | None = None  # last (pos, at) of a scrub's burst, while in one
+        self._burst_run = 0  # playing reports in a row under BURST_GAP_MS apart
 
     # -- model -------------------------------------------------------------
     def quantum(self, pos_ms: int) -> int:
@@ -377,6 +404,9 @@ class PositionClock:
         self._event_window = None
         self._prior = None
         self._seeked_at = None
+        self._late_watch = None
+        self._scrub = None
+        self._burst_run = 0
         self.last_reason = ""
         if stale_title:
             # The title changed a moment before the position did: this is
@@ -402,6 +432,8 @@ class PositionClock:
             self._prev_at = at_ms
             self._prev_gap = None
             self._event = (pos_ms, at_ms)
+            if q and pos_ms == 0:
+                self._late_watch = at_ms
         else:
             self._paused_pos = pos_ms + q / 2
 
@@ -475,6 +507,9 @@ class PositionClock:
 
         # -- play / pause transitions ------------------------------------
         if playing != self.playing:
+            self._late_watch = None
+            self._scrub = None
+            self._burst_run = 0
             self._resumed_at = None if not playing else now_ms
             self._prev_at = None
             self._prev_gap = None
@@ -513,6 +548,29 @@ class PositionClock:
             self._restart_playing(start - t0 - RESUME_SLACK_MS, start - t0 + RESUME_SLACK_MS, now_ms)
             return result(True, "play")
 
+        if playing and self._scrub is not None:
+            if new_sample and at_ms - self._scrub[1] < BURST_GAP_MS:
+                # Still dragging: hold the line, ignore where the reports point.
+                self._scrub = sample
+                self._prev_at, self._prev_gap = at_ms, None
+                steered = self._steer(now_ms)
+                return result(steered, "adjust" if steered else "")
+            if new_sample or now_ms - self._scrub[1] >= BURST_GAP_MS:
+                end_at = self._scrub[1]
+                self._end_scrub(now_ms)
+                if new_sample:
+                    # The report after the release agrees with it (measured):
+                    # keep only its time, for reading the next report.
+                    self._prev_at, self._prev_gap = at_ms, at_ms - end_at
+                self._steer(now_ms)
+                here = self._raw_position(now_ms)
+                reason = "seek" if abs(here - predicted) > self.seek_report_ms else "adjust"
+                if reason == "seek":
+                    self._resumed_at = None
+                self.last_reason = reason
+                return ClockUpdate(True, reason, new_sample, int(round(here)), int(round(predicted)), 0,
+                                   self.rate())
+
         if not new_sample:
             steered = self._steer(now_ms)
             return result(steered, "adjust" if steered else "")
@@ -550,6 +608,40 @@ class PositionClock:
                 self._prev_gap = None
                 self._event = (pos_ms, at_ms)
                 return moved()
+
+        if self._late_watch is not None:
+            if pos_ms != 0 or at_ms - self._late_watch > START_GUARD_MS:
+                self._late_watch = None
+            elif at_ms - self._late_watch >= LATE_START_MS and self.stale_reports and q:
+                # Still "0 s" a second after it should have moved on: the
+                # audio started late, near the previous (timer) report.
+                t1 = self._prev_at
+                if t1 is None or t1 - self._late_watch < 700:
+                    t1 = at_ms - 1025
+                self._late_watch = None
+                self._restart_playing(-t1 - 500, -t1 + 1000, now_ms, prior=-t1 + LATE_START_LEAD_MS)
+                self._prev_gap = at_ms - t1
+                self._prev_at = at_ms
+                return moved("adjust")  # nothing is sung yet: settling, not a seek
+
+        # A scrub: a far-off report in a burst, or a third close report in a
+        # row (a drag that never strays far). Not just two close reports: a
+        # timer report right after a seek's own report is close to it in
+        # time. Not the run rule in a track's first seconds: bursts of
+        # reports there are normal (gapless starts).
+        far = (q > 0 and self.stale_reports and bool(self._windows)
+               and _gap(fresh, _overlap(self._windows)) >= JUMP_MS)
+        burst = self._prev_at is not None and 0 < at_ms - self._prev_at < BURST_GAP_MS
+        self._burst_run = self._burst_run + 1 if burst else 0
+        run = (self._burst_run >= 2 and q > 0 and self.stale_reports
+               and (self._started_at is None or now_ms - self._started_at >= SCRUB_RUN_AFTER_START_MS))
+        if burst and (far or run):
+            # A drag of the progress bar: hold until it ends (see _end_scrub).
+            self._late_watch = None
+            self._scrub = sample
+            self._prev_at, self._prev_gap = at_ms, None
+            steered = self._steer(now_ms)
+            return result(steered, "adjust" if steered else "")
 
         self._learn_staleness(pos_ms, at_ms, q, fresh, stale, now_ms)
         win = stale if self.stale_reports else fresh
@@ -627,6 +719,18 @@ class PositionClock:
         if lone_jump or abs(self._target - shown) >= step_at:
             self._jump_to(self._target, now_ms)
             self._seeked_at = now_ms
+
+    def _end_scrub(self, now_ms: int) -> None:
+        """The drag ended: its last report is the release position at its own
+        time; the audio restarts from it SCRUB_RESTART_MS later. Step there."""
+        pos, at = self._scrub
+        self._scrub = None
+        self._burst_run = 0
+        lo = pos - at - SCRUB_RESTART_MS
+        self._restart_playing(lo, lo + self.quantum(pos), now_ms, prior=lo)
+        self._prev_at, self._prev_gap = at, None
+        self._event = None
+        self._seeked_at = now_ms
 
     def _starting(self, now_ms: int) -> bool:
         """Within a track's first START_GUARD_MS, for a whole-second player
