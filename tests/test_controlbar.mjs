@@ -254,8 +254,8 @@ function setupEnv({ reducedMedia = false, initialCursorIdle = false } = {}) {
       for (const fn of [...(agListeners[ev] || [])]) fn(msg, ag);
     },
     control(action, positionMs) { controlsSent.push({ action, positionMs }); return true; },
-    positionMs() { return livePos; },
-    livePositionMs() { liveCalls++; return livePos; },
+    positionMs() { liveCalls++; return livePos; },
+    livePositionMs() { return livePos; },
     setLivePos(v) { livePos = v; },
     get liveCalls() { return liveCalls; },
     controlsSent,
@@ -345,7 +345,7 @@ test("afterglow:idle hides/shows, stops/starts rAF, and hover/drag keep bar visi
   assert.equal(root.classList.contains("ag-cb-visible"), true);
   const callsAtStart = s.ag.liveCalls;
 
-  // One rAF tick while visible calls livePositionMs once
+  // One rAF tick while visible calls positionMs once
   s.stepRaf();
   assert.equal(s.ag.liveCalls, callsAtStart + 1);
   assert.equal(s.rafCallbacks.size, 1);

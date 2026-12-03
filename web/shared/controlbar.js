@@ -458,7 +458,8 @@ export function mountControlBar(ag, options = {}) {
   function renderProgress(now = Date.now()) {
     const t = ag.track;
     const dur = t && typeof t.duration_ms === "number" && t.duration_ms > 0 ? t.duration_ms : 0;
-    const liveMs = typeof ag.livePositionMs === "function" ? ag.livePositionMs() : 0;
+    // the song position itself, not livePositionMs() (that one runs ahead for lyric timing)
+    const liveMs = typeof ag.positionMs === "function" ? ag.positionMs() : typeof ag.livePositionMs === "function" ? ag.livePositionMs() : 0;
     if (pendingSeek && !drag.active) {
       const rawPos = typeof ag.positionMs === "function" ? ag.positionMs() : liveMs;
       const age = now - pendingSeek.at;
