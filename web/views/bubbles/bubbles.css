@@ -1,6 +1,4 @@
-/* Nunito (SIL Open Font License, fonts/OFL.txt): rounded sans for the clock */
-@font-face { font-family: "Afterglow Rounded"; font-weight: 900; font-display: block; src: url("fonts/nunito-latin-900-normal.woff2") format("woff2"); }
-@font-face { font-family: "Afterglow Rounded"; font-weight: 600; font-display: block; src: url("fonts/nunito-latin-600-normal.woff2") format("woff2"); }
+@import url("../../shared/fonts.css");   /* the clock's font styles (bubbles_clock_font) */
 :root {
   --u: 1vmin;
   --clock: calc(var(--u) * 13);
@@ -39,27 +37,44 @@ html, body {
 .hpart.on { opacity: 1; }
 .hclock {
   flex-direction: column; gap: 0; justify-content: flex-start; padding-top: calc(var(--u) * 2.4);
-  font-family: "Afterglow Rounded", "Segoe UI Variable Display", system-ui, sans-serif;
+  font-family: var(--cf, "Afterglow Rounded"), "Segoe UI Variable Display", system-ui, sans-serif;
   --frost: color-mix(in srgb, var(--tc, #fff) 22%, #fff);
 }
+/* bubbles_clock_font styles (bubbles.js sets data-font on the clock); "rounded" is the default above */
+.hclock[data-font="system"] { --cf: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI";
+  --cf-time-w: 700; --cf-track: -.03em; }
+.hclock[data-font="clean"] { --cf: "Afterglow Clean"; --cf-time-w: 700; --cf-track: -.045em; }
+.hclock[data-font="thin"] { --cf: "Afterglow Clean"; --cf-time-w: 200; --cf-date-w: 500; --cf-track: -.03em; --cf-size: 1.05; }
+.hclock[data-font="serif"] { --cf: "Afterglow Serif"; --cf-time-w: 500; --cf-track: -.02em; --cf-size: 1.05; }
+.hclock[data-font="condensed"] { --cf: "Afterglow Condensed"; --cf-time-w: 700; --cf-track: -.01em; --cf-size: 1.04; }
 .cdate {
-  font-size: calc(var(--u) * 2.6); font-weight: 600; line-height: 1.2; letter-spacing: .01em;
+  font-size: calc(var(--u) * 2.6); font-weight: var(--cf-date-w, 600); line-height: 1.2; letter-spacing: .01em;
   color: var(--frost); opacity: .9;
   text-shadow: 0 0 calc(var(--u) * 1.5) rgba(0,0,0,.45);
 }
 .ctime {
-  font-size: var(--clock); font-weight: 900; line-height: .92; letter-spacing: -.035em;
+  font-size: calc(var(--clock) * var(--cf-size, 1)); font-weight: var(--cf-time-w, 900); line-height: .92;
+  letter-spacing: var(--cf-track, -.035em);
   font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1;
   color: var(--frost); opacity: .78;
   text-shadow: 0 0 calc(var(--u) * 3) rgba(0,0,0,.4), 0 0 calc(var(--u) * 5) color-mix(in srgb, var(--tc, #fff) 30%, transparent);
 }
 .csong {
   margin-top: calc(var(--u) * .9); max-width: 80vw; font-size: calc(var(--u) * 2.1); color: #aeaeb2; line-height: 1.2;
-  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .25s ease;
 }
 .csong.on { opacity: 1; }
 .reduced .hpart, .reduced .csong { transition-duration: .12s; }
+
+/* bubbles_song_font styles: the song header's title and artist, and the song line under the
+   clock (bubbles.js sets data-font on #hSong and #cSong); "system" is the default */
+.hsong .who, .csong { font-family: var(--sf, "Segoe UI Variable"), "Segoe UI", system-ui, sans-serif; }
+.hsong[data-font="system"], .csong[data-font="system"] { --sf: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable"; }
+.hsong[data-font="rounded"], .csong[data-font="rounded"] { --sf: "Afterglow Rounded"; --sf-title-w: 800; }
+.hsong[data-font="clean"], .csong[data-font="clean"] { --sf: "Afterglow Clean"; --sf-title-w: 650; --sf-track: -.01em; }
+.hsong[data-font="thin"], .csong[data-font="thin"] { --sf: "Afterglow Clean"; --sf-title-w: 300; }
+.hsong[data-font="serif"], .csong[data-font="serif"] { --sf: "Afterglow Serif"; --sf-title-w: 600; }
+.hsong[data-font="condensed"], .csong[data-font="condensed"] { --sf: "Afterglow Condensed"; --sf-title-w: 650; }
 
 /* album-art background (bg=art) */
 .bg { position: absolute; inset: 0; overflow: hidden; display: none; background: #000; }
@@ -73,7 +88,7 @@ html, body {
   background: #333 center / cover no-repeat; flex: none;
 }
 .who { min-width: 0; max-width: 70vw; }
-.title { font-size: calc(var(--u) * 3.4); font-weight: 650; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title { font-size: calc(var(--u) * 3.4); font-weight: var(--sf-title-w, 650); letter-spacing: var(--sf-track, normal); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .artist { font-size: calc(var(--u) * 2.5); color: #8e8e93; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* chat area */

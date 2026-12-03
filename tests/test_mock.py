@@ -498,6 +498,9 @@ def test_bubbles_options_logic_without_server():
     assert st.set_settings({"bubbles_header": "none", "bubbles_background": "white"}) == ["bubbles_background"]
     assert st.settings_msg()["bubbles_header"] == "none"
     assert st.settings_msg()["bubbles_background"] == "black"
+    assert (st.settings_msg()["bubbles_clock_font"], st.settings_msg()["bubbles_song_font"]) == ("rounded", "system")
+    assert st.set_settings({"bubbles_clock_font": "thin", "bubbles_song_font": "papyrus"}) == ["bubbles_song_font"]
+    assert (st.settings_msg()["bubbles_clock_font"], st.settings_msg()["bubbles_song_font"]) == ("thin", "system")
 
 
 def test_motion_field_and_video(mock):

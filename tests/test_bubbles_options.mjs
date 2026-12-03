@@ -26,10 +26,10 @@ test("the view has no on-screen controls", () => {
   assert.ok(!/<button|class="ui"|class="pill"/.test(html));
 });
 
-test("a click on the header steps song, clock, both, song; none comes back as song", () => {
+test("a click on the header steps song, clock, both, none, song", () => {
   assert.equal(nextHeader("song"), "clock");
   assert.equal(nextHeader("clock"), "both");
-  assert.equal(nextHeader("both"), "song");
+  assert.equal(nextHeader("both"), "none");
   assert.equal(nextHeader("none"), "song");
   assert.equal(nextHeader(undefined), "song");
 });
