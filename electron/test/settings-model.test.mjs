@@ -69,15 +69,29 @@ test("every settings key in the README is handled", () => {
     "accent_color", "all_monitors_enabled", "bubbles_background", "bubbles_clock_font", "bubbles_header",
     "bubbles_place_card", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
     "lyrics_text_scale", "motion_artwork", "reduced_motion",
-  ]);
+    "album_background", "cascade_background", "constellation_background", "kinetic_background",
+    "neon_background", "ribbon_background",
+  ].sort());
 });
 
-test("bubbles options: the four headers and two backgrounds only; saved like the others", async () => {
+test("view backgrounds: black, art or color for every view; Album defaults to colours", async () => {
+  const { DEFAULTS, BACKGROUND_VIEWS } = await import("../settings/renderer/model.mjs");
+  assert.deepEqual(BACKGROUND_VIEWS, ["kinetic", "constellation", "ribbon", "neon", "cascade", "album"]);
+  for (const view of BACKGROUND_VIEWS) {
+    const key = `${view}_background`;
+    assert.equal(DEFAULTS[key], view === "album" ? "color" : "black");
+    for (const b of ["black", "art", "color"]) assert.deepEqual(sanitizePatch({ [key]: b }).settings, { [key]: b });
+    for (const bad of ["Art", "white", "", null, 1, true]) assert.deepEqual(sanitizePatch({ [key]: bad }).rejected, [key]);
+  }
+  assert.deepEqual(sanitizePatch({ bubbles_background: "color" }).settings, { bubbles_background: "color" });
+});
+
+test("bubbles options: the four headers and three backgrounds only; saved like the others", async () => {
   const { DEFAULTS } = await import("../settings/renderer/model.mjs");
   assert.equal(DEFAULTS.bubbles_header, "song");
   assert.equal(DEFAULTS.bubbles_background, "black");
   for (const h of ["song", "clock", "both", "none"]) assert.deepEqual(sanitizePatch({ bubbles_header: h }).settings, { bubbles_header: h });
-  for (const b of ["black", "art"]) assert.deepEqual(sanitizePatch({ bubbles_background: b }).settings, { bubbles_background: b });
+  for (const b of ["black", "art", "color"]) assert.deepEqual(sanitizePatch({ bubbles_background: b }).settings, { bubbles_background: b });
   const r = sanitizePatch({ bubbles_header: "Song", bubbles_background: "white" });
   assert.equal(r.settings, null);
   assert.deepEqual(r.rejected.sort(), ["bubbles_background", "bubbles_header"]);

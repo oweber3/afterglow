@@ -336,3 +336,33 @@ def test_a_monitor_entry_that_is_not_an_object_is_dropped(tmp_path, bad):
     assert saved["monitors"]["good"] == {"view": "kinetic", "enabled": False}
     assert saved["monitors"]["bad"]["view"] == "kinetic"
     assert cfg.reload()["monitors"] == saved["monitors"]
+
+
+def test_view_backgrounds_defaults_validation_and_hand_edits(tmp_path):
+    from afterglow.config import BACKGROUNDS, VIEW_BACKGROUND_KEYS, validate_setting as v
+
+    assert BACKGROUNDS == ("black", "art", "color")
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    expected = {"kinetic_background": "black", "constellation_background": "black",
+                "ribbon_background": "black", "neon_background": "black",
+                "cascade_background": "black", "album_background": "color"}
+    assert {k: cfg.settings[k] for k in VIEW_BACKGROUND_KEYS} == expected
+    assert cfg.settings["bubbles_background"] == "black"
+    for key in VIEW_BACKGROUND_KEYS + ("bubbles_background",):
+        for value in BACKGROUNDS:
+            assert v(key, value) == (True, value)
+        for bad in ("Art", "colour", "", None, 1, True, ["art"]):
+            assert v(key, bad)[0] is False, (key, bad)
+    # set_settings: a bad value is rejected, the rest applies and is saved.
+    assert cfg.apply_settings({"neon_background": "art", "album_background": "black",
+                               "bubbles_background": "color", "kinetic_background": "white"}) == ["kinetic_background"]
+    saved = json.loads(path.read_text())
+    assert (saved["neon_background"], saved["album_background"], saved["bubbles_background"],
+            saved["kinetic_background"]) == ("art", "black", "color", "black")
+    # Hand edits: anything unknown falls back to the default.
+    path.write_text(json.dumps({"album_background": "sparkly", "ribbon_background": "color",
+                                "cascade_background": 3}))
+    cfg.reload()
+    assert (cfg.settings["album_background"], cfg.settings["ribbon_background"],
+            cfg.settings["cascade_background"]) == ("color", "color", "black")

@@ -61,3 +61,19 @@ test("palette: three colours, all bright enough for black, deterministic", () =>
   assert.ok(a !== b && b !== c && a !== c);
   assert.equal(paletteFromAccent("nope"), null);
 });
+
+test("backgroundMode: values, per-view defaults, invalid", async () => {
+  const { backgroundMode, backgroundDefault, BACKGROUNDS } = await import("../web/shared/prefs.js");
+  assert.deepEqual(BACKGROUNDS, ["black", "art", "color"]);
+  for (const view of ["kinetic", "constellation", "ribbon", "neon", "cascade", "bubbles"]) {
+    assert.equal(backgroundDefault(view), "black");
+    assert.equal(backgroundMode(undefined, view), "black");
+    assert.equal(backgroundMode({}, view), "black");
+    for (const v of BACKGROUNDS) assert.equal(backgroundMode({ [view + "_background"]: v }, view), v);
+    for (const bad of ["Art", "colour", "", null, 1, true]) assert.equal(backgroundMode({ [view + "_background"]: bad }, view), "black");
+  }
+  assert.equal(backgroundMode(undefined, "album"), "color");      // older backend: the new default
+  assert.equal(backgroundMode({ album_background: "x" }, "album"), "color");
+  assert.equal(backgroundMode({ album_background: "black" }, "album"), "black");
+  assert.equal(backgroundMode({ neon_background: "art" }, "album"), "color"); // another view's key
+});

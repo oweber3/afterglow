@@ -82,3 +82,12 @@ html, body {
 #card .w.brk { margin-right: 0; }
 #card .ca .w { --wc: var(--c2); }
 #card .w .lit { opacity: 0.9; }
+
+/* A chosen backdrop (album art or colours, web/shared/backdrop.js) shows through the wall:
+   the bricks and the vignette stay, the wall's own dark base goes. */
+html.ag-bd #wall {
+  background:
+    radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, 0.75) 100%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.022) 0 2px, rgba(0, 0, 0, 0) 2px 7vmin),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 2px, rgba(0, 0, 0, 0) 2px 14vmin);
+}

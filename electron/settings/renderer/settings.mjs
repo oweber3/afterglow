@@ -7,6 +7,7 @@ import {
   VIEW_CHOICES, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, diagramLayout, sortMonitors,
   viewLabel, formatOffset, percent, statusParts, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
   TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
+  BACKGROUND_VIEWS,
 } from "./model.mjs";
 
 const bridge = window.afterglowSettings;
@@ -162,7 +163,8 @@ function render() {
 
   // Bubbles view
   for (const [name, key] of [["bubbles-header", "bubbles_header"], ["bubbles-background", "bubbles_background"],
-    ["clock-font", "bubbles_clock_font"], ["song-font", "bubbles_song_font"]]) {
+    ["clock-font", "bubbles_clock_font"], ["song-font", "bubbles_song_font"],
+    ...BACKGROUND_VIEWS.map((v) => [`${v}-background`, `${v}_background`])]) {
     for (const r of document.querySelectorAll(`input[name="${name}"]`)) {
       r.checked = r.value === eff[key];
       r.disabled = !live;
@@ -344,7 +346,8 @@ $("bubbles-header").addEventListener("change", (e) => {
 $("bubbles-background").addEventListener("change", (e) => {
   if (e.target.name === "bubbles-background") send({ bubbles_background: e.target.value });
 });
-for (const [name, key] of [["clock-font", "bubbles_clock_font"], ["song-font", "bubbles_song_font"]]) {
+for (const [name, key] of [["clock-font", "bubbles_clock_font"], ["song-font", "bubbles_song_font"],
+  ...BACKGROUND_VIEWS.map((v) => [`${v}-background`, `${v}_background`])]) {
   $(name).addEventListener("change", (e) => {
     if (e.target.name === name) send({ [key]: e.target.value });
   });

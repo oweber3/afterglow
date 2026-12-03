@@ -85,6 +85,14 @@ DEFAULTS: dict[str, Any] = {
     # Font styles: the Bubbles view's clock and song header (see FONT_STYLES).
     "bubbles_clock_font": "rounded",
     "bubbles_song_font": "system",
+    # Background behind each view (BACKGROUNDS): black, the blurred album art, or soft album
+    # colours. The Album view defaults to album colours (its plain black looked bare).
+    "kinetic_background": "black",
+    "constellation_background": "black",
+    "ribbon_background": "black",
+    "neon_background": "black",
+    "cascade_background": "black",
+    "album_background": "color",
     "monitors": {},
 }
 
@@ -102,7 +110,9 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_sty
                  "glow_border_px", "glow_brightness", "glow_beat_sensitivity", "motion_artwork",
                  "bubbles_header", "bubbles_background",
                  "bubbles_place_card", "lyrics_text_scale", "accent_color",
-                 "bubbles_clock_font", "bubbles_song_font")
+                 "bubbles_clock_font", "bubbles_song_font") + (
+                 "kinetic_background", "constellation_background", "ribbon_background",
+                 "neon_background", "cascade_background", "album_background")
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
@@ -111,13 +121,18 @@ _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Font styles for bubbles_clock_font / bubbles_song_font: "system" is the OS font (SF Pro on a Mac, Segoe
 # on Windows); the others are fonts bundled with the views (web/shared/fonts).
 FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed")
+# View backgrounds: "black", "art" (the album art, blurred and darkened), "color" (soft album colours).
+BACKGROUNDS = ("black", "art", "color")
+VIEW_BACKGROUND_KEYS = ("kinetic_background", "constellation_background", "ribbon_background",
+                        "neon_background", "cascade_background", "album_background")
 # Keys with a fixed set of values.
 CHOICES: dict[str, tuple[str, ...]] = {
     "glow_style": GLOW_STYLES,
     "bubbles_header": ("song", "clock", "both", "none"),
-    "bubbles_background": ("black", "art"),
+    "bubbles_background": BACKGROUNDS,
     "bubbles_clock_font": FONT_STYLES,
     "bubbles_song_font": FONT_STYLES,
+    **{key: BACKGROUNDS for key in VIEW_BACKGROUND_KEYS},
 }
 
 
@@ -217,7 +232,8 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     out["motion_artwork"] = out["motion_artwork"] is True
     for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:
         out[key] = _lenient_glow(key, out[key])
-    for key in ("bubbles_header", "bubbles_background", "bubbles_clock_font", "bubbles_song_font"):  # anything else: the default
+    for key in ("bubbles_header", "bubbles_background", "bubbles_clock_font", "bubbles_song_font",
+                *VIEW_BACKGROUND_KEYS):  # anything else: the default
         if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
             out[key] = DEFAULTS[key]
     if not isinstance(out["bubbles_place_card"], bool):
