@@ -28,8 +28,13 @@ function progressOf(start, end, pos) {
 }
 
 // Tunable estimate of how long a word is actually sung.
-export const MS_PER_WORD = 140;
-export const MS_PER_LETTER = 55;
+export const MS_PER_WORD = 105;
+export const MS_PER_LETTER = 42;
+
+// Visual lead: every word after the first starts this much earlier (at most
+// 40% of the previous word's duration), since views animate a word in over
+// 150-250 ms and an exactly-on-time start reads as late.
+export const WORD_LEAD_MS = 70;
 
 function letterCount(word) {
   return (word.match(LETTER) || []).length;
@@ -61,13 +66,20 @@ export function wordTimings(line, opts) {
     const lastShare = (estimate * weights[last]) / total;
     sung = Math.min(span, estimate + Math.min(0.5 * lastShare, 0.15 * estimate));
   }
+  const lead = opts && Number.isFinite(opts.leadMs) ? Math.max(0, opts.leadMs) : WORD_LEAD_MS;
+  // bounds[i] = unshifted start of word i; bounds[n] = end of the last word.
+  const bounds = [];
   let acc = 0;
-  return words.map((text, i) => {
-    const start = line.start_ms + (base * acc) / total;
+  for (let i = 0; i <= last; i++) {
+    bounds.push(line.start_ms + (base * acc) / total);
     acc += weights[i];
-    const end = i === last ? line.start_ms + sung : line.start_ms + (base * acc) / total;
-    return { text, start_ms: start, end_ms: end };
-  });
+  }
+  bounds.push(line.start_ms + sung);
+  const shifted = bounds.slice();
+  for (let i = 1; i <= last; i++) {
+    shifted[i] = bounds[i] - Math.min(lead, 0.4 * (bounds[i] - bounds[i - 1]));
+  }
+  return words.map((text, i) => ({ text, start_ms: shifted[i], end_ms: shifted[i + 1] }));
 }
 
 // Index of the latest line with start_ms <= posMs, or -1 before the first
