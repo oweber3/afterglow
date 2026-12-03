@@ -307,12 +307,16 @@ class Score:
     start_back: int = 0
     errors: list[float] = field(default_factory=list)
     follow: list[float] = field(default_factory=list)
+    stalls: int = 0
+    bursts: int = 0
 
     def add(self, other: "Score") -> None:
         self.steps += other.steps
         self.start_back += other.start_back
         self.errors += other.errors
         self.follow += other.follow
+        self.stalls += other.stalls
+        self.bursts += other.bursts
 
     def cols(self) -> list[str]:
         back = sum(1 for s in self.steps if s < -BACK_STEP_MS)
@@ -321,6 +325,7 @@ class Score:
         e = sorted(abs(x) for x in self.errors) or [0]
         bias = statistics.mean(self.errors) if self.errors else 0
         out = [f"{back:4d}", f"{fwd:4d}", f"{largest:+6.0f}", f"{self.start_back:4d}",
+               f"{self.stalls:4d}", f"{self.bursts:4d}",
                f"{statistics.mean(e):5.0f}", f"{e[int(len(e) * .95)]:5.0f}", f"{e[-1]:6.0f}", f"{bias:+6.0f}"]
         if self.follow:
             f = sorted(self.follow)
@@ -328,7 +333,49 @@ class Score:
         return out
 
 
-HEADER = ["back", "fwd", "largest", "start<5s back", "err mean", "p95", "worst", "bias"]
+HEADER = ["back", "fwd", "largest", "start<5s back", "stalls", "bursts", "err mean", "p95", "worst", "bias"]
+GUARD_MS = 1500  # the view-side guard freezes on a backward move smaller than this
+SPEED_SPAN_MS = 150
+
+
+def guarded_speed_events(msgs: list[Message], use_rate: bool, skip: Callable[[float], bool]) -> tuple[int, int]:
+    """What a guarded view shows (it freezes on a backward move under 1.5 s
+    until the clock catches up): count stalls and catch-up bursts, i.e.
+    stretches of more than 150 ms where its position advances at under 0.5x
+    or over 1.5x, during normal playback."""
+    stalls = bursts = 0
+    k = 0
+    shown = None
+    track = None
+    hist: list[tuple[float, float]] = []
+    state = ""  # "", "stall", "burst"
+    t = msgs[0].t
+    while t < msgs[-1].t:
+        while k + 1 < len(msgs) and msgs[k + 1].t <= t:
+            k += 1
+        m = msgs[k]
+        if not m.playing or m.tid != track or skip(t):
+            shown, track, hist, state = None, m.tid, [], ""
+            t += 25
+            continue
+        p = view_position(m, t, use_rate)
+        if shown is not None and p < shown and shown - p < GUARD_MS:
+            p = shown
+        shown = p
+        hist.append((t, p))
+        while hist and hist[0][0] < t - SPEED_SPAN_MS:
+            hist.pop(0)
+        if t - hist[0][0] >= SPEED_SPAN_MS - 25:
+            speed = (p - hist[0][1]) / (t - hist[0][0])
+            now_state = "stall" if speed < 0.5 else "burst" if speed > 1.5 else ""
+            if now_state and now_state != state:
+                if now_state == "stall":
+                    stalls += 1
+                else:
+                    bursts += 1
+            state = now_state
+        t += 25
+    return stalls, bursts
 
 
 def score(msgs: list[Message], truth: Truth, use_rate: bool, seeks: list[Seek] = ()) -> Score:
@@ -362,6 +409,12 @@ def score(msgs: list[Message], truth: Truth, use_rate: bool, seeks: list[Seek] =
     # Errors on a 20 ms grid, skipping 1.5 s around play/pause/track changes
     # (250 ms polling is inherently behind there) and 6 s after a user seek.
     events = [b.t for a, b in zip(msgs, msgs[1:]) if a.playing != b.playing or a.tid != b.tid]
+
+    def skip(t: float) -> bool:
+        return (any(abs(e - t) < 1500 for e in events)
+                or any(sk.tid and -100 <= t - sk.t < 4000 for sk in seeks))
+
+    sc.stalls, sc.bursts = guarded_speed_events(msgs, use_rate, skip)
     k = 0
     t = msgs[0].t
     ev = 0

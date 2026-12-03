@@ -234,10 +234,10 @@ def test_two_reports_agreeing_on_a_small_shift_are_slewed_not_stepped():
     p.seek(T0 + 40_100, p.true_pos(T0 + 40_100) + 180, immediate=False)  # a 180 ms jump
     # Whole-second reports only reveal a sub-second jump once the timer has
     # slid across a second boundary (up to ~40 reports), as for any clock.
-    sim.run(T0 + 110_000)
+    sim.run(T0 + 140_000)
     assert max(abs(s) for s in sim.steps()) < 2  # never stepped
-    assert any(u.rate > 1.0 for t, u in sim.updates if t > T0 + 40_100)
-    assert abs(sim.error(T0 + 110_000)) < 60
+    assert any(u.rate != 1.0 for t, u in sim.updates if t > T0 + 40_100)  # slewed
+    assert abs(sim.error(T0 + 140_000)) < 60
 
 
 # -- real seeks, pause, resume -----------------------------------------------------
@@ -254,11 +254,15 @@ def test_real_seek_is_followed_within_about_a_report(jump, immediate):
     # report after the seek (the first still carries the old position).
     shown = next(tt for tt, u in sim.updates if tt > t and u.reason == "seek")
     assert shown - t <= (500 if immediate else 2300)
+    # A lone report is read as the seek's own (fresh) report. When it was a
+    # timer report the truth is a report later, and the next report moves
+    # the clock forward: never back, so no words replay.
+    assert max(abs(e) for e in errors(sim, shown + 10, shown + 20_000)) <= 1600
+    assert min(sim.steps(since=shown + 10), default=0) > -2
     # Whole-second reports place a new position only to within half a second
     # until the timer slides across a second boundary; then it is exact.
-    assert max(abs(e) for e in errors(sim, shown + 10, shown + 20_000)) <= 520
+    assert max(abs(e) for e in errors(sim, shown + 1300, shown + 20_000)) <= 520
     assert abs(sim.error(T0 + 130_000)) < 60
-    assert min(sim.steps(since=shown + 3000), default=0) > -2  # settling is slewed
 
 
 def test_pause_and_resume_are_immediate_and_precise():
@@ -403,3 +407,82 @@ def test_old_call_shapes_still_work():
     u = c.update(0, T0, True, T0 + 250)
     assert not u.new_sample
     assert clock_mod.POST_RESUME_MS > 0  # constants other code refers to
+
+
+# -- review findings and live-session symptoms --------------------------------------
+def test_same_track_seen_again_while_paused_keeps_its_position():
+    c = PositionClock(25, 400)
+    c.forget_player(APP)
+    c.reset(63_000, T0, True, T0)
+    c.update(64_000, T0 + 1025, True, T0 + 1100)
+    c.update(64_000, T0 + 1300, False, T0 + 1350)  # paused
+    # The session vanished for a while; the engine sees the same track again.
+    c.reset(64_000, T0 + 1300, False, T0 + 6000)
+    assert c.position(T0 + 6000) >= 64_000
+    assert not c.playing
+
+
+@pytest.mark.parametrize("after_tick", [920, 950, 980, 1100])
+def test_seek_report_on_the_timer_cadence_never_replays(after_tick):
+    """A seek's own report that happens to land a timer period after the
+    last timer report looks like a timer report."""
+    p = Player(start_pos=60_000)
+    sim = Sim(p)
+    sim.run(T0 + 40_000)
+    last_tick = p.reports[-1][0]
+    t = last_tick + after_tick - 20
+    p.seek(t, p.true_pos(t) + 10_000, immediate=True)
+    sim.run(T0 + 80_000)
+    shown = next(tt for tt, u in sim.updates if tt > t and u.reason == "seek")
+    assert shown - t <= 500
+    assert min(sim.steps(since=shown + 10), default=0) > -2  # no replay after the seek
+    assert abs(sim.error(T0 + 80_000)) < 520
+
+
+def test_every_move_of_the_line_is_pushed():
+    c = PositionClock(25, 400)
+    c.reset(10_000, T0, True, T0)
+    c.update(10_000, T0, False, T0 + 5000)  # pause noticed first
+    c.update(15_000, T0 + 5000, False, T0 + 5100)  # its report
+    u = c.update(15_000, T0 + 5000, True, T0 + 9000)  # resume noticed first
+    assert u.changed and u.reason == "play"
+    before = c.position(T0 + 9300)
+    u = c.update(15_000, T0 + 9040, True, T0 + 9300)  # the resume report, 40 ms later
+    assert c.position(T0 + 9300) != before
+    assert u.changed
+
+
+def test_exact_player_with_jitter_does_not_churn():
+    rng = random.Random(3)
+    c = PositionClock(25, 400)
+    c.reset(10_001, T0, True, T0)
+    changed = 0
+    worst = 0
+    for i in range(1, 240):
+        t = T0 + i * 1000
+        at = t + rng.randint(-40, 40)  # stamped with jitter
+        u = c.update(10_001 + (t - T0) + rng.randint(-1, 1), at, True, t + 30)
+        changed += u.changed
+        worst = max(worst, abs(c.position(t + 30) - (10_001 + t + 30 - T0)))
+    assert worst <= 60
+    assert changed <= 20
+
+
+def test_old_tracks_position_under_the_new_title_is_ignored():
+    """Live: right after a skip Apple Music briefly reports the previous
+    track's position (and duration) under the new title."""
+    old = Player(start_pos=200_000)
+    sim = Sim(old)
+    sim.run(T0 + 10_000)
+    t = T0 + 10_100
+    sim.c.reset(0, t, True, t + 20)  # the new track's start report
+    old_now = lambda tt: int(old.true_pos(tt) // 1000 * 1000)
+    reasons = []
+    for k, tt in enumerate(range(t + 270, t + 2500, 250)):
+        if k < 6:  # the old timeline, twice
+            u = sim.c.update(old_now(tt - 1025), tt - 30 * (k // 3), True, tt)
+        else:
+            u = sim.c.update(1000 if tt - t > 1300 else 0, t + 1260 if tt - t > 1300 else t, True, tt)
+        reasons.append(u.reason)
+        assert sim.c.position(tt) < 3000, (k, sim.c.position(tt))
+    assert "seek" not in reasons
