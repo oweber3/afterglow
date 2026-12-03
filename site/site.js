@@ -54,6 +54,22 @@
     document.querySelector(".picker").addEventListener("focusin", stop);
   }
 
+  // The menu button on narrow screens.
+  var menu = document.querySelector(".menu");
+  var toggle = menu && menu.querySelector(".menu-toggle");
+  if (toggle) {
+    function setOpen(open) {
+      menu.classList.toggle("open", open);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.textContent = open ? "Close" : "Menu";
+    }
+    toggle.addEventListener("click", function () { setOpen(!menu.classList.contains("open")); });
+    menu.addEventListener("click", function (e) { if (e.target.closest("a")) setOpen(false); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && menu.classList.contains("open")) { setOpen(false); toggle.focus(); }
+    });
+  }
+
   // Put the visitor's platform first.
   var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
   var os = p.indexOf("win") !== -1 ? "windows" : p.indexOf("mac") !== -1 ? "mac" : null;

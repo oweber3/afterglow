@@ -12,8 +12,19 @@
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="bar">
-    <a class="wordmark" href="#main">afterglow</a>
-    <a class="bar-link" href="#download">Download</a>
+    <div class="bar-inner">
+      <a class="wordmark" href="#main">afterglow</a>
+      <nav class="menu" aria-label="Sections">
+        <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="menu-links">Menu</button>
+        <ul id="menu-links">
+          <li><a href="#views">Views</a></li>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#privacy">Privacy</a></li>
+          <li><a href="#faq">FAQ</a></li>
+          <li><a class="menu-cta" href="#download">Download</a></li>
+        </ul>
+      </nav>
+    </div>
   </header>
 
   <main id="main">
@@ -22,7 +33,7 @@
       <p class="sub">Afterglow follows Apple Music and fills your monitors with the words as they're sung. Pick a different look for each screen. Free for Windows&nbsp;11, Mac coming&nbsp;soon.</p>
     </section>
 
-    <section class="views" aria-labelledby="views-title">
+    <section class="views" id="views" aria-labelledby="views-title">
       <h2 id="views-title" class="visually-hidden">The seven views</h2>
 
       <div class="stage" id="stage" data-view="kinetic">
@@ -72,7 +83,7 @@
       <p class="note">Real screenshots, using the app's made-up test songs.</p>
     </section>
 
-    <section class="details" aria-labelledby="details-title">
+    <section class="details" id="features" aria-labelledby="details-title">
       <h2 id="details-title">What else it does</h2>
       <dl class="rows">
         <div><dt>Word timing</dt><dd>When a song has word-level timing, each word lands as it's sung. Otherwise Afterglow follows it line by line.</dd></div>
