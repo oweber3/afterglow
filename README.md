@@ -82,7 +82,7 @@ cd electron; npm test
 Three more suites open real Chromium windows and need a quiet machine (each has its own `npm install`, see its README):
 
 - **Visual tests** (`tests/visual`): screenshots of every view at 2560x1440 and 1080x1920 against saved baselines, plus status, reconnect, console-error and frame-rate checks. See [tests/visual/README.md](tests/visual/README.md).
-- **Latency test** (`tests/latency`): how long after a word's true start each lyric view shows it, and the delay from a mock control to the view. Headed only. See [tests/latency/README.md](tests/latency/README.md).
+- **Latency test** (`tests/latency`): how long after a word's (or a line's) true start each lyric view shows it, for word-synced and line-synced lyrics, and the delay from a mock control to the view. Headed only. See [tests/latency/README.md](tests/latency/README.md).
 - **Performance measurements** (`tests/perf`): CPU, memory and frame rate per view, of the app and of the backend, written to JSON so runs can be compared. Headed only. See [tests/perf/README.md](tests/perf/README.md).
 
 ### Measuring timing drift
@@ -143,7 +143,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | Key | Meaning |
 |---|---|
 | `host`, `port` | Where the server listens. Keep `127.0.0.1` unless you want other devices on your network to reach it. `--host` / `--port` on the command line override these. |
-| `lyrics_offset_ms` | Lyrics timing offset, from −10000 to 10000. Positive shows lyrics earlier. Set with `[` / `]` (50 ms steps) in a view that has keyboard focus, and saved here. |
+| `lyrics_offset_ms` | Lyrics timing offset, from −10000 to 10000. Positive shows lyrics earlier. A fine adjustment on top of the built-in lead (see [Lyric timing end to end](#lyric-timing-end-to-end)): 0 is right for most setups. Set with `[` / `]` (50 ms steps) in a view that has keyboard focus, and saved here. |
 | `all_monitors_enabled` | Master on/off for every monitor. |
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
@@ -307,7 +307,7 @@ Sent once per song (and again when its status changes, e.g. `loading` → `synce
 - `words` (added, per line): real word timing, when known. `text` is trimmed; `end_ms` is the next word's start, and the last word's is the line's `sung_end_ms`. The words may be split differently from splitting `text` on spaces (punctuation, hyphens): index words by their position in `words`. Lines without word timing (and gap lines) have no `words` key; a song can mix both.
 - `sung_end_ms` (added, per line): when the line is actually finished being sung, which can be well before `end_ms`. Present on word-synced lyrics, even on a line whose words were unusable.
 - Word timing: `web/shared/timing.js` uses `words` when present (exact times, plus a 40 ms visual lead). Otherwise it estimates: a line's time is split across its words, weighted by word length, over `[start_ms, sung_end_ms]` when `sung_end_ms` is present.
-- For lyric timing use `pos + lyrics_offset_ms` (see `settings`).
+- For lyric timing use `pos + 80 + lyrics_offset_ms` while `status` is `synced`: 80 ms is the built-in lead (`LYRICS_LEAD_MS` in `web/shared/client.js`, which does this in `livePositionMs()`; see [Lyric timing end to end](#lyric-timing-end-to-end)).
 
 Where lyrics come from: providers are tried in order (AMLL TTML DB, then LRCLIB) and a word-synced result beats a line-synced one; the chain stops at the first word-synced result. From AMLL the words come from the TTML file's syllable timing (syllables with no space between them are joined into one word; translation, romanisation and background-vocal layers are ignored). Within LRCLIB the preference is: per-word timing (the record's `lyricsfile`) > enhanced LRC (`syncedLyrics` with `<mm:ss.xx>` word tags) > line timing (`syncedLyrics`) > plain text. Every candidate must match the song: title and artist close enough and, when the player reports a duration, within ±2 s of it. A word-synced file has no gap lines, so the backend adds one (text `""`) where the singing pauses for 4 s or more, starting 1 s after the sung end. Word data that fails checks (words out of order, outside the line, or not adding up to the line's text) is dropped for that line only.
 
@@ -323,7 +323,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "lyrics_text_scale": 1.0, "accent_color": "album" }
 ```
 
-- `lyrics_offset_ms`: shared lyrics offset (see `config.json`).
+- `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
 - `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
 - `glow_enabled`, `glow_style` (`orbit` | `pulse`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
 - `bubbles_header` (`song` | `clock` | `both` | `none`), `bubbles_background` (`black` | `art`) (added): the Bubbles view's options, same meaning as in `config.json`; set from the settings window.
@@ -461,9 +461,25 @@ The server listens on `127.0.0.1` only by default. WebSocket connections from we
 
 **How the backend estimates the position.** Each report narrows the true position to a 1-second window; the clock keeps the recent windows that agree and aims at the middle of their overlap (at a track start: the start). One disagreeing report is ignored unless it is 200 ms or more off (a seek, followed at once). Two agreeing reports showing a small shift are slewed. The position sent to views is a continuous line, `position_ms` at `sampled_at_ms` moving at `rate`; corrections change `rate` by up to ±10% instead of jumping. There is no backward correction in a track's first 5 s, and none within the 25 ms noise band. For 3 s after a track change, reports on the old track's timeline are ignored, and a duration equal to the old track's is not used (nor the lyrics looked up with it) unless it is still reported after those 3 s. Apple Music is recognised by its app id, so its reports are read as stale from the first one; players that report exact positions are taken as they are.
 
-**Limits.** After a seek, the new position is known only to within ±0.5 s until the reports slide across a second boundary (up to about 40 s), and a seek under about 0.5 s may not show for that long. The clock follows the music leaving the PC: Bluetooth headphones add their own delay, which `lyrics_offset_ms` corrects (negative = later).
+**Limits.** After a seek, the new position is known only to within ±0.5 s until the reports slide across a second boundary (up to about 40 s), and a seek under about 0.5 s may not show for that long. The clock follows the music leaving the PC: Bluetooth headphones add their own delay (often 150-250 ms), which `lyrics_offset_ms` corrects (negative = later).
 
-**Tools.** `tools.record_smtc --audio` records reports plus the audio level (to `%LOCALAPPDATA%\Afterglow\recordings`; contains song titles, don't commit). `tools.replay_samples <files> --describe --seeks 10` replays them through the old and new clock and prints steps, stalls/bursts, error and seek-follow times.
+**Seek re-reports.** Apple Music on the Mac (streamed songs) reports a seek's position at once, then 0.4-0.7 s later re-reports it 0.4-0.6 s earlier. A step back of at most 750 ms within 1.5 s of a seek is taken as part of it: the clock follows it but labels it `adjust`, so views hold the lyrics for that moment instead of jumping back.
+
+### Lyric timing end to end
+
+How late a lyric shows after it is heard, by part (positive = late), measured December 2026:
+
+| Part | Delay | How it was measured |
+|---|---|---|
+| Backend clock vs the audio leaving the PC | about 0 to +35 ms (Windows); on the Mac the view runs 6-31 ms ahead of Music's own position | `tools.replay_samples --describe` on recordings with audio; the Mac session's live probe |
+| Audio leaving the PC to the ear | about −10 to −30 ms with wired speakers or headphones (the music is heard after the clock's moment); Bluetooth −150 to −250 ms | not measured here (needs a microphone); typical figures |
+| Screen | about +25 to +40 ms at 60 Hz, +8 to +12 ms at 240 Hz | typical figures for a browser frame to reach the screen |
+| The view itself | words inside a line −26 to +19 ms; the start of a new line +44 to +76 ms (neon +8), the same for both lyric sources | `tests/latency` (`npm test`), mock feed |
+| The lyric file | LRCLIB vs AMLL: −30 ms on average (LRCLIB slightly earlier), but ±100 ms from song to song | `tools.lyric_source_offsets` |
+
+So without a correction a new line showed about 90 ms after it was heard on a typical 60 Hz screen with wired audio, and the words inside a line about 30 ms after. People notice lyrics that come late (from about 45 ms) much sooner than lyrics that come early (from about 125 ms), so the views add a built-in lead of **80 ms** to the lyric position (`LYRICS_LEAD_MS`, `web/shared/client.js`): line starts land near 0, words 40-75 ms ahead. One value for every view and both sources: the sources differ by less than the song-to-song spread, and the views' differences are their own entrance animations. `lyrics_offset_ms` stays a fine adjustment on top (Bluetooth: about −200).
+
+**Tools.** `tools.record_smtc --audio` records reports plus the audio level (to `%LOCALAPPDATA%\Afterglow\recordings`; contains song titles, don't commit). `tools.replay_samples <files> --describe --seeks 10` replays them through the old and new clock and prints steps, stalls/bursts, error and seek-follow times. `tools.lyric_source_offsets --songs 400` compares LRCLIB's line times with AMLL's on a sample of the public AMLL database (numbers only, nothing saved, needs the network). `tests/latency` (`npm test`) measures each view's own delay, for word-synced and line-synced lyrics.
 
 ## Project layout
 
@@ -495,7 +511,7 @@ electron/             desktop app (see electron/README.md)
   audio/              macOS system audio capture for the backend (hidden window, Electron loopback)
 mock/                 mock feed with made-up songs (see mock/README.md)
 packaging/            Windows installer build and test (see packaging/README.md)
-tools/                measure_drift.py, replay_samples.py, build_places.py, lyrics_coverage.py, probe_controls.py, record_smtc.py
+tools/                measure_drift.py, replay_samples.py, build_places.py, lyrics_coverage.py, probe_controls.py, record_smtc.py, lyric_source_offsets.py
 tests/                Python (pytest) and JavaScript (node --test) tests
   visual/             screenshot tests of every view (Playwright)
   latency/            lyric display delay tests
