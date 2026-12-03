@@ -42,11 +42,13 @@ jobs:
         run: python -m pytest -q
 
   javascript:
-    # macOS: the Mac packaging tests check the executable bit and LF line
-    # endings, which a Windows checkout does not keep.
-    name: JavaScript and Electron tests
-    runs-on: macos-latest
+    name: JavaScript and Electron tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v6
@@ -62,9 +64,11 @@ jobs:
             requirements.txt
             requirements-dev.txt
       - name: Python environment (the Electron backend tests start the real backend from .venv)
+        shell: bash
         run: |
           python -m venv .venv
-          .venv/bin/python -m pip install -r requirements-dev.txt
+          if [ -x .venv/bin/python ]; then py=.venv/bin/python; else py=.venv/Scripts/python; fi
+          "$py" -m pip install -r requirements-dev.txt
       - name: Browser and shared module tests
         run: node --test "tests/*.mjs"
       - name: Install Electron dependencies

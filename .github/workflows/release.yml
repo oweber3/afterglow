@@ -6,7 +6,9 @@
 #                 commits: nothing else runs.
 #   3. build      the Windows installer and the Mac .dmg, stamped with that version
 #   4. publish    only once both builds exist: semantic-release tags the commit,
-#                 writes the notes and creates the GitHub release with both files
+#                 writes the notes and creates the GitHub release with both files,
+#                 named Afterglow-Setup.exe and Afterglow-Mac.dmg (the site links
+#                 to those names)
 #
 # Nothing is committed back: the version lives in the tag; the builds stamp it
 # into electron/package.json on GitHub's machine only.
@@ -139,7 +141,14 @@ jobs:
           path: release-files
           merge-multiple: true
       - name: Files to publish
-        run: ls -l release-files
+        # The site's download buttons link to releases/latest/download/<name>,
+        # so every release carries the same two names, without the version.
+        run: |
+          mv "release-files/Afterglow-Setup-$VERSION.exe" release-files/Afterglow-Setup.exe
+          mv "release-files/Afterglow-$VERSION-arm64.dmg" release-files/Afterglow-Mac.dmg
+          ls -l release-files
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
       - name: Publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
