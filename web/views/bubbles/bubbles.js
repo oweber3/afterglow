@@ -26,7 +26,6 @@ if (STILL) document.documentElement.classList.add("still");
 const mq = matchMedia("(prefers-reduced-motion: reduce)");
 const reduced = () => ag.settings.reduced_motion === true || mq.matches || qs.get("motion") === "reduced";
 const ANIM_MS = 1000;   // after this many ms into a line, everything is settled
-const WORD_MS = 280;    // one word's fade-in
 const FADE_MS = 120;    // reduced-motion fade
 const POP_RATE = 1.15;  // spring time scale: the pop settles in about 350 ms
 const REDUCED_CSS = () => document.documentElement.classList.toggle("reduced", reduced());
@@ -203,7 +202,7 @@ function drawStack(S, P, pos, lines, now, rd) {
   const el = S.t == null ? Infinity : pos - S.t;
   const LS = layoutOf(S.wanted);
   const LP = P === S ? LS : layoutOf(P.wanted);
-  const sm = rd ? 1 : spring(el);          // slide spring
+  const sm = rd ? 1 : spring(el, 300, 17);          // slide spring
   const sf = rd ? clamp01(el / FADE_MS) : clamp01(sm);
 
   const draw = new Map(); // key -> {y, op, sc}
@@ -233,7 +232,7 @@ function drawStack(S, P, pos, lines, now, rd) {
     draw.set(w.key, {
       y: a.y,
       op: a.op * clamp01(e / (rd ? FADE_MS : 130)),
-      sc: rd ? 1 : 0.3 + 0.7 * spring(e * POP_RATE),
+      sc: rd ? 1 : 0.3 + 0.7 * spring(e * POP_RATE, 320, 15),
     });
   }
 
@@ -252,32 +251,44 @@ function drawStack(S, P, pos, lines, now, rd) {
   }
 }
 
-function wordOpacity(it, i, pos, rd) {
-  if (rd) return clamp01((pos - it.start) / FADE_MS);
-  const x = clamp01((pos - it.wt[i].start_ms) / WORD_MS);
-  return 1 - (1 - x) * (1 - x) * (1 - x);
+// Per-word pop: a bouncy spring (stiffness 260, damping 11) on scale 0.55 -> ~1.14 -> 1,
+// a small hop, and the blur clearing. The word being sung stays 4% bigger and fully white.
+const WORD_K = 260, WORD_C = 11, SUNG_OP = 0.92, DIM_OP = 0.28;
+function wordStyle(it, i, pos, rd) {
+  if (rd) return [clamp01((pos - it.start) / FADE_MS), "", ""];
+  const w = it.wt[i];
+  const e = pos - w.start_ms;
+  if (e <= 0) return [DIM_OP, "", ""];
+  const s = spring(e, WORD_K, WORD_C);
+  const settle = clamp01((pos - w.end_ms) / 160);        // 0 while being sung, 1 once passed
+  const emph = e < 1 ? 0 : 1 - settle;
+  const sc = 1 - 0.45 * (1 - s) + 0.04 * emph * clamp01(e / 120);
+  const hop = unit * 0.9 * (1 - s);                      // starts below, hops above, settles
+  const o = DIM_OP + (1 - DIM_OP) * clamp01(e / 90);
+  const op = o - (1 - SUNG_OP) * settle * (o > 0.99 ? 1 : 0);
+  const bl = unit * 0.32 * (1 - clamp01(e / 200));
+  const tf = `translate3d(0,${hop.toFixed(2)}px,0) scale(${sc.toFixed(3)})`;
+  return [op, tf, bl > 0.05 ? `blur(${bl.toFixed(2)}px)` : ""];
 }
 
 function drawWords(it, pos, rd) {
   if (it.lastW === "done" && pos > it.end) return;
   const w = it.wordEls;
-  const os = [];
+  const st = [];
   let sig = "";
-  let allDone = true;
   for (let i = 0; i < w.length; i++) {
-    const o = wordOpacity(it, i, pos, rd);
-    os.push(o);
-    if (o < 1) allDone = false;
-    sig += ((o * 40) | 0) + ",";
+    const v = wordStyle(it, i, pos, rd);
+    st.push(v);
+    sig += v[0].toFixed(3) + v[1] + v[2] + "|";
   }
-  if (allDone && pos > it.end) sig = "done";
+  const last = it.wt[it.wt.length - 1];
+  if (pos > (rd ? it.start + FADE_MS : last.end_ms + 200) && pos > it.end) sig = "done";
   if (sig === it.lastW) return;
   it.lastW = sig;
-  const blurPx = unit * 0.32;
   for (let i = 0; i < w.length; i++) {
-    const o = os[i];
-    w[i].style.opacity = o;
-    w[i].style.filter = rd || o >= 0.98 ? "" : `blur(${((1 - o) * blurPx).toFixed(2)}px)`;
+    w[i].style.opacity = st[i][0];
+    w[i].style.transform = st[i][1];
+    w[i].style.filter = st[i][2];
   }
 }
 
