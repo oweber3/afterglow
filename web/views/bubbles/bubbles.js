@@ -3,18 +3,20 @@ import { AfterglowClient } from "../../shared/client.js";
 import { currentLine, wordTimings } from "../../shared/timing.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
 import { spring, clamp01 } from "./spring.js";
+import * as M from "./motion.js";
+import { createBackground } from "./background.js";
 
 autoHideCursor();
 
 const portrait = () => innerHeight > innerWidth;
 const maxVisible = () => (portrait() ? 7 : 4);   // bubbles on screen, newest included
-const DOTS_LEAD_MS = 3000;      // dots before the first line only if it is further away than this
+const DOTS_LEAD_MS = 3000;      // intro dots only if the first line is further away than this
 const RANK_OPACITY = [1, 0.72, 0.46, 0.22];
 
 const $ = (id) => document.getElementById(id);
+const body = document.body;
 const stack = $("stack");
 const caption = $("caption");
-const head = $("head");
 const toast = $("toast");
 
 const ag = new AfterglowClient();
@@ -25,24 +27,127 @@ const STILL = qs.has("still") && qs.get("still") !== "0";
 if (STILL) document.documentElement.classList.add("still");
 const mq = matchMedia("(prefers-reduced-motion: reduce)");
 const reduced = () => ag.settings.reduced_motion === true || mq.matches || qs.get("motion") === "reduced";
-const ANIM_MS = 1000;   // after this many ms into a line, everything is settled
-const FADE_MS = 120;    // reduced-motion fade
-const POP_RATE = 1.15;  // spring time scale: the pop settles in about 350 ms
+const FADE_MS = M.FADE_MS;
 const REDUCED_CSS = () => document.documentElement.classList.toggle("reduced", reduced());
 
-// ---- header -----------------------------------------------------------------
-let shownTrackId = null;
+// ---- per-monitor options (header, background) ----------------------------------
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode etc. */ } },
+};
+const monitorKey = () => {   // same key as the album view's Lyrics pill
+  const m = qs.get("monitor");
+  if (m) return m;
+  const s = window.screen || {};
+  return `${s.availLeft ?? 0},${s.availTop ?? 0},${s.width}x${s.height}`;
+};
+// URL wins, then the choice stored on this monitor, then the feed's setting, then the default.
+function option(name, values, urlKey, settingsKey) {
+  const key = `afterglow.bubbles.${name}.${monitorKey()}`;
+  const fromUrl = values.includes(qs.get(urlKey)) ? qs.get(urlKey) : null;
+  let picked = null;
+  return {
+    get() {
+      if (picked) return picked;
+      if (fromUrl) return fromUrl;
+      const s = store.get(key);
+      if (values.includes(s)) return s;
+      const f = ag.settings && ag.settings[settingsKey];
+      return values.includes(f) ? f : values[0];
+    },
+    cycle() {
+      picked = values[(values.indexOf(this.get()) + 1) % values.length];
+      store.set(key, picked);
+      return picked;
+    },
+  };
+}
+const headerOpt = option("header", ["song", "clock", "both", "none"], "header", "bubbles_header");
+const bgOpt = option("background", ["black", "art"], "bg", "bubbles_background");
+const LABEL = { song: "Song", clock: "Clock", both: "Both", none: "None", black: "Black", art: "Album art" };
+
+function wirePill(el, opt, what) {
+  const show = () => {
+    const v = LABEL[opt.get()];
+    el.querySelector("span").textContent = `${what}: ${v}`;
+    el.title = `${what}: ${v} (click to change)`;
+    el.setAttribute("aria-label", `${what}: ${v}. Click to change.`);
+  };
+  el.addEventListener("click", (e) => { opt.cycle(); show(); e.currentTarget.blur(); });
+  return show;
+}
+const showHeadPill = wirePill($("pHead"), headerOpt, "Header");
+const showBgPill = wirePill($("pBg"), bgOpt, "Background");
+// the pills appear with the mouse and fade with the cursor after 2 s idle
+body.classList.add("ui-idle");
+addEventListener("mousemove", () => body.classList.remove("ui-idle"), { passive: true });
+addEventListener("afterglow:idle", (e) => body.classList.toggle("ui-idle", !!(e.detail && e.detail.idle)));
+
+// ---- header -------------------------------------------------------------------
+let shownTrackId = null, shownMode = "", clockKey = "";
+// Lock-screen clock: "Sun Nov 29" small on top, "12:16" large under it (no seconds, no
+// AM/PM; 12- or 24-hour as the system locale says).
+const STILL_TIME = new Date(2026, 10, 29, 10, 9);   // Sun Nov 29, 10:09
+const fmtTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const fmtDate = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
+export function clockText(d, ft = fmtTime, fd = fmtDate) {
+  const time = ft.formatToParts(d).filter((p) => p.type !== "dayPeriod").map((p) => p.value).join("").trim();
+  const date = fd.formatToParts(d).filter((p) => p.type !== "literal").map((p) => p.value.replace(/\.$/, "")).join(" ");
+  return { time, date };
+}
+function updateClock() {
+  const d = STILL ? STILL_TIME : new Date();
+  const k = STILL ? "still" : String(Math.floor(d.getTime() / 60000));
+  if (k === clockKey) return;
+  clockKey = k;
+  const c = clockText(d);
+  $("cTime").textContent = c.time;
+  $("cDate").textContent = c.date;
+}
 function updateHeader() {
   const t = ag.track;
-  const id = t ? t.id + "|" + (t.art_url || "") : null;
-  if (id === shownTrackId) return;
-  shownTrackId = id;
-  if (!t) { head.classList.add("hidden"); return; }
-  $("title").textContent = t.title || "";
-  $("artist").textContent = t.artist || "";
-  $("avatar").style.backgroundImage = t.art_url ? `url("${t.art_url}")` : "none";
-  head.classList.remove("hidden");
+  const mode = headerOpt.get();
+  const id = t ? t.id + "|" + (t.art_url || "") + "|" + t.title + "|" + t.artist : null;
+  if (id !== shownTrackId) {
+    shownTrackId = id;
+    if (t) {
+      $("title").textContent = t.title || "";
+      $("artist").textContent = t.artist || "";
+      $("avatar").style.backgroundImage = t.art_url ? `url("${t.art_url}")` : "none";
+      $("cSong").textContent = [t.title, t.artist].filter(Boolean).join(" · ");
+      $("head").style.setProperty("--tc", /^#[0-9a-f]{6}$/i.test(t.color || "") ? t.color : "#ffffff");
+    }
+    shownMode = "";
+  }
+  if (mode === "clock" || mode === "both") updateClock();
+  const k = mode + "|" + !!t;
+  if (k === shownMode) return;
+  shownMode = k;
+  $("hSong").classList.toggle("on", mode === "song" && !!t);
+  $("hClock").classList.toggle("on", mode === "clock" || mode === "both");
+  $("cSong").classList.toggle("on", mode === "both" && !!t);
+  showHeadPill();
 }
+
+// ---- background ---------------------------------------------------------------
+const background = createBackground($("bg"), { still: STILL });
+let bgShown = "";
+let beatT = -1e9;
+// lyric positions of recent beats and level jumps: they boost a ring, never start one
+const accents = [];
+let prevLevel = 0;
+ag.on("audio", () => {
+  const a = ag.audio;
+  if (!a) return;
+  const jump = (a.level || 0) - prevLevel > 0.18;
+  prevLevel = a.level || 0;
+  if (a.beat) beatT = performance.now();
+  if ((a.beat || jump) && ag.playback && ag.playback.playing) {
+    accents.push(ag.livePositionMs());
+    if (accents.length > 64) accents.shift();
+  }
+});
+const onAccent = (t) => accents.some((b) => Math.abs(b - t) <= 120);
 
 // ---- lyric metadata (cached per lines array) --------------------------------
 let metaFor = null;
@@ -61,27 +166,27 @@ function metaOf(lines) {
 
 // ---- state -> wanted items --------------------------------------------------
 // Pure function of the position. Returns {wanted: [{key, kind, idx, side}] newest first,
-// caption, current, t} where t is the lyric time of the last change to the stack.
+// caption, current}.
 function computeWanted(pos) {
   const t = ag.track;
-  if (!t) return { wanted: [], caption: "Nothing playing", t: null };
+  if (!t) return { wanted: [], caption: "Nothing playing", synced: false };
   const ly = ag.lyrics;
   if (!ly || ly.track_id !== t.id || ly.status === "loading") {
-    return { wanted: [{ key: "dots", kind: "dots", side: 0 }], caption: "", t: null };
+    return { wanted: [{ key: "dots", kind: "dots", side: 0 }], caption: "", synced: false };
   }
-  if (ly.status === "instrumental") return { wanted: [], caption: "Instrumental", t: null };
-  if (ly.status === "not_found") return { wanted: [], caption: "No lyrics found", t: null };
-  if (ly.status === "plain") return { wanted: [], caption: "These lyrics aren’t timed", t: null };
+  if (ly.status === "instrumental") return { wanted: [], caption: "Instrumental", synced: false };
+  if (ly.status === "not_found") return { wanted: [], caption: "No lyrics found", synced: false };
+  if (ly.status === "plain") return { wanted: [], caption: "These lyrics aren’t timed", synced: false };
   const lines = ag.syncedLines;
-  if (!lines.length) return { wanted: [], caption: "No lyrics found", t: null };
+  if (!lines.length) return { wanted: [], caption: "No lyrics found", synced: false };
 
   const m = metaOf(lines);
   const cl = currentLine(lines, pos);
   const wanted = [];
   let dotsSide = null;
-  if (cl.index < 0) {
+  if (cl.index < 0) {   // intro: dots from the start of the song when the first line is far off
     const first = m.real[0];
-    if (first !== undefined && lines[first].start_ms - pos > DOTS_LEAD_MS) dotsSide = m.side.get(first);
+    if (first !== undefined && pos >= 0 && lines[first].start_ms > DOTS_LEAD_MS) dotsSide = m.side.get(first);
   } else if (cl.gap && pos < cl.line.end_ms) {
     const next = m.real.find((i) => i > cl.index);
     if (next !== undefined) dotsSide = m.side.get(next);
@@ -94,9 +199,21 @@ function computeWanted(pos) {
     if (i > cl.index) continue;
     wanted.push({ key: "l" + i, kind: "line", idx: i, side: m.side.get(i) });
   }
-  let tc = null; // lyric time of the last change to what is shown
-  if (cl.index >= 0) tc = cl.gap && pos >= cl.line.end_ms ? cl.line.end_ms : cl.line.start_ms;
-  return { wanted, caption: "", current: cl.gap ? -1 : cl.index, t: tc };
+  return { wanted, caption: "", current: cl.gap ? -1 : cl.index, synced: true };
+}
+
+// Times at which the thread changes (a line or dots arrive), cached per lines array.
+let stepsFor = null, stepsKey = "", steps = [];
+function stepsOfLines(lines) {
+  const key = String(maxVisible());
+  if (stepsFor === lines && stepsKey === key) return steps;
+  stepsFor = lines; stepsKey = key;
+  const sig = (p) => computeWanted(p).wanted.map((w) => w.key).join();
+  const cand = [0, ...lines.map((l) => l.start_ms)].sort((a, b) => a - b);
+  const times = [];
+  for (const T of cand) if ((!times.length || times[times.length - 1] !== T) && sig(T) !== sig(T - 1)) times.push(T);
+  steps = M.stepsOf(times);
+  return steps;
 }
 
 // ---- items ------------------------------------------------------------------
@@ -125,13 +242,22 @@ export function wordGroups(text, timings) {
 }
 // </wordGroups>
 
+// a lighter tint of a colour, for the rings of gray bubbles
+function tint(hex, k) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return "#c8c8d0";
+  const n = parseInt(m[1], 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (255 - v) * k));
+  return `rgb(${c.join(",")})`;
+}
+
 function makeItem(w, lines) {
   const el = document.createElement("div");
   el.className = `item s${w.side}`;
   const item = {
-    key: w.key, kind: w.kind, idx: w.idx, el, h: 0, born: performance.now(),
-    bubEl: null, wordEls: [], wt: null, cardEl: null,
-    lastT: "", lastO: "", lastS: "", lastW: "", lastC: "",
+    key: w.key, kind: w.kind, idx: w.idx, el, h: 0, bw: 0, bh: 0, born: performance.now(),
+    bubEl: null, wordEls: [], wt: null, cardEl: null, rings: [], hl: null,
+    lastT: "", lastO: "", lastS: "", lastW: "", lastC: "", lastF: "", lastB: "", lastH: "",
   };
   if (w.kind === "dots") {
     const b = document.createElement("div");
@@ -161,6 +287,18 @@ function makeItem(w, lines) {
     }
     const b = document.createElement("div");
     b.className = "bubble";
+    const hl = document.createElement("b");
+    hl.className = "hl";
+    b.appendChild(hl);
+    item.hl = hl;
+    const ringColor = w.side ? "#d6ebff" : tint(ag.track && ag.track.color, 0.75);
+    for (let r = 0; r < 2; r++) {
+      const ring = document.createElement("b");
+      ring.className = "ring";
+      ring.style.setProperty("--rc", ringColor);
+      b.appendChild(ring);
+      item.rings.push({ el: ring, last: "", id: null });
+    }
     const wt = wordTimings(line);
     const groups = wordGroups(text, wt);
     groups.forEach((g, gi) => {
@@ -182,18 +320,33 @@ function makeItem(w, lines) {
     el.appendChild(b);
     item.bubEl = b;
     item.wt = wt;
+    item.real = Array.isArray(line.words) && line.words.length > 0;
+    item.ringFor = -1;
     item.start = line.start_ms;
     item.end = line.end_ms;
+    const last = wt[wt.length - 1];
+    item.sungEnd = Math.min(line.sung_end_ms || (last ? last.end_ms : line.end_ms), line.end_ms);
   }
   stack.appendChild(el);
-  item.h = el.offsetHeight;
-  measureWords(item);
+  measure(item);
   return item;
 }
 
+function measure(it) {
+  it.h = it.el.offsetHeight;
+  it.bw = it.bubEl.offsetWidth;
+  it.bh = it.bubEl.offsetHeight;
+  it.em = parseFloat(getComputedStyle(it.bubEl).fontSize) || unit * 4;
+  if (it.wordEls.length) {
+    it.ww = it.wordEls.map((x) => x.offsetWidth);
+    it.rows = it.wordEls.map((x) => x.offsetTop);
+  }
+  it.lastW = "";
+  for (const r of it.rings) r.last = "";
+}
 function measureAll() {
   unit = Math.min(innerWidth, innerHeight) / 100;
-  for (const it of items.values()) { it.h = it.el.offsetHeight; measureWords(it); it.lastW = ""; }
+  for (const it of items.values()) measure(it);
 }
 new ResizeObserver(measureAll).observe(stack);
 addEventListener("resize", measureAll);
@@ -208,103 +361,178 @@ function rankOpacity(rank, n) {
   return 1 - (0.78 * rank) / (n - 1); // newest 1 -> oldest 0.22
 }
 
-// Resting position (px up from the bottom, as a negative y) and opacity of each item
+// Resting layout of the items that fit: key -> {y (px, negative = up), op, rank, kind}
 function layoutOf(wanted) {
   const gap = unit * 1.2;
   const nMax = maxVisible();
   const H = stack.clientHeight;
   const out = new Map();
   let off = 0;
-  wanted.forEach((w, rank) => {
+  for (let rank = 0; rank < wanted.length; rank++) {
+    const w = wanted[rank];
     const it = items.get(w.key);
-    const top = off + it.h;
-    let op = rankOpacity(rank, nMax);
-    if (top > H) op = 0;
-    out.set(w.key, { y: -off, op });
-    off = top + gap;
-  });
+    if (off + it.h > H + 1) break;   // never into the header
+    const op = rankOpacity(rank, nMax);
+    // over album art, see-through bubbles lose their contrast: fade older ones less
+    out.set(w.key, { y: -off, op: bgShown === "art" ? 0.5 + 0.5 * op : op, rank, kind: w.kind });
+    off += it.h + gap;
+  }
   return out;
 }
 
 // ---- per-frame drawing (everything lyric-driven is a function of pos) -----------
-function drawStack(S, P, pos, lines, now, rd) {
-  const el = S.t == null ? Infinity : pos - S.t;
-  const LS = layoutOf(S.wanted);
-  const LP = P === S ? LS : layoutOf(P.wanted);
-  const sm = rd ? 1 : spring(el, 300, 17);          // slide spring
-  const sf = rd ? clamp01(el / FADE_MS) : clamp01(sm);
-
-  const draw = new Map(); // key -> {y, op, sc}
-  // present before and now: slide with the spring; leaving ones follow their newer neighbour
-  let lastD = 0;
-  for (const w of P.wanted) {
-    const b = LP.get(w.key), a = LS.get(w.key);
-    if (a) {
-      draw.set(w.key, { y: b.y + (a.y - b.y) * sm, op: b.op + (a.op - b.op) * sf, sc: 1 });
-      lastD = a.y - b.y;
-    } else {
-      const fade = clamp01(el / (w.kind === "dots" ? 140 : rd ? FADE_MS : 260));
-      draw.set(w.key, {
-        y: b.y + (rd ? 0 : lastD * sm),
-        op: b.op * (1 - fade),
-        sc: w.kind === "dots" && !rd ? 1 - 0.15 * fade : 1,
-        bl: w.kind === "dots" || rd ? 0 : unit * 0.4 * fade,
-      });
+function drawStack(S, pos, lines, now, rd) {
+  // the thread: base layout plus the springs of every change still settling
+  let tr;
+  const keep = new Set();
+  if (S.synced) {
+    const st = stepsOfLines(lines);
+    let K = -1;
+    while (K + 1 < st.length && st[K + 1].s <= pos) K++;
+    let j = K + 1;
+    while (j > 0 && pos - st[j - 1].s < M.SETTLE_MS) j--;
+    const baseW = j > 0 ? computeWanted(st[j - 1].T).wanted : (st.length ? computeWanted(st[0].T - 1).wanted : S.wanted);
+    const stepW = [];
+    for (let k = j; k <= K; k++) stepW.push(computeWanted(st[k].T).wanted);
+    ensure(baseW, lines);
+    for (const w of stepW) ensure(w, lines);
+    for (const w of baseW) keep.add(w.key);
+    for (const ws of stepW) for (const w of ws) keep.add(w.key);
+    const active = [];
+    for (let k = j; k <= K; k++) active.push({ T: st[k].T, s: st[k].s, L: layoutOf(stepW[k - j]) });
+    tr = M.blendStack(pos, layoutOf(baseW), active, rd);
+  } else {
+    // loading dots: no lyric time, they rise in by wall clock
+    ensure(S.wanted, lines);
+    tr = new Map();
+    for (const [k, v] of layoutOf(S.wanted)) {
+      keep.add(k);
+      tr.set(k, { y: v.y, op: v.op, enterT: null, wall: true, gone: false });
     }
-  }
-  // new this change: pop in from the tail corner
-  for (const w of S.wanted) {
-    if (draw.has(w.key)) continue;
-    const a = LS.get(w.key);
-    const it = items.get(w.key);
-    const e = S.t == null ? (STILL ? 1e9 : now - it.born) : el;
-    draw.set(w.key, {
-      y: a.y,
-      op: a.op * clamp01(e / (rd ? FADE_MS : 130)),
-      sc: rd ? 1 : 0.3 + 0.7 * spring(e * POP_RATE, 320, 15),
-    });
   }
 
   const activeKey = S.current >= 0 ? "l" + S.current : null;
   for (const [key, it] of items) {
-    const d = draw.get(key);
-    if (!d) { it.el.remove(); items.delete(key); continue; }
-    const t = `translate3d(0,${d.y.toFixed(1)}px,0)`;
-    if (t !== it.lastT) { it.el.style.transform = t; it.lastT = t; }
-    const o = d.op.toFixed(3);
+    const t = tr.get(key);
+    if (!t || (t.gone && pos - t.exitAt > (t.morph ? M.SETTLE_MS : (rd ? FADE_MS : M.EXIT_MS) + 20))) {
+      if (keep.has(key)) { hide(it); continue; }
+      it.el.remove(); items.delete(key); continue;
+    }
+    let y = t.y, op = t.op, sx = 1, sy = 1, blur = 0, cardE = Infinity;
+    if (t.wall || t.enterT != null) {
+      const e = t.wall ? (STILL ? 1e9 : now - it.born) : pos - t.enterT;
+      cardE = e;
+      if (t.morph && !t.gone) {        // grows out of the typing dots it replaces
+        const from = items.get(t.morph);
+        const m = M.morphOf(e, rd);
+        if (from) {
+          sx = from.bw / it.bw + (1 - from.bw / it.bw) * m.p;
+          sy = from.bh / it.h + (1 - from.bh / it.h) * m.p;
+        }
+        op *= m.op;
+      } else {
+        const en = M.enterOf(e, rd);
+        op *= en.op; sx = sy = en.sc;
+        y += en.rise * it.bh;
+        blur = en.blur * unit * 0.5;
+      }
+    }
+    if (t.gone) {
+      const e = pos - t.exitAt;
+      const to = t.morph && items.get(t.morph);
+      if (to) {                        // dots turning into the line
+        const m = M.morphOf(e, rd);
+        sx *= 1 + (to.bw / it.bw - 1) * m.p;
+        sy *= 1 + (to.h / it.bh - 1) * m.p;
+        op *= 1 - clamp01(e / (rd ? FADE_MS : 120));
+      } else {
+        const ex = M.exitOf(e, rd);
+        op *= ex.op; sx *= ex.sc; sy *= ex.sc;
+        blur += ex.blur * unit * 0.35;
+      }
+    }
+    const tf = `translate3d(0,${y.toFixed(1)}px,0)` + (sx !== 1 || sy !== 1 ? ` scale(${sx.toFixed(4)},${sy.toFixed(4)})` : "");
+    if (tf !== it.lastT) { it.el.style.transform = tf; it.lastT = tf; }
+    const o = Math.max(0, op).toFixed(3);
     if (o !== it.lastO) { it.el.style.opacity = o; it.lastO = o; }
-    let B = 0, T = 0;
-    if (key === activeKey && !rd) [B, T] = bubbleBump(it, pos); // only the active bubble bounces
-    const sc = d.sc * (1 + BUMP_SCALE * B);
-    const sx = sc * (1 + BUMP_SQUASH * B), sy = sc * (1 - BUMP_SQUASH * B);
-    const lift = -unit * BUMP_LIFT * B;
-    const tilt = BUMP_TILT * T;
-    const s = !B && d.sc === 1 ? "" : `translate3d(0,${lift.toFixed(2)}px,0) rotate(${tilt.toFixed(3)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
-    if (s !== it.lastS) { it.bubEl.style.transform = s; it.lastS = s; }
-    const br = B > 0.01 ? `brightness(${(1 + BUMP_BRIGHT * B).toFixed(3)})` : "";
-    if (br !== it.lastB) { it.bubEl.style.filter = br; it.lastB = br; }
-    const f = d.bl > 0.05 ? `blur(${d.bl.toFixed(1)}px)` : "";
+    const f = blur > 0.05 ? `blur(${blur.toFixed(1)}px)` : "";
     if (f !== it.lastF) { it.el.style.filter = f; it.lastF = f; }
-    if (it.kind === "line") { drawWords(it, pos, rd); drawCard(it, pos, rd); }
+    if (it.kind === "line") {
+      drawBubble(it, pos, key === activeKey && !rd, rd);
+      drawWords(it, pos, rd);
+      drawCard(it, cardE, rd);
+      drawRings(it, pos, rd);
+    }
   }
 }
 
-// Per-word pop: a bouncy spring (stiffness 260, damping 11) on scale 0.55 -> ~1.14 -> 1,
-// a small hop, and the blur clearing. The word being sung stays 4% bigger and fully white.
-const WORD_K = 260, WORD_C = 11, SUNG_OP = 0.92, DIM_OP = 0.28;
+function hide(it) {
+  if (it.lastO !== "0") { it.el.style.opacity = "0"; it.lastO = "0"; }
+}
+
+// Bubble: per-word jelly bump (active bubble only) and the "delivered" settle.
+function drawBubble(it, pos, active, rd) {
+  let B = 0, T = 0;
+  if (active) [B, T] = bubbleBump(it, pos);
+  const E = rd ? 0 : M.emphasisOf(pos, it.start, it.sungEnd);
+  const sc = (1 + BUMP_SCALE * B) * (1 + 0.018 * E);
+  const sx = sc * (1 + BUMP_SQUASH * B), sy = sc * (1 - BUMP_SQUASH * B);
+  const lift = -unit * BUMP_LIFT * B;
+  const tilt = BUMP_TILT * T;
+  const s = Math.abs(B) < 1e-4 && Math.abs(E) < 1e-3 ? "" : `translate3d(0,${lift.toFixed(2)}px,0) rotate(${tilt.toFixed(3)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
+  if (s !== it.lastS) { it.bubEl.style.transform = s; it.lastS = s; }
+  const br = B > 0.01 ? `brightness(${(1 + BUMP_BRIGHT * B).toFixed(3)})` : "";
+  if (br !== it.lastB) { it.bubEl.style.filter = br; it.lastB = br; }
+  const h = Math.max(0, E * 0.12).toFixed(3);
+  if (h !== it.lastH) { it.hl.style.opacity = h; it.lastH = h; }
+}
+
+// Ripple rings: each sung word sends a ring off the bubble's outline. Two ring elements;
+// d (vmin) is how far out it has gone: scale per axis keeps the gap equal on every side.
+function drawRings(it, pos, rd) {
+  const wt = it.wt;
+  if (rd || !wt.length || pos < it.start || pos > wt[wt.length - 1].start_ms + M.RING_MS + M.ECHO_MS) {
+    for (const r of it.rings) if (r.last !== "off") { r.el.style.opacity = "0"; r.last = "off"; }
+    return;
+  }
+  if (it.ringFor !== accents.length) {   // recompute when a new beat was heard
+    it.ringFor = accents.length;
+    it.ringEv = M.emphasisEvents(wt, it.real, onAccent);
+  }
+  const live = M.ringsAt(pos, wt, it.ringEv);
+  const bw0 = unit * 0.4;
+  it.rings.forEach((r, n) => {
+    const ring = live[n];
+    if (!ring) { if (r.last !== "off") { r.el.style.opacity = "0"; r.last = "off"; } return; }
+    const { d, op } = M.ringLook(ring.e, ring.s);
+    const W = it.bw + 2 * bw0, H = it.bh + 2 * bw0;
+    const px = d * unit;
+    const tf = `scale(${(1 + (2 * px) / W).toFixed(4)},${(1 + (2 * px) / H).toFixed(4)})`;
+    const sig = tf + op.toFixed(3);
+    if (sig === r.last) return;
+    r.last = sig;
+    r.el.style.transform = tf;
+    r.el.style.opacity = op.toFixed(3);
+  });
+}
+
+// Per-word arrival: the word starts raised (~0.35 em) and small, slightly blurred, drops
+// past the baseline and bounces back. The word being sung stays a little bigger; the
+// last word of the line lands bigger still.
+const SUNG_OP = 0.92, DIM_OP = 0.24;
 function wordState(it, i, pos) {
   const w = it.wt[i];
   const e = pos - w.start_ms;
   if (e <= 0) return { op: DIM_OP, sc: 1, hop: 0, bl: 0 };
-  const s = spring(e, WORD_K, WORD_C);
+  const a = M.wordArrive(e);
   const settle = clamp01((pos - w.end_ms) / 160);        // 0 while being sung, 1 once passed
-  const emph = e < 1 ? 0 : 1 - settle;
-  const o = DIM_OP + (1 - DIM_OP) * clamp01(e / 90);
+  const emph = (i === it.wt.length - 1 ? 0.09 : 0.04) * (1 - settle) * clamp01(e / 120);
+  const o = DIM_OP + (1 - DIM_OP) * a.op;
   return {
     op: o - (1 - SUNG_OP) * settle * (o > 0.99 ? 1 : 0),
-    sc: 1 - 0.45 * (1 - s) + 0.04 * emph * clamp01(e / 120),
-    hop: unit * 0.9 * (1 - s),                           // starts below, hops above, settles
-    bl: unit * 0.32 * (1 - clamp01(e / 200)),
+    sc: a.sc + emph,
+    hop: a.y * it.em,
+    bl: a.blur * it.em,
   };
 }
 
@@ -333,12 +561,6 @@ function bubbleBump(it, pos) {
     T += (i % 2 ? -1 : 1) * k;
   }
   return [Math.max(-0.8, Math.min(1.6, B)), Math.max(-1.6, Math.min(1.6, T))];
-}
-
-function measureWords(it) {
-  if (!it.wordEls.length) return;
-  it.ww = it.wordEls.map((x) => x.offsetWidth);
-  it.rows = it.wordEls.map((x) => x.offsetTop);
 }
 
 function drawWords(it, pos, rd) {
@@ -379,37 +601,44 @@ function drawWords(it, pos, rd) {
   }
 }
 
-function drawCard(it, pos, rd) {
+// Place card: enters with its bubble as one unit, slightly ahead of it.
+function drawCard(it, e, rd) {
   const c = it.cardEl;
   if (!c) return;
-  const e = pos - it.start;
-  let sig, op, tf = "none", fl = "";
-  if (e > 1500) { sig = "end"; op = 1; }
+  let sig, op, tf = "none";
+  const ec = e + 60;
+  if (ec > 1500) { sig = "end"; op = 1; }
   else if (rd) { op = clamp01(e / FADE_MS); sig = op.toFixed(2); }
   else {
-    const sp = spring(e, 220, 11); // soft bounce: lower damping
-    op = clamp01(e / 160);
-    const ty = -unit * 6 * (1 - sp), sc = 0.9 + 0.1 * sp, bl = unit * 0.3 * (1 - clamp01(e / 250));
-    tf = `translate3d(0,${ty.toFixed(1)}px,0) scale(${sc.toFixed(3)})`;
-    fl = bl > 0.05 ? `blur(${bl.toFixed(1)}px)` : "";
-    sig = op.toFixed(2) + tf + fl;
+    const sp = spring(ec, M.POP[0], M.POP[1]);
+    op = clamp01(ec / 120);
+    tf = `scale(${(0.9 + 0.1 * sp).toFixed(3)})`;
+    sig = op.toFixed(2) + tf;
   }
   if (sig === it.lastC) return;
   it.lastC = sig;
   c.style.opacity = op;
   c.style.transform = tf;
-  c.style.filter = fl;
 }
 
 // ---- main loop ----------------------------------------------------------------
 let capShown = "";
+let lastNow = 0;
 function frame(now) {
   requestAnimationFrame(frame);   // first, so one bad frame never stops the loop
+  const dt = lastNow ? Math.min(100, now - lastNow) : 16;
+  lastNow = now;
   updateHeader();
   REDUCED_CSS();
+  const rd = reduced();
+  const bgMode = bgOpt.get();
+  if (bgMode !== bgShown) { bgShown = bgMode; body.classList.toggle("bg-art", bgMode === "art"); showBgPill(); }
+  if (bgMode === "art") {
+    const playing = !!(ag.playback && ag.playback.playing);
+    background.frame(now, dt, ag.track, { playing, reduced: rd, level: ag.audio ? ag.audio.level || 0 : 0, beatAgo: now - beatT });
+  }
   const pos = ag.livePositionMs();
   const lines = ag.syncedLines;
-  const rd = reduced();
   const S = computeWanted(pos);
   if (S.caption !== capShown) {
     capShown = S.caption;
@@ -436,12 +665,7 @@ function frame(now) {
       return true;
     });
   }
-
-  // what the stack looked like just before the latest change (for the springs)
-  const P = S.t != null && pos - S.t < ANIM_MS ? computeWanted(S.t - 1) : S;
-  ensure(S.wanted, lines);
-  if (P !== S) ensure(P.wanted, lines);
-  drawStack(S, P, pos, lines, now, rd);
+  drawStack(S, pos, lines, now, rd);
 }
 
 // ---- offset keys ---------------------------------------------------------------

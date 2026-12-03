@@ -7,17 +7,29 @@
 <link rel="stylesheet" href="bubbles.css">
 </head>
 <body>
-<header id="head" class="head hidden">
-  <div id="avatar" class="avatar"></div>
-  <div class="who">
-    <div id="title" class="title"></div>
-    <div id="artist" class="artist"></div>
+<div id="bg" class="bg" aria-hidden="true"></div>
+<header id="head" class="head">
+  <div id="hSong" class="hpart hsong">
+    <div id="avatar" class="avatar"></div>
+    <div class="who">
+      <div id="title" class="title"></div>
+      <div id="artist" class="artist"></div>
+    </div>
+  </div>
+  <div id="hClock" class="hpart hclock">
+    <div id="cDate" class="cdate"></div>
+    <div id="cTime" class="ctime"></div>
+    <div id="cSong" class="csong"></div>
   </div>
 </header>
 <main id="chat" class="chat">
   <div id="stack" class="stack"></div>
   <div id="caption" class="caption"></div>
 </main>
+<div id="ui" class="ui">
+  <button type="button" class="pill" id="pHead"><span>Header: Song</span><i aria-hidden="true">▾</i></button>
+  <button type="button" class="pill" id="pBg"><span>Background: Black</span><i aria-hidden="true">▾</i></button>
+</div>
 <div id="toast" class="toast"></div>
 <script type="module" src="bubbles.js"></script>
 </body>

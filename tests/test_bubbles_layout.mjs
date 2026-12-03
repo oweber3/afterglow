@@ -1,0 +1,156 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as M from "../web/views/bubbles/motion.js";
+
+// layouts as the view builds them: key -> {y, op, rank, kind}; newest first, y up = negative
+const H = 100, GAP = 10;
+function layout(keys) {
+  const m = new Map();
+  keys.forEach((k, rank) => m.set(k, { y: -rank * (H + GAP), op: 1 - rank * 0.2, rank, kind: k === "dots" ? "dots" : "line" }));
+  return m;
+}
+
+test("lead is ~100 ms, shorter when lines come fast", () => {
+  assert.equal(M.leadFor(Infinity), 100);
+  assert.equal(M.leadFor(4000), 100);
+  assert.equal(M.leadFor(200), 50);
+  assert.equal(M.leadFor(0), 0);
+  const st = M.stepsOf([1000, 1200, 5000]);
+  assert.deepEqual(st.map((s) => s.s), [900, 1150, 4900]);
+});
+
+test("older bubbles start sliding before the new one appears", () => {
+  const base = layout(["a"]);
+  const step = { T: 1000, s: 900, L: layout(["b", "a"]) };
+  const at950 = M.blendStack(950, base, [step]);
+  assert.ok(at950.get("a").y < -5, "a is already moving up");
+  assert.ok(M.enterOf(950 - 1000).op === 0, "b not shown yet");
+  const settled = M.blendStack(3000, base, [step]);
+  assert.ok(Math.abs(settled.get("a").y - -(H + GAP)) < 0.5);
+  assert.equal(settled.get("b").enterT, 1000);
+});
+
+test("fast lines blend: no jump when the next change starts", () => {
+  const base = layout(["a"]);
+  const s1 = { T: 1000, s: 900, L: layout(["b", "a"]) };
+  const s2 = { T: 1400, s: 1300, L: layout(["c", "b", "a"]) };
+  let prev = null;
+  for (let p = 900; p < 2600; p += 4) {
+    const steps = p >= s2.s ? [s1, s2] : [s1];
+    const y = M.blendStack(p, base, steps).get("a").y;
+    if (prev !== null) assert.ok(Math.abs(y - prev) < 12, `jump at ${p}: ${prev} -> ${y}`);
+    prev = y;
+  }
+  assert.ok(Math.abs(prev - -2 * (H + GAP)) < 1);
+});
+
+test("the oldest leaves with the stack and fades out; dots morph in place", () => {
+  const base = layout(["b", "a"]);
+  const st = { T: 1000, s: 900, L: layout(["c", "b"]) };
+  const r = M.blendStack(2000, base, [st]).get("a");
+  assert.ok(r.gone && r.exitAt === 900);
+  assert.ok(r.y < -(H + GAP) * 1.9, "kept moving up");
+  assert.ok(M.exitOf(0).op === 1 && M.exitOf(M.EXIT_MS).op === 0);
+  for (let e = 0; e < M.EXIT_MS; e += 10) assert.ok(M.exitOf(e + 10).op <= M.exitOf(e).op);
+
+  const b2 = layout(["dots", "a"]);
+  const s2 = { T: 1000, s: 900, L: layout(["l1", "a"]) };
+  const t = M.blendStack(1100, b2, [s2]);
+  assert.equal(t.get("dots").morph, "l1");
+  assert.equal(t.get("dots").exitAt, 1000);
+  assert.ok(t.get("dots").y === 0, "dots stay in place");
+  assert.equal(t.get("l1").morph, "dots");
+});
+
+test("entrance rises from below and grows; reduced motion only fades", () => {
+  const e0 = M.enterOf(0);
+  assert.ok(e0.rise > 0.45 && e0.sc < 0.35);
+  const end = M.enterOf(1500);
+  assert.ok(Math.abs(end.rise) < 0.01 && Math.abs(end.sc - 1) < 0.01 && end.op === 1);
+  let peak = 0;
+  for (let e = 0; e < 800; e += 5) peak = Math.max(peak, M.enterOf(e).sc);
+  assert.ok(peak > 1.02 && peak < 1.15, `springy but not huge: ${peak}`);
+  const r = M.enterOf(60, true);
+  assert.equal(r.sc, 1); assert.equal(r.rise, 0);
+});
+
+test("word arrives raised and small, dips below the baseline, settles", () => {
+  const a = M.wordArrive(1);
+  assert.ok(a.y < -0.3 && a.sc < 0.65 && a.blur > 0);
+  let dip = 0;
+  for (let e = 0; e < 800; e += 5) dip = Math.max(dip, M.wordArrive(e).y);
+  assert.ok(dip > 0.03, "drops past the baseline");
+  const z = M.wordArrive(2000);
+  assert.ok(Math.abs(z.y) < 0.005 && Math.abs(z.sc - 1) < 0.01);
+});
+
+// words: [text, start, end]
+const W = (...ws) => ws.map(([text, start_ms, end_ms]) => ({ text, start_ms, end_ms }));
+const hits = (ev) => ev.map((e) => e.i);
+
+test("emphasis: the last word always rings, mid-line words mostly do not", () => {
+  const wt = W(["back", 0, 300], ["on", 300, 600], ["my", 600, 900], ["grind", 900, 1800]);
+  assert.deepEqual(hits(M.emphasisEvents(wt, true)), [3]);
+  assert.deepEqual(hits(M.emphasisEvents(W(["solo", 0, 900]), true)), [0]);
+  assert.deepEqual(M.emphasisEvents([], true), []);
+});
+
+test("emphasis: a real pause or a held word after it rings (real timing)", () => {
+  const pause = W(["wait", 0, 300], ["for", 700, 950], ["it", 950, 1200], ["now", 1200, 1500], ["go", 1500, 2400]);
+  assert.deepEqual(hits(M.emphasisEvents(pause, true)), [0, 4], "350 ms pause after 'wait'");
+  const held = W(["so", 0, 250], ["looong", 250, 1150], ["and", 1150, 1400], ["then", 1400, 1650], ["the", 1650, 1900], ["end", 1900, 2600]);
+  assert.deepEqual(hits(M.emphasisEvents(held, true)), [1, 5], "held 900 ms vs median 250");
+  const comma = W(["well,", 0, 300], ["okay", 300, 600], ["then", 600, 900], ["fine", 900, 1500]);
+  assert.deepEqual(hits(M.emphasisEvents(comma, true)), [3], "real timing ignores punctuation");
+});
+
+test("emphasis: estimated timing uses only the last word and punctuation", () => {
+  const wt = W(["well,", 0, 400], ["here", 400, 800], ["we", 800, 1100], ["go", 1100, 1400], ["again!", 1400, 1800],
+    ["and", 1800, 2200], ["on", 2200, 2600], ["and", 2600, 3000], ["on", 3000, 3400]);
+  assert.deepEqual(hits(M.emphasisEvents(wt, false)), [0, 4, 8]);
+  // the same times read as real timing: no pauses, nothing held -> last word only
+  assert.deepEqual(hits(M.emphasisEvents(wt, true)), [8]);
+});
+
+test("emphasis: at most one ring per 600 ms, the later word wins; two-word ending is one stronger ring", () => {
+  const wt = W(["a,", 0, 200], ["b,", 200, 400], ["c,", 400, 600], ["d", 600, 800], ["e", 800, 1000], ["f,", 1000, 1200], ["g", 1200, 1500]);
+  const ev = M.emphasisEvents(wt, false);
+  for (let k = 1; k < ev.length; k++) assert.ok(wt[ev[k].i].start_ms - wt[ev[k - 1].i].start_ms >= M.RING_GAP_MS);
+  assert.equal(ev[ev.length - 1].i, 6, "line end kept");
+  const prime = W(["that's", 0, 800], ["prime", 800, 1000], ["time", 1300, 2000]);
+  const pe = M.emphasisEvents(prime, true);   // 'prime' has a 300 ms pause but lands 500 ms before 'time'
+  assert.deepEqual(hits(pe), [2]);
+  assert.ok(pe[0].s > 1, "the final ring is a bit stronger");
+});
+
+test("emphasis: audio only boosts, never triggers", () => {
+  const wt = W(["back", 0, 300], ["on", 300, 600], ["my", 600, 900], ["grind", 900, 1800]);
+  assert.deepEqual(hits(M.emphasisEvents(wt, true, () => true)), [3]);
+  const ev = M.emphasisEvents(wt, true, (t) => Math.abs(t - 950) <= 120);
+  assert.ok(ev[0].boosted && ev[0].s > 1);
+  assert.ok(!M.emphasisEvents(wt, true)[0].boosted);
+});
+
+test("rings: one ring per event, a softer one behind on boosted hits", () => {
+  const wt = W(["a", 0, 400], ["b", 400, 800], ["c", 800, 1500]);
+  const plain = [{ i: 2, s: 1, boosted: false }];
+  assert.equal(M.ringsAt(500, wt, plain).length, 0, "mid-line word: no ring");
+  assert.equal(M.ringsAt(900, wt, plain).length, 1);
+  assert.equal(M.ringsAt(800 + M.RING_MS + 1, wt, plain).length, 0);
+  const boosted = [{ i: 2, s: 1.25, boosted: true }];
+  const r = M.ringsAt(800 + M.ECHO_MS + 40, wt, boosted);
+  assert.equal(r.length, 2);
+  assert.ok(r[1].s < r[0].s);
+  const a = M.ringLook(50, 1), b = M.ringLook(300, 1);
+  assert.ok(b.d > a.d && b.op < a.op, "expands while fading");
+  assert.ok(M.ringLook(M.RING_MS, 1).op === 0);
+  const full = M.ringLook(M.RING_MS - 1, 1).d;
+  assert.ok(full > 1.0 && full < 1.7, `travels about 1 to 1.6 vmin: ${full}`);
+});
+
+test("delivered: emphasis rises while sung and settles back to rest", () => {
+  assert.equal(M.emphasisOf(0, 100, 1000), 0);
+  assert.ok(M.emphasisOf(800, 100, 1000) === 1);
+  assert.ok(M.emphasisOf(1100, 100, 1000) < 1);
+  assert.ok(Math.abs(M.emphasisOf(4000, 100, 1000)) < 0.01);
+});
