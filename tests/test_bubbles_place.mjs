@@ -12,20 +12,65 @@ test("map generation is stable for a name and differs between places", () => {
   for (let i = 0; i < 5; i++) assert.equal(r1(), r2());
 });
 
-test("map style follows the kind of place", () => {
-  assert.equal(P.mapSpec("Chicago", "city").style, "grid");
-  const bridge = P.mapSpec("Golden Gate Bridge", "bridge");
-  assert.equal(bridge.style, "water");
-  assert.ok(bridge.water && bridge.roads.some((r) => r.bridge), "water with a crossing");
-  assert.equal(P.mapSpec("Soho", "neighborhood").style, "dense");
-  const coast = P.mapSpec("Portugal", "country");
-  assert.equal(coast.style, "coast");
-  assert.ok(coast.land && !coast.blocks.length);
-  for (const k of ["city", "bridge", "street", "state", "arena"]) {
-    const [x, y] = P.mapSpec("Somewhere", k).pin;
-    assert.ok(x > 0.3 && x < 0.7 && y > 0.3 && y < 0.8, `pin near the middle for ${k}`);
+const inPoly = ([x, y], poly) => {   // even-odd rule
+  let ins = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins;
   }
-  assert.ok(P.mapSpec("Soho", "neighborhood").blocks.length > P.mapSpec("Soho", "city").blocks.length);
+  return ins;
+};
+const streetCount = (s) => s.regions.reduce((n, r) => n + r.streets.length, 0);
+const blockCount = (s) => s.regions.reduce((n, r) => n + r.blocks.length, 0);
+
+test("map differs by kind and follows it", () => {
+  const sig = (k) => JSON.stringify(P.mapSpec("Springfield", k, 2.8));
+  const kinds = ["city", "bridge", "landmark", "neighborhood", "country"];
+  assert.equal(new Set(kinds.map(sig)).size, kinds.length);
+  assert.deepEqual(kinds.map((k) => P.styleOf(k)), ["city", "bridge", "park", "dense", "coast"]);
+  assert.equal(P.styleOf("arena"), "park"); assert.equal(P.styleOf("street"), "dense"); assert.equal(P.styleOf("state"), "coast");
+
+  const city = P.mapSpec("Chicago", "city", 2.8);
+  assert.ok(city.regions.length >= 2, "two or three neighbourhood grids");
+  assert.ok(city.roads.some((r) => r.cls === "highway") && city.roads.filter((r) => r.cls === "major").length >= 3, "road hierarchy");
+  assert.ok(blockCount(city) > 20 && city.parks.length >= 1);
+
+  const dense = P.mapSpec("Chicago", "neighborhood", 2.8);
+  assert.ok(streetCount(dense) > streetCount(city) && blockCount(dense) > blockCount(city), "denser streets");
+
+  const coast = P.mapSpec("Portugal", "country", 2.8);
+  assert.ok(coast.coast && coast.borders.length >= 1 && !coast.regions.length && !coast.roads.length, "coastline, borders, no streets");
+  assert.ok(inPoly([coast.pin[0] * 2.8, coast.pin[1]], coast.coast), "pin on land");
+
+  const lm = P.mapSpec("Eiffel Tower", "landmark", 2.8);
+  assert.ok(inPoly([lm.pin[0] * 2.8, lm.pin[1]], lm.parks[0]), "a park around the landmark");
+
+  for (const k of ["city", "bridge", "landmark", "street", "state", "arena", "neighborhood"]) {
+    for (const name of ["A", "Bb", "Ccc", "Lisbon", "Golden Gate Bridge"]) {
+      const [x, y] = P.mapSpec(name, k, 2.8).pin;
+      assert.ok(x > 0.3 && x < 0.7 && y >= 0.64 && y <= 0.8, `pin low and central for ${k}/${name}: ${x},${y}`);
+    }
+  }
+});
+
+test("the bridge pin sits on the bridge, over the water", () => {
+  for (const name of ["Golden Gate Bridge", "Brooklyn Bridge", "Tower Bridge", "x", "y"]) {
+    const s = P.mapSpec(name, "bridge", 2.8);
+    const p = [s.pin[0] * 2.8, s.pin[1]];
+    const br = s.roads.find((r) => r.cls === "bridge");
+    const [[ax, ay], [bx, by]] = br.pts;
+    const t = ((p[0] - ax) * (bx - ax) + (p[1] - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2);
+    const d = Math.hypot(ax + t * (bx - ax) - p[0], ay + t * (by - ay) - p[1]);
+    assert.ok(t > 0 && t < 1 && d < 1e-9, `${name}: on the deck`);
+    assert.ok(inPoly(p, s.water[0]), `${name}: over the channel`);
+  }
+});
+
+test("card text: short label and kind with region from display, nothing invented", () => {
+  assert.deepEqual(P.labelsOf({ name: "Lisbon", display: "Lisbon, Portugal", kind: "city" }), { short: "Lisbon", sub: "City · Portugal" });
+  assert.deepEqual(P.labelsOf({ name: "Eiffel Tower", display: "Eiffel Tower, Paris", kind: "landmark" }), { short: "Eiffel Tower", sub: "Landmark · Paris" });
+  assert.deepEqual(P.labelsOf({ name: "Portugal", display: "Portugal", kind: "country" }), { short: "Portugal", sub: "Country" });
+  assert.deepEqual(P.labelsOf({ name: "Nowhere" }), { short: "Nowhere", sub: "Place" });
 });
 
 const W = (...ws) => ws.map(([text, start_ms]) => ({ text, start_ms, end_ms: start_ms + 300 }));
