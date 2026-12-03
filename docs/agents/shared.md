@@ -1,6 +1,6 @@
 # Task: shared
 
-Status: already running in its own session on branch `worktree-frontend-shared`. Do not start a second copy.
+Status: finished on branch `shared` and merged. Kept for reference.
 
 Owns: web/shared/client.js, web/shared/timing.js, mock/, and the README section "Running against the mock".
 
