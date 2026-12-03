@@ -13,6 +13,12 @@ html, body { height: 100%; background: #000; color: #fff; overflow: hidden;
   opacity: 0; transition: opacity var(--fade) ease; filter: blur(9vmin); will-change: opacity; }
 .glow.on { opacity: .75; }
 
+#glows { will-change: transform, opacity; }
+#cover { will-change: transform; }
+/* reduced motion: short opacity fades only */
+body.reduced { --fade: 120ms; }
+body.reduced #content, body.reduced #info, body.reduced #pause { transition-duration: .12s; }
+
 #stage { position: fixed; inset: 0; display: grid; place-items: center; }
 #content { transition: opacity .5s ease; width: 100%; height: 100%; display: grid; place-items: center; }
 body.paused #content { opacity: .55; }

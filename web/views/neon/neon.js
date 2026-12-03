@@ -1,0 +1,279 @@
+import { autoHideCursor } from "../../shared/cursor.js";
+import { AfterglowClient } from "../../shared/client.js";
+import { timingAt, wordTimings, splitWords } from "../../shared/timing.js";
+
+autoHideCursor();
+
+const ag = new AfterglowClient();
+
+const params = new URLSearchParams(location.search);
+const STILL = params.get("still") === "1";
+const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+if (STILL) document.documentElement.classList.add("still");
+const reduced = () =>
+  params.get("motion") === "reduced" || !!(ag.settings && ag.settings.reduced_motion) || !!(mq && mq.matches);
+
+const stageEl = document.getElementById("stage");
+const washEl = document.getElementById("wash");
+const cardEl = document.getElementById("card");
+
+const IN_LEAD_MS = 120;     // new outline starts fading in this long before its line starts
+const IN_MS = 180;
+const OFF_MS = 200;         // old sign switching off
+const FADE_MS = 120;        // reduced motion
+const SETTLE_MS = 300;      // current word -> settled brightness after it ends
+const SETTLED = 0.75;
+const MAX_ROWS = 3;
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+
+// Strike: a 2-step flicker over 120 ms, then steady. Fixed pattern, a pure function of e.
+const STRIKE = [
+  [25, 0.85],
+  [50, 0.12],
+  [80, 1],
+  [100, 0.45],
+  [120, 1],
+];
+function strike(e) {
+  if (e < 0) return 0;
+  for (const [t, v] of STRIKE) if (e < t) return v;
+  return 1;
+}
+
+// Switching off: one flicker, then decay. f = ms since the sign started going out.
+function offEnv(f) {
+  if (f <= 0) return 1;
+  if (f >= OFF_MS) return 0;
+  if (f < 35) return 0.45;
+  if (f < 65) return 0.9;
+  return 0.9 * (1 - (f - 65) / (OFF_MS - 65));
+}
+
+const smooth = (x) => { const c = clamp01(x); return c * c * (3 - 2 * c); };
+
+// ---------- colours ----------
+function mixWhite(hex, k) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return hex || "#ffffff";
+  const n = parseInt(m[1], 16);
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (255 - v) * k));
+  return "#" + ch.map((v) => v.toString(16).padStart(2, "0")).join("");
+}
+let lastColorKey = "";
+function applyColors(track) {
+  const color = (track && track.color) || "#ffffff";
+  const pal = (track && Array.isArray(track.palette) && track.palette.length) ? track.palette : [color, color, color];
+  const key = color + "|" + pal.join(",");
+  if (key === lastColorKey) return;
+  lastColorKey = key;
+  // Row colours: the main colour, the light palette entry, then the dark one lifted so it still glows.
+  const c2 = pal[2] || pal[1] || color;
+  const c3 = mixWhite(pal[1] || color, 0.3);
+  const root = document.documentElement.style;
+  root.setProperty("--c1", color);
+  root.setProperty("--c2", c2);
+  root.setProperty("--c3", c3);
+}
+
+// ---------- word / line DOM ----------
+function makeWord(text, cls) {
+  const w = document.createElement("span");
+  w.className = "w " + (cls || "");
+  const t = document.createElement("span");
+  t.className = "t";
+  t.textContent = text;
+  const lit = document.createElement("span");
+  lit.className = "lit";
+  for (const c of ["b", "g", "k"]) {
+    const s = document.createElement("span");
+    s.className = c;
+    s.textContent = text;
+    lit.appendChild(s);
+  }
+  w.append(t, lit);
+  return { el: w, lit, op: "", width: 0 };
+}
+
+const lines = new Map(); // key -> line
+
+function makeLine(key, wordTexts) {
+  const el = document.createElement("div");
+  el.className = "sign";
+  const words = wordTexts.map((t) => makeWord(t));
+  stageEl.appendChild(el);
+  const ln = { key, el, words, op: "", fs: 0, layoutW: 0, layoutH: 0, used: true };
+  layoutLine(ln);
+  return ln;
+}
+
+// Choose the largest type size that fits the line in at most MAX_ROWS centred rows, and rebuild the rows.
+function layoutLine(ln) {
+  const W = window.innerWidth, H = window.innerHeight;
+  const minDim = Math.min(W, H);
+  // Measure every word at a 100 px reference size in one flat, hidden row.
+  ln.el.textContent = "";
+  const probe = document.createElement("div");
+  probe.className = "row";
+  probe.style.cssText = "font-size:100px;visibility:hidden;position:absolute;left:0;top:0;";
+  for (const w of ln.words) { w.el.className = "w"; probe.appendChild(w.el); }
+  ln.el.appendChild(probe);
+  for (const w of ln.words) w.width = w.el.offsetWidth || 1;
+  ln.el.textContent = "";
+
+  const maxW = W * 0.9;
+  const gap = 0.3;
+  const maxFs = minDim * 0.19;
+  let fs = maxFs, rows = [];
+  for (let tries = 0; tries < 60; tries++) {
+    rows = [];
+    let cur = [], used = 0;
+    for (let i = 0; i < ln.words.length; i++) {
+      const wpx = (ln.words[i].width * fs) / 100;
+      const add = cur.length ? wpx + gap * fs : wpx;
+      if (cur.length && used + add > maxW) { rows.push(cur); cur = []; used = 0; }
+      used += cur.length ? wpx + gap * fs : wpx;
+      cur.push(i);
+    }
+    if (cur.length) rows.push(cur);
+    const widest = Math.max(...rows.map((r) => r.reduce((a, i, k) => a + (ln.words[i].width * fs) / 100 + (k ? gap * fs : 0), 0)));
+    const tall = rows.length * fs * 1.22;
+    if (rows.length <= MAX_ROWS && widest <= maxW && tall <= H * 0.7) break;
+    fs *= 0.94;
+  }
+  ln.fs = fs;
+  ln.el.style.fontSize = fs.toFixed(2) + "px";
+  rows.forEach((r, ri) => {
+    const rowEl = document.createElement("div");
+    rowEl.className = "row";
+    for (const i of r) {
+      ln.words[i].el.className = "w r" + (ri % 3);
+      rowEl.appendChild(ln.words[i].el);
+    }
+    ln.el.appendChild(rowEl);
+  });
+  ln.layoutW = W;
+  ln.layoutH = H;
+}
+
+function setOpacity(obj, key, v) {
+  const s = v <= 0.001 ? "0" : v >= 0.999 ? "1" : v.toFixed(3);
+  if (s !== obj[key]) {
+    obj[key] = s;
+    return true;
+  }
+  return false;
+}
+
+// Draw one line at pos. Returns the average lit level (0..1), weighted by its envelope, for the wall wash.
+function drawLine(ln, timings, pos, env, red) {
+  if (ln.layoutW !== window.innerWidth || ln.layoutH !== window.innerHeight) layoutLine(ln);
+  if (setOpacity(ln, "op", env)) ln.el.style.opacity = ln.op;
+  let sum = 0;
+  for (let i = 0; i < timings.length; i++) {
+    const t = timings[i];
+    const e = pos - t.start_ms;
+    const settle = smooth((pos - t.end_ms) / SETTLE_MS);
+    const base = 1 - (1 - SETTLED) * settle;
+    const level = (red ? clamp01(e / FADE_MS) : strike(e)) * base;
+    const w = ln.words[i];
+    if (setOpacity(w, "op", level)) w.lit.style.opacity = w.op;
+    sum += level;
+  }
+  return timings.length ? (sum / timings.length) * env : 0;
+}
+
+// ---------- non-synced card ----------
+let cardKey = "";
+function showCard(track, on) {
+  if (on && track) {
+    const key = track.title + "\n" + track.artist;
+    if (key !== cardKey) {
+      cardKey = key;
+      cardEl.textContent = "";
+      const mk = (cls, text) => {
+        const d = document.createElement("div");
+        d.className = cls;
+        splitWords(text).forEach((wd) => {
+          d.appendChild(makeWord(wd).el);
+          d.appendChild(document.createTextNode(" "));
+        });
+        cardEl.appendChild(d);
+      };
+      mk("ct", track.title || "");
+      mk("ca", track.artist || "");
+      for (const l of cardEl.querySelectorAll(".lit")) l.style.opacity = "0.9";
+    }
+  }
+  cardEl.classList.toggle("on", on);
+}
+
+// ---------- frame loop ----------
+const washState = { op: "" };
+
+function frame() {
+  requestAnimationFrame(frame);
+  const track = ag.track;
+  applyColors(track);
+
+  const lyr = ag.lyrics;
+  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced";
+  for (const l of lines.values()) l.used = false;
+  let lit = 0;
+
+  if (synced) {
+    const ls = ag.syncedLines;
+    const pos = ag.livePositionMs();
+    const red = reduced();
+    const t = timingAt(ls, pos);
+    const inMs = red ? FADE_MS : IN_MS;
+    const offMs = red ? FADE_MS : OFF_MS;
+    const lead = red ? 60 : IN_LEAD_MS;
+
+    // When the next line follows straight on, the old sign starts going out as the new outline comes in.
+    const offStart = (k) => {
+      const nx = ls[k + 1];
+      if (nx && nx.text.trim() && nx.start_ms - ls[k].end_ms < 100) return nx.start_ms - lead;
+      return ls[k].end_ms;
+    };
+
+    const lo = Math.max(0, t.lineIndex - 1), hi = Math.min(ls.length - 1, Math.max(t.lineIndex, -1) + 1);
+    for (let k = lo; k <= hi; k++) {
+      const line = ls[k];
+      if (!line.text.trim()) continue;
+      const inP = clamp01((pos - (line.start_ms - lead)) / inMs);
+      if (inP <= 0) continue;
+      const f = pos - offStart(k);
+      let off;
+      if (red) off = 1 - clamp01(f / offMs);
+      else off = offEnv(f);
+      if (f >= offMs || off <= 0) continue;
+      const env = (red ? inP : smooth(inP)) * off;
+      const key = track.id + "|" + k;
+      let ln = lines.get(key);
+      if (!ln) {
+        ln = makeLine(key, wordTimings(line).map((w) => w.text));
+        ln.timings = wordTimings(line);
+        lines.set(key, ln);
+      }
+      ln.used = true;
+      lit = Math.max(lit, drawLine(ln, ln.timings, pos, env, red));
+    }
+  }
+  for (const [key, l] of lines) {
+    if (!l.used) { l.el.remove(); lines.delete(key); }
+  }
+
+  // Wall wash: strength follows how many tubes are lit, with a very slow hum when not frozen.
+  const hum = STILL ? 0 : 0.04 * Math.sin(performance.now() / 1900);
+  const wash = lit > 0 ? 0.12 + 0.5 * lit + hum * lit : 0;
+  if (setOpacity(washState, "op", Math.min(1, wash))) washEl.style.opacity = washState.op;
+
+  showCard(track, !!track && !synced);
+}
+requestAnimationFrame(frame);
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
+  else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
+});

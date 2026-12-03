@@ -1,0 +1,510 @@
+import { autoHideCursor } from "../../shared/cursor.js";
+import { AfterglowClient } from "../../shared/client.js";
+import { timingAt, wordTimings } from "../../shared/timing.js";
+import { spring } from "./spring.js";
+
+autoHideCursor();
+
+const ag = new AfterglowClient();
+
+const params = new URLSearchParams(location.search);
+const STILL = params.get("still") === "1";
+const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+const reduced = () =>
+  params.get("motion") === "reduced" || !!(ag.settings && ag.settings.reduced_motion) || !!(mq && mq.matches);
+
+const rootEl = document.getElementById("root");
+const linesEl = document.getElementById("lines");
+const canvas = document.getElementById("trail");
+const ctx = canvas.getContext("2d");
+
+const FONT = '"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif';
+const SLIDE_STIFFNESS = 450;  // line slide: a little quicker than the default spring
+const SLIDE_DAMPING = 26;
+const SLIDE_MS = 600;         // after this the slide spring counts as settled
+const IN_FADE_MS = 140;
+const OUT_FADE_MS = 110;      // fades faster than it slides
+const EARLY_MS = 150;
+const OUT_MS = 320;           // an old line is gone this long after it ends
+const FADE_MS = 120;          // reduced motion
+const SPACE = 30;             // word gap at 100 px type
+const TRACK_FADE_MS = 500;
+const LIFT = 0.17;            // current word lifts this many em off the curve
+const TRAIL_DROP = 0.68;      // trail sits this many em under the curve
+const CHUNK = 8;              // trail samples per stroke
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// ---------- geometry ----------
+let W = 0, H = 0, MN = 1, portrait = false, A = 0, baseL = 1;
+
+function resize() {
+  W = window.innerWidth; H = window.innerHeight; MN = Math.min(W, H);
+  portrait = H > W;
+  A = (portrait ? 0.02 : 0.05) * H;
+  canvas.width = W; canvas.height = H;
+  baseL = buildCurve(H / 2, 1).L;
+  for (const l of layouts.values()) l.el.remove();
+  layouts.clear();
+}
+
+// One S-shaped curve (a full sine period across the screen), resampled at even arc length.
+function buildCurve(cy, sign) {
+  const x0 = 0.06 * W, x1 = 0.94 * W, N = 600;
+  const us = new Float32Array(N + 1), cum = new Float32Array(N + 1);
+  let px = x0, py = cy, L = 0;
+  for (let i = 0; i <= N; i++) {
+    const u = i / N;
+    const x = x0 + u * (x1 - x0), y = cy - sign * A * Math.sin(2 * Math.PI * u);
+    if (i) L += Math.hypot(x - px, y - py);
+    cum[i] = L; us[i] = u; px = x; py = y;
+  }
+  const M = 320, ds = L / M;
+  const xs = new Float32Array(M + 1), ys = new Float32Array(M + 1), as = new Float32Array(M + 1);
+  let j = 0;
+  for (let k = 0; k <= M; k++) {
+    const s = k * ds;
+    while (j < N - 1 && cum[j + 1] < s) j++;
+    const span = cum[j + 1] - cum[j] || 1;
+    const u = lerp(us[j], us[j + 1], clamp01((s - cum[j]) / span));
+    xs[k] = x0 + u * (x1 - x0);
+    ys[k] = cy - sign * A * Math.sin(2 * Math.PI * u);
+    const dydx = (-sign * A * 2 * Math.PI * Math.cos(2 * Math.PI * u)) / (x1 - x0);
+    as[k] = Math.atan(dydx);
+  }
+  return { L, ds, M, xs, ys, as };
+}
+
+const P = { x: 0, y: 0, a: 0 };
+// Point on the curve at arc position s; extends along the end tangents outside [0, L].
+function pointAt(c, s, o = P) {
+  if (s <= 0) { const a = c.as[0]; o.x = c.xs[0] + Math.cos(a) * s; o.y = c.ys[0] + Math.sin(a) * s; o.a = a; return o; }
+  if (s >= c.L) {
+    const a = c.as[c.M], d = s - c.L;
+    o.x = c.xs[c.M] + Math.cos(a) * d; o.y = c.ys[c.M] + Math.sin(a) * d; o.a = a; return o;
+  }
+  const f = s / c.ds, k = Math.min(c.M - 1, Math.floor(f)), t = f - k;
+  o.x = lerp(c.xs[k], c.xs[k + 1], t); o.y = lerp(c.ys[k], c.ys[k + 1], t); o.a = lerp(c.as[k], c.as[k + 1], t);
+  return o;
+}
+
+// ---------- text measuring ----------
+const mctx = document.createElement("canvas").getContext("2d");
+mctx.font = `800 100px ${FONT}`;
+const advCache = new Map();
+// Advance of each glyph of a word at 100 px, including the kerning with the next glyph.
+const wAdvCache = new Map();
+function advances(text) {
+  let v = wAdvCache.get(text);
+  if (v) return v;
+  const chars = Array.from(text);
+  const w1 = (s) => mctx.measureText(s).width;
+  v = chars.map((ch, i) => {
+    const next = chars[i + 1];
+    return (next ? w1(ch + next) - w1(next) : w1(ch)) + 2;
+  });
+  wAdvCache.set(text, v);
+  return v;
+}
+const wordWidth = (text) => advances(text).reduce((a, b) => a + b, 0);
+
+// Split words over 1..maxN curves and pick the arrangement with the biggest type.
+function planLine(texts) {
+  const m = texts.length;
+  const ww = texts.map(wordWidth);
+  const tot = ww.reduce((a, b) => a + b, 0) + SPACE * (m - 1);
+  const fsMax = (portrait ? 0.19 : 0.16) * MN;
+  const maxN = Math.min(m, portrait ? 4 : 3);
+  let best = null;
+  for (let n = 1; n <= maxN; n++) {
+    let rows = Array.from({ length: n }, () => []);
+    let acc = 0;
+    for (let i = 0; i < m; i++) {
+      const r = Math.min(n - 1, Math.floor((acc + ww[i] / 2) / (tot / n)));
+      rows[r].push(i);
+      acc += ww[i] + SPACE;
+    }
+    rows = rows.filter((r) => r.length);
+    const cnt = rows.length;
+    let maxW = 0;
+    for (const r of rows) maxW = Math.max(maxW, r.reduce((a, i) => a + ww[i], 0) + SPACE * (r.length - 1));
+    const fsW = (100 * baseL * 0.94) / maxW;
+    const fsH = (0.86 * H - 2 * A) / ((cnt - 1) * 1.5 + 1.25);
+    const fs = Math.min(fsW, fsH, fsMax);
+    const score = fs * (1 - 0.12 * (cnt - 1));
+    if (!best || score > best.score + 1e-6) best = { rows, fs, score };
+  }
+  return best;
+}
+
+// ---------- layouts (DOM + geometry for one line) ----------
+const layouts = new Map(); // key -> layout
+
+// rowsSpec: [{ words: [string], fs, cy, cls }]
+function buildLayout(key, rowsSpec, sign, isStatic) {
+  const el = document.createElement("div");
+  el.className = isStatic ? "line static" : "line";
+  const L = { key, el, rows: [], words: [], off: NaN, op: "", sign, isStatic };
+  for (const spec of rowsSpec) {
+    const curve = buildCurve(spec.cy, sign);
+    const k = spec.fs / 100;
+    const widths = spec.words.map((w) => wordWidth(w) * k);
+    const sp = SPACE * k;
+    const total = widths.reduce((a, b) => a + b, 0) + sp * (widths.length - 1);
+    let cursor = (curve.L - total) / 2;
+    const rowEl = document.createElement("div");
+    rowEl.className = "row";
+    rowEl.style.fontSize = spec.fs.toFixed(2) + "px";
+    const row = { curve, fs: spec.fs, sA: cursor, sB: cursor + total, sp, words: [], idx: L.rows.length };
+    spec.words.forEach((text, wi) => {
+      const wEl = document.createElement("div");
+      wEl.className = "word";
+      const word = { text, row, el: wEl, letters: [], sA: cursor, sB: cursor + widths[wi], key: -1, tf: "", ux: 0, uy: 0, t: null };
+      const advs = advances(text);
+      Array.from(text).forEach((ch, ci) => {
+        const a = advs[ci] * k;
+        const own = mctx.measureText(ch).width * k; // the span's own width: centre on it
+        const lEl = document.createElement("span");
+        lEl.className = isStatic ? "l " + spec.cls : "l";
+        lEl.textContent = ch;
+        wEl.appendChild(lEl);
+        word.letters.push({ el: lEl, s: cursor + own / 2, base: "", st: 0 });
+        cursor += a;
+      });
+      cursor += sp;
+      const c = pointAt(curve, (word.sA + word.sB) / 2);
+      word.ux = Math.sin(c.a); word.uy = -Math.cos(c.a); // "up", off the curve
+      for (const lt of word.letters) lt.base = letterTf(curve, lt.s, 0);
+      rowEl.appendChild(wEl);
+      row.words.push(word);
+      L.words.push(word);
+    });
+    el.appendChild(rowEl);
+    L.rows.push(row);
+  }
+  linesEl.appendChild(el);
+  layouts.set(key, L);
+  placeLetters(L, 0);
+  return L;
+}
+
+function letterTf(curve, s, off) {
+  const p = pointAt(curve, s + off);
+  return `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) rotate(${p.a.toFixed(4)}rad) translate(-50%,-50%)`;
+}
+
+function placeLetters(L, off) {
+  if (L.off === off) return;
+  L.off = off;
+  for (const row of L.rows) {
+    for (const w of row.words) {
+      for (const lt of w.letters) lt.el.style.transform = off === 0 ? lt.base : letterTf(row.curve, lt.s, off);
+    }
+  }
+}
+
+// Distance between curves. Portrait spreads rows so a 3-row line fills the middle ~60% of the height.
+function rowGap(n, fs) {
+  if (n < 2) return fs * 1.5;
+  if (!portrait) return fs * 1.5;
+  const target = Math.min(0.78, 0.2 + 0.13 * n) * H;
+  const g = (target - 2 * A - 1.25 * fs) / (n - 1);
+  return Math.max(1.5 * fs, Math.min(3.2 * fs, g));
+}
+
+function lineLayout(trackId, idx, line) {
+  const key = `${trackId}|${idx}|${W}x${H}`;
+  let L = layouts.get(key);
+  if (L) return L;
+  const timings = wordTimings(line);
+  const plan = planLine(timings.map((w) => w.text));
+  const n = plan.rows.length;
+  const gap = rowGap(n, plan.fs);
+  const mid = portrait ? 0.48 * H : 0.5 * H;
+  const rowsSpec = plan.rows.map((ids, r) => ({
+    words: ids.map((i) => timings[i].text),
+    fs: plan.fs,
+    cy: mid + (r - (n - 1) / 2) * gap,
+  }));
+  L = buildLayout(key, rowsSpec, idx % 2 ? -1 : 1, false);
+  L.timings = timings;
+  // timings in layout word order (rows are consecutive runs of words)
+  let order = 0;
+  for (const ids of plan.rows) for (const i of ids) L.words[order++].t = timings[i];
+  return L;
+}
+
+function staticLayout(track) {
+  const key = `static|${track.id}|${W}x${H}`;
+  let L = layouts.get(key);
+  if (L) return L;
+  const fit = (text, fs) => Math.min(fs, (100 * baseL * 0.9 * 1) / Math.max(1, textWidth(text)) );
+  const textWidth = (text) => {
+    const ws = String(text).split(/\s+/).filter(Boolean);
+    return ws.reduce((a, w) => a + wordWidth(w), 0) + SPACE * Math.max(0, ws.length - 1);
+  };
+  const title = String(track.title || "").trim();
+  const artist = String(track.artist || "").trim();
+  const specs = [];
+  const tfs = fit(title, 0.06 * MN);
+  const afs = fit(artist, tfs * 0.62);
+  const gap = tfs * 1.5;
+  const split = (t) => t.split(/\s+/).filter(Boolean);
+  if (title) specs.push({ words: split(title), fs: tfs, cy: H / 2 - (artist ? gap / 2 : 0), cls: "d" });
+  if (artist) specs.push({ words: split(artist), fs: afs, cy: H / 2 + (title ? gap / 2 : 0), cls: "c" });
+  if (!specs.length) return null;
+  L = buildLayout(key, specs, 1, true);
+  L.el.style.opacity = "0.85";
+  return L;
+}
+
+// ---------- words: sung / current / upcoming ----------
+function updateWords(L, pos, red) {
+  for (const w of L.words) {
+    const T = w.t;
+    let st, litN = 0;
+    const n = w.letters.length;
+    if (pos >= T.end_ms) { st = 2; litN = n; }
+    else if (pos >= T.start_ms) {
+      st = 1;
+      const prog = clamp01((pos - T.start_ms) / Math.max(1, T.end_ms - T.start_ms));
+      litN = Math.min(n, Math.floor(prog * n) + 1);
+    } else st = 0;
+    const key = st * 1000 + litN;
+    if (key !== w.key) {
+      w.key = key;
+      for (let j = 0; j < n; j++) {
+        const cls = st === 2 ? "l d" : st === 1 && j < litN ? "l c" : "l";
+        const lt = w.letters[j];
+        if (lt.cls !== cls) { lt.el.className = cls; lt.cls = cls; }
+      }
+    }
+    let lf = 0;
+    if (!red) {
+      lf = spring(pos - T.start_ms) * (1 - spring(pos - T.end_ms));
+      lf = lf < 0 ? 0 : lf > 1.4 ? 1.4 : lf;
+    }
+    const px = lf * LIFT * w.row.fs;
+    const tf = lf > 0.001 ? `translate3d(${(w.ux * px).toFixed(2)}px,${(w.uy * px).toFixed(2)}px,0)` : "";
+    if (tf !== w.tf) { w.el.style.transform = tf; w.tf = tf; }
+  }
+}
+
+// ---------- trail (canvas) ----------
+let pal = [[255, 255, 255], [255, 255, 255], [255, 255, 255]];
+let accent = [255, 255, 255];
+function hexRgb(h) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(h || "");
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [255, 255, 255];
+}
+function setColors(track) {
+  const p = (track && track.palette && track.palette.length ? track.palette : [track && track.color]).map(hexRgb);
+  const c0 = hexRgb(track && track.color);
+  pal = [p[1] || c0, p[0] || c0, p[2] || p[1] || c0]; // main color in the middle
+  accent = c0;
+  document.documentElement.style.setProperty("--accent", (track && track.color) || "#ffffff");
+}
+function palAt(u) {
+  const t = clamp01(u) * 2, i = Math.min(1, Math.floor(t)), f = t - i;
+  const a = pal[i], b = pal[i + 1];
+  return [lerp(a[0], b[0], f) | 0, lerp(a[1], b[1], f) | 0, lerp(a[2], b[2], f) | 0];
+}
+
+const Q = { x: 0, y: 0, a: 0 };
+// Stroke curve c (shifted `drop` px along its normal) from arc s0 to s1 in chunks,
+// alpha ramping a0 -> a1, colour from the palette by position on the whole curve.
+function strokeRange(c, drop, s0, s1, width, a0, a1, mul) {
+  if (!(s1 > s0) || mul <= 0) return;
+  ctx.lineWidth = width;
+  const step = CHUNK * c.ds;
+  const span = s1 - s0;
+  for (let sa = s0; sa < s1; sa += step) {
+    const sb = Math.min(s1, sa + step);
+    ctx.beginPath();
+    for (let j = 0; j <= 3; j++) {
+      pointAt(c, sa + ((sb - sa) * j) / 3, Q);
+      const x = Q.x - Math.sin(Q.a) * drop, y = Q.y + Math.cos(Q.a) * drop;
+      if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    const f = (sa + sb) / 2;
+    const al = lerp(a0, a1, (f - s0) / span) * mul;
+    const col = palAt(f / c.L);
+    ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${al.toFixed(3)})`;
+    ctx.stroke();
+  }
+}
+
+function glow(x, y, r, a) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${accent[0]},${accent[1]},${accent[2]},${a})`);
+  g.addColorStop(1, `rgba(${accent[0]},${accent[1]},${accent[2]},0)`);
+  ctx.fillStyle = g;
+  ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+}
+
+// litTo(row index) -> arc position the bright part reaches (<= row.sA means none)
+function drawLineTrail(L, litTo, mul, u, headRow, headS) {
+  for (const row of L.rows) {
+    const c = row.curve, drop = TRAIL_DROP * row.fs, pad = 0.35 * row.fs;
+    strokeRange(c, drop, 0, c.L, 2.4 * u, 0.1, 0.1, mul);
+    strokeRange(c, drop, row.sA - pad, row.sB + pad, 2.6 * u, 0.2, 0.2, mul);
+    const end = litTo(row);
+    if (end > row.sA - pad) {
+      strokeRange(c, drop, row.sA - pad, end, 11 * u, 0.05, 0.22, mul);
+      strokeRange(c, drop, row.sA - pad, end, 3.4 * u, 0.3, 1, mul);
+    }
+  }
+  if (headRow) {
+    const c = headRow.curve;
+    pointAt(c, headS, Q);
+    const drop = TRAIL_DROP * headRow.fs;
+    const x = Q.x - Math.sin(Q.a) * drop, y = Q.y + Math.cos(Q.a) * drop;
+    glow(x, y, 0.8 * headRow.fs, 0.85 * mul);
+    glow(x, y - 0.55 * headRow.fs, 1.9 * headRow.fs, 0.22 * mul);
+  }
+}
+
+// A single faint ribbon that slowly undulates (gaps, intro, between lines).
+function drawIdle(mul, phase, u) {
+  if (mul <= 0.003) return;
+  const x0 = 0.06 * W, x1 = 0.94 * W, N = 96, cy = H / 2;
+  const pts = [];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    pts.push(x0 + t * (x1 - x0), cy - A * (0.85 + 0.15 * Math.sin(phase * 0.7)) * Math.sin(2 * Math.PI * t + phase));
+  }
+  for (const [w, al] of [[10 * u, 0.06], [2.6 * u, 0.3]]) {
+    ctx.lineWidth = w;
+    for (let i = 0; i < N; i += 8) {
+      const e = Math.min(N, i + 8);
+      ctx.beginPath();
+      ctx.moveTo(pts[2 * i], pts[2 * i + 1]);
+      for (let j = i + 1; j <= e; j++) ctx.lineTo(pts[2 * j], pts[2 * j + 1]);
+      const col = palAt((i + e) / 2 / N);
+      ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${(al * mul).toFixed(3)})`;
+      ctx.stroke();
+    }
+  }
+}
+
+// ---------- frame ----------
+let curTrackId = null;
+let trackT0 = 0;
+let rootOp = "";
+let stage = "";
+
+function slideOffset(e, x, D) {
+  // e: ms since the line started (enter), x: ms since it ended (exit)
+  let off = 0;
+  if (e < SLIDE_MS) off += (1 - spring(e, SLIDE_STIFFNESS, SLIDE_DAMPING)) * D;
+  if (x > 0) off -= (x < SLIDE_MS ? spring(x, SLIDE_STIFFNESS, SLIDE_DAMPING) : 1) * D;
+  return off;
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (window.innerWidth !== W || window.innerHeight !== H) resize();
+  ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(0, 0, W, H);
+
+  const track = ag.track;
+  if (!track) {
+    if (rootOp !== "0") { rootEl.style.opacity = "0"; rootOp = "0"; }
+    curTrackId = null;
+    for (const [k, l] of layouts) { l.el.remove(); layouts.delete(k); }
+    return;
+  }
+  if (track.id !== curTrackId) { curTrackId = track.id; trackT0 = now; }
+  setColors(track);
+  const fade = STILL ? 1 : clamp01((now - trackT0) / TRACK_FADE_MS);
+  const ro = fade.toFixed(3);
+  if (ro !== rootOp) { rootEl.style.opacity = ro; rootOp = ro; }
+
+  const red = reduced();
+  const u = MN / 1440;
+  const needed = new Set();
+  const lyr = ag.lyrics;
+  const synced = !!lyr && lyr.track_id === track.id && lyr.status === "synced";
+  ctx.globalCompositeOperation = "lighter";
+  const idlePhase = STILL || red ? 0.9 : now / 2400;
+
+  if (synced) {
+    stage = "synced";
+    const lines = ag.syncedLines;
+    const pos = ag.livePositionMs();
+    const t = timingAt(lines, pos);
+    let maxVis = 0;
+    const drawn = [];
+    for (const k of [t.lineIndex - 1, t.lineIndex]) {
+      if (k < 0) continue;
+      const line = lines[k];
+      if (!line.text.trim()) continue;
+      // back-to-back lines: the old line starts leaving EARLY_MS before the next one starts
+      const nxt = lines[k + 1];
+      const early = !red && nxt && nxt.text.trim() && nxt.start_ms - line.end_ms < 100 ? EARLY_MS : 0;
+      const e = pos - line.start_ms, x = pos - (line.end_ms - early);
+      if (e < 0 || x >= (red ? FADE_MS : OUT_MS)) continue;
+      const L = lineLayout(track.id, k, line);
+      needed.add(L.key);
+      let op = clamp01(e / (red ? FADE_MS : IN_FADE_MS));
+      if (x > 0) op *= 1 - clamp01(x / (red ? FADE_MS : OUT_FADE_MS));
+      maxVis = Math.max(maxVis, op);
+      const off = red ? 0 : slideOffset(e, x, 0.6 * L.rows[0].curve.L);
+      placeLetters(L, Math.round(off * 10) / 10);
+      updateWords(L, pos, red);
+      const o = op.toFixed(3);
+      if (o !== L.op) { L.el.style.opacity = o; L.op = o; }
+      // bright part of the trail and its head
+      let headRow = null, headS = 0;
+      let litTo = () => -1;
+      if (pos >= line.end_ms) litTo = (row) => row.sB + 0.35 * row.fs;
+      else {
+        const w = L.words.find((q) => pos < q.t.end_ms);
+        if (w) {
+          const row = w.row, first = row.words[0] === w, last = row.words[row.words.length - 1] === w;
+          const a = first ? row.sA : w.sA - row.sp / 2, b = last ? row.sB : w.sB + row.sp / 2;
+          const prog = clamp01((pos - w.t.start_ms) / Math.max(1, w.t.end_ms - w.t.start_ms));
+          headRow = row; headS = lerp(a, b, prog);
+          litTo = (r) => (r.idx < row.idx ? r.sB + 0.35 * r.fs : r === row ? headS : -1);
+        }
+      }
+      drawn.push([L, litTo, op, headRow, headS]);
+    }
+    // prebuild the next text line so it does not hitch on entry
+    const nx = lines[t.lineIndex + 1];
+    if (nx && nx.text.trim()) {
+      const NL = lineLayout(track.id, t.lineIndex + 1, nx);
+      needed.add(NL.key);
+    }
+    for (const [L, litTo, op, hr, hs] of drawn) drawLineTrail(L, litTo, op, u, hr, hs);
+    for (const L of layouts.values()) {
+      if (needed.has(L.key) && !drawn.some((d) => d[0] === L) && L.op !== "0.000") { L.el.style.opacity = "0"; L.op = "0.000"; }
+    }
+    drawIdle(1 - maxVis, idlePhase, u);
+  } else {
+    stage = "static";
+    const L = staticLayout(track);
+    if (L) {
+      needed.add(L.key);
+      placeLetters(L, 0);
+      const row0 = L.rows[0];
+      const pulse = STILL ? 0.35 : (now / 7000) % 1;
+      drawLineTrail(L, () => -1, 0.8, u, null, 0);
+      const c = row0.curve;
+      pointAt(c, pulse * c.L, Q);
+      const drop = TRAIL_DROP * row0.fs;
+      glow(Q.x - Math.sin(Q.a) * drop, Q.y + Math.cos(Q.a) * drop, 0.9 * row0.fs, 0.35);
+    }
+  }
+  for (const [k, l] of layouts) {
+    if (!needed.has(k)) { l.el.remove(); layouts.delete(k); }
+  }
+}
+requestAnimationFrame(frame);
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
+  else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
+});
+resize();

@@ -1,0 +1,52 @@
+'use strict';
+// View names, folders, URLs and the cycle order. Pure functions, no Electron.
+
+// Order used by Ctrl+Alt+1..3 and the tray. Matches the backend's view names.
+const VIEWS = ['kinetic', 'bubbles', 'constellation', 'album_art', 'off'];
+
+// Backend view name -> folder under web/views/. Anything not listed uses its own name.
+const FOLDERS = { album_art: 'album' };
+
+const LABELS = {
+  kinetic: 'Kinetic',
+  bubbles: 'Bubbles',
+  constellation: 'Constellation',
+  album_art: 'Album art',
+  off: 'Off',
+};
+
+// A view name we are willing to put in a URL. Keeps a bad config value from
+// turning into a path like "../../x".
+function isSafeViewName(view) {
+  return typeof view === 'string' && /^[a-z0-9_]{1,40}$/.test(view);
+}
+
+function viewFolder(view) {
+  return FOLDERS[view] || view;
+}
+
+function viewUrl(baseUrl, view) {
+  if (!isSafeViewName(view) || view === 'off') return null;
+  return `${baseUrl.replace(/\/+$/, '')}/views/${viewFolder(view)}/`;
+}
+
+// Next view in the cycle. An unknown view starts the cycle from the top.
+function nextView(view) {
+  const i = VIEWS.indexOf(view);
+  return VIEWS[(i + 1) % VIEWS.length];
+}
+
+function viewLabel(view) {
+  return LABELS[view] || String(view);
+}
+
+// Same defaults as the backend (afterglow/config.py default_view):
+// main screen = kinetic, portrait = bubbles, any other = album_art.
+function defaultViewForDisplay(display) {
+  if (display.primary) return 'kinetic';
+  const r = display.physical || display.bounds;
+  if (r && r.height > r.width) return 'bubbles';
+  return 'album_art';
+}
+
+module.exports = { VIEWS, isSafeViewName, viewFolder, viewUrl, nextView, viewLabel, defaultViewForDisplay };

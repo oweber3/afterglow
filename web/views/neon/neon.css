@@ -1,0 +1,81 @@
+:root {
+  --c1: #ffffff;
+  --c2: #ffffff;
+  --c3: #ffffff;
+  --off: rgba(138, 144, 160, 0.42);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: #060609;
+  font-family: "Nunito", "Varela Round", "Quicksand", "Arial Rounded MT Bold", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-weight: 800;
+}
+
+/* The wall: very faint brick courses and a vignette. Static. */
+#wall {
+  position: fixed; inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, 0.75) 100%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.022) 0 2px, rgba(0, 0, 0, 0) 2px 7vmin),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 2px, rgba(0, 0, 0, 0) 2px 14vmin),
+    #0a0a0f;
+}
+/* Coloured light thrown on the wall by the lit tubes. Opacity only. */
+#wash {
+  position: fixed; inset: -10%;
+  opacity: 0;
+  will-change: opacity;
+  background:
+    radial-gradient(ellipse 55% 42% at 50% 52%, color-mix(in srgb, var(--c1) 55%, transparent) 0%, transparent 72%),
+    radial-gradient(ellipse 80% 62% at 50% 52%, color-mix(in srgb, var(--c2) 30%, transparent) 0%, transparent 78%);
+}
+
+#stage { position: fixed; inset: 0; }
+.sign {
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  opacity: 0;
+  will-change: opacity;
+}
+.row { display: flex; justify-content: center; white-space: nowrap; line-height: 1.22; }
+
+/* One word = a glass outline (always there) plus a lit stack on top. */
+.w { position: relative; display: inline-block; white-space: nowrap; --wc: var(--c1); }
+.w.r1 { --wc: var(--c2); }
+.w.r2 { --wc: var(--c3); }
+.row .w + .w { margin-left: 0.3em; }
+.w .t {
+  color: transparent;
+  -webkit-text-stroke: 0.032em var(--off);
+  stroke-linejoin: round;
+}
+.w .lit {
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  opacity: 0;
+  will-change: opacity;
+}
+.w .lit span {
+  position: absolute; left: 0; top: 0;
+  color: transparent;
+  stroke-linejoin: round;
+}
+.w .lit .b { -webkit-text-stroke: 0.11em var(--wc); filter: blur(0.2em); opacity: 0.7; }
+.w .lit .g { -webkit-text-stroke: 0.065em var(--wc); filter: blur(0.045em); }
+.w .lit .k { -webkit-text-stroke: 0.032em color-mix(in srgb, var(--wc) 28%, white); }
+
+/* Small steady sign for anything without timed words. */
+#card {
+  position: fixed; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  width: 80vw; text-align: center;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+#card.on { opacity: 1; }
+.still #card { transition: none; }
+#card .ct { font-size: 6.4vmin; line-height: 1.3; }
+#card .ca { font-size: 3.4vmin; line-height: 1.4; margin-top: 2.2vmin; }
+#card .w { margin: 0 0.14em; }
+#card .ca .w { --wc: var(--c2); }
+#card .w .lit { opacity: 0.9; }

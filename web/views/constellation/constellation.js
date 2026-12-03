@@ -1,8 +1,19 @@
+import { autoHideCursor } from "../../shared/cursor.js";
 // Constellation view: each word of the current line becomes a 4-point star.
 import { AfterglowClient } from "../../shared/client.js";
 import { currentLine, currentWord } from "../../shared/timing.js";
+import { spring, bloom } from "./spring.js";
 
-const FADE_MS = 400;
+autoHideCursor();
+
+const FADE_MS = 400;        // an old line fading out (lyric time)
+const LINE_DRAW_MS = 200;   // a link drawing itself from the previous node
+const TAIL_MS = 2100;       // how long a line lingers after its last word, before fading
+const params = new URLSearchParams(location.search);
+const STILL = params.get("still") === "1";
+const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+const reducedMotion = () =>
+  !!(ag.settings && ag.settings.reduced_motion) || !!(mq && mq.matches) || params.get("motion") === "reduced";
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
 const ag = new AfterglowClient();
@@ -55,10 +66,11 @@ const bgStars = (() => {
   }
   return out;
 })();
-function drawBackground(t) {
+// idleT: wall-clock ms (a fixed phase under ?still=1). No twinkle in reduced motion.
+function drawBackground(idleT, reduced) {
   ctx.fillStyle = "#cfd8ff";
   for (const s of bgStars) {
-    const tw = 0.6 + 0.4 * Math.sin(t * 0.001 * s.sp + s.ph);
+    const tw = reduced ? 0.8 : 0.6 + 0.4 * Math.sin(idleT * 0.001 * s.sp + s.ph);
     ctx.globalAlpha = s.a * tw;
     ctx.beginPath();
     ctx.arc(s.x * W, s.y * H, s.s * VMIN / 1000 * 1.4 + 0.3, 0, 6.2832);
@@ -67,11 +79,58 @@ function drawBackground(t) {
   ctx.globalAlpha = 1;
 }
 
-// ---------- layout: seeded random walk ----------
+// ---------- layout: seeded random walk, crossing-averse ----------
 const baseR = () => VMIN * 0.04;
 const baseFont = () => VMIN * 0.052;
 
-function layoutLine(seedStr, words) {
+// proper intersection of segments ab and cd (shared endpoints do not count)
+function segCross(a, b, c, d) {
+  const o = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = o(c, d, a), d2 = o(c, d, b), d3 = o(a, b, c), d4 = o(a, b, d);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+// does segment ab touch the rectangle (Liang-Barsky)
+function segHitsRect(a, b, x0, y0, x1, y1) {
+  let t0 = 0, t1 = 1;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const P = [-dx, dx, -dy, dy], Q = [a.x - x0, x1 - a.x, a.y - y0, y1 - a.y];
+  for (let i = 0; i < 4; i++) {
+    if (P[i] === 0) { if (Q[i] < 0) return false; continue; }
+    const t = Q[i] / P[i];
+    if (P[i] < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+    else { if (t < t0) return false; if (t < t1) t1 = t; }
+  }
+  return true;
+}
+// Cost of link items[j-1] -> items[j] (nodes up to j must be placed): 10 per crossing
+// of an earlier link, 1 per other node's star/label box it passes through.
+function linkCost(items, j, R, labelH) {
+  const a = items[j - 1], b = items[j];
+  let cost = 0;
+  for (let k = 1; k < j - 1; k++) if (segCross(a, b, items[k - 1], items[k])) cost += 10;
+  for (let m = 0; m <= j; m++) {
+    if (m === j - 1 || m === j) continue;
+    const it = items[m];
+    if (segHitsRect(a, b, it.x - it.hw, it.y - R * 1.1, it.x + it.hw, it.y + R * 1.25 + labelH * 1.1)) cost += 1;
+  }
+  return cost;
+}
+function layoutCost(items, R, labelH) {
+  let c = 0;
+  for (let j = 1; j < items.length; j++) {
+    // later nodes' boxes matter too: check against all nodes
+    const a = items[j - 1], b = items[j];
+    for (let k = 1; k < j - 1; k++) if (segCross(a, b, items[k - 1], items[k])) c += 10;
+    for (let m = 0; m < items.length; m++) {
+      if (m === j - 1 || m === j) continue;
+      const it = items[m];
+      if (segHitsRect(a, b, it.x - it.hw, it.y - R * 1.1, it.x + it.hw, it.y + R * 1.25 + labelH * 1.1)) c += 1;
+    }
+  }
+  return c;
+}
+
+function walkOnce(seedStr, words) {
   const r = rng(hash(seedStr));
   const R = baseR(), fs = baseFont();
   ctx.font = `700 ${fs * 1.1}px ${FONT}`;
@@ -96,7 +155,7 @@ function layoutLine(seedStr, words) {
   };
   for (let i = 0; i < items.length; i++) {
     const it = items[i], b = bounds(it);
-    let pos = null;
+    let pos = null, posAng = ang;
     if (i === 0) {
       pos = {
         x: b.x0 + (b.x1 - b.x0) * (0.2 + r() * 0.6),
@@ -105,31 +164,38 @@ function layoutLine(seedStr, words) {
     } else {
       const dist0 = VMIN * (0.3 + r() * 0.3);
       const wide = W > H;
-      for (let k = 0; k < 60 && !pos; k++) {
+      const costAt = (x, y) => { it.x = x; it.y = y; return linkCost(items, i, R, labelH); };
+      let bestC = Infinity;
+      // seeded candidates around the walk direction: first clean one wins, else fewest crossings
+      for (let k = 0; k < 60; k++) {
         const a = ang + (r() - 0.5) * (1.8 + k * 0.15);
         const d = dist0 * (1 + k * 0.02);
         const x = px + Math.cos(a) * d * (wide ? 1.7 : 0.7);
         const y = py + Math.sin(a) * d * (wide ? 0.7 : 1.7);
         if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) continue;
         if (overlaps(x, y, it)) continue;
-        pos = { x, y }; ang = a;
+        const c = costAt(x, y);
+        if (c < bestC) { pos = { x, y }; bestC = c; posAng = a; }
+        if (c === 0) break;
       }
-      let best = null, bestD = Infinity;
-      for (let k = 0; k < 120 && !pos; k++) { // fallback: free spot nearest the previous word
-        const x = b.x0 + (b.x1 - b.x0) * r(), y = b.y0 + (b.y1 - b.y0) * r();
-        if (overlaps(x, y, it)) continue;
-        const d = Math.hypot(x - px, y - py);
-        if (d < bestD) { best = { x, y }; bestD = d; }
+      if (!pos || bestC > 0) { // fallback: any free spot; fewest crossings, then nearest the previous word
+        let nearD = Infinity;
+        for (let k = 0; k < 120; k++) {
+          const x = b.x0 + (b.x1 - b.x0) * r(), y = b.y0 + (b.y1 - b.y0) * r();
+          if (overlaps(x, y, it)) continue;
+          const c = costAt(x, y), d = Math.hypot(x - px, y - py);
+          if (c < bestC || (c === bestC && d < nearD)) { pos = { x, y }; bestC = c; nearD = d; posAng = Math.atan2(y - py, x - px); }
+        }
       }
-      if (!pos && best) { pos = best; ang = Math.atan2(pos.y - py, pos.x - px); }
       if (!pos) pos = { x: b.x0 + (b.x1 - b.x0) * r(), y: b.y0 + (b.y1 - b.y0) * r() };
+      ang = posAng;
     }
     it.x = pos.x; it.y = pos.y; px = pos.x; py = pos.y;
     placed.push(it);
   }
   // Fit: stretch (never shrink) the walk so its box, labels included, is centred
   // and fills the middle ~80% of the viewport. Stretching only grows distances,
-  // so no overlaps appear.
+  // so no overlaps appear; per-axis scaling keeps link crossings as they were.
   const maxHw = Math.max(...items.map((i) => i.hw));
   const fit = (key, lo, hi) => {
     const vals = items.map((i) => i[key]);
@@ -144,7 +210,19 @@ function layoutLine(seedStr, words) {
   };
   fit("x", W * 0.1 + maxHw, W * 0.9 - maxHw);
   fit("y", H * 0.1 + R * 1.4, H * 0.9 - R * 1.4 - labelH);
-  return items;
+  return { items, cost: layoutCost(items, R, labelH) };
+}
+
+// Up to 16 seeded walks; the first with no crossings wins, else the fewest.
+// Deterministic per line and viewport.
+function layoutLine(seedStr, words) {
+  let best = null;
+  for (let a = 0; a < 16; a++) {
+    const res = walkOnce(a === 0 ? seedStr : `${seedStr}#${a}`, words);
+    if (!best || res.cost < best.cost) best = res;
+    if (res.cost === 0) break;
+  }
+  return best.items;
 }
 
 // ---------- drawing ----------
@@ -160,62 +238,87 @@ function starPath(x, y, R, rot) {
   ctx.closePath();
 }
 
-function drawStar(x, y, size, alpha, accent, isCurrent, t, idx) {
-  const R = baseR() * (0.5 + size * 0.9) * (isCurrent ? 1.25 : 1);
-  const r = R * (1 + 0.06 * Math.sin(t * 0.003 + idx));
+// cur 0..1: how "current" the star is; scale: bloom multiplier; flash 0..1: glow flash in the track colour
+function drawStar(x, y, size, alpha, accent, cur, scale, flash, idleT, idx) {
+  const R = baseR() * (0.5 + size * 0.9) * (1 + 0.25 * cur) * scale;
+  const r = R * (1 + 0.06 * Math.sin(idleT * 0.003 + idx));
+  if (r <= 0.01) return;
   ctx.save();
   ctx.globalAlpha = alpha;
   const g = ctx.createRadialGradient(x, y, 0, x, y, r * 3);
-  g.addColorStop(0, rgba(accent, isCurrent ? 0.55 : 0.28));
+  g.addColorStop(0, rgba(accent, 0.28 + 0.27 * cur));
   g.addColorStop(1, rgba(accent, 0));
   ctx.fillStyle = g;
   ctx.fillRect(x - r * 3, y - r * 3, r * 6, r * 6);
+  if (flash > 0.004) {
+    const fr = baseR() * 4.2;
+    const fg = ctx.createRadialGradient(x, y, 0, x, y, fr);
+    fg.addColorStop(0, rgba(accent, 0.85 * flash));
+    fg.addColorStop(0.4, rgba(accent, 0.3 * flash));
+    fg.addColorStop(1, rgba(accent, 0));
+    ctx.fillStyle = fg;
+    ctx.fillRect(x - fr, y - fr, fr * 2, fr * 2);
+  }
   starPath(x, y, r, -Math.PI / 2);
-  ctx.fillStyle = isCurrent ? "#ffffff" : "#e7ecff";
+  ctx.fillStyle = cur > 0.5 ? "#ffffff" : "#e7ecff";
   ctx.fill();
-  if (isCurrent) {
+  if (cur > 0.5) {
     ctx.beginPath(); ctx.arc(x, y, r * 0.2, 0, 6.2832);
     ctx.fillStyle = accent; ctx.fill();
   }
   ctx.restore();
-  return r;
 }
 
-// wordIndex: current word; trans 0..1: earlier words shrinking one step; enter 0..1: newest star arriving
-function drawConstellation(items, wordIndex, trans, enter, accent, alphaMul, now) {
+// A pure function of lyric time: age = pos - start_ms of word `wordIndex`.
+// Earlier words step down on a spring; the newest node blooms, its link draws
+// itself, and only then does its label fade in.
+function drawConstellation(items, wordIndex, age, accent, alphaMul, idleT, reduced) {
   const n = Math.min(wordIndex, items.length - 1);
   if (n < 0) return;
+  const fadeT = clamp01(age / 120);
+  const trans = reduced ? 1 : spring(age);
   const dist = (i) => (i === n ? 0 : (n - i) - 1 + trans);
   const sizeOf = (d) => Math.max(0.3, 1 - 0.28 * d);
   const alphaOf = (d) => Math.max(0.4, 1 - 0.25 * d);
+  const drawP = reduced ? 1 : easeOut(clamp01(age / LINE_DRAW_MS));
+  const labelT = reduced ? fadeT : clamp01((age - (n > 0 ? LINE_DRAW_MS : 100)) / 160);
 
   ctx.lineWidth = Math.max(1, VMIN * 0.0014);
   for (let i = 1; i <= n; i++) {
     const a = items[i - 1], b = items[i];
-    const al = Math.min(alphaOf(dist(i - 1)), alphaOf(dist(i))) * 0.55 * alphaMul;
+    let al = Math.min(alphaOf(dist(i - 1)), alphaOf(dist(i))) * 0.55 * alphaMul;
     let bx = b.x, by = b.y;
     if (i === n) {
-      const e = easeOut(enter);
-      bx = a.x + (b.x - a.x) * e; by = a.y + (b.y - a.y) * e;
+      bx = a.x + (b.x - a.x) * drawP; by = a.y + (b.y - a.y) * drawP;
+      if (reduced) al *= fadeT;
     }
     ctx.strokeStyle = rgba("#aab8ff", al);
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(bx, by); ctx.stroke();
   }
   for (let i = 0; i <= n; i++) {
-    const it = items[i], d = dist(i), isCur = i === n;
-    let size = sizeOf(d), al = alphaOf(d);
-    if (isCur) { const e = easeOut(enter); size *= 0.4 + 0.6 * e; al *= e; }
+    const it = items[i], d = dist(i), isNew = i === n;
+    const cur = isNew ? 1 : i === n - 1 && !reduced ? clamp01(1 - trans) : 0;
+    const size = sizeOf(d);
+    let al = alphaOf(d), scale = 1, flash = 0, labelA = 1;
+    if (isNew) {
+      labelA = labelT;
+      if (reduced) al *= fadeT;
+      else { scale = bloom(age); al *= clamp01(age / 60); flash = Math.pow(1 - clamp01(age / 450), 2); }
+    }
     al *= alphaMul;
     if (al <= 0.003) continue;
-    const r = drawStar(it.x, it.y, size, al, accent, isCur, now, i);
-    const fs = baseFont() * (isCur ? 1.25 : 0.5 + 0.5 * size);
+    drawStar(it.x, it.y, size, al, accent, cur, scale, flash, idleT, i);
+    if (labelA <= 0.003) continue;
+    const mid = 0.5 + 0.5 * size;
+    const fs = baseFont() * (cur * 1.25 + (1 - cur) * mid);
+    const starR = baseR() * (0.5 + size * 0.9) * (1 + 0.25 * cur);
     ctx.save();
-    ctx.globalAlpha = al * (isCur ? 1 : 0.9);
-    ctx.font = `${isCur ? 700 : 500} ${fs}px ${FONT}`;
+    ctx.globalAlpha = al * (cur > 0.5 ? 1 : 0.9) * labelA;
+    ctx.font = `${cur > 0.5 ? 700 : 500} ${fs}px ${FONT}`;
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    ctx.fillStyle = isCur ? "#ffffff" : "#d5dcff";
-    if (isCur) { ctx.shadowColor = rgba(accent, 0.8); ctx.shadowBlur = fs * 0.5; }
-    ctx.fillText(it.text, it.x, it.y + r * 1.25 + VMIN * 0.006);
+    ctx.fillStyle = cur > 0.5 ? "#ffffff" : "#d5dcff";
+    if (cur > 0.5) { ctx.shadowColor = rgba(accent, 0.8); ctx.shadowBlur = fs * 0.5; }
+    ctx.fillText(it.text, it.x, it.y + starR * 1.25 + VMIN * 0.006);
     ctx.restore();
   }
 }
@@ -236,23 +339,47 @@ function drawMessage(main, sub) {
 }
 
 // ---------- state ----------
-let cur = null;      // {lineKey, size, items, accent, lastN}
-let fading = [];     // {items, wordIndex, accent, t0}
+const layouts = new Map(); // `${W}x${H}|${lineKey}` -> laid-out items (deterministic, so safe to cache)
+function layoutFor(lineKey, words) {
+  const key = `${W}x${H}|${lineKey}`;
+  let items = layouts.get(key);
+  if (!items) {
+    if (layouts.size > 24) layouts.delete(layouts.keys().next().value);
+    items = layoutLine(lineKey, words);
+    layouts.set(key, items);
+  }
+  return items;
+}
 
-function retire(now) {
-  if (cur && cur.lastN >= 0) fading.push({ items: cur.items, wordIndex: cur.lastN, accent: cur.accent, t0: now });
-  cur = null;
+// Camera drift: a few percent of the screen over tens of seconds (wall clock, idle).
+function camera(idleT, reduced) {
+  if (reduced || STILL) return { dx: 0, dy: 0, z: 1 };
+  const T = Math.PI * 2;
+  return {
+    dx: Math.sin(idleT * T / 47000) * W * 0.018,
+    dy: Math.sin(idleT * T / 61000 + 1) * H * 0.014,
+    z: 1 + 0.015 * Math.sin(idleT * T / 83000 + 2),
+  };
 }
 
 function frame(now) {
   requestAnimationFrame(frame);
+  const reduced = reducedMotion();
+  const idleT = STILL ? 20000 : now;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  drawBackground(now);
+
+  const cam = camera(idleT, reduced);
+  ctx.save();
+  ctx.translate(W / 2 + cam.dx * 0.4, H / 2 + cam.dy * 0.4); // background drifts less: parallax
+  ctx.scale(1 + (cam.z - 1) * 0.4, 1 + (cam.z - 1) * 0.4);
+  ctx.translate(-W / 2, -H / 2);
+  drawBackground(idleT, reduced);
+  ctx.restore();
 
   const track = ag.track, lyr = ag.lyrics;
   const accent = (track && track.color) || "#ffd9a0";
-  let message = null, want = null, wordIdx = -1, tr = 1, enter = 1;
+  let message = null;
 
   if (!track) message = ["Nothing playing", null];
   else if (!lyr || lyr.track_id !== track.id || lyr.status === "loading") message = [track.title, "Loading lyrics"];
@@ -260,36 +387,28 @@ function frame(now) {
   else if (lyr.status === "not_found") message = [track.title, "No lyrics found"];
   else if (lyr.status === "plain") message = [track.title, "Lyrics aren't synced for this song"];
   else if (lyr.status === "synced") {
+    // Everything below is a pure function of the lyric position (seek-safe).
     const pos = ag.livePositionMs();
-    const cl = currentLine(ag.syncedLines, pos);
-    if (cl.line && !cl.gap && pos < cl.line.end_ms + 2500) {
-      const cw = currentWord(cl.line, pos);
-      if (cw.index >= 0) {
-        want = { lineKey: `${track.id}|${cl.line.start_ms}|${cl.line.text}`, words: cw.words };
-        wordIdx = cw.index;
-        const age = pos - cw.word.start_ms;
-        enter = clamp01(age / 260);
-        tr = clamp01(age / 220);
-      }
+    const lines = ag.syncedLines;
+    const ci = currentLine(lines, pos).index;
+    ctx.save();
+    ctx.translate(W / 2 + cam.dx, H / 2 + cam.dy);
+    ctx.scale(cam.z, cam.z);
+    ctx.translate(-W / 2, -H / 2);
+    for (let li = Math.max(0, ci - 1); li <= ci && li >= 0; li++) { // previous line (fading out) first, then current
+      const line = lines[li], next = lines[li + 1];
+      const fadeStart = Math.min(line.end_ms + TAIL_MS, next ? next.start_ms : Infinity);
+      const lineAlpha = 1 - clamp01((pos - fadeStart) / FADE_MS);
+      if (lineAlpha <= 0.003) continue;
+      const cw = currentWord(line, pos);
+      if (cw.index < 0) continue;
+      const lineKey = `${track.id}|${line.start_ms}|${line.text}`;
+      const items = layoutFor(lineKey, cw.words);
+      drawConstellation(items, cw.index, pos - cw.word.start_ms, accent, lineAlpha, idleT, reduced);
     }
+    ctx.restore();
   }
 
-  if (cur && (!want || cur.lineKey !== want.lineKey)) retire(now); // new line, gap, track change: fade out
-  if (cur && cur.size !== `${W}x${H}`) cur = null;                 // resize: re-layout without fade
-  if (want && !cur) {
-    cur = { lineKey: want.lineKey, size: `${W}x${H}`, items: layoutLine(want.lineKey, want.words), accent, lastN: -1 };
-  }
-  if (cur) {
-    cur.accent = accent; cur.lastN = wordIdx;
-    drawConstellation(cur.items, wordIdx, tr, enter, accent, 1, now);
-  }
-
-  fading = fading.filter((f) => now - f.t0 < FADE_MS);
-  for (const f of fading) {
-    const a = 1 - (now - f.t0) / FADE_MS;
-    drawConstellation(f.items, f.wordIndex, 1, 1, f.accent, a, now);
-  }
-
-  if (message && !cur) drawMessage(message[0], message[1]);
+  if (message) drawMessage(message[0], message[1]);
 }
 requestAnimationFrame(frame);
