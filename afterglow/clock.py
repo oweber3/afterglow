@@ -48,7 +48,9 @@ Labels (ClockUpdate.reason, also `last_reason`): a move of the shown position
 by more than `seek_report_ms` is a "seek"; anything else that changes the
 line is "adjust" (including the start or end of a slew). In the first seconds
 after a resume a big re-centre whose report lies within POST_RESUME_ADJUST_MS
-of our estimate is labelled "adjust": the clock settling, not a seek.
+of our estimate is labelled "adjust": the clock settling, not a seek. So is
+a small step back right after a seek (SEEK_REREPORT_MS): the player
+re-reporting where the seek really landed.
 """
 
 from __future__ import annotations
@@ -108,6 +110,14 @@ START_LEAD_MS = 40
 # For this long after a stepped move (a seek), the next reports' refinement
 # of it is stepped too if big: it is part of the same seek.
 SEEK_SETTLE_MS = 3000
+# Apple Music (seen on the Mac, streamed songs) reports a seek's position at
+# once, then 0.4-0.7 s later re-reports it 0.38-0.63 s earlier while the
+# stream buffers. A backward move of at most SEEK_REREPORT_MS within
+# SEEK_REREPORT_WINDOW_MS of a seek is that re-report: the clock follows it,
+# but labels it "adjust", not "seek", so views hold their lyric position
+# until the music catches up instead of jumping back (client.js's guard).
+SEEK_REREPORT_MS = 750
+SEEK_REREPORT_WINDOW_MS = 1500
 # The old track's report under a new title is at most about one report old.
 STALE_TITLE_MAX_AGE_MS = 1500
 # For this long after a track change, reports that fit the previous track's
@@ -428,6 +438,7 @@ class PositionClock:
         q = self.quantum(pos_ms)
 
         predicted = self._raw_position(now_ms)
+        seeked_before = self._seeked_at  # the last seek before this report
         fresh = stale = (pos_ms - at_ms, pos_ms - at_ms + q)
         if playing and self.playing and new_sample:
             fresh, stale = self._report_windows(pos_ms, at_ms, q)
@@ -452,7 +463,9 @@ class PositionClock:
                 settling = (self._resumed_at is not None
                             and now_ms - self._resumed_at <= POST_RESUME_MS
                             and abs(drift) <= POST_RESUME_ADJUST_MS)
-                if settling:
+                rereport = (-SEEK_REREPORT_MS <= delta < 0 and seeked_before is not None
+                            and now_ms - seeked_before <= SEEK_REREPORT_WINDOW_MS)
+                if settling or rereport:
                     return result(True, "adjust")
                 self._resumed_at = None  # a real seek ends the settling period
                 return result(True, reason_if_big)
