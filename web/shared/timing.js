@@ -27,20 +27,45 @@ function progressOf(start, end, pos) {
   return clamp01((pos - start) / span);
 }
 
+// Tunable estimate of how long a word is actually sung.
+export const MS_PER_WORD = 140;
+export const MS_PER_LETTER = 55;
+
+function letterCount(word) {
+  return (word.match(LETTER) || []).length;
+}
+
 // [{text, start_ms, end_ms}] for one line. Empty for gap lines (text "").
-// Timings are floats; the last word ends exactly at line.end_ms.
-export function wordTimings(line) {
+// Timings are floats. The words are spread over the estimated sung duration
+// (msPerWord + msPerLetter * letters per word), capped at the line's span; the
+// last word may run to 1.5x its share, but the sung part ends by
+// min(span, estimate * 1.15). If the span is shorter than the estimate the
+// words fill the whole span (the old behaviour). After the sung part the
+// last word's end_ms is the end of the words; the line itself still ends at
+// line.end_ms.
+export function wordTimings(line, opts) {
   if (!line) return [];
   const words = splitWords(line.text);
   if (!words.length) return [];
+  const msPerWord = opts && Number.isFinite(opts.msPerWord) ? opts.msPerWord : MS_PER_WORD;
+  const msPerLetter = opts && Number.isFinite(opts.msPerLetter) ? opts.msPerLetter : MS_PER_LETTER;
   const weights = words.map(wordWeight);
   const total = weights.reduce((a, b) => a + b, 0);
   const span = Math.max(0, line.end_ms - line.start_ms);
+  const estimate = words.reduce((a, w) => a + msPerWord + msPerLetter * letterCount(w), 0);
+  const last = words.length - 1;
+  let base = span;      // time the first n-1 words are spread over
+  let sung = span;      // end of the last word
+  if (span > estimate) {
+    base = estimate;
+    const lastShare = (estimate * weights[last]) / total;
+    sung = Math.min(span, estimate + Math.min(0.5 * lastShare, 0.15 * estimate));
+  }
   let acc = 0;
   return words.map((text, i) => {
-    const start = line.start_ms + (span * acc) / total;
+    const start = line.start_ms + (base * acc) / total;
     acc += weights[i];
-    const end = i === words.length - 1 ? line.start_ms + span : line.start_ms + (span * acc) / total;
+    const end = i === last ? line.start_ms + sung : line.start_ms + (base * acc) / total;
     return { text, start_ms: start, end_ms: end };
   });
 }
