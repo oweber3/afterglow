@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "afterglow-electron",
   "version": "0.1.0",
   "private": true,
@@ -10,6 +10,67 @@
     "test": "node --test \"test/*.test.*\" \"overlay/test/*.test.*\""
   },
   "devDependencies": {
-    "electron": "^45.6.0"
+    "electron": "^45.6.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.afterglow.desktop",
+    "productName": "Afterglow",
+    "extraMetadata": {
+      "productName": "Afterglow"
+    },
+    "directories": {
+      "output": "../packaging/out",
+      "buildResources": "build"
+    },
+    "files": [
+      "**/*",
+      "!test${/*}",
+      "!overlay/test${/*}",
+      "!build${/*}",
+      "!**/*.md",
+      "!backend_guard.py",
+      "!**/__pycache__${/*}"
+    ],
+    "extraResources": [
+      {
+        "from": "../packaging/out/backend/afterglow-backend",
+        "to": "backend"
+      },
+      {
+        "from": "../web/shared/client.js",
+        "to": "web/shared/client.js"
+      }
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "asar": true,
+    "publish": null,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "executableName": "Afterglow"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Afterglow",
+      "uninstallDisplayName": "Afterglow",
+      "artifactName": "Afterglow-Setup-${version}.${ext}",
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

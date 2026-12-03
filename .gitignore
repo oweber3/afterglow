@@ -22,3 +22,8 @@ dist/
 
 # Raw timing samples (contain song titles)
 *.jsonl
+
+# Installer build (packaging/build.ps1): outputs, build environment, generated icon
+packaging/out/
+packaging/.venv-build/
+electron/build/icon.ico

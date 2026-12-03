@@ -1,9 +1,28 @@
 'use strict';
 // Start the Python backend (or the mock), wait until it answers HTTP, stop it on quit.
+//
+// Development: the repo's .venv Python runs backend_guard.py. Installed app
+// (packaged): the bundled resources\backend\afterglow-backend.exe (the same
+// guard, frozen with the backend and web/ by packaging/build.ps1) runs with
+// --config set to the per-user config.json. The installed app has no mock.
 
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { configPathFor } = require('./config');
+
+const BACKEND_DIR = 'backend';
+const BACKEND_EXE = 'afterglow-backend.exe';
+
+// True in a packaged (installed) Electron app; false under `electron .` and plain Node.
+function isPackaged(proc = process) {
+  return Boolean(proc.versions && proc.versions.electron) && !proc.defaultApp;
+}
+
+// The bundled backend exe of the installed app.
+function bundledBackendPath(resourcesPath) {
+  return path.join(resourcesPath, BACKEND_DIR, BACKEND_EXE);
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -14,11 +33,26 @@ function pythonPath(root, platform = process.platform) {
 }
 
 // Command line for the backend, run through backend_guard.py (see that file).
-function backendCommand({ root, mock, port, platform = process.platform }) {
+// packaged: the bundled exe in resourcesPath, with --config (the per-user
+// config.json unless configPath says otherwise). Development: the venv Python,
+// with --config only if configPath is given (else the backend's own default,
+// the repo root, as before). cwd: where to run it.
+function backendCommand({ root, mock, port, platform = process.platform, packaged = false, resourcesPath = null, configPath = null }) {
+  const mode = mock ? 'mock' : 'backend';
+  if (packaged) {
+    const command = bundledBackendPath(resourcesPath || '');
+    const config = configPath || configPathFor({ root, packaged: true });
+    return {
+      command,
+      args: [mode, '--port', String(port), ...(mock ? [] : ['--config', config])],
+      cwd: path.dirname(command),
+    };
+  }
   const guard = path.join(__dirname, '..', 'backend_guard.py');
   return {
     command: pythonPath(root, platform),
-    args: ['-u', guard, mock ? 'mock' : 'backend', '--port', String(port)],
+    args: ['-u', guard, mode, '--port', String(port), ...(!mock && configPath ? ['--config', configPath] : [])],
+    cwd: root,
   };
 }
 
@@ -37,13 +71,20 @@ class Backend {
   // command/args override the Python command (tests).
   // onUnexpectedExit(code) is called if the backend exits after it was ready
   // and stop() was not called.
-  constructor({ root, mock = false, port, command, args, log = console.log, readyTimeoutMs = 30000, onUnexpectedExit = null }) {
-    const cmd = backendCommand({ root, mock, port });
+  // packaged (default: detected) uses the installed app's bundled backend from
+  // resourcesPath (default: process.resourcesPath); configPath: see backendCommand.
+  constructor({
+    root, mock = false, port, command, args, log = console.log, readyTimeoutMs = 30000, onUnexpectedExit = null,
+    packaged = isPackaged(), resourcesPath = process.resourcesPath, configPath = null,
+  }) {
+    const cmd = backendCommand({ root, mock, port, packaged, resourcesPath, configPath });
     this.root = root;
     this.port = port;
     this.mock = mock;
+    this.packaged = packaged;
     this.command = command || cmd.command;
     this.args = args || cmd.args;
+    this.cwd = command ? root : cmd.cwd;
     this.log = log;
     this.readyTimeoutMs = readyTimeoutMs;
     this.onUnexpectedExit = onUnexpectedExit;
@@ -61,11 +102,16 @@ class Backend {
       this.log(`something already answers on port ${this.port}; using it (it will not be stopped on quit)`);
       return { reused: true };
     }
+    if (this.packaged && this.mock) {
+      throw new Error(`The mock feed is not part of the installed app. Start it from a development copy first (mock/feed.py --port ${this.port}); the app then uses it.`);
+    }
     if (!fs.existsSync(this.command)) {
-      throw new Error(`Python not found at ${this.command}. Create the environment first (run .\\run.ps1 once from the repo root).`);
+      throw new Error(this.packaged
+        ? `Afterglow's backend is missing (${this.command}). Reinstall Afterglow.`
+        : `Python not found at ${this.command}. Create the environment first (run .\\run.ps1 once from the repo root).`);
     }
     this.child = spawn(this.command, this.args, {
-      cwd: this.root,
+      cwd: this.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
@@ -162,4 +208,4 @@ class Backend {
   }
 }
 
-module.exports = { Backend, backendCommand, pythonPath, httpAnswers };
+module.exports = { Backend, backendCommand, pythonPath, httpAnswers, isPackaged, bundledBackendPath, BACKEND_EXE };
