@@ -1,6 +1,6 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
-import { timingAt, wordTimings } from "../../shared/timing.js";
+import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { spring } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
 import { textScale, accentFor } from "../../shared/prefs.js";
@@ -443,7 +443,7 @@ function frame(now) {
   const u = MN / 1440;
   const needed = new Set();
   const lyr = ag.lyrics;
-  const synced = !!lyr && lyr.track_id === track.id && lyr.status === "synced";
+  const synced = !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
   ctx.globalCompositeOperation = "lighter";
   const idlePhase = STILL || red ? 0.9 : now / 2400;
 
