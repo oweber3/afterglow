@@ -1,4 +1,29 @@
 <!doctype html>
+<!--
+  HOW TO ADD A SETTING (one row = one line of markup, plus one line in settings.mjs):
+
+  1. Pick the section it belongs to below (Screens, Lyrics, Look, Glow, General) and paste ONE row:
+
+     On/off switch:
+       <label class="setting"><span class="text">Name<small>One line of help</small></span><input type="checkbox" role="switch" id="my-switch"></label>
+
+     Slider (label, slider, value):
+       <div class="setting slider"><label for="my-range" class="text">Name<small>Help</small></label><input type="range" id="my-range" min="0" max="1" step="0.05"><output id="my-range-value" for="my-range"></output></div>
+
+     Choice of a few options (2 to 4 fit one line):
+       <fieldset class="setting choice two" id="my-choice"><legend>Name<small>Help</small></legend>
+         <label><input type="radio" name="my-choice" value="a"><span>A</span></label>
+         <label><input type="radio" name="my-choice" value="b"><span>B</span></label></fieldset>
+       (class "two", "three" or "four" sets the columns)
+
+  2. In settings.mjs: add the render line next to the matching ones in render() (setChecked / setRange /
+     radios loop; use `eff.<key>`) and the send line next to the matching ones under "controls"
+     (send({ <key>: value })). Add the key's default to DEFAULTS in model.mjs if it needs one.
+
+  Rules: labels in sentence case and short; help text only when the setting is not obvious, one line;
+  put new rows at the end of their section (switches after sliders). Spacing, alignment, focus and the
+  narrow-window layout all come from the .setting classes, so a row needs no CSS of its own.
+-->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -13,108 +38,109 @@
 </header>
 
 <main>
-  <section class="screens" aria-labelledby="h-screens">
-    <div class="row head">
-      <h2 id="h-screens">Screens</h2>
-      <label class="switch-row">
-        <span>All monitors</span>
-        <input type="checkbox" role="switch" id="all-monitors">
-      </label>
-    </div>
-    <div id="diagram" class="diagram" role="group" aria-label="Monitor layout. Pick a monitor to change it."></div>
-    <p id="no-monitors" class="hint" hidden>Waiting for the backend to list your monitors…</p>
-
-    <div id="monitor" class="monitor" hidden>
-      <div class="row">
-        <div>
-          <div class="mon-name" id="mon-name"></div>
-          <div class="small" id="mon-detail"></div>
-        </div>
+  <div class="col">
+    <section class="screens" aria-labelledby="h-screens">
+      <div class="head">
+        <h2 id="h-screens">Screens</h2>
         <label class="switch-row">
-          <span>Show on this monitor</span>
-          <input type="checkbox" role="switch" id="mon-on">
+          <span>All monitors</span>
+          <input type="checkbox" role="switch" id="all-monitors">
         </label>
       </div>
-      <fieldset class="segmented views" id="mon-views">
-        <legend>View</legend>
-      </fieldset>
-    </div>
-  </section>
+      <div id="diagram" class="diagram" role="group" aria-label="Monitor layout. Pick a monitor to change it."></div>
+      <p id="no-monitors" class="hint" hidden>Waiting for the backend to list your monitors…</p>
 
-  <div class="col">
-    <section aria-labelledby="h-lyrics">
-      <h2 id="h-lyrics">Lyrics</h2>
-      <div class="field">
-        <div class="row">
-          <label for="offset">Lyrics offset</label>
-          <output id="offset-value" for="offset">0 ms</output>
+      <div id="monitor" class="monitor" hidden>
+        <div class="setting">
+          <div class="text">
+            <span class="mon-name" id="mon-name"></span>
+            <small id="mon-detail"></small>
+          </div>
+          <label class="switch-row">
+            <span>Show on this monitor</span>
+            <input type="checkbox" role="switch" id="mon-on">
+          </label>
         </div>
-        <div class="row slider-row">
-          <input type="range" id="offset" min="-2000" max="2000" step="50" aria-describedby="offset-hint">
-          <button type="button" id="offset-reset">Reset</button>
-        </div>
-        <p class="small" id="offset-hint">Positive shows lyrics earlier. Arrow keys: 50 ms steps.</p>
+        <fieldset class="setting choice three views" id="mon-views">
+          <legend>View</legend>
+        </fieldset>
       </div>
     </section>
 
+    <section aria-labelledby="h-lyrics">
+      <div class="head"><h2 id="h-lyrics">Lyrics</h2></div>
+      <div class="setting stack">
+        <div class="row">
+          <label for="offset" class="text">Lyrics offset<small id="offset-hint">Positive shows lyrics earlier. Arrow keys: 50 ms steps.</small></label>
+          <output id="offset-value" for="offset">0 ms</output>
+        </div>
+        <div class="slider-row">
+          <input type="range" id="offset" min="-2000" max="2000" step="50" aria-describedby="offset-hint">
+          <button type="button" id="offset-reset">Reset</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section aria-labelledby="h-look">
+      <div class="head"><h2 id="h-look">Look</h2></div>
+      <fieldset class="setting choice four" id="bubbles-header">
+        <legend>Bubbles header<small>What the Bubbles view shows at the top</small></legend>
+        <label><input type="radio" name="bubbles-header" value="song"><span>Song</span></label>
+        <label><input type="radio" name="bubbles-header" value="clock"><span>Clock</span></label>
+        <label><input type="radio" name="bubbles-header" value="both"><span>Both</span></label>
+        <label><input type="radio" name="bubbles-header" value="none"><span>None</span></label>
+      </fieldset>
+      <fieldset class="setting choice two" id="bubbles-background">
+        <legend>Bubbles background</legend>
+        <label><input type="radio" name="bubbles-background" value="black"><span>Black</span></label>
+        <label><input type="radio" name="bubbles-background" value="art"><span>Album art</span></label>
+      </fieldset>
+    </section>
+
     <section aria-labelledby="h-glow">
-      <div class="row head">
+      <div class="head">
         <h2 id="h-glow">Glow</h2>
         <label class="switch-row">
           <span>Glow on</span>
           <input type="checkbox" role="switch" id="glow-on">
         </label>
       </div>
-      <fieldset class="segmented two" id="glow-style">
+      <fieldset class="setting choice two" id="glow-style">
         <legend>Style</legend>
         <label><input type="radio" name="glow-style" value="orbit"><span>Orbit</span></label>
         <label><input type="radio" name="glow-style" value="pulse"><span>Pulse</span></label>
       </fieldset>
-      <div class="field inline">
-        <label for="glow-border">Thickness</label>
+      <div class="setting slider">
+        <label for="glow-border" class="text">Thickness</label>
         <input type="range" id="glow-border" min="4" max="8" step="1">
         <output id="glow-border-value" for="glow-border"></output>
       </div>
-      <div class="field inline">
-        <label for="glow-brightness">Brightness</label>
+      <div class="setting slider">
+        <label for="glow-brightness" class="text">Brightness</label>
         <input type="range" id="glow-brightness" min="0" max="1" step="0.05">
         <output id="glow-brightness-value" for="glow-brightness"></output>
       </div>
-      <div class="field inline">
-        <label for="glow-beat">Beat sensitivity</label>
+      <div class="setting slider">
+        <label for="glow-beat" class="text">Beat sensitivity</label>
         <input type="range" id="glow-beat" min="0" max="1" step="0.05">
         <output id="glow-beat-value" for="glow-beat"></output>
       </div>
     </section>
 
-    <section aria-labelledby="h-bubbles">
-      <h2 id="h-bubbles">Bubbles</h2>
-      <fieldset class="segmented four first" id="bubbles-header">
-        <legend>Header</legend>
-        <label><input type="radio" name="bubbles-header" value="song"><span>Song</span></label>
-        <label><input type="radio" name="bubbles-header" value="clock"><span>Clock</span></label>
-        <label><input type="radio" name="bubbles-header" value="both"><span>Song + clock</span></label>
-        <label><input type="radio" name="bubbles-header" value="none"><span>None</span></label>
-      </fieldset>
-      <fieldset class="segmented two" id="bubbles-background">
-        <legend>Background</legend>
-        <label><input type="radio" name="bubbles-background" value="black"><span>Black</span></label>
-        <label><input type="radio" name="bubbles-background" value="art"><span>Album art</span></label>
-      </fieldset>
-    </section>
-
     <section aria-labelledby="h-general">
-      <h2 id="h-general">General</h2>
-      <label class="switch-row wide">
-        <span>Reduced motion<small>Calmer animation in every view</small></span>
+      <div class="head"><h2 id="h-general">General</h2></div>
+      <label class="setting">
+        <span class="text">Reduced motion<small>Calmer animation in every view</small></span>
         <input type="checkbox" role="switch" id="reduced-motion">
       </label>
-      <label class="switch-row wide">
-        <span>Motion artwork (unofficial)<small>Looks up Apple Music's animated covers using Apple's website token. Unofficial; may stop working.</small></span>
+      <label class="setting">
+        <span class="text">Motion artwork (unofficial)<small>Animated Apple Music covers, via an unofficial lookup. May stop working.</small></span>
         <input type="checkbox" role="switch" id="motion-artwork">
       </label>
-      <label class="switch-row wide">
-        <span>Launch at Windows startup<small id="startup-note"></small></span>
+      <label class="setting">
+        <span class="text">Launch at Windows startup<small id="startup-note"></small></span>
         <input type="checkbox" role="switch" id="startup">
       </label>
     </section>
