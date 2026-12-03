@@ -125,9 +125,10 @@ def test_implementation_is_chosen_by_sys_platform():
     assert plat.implementation_name("linux") == "macos"  # stubs -> fallbacks
 
 
-def test_macos_audio_capture_is_not_written_yet():
-    with pytest.raises(NotImplementedError, match=r"docs/mac-port\.md"):
-        macos.create_audio_source()
+def test_macos_audio_comes_from_the_desktop_app():
+    from afterglow.audiofeed import FEED
+
+    assert macos.create_audio_source() is FEED  # tests/test_audiofeed.py has the rest
 
 
 class _Unwritten:
@@ -157,6 +158,7 @@ def test_the_fallbacks_when_the_platform_has_no_implementation(monkeypatch, tmp_
     assert plat.detect_monitors() == []
     assert plat.enable_dpi_awareness() is None
     assert isinstance(plat.create_audio_source(), NoAudio)
+    assert plat.audio_from_app() is False
     assert plat.stdin_read_pending(0.01) is False
     assert plat.cache_dir("lyrics") == tmp_path / "Afterglow" / "cache" / "lyrics"  # the pre-boundary path
 

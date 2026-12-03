@@ -41,6 +41,11 @@ def create_audio_source() -> Any:
     return LoopbackCapture()
 
 
+def audio_from_app() -> bool:
+    """This process captures system audio itself (WASAPI loopback)."""
+    return False
+
+
 def stdin_read_pending(timeout_s: float | None = None) -> bool:
     from . import process
 

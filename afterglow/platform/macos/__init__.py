@@ -7,9 +7,10 @@ docs/mac-port.md.
 
 - media.py: Apple Music through AppleScript (section 2.1).
 - monitors.py: CoreGraphics (section 2.4).
-- System audio capture is not written (section 2.3, option A: none for now):
-  create_audio_source raises NotImplementedError, and the boundary answers
-  with NoAudio, so the backend reports `audio: "unavailable"`.
+- System audio (section 2.3, option C): the desktop app captures it and sends
+  the samples in over the `/audio-in` WebSocket; create_audio_source returns
+  that feed (afterglow/audiofeed.py). Without the app (./run.sh alone) the
+  feed has no device and the backend reports `audio: "unavailable"`.
 """
 
 from __future__ import annotations
@@ -44,8 +45,15 @@ def enable_dpi_awareness() -> None:
 
 
 def create_audio_source() -> Any:
-    raise NotImplementedError("macOS system audio capture is not written yet (no beat-reactive glow): "
-                              "see docs/mac-port.md section 2.3")
+    """The samples the desktop app sends in (afterglow/audiofeed.py)."""
+    from ...audiofeed import FEED
+
+    return FEED
+
+
+def audio_from_app() -> bool:
+    """System audio comes from the desktop app's /audio-in feed, not from this process."""
+    return True
 
 
 def stdin_read_pending(timeout_s: float | None = None) -> bool:
