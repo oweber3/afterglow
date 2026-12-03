@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { pickOption, staleKeys, HEADER_VALUES, BG_VALUES } from "../web/views/bubbles/options.js";
+import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES } from "../web/views/bubbles/options.js";
 
 test("URL parameter over the settings field over the default", () => {
   assert.equal(pickOption(HEADER_VALUES, null, undefined), "song");
@@ -24,4 +24,12 @@ test("old per-monitor choices are found for removal, nothing else", () => {
 test("the view has no on-screen controls", () => {
   const html = readFileSync(new URL("../web/views/bubbles/index.html", import.meta.url), "utf8");
   assert.ok(!/<button|class="ui"|class="pill"/.test(html));
+});
+
+test("a click on the header steps song, clock, both, song; none comes back as song", () => {
+  assert.equal(nextHeader("song"), "clock");
+  assert.equal(nextHeader("clock"), "both");
+  assert.equal(nextHeader("both"), "song");
+  assert.equal(nextHeader("none"), "song");
+  assert.equal(nextHeader(undefined), "song");
 });

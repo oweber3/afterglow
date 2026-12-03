@@ -4,6 +4,7 @@
 
 import {
   connectionView, screensHint, primaryLabel, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
+  SETUP_STEPS, setupStep, setupMusicCopy, setupScreensLead, setupViewOptions, setupTips,
 } from "./model.mjs";
 import { diagramLayout, sortMonitors, accentColor } from "../../settings/renderer/model.mjs";
 
@@ -12,6 +13,8 @@ const $ = (id) => document.getElementById(id);
 
 const state = { app: {}, status: null, track: null, connected: false };
 let introApplied = false;
+let step = 1; // first-time setup: the step showing
+let setupShown = false;
 
 bridge.onMessage((msg) => {
   if (!msg || typeof msg !== "object") return;
@@ -53,19 +56,14 @@ function render() {
   $("track-title").textContent = title;
   $("track-artist").textContent = artist;
   const art = v.showTrack ? artUrl(track, app.httpOrigin) : null;
-  const img = $("art-img");
-  if (art) {
-    if (img.getAttribute("src") !== art) img.src = art;
-    img.hidden = false;
-  } else {
-    img.hidden = true;
-    img.removeAttribute("src");
-  }
+  showArt($("art-img"), art);
   $("mock-note").hidden = !app.mock;
   $("mock-note").textContent = app.mock ? `Mock feed, port ${app.port}` : "";
 
+  renderSetup(v, art);
+
   // screens and the big button
-  renderDiagram(app.screens || []);
+  renderDiagram($("diagram"), app.screens || []);
   const btn = $("primary");
   btn.textContent = primaryLabel(Boolean(app.fullScreen));
   btn.classList.toggle("stop", Boolean(app.fullScreen));
@@ -84,8 +82,125 @@ function render() {
   $("close-note").textContent = closeNote({ closeQuits: Boolean(app.closeQuits), platform: app.platform });
 }
 
-function renderDiagram(screens) {
-  const box = $("diagram");
+function showArt(img, art) {
+  if (art) {
+    if (img.getAttribute("src") !== art) img.src = art;
+    img.hidden = false;
+  } else {
+    img.hidden = true;
+    img.removeAttribute("src");
+  }
+}
+
+// -- first-time setup ---------------------------------------------------------------
+
+function renderSetup(v, art) {
+  const { app, status, track } = state;
+  const on = app.setup === true;
+  if (on && !setupShown) step = 1; // (again) from the start
+  if (!on && setupShown) $("how").open = false; // the setup just covered it
+  setupShown = on;
+  document.body.classList.toggle("in-setup", on);
+  $("setup").hidden = !on;
+  if (!on) return;
+
+  document.querySelectorAll("#setup .step").forEach((el) => { el.hidden = Number(el.dataset.step) !== step; });
+  document.querySelectorAll(".setup-progress span").forEach((el, i) => el.classList.toggle("done", i < step));
+  $("setup-count").textContent = `Step ${step} of ${SETUP_STEPS}`;
+
+  // 2: Apple Music, live
+  const music = setupMusicCopy(v.kind);
+  $("setup-music-lead").textContent = music.lead;
+  $("setup-music-next").textContent = music.next;
+  $("setup-dot").className = `dot ${v.tone}`;
+  $("setup-state").textContent = v.title;
+  $("setup-detail").textContent = v.detail;
+  const { title, artist } = trackLine(status, track);
+  $("setup-track").hidden = !(v.showTrack && title);
+  $("setup-track-title").textContent = title;
+  $("setup-track-artist").textContent = artist;
+  showArt($("setup-art"), art);
+
+  // 3: a view per screen
+  const screens = app.screens || [];
+  $("setup-screens-lead").textContent = setupScreensLead(screens);
+  if (step === 3) renderDiagram($("setup-diagram"), screens);
+  renderSetupScreens(screens);
+
+  // 4: getting around
+  renderTips(app.platform);
+}
+
+let screensSig = "";
+function renderSetupScreens(screens) {
+  const sorted = sortMonitors(screens);
+  // Rebuilt only when the monitors change, so a select keeps its focus while views change.
+  const sig = JSON.stringify(sorted.map((s) => [s.id, s.number, s.name]));
+  const box = $("setup-screens");
+  if (sig === screensSig) {
+    const sels = box.querySelectorAll("select");
+    sorted.forEach((s, i) => { if (sels[i] && sels[i].value !== s.view) sels[i].value = s.view; });
+    return;
+  }
+  screensSig = sig;
+  box.replaceChildren();
+  for (const s of sorted) {
+    const row = document.createElement("label");
+    row.className = "setup-screen";
+    const num = document.createElement("span");
+    num.className = "num";
+    num.textContent = String(s.number);
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = s.name || `Monitor ${s.number}`;
+    const sel = document.createElement("select");
+    sel.setAttribute("aria-label", `View on monitor ${s.number}`);
+    for (const o of setupViewOptions()) {
+      const opt = document.createElement("option");
+      opt.value = o.value;
+      opt.textContent = o.label;
+      sel.append(opt);
+    }
+    sel.value = s.view;
+    sel.addEventListener("change", () => bridge.action("setView", { number: s.number, view: sel.value }));
+    row.append(num, name, sel);
+    box.append(row);
+  }
+}
+
+let tipsSig = "";
+function renderTips(platform) {
+  if (tipsSig === String(platform)) return;
+  tipsSig = String(platform);
+  const list = $("setup-tips");
+  list.replaceChildren();
+  for (const t of setupTips(platform)) {
+    const li = document.createElement("li");
+    const k = document.createElement("b");
+    k.textContent = t.keys;
+    const d = document.createElement("span");
+    d.textContent = t.text;
+    li.append(k, d);
+    list.append(li);
+  }
+}
+
+function go(delta) {
+  step = setupStep(step, delta);
+  render();
+  const next = document.querySelector(`#setup .step[data-step="${step}"] .next`);
+  if (next) next.focus();
+}
+
+document.querySelectorAll("#setup [data-setup]").forEach((b) => b.addEventListener("click", () => {
+  const what = b.dataset.setup;
+  if (what === "next") go(1);
+  else if (what === "back") go(-1);
+  else if (what === "skip" || what === "done") bridge.action("finishSetup", { fullScreen: false });
+  else if (what === "start") bridge.action("finishSetup", { fullScreen: true });
+}));
+
+function renderDiagram(box, screens) {
   const sorted = sortMonitors(screens);
   const { rects } = diagramLayout(sorted, box.clientWidth, box.clientHeight, { padding: 10, gap: 4 });
   const byId = new Map(rects.map((r) => [r.id, r]));
@@ -136,7 +251,11 @@ function renderKeys(rows, platform) {
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
 $("quit").addEventListener("click", () => bridge.action("quit"));
-addEventListener("resize", () => renderDiagram(state.app.screens || []));
+$("run-setup").addEventListener("click", () => bridge.action("runSetup"));
+addEventListener("resize", () => {
+  renderDiagram($("diagram"), state.app.screens || []);
+  if (state.app.setup && step === 3) renderDiagram($("setup-diagram"), state.app.screens || []);
+});
 
 render();
 bridge.ready();

@@ -23,15 +23,25 @@ function parseStartOverride(value) {
   return null;
 }
 
+// The first-time setup (the home window's welcome steps): shown until it is
+// finished or skipped once. An install from before the setup existed (the
+// "How it works" panel was already seen) counts as set up.
+function setupNeeded({ setupDone = false, introSeen = false } = {}) {
+  return !setupDone && !introSeen;
+}
+
 // What to show when the app starts.
 //   launchedAtLogin: started by "Launch at Windows startup" -> quietly, in the
 //                    tray (no home window); full screen only if that setting is on.
 //   startFullScreen: the "Start in full screen when Afterglow opens" setting.
+//   setup:           the first-time setup is still to do -> the home window
+//                    (where it runs), never straight into full screen.
 // Returns { fullScreen, showHome }.
-function startupMode({ launchedAtLogin: atLogin = false, startFullScreen = false, override = null } = {}) {
+function startupMode({ launchedAtLogin: atLogin = false, startFullScreen = false, override = null, setup = false } = {}) {
   if (override === 'fullscreen') return { fullScreen: true, showHome: false };
   if (override === 'home') return { fullScreen: false, showHome: true };
-  const fullScreen = Boolean(startFullScreen);
+  if (setup && !atLogin) return { fullScreen: false, showHome: true };
+  const fullScreen = Boolean(startFullScreen) && !setup;
   if (atLogin) return { fullScreen, showHome: false };
   return { fullScreen, showHome: !fullScreen };
 }
@@ -119,6 +129,7 @@ module.exports = {
   LOGIN_ARG,
   launchedAtLogin,
   parseStartOverride,
+  setupNeeded,
   startupMode,
   fullScreenTransition,
   escapeAction,

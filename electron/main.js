@@ -70,6 +70,7 @@ let fullScreen = false;
 let backendState = 'starting'; // lib/homebridge.js BACKEND_STATES
 let notice = null; // home window note: null | 'no-screens'
 let introOpen = false; // "How it works" open in this run's home window
+let setupOpen = false; // the home window shows the first-time setup
 let failedHotkeys = [];
 let lastMonitorsMsg = null;
 let audioHelperRun = null; // macOS development copy: the separate capture app (lib/audiohelper.js)
@@ -123,10 +124,14 @@ async function start() {
   const atLogin = appstate.launchedAtLogin(process.argv, {
     wasOpenedAtLogin: IS_MAC && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin,
   });
+  setupOpen = appstate.setupNeeded({ setupDone: p.setup_done, introSeen: p.intro_seen });
+  // An install from before the setup existed: remember it as done.
+  if (!setupOpen && !p.setup_done) prefs.set({ setup_done: true });
   const mode = appstate.startupMode({
     launchedAtLogin: atLogin,
     startFullScreen: p.start_full_screen,
     override: appstate.parseStartOverride(process.env.AFTERGLOW_START),
+    setup: setupOpen,
   });
   introOpen = appstate.introOpen({ introSeen: p.intro_seen });
   fullScreen = mode.fullScreen;
@@ -156,10 +161,13 @@ async function start() {
     icon: createAppIcon(nativeImage),
     httpOrigin: HTTP_ORIGIN,
     log,
-    onAction: (action) => {
+    onAction: (action, arg) => {
       if (action === 'toggleFullScreen') return actions.toggleFullScreen();
       if (action === 'openSettings') return actions.openSettings();
       if (action === 'quit') return actions.quit();
+      if (action === 'setView') return actions.setViewFromHome(arg);
+      if (action === 'finishSetup') return actions.finishSetup(arg);
+      if (action === 'runSetup') return actions.runSetup();
       return undefined;
     },
     onClose: onHomeClose,
@@ -312,7 +320,9 @@ function setFullScreen(action) {
 function showHome() {
   if (!home || shuttingDown) return;
   home.show();
-  if (!prefs.get().intro_seen) prefs.set({ intro_seen: true }); // "How it works" closed from the next run on
+  // "How it works" closed from the next run on (not while the setup is open:
+  // quitting half way through it shows the setup again next time).
+  if (!setupOpen && !prefs.get().intro_seen) prefs.set({ intro_seen: true });
 }
 
 // The home window's close button. Returns true to let it close for real.
@@ -358,6 +368,7 @@ function pushApp() {
     screens: screensForHome(controller.getLayout(), lastMonitorsMsg),
     hotkeys: appstate.hotkeyRows(failedHotkeys),
     introOpen,
+    setup: setupOpen,
     closeQuits: prefs.get().close_quits,
     mock: MOCK,
     port: PORT,
@@ -400,6 +411,30 @@ const actions = {
   cycle: (n) => controller && controller.cycleView(n),
   setView: (n, view) => controller && controller.setView(n, view),
   openSettings: () => settings && !shuttingDown && settings.open(),
+  // The setup's screens step: { number, view } (checked here: it comes from a page).
+  setViewFromHome: (arg) => {
+    const a = arg && typeof arg === 'object' ? arg : {};
+    if (!Number.isInteger(a.number) || !VIEWS.includes(a.view)) return undefined;
+    return actions.setView(a.number, a.view);
+  },
+  // The setup's last step (or "Skip setup"): { fullScreen } starts full screen.
+  finishSetup: (arg) => {
+    const start = Boolean(arg && typeof arg === 'object' && arg.fullScreen === true);
+    setupOpen = false;
+    introOpen = false;
+    prefs.set({ setup_done: true, intro_seen: true });
+    log(`first-time setup finished${start ? '; starting full screen' : ''}`);
+    pushApp();
+    if (start) setFullScreen('start');
+  },
+  // "Run setup again" in "How it works".
+  runSetup: () => {
+    if (shuttingDown) return;
+    setupOpen = true;
+    if (fullScreen) setFullScreen('stop');
+    pushApp();
+    showHome();
+  },
   quit: () => app.quit(),
 };
 

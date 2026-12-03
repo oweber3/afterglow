@@ -54,7 +54,7 @@ py -3.12 -m venv .venv
 
 ### Desktop app
 
-The Electron app starts the backend for you and opens its **home window** first: what is playing, whether Apple Music is connected, your monitors, and a **Start full screen** button. Start full screen (also **Ctrl+Alt+F**, or the tray menu) opens a lyric view on each monitor plus the glow border. **Esc**, or the "Exit full screen" control in the top left corner that appears when you move the mouse, goes back to the home window (the same Ctrl+Alt+F stops it too). The app keeps running in the tray, with global hotkeys, and closing the home window only hides it. The **"Start in full screen when Afterglow opens"** setting skips the home window. A development copy started with `npm start` against the real backend starts in full screen until that setting is changed once in Settings; after that the saved choice wins (the installed app and the mock start with the home window). Needs Node 24 and the Python environment above.
+The first time it opens, the home window runs a short **first-time setup** (welcome, check that Apple Music is playing, pick a view per monitor, how to get around); "Skip setup" or finishing it saves `desktop_app.setup_done`, and "Run the first-time setup again" under "How it works" brings it back. The Electron app starts the backend for you and opens its **home window** first: what is playing, whether Apple Music is connected, your monitors, and a **Start full screen** button. Start full screen (also **Ctrl+Alt+F**, or the tray menu) opens a lyric view on each monitor plus the glow border. **Esc**, or the "Exit full screen" control in the top left corner that appears when you move the mouse (with a "Settings" button next to it), goes back to the home window (the same Ctrl+Alt+F stops it too). The app keeps running in the tray, with global hotkeys, and closing the home window only hides it. The **"Start in full screen when Afterglow opens"** setting skips the home window. A development copy started with `npm start` against the real backend starts in full screen until that setting is changed once in Settings; after that the saved choice wins (the installed app and the mock start with the home window). Needs Node 24 and the Python environment above.
 
 ```powershell
 cd electron
@@ -150,7 +150,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `glow_brightness` | 0 to 1. Default `1`. |
 | `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
 | `motion_artwork` | `true` turns on the **unofficial** Apple Music motion artwork lookup (see [Motion artwork (unofficial)](#motion-artwork-unofficial)). Default `false`; only a real `true` turns it on. |
-| `bubbles_header` | What the Bubbles view shows at the top: `song`, `clock`, `both` (song + clock) or `none`. Default `song`. |
+| `bubbles_header` | What the Bubbles view shows at the top: `song`, `clock`, `both` (song + clock) or `none`. Default `song`. Clicking the top of the Bubbles view steps song, clock, both (and saves it). |
 | `bubbles_background` | The Bubbles view's background: `black` or `art` (the album art). Default `black`. |
 | `bubbles_place_card` | `true` shows the Bubbles view's place card when a lyric names a place; `false` hides it. Default `true`. Used by the Bubbles view. |
 | `lyrics_text_scale` | Lyric text size as a factor, 0.75 to 1.5 (the settings window shows 75% to 150%). Default `1.0`, today's size. Used by the lyric views. |

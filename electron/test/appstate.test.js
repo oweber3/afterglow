@@ -16,6 +16,19 @@ const { monitorsMsg, displays } = require('./fixtures');
 
 const ROOT = path.join(__dirname, '..');
 
+test('first-time setup: needed on a fresh install only; never straight to full screen', () => {
+  const { setupNeeded, startupMode } = appstate;
+  assert.equal(setupNeeded({}), true, 'fresh install');
+  assert.equal(setupNeeded({ setupDone: true }), false);
+  assert.equal(setupNeeded({ introSeen: true }), false, 'installed before the setup existed');
+  assert.deepEqual(startupMode({ setup: true }), { fullScreen: false, showHome: true });
+  assert.deepEqual(startupMode({ setup: true, startFullScreen: true }), { fullScreen: false, showHome: true },
+    'a development copy (full screen by default) shows the setup first');
+  assert.deepEqual(startupMode({ setup: true, launchedAtLogin: true, startFullScreen: true }), { fullScreen: false, showHome: false },
+    'at sign-in: quietly in the tray, the setup waits for the next time it is opened');
+  assert.deepEqual(startupMode({ setup: true, override: 'fullscreen' }), { fullScreen: true, showHome: false }, 'tests can still force it');
+});
+
 test('startupMode: home first, start in full screen, launch at sign-in, overrides', () => {
   const { startupMode } = appstate;
   assert.deepEqual(startupMode({}), { fullScreen: false, showHome: true }, 'fresh install: the home window');
@@ -181,14 +194,15 @@ test('view preload API: exitFullScreen sends the exit request', () => {
 // -- preferences ----------------------------------------------------------------------
 
 test('prefs: defaults, development default, bad values, patches', () => {
-  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false });
+  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false });
   assert.equal(defaultPrefs({ startFullScreenDefault: true }).start_full_screen, true);
   const d = defaultPrefs({ startFullScreenDefault: true });
   assert.deepEqual(readPrefs({}, d), d);
   assert.deepEqual(readPrefs(null, d), d);
   assert.deepEqual(readPrefs({ desktop_app: 'x' }, d), d);
   assert.deepEqual(readPrefs({ desktop_app: { start_full_screen: false, close_quits: 'yes', intro_seen: true } }, d),
-    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false });
+    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false, setup_done: false });
+  assert.equal(readPrefs({ desktop_app: { setup_done: true } }, d).setup_done, true);
   assert.deepEqual(sanitizePrefsPatch({ close_quits: true, junk: 1, intro_seen: 'y' }), { close_quits: true });
   assert.equal(sanitizePrefsPatch({ junk: true }), null);
   assert.equal(sanitizePrefsPatch([true]), null);
