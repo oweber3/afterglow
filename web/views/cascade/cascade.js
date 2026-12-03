@@ -1,6 +1,7 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { wordTimings } from "../../shared/timing.js";
+import { frameGate } from "../../shared/framecap.js";
 import {
   clamp01,
   DROP_MS,
@@ -654,9 +655,11 @@ ag.on("audio", (msg) => {
 let lastTrackKey = "";
 let lastFrameNow = performance.now();
 
+const gate = frameGate();
 function frame(now) {
   requestAnimationFrame(frame);
   now = now || performance.now();
+  if (!gate(now)) return;
   const dt = Math.min(100, Math.max(0, now - lastFrameNow));
   lastFrameNow = now;
 
