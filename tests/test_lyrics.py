@@ -521,11 +521,11 @@ def test_parse_lyricsfile_words_must_join_to_the_line():
 
 
 def test_parse_lyricsfile_tokens_that_differ_from_a_space_split():
-    # 3 server words where a space split gives 2
+    # 3 server tokens where a space split gives 2: the glued ones become one word
     odd = wline("Don't-stop, now", 15000, 16200, [15000, 15300, 15800],
                 tokens=["Don't-", "stop, ", "now"])
     lines = lyrics.parse_lyricsfile(lyricsfile([odd]), 20000)
-    assert [w["text"] for w in lines[0]["words"]] == ["Don't-", "stop,", "now"]
+    assert [w["text"] for w in lines[0]["words"]] == ["Don't-stop,", "now"]
     assert len(lines[0]["text"].split()) == 2
 
 
@@ -848,3 +848,73 @@ def test_mock_word_data_is_valid():
             if line["text"]:
                 assert ("words" in line) == bool(has), "a worded track has words on every line"
     assert worded.count(True) == 2 and worded.count(False) == 1
+
+
+# ------------------------------------------- not_found cache and duration
+
+def test_not_found_without_plausible_duration_is_not_cached(tmp_path):
+    for dur in (None, 5000, 29999):
+        fake = FakeLrclib(get=None, search=[])
+        assert run_fetch(fake, tmp_path, duration_ms=dur).status == STATUS_NOT_FOUND
+        assert list(tmp_path.glob("*.json")) == []
+        n = len(fake.requests)
+        run_fetch(fake, tmp_path, duration_ms=dur)
+        assert len(fake.requests) == 2 * n  # looked up again
+
+
+def test_cached_not_found_is_looked_up_again_for_another_duration(tmp_path):
+    assert run_fetch(FakeLrclib(get=None, search=[]), tmp_path, duration_ms=100000).status == STATUS_NOT_FOUND
+    same = FakeLrclib(get=record())
+    assert run_fetch(same, tmp_path, duration_ms=101500).status == STATUS_NOT_FOUND
+    assert same.requests == []  # within 2 s: served from cache
+    other = FakeLrclib(get=record())
+    assert run_fetch(other, tmp_path, duration_ms=215000).status == STATUS_SYNCED
+    assert other.requests
+
+
+def test_cached_not_found_is_looked_up_again_when_duration_arrives(tmp_path):
+    assert run_fetch(FakeLrclib(get=None, search=[]), tmp_path, duration_ms=100000).status == STATUS_NOT_FOUND
+    found = FakeLrclib(get=record())
+    assert run_fetch(found, tmp_path, duration_ms=215000).status == STATUS_SYNCED
+
+
+# ----------------------------------------------- whole words (LRCLIB paths)
+
+def _texts(line):
+    return [(w["text"], w["start_ms"], w["end_ms"]) for w in line["words"]]
+
+
+def test_enhanced_lrc_syllables_merge_into_whole_words():
+    lrc = "[00:10.00]<00:10.00>Hel<00:10.40>lo <00:11.00>there<00:12.00>\n[00:20.00]Next line\n"
+    lines = lyrics.parse_enhanced_lrc(lrc, 30000)
+    assert lines[0]["text"] == "Hello there"
+    assert _texts(lines[0]) == [("Hello", 10000, 11000), ("there", 11000, 12000)]
+
+
+def test_enhanced_lrc_token_with_two_words_is_split_by_letters():
+    lrc = "[00:10.00]<00:10.00>run along <00:11.00>now<00:12.00>\n[00:20.00]Next line\n"
+    lines = lyrics.parse_enhanced_lrc(lrc, 30000)
+    assert _texts(lines[0]) == [("run", 10000, 10375), ("along", 10375, 11000), ("now", 11000, 12000)]
+
+
+def test_lyricsfile_syllables_and_two_word_tokens():
+    data = yaml.safe_dump({"lines": [{
+        "text": "Hello run along", "start_ms": 1000, "end_ms": 5000,
+        "words": [{"text": "Hel", "start_ms": 1000}, {"text": "lo ", "start_ms": 1500},
+                  {"text": "run along", "start_ms": 2000}],
+    }]})
+    lines = lyrics.parse_lyricsfile(data, 10000)
+    assert lines[0]["text"] == "Hello run along"
+    words = lines[0]["words"]
+    assert [w["text"] for w in words] == ["Hello", "run", "along"]
+    assert words[0]["start_ms"] == 1000 and words[0]["end_ms"] == 2000
+    assert words[1]["start_ms"] == 2000
+    assert all(a["end_ms"] == b["start_ms"] for a, b in zip(words, words[1:]))
+
+
+def test_whole_words_keep_punctuation_and_still_validate():
+    lrc = "[00:10.00]<00:10.00>Well<00:10.50>, <00:11.00>go<00:12.00>\n[00:20.00]Next\n"
+    lines = lyrics.parse_enhanced_lrc(lrc, 30000)
+    assert [w["text"] for w in lines[0]["words"]] == ["Well,", "go"]
+    # words that do not join back to the line text are still rejected
+    assert lyrics._words_for_line([{"text": "other", "start_ms": 1}], "text", 0, 10) is None

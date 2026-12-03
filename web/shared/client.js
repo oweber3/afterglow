@@ -258,7 +258,7 @@ export class AfterglowClient {
     const behind = g.high - raw;
     if (!this.playback.playing) return reset();                    // paused: a seek
     if (!this._hasReason && behind > 1500) return reset();         // no reason field: big jump is a seek
-    if (raw <= 1500 && behind > 1500) return reset();             // restarted from near 0 (repeat)
+    if (this.positionMs(now) <= 1500 && behind > 1500) return reset();             // restarted from near 0 (repeat)
     if (g.holdStart === null) g.holdStart = now;
     if (now - g.holdStart > 2500) return reset();                  // never hide a real change forever
     this.guardStats.holds++;

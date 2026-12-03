@@ -269,6 +269,15 @@ test("guard: repeat restart near 0 followed", () => {
   assert.equal(ag.livePositionMs(100), 300);
 });
 
+test("guard: repeat restart near 0 followed with a large lyrics offset", () => {
+  const { ag, ws } = guarded();
+  ws.recv({ v: 1, type: "settings", lyrics_offset_ms: 2000 });
+  pb(ws, { reason: "tick", position_ms: 200000 });
+  ag.livePositionMs(0);
+  pb(ws, { position_ms: 300, sampled_at_ms: 100, reason: "tick" });
+  assert.equal(ag.livePositionMs(100), 2300);
+});
+
 test("guard: track change resets", () => {
   const { ag, ws } = guarded();
   pb(ws, {});
