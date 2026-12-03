@@ -186,6 +186,17 @@
         <span class="text">Closing the Afterglow window quits<small id="close-quits-note">Otherwise it keeps running in the tray</small></span>
         <input type="checkbox" role="switch" id="close-quits">
       </label>
+      <div class="setting" id="updates-row">
+        <div class="text">Afterglow <span id="app-version"></span><small id="update-line" role="status" aria-live="polite"></small></div>
+        <span class="actions">
+          <button type="button" id="update-action" class="main" hidden></button>
+          <button type="button" id="update-check">Check for updates</button>
+        </span>
+      </div>
+      <label class="setting" id="auto-update-row">
+        <span class="text">Install updates automatically<small id="auto-update-note">Downloads new versions in the background and installs them when Afterglow quits</small></span>
+        <input type="checkbox" role="switch" id="auto-update">
+      </label>
     </section>
 </main>
 </div>

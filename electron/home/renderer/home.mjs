@@ -78,6 +78,13 @@ function render() {
   $("tray-hint").textContent = hints.tray;
 
   $("close-note").textContent = closeNote({ closeQuits: Boolean(app.closeQuits), platform: app.platform });
+
+  // a new version: Restart now (Windows) or Open download page (Mac)
+  const up = app.update && typeof app.update === "object" ? app.update : null;
+  $("update-note").hidden = !up;
+  $("update-text").textContent = up ? up.text : "";
+  $("update-button").textContent = up && up.button ? up.button : "";
+  $("update-button").hidden = !(up && up.button);
 }
 
 function showArt(img, art) {
@@ -250,6 +257,7 @@ $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
 $("quit").addEventListener("click", () => bridge.action("quit"));
 $("run-setup").addEventListener("click", () => bridge.action("runSetup"));
+$("update-button").addEventListener("click", () => bridge.action("update"));
 addEventListener("resize", () => {
   renderDiagram($("diagram"), state.app.screens || []);
   if (state.app.setup && step === 3) renderDiagram($("setup-diagram"), state.app.screens || []);

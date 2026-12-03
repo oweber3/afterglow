@@ -153,6 +153,11 @@ button {
 }
 button:hover { background: var(--field-hi); color: var(--text-hi); }
 button:disabled { opacity: .4; cursor: default; }
+button.main { background: var(--ui); border-color: var(--ui); color: #fff; }
+button.main:hover { background: #4ca2ff; color: #fff; }
+button[hidden] { display: none; }
+.setting .actions { display: flex; gap: 8px; flex: none; }
+#app-version { color: var(--muted); font-variant-numeric: tabular-nums; }
 section.dim .setting { opacity: .5; }
 
 /* -- accent colour picker ------------------------------------------------------------- */

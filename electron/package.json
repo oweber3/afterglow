@@ -57,7 +57,14 @@
         }
       ],
       "icon": "build/icon.ico",
-      "executableName": "Afterglow"
+      "executableName": "Afterglow",
+      "publish": [
+        {
+          "provider": "github",
+          "owner": "oweber3",
+          "repo": "afterglow"
+        }
+      ]
     },
     "nsis": {
       "oneClick": true,
@@ -93,5 +100,8 @@
       "artifactName": "Afterglow-${version}-${arch}.${ext}",
       "title": "Afterglow ${version}"
     }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

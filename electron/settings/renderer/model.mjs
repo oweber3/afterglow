@@ -348,3 +348,23 @@ export function monitorSwitchPatch(id, on, view, lastView = null) {
 
 // Picking a view also turns the monitor on.
 export const monitorViewPatch = (id, view) => ({ monitors: { [id]: { view, enabled: true } } });
+
+// Settings > General, the updates rows, from the main process's `updates`
+// message ({ state, text }: lib/updates.js). No message yet: "checking"
+// is never shown; the button waits.
+export function updatesView(msg) {
+  const state = msg && msg.state ? msg.state : null;
+  const text = msg && msg.text ? msg.text : null;
+  if (!state || !text) {
+    return { version: "", line: "", actionLabel: null, canCheck: false, busy: false, showAutoInstall: true };
+  }
+  return {
+    version: state.current ? `version ${state.current}` : "",
+    line: text.line || "",
+    actionLabel: text.actionLabel || null,
+    canCheck: Boolean(text.canCheck),
+    busy: state.status === "checking" || state.status === "downloading",
+    // A Mac can't install by itself (see lib/updates.js); a development copy shows it greyed out.
+    showAutoInstall: state.mode !== "notify",
+  };
+}

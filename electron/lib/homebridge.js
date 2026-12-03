@@ -46,7 +46,8 @@ const BACKEND_STATES = ['starting', 'running', 'restarting', 'failed'];
 //   { type: 'status' | 'track', ... } (feed messages)
 //   { type: 'connection', connected }
 // app: { fullScreen, backend, screens, hotkeys, introOpen, setup, closeQuits,
-//        mock, port, notice, platform }   notice: null | 'no-screens'
+//        mock, port, notice, platform, update }   notice: null | 'no-screens'
+//        update: null | { text, button } (a new version: lib/updates.js updateText)
 //        platform: process.platform ("darwin": Mac wording)
 //        setup: show the first-time setup instead of the home page
 function appMessage(app) {

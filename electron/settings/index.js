@@ -10,9 +10,10 @@
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
-  CHANNELS, FORWARD_TYPES, snapshotMessage, connectionMessage, setSettingsMessage,
+  CHANNELS, FORWARD_TYPES, snapshotMessage, updatesMessage, connectionMessage, setSettingsMessage,
   layoutChanges, monitorsForWindow, centredBounds, loginItemSpec, senderAllowed,
 } = require('../lib/settingsbridge');
+const { updateText } = require('../lib/updates');
 
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -24,8 +25,9 @@ class SettingsWindow {
   // windows), httpOrigin: the backend's origin (view pages), icon: nativeImage.
   // prefs: PrefsStore (lib/appprefs.js), the app's own settings ("Start in
   // full screen", what closing the home window does); onPrefsChanged(prefs)
-  // after the page changed one.
-  constructor({ feed, controller, windows, httpOrigin, mock = false, icon = null, log = () => {}, prefs = null, onPrefsChanged = () => {} }) {
+  // after the page changed one. updater: lib/updates.js Updater (Settings >
+  // General shows the version, "Check for updates" and what it is doing).
+  constructor({ feed, controller, windows, httpOrigin, mock = false, icon = null, log = () => {}, prefs = null, onPrefsChanged = () => {}, updater = null }) {
     this.feed = feed;
     this.controller = controller;
     this.windows = windows;
@@ -35,6 +37,7 @@ class SettingsWindow {
     this.log = log;
     this.prefs = prefs;
     this.onPrefsChanged = onPrefsChanged;
+    this.updater = updater;
     this.win = null;
     this.pageReady = false;
     this.last = { settings: null, monitors: null, status: null, track: null };
@@ -67,6 +70,11 @@ class SettingsWindow {
     this.offs.push(() => this.feed.removeListener('open', onOpen));
     this.offs.push(() => this.feed.removeListener('close', onClose));
     this.offs.push(() => this.controller.removeListener('change', onLayout));
+    if (this.updater) {
+      const onUpdates = () => this.send(updatesMessage(this.updater, updateText));
+      this.updater.on('change', onUpdates);
+      this.offs.push(() => this.updater.removeListener('change', onUpdates));
+    }
 
     const fromPage = (ev) => this.win && !this.win.isDestroyed() && ev.sender === this.win.webContents;
     // A view window's own page: returns its monitor id, else null.
@@ -91,6 +99,7 @@ class SettingsWindow {
         loginItem: this.loginItemState(),
         mock: this.mock,
         appPrefs: this.prefs ? this.prefs.get() : null,
+        updates: updatesMessage(this.updater, updateText),
       }));
     });
     ipcMain.handle(CHANNELS.appPrefs, async (ev, patch) => {
@@ -98,10 +107,22 @@ class SettingsWindow {
       if (!fromPage(ev)) return this.prefs.get();
       const ok = await this.prefs.set(patch);
       const prefs = this.prefs.get();
-      if (ok) this.onPrefsChanged(prefs);
+      // Even if saving failed: the value in memory (what the page shows) changed.
+      this.onPrefsChanged(prefs);
       return { ...prefs, saved: ok };
     });
     this.offs.push(() => ipcMain.removeHandler(CHANNELS.appPrefs));
+    // "Check for updates" and the button next to it (Restart now, Download update, Open download page).
+    ipcMain.handle(CHANNELS.updates, async (ev, arg) => {
+      if (!this.updater) return null;
+      const action = arg && typeof arg === 'object' ? arg.action : null;
+      if (fromPage(ev)) {
+        if (action === 'check') this.updater.check({ manual: true });
+        else if (action === 'act') this.updater.act();
+      }
+      return updatesMessage(this.updater, updateText);
+    });
+    this.offs.push(() => ipcMain.removeHandler(CHANNELS.updates));
     on(CHANNELS.set, (ev, patch) => {
       if (fromPage(ev)) this.apply(patch);
     });

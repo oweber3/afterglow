@@ -15,6 +15,7 @@ const CHANNELS = Object.freeze({
   set: 'settings:set',             // page -> main: a set_settings patch
   loginItem: 'settings:login-item', // page -> main (invoke): {openAtLogin} -> login item state
   appPrefs: 'settings:app-prefs',   // page -> main (invoke): prefs patch -> prefs (lib/appprefs.js)
+  updates: 'settings:updates',      // page -> main (invoke): {action: 'check' | 'act'} -> updates message
   // view pages -> main
   openSettings: 'afterglow:open-settings',
   cycleView: 'afterglow:cycle-view',
@@ -36,8 +37,17 @@ const FORWARD_TYPES = ['settings', 'monitors', 'status', 'track'];
 //   { type: 'connection', connected }
 //   { type: 'login_item', ...loginItem }
 //   { type: 'app_prefs', prefs }  (lib/appprefs.js)
-function snapshotMessage({ settings = null, monitors = null, status = null, track = null, connected = false, loginItem = null, mock = false, appPrefs = null } = {}) {
-  return { type: 'snapshot', settings, monitors, status, track, connected: Boolean(connected), loginItem, mock: Boolean(mock), appPrefs };
+//   { type: 'updates', state, text }  (lib/updates.js: Updater state, updateText)
+function snapshotMessage({ settings = null, monitors = null, status = null, track = null, connected = false, loginItem = null, mock = false, appPrefs = null, updates = null } = {}) {
+  return { type: 'snapshot', settings, monitors, status, track, connected: Boolean(connected), loginItem, mock: Boolean(mock), appPrefs, updates };
+}
+
+// The updates message for the settings page (null without an updater).
+// updateText: lib/updates.js's.
+function updatesMessage(updater, updateText) {
+  if (!updater) return null;
+  const state = updater.getState();
+  return { type: 'updates', state, text: updateText(state) };
 }
 
 function connectionMessage(connected) {
@@ -138,6 +148,7 @@ module.exports = {
   CHANNELS,
   FORWARD_TYPES,
   snapshotMessage,
+  updatesMessage,
   connectionMessage,
   setSettingsMessage,
   layoutChanges,

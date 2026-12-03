@@ -10,6 +10,14 @@ main.home > section, details.how, .step {
 main.home h2, details.how h2 { font-size: 12px; font-weight: 600; color: var(--muted); }
 .head { margin-bottom: 8px; min-height: 0; }
 
+/* -- a new version (lib/updates.js) ---------------------------------------------------- */
+main.home > section.update-note {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 10px 8px 16px; border-color: var(--ui-dim); color: var(--text-hi);
+}
+main.home > section.update-note[hidden] { display: none; }
+.update-note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* -- now playing ------------------------------------------------------------------ */
 .now-body { display: flex; gap: 14px; align-items: center; }
 .art {

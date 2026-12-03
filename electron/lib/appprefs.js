@@ -7,7 +7,8 @@
 //     "close_quits": false,         // closing the home window quits (else: hides to the tray)
 //     "intro_seen": true,           // "How it works" was shown once (open on the first run only)
 //     "setup_done": true,           // the first-time setup was finished (or skipped)
-//     "close_notice_shown": true    // the one-time "still running in the tray" notice was shown
+//     "close_notice_shown": true,   // the one-time "still running in the tray" notice was shown
+//     "auto_update": true           // "Install updates automatically" (Windows; default on, lib/updates.js)
 //   }
 //
 // The backend keeps keys it doesn't know when it saves config.json, and the
@@ -22,7 +23,7 @@ const fs = require('node:fs');
 const { parseConfigText, editConfigFile } = require('./config');
 
 const SECTION = 'desktop_app';
-const KEYS = ['start_full_screen', 'close_quits', 'intro_seen', 'close_notice_shown', 'setup_done'];
+const KEYS = ['start_full_screen', 'close_quits', 'intro_seen', 'close_notice_shown', 'setup_done', 'auto_update'];
 
 // startFullScreenDefault: what "Start in full screen" is when it was never
 // set. A fresh install: false (the home window first). A development copy
@@ -30,7 +31,7 @@ const KEYS = ['start_full_screen', 'close_quits', 'intro_seen', 'close_notice_sh
 // workflow is unchanged (straight to the lyric screens) until the switch is
 // changed once in Settings.
 function defaultPrefs({ startFullScreenDefault = false } = {}) {
-  return { start_full_screen: Boolean(startFullScreenDefault), close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false };
+  return { start_full_screen: Boolean(startFullScreenDefault), close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true };
 }
 
 // The preferences from a parsed config object (bad values: the default).
