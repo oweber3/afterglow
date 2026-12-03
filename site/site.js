@@ -2,6 +2,7 @@
 (function () {
   var stage = document.getElementById("stage");
   var img = document.getElementById("stage-img");
+  var what = document.getElementById("view-what");
   var tabs = Array.prototype.slice.call(document.querySelectorAll('.picker [role="tab"]'));
   var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var timer = null;
@@ -23,6 +24,7 @@
     setTimeout(function () {
       img.src = "img/views/" + t.dataset.view + ".jpg";
       img.alt = t.dataset.alt;
+      if (what) what.textContent = t.dataset.what;
       img.classList.remove("swap");
     }, still ? 0 : 160);
     if (focus) t.focus();
