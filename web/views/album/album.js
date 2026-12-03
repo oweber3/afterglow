@@ -1,4 +1,5 @@
 import { AfterglowClient } from "../../shared/client.js";
+import { spring, breath, smoothStep } from "./motion.js";
 
 const $ = (id) => document.getElementById(id);
 const rootStyle = document.documentElement.style;
@@ -96,6 +97,7 @@ function showTrack(t) {
     const first = shownId === null && !body.dataset.seen;
     body.dataset.seen = "1";
     shownId = t.id;
+    springStart = performance.now();
     lastSec = -1; lastTotal = ""; lastFill = -1;
     applyColors(t);
     setArt(t.art_url || null);
@@ -150,8 +152,62 @@ function lyricsFrame(pos) {
   els.scroll.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
 }
 
+// ---- motion (wall-clock only; no lyric-driven animation in this view) ----
+const qs = new URLSearchParams(location.search);
+const still = qs.get("still") === "1";
+const mq = matchMedia("(prefers-reduced-motion: reduce)");
+const reducedNow = () => qs.get("motion") === "reduced" || mq.matches || ag.settings.reduced_motion === true;
+let reduced = false;
+function syncReduced() {
+  const r = reducedNow();
+  if (r === reduced && body.classList.contains("reduced") === r) return;
+  reduced = r;
+  body.classList.toggle("reduced", r);
+}
+ag.on("settings", syncReduced);
+mq.addEventListener && mq.addEventListener("change", syncReduced);
+syncReduced();
+
+let springStart = -1e9;      // performance.now() of the last track change
+const AUDIO_FRESH_MS = 1000;
+let lastAudioAt = -1e9, pulse = 0, lastBeatSeen = false;
+let level = 0.35, lastT = performance.now();
+const STILL_PHASE = 0.45;
+
+ag.on("audio", (m) => {
+  lastAudioAt = performance.now();
+  if (m && m.beat && !lastBeatSeen) pulse = 1;
+  lastBeatSeen = !!(m && m.beat);
+});
+
+function motionFrame(now) {
+  const dt = Math.min(100, Math.max(0, now - lastT));
+  lastT = now;
+  // cover spring on track change (jumps to end state with ?still=1)
+  let sc = 1;
+  if (!still && !reduced) sc = 0.92 + 0.08 * spring(now - springStart);
+  coverEl.style.transform = sc === 1 ? "" : `scale(${sc.toFixed(4)})`;
+
+  // breathing glow
+  let s, p = 0;
+  if (still) s = STILL_PHASE;
+  else {
+    const fresh = now - lastAudioAt < AUDIO_FRESH_MS && ag.audio;
+    const target = fresh ? Math.min(1, Math.max(0, ag.audio.level || 0)) : breath(now);
+    level = smoothStep(level, target, dt, fresh ? 220 : 400);
+    s = level;
+    pulse = Math.max(0, pulse - dt / 320);
+    p = fresh && !reduced ? pulse * pulse : 0;
+  }
+  const op = 0.62 + 0.38 * s;
+  glowsEl.style.opacity = op.toFixed(3);
+  glowsEl.style.transform = reduced ? "" : `scale(${(0.97 + 0.07 * s + 0.025 * p).toFixed(4)})`;
+}
+const coverEl = $("cover"), glowsEl = $("glows");
+
 // ---- frame loop ----
-function frame() {
+function frame(now) {
+  motionFrame(now || performance.now());
   const t = ag.track;
   if (t) {
     const pos = ag.positionMs();
