@@ -3,6 +3,7 @@ import { AfterglowClient } from "../../shared/client.js";
 import { timingAt, wordTimings } from "../../shared/timing.js";
 import { loadIconData, iconFor } from "../../shared/icons.js";
 import { spring } from "./spring.js";
+import { frameGate } from "../../shared/framecap.js";
 
 autoHideCursor();
 
@@ -244,8 +245,10 @@ function showCard(track, on) {
   if (on !== cardOn) { cardOn = on; card.classList.toggle("on", on); }
 }
 
-function frame() {
+const gate = frameGate();
+function frame(now) {
   requestAnimationFrame(frame);
+  if (!gate(now)) return;
   const track = ag.track;
   const color = (track && track.color) || "#ffffff";
   if (color !== lastColor) {
