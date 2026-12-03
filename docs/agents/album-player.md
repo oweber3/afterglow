@@ -1,0 +1,18 @@
+# Task: album-player
+
+Branch: `album-player` (rename your worktree's branch if needed: `git branch -m album-player`).
+
+Owns: web/views/album/ and web/shared/client.js (only to add what is listed below) plus tests/test_client.mjs. Nothing else. Read docs/agents/views-common.md, docs/agents/motion-common.md, README.md (message format: `playback.controls`, `shuffle`, `repeat`, `control`, `set_settings`, `settings`, `monitors`), web/shared/client.js and web/shared/cursor.js first.
+
+Turn the album view into an interactive player. Keep everything it does today (cover, glow, cross-fade, breathing glow, `?lyrics=1`, `?still=1`, reduced motion).
+
+- client.js additions (additive only; keep the existing API): `control(action, positionMs?)` sends the `control` message; `setSettings(partial)` sends `set_settings`; expose the latest `status` message and an `onStatus`-style event name that does not clash with the existing connection `onStatus` (use `onBackendStatus`). Tests for each.
+- Under title and artist: a row of round buttons: shuffle, previous, play/pause (larger), next, repeat. Hide any whose `playback.controls` flag is false; show shuffle/repeat state (accent colour when on; repeat shows "1" for track). With no `controls` field at all (old backend), hide the row.
+- The progress bar is clickable and draggable to seek (when `controls.seek`): show a round thumb on hover/drag, preview the time while dragging, send one `seek` on release, and do not let incoming playback messages yank the bar while dragging.
+- A "Lyrics" pill under the controls toggles a lyrics panel: synced lines scrolling with the current line highlighted and centred (beside the cover in landscape, below it in portrait); plain lyrics scroll slowly as today; other statuses show a short note. Clicking a synced line seeks to it. The pill's state persists in localStorage per monitor.
+- A bottom toolbar of small round icon buttons with a "Settings" pill in the middle: view switcher (cycles this monitor's view), glow on/off, reduced motion, Settings (opens the settings window), all-monitors toggle. In the desktop app these use `window.afterglow.cycleView()` and `window.afterglow.openSettings()` when present; glow, reduced motion and all-monitors use `setSettings`. In a plain browser (no `window.afterglow`) hide the two buttons that need the app. Each button has a tooltip/aria-label.
+- Click the cover to expand: it scales up with a spring to fill the screen (art centred at the largest size that fits, a blurred enlarged copy of the art behind it, title and artist overlaid at the bottom). Click again or press Esc to collapse.
+- Idle: controls, pills and toolbar fade out after 3 s without mouse movement, together with the cursor (use `autoHideCursor({ idleMs: 3000 })` and its `afterglow:idle` event), and fade back on movement. When idle only the cover, title, artist and progress bar show. Space toggles play/pause; left/right seek ∓/± 5 s; `[` `]` keep their offset meaning.
+- Style: dark, rounded, soft glow in the track colour, small labels; icons as inline SVG drawn by you (no icon fonts, no third-party logos). Everything sized with the viewport; must look right at 2560x1440 and 1080x1920.
+
+Mock port for this task: 8844. The mock implements `control`, `controls`, `set_settings` and `status`; use `/mock/control` to simulate unsupported buttons. Check with Playwright at both sizes: default, hovered (controls visible), idle after 3.2 s, dragging the bar, lyrics panel open (synced and plain), cover expanded, a track with shuffle/next unsupported; real clicks on each button with the mock's state following. Measure fps in a HEADED browser. No console errors. Run `node --test tests/test_*.mjs` before committing. Stop your mock by its port only.
