@@ -454,57 +454,6 @@ def test_real_seek_after_resume_is_still_seek():
         assert abs(moves[2][1] - seek_ms) < 1500
 
 
-def _track_start_early(early_ms, phase, seek_at=None, seek_ms=0, reports=8):
-    """A new track: Apple Music reports "0 s" `early_ms` before its audio
-    really starts, then whole seconds every ~1025 ms. Optionally a real seek
-    of `seek_ms` at report `seek_at`. Returns [(reason, how far the estimate
-    moved)] for each report after the first."""
-    t0 = 5_000_000 + phase
-    c = PositionClock(tolerance_ms=25)
-    c.duration_ms = 200_000
-    c.reset(0, t0, True, t0 + 40)
-    out = []
-    for i in range(1, reports + 1):
-        at = t0 + i * 1025
-        true = max(0, at - t0 - early_ms)
-        if seek_at is not None and i >= seek_at:
-            true += seek_ms
-        before = c.position(at + 40)
-        u = c.update(true // 1000 * 1000, at, True, at + 40)
-        out.append((u.reason, c.position(at + 40) - before))
-    return out
-
-
-def test_track_start_recentre_is_adjust_not_seek(monkeypatch):
-    import afterglow.clock as clock_mod
-
-    for early, phase in ((1200, 0), (1200, 300), (1000, 700), (800, 500)):
-        moves = _track_start_early(early, phase)
-        big = [(r, m) for r, m in moves if abs(m) > 400]
-        assert big, (early, phase, moves)  # the clock does re-centre by > 400 ms...
-        assert all(r == "adjust" for r, _ in big), (early, phase, moves)  # ...labelled adjust
-        assert "seek" not in [r for r, _ in moves]
-    # Only the label changed: the same moves, which used to be called seeks.
-    labelled = _track_start_early(1200, 0)
-    monkeypatch.setattr(clock_mod, "POST_RESUME_MS", -1)
-    unlabelled = _track_start_early(1200, 0)
-    assert [m for _, m in labelled] == [m for _, m in unlabelled]
-    old_labels = [r for r, m in unlabelled if abs(m) > 400]
-    assert old_labels and set(old_labels) == {"seek"}
-
-
-def test_real_seek_after_track_start_is_still_seek():
-    for seek_ms in (10_000, -3_000, 30_000):
-        moves = _track_start_early(1200, 0, seek_at=5, seek_ms=seek_ms)
-        assert moves[4][0] == "seek", (seek_ms, moves)
-
-
-def test_track_started_paused_has_no_settling_period():
-    c = PositionClock(tolerance_ms=25)
-    c.reset(0, 1_000_000, False, 1_000_000)
-    assert c._resumed_at is None
-
-
 def test_exact_player_whole_second_not_rounded():
     c = PositionClock(tolerance_ms=25)
     c.reset(12_345, 1_000_000, True, 1_000_000)  # exact reporter

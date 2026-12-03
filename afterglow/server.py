@@ -135,7 +135,7 @@ def ws_protocol() -> Any:
             try:
                 super().shutdown()
             except InvalidState:
-                pass  # the client is already closing this connection
+                self.transport.close()  # the client was already closing it
 
     return Protocol
 

@@ -370,3 +370,75 @@ def test_control_and_set_settings_over_websocket(tmp_path):
             ws.send_text(json.dumps({"v": 1, "type": "set_offset", "lyrics_offset_ms": 40}))
             assert recv_until(ws, lambda m: m["type"] == "settings")["lyrics_offset_ms"] == 40
     assert json.loads(path.read_text())["glow_style"] == "pulse"
+
+
+def test_unreadable_repeat_or_shuffle_never_breaks_reading(tmp_path):
+    """auto_repeat_mode's type lives in a winrt package we don't install: a
+    player that reports it could make the read raise."""
+    class Unreadable(FakeSession):
+        def get_playback_info(self):
+            info = super().get_playback_info()
+
+            class Info:
+                controls = info.controls
+                playback_status = info.playback_status
+
+                @property
+                def auto_repeat_mode(self):
+                    raise ModuleNotFoundError("No module named 'winrt.windows.media'")
+
+                @property
+                def is_shuffle_active(self):
+                    raise OSError("fake")
+
+            return Info()
+
+    async def go():
+        session = Unreadable()
+        engine, sent = make(tmp_path, session)
+        await engine.poll_media()
+        pb = playbacks(sent)[-1]
+        assert pb["track_id"] is not None and pb["playing"] is True
+        assert pb["shuffle"] is None and pb["repeat"] is None and pb["controls"]["repeat"] is True
+        await engine.request_control("repeat")
+        await engine.request_control("shuffle")
+        assert session.calls == [("repeat", 2), ("shuffle", True)]  # from unknown: none / off
+
+    run(go())
+
+
+def test_config_save_failure_still_answers_clients(tmp_path, monkeypatch):
+    import afterglow.config as config_mod
+
+    async def go():
+        engine, sent = make(tmp_path, FakeSession())
+        monkeypatch.setattr(config_mod, "REPLACE_RETRY_S", 0.001)
+
+        def locked(src, dst):
+            raise PermissionError("in use")
+
+        monkeypatch.setattr(config_mod.os, "replace", locked)
+        await engine.set_settings({"glow_style": "pulse"})
+        await engine.set_lyrics_offset(300)
+        assert [m["type"] for m in sent] == ["settings", "monitors", "settings"]
+        assert sent[0]["glow_style"] == "orbit" and sent[2]["lyrics_offset_ms"] == 0  # not saved
+
+    run(go())
+
+
+def test_config_save_retries_while_the_file_is_locked(tmp_path, monkeypatch):
+    import afterglow.config as config_mod
+
+    cfg = Config(tmp_path / "config.json")
+    real = config_mod.os.replace
+    fails = [PermissionError("in use")] * 3
+
+    def flaky(src, dst):
+        if fails:
+            raise fails.pop()
+        real(src, dst)
+
+    monkeypatch.setattr(config_mod, "REPLACE_RETRY_S", 0.001)
+    monkeypatch.setattr(config_mod.os, "replace", flaky)
+    assert cfg.apply_settings({"glow_style": "pulse"}) == []
+    assert json.loads((tmp_path / "config.json").read_text())["glow_style"] == "pulse"

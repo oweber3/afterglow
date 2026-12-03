@@ -22,9 +22,7 @@ after a resume the player's audio may restart a little away from where its
 resume report says, and the clock re-centres once the reports show it
 (typically ~3 s in). Such a move, when the report is within
 POST_RESUME_ADJUST_MS of our estimate, is labelled "adjust", not "seek".
-The same applies after a track starts playing (reset()): Apple Music reports
-"0 s" about 1.2 s before the audio really starts. Only the label differs:
-the clock moves exactly the same way.
+Only the label differs: the clock moves exactly the same way.
 """
 
 from __future__ import annotations
@@ -70,7 +68,7 @@ class PositionClock:
         self._seen_fine = False  # player has reported a non-whole-second position
         self._pause_pending = False  # paused, but the player's pause report hasn't come yet
         self._resume_pending = False  # resumed, but the player's resume report hasn't come yet
-        self._resumed_at: int | None = None  # wall time of the last resume or track start (labelling only)
+        self._resumed_at: int | None = None  # wall time of the last resume (labelling only)
 
     # -- model -------------------------------------------------------------
     def quantum(self, pos_ms: int) -> int:
@@ -134,9 +132,7 @@ class PositionClock:
         q = self.quantum(pos_ms)
         self.playing = playing
         self._pause_pending = self._resume_pending = False
-        # A track start settles like a resume: Apple Music reports "0 s"
-        # about 1.2 s before the audio really starts (labelling only).
-        self._resumed_at = now_ms if playing else None
+        self._resumed_at = None
         if playing:
             self._restart_playing(pos_ms - at_ms, pos_ms - at_ms + q)
         else:

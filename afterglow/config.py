@@ -12,6 +12,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -38,6 +39,8 @@ DEFAULTS: dict[str, Any] = {
 }
 
 OFFSET_LIMIT_MS = 10_000
+REPLACE_RETRIES = 10
+REPLACE_RETRY_S = 0.05
 BORDER_PX_RANGE = (4, 8)
 # Settings sent on the `settings` message, in message order.
 SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_style",
@@ -157,7 +160,16 @@ class Config:
     def _write(self, data: dict[str, Any]) -> None:
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, self.path)
+        # Windows refuses the swap while another program (the desktop app,
+        # OneDrive, an editor) has the file open: retry briefly.
+        for attempt in range(REPLACE_RETRIES):
+            try:
+                os.replace(tmp, self.path)
+                return
+            except PermissionError:
+                if attempt == REPLACE_RETRIES - 1:
+                    raise
+                time.sleep(REPLACE_RETRY_S)
 
     def update(self, change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
         """Re-read the file, apply `change`, save, and return the new data."""

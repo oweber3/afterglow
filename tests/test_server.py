@@ -341,5 +341,6 @@ def test_ws_protocol_ignores_a_client_already_closing_at_shutdown(monkeypatch):
 
     monkeypatch.setattr(WebSocketsSansIOProtocol, "shutdown", closing)
     conn = object.__new__(cls)
+    conn.transport = type("T", (), {"closed": False, "close": lambda self: setattr(self, "closed", True)})()
     conn.shutdown()  # used to abort uvicorn's shutdown half-way
-    assert calls == [conn]
+    assert calls == [conn] and conn.transport.closed

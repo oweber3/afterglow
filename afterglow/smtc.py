@@ -75,10 +75,24 @@ def read_controls(info: Any) -> tuple[dict[str, bool], bool | None, str | None]:
             "shuffle": bool(c.is_shuffle_enabled),
             "repeat": bool(c.is_repeat_enabled),
         }
-    shuffle = info.is_shuffle_active
-    repeat = _repeat_value(info.auto_repeat_mode)
+    shuffle = _optional(lambda: info.is_shuffle_active)
+    repeat = _repeat_value(_optional(lambda: info.auto_repeat_mode))
     return (controls, None if shuffle is None else bool(shuffle),
             None if repeat is None else REPEAT_NAMES.get(repeat))
+
+
+def _optional(read: Any) -> Any:
+    """An optional playback-info field, or None if reading it fails.
+
+    auto_repeat_mode's type lives in Windows.Media, a winrt package this
+    project doesn't install: a player that reports a repeat mode could make
+    the read raise. That must never break reading the track.
+    """
+    try:
+        return read()
+    except Exception as e:
+        log.debug("playback info field unreadable: %r", e)
+        return None
 
 
 def _ms(td: Any) -> int:
@@ -175,11 +189,11 @@ class MediaReader:
             op = session.try_change_playback_position_async(max(0, int(position_ms)) * TICKS_PER_MS)
         elif action == "shuffle":
             info = session.get_playback_info()
-            active = info.is_shuffle_active if info is not None else None
+            active = _optional(lambda: info.is_shuffle_active) if info is not None else None
             op = session.try_change_shuffle_active_async(not bool(active))
         else:  # repeat
             info = session.get_playback_info()
-            mode = _repeat_value(info.auto_repeat_mode) if info is not None else None
+            mode = _repeat_value(_optional(lambda: info.auto_repeat_mode)) if info is not None else None
             op = session.try_change_auto_repeat_mode_async(REPEAT_NEXT.get(mode or REPEAT_NONE, REPEAT_NONE))
         return bool(await op)
 

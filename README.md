@@ -279,8 +279,7 @@ Raw timing data for the test page, sent on each new position report from the pla
 
 - `drift_ms`: how far our position is outside the window this report allows (0 = consistent).
 - `seek_threshold_ms`: the tolerance from [Timing](#timing).
-- `event`: `""`, `play`, `pause`, `seek` (the estimate moved more than 400 ms), or `adjust` (a smaller correction, pushed right away). In the first 10 s after a resume, a bigger re-centre is also `adjust` when the report is within 1.5 s of our estimate: that is the clock settling on when audio really restarted, not a seek. The same holds for the first 10 s of a new song, because Apple Music reports "0 s" about 1.2 s before the song's audio starts.
-
+- `event`: `""`, `play`, `pause`, `seek` (the estimate moved more than 400 ms), or `adjust` (a smaller correction, pushed right away). In the first 10 s after a resume, a bigger re-centre is also `adjust` when the report is within 1.5 s of our estimate: that is the clock settling on when audio really restarted, not a seek.
 ```json
 { "v": 1, "type": "debug", "source_app": "...", "playing": true,
   "reported_pos_ms": 83000, "reported_age_ms": 412, "reported_live_ms": 83412,
@@ -347,8 +346,7 @@ Windows' media controls give a position plus the time it was measured. Apple Mus
 
 Real events seen in the measurement (2 tracks, 670 reports):
 
-- At a track change Apple Music reports "0 s" about 1.2 s before playback actually starts. (The clock's correction a few seconds in is labelled `adjust`, not `seek`.)
-- Occasional shifts of 0.25–1.1 s mid-song (stalls or Apple Music correcting itself), and a single stray report off by 0.54 s that immediately went back.
+- At a track change Apple Music reports "0 s" about 1.2 s before playback actually starts.- Occasional shifts of 0.25–1.1 s mid-song (stalls or Apple Music correcting itself), and a single stray report off by 0.54 s that immediately went back.
 
 ### How the backend estimates the position
 

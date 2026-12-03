@@ -163,7 +163,10 @@ class Engine:
         )
 
     async def set_lyrics_offset(self, ms: int) -> None:
-        await asyncio.to_thread(self.config.set_lyrics_offset, ms)
+        try:
+            await asyncio.to_thread(self.config.set_lyrics_offset, ms)
+        except OSError as e:  # couldn't save: clients still get the current state
+            log.error("set_offset: could not save config.json: %s", e)
         # _config_mtime is deliberately not updated here: recording the mtime
         # after our write could hide another program's write that lands just
         # after it. The monitor loop re-reads our own write once, harmlessly.
@@ -175,7 +178,11 @@ class Engine:
         if not isinstance(changes, dict):
             log.info("set_settings ignored: settings must be an object")
             return
-        rejected = await asyncio.to_thread(self.config.apply_settings, changes)
+        try:
+            rejected = await asyncio.to_thread(self.config.apply_settings, changes)
+        except OSError as e:  # couldn't save: clients still get the current state
+            log.error("set_settings: could not save config.json: %s", e)
+            rejected = []
         if rejected:
             log.info("set_settings: rejected invalid %s", ", ".join(rejected))
         for listener in self._config_listeners:
