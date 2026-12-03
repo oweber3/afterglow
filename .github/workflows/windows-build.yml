@@ -1,0 +1,67 @@
+# Windows: run every test suite, then build the installer
+# (packaging\build.ps1 -> packaging\out\Afterglow-Setup-<version>.exe).
+# The installer is kept as a run artifact ("windows-installer"); attach it to a
+# release by hand (gh run download, gh release upload). The Windows installer
+# can only be built on Windows, so this is where it is made without the PC.
+name: Windows build
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Python tests
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python -m pip install --quiet --disable-pip-version-check -r requirements-dev.txt
+          .venv\Scripts\python -m pytest -q --ignore=tests/visual --ignore=tests/perf --ignore=tests/latency
+
+      - name: JavaScript tests
+        shell: pwsh
+        run: node --test (Get-ChildItem tests -Filter "test_*.mjs" | ForEach-Object FullName)
+
+      - name: Electron tests
+        shell: pwsh
+        working-directory: electron
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
+      - name: Build the installer
+        shell: powershell
+        run: |
+          # build.ps1 makes its environment with `py -3.12`; create it from this Python instead.
+          python -m venv packaging\.venv-build
+          .\packaging\build.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: packaging/out/Afterglow-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30

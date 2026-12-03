@@ -157,7 +157,7 @@ test('backendCommand, installed Mac app: Contents/Resources/backend/afterglow-ba
     assert.equal(cmd.cwd, path.join(res, 'backend'));
     const i = cmd.args.indexOf('--config');
     assert.deepEqual(cmd.args.slice(0, 3), ['backend', '--port', '8765']);
-    assert.equal(cmd.args[i + 1], path.join(os.homedir(), 'Library', 'Application Support', 'Afterglow', 'config.json'));
+    assert.equal(cmd.args[i + 1], path.join(process.env.HOME || os.homedir(), 'Library', 'Application Support', 'Afterglow', 'config.json'));
   } finally {
     if (prev !== undefined) process.env.AFTERGLOW_CONFIG = prev;
   }
