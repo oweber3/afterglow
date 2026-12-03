@@ -77,25 +77,38 @@ html, body {
 .e.r { right: 0; top: 0;   width: var(--w); height: 100vh; background-position: 100% 0; }
 
 /* Soft layers fade inward and meet at mitred corners (no double glow there). */
-.halo .e.t, .bloom .e.t, .flare .e.t, .cglow .e.t {
+.halo .e.t, .bloom .e.t, .flare .e.t {
   mask-image: linear-gradient(to bottom, var(--fade));
   clip-path: polygon(0 0, 100% 0, calc(100% - var(--w)) 100%, var(--w) 100%);
 }
-.halo .e.b, .bloom .e.b, .flare .e.b, .cglow .e.b {
+.halo .e.b, .bloom .e.b, .flare .e.b {
   mask-image: linear-gradient(to top, var(--fade));
   clip-path: polygon(var(--w) 0, calc(100% - var(--w)) 0, 100% 100%, 0 100%);
 }
-.halo .e.l, .bloom .e.l, .flare .e.l, .cglow .e.l {
+.halo .e.l, .bloom .e.l, .flare .e.l {
   mask-image: linear-gradient(to right, var(--fade));
   clip-path: polygon(0 0, 100% var(--w), 100% calc(100% - var(--w)), 0 100%);
 }
-.halo .e.r, .bloom .e.r, .flare .e.r, .cglow .e.r {
+.halo .e.r, .bloom .e.r, .flare .e.r {
   mask-image: linear-gradient(to left, var(--fade));
   clip-path: polygon(0 var(--w), 100% 0, 100% 100%, 0 calc(100% - var(--w)));
 }
 
-/* Orbit comets: sprites slid along the edge strips with translate (overlay.mjs). */
+/* Orbit comets: sprites slid along the edge strips with translate (overlay.mjs).
+   The comet glow strips are mitred like the soft layers, but the inward fade is
+   on each sprite rather than on the strip: a mask over moving sprites would
+   need an extra offscreen pass every frame. A strip with no comet on it is
+   hidden (.vacant). */
 .comet .e { background: none; overflow: hidden; }
+.comet .e.vacant { visibility: hidden; }
+.cglow .e.t { clip-path: polygon(0 0, 100% 0, calc(100% - var(--w)) 100%, var(--w) 100%); }
+.cglow .e.b { clip-path: polygon(var(--w) 0, calc(100% - var(--w)) 0, 100% 100%, 0 100%); }
+.cglow .e.l { clip-path: polygon(0 0, 100% var(--w), 100% calc(100% - var(--w)), 0 100%); }
+.cglow .e.r { clip-path: polygon(0 var(--w), 100% 0, 100% 100%, 0 calc(100% - var(--w))); }
+.cglow .e.t .cm { mask-image: linear-gradient(to bottom, var(--fade)); }
+.cglow .e.b .cm { mask-image: linear-gradient(to top, var(--fade)); }
+.cglow .e.l .cm { mask-image: linear-gradient(to right, var(--fade)); }
+.cglow .e.r .cm { mask-image: linear-gradient(to left, var(--fade)); }
 .cm { position: absolute; left: 0; top: 0; will-change: transform; transform: translate3d(-99999px, 0, 0); }
 .e.t .cm, .e.b .cm { width: var(--cl); height: 100%; }
 .e.r .cm, .e.l .cm { width: 100%; height: var(--cl); }

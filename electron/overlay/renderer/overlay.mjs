@@ -89,7 +89,8 @@ function handle(msg) {
 const EDGES = ["t", "r", "b", "l"];
 const COMETS = 2;           // opposite each other; the second a little dimmer
 const COMET_LAYERS = ["ccore", "cglow"];
-const sprites = slots.map((slot) => {
+const strips = slots.map(() => ({ t: [], r: [], b: [], l: [] })); // slot -> edge -> strip elements
+const sprites = slots.map((slot, si) => {
   const byEdge = { t: [], r: [], b: [], l: [] }; // edge -> comet -> [elements of both layers]
   for (const layer of COMET_LAYERS) {
     const g = document.createElement("div");
@@ -97,6 +98,7 @@ const sprites = slots.map((slot) => {
     for (const e of EDGES) {
       const strip = document.createElement("div");
       strip.className = `e ${e}`;
+      strips[si][e].push(strip);
       for (let k = 0; k < COMETS; k++) {
         const c = document.createElement("div");
         c.className = `cm k${k}`;
@@ -126,8 +128,10 @@ measure();
 addEventListener("resize", () => { measure(); wake(); });
 
 const lastXform = new Map();
+const lastVacant = new Map();
 function placeComets(slotIndex, phase) {
   const { w, h, p, tail, pad } = geo;
+  const used = { t: false, r: false, b: false, l: false };
   for (let k = 0; k < COMETS; k++) {
     const heads = edgeHeads(phase + k / COMETS, w, h);
     for (const e of EDGES) {
@@ -136,15 +140,26 @@ function placeComets(slotIndex, phase) {
       const len = e === "t" || e === "b" ? w : h;
       let tf;
       if (u - tail >= len || u + pad <= 0) tf = "translate3d(-99999px,0,0)"; // not on this edge
-      else if (e === "t") tf = `translate3d(${(u - tail).toFixed(1)}px,0,0)`;
-      else if (e === "r") tf = `translate3d(0,${(u - tail).toFixed(1)}px,0)`;
-      else if (e === "b") tf = `translate3d(${(w - u - pad).toFixed(1)}px,0,0)`;
-      else tf = `translate3d(0,${(h - u - pad).toFixed(1)}px,0)`;
+      else {
+        used[e] = true;
+        if (e === "t") tf = `translate3d(${(u - tail).toFixed(1)}px,0,0)`;
+        else if (e === "r") tf = `translate3d(0,${(u - tail).toFixed(1)}px,0)`;
+        else if (e === "b") tf = `translate3d(${(w - u - pad).toFixed(1)}px,0,0)`;
+        else tf = `translate3d(0,${(h - u - pad).toFixed(1)}px,0)`;
+      }
       const key = `${slotIndex}${e}${k}`;
       if (lastXform.get(key) === tf) continue;
       lastXform.set(key, tf);
       for (const el of sprites[slotIndex][e][k]) el.style.transform = tf;
     }
+  }
+  // A strip with no comet on it is hidden, so the compositor skips it (its
+  // clip and mask cost GPU time every frame even when empty).
+  for (const e of EDGES) {
+    const key = `${slotIndex}${e}`;
+    if (lastVacant.get(key) === !used[e]) continue;
+    lastVacant.set(key, !used[e]);
+    for (const el of strips[slotIndex][e]) el.classList.toggle("vacant", !used[e]);
   }
 }
 

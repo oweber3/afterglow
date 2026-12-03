@@ -80,6 +80,9 @@ Quit with Ctrl+Alt+Q or the tray. The mock plays at once (audio at 30 Hz, a beat
 | `AFTERGLOW_GLOW_CAPTURE_FLARE=1` | Launcher only: hold the beat flare at its peak for those captures |
 | `AFTERGLOW_GLOW_CAPTURE_CORNER=px` | Launcher only: put the first comet's head this far past the top-right corner before each capture |
 | `AFTERGLOW_GLOW_TRACE=1` | Launcher only: write per-frame values (visibility, brightness, flare, color cross-fade, beat, style weight, comet position, speed) to `<capture dir>/trace-<n>.json` just before `AFTERGLOW_QUIT_AFTER_MS` |
+| `AFTERGLOW_GLOW_CAPTURE_OVER=view` | Launcher only: composite each capture over the view window on the same screen instead of dark grey |
+| `AFTERGLOW_GLOW_CAPTURE_SEQ=n:ms` | Launcher only: at each capture time take n crops ms apart (crop `AFTERGLOW_GLOW_CAPTURE_RECT=x,y,w,h`, default `0,0,640,400`), each logged with the brightness, flare and time since the beat |
+| `AFTERGLOW_GLOW_SET=<json>` | Launcher only, mock only: send these settings once (`set_settings`), e.g. `{"glow_style":"pulse","glow_border_px":8}` |
 | `AFTERGLOW_GLOW_OFF=1` | Launcher only: don't start the overlay (CPU baseline) |
 
 ## API
