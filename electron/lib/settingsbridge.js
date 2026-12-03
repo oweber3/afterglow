@@ -1,0 +1,125 @@
+'use strict';
+// Settings window: pure main-process helpers (no Electron). IPC channel
+// names and message shapes, window placement, the startup (login item)
+// command line, and the monitors list the window shows.
+
+// IPC channels. The preload scripts (settings/preload.js, viewpreload.js)
+// repeat these strings because sandboxed preloads can't require local files;
+// test/settings.test.js checks they match.
+const CHANNELS = Object.freeze({
+  // settings page <-> main
+  ready: 'settings:ready',         // page -> main: send me a snapshot
+  msg: 'settings:msg',             // main -> page: a message (see shapes below)
+  set: 'settings:set',             // page -> main: a set_settings patch
+  loginItem: 'settings:login-item', // page -> main (invoke): {openAtLogin} -> login item state
+  // view pages -> main
+  openSettings: 'afterglow:open-settings',
+  cycleView: 'afterglow:cycle-view',
+});
+
+// Feed message types forwarded to the settings page as they are.
+const FORWARD_TYPES = ['settings', 'monitors', 'status', 'track'];
+
+// main -> page messages:
+//   { type: 'snapshot', settings, monitors, status, track, connected, loginItem, mock }
+//   { type: 'settings' | 'monitors' | 'status' | 'track', ... }  (feed messages)
+//   { type: 'connection', connected }
+//   { type: 'login_item', ...loginItem }
+function snapshotMessage({ settings = null, monitors = null, status = null, track = null, connected = false, loginItem = null, mock = false } = {}) {
+  return { type: 'snapshot', settings, monitors, status, track, connected: Boolean(connected), loginItem, mock: Boolean(mock) };
+}
+
+function connectionMessage(connected) {
+  return { type: 'connection', connected: Boolean(connected) };
+}
+
+// The `set_settings` message for the feed, or null if the patch has nothing valid.
+// sanitize: model.mjs's sanitizePatch.
+function setSettingsMessage(patch, sanitize) {
+  const { settings } = sanitize(patch);
+  return settings ? { v: 1, type: 'set_settings', settings } : null;
+}
+
+// The parts of a sent patch the app's own layout tracks (Controller.noteSent):
+// the master switch and per-monitor views. They replace any earlier hotkey
+// change for the same thing until the backend confirms them.
+function layoutChanges(settings) {
+  const out = { views: [] };
+  if (!settings) return out;
+  if ('all_monitors_enabled' in settings) out.allEnabled = settings.all_monitors_enabled;
+  for (const [id, m] of Object.entries(settings.monitors || {})) {
+    if ('view' in m) out.views.push([id, m.view]);
+  }
+  return out;
+}
+
+// The `monitors` message as the settings window should show it: the
+// backend's message with the app's own layout on top (in mock mode the hotkeys
+// change views in memory only, and with the real backend a hotkey change shows
+// before config.json is re-read).
+function monitorsForWindow(monitorsMsg, layout) {
+  if (!monitorsMsg || !Array.isArray(monitorsMsg.monitors)) return null;
+  if (!layout || layout.source !== 'backend') return monitorsMsg;
+  const byId = new Map(layout.entries.map((e) => [e.id, e]));
+  return {
+    ...monitorsMsg,
+    all_enabled: layout.allEnabled,
+    monitors: monitorsMsg.monitors.map((m) => {
+      const e = m && byId.get(m.id);
+      return e ? { ...m, view: e.view, active: e.active } : m;
+    }),
+  };
+}
+
+// Window bounds: size (clamped to the work area) centred on the work area.
+function centredBounds(workArea, { width = 920, height = 680 } = {}) {
+  const w = Math.min(width, workArea.width);
+  const h = Math.min(height, workArea.height);
+  return {
+    x: Math.round(workArea.x + (workArea.width - w) / 2),
+    y: Math.round(workArea.y + (workArea.height - h) / 2),
+    width: w,
+    height: h,
+  };
+}
+
+// What "launch at Windows startup" registers. Packaged: the app's own exe, no
+// arguments. Development: electron.exe plus this app's folder (that is what
+// `npm start` runs). Never the mock flag.
+// Returns { supported, path, args, note }.
+function loginItemSpec({ platform, isPackaged, execPath, appPath, mock }) {
+  if (platform !== 'win32') return { supported: false, path: null, args: [], note: 'Only on Windows.' };
+  if (mock) return { supported: false, path: null, args: [], note: 'Not available with the mock feed.' };
+  if (isPackaged) return { supported: true, path: execPath, args: [], note: null };
+  return {
+    supported: true,
+    path: execPath,
+    args: [appPath],
+    note: 'Development copy: starts Electron with this folder.',
+  };
+}
+
+// Is this IPC sender allowed? senderUrl: the sending frame's URL;
+// allowedOrigins: origins we serve (backend http origin), allowedFiles: file URLs.
+function senderAllowed(senderUrl, { origins = [], files = [] } = {}) {
+  if (typeof senderUrl !== 'string') return false;
+  if (files.includes(senderUrl.split(/[?#]/)[0])) return true;
+  try {
+    return origins.includes(new URL(senderUrl).origin);
+  } catch {
+    return false;
+  }
+}
+
+module.exports = {
+  CHANNELS,
+  FORWARD_TYPES,
+  snapshotMessage,
+  connectionMessage,
+  setSettingsMessage,
+  layoutChanges,
+  monitorsForWindow,
+  centredBounds,
+  loginItemSpec,
+  senderAllowed,
+};

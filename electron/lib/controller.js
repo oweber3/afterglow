@@ -113,6 +113,25 @@ class Controller extends EventEmitter {
     await this.apply({ id: entry.id, view }, (data) => setMonitorView(data, entry.id, view, entry.name));
   }
 
+  // The settings window sent a `set_settings` to the backend. Show the change
+  // at once (it replaces an earlier hotkey change for the same thing, which in
+  // mock mode would otherwise stick forever) until the backend's `monitors`
+  // message confirms it, or `confirmMs` passes.
+  // change: { allEnabled?: bool, views: [[monitorId, view], ...] }
+  noteSent(change) {
+    if (!change) return;
+    const until = this.now() + this.confirmMs;
+    const ov = { allEnabled: this.overrides.allEnabled, views: new Map(this.overrides.views) };
+    if (typeof change.allEnabled === 'boolean') ov.allEnabled = { value: change.allEnabled, until };
+    for (const [id, view] of change.views || []) {
+      if (VIEWS.includes(view)) ov.views.set(id, { value: view, until });
+    }
+    this.overrides = ov;
+    this.recompute();
+    const timer = setTimeout(() => this.recompute(), this.confirmMs + 50);
+    if (timer.unref) timer.unref();
+  }
+
   async apply(change, editConfig) {
     const toFile = this.persist === 'config' && this.layout.source === 'backend';
     const until = toFile ? this.now() + this.confirmMs : Infinity;

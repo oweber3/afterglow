@@ -1,0 +1,165 @@
+'use strict';
+// Settings window: main-process helpers, IPC shapes, controller and feed additions.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const {
+  CHANNELS, FORWARD_TYPES, snapshotMessage, connectionMessage, setSettingsMessage, layoutChanges,
+  monitorsForWindow, centredBounds, loginItemSpec, senderAllowed,
+} = require('../lib/settingsbridge');
+const { Controller } = require('../lib/controller');
+const { FeedClient } = require('../lib/feed');
+const { monitorsMsg, displays } = require('./fixtures');
+
+const ROOT = path.join(__dirname, '..');
+const loadModel = () => import(pathToFileURL(path.join(ROOT, 'settings', 'renderer', 'model.mjs')).href);
+
+test('preload scripts use the same channel names as the main process', () => {
+  const settingsPreload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
+  for (const ch of [CHANNELS.ready, CHANNELS.msg, CHANNELS.set, CHANNELS.loginItem]) {
+    assert.ok(settingsPreload.includes(`'${ch}'`), `settings/preload.js uses ${ch}`);
+  }
+  const viewPreload = fs.readFileSync(path.join(ROOT, 'viewpreload.js'), 'utf8');
+  for (const ch of [CHANNELS.openSettings, CHANNELS.cycleView]) {
+    assert.ok(viewPreload.includes(`'${ch}'`), `viewpreload.js uses ${ch}`);
+  }
+});
+
+test('view preload exposes only openSettings, cycleView and isDesktopApp', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'viewpreload.js'), 'utf8');
+  const exposed = [];
+  const calls = src.match(/exposeInMainWorld\(/g) || [];
+  assert.equal(calls.length, 1);
+  // Collect the object's top-level keys.
+  const body = src.slice(src.indexOf("exposeInMainWorld('afterglow', {") + 33);
+  for (const m of body.matchAll(/^ {2}(\w+)[(:]/gm)) exposed.push(m[1]);
+  assert.deepEqual(exposed.sort(), ['cycleView', 'isDesktopApp', 'openSettings']);
+  assert.ok(!/require\((?!'electron')/.test(src), 'requires nothing but electron');
+});
+
+test('message shapes', async () => {
+  const { sanitizePatch } = await loadModel();
+  assert.deepEqual(connectionMessage(1), { type: 'connection', connected: true });
+  const snap = snapshotMessage({ settings: { type: 'settings' }, connected: true, loginItem: { supported: false } });
+  assert.deepEqual(Object.keys(snap).sort(), ['connected', 'loginItem', 'mock', 'monitors', 'settings', 'status', 'track', 'type']);
+  assert.equal(snap.type, 'snapshot');
+  assert.equal(snap.monitors, null);
+  assert.deepEqual(FORWARD_TYPES, ['settings', 'monitors', 'status', 'track']);
+
+  assert.deepEqual(setSettingsMessage({ glow_style: 'pulse', glow_border_px: 12 }, sanitizePatch),
+    { v: 1, type: 'set_settings', settings: { glow_style: 'pulse' } });
+  assert.equal(setSettingsMessage({ glow_border_px: 12 }, sanitizePatch), null);
+  assert.equal(setSettingsMessage('junk', sanitizePatch), null);
+});
+
+test('layoutChanges picks out the master switch and views', () => {
+  assert.deepEqual(layoutChanges({ glow_enabled: true }), { views: [] });
+  assert.deepEqual(layoutChanges({ all_monitors_enabled: false, monitors: { A: { view: 'neon', enabled: true }, B: { enabled: false } } }),
+    { allEnabled: false, views: [['A', 'neon']] });
+  assert.deepEqual(layoutChanges(null), { views: [] });
+});
+
+test('monitorsForWindow shows the app\'s own layout (in-memory hotkey changes)', async () => {
+  const c = new Controller({ persist: 'memory' });
+  c.setDisplays(displays());
+  const msg = monitorsMsg();
+  c.setMonitors(msg);
+  await c.cycleView(3); // portrait: bubbles -> constellation, in memory only
+  await c.toggleAll();
+  const shown = monitorsForWindow(msg, c.getLayout());
+  assert.equal(shown.all_enabled, false);
+  const portrait = shown.monitors.find((m) => m.id === 'AUS2489-401af5');
+  assert.equal(portrait.view, 'constellation');
+  assert.equal(portrait.active, false);
+  assert.equal(msg.monitors.find((m) => m.id === 'AUS2489-401af5').view, 'bubbles', 'input not changed');
+  assert.equal(monitorsForWindow(null, c.getLayout()), null);
+  assert.equal(monitorsForWindow(msg, { source: 'defaults', entries: [] }), msg);
+});
+
+test('Controller.noteSent: shows the change at once and replaces an in-memory hotkey change', async () => {
+  let now = 1000;
+  const c = new Controller({ persist: 'memory', now: () => now, confirmMs: 8000 });
+  c.setDisplays(displays());
+  c.setMonitors(monitorsMsg());
+  await c.cycleView(3); // memory override: constellation (forever)
+  const view = () => c.getLayout().entries.find((e) => e.id === 'AUS2489-401af5').view;
+  assert.equal(view(), 'constellation');
+
+  c.noteSent({ views: [['AUS2489-401af5', 'neon']], allEnabled: true });
+  assert.equal(view(), 'neon');
+  // The mock confirms: the override is dropped and the mock's state shows.
+  const confirmed = monitorsMsg();
+  confirmed.monitors.find((m) => m.id === 'AUS2489-401af5').view = 'neon';
+  c.setMonitors(confirmed);
+  assert.equal(view(), 'neon');
+  assert.equal(c.overrides.views.size, 0);
+  assert.equal(c.overrides.allEnabled, null);
+
+  // Never confirmed: back to the backend's word after confirmMs.
+  c.noteSent({ views: [['AUS2489-401af5', 'ribbon']] });
+  assert.equal(view(), 'ribbon');
+  now += 9000;
+  c.recompute();
+  assert.equal(view(), 'neon');
+
+  // Unknown views are ignored.
+  c.noteSent({ views: [['AUS2489-401af5', '../x']] });
+  assert.equal(view(), 'neon');
+});
+
+test('centredBounds centres on the work area and never exceeds it', () => {
+  assert.deepEqual(centredBounds({ x: 0, y: 0, width: 2560, height: 1400 }), { x: 820, y: 360, width: 920, height: 680 });
+  assert.deepEqual(centredBounds({ x: -2560, y: 0, width: 2560, height: 1400 }), { x: -1740, y: 360, width: 920, height: 680 });
+  assert.deepEqual(centredBounds({ x: 2560, y: 92, width: 800, height: 600 }), { x: 2560, y: 92, width: 800, height: 600 });
+});
+
+test('loginItemSpec: packaged, development, mock, other platforms', () => {
+  const base = { platform: 'win32', execPath: 'C:\\x\\electron.exe', appPath: 'C:\\repo\\electron' };
+  assert.deepEqual(loginItemSpec({ ...base, isPackaged: true, mock: false }), { supported: true, path: 'C:\\x\\electron.exe', args: [], note: null });
+  const dev = loginItemSpec({ ...base, isPackaged: false, mock: false });
+  assert.equal(dev.supported, true);
+  assert.deepEqual(dev.args, ['C:\\repo\\electron']);
+  assert.ok(!dev.args.includes('--mock'));
+  assert.match(dev.note, /Development/);
+  assert.equal(loginItemSpec({ ...base, isPackaged: false, mock: true }).supported, false);
+  assert.equal(loginItemSpec({ ...base, platform: 'linux', isPackaged: true, mock: false }).supported, false);
+});
+
+test('senderAllowed: backend origin or our own file, nothing else', () => {
+  const opts = { origins: ['http://127.0.0.1:8809'], files: ['file:///C:/app/settings/renderer/index.html'] };
+  assert.equal(senderAllowed('http://127.0.0.1:8809/views/kinetic/', opts), true);
+  assert.equal(senderAllowed('http://127.0.0.1:8810/views/kinetic/', opts), false);
+  assert.equal(senderAllowed('https://example.com/', opts), false);
+  assert.equal(senderAllowed('file:///C:/app/settings/renderer/index.html?x', opts), true);
+  assert.equal(senderAllowed('file:///C:/other.html', opts), false);
+  assert.equal(senderAllowed(undefined, opts), false);
+});
+
+test('FeedClient.send: only while open', () => {
+  const sent = [];
+  class FakeWS {
+    constructor() {
+      this.readyState = 0;
+      FakeWS.last = this;
+    }
+    send(s) {
+      sent.push(JSON.parse(s));
+    }
+    close() {}
+  }
+  const feed = new FeedClient('ws://x/ws', { WebSocketImpl: FakeWS });
+  assert.equal(feed.send({ type: 'x' }), false);
+  feed.start();
+  assert.equal(feed.connected, false);
+  assert.equal(feed.send({ type: 'x' }), false);
+  FakeWS.last.readyState = 1;
+  FakeWS.last.onopen();
+  assert.equal(feed.connected, true);
+  assert.equal(feed.send({ v: 1, type: 'set_settings', settings: { glow_enabled: false } }), true);
+  assert.deepEqual(sent, [{ v: 1, type: 'set_settings', settings: { glow_enabled: false } }]);
+  feed.stop();
+  assert.equal(feed.send({ type: 'x' }), false);
+});

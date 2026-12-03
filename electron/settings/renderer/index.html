@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Afterglow settings</title>
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<header>
+  <h1>Afterglow settings</h1>
+  <span id="saved" class="saved" role="status" aria-live="polite"></span>
+</header>
+
+<main>
+  <section class="screens" aria-labelledby="h-screens">
+    <div class="row head">
+      <h2 id="h-screens">Screens</h2>
+      <label class="switch-row">
+        <span>All monitors</span>
+        <input type="checkbox" role="switch" id="all-monitors">
+      </label>
+    </div>
+    <div id="diagram" class="diagram" role="group" aria-label="Monitor layout. Pick a monitor to change it."></div>
+    <p id="no-monitors" class="hint" hidden>Waiting for the backend to list your monitors…</p>
+
+    <div id="monitor" class="monitor" hidden>
+      <div class="row">
+        <div>
+          <div class="mon-name" id="mon-name"></div>
+          <div class="small" id="mon-detail"></div>
+        </div>
+        <label class="switch-row">
+          <span>Show on this monitor</span>
+          <input type="checkbox" role="switch" id="mon-on">
+        </label>
+      </div>
+      <fieldset class="segmented views" id="mon-views">
+        <legend>View</legend>
+      </fieldset>
+    </div>
+  </section>
+
+  <div class="col">
+    <section aria-labelledby="h-lyrics">
+      <h2 id="h-lyrics">Lyrics</h2>
+      <div class="field">
+        <div class="row">
+          <label for="offset">Lyrics offset</label>
+          <output id="offset-value" for="offset">0 ms</output>
+        </div>
+        <div class="row slider-row">
+          <input type="range" id="offset" min="-2000" max="2000" step="50" aria-describedby="offset-hint">
+          <button type="button" id="offset-reset">Reset</button>
+        </div>
+        <p class="small" id="offset-hint">Positive shows lyrics earlier. Arrow keys: 50 ms steps.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-glow">
+      <div class="row head">
+        <h2 id="h-glow">Glow</h2>
+        <label class="switch-row">
+          <span>Glow on</span>
+          <input type="checkbox" role="switch" id="glow-on">
+        </label>
+      </div>
+      <fieldset class="segmented two" id="glow-style">
+        <legend>Style</legend>
+        <label><input type="radio" name="glow-style" value="orbit"><span>Orbit</span></label>
+        <label><input type="radio" name="glow-style" value="pulse"><span>Pulse</span></label>
+      </fieldset>
+      <div class="field inline">
+        <label for="glow-border">Thickness</label>
+        <input type="range" id="glow-border" min="4" max="8" step="1">
+        <output id="glow-border-value" for="glow-border"></output>
+      </div>
+      <div class="field inline">
+        <label for="glow-brightness">Brightness</label>
+        <input type="range" id="glow-brightness" min="0" max="1" step="0.05">
+        <output id="glow-brightness-value" for="glow-brightness"></output>
+      </div>
+      <div class="field inline">
+        <label for="glow-beat">Beat sensitivity</label>
+        <input type="range" id="glow-beat" min="0" max="1" step="0.05">
+        <output id="glow-beat-value" for="glow-beat"></output>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-general">
+      <h2 id="h-general">General</h2>
+      <label class="switch-row wide">
+        <span>Reduced motion<small>Calmer animation in every view</small></span>
+        <input type="checkbox" role="switch" id="reduced-motion">
+      </label>
+      <label class="switch-row wide">
+        <span>Launch at Windows startup<small id="startup-note"></small></span>
+        <input type="checkbox" role="switch" id="startup">
+      </label>
+    </section>
+  </div>
+</main>
+
+<footer id="status" aria-live="polite">
+  <span class="dot" id="conn-dot"></span>
+  <span id="st-backend">Backend: connecting…</span>
+  <span class="sep">·</span><span id="st-source"></span>
+  <span class="sep">·</span><span id="st-track" class="track"></span>
+  <span class="sep">·</span><span id="st-lyrics"></span>
+</footer>
+
+<script type="module" src="settings.mjs"></script>
+</body>
+</html>

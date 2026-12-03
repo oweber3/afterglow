@@ -35,6 +35,21 @@ class FeedClient extends EventEmitter {
     }
   }
 
+  get connected() {
+    return Boolean(this.ws && this.ws.readyState === 1);
+  }
+
+  // Send a message object. Returns false if not connected (it is not queued).
+  send(msg) {
+    if (!this.connected) return false;
+    try {
+      this.ws.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   connect() {
     if (this.stopped) return;
     let ws;

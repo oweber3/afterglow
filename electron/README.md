@@ -39,6 +39,7 @@ If something already answers HTTP on the port when the app starts (for example t
 
 | Key | Does |
 |---|---|
+| Ctrl+Alt+S | Open the settings window (or bring it to the front) |
 | Ctrl+Alt+A | All monitors on/off (`all_monitors_enabled`) |
 | Ctrl+Alt+1 / 2 / 3 | Next view on display 1 / 2 / 3: kinetic, bubbles, constellation, ribbon, neon, album_art, off, then around again (`monitors.<id>.view`) |
 | Ctrl+Alt+Q | Quit (also stops the backend) |
@@ -48,6 +49,28 @@ Displays are numbered left to right (then top to bottom) by their desktop positi
 With the real backend, these write `config.json` at the repo root: re-read, change only those keys, keep everything else (including keys we don't know), and replace the file atomically. The change shows at once; the backend's next `monitors` message (within about 3 s) confirms it. If `config.json` is not valid JSON it is left alone and the change is not saved.
 
 If another app already uses one of these key combinations, it's skipped (logged) and the tray still works. On keyboard layouts where AltGr is used for typing, Ctrl+Alt combinations can clash with characters (for example Ctrl+Alt+Q is `@` on a German layout).
+
+## Settings window
+
+Opens from the tray ("Settings…"), Ctrl+Alt+S, or a view page calling `window.afterglow.openSettings()`. There is only one; asking again brings it to the front. It opens centred on the screen it was asked from (the view's screen, or the one under the mouse pointer), is a normal window, and closes with Esc.
+
+Every control applies at once through `set_settings` (no Save button). "Saving…" turns into "✓ Saved" when the backend's next `settings` / `monitors` message shows the new value, or "Not saved" after 3 s if it doesn't (rejected value, or backend not connected; the control then shows the backend's value again). Contents: the monitor layout to scale (click a monitor, then switch it on/off or pick its view; picking a view also turns the monitor on), all monitors on/off, lyrics offset (−2000…+2000 ms in 50 ms steps, Reset), glow on/off, style, thickness, brightness and beat sensitivity, reduced motion, launch at Windows startup, and a status line (backend connection, player, track, lyrics status). The accent colour follows the current track.
+
+- **How it talks to the backend.** The page is a local file and the backend only accepts WebSocket connections from local http pages, so the main process relays: it forwards the feed's `settings`, `monitors`, `status` and `track` messages to the page over IPC, and sends the page's changes as `set_settings` on its own feed connection (after checking them again). The monitors the page shows include the app's own pending changes, so a hotkey change in mock mode (kept in memory) shows there too; a change made in the settings window replaces an earlier hotkey change for the same monitor.
+- **Mock mode.** Changes go to the mock over `set_settings` (it keeps them in memory). The hotkeys still change views in memory only.
+- **Launch at Windows startup** uses Electron's `app.setLoginItemSettings` (stored by Windows, not `config.json`). A packaged build registers its own exe. A development copy registers `electron.exe` plus this folder (what `npm start` runs), so it starts the real backend from this checkout; the window says so. Not available with the mock feed (shown disabled), so a test run never changes your startup apps.
+
+### For view pages
+
+View windows get a preload script that exposes only this (context isolation on, sandboxed):
+
+```js
+window.afterglow.isDesktopApp   // true (undefined in a normal browser)
+window.afterglow.openSettings() // open or focus the settings window
+window.afterglow.cycleView()    // next view on this page's own monitor (like Ctrl+Alt+<n>)
+```
+
+The main process accepts these only from its own view windows showing a page from the backend's origin.
 
 ## For other main-process modules (the glow overlay)
 
@@ -75,6 +98,11 @@ The list only includes screens that are showing a view and are matched to a conn
 ```
 main.js               app entry: backend, feed, windows, hotkeys, tray, quit
 displays.js           getEnabledDisplays() / onEnabledDisplaysChanged() for other modules
+viewpreload.js        window.afterglow for view pages (openSettings, cycleView, isDesktopApp)
+settings/index.js     the settings window: feed relay, IPC, startup setting
+settings/preload.js   bridge for the settings page
+settings/renderer/    the settings page (index.html, settings.css, settings.mjs, model.mjs = pure logic)
+lib/settingsbridge.js IPC channels and message shapes, window placement, startup command line
 backend_guard.py      runs the backend or mock; exits when the app goes away
 lib/backend.js        start, wait until ready, stop
 lib/feed.js           WebSocket client with reconnect (main process)
@@ -95,6 +123,6 @@ cd electron
 npm test
 ```
 
-Covers monitor-to-display matching, view cycling, the layout rules, `config.json` editing, the in-memory (mock) mode, backend start/stop, and the feed client. Manual check: run with the mock on port 8805, confirm one window per screen at exactly the screen's size, try each hotkey, then quit (and once, end the Electron process in Task Manager): in both cases no `python.exe` running `backend_guard.py` should be left and port 8805 should be free.
+Covers monitor-to-display matching, view cycling, the layout rules, `config.json` editing, the in-memory (mock) mode, backend start/stop, the feed client, and the settings window's pure parts (setting validation, pending/saved logic, monitor diagram maths, labels, IPC message shapes, window placement, the startup command line). Manual check: run with the mock on port 8805, confirm one window per screen at exactly the screen's size, try each hotkey, then quit (and once, end the Electron process in Task Manager): in both cases no `python.exe` running `backend_guard.py` should be left and port 8805 should be free.
 
 The glow border around each screen is documented in [overlay/README.md](overlay/README.md).

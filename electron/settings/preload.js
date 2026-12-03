@@ -1,0 +1,24 @@
+'use strict';
+// Preload for the settings page (sandboxed, context-isolated). The page
+// can't open the backend's WebSocket itself (it is a file:// page and the
+// backend only accepts local http pages), so the main process relays: feed
+// messages in, `set_settings` patches out. Channel names: see
+// lib/settingsbridge.js.
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('afterglowSettings', {
+  onMessage(fn) {
+    if (typeof fn !== 'function') return;
+    ipcRenderer.on('settings:msg', (_ev, msg) => fn(msg));
+  },
+  ready() {
+    ipcRenderer.send('settings:ready');
+  },
+  setSettings(patch) {
+    ipcRenderer.send('settings:set', patch);
+  },
+  setLaunchAtStartup(on) {
+    return ipcRenderer.invoke('settings:login-item', { openAtLogin: Boolean(on) });
+  },
+});

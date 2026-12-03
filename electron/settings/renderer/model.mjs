@@ -1,0 +1,303 @@
+// Settings window: pure logic (no DOM, no Electron). Used by the page
+// (settings.mjs), by the main process (to check what the page sends) and by
+// the unit tests.
+
+export const VIEW_CHOICES = [
+  { value: "kinetic", label: "Kinetic" },
+  { value: "bubbles", label: "Bubbles" },
+  { value: "constellation", label: "Constellation" },
+  { value: "album_art", label: "Album" },
+  { value: "ribbon", label: "Ribbon" },
+  { value: "neon", label: "Neon" },
+];
+// Every view the backend accepts (the picker offers all but "off").
+export const VIEWS = [...VIEW_CHOICES.map((v) => v.value), "off"];
+
+export const GLOW_STYLES = ["orbit", "pulse"];
+
+// The slider's range; the backend itself accepts ±10000.
+export const OFFSET_SLIDER = { min: -2000, max: 2000, step: 50 };
+export const OFFSET_LIMIT_MS = 10000;
+
+export const DEFAULTS = Object.freeze({
+  lyrics_offset_ms: 0,
+  reduced_motion: false,
+  glow_enabled: true,
+  glow_style: "orbit",
+  glow_border_px: 6,
+  glow_brightness: 1,
+  glow_beat_sensitivity: 0.7,
+  all_monitors_enabled: true,
+});
+
+// One rule per top-level `set_settings` key (same rules as the backend:
+// the offset is clamped, anything else out of range is rejected).
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const RULES = {
+  lyrics_offset_ms: (v) => (isNum(v) ? { ok: true, value: Math.max(-OFFSET_LIMIT_MS, Math.min(OFFSET_LIMIT_MS, Math.round(v))) } : BAD),
+  reduced_motion: bool,
+  glow_enabled: bool,
+  all_monitors_enabled: bool,
+  glow_style: (v) => (GLOW_STYLES.includes(v) ? { ok: true, value: v } : BAD),
+  glow_border_px: (v) => (Number.isInteger(v) && v >= 4 && v <= 8 ? { ok: true, value: v } : BAD),
+  glow_brightness: unit,
+  glow_beat_sensitivity: unit,
+};
+const BAD = { ok: false };
+function bool(v) {
+  return typeof v === "boolean" ? { ok: true, value: v } : BAD;
+}
+function unit(v) {
+  return isNum(v) && v >= 0 && v <= 1 ? { ok: true, value: v } : BAD;
+}
+
+export const SETTING_KEYS = Object.keys(RULES);
+
+const MONITOR_ID = /^[\w.\-:]{1,128}$/;
+export const isMonitorId = (id) => typeof id === "string" && MONITOR_ID.test(id) && id !== "__proto__";
+
+// Check a `set_settings` patch. Returns { settings, rejected }: settings holds
+// only the valid keys (null if none), rejected lists the bad ones.
+export function sanitizePatch(patch) {
+  const out = {};
+  const rejected = [];
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return { settings: null, rejected: ["settings"] };
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === "monitors") {
+      const mons = sanitizeMonitors(value, rejected);
+      if (mons) out.monitors = mons;
+      continue;
+    }
+    const rule = RULES[key];
+    if (!rule) {
+      rejected.push(key);
+      continue;
+    }
+    const r = rule(value);
+    if (r.ok) out[key] = r.value;
+    else rejected.push(key);
+  }
+  return { settings: Object.keys(out).length ? out : null, rejected };
+}
+
+function sanitizeMonitors(value, rejected) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    rejected.push("monitors");
+    return null;
+  }
+  const out = {};
+  for (const [id, m] of Object.entries(value)) {
+    if (!isMonitorId(id) || !m || typeof m !== "object") {
+      rejected.push(`monitors.${id}`);
+      continue;
+    }
+    const one = {};
+    if ("view" in m) {
+      if (VIEWS.includes(m.view)) one.view = m.view;
+      else rejected.push(`monitors.${id}.view`);
+    }
+    if ("enabled" in m) {
+      if (typeof m.enabled === "boolean") one.enabled = m.enabled;
+      else rejected.push(`monitors.${id}.enabled`);
+    }
+    for (const k of Object.keys(m)) if (k !== "view" && k !== "enabled") rejected.push(`monitors.${id}.${k}`);
+    if (Object.keys(one).length) out[id] = one;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// -- flat state: one key per control -------------------------------------------
+// "glow_style", "all_monitors_enabled", "monitors.<id>.view", ...
+
+export function flattenState(settingsMsg, monitorsMsg) {
+  const flat = {};
+  if (settingsMsg) {
+    for (const k of SETTING_KEYS) if (k in settingsMsg && k !== "all_monitors_enabled") flat[k] = settingsMsg[k];
+  }
+  if (monitorsMsg && Array.isArray(monitorsMsg.monitors)) {
+    flat.all_monitors_enabled = monitorsMsg.all_enabled !== false;
+    for (const m of monitorsMsg.monitors) {
+      if (!m || !isMonitorId(m.id)) continue;
+      flat[`monitors.${m.id}.view`] = m.view;
+      flat[`monitors.${m.id}.enabled`] = m.enabled !== false;
+    }
+  }
+  return flat;
+}
+
+export function flattenPatch(patch) {
+  const flat = {};
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (k !== "monitors") {
+      flat[k] = v;
+      continue;
+    }
+    for (const [id, m] of Object.entries(v || {})) {
+      for (const [mk, mv] of Object.entries(m || {})) flat[`monitors.${id}.${mk}`] = mv;
+    }
+  }
+  return flat;
+}
+
+export function sameValue(a, b) {
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) < 1e-6;
+  return a === b;
+}
+
+// Edits sent but not yet echoed back by the backend. The page shows the
+// pending value (so a slider being dragged doesn't jump back) until the
+// backend's `settings` / `monitors` message agrees (confirmed: show the
+// "saved" tick) or `timeoutMs` passes (failed: show the backend's value).
+export class PendingEdits {
+  constructor({ timeoutMs = 3000 } = {}) {
+    this.timeoutMs = timeoutMs;
+    this.items = new Map(); // flat key -> {value, at}
+  }
+
+  add(patch, now) {
+    for (const [k, v] of Object.entries(flattenPatch(patch))) this.items.set(k, { value: v, at: now });
+  }
+
+  get size() {
+    return this.items.size;
+  }
+
+  // serverFlat: flattenState(...) of the latest messages.
+  // Returns { confirmed: [keys], failed: [keys] } and forgets both.
+  reconcile(serverFlat, now) {
+    const confirmed = [];
+    const failed = [];
+    for (const [k, p] of this.items) {
+      if (k in serverFlat && sameValue(serverFlat[k], p.value)) {
+        confirmed.push(k);
+        this.items.delete(k);
+      } else if (now - p.at >= this.timeoutMs) {
+        failed.push(k);
+        this.items.delete(k);
+      }
+    }
+    return { confirmed, failed };
+  }
+
+  // What the page should show: the backend's values with pending edits on top.
+  effective(serverFlat) {
+    const out = { ...serverFlat };
+    for (const [k, p] of this.items) out[k] = p.value;
+    return out;
+  }
+}
+
+// -- monitor diagram -------------------------------------------------------------
+
+// Fit the monitors (physical pixels) into a box of width x height CSS px,
+// keeping proportions and centring the result. gap: px taken off each side
+// of every monitor so neighbours don't touch.
+// Returns { scale, rects: [{id, left, top, width, height}] } in box px.
+export function diagramLayout(monitors, width, height, { padding = 12, gap = 3 } = {}) {
+  const list = (monitors || []).filter((m) => m && [m.x, m.y, m.width, m.height].every(Number.isFinite) && m.width > 0 && m.height > 0);
+  if (!list.length || width <= 0 || height <= 0) return { scale: 0, rects: [] };
+  const minX = Math.min(...list.map((m) => m.x));
+  const minY = Math.min(...list.map((m) => m.y));
+  const maxX = Math.max(...list.map((m) => m.x + m.width));
+  const maxY = Math.max(...list.map((m) => m.y + m.height));
+  const spanW = maxX - minX;
+  const spanH = maxY - minY;
+  const availW = Math.max(1, width - 2 * padding);
+  const availH = Math.max(1, height - 2 * padding);
+  const scale = Math.min(availW / spanW, availH / spanH);
+  const offX = (width - spanW * scale) / 2;
+  const offY = (height - spanH * scale) / 2;
+  const rects = list.map((m) => {
+    const w = m.width * scale;
+    const h = m.height * scale;
+    const g = Math.min(gap, w / 4, h / 4);
+    return {
+      id: m.id,
+      left: round2(offX + (m.x - minX) * scale + g),
+      top: round2(offY + (m.y - minY) * scale + g),
+      width: round2(w - 2 * g),
+      height: round2(h - 2 * g),
+    };
+  });
+  return { scale, rects };
+}
+
+const round2 = (x) => Math.round(x * 100) / 100;
+
+// Monitors left to right, then top to bottom (same numbering as the tray).
+export function sortMonitors(monitors) {
+  return (monitors || []).slice().sort((a, b) => a.x - b.x || a.y - b.y);
+}
+
+// -- labels ----------------------------------------------------------------------
+
+export function viewLabel(view) {
+  if (view === "off") return "Off";
+  const c = VIEW_CHOICES.find((v) => v.value === view);
+  return c ? c.label : String(view ?? "–");
+}
+
+export function formatOffset(ms) {
+  const n = Math.round(Number(ms) || 0);
+  if (n === 0) return "0 ms";
+  return `${n > 0 ? "+" : "−"}${Math.abs(n)} ms`;
+}
+
+export const percent = (x) => `${Math.round((Number(x) || 0) * 100)}%`;
+
+// "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App" -> "Apple Music".
+export function prettySourceApp(id) {
+  if (!id) return null;
+  const s = String(id);
+  if (/applemusic/i.test(s)) return "Apple Music";
+  if (/spotify/i.test(s)) return "Spotify";
+  if (/zunemusic|groove/i.test(s)) return "Media Player";
+  // "Publisher.AppName_hash!App" or "C:\...\app.exe" -> "AppName" / "app"
+  let name = s.split("!")[0].split(/[\\/]/).pop();
+  name = name.replace(/_[a-z0-9]{10,}$/i, "").replace(/\.exe$/i, "");
+  if (name.includes(".")) name = name.split(".").pop();
+  return name || s;
+}
+
+const LYRICS_LABELS = {
+  loading: "looking up lyrics",
+  synced: "synced lyrics",
+  plain: "plain lyrics (not synced)",
+  instrumental: "instrumental",
+  not_found: "no lyrics found",
+};
+export const lyricsLabel = (s) => LYRICS_LABELS[s] || (s ? String(s) : "–");
+
+// Parts of the status line at the bottom of the window.
+export function statusParts({ status = null, track = null, connected = false } = {}) {
+  const title = status ? status.track_title : track && track.title;
+  const artist = status ? status.track_artist : track && track.artist;
+  const app = prettySourceApp(status ? status.source_app : track && track.source_app);
+  return {
+    backend: connected ? "connected" : "reconnecting…",
+    connected: Boolean(connected),
+    source: app || "no player",
+    track: title ? (artist ? `${title} — ${artist}` : title) : "Nothing playing",
+    lyrics: title && status ? lyricsLabel(status.lyrics_status) : "–",
+  };
+}
+
+// The accent colour: the track's colour if it is a plain #rrggbb.
+export function accentColor(track, fallback = "#8a8aff") {
+  const c = track && track.color;
+  return typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c : fallback;
+}
+
+// The monitor's on/off switch: on when it is enabled and has a view.
+export const monitorOn = (enabled, view) => Boolean(enabled) && view !== "off";
+
+// The patch for turning one monitor on or off. Turning on a monitor whose
+// view is "off" also gives it a view (the last one it had, else kinetic).
+export function monitorSwitchPatch(id, on, view, lastView = null) {
+  const m = { enabled: on };
+  if (on && view === "off") m.view = lastView && lastView !== "off" ? lastView : "kinetic";
+  return { monitors: { [id]: m } };
+}
+
+// Picking a view also turns the monitor on.
+export const monitorViewPatch = (id, view) => ({ monitors: { [id]: { view, enabled: true } } });

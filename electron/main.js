@@ -16,6 +16,7 @@ const { VIEWS, viewLabel } = require('./lib/views');
 const { createTrayIcon } = require('./lib/trayicon');
 const displaysApi = require('./displays');
 const overlay = require('./overlay');
+const { SettingsWindow } = require('./settings');
 
 const ROOT = path.resolve(__dirname, '..');
 const CONFIG_PATH = path.join(ROOT, 'config.json');
@@ -40,6 +41,7 @@ let feed = null;
 let controller = null;
 let windows = null;
 let tray = null;
+let settings = null;
 let shuttingDown = false;
 let backendStopped = false;
 
@@ -81,7 +83,8 @@ async function start() {
     log,
   });
   displaysApi._attach(controller, { port: PORT, httpUrl: HTTP_URL, wsUrl: WS_URL, mock: MOCK });
-  windows = new WindowManager({ baseUrl: HTTP_URL, log });
+  // A view window that opens full screen would cover an open settings window.
+  windows = new WindowManager({ baseUrl: HTTP_URL, log, onShown: () => settings && settings.raise() });
 
   controller.on('change', (layout) => {
     if (shuttingDown) return;
@@ -115,6 +118,16 @@ async function start() {
     clearTimeout(fallbackTimer);
     controller.setMonitors(msg);
   });
+  settings = new SettingsWindow({
+    feed,
+    controller,
+    windows,
+    httpOrigin: new URL(HTTP_URL).origin,
+    mock: MOCK,
+    icon: createTrayIcon(nativeImage),
+    log,
+  });
+  settings.start(); // before feed.start(), so it sees the first messages
   feed.start();
 
   registerHotkeys();
@@ -169,11 +182,13 @@ const actions = {
   toggleAll: () => controller && controller.toggleAll(),
   cycle: (n) => controller && controller.cycleView(n),
   setView: (n, view) => controller && controller.setView(n, view),
+  openSettings: () => settings && !shuttingDown && settings.open(),
   quit: () => app.quit(),
 };
 
 function registerHotkeys() {
   const keys = [
+    ['Ctrl+Alt+S', actions.openSettings],
     ['Ctrl+Alt+A', actions.toggleAll],
     ['Ctrl+Alt+1', () => actions.cycle(1)],
     ['Ctrl+Alt+2', () => actions.cycle(2)],
@@ -235,6 +250,7 @@ function updateTray(layout) {
   }
   template.push(
     { type: 'separator' },
+    { label: 'Settings…', accelerator: 'Ctrl+Alt+S', registerAccelerator: false, click: () => actions.openSettings() },
     { label: 'Quit Afterglow', accelerator: 'Ctrl+Alt+Q', registerAccelerator: false, click: actions.quit },
   );
   tray.setContextMenu(Menu.buildFromTemplate(template));
@@ -245,6 +261,7 @@ function updateTray(layout) {
 async function shutdown() {
   log('quitting');
   globalShortcut.unregisterAll();
+  if (settings) settings.stop();
   if (feed) feed.stop();
   overlay.stop();
   if (windows) windows.closeAll();

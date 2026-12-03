@@ -3,8 +3,12 @@
 // view over HTTP from the backend. reconcile() opens, moves, reloads and
 // closes windows to match the wanted list.
 
+const path = require('node:path');
 const { BrowserWindow } = require('electron');
 const { viewUrl } = require('./views');
+
+// Gives view pages window.afterglow (openSettings, cycleView, isDesktopApp).
+const PRELOAD = path.join(__dirname, '..', 'viewpreload.js');
 
 const RETRY_MS = 2000;
 
@@ -13,8 +17,11 @@ function sameBounds(a, b) {
 }
 
 class WindowManager {
-  constructor({ baseUrl, log = console.log }) {
+  // onShown(): called after a window is shown or moved (it is then on top of
+  // other windows; main.js puts the settings window back in front).
+  constructor({ baseUrl, log = console.log, onShown = () => {} }) {
     this.baseUrl = baseUrl;
+    this.onShown = onShown;
     this.origin = new URL(baseUrl).origin;
     this.log = log;
     this.wins = new Map(); // monitor id -> {win, url, bounds}
@@ -36,6 +43,7 @@ class WindowManager {
         cur.bounds = { ...w.bounds };
         this.place(cur.win, cur.bounds);
         this.log(`moved ${w.name} window to ${fmt(cur.bounds)}`);
+        this.onShown();
       }
       if (cur.url !== url) {
         cur.url = url;
@@ -73,6 +81,7 @@ class WindowManager {
         nodeIntegration: false,
         sandbox: true,
         backgroundThrottling: false,
+        preload: PRELOAD,
       },
     });
     const entry = { win, url, bounds };
@@ -100,6 +109,7 @@ class WindowManager {
       if (win.isDestroyed()) return;
       this.place(win, entry.bounds);
       win.showInactive(); // don't steal focus from what you're doing
+      this.onShown();
     });
     // Alt+F4 would leave a screen empty until the next change: screens are
     // turned off with the hotkeys or the tray instead. We remove windows with
@@ -117,6 +127,14 @@ class WindowManager {
     if (win.isFullScreen()) win.setFullScreen(false);
     win.setBounds(bounds);
     win.setFullScreen(true);
+  }
+
+  // The monitor id whose window this is (for IPC from view pages), or null.
+  monitorIdFor(webContents) {
+    for (const [id, { win }] of this.wins) {
+      if (!win.isDestroyed() && win.webContents === webContents) return id;
+    }
+    return null;
   }
 
   closeAll() {
