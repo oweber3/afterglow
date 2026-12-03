@@ -3,7 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULTS, DEFAULT_PALETTE, GlowModel, Crossfade, smoothLevel, springAt, springStep, paletteOf, easeInOut,
-  perimeterPoint, edgeHeads, normStyle, Ramp,
+  perimeterPoint, edgeHeads, normStyle, Ramp, pulseLayers, energyOf,
+  hexToOklab, oklabToHex, vivid, glowTone, mixOklab, ringStops, fadeAt, fadeStops, cometAt, layerDepths, LOOK,
 } from "../renderer/glow.mjs";
 
 const PAL_A = ["#ff0000", "#00ff00", "#0000ff"];
@@ -504,4 +505,193 @@ test("glow_enabled false fades out; glow_brightness is clamped 0..1", () => {
   assert.equal(m.step(3316).gain, 1);
   m.setBrightness("x");
   assert.equal(m.step(3332).gain, 1);
+});
+
+// -- pulse: level drives intensity and reach, beats roll in -----------------------------------------
+const brightAt = (level) => DEFAULTS.floor + DEFAULTS.range * level;
+
+test("pulse layers: wide dynamic range from quiet to loud, reach grows with the level", () => {
+  const quiet = pulseLayers({ brightness: brightAt(0.1) });
+  const mid = pulseLayers({ brightness: brightAt(0.5) });
+  const loud = pulseLayers({ brightness: brightAt(0.9) });
+  for (const k of ["core", "halo", "bloom"]) {
+    assert.ok(quiet[k] < mid[k] && mid[k] < loud[k], `${k} rises with the level`);
+  }
+  assert.ok(loud.halo / quiet.halo > 4, `halo range ${quiet.halo} -> ${loud.halo}`);
+  assert.ok(loud.bloom / quiet.bloom > 15, `bloom (reach) range ${quiet.bloom} -> ${loud.bloom}`);
+  assert.ok(quiet.core >= 0.5, "the border itself never goes dark");
+  assert.equal(quiet.flare, 0, "no beat: the widest layer is off");
+  assert.ok(Math.abs(energyOf(brightAt(0.9)) - 1) < 1e-9);
+  assert.ok(energyOf(brightAt(1.2)) <= 1.15, "spring overshoot is capped");
+});
+
+test("pulse layers: a beat lifts every layer, the widest only through the wave", () => {
+  const rest = pulseLayers({ brightness: brightAt(0.5) });
+  const near = pulseLayers({ brightness: brightAt(0.5), flare: 1, wave: 0 });
+  const far = pulseLayers({ brightness: brightAt(0.5), flare: 0, wave: 1 });
+  assert.ok(near.halo > rest.halo + 0.3 && near.core > rest.core);
+  assert.equal(near.flare, 0);
+  assert.ok(far.flare > 0.7 && far.bloom > rest.bloom);
+  assert.equal(far.halo, rest.halo, "the wave leaves the near layers alone");
+});
+
+test("beat wave: peaks after the flare (rolls inward), settles before the next beat at 120 BPM", () => {
+  const m = playingModel(0);
+  run(m, 0, 500);
+  m.setAudio({ level: 0.4, beat: true }, 500);
+  let fPeak = [0, 0];
+  let wPeak = [0, 0];
+  run(m, 500, 1000, (out, t) => {
+    if (out.flare > fPeak[0]) fPeak = [out.flare, t];
+    if (out.wave > wPeak[0]) wPeak = [out.wave, t];
+  }, 4);
+  assert.ok(wPeak[0] > 0.85 && wPeak[0] < 1.05, `wave peak ${wPeak[0]}`);
+  assert.ok(wPeak[1] - fPeak[1] >= 50, `wave ${wPeak[1] - 500} ms after the beat, flare ${fPeak[1] - 500} ms`);
+  assert.ok(wPeak[1] - 500 < 200, "still reads as part of the beat");
+  assert.ok(Math.abs(m.step(900).wave) < 0.05, "settled within 400 ms");
+});
+
+test("beat wave follows sensitivity (0 = none) and is off in reduced motion", () => {
+  const peakWave = (sens, reduced = false) => {
+    const m = playingModel(0);
+    m.setBeatSensitivity(sens);
+    m.setReducedMotion(reduced);
+    m.setAudio({ level: 0.5, beat: true }, 100);
+    let w = 0;
+    run(m, 100, 500, (out) => { w = Math.max(w, out.wave); }, 4);
+    return w;
+  };
+  assert.ok(peakWave(1) > peakWave(0.7) && peakWave(0.7) > peakWave(0.3));
+  assert.equal(peakWave(0), 0);
+  assert.equal(peakWave(1, true), 0);
+});
+
+test("the frame loop keeps running until the wave has settled", () => {
+  const m = playingModel(0);
+  run(m, 0, 1000);
+  m.setAudio({ level: 0.5, beat: true }, 1000);
+  let lastBusy = 0;
+  for (let t = 1000; t <= 1600; t += 4) {
+    m.setAudio({ level: 0.5, beat: false }, t);
+    const out = m.step(t);
+    if (!out.settled) lastBusy = t;
+    if (Math.abs(out.wave) > 1e-3) assert.equal(out.settled, false);
+  }
+  assert.ok(lastBusy > 1000 + DEFAULTS.waveDelayMs + DEFAULTS.waveHoldMs);
+});
+
+// -- look: colours, falloff, comet profile, depths -------------------------------------------------------
+const chroma = (hex) => Math.hypot(hexToOklab(hex)[1], hexToOklab(hex)[2]);
+const hue = (hex) => Math.atan2(hexToOklab(hex)[2], hexToOklab(hex)[1]);
+
+test("OKLab round trip", () => {
+  for (const c of ["#000000", "#ffffff", "#8a4fff", "#ff9f1c", "#2ec4b6", "#123456"]) {
+    assert.equal(oklabToHex(hexToOklab(c)), c);
+  }
+  assert.ok(Math.abs(hexToOklab("#ffffff")[0] - 1) < 1e-3);
+  assert.match(oklabToHex([0.7, 0.4, 0.4]), /^#[0-9a-f]{6}$/, "out of gamut is brought into sRGB");
+});
+
+test("vivid: dark colours lifted, near-whites kept coloured, hue kept, greys stay grey", () => {
+  for (const c of ["#4b2a99", "#0b6e6a", "#c4470a", "#d9b8ff", "#ffe0a3", "#bff5ee", "#8a4fff"]) {
+    const v = vivid(c);
+    const L = hexToOklab(v)[0];
+    assert.ok(L >= LOOK.minL - 0.01 && L <= LOOK.maxL + 0.01, `${c} -> ${v} L ${L}`);
+    assert.ok(chroma(v) >= LOOK.minChroma - 0.02, `${c} -> ${v} stays coloured`);
+    assert.ok(Math.abs(hue(v) - hue(c)) < 0.12, `${c} -> ${v} keeps its hue`);
+  }
+  assert.ok(chroma(vivid("#808080")) < 0.01, "grey stays grey");
+  assert.ok(chroma(vivid("#ffffff")) < 0.01 && hexToOklab(vivid("#ffffff"))[0] <= LOOK.maxL + 0.01, "white is toned down");
+});
+
+test("glowTone: deeper and more saturated than the line colour", () => {
+  for (const c of ["#d9b8ff", "#ffe0a3", "#8a4fff", "#2ec4b6"]) {
+    assert.ok(chroma(glowTone(c)) >= chroma(vivid(c)) - 0.01, c);
+    assert.ok(hexToOklab(glowTone(c))[0] <= LOOK.glowL[1] + 0.01, c);
+  }
+});
+
+test("mixOklab: ends are the inputs", () => {
+  assert.equal(mixOklab("#8a4fff", "#ff9f1c", 0), "#8a4fff");
+  assert.equal(mixOklab("#8a4fff", "#ff9f1c", 1), "#ff9f1c");
+});
+
+test("ringStops: palette evenly along the perimeter, angles increase, no seam", () => {
+  const pal = ["#ff0000", "#00ff00", "#0000ff"];
+  for (const [w, h] of [[2560, 1440], [1080, 1920]]) {
+    const { fromDeg, stops } = ringStops(pal, w, h, 200, 48);
+    assert.equal(fromDeg, 200);
+    assert.equal(stops.length, 49);
+    assert.equal(stops[0][1], 0);
+    assert.equal(stops[48][1], 360);
+    assert.equal(stops[0][0], stops[48][0], "starts and ends on the same colour");
+    for (let i = 1; i < stops.length; i++) assert.ok(stops[i][1] >= stops[i - 1][1]);
+    // each palette colour sits at an equal share of the perimeter (stops 0, 16, 32)
+    assert.equal(stops[16][0], vivid(pal[1]));
+    assert.equal(stops[32][0], vivid(pal[2]));
+  }
+  const g = ringStops(pal, 2560, 1440, 200, 48, glowTone);
+  assert.equal(g.stops[16][0], glowTone(pal[1]));
+});
+
+test("fade: 1 at the edge, 0 at the depth with zero slope, never rising", () => {
+  assert.equal(fadeAt(0), 1);
+  assert.equal(fadeAt(1), 0);
+  assert.ok(fadeAt(0.999) < 1e-5, "no hard inner edge");
+  let prev = 2;
+  for (let t = 0; t <= 1; t += 0.01) {
+    assert.ok(fadeAt(t) <= prev);
+    prev = fadeAt(t);
+  }
+  const st = fadeStops(20);
+  assert.equal(st.length, 20);
+  assert.deepEqual(st[0], [0, 1]);
+  assert.equal(st[19][0], 1);
+  assert.ok(st[1][0] < 1 / 19, "denser near the edge");
+});
+
+test("comet profile: soft tail start, brightest at the head, soft lead, no jumps", () => {
+  const pal = ["#8a4fff", "#4b2a99", "#d9b8ff"];
+  const T = 1584;
+  const P = 95;
+  assert.equal(cometAt(T, T, P, pal)[1], 0, "tail fades in from nothing");
+  assert.equal(cometAt(-P, T, P, pal)[1], 0, "light ahead fades out");
+  assert.equal(cometAt(0, T, P, pal)[1], 1);
+  let prev = cometAt(-P, T, P, pal)[1];
+  for (let o = -P + 1; o <= T; o += 1) {
+    const a = cometAt(o, T, P, pal)[1];
+    assert.ok(Math.abs(a - prev) < 0.05, `no jump at ${o}`);
+    assert.ok(a <= 1);
+    prev = a;
+  }
+  assert.ok(cometAt(T - 10, T, P, pal)[1] < 0.001, "zero slope at the tail end");
+  const head = cometAt(0, T, P, pal)[0];
+  assert.ok(chroma(head) > 0.05, "the head stays coloured (not white)");
+});
+
+test("layer depths: whole px, grow with the border width, sized to the screen", () => {
+  const a = layerDepths(2560, 1440, 4);
+  const b = layerDepths(2560, 1440, 6);
+  const c = layerDepths(2560, 1440, 8);
+  for (const d of [a, b, c, layerDepths(1080, 1920, 6)]) {
+    for (const k of ["halo", "bloom", "flare"]) assert.ok(Number.isInteger(d[k]) && d[k] > 0);
+    assert.ok(d.halo < d.bloom && d.bloom < d.flare);
+  }
+  assert.ok(a.bloom < b.bloom && b.bloom < c.bloom);
+  assert.equal(b.bloom, 144, "border 6 on 2560x1440 keeps the original bloom depth");
+});
+
+test("ringStops: the colours run all the way round at any screen size and start angle", () => {
+  const pal = ["#ff0000", "#00ff00", "#0000ff"];
+  const sizes = [[3840, 2160], [1536, 864], [1280, 720], [1920, 1080], [2560, 1440], [1080, 1920], [1440, 2560]];
+  for (let w = 600; w <= 3840; w += 37) sizes.push([w, Math.round(w * 0.5625)]);
+  for (const [w, h] of sizes) {
+    for (const from of [0, 1, 3, 4, 7, 90, 200, 271, 359]) {
+      const { stops } = ringStops(pal, w, h, from, 48);
+      assert.equal(stops[0][1], 0);
+      let maxGap = 0;
+      for (let i = 1; i < stops.length; i++) maxGap = Math.max(maxGap, stops[i][1] - stops[i - 1][1]);
+      assert.ok(maxGap < 60, `${w}x${h} from ${from}: gap ${maxGap}`);
+    }
+  }
 });

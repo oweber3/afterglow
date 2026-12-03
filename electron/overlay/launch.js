@@ -19,6 +19,12 @@
 //   AFTERGLOW_GLOW_TRACE=1          keep per-frame values in the page; written to
 //                                    <capture dir>/trace-<n>.json 400 ms before
 //                                    AFTERGLOW_QUIT_AFTER_MS
+//   AFTERGLOW_GLOW_CAPTURE_OVER=view composite each capture over a capture of the view
+//                                    window on the same screen (default: dark grey)
+//   AFTERGLOW_GLOW_CAPTURE_SEQ=n:ms  at each capture time, n crops ms apart instead of one
+//                                    full capture (crop: AFTERGLOW_GLOW_CAPTURE_RECT=x,y,w,h)
+//   AFTERGLOW_GLOW_SET=<json>        mock only: send these settings (set_settings) once the
+//                                    feed is up, e.g. {"glow_style":"pulse","glow_border_px":8}
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -79,13 +85,73 @@ app.whenReady().then(() => {
     for (const ms of at) setTimeout(() => capture(ms).catch((e) => log('capture failed', e.message)), ms);
   }
 
+  if (process.env.AFTERGLOW_GLOW_SET) sendSettings(process.env.AFTERGLOW_GLOW_SET);
+
   if (process.env.AFTERGLOW_GLOW_TRACE === '1' && captureDir) {
     const quitAfter = Number(process.env.AFTERGLOW_QUIT_AFTER_MS) || 10000;
     setTimeout(() => saveTraces(), Math.max(500, quitAfter - 400));
   }
 });
 
+// Mock only (never the real backend: set_settings would change config.json).
+async function sendSettings(json) {
+  const displays = require('../displays');
+  let info = null;
+  while (!(info = displays.getBackendInfo())) await new Promise((r) => setTimeout(r, 100));
+  if (!info.mock) return log('AFTERGLOW_GLOW_SET ignored: not the mock');
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const ok = await new Promise((resolve) => {
+      const ws = new WebSocket(info.wsUrl);
+      ws.addEventListener('open', () => {
+        ws.send(JSON.stringify({ v: 1, type: 'set_settings', settings: JSON.parse(json) }));
+        log(`sent settings ${json}`);
+        setTimeout(() => ws.close(), 500);
+        resolve(true);
+      });
+      ws.addEventListener('error', () => resolve(false));
+    });
+    if (ok) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  log('AFTERGLOW_GLOW_SET: feed connection failed');
+}
+
+// The view window on the same screen as a glow window, if any.
+function viewUnder(entry) {
+  const { BrowserWindow } = require('electron');
+  const own = new Set(overlay._windows().map((e) => e.win));
+  const b = entry.win.getBounds();
+  return BrowserWindow.getAllWindows().find((w) => !own.has(w) && !w.isDestroyed() && w.isVisible() &&
+    Math.abs(w.getBounds().x - b.x) < 4 && Math.abs(w.getBounds().y - b.y) < 4) || null;
+}
+
+async function captureSeq(ms, n, gap) {
+  const r = (process.env.AFTERGLOW_GLOW_CAPTURE_RECT || '0,0,640,400').split(',').map(Number);
+  const rect = { x: r[0], y: r[1], width: r[2], height: r[3] };
+  for (const [i, entry] of overlay._windows().entries()) {
+    if (entry.win.isDestroyed()) continue;
+    const view = process.env.AFTERGLOW_GLOW_CAPTURE_OVER === 'view' ? viewUnder(entry) : null;
+    const bg = view ? await view.webContents.capturePage(rect) : null;
+    const t0 = Date.now();
+    const shots = [];
+    for (let k = 0; k < n; k++) {
+      const due = t0 + k * gap;
+      if (Date.now() < due) await new Promise((res) => setTimeout(res, due - Date.now()));
+      const img = await entry.win.webContents.capturePage(rect);
+      const state = await entry.win.webContents.executeJavaScript('JSON.stringify(window.__glow && window.__glow.lastOut && {b: window.__glow.lastOut.brightness, f: window.__glow.lastOut.flare, w: window.__glow.lastOut.wave, sinceBeat: performance.now() - window.__glow.model.lastBeatMs})');
+      shots.push({ k, t: Date.now() - t0, img, state });
+    }
+    for (const { k, t, img, state } of shots) {
+      const out = path.join(captureDir, `seq-${i}-${ms}ms-${String(k).padStart(2, '0')}.png`);
+      fs.writeFileSync(out, composite(img, bg).toPNG());
+      log(`seq ${out} t=${t} state=${state}`);
+    }
+  }
+}
+
 async function capture(ms) {
+  const seq = (process.env.AFTERGLOW_GLOW_CAPTURE_SEQ || '').split(':').map(Number);
+  if (seq.length === 2 && seq[0] > 0) return captureSeq(ms, seq[0], seq[1]);
   for (const [i, entry] of overlay._windows().entries()) {
     if (entry.win.isDestroyed()) continue;
     if (process.env.AFTERGLOW_GLOW_CAPTURE_FLARE === '1') {
@@ -100,26 +166,29 @@ async function capture(ms) {
         `(() => { const w = innerWidth, h = innerHeight; window.__glow.model.phase = (w + ${corner}) / (2 * (w + h)); return 0; })()`);
       await new Promise((r) => setTimeout(r, 50)); // let a frame with the new position reach the screen
     }
+    const view = process.env.AFTERGLOW_GLOW_CAPTURE_OVER === 'view' ? viewUnder(entry) : null;
+    const bg = view ? await view.webContents.capturePage() : null;
     const img = await entry.win.webContents.capturePage();
     if (process.env.AFTERGLOW_GLOW_CAPTURE_FLARE === '1') {
       await entry.win.webContents.executeJavaScript('window.__glow.model.lastBeatMs = -Infinity; 0');
     }
     const out = path.join(captureDir, `glow-${i}-${ms}ms.png`);
-    fs.writeFileSync(out, overDarkGrey(img).toPNG());
+    fs.writeFileSync(out, composite(img, bg).toPNG());
     const state = await entry.win.webContents.executeJavaScript('JSON.stringify(window.__glow && window.__glow.lastOut)');
     log(`captured ${out} ${entry.name} bounds=${JSON.stringify(entry.win.getBounds())} state=${state}`);
   }
 }
 
-// The page is transparent: composite it over #202020 so the PNG shows what a
-// dark desktop would.
-function overDarkGrey(img) {
+// The page is transparent: composite it over the view's capture (`bg`, same
+// size) or over #202020, so the PNG shows what the screen would.
+function composite(img, bg) {
   const { nativeImage } = require('electron');
   const { width, height } = img.getSize();
   const buf = Buffer.from(img.toBitmap()); // BGRA, premultiplied
+  const under = bg && bg.getSize().width === width && bg.getSize().height === height ? bg.toBitmap() : null;
   for (let p = 0; p < buf.length; p += 4) {
     const a = buf[p + 3] / 255;
-    for (let c = 0; c < 3; c++) buf[p + c] = Math.min(255, Math.round(buf[p + c] + 0x20 * (1 - a)));
+    for (let c = 0; c < 3; c++) buf[p + c] = Math.min(255, Math.round(buf[p + c] + (under ? under[p + c] : 0x20) * (1 - a)));
     buf[p + 3] = 255;
   }
   return nativeImage.createFromBitmap(buf, { width, height });
