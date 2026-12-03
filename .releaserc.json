@@ -47,7 +47,9 @@
       {
         "assets": [
           { "path": "release-files/Afterglow-Setup.exe" },
-          { "path": "release-files/Afterglow-Mac.dmg" }
+          { "path": "release-files/Afterglow-Mac.dmg" },
+          { "path": "release-files/Afterglow-Setup.exe.blockmap" },
+          { "path": "release-files/latest.yml" }
         ],
         "releasedLabels": false,
         "failComment": false,

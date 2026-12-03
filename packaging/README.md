@@ -9,6 +9,7 @@ One command builds `packaging\out\Afterglow-Setup-<version>.exe` (the version is
 ```powershell
 .\packaging\build.ps1              # everything
 .\packaging\build.ps1 -SkipBackend # reuse the frozen backend (only the Electron side changed)
+.\packaging\build.ps1 -Version 0.0.1 # stamp another version, to try updates ("Trying an update" below)
 ```
 
 Run it directly in a PowerShell window. In Windows PowerShell 5.1, redirecting its output (`*>&1`, `2>&1`, `| Out-File`) makes the tools' normal progress messages on stderr stop the build; to capture a log, use `Start-Process powershell -ArgumentList "-File packaging\build.ps1" -RedirectStandardOutput build.log -RedirectStandardError build.err -Wait -NoNewWindow` instead.
@@ -77,6 +78,60 @@ The website's download buttons fetch the newest release's files directly
 every release carries its installers under the same two names, without the
 version: **`Afterglow-Setup.exe`** (Windows) and **`Afterglow-Mac.dmg`** (Apple
 silicon Mac). release.yml renames the builds to those names before uploading.
+
+### What the app's updater needs
+
+The Windows app updates itself with electron-updater (see "Updates" in
+[electron/README.md](../electron/README.md)), which reads **`latest.yml`** from
+the latest release: the new version, the installer's file name, size and
+SHA-512. So every release also carries `latest.yml` and
+**`Afterglow-Setup.exe.blockmap`** (lets a later update download only the parts
+that changed; without it the updater downloads the whole installer).
+
+- electron-builder writes both, next to the installer, because
+  `build.win.publish` in electron/package.json names this repo
+  (`provider: github`); the same setting puts `resources\app-update.yml` into
+  the app, which tells it where to look. build.ps1 runs it with
+  `--publish never`, so electron-builder never uploads anything itself:
+  semantic-release does, in release.yml's publish job, only after both builds
+  succeeded.
+- electron-builder names the installer `Afterglow-Setup-<version>.exe`, and
+  `latest.yml` says so. release.yml runs `node packaging/updater-files.mjs
+  release-files <version>`, which renames the installer and the blockmap to
+  `Afterglow-Setup.exe` / `Afterglow-Setup.exe.blockmap`, rewrites
+  `latest.yml` to match, and fails the release if the version, name, size or
+  SHA-512 in `latest.yml` don't match the file.
+- The Mac build has no `latest.yml` (its app can't install updates, see
+  electron/README.md); the Mac app asks GitHub's API for the latest release.
+- The release must stay a normal published release (not a draft or
+  pre-release) on this public repo: the updater only looks at the latest one,
+  with no token.
+
+### Trying an update
+
+After a release that has `latest.yml` is published (check its Assets on
+GitHub), see an update arrive on a Windows PC:
+
+1. Build an older version: `.\packaging\build.ps1 -Version 0.0.1` (writes
+   `packaging\out\Afterglow-Setup-0.0.1.exe`; package.json is not changed).
+2. Quit Afterglow if it is running, then run that setup file. This replaces
+   the installed Afterglow (your settings are kept).
+3. Open Afterglow, then Settings > General: it says "Afterglow version 0.0.1".
+   Within about a minute (or click **Check for updates**) it says "Downloading
+   version x.y.z…", then "Version x.y.z is ready", with **Restart now**; the
+   home window shows the same note and the tray menu "Restart to update to
+   x.y.z".
+4. Click **Restart now**. Afterglow closes, installs silently and opens again
+   (give it about 20 seconds). Settings > General now shows the release's
+   version. (Or quit it instead: it installs then, and the next start is the new
+   version.)
+5. Also try: untick **Install updates automatically** and repeat from step 2:
+   it only says "Version x.y.z is available", with **Download update**. And
+   with the network off, **Check for updates** says "Couldn't check for
+   updates"; a check you didn't ask for says nothing.
+
+What happened is in the app's log lines starting `updates:` and `updater:`
+(start `Afterglow.exe` from a terminal to see them).
 
 To try an installer before releasing, run the "Windows build" workflow by hand
 from the Actions tab on any branch, then download its `windows-installer`
