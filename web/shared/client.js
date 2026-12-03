@@ -5,20 +5,24 @@
 //   import { AfterglowClient } from "../../shared/client.js";
 //   const ag = new AfterglowClient();
 //   ag.onLyrics = (msg, ag) => ...;          // onTrack onPlayback onLyrics onSettings
-//   ag.on("audio", (msg) => ...);            //   onAudio onMonitors onStatus
+//   ag.on("audio", (msg) => ...);            //   onAudio onMonitors onStatus onBackendStatus
+//   ag.control("play_pause");                // control("seek", ms), setSettings({...})
 //   const pos = ag.livePositionMs();         // use this for lyric lookup
 //   ag.setOffset(ag.lyricsOffsetMs - 50);    // shared across all screens
 //
 // Event payloads are the full v1 message ({v, type, ...}); the latest message
 // of each type is also kept on the client: ag.track (the Track object or
 // null), ag.playback, ag.lyrics, ag.settings, ag.audio, ag.monitors (messages).
+// The server's own `status` message is kept as ag.backendStatus and emitted as
+// "backendStatus" / onBackendStatus only; the "status" event is the connection
+// event {connected} and never carries a server message.
 // Unknown message types and unknown fields are ignored.
 
 export const FALLBACK_URL = "ws://127.0.0.1:8765/ws";
 export const DEFAULT_URL = FALLBACK_URL; // kept for older imports
 export const MAX_OFFSET_MS = 10000;
 
-const EVENTS = ["track", "playback", "lyrics", "settings", "audio", "monitors", "status"];
+const EVENTS = ["track", "playback", "lyrics", "settings", "audio", "monitors", "status", "backendStatus"];
 
 // Where to connect. ?ws=<url> wins. When the page is served over http(s) use
 // the page's own host (ws:// or wss://), otherwise 127.0.0.1:8765. Safe in Node
@@ -61,6 +65,7 @@ export class AfterglowClient {
     this.settings = { lyrics_offset_ms: 0 };
     this.audio = null;      // {level, beat}
     this.monitors = null;   // {all_enabled, monitors: [...]}
+    this.backendStatus = null; // the server's `status` message
     this.connected = false;
 
     this.onTrack = null;
@@ -69,7 +74,8 @@ export class AfterglowClient {
     this.onSettings = null;
     this.onAudio = null;
     this.onMonitors = null;
-    this.onStatus = null;   // {connected: bool}
+    this.onStatus = null;   // {connected: bool} (connection only)
+    this.onBackendStatus = null; // the server's `status` message
 
     this._listeners = {};
     this._ws = null;
@@ -80,7 +86,7 @@ export class AfterglowClient {
   }
 
   // Subscribe to "track" | "playback" | "lyrics" | "settings" | "audio" |
-  // "monitors" | "status" | "message" (every message). Returns an unsubscribe fn.
+  // "monitors" | "status" (connection) | "backendStatus" | "message" (every message). Returns an unsubscribe fn.
   on(event, fn) {
     (this._listeners[event] ||= new Set()).add(fn);
     return () => this._listeners[event].delete(fn);
@@ -153,9 +159,12 @@ export class AfterglowClient {
       case "settings": this.settings = { ...this.settings, ...msg }; break;
       case "audio": this.audio = msg; break;
       case "monitors": this.monitors = msg; break;
+      case "status": this.backendStatus = msg; break;
       default: break; // unknown types: still offered to "message" listeners
     }
-    if (typeof msg.type === "string") this._emit(msg.type, msg);
+    // The server's "status" must not reach "status" listeners (connection events).
+    if (msg.type === "status") this._emit("backendStatus", msg);
+    else if (typeof msg.type === "string") this._emit(msg.type, msg);
     this._emit("message", msg);
   }
 
@@ -180,6 +189,26 @@ export class AfterglowClient {
       this.settings = { ...this.settings, lyrics_offset_ms: value };
     }
     return value;
+  }
+
+  // Control the player: "play_pause" | "next" | "previous" | "seek" (with
+  // positionMs) | "shuffle" | "repeat". Returns false when not sent.
+  control(action, positionMs) {
+    if (typeof action !== "string" || !action) return false;
+    const msg = { type: "control", action };
+    if (action === "seek") {
+      const n = Number(positionMs);
+      if (!Number.isFinite(n)) return false;
+      msg.position_ms = Math.max(0, Math.round(n));
+    }
+    return this._send(msg);
+  }
+
+  // Change any subset of the backend settings, e.g. {glow_enabled: false} or
+  // {monitors: {<id>: {view: "neon"}}}. The result comes back as settings/monitors.
+  setSettings(partial) {
+    if (!partial || typeof partial !== "object" || Array.isArray(partial)) return false;
+    return this._send({ type: "set_settings", settings: partial });
   }
 
   get lyricsOffsetMs() { return this.settings.lyrics_offset_ms || 0; }

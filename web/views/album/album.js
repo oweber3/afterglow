@@ -2,19 +2,20 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { spring, breath, smoothStep } from "./motion.js";
 
-autoHideCursor();
+autoHideCursor({ idleMs: 3000 });
 
 const $ = (id) => document.getElementById(id);
 const rootStyle = document.documentElement.style;
 const body = document.body;
-const lyricsOn = new URLSearchParams(location.search).get("lyrics") === "1";
-if (lyricsOn) body.classList.add("lyr-on");
+const qs = new URLSearchParams(location.search);
+const lyricsParam = qs.get("lyrics") === "1";
 
 const ag = new AfterglowClient();
 const els = {
   artA: $("artA"), artB: $("artB"), artPh: $("artPh"),
   title: $("title"), artist: $("artist"), info: $("info"), fill: $("fill"),
-  elapsed: $("elapsed"), total: $("total"), lyr: $("lyr"), scroll: $("lyrScroll"),
+  elapsed: $("elapsed"), total: $("total"), lyr: $("lyr"), scroll: $("lyrScroll"), note: $("lyrNote"),
+  progress: $("progress"), barHit: $("barHit"), bar: $("bar"), thumb: $("thumb"), tip: $("tip"),
 };
 
 const HEX = /^#[0-9a-f]{3,8}$/i;
@@ -43,6 +44,11 @@ const fmt = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
+const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode etc. */ } },
+};
 
 function applyColors(t) {
   const p = palOf(t);
@@ -52,6 +58,7 @@ function applyColors(t) {
   rootStyle.setProperty("--c1", p[0]);
   rootStyle.setProperty("--c2", p[1]);
   rootStyle.setProperty("--c3", p[2]);
+  rootStyle.setProperty("--accent", p[0]);
   glowBack.style.background = glowBg(p);
   glowBack.classList.add("on");
   glowFront.classList.remove("on");
@@ -61,6 +68,7 @@ function applyColors(t) {
 function setArt(url) {
   if (url === shownArt) return;
   shownArt = url;
+  syncBigArt();
   if (!url) {
     if (artFront) artFront.classList.remove("on");
     artFront = null;
@@ -86,6 +94,8 @@ function setArt(url) {
 function setText(t) {
   els.title.textContent = t.title || "";
   els.artist.textContent = t.artist || "";
+  $("bigTitle").textContent = t.title || "";
+  $("bigArtist").textContent = t.artist || "";
 }
 
 function showTrack(t) {
@@ -93,6 +103,8 @@ function showTrack(t) {
     body.classList.add("idle");
     body.classList.remove("paused");
     shownId = null;
+    setExpanded(false);
+    renderControls();
     return;
   }
   body.classList.remove("idle");
@@ -102,6 +114,7 @@ function showTrack(t) {
     shownId = t.id;
     springStart = performance.now();
     lastSec = -1; lastTotal = ""; lastFill = -1;
+    pendingSeek = null;
     applyColors(t);
     setArt(t.art_url || null);
     clearTimeout(swapTimer);
@@ -109,6 +122,8 @@ function showTrack(t) {
     else {
       els.info.classList.add("swap");
       swapTimer = setTimeout(() => { if (ag.track) setText(ag.track); els.info.classList.remove("swap"); }, 300);
+      $("bigTitle").textContent = t.title || "";
+      $("bigArtist").textContent = t.artist || "";
     }
     updateLyrics(true);
   } else {
@@ -124,39 +139,339 @@ function updatePaused() {
   body.classList.toggle("paused", !!ag.track && !(pb && pb.playing));
 }
 
-// ---- plain lyrics fallback (?lyrics=1) ----
-let lyrText = "", lyrKey = "";
-function updateLyrics(force) {
-  if (!lyricsOn) return;
-  const l = ag.lyrics;
-  const ok = !!(l && ag.track && l.track_id === ag.track.id);
-  let text = "";
-  if (ok) {
-    if (l.status === "plain" && l.plain) text = l.plain;
-    else if (l.status === "synced") text = (l.lines || []).map((x) => x.text).join("\n");
+// ---- player controls ----
+const ctl = {
+  shuffle: $("bShuffle"), previous: $("bPrev"), play_pause: $("bPlay"), next: $("bNext"), repeat: $("bRepeat"),
+};
+const PLAY_ICON = "#i-play", PAUSE_ICON = "#i-pause";
+
+function controlFlags() {
+  const p = ag.playback;
+  return p && p.controls && typeof p.controls === "object" ? p.controls : null;
+}
+const canDo = (action) => { const c = controlFlags(); return !!(c && c[action] === true); };
+
+function renderControls() {
+  const c = controlFlags();
+  const p = ag.playback;
+  const row = $("controls");
+  let shown = 0;
+  for (const [action, btn] of Object.entries(ctl)) {
+    const ok = !!(c && c[action] === true);
+    btn.hidden = !ok;
+    if (ok) shown++;
   }
-  const key = (ok ? l.track_id : "") + "|" + text.length;
-  if (!force && key === lyrKey) return;
-  lyrKey = key;
-  lyrText = text;
-  els.scroll.textContent = text;
-  els.lyr.classList.toggle("has", !!text);
-  els.scroll.style.transform = "translate3d(0,0,0)";
+  row.hidden = !c || !shown || !ag.track;
+  if (c) {
+    const playing = !!(p && p.playing);
+    const use = ctl.play_pause.querySelector("use");
+    use.setAttribute("href", playing ? PAUSE_ICON : PLAY_ICON);
+    const label = playing ? "Pause" : "Play";
+    ctl.play_pause.title = label;
+    ctl.play_pause.setAttribute("aria-label", label);
+    const sh = p && p.shuffle === true;
+    ctl.shuffle.classList.toggle("on", sh);
+    ctl.shuffle.setAttribute("aria-pressed", String(sh));
+    ctl.shuffle.title = sh ? "Shuffle: on" : "Shuffle: off";
+    const rp = p ? p.repeat : null;
+    const on = rp === "list" || rp === "track";
+    ctl.repeat.classList.toggle("on", on);
+    ctl.repeat.classList.toggle("track", rp === "track");
+    ctl.repeat.setAttribute("aria-pressed", String(on));
+    ctl.repeat.title = rp === "track" ? "Repeat: this song" : on ? "Repeat: all" : "Repeat: off";
+  }
+  const seekable = canDo("seek") && !!(ag.track && ag.track.duration_ms);
+  els.progress.classList.toggle("seekable", seekable);
+  els.lyr.classList.toggle("seekable", canDo("seek"));
+  if (!seekable && dragging) endDrag(false);
 }
 
-function lyricsFrame(pos) {
-  if (!lyricsOn || !lyrText) return;
-  const box = els.lyr.clientHeight, h = els.scroll.offsetHeight;
+$("controls").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn || btn.hidden) return;
+  ag.control(btn.dataset.act);
+  btn.blur();
+});
+
+// ---- seeking on the progress bar ----
+let dragging = false, dragFrac = 0, pendingSeek = null, dragPointer = -1;
+let barW = 0;
+const measureBar = () => { barW = els.bar.clientWidth; };
+if (typeof ResizeObserver === "function") new ResizeObserver(measureBar).observe(els.bar);
+addEventListener("resize", measureBar);
+
+function fracFromEvent(e) {
+  const r = els.bar.getBoundingClientRect();
+  return r.width ? clamp((e.clientX - r.left) / r.width, 0, 1) : 0;
+}
+function endDrag(commit) {
+  if (!dragging) return;
+  dragging = false;
+  els.progress.classList.remove("dragging");
   const dur = ag.track && ag.track.duration_ms;
-  const frac = Math.min(pos / (dur || 240000), 1);
-  // slow scroll spread over the whole song; short text stays put
-  const startY = box * 0.12, endY = Math.min(startY, box * 0.88 - h);
-  const y = startY + (endY - startY) * frac;
-  els.scroll.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
+  if (commit && dur && canDo("seek")) {
+    const ms = Math.round(dragFrac * dur);
+    if (ag.control("seek", ms)) pendingSeek = { ms, at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
+  }
+  lastSec = -1;
+}
+els.barHit.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || !els.progress.classList.contains("seekable")) return;
+  dragging = true;
+  dragPointer = e.pointerId;
+  dragFrac = fracFromEvent(e);
+  measureBar();
+  els.progress.classList.add("dragging");
+  try { els.barHit.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  e.preventDefault();
+});
+els.barHit.addEventListener("pointermove", (e) => { if (dragging && e.pointerId === dragPointer) dragFrac = fracFromEvent(e); });
+els.barHit.addEventListener("pointerup", (e) => {
+  if (!dragging || e.pointerId !== dragPointer) return;
+  dragFrac = fracFromEvent(e);
+  endDrag(true);
+});
+els.barHit.addEventListener("pointercancel", () => endDrag(false));
+els.barHit.addEventListener("lostpointercapture", () => { if (dragging) endDrag(false); });
+
+// position shown on the bar: the drag, a just-requested seek, or the live position
+function shownPositionMs(now) {
+  const dur = ag.track && ag.track.duration_ms;
+  if (dragging) return dragFrac * (dur || 0);
+  if (pendingSeek) {
+    const live = ag.positionMs();
+    // the player has reported the new position (or we gave up waiting)
+    if (Math.abs(live - pendingSeek.ms) < 1500 && now - pendingSeek.at > 80 || now - pendingSeek.at > 1500) pendingSeek = null;
+    else return clamp(pendingSeek.ms + (pendingSeek.playing ? now - pendingSeek.at : 0), 0, dur || Infinity);
+  }
+  return ag.positionMs();
+}
+
+// ---- lyrics panel ----
+const monitorKey = () => {
+  const m = qs.get("monitor");
+  if (m) return m;
+  const s = window.screen || {};
+  return `${s.availLeft ?? 0},${s.availTop ?? 0},${s.width}x${s.height}`;
+};
+const LYR_KEY = "afterglow.album.lyrics." + monitorKey();
+let lyricsOpen = lyricsParam || store.get(LYR_KEY) === "1";
+function applyLyricsOpen() {
+  body.classList.toggle("lyr-open", lyricsOpen);
+  const pill = $("lyrPill");
+  pill.classList.toggle("on", lyricsOpen);
+  pill.setAttribute("aria-pressed", String(lyricsOpen));
+  pill.title = lyricsOpen ? "Hide lyrics" : "Show lyrics";
+  lyrKey = "";
+  updateLyrics(true);
+}
+$("lyrPill").addEventListener("click", (e) => {
+  lyricsOpen = !lyricsOpen;
+  store.set(LYR_KEY, lyricsOpen ? "1" : "0");
+  applyLyricsOpen();
+  e.currentTarget.blur();
+});
+
+let lyrMode = "";          // "synced" | "plain" | "note" | ""
+let lyrText = "", lyrKey = "";
+let snapNext = false;
+let lines = [], lineEls = [], lineTop = [], lineH = [], curIdx = -2, boxH = 0, scrollY = 0, needMeasure = false;
+
+function setMode(m) { lyrMode = m; els.lyr.dataset.mode = m; }
+
+function updateLyrics(force) {
+  if (!lyricsOpen) return;
+  const l = ag.lyrics;
+  const t = ag.track;
+  const ok = !!(l && t && l.track_id === t.id);
+  let mode = "", text = "", note = "";
+  let ls = [];
+  if (ok && l.status === "synced" && Array.isArray(l.lines) && l.lines.length) { mode = "synced"; ls = l.lines; }
+  else if (ok && l.status === "plain" && l.plain) { mode = "plain"; text = l.plain; }
+  else if (t) {
+    mode = "note";
+    const st = ok ? l.status : "loading";
+    note = st === "loading" ? "Looking for lyrics" : st === "instrumental" ? "Instrumental" : "No lyrics for this song";
+  }
+  const key = (ok ? l.track_id : "") + "|" + mode + "|" + (mode === "synced" ? ls.length : text.length) + "|" + note;
+  if (!force && key === lyrKey) return;
+  lyrKey = key;
+  setMode(mode);
+  els.lyr.classList.toggle("has", !!mode);
+  scrollY = 0; curIdx = -2;
+  lyrText = text;
+  lines = ls; lineEls = []; lineTop = []; lineH = [];
+  els.scroll.textContent = "";
+  els.scroll.style.transform = "translate3d(0,0,0)";
+  if (mode === "synced") {
+    const frag = document.createDocumentFragment();
+    ls.forEach((ln, i) => {
+      const d = document.createElement("div");
+      d.className = "ln gap";
+      d.dataset.i = String(i);
+      d.textContent = ln.text || "";
+      if (ln.text) d.classList.remove("gap");
+      frag.appendChild(d);
+      lineEls.push(d);
+    });
+    els.scroll.appendChild(frag);
+    needMeasure = true;
+  } else if (mode === "plain") {
+    els.scroll.textContent = text;
+  } else if (mode === "note") {
+    els.note.textContent = note;
+  }
+}
+
+els.scroll.addEventListener("click", (e) => {
+  const d = e.target.closest(".ln");
+  if (!d || !canDo("seek")) return;
+  const ln = lines[Number(d.dataset.i)];
+  if (!ln) return;
+  const ms = Math.max(0, ln.start_ms - ag.lyricsOffsetMs);
+  if (ag.control("seek", ms)) pendingSeek = { ms, at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
+});
+
+function measureLines() {
+  needMeasure = false;
+  boxH = els.lyr.clientHeight;
+  lineTop = lineEls.map((d) => d.offsetTop);
+  lineH = lineEls.map((d) => d.offsetHeight);
+  snapNext = true;
+}
+if (typeof ResizeObserver === "function") new ResizeObserver(() => { needMeasure = true; }).observe(els.lyr);
+
+// index of the last line that has started (binary search on start_ms), or -1
+function lineAt(pos) {
+  let lo = 0, hi = lines.length - 1, r = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid].start_ms <= pos) { r = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return r;
+}
+
+function lyricsFrame(pos, dt) {
+  if (!lyricsOpen || !els.lyr.offsetParent) return;
+  if (lyrMode === "plain") {
+    const box = els.lyr.clientHeight, h = els.scroll.offsetHeight;
+    const dur = ag.track && ag.track.duration_ms;
+    const frac = Math.min(pos / (dur || 240000), 1);
+    // slow scroll spread over the whole song; short text stays put
+    const startY = box * 0.12, endY = Math.min(startY, box * 0.88 - h);
+    const y = startY + (endY - startY) * frac;
+    els.scroll.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
+    return;
+  }
+  if (lyrMode !== "synced" || !lineEls.length) return;
+  if (needMeasure) measureLines();
+  const lp = pos + ag.lyricsOffsetMs;
+  const idx = lineAt(lp);
+  if (idx !== curIdx) {
+    for (let i = 0; i < lineEls.length; i++) {
+      const c = i === idx ? "ln cur" : i < idx ? "ln past" : "ln";
+      const g = lines[i].text ? "" : " gap";
+      const want = c + g;
+      if (lineEls[i].className !== want) lineEls[i].className = want;
+    }
+    curIdx = idx;
+  }
+  const k = Math.max(idx, 0);
+  const target = boxH / 2 - (lineTop[k] + lineH[k] / 2);
+  if (still || reduced || snapNext) { scrollY = target; snapNext = false; }
+  else scrollY += (target - scrollY) * (1 - Math.exp(-dt / 220));
+  els.scroll.style.transform = `translate3d(0,${scrollY.toFixed(1)}px,0)`;
+}
+
+// ---- expanded cover ----
+let expTarget = 0, expP = 0, expV = 0, coverRect = null;
+const expandEl = $("expand"), bigArt = $("bigArt");
+function syncBigArt() {
+  const url = shownArt || null;
+  for (const [wrap, img] of [[bigArt, $("bigArtImg")], [$("bigBg"), $("bigBgImg")]]) {
+    if (url) { if (img.getAttribute("src") !== url) img.src = url; wrap.classList.add("has"); }
+    else { wrap.classList.remove("has"); img.removeAttribute("src"); }
+  }
+}
+function setExpanded(on) {
+  if (on && !ag.track) return;
+  const v = on ? 1 : 0;
+  if (v === expTarget) return;
+  expTarget = v;
+  if (on) {
+    const r = $("coverWrap").getBoundingClientRect();
+    coverRect = { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width };
+    syncBigArt();
+    expandEl.classList.add("open");
+    expandEl.setAttribute("aria-hidden", "false");
+    if (still || reduced) { expP = 1; expV = 0; }
+  } else {
+    expandEl.setAttribute("aria-hidden", "true");
+    if (still || reduced) { expP = 0; expV = 0; expandEl.classList.remove("open"); bigArt.style.transform = ""; }
+    else expandEl.classList.add("closing");
+  }
+}
+function expandFrame(dt) {
+  if (!expandEl.classList.contains("open")) return;
+  if (!(still || reduced)) {
+    // spring toward the target (stiffness 300, damping 20), integrated in small steps
+    let left = Math.min(dt, 64) / 1000;
+    while (left > 0) {
+      const h = Math.min(left, 0.004);
+      expV += (300 * (expTarget - expP) - 20 * expV) * h;
+      expP += expV * h;
+      left -= h;
+    }
+    if (expTarget === 0 && Math.abs(expP) < 0.004 && Math.abs(expV) < 0.05) {
+      expP = 0; expV = 0;
+      expandEl.classList.remove("open", "closing");
+      bigArt.style.transform = "";
+      return;
+    }
+  } else expP = expTarget;
+  if (!coverRect) return;
+  const S = Math.min(innerWidth, innerHeight);
+  const s0 = coverRect.w / S;
+  const sc = s0 + (1 - s0) * expP;
+  const dx = (coverRect.x - innerWidth / 2) * (1 - expP);
+  const dy = (coverRect.y - innerHeight / 2) * (1 - expP);
+  bigArt.style.transform = `translate3d(${dx.toFixed(1)}px,${dy.toFixed(1)}px,0) scale(${sc.toFixed(4)})`;
+  const rad = Math.max(0, (0.03 * Math.min(innerWidth, innerHeight)) / sc) * (1 - clamp(expP, 0, 1));
+  bigArt.style.borderRadius = `${rad.toFixed(1)}px`;
+}
+$("cover").addEventListener("click", () => setExpanded(true));
+expandEl.addEventListener("click", () => setExpanded(false));
+
+// ---- toolbar ----
+const app = window.afterglow;
+const hasView = !!app && typeof app.cycleView === "function";
+const hasSettings = !!app && typeof app.openSettings === "function";
+$("tView").hidden = !hasView;
+$("tSettings").hidden = !hasSettings;
+function callApp(fn) { try { const r = fn(); if (r && typeof r.catch === "function") r.catch(() => {}); } catch { /* ignore */ } }
+$("tView").addEventListener("click", (e) => { callApp(() => app.cycleView()); e.currentTarget.blur(); });
+$("tSettings").addEventListener("click", (e) => { callApp(() => app.openSettings()); e.currentTarget.blur(); });
+$("tGlow").addEventListener("click", (e) => { ag.setSettings({ glow_enabled: ag.settings.glow_enabled === false }); e.currentTarget.blur(); });
+$("tMotion").addEventListener("click", (e) => { ag.setSettings({ reduced_motion: ag.settings.reduced_motion !== true }); e.currentTarget.blur(); });
+$("tAll").addEventListener("click", (e) => {
+  const on = !(ag.monitors && ag.monitors.all_enabled === false);
+  ag.setSettings({ all_monitors_enabled: !on });
+  e.currentTarget.blur();
+});
+function setToggle(btn, on, label) {
+  btn.classList.toggle("on", on);
+  btn.setAttribute("aria-pressed", String(on));
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+}
+function renderToolbar() {
+  setToggle($("tGlow"), ag.settings.glow_enabled !== false, ag.settings.glow_enabled !== false ? "Glow: on (click to turn off)" : "Glow: off (click to turn on)");
+  setToggle($("tMotion"), ag.settings.reduced_motion === true, ag.settings.reduced_motion === true ? "Reduced motion: on (click to turn off)" : "Reduced motion: off (click to turn on)");
+  const all = !(ag.monitors && ag.monitors.all_enabled === false);
+  setToggle($("tAll"), all, all ? "All monitors: on (click to turn all off)" : "All monitors: off (click to turn all on)");
 }
 
 // ---- motion (wall-clock only; no lyric-driven animation in this view) ----
-const qs = new URLSearchParams(location.search);
 const still = qs.get("still") === "1";
 const mq = matchMedia("(prefers-reduced-motion: reduce)");
 const reducedNow = () => qs.get("motion") === "reduced" || mq.matches || ag.settings.reduced_motion === true;
@@ -167,7 +482,7 @@ function syncReduced() {
   reduced = r;
   body.classList.toggle("reduced", r);
 }
-ag.on("settings", syncReduced);
+ag.on("settings", () => { syncReduced(); renderToolbar(); });
 mq.addEventListener && mq.addEventListener("change", syncReduced);
 syncReduced();
 
@@ -183,9 +498,7 @@ ag.on("audio", (m) => {
   lastBeatSeen = !!(m && m.beat);
 });
 
-function motionFrame(now) {
-  const dt = Math.min(100, Math.max(0, now - lastT));
-  lastT = now;
+function motionFrame(now, dt) {
   // cover spring on track change (jumps to end state with ?still=1)
   let sc = 1;
   if (!still && !reduced) sc = 0.92 + 0.08 * spring(now - springStart);
@@ -210,29 +523,65 @@ const coverEl = $("cover"), glowsEl = $("glows");
 
 // ---- frame loop ----
 function frame(now) {
-  motionFrame(now || performance.now());
+  now = now || performance.now();
+  const dt = Math.min(100, Math.max(0, now - lastT));
+  lastT = now;
+  motionFrame(now, dt);
+  expandFrame(dt);
   const t = ag.track;
   if (t) {
-    const pos = ag.positionMs();
+    const pos = shownPositionMs(now);
     const sec = Math.floor(pos / 1000);
     if (sec !== lastSec) { lastSec = sec; els.elapsed.textContent = fmt(pos); }
     const tot = t.duration_ms ? fmt(t.duration_ms) : "--:--";
     if (tot !== lastTotal) { lastTotal = tot; els.total.textContent = tot; }
     const f = t.duration_ms ? Math.min(pos / t.duration_ms, 1) : 0;
-    if (Math.abs(f - lastFill) > 0.0001) { lastFill = f; els.fill.style.transform = `scaleX(${f.toFixed(5)})`; }
-    lyricsFrame(pos);
+    if (Math.abs(f - lastFill) > 0.0001 || dragging) {
+      lastFill = f;
+      els.fill.style.transform = `scaleX(${f.toFixed(5)})`;
+      if (!barW) measureBar();
+      const x = f * barW;
+      els.thumb.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
+      els.tip.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
+      if (dragging) els.tip.textContent = fmt(pos);
+    }
+    lyricsFrame(ag.positionMs(), dt);
   }
   requestAnimationFrame(frame);
 }
 
 ag.on("track", () => { showTrack(ag.track); updatePaused(); });
-ag.on("playback", updatePaused);
+ag.on("playback", () => {
+  updatePaused();
+  renderControls();
+  // a playback message that confirms a requested seek lets the bar follow the player again
+});
 ag.on("lyrics", () => updateLyrics(false));
+ag.on("monitors", renderToolbar);
+
+// idle: controls, pills and toolbar fade out together with the cursor
+addEventListener("afterglow:idle", (e) => body.classList.toggle("ui-idle", !!(e.detail && e.detail.idle)));
 
 addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
   else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
+  else if (e.key === "Escape") setExpanded(false);
+  else if (e.key === " " || e.code === "Space") {
+    e.preventDefault();
+    if (!e.repeat && canDo("play_pause")) ag.control("play_pause");
+  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && canDo("seek") && ag.track) {
+    e.preventDefault();
+    const dur = ag.track.duration_ms || Infinity;
+    const to = clamp((pendingSeek ? shownPositionMs(performance.now()) : ag.positionMs()) + (e.key === "ArrowRight" ? 5000 : -5000), 0, dur);
+    if (ag.control("seek", to)) pendingSeek = { ms: Math.round(to), at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
+  }
 });
+addEventListener("keyup", (e) => { if (e.key === " " || e.code === "Space") e.preventDefault(); });
 
 applyColors({});
+applyLyricsOpen();
+renderToolbar();
+renderControls();
+measureBar();
 requestAnimationFrame(frame);
