@@ -1,6 +1,7 @@
 # Build the Afterglow Windows installer: packaging\out\Afterglow-Setup-<version>.exe
 #
 #   .\packaging\build.ps1
+#   .\packaging\build.ps1 -Version 0.0.1   (an older version, to try updates)
 #
 # Steps: a Python build environment with pinned versions (packaging\.venv-build),
 # the backend frozen with PyInstaller (no Python needed on the target PC), the
@@ -10,7 +11,12 @@
 # code-signing certificate. Everything it writes is git-ignored.
 param(
     # Skip freezing the backend and reuse packaging\out\backend (faster when only the Electron side changed).
-    [switch]$SkipBackend
+    [switch]$SkipBackend,
+    # Stamp this version instead of electron/package.json's, without changing the file. For trying
+    # updates: install a build with an older version (say 0.0.1) and it updates itself to the
+    # latest GitHub release (see "Updates" in packaging/README.md).
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string]$Version
 )
 
 $ErrorActionPreference = "Stop"
@@ -112,15 +118,19 @@ try {
         if (Test-Path $p) { Remove-Item -Recurse -Force $p }
     }
     $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"  # no code-signing certificate: build unsigned
-    npx --no-install electron-builder --win nsis --x64 --publish never
+    # --publish never: electron-builder only writes the updater's files (latest.yml, the
+    # .blockmap, resources\app-update.yml); the Release workflow uploads them.
+    $builderArgs = @("--win", "nsis", "--x64", "--publish", "never")
+    if ($Version) { $builderArgs += "-c.extraMetadata.version=$Version" }
+    npx --no-install electron-builder @builderArgs
     Check "electron-builder"
 } finally {
     Remove-Item Env:\CSC_IDENTITY_AUTO_DISCOVERY -ErrorAction SilentlyContinue
     Pop-Location
 }
 
-$version = (Get-Content (Join-Path $electron "package.json") -Raw | ConvertFrom-Json).version
-$setup = Join-Path $out "Afterglow-Setup-$version.exe"
+$built = if ($Version) { $Version } else { (Get-Content (Join-Path $electron "package.json") -Raw | ConvertFrom-Json).version }
+$setup = Join-Path $out "Afterglow-Setup-$built.exe"
 if (-not (Test-Path $setup)) { throw "electron-builder finished but $setup is missing" }
 $mb = [math]::Round((Get-Item $setup).Length / 1MB, 1)
 $mins = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)

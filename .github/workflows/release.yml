@@ -8,7 +8,10 @@
 #   4. publish    only once both builds exist: semantic-release tags the commit,
 #                 writes the notes and creates the GitHub release with both files,
 #                 named Afterglow-Setup.exe and Afterglow-Mac.dmg (the site links
-#                 to those names)
+#                 to those names), plus latest.yml and Afterglow-Setup.exe.blockmap
+#                 for the Windows app's updater (electron-updater reads latest.yml
+#                 from the latest release; packaging/updater-files.mjs renames the
+#                 files and checks latest.yml against the installer)
 #
 # Nothing is committed back: the version lives in the tag; the builds stamp it
 # into electron/package.json on GitHub's machine only.
@@ -88,10 +91,25 @@ jobs:
         run: python -m venv packaging\.venv-build
       - name: Build the installer
         run: .\packaging\build.ps1
+      - name: Updater files were written
+        # electron-builder writes latest.yml and the .blockmap because
+        # electron/package.json's build.win.publish names this repo (build.ps1
+        # passes --publish never: nothing is uploaded from here).
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          for f in "Afterglow-Setup-$VERSION.exe" "Afterglow-Setup-$VERSION.exe.blockmap" latest.yml; do
+            test -s "packaging/out/$f" || { echo "::error::packaging/out/$f is missing"; exit 1; }
+          done
+          grep -qx "version: $VERSION" packaging/out/latest.yml || { echo "::error::latest.yml is not for $VERSION"; cat packaging/out/latest.yml; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: packaging/out/Afterglow-Setup-${{ needs.version.outputs.version }}.exe
+          path: |
+            packaging/out/Afterglow-Setup-${{ needs.version.outputs.version }}.exe
+            packaging/out/Afterglow-Setup-${{ needs.version.outputs.version }}.exe.blockmap
+            packaging/out/latest.yml
           if-no-files-found: error
 
   build-mac:
@@ -143,8 +161,10 @@ jobs:
       - name: Files to publish
         # The site's download buttons link to releases/latest/download/<name>,
         # so every release carries the same two names, without the version.
+        # updater-files.mjs renames the .exe and its .blockmap and points
+        # latest.yml at Afterglow-Setup.exe, then checks name, size and SHA-512.
         run: |
-          mv "release-files/Afterglow-Setup-$VERSION.exe" release-files/Afterglow-Setup.exe
+          node packaging/updater-files.mjs release-files "$VERSION"
           mv "release-files/Afterglow-$VERSION-arm64.dmg" release-files/Afterglow-Mac.dmg
           ls -l release-files
         env:
