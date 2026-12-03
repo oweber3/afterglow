@@ -1,0 +1,26 @@
+:root { --accent: #ffffff; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden; background: #000; color: #fff;
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  cursor: none;
+}
+#root { position: fixed; inset: 0; overflow: hidden; opacity: 0; }
+#trail { position: absolute; inset: 0; width: 100%; height: 100%; }
+#lines { position: absolute; inset: 0; }
+/* Every line, row, word and letter sits at the top-left corner; ribbon.js positions letters with transform. */
+.line { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; }
+.row { position: absolute; left: 0; top: 0; width: 0; height: 0; font-weight: 800; line-height: 1; }
+.word { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
+.l {
+  position: absolute; left: 0; top: 0; white-space: pre;
+  color: transparent;
+  -webkit-text-stroke: max(1.5px, 0.022em) rgba(255, 255, 255, 0.34);
+}
+.l.d { color: #fff; -webkit-text-stroke: 0; }
+.l.c {
+  color: var(--accent); -webkit-text-stroke: 0;
+  text-shadow: 0 0 0.22em color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.static .l.d { color: rgba(255, 255, 255, 0.9); }
+.static .l.c { text-shadow: none; opacity: 0.85; }
