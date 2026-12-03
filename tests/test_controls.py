@@ -143,6 +143,22 @@ def test_untimestamped_position_is_not_reused_across_tracks():
     assert second.updated_at_ms > first.updated_at_ms  # new track at position 0: fresh stamp
 
 
+def test_a_poll_without_a_timeline_is_skipped_not_a_crash():
+    session = FakeSession()
+    reader = MediaReader()
+    reader._mgr = FakeManager(session)
+    session.get_timeline_properties = lambda: None  # seen once mid-song from Apple Music
+
+    async def go():
+        missing = await reader.read()
+        del session.get_timeline_properties  # back to the class method
+        return missing, await reader.read()
+
+    missing, back = asyncio.run(go())
+    assert missing is None
+    assert back is not None and back.position_ms == session.position_ms
+
+
 def make(tmp_path, session):
     sent = []
 
