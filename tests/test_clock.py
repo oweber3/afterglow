@@ -519,7 +519,9 @@ def test_no_seek_and_no_step_back_in_a_tracks_first_seconds(off):
     ~2 s off, in the first 5 s, are slewed (forward) or wait; never a step."""
     p = Player(start_pos=0)
     sim = Sim(p)
-    sim.run(T0 + 1800)
+    # From the third report on: "0 s" still reported ~2 s in is the measured
+    # sign of a late start (test_late_track_start_*), not an odd report.
+    sim.run(T0 + 2300)
     # Two odd timer reports in a row, `off` ms away from the truth.
     for k in range(2):
         p.advance(p.next_tick)
@@ -646,3 +648,121 @@ def test_a_small_step_back_long_after_a_seek_is_still_followed_as_a_seek():
     more than seek_report_ms is a seek)."""
     out = _exact_seek_rereport(back=630, after=2500)
     assert [r for _, r, _ in out].count("seek") == 2
+
+
+# -- a late track start (Apple Music for Windows) ----------------------------------
+def _start(late: int) -> Sim:
+    """A track start whose audio begins `late` ms after its "0 s" report. As
+    measured, the first timer report comes ~1.22 s after the start report."""
+    p = Player(start_pos=-late)
+    p.next_tick = T0 + 1220
+    return Sim(p)
+
+
+@pytest.mark.parametrize("late", [1032, 1245])  # measured: 188 ms before / 25 ms after the timer report
+def test_late_track_start_is_caught_by_the_third_zero_report(late):
+    """Measured: "0 s" reported for ~2.2 s instead of ~1.2 s means the audio
+    started ~1 s late. Before the fix lyrics ran 1-1.3 s early for ~15 s."""
+    sim = _start(late)
+    sim.run(T0 + 20_000)
+    errors = [sim.error(t) for t in range(T0 + 3000, T0 + 20_000, 100)]
+    assert max(abs(e) for e in errors) < 150
+    assert "seek" not in sim.reasons()  # nothing is sung yet: settling, not a seek
+
+
+@pytest.mark.parametrize("late", [-9, 70])  # measured on-time starts
+def test_on_time_track_start_is_not_taken_for_a_late_one(late):
+    # (A start 0.3-0.8 s late, never seen, would also show the third "0 s"
+    # and be anchored as ~1 s late: up to ~0.7 s late for a few seconds.)
+    sim = _start(late)
+    sim.run(T0 + 20_000)
+    assert min(sim.steps(), default=0) > -2  # never stepped back
+    assert abs(sim.error(T0 + 20_000)) < 150
+
+
+# -- scrubbing Apple Music's progress bar (Windows) --------------------------------
+def _scrub(p: Player, start: int, release: int, target: int, hidden_tick: bool = True) -> None:
+    """What Apple Music for Windows was measured sending for a drag of its
+    progress bar: reports every ~17 ms mixing the dragged position and the
+    old one; the last carries the release position at its own time and the
+    audio restarts from it 0.2 s later; one more report 0.5 s later; then
+    (after a skipped tick) the usual stale timer reports every ~1012 ms."""
+    p.advance(start)
+    origin = p.true_pos(start)
+    t, k = start, 0
+    while t < release:
+        if k % 2 == 0:  # the dragged position
+            pos = origin + (target - origin) * (t - start) / (release - start)
+        else:  # the old, still playing position
+            pos = p.true_pos(t)
+        p.reports.append((t, int(max(0, pos) // 1000 * 1000), True))
+        t += 17 + k % 3
+        k += 1
+    p.reports.append((release, target, True))
+    p.segments += [(release, target, False), (release + 200, target, True)]
+    p.reports.append((release + 500, int(p.true_pos(release + 500) // 1000 * 1000), True))
+    p.anchor = release + 1500 if hidden_tick else release + 500
+    p.period = 1012
+    p.next_tick = release + 2500
+
+
+@pytest.mark.parametrize("target", [95_000, 12_000, 31_000])
+@pytest.mark.parametrize("drag", [120, 1500])
+@pytest.mark.parametrize("hidden_tick", [True, False])
+def test_scrub_lands_on_the_release_and_stays(target, drag, hidden_tick):
+    """Before the fix: +1.2-1.7 s for 3 s after letting go, then a step to
+    0.5-1.35 s late that stayed 15 s or more, and ~4 seeks while dragging."""
+    p = Player(start_pos=0)
+    sim = Sim(p)
+    sim.run(T0 + 30_000)
+    release = T0 + 30_000 + drag
+    _scrub(p, T0 + 30_000, release, target, hidden_tick)
+    sim.run(release + 25_000)
+    errors = [sim.error(t) for t in range(release + 1000, release + 25_000, 100)]
+    assert max(abs(e) for e in errors) < 150
+    assert sum(1 for s in sim.steps(since=T0 + 30_000) if abs(s) > 400) <= 2  # no flicker
+    assert max((abs(s) for s in sim.steps(since=release + 1000)), default=0) < 2  # no second step
+
+
+def test_a_single_seek_report_is_still_followed_at_once():
+    """A lone report (e.g. a +-10 s key) is not a scrub: it steps at once."""
+    p = Player(start_pos=0)
+    sim = Sim(p)
+    sim.run(T0 + 30_000)
+    t = T0 + 30_100
+    p.seek(t, 80_000, immediate=True)
+    sim.run(T0 + 31_000)
+    assert "seek" in sim.reasons() and sim.c._scrub is None
+
+
+@pytest.mark.parametrize("before_tick", [40, 120, 250])
+def test_a_seek_just_before_a_timer_report_is_not_a_scrub(before_tick):
+    """The timer report right after a seek's own report is close to it in
+    time but agrees with it: one step, no second step back."""
+    p = Player(start_pos=0)
+    sim = Sim(p)
+    sim.run(T0 + 30_000)
+    t = p.next_tick - before_tick - 20
+    p.seek(t, 80_000, immediate=True)
+    sim.run(t + 10_000)
+    big = [s for s in sim.steps(since=t) if abs(s) > 400]
+    assert len(big) == 1 and big[0] > 0
+    assert min(sim.steps(since=t), default=0) > -2
+
+
+@pytest.mark.parametrize("target", [12_000, 95_000])
+def test_a_scrub_soon_after_a_resume_is_still_a_seek(target):
+    """client.js holds its position on a backward move that isn't a "seek",
+    so the end of a scrub must be labelled "seek" even while settling."""
+    p = Player(start_pos=0)
+    sim = Sim(p)
+    sim.run(T0 + 20_000)
+    p.pause(T0 + 20_000)
+    sim.run(T0 + 22_000)
+    p.resume(T0 + 22_000)
+    sim.run(T0 + 25_000)
+    _scrub(p, T0 + 25_000, T0 + 25_120, target)
+    sim.run(T0 + 30_000)
+    moves = [u for t, u in sim.updates if t > T0 + 25_000 and u.changed and abs(u.predicted_ms - u.reported_live_ms) > 2000]
+    assert moves and all(u.reason == "seek" for u in moves)
+    assert abs(sim.error(T0 + 30_000)) < 150
