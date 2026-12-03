@@ -1,10 +1,12 @@
-"""Run AppleScript in-process (NSAppleScript through PyObjC) and turn its
-results into plain Python values.
+"""Run AppleScript (NSAppleScript through PyObjC) and turn its results into
+plain Python values.
 
-Why in-process: a spawned `osascript` costs about 70 ms per call, too slow for
-the engine's 4-20 reads a second. NSAppleScript is not safe to use from
-several threads at once, so every script runs on one dedicated worker thread,
-one at a time (`ScriptRunner`). The event loop never waits on Apple events.
+Why not `osascript`: a spawned `osascript` costs about 70 ms per call, too slow
+for the engine's 4-20 reads a second. Why not a worker thread: NSAppleScript
+on a background thread lost about 1 reply in 60 (measured; the call then waits
+out its whole timeout), never on a main thread. So the scripts run on the main
+thread of a small helper process (script_host.py), which `ScriptRunner` starts
+once and talks to over a pipe. The backend's event loop never waits on Music.
 
 `to_python` is pure (no PyObjC needed) so the tests can feed it fake
 descriptors.
@@ -13,11 +15,19 @@ descriptors.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
-from concurrent.futures import ThreadPoolExecutor
+import sys
+from pathlib import Path
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+PACKAGE_ROOT = Path(__file__).resolve().parents[3]  # the folder holding afterglow/
+# Each Apple event in a script has a 2 s timeout; a script has a handful.
+REPLY_TIMEOUT_S = 12.0
+MAX_REPLY_BYTES = 64 * 1024 * 1024  # base64 album art comes back on one line
 
 
 def fourcc(code: str) -> int:
@@ -67,35 +77,94 @@ def to_python(desc: Any) -> Any:
     return bytes(data) if data is not None else None
 
 
-class ScriptRunner:
-    """Compiles each script once and runs scripts one at a time on one thread."""
+def run_script(source: str, compiled: dict[str, Any] | None = None) -> Any:
+    """Compile (or reuse from `compiled`) and run `source` on this thread; its
+    result as Python values. Raises ScriptError. Call it from a main thread
+    (script_host.py does)."""
+    import objc
+    from Foundation import NSAppleScript
 
-    def __init__(self) -> None:
-        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="applescript")
-        self._compiled: dict[str, Any] = {}
-
-    def _run_sync(self, source: str, cache: bool) -> Any:
-        import objc
-        from Foundation import NSAppleScript
-
-        with objc.autorelease_pool():
-            script = self._compiled.get(source)
-            if script is None:
-                script = NSAppleScript.alloc().initWithSource_(source)
-                ok, err = script.compileAndReturnError_(None)
-                if not ok:
-                    raise ScriptError(int((err or {}).get("NSAppleScriptErrorNumber", 0)),
-                                      str((err or {}).get("NSAppleScriptErrorMessage", "compile failed")))
-                if cache:
-                    self._compiled[source] = script
-            result, err = script.executeAndReturnError_(None)
-            if result is None:
+    with objc.autorelease_pool():
+        script = compiled.get(source) if compiled is not None else None
+        if script is None:
+            script = NSAppleScript.alloc().initWithSource_(source)
+            ok, err = script.compileAndReturnError_(None)
+            if not ok:
                 err = err or {}
                 raise ScriptError(int(err.get("NSAppleScriptErrorNumber", 0)),
-                                  str(err.get("NSAppleScriptErrorMessage", "")))
-            return to_python(result)
+                                  str(err.get("NSAppleScriptErrorMessage", "compile failed")))
+            if compiled is not None:
+                compiled[source] = script
+        result, err = script.executeAndReturnError_(None)
+        if result is None:
+            err = err or {}
+            raise ScriptError(int(err.get("NSAppleScriptErrorNumber", 0)),
+                              str(err.get("NSAppleScriptErrorMessage", "")))
+        return to_python(result)
 
-    async def run(self, source: str, cache: bool = True) -> Any:
-        """Run `source`; its result as Python values. Raises ScriptError."""
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._pool, self._run_sync, source, cache)
+
+def host_command() -> list[str]:
+    """How to start script_host.py from this interpreter (or frozen build)."""
+    from .script_host import FLAG
+
+    if getattr(sys, "frozen", False):
+        return [sys.executable, FLAG]
+    return [sys.executable, "-m", "afterglow.platform.macos.script_host"]
+
+
+class ScriptRunner:
+    """Runs scripts one at a time in the helper process (started on first use,
+    restarted if it dies or stops answering)."""
+
+    def __init__(self, command: list[str] | None = None, reply_timeout_s: float = REPLY_TIMEOUT_S) -> None:
+        self._command = command
+        self._reply_timeout_s = reply_timeout_s
+        self._proc: asyncio.subprocess.Process | None = None
+        self._lock: asyncio.Lock | None = None
+        self._next_id = 0
+
+    async def _start(self) -> asyncio.subprocess.Process:
+        if self._proc is None or self._proc.returncode is not None:
+            self._proc = await asyncio.create_subprocess_exec(
+                *(self._command or host_command()), cwd=str(PACKAGE_ROOT),
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                limit=MAX_REPLY_BYTES)
+        return self._proc
+
+    async def close(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is not None and proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+
+    async def run(self, source: str, cache: bool = True, timed: bool = False) -> Any:
+        """Run `source`; its result as Python values (with `timed`: (value,
+        wall ms just before it ran, run time in ms)). Raises ScriptError."""
+        from .script_host import decode
+
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            proc = await self._start()
+            assert proc.stdin is not None and proc.stdout is not None
+            self._next_id += 1
+            rid = self._next_id
+            try:
+                proc.stdin.write((json.dumps({"id": rid, "source": source, "cache": cache}) + "\n").encode())
+                await proc.stdin.drain()
+                while True:
+                    line = await asyncio.wait_for(proc.stdout.readline(), self._reply_timeout_s)
+                    if not line:
+                        raise ConnectionError("script host exited")
+                    reply = json.loads(line)
+                    if reply.get("id") == rid:
+                        break
+            except (asyncio.TimeoutError, ConnectionError, OSError, ValueError) as e:
+                log.warning("AppleScript helper failed (%r); restarting it", e)
+                await self.close()
+                raise ScriptError(ERR_TIMEOUT, f"script host: {e!r}") from None
+        if not reply.get("ok"):
+            raise ScriptError(int(reply.get("number", 0)), str(reply.get("message", "")))
+        value = decode(reply.get("value"))
+        return (value, float(reply.get("t0", 0)), float(reply.get("ms", 0))) if timed else value

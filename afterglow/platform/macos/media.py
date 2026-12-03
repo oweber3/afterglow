@@ -5,16 +5,22 @@ Windows reader's "any player" fallback has no public macOS equivalent).
 
 - Whether Music is running is asked of NSRunningApplication (no Apple event,
   no permission), so a closed Music is never launched or prompted.
-- Everything else is Apple events to Music, in-process (applescript.py). The
-  first one makes macOS ask once whether the app running the backend (Terminal,
-  Electron, the packaged Afterglow) may control Music. If the user says no,
-  reads report nothing playing and `permission_denied` is True.
-- `player position` is an exact (millisecond) position with no timestamp. The
-  read script asks for it first, and the reader stamps it with the middle of
-  the time the position request could have been answered in. The clock takes
-  exact players at face value (+-50 ms), and this source id does not contain
-  "applemusic", so it is not read as Apple Music for Windows' one-report-stale
-  timer (afterglow/clock.py STALE_PLAYERS).
+- Everything else is Apple events to Music, sent from a helper process
+  (applescript.py says why). The first one makes macOS ask once whether the
+  app running the backend (Terminal, Electron, the packaged Afterglow) may
+  control Music. If the user says no, reads report nothing playing and
+  `permission_denied` is True.
+- Music answers about one Apple event per screen frame (16.7 ms, measured
+  Dec 2026, the same from osascript), so a read asks as little as it can: three
+  events (position, state, the current track's whole property record), about
+  47 ms. Shuffle and repeat (two more events) are read every MODES_INTERVAL_MS
+  and right after a shuffle/repeat control.
+- `player position` is an exact (millisecond) position with no timestamp. It
+  is the read's first event, so it is stamped POSITION_LAG_MS after the script
+  started (about half of one event). The clock takes exact players at face
+  value (+-50 ms), and this source id does not contain "applemusic", so it is
+  not read as Apple Music for Windows' one-report-stale timer
+  (afterglow/clock.py STALE_PLAYERS).
 """
 
 from __future__ import annotations
@@ -38,29 +44,32 @@ REPEAT_NAMES = {"off": "none", "one": "track", "all": "list"}
 
 _TELL = f'tell application id "{BUNDLE_ID}"'
 
-# One call: position first (it is the timing-critical value), then the rest.
-# Returns {} when nothing is loaded.
+# Position first (it is the timing-critical value). Returns {} when nothing is loaded.
 READ_SCRIPT = f"""
 {_TELL}
   with timeout of {TIMEOUT_S} seconds
+    set pPos to player position
     set pState to player state as text
     if pState is "stopped" then return {{}}
-    set pPos to player position
-    set trk to current track
-    set dur to missing value
-    try
-      set dur to duration of trk
-    end try
-    set shuf to missing value
-    set rep to missing value
-    try
-      set shuf to shuffle enabled
-      set rep to song repeat as text
-    end try
-    return {{pState, pPos, name of trk, artist of trk, album of trk, dur, shuf, rep, persistent ID of trk}}
+    set tp to properties of current track
+  end timeout
+  set dur to missing value
+  try
+    set dur to duration of tp
+  end try
+  return {{pState, pPos, name of tp, artist of tp, album of tp, dur, persistent ID of tp}}
+end tell
+"""
+
+MODES_SCRIPT = f"""
+{_TELL}
+  with timeout of {TIMEOUT_S} seconds
+    return {{shuffle enabled, song repeat as text}}
   end timeout
 end tell
 """
+MODES_INTERVAL_MS = 2000
+POSITION_LAG_MS = 8
 
 # Album art of the current track, if it is still the track `pid`.
 ART_SCRIPT = f"""
@@ -114,11 +123,13 @@ def apple_music_installed() -> bool | None:
         return None
 
 
-def snapshot_from(values: list[Any], stamp_ms: int) -> MediaSnapshot | None:
-    """The read script's result as a MediaSnapshot (None: nothing loaded)."""
-    if not values or len(values) < 9:
+def snapshot_from(values: list[Any], stamp_ms: int, shuffle: bool | None = None,
+                  repeat: str | None = None) -> MediaSnapshot | None:
+    """The read script's result as a MediaSnapshot (None: nothing loaded).
+    `shuffle` / `repeat` are MODES_SCRIPT's values (None = not known)."""
+    if not values or len(values) < 7:
         return None
-    state, pos, title, artist, album, duration, shuffle, repeat, pid = values[:9]
+    state, pos, title, artist, album, duration, pid = values[:7]
     if not (title or "").strip():
         return None
     duration_ms = int(round(duration * 1000)) if isinstance(duration, (int, float)) and duration > 0 else None
@@ -152,6 +163,7 @@ class MediaReader:
     def __init__(self, run: Callable[..., Awaitable[Any]] | None = None,
                  is_running: Callable[[], bool] = music_running,
                  clock: Callable[[], float] = _now_ms) -> None:
+        """`run(source, cache=True, timed=False)`: a ScriptRunner.run (tests pass a fake)."""
         self._runner = None if run is not None else ScriptRunner()
         self._run = run or self._runner.run  # type: ignore[union-attr]
         self._is_running = is_running
@@ -160,6 +172,9 @@ class MediaReader:
         self.apple_music_open: bool | None = None
         # macOS refused the Apple events (the user said no to the Automation prompt).
         self.permission_denied = False
+        # Last (shuffle, repeat) read and when (ms); 0 = read them at the next read.
+        self._modes: tuple[bool | None, str | None] = (None, None)
+        self._modes_at = 0.0
 
     def _failed(self, e: ScriptError, what: str) -> None:
         if e.number == ERR_NOT_PERMITTED:
@@ -172,23 +187,34 @@ class MediaReader:
         else:
             log.debug("%s failed: %s", what, e)
 
+    async def _read_modes(self) -> None:
+        now = self._clock()
+        if self._modes_at and now - self._modes_at < MODES_INTERVAL_MS:
+            return
+        self._modes_at = now
+        try:
+            shuffle, repeat = await self._run(MODES_SCRIPT)
+            self._modes = (None if shuffle is None else bool(shuffle), repeat)
+        except (ScriptError, TypeError, ValueError) as e:  # keep the last known values
+            if isinstance(e, ScriptError):
+                self._failed(e, "shuffle/repeat")
+
     async def read(self) -> MediaSnapshot | None:
         if not self._is_running():
             self.apple_music_open = False
             return None
         self.apple_music_open = True
-        start = self._clock()
         try:
-            values = await self._run(READ_SCRIPT)
+            values, t0, ms = await self._run(READ_SCRIPT, timed=True)
         except ScriptError as e:
             self._failed(e, "read")
             return None
-        end = self._clock()
         self.permission_denied = False
-        # The position was the call's second Apple event of about ten; it was
-        # read somewhere in the first part of the call.
-        stamp = int(start + (end - start) * 0.2)
-        return snapshot_from(values if isinstance(values, list) else [], stamp)
+        stamp = int(t0 + min(POSITION_LAG_MS, ms))
+        if not isinstance(values, list) or not values:
+            return None
+        await self._read_modes()
+        return snapshot_from(values, stamp, *self._modes)
 
     async def control(self, action: str, position_ms: int | None = None) -> bool:
         if action not in CONTROL_ACTIONS or (action == "seek" and position_ms is None):
@@ -200,6 +226,8 @@ class MediaReader:
             source = seek_script(position_ms)
         else:
             source = _wrap(CONTROL_SCRIPTS[action])
+        if action in ("shuffle", "repeat"):
+            self._modes_at = 0  # show the new state at the next read
         try:
             return bool(await self._run(source, cache=action != "seek"))
         except ScriptError as e:

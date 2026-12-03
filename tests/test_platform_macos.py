@@ -66,23 +66,30 @@ def test_to_python_converts_every_kind_the_scripts_return():
 
 # -- the reader, against a fake runner ----------------------------------------
 PID = "1A2B3C4D5E6F7788"
-PLAYING = ["playing", 61.234, "Paper Lanterns", "The Made-Up Band", "Night Garden", 215.5, False, "off", PID]
+PLAYING = ["playing", 61.234, "Paper Lanterns", "The Made-Up Band", "Night Garden", 215.5, PID]
 
 
 class FakeRunner:
-    def __init__(self, result=None, error: int | None = None):
-        self.result, self.error, self.calls = result, error, []
+    """ScriptRunner.run's stand-in: `result` for every script but the
+    shuffle/repeat one, which answers `modes`."""
 
-    async def __call__(self, source, cache=True):
+    def __init__(self, result=None, error: int | None = None, modes=(False, "off"), t0=1_000_000.0, ms=47.0):
+        self.result, self.error, self.modes, self.t0, self.ms = result, error, modes, t0, ms
+        self.calls = []
+
+    async def __call__(self, source, cache=True, timed=False):
         self.calls.append((source, cache))
         if self.error is not None:
             raise A.ScriptError(self.error, "fake")
-        return self.result
+        value = list(self.modes) if source == M.MODES_SCRIPT else self.result
+        return (value, self.t0, self.ms) if timed else value
 
 
-def reader(runner, running=True, times=(1_000_000.0, 1_000_010.0)):
-    it = iter(times)
-    return M.MediaReader(run=runner, is_running=lambda: running, clock=lambda: next(it))
+def reader(runner, running=True, now=1_000_000.0):
+    clock = {"now": now}
+    r = M.MediaReader(run=runner, is_running=lambda: running, clock=lambda: clock["now"])
+    r.test_clock = clock
+    return r
 
 
 def test_reader_satisfies_the_protocol():
@@ -96,7 +103,7 @@ def test_a_playing_track_becomes_a_snapshot():
     assert (s.title, s.artist, s.album) == ("Paper Lanterns", "The Made-Up Band", "Night Garden")
     assert s.source_app == "com.apple.Music"
     assert s.duration_ms == 215_500 and s.position_ms == 61_234 and s.playing is True
-    assert s.updated_at_ms == 1_000_002  # early in the call, where the position was read
+    assert s.updated_at_ms == 1_000_000 + M.POSITION_LAG_MS  # the position is the script's first event
     assert s.thumbnail == PID and s.shuffle is False and s.repeat == "none"
     assert all(s.controls.values())
 
@@ -115,21 +122,46 @@ def test_player_states(state, playing):
 
 @pytest.mark.parametrize("rep,name", [("off", "none"), ("one", "track"), ("all", "list")])
 def test_repeat_names_match_the_protocol(rep, name):
-    values = list(PLAYING)
-    values[7] = rep
-    assert asyncio.run(reader(FakeRunner(values)).read()).repeat == name
+    assert asyncio.run(reader(FakeRunner(PLAYING, modes=(True, rep))).read()).repeat == name
+
+
+def test_shuffle_and_repeat_are_read_every_two_seconds_and_after_their_controls():
+    runner = FakeRunner(PLAYING, modes=(False, "off"))
+    r = reader(runner)
+
+    def modes_reads():
+        return sum(src == M.MODES_SCRIPT for src, _ in runner.calls)
+
+    asyncio.run(r.read())
+    assert modes_reads() == 1
+    r.test_clock["now"] += 500
+    runner.modes = (True, "all")
+    assert asyncio.run(r.read()).shuffle is False  # not due yet: last known values
+    assert modes_reads() == 1
+    r.test_clock["now"] += M.MODES_INTERVAL_MS
+    s = asyncio.run(r.read())
+    assert (s.shuffle, s.repeat, modes_reads()) == (True, "list", 2)
+    runner.modes = (True, "one")
+    asyncio.run(r.control("repeat"))
+    assert asyncio.run(r.read()).repeat == "track" and modes_reads() == 3
+
+
+def test_unknown_shuffle_turns_those_controls_off():
+    s = asyncio.run(reader(FakeRunner(PLAYING, modes=(None, None))).read())
+    assert s.shuffle is None and s.repeat is None
+    assert s.controls["shuffle"] is False and s.controls["repeat"] is False and s.controls["next"] is True
 
 
 def test_a_stream_without_duration_cannot_seek():
     values = list(PLAYING)
     values[5] = None
-    s = asyncio.run(reader(FakeRunner(values)).read())
+    s = asyncio.run(reader(FakeRunner(values)).read())  # duration missing
     assert s.duration_ms is None and s.controls["seek"] is False and s.controls["next"] is True
 
 
 def test_nothing_loaded_or_no_title_is_nothing_playing():
     assert asyncio.run(reader(FakeRunner([])).read()) is None
-    assert asyncio.run(reader(FakeRunner(["playing", 0.0, "  ", "", "", None, False, "off", PID])).read()) is None
+    assert asyncio.run(reader(FakeRunner(["playing", 0.0, "  ", "", "", None, PID])).read()) is None
 
 
 def test_music_closed_is_never_asked_anything():
@@ -243,7 +275,7 @@ def test_stdin_probe_and_dpi_are_no_ops():
 def test_every_script_compiles():
     from Foundation import NSAppleScript
 
-    sources = [M.READ_SCRIPT, M.ART_SCRIPT % PID, M.seek_script(1000)]
+    sources = [M.READ_SCRIPT, M.MODES_SCRIPT, M.ART_SCRIPT % PID, M.seek_script(1000)]
     sources += [M._wrap(body) for body in M.CONTROL_SCRIPTS.values()]
     for src in sources:
         ok, err = NSAppleScript.alloc().initWithSource_(src).compileAndReturnError_(None)
@@ -267,9 +299,65 @@ def test_music_app_lookup_needs_no_permission():
 
 
 @mac_only
-def test_runner_runs_a_script_that_sends_no_apple_events():
-    runner = A.ScriptRunner()
-    assert asyncio.run(runner.run('return {"a", 1.5, 2, true, missing value}')) == ["a", 1.5, 2, True, None]
-    with pytest.raises(A.ScriptError) as e:
-        asyncio.run(runner.run('error "nope" number -1743'))
-    assert e.value.number == A.ERR_NOT_PERMITTED
+def test_runner_runs_scripts_in_the_helper_process_and_restarts_it():
+    """No Apple events are sent: the scripts only build values or raise."""
+    async def go():
+        runner = A.ScriptRunner()
+        try:
+            assert await runner.run('return {"a", 1.5, 2, true, missing value}') == ["a", 1.5, 2, True, None]
+            value, t0, ms = await runner.run('return "x"', timed=True)
+            assert value == "x" and t0 > 1e12 and ms >= 0
+            with pytest.raises(A.ScriptError) as e:
+                await runner.run('error "nope" number -1743')
+            assert e.value.number == A.ERR_NOT_PERMITTED
+            data = await runner.run('return «data rdat0102FF»', cache=False)
+            assert data == b"\x01\x02\xff"
+            first = runner._proc
+            first.kill()
+            await first.wait()
+            assert await runner.run("return 3") == 3  # a new helper
+            assert runner._proc is not first
+        finally:
+            await runner.close()
+
+    asyncio.run(go())
+
+
+def test_helper_process_round_trip_without_pyobjc(monkeypatch):
+    """script_host.serve over in-memory pipes, with run_script faked."""
+    import io
+    import json
+
+    from afterglow.platform.macos import script_host
+
+    def fake_run(source, compiled):
+        if source == "boom":
+            raise A.ScriptError(-1728, "can't get that")
+        return ["ok", b"\x00art", 1.5]
+
+    monkeypatch.setattr(A, "run_script", fake_run)
+    out = io.StringIO()
+    script_host.serve(io.StringIO('{"id": 1, "source": "go"}\n\nnot json\n{"id": 2, "source": "boom"}\n'), out)
+    first, second = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert first["id"] == 1 and first["ok"] and script_host.decode(first["value"]) == ["ok", b"\x00art", 1.5]
+    assert second == {"id": 2, "ok": False, "number": -1728, "message": "AppleScript error -1728: can't get that"}
+
+
+def test_frozen_builds_start_the_helper_through_the_backend_executable(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert A.host_command() == [sys.executable, "--macos-script-host"]
+    monkeypatch.setattr(sys, "frozen", False)
+    assert A.host_command()[1:] == ["-m", "afterglow.platform.macos.script_host"]
+
+
+def test_helper_process_stops_quietly_when_the_backend_goes_away(monkeypatch):
+    import io
+
+    from afterglow.platform.macos import script_host
+
+    class Gone(io.StringIO):
+        def write(self, s):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    monkeypatch.setattr(A, "run_script", lambda source, compiled: 1)
+    script_host.serve(io.StringIO('{"id": 1, "source": "x"}\n{"id": 2, "source": "y"}\n'), Gone())  # no raise
