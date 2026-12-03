@@ -16,6 +16,8 @@ html, body {
   text-shadow: 0 0 0.25em color-mix(in srgb, var(--accent) 45%, transparent);
   will-change: transform, opacity;
 }
+.wrap { position: relative; display: inline-block; }
+.tint { position: absolute; left: 0; top: 0; color: #fff; text-shadow: none; pointer-events: none; white-space: nowrap; }
 .ltr { display: inline-block; transform-origin: 50% 60%; }
 .icon {
   width: 0.8em; height: 0.8em; flex: none;

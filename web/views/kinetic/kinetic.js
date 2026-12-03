@@ -23,15 +23,18 @@ const ICON_DAMPING = 14;
 const LONG_WORD = 8;          // letters
 const LETTER_STAGGER_MS = 15;
 const ICON_DELAY_MS = 80;
-const FALL_MS = 200;
+const FALL_MS = 190;
+const EARLY_MS = 150;         // back-to-back lines: the old line starts clearing this long before the next one starts
+const SLOT_STIFFNESS = 450;   // previous words move a little quicker than the default spring
+const SLOT_DAMPING = 26;
 const FADE_MS = 120;          // reduced motion
 const SETTLED = 1e6;
 // Slot 0 = current word, 1..3 = earlier words. y in vmin, scale relative to the 24vmin current word.
 const BASE_Y = 6;
 const SLOTS = [
   { y: 0, s: 1, o: 1 },
-  { y: -18, s: 7 / 24, o: 0.42 },
-  { y: -27, s: 5.4 / 24, o: 0.2 },
+  { y: -18, s: 7 / 24, o: 0.62 },
+  { y: -27, s: 5.4 / 24, o: 0.36 },
   { y: -33, s: 0.18, o: 0 },
 ];
 
@@ -44,12 +47,20 @@ let vmin = 1;
 let driftPx = 20;
 let blurPx = 8;
 
-function slotProps(slot) {
+function lerpSlot(slot, key) {
   const s = slot < 0 ? 0 : slot > 3 ? 3 : slot;
   const i = Math.min(2, Math.floor(s));
-  const f = s - i;
-  const a = SLOTS[i], b = SLOTS[i + 1];
-  return { y: a.y + (b.y - a.y) * f, s: a.s + (b.s - a.s) * f, o: a.o + (b.o - a.o) * f };
+  const a = SLOTS[i][key], b = SLOTS[i + 1][key];
+  return a + (b - a) * (s - i);
+}
+
+// Position follows the spring; size and brightness lead it in the first step,
+// so an outgoing word is already shrunk and dimmed while it is still near the new word.
+function slotProps(slot) {
+  const c = slot < 0 ? 0 : slot;
+  const ss = c < 1 ? 1 - (1 - c) * (1 - c) : c;
+  const os = c < 1 ? 1 - (1 - c) * (1 - c) * (1 - c) : c;
+  return { y: lerpSlot(c, "y"), s: lerpSlot(ss, "s"), o: lerpSlot(os, "o") };
 }
 
 function countLetters(text) {
@@ -73,20 +84,33 @@ function makeRow(key, text) {
     el.appendChild(i);
     row.icon = i;
   }
-  const t = document.createElement("span");
-  if (row.long) {
-    row.letters = [];
-    for (const ch of Array.from(text)) {
-      const l = document.createElement("span");
-      l.className = "ltr";
-      l.textContent = ch;
-      t.appendChild(l);
-      row.letters.push({ el: l, st: "", op: "", fl: "" });
+  // The word, plus a white copy on top whose opacity lightens the accent tint once the word is "previous".
+  const wrap = document.createElement("span");
+  wrap.className = "wrap";
+  const build = (animated) => {
+    const t = document.createElement("span");
+    if (row.long) {
+      if (animated) row.letters = [];
+      for (const ch of Array.from(text)) {
+        const l = document.createElement("span");
+        l.className = "ltr";
+        l.textContent = ch;
+        t.appendChild(l);
+        if (animated) row.letters.push({ el: l, st: "", op: "", fl: "" });
+      }
+    } else {
+      t.textContent = text;
     }
-  } else {
-    t.textContent = text;
-  }
-  el.appendChild(t);
+    return t;
+  };
+  wrap.appendChild(build(true));
+  const tint = build(false);
+  tint.className = "tint";
+  tint.style.opacity = "0";
+  wrap.appendChild(tint);
+  row.tint = tint;
+  row.tn = "";
+  el.appendChild(wrap);
   el.style.opacity = "0";
   wordsEl.appendChild(el);
   return row;
@@ -112,7 +136,7 @@ function enterProps(e, red) {
 //   slot  fractional slot (0 = current word)
 //   e     ms since this word started
 //   fall  ms since its line ended, or -1
-function drawRow(row, slot, e, fall, red) {
+function drawRow(row, slot, e, fall, red, moveBlur = 0) {
   const p = slotProps(slot);
   const fit = Math.min(1, (window.innerWidth * 0.92) / naturalWidth(row));
   const ff = 1 + (fit - 1) * clamp01(1 - slot);
@@ -120,7 +144,7 @@ function drawRow(row, slot, e, fall, red) {
   let sc = p.s * ff;
   let y = (BASE_Y + p.y) * vmin;
   let op = p.o;
-  let blur = 0;
+  let blur = moveBlur * blurPx;
 
   if (row.letters) {
     // Letters carry the enter animation, staggered.
@@ -139,17 +163,20 @@ function drawRow(row, slot, e, fall, red) {
     sc *= en.sc;
     y += en.y * driftPx;
     op *= en.op;
-    blur = en.blur * blurPx;
+    blur += en.blur * blurPx;
   }
 
   if (fall >= 0) {
     if (red) op *= 1 - clamp01(fall / FADE_MS);
     else {
       const u = clamp01(fall / FALL_MS);
-      y += u * u * 9 * vmin;
+      y += Math.pow(u, 1.5) * 14 * vmin;
       op *= 1 - u;
     }
   }
+  // Lighten the tint toward white once the word is no longer the current one.
+  const tn = (0.5 * clamp01(slot)).toFixed(3);
+  if (tn !== row.tn) { row.tint.style.opacity = tn; row.tn = tn; }
 
   const st = `translate(-50%,-50%) translate(0,${y.toFixed(2)}px) scale(${sc.toFixed(4)})`;
   const o = op.toFixed(3);
@@ -191,12 +218,14 @@ function getRow(key, text) {
 // Draw word w of a line plus up to three earlier words. settled: the line is
 // over (all words at rest in their final slots), only falling away.
 function drawLine(trackId, lineIdx, words, w, pos, red, fall, settled) {
-  const sp = red || settled ? 1 : spring(pos - words[w].start_ms);
+  const sp = red || settled ? 1 : spring(pos - words[w].start_ms, SLOT_STIFFNESS, SLOT_DAMPING);
+  const mb = red || settled || sp >= 1 ? 0 : 0.5 * 4 * sp * (1 - sp); // motion blur while moving
   for (let i = Math.max(0, w - 3); i <= w; i++) {
     const row = getRow(`${trackId}|${lineIdx}|${i}`, words[i].text);
-    const slot = red || i === w ? w - i : w - i - 1 + sp;
+    const moving = !(red || i === w);
+    const slot = moving ? w - i - 1 + sp : w - i;
     const e = settled ? SETTLED : pos - words[i].start_ms;
-    drawRow(row, slot, e, fall, red);
+    drawRow(row, slot, e, fall, red, moving ? mb : 0);
   }
 }
 
@@ -236,18 +265,28 @@ function frame() {
     const t = timingAt(lines, pos);
     const active = t.inLine && !!t.word && !t.gap;
 
-    if (active) drawLine(track.id, t.lineIndex, t.words, t.wordIndex, pos, red, -1, false);
-
-    // The line that just ended falls away and fades. Skip empty gap lines.
-    let k = active ? t.lineIndex - 1 : t.lineIndex;
-    while (k >= 0 && k > t.lineIndex - 3 && !lines[k].text.trim()) k--;
-    if (k >= 0 && k >= t.lineIndex - 3 && lines[k].text.trim()) {
-      const f = pos - lines[k].end_ms;
-      if (f >= 0 && f < (red ? FADE_MS : FALL_MS)) {
+    const dur = red ? FADE_MS : FALL_MS;
+    // When the next line follows straight on, a line starts clearing out EARLY_MS
+    // before it, so the old words are gone by the time the new word is half in.
+    const fallStart = (k) => {
+      const nx = lines[k + 1];
+      if (!red && nx && nx.text.trim() && nx.start_ms - lines[k].end_ms < 100) return nx.start_ms - EARLY_MS;
+      return lines[k].end_ms;
+    };
+    let activeDrawn = false;
+    for (const k of [t.lineIndex - 1, t.lineIndex]) {
+      if (k < 0 || !lines[k].text.trim()) continue;
+      const f = pos - fallStart(k);
+      if (f < 0 || f >= dur) continue;
+      if (active && k === t.lineIndex) {
+        drawLine(track.id, k, t.words, t.wordIndex, pos, red, f, false);
+        activeDrawn = true;
+      } else if (!active || k !== t.lineIndex) {
         const ws = wordTimings(lines[k]);
         if (ws.length) drawLine(track.id, k, ws, ws.length - 1, pos, red, f, true);
       }
     }
+    if (active && !activeDrawn) drawLine(track.id, t.lineIndex, t.words, t.wordIndex, pos, red, -1, false);
   }
   for (const [key, r] of rows) {
     if (!r.used) { r.el.remove(); rows.delete(key); }
