@@ -450,6 +450,7 @@ App → server:
 
 ### HTTP
 
+- `GET /health`: `{"app": "afterglow"}` (the mock feed adds `"mock": true`). The desktop app reuses a server already on its port only if it answers this; any other program there is reported as "Port N is in use by another program".
 - `GET /art/<hash>.jpg`: album art (content-addressed, cached forever)
 - `GET /motion/<file>.mp4`: motion artwork videos (unofficial, only while `motion_artwork` is on; only files listed in the motion cache; Range requests supported; long cache lifetime)
 - Everything served from `web/` (views, shared modules, the test page) carries `Cache-Control: no-cache`, so the browser revalidates each time (a cheap 304 when unchanged) and an updated view is picked up at once

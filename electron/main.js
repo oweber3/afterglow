@@ -297,6 +297,11 @@ async function restartBackend() {
     setTimeout(() => (restarts = 0), 60000).unref();
   } catch (err) {
     log(`restart failed: ${err.message}`);
+    if (err.code === 'PORT_IN_USE') { // another program took the port: retrying won't help
+      setBackendState('failed');
+      fail(err);
+      return;
+    }
     restartBackend();
   }
 }

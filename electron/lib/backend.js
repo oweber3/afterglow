@@ -66,13 +66,34 @@ function backendCommand({ root, mock, port, platform = process.platform, package
 
 // True if anything answers HTTP on 127.0.0.1:port.
 async function httpAnswers(port, timeoutMs = 1000) {
+  return (await probe(port, timeoutMs)) !== 'none';
+}
+
+// What listens on 127.0.0.1:port: 'afterglow' (an Afterglow backend or the
+// mock feed: GET /health answers {"app": "afterglow"}), 'other' (some other
+// program answers HTTP there) or 'none' (nothing answers).
+async function probe(port, timeoutMs = 1000) {
+  let res;
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/`, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
-    await res.body?.cancel();
-    return true;
+    res = await fetch(`http://127.0.0.1:${port}/health`, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
   } catch {
-    return false;
+    return 'none';
   }
+  try {
+    if (!res.ok) return 'other';
+    const body = await res.json();
+    return body && body.app === 'afterglow' ? 'afterglow' : 'other';
+  } catch {
+    return 'other';
+  } finally {
+    try { await res.body?.cancel(); } catch { /* already read */ }
+  }
+}
+
+function portInUseError(port) {
+  const err = new Error(`Port ${port} is in use by another program, so Afterglow can't start. Close that program (or restart your computer) and open Afterglow again.`);
+  err.code = 'PORT_IN_USE';
+  return err;
 }
 
 class Backend {
@@ -106,9 +127,14 @@ class Backend {
   // Start (or reuse a server already answering on the port) and wait until ready.
   async start() {
     this.stopping = false; // an earlier timed-out start() calls stop(), which sets it
-    if (await httpAnswers(this.port)) {
-      this.log(`something already answers on port ${this.port}; using it (it will not be stopped on quit)`);
+    const found = await probe(this.port);
+    if (found === 'afterglow') {
+      this.log(`an Afterglow ${this.mock ? 'feed' : 'backend'} already answers on port ${this.port}; using it (it will not be stopped on quit)`);
       return { reused: true };
+    }
+    if (found === 'other') {
+      this.log(`port ${this.port} answers but is not Afterglow`);
+      throw portInUseError(this.port);
     }
     if (this.packaged && this.mock) {
       throw new Error(`The mock feed is not part of the installed app. Start it from a development copy first (mock/feed.py --port ${this.port}); the app then uses it.`);
@@ -157,7 +183,7 @@ class Backend {
       if (exitCode !== undefined) {
         throw new Error(`backend exited (code ${exitCode}) before it was ready:\n${this.tail.slice(-8).join('\n')}`);
       }
-      if (await httpAnswers(this.port, 500)) {
+      if (await probe(this.port, 500) === 'afterglow') {
         const child = this.child;
         this.exited.then((code) => {
           if (this.stopping || this.child !== child) return;
@@ -216,4 +242,4 @@ class Backend {
   }
 }
 
-module.exports = { Backend, backendCommand, pythonPath, httpAnswers, isPackaged, bundledBackendPath, backendExeName, BACKEND_EXE };
+module.exports = { Backend, backendCommand, pythonPath, httpAnswers, probe, portInUseError, isPackaged, bundledBackendPath, backendExeName, BACKEND_EXE };

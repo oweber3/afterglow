@@ -316,3 +316,23 @@ def test_font_styles_defaults_validation_and_hand_edits(tmp_path):
     path.write_text(json.dumps({"bubbles_clock_font": "wingdings", "bubbles_song_font": "thin"}))
     cfg.reload()
     assert (cfg.settings["bubbles_clock_font"], cfg.settings["bubbles_song_font"]) == ("rounded", "thin")
+
+
+@pytest.mark.parametrize("bad", [None, "kinetic", [], [1, 2], 3, True])
+def test_a_monitor_entry_that_is_not_an_object_is_dropped(tmp_path, bad):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"reduced_motion": True, "monitors": {
+        "good": {"view": "kinetic", "enabled": False}, "bad": bad}}), encoding="utf-8")
+    cfg = Config(path)  # used to raise AttributeError: the backend could not start
+    assert cfg.data["reduced_motion"] is True  # the rest of the file still counts
+    assert cfg.data["monitors"] == {"good": {"view": "kinetic", "enabled": False}}
+    assert not (tmp_path / "config.json.bad").exists()
+    # Writes (update / _read_strict) work too, and the dropped monitor is
+    # registered again like a new one.
+    cfg.set_lyrics_offset(250)
+    cfg.register_monitors([{"id": "bad", "name": "Screen", "primary": True, "orientation": "landscape"}])
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["lyrics_offset_ms"] == 250
+    assert saved["monitors"]["good"] == {"view": "kinetic", "enabled": False}
+    assert saved["monitors"]["bad"]["view"] == "kinetic"
+    assert cfg.reload()["monitors"] == saved["monitors"]

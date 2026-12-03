@@ -478,3 +478,11 @@ def test_audio_capture_is_active_only_while_a_track_is_loaded(tmp_path):
     assert captured["active"]() is False
     engine.track = object()
     assert captured["active"]() is True
+
+
+def test_health_identifies_afterglow(tmp_path):
+    # The desktop app reuses a server on its port only if it answers this.
+    app, _ = make_app(tmp_path, FakeAudio(), audio_enabled=False)
+    with TestClient(app) as client:
+        r = client.get("/health")
+        assert r.status_code == 200 and r.json() == {"app": "afterglow"}
