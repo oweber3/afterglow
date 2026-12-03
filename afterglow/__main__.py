@@ -12,9 +12,9 @@ import webbrowser
 
 import uvicorn
 
+from . import platform as plat
 from .config import Config, resolve_config_path
 from .engine import Engine
-from .monitors import enable_dpi_awareness
 from .server import Hub, create_app, ws_protocol
 
 log = logging.getLogger("afterglow")
@@ -80,7 +80,7 @@ def run() -> None:
     )
     for noisy in ("asyncio", "PIL"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
-    enable_dpi_awareness()
+    plat.enable_dpi_awareness()
     with contextlib.suppress(KeyboardInterrupt):
         sys.exit(asyncio.run(main(args)))
 

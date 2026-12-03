@@ -1,0 +1,98 @@
+"""The platform boundary's shared types: what the rest of the backend sees.
+
+Nothing here imports winrt, ctypes or any other operating-system API, so the
+engine and the server can import this module on any computer.
+
+- ``MediaSnapshot``: one reading of the media player (moved here from
+  afterglow/smtc.py, which still re-exports it).
+- ``MediaReader``: the interface the engine needs from a platform's player
+  reader: ``read()``, ``control()``, ``read_thumbnail()`` and the
+  ``apple_music_open`` attribute.
+- ``NullMediaReader`` / ``NoAudio``: what a platform without an implementation
+  yet gets, so the backend starts and simply reports "nothing playing" and
+  "no audio device".
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from ..protocol import CONTROL_ACTIONS
+
+if TYPE_CHECKING:  # numpy must not be imported here: see the note at the top of afterglow/audio.py
+    import numpy as np
+
+
+def no_controls() -> dict[str, bool]:
+    return {a: False for a in CONTROL_ACTIONS}
+
+
+@dataclass
+class MediaSnapshot:
+    source_app: str
+    title: str
+    artist: str
+    album: str
+    duration_ms: int | None
+    position_ms: int
+    updated_at_ms: int  # wall-clock ms when the session last reported position
+    playing: bool
+    thumbnail: Any  # platform-specific handle for read_thumbnail(), or None
+    # What the session supports, and its shuffle/repeat state (None = not reported).
+    controls: dict[str, bool] = field(default_factory=no_controls)
+    shuffle: bool | None = None
+    repeat: str | None = None  # "none" | "track" | "list"
+
+
+@runtime_checkable
+class MediaReader(Protocol):
+    """What afterglow.engine.Engine uses from a platform's media reader."""
+
+    # Did Apple Music have a session at the last read()? None = unknown / not applicable.
+    apple_music_open: bool | None
+
+    async def read(self) -> MediaSnapshot | None:
+        """The current track, or None when nothing is playing or loaded."""
+        ...
+
+    async def control(self, action: str, position_ms: int | None = None) -> bool:
+        """Do `action` (one of protocol.CONTROL_ACTIONS); True if the player accepted."""
+        ...
+
+    async def read_thumbnail(self, thumbnail: Any) -> bytes | None:
+        """The album art bytes for `MediaSnapshot.thumbnail`, or None."""
+        ...
+
+
+class NullMediaReader:
+    """Reports nothing playing, forever. Used where no reader exists yet."""
+
+    def __init__(self) -> None:
+        self.apple_music_open: bool | None = None
+
+    async def read(self) -> MediaSnapshot | None:
+        return None
+
+    async def control(self, action: str, position_ms: int | None = None) -> bool:
+        return False
+
+    async def read_thumbnail(self, thumbnail: Any) -> bytes | None:
+        return None
+
+
+class NoAudio:
+    """An audio source with no device: afterglow.audio.audio_stream() then
+    yields level 0 / no beat (the `Source` protocol's "None = no device")."""
+
+    def __init__(self, sample_rate: int = 48_000) -> None:
+        self.sample_rate = sample_rate
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+    def read(self) -> "np.ndarray | None":
+        return None
