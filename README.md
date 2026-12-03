@@ -346,7 +346,8 @@ Windows' media controls give a position plus the time it was measured. Apple Mus
 
 Real events seen in the measurement (2 tracks, 670 reports):
 
-- At a track change Apple Music reports "0 s" about 1.2 s before playback actually starts.- Occasional shifts of 0.25–1.1 s mid-song (stalls or Apple Music correcting itself), and a single stray report off by 0.54 s that immediately went back.
+- At a track change Apple Music reports "0 s" about 1.2 s before playback actually starts.
+- Occasional shifts of 0.25–1.1 s mid-song (stalls or Apple Music correcting itself), and a single stray report off by 0.54 s that immediately went back.
 
 ### How the backend estimates the position
 
