@@ -545,3 +545,21 @@ def test_unmistakable_seek_in_the_first_seconds_still_follows():
     seeks = [tt for tt, u in sim.updates if u.reason == "seek"]
     assert seeks and seeks[0] - t <= 1300  # confirmed by the next report
     assert abs(sim.error(T0 + 8000)) <= 1100
+
+
+def test_old_tracks_last_report_never_seen_under_the_old_title():
+    """Measured (gapless transition, seen with fast polling): the old track's
+    last report (205 s) and the new title change together, so the clock never
+    saw that report under the old title. Still not a start at 205 s, and no
+    205 s jump back a moment later."""
+    old = Player(start_pos=200_000)
+    sim = Sim(old)
+    sim.run(T0 + 4_000)
+    t = old.next_tick  # the old track's next report, carrying 204 s
+    old.advance(t)
+    at, pos, _ = old.reports[-1]
+    sim.c.reset(pos, at, True, at + 28)  # new title, old report: first seen now
+    assert sim.c.position(at + 28) < 500
+    u = sim.c.update(0, at + 37, True, at + 59)  # the new track's "0 s"
+    assert u.reason != "seek"
+    assert sim.c.position(at + 59) < 500

@@ -338,6 +338,13 @@ class PositionClock:
             self._old_timeline = (self.playing, self._raw_position(now_ms) - (now_ms if self.playing else 0))
         else:
             self._old_timeline = None
+        # Also stale: a fresh report we never saw under the old title that
+        # continues the old track's timeline (seen with fast polling: the
+        # title and the old track's last report change together).
+        if (not stale_title and pos_ms > 0 and playing and self.playing and self._old_timeline
+                and 0 <= now_ms - at_ms <= STALE_TITLE_MAX_AGE_MS and self._old_timeline[0]):
+            expected = self._old_timeline[1] + at_ms
+            stale_title = expected - 1100 - OLD_TIMELINE_MS <= pos_ms <= expected + OLD_TIMELINE_MS
         q = self.quantum(pos_ms)
         self.playing = playing
         self._pause_pending = self._resume_pending = False
