@@ -1,0 +1,16 @@
+{
+  "name": "afterglow-perf",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "views": "node run.mjs views",
+    "soak": "node run.mjs soak",
+    "app": "node run.mjs app",
+    "backend": "node run.mjs backend",
+    "setup": "playwright install chromium"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
+  }
+}
