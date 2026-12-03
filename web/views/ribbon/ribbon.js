@@ -20,7 +20,8 @@ const SLIDE_STIFFNESS = 450;  // line slide: a little quicker than the default s
 const SLIDE_DAMPING = 26;
 const SLIDE_MS = 600;         // after this the slide spring counts as settled
 const IN_FADE_MS = 140;
-const OUT_FADE_MS = 220;
+const OUT_FADE_MS = 110;      // fades faster than it slides
+const EARLY_MS = 150;
 const OUT_MS = 320;           // an old line is gone this long after it ends
 const FADE_MS = 120;          // reduced motion
 const SPACE = 30;             // word gap at 100 px type
@@ -38,7 +39,7 @@ let W = 0, H = 0, MN = 1, portrait = false, A = 0, baseL = 1;
 function resize() {
   W = window.innerWidth; H = window.innerHeight; MN = Math.min(W, H);
   portrait = H > W;
-  A = (portrait ? 0.04 : 0.05) * H;
+  A = (portrait ? 0.02 : 0.05) * H;
   canvas.width = W; canvas.height = H;
   baseL = buildCurve(H / 2, 1).L;
   for (const l of layouts.values()) l.el.remove();
@@ -89,19 +90,28 @@ function pointAt(c, s, o = P) {
 const mctx = document.createElement("canvas").getContext("2d");
 mctx.font = `800 100px ${FONT}`;
 const advCache = new Map();
-function adv(ch) {
-  let v = advCache.get(ch);
-  if (v === undefined) { v = mctx.measureText(ch).width + 1; advCache.set(ch, v); }
+// Advance of each glyph of a word at 100 px, including the kerning with the next glyph.
+const wAdvCache = new Map();
+function advances(text) {
+  let v = wAdvCache.get(text);
+  if (v) return v;
+  const chars = Array.from(text);
+  const w1 = (s) => mctx.measureText(s).width;
+  v = chars.map((ch, i) => {
+    const next = chars[i + 1];
+    return (next ? w1(ch + next) - w1(next) : w1(ch)) + 2;
+  });
+  wAdvCache.set(text, v);
   return v;
 }
-const wordWidth = (text) => { let s = 0; for (const ch of text) s += adv(ch); return s; };
+const wordWidth = (text) => advances(text).reduce((a, b) => a + b, 0);
 
 // Split words over 1..maxN curves and pick the arrangement with the biggest type.
 function planLine(texts) {
   const m = texts.length;
   const ww = texts.map(wordWidth);
   const tot = ww.reduce((a, b) => a + b, 0) + SPACE * (m - 1);
-  const fsMax = 0.16 * MN;
+  const fsMax = (portrait ? 0.19 : 0.16) * MN;
   const maxN = Math.min(m, portrait ? 4 : 3);
   let best = null;
   for (let n = 1; n <= maxN; n++) {
@@ -148,15 +158,17 @@ function buildLayout(key, rowsSpec, sign, isStatic) {
       const wEl = document.createElement("div");
       wEl.className = "word";
       const word = { text, row, el: wEl, letters: [], sA: cursor, sB: cursor + widths[wi], key: -1, tf: "", ux: 0, uy: 0, t: null };
-      for (const ch of text) {
-        const a = adv(ch) * k;
+      const advs = advances(text);
+      Array.from(text).forEach((ch, ci) => {
+        const a = advs[ci] * k;
+        const own = mctx.measureText(ch).width * k; // the span's own width: centre on it
         const lEl = document.createElement("span");
         lEl.className = isStatic ? "l " + spec.cls : "l";
         lEl.textContent = ch;
         wEl.appendChild(lEl);
-        word.letters.push({ el: lEl, s: cursor + a / 2, base: "", st: 0 });
+        word.letters.push({ el: lEl, s: cursor + own / 2, base: "", st: 0 });
         cursor += a;
-      }
+      });
       cursor += sp;
       const c = pointAt(curve, (word.sA + word.sB) / 2);
       word.ux = Math.sin(c.a); word.uy = -Math.cos(c.a); // "up", off the curve
@@ -189,6 +201,15 @@ function placeLetters(L, off) {
   }
 }
 
+// Distance between curves. Portrait spreads rows so a 3-row line fills the middle ~60% of the height.
+function rowGap(n, fs) {
+  if (n < 2) return fs * 1.5;
+  if (!portrait) return fs * 1.5;
+  const target = Math.min(0.78, 0.2 + 0.13 * n) * H;
+  const g = (target - 2 * A - 1.25 * fs) / (n - 1);
+  return Math.max(1.5 * fs, Math.min(3.2 * fs, g));
+}
+
 function lineLayout(trackId, idx, line) {
   const key = `${trackId}|${idx}|${W}x${H}`;
   let L = layouts.get(key);
@@ -196,7 +217,7 @@ function lineLayout(trackId, idx, line) {
   const timings = wordTimings(line);
   const plan = planLine(timings.map((w) => w.text));
   const n = plan.rows.length;
-  const gap = plan.fs * 1.5;
+  const gap = rowGap(n, plan.fs);
   const mid = portrait ? 0.48 * H : 0.5 * H;
   const rowsSpec = plan.rows.map((ids, r) => ({
     words: ids.map((i) => timings[i].text),
@@ -416,7 +437,10 @@ function frame(now) {
       if (k < 0) continue;
       const line = lines[k];
       if (!line.text.trim()) continue;
-      const e = pos - line.start_ms, x = pos - line.end_ms;
+      // back-to-back lines: the old line starts leaving EARLY_MS before the next one starts
+      const nxt = lines[k + 1];
+      const early = !red && nxt && nxt.text.trim() && nxt.start_ms - line.end_ms < 100 ? EARLY_MS : 0;
+      const e = pos - line.start_ms, x = pos - (line.end_ms - early);
       if (e < 0 || x >= (red ? FADE_MS : OUT_MS)) continue;
       const L = lineLayout(track.id, k, line);
       needed.add(L.key);
