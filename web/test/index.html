@@ -106,7 +106,7 @@
 </section>
 
 <script type="module">
-import { AfterglowClient } from "/shared/afterglow-client.js";
+import { AfterglowClient } from "/shared/client.js";
 
 const $ = (id) => document.getElementById(id);
 const ag = new AfterglowClient({ topics: ["debug"] });
@@ -119,13 +119,13 @@ const fmt = (ms, tenths = true) => {
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-ag.addEventListener("connection", () => {
+ag.on("status", () => {
   $("conn").textContent = ag.connected ? "connected" : "offline";
   $("conn").className = ag.connected ? "ok" : "";
 });
 
-let maxDrift = 0, samples = 0;
-ag.addEventListener("track", () => {
+let maxDrift = 0, samples = 0, statsId;
+ag.on("track", () => {
   const t = ag.track;
   document.title = t ? `${t.title} · Afterglow test` : "Afterglow · test page";
   $("title").textContent = t ? t.title : "Nothing playing";
@@ -141,20 +141,19 @@ ag.addEventListener("track", () => {
     `<div class="sw main"><div style="background:${esc(color)}"></div><span>color ${esc(color)}</span></div>` +
     pal.map((c, i) => `<div class="sw"><div style="background:${esc(c)}"></div><span>palette[${i}] ${esc(c)}</span></div>`).join("");
 });
-ag.addEventListener("track", (e) => {
+ag.on("track", (msg) => {
   // Reset per-track drift stats only when the id actually changes.
-  const id = e.detail.track && e.detail.track.id;
-  if (id !== ag._statsId) { ag._statsId = id; maxDrift = 0; samples = 0; $("log").innerHTML = ""; }
+  const id = msg.track && msg.track.id;
+  if (id !== statsId) { statsId = id; maxDrift = 0; samples = 0; $("log").innerHTML = ""; }
 });
 
-ag.addEventListener("lyrics", () => {
+ag.on("lyrics", () => {
   const l = ag.lyrics;
   $("lyrics").textContent = l ? `${l.status}${l.lines.length ? ` · ${l.lines.length} lines` : ""}` : "–";
 });
-ag.addEventListener("settings", () => { $("offset").textContent = ag.settings.lyrics_offset_ms; });
+ag.on("settings", () => { $("offset").textContent = ag.lyricsOffsetMs; });
 
-ag.addEventListener("debug", (e) => {
-  const d = e.detail;
+ag.on("debug", (d) => {
   $("d-rep").textContent = `${fmt(d.reported_pos_ms)}  (${d.reported_pos_ms} ms)`;
   $("d-age").textContent = `${d.reported_age_ms} ms`;
   $("d-drift").textContent = `${d.drift_ms > 0 ? "+" : ""}${d.drift_ms} ms`;
@@ -170,7 +169,7 @@ ag.addEventListener("debug", (e) => {
   while ($("log").childElementCount > 200) $("log").lastChild.remove();
 });
 
-ag.addEventListener("monitors", () => {
+ag.on("monitors", () => {
   const m = ag.monitors;
   $("allmon").textContent = `· all monitors ${m.all_enabled ? "on" : "off"}`;
   $("mons").innerHTML = m.monitors.map((x) => `<tr>
@@ -190,7 +189,7 @@ ag.addEventListener("monitors", () => {
 
 function frame() {
   const t = ag.track, p = ag.playback;
-  const pos = t ? ag.position() : 0;
+  const pos = t ? ag.positionMs() : 0;
   $("pos").textContent = fmt(pos);
   $("bar").style.width = t && t.duration_ms ? `${(pos / t.duration_ms) * 100}%` : "0";
   $("state").textContent = !t ? "–" : (p && p.playing ? "▶ playing" : "❚❚ paused");
