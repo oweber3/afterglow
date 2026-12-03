@@ -1069,6 +1069,38 @@ def test_a_slow_cover_does_not_hold_up_the_track_change_or_lyrics(tmp_path):
     run(go())
 
 
+def test_a_fast_cover_goes_out_with_the_track_itself(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        engine.reader = SlowArtReader(_png())
+        engine.reader.release.set()  # the usual case: the cover reads at once
+        engine.reader.snap = snap()
+        await engine.poll_media()
+        await settle()
+        tracks = [m["track"] for m in sent if m["type"] == "track"]
+        assert len(tracks) == 1  # one message, no flash of the fallback colors
+        assert tracks[0]["art_url"].startswith("/art/")
+        assert tracks[0]["color"] == engine.track.color
+        assert [m["type"] for m in sent][:3] == ["track", "lyrics", "playback"]
+    run(go())
+
+
+def test_a_slow_cover_is_announced_late_within_the_grace_period(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        engine.reader = SlowArtReader(_png())
+        engine.reader.snap = snap()
+        t0 = time.monotonic()
+        await engine.poll_media()
+        assert time.monotonic() - t0 < 0.45  # announced after ~ART_INLINE_WAIT_S
+        assert sent[0]["type"] == "track" and sent[0]["track"]["art_url"] is None
+        engine.reader.release.set()
+        await until(lambda: engine._art_task.done())
+        tracks = [m["track"] for m in sent if m["type"] == "track"]
+        assert len(tracks) == 2 and tracks[1]["art_url"].startswith("/art/")
+    run(go())
+
+
 def test_a_cover_for_the_previous_song_is_discarded(tmp_path):
     async def go():
         engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
@@ -1127,5 +1159,7 @@ def test_an_unusable_art_cache_does_not_stop_the_engine(tmp_path):
         await engine.poll_media()
         await until(lambda: engine._art_task.done())
         assert engine.track is not None and engine.track.art_url is None  # no cache, no file to serve
-        assert engine.track.color != sent[0]["track"]["color"]  # colors still come from the cover
+        from afterglow.color import FALLBACK_COLOR
+        assert engine.track.color != FALLBACK_COLOR  # colors still come from the cover
+        assert sent[0]["track"]["color"] == engine.track.color
     run(go())
