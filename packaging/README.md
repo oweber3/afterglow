@@ -137,6 +137,15 @@ To try an installer before releasing, run the "Windows build" workflow by hand
 from the Actions tab on any branch, then download its `windows-installer`
 artifact (`gh run download <run id> --name windows-installer`).
 
+## Afterglow Dev (the develop branch, installed)
+
+A second app, **Afterglow Dev**, for trying what is on `develop` day to day without releasing it. It installs next to Afterglow and keeps everything apart: its own install folder, shortcuts and uninstall entry, its settings in `%APPDATA%\Afterglow Dev\config.json` (it starts with the first-time setup), its backend on port 8766 (Afterglow keeps 8765), and its own "Launch at Windows startup" entry. The window shows a "Dev build" tag. Both can run at once, but the global hotkeys belong to whichever started first.
+
+- **Built** by `.github/workflows/dev-build.yml` on every push to `develop`: all tests, then `build.ps1 -Channel dev -Version X.Y.Z-dev.N` (one patch above the latest release, N = the run number, so every build is newer than the last). `packaging/dev-config.mjs` makes its electron-builder config from the normal one.
+- **Published** to the `dev-build` prerelease on GitHub, replacing its files each time: `Afterglow-Dev-Setup.exe`, its `.blockmap` and `dev.yml` (electron-builder names the updater file after the `-dev` in the version). A prerelease is never the latest release, so the site's download buttons and the normal app's updater never see it.
+- **First install:** https://github.com/oweber3/afterglow/releases/download/dev-build/Afterglow-Dev-Setup.exe (Windows SmartScreen warns, as for the normal installer: More info > Run anyway). After that it updates itself like Afterglow does.
+- **Locally:** `.\packaginguild.ps1 -Channel dev -Version 0.2.1-dev.1` (add `-SkipBackend` to reuse the last frozen backend).
+
 ## The Mac app
 
 One command builds `packaging/out/Afterglow-<version>-arm64.dmg` (on an Intel Mac `-x64`) and the app itself, `packaging/out/mac-arm64/Afterglow.app` (Intel: `packaging/out/mac/`):
