@@ -1,0 +1,568 @@
+"""Mock Afterglow server: speaks message format v1 with made-up music.
+
+Same host, port and paths as the real backend (127.0.0.1:8765, /ws, /art/<id>.jpg)
+and it serves the repo's web/ folder at / the same way, so a view is at
+http://127.0.0.1:8765/views/<name>/ and shared modules at /shared/... Stop the
+real backend first (same port). Standalone: does not import the backend.
+
+    python mock/feed.py
+    python mock/feed.py --track 1 --position 20000 --paused --port 8766
+
+Keys (when run in a terminal): space pause/resume, left/right seek -/+10 s,
+n next track, b previous track, q quit.
+Control for tests: POST /mock/control with JSON, GET /mock/state. See mock/README.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import io
+import json
+import math
+import os
+import re
+import sys
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from fastapi import FastAPI, Request, WebSocket
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+ART_NAME = re.compile(r"^[0-9a-f]{12}\.jpg$")
+STATUSES = ("loading", "synced", "plain", "instrumental", "not_found")
+AUDIO_HZ = 30
+BEAT_EVERY_MS = 500
+HEARTBEAT_MS = 2000
+MAX_OFFSET_MS = 10000
+
+# --- made-up tracks, original lyrics ------------------------------------------
+# Each track: instrumental intro (first line starts late), a gap line (""),
+# a fast section (short lines), and a line naming a real city.
+# lines: (start_seconds, text); "" is an instrumental gap. A line ends where the
+# next starts; the last ends at the track's end.
+
+TRACKS: list[dict[str, Any]] = [
+    {
+        "id": "a1c0de000001", "title": "Paper Lanterns", "artist": "The Quiet Engines",
+        "album": "Static Gardens", "duration_ms": 64000, "color": "#8a4fff",
+        "palette": ["#8a4fff", "#4b2a99", "#d9b8ff"],
+        "lines": [
+            (6.0, "Paper lanterns on the water tonight"),
+            (10.5, "Drifting slowly out of reach"),
+            (15.0, "Every little flame a borrowed light"),
+            (19.5, "Whispering along the beach"),
+            (24.0, ""),
+            (27.0, "We left Lisbon on the morning train"),
+            (32.0, "Counting rooftops in the rain"),
+            (36.0, "Hold on hold on the tide is turning"),
+            (37.5, "Run run run we are not done burning"),
+            (39.0, "Light it up and let it go"),
+            (40.2, "Faster than the river flows"),
+            (41.4, "Never slow never slow"),
+            (42.6, "Spark and ember spin and glow"),
+            (43.8, "Dancing in the dark below"),
+            (46.0, "Morning will find us somewhere new"),
+            (51.0, "Wearing the glow of what we knew"),
+            (57.0, "Paper lanterns fading through"),
+        ],
+    },
+    {
+        "id": "a1c0de000002", "title": "Neon Weather", "artist": "Marlow Vance",
+        "album": "Low Orbit", "duration_ms": 70000, "color": "#ff9f1c",
+        "palette": ["#ff9f1c", "#c4470a", "#ffe0a3"],
+        "lines": [
+            (8.0, "Rain on the signs turns the street electric"),
+            (13.0, "Puddles are painting the night in pink"),
+            (18.0, "Nobody's rushing nobody's restless"),
+            (23.0, "We're just two shadows learning to blink"),
+            (28.0, ""),
+            (31.0, "Last night in Tokyo the sky ran slow"),
+            (36.0, "Every crossing hummed a different tune"),
+            (41.0, "Stay for the weather stay for the glow"),
+            (43.0, "Flicker flash and flicker flash"),
+            (44.2, "Taxi lights in a silver splash"),
+            (45.4, "Drip drop sparkle pop"),
+            (46.6, "Turn the corner never stop"),
+            (47.8, "Buzz and hum and spin and spin"),
+            (49.0, "Let the whole bright city in"),
+            (52.0, "Everything's softer when the lights hang low"),
+            (58.0, "Neon weather don't let go"),
+        ],
+    },
+    {
+        "id": "a1c0de000003", "title": "Slow Cartography", "artist": "Ines Calloway",
+        "album": "Fold Lines", "duration_ms": 66000, "color": "#2ec4b6",
+        "palette": ["#2ec4b6", "#0b6e6a", "#bff5ee"],
+        "lines": [
+            (10.0, "I drew a map with a trembling hand"),
+            (15.0, "Rivers where the creases bend"),
+            (20.0, "Every road led back to you"),
+            (25.0, ""),
+            (28.0, "From Chicago wind to desert sand"),
+            (33.0, "I carried every town I planned"),
+            (37.0, "Left right left right on we go"),
+            (38.3, "Over hills and through the snow"),
+            (39.6, "Quick quick step by step"),
+            (40.9, "Count the miles the ones we kept"),
+            (42.2, "Skip and stride and run and roam"),
+            (43.5, "Every road is leading home"),
+            (46.0, "Fold the paper small and keep it near"),
+            (52.0, "The only place on earth is here"),
+            (58.0, "Slow cartography"),
+        ],
+    },
+]
+
+MONITORS = [
+    {"id": "ACR1202-2e552a", "name": "XV275U F5", "primary": True, "x": 0, "y": 0,
+     "width": 2560, "height": 1440, "rotation": 0, "orientation": "landscape", "scale": 1.0,
+     "view": "kinetic", "enabled": True, "active": True},
+    {"id": "GSM5CE4-863495", "name": "LG ULTRAGEAR", "primary": False, "x": -2560, "y": 0,
+     "width": 2560, "height": 1440, "rotation": 0, "orientation": "landscape", "scale": 1.0,
+     "view": "album_art", "enabled": True, "active": True},
+    {"id": "AUS2489-401af5", "name": "VG249Q3A", "primary": False, "x": 2560, "y": 92,
+     "width": 1080, "height": 1920, "rotation": 270, "orientation": "portrait", "scale": 1.0,
+     "view": "bubbles", "enabled": True, "active": True},
+]
+
+
+def build_lines(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = [(int(round(s * 1000)), text) for s, text in spec["lines"]]
+    out = []
+    for i, (start, text) in enumerate(rows):
+        end = rows[i + 1][0] if i + 1 < len(rows) else spec["duration_ms"]
+        out.append({"start_ms": start, "end_ms": end, "text": text})
+    return out
+
+
+def plain_text(spec: dict[str, Any]) -> str:
+    return "\n".join(t for _, t in spec["lines"] if t)
+
+
+_art_cache: dict[str, bytes] = {}
+
+
+def art_jpeg(track_id: str) -> bytes | None:
+    spec = next((t for t in TRACKS if t["id"] == track_id), None)
+    if spec is None:
+        return None
+    if track_id not in _art_cache:
+        buf = io.BytesIO()
+        Image.new("RGB", (600, 600), spec["color"]).save(buf, "JPEG", quality=90)
+        _art_cache[track_id] = buf.getvalue()
+    return _art_cache[track_id]
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+# --- state ---------------------------------------------------------------------
+
+class State:
+    """Shared player state. Mutations mark what changed in `dirty`; flush() sends it."""
+
+    def __init__(self, track: int | None = 0, playing: bool = True,
+                 position_ms: int = 0, offset_ms: int = 0, lyrics_status: str = "auto"):
+        self.track_index = track
+        self.playing = playing
+        self.base_pos = 0
+        self.base_at = now_ms()
+        self.offset_ms = offset_ms
+        self.lyrics_status = lyrics_status  # "auto" or one of STATUSES
+        self.dirty: set[str] = set()
+        self.set_position(position_ms)
+
+    @property
+    def spec(self) -> dict[str, Any] | None:
+        return None if self.track_index is None else TRACKS[self.track_index]
+
+    @property
+    def is_playing(self) -> bool:
+        return self.playing and self.spec is not None
+
+    def position(self) -> int:
+        spec = self.spec
+        if spec is None:
+            return 0
+        pos = self.base_pos + (now_ms() - self.base_at) if self.playing else self.base_pos
+        return max(0, min(pos, spec["duration_ms"]))
+
+    def set_position(self, ms: int) -> None:
+        spec = self.spec
+        top = spec["duration_ms"] if spec else 0
+        self.base_pos = max(0, min(int(ms), top))
+        self.base_at = now_ms()
+        self.dirty.add("playback")
+
+    def set_playing(self, playing: bool) -> None:
+        self.base_pos = self.position()
+        self.base_at = now_ms()
+        self.playing = playing
+        self.dirty.add("playback")
+
+    def set_track(self, index: int | None) -> None:
+        self.track_index = index
+        self.lyrics_status = "auto"
+        self.base_pos, self.base_at = 0, now_ms()
+        self.dirty |= {"track", "playback"}
+
+    def step_track(self, delta: int) -> None:
+        cur = self.track_index if self.track_index is not None else 0
+        self.set_track((cur + delta) % len(TRACKS))
+        self.playing = True
+
+    def set_lyrics_status(self, status: str) -> None:
+        self.lyrics_status = status
+        self.dirty.add("lyrics")
+
+    def set_offset(self, ms: int) -> None:
+        self.offset_ms = max(-MAX_OFFSET_MS, min(MAX_OFFSET_MS, int(ms)))
+        self.dirty.add("settings")
+
+    def advance_if_ended(self) -> None:
+        spec = self.spec
+        if spec and self.playing and self.position() >= spec["duration_ms"]:
+            self.step_track(1)
+
+    # -- message builders (format v1) --
+    def track_msg(self) -> dict[str, Any]:
+        s = self.spec
+        if s is None:
+            return {"v": 1, "type": "track", "track": None}
+        return {"v": 1, "type": "track", "track": {
+            "id": s["id"], "title": s["title"], "artist": s["artist"], "album": s["album"],
+            "duration_ms": s["duration_ms"], "art_url": f"/art/{s['id']}.jpg",
+            "color": s["color"], "palette": list(s["palette"]), "source_app": "Mock Feed"}}
+
+    def effective_status(self) -> str:
+        if self.spec is None:
+            return "not_found"
+        return "synced" if self.lyrics_status == "auto" else self.lyrics_status
+
+    def lyrics_msg(self) -> dict[str, Any]:
+        s = self.spec
+        status = self.effective_status()
+        lines = build_lines(s) if s and status == "synced" else []
+        plain = plain_text(s) if s and status == "plain" else None
+        return {"v": 1, "type": "lyrics", "track_id": s["id"] if s else None,
+                "status": status, "lines": lines, "plain": plain}
+
+    def playback_msg(self) -> dict[str, Any]:
+        s = self.spec
+        return {"v": 1, "type": "playback", "track_id": s["id"] if s else None,
+                "playing": self.is_playing, "position_ms": self.position(),
+                "sampled_at_ms": now_ms()}
+
+    def settings_msg(self) -> dict[str, Any]:
+        return {"v": 1, "type": "settings", "lyrics_offset_ms": self.offset_ms}
+
+    def monitors_msg(self) -> dict[str, Any]:
+        return {"v": 1, "type": "monitors", "all_enabled": True,
+                "monitors": [dict(m) for m in MONITORS]}
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        """What every client gets on connect, in the order the README promises."""
+        return [self.track_msg(), self.lyrics_msg(), self.playback_msg(),
+                self.settings_msg(), self.monitors_msg()]
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "track": self.track_index, "position_ms": self.position(),
+            "playing": self.is_playing, "lyrics_status": self.lyrics_status,
+            "lyrics_offset_ms": self.offset_ms,
+            "tracks": [{"index": i, "id": t["id"], "title": t["title"],
+                        "duration_ms": t["duration_ms"]} for i, t in enumerate(TRACKS)],
+        }
+
+
+class Hub:
+    def __init__(self, state: State):
+        self.state = state
+        self.clients: set[WebSocket] = set()
+        self._lock = asyncio.Lock()
+        self._beat_n = -1
+        self._last_beat_at = 0.0
+
+    async def send_all(self, msgs: list[dict[str, Any]]) -> None:
+        if not self.clients or not msgs:
+            return
+        texts = [json.dumps(m, separators=(",", ":")) for m in msgs]
+        for ws in list(self.clients):
+            try:
+                for t in texts:
+                    await ws.send_text(t)
+            except Exception:
+                self.clients.discard(ws)
+
+    async def flush(self) -> None:
+        """Send whatever changed since the last flush."""
+        async with self._lock:
+            st = self.state
+            dirty, st.dirty = st.dirty, set()
+            msgs: list[dict[str, Any]] = []
+            if "track" in dirty:
+                msgs += [st.track_msg(), st.lyrics_msg()]
+            elif "lyrics" in dirty:
+                msgs.append(st.lyrics_msg())
+            if "playback" in dirty or "track" in dirty:
+                msgs.append(st.playback_msg())
+            if "settings" in dirty:
+                msgs.append(st.settings_msg())
+            await self.send_all(msgs)
+
+    def audio_msg(self, elapsed_ms: float) -> dict[str, Any]:
+        """Fake loopback: silent when paused; otherwise a pulse on every beat."""
+        if not self.state.is_playing:
+            return {"v": 1, "type": "audio", "level": 0.0, "beat": False}
+        n = int(elapsed_ms // BEAT_EVERY_MS)
+        beat = n != self._beat_n
+        if beat:
+            self._beat_n = n
+            self._last_beat_at = elapsed_ms
+        since = elapsed_ms - self._last_beat_at
+        level = 0.25 + 0.12 * math.sin(elapsed_ms / 700.0) + 0.55 * math.exp(-since / 140.0)
+        return {"v": 1, "type": "audio", "level": round(max(0.0, min(1.0, level)), 3), "beat": beat}
+
+    async def run(self) -> None:
+        t0 = time.monotonic()
+        tick = 0
+        last_hb = 0.0
+        while True:
+            tick += 1
+            delay = t0 + tick / AUDIO_HZ - time.monotonic()
+            await asyncio.sleep(max(0.0, delay))
+            st = self.state
+            st.advance_if_ended()
+            elapsed = (time.monotonic() - t0) * 1000
+            if elapsed - last_hb >= HEARTBEAT_MS:
+                last_hb = elapsed
+                st.dirty.add("playback")
+            await self.flush()
+            await self.send_all([self.audio_msg(elapsed)])
+
+
+# --- app -------------------------------------------------------------------------
+
+def parse_control(body: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """Validate a /mock/control body. Returns (changes, error)."""
+    if not isinstance(body, dict):
+        return None, "body must be a JSON object"
+    out: dict[str, Any] = {}
+    if "track" in body:
+        t = body["track"]
+        if t is not None and (isinstance(t, bool) or not isinstance(t, int) or not 0 <= t < len(TRACKS)):
+            return None, f"track must be null or an integer 0..{len(TRACKS) - 1}"
+        out["track"] = t
+    for key in ("position_ms", "lyrics_offset_ms"):
+        if key in body:
+            v = body[key]
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                return None, f"{key} must be a number"
+            out[key] = int(v)
+    if "playing" in body:
+        if not isinstance(body["playing"], bool):
+            return None, "playing must be true or false"
+        out["playing"] = body["playing"]
+    if "lyrics_status" in body:
+        if body["lyrics_status"] not in STATUSES + ("auto",):
+            return None, "lyrics_status must be one of " + ", ".join(STATUSES + ("auto",))
+        out["lyrics_status"] = body["lyrics_status"]
+    return out, None
+
+
+def create_app(state: State) -> FastAPI:
+    hub = Hub(state)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        task = asyncio.create_task(hub.run())
+        yield
+        task.cancel()
+
+    app = FastAPI(title="Afterglow mock", docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=lifespan)
+
+    @app.get("/")
+    async def root() -> RedirectResponse:
+        return RedirectResponse("/test/")
+
+    @app.get("/art/{name}")
+    async def art(name: str) -> Response:
+        data = art_jpeg(name[:-4]) if ART_NAME.match(name) else None
+        if data is None:
+            return Response(status_code=404)
+        return Response(data, media_type="image/jpeg",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    @app.get("/mock/state")
+    async def get_state() -> dict[str, Any]:
+        return state.as_json()
+
+    @app.post("/mock/control")
+    async def control(request: Request) -> JSONResponse:
+        try:
+            body = await request.json()
+        except ValueError:
+            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+        changes, error = parse_control(body)
+        if error:
+            return JSONResponse({"error": error}, status_code=400)
+        assert changes is not None
+        if "track" in changes:
+            state.set_track(changes["track"])
+            state.playing = changes.get("playing", state.playing)
+        if "lyrics_status" in changes:
+            state.set_lyrics_status(changes["lyrics_status"])
+        if "playing" in changes:
+            state.set_playing(changes["playing"])
+        if "position_ms" in changes:
+            state.set_position(changes["position_ms"])
+        if "lyrics_offset_ms" in changes:
+            state.set_offset(changes["lyrics_offset_ms"])
+        await hub.flush()  # messages are out before the reply
+        return JSONResponse(state.as_json())
+
+    @app.websocket("/ws")
+    async def ws_endpoint(ws: WebSocket) -> None:
+        await ws.accept()
+        for msg in state.snapshot():
+            await ws.send_text(json.dumps(msg, separators=(",", ":")))
+        hub.clients.add(ws)
+        try:
+            while True:
+                event = await ws.receive()
+                if event["type"] == "websocket.disconnect":
+                    break
+                await handle_client_message(state, event.get("text"))
+        except Exception:
+            pass
+        finally:
+            hub.clients.discard(ws)
+
+    # Same as the real server: the web/ folder at "/", registered last so the
+    # routes above win.
+    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    return app
+
+
+async def handle_client_message(state: State, raw: str | None) -> None:
+    """set_offset changes the shared offset; subscribe and unknown types are ignored."""
+    try:
+        msg = json.loads(raw or "")
+        kind = msg.get("type")
+    except (ValueError, AttributeError):
+        return
+    if kind == "set_offset":
+        try:
+            state.set_offset(int(msg["lyrics_offset_ms"]))
+        except (KeyError, TypeError, ValueError):
+            return
+
+
+# --- keyboard (terminal only) --------------------------------------------------------
+
+def handle_key(state: State, key: str) -> bool:
+    """key is one of: space left right n b q. Returns False to quit."""
+    if key == "q":
+        return False
+    if key == "space":
+        state.set_playing(not state.playing)
+    elif key == "left":
+        state.set_position(state.position() - 10000)
+    elif key == "right":
+        state.set_position(state.position() + 10000)
+    elif key == "n":
+        state.step_track(1)
+    elif key == "b":
+        state.step_track(-1)
+    return True
+
+
+def key_thread(state: State, server: uvicorn.Server) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            names = {"K": "left", "M": "right"}
+            while True:
+                ch = msvcrt.getwch()
+                if ch in ("\x00", "\xe0"):
+                    key = names.get(msvcrt.getwch(), "")
+                elif ch == " ":
+                    key = "space"
+                elif ch == "\x03":
+                    key = "q"
+                else:
+                    key = ch.lower()
+                if not handle_key(state, key):
+                    server.should_exit = True
+                    return
+        else:
+            import termios
+            import tty
+            fd = sys.stdin.fileno()
+            old = termios.tcgetattr(fd)
+            try:
+                tty.setcbreak(fd)
+                while True:
+                    ch = sys.stdin.read(1)
+                    if ch == "\x1b":
+                        seq = sys.stdin.read(2)
+                        key = {"[D": "left", "[C": "right"}.get(seq, "")
+                    elif ch == " ":
+                        key = "space"
+                    else:
+                        key = ch.lower()
+                    if not handle_key(state, key):
+                        server.should_exit = True
+                        return
+            finally:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    except Exception:
+        return  # no usable terminal: the keys just don't work, the server keeps going
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--track", default="0", help=f"starting track 0..{len(TRACKS) - 1}, or 'none' for nothing playing")
+    ap.add_argument("--position", "--seek", dest="position", type=int, default=0, help="starting position, ms")
+    ap.add_argument("--paused", action="store_true", help="start paused")
+    ap.add_argument("--lyrics-status", default="auto", choices=("auto",) + STATUSES,
+                    help="force the lyrics status (default: synced)")
+    ap.add_argument("--offset", type=int, default=0, help="lyrics_offset_ms")
+    a = ap.parse_args()
+
+    if a.track.lower() in ("none", "null"):
+        track = None
+    else:
+        try:
+            track = int(a.track)
+        except ValueError:
+            ap.error("--track must be an integer or 'none'")
+        if not 0 <= track < len(TRACKS):
+            ap.error(f"--track must be 0..{len(TRACKS) - 1}")
+
+    state = State(track, not a.paused, a.position, a.offset, a.lyrics_status)
+    server = uvicorn.Server(uvicorn.Config(create_app(state), host=a.host, port=a.port, log_level="warning"))
+
+    interactive = bool(sys.stdin) and sys.stdin.isatty()
+    if interactive:
+        threading.Thread(target=key_thread, args=(state, server), daemon=True).start()
+    print(f"Mock feed on ws://{a.host}:{a.port}/ws  (web at http://{a.host}:{a.port}/)", flush=True)
+    if interactive:
+        print("keys: space pause | left/right seek 10s | n next | b previous | q quit", flush=True)
+    server.run()
+
+
+if __name__ == "__main__":
+    main()
