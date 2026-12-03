@@ -4,14 +4,19 @@
 #   2. version    semantic-release (dry run) reads the commit messages since the
 #                 last v* tag: fix/perf -> 0.0.x, feat -> 0.x.0. No releasable
 #                 commits: nothing else runs.
-#   3. build      the Windows installer and the Mac .dmg, stamped with that version
-#   4. publish    only once both builds exist: semantic-release tags the commit,
-#                 writes the notes and creates the GitHub release with both files,
-#                 named Afterglow-Setup.exe and Afterglow-Mac.dmg (the site links
-#                 to those names), plus latest.yml and Afterglow-Setup.exe.blockmap
+#   3. build      the Windows installer, the Apple Silicon .dmg and the Intel
+#                 .dmg, stamped with that version
+#   4. publish    once the Windows and Apple Silicon builds exist: semantic-release
+#                 tags the commit, writes the notes and creates the GitHub release,
+#                 with Afterglow-Setup.exe, Afterglow-Mac.dmg (Apple Silicon) and
+#                 Afterglow-Mac-Intel.dmg (the site links to those names), plus
+#                 latest.yml and Afterglow-Setup.exe.blockmap
 #                 for the Windows app's updater (electron-updater reads latest.yml
 #                 from the latest release; packaging/updater-files.mjs renames the
 #                 files and checks latest.yml against the installer)
+#
+# The Intel build is extra: if it fails, the release still publishes without
+# Afterglow-Mac-Intel.dmg, and the run shows the failed build-mac-intel job.
 #
 # Nothing is committed back: the version lives in the tag; the builds stamp it
 # into electron/package.json on GitHub's machine only.
@@ -139,8 +144,42 @@ jobs:
           path: packaging/out/Afterglow-${{ needs.version.outputs.version }}-arm64.dmg
           if-no-files-found: error
 
+  build-mac-intel:
+    # The same build on an Intel Mac (build.sh builds for the CPU it runs on:
+    # Afterglow-<version>-x64.dmg). macos-15-intel is GitHub's x86_64 macOS
+    # image that replaced macos-13 (retired December 2025); GitHub says it is
+    # the last Intel image, supported until about August 2027.
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Stamp the version
+        working-directory: electron
+        run: npm version "${{ needs.version.outputs.version }}" --no-git-tag-version --allow-same-version
+      - name: Build environment
+        run: python -m venv packaging/.venv-build
+      - name: Build the app
+        run: ./packaging/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-intel
+          path: packaging/out/Afterglow-${{ needs.version.outputs.version }}-x64.dmg
+          if-no-files-found: error
+
   publish:
-    needs: [version, build-windows, build-mac]
+    needs: [version, build-windows, build-mac, build-mac-intel]
+    # Waits for the Intel build but does not depend on it succeeding.
+    if: >-
+      ${{ !cancelled() && needs.version.outputs.version != ''
+      && needs.build-windows.result == 'success' && needs.build-mac.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -160,12 +199,17 @@ jobs:
           merge-multiple: true
       - name: Files to publish
         # The site's download buttons link to releases/latest/download/<name>,
-        # so every release carries the same two names, without the version.
+        # so every release carries the same names, without the version.
         # updater-files.mjs renames the .exe and its .blockmap and points
         # latest.yml at Afterglow-Setup.exe, then checks name, size and SHA-512.
         run: |
           node packaging/updater-files.mjs release-files "$VERSION"
           mv "release-files/Afterglow-$VERSION-arm64.dmg" release-files/Afterglow-Mac.dmg
+          if [ -f "release-files/Afterglow-$VERSION-x64.dmg" ]; then
+            mv "release-files/Afterglow-$VERSION-x64.dmg" release-files/Afterglow-Mac-Intel.dmg
+          else
+            echo "::warning::No Intel Mac build: this release has no Afterglow-Mac-Intel.dmg."
+          fi
           ls -l release-files
         env:
           VERSION: ${{ needs.version.outputs.version }}
