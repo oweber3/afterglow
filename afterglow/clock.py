@@ -91,13 +91,16 @@ RATE_STEP = 0.01  # rates are rounded to this, so small error changes don't re-p
 LEGACY_PUSH_MS = 10
 # No backward correction this long after a track starts.
 START_NO_BACK_MS = 5000
-# In a track's first START_GUARD_MS (whole-second players) no single report
-# moves the clock; a change needs two agreeing reports at least START_SEEK_MS
-# off (unmistakably a seek). Anything smaller is ignored until the guard
+# In a track's first START_GUARD_MS (whole-second players) a change needs two
+# agreeing reports at least START_SEEK_MS off (unmistakably a seek), or one
+# START_LONE_SEEK_MS off. Anything smaller is ignored until the guard
 # ends, then handled as usual (slewed). Live, Apple Music sent reports ~0.6-0.9 s
 # off in the first seconds of a track that were not seeks.
 START_GUARD_MS = 5000
 START_SEEK_MS = 2000
+# ...except a single report this far off (a real seek, e.g. from our own
+# controls; the old track's timeline is filtered out separately).
+START_LONE_SEEK_MS = 10_000
 # At a track start the position is this far along at the first "0 s"
 # report's timestamp (measured 10-78 ms from the reports that follow; the
 # audio loopback agrees to within ~40 ms).
@@ -555,7 +558,7 @@ class PositionClock:
         # seconds only two agreeing reports count (see START_GUARD_MS).
         self._pending = (self._pending + [win])[-2:]
         pair_agrees = len(self._pending) == 2 and _gap(*self._pending) <= self.tolerance_ms
-        lone_jump = gap >= JUMP_MS and not pair_agrees and not early
+        lone_jump = gap >= (START_LONE_SEEK_MS if early else JUMP_MS) and not pair_agrees
         if not (pair_agrees or lone_jump):
             return
         if early and pair_agrees and gap < START_SEEK_MS:
