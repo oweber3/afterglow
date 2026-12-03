@@ -5,10 +5,12 @@ import { loadIconData, iconFor } from "../../shared/icons.js";
 import { spring } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
 import { textScale, accentFor } from "../../shared/prefs.js";
+import { mountControlBar } from "../../shared/controlbar.js";
 
 autoHideCursor();
 
 const ag = new AfterglowClient();
+mountControlBar(ag);
 loadIconData().catch(() => {}); // icons are optional
 
 const params = new URLSearchParams(location.search);
