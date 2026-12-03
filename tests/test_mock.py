@@ -607,3 +607,8 @@ def test_disconnect_drops_clients_and_refuses_new_ones_for_a_while(mock):
     time.sleep(1.0)
     with connect(f"ws://127.0.0.1:{mock}/ws") as ws:  # back
         assert recv(ws)["type"] == "track"
+
+
+def test_health_identifies_the_mock_as_afterglow(mock):
+    r = httpx.get(f"http://127.0.0.1:{mock}/health")
+    assert r.status_code == 200 and r.json() == {"app": "afterglow", "mock": True}
