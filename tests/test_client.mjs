@@ -215,3 +215,104 @@ test("connection event keeps its {connected} shape and backendStatus starts null
   assert.deepEqual(back, []);
   ag.close();
 });
+
+// ---- position guard ----
+const pb = (ws, o) => ws.recv({ v: 1, type: "playback", track_id: "a", playing: true, position_ms: 10000, sampled_at_ms: 0, ...o });
+const guarded = (opts) => {
+  const r = make(opts);
+  r.ws.recv({ v: 1, type: "track", track: { id: "a", duration_ms: 300000 } });
+  return r;
+};
+
+test("guard: small backward jitter held, released when caught up", () => {
+  const { ag, ws } = guarded();
+  pb(ws, {});
+  assert.equal(ag.livePositionMs(1000), 11000);
+  pb(ws, { position_ms: 10700, sampled_at_ms: 1000 }); // raw 10700, 300 behind
+  assert.equal(ag.livePositionMs(1000), 11000);
+  assert.equal(ag.guardStats.holds, 1);
+  assert.equal(ag.guardStats.lastHoldMs, 300);
+  assert.equal(ag.livePositionMs(1200), 11000);
+  assert.equal(ag.livePositionMs(1400), 11100);
+  assert.equal(ag.positionMs(1000), 10700); // raw stays raw
+});
+
+test("guard: big backward jump followed at once", () => {
+  const { ag, ws } = guarded();
+  pb(ws, {});
+  ag.livePositionMs(1000);
+  pb(ws, { position_ms: 6000, sampled_at_ms: 1000 });
+  assert.equal(ag.livePositionMs(1000), 6000);
+});
+
+test("guard: reason seek follows small backward at once", () => {
+  const { ag, ws } = guarded();
+  pb(ws, { reason: "tick" });
+  ag.livePositionMs(1000);
+  pb(ws, { position_ms: 10700, sampled_at_ms: 1000, reason: "seek" });
+  assert.equal(ag.livePositionMs(1000), 10700);
+});
+
+test("guard: with reason field present, a 5s drop without seek is held", () => {
+  const { ag, ws } = guarded();
+  pb(ws, { reason: "tick" });
+  ag.livePositionMs(1000);
+  pb(ws, { position_ms: 6000, sampled_at_ms: 1000, reason: "tick" });
+  assert.equal(ag.livePositionMs(1000), 11000);
+});
+
+test("guard: repeat restart near 0 followed", () => {
+  const { ag, ws } = guarded();
+  pb(ws, { reason: "tick", position_ms: 200000 });
+  ag.livePositionMs(0);
+  pb(ws, { position_ms: 300, sampled_at_ms: 100, reason: "tick" });
+  assert.equal(ag.livePositionMs(100), 300);
+});
+
+test("guard: track change resets", () => {
+  const { ag, ws } = guarded();
+  pb(ws, {});
+  ag.livePositionMs(1000);
+  ws.recv({ v: 1, type: "track", track: { id: "b", duration_ms: 300000 } });
+  pb(ws, { track_id: "b", position_ms: 10200, sampled_at_ms: 1000 });
+  assert.equal(ag.livePositionMs(1000), 10200);
+});
+
+test("guard: offset change resets", () => {
+  const { ag, ws } = guarded();
+  pb(ws, {});
+  assert.equal(ag.livePositionMs(1000), 11000);
+  ws.recv({ v: 1, type: "settings", lyrics_offset_ms: -500 });
+  assert.equal(ag.livePositionMs(1000), 10500);
+  ag.setOffset(-100);
+  assert.equal(ag.livePositionMs(1000), 10900);
+});
+
+test("guard: hold never exceeds 2500 ms", () => {
+  const { ag, ws } = guarded();
+  pb(ws, { reason: "tick" });
+  ag.livePositionMs(0);                       // high 10000
+  pb(ws, { position_ms: 9000, sampled_at_ms: 0, playing: false, reason: "tick" });
+  pb(ws, { position_ms: 9000, sampled_at_ms: 0, reason: "tick" }); // playing again, raw 9000+now
+  assert.equal(ag.livePositionMs(0), 10000);  // behind 1000: hold starts at 0
+  pb(ws, { position_ms: 5000, sampled_at_ms: 0, reason: "tick" }); // keeps being behind
+  assert.equal(ag.livePositionMs(2500), 10000);
+  assert.equal(ag.livePositionMs(2501), 7501); // accepted
+});
+
+test("guard: paused backward change is a seek", () => {
+  const { ag, ws } = guarded();
+  pb(ws, { reason: "tick" });
+  ag.livePositionMs(1000);
+  pb(ws, { playing: false, position_ms: 10500, sampled_at_ms: 1000, reason: "pause" });
+  assert.equal(ag.livePositionMs(1000), 10500);
+});
+
+test("guard: off returns raw positions", () => {
+  const { ag, ws } = guarded({ guardPosition: false });
+  pb(ws, {});
+  assert.equal(ag.livePositionMs(1000), 11000);
+  pb(ws, { position_ms: 10700, sampled_at_ms: 1000 });
+  assert.equal(ag.livePositionMs(1000), 10700);
+  assert.equal(ag.guardStats.holds, 0);
+});
