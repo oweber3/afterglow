@@ -96,6 +96,8 @@ test("playerName", () => {
   assert.equal(playerName("C:\\Program Files\\Foo\\foobar2000.exe"), "foobar2000");
   assert.equal(playerName(null), null);
   assert.ok(isAppleMusic(APPLE) && !isAppleMusic("Spotify.exe"));
+  assert.ok(isAppleMusic("com.apple.Music"));  // macOS
+  assert.ok(!isAppleMusic("com.apple.Safari"));
 });
 
 test("button label, screens hint, close note, track line, art url", () => {

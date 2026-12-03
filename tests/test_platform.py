@@ -1,7 +1,7 @@
 """The platform boundary (afterglow/platform/): Windows results unchanged, the
 shims at the old import paths, and a backend that starts where there is no
-media reader (macOS today: the stubs raise NotImplementedError).
-No Mac code is run: the "other platform" checks fake sys.platform."""
+media reader or whose packages are missing (the fallbacks). The macOS
+implementation itself is tested in tests/test_platform_macos.py."""
 
 from __future__ import annotations
 
@@ -125,18 +125,32 @@ def test_implementation_is_chosen_by_sys_platform():
     assert plat.implementation_name("linux") == "macos"  # stubs -> fallbacks
 
 
-@pytest.mark.parametrize("fn,args", [
-    (macos.create_media_reader, ()), (macos.apple_music_installed, ()), (macos.detect_monitors, ()),
-    (macos.enable_dpi_awareness, ()), (macos.create_audio_source, ()), (macos.stdin_read_pending, ()),
-    (macos.cache_dir, ("lyrics",)),
-])
-def test_macos_stubs_raise_with_a_pointer_to_the_plan(fn, args):
+def test_macos_audio_capture_is_not_written_yet():
     with pytest.raises(NotImplementedError, match=r"docs/mac-port\.md"):
-        fn(*args)
+        macos.create_audio_source()
 
 
-def test_the_fallbacks_when_the_platform_has_no_implementation(monkeypatch, tmp_path):
-    monkeypatch.setattr(sys, "platform", "darwin")
+class _Unwritten:
+    """A platform implementation with nothing written (what Linux gets in effect)."""
+
+    def __getattr__(self, name):
+        def stub(*args):
+            raise NotImplementedError(f"{name}: not written")
+        return stub
+
+
+class _NoPackages:
+    """A platform implementation whose packages aren't installed (PyObjC missing)."""
+
+    def __getattr__(self, name):
+        def stub(*args):
+            raise ImportError("No module named 'AppKit'")
+        return stub
+
+
+@pytest.mark.parametrize("impl", [_Unwritten(), _NoPackages()])
+def test_the_fallbacks_when_the_platform_has_no_implementation(monkeypatch, tmp_path, impl):
+    monkeypatch.setattr(plat, "_impl", lambda: impl)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert isinstance(plat.create_media_reader(), NullMediaReader)
     assert plat.apple_music_installed() is None
@@ -151,10 +165,13 @@ _NO_WINRT = textwrap.dedent('''
     import asyncio, importlib.abc, sys, tempfile
     from pathlib import Path
 
+    # winrt, and PyObjC too (so on a real Mac this is the "packages missing" fallback).
+    BLOCKED = ("winrt", "objc", "AppKit", "Foundation", "Quartz", "CoreFoundation")
+
     class Block(importlib.abc.MetaPathFinder):
         def find_spec(self, name, path=None, target=None):
-            if name == "winrt" or name.startswith("winrt."):
-                raise ImportError("winrt blocked for this test")
+            if name.split(".")[0] in BLOCKED:
+                raise ImportError(f"{name} blocked for this test")
 
     sys.meta_path.insert(0, Block())
     import afterglow.engine, afterglow.server, afterglow.__main__  # noqa: F401
@@ -194,3 +211,22 @@ def test_engine_imports_and_runs_with_winrt_unavailable():
     out = subprocess.run([sys.executable, "-c", _NO_WINRT], cwd=ROOT, capture_output=True, text=True,
                          timeout=120)
     assert out.returncode == 0 and out.stdout.strip().endswith("ok"), out.stderr[-2000:]
+
+
+def test_audio_stream_says_unavailable_where_the_platform_cannot_capture(monkeypatch):
+    """The server then reports audio "unavailable" instead of streaming silence."""
+    from afterglow.platform.base import AudioUnavailable
+    from afterglow.server import AudioUnavailable as ServerAudioUnavailable
+
+    monkeypatch.setattr(plat, "_impl", lambda: _Unwritten())
+
+    async def first():
+        gen = audio.audio_stream()
+        try:
+            return await gen.__anext__()
+        finally:
+            await gen.aclose()
+
+    with pytest.raises(AudioUnavailable):
+        asyncio.run(first())
+    assert ServerAudioUnavailable is AudioUnavailable

@@ -2,10 +2,12 @@
 
 The rest of afterglow/ imports this package instead of Windows-only modules.
 `sys.platform` picks the implementation: afterglow/platform/windows/ on Windows
-(the original code, moved), afterglow/platform/macos/ on macOS (stubs for now:
-docs/mac-port.md). Any platform whose implementation raises NotImplementedError
-(macOS today, Linux always) gets the harmless fallbacks below, so the backend
-still starts: nothing playing, no audio, no monitors.
+(the original code, moved), afterglow/platform/macos/ on macOS (Apple Music
+through AppleScript, CoreGraphics monitors: docs/mac-port.md). Anything an
+implementation hasn't got (NotImplementedError: macOS audio capture; Linux
+gets the macOS module, whose PyObjC imports fail) or can't import (ImportError)
+gets the harmless fallbacks below, so the backend still starts: nothing
+playing, no audio, no monitors.
 
 Importing this package loads nothing platform-specific; each call imports what
 it needs. The shared types (MediaSnapshot, the MediaReader protocol) are in
@@ -59,6 +61,12 @@ def _call(name: str, fallback: Any, *args: Any) -> Any:
         if name not in _warned:
             _warned.add(name)
             log.info("platform: %s (using the fallback)", e)
+        return fallback() if callable(fallback) else fallback
+    except ImportError as e:  # e.g. PyObjC not installed on a Mac
+        if name not in _warned:
+            _warned.add(name)
+            log.warning("platform: %s needs a package that isn't installed (%s); using the fallback. "
+                        "Install requirements.txt again.", name, e)
         return fallback() if callable(fallback) else fallback
 
 

@@ -6,7 +6,8 @@ export { viewLabel };
 
 const MOCK_SOURCE = "Mock Feed";
 
-export const isAppleMusic = (id) => /applemusic/i.test(String(id || ""));
+// Windows: "AppleInc.AppleMusicWin_...!App"; macOS: the Music app's bundle id "com.apple.Music".
+export const isAppleMusic = (id) => /applemusic|^com\.apple\.music$/i.test(String(id || ""));
 
 // A player's app id (as Windows reports it) in plain words.
 // "Spotify.exe" -> "Spotify", "MSEdge" -> "Microsoft Edge", ...

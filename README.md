@@ -339,8 +339,9 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 ```
 
 - `playing` (added): the followed track is playing (`false` when paused or nothing is playing).
-- `apple_music_open` (added): Apple Music has a Windows media session right now (it is open with a song loaded, playing or paused). The backend always follows Apple Music's session when there is one, so `false` with a track means another player is being followed. `null` until the first read.
-- `apple_music_installed` (added): Apple Music for Windows is installed for this user, judged by its package data folder under `%LOCALAPPDATA%\Packages` (read-only, no admin rights or account; checked once a minute). `null` when it can't tell. Best effort: a leftover folder can make it say `true`.
+- `apple_music_open` (added): Apple Music has a Windows media session right now (it is open with a song loaded, playing or paused). The backend always follows Apple Music's session when there is one, so `false` with a track means another player is being followed. `null` until the first read. On a Mac: the Music app is running (with or without a song); only Music is followed there.
+- `apple_music_installed` (added): Apple Music for Windows is installed for this user, judged by its package data folder under `%LOCALAPPDATA%\Packages` (read-only, no admin rights or account; checked once a minute). `null` when it can't tell. Best effort: a leftover folder can make it say `true`. On a Mac: the Music app is present.
+- On a Mac `source_app` is the Music app's bundle id, `"com.apple.Music"`.
 
 - `source_app`, `track_title`, `track_artist`: `null` when nothing is playing.
 - `lyrics_status`: as in `lyrics`.
@@ -479,7 +480,7 @@ docs/mac-port.md      what a Mac port needs and what is done
 
 ## Mac
 
-Not supported yet. The backend now reaches Windows only through `afterglow/platform/`, so the Mac parts (reading Apple Music, monitors, audio, Electron details) have a defined place to go. What works, what doesn't and the plan are in [docs/mac-port.md](docs/mac-port.md).
+In progress. The backend runs on a Mac: it reads and controls Apple Music (the Music app) through AppleScript and detects monitors through CoreGraphics (`afterglow/platform/macos/`). There is no system audio capture yet, so the glow doesn't react to the beat, and the desktop app's window behaviour hasn't been adapted. Start the backend with `./run.sh` (creates `.venv` on first run). The first time it reads Music, macOS asks whether the app running it (Terminal, or Electron) may control Music: allow it. What works, what doesn't and the plan are in [docs/mac-port.md](docs/mac-port.md).
 
 ## Roadmap
 
@@ -492,4 +493,4 @@ Not supported yet. The backend now reaches Windows only through `afterglow/platf
 7. ✅ Glow overlay (orbit and pulse, presets in the settings window)
 8. ✅ Home window, Start/Stop full screen, settings window, text size, accent colour and glow presets
 9. ✅ Windows installer (`packaging\build.ps1`)
-10. Mac port: platform boundary done, Mac code and Electron changes still to do (see [docs/mac-port.md](docs/mac-port.md))
+10. Mac port: platform boundary and the Mac backend (Apple Music reader, monitors) done; audio capture and Electron changes still to do (see [docs/mac-port.md](docs/mac-port.md))

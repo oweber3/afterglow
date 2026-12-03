@@ -1,0 +1,275 @@
+"""The macOS platform code (afterglow/platform/macos/). Most tests are pure and
+run anywhere: the reader against a fake script runner, the descriptor
+conversion against fake descriptors, the monitor maths. The tests marked
+`mac_only` touch the real system (PyObjC) but never launch or control Music.
+Song data is made up."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+from afterglow.platform import macos
+from afterglow.platform.base import MediaReader as ReaderProtocol
+from afterglow.platform.macos import applescript as A
+from afterglow.platform.macos import media as M
+from afterglow.platform.macos import monitors as MON
+
+mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS (PyObjC)")
+
+
+# -- descriptor conversion -----------------------------------------------------
+class FakeDesc:
+    def __init__(self, kind: str, value=None, items=(), type_code: str | None = None):
+        self.kind, self.value, self.items, self.type_code = kind, value, list(items), type_code
+
+    def descriptorType(self):
+        return A.fourcc(self.kind)
+
+    def numberOfItems(self):
+        return len(self.items)
+
+    def descriptorAtIndex_(self, i):
+        return self.items[i - 1]
+
+    def stringValue(self):
+        return self.value
+
+    def booleanValue(self):
+        return self.value
+
+    def int32Value(self):
+        return self.value
+
+    def doubleValue(self):
+        return self.value
+
+    def typeCodeValue(self):
+        return A.fourcc(self.type_code)
+
+    def data(self):
+        return self.value
+
+
+def test_to_python_converts_every_kind_the_scripts_return():
+    desc = FakeDesc("list", items=[
+        FakeDesc("utxt", "playing"), FakeDesc("doub", 12.345), FakeDesc("long", 7),
+        FakeDesc("true", True), FakeDesc("fals", False), FakeDesc("type", type_code="msng"),
+        FakeDesc("JPEG", b"\xff\xd8art"), FakeDesc("list", items=[]),
+    ])
+    assert A.to_python(desc) == ["playing", 12.345, 7, True, False, None, b"\xff\xd8art", []]
+    assert A.to_python(None) is None
+
+
+# -- the reader, against a fake runner ----------------------------------------
+PID = "1A2B3C4D5E6F7788"
+PLAYING = ["playing", 61.234, "Paper Lanterns", "The Made-Up Band", "Night Garden", 215.5, False, "off", PID]
+
+
+class FakeRunner:
+    def __init__(self, result=None, error: int | None = None):
+        self.result, self.error, self.calls = result, error, []
+
+    async def __call__(self, source, cache=True):
+        self.calls.append((source, cache))
+        if self.error is not None:
+            raise A.ScriptError(self.error, "fake")
+        return self.result
+
+
+def reader(runner, running=True, times=(1_000_000.0, 1_000_010.0)):
+    it = iter(times)
+    return M.MediaReader(run=runner, is_running=lambda: running, clock=lambda: next(it))
+
+
+def test_reader_satisfies_the_protocol():
+    assert isinstance(reader(FakeRunner()), ReaderProtocol)
+
+
+def test_a_playing_track_becomes_a_snapshot():
+    r = reader(FakeRunner(PLAYING))
+    s = asyncio.run(r.read())
+    assert s is not None and r.apple_music_open is True
+    assert (s.title, s.artist, s.album) == ("Paper Lanterns", "The Made-Up Band", "Night Garden")
+    assert s.source_app == "com.apple.Music"
+    assert s.duration_ms == 215_500 and s.position_ms == 61_234 and s.playing is True
+    assert s.updated_at_ms == 1_000_002  # early in the call, where the position was read
+    assert s.thumbnail == PID and s.shuffle is False and s.repeat == "none"
+    assert all(s.controls.values())
+
+
+def test_the_source_is_not_read_as_apple_music_for_windows_stale_timer():
+    from afterglow.clock import STALE_PLAYERS
+
+    assert not any(m in M.SOURCE_APP.lower() for m in STALE_PLAYERS)
+
+
+@pytest.mark.parametrize("state,playing", [("paused", False), ("fast forwarding", True)])
+def test_player_states(state, playing):
+    s = asyncio.run(reader(FakeRunner([state, *PLAYING[1:]])).read())
+    assert s is not None and s.playing is playing
+
+
+@pytest.mark.parametrize("rep,name", [("off", "none"), ("one", "track"), ("all", "list")])
+def test_repeat_names_match_the_protocol(rep, name):
+    values = list(PLAYING)
+    values[7] = rep
+    assert asyncio.run(reader(FakeRunner(values)).read()).repeat == name
+
+
+def test_a_stream_without_duration_cannot_seek():
+    values = list(PLAYING)
+    values[5] = None
+    s = asyncio.run(reader(FakeRunner(values)).read())
+    assert s.duration_ms is None and s.controls["seek"] is False and s.controls["next"] is True
+
+
+def test_nothing_loaded_or_no_title_is_nothing_playing():
+    assert asyncio.run(reader(FakeRunner([])).read()) is None
+    assert asyncio.run(reader(FakeRunner(["playing", 0.0, "  ", "", "", None, False, "off", PID])).read()) is None
+
+
+def test_music_closed_is_never_asked_anything():
+    runner = FakeRunner(PLAYING)
+    r = reader(runner, running=False)
+    assert asyncio.run(r.read()) is None
+    assert r.apple_music_open is False
+    assert asyncio.run(r.control("play_pause")) is False
+    assert asyncio.run(r.read_thumbnail(PID)) is None
+    assert runner.calls == []
+
+
+def test_permission_refused_reports_nothing_and_remembers(caplog):
+    r = reader(FakeRunner(error=A.ERR_NOT_PERMITTED))
+    assert asyncio.run(r.read()) is None
+    assert r.permission_denied is True and r.apple_music_open is True
+    assert "Automation" in caplog.text
+
+
+def test_music_quitting_mid_call_is_closed():
+    r = reader(FakeRunner(error=-600))
+    assert asyncio.run(r.read()) is None and r.apple_music_open is False
+
+
+@pytest.mark.parametrize("action,needle", [
+    ("play_pause", "playpause"), ("next", "next track"), ("previous", "back track"),
+    ("shuffle", "set shuffle enabled to not shuffle enabled"), ("repeat", "set song repeat to all"),
+])
+def test_controls_send_the_music_command(action, needle):
+    runner = FakeRunner(True)
+    assert asyncio.run(reader(runner).control(action)) is True
+    source, cache = runner.calls[0]
+    assert needle in source and 'tell application id "com.apple.Music"' in source and cache is True
+
+
+def test_seek_uses_seconds_with_a_dot_whatever_the_locale():
+    runner = FakeRunner(True)
+    assert asyncio.run(reader(runner).control("seek", 61_234)) is True
+    source, cache = runner.calls[0]
+    assert "set player position to 61.234" in source and cache is False
+    assert asyncio.run(reader(runner).control("seek", -5)) is True
+    assert "set player position to 0.000" in runner.calls[1][0]
+
+
+def test_bad_controls_are_refused_without_asking():
+    runner = FakeRunner(True)
+    r = reader(runner)
+    assert asyncio.run(r.control("dance")) is False
+    assert asyncio.run(r.control("seek")) is False  # no position
+    assert runner.calls == []
+
+
+def test_refused_control_is_false():
+    assert asyncio.run(reader(FakeRunner(error=-1708)).control("next")) is False
+
+
+def test_artwork_is_read_for_the_same_track_only():
+    runner = FakeRunner(b"\x89PNG fake art")
+    r = reader(runner)
+    assert asyncio.run(r.read_thumbnail(PID)) == b"\x89PNG fake art"
+    source, cache = runner.calls[0]
+    assert f'persistent ID of trk is not "{PID}"' in source and cache is False
+    runner.result = None  # track changed / no artwork
+    assert asyncio.run(r.read_thumbnail(PID)) is None
+    # Never an id that could change the script.
+    assert asyncio.run(r.read_thumbnail('x" then beep')) is None
+    assert asyncio.run(r.read_thumbnail(None)) is None
+    assert len(runner.calls) == 2
+
+
+# -- monitors -----------------------------------------------------------------
+def test_edid_maker_letters():
+    assert MON.edid_maker(0x0610) == "APP"
+    assert MON.edid_maker(0x10AC) == "DEL"
+    assert MON.edid_maker(0) == "UNK"
+
+
+def test_monitor_ids_are_stable_and_tell_twins_apart():
+    a = MON.monitor_id(0x10AC, 0xA0C4, 12345, 1)
+    assert a == MON.monitor_id(0x10AC, 0xA0C4, 12345, 7)  # serial known: the port doesn't matter
+    assert a.startswith("DELA0C4-")
+    assert MON.monitor_id(0x10AC, 0xA0C4, 0, 1) != MON.monitor_id(0x10AC, 0xA0C4, 0, 2)
+
+
+def test_monitor_entry_is_points_times_its_own_scale():
+    """Matches electron/lib/match.js's non-Windows rule: bounds x scaleFactor."""
+    m = MON.monitor_entry(vendor=0x0610, model=0xA055, serial=0, unit=0, name="Built-in Retina Display",
+                          main=True, x=0, y=0, width=1512, height=982, scale=2.0, rotation=0.0)
+    assert (m["x"], m["y"], m["width"], m["height"], m["scale"]) == (0, 0, 3024, 1964, 2.0)
+    assert m["primary"] is True and m["orientation"] == "landscape" and m["rotation"] == 0
+    side = MON.monitor_entry(vendor=0x10AC, model=1, serial=9, unit=1, name="Side", main=False,
+                             x=-1080, y=-200, width=1080, height=1920, scale=1.0, rotation=90.0)
+    assert (side["x"], side["y"], side["orientation"], side["rotation"]) == (-1080, -200, "portrait", 90)
+    assert set(m) == {"id", "name", "primary", "x", "y", "width", "height", "rotation", "orientation", "scale"}
+
+
+# -- the small entry points ------------------------------------------------------
+def test_cache_dir_is_library_caches(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    assert macos.cache_dir() == tmp_path / "Library" / "Caches" / "Afterglow"
+    assert macos.cache_dir("lyrics") == tmp_path / "Library" / "Caches" / "Afterglow" / "lyrics"
+
+
+def test_stdin_probe_and_dpi_are_no_ops():
+    assert macos.stdin_read_pending(0.5) is False
+    assert macos.enable_dpi_awareness() is None
+
+
+# -- the real system (never launches or controls Music) -----------------------
+@mac_only
+def test_every_script_compiles():
+    from Foundation import NSAppleScript
+
+    sources = [M.READ_SCRIPT, M.ART_SCRIPT % PID, M.seek_script(1000)]
+    sources += [M._wrap(body) for body in M.CONTROL_SCRIPTS.values()]
+    for src in sources:
+        ok, err = NSAppleScript.alloc().initWithSource_(src).compileAndReturnError_(None)
+        assert ok, (err, src)
+
+
+@mac_only
+def test_real_monitors_have_the_expected_shape():
+    mons = macos.detect_monitors()
+    assert mons, "a Mac always has at least one active display"
+    assert sum(m["primary"] for m in mons) == 1
+    for m in mons:
+        assert m["width"] > 0 and m["height"] > 0 and m["scale"] >= 1
+    assert mons == macos.detect_monitors()  # same ids every time
+
+
+@mac_only
+def test_music_app_lookup_needs_no_permission():
+    assert macos.apple_music_installed() in (True, False)
+    assert isinstance(M.music_running(), bool)
+
+
+@mac_only
+def test_runner_runs_a_script_that_sends_no_apple_events():
+    runner = A.ScriptRunner()
+    assert asyncio.run(runner.run('return {"a", 1.5, 2, true, missing value}')) == ["a", 1.5, 2, True, None]
+    with pytest.raises(A.ScriptError) as e:
+        asyncio.run(runner.run('error "nope" number -1743'))
+    assert e.value.number == A.ERR_NOT_PERMITTED

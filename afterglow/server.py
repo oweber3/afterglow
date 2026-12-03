@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import platform as _platform
+from .platform.base import AudioUnavailable  # noqa: F401  (raised here and by afterglow.audio)
 from .engine import Engine
 
 log = logging.getLogger(__name__)
@@ -42,10 +43,6 @@ class NoCacheStaticFiles(StaticFiles):
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
         return response
-
-
-class AudioUnavailable(RuntimeError):
-    """Audio can't be loaded in this process."""
 
 
 def stdin_read_pending(timeout_s: float = STDIN_PROBE_S) -> bool:
