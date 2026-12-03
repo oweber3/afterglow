@@ -27,22 +27,59 @@ function progressOf(start, end, pos) {
   return clamp01((pos - start) / span);
 }
 
+// Tunable estimate of how long a word is actually sung.
+export const MS_PER_WORD = 105;
+export const MS_PER_LETTER = 42;
+
+// Visual lead: every word after the first starts this much earlier (at most
+// 40% of the previous word's duration), since views animate a word in over
+// 150-250 ms and an exactly-on-time start reads as late.
+export const WORD_LEAD_MS = 70;
+
+function letterCount(word) {
+  return (word.match(LETTER) || []).length;
+}
+
 // [{text, start_ms, end_ms}] for one line. Empty for gap lines (text "").
-// Timings are floats; the last word ends exactly at line.end_ms.
-export function wordTimings(line) {
+// Timings are floats. The words are spread over the estimated sung duration
+// (msPerWord + msPerLetter * letters per word), capped at the line's span; the
+// last word may run to 1.5x its share, but the sung part ends by
+// min(span, estimate * 1.15). If the span is shorter than the estimate the
+// words fill the whole span (the old behaviour). After the sung part the
+// last word's end_ms is the end of the words; the line itself still ends at
+// line.end_ms.
+export function wordTimings(line, opts) {
   if (!line) return [];
   const words = splitWords(line.text);
   if (!words.length) return [];
+  const msPerWord = opts && Number.isFinite(opts.msPerWord) ? opts.msPerWord : MS_PER_WORD;
+  const msPerLetter = opts && Number.isFinite(opts.msPerLetter) ? opts.msPerLetter : MS_PER_LETTER;
   const weights = words.map(wordWeight);
   const total = weights.reduce((a, b) => a + b, 0);
   const span = Math.max(0, line.end_ms - line.start_ms);
+  const estimate = words.reduce((a, w) => a + msPerWord + msPerLetter * letterCount(w), 0);
+  const last = words.length - 1;
+  let base = span;      // time the first n-1 words are spread over
+  let sung = span;      // end of the last word
+  if (span > estimate) {
+    base = estimate;
+    const lastShare = (estimate * weights[last]) / total;
+    sung = Math.min(span, estimate + Math.min(0.5 * lastShare, 0.15 * estimate));
+  }
+  const lead = opts && Number.isFinite(opts.leadMs) ? Math.max(0, opts.leadMs) : WORD_LEAD_MS;
+  // bounds[i] = unshifted start of word i; bounds[n] = end of the last word.
+  const bounds = [];
   let acc = 0;
-  return words.map((text, i) => {
-    const start = line.start_ms + (span * acc) / total;
+  for (let i = 0; i <= last; i++) {
+    bounds.push(line.start_ms + (base * acc) / total);
     acc += weights[i];
-    const end = i === words.length - 1 ? line.start_ms + span : line.start_ms + (span * acc) / total;
-    return { text, start_ms: start, end_ms: end };
-  });
+  }
+  bounds.push(line.start_ms + sung);
+  const shifted = bounds.slice();
+  for (let i = 1; i <= last; i++) {
+    shifted[i] = bounds[i] - Math.min(lead, 0.4 * (bounds[i] - bounds[i - 1]));
+  }
+  return words.map((text, i) => ({ text, start_ms: shifted[i], end_ms: shifted[i + 1] }));
 }
 
 // Index of the latest line with start_ms <= posMs, or -1 before the first
