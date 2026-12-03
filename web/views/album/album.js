@@ -3,8 +3,20 @@ import { AfterglowClient } from "../../shared/client.js";
 import { spring, breath, smoothStep } from "./motion.js";
 import { splitTitle } from "./title.js";
 import { chooseArt, coverGeometry, normMode, ASPECT } from "./motionart.js";
+import { frameGate } from "../../shared/framecap.js";
+import { expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM } from "./expand.js";
 
 autoHideCursor({ idleMs: 3000 });
+
+// style writes that skip values already set (most per-frame values settle and stop changing)
+const styleCache = new WeakMap();
+function setStyle(el, prop, val) {
+  let c = styleCache.get(el);
+  if (!c) { c = {}; styleCache.set(el, c); }
+  if (c[prop] === val) return;
+  c[prop] = val;
+  el.style[prop] = val;
+}
 
 const $ = (id) => document.getElementById(id);
 const rootStyle = document.documentElement.style;
@@ -210,7 +222,7 @@ $("controls").addEventListener("click", (e) => {
 // ---- seeking on the progress bar ----
 let dragging = false, dragFrac = 0, pendingSeek = null, dragPointer = -1;
 let barW = 0;
-const measureBar = () => { barW = els.bar.clientWidth; };
+const measureBar = () => { barW = els.bar.clientWidth; lastFill = -1; };
 if (typeof ResizeObserver === "function") new ResizeObserver(measureBar).observe(els.bar);
 addEventListener("resize", measureBar);
 
@@ -316,7 +328,7 @@ function updateLyrics(force) {
   lyrText = text;
   lines = ls; lineEls = []; lineTop = []; lineH = [];
   els.scroll.textContent = "";
-  els.scroll.style.transform = "translate3d(0,0,0)";
+  setStyle(els.scroll, "transform", "translate3d(0,0,0)");
   if (mode === "synced") {
     const frag = document.createDocumentFragment();
     ls.forEach((ln, i) => {
@@ -332,6 +344,7 @@ function updateLyrics(force) {
     needMeasure = true;
   } else if (mode === "plain") {
     els.scroll.textContent = text;
+    needMeasure = true;
   } else if (mode === "note") {
     els.note.textContent = note;
   }
@@ -346,9 +359,11 @@ els.scroll.addEventListener("click", (e) => {
   if (ag.control("seek", ms)) pendingSeek = { ms, at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
 });
 
+let plainH = 0;
 function measureLines() {
   needMeasure = false;
   boxH = els.lyr.clientHeight;
+  plainH = lyrMode === "plain" ? els.scroll.offsetHeight : 0;
   lineTop = lineEls.map((d) => d.offsetTop);
   lineH = lineEls.map((d) => d.offsetHeight);
   snapNext = true;
@@ -366,15 +381,18 @@ function lineAt(pos) {
 }
 
 function lyricsFrame(pos, dt) {
-  if (!lyricsOpen || !els.lyr.offsetParent) return;
+  // the panel is laid out whenever it is open (body.lyr-open); sizes are measured
+  // only when its content or size changes, not every frame
+  if (!lyricsOpen) return;
   if (lyrMode === "plain") {
-    const box = els.lyr.clientHeight, h = els.scroll.offsetHeight;
+    if (needMeasure) measureLines();
+    const box = boxH, h = plainH;
     const dur = ag.track && ag.track.duration_ms;
     const frac = Math.min(pos / (dur || 240000), 1);
     // slow scroll spread over the whole song; short text stays put
     const startY = box * 0.12, endY = Math.min(startY, box * 0.88 - h);
     const y = startY + (endY - startY) * frac;
-    els.scroll.style.transform = `translate3d(0,${y.toFixed(1)}px,0)`;
+    setStyle(els.scroll, "transform", `translate3d(0,${y.toFixed(1)}px,0)`);
     return;
   }
   if (lyrMode !== "synced" || !lineEls.length) return;
@@ -394,21 +412,33 @@ function lyricsFrame(pos, dt) {
   const target = boxH / 2 - (lineTop[k] + lineH[k] / 2);
   if (still || reduced || snapNext) { scrollY = target; snapNext = false; }
   else scrollY += (target - scrollY) * (1 - Math.exp(-dt / 220));
-  els.scroll.style.transform = `translate3d(0,${scrollY.toFixed(1)}px,0)`;
+  setStyle(els.scroll, "transform", `translate3d(0,${scrollY.toFixed(1)}px,0)`);
 }
 
 // ---- expanded cover ----
 // Two modes, switched with the corner button or F, remembered per monitor:
-//   "fit"  (default, unchanged from before): the whole cover at the largest
-//          size that fits, over a blurred copy of the art.
+//   "fit"  (default): the whole cover at the largest size that fits, over a
+//          blurred copy of the art.
 //   "fill" (opt-in): the art covers the screen edge to edge (cropped, biased a
 //          little upward on landscape).
 // Each layer (still, video) is laid out at its Fill size (covering the
 // window) and scaled down for Fit, so switching is a transform-only spring:
 // no layout, no video restart.
+//
+// Opening and closing is one continuous motion driven by a single progress
+// value (expP, sprung towards expTarget); expand.js turns it into the cover's
+// place and every opacity. While the overlay is up (from the first frame of
+// opening until the last frame of closing) the collapsed cover is hidden and
+// the moving one takes its place, so there is never a second cover on screen;
+// at both ends the moving cover sits exactly on the collapsed one.
+// aria-hidden on #expand reads "false" for that whole time (the desktop app
+// reads it to decide whether Esc belongs to the page).
 let expTarget = 0, expP = 0, expV = 0, coverRect = null;
+let overlayOn = false;                            // #expand is up (open, opening or closing)
 let modeTarget = 0, modeP = 0, modeV = 0;        // 0 = fit, 1 = fill
 const expandEl = $("expand"), bigArt = $("bigArt"), modeBtn = $("modeBtn"), bigCtl = $("bigCtl");
+const bigClip = $("bigArtClip"), shadowSlot = $("bigShadowSlot"), shadowBig = $("bigShadowBig");
+const bigBgEl = $("bigBg"), bigInfo = $("bigInfo"), bigChrome = $("bigChrome");
 const MODE_KEY = "afterglow.album.cover." + monitorKey();
 let coverMode = normMode(store.get(MODE_KEY));
 modeTarget = modeP = coverMode === "fill" ? 1 : 0;
@@ -425,12 +455,24 @@ function layoutLayer(el, aspect) {
   el.style.setProperty("--sk", (1 / g.fitScale).toFixed(4));
   return g;
 }
+// a box of size px, centred in the still layer and scaled by k (shadows)
+function layoutBox(el, size, k) {
+  el.style.width = el.style.height = `${size.toFixed(1)}px`;
+  el.style.margin = `${(-size / 2).toFixed(1)}px 0 0 ${(-size / 2).toFixed(1)}px`;
+  el.style.transform = `scale(${k.toFixed(5)})`;
+}
+function measureCover() {
+  const r = $("coverWrap").getBoundingClientRect();
+  coverRect = { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width };
+}
 function layoutExpanded() {
+  measureCover();
   gStill = layoutLayer(bigArt, ASPECT.still);
-  if (mv) {
-    gVid = layoutLayer(bigMotion, mvAspect(mv));
-    expandEl.classList.toggle("motion-cover", mv.shown && !videoCoversStill());
-  }
+  // two shadows that cross-fade: the collapsed cover's (exact at the slot) and the expanded one's
+  if (coverRect.w > 0) layoutBox(shadowSlot, coverRect.w, gStill.w / coverRect.w);
+  const fitSide = gStill.w * gStill.fitScale;
+  layoutBox(shadowBig, fitSide, gStill.w / fitSide);
+  if (mv) gVid = layoutLayer(bigMotion, mvAspect(mv));
 }
 const mvAspect = (m) => (m.video.videoWidth && m.video.videoHeight ? m.video.videoWidth / m.video.videoHeight : m.aspect);
 // in Fit the video box contains the still box (else the still fades out under it)
@@ -445,12 +487,16 @@ function syncBigArt() {
   }
 }
 
-// the progress bar and player controls move into the expanded view while it is open
+// the progress bar and player controls move into the expanded view while it is
+// open; expand.js picks the moment (when neither place can be seen)
 let ctlHolder = null;
 function moveControls(intoExpanded) {
   const prog = els.progress, row = $("controls");
   if (intoExpanded && !ctlHolder) {
-    const top = prog.offsetTop - parseFloat(getComputedStyle(prog).marginTop || "0");
+    // from the line above (the artist) to the pill row's margin: measured on the
+    // neighbours, because #progress's margin collapses with #barHit's negative one
+    const above = prog.previousElementSibling;
+    const top = above.offsetTop + above.offsetHeight;
     const pr = $("pillRow");
     const bottom = pr.offsetTop - parseFloat(getComputedStyle(pr).marginTop || "0");
     ctlHolder = document.createElement("div");
@@ -488,82 +534,126 @@ modeBtn.addEventListener("click", (e) => {
   modeBtn.blur();
 });
 
+function openOverlay() {
+  overlayOn = true;
+  syncBigArt();
+  layoutExpanded();
+  expandEl.classList.add("open");
+}
+function closeOverlay() {
+  overlayOn = false;
+  expP = 0; expV = 0;
+  moveControls(false);
+  expandEl.classList.remove("open");
+  body.classList.remove("cover-out");
+  expandEl.setAttribute("aria-hidden", "true");
+  dropMotion();
+  if (fading) { freeVideo(fading.video); fading = null; }
+}
+
+// Expand (true) or collapse (false); from wherever the motion is, so calling it
+// mid-way reverses smoothly. Returns true when it changed the direction.
 function setExpanded(on) {
-  if (on && !ag.track) return;
+  if (on && !ag.track) return false;
   const v = on ? 1 : 0;
-  if (v === expTarget) return;
+  if (v === expTarget) return false;
   expTarget = v;
   if (on) {
-    const r = $("coverWrap").getBoundingClientRect();
-    coverRect = { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width };
-    moveControls(true);
-    syncBigArt();
-    layoutExpanded();
-    expandEl.classList.remove("closing");
-    expandEl.classList.add("open");
+    if (!overlayOn) openOverlay();
     expandEl.setAttribute("aria-hidden", "false");
-    if (still || reduced) { expP = 1; expV = 0; }
-    syncMotion();
+  }
+  if (still) { expP = v; expV = 0; }
+  syncMotion();
+  expandFrame(0, performance.now());
+  return true;
+}
+// A click on the expanded view and Esc do the same: collapse it, or, while it is
+// still moving back, reverse towards open. Returns true when the overlay was up
+// (the key or click belonged to it), false when there was nothing to collapse.
+function toggleExpanded() {
+  if (!overlayOn) return false;
+  if (expTarget === 1) setExpanded(false);
+  else setExpanded(true);
+  return true;
+}
+
+const REDUCED_FADE_MS = 120;
+// test aid: ?slowmo=10 plays the open/close (and the video fades) ten times slower
+const SLOWMO = Math.min(Math.max(Number(qs.get("slowmo")) || 1, 1), 1000);
+let animNow = 0;   // the expanded view's own clock (ms), slowed by ?slowmo
+function expandFrame(dt) {
+  if (!overlayOn) return;
+  // a long frame (a stall) slows the motion down instead of skipping part of it
+  dt = Math.min(dt, 34) / SLOWMO;
+  animNow += dt;
+  const now = animNow;
+  if (still) { expP = expTarget; expV = 0; modeP = modeTarget; modeV = 0; }
+  else if (reduced) {
+    // reduced motion: nothing moves, a short fade in place
+    const step = dt / REDUCED_FADE_MS;
+    expP = expTarget ? Math.min(1, Math.max(expP, 0) + step) : Math.max(0, Math.min(expP, 1) - step);
+    expV = 0; modeP = modeTarget; modeV = 0;
   } else {
-    expandEl.setAttribute("aria-hidden", "true");
-    moveControls(false);
-    syncMotion();
-    if (still || reduced) { expP = 0; expV = 0; expandEl.classList.remove("open"); bigArt.style.transform = ""; }
-    else expandEl.classList.add("closing");
-  }
-}
-// spring (stiffness 300, damping 20, mass 1) integrated in small steps
-function stepSpring(p, v, target, dt) {
-  let left = Math.min(dt, 64) / 1000;
-  while (left > 0) {
-    const h = Math.min(left, 0.004);
-    v += (300 * (target - p) - 20 * v) * h;
-    p += v * h;
-    left -= h;
-  }
-  return [p, v];
-}
-function expandFrame(dt, now) {
-  if (!expandEl.classList.contains("open")) return;
-  if (!(still || reduced)) {
-    [expP, expV] = stepSpring(expP, expV, expTarget, dt);
+    [expP, expV] = stepSpring(expP, expV, expTarget ? 1 : CLOSE_AIM, dt, expTarget ? OPEN_DAMPING : CLOSE_DAMPING);
     [modeP, modeV] = stepSpring(modeP, modeV, modeTarget, dt);
-    if (expTarget === 0 && Math.abs(expP) < 0.004 && Math.abs(expV) < 0.05) {
-      expP = 0; expV = 0;
-      expandEl.classList.remove("open", "closing");
-      bigArt.style.transform = "";
-      return;
-    }
-  } else { expP = expTarget; modeP = modeTarget; modeV = 0; }
+    if (expTarget === 1 && Math.abs(expP - 1) < 5e-4 && Math.abs(expV) < 0.01) { expP = 1; expV = 0; }
+    if (Math.abs(modeP - modeTarget) < 5e-4 && Math.abs(modeV) < 0.01) { modeP = modeTarget; modeV = 0; }
+  }
+  if (expTarget === 0 && expP <= 0) { closeOverlay(); return; }
   motionArtFrame(now);
   if (!coverRect || !gStill) return;
   const W = innerWidth, H = innerHeight;
-  // still cover: from the collapsed cover's rect to the Fit or Fill placement
-  const m = gStill.fitScale + (1 - gStill.fitScale) * modeP;
-  const s0 = coverRect.w / gStill.w;
-  const sc = s0 + (m - s0) * expP;
-  const dx = (coverRect.x - W / 2) * (1 - expP) + gStill.offX * modeP * expP;
-  const dy = (coverRect.y - H / 2) * (1 - expP) + gStill.offY * modeP * expP;
-  bigArt.style.transform = `translate3d(${dx.toFixed(1)}px,${dy.toFixed(1)}px,0) scale(${sc.toFixed(4)})`;
-  const rad = Math.max(0, (0.03 * Math.min(W, H)) / sc) * (1 - clamp(expP, 0, 1));
-  bigArt.style.borderRadius = `${rad.toFixed(1)}px`;
-  // motion video: appears once the cover has landed, so it follows the mode only
-  if (mv && gVid) {
-    const mvS = gVid.fitScale + (1 - gVid.fitScale) * modeP;
-    bigMotion.style.transform = `translate3d(${(gVid.offX * modeP).toFixed(1)}px,${(gVid.offY * modeP).toFixed(1)}px,0) scale(${mvS.toFixed(4)})`;
+  const look = expandLook({
+    p: expP, m: modeP, W, H, cover: coverRect, still: gStill, vid: mv && gVid ? gVid : null,
+    radius: 0.03 * Math.min(W, H), dim: body.classList.contains("paused") ? 0.55 : 1, reduced,
+  });
+  if (look.controlsInside !== !!ctlHolder) moveControls(look.controlsInside);
+  if (body.classList.contains("cover-out") !== look.hideSlot) body.classList.toggle("cover-out", look.hideSlot);
+
+  // motion video: fades in once it can play and the cover has landed; fades out
+  // with the cover on the way back (look.video), or on its own when replaced
+  let vidOp = 0, covers = true;
+  if (fading) {
+    vidOp = fading.from * (1 - (now - fading.at) / VIDEO_FADE_OUT_MS);
+    covers = fading.covers;
+    if (vidOp <= 0) { vidOp = 0; freeVideo(fading.video); fading = null; }
+  } else if (mv && mv.shown) {
+    vidOp = clamp((now - mv.shownAt) / VIDEO_FADE_IN_MS, 0, 1) * look.video;
+    covers = videoCoversStill();
   }
+  if (look.vid) setStyle(bigMotion, "transform", `translate3d(${look.vid.x.toFixed(1)}px,${look.vid.y.toFixed(1)}px,0) scale(${look.vid.s.toFixed(4)})`);
+  // never exactly 1: at full opacity Chromium on Windows may hand the video to a
+  // DirectComposition overlay, whose commits stalled this page for 150-400 ms at a time
+  setStyle(bigMotion, "opacity", Math.min(vidOp, 0.995).toFixed(3));
+  if (mv && mv.shown && !fading) mv.op = vidOp;
+
+  // still cover: from the collapsed cover's rect to the Fit or Fill placement.
+  // Under a video that does not cover it (a tall video in Fit), it gives way.
+  const artOp = look.art.op * (covers ? 1 : 1 - vidOp);
+  setStyle(bigArt, "transform", `translate3d(${look.art.x.toFixed(2)}px,${look.art.y.toFixed(2)}px,0) scale(${look.art.s.toFixed(5)})`);
+  setStyle(bigArt, "opacity", artOp.toFixed(3));
+  setStyle(bigClip, "borderRadius", `${look.art.r.toFixed(1)}px`);
+  setStyle(shadowSlot, "opacity", look.shadowSlot.toFixed(3));
+  setStyle(shadowBig, "opacity", look.shadowBig.toFixed(3));
+  setStyle(bigBgEl, "opacity", look.bg.toFixed(3));
+  setStyle(bigInfo, "opacity", look.info.toFixed(3));
+  setStyle(bigChrome, "opacity", look.chrome.toFixed(3));
 }
 $("cover").addEventListener("click", () => setExpanded(true));
 
 // ---- motion artwork (optional, unofficial; see README) ----
 // While the cover is expanded and the track has a motion video, a muted
 // looping <video> (the source closest to this window's shape) fades in over
-// the still cover once it can play through. In Fit a second, small, blurred
-// copy kept in sync fills the space around it. Paused while the page is
-// hidden or the song is paused; removed on track change, error, collapse, or
-// when the setting turns off. Reduced motion: never played (and no badge).
+// the still cover once it can play through and the cover has landed. In Fit a
+// second, small, blurred copy kept in sync fills the space around it. Paused
+// while the page is hidden or the song is paused; on collapse it shrinks and
+// fades with the cover and is released once the cover is back in its slot;
+// removed on track change, error, or when the setting turns off. Reduced
+// motion: never played (and no badge).
 const bigMotion = $("bigMotion"), motionBadge = $("motionBadge"), bgMotion = $("bigBgMotion");
-let mv = null;                   // { url, trackId, variant, aspect, video, ready, shown }
+const VIDEO_FADE_IN_MS = 600, VIDEO_FADE_OUT_MS = 250;
+let mv = null;                   // { url, trackId, variant, aspect, video, ready, shown, shownAt, op }
+let fading = null;               // { video, from, at, covers } a replaced video fading out
 let bgv = null;                  // { video, ready } blurred backdrop copy (Fit only)
 const motionFailed = new Set();  // urls that errored (not retried by this page)
 
@@ -595,33 +685,35 @@ function dropMotion() {
   if (!mv) return;
   const old = mv;
   mv = null;
-  gVid = null;
-  expandEl.classList.remove("motion-cover");
-  bigMotion.classList.remove("on");
-  bigMotion.classList.add("closing");
   try { old.video.pause(); } catch { /* ignore */ }
-  setTimeout(() => {  // after the fade-out
-    freeVideo(old.video);
-    if (!mv) bigMotion.classList.remove("closing");
-  }, 250);
+  // a visible video fades out on its own (track change, setting off); otherwise it goes now
+  if (overlayOn && old.shown && old.op > 0.01) {
+    if (fading) freeVideo(fading.video);
+    fading = { video: old.video, from: old.op, at: animNow, covers: videoCoversStill() };
+  } else freeVideo(old.video);
+  if (!overlayOn && fading) { freeVideo(fading.video); fading = null; }
+  gVid = null;
 }
 function syncMotion() {
   const want = wantedMotion();
   motionBadge.hidden = !want;
-  if (!want || expTarget !== 1) { dropMotion(); return; }
-  // same song, same video: keep playing; a new song starts over from the still cover
+  if (!want) { dropMotion(); return; }
+  // same song, same video: keep playing (also while it shrinks back on close)
   if (mv && mv.url === want.url && mv.trackId === ag.track.id) {
-    layoutExpanded();
+    if (overlayOn) layoutExpanded();
     motionPlayState();
     syncBackdrop();
     return;
   }
+  // a new video starts only for an open (or opening) cover
+  if (expTarget !== 1) { dropMotion(); return; }
   dropMotion();
   const video = newVideo();
   video.autoplay = true;
-  const cur = { url: want.url, trackId: ag.track.id, variant: want.variant, aspect: want.aspect, video, ready: false, shown: false };
+  video.style.opacity = "0";  // until it is shown (a replaced one may still be fading out)
+  const cur = { url: want.url, trackId: ag.track.id, variant: want.variant, aspect: want.aspect, video, ready: false, shown: false, shownAt: 0, op: 0 };
   mv = cur;
-  video.addEventListener("loadedmetadata", () => { if (mv === cur) layoutExpanded(); });
+  video.addEventListener("loadedmetadata", () => { if (mv === cur && overlayOn) layoutExpanded(); });
   video.addEventListener("canplaythrough", () => { if (mv === cur) { cur.ready = true; motionPlayState(); } });
   video.addEventListener("error", () => {
     if (mv !== cur) return;
@@ -629,7 +721,6 @@ function syncMotion() {
     dropMotion();
     motionBadge.hidden = true;
   });
-  bigMotion.classList.remove("closing", "on");
   bigMotion.appendChild(video);
   video.src = want.url;
   layoutExpanded();
@@ -648,10 +739,10 @@ function motionPlayState() {
 // every frame while expanded: show once it can play and the cover has landed
 let lastDriftCheck = 0;
 function motionArtFrame(now) {
-  if (mv && !mv.shown && mv.ready && expTarget === 1 && Math.abs(expP - 1) <= 0.02) {
+  if (mv && !mv.shown && mv.ready && !fading && expTarget === 1 && Math.abs(expP - 1) <= 0.02 && Math.abs(expV) < 0.5) {
     mv.shown = true;
-    bigMotion.classList.add("on");
-    expandEl.classList.toggle("motion-cover", !videoCoversStill());
+    mv.shownAt = now;
+    mv.video.style.opacity = "";
     syncBackdrop();
   }
   // keep the blurred copy in step with the sharp one (about once a second)
@@ -667,9 +758,10 @@ function motionArtFrame(now) {
 }
 
 // blurred moving backdrop: only in Fit, only while a motion video is showing.
-// Small (a tenth of the screen) and scaled up in CSS, so the blur is cheap.
+// Small (a tenth of the screen) and scaled up in CSS, so the blur is cheap. It
+// sits in the backdrop, so on close it fades out with it.
 function syncBackdrop() {
-  const want = !!(mv && mv.shown && expTarget === 1 && coverMode === "fit" && !still && !reduced);
+  const want = !!(mv && mv.shown && overlayOn && coverMode === "fit" && !still && !reduced);
   if (!want) { dropBackdrop(); return; }
   if (bgv) return;
   const video = newVideo();
@@ -693,17 +785,18 @@ function dropBackdrop() {
   bgv = null;
   bgMotion.classList.remove("on");
   try { old.video.pause(); } catch { /* ignore */ }
-  setTimeout(() => freeVideo(old.video), 400);  // after the fade-out
+  if (overlayOn) setTimeout(() => freeVideo(old.video), 400);  // after the fade-out
+  else freeVideo(old.video);
 }
 
 document.addEventListener("visibilitychange", motionPlayState);
 addEventListener("resize", () => {
-  if (expTarget === 1) layoutExpanded();
+  if (overlayOn) layoutExpanded();
   if (mv || expTarget === 1) syncMotion();
 });
 expandEl.addEventListener("click", (e) => {
   if (e.target.closest("#modeBtn, #bigCtl")) return;
-  setExpanded(false);
+  toggleExpanded();
 });
 renderModeBtn();
 
@@ -767,7 +860,7 @@ function motionFrame(now, dt) {
   // cover spring on track change (jumps to end state with ?still=1)
   let sc = 1;
   if (!still && !reduced) sc = 0.92 + 0.08 * spring(now - springStart);
-  coverEl.style.transform = sc === 1 ? "" : `scale(${sc.toFixed(4)})`;
+  setStyle(coverEl, "transform", sc === 1 ? "" : `scale(${sc.toFixed(4)})`);
 
   // breathing glow
   let s, p = 0;
@@ -781,14 +874,18 @@ function motionFrame(now, dt) {
     p = fresh && !reduced ? pulse * pulse : 0;
   }
   const op = 0.62 + 0.38 * s;
-  glowsEl.style.opacity = op.toFixed(3);
-  glowsEl.style.transform = reduced ? "" : `scale(${(0.97 + 0.07 * s + 0.025 * p).toFixed(4)})`;
+  setStyle(glowsEl, "opacity", op.toFixed(3));
+  setStyle(glowsEl, "transform", reduced ? "" : `scale(${(0.97 + 0.07 * s + 0.025 * p).toFixed(4)})`);
 }
 const coverEl = $("cover"), glowsEl = $("glows");
 
 // ---- frame loop ----
+// One requestAnimationFrame loop, rendering at most 60 times a second (?fps=0 lifts the cap).
+const gate = frameGate();
 function frame(now) {
+  requestAnimationFrame(frame);
   now = now || performance.now();
+  if (!gate(now)) return;
   const dt = Math.min(100, Math.max(0, now - lastT));
   lastT = now;
   motionFrame(now, dt);
@@ -801,18 +898,18 @@ function frame(now) {
     const tot = t.duration_ms ? fmt(t.duration_ms) : "--:--";
     if (tot !== lastTotal) { lastTotal = tot; els.total.textContent = tot; }
     const f = t.duration_ms ? Math.min(pos / t.duration_ms, 1) : 0;
-    if (Math.abs(f - lastFill) > 0.0001 || dragging) {
+    if (!barW && typeof ResizeObserver !== "function") measureBar();
+    // redraw the bar only when it moves by a visible amount (a quarter pixel)
+    if (Math.abs(f - lastFill) * (barW || 1000) > 0.25 || (dragging && f !== lastFill)) {
       lastFill = f;
-      els.fill.style.transform = `scaleX(${f.toFixed(5)})`;
-      if (!barW) measureBar();
+      setStyle(els.fill, "transform", `scaleX(${f.toFixed(5)})`);
       const x = f * barW;
-      els.thumb.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
-      els.tip.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
-      if (dragging) els.tip.textContent = fmt(pos);
+      setStyle(els.thumb, "transform", `translate3d(${x.toFixed(1)}px,0,0)`);
+      setStyle(els.tip, "transform", `translate3d(${x.toFixed(1)}px,0,0)`);
     }
+    if (dragging) { const tip = fmt(pos); if (els.tip.textContent !== tip) els.tip.textContent = tip; }
     lyricsFrame(ag.positionMs(), dt);
   }
-  requestAnimationFrame(frame);
 }
 
 ag.on("track", () => { showTrack(ag.track); updatePaused(); });
@@ -832,7 +929,9 @@ addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
   else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
-  else if (e.key === "Escape") setExpanded(false);
+  // Esc = a click on the expanded cover (collapse, or reverse a collapse still moving);
+  // handled only while the overlay is up, so the desktop app can use Esc otherwise
+  else if (e.key === "Escape") { if (toggleExpanded()) e.preventDefault(); }
   else if ((e.key === "f" || e.key === "F") && expTarget === 1 && !e.repeat) setCoverMode(coverMode === "fill" ? "fit" : "fill");
   else if (e.key === " " || e.code === "Space") {
     e.preventDefault();
