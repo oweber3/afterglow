@@ -4,17 +4,22 @@ import { wordTimings } from "../../shared/timing.js";
 import {
   clamp01,
   DROP_MS,
+  lerp,
+  SHIMMER_MS,
+  smoothstep,
   wordEntryState,
+  wordRippleState,
   wordSettle,
 } from "./spring.js";
 import {
   computeCascadeState,
   computeVerticalPositions,
+  ECHO_SCALE,
   nextSungFrom,
   pickColors,
   planCascadeRows,
   REF_FS,
-  ROW_PITCH_EM,
+  rowExitProgress,
   UNDERLINE_TOP_EM,
   underlineProgressForRow,
   viewportMetrics,
@@ -35,19 +40,20 @@ const reduced = () =>
   !!(ag.settings && ag.settings.reduced_motion) ||
   !!(mq && mq.matches);
 
+const bgGlowEl = document.getElementById("bg-glow");
 const linesEl = document.getElementById("lines");
 const idleEl = document.getElementById("idle-line");
 const cardEl = document.getElementById("card");
 const toastEl = document.getElementById("toast");
 
-// Offscreen probe for measuring word widths at 100 px reference size (never called inside per-frame rendering).
+// Offscreen probe for measuring word widths at 100 px reference size (never called inside frame()).
 const probeEl = document.createElement("span");
 probeEl.style.cssText =
   "position:fixed;left:-9999px;top:-9999px;visibility:hidden;white-space:nowrap;" +
   "font-size:100px;font-weight:800;line-height:1.08;letter-spacing:-0.02em;pointer-events:none;";
 document.body.appendChild(probeEl);
 
-const widthCache = new Map(); // text -> px at 100 px
+const widthCache = new Map();
 function measureAt100(text) {
   let w = widthCache.get(text);
   if (w !== undefined) return w;
@@ -86,40 +92,54 @@ if (document.fonts && document.fonts.ready) {
 // ---------- colours ----------
 let lastColorKey = "";
 function applyColors(track) {
-  const { accent, underline } = pickColors(track);
-  const key = accent + "|" + underline;
+  const c = pickColors(track);
+  const key = `${c.accent}|${c.accentLight}|${c.pal1}|${c.pal2}`;
   if (key === lastColorKey) return;
   lastColorKey = key;
   const rootStyle = document.documentElement.style;
-  rootStyle.setProperty("--accent", accent);
-  rootStyle.setProperty("--underline", underline);
+  rootStyle.setProperty("--accent", c.accent);
+  rootStyle.setProperty("--accent-light", c.accentLight);
+  rootStyle.setProperty("--pal1", c.pal1);
+  rootStyle.setProperty("--pal2", c.pal2);
+  rootStyle.setProperty("--row-tint-0", c.rowTint0);
+  rootStyle.setProperty("--row-tint-1", c.rowTint1);
 }
 
 // ---------- line DOM & layout ----------
-function makeToken(text) {
+function makeToken(text, tokIndex, totalTokens) {
   const el = document.createElement("span");
   el.className = "tok";
   const base = document.createElement("span");
   base.className = "tok-base";
   base.textContent = text;
-  const lit = document.createElement("span");
-  lit.className = "tok-lit";
-  lit.textContent = text;
   const glow = document.createElement("span");
   glow.className = "tok-glow";
   glow.textContent = text;
-  el.append(base, lit, glow);
+  const lit = document.createElement("span");
+  lit.className = "tok-lit";
+  lit.textContent = text;
+  // DOM order: base -> glow -> lit so gradient text sits cleanly on top of glow.
+  el.append(base, glow, lit);
+
+  const ripple = document.createElement("div");
+  ripple.className = tokIndex === totalTokens - 1 ? "u-ripple last" : "u-ripple";
+
   return {
     el,
     base,
-    lit,
     glow,
+    lit,
+    ripple,
+    ti: tokIndex,
+    isLast: tokIndex === totalTokens - 1,
     tf: "",
     op: "",
     fl: "",
     bOp: "",
     lOp: "",
     gOp: "",
+    rTf: "",
+    rOp: "",
   };
 }
 
@@ -148,12 +168,10 @@ function ensureLineLayout(trackId, idx, line) {
 
   plan.rows.forEach((groupIndices, rIdx) => {
     const rowEl = document.createElement("div");
-    rowEl.className = "row";
+    rowEl.className = `row r${rIdx % 2}`;
     rowEl.style.fontSize = plan.fs.toFixed(2) + "px";
-    const rowLeft = rIdx * plan.indentPx;
-    const rowTop = rIdx * plan.rowPitch;
-    rowEl.style.left = rowLeft.toFixed(2) + "px";
-    rowEl.style.top = rowTop.toFixed(2) + "px";
+    const rx0 = rIdx * plan.indentPx;
+    const ry0 = rIdx * plan.rowPitch;
 
     const rowTokens = [];
     for (const gi of groupIndices) {
@@ -161,7 +179,7 @@ function ensureLineLayout(trackId, idx, line) {
       const host = document.createElement("span");
       host.className = "grp";
       for (const entry of grp) {
-        const tok = makeToken(entry.text);
+        const tok = makeToken(entry.text, entry.ti, timings.length);
         tok.timing = timings[entry.ti];
         host.appendChild(tok.el);
         tokRecords[entry.ti] = tok;
@@ -172,26 +190,42 @@ function ensureLineLayout(trackId, idx, line) {
 
     const uWrap = document.createElement("div");
     uWrap.className = "u-wrap";
-    const uBar = document.createElement("div");
-    uBar.className = "u-bar";
-    const uGlow = document.createElement("div");
-    uGlow.className = "u-glow";
-    uWrap.append(uBar, uGlow);
+    const uClip = document.createElement("div");
+    uClip.className = "u-clip";
+    const uTrace = document.createElement("div");
+    uTrace.className = "u-trace";
+    const uShimmer = document.createElement("div");
+    uShimmer.className = "u-shimmer";
+    uClip.append(uTrace, uShimmer);
+    const uHead = document.createElement("div");
+    uHead.className = "u-head";
+    uWrap.append(uClip, uHead);
+    for (const tok of rowTokens) uWrap.appendChild(tok.ripple);
     rowEl.appendChild(uWrap);
 
     el.appendChild(rowEl);
     rows.push({
       el: rowEl,
-      left: rowLeft,
-      top: rowTop,
+      rIdx,
+      rx0,
+      ry0,
       uWrap,
-      uGlow,
+      uTrace,
+      uShimmer,
+      uHead,
       tokens: rowTokens,
       rowWords: [],
       width: 0,
+      endMs: rowTokens.length ? rowTokens[rowTokens.length - 1].timing.end_ms : line.end_ms,
+      rTf: "",
+      rOp: "",
+      rFl: "",
       uTf: "",
       uOp: "",
-      gOp: "",
+      hTf: "",
+      hOp: "",
+      sTf: "",
+      sOp: "",
     });
   });
 
@@ -205,6 +239,8 @@ function ensureLineLayout(trackId, idx, line) {
     r.rowWords = r.tokens.map((tok) => {
       const left = tok.el.offsetLeft;
       const right = left + tok.el.offsetWidth;
+      const cx = (left + right) * 0.5;
+      tok.ripple.style.left = cx.toFixed(1) + "px";
       return {
         left,
         right,
@@ -222,7 +258,8 @@ function ensureLineLayout(trackId, idx, line) {
     W,
     H,
     fs: plan.fs,
-    blurMaxPx: Math.max(1.5, plan.fs * 0.075),
+    blurMaxPx: Math.max(1.5, plan.fs * 0.068),
+    echoBlurPx: Math.max(0.8, minDim * 0.0014),
     x0: plan.x0,
     blockW: plan.blockW,
     blockH: plan.blockH,
@@ -247,60 +284,153 @@ function setStyle(obj, prop, el, cssProp, val) {
   }
 }
 
-function drawLineInstance(ln, item, lines, trackId, pos, red, audioLevel, beatPulse) {
-  let centerY = ln.activeCenter;
+// Slow idle 3D tilt (frozen by ?still=1, off with reduced motion).
+function blockTilt(now, red) {
+  if (red) return { rx: 0, ry: 0 };
+  if (STILL) return { rx: 2.2, ry: -3.2 };
+  return {
+    rx: 1.8 + 2.0 * Math.sin(now / 5200),
+    ry: -1.2 + 3.2 * Math.cos(now / 6700),
+  };
+}
 
+function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, beatPulse) {
+  let targetEchoCenter = ln.activeCenter;
   if (item.aboveIndex >= 0 && lines[item.aboveIndex]) {
     const aboveLn = ensureLineLayout(trackId, item.aboveIndex, lines[item.aboveIndex]);
     const vp = computeVerticalPositions(aboveLn.blockH, ln.blockH, H, minDim);
-    centerY = ln.activeCenter + (vp.echoCenter - ln.activeCenter) * item.sinkT;
-    if (item.driftFrac > 0) {
-      centerY += item.driftFrac * H * 0.14;
-    }
-  } else if (item.role === "gap-exit" && item.driftFrac > 0) {
-    centerY = ln.activeCenter + item.driftFrac * H * 0.06;
+    targetEchoCenter = vp.echoCenter + item.extraSinkFrac * H * 0.045;
+  } else if (item.role === "gap-exit") {
+    targetEchoCenter = ln.activeCenter + item.extraSinkFrac * H * 0.08;
   }
 
-  const ty = centerY - ln.blockH / 2;
-  const tf = `translate3d(${ln.x0.toFixed(1)}px,${ty.toFixed(1)}px,0) scale(${item.scale.toFixed(4)})`;
-  const op = item.opacity <= 0.002 ? "0" : item.opacity >= 0.999 ? "1" : item.opacity.toFixed(3);
-  setStyle(ln, "elTf", ln.el, "transform", tf);
-  setStyle(ln, "elOp", ln.el, "opacity", op);
-
+  const dyBlock = targetEchoCenter - ln.activeCenter;
   const isActive = item.role === "active";
 
+  // Find latest started word index in this line so sung words step brightness subtly by age.
+  let latestWordIdx = -1;
+  for (let i = 0; i < ln.timings.length; i++) {
+    if (pos >= ln.timings[i].start_ms) latestWordIdx = i;
+    else break;
+  }
+
+  let rowSpSum = 0;
+  const numRows = ln.rows.length || 1;
+
   for (const r of ln.rows) {
+    let sp = 0;
+    if (item.role === "echo" || item.role === "echo-exit") {
+      sp = red ? 1 : rowExitProgress(pos, item.exitAt, r.rIdx, false);
+    } else if (item.role === "gap-exit") {
+      sp = red ? 0 : rowExitProgress(pos, item.exitAt, r.rIdx, false);
+    }
+    const spClamped = clamp01(sp);
+    rowSpSum += spClamped;
+
+    // Row position & scale in .line-local space (active -> compact 0.55x echo).
+    const echoRx = ln.blockW * 0.5 + ECHO_SCALE * (r.rx0 - ln.blockW * 0.5);
+    const echoRy = ln.blockH * 0.5 + dyBlock + ECHO_SCALE * (r.ry0 - ln.blockH * 0.5);
+    let rX = r.rx0;
+    let rY = r.ry0;
+    let rSc = 1;
+    let rRotX = 0;
+    let rOp = item.role === "active" || item.role === "gap-exit" ? item.opacity : 1;
+    let rBlur = 0;
+
+    if (item.role === "echo" || item.role === "echo-exit") {
+      const scaleT = Math.pow(spClamped, 0.5);
+      rX = lerp(r.rx0, echoRx, sp);
+      rY = lerp(r.ry0, echoRy, sp);
+      rSc = lerp(1, ECHO_SCALE, scaleT);
+      rRotX = red ? 0 : -15 * Math.sin(Math.PI * spClamped);
+      // Row stays at full brightness until its own staggered departure begins.
+      rOp = spClamped <= 0.001 ? 1 : lerp(1, item.opacity, spClamped);
+      rBlur = red ? 0 : ln.echoBlurPx * spClamped;
+    } else if (item.role === "gap-exit") {
+      rY = r.ry0 + dyBlock * spClamped;
+      rSc = lerp(1, 0.85, item.extraSinkFrac);
+      rRotX = red ? 0 : -10 * Math.sin(Math.PI * spClamped * 0.5);
+      rOp = item.opacity;
+    }
+
+    const rTf =
+      Math.abs(rRotX) > 0.05 || Math.abs(rSc - 1) > 0.0005
+        ? `translate3d(${rX.toFixed(1)}px,${rY.toFixed(1)}px,0) rotateX(${rRotX.toFixed(2)}deg) scale(${rSc.toFixed(4)})`
+        : `translate3d(${rX.toFixed(1)}px,${rY.toFixed(1)}px,0)`;
+    const rOpStr = rOp <= 0.002 ? "0" : rOp >= 0.999 ? "1" : rOp.toFixed(3);
+    const rFlStr = rBlur > 0.15 ? `blur(${rBlur.toFixed(2)}px)` : "";
+
+    setStyle(r, "rTf", r.el, "transform", rTf);
+    setStyle(r, "rOp", r.el, "opacity", rOpStr);
+    setStyle(r, "rFl", r.el, "filter", rFlStr);
+
+    // Underline trace, bright head, completion shimmer, and landing ripples.
     const frac = underlineProgressForRow(r.rowWords, r.width, pos);
     const uTf = `scaleX(${frac.toFixed(4)})`;
-    const uOp = isActive && !red && !STILL
-      ? (0.84 + 0.16 * audioLevel).toFixed(3)
-      : "0.840";
-    const gOp = isActive && !red && !STILL && frac > 0.002
-      ? (0.14 + 0.68 * audioLevel).toFixed(3)
-      : "0";
-    setStyle(r, "uTf", r.uWrap, "transform", uTf);
-    setStyle(r, "uOp", r.uWrap, "opacity", uOp);
-    setStyle(r, "gOp", r.uGlow, "opacity", gOp);
+    const traceOp = isActive ? (spClamped > 0.01 ? 0.45 : 0.48) : 0.42;
+    setStyle(r, "uTf", r.uTrace, "transform", uTf);
+    setStyle(r, "uOp", r.uTrace, "opacity", traceOp.toFixed(3));
 
+    const headX = frac * r.width;
+    const headFadeIn = clamp01((frac * r.width) / Math.max(1, ln.fs * 0.22));
+    const headFadeOut = frac >= 1 ? 1 - clamp01((pos - r.endMs) / 160) : 1;
+    const headBright = isActive && !red && !STILL ? 0.76 + 0.24 * audioLevel : 0.86;
+    const headOp = isActive && frac > 0.002 ? headFadeIn * headFadeOut * headBright : 0;
+    const headTf = `translate3d(${headX.toFixed(1)}px,0,0)`;
+    setStyle(r, "hTf", r.uHead, "transform", headTf);
+    setStyle(r, "hOp", r.uHead, "opacity", headOp <= 0.002 ? "0" : headOp.toFixed(3));
+
+    const shimmerEl = pos - r.endMs;
+    if (!red && isActive && shimmerEl > 0 && shimmerEl < SHIMMER_MS) {
+      const su = shimmerEl / SHIMMER_MS;
+      const sx = lerp(-0.32 * r.width, r.width, su);
+      const sOp = clamp01(su / 0.16) * (1 - clamp01((su - 0.62) / 0.38));
+      setStyle(r, "sTf", r.uShimmer, "transform", `translate3d(${sx.toFixed(1)}px,0,0)`);
+      setStyle(r, "sOp", r.uShimmer, "opacity", sOp.toFixed(3));
+    } else {
+      setStyle(r, "sOp", r.uShimmer, "opacity", "0");
+    }
+
+    // Tokens in this row.
     for (const tok of r.tokens) {
       const t = tok.timing;
       const e = pos - t.start_ms;
       const st = wordEntryState(e, red);
       if (!st.visible) {
         setStyle(tok, "op", tok.el, "opacity", "0");
+        setStyle(tok, "rOp", tok.ripple, "opacity", "0");
         continue;
       }
 
-      const isCurrent = isActive && pos >= t.start_ms && pos < t.end_ms;
-      const settle = Math.max(wordSettle(pos, t.end_ms, red), item.exitProgress || 0);
-      const bOp = Math.min(1, settle * 1.5);
-      const lOp = 1 - settle;
-      const gPulse = isCurrent && !red ? beatPulse * 0.55 : 0;
+      const rip = wordRippleState(pos, t.start_ms, tok.isLast, red);
+      if (rip.active && isActive) {
+        setStyle(tok, "rTf", tok.ripple, "transform", `scale(${rip.scaleX.toFixed(3)},${rip.scaleY.toFixed(3)})`);
+        setStyle(tok, "rOp", tok.ripple, "opacity", rip.opacity.toFixed(3));
+      } else {
+        setStyle(tok, "rOp", tok.ripple, "opacity", "0");
+      }
 
-      const beatSc = isCurrent && !red && e >= DROP_MS ? 1 + 0.042 * beatPulse : 1;
-      const sx = st.sx * beatSc;
-      const sy = st.sy * beatSc;
-      const dyPx = st.yEm * ln.fs;
+      const rowLeaving = spClamped > 0.01;
+      const settle = Math.max(wordSettle(pos, t.end_ms, red), rowLeaving ? clamp01(spClamped * 1.4) : 0);
+      const emph = isActive && !rowLeaving ? (1 - smoothstep(settle)) * clamp01(e / 85) : 0;
+
+      // Sung words step brightness subtly by word age so the eye is led forward.
+      const stepsAgo = Math.max(0, latestWordIdx - tok.ti);
+      const rawAgeBright = Math.max(0.76, 1 - 0.045 * stepsAgo);
+      const ageBright = rowLeaving ? lerp(rawAgeBright, 1, spClamped) : rawAgeBright;
+      const bOp = Math.min(1, settle * 1.5) * ageBright;
+      const lOp = 1 - settle;
+
+      // On audio.beat the current word's glow flares brightly (never shaking the text).
+      const baseGlow = !rowLeaving ? 0.52 * (1 - settle) : 0.52 * (1 - settle) * (1 - spClamped);
+      const beatGlow = isActive && !rowLeaving && pos < t.end_ms && !red ? 0.48 * beatPulse : 0;
+      const gOp = clamp01(baseGlow + beatGlow);
+
+      const emphSc = red ? 1 : 1 + 0.04 * emph;
+      const emphLift = red ? 0 : -0.055 * ln.fs * emph;
+      const sx = st.sx * emphSc;
+      const sy = st.sy * emphSc;
+      const dyPx = st.yEm * ln.fs + emphLift;
 
       let wTf = "";
       if (Math.abs(dyPx) > 0.05 || Math.abs(sx - 1) > 0.0005 || Math.abs(sy - 1) > 0.0005) {
@@ -314,9 +444,21 @@ function drawLineInstance(ln, item, lines, trackId, pos, red, audioLevel, beatPu
       setStyle(tok, "fl", tok.el, "filter", wFl);
       setStyle(tok, "bOp", tok.base, "opacity", bOp >= 0.999 ? "1" : bOp <= 0.001 ? "0" : bOp.toFixed(3));
       setStyle(tok, "lOp", tok.lit, "opacity", lOp >= 0.999 ? "1" : lOp <= 0.001 ? "0" : lOp.toFixed(3));
-      setStyle(tok, "gOp", tok.glow, "opacity", gPulse <= 0.002 ? "0" : gPulse.toFixed(3));
+      setStyle(tok, "gOp", tok.glow, "opacity", gOp <= 0.002 ? "0" : gOp.toFixed(3));
     }
   }
+
+  // Block-level 3D tilt (echo tilts further back than the active block).
+  const avgSp = rowSpSum / numRows;
+  const tlt = blockTilt(now, red);
+  const rx = red ? 0 : lerp(tlt.rx, tlt.rx + 7.0, avgSp);
+  const ry = red ? 0 : lerp(tlt.ry, tlt.ry * 1.15, avgSp);
+  const blockTf = red
+    ? `translate3d(${ln.x0.toFixed(1)}px,${ln.activeTop.toFixed(1)}px,0)`
+    : `translate3d(${ln.x0.toFixed(1)}px,${ln.activeTop.toFixed(1)}px,0) perspective(120vmin) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+
+  setStyle(ln, "elTf", ln.el, "transform", blockTf);
+  setStyle(ln, "elOp", ln.el, "opacity", "1");
 }
 
 // ---------- idle breathing line ----------
@@ -334,20 +476,20 @@ function drawIdleLine(idleState, lines, trackId, now, red) {
   }
 
   let x = (W - minDim * 0.22) / 2;
-  let y = H * 0.40;
+  let y = H * 0.44;
   let barW = minDim * 0.22;
 
   if (idleState.targetLineIndex >= 0 && lines[idleState.targetLineIndex]) {
     const tl = ensureLineLayout(trackId, idleState.targetLineIndex, lines[idleState.targetLineIndex]);
-    x = tl.x0 + (tl.rows[0] ? tl.rows[0].left : 0);
+    x = tl.x0 + (tl.rows[0] ? tl.rows[0].rx0 : 0);
     y = tl.activeTop + tl.fs * UNDERLINE_TOP_EM;
     const r0w = tl.rows[0] ? tl.rows[0].width : barW;
-    barW = Math.max(minDim * 0.11, Math.min(r0w, minDim * 0.34));
+    barW = Math.max(minDim * 0.14, Math.min(r0w, minDim * 0.36));
   }
 
   const breath = STILL || red ? 0.65 : 0.5 + 0.5 * Math.sin(now / 1350);
   const scaleX = STILL || red ? 1 : 0.94 + 0.10 * breath;
-  const op = idleState.opacity * (0.30 + 0.24 * breath);
+  const op = idleState.opacity * (0.32 + 0.24 * breath);
 
   const wStr = barW.toFixed(1) + "px";
   const tfStr = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) scaleX(${scaleX.toFixed(4)})`;
@@ -367,15 +509,44 @@ function drawIdleLine(idleState, lines, trackId, now, red) {
   }
 }
 
-// ---------- dim static card (loading / plain / instrumental / not_found) ----------
+// ---------- atmospheric background glow ----------
+let lastBgOp = "";
+let lastBgTf = "";
+function drawBackground(track, now, red, audioLevel, beatPulse, hasAudio) {
+  if (!track) {
+    if (lastBgOp !== "0") {
+      bgGlowEl.style.opacity = "0";
+      lastBgOp = "0";
+    }
+    return;
+  }
+  let op = 0.52;
+  let sc = 1;
+  if (!STILL && !red && hasAudio) {
+    op = 0.44 + 0.36 * audioLevel + 0.20 * beatPulse;
+    sc = 0.96 + 0.07 * audioLevel + 0.045 * beatPulse;
+  }
+  const opStr = clamp01(op).toFixed(3);
+  const tfStr = `scale(${sc.toFixed(4)})`;
+  if (opStr !== lastBgOp) {
+    bgGlowEl.style.opacity = opStr;
+    lastBgOp = opStr;
+  }
+  if (tfStr !== lastBgTf) {
+    bgGlowEl.style.transform = tfStr;
+    lastBgTf = tfStr;
+  }
+}
+
+// ---------- polished static card (loading / plain / instrumental / not_found) ----------
 let cardCacheKey = "";
 let cardOn = false;
 
-function drawCard(track, on) {
+function drawCard(track, on, red) {
   if (on && track) {
     const title = String(track.title || "").trim();
     const artist = String(track.artist || "").trim();
-    const key = `${track.id}|${title}|${artist}|${W}x${H}`;
+    const key = `${track.id}|${title}|${artist}|${W}x${H}|${red ? 1 : 0}`;
     if (key !== cardCacheKey) {
       cardCacheKey = key;
       cardEl.textContent = "";
@@ -385,16 +556,16 @@ function drawCard(track, on) {
       const widths100 = words.map((w) => measureAt100(w));
       const titlePlan = planCascadeRows(widths100, W, H, {
         maxRows: 3,
-        maxFs: m.minDim * (m.portrait ? 0.082 : 0.086),
+        maxFs: m.minDim * (m.portrait ? 0.105 : 0.115),
         maxBlockH: H * 0.42,
       });
 
       const titleFs = titlePlan.fs;
       const artistStep = titlePlan.rows.length;
-      const artistIndent = artist ? Math.min(artistStep * titlePlan.indentPx, m.maxBlockW * 0.28) : 0;
+      const artistIndent = artist ? Math.min(artistStep * titlePlan.indentPx, m.maxBlockW * 0.32) : 0;
       const maxArtistW = Math.max(1, m.maxBlockW - artistIndent);
       const artistFs = artist
-        ? Math.min(titleFs * 0.54, (maxArtistW * REF_FS) / Math.max(1, measureAt100(artist)))
+        ? Math.min(titleFs * 0.50, (maxArtistW * REF_FS) / Math.max(1, measureAt100(artist)))
         : 0;
       const artistW = artist ? (measureAt100(artist) * artistFs) / REF_FS : 0;
 
@@ -406,17 +577,30 @@ function drawCard(track, on) {
 
       const blockEl = document.createElement("div");
       blockEl.className = "card-block";
+      blockEl.style.width = blockW.toFixed(1) + "px";
+      blockEl.style.height = totalH.toFixed(1) + "px";
       const bx = (W - blockW) / 2;
-      const by = (H - totalH) / 2;
-      blockEl.style.transform = `translate3d(${bx.toFixed(1)}px,${by.toFixed(1)}px,0)`;
+      const by = H * 0.45 - totalH / 2;
+      blockEl.style.transform = red
+        ? `translate3d(${bx.toFixed(1)}px,${by.toFixed(1)}px,0)`
+        : `translate3d(${bx.toFixed(1)}px,${by.toFixed(1)}px,0) perspective(120vmin) rotateX(2deg) rotateY(-3deg)`;
 
       titlePlan.rows.forEach((groupIndices, rIdx) => {
+        const text = groupIndices.map((gi) => words[gi]).join(" ");
         const rEl = document.createElement("div");
         rEl.className = "card-row";
         rEl.style.fontSize = titleFs.toFixed(2) + "px";
         rEl.style.left = (rIdx * titlePlan.indentPx).toFixed(1) + "px";
         rEl.style.top = (rIdx * titlePlan.rowPitch).toFixed(1) + "px";
-        rEl.textContent = groupIndices.map((gi) => words[gi]).join(" ");
+
+        const glow = document.createElement("span");
+        glow.className = "card-title-glow";
+        glow.textContent = text;
+        const fill = document.createElement("span");
+        fill.className = "card-title-fill";
+        fill.textContent = text;
+        rEl.append(glow, fill);
+
         if (rIdx === titlePlan.rows.length - 1) {
           const rule = document.createElement("div");
           rule.className = "card-rule";
@@ -505,12 +689,14 @@ function frame(now) {
     ag.audio;
   if (freshAudio) {
     const targetLevel = clamp01(ag.audio.level || 0);
-    smoothLevel += (targetLevel - smoothLevel) * (1 - Math.exp(-dt / 85));
-    beatPulse = Math.max(0, beatPulse - dt / 220);
+    smoothLevel += (targetLevel - smoothLevel) * (1 - Math.exp(-dt / 80));
+    beatPulse = Math.max(0, beatPulse - dt / 230);
   } else {
     smoothLevel = 0;
     beatPulse = 0;
   }
+
+  drawBackground(track, now, red, smoothLevel, beatPulse, !!freshAudio);
 
   for (const ln of lineCache.values()) ln.used = false;
 
@@ -523,7 +709,7 @@ function frame(now) {
     for (const item of state.visibleLines) {
       visibleSet.add(item.index);
       const ln = ensureLineLayout(track.id, item.index, lines[item.index]);
-      drawLineInstance(ln, item, lines, track.id, pos, red, smoothLevel, beatPulse);
+      drawLineInstance(ln, item, lines, track.id, pos, now, red, smoothLevel, beatPulse);
     }
 
     // Pre-build the next sung line quietly offscreen (opacity 0) so transitions never stall.
@@ -551,7 +737,7 @@ function frame(now) {
     }
   }
 
-  drawCard(track, !!track && !synced);
+  drawCard(track, !!track && !synced, red);
 }
 
 requestAnimationFrame(frame);

@@ -1,6 +1,10 @@
 :root {
   --accent: #ffffff;
-  --underline: #d9b8ff;
+  --accent-light: #ffffff;
+  --pal1: #b8b8d8;
+  --pal2: #e6dcff;
+  --row-tint-0: #ffffff;
+  --row-tint-1: #f2f2ff;
 }
 
 *, *::before, *::after {
@@ -27,20 +31,36 @@ html, body {
   background: #000000;
 }
 
+/* Subtle radial atmosphere behind the active lyric block; stays dark and quiet without audio. */
+#bg-glow {
+  position: fixed;
+  inset: -14%;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(1);
+  transform-origin: 50% 44%;
+  will-change: transform, opacity;
+  background: radial-gradient(
+    ellipse 58% 48% at 50% 44%,
+    color-mix(in srgb, var(--accent) 26%, transparent) 0%,
+    color-mix(in srgb, var(--pal1) 11%, transparent) 46%,
+    transparent 76%
+  );
+}
+
 #lines {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 
-/* One lyric line: left-aligned stair-step block positioned via transform. */
+/* One lyric line: stair-stepped rows inside a 3D-tilted block. */
 .line {
   position: absolute;
   left: 0;
   top: 0;
   transform-origin: 50% 50%;
-  translate: 0 0;
-  scale: 1;
+  transform-style: preserve-3d;
   opacity: 0;
   will-change: transform, opacity;
 }
@@ -49,6 +69,7 @@ html, body {
   position: absolute;
   left: 0;
   top: 0;
+  transform-origin: 0% 0%;
   display: inline-flex;
   align-items: baseline;
   gap: 0.26em;
@@ -56,6 +77,8 @@ html, body {
   font-weight: 800;
   line-height: 1.08;
   letter-spacing: -0.02em;
+  opacity: 1;
+  will-change: transform, opacity, filter;
 }
 
 .grp {
@@ -68,20 +91,25 @@ html, body {
   position: relative;
   display: inline-block;
   transform-origin: 50% 85%;
-  translate: 0 0;
-  scale: 1;
   opacity: 0;
   will-change: transform, opacity, filter;
 }
 
 .tok-base {
   display: inline-block;
-  color: #ffffff;
+  color: var(--row-tint-0);
   opacity: 0;
+  text-shadow:
+    0 0.08em 0.24em rgba(0, 0, 0, 0.85),
+    0 0 0.26em color-mix(in srgb, var(--accent) 14%, transparent);
   will-change: opacity;
 }
 
-.tok-lit,
+.row.r1 .tok-base {
+  color: var(--row-tint-1);
+}
+
+/* Glow layer sits behind .tok-lit so text-shadow never bleeds through background-clip: text. */
 .tok-glow {
   position: absolute;
   left: 0;
@@ -89,47 +117,143 @@ html, body {
   white-space: nowrap;
   pointer-events: none;
   color: var(--accent);
+  text-shadow:
+    0 0 0.36em var(--accent),
+    0 0 0.14em var(--accent-light);
+  opacity: 0;
+  will-change: opacity;
 }
 
 .tok-lit {
-  text-shadow: 0 0 0.24em color-mix(in srgb, var(--accent) 55%, transparent);
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  background: linear-gradient(
+    155deg,
+    var(--accent-light) 0%,
+    var(--accent) 62%,
+    color-mix(in srgb, var(--accent) 78%, #000000) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
   opacity: 1;
   will-change: opacity;
 }
 
-.tok-glow {
-  text-shadow: 0 0 0.42em var(--accent), 0 0 0.16em var(--accent);
-  opacity: 0;
-  will-change: opacity;
-}
-
+/* Luminous palette underline trace + bright head + completion shimmer + landing ripples. */
 .u-wrap {
   position: absolute;
   left: 0;
   top: 1.15em;
-  height: 0.042em;
+  height: 0.048em;
   pointer-events: none;
+}
+
+.u-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 0.03em;
+}
+
+.u-trace {
+  position: absolute;
+  inset: 0;
   transform-origin: 0% 50%;
-  opacity: 0.86;
+  background: linear-gradient(90deg, var(--pal1) 0%, var(--accent) 55%, var(--pal2) 100%);
+  opacity: 0.48;
   will-change: transform, opacity;
 }
 
-.u-bar,
-.u-glow {
+.u-shimmer {
   position: absolute;
-  inset: 0;
-  border-radius: 0.03em;
-  background: var(--underline);
-}
-
-.u-bar {
-  box-shadow: 0 0 0.12em color-mix(in srgb, var(--underline) 45%, transparent);
-}
-
-.u-glow {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 32%;
   opacity: 0;
-  filter: blur(0.08em);
-  will-change: opacity;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--pal2) 70%, #ffffff) 32%,
+    #ffffff 50%,
+    color-mix(in srgb, var(--pal2) 70%, #ffffff) 68%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+}
+
+.u-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.85em;
+  width: 0.85em;
+  border-radius: 999px;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent) 70%, transparent) 38%,
+    var(--pal2) 78%,
+    #ffffff 100%
+  );
+  will-change: transform, opacity;
+}
+
+.u-head::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -0.1em;
+  width: 0.38em;
+  height: 0.22em;
+  margin-top: -0.11em;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(255, 255, 255, 0.92) 0%,
+    color-mix(in srgb, var(--accent-light) 72%, transparent) 38%,
+    color-mix(in srgb, var(--accent) 34%, transparent) 72%,
+    transparent 100%
+  );
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+.u-ripple {
+  position: absolute;
+  top: 50%;
+  width: 0.72em;
+  height: 0.34em;
+  margin-left: -0.36em;
+  margin-top: -0.17em;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse 48% 44% at 50% 50%,
+    color-mix(in srgb, #ffffff 30%, var(--accent-light)) 0%,
+    color-mix(in srgb, var(--accent-light) 64%, transparent) 34%,
+    color-mix(in srgb, var(--accent) 28%, transparent) 66%,
+    transparent 100%
+  );
+  filter: blur(0.02em);
+  mix-blend-mode: screen;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.u-ripple.last {
+  background: radial-gradient(
+    ellipse 48% 46% at 50% 50%,
+    rgba(255, 255, 255, 0.88) 0%,
+    color-mix(in srgb, var(--accent-light) 78%, transparent) 30%,
+    color-mix(in srgb, var(--accent) 42%, transparent) 64%,
+    transparent 100%
+  );
 }
 
 /* Faint breathing horizontal line for gaps and before the first lyric line. */
@@ -149,7 +273,7 @@ html, body {
   position: absolute;
   inset: 0;
   border-radius: 1vmin;
-  background: var(--accent);
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent-light) 100%);
 }
 
 #idle-glow {
@@ -157,7 +281,7 @@ html, body {
   filter: blur(0.9vmin);
 }
 
-/* Static dim stair-step card when timed lyrics are unavailable. */
+/* Static stair-step card when timed lyrics are unavailable (gradient title + dim artist). */
 #card {
   position: fixed;
   inset: 0;
@@ -167,13 +291,14 @@ html, body {
 }
 
 #card.on {
-  opacity: 0.50;
+  opacity: 1;
 }
 
 .card-block {
   position: absolute;
   left: 0;
   top: 0;
+  transform-style: preserve-3d;
 }
 
 .card-row {
@@ -184,13 +309,37 @@ html, body {
   font-weight: 800;
   line-height: 1.12;
   letter-spacing: -0.02em;
-  color: #ffffff;
+}
+
+.card-title-glow {
+  position: absolute;
+  inset: 0;
+  color: var(--accent);
+  text-shadow:
+    0 0 0.34em color-mix(in srgb, var(--accent) 70%, transparent),
+    0 0 0.14em var(--accent-light);
+  opacity: 0.42;
+}
+
+.card-title-fill {
+  position: relative;
+  background: linear-gradient(
+    155deg,
+    var(--accent-light) 0%,
+    var(--accent) 65%,
+    var(--pal1) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  opacity: 0.86;
 }
 
 .card-artist {
   font-weight: 600;
-  color: var(--accent);
-  opacity: 0.92;
+  color: var(--row-tint-0);
+  opacity: 0.56;
+  text-shadow: 0 0.06em 0.2em rgba(0, 0, 0, 0.85);
 }
 
 .card-rule {
@@ -198,8 +347,8 @@ html, body {
   left: 0;
   height: 0.045em;
   border-radius: 0.03em;
-  background: var(--underline);
-  opacity: 0.75;
+  background: linear-gradient(90deg, var(--pal1) 0%, var(--accent) 55%, var(--pal2) 100%);
+  opacity: 0.62;
 }
 
 #toast {

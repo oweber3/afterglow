@@ -2,19 +2,25 @@
 
 export const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 export const lerp = (a, b, t) => a + (b - a) * t;
+export const smoothstep = (x) => {
+  const c = clamp01(x);
+  return c * c * (3 - 2 * c);
+};
 
-export const DROP_MS = 65;          // fall from above until baseline impact
-export const DROP_EM = 0.34;        // starting drop height in em
-export const OP_MS = 75;            // opacity 0 -> 1
-export const BLUR_MS = 140;         // blur clears to 0
-export const SETTLE_COLOR_MS = 180; // accent -> white after word end
-export const FADE_MS = 120;         // reduced-motion opacity fade
-export const EARLY_MS = 150;        // back-to-back line exit lead
-export const SINK_STIFFNESS = 360;
-export const SINK_DAMPING = 25;
-export const ECHO_FADE_MS = 110;    // old echo fades out cleanly before the next echo arrives
-export const ECHO_LEAD_MS = 40;     // old echo starts clearing slightly ahead of the active line sink
-export const GAP_FADE_MS = 240;     // line fade-out when entering a gap
+export const DROP_MS = 63;              // weighty fall from above until baseline impact
+export const DROP_EM = 0.42;            // starting drop height in em
+export const OP_MS = 70;                // word entry opacity 0 -> 1
+export const BLUR_MS = 135;             // blur clears to 0
+export const SETTLE_COLOR_MS = 200;     // current accent -> sung tint + scale ease-back
+export const FADE_MS = 120;             // reduced-motion opacity fade
+export const EARLY_MS = 140;            // back-to-back line exit lead (top row leaves first)
+export const ROW_EXIT_STAGGER_MS = 10;  // staggered row-by-row departure without row overlap
+export const SINK_STIFFNESS = 340;
+export const SINK_DAMPING = 26;
+export const ECHO_FADE_MS = 130;        // old echo fade-out before the next echo arrives
+export const GAP_FADE_MS = 240;         // line fade-out when entering a gap
+export const SHIMMER_MS = 340;          // row-completion underline shimmer
+export const RIPPLE_MS = 280;           // landing ripple light pulse duration
 
 // Closed-form underdamped spring: 0 -> 1 with slight overshoot.
 // Defaults: stiffness 300, damping 20, mass 1.
@@ -32,14 +38,14 @@ export function spring(tMs, stiffness = 300, damping = 20, mass = 1) {
   return 1 - Math.exp(-a * t) * (Math.cos(wd * t) + (a / wd) * Math.sin(wd * t));
 }
 
-// Damped impact squash impulse for t >= 0 ms after landing.
-// Peaks at 1.0 around 55 ms after impact (120 ms after word start), crosses 0
-// near 175 ms, and rebounds mildly (~-0.12) near 235 ms before settling.
-const SQUASH_NORM = 2.313;
+// Damped impact squash & one clear elastic rebound for t >= 0 ms after landing.
+// Peaks at 1.0 around 57 ms after impact (~120 ms after word start) and rebounds
+// to ~-0.22 around 218 ms (~281 ms after word start) before settling.
+const SQUASH_NORM = 1.918;
 export function squashImpulse(tMs) {
-  if (tMs <= 0 || tMs >= 600) return 0;
+  if (tMs <= 0 || tMs >= 580) return 0;
   const t = tMs / 1000;
-  return SQUASH_NORM * Math.exp(-12 * t) * Math.sin(18 * t);
+  return SQUASH_NORM * Math.exp(-9.5 * t) * Math.sin(19.5 * t);
 }
 
 // Word arrival animation as a pure function of elapsed ms since word.start_ms.
@@ -58,7 +64,7 @@ export function wordEntryState(elapsedMs, reduced = false) {
       blurNorm: 0,
     };
   }
-  if (elapsedMs >= 600) {
+  if (elapsedMs >= 640) {
     return { visible: true, yEm: 0, sx: 1, sy: 1, op: 1, blurNorm: 0 };
   }
   const op = clamp01(elapsedMs / OP_MS);
@@ -68,26 +74,46 @@ export function wordEntryState(elapsedMs, reduced = false) {
     return {
       visible: true,
       yEm: -DROP_EM * (1 - u * u),
-      sx: 0.97 + 0.03 * u,
-      sy: 1.04 - 0.04 * u,
+      sx: 0.96 + 0.04 * u,
+      sy: 1.06 - 0.06 * u,
       op,
       blurNorm,
     };
   }
   const q = squashImpulse(elapsedMs - DROP_MS);
+  // Subtle upward lift during the elastic rebound (q < 0) so the rebound reads clearly.
+  const reboundLift = q < 0 ? 0.075 * q : 0;
   return {
     visible: true,
-    yEm: 0,
-    sx: 1 + 0.06 * q,
-    sy: 1 - 0.10 * q,
+    yEm: reboundLift,
+    sx: 1 + 0.065 * q,
+    sy: 1 - 0.11 * q,
     op,
     blurNorm,
   };
 }
 
-// 0 while being sung (or before end_ms), transitioning smoothly to 1 (white) after end_ms.
+// 0 while being sung (or before end_ms), transitioning smoothly to 1 (sung tint) after end_ms.
 export function wordSettle(posMs, wordEndMs, reduced = false) {
   if (posMs < wordEndMs) return 0;
   const dur = reduced ? FADE_MS : SETTLE_COLOR_MS;
   return clamp01((posMs - wordEndMs) / dur);
+}
+
+// Landing ripple light pulse: starts when the word hits the baseline at start_ms + DROP_MS.
+// Returns { active, scaleX, scaleY, opacity }.
+export function wordRippleState(posMs, wordStartMs, isLastWord, reduced = false) {
+  if (reduced) return { active: false, scaleX: 1, scaleY: 1, opacity: 0 };
+  const t = posMs - (wordStartMs + DROP_MS);
+  if (t <= 0 || t >= RIPPLE_MS) return { active: false, scaleX: 1, scaleY: 1, opacity: 0 };
+  const u = t / RIPPLE_MS;
+  const ease = 1 - (1 - u) * (1 - u);
+  const fade = clamp01(u / 0.12) * Math.pow(1 - u, 1.5);
+  const mult = isLastWord ? 1.45 : 1.0;
+  return {
+    active: true,
+    scaleX: 0.65 + 1.35 * mult * ease,
+    scaleY: 0.7 + 0.65 * (isLastWord ? 1.25 : 1.0) * ease,
+    opacity: clamp01((isLastWord ? 0.82 : 0.46) * fade),
+  };
 }
