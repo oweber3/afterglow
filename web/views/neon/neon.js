@@ -1,8 +1,9 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { frameGate } from "../../shared/framecap.js";
-import { timingAt, wordTimings, splitWords } from "../../shared/timing.js";
+import { timingAt, wordTimings, splitWords, hasLyricText } from "../../shared/timing.js";
 import { textScale, accentFor } from "../../shared/prefs.js";
+import { cardFontSize, splitLongWord, MIN_SCALE } from "./cardfit.js";
 
 autoHideCursor();
 
@@ -200,26 +201,75 @@ function drawLine(ln, timings, pos, env, red) {
 }
 
 // ---------- non-synced card ----------
-let cardKey = "";
+let cardKey = "", cardW = 0, cardH = 0;
+const cardWords = new Map();   // card line element -> its words
+
+// Fill a card line; each entry is one word, as one or more pieces (a long word split to wrap).
+function fillCardLine(d, words) {
+  d.textContent = "";
+  for (const pieces of words) {
+    pieces.forEach((pc, k) => {
+      const w = makeWord(pc).el;
+      if (k > 0) w.classList.add("cont");
+      if (k < pieces.length - 1) w.classList.add("brk");
+      if (k > 0) d.appendChild(document.createTextNode("\u200b"));   // lets the pieces wrap, takes no room
+      d.appendChild(w);
+    });
+    d.appendChild(document.createTextNode(" "));
+  }
+  for (const l of d.querySelectorAll(".lit")) l.style.opacity = "0.9";
+}
+const outerW = (w) => {
+  const cs = getComputedStyle(w);
+  return w.offsetWidth + (parseFloat(cs.marginLeft) || 0) + (parseFloat(cs.marginRight) || 0);
+};
+const widestWord = (d) => Math.max(0, ...[...d.querySelectorAll(":scope > .w")].map(outerW));
+
+// Make each card line fit: shrink it to its widest word, break very long words, then keep it short enough.
+function fitCard() {
+  const W = window.innerWidth, H = window.innerHeight;
+  cardW = W; cardH = H;
+  const boxW = cardEl.clientWidth;
+  for (const d of cardEl.children) {
+    const words = cardWords.get(d) || [];
+    d.style.fontSize = "";
+    fillCardLine(d, words.map((wd) => [wd]));
+    const base = parseFloat(getComputedStyle(d).fontSize) || 0;
+    let fs = cardFontSize(base, widestWord(d), boxW);
+    if (fs < base * MIN_SCALE) {
+      fs = base * MIN_SCALE;
+      d.style.fontSize = fs.toFixed(2) + "px";
+      const ws = [...d.querySelectorAll(":scope > .w")];
+      fillCardLine(d, words.map((wd, i) => splitLongWord(wd, outerW(ws[i]), boxW)));
+      fs = cardFontSize(fs, widestWord(d), boxW);
+    }
+    if (fs !== base) d.style.fontSize = fs.toFixed(2) + "px";
+    // a title of many words wraps onto many rows: keep it within about half the screen
+    const maxH = H * (d.classList.contains("ct") ? 0.5 : 0.2);
+    for (let tries = 0; tries < 40 && d.offsetHeight > maxH; tries++) {
+      fs *= 0.94;
+      d.style.fontSize = fs.toFixed(2) + "px";
+    }
+  }
+}
+window.addEventListener("resize", () => { cardW = 0; });
+
 function showCard(track, on) {
   if (on && track) {
     const key = track.title + "\n" + track.artist;
     if (key !== cardKey) {
       cardKey = key;
+      cardW = 0;
       cardEl.textContent = "";
-      const mk = (cls, text) => {
+      cardWords.clear();
+      for (const [cls, text] of [["ct", track.title || ""], ["ca", track.artist || ""]]) {
         const d = document.createElement("div");
         d.className = cls;
-        splitWords(text).forEach((wd) => {
-          d.appendChild(makeWord(wd).el);
-          d.appendChild(document.createTextNode(" "));
-        });
+        cardWords.set(d, splitWords(text));
         cardEl.appendChild(d);
-      };
-      mk("ct", track.title || "");
-      mk("ca", track.artist || "");
-      for (const l of cardEl.querySelectorAll(".lit")) l.style.opacity = "0.9";
+      }
     }
+    if (cardW !== window.innerWidth || cardH !== window.innerHeight) fitCard();
   }
   cardEl.classList.toggle("on", on);
 }
@@ -235,7 +285,7 @@ function frame(now) {
   applyColors(track);
 
   const lyr = ag.lyrics;
-  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced";
+  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
   for (const l of lines.values()) l.used = false;
   let lit = 0;
 

@@ -139,6 +139,13 @@ export function wordTimings(line, opts) {
   return words.map((text, i) => ({ text, start_ms: shifted[i], end_ms: shifted[i + 1] }));
 }
 
+// True when at least one line has words to show. "synced" lyrics whose lines
+// are all blank (or no lines at all) have nothing to draw: views treat them
+// like lyrics without timing and show the song's title instead of a blank screen.
+export function hasLyricText(lines) {
+  return Array.isArray(lines) && lines.some((l) => !!l && typeof l.text === "string" && l.text.trim() !== "");
+}
+
 // Index of the latest line with start_ms <= posMs, or -1 before the first
 // line (or for an empty/missing array). Lines must be sorted by start_ms.
 export function lineIndexAt(lines, posMs) {

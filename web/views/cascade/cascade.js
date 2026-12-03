@@ -1,6 +1,6 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
-import { wordTimings } from "../../shared/timing.js";
+import { wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate } from "../../shared/framecap.js";
 import { textScale, accentFor } from "../../shared/prefs.js";
 import {
@@ -696,7 +696,7 @@ function frame(now) {
     !!lyr &&
     lyr.track_id === track.id &&
     lyr.status === "synced" &&
-    ag.syncedLines.length > 0;
+    hasLyricText(ag.syncedLines);
 
   const trackKey = (track ? track.id : "") + "|" + (lyr ? `${lyr.track_id}:${lyr.status}` : "");
   if (trackKey !== lastTrackKey) {
