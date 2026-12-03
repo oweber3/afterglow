@@ -3,12 +3,17 @@
     python backend_guard.py backend [--port N]
     python backend_guard.py mock [--port N]
 
-The backend runs in this same process. A thread reads stdin, which is a pipe
+The backend runs in this same process. A thread watches stdin, which is a pipe
 from Electron: when it closes (Electron quit normally, or crashed and Windows
 closed its handles) the backend is asked to stop like Ctrl+C, and the process
 exits at the latest 3 seconds later. Windows does not stop child processes when
 their parent dies, so without this a crashed app would leave the backend
 holding the port.
+
+On Windows the pipe is polled with PeekNamedPipe instead of read. A blocking
+read keeps a synchronous ReadFile pending on the pipe, and Windows then makes
+other calls on it wait: loading numpy's OpenBLAS DLL (the backend's audio)
+hangs while holding the loader lock, which freezes the whole backend.
 """
 
 from __future__ import annotations
@@ -19,18 +24,73 @@ import runpy
 import signal
 import sys
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GRACE_S = 3.0
+POLL_S = 0.25
 
 
-def _watch_parent() -> None:
-    try:
-        while sys.stdin.buffer.read(4096):
+def wait_for_parent_exit(fd: int = 0, poll_s: float = POLL_S) -> None:
+    """Return once the pipe on `fd` (stdin) is closed by the other end.
+
+    Anything written to it is read and ignored. Returns at once if `fd` is
+    not usable.
+    """
+    if os.name == "nt" and _is_pipe_windows(fd):
+        _poll_pipe_windows(fd, poll_s)
+        return
+    try:  # elsewhere, or a console / file on Windows: a plain blocking read
+        while os.read(fd, 4096):
             pass
     except (OSError, ValueError):
         pass
+
+
+def _is_pipe_windows(fd: int) -> bool:
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    try:
+        handle = msvcrt.get_osfhandle(fd)
+    except (OSError, ValueError):
+        return False
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetFileType.argtypes = [wintypes.HANDLE]
+    k32.GetFileType.restype = wintypes.DWORD
+    return k32.GetFileType(handle) == 3  # FILE_TYPE_PIPE
+
+
+def _poll_pipe_windows(fd: int, poll_s: float) -> None:
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    peek = k32.PeekNamedPipe
+    peek.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID,
+                     ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    peek.restype = wintypes.BOOL
+    try:
+        handle = msvcrt.get_osfhandle(fd)
+    except (OSError, ValueError):
+        return
+    avail = wintypes.DWORD()
+    # Fails with ERROR_BROKEN_PIPE once the writer is gone.
+    while peek(handle, None, 0, None, ctypes.byref(avail), None):
+        if avail.value:
+            try:
+                os.read(fd, avail.value)  # data is waiting, so this can't block
+            except OSError:
+                return
+        else:
+            time.sleep(poll_s)
+
+
+def _watch_parent() -> None:
+    wait_for_parent_exit()
     timer = threading.Timer(GRACE_S, os._exit, args=(0,))
     timer.daemon = True
     timer.start()

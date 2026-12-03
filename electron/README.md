@@ -29,7 +29,7 @@ If something already answers HTTP on the port when the app starts (for example t
 
 ## What it does
 
-- **Backend.** Runs `.venv\Scripts\python electron\backend_guard.py backend|mock --port N` from the repo root and waits until `http://127.0.0.1:N/` answers (up to 30 s). `backend_guard.py` runs the backend in the same Python process and watches its stdin pipe: when the app quits, or crashes and Windows closes the pipe, the backend stops like Ctrl+C (forced after 3 s). So a crashed app never leaves the backend holding the port. If the backend itself stops while the app runs, it is restarted (up to 5 times in a row, then the app shows an error and quits).
+- **Backend.** Runs `.venv\Scripts\python electron\backend_guard.py backend|mock --port N` from the repo root and waits until `http://127.0.0.1:N/` answers (up to 30 s). `backend_guard.py` runs the backend in the same Python process and watches its stdin pipe (on Windows by polling it, never with a blocking read: a pending read makes loading the audio library hang): when the app quits, or crashes and Windows closes the pipe, the backend stops like Ctrl+C (forced after 3 s). So a crashed app never leaves the backend holding the port. If the backend itself stops while the app runs, it is restarted (up to 5 times in a row, then the app shows an error and quits).
 - **Windows.** Follows the `monitors` message on `ws://127.0.0.1:N/ws`. Each monitor with `active: true` gets a borderless full-screen window loading `http://127.0.0.1:N/views/<folder>/` (`album_art` is in folder `album`, the others use their own name). Windows open without taking focus, cover the taskbar, and don't show in it. Alt+F4 doesn't close them; turn a screen off with the hotkeys or the tray. A page that fails to load (backend restarting) or crashes is retried every 2 s.
 - **Matching monitors to displays.** The backend's positions and sizes are physical pixels; Electron's are DIPs. Each display is converted with `screen.dipToScreenRect` and matched by position and size (2 px tolerance); if the layout is momentarily out of step, by size and nearest position.
 - **No `monitors` message.** If the feed is connected but sends no `monitors` message within 3 s, every display gets a default view: main = kinetic, portrait = bubbles, any other = album_art.
@@ -40,7 +40,7 @@ If something already answers HTTP on the port when the app starts (for example t
 | Key | Does |
 |---|---|
 | Ctrl+Alt+A | All monitors on/off (`all_monitors_enabled`) |
-| Ctrl+Alt+1 / 2 / 3 | Next view on display 1 / 2 / 3: kinetic, bubbles, constellation, album_art, off, then around again (`monitors.<id>.view`) |
+| Ctrl+Alt+1 / 2 / 3 | Next view on display 1 / 2 / 3: kinetic, bubbles, constellation, ribbon, neon, album_art, off, then around again (`monitors.<id>.view`) |
 | Ctrl+Alt+Q | Quit (also stops the backend) |
 
 Displays are numbered left to right (then top to bottom) by their desktop position. The tray menu shows the same numbers and offers the same actions; there you can also pick a view directly. Clicking the tray icon opens the menu.
