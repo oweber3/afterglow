@@ -160,7 +160,7 @@ test('the helper is started through Launch Services with its arguments', () => {
   const args = openArgs({ bundle: '/E.app', url: 'ws://127.0.0.1:8931/audio-in', parentPid: 77, logPipe: '/tmp/p.fifo' });
   assert.deepEqual(args, ['-n', '-g', '-a', '/E.app', '--stdout', '/tmp/p.fifo', '--stderr', '/tmp/p.fifo',
     '--args', HELPER_SCRIPT, '--url=ws://127.0.0.1:8931/audio-in', '--parent-pid=77']);
-  assert.ok(HELPER_SCRIPT.endsWith('audio/helper.js'));
+  assert.ok(HELPER_SCRIPT.replace(/\\/g, '/').endsWith('audio/helper.js')); // Windows paths use backslashes
   assert.deepEqual(openArgs({ bundle: '/E.app', url: 'u', parentPid: 5 }).slice(0, 5), ['-n', '-g', '-a', '/E.app', '--args']);
 });
 
