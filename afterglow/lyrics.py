@@ -64,6 +64,8 @@ STATUS_NOT_FOUND = "not_found"
 SOURCE_LRCLIB = "lrclib"
 
 NOT_FOUND_TTL_S = 24 * 60 * 60
+# A not-found answer is only remembered for lookups with at least this duration.
+MIN_CACHEABLE_DURATION_MS = 30_000
 # Matching (score_candidate). When the player reports a duration, a candidate
 # must be within this of it.
 DURATION_TOLERANCE_MS = 2000
@@ -282,8 +284,38 @@ def _words_for_line(raw: Any, text: str, start: int,
     if _squash("".join(texts)) != text:
         return None
     ends = starts[1:] + [sung_end]
-    return [{"text": _squash(t), "start_ms": s, "end_ms": e}
-            for t, s, e in zip(texts, starts, ends)]
+    return _whole_words(texts, starts, ends)
+
+
+def _whole_words(texts: list[str], starts: list[int], ends: list[int]) -> list[dict[str, Any]]:
+    """Whole words from timed tokens. Consecutive tokens with no whitespace
+    between them (syllables: "Hel", "lo") become one word, from the first
+    token's start to the last token's end. A token with whitespace inside it
+    ("run along") is split into its words, its time shared out by letter
+    count."""
+    groups: list[list[Any]] = []  # [text, start, end] of whole tokens
+    glued = False  # the previous token ended without whitespace
+    for t, s, e in zip(texts, starts, ends):
+        if groups and glued and not t[:1].isspace():
+            groups[-1][0] += t
+            groups[-1][2] = e
+        else:
+            groups.append([t, s, e])
+        glued = not t[-1:].isspace()
+    words: list[dict[str, Any]] = []
+    for t, s, e in groups:
+        parts = t.split()
+        if len(parts) <= 1:
+            words.append({"text": _squash(t), "start_ms": s, "end_ms": e})
+            continue
+        total = sum(len(p) for p in parts)
+        done = 0
+        for p in parts:
+            ws = s + round((e - s) * done / total)
+            done += len(p)
+            we = s + round((e - s) * done / total)
+            words.append({"text": p, "start_ms": ws, "end_ms": we})
+    return words
 
 
 # --------------------------------------------------------------------------
@@ -494,7 +526,8 @@ def _cache_path(cache_dir: Path, key: str) -> Path:
     return cache_dir / (hashlib.sha1(key.encode("utf-8")).hexdigest()[:20] + ".json")
 
 
-def _cache_read(cache_dir: Path, key: str, now: float) -> tuple[LyricsResult | None, bool]:
+def _cache_read(cache_dir: Path, key: str, now: float,
+                duration_ms: int | None = None) -> tuple[LyricsResult | None, bool]:
     """``(result, current)``. ``current`` is False for an entry written by an
     older cache version: it should be looked up again (once), and is only a
     fallback if that fails. ``(None, False)`` when there is nothing usable."""
@@ -510,6 +543,13 @@ def _cache_read(cache_dir: Path, key: str, now: float) -> tuple[LyricsResult | N
         if status == STATUS_NOT_FOUND:
             if not current or now - float(data["saved_at"]) > NOT_FOUND_TTL_S:
                 return None, False
+            # Stored for another duration than the one asked for now (or
+            # without one): the miss may have been a wrong duration. Look again.
+            stored = data.get("duration_ms")
+            if duration_ms:
+                if (isinstance(stored, bool) or not isinstance(stored, (int, float))
+                        or abs(stored - duration_ms) > DURATION_TOLERANCE_MS):
+                    return None, False
             return LyricsResult(STATUS_NOT_FOUND), True
         if status not in (STATUS_SYNCED, STATUS_PLAIN, STATUS_INSTRUMENTAL):
             return None, False
@@ -530,8 +570,11 @@ def _cache_read(cache_dir: Path, key: str, now: float) -> tuple[LyricsResult | N
         return None, False
 
 
-def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float) -> None:
+def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float,
+                 duration_ms: int | None = None) -> None:
     payload = {"v": CACHE_VERSION, "key": key, "saved_at": now, **result.to_dict()}
+    if result.status == STATUS_NOT_FOUND and duration_ms:
+        payload["duration_ms"] = duration_ms
     tmp_name = None
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -810,7 +853,7 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     directory = Path(cache_dir) if cache_dir is not None else default_cache_dir()
     key = cache_key(title, artist)
     now = time.time()
-    cached, current = (None, False) if refresh else _cache_read(directory, key, now)
+    cached, current = (None, False) if refresh else _cache_read(directory, key, now, duration_ms)
     if cached is not None and current:
         return cached
     stale = cached  # an older version's find: replaced by this lookup
@@ -852,6 +895,9 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
         if not had_error:  # nothing found now: keep the old find, as current
             _cache_write(directory, key, stale, now)
         return stale
-    if not had_error and not refresh:  # a retry never overwrites an earlier find
-        _cache_write(directory, key, _NOT_FOUND, now)
+    # A retry never overwrites an earlier find. Without a plausible duration
+    # the miss may just be a placeholder from the player: don't remember it.
+    if (not had_error and not refresh and duration_ms is not None
+            and duration_ms >= MIN_CACHEABLE_DURATION_MS):
+        _cache_write(directory, key, _NOT_FOUND, now, duration_ms)
     return LyricsResult(STATUS_NOT_FOUND)
