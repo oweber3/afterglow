@@ -154,3 +154,20 @@ test('ensureConfigDir: a first-run per-user config can then be written', async (
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['config.json']); // no temp file left
   assert.equal(resolvePort({ mock: false, configPath: file }), 8765);
 });
+
+test('Afterglow Dev keeps its own settings folder and port (lib/channel.js)', () => {
+  const { channelOf } = require('../lib/channel');
+  const stable = channelOf({ name: 'afterglow-electron' });
+  const dev = channelOf({ afterglowChannel: 'dev' });
+  assert.equal(stable.appDir, 'Afterglow');
+  assert.equal(stable.defaultPort, 8765);
+  assert.equal(dev.appDir, 'Afterglow Dev');
+  assert.notEqual(dev.defaultPort, stable.defaultPort);
+  assert.equal(channelOf(null).id, 'stable');
+  const env = { APPDATA: path.join('C:', 'Roaming') };
+  const p = (appDir) => configPathFor({ root: 'repo', packaged: true, env, platform: 'win32', appDir });
+  assert.equal(p(undefined), path.join(env.APPDATA, 'Afterglow', 'config.json'));
+  assert.equal(p(dev.appDir), path.join(env.APPDATA, 'Afterglow Dev', 'config.json'));
+  assert.equal(resolvePort({ mock: false, configPath: null, defaultPort: dev.defaultPort }), 8766);
+  assert.equal(resolvePort({ mock: false, configPath: null }), 8765);
+});

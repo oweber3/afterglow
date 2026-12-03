@@ -1,0 +1,108 @@
+# Afterglow Dev: on every push to develop, run every test suite, build the dev
+# app's installer (packaging/build.ps1 -Channel dev) and replace the files of the
+# "dev-build" prerelease on GitHub. Installed copies of Afterglow Dev read its
+# dev.yml (electron-builder names it after the "-dev" in the version) and update themselves; the download link for a first install is
+#   https://github.com/oweber3/afterglow/releases/download/dev-build/Afterglow-Dev-Setup.exe
+#
+# A prerelease is never "latest", so the website's download buttons and the normal
+# app's updater (which read the latest release) never see it, and release.yml only
+# looks at v* tags. Nothing is committed back.
+name: Dev build
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # replace the dev-build prerelease's files
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = git tag --list 'v*' --sort=-v:refname | Select-Object -First 1
+          $v = node packaging/dev-config.mjs version $tag ${{ github.run_number }}
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Afterglow Dev $v (from $tag)"
+
+      - name: Python tests
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python -m pip install --quiet --disable-pip-version-check -r requirements-dev.txt
+          .venv\Scripts\python -m pytest -q --ignore=tests/visual --ignore=tests/perf --ignore=tests/latency
+
+      - name: JavaScript tests
+        shell: pwsh
+        run: node --test (Get-ChildItem tests -Filter "test_*.mjs" | ForEach-Object FullName)
+
+      - name: Electron tests
+        shell: pwsh
+        working-directory: electron
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
+      - name: Build Afterglow Dev
+        shell: powershell
+        run: |
+          python -m venv packaging\.venv-build
+          .\packaging\build.ps1 -Channel dev -Version ${{ steps.version.outputs.version }}
+
+      - name: Check the updater files
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          foreach ($f in @("Afterglow-Dev-Setup.exe", "Afterglow-Dev-Setup.exe.blockmap", "dev.yml")) {
+            if (-not (Test-Path "packaging/out/$f")) { throw "missing packaging/out/$f" }
+          }
+          $yml = Get-Content packaging/out/dev.yml -Raw
+          if ($yml -notmatch "(?m)^version: $([regex]::Escape($v))\s*$") { throw "dev.yml is not for $v`n$yml" }
+          if ($yml -notmatch "(?m)^path: Afterglow-Dev-Setup\.exe\s*$") { throw "dev.yml does not name Afterglow-Dev-Setup.exe`n$yml" }
+
+      - name: Publish to the dev-build prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          $notes = "Afterglow Dev $v, built from develop at ${{ github.sha }}. Installs next to Afterglow and updates itself from this page. Not a release."
+          gh release view dev-build *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create dev-build --prerelease --target ${{ github.sha }} --title "Afterglow Dev (latest develop build)" --notes $notes
+          } else {
+            gh release edit dev-build --prerelease --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # The installer and blockmap first, dev.yml last, so the window where dev.yml
+          # describes a different installer than the one there is as short as it can be.
+          gh release upload dev-build packaging/out/Afterglow-Dev-Setup.exe packaging/out/Afterglow-Dev-Setup.exe.blockmap --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release upload dev-build packaging/out/dev.yml --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }

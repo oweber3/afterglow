@@ -69,8 +69,10 @@ function render() {
   $("state-detail").textContent = v.detail;
   showArt($("art-img"), art);
   renderProgress();
-  $("mock-note").hidden = !app.mock;
-  $("mock-note").textContent = app.mock ? `Mock feed :${app.port}` : "";
+  const dev = app.channel === "dev";
+  $("mock-note").hidden = !(app.mock || dev);
+  $("mock-note").textContent = app.mock ? `Mock feed :${app.port}` : dev ? "Dev build" : "";
+  $("app-name").textContent = dev ? "Afterglow Dev" : "Afterglow";
 
   renderSetup(v, art);
 
