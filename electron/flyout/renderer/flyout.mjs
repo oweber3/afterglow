@@ -43,8 +43,15 @@ bridge.onMessage((msg) => {
 
 const view = () => connectionView({ backend: state.app.backend || "starting", connected: state.connected, status: state.status, platform: state.app.platform });
 
+// The real logo (lib/logo.js), drawn by the main process, in every img[data-logo].
+function showLogo(url) {
+  if (typeof url !== "string" || !url.startsWith("data:image/png")) return;
+  document.querySelectorAll("img[data-logo]").forEach((i) => { if (i.getAttribute("src") !== url) i.src = url; });
+}
+
 function render() {
   const { app, status, track } = state;
+  showLogo(app.logo);
   const v = view();
   const { title, artist } = trackLine(status, track);
   const showTrack = Boolean(v.showTrack && title);
