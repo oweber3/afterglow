@@ -1,16 +1,12 @@
-# Windows: run every test suite, then build the installer
-# (packaging\build.ps1 -> packaging\out\Afterglow-Setup-<version>.exe).
-# The installer is kept as a run artifact ("windows-installer"); attach it to a
-# release by hand (gh run download, gh release upload). The Windows installer
-# can only be built on Windows, so this is where it is made without the PC.
+# A test installer from any branch, without releasing: run it by hand from the
+# Actions tab (Windows build -> Run workflow -> pick the branch). It runs every
+# test suite, then builds the installer (packaging\build.ps1 ->
+# packaging\out\Afterglow-Setup-<version>.exe), kept as the run's
+# "windows-installer" artifact for 30 days. Releases build their own installers
+# (release.yml); this one is only for trying a build first.
 name: Windows build
 
 on:
-  pull_request:
-    branches: [main]
-    paths-ignore: ["site/**", ".github/workflows/pages.yml"]  # site-only changes build no installer
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
