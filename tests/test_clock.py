@@ -486,3 +486,111 @@ def test_old_tracks_position_under_the_new_title_is_ignored():
         reasons.append(u.reason)
         assert sim.c.position(tt) < 3000, (k, sim.c.position(tt))
     assert "seek" not in reasons
+
+
+# -- track starts ------------------------------------------------------------------
+def test_gapless_transition_burst_of_zero_reports():
+    """Measured (gapless album transition): after the "0 s" start report
+    the session sends a burst of further "0 s" reports 20-300 ms apart, then
+    1 s at +1.44 s, 1 s again at +2.28 s, then the usual timer."""
+    t = T0
+    burst = [0, 22, 47, 181, 289, 336, 398, 445, 507, 553, 580, 757, 818, 1114]
+    reports = [(t + d, 0) for d in burst] + [(t + 1441, 1000), (t + 2281, 1000)]
+    reports += [(t + 2281 + 1027 * k, 1000 + 1000 * k) for k in range(1, 12)]
+    c = PositionClock(25, 400)
+    c.forget_player(APP)
+    c.reset(0, t, True, t + 20)
+    last = None
+    shown = []
+    for now in range(t + 50, t + 14_000, 50):
+        r = [x for x in reports if x[0] + 15 <= now][-1]
+        u = c.update(r[1], r[0], True, now)
+        assert u.reason != "seek"
+        shown.append(c.position(now))
+        last = u
+    assert all(b >= a for a, b in zip(shown, shown[1:]))  # never backward
+    assert abs(c.position(t + 13_950) - (13_950 + 8)) < 60  # truth: song time 0 at t - 8 ms
+
+
+@pytest.mark.parametrize("off", [850, -600, 1500])
+def test_no_seek_and_no_step_back_in_a_tracks_first_seconds(off):
+    """Live run: two "seek"s 2 s and 4 s into a track (+852 ms, then -587 ms),
+    seen by views as a 1 s jump back. Two reports agreeing on a position up to
+    ~2 s off, in the first 5 s, are slewed (forward) or wait; never a step."""
+    p = Player(start_pos=0)
+    sim = Sim(p)
+    sim.run(T0 + 1800)
+    # Two odd timer reports in a row, `off` ms away from the truth.
+    for k in range(2):
+        p.advance(p.next_tick)
+        at, pos, pl = p.reports[-1]
+        p.reports[-1] = (at, pos + off // 1000 * 1000 + (1000 if off % 1000 else 0) * (off > 0), pl)
+        sim.run(at + 300)
+    sim.run(T0 + 20_000)
+    early = [(t, u) for t, u in sim.updates if t < T0 + 5000]
+    assert all(u.reason != "seek" for _, u in early)
+    assert all(u.rate >= 1.0 for _, u in early)
+    assert min(sim.steps(until=T0 + 5000), default=0) > -2
+    assert max(sim.steps(until=T0 + 5000), default=0) < 2
+    assert abs(sim.error(T0 + 20_000)) < 200
+
+
+def test_unmistakable_seek_in_the_first_seconds_still_follows():
+    p = Player(start_pos=0)
+    sim = Sim(p)
+    sim.run(T0 + 2000)
+    t = T0 + 2300
+    p.seek(t, 60_000, immediate=True)
+    sim.run(T0 + 8000)
+    seeks = [tt for tt, u in sim.updates if u.reason == "seek"]
+    assert seeks and seeks[0] - t <= 1300  # confirmed by the next report
+    assert abs(sim.error(T0 + 8000)) <= 1100
+
+
+def test_old_tracks_last_report_never_seen_under_the_old_title():
+    """Measured (gapless transition, seen with fast polling): the old track's
+    last report (205 s) and the new title change together, so the clock never
+    saw that report under the old title. Still not a start at 205 s, and no
+    205 s jump back a moment later."""
+    old = Player(start_pos=200_000)
+    sim = Sim(old)
+    sim.run(T0 + 4_000)
+    t = old.next_tick  # the old track's next report, carrying 204 s
+    old.advance(t)
+    at, pos, _ = old.reports[-1]
+    sim.c.reset(pos, at, True, at + 28)  # new title, old report: first seen now
+    assert sim.c.position(at + 28) < 500
+    u = sim.c.update(0, at + 37, True, at + 59)  # the new track's "0 s"
+    assert u.reason != "seek"
+    assert sim.c.position(at + 59) < 500
+
+
+# Measured gapless start (relative ms, position): a burst of fresh reports,
+# then the timer (stale) from +3288 ms. Song time 0 was at -78 ms.
+FREEEE_START = [(0, 0), (38, 0), (209, 0), (586, 0), (629, 0), (689, 0), (814, 0), (862, 0), (891, 0),
+                (1122, 0), (1372, 1000), (1530, 1000), (1670, 1000), (1952, 1000), (2031, 2000),
+                (2201, 2000), (2264, 2000), (3288, 2000)] + [(3288 + 1027 * k, 2000 + 1000 * k) for k in range(1, 15)]
+
+
+@pytest.mark.parametrize("guard", [True, False])
+@pytest.mark.parametrize("poll", [50, 250])
+def test_gapless_start_burst_at_any_poll_phase(monkeypatch, guard, poll):
+    """Whatever subset of the burst the engine's polls happen to see, the
+    clock never seeks or steps back in the first seconds (with the start guard,
+    and also without it: the burst-aware reading alone must hold)."""
+    if not guard:
+        monkeypatch.setattr(clock_mod, "START_GUARD_MS", 0)
+    for phase in range(0, poll, 10):
+        c = PositionClock(25, 400)
+        c.forget_player(APP)
+        c.reset(0, T0, True, T0 + 20 + phase)
+        line = (T0 + 20 + phase, c.position(T0 + 20 + phase), c.rate())
+        for now in range(T0 + 20 + phase + poll, T0 + 16_000, poll):
+            at, pos = [(T0 + d, p) for d, p in FREEEE_START if T0 + d + 15 <= now][-1]
+            u = c.update(pos, at, True, now)
+            assert u.reason != "seek", (phase, now - T0)
+            if u.changed:
+                expected = line[1] + line[2] * (now - line[0])
+                assert c.position(now) >= expected - 2, (phase, now - T0)  # never back
+                line = (now, c.position(now), c.rate())
+        assert abs(c.position(T0 + 15_990 - 15_990 % poll) - (15_990 - 15_990 % poll + 78)) < 150

@@ -147,11 +147,22 @@ def segments(reports: list[Report]) -> tuple[list[Segment], set[int]]:
     return segs, strays
 
 
+def started_tracks(reports: list[Report]) -> set[str]:
+    """Tracks whose start is in the recording (a playing 0 s report among their first few)."""
+    first: dict[str, list[Report]] = {}
+    for r in reports:
+        first.setdefault(r.tid, [])
+        if len(first[r.tid]) < 4:
+            first[r.tid].append(r)
+    return {tid for tid, rs in first.items() if any(r.pos == 0 and r.playing for r in rs)}
+
+
 class Truth:
     """True position at any wall time, where the recording pins it down."""
 
     def __init__(self, reports: list[Report]) -> None:
         self.segs, self.strays = segments(reports)
+        self.reports = reports
 
     def segment_at(self, t: float, tid: str) -> Segment | None:
         for s in self.segs:
@@ -304,7 +315,9 @@ def view_position(m: Message, t: float, use_rate: bool) -> float:
 @dataclass
 class Score:
     steps: list[float] = field(default_factory=list)
-    start_back: int = 0
+    start_back: int = 0  # backward steps in a track's first 5 s
+    start_jump: int = 0  # steps over 80 ms (either way) in a track's first 5 s
+    starts: int = 0  # track starts scored
     errors: list[float] = field(default_factory=list)
     follow: list[float] = field(default_factory=list)
     stalls: int = 0
@@ -313,6 +326,8 @@ class Score:
     def add(self, other: "Score") -> None:
         self.steps += other.steps
         self.start_back += other.start_back
+        self.start_jump += other.start_jump
+        self.starts += other.starts
         self.errors += other.errors
         self.follow += other.follow
         self.stalls += other.stalls
@@ -324,7 +339,7 @@ class Score:
         largest = max(self.steps, key=abs, default=0)
         e = sorted(abs(x) for x in self.errors) or [0]
         bias = statistics.mean(self.errors) if self.errors else 0
-        out = [f"{back:4d}", f"{fwd:4d}", f"{largest:+6.0f}", f"{self.start_back:4d}",
+        out = [f"{back:4d}", f"{fwd:4d}", f"{largest:+6.0f}", f"{self.starts:4d}", f"{self.start_back:4d}", f"{self.start_jump:4d}",
                f"{self.stalls:4d}", f"{self.bursts:4d}",
                f"{statistics.mean(e):5.0f}", f"{e[int(len(e) * .95)]:5.0f}", f"{e[-1]:6.0f}", f"{bias:+6.0f}"]
         if self.follow:
@@ -333,7 +348,7 @@ class Score:
         return out
 
 
-HEADER = ["back", "fwd", "largest", "start<5s back", "stalls", "bursts", "err mean", "p95", "worst", "bias"]
+HEADER = ["back", "fwd", "largest", "starts", "<5s back", "<5s jump", "stalls", "bursts", "err mean", "p95", "worst", "bias"]
 GUARD_MS = 1500  # the view-side guard freezes on a backward move smaller than this
 SPEED_SPAN_MS = 150
 
@@ -390,9 +405,13 @@ def score(msgs: list[Message], truth: Truth, use_rate: bool, seeks: list[Seek] =
                 off += sk.jump
         return t + off
 
+    # Tracks that started during the recording (not joined mid-way).
+    started = started_tracks(truth.reports)
     starts: dict[str, float] = {}
     for m in msgs:
-        starts.setdefault(m.tid, m.t)
+        if m.reason == "track" and m.tid in started:
+            starts.setdefault(m.tid, m.t)
+    sc.starts = len(starts)
     for a, b in zip(msgs, msgs[1:]):
         if not (a.tid == b.tid and a.playing and b.playing) or b.reason in ("play", "track"):
             continue
@@ -402,8 +421,9 @@ def score(msgs: list[Message], truth: Truth, use_rate: bool, seeks: list[Seek] =
         if abs(step) < 2:  # whole-ms rounding
             continue
         sc.steps.append(step)
-        if step < -BACK_STEP_MS and b.t - starts[b.tid] < 5000:
-            sc.start_back += 1
+        if b.tid in starts and b.t - starts[b.tid] < 5000:
+            sc.start_back += step < -BACK_STEP_MS
+            sc.start_jump += abs(step) > VISIBLE_STEP_MS
         if SHOW_STEPS and (step < -BACK_STEP_MS or step > VISIBLE_STEP_MS):
             print(f"      step {step:+6.0f} ms at {b.pos / 1000:7.2f} s into {b.tid} ({b.reason})")
     # Errors on a 20 ms grid, skipping 1.5 s around play/pause/track changes
@@ -494,8 +514,8 @@ def describe(reports: list[Report], audio: list[tuple[float, float]], truth: Tru
         zero = next((r for r in reports[i:i + 5] if r.tid == b.tid and r.pos == 0), None)
         if seg is None or zero is None:
             continue
-        nxt = [r for r in reports[i:i + 8] if r.tid == b.tid and r.pos == 0]
-        first_adv = next((r for r in reports[i:i + 12] if r.tid == b.tid and r.pos >= 1000 and r.at > zero.at),
+        nxt = [r for r in reports[i:i + 40] if r.tid == b.tid and r.pos == 0]
+        first_adv = next((r for r in reports[i:i + 40] if r.tid == b.tid and r.pos >= 1000 and r.at > zero.at),
                          None)
         line = (f"   track start {b.title[:24]!r}: first 0 s report at T; reports stay at 0 s until "
                 f"{nxt[-1].at - zero.at:+.0f} ms; first 1 s report {first_adv.at - zero.at if first_adv else 0:+.0f} ms; "

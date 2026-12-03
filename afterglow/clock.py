@@ -91,6 +91,16 @@ RATE_STEP = 0.01  # rates are rounded to this, so small error changes don't re-p
 LEGACY_PUSH_MS = 10
 # No backward correction this long after a track starts.
 START_NO_BACK_MS = 5000
+# In a track's first START_GUARD_MS (whole-second players) a change needs two
+# agreeing reports at least START_SEEK_MS off (unmistakably a seek), or one
+# START_LONE_SEEK_MS off. Anything smaller is ignored until the guard
+# ends, then handled as usual (slewed). Live, Apple Music sent reports ~0.6-0.9 s
+# off in the first seconds of a track that were not seeks.
+START_GUARD_MS = 5000
+START_SEEK_MS = 2000
+# ...except a single report this far off (a real seek, e.g. from our own
+# controls; the old track's timeline is filtered out separately).
+START_LONE_SEEK_MS = 10_000
 # At a track start the position is this far along at the first "0 s"
 # report's timestamp (measured 10-78 ms from the reports that follow; the
 # audio loopback agrees to within ~40 ms).
@@ -152,6 +162,7 @@ class PositionClock:
         self._paused_pos = 0.0
         self._last_sample: tuple[int, int] | None = None
         self._prev_at: int | None = None  # timestamp of the previous report while playing
+        self._prev_gap: int | None = None  # interval before that report (None: after an event)
         self._event: tuple[int, int] | None = None  # (pos, at) of the last start / resume report
         self._event_window: tuple[float, float] | None = None
         self._seen_fine = False  # player has reported a non-whole-second position
@@ -265,7 +276,12 @@ class PositionClock:
             return fresh, fresh
         if prev is None or at_ms <= prev:
             return fresh, fresh
-        if CADENCE_MS[0] <= at_ms - prev <= CADENCE_MS[1]:
+        # The previous report must itself have been a timer report: right after
+        # an event or a burst of reports (measured at gapless starts and skips:
+        # 10-15 reports 20-300 ms apart) the engine's polls can miss some, so
+        # "the previous report" may not be the one this report describes.
+        after_timer = self._prev_gap is not None and self._prev_gap >= CADENCE_MS[0]
+        if after_timer and CADENCE_MS[0] <= at_ms - prev <= CADENCE_MS[1]:
             return fresh, (pos_ms - prev, pos_ms - prev + q)
         # Off the timer's cadence: a late or early timer report (stale) or an
         # event's own report (fresh). Allow both.
@@ -328,6 +344,13 @@ class PositionClock:
             self._old_timeline = (self.playing, self._raw_position(now_ms) - (now_ms if self.playing else 0))
         else:
             self._old_timeline = None
+        # Also stale: a fresh report we never saw under the old title that
+        # continues the old track's timeline (seen with fast polling: the
+        # title and the old track's last report change together).
+        if (not stale_title and pos_ms > 0 and playing and self.playing and self._old_timeline
+                and 0 <= now_ms - at_ms <= STALE_TITLE_MAX_AGE_MS and self._old_timeline[0]):
+            expected = self._old_timeline[1] + at_ms
+            stale_title = expected - 1100 - OLD_TIMELINE_MS <= pos_ms <= expected + OLD_TIMELINE_MS
         q = self.quantum(pos_ms)
         self.playing = playing
         self._pause_pending = self._resume_pending = False
@@ -335,6 +358,7 @@ class PositionClock:
         self._started_at = now_ms
         self._last_sample = (pos_ms, at_ms)
         self._prev_at = None
+        self._prev_gap = None
         self._need_start = False
         self._windows.clear()
         self._alt.clear()
@@ -366,6 +390,7 @@ class PositionClock:
                 lo, hi = lo + 900, hi + 1150
             self._restart_playing(lo, hi, now_ms, prior)
             self._prev_at = at_ms
+            self._prev_gap = None
             self._event = (pos_ms, at_ms)
         else:
             self._paused_pos = pos_ms + q / 2
@@ -439,6 +464,7 @@ class PositionClock:
         if playing != self.playing:
             self._resumed_at = None if not playing else now_ms
             self._prev_at = None
+            self._prev_gap = None
             if not playing:  # paused
                 self.playing = False
                 self._resume_pending = False
@@ -460,6 +486,7 @@ class PositionClock:
                     start = pos_ms + q / 2  # moved while paused
                 t0 = at_ms
                 self._prev_at = at_ms
+                self._prev_gap = None
                 self._event = (pos_ms, at_ms)
             else:
                 t0 = now_ms  # provisional: up to one poll late
@@ -500,40 +527,63 @@ class PositionClock:
                     self._prev_at = at_ms - 1025
                     lo = pos_ms - self._prev_at
                     self._prev_at = at_ms
+                    self._prev_gap = 1025
                     self._playing_report((lo, lo + q), (pos_ms - at_ms, pos_ms - at_ms + q), now_ms)
                     return moved()
                 # The player's resume report: it says when playback really restarted.
                 start = self._paused_pos
                 self._restart_playing(start - at_ms - RESUME_SLACK_MS, start - at_ms + RESUME_SLACK_MS, now_ms)
                 self._prev_at = at_ms
+                self._prev_gap = None
                 self._event = (pos_ms, at_ms)
                 return moved()
 
         self._learn_staleness(pos_ms, at_ms, q, fresh, stale, now_ms)
         win = stale if self.stale_reports else fresh
+        self._prev_gap = at_ms - self._prev_at if self._prev_at is not None else None
         self._prev_at = at_ms
         self._playing_report(win, fresh, now_ms)
         return moved()
 
     def _playing_report(self, win, fresh, now_ms: int) -> None:
         """Fold one playing report into the estimate."""
+        early = self._starting(now_ms)
         gap = _gap(win, _overlap(self._windows))
         if gap <= self.tolerance_ms:
             self._pending.clear()
             self._windows.append(win)
             self._target = self._best()
             # Right after a seek the first reports still place it only to
-            # within a second; a big refinement then is part of the seek.
+            # within a second; a big refinement then is part of the seek
+            # (but never a step back in a track's first seconds).
+            move = self._target + now_ms - self._raw_position(now_ms)
             if (self._seeked_at is not None and now_ms - self._seeked_at <= SEEK_SETTLE_MS
-                    and abs(self._target + now_ms - self._raw_position(now_ms)) >= STEP_MS):
+                    and abs(move) >= STEP_MS and not (early and move < 0)):
                 self._jump_to(self._target, now_ms)
             return
-        # Disagrees with the history. Act only on proof that the position moved:
-        # two reports in a row agreeing, or one far off.
+        # Disagrees with the history. If it agrees with the history before the
+        # last one or two reports, those were strays (they fitted only at an
+        # edge): drop them.
+        for k in (1, 2):
+            if len(self._windows) > k:
+                older = list(self._windows)[:-k]
+                if _gap(win, _overlap(older)) <= self.tolerance_ms:
+                    self._windows.clear()
+                    self._windows.extend(older + [win])
+                    self._pending.clear()
+                    self._target = self._best()
+                    return
+        # Act only on proof that the position moved:
+        # two reports in a row agreeing, or one far off. In a track's first
+        # seconds only two agreeing reports count (see START_GUARD_MS).
         self._pending = (self._pending + [win])[-2:]
         pair_agrees = len(self._pending) == 2 and _gap(*self._pending) <= self.tolerance_ms
-        lone_jump = gap >= JUMP_MS and not pair_agrees
+        lone_jump = gap >= (START_LONE_SEEK_MS if early else JUMP_MS) and not pair_agrees
         if not (pair_agrees or lone_jump):
+            return
+        if early and pair_agrees and gap < START_SEEK_MS:
+            # Not unmistakable: wait. If the reports still disagree once the
+            # track's first seconds are over, the normal rules (slewing) apply.
             return
         if lone_jump and _gap(fresh, _overlap(self._windows)) >= JUMP_MS:
             # Most likely a seek's own report (measured: Apple Music reports
@@ -560,9 +610,17 @@ class PositionClock:
         self._alt.clear()
         self._event_window = None
         self._target = self._best()
-        if lone_jump or abs(self._target - shown) >= PAIR_STEP_MS:
+        step_at = START_SEEK_MS if early else PAIR_STEP_MS
+        if lone_jump or abs(self._target - shown) >= step_at:
             self._jump_to(self._target, now_ms)
             self._seeked_at = now_ms
+
+    def _starting(self, now_ms: int) -> bool:
+        """Within a track's first START_GUARD_MS, for a whole-second player
+        (whose track starts are where the noise was seen; exact players'
+        reports are taken as they come)."""
+        return (not self._seen_fine and self._started_at is not None
+                and 0 <= now_ms - self._started_at < START_GUARD_MS)
 
     def _settling(self, now_ms: int) -> bool:
         """Within the first seconds of a track."""
