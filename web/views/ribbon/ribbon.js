@@ -2,6 +2,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { timingAt, wordTimings } from "../../shared/timing.js";
 import { spring } from "./spring.js";
+import { frameGate } from "../../shared/framecap.js";
 
 autoHideCursor();
 
@@ -405,8 +406,10 @@ function slideOffset(e, x, D) {
   return off;
 }
 
+const gate = frameGate();
 function frame(now) {
   requestAnimationFrame(frame);
+  if (!gate(now)) return;
   if (window.innerWidth !== W || window.innerHeight !== H) resize();
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, W, H);
