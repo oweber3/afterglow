@@ -5,7 +5,12 @@
 // image file is kept in git. Sizes 16..256; 256 is PNG, the rest classic BMP
 // entries (what every Windows tool, NSIS included, reads).
 //
+// --icns writes the Mac app icon (electron/build/icon.icns) instead: the same
+// design on Apple's icon grid (the rounded square inset to 824 of 1024 px),
+// PNG entries 16..1024 (packaging/build.sh).
+//
 //   node packaging/make-icon.js [out.ico]
+//   node packaging/make-icon.js --icns [out.icns]
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -42,9 +47,10 @@ function ringAt(x, y, size) {
   ];
 }
 
-// Straight (not premultiplied) RGBA pixels, top row first.
-function iconRgba(size) {
-  const tray = size <= 32 ? ringPixels(size) : null; // premultiplied BGRA
+// Straight (not premultiplied) RGBA pixels, top row first. useTray: false
+// always draws the ring (the Mac icon's inner sizes are not tray sizes).
+function iconRgba(size, { useTray = true } = {}) {
+  const tray = useTray && size <= 32 ? ringPixels(size) : null; // premultiplied BGRA
   const out = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -141,11 +147,48 @@ function buildIco(sizes = SIZES) {
   return Buffer.concat([head, ...entries, ...images.map((i) => i.data)]);
 }
 
+// Mac: the icon drawn on Apple's grid, size x size RGBA: the rounded square
+// takes the middle 824/1024, transparent around it (as macOS app icons are).
+const MAC_INSET = 824 / 1024;
+function macIconRgba(size) {
+  const inner = Math.round(size * MAC_INSET);
+  const off = Math.floor((size - inner) / 2);
+  const src = iconRgba(inner, { useTray: false });
+  const out = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < inner; y++) src.copy(out, ((y + off) * size + off) * 4, y * inner * 4, (y + 1) * inner * 4);
+  return out;
+}
+
+// ICNS entries: [type, pixel size], every one a PNG.
+const ICNS_TYPES = [
+  ['icp4', 16], ['icp5', 32], ['icp6', 64], ['ic07', 128], ['ic08', 256], ['ic09', 512],
+  ['ic10', 1024], ['ic11', 32], ['ic12', 64], ['ic13', 256], ['ic14', 512],
+];
+
+function buildIcns(types = ICNS_TYPES) {
+  const pngs = new Map();
+  const entries = types.map(([type, size]) => {
+    if (!pngs.has(size)) pngs.set(size, encodePng(macIconRgba(size), size));
+    const data = pngs.get(size);
+    const head = Buffer.alloc(8);
+    head.write(type, 0, 'ascii');
+    head.writeUInt32BE(data.length + 8, 4);
+    return Buffer.concat([head, data]);
+  });
+  const body = Buffer.concat(entries);
+  const head = Buffer.alloc(8);
+  head.write('icns', 0, 'ascii');
+  head.writeUInt32BE(body.length + 8, 4);
+  return Buffer.concat([head, body]);
+}
+
 if (require.main === module) {
-  const out = path.resolve(process.argv[2] || path.join(__dirname, '..', 'electron', 'build', 'icon.ico'));
+  const icns = process.argv[2] === '--icns';
+  const arg = icns ? process.argv[3] : process.argv[2];
+  const out = path.resolve(arg || path.join(__dirname, '..', 'electron', 'build', icns ? 'icon.icns' : 'icon.ico'));
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.writeFileSync(out, buildIco());
+  fs.writeFileSync(out, icns ? buildIcns() : buildIco());
   console.log(`icon written: ${out}`);
 }
 
-module.exports = { buildIco, iconRgba, encodePng, SIZES };
+module.exports = { buildIco, buildIcns, iconRgba, macIconRgba, encodePng, SIZES, ICNS_TYPES };

@@ -71,6 +71,24 @@
       "artifactName": "Afterglow-Setup-${version}.${ext}",
       "include": "build/installer.nsh",
       "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.music",
+      "icon": "build/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "minimumSystemVersion": "13.0",
+      "extendInfo": {
+        "NSAppleEventsUsageDescription": "Afterglow reads what the Music app is playing (song, position, artwork) and passes on the playback buttons you press in Afterglow."
+      }
+    },
+    "dmg": {
+      "artifactName": "Afterglow-${version}-${arch}.${ext}",
+      "title": "Afterglow ${version}"
     }
   }
 }

@@ -72,7 +72,8 @@ def run() -> None:
     parser.add_argument("--host", help="override config.json host (default 127.0.0.1)")
     parser.add_argument("--port", type=int, help="override config.json port (default 8765)")
     parser.add_argument("--config", help="config.json to use (default: the repo root; the installed app: "
-                        "%%APPDATA%%/Afterglow/config.json; also AFTERGLOW_CONFIG)")
+                        "%%APPDATA%%/Afterglow/config.json, on a Mac ~/Library/Application Support/"
+                        "Afterglow/config.json; also AFTERGLOW_CONFIG)")
     parser.add_argument("--open", action="store_true", help="open the test page in your browser")
     parser.add_argument("--verbose", "-v", action="store_true", help="log every timing sample")
     args = parser.parse_args()

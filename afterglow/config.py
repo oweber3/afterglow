@@ -1,7 +1,8 @@
 """config.json: host/port, lyrics offset, motion/audio/motion-artwork switches, and the monitor -> view map.
 
 Where the file lives (resolve_config_path): a development copy uses the repo
-root; the installed app (a frozen backend) uses %APPDATA%/Afterglow/config.json;
+root; the installed app (a frozen backend) uses %APPDATA%/Afterglow/config.json
+on Windows and ~/Library/Application Support/Afterglow/config.json on a Mac;
 `--config PATH` or the AFTERGLOW_CONFIG environment variable name another
 file. It is created on first run and is safe to edit by hand. Every write
 re-reads the file first and changes only the keys it owns, so hand edits made
@@ -31,14 +32,21 @@ CONFIG_ENV = "AFTERGLOW_CONFIG"
 APP_DIR = "Afterglow"
 
 
-def user_config_path(env: Any = None) -> Path:
-    """The per-user config file of the installed app: %APPDATA%/Afterglow/config.json."""
+def user_config_path(env: Any = None, platform: str | None = None) -> Path:
+    """The per-user config file of the installed app: %APPDATA%/Afterglow/config.json
+    on Windows, ~/Library/Application Support/Afterglow/config.json on a Mac (the
+    folder Electron's app.getPath('userData') uses for the app too)."""
     env = os.environ if env is None else env
+    platform = sys.platform if platform is None else platform
+    if platform == "darwin":
+        base = Path(env.get("HOME") or Path.home()) / "Library" / "Application Support"
+        return base / APP_DIR / "config.json"
     base = env.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     return Path(base) / APP_DIR / "config.json"
 
 
-def resolve_config_path(arg: str | None = None, env: Any = None, frozen: bool | None = None) -> Path:
+def resolve_config_path(arg: str | None = None, env: Any = None, frozen: bool | None = None,
+                        platform: str | None = None) -> Path:
     """Which config.json to use: `--config`, else AFTERGLOW_CONFIG, else the
     per-user file for the installed (frozen) backend, else the repo root."""
     env = os.environ if env is None else env
@@ -49,7 +57,7 @@ def resolve_config_path(arg: str | None = None, env: Any = None, frozen: bool | 
     if env.get(CONFIG_ENV):
         return Path(env[CONFIG_ENV])
     if frozen:
-        return user_config_path(env)
+        return user_config_path(env, platform)
     return DEFAULT_PATH
 
 DEFAULTS: dict[str, Any] = {

@@ -3,8 +3,10 @@
 //
 // Development: the repo's .venv Python runs backend_guard.py. Installed app
 // (packaged): the bundled resources\backend\afterglow-backend.exe (the same
-// guard, frozen with the backend and web/ by packaging/build.ps1) runs with
-// --config set to the per-user config.json. The installed app has no mock.
+// guard, frozen with the backend and web/ by packaging/build.ps1; on a Mac
+// Afterglow.app/Contents/Resources/backend/afterglow-backend, frozen by
+// packaging/build.sh) runs with --config set to the per-user config.json.
+// The installed app has no mock.
 
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -14,14 +16,20 @@ const { configPathFor } = require('./config');
 const BACKEND_DIR = 'backend';
 const BACKEND_EXE = 'afterglow-backend.exe';
 
+// The bundled backend's file name: afterglow-backend.exe on Windows, plain
+// afterglow-backend elsewhere (the Mac app).
+function backendExeName(platform = process.platform) {
+  return platform === 'win32' ? BACKEND_EXE : 'afterglow-backend';
+}
+
 // True in a packaged (installed) Electron app; false under `electron .` and plain Node.
 function isPackaged(proc = process) {
   return Boolean(proc.versions && proc.versions.electron) && !proc.defaultApp;
 }
 
-// The bundled backend exe of the installed app.
-function bundledBackendPath(resourcesPath) {
-  return path.join(resourcesPath, BACKEND_DIR, BACKEND_EXE);
+// The bundled backend executable of the installed app.
+function bundledBackendPath(resourcesPath, platform = process.platform) {
+  return path.join(resourcesPath, BACKEND_DIR, backendExeName(platform));
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -40,8 +48,8 @@ function pythonPath(root, platform = process.platform) {
 function backendCommand({ root, mock, port, platform = process.platform, packaged = false, resourcesPath = null, configPath = null }) {
   const mode = mock ? 'mock' : 'backend';
   if (packaged) {
-    const command = bundledBackendPath(resourcesPath || '');
-    const config = configPath || configPathFor({ root, packaged: true });
+    const command = bundledBackendPath(resourcesPath || '', platform);
+    const config = configPath || configPathFor({ root, packaged: true, platform });
     return {
       command,
       args: [mode, '--port', String(port), ...(mock ? [] : ['--config', config])],
@@ -208,4 +216,4 @@ class Backend {
   }
 }
 
-module.exports = { Backend, backendCommand, pythonPath, httpAnswers, isPackaged, bundledBackendPath, BACKEND_EXE };
+module.exports = { Backend, backendCommand, pythonPath, httpAnswers, isPackaged, bundledBackendPath, backendExeName, BACKEND_EXE };
