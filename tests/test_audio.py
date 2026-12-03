@@ -297,10 +297,25 @@ def test_capture_follows_default_device_and_survives_it_vanishing(monkeypatch):
         assert wait_for(cap, playing(0.2))
     finally:
         cap.stop()
-    assert cap.read() is None
+    assert wait_for(cap, lambda b: b is None)  # the thread ends on its own
 
 
 def test_module_import_needs_no_audio_device():
     # soundcard must only be imported by the capture thread.
     assert "soundcard" not in vars(audio)
     assert audio.LoopbackCapture().read() is None  # not started: no device
+
+
+def test_loopback_stop_does_not_block_the_caller():
+    import threading
+    import time
+
+    cap = audio.LoopbackCapture()
+    release = threading.Event()
+    cap._thread = threading.Thread(target=release.wait, daemon=True)
+    cap._thread.start()
+    t0 = time.perf_counter()
+    cap.stop()
+    assert time.perf_counter() - t0 < 0.5  # used to join for up to 2 s
+    assert cap._stop.is_set()
+    release.set()

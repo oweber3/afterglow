@@ -56,6 +56,7 @@ class Backend {
 
   // Start (or reuse a server already answering on the port) and wait until ready.
   async start() {
+    this.stopping = false; // an earlier timed-out start() calls stop(), which sets it
     if (await httpAnswers(this.port)) {
       this.log(`something already answers on port ${this.port}; using it (it will not be stopped on quit)`);
       return { reused: true };

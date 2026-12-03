@@ -105,3 +105,26 @@ test('a backend that never answers is stopped after the timeout', async () => {
   await assert.rejects(b.start(), /did not answer/);
   assert.equal(b.child, null);
 });
+
+test('a crash is still reported after a restart attempt timed out', async () => {
+  const port = await freePort();
+  const DIES = FAKE.replace("console.log('listening')", "setTimeout(() => process.exit(7), 300)");
+  const NEVER = 'process.stdin.resume(); process.stdin.on("end", () => process.exit(0))';
+  const codes = [];
+  let wake;
+  const crashed = () => new Promise((r) => (wake = r));
+  const b = new Backend({
+    root: process.cwd(), port, command: process.execPath, args: ['-e', DIES, String(port)],
+    log: () => {}, readyTimeoutMs: 700, onUnexpectedExit: (c) => { codes.push(c); wake?.(); },
+  });
+  let p = crashed();
+  await b.start();
+  await p; // crash 1
+  b.args = ['-e', NEVER];
+  await assert.rejects(b.start(), /did not answer/); // restart attempt times out (stop() ran)
+  b.args = ['-e', DIES, String(port)];
+  p = crashed();
+  await b.start(); // restart succeeds
+  await p; // crash 2 must still be reported
+  assert.deepEqual(codes, [7, 7]);
+});

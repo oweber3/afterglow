@@ -174,16 +174,16 @@ ag.on("settings", () => {
     : "–";
 });
 // The server's status message (the client also emits {connected} on this event).
-ag.on("status", (m) => {
+ag.on("backendStatus", (m) => {
   if (!m || m.type !== "status") return;
   $("srvstatus").textContent = `Audio ${m.audio} · lyrics ${m.lyrics_status} · backend ${m.version}`;
 });
 
-// Player controls. client.js has no public control() yet, so send it directly.
+// Player controls. Buttons use the public ag.control().
 const CONTROL_KEYS = ["play_pause", "next", "previous", "seek", "shuffle", "repeat"];
 for (const b of document.querySelectorAll("button[data-action]")) {
   b.disabled = true;
-  b.addEventListener("click", () => ag._send({ type: "control", action: b.dataset.action }));
+  b.addEventListener("click", () => ag.control(b.dataset.action));
 }
 ag.on("playback", (p) => {
   const c = p.controls || {};

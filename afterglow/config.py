@@ -41,6 +41,8 @@ DEFAULTS: dict[str, Any] = {
 OFFSET_LIMIT_MS = 10_000
 REPLACE_RETRIES = 10
 REPLACE_RETRY_S = 0.05
+READ_RETRIES = 4
+READ_RETRY_S = 0.1
 BORDER_PX_RANGE = (4, 8)
 # Settings sent on the `settings` message, in message order.
 SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_style",
@@ -143,19 +145,34 @@ class Config:
         if not self.path.exists():
             self._write(self.data)
 
+    def _read_file(self) -> dict[str, Any]:
+        """Parse the file as it is on disk. Raises OSError or ValueError."""
+        raw = json.loads(self.path.read_text(encoding="utf-8-sig"))
+        if not isinstance(raw, dict):
+            raise ValueError("top level must be an object")
+        return _normalize(raw)
+
     def _read(self) -> dict[str, Any]:
+        """Lenient read for startup and reload. An unreadable file is backed
+        up (the first backup is kept) and the last good settings are used
+        (defaults if there are none yet). The file itself is left alone."""
         if not self.path.exists():
             return _normalize({})
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                raise ValueError("top level must be an object")
-            return _normalize(raw)
+            return self._read_file()
         except (OSError, ValueError) as e:
             backup = self.path.with_suffix(".json.bad")
-            shutil.copyfile(self.path, backup)
-            log.error("config.json is invalid (%s); saved a copy to %s and using defaults", e, backup.name)
-            return _normalize({})
+            try:
+                if backup.exists():
+                    saved = f"kept the earlier copy {backup.name}"
+                else:
+                    shutil.copyfile(self.path, backup)
+                    saved = f"saved a copy to {backup.name}"
+            except OSError as be:
+                saved = f"could not save a copy ({be})"
+            log.error("config.json is invalid (%s); %s and using %s", e, saved,
+                      "the current settings" if hasattr(self, "data") else "defaults")
+            return getattr(self, "data", None) or _normalize({})
 
     def _write(self, data: dict[str, Any]) -> None:
         tmp = self.path.with_suffix(".json.tmp")
@@ -171,10 +188,26 @@ class Config:
                     raise
                 time.sleep(REPLACE_RETRY_S)
 
+    def _read_strict(self) -> dict[str, Any]:
+        """Read for a write. A missing file means defaults; one that exists
+        but cannot be read or parsed (empty or locked mid-save, a bad edit)
+        raises OSError so nothing is written over it."""
+        if not self.path.exists():
+            return _normalize({})
+        err: Exception | None = None
+        for attempt in range(READ_RETRIES):
+            try:
+                return self._read_file()
+            except (OSError, ValueError) as e:
+                err = e
+                if attempt < READ_RETRIES - 1:
+                    time.sleep(READ_RETRY_S)
+        raise OSError(f"config.json cannot be read ({err}); not overwriting it")
+
     def update(self, change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
         """Re-read the file, apply `change`, save, and return the new data."""
         with self._lock:
-            data = self._read()
+            data = self._read_strict()
             change(data)
             data = _normalize(data)
             if data != self.data or not self.path.exists():
