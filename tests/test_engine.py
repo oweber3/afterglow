@@ -147,7 +147,8 @@ def test_stale_lookup_is_dropped(tmp_path):
         engine.reader.snap = snap("Paper Lanterns")
         await engine.poll_media()
         await settle()
-        engine.reader.snap = snap("Neon Weather")
+        # (A different length: one equal to the previous track's is held for a moment.)
+        engine.reader.snap = snap("Neon Weather", duration_ms=187_000)
         await engine.poll_media()
         await settle()
         assert fetcher.calls[0].cancelled  # the old lookup was stopped
@@ -391,5 +392,282 @@ def test_status_on_connect_and_throttled(tmp_path):
         await engine.maybe_send_status(t + 5000)
         assert [m for m in sent if m["type"] == "status"][-1]["audio"] == "unavailable"
         engine._cancel_lyrics()
+
+    run(go())
+
+
+# -- playback clock wiring -------------------------------------------------------
+# A fake Apple Music (tests/test_clock.py's Player: whole seconds, timer
+# reports one report stale) polled every 250 ms on a fake wall clock.
+from test_clock import APP, T0, Player  # noqa: E402
+
+import afterglow.engine as engine_mod  # noqa: E402
+
+REASONS = ("", "play", "pause", "seek", "adjust")
+
+
+class Drive:
+    def __init__(self, tmp_path, monkeypatch, player, app=APP, duration=300_000,
+                 fetcher=None):
+        self.p = player
+        self.app = app
+        self.duration = duration
+        self.title = "Paper Lanterns"
+        self.t = player.reports[0][0] + 20
+        monkeypatch.setattr(engine_mod, "now_ms", lambda: self.t)
+        self.fetcher = fetcher or FakeFetcher(auto=NOT_FOUND)
+        self.engine, self.sent = make(tmp_path, self.fetcher)
+
+    def snap(self):
+        at, pos, playing = self.p.latest(self.t)
+        return MediaSnapshot(self.app, self.title, "Made Up Band", "Imaginary", self.duration,
+                             pos, at, playing, None)
+
+    async def poll(self):
+        self.engine.reader.snap = self.snap()
+        await self.engine.poll_media()
+        await settle()
+
+    async def run(self, until):
+        while self.t + 250 <= until:
+            self.t += 250
+            self.p.advance(self.t)
+            await self.poll()
+
+    def playbacks(self):
+        return [m for m in self.sent if m["type"] == "playback"]
+
+
+def view(msg, t, use_rate=True):
+    """What client.js shows at wall time t from this playback message."""
+    if not msg["playing"]:
+        return msg["position_ms"]
+    rate = msg["rate"] if use_rate else 1.0
+    return msg["position_ms"] + (t - msg["sampled_at_ms"]) * rate
+
+
+def steps(msgs, use_rate=True):
+    """(reason, step) at each playing -> playing message: where a view jumps."""
+    return [(b["reason"], b["position_ms"] - view(a, b["sampled_at_ms"], use_rate))
+            for a, b in zip(msgs, msgs[1:]) if a["playing"] and b["playing"]
+            and a["track_id"] == b["track_id"]]
+
+
+def test_playback_carries_rate_and_reason_for_play_pause_seek_and_heartbeat(tmp_path, monkeypatch):
+    async def go():
+        p = Player(start_pos=40)
+        d = Drive(tmp_path, monkeypatch, p)
+        await d.poll()
+        await d.run(T0 + 20_000)
+        p.pause(T0 + 20_400)
+        await d.run(T0 + 30_000)
+        p.resume(T0 + 30_100)
+        await d.run(T0 + 40_000)
+        p.seek(T0 + 40_333, p.true_pos(T0 + 40_333) + 30_000)
+        await d.run(T0 + 50_000)
+        pbs = d.playbacks()
+        assert all(isinstance(m["rate"], float) and m["reason"] in REASONS for m in pbs)
+        assert pbs[0]["reason"] == "" and pbs[0]["rate"] == 1.0  # the track change
+        by = {r: [m for m in pbs if m["reason"] == r] for r in REASONS}
+        assert len(by["pause"]) == 1 and by["pause"][0]["playing"] is False
+        assert by["pause"][0]["rate"] == 0.0
+        assert abs(by["pause"][0]["sampled_at_ms"] - (T0 + 20_400)) <= 300
+        assert len(by["play"]) == 1 and by["play"][0]["playing"] is True
+        assert by["play"][0]["rate"] == 1.0
+        assert abs(by["play"][0]["sampled_at_ms"] - (T0 + 30_100)) <= 300
+        assert len(by["seek"]) == 1 and abs(by["seek"][0]["sampled_at_ms"] - (T0 + 40_333)) <= 500
+        assert abs(by["seek"][0]["position_ms"] - p.true_pos(by["seek"][0]["sampled_at_ms"])) < 600
+        # Heartbeats: no reason, every 2 s while nothing changes, paused or playing.
+        beats = [m for m in pbs[1:] if m["reason"] == ""]
+        assert len(beats) >= 15
+        assert any(not m["playing"] and m["rate"] == 0.0 for m in beats)
+        gaps = [b["sampled_at_ms"] - a["sampled_at_ms"] for a, b in zip(pbs, pbs[1:])]
+        assert max(gaps) <= 2000
+        # A view using `rate` never steps back except at the seek (forward here).
+        assert all(s > -2 for r, s in steps(pbs) if r != "seek")
+
+    run(go())
+
+
+def test_slew_is_sent_as_adjust_with_its_rate(tmp_path, monkeypatch):
+    async def go():
+        p = Player(start_pos=63_500)  # joined mid-track: the clock slews onto the reports
+        d = Drive(tmp_path, monkeypatch, p)
+        await d.poll()
+        await d.run(T0 + 60_000)
+        pbs = d.playbacks()
+        adjusts = [m for m in pbs if m["reason"] == "adjust"]
+        assert any(m["rate"] != 1.0 for m in adjusts)  # a slew started...
+        assert any(m["rate"] == 1.0 for m in adjusts)  # ...and ended
+        assert all(0.9 <= m["rate"] <= 1.1 for m in pbs)
+        assert "seek" not in [m["reason"] for m in pbs]
+        with_rate = [s for _, s in steps(pbs)]
+        assert min(with_rate) > -2 and max(with_rate) < 2  # a continuous line
+        # Views that ignore `rate` see only small steps.
+        assert max(abs(s) for _, s in steps(pbs, use_rate=False)) <= 30
+
+    run(go())
+
+
+def test_forget_player_gets_the_source_app(tmp_path, monkeypatch):
+    async def go():
+        p = Player(start_pos=63_000)
+        d = Drive(tmp_path, monkeypatch, p)
+        calls = []
+        orig = d.engine.clock.forget_player
+        d.engine.clock.forget_player = lambda *a: (calls.append(a), orig(*a))[1]
+        await d.poll()
+        assert calls == [(APP,)]
+        assert d.engine.clock.stale_reports  # Apple Music read correctly from the first poll
+        await d.run(T0 + 30_000)
+        assert len(calls) == 1  # same app: not relearned
+        # Joined mid-track, before any track start: not a second late.
+        last = d.playbacks()[-1]
+        errs = [view(last, t) - p.true_pos(t) for t in range(last["sampled_at_ms"], T0 + 30_000, 50)]
+        assert max(abs(e) for e in errs) < 100
+        d.app = "Some.Other.Player"
+        await d.run(T0 + 31_000)
+        assert calls[-1] == ("Some.Other.Player",) and not d.engine.clock.stale_reports
+
+    run(go())
+
+
+def test_unnamed_player_would_be_a_second_late(tmp_path, monkeypatch):
+    """The same stream from an app the clock doesn't know: read at face value
+    until it shows the stale pattern (which a mid-track join doesn't)."""
+    async def go():
+        p = Player(start_pos=63_000)
+        d = Drive(tmp_path, monkeypatch, p, app="Unknown.Player")
+        await d.poll()
+        await d.run(T0 + 30_000)
+        last = d.playbacks()[-1]
+        errs = [view(last, t) - p.true_pos(t) for t in range(last["sampled_at_ms"], T0 + 30_000, 50)]
+        assert sum(errs) / len(errs) < -500
+
+    run(go())
+
+
+# -- duration of the previous track under the new title ------------------------------
+def media(title, duration, pos=0, at=0, playing=True):
+    return MediaSnapshot(APP, title, "Made Up Band", "Imaginary", duration, pos, at, playing, None)
+
+
+class Clock:
+    def __init__(self, monkeypatch, t=T0):
+        self.t = t
+        monkeypatch.setattr(engine_mod, "now_ms", lambda: self.t)
+
+
+def tracks(sent):
+    return [m["track"] for m in sent if m["type"] == "track" and m["track"]]
+
+
+async def start_second_track(tmp_path, monkeypatch, duration):
+    """Track A (215 s) plays; then B's title arrives with `duration`."""
+    clock = Clock(monkeypatch)
+    fetcher = FakeFetcher(auto=NOT_FOUND)
+    engine, sent = make(tmp_path, fetcher)
+    engine.reader.snap = media("Paper Lanterns", 215_000, 0, clock.t)
+    await engine.poll_media()
+    await settle()
+    clock.t += 30_000
+    engine.reader.snap = media("Neon Weather", duration, 0, clock.t)
+    await engine.poll_media()
+    await settle()
+    return clock, engine, sent, fetcher
+
+
+def test_previous_tracks_duration_is_held_and_a_new_one_taken_at_once(tmp_path, monkeypatch):
+    async def go():
+        clock, engine, sent, fetcher = await start_second_track(tmp_path, monkeypatch, 215_000)
+        assert tracks(sent)[-1]["title"] == "Neon Weather"
+        assert tracks(sent)[-1]["duration_ms"] is None  # not the old track's length
+        assert lyrics_msgs(sent)[-1]["status"] == "loading"
+        assert len(fetcher.calls) == 1  # no lookup with the wrong length
+        clock.t += 500
+        await engine.poll_media()
+        await settle()
+        assert len(fetcher.calls) == 1
+        clock.t += 250
+        engine.reader.snap = media("Neon Weather", 187_000, 0, clock.t - 750)
+        await engine.poll_media()  # the real length: taken at once
+        await settle()
+        assert tracks(sent)[-1]["duration_ms"] == 187_000
+        assert engine.clock.duration_ms == 187_000
+        assert len(fetcher.calls) == 2
+        assert (fetcher.calls[1].title, fetcher.calls[1].duration_ms, fetcher.calls[1].refresh) == (
+            "Neon Weather", 187_000, False)
+        assert lyrics_msgs(sent)[-1]["status"] == "not_found"
+        for _ in range(20):  # nothing more once it is settled
+            clock.t += 250
+            await engine.poll_media()
+            await settle()
+        assert len(fetcher.calls) == 2
+
+    run(go())
+
+
+def test_same_duration_that_persists_is_accepted_after_the_window(tmp_path, monkeypatch):
+    async def go():
+        clock, engine, sent, fetcher = await start_second_track(tmp_path, monkeypatch, 215_000)
+        t0 = clock.t
+        while clock.t + 250 < t0 + engine_mod.DURATION_HOLD_MS:
+            clock.t += 250
+            await engine.poll_media()
+            await settle()
+            assert len(fetcher.calls) == 1 and tracks(sent)[-1]["duration_ms"] is None
+        clock.t = t0 + engine_mod.DURATION_HOLD_MS
+        await engine.poll_media()
+        await settle()
+        assert tracks(sent)[-1]["duration_ms"] == 215_000
+        assert len(fetcher.calls) == 2 and fetcher.calls[1].duration_ms == 215_000
+        assert not fetcher.calls[1].refresh
+
+    run(go())
+
+
+def test_missing_or_flapping_duration_during_the_hold(tmp_path, monkeypatch):
+    async def go():
+        clock, engine, sent, fetcher = await start_second_track(tmp_path, monkeypatch, 215_000)
+        for duration in (None, 215_000, None, 187_000, 215_000, None, 187_000):
+            clock.t += 250
+            engine.reader.snap = media("Neon Weather", duration, 0, clock.t - 250)
+            await engine.poll_media()
+            await settle()
+        assert [(c.title, c.duration_ms, c.refresh) for c in fetcher.calls[1:]] == [
+            ("Neon Weather", 187_000, False)]  # one lookup, with the real length
+        assert tracks(sent)[-1]["duration_ms"] == 187_000
+
+    run(go())
+
+
+def test_different_duration_at_a_track_change_is_taken_at_once(tmp_path, monkeypatch):
+    async def go():
+        clock, engine, sent, fetcher = await start_second_track(tmp_path, monkeypatch, 187_000)
+        assert tracks(sent)[-1]["duration_ms"] == 187_000
+        assert len(fetcher.calls) == 2 and fetcher.calls[1].duration_ms == 187_000
+
+    run(go())
+
+
+def test_first_track_and_track_after_nothing_playing_are_not_held(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine_mod, "NOTHING_PLAYING_GRACE_MS", 0)
+
+    async def go():
+        clock = Clock(monkeypatch)
+        fetcher = FakeFetcher(auto=NOT_FOUND)
+        engine, sent = make(tmp_path, fetcher)
+        engine.reader.snap = media("Paper Lanterns", 215_000, 0, clock.t)
+        await engine.poll_media()
+        await settle()
+        assert tracks(sent)[-1]["duration_ms"] == 215_000 and len(fetcher.calls) == 1
+        clock.t += 1000
+        engine.reader.snap = None
+        await engine.poll_media()
+        clock.t += 1000
+        engine.reader.snap = media("Neon Weather", 215_000, 0, clock.t)
+        await engine.poll_media()
+        await settle()
+        assert tracks(sent)[-1]["duration_ms"] == 215_000 and len(fetcher.calls) == 2
 
     run(go())

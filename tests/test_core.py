@@ -225,7 +225,10 @@ def test_message_shapes():
                    "shuffle": False, "repeat": False}
     assert pb == {"v": 1, "type": "playback", "track_id": "abc", "playing": True,
                   "position_ms": 1234, "sampled_at_ms": 99,
-                  "controls": no_controls, "shuffle": None, "repeat": None}
+                  "controls": no_controls, "shuffle": None, "repeat": None,
+                  "rate": 1.0, "reason": ""}
+    pb = P.playback_msg("abc", True, 0, 99, rate=0.912345, reason="adjust")
+    assert (pb["rate"], pb["reason"]) == (0.9123, "adjust")
     pb = P.playback_msg("abc", True, 0, 99, {"play_pause": True, "seek": 1}, False, "list")
     assert pb["controls"] == {**no_controls, "play_pause": True, "seek": True}
     assert (pb["shuffle"], pb["repeat"]) == (False, "list")

@@ -104,6 +104,8 @@
     <dt>Seek threshold</dt><dd id="d-thr">–</dd>
     <dt>Max outside, this track</dt><dd id="d-max">–</dd>
     <dt>Reports this track</dt><dd id="d-n">–</dd>
+    <dt>Playback rate</dt><dd id="d-rate">–</dd>
+    <dt>Playback reason</dt><dd id="d-reason">–</dd>
   </dl>
   <div class="log" id="log"></div>
 </section>
@@ -188,6 +190,18 @@ ag.on("playback", (p) => {
   for (const a of ["play_pause", "next", "previous"]) $(`c-${a}`).disabled = !c[a];
   const on = CONTROL_KEYS.filter((a) => c[a]);
   $("controls").textContent = `controls: ${on.length ? on.join(", ") : "none"} · shuffle ${p.shuffle ?? "–"} · repeat ${p.repeat ?? "–"}`;
+});
+
+// playback.rate / playback.reason (older backends send neither).
+const reasonCounts = { play: 0, pause: 0, seek: 0, adjust: 0, "": 0 };
+let lastReason = null;
+ag.on("playback", (p) => {
+  $("d-rate").textContent = typeof p.rate === "number" ? `${p.rate.toFixed(2)}×` : "– (not sent)";
+  if (!("reason" in p)) { $("d-reason").textContent = "– (not sent)"; return; }
+  reasonCounts[p.reason] = (reasonCounts[p.reason] || 0) + 1;
+  if (p.reason) lastReason = `${p.reason} at ${new Date(p.sampled_at_ms).toLocaleTimeString([], { hour12: false })}`;
+  const counts = Object.entries(reasonCounts).map(([k, n]) => `${k || "none"} ${n}`).join(" · ");
+  $("d-reason").textContent = `${p.reason || "none (heartbeat or track change)"} · last: ${lastReason ?? "–"} · ${counts}`;
 });
 
 let audioFrames = 0, beats = 0, audioSince = performance.now();

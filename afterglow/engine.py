@@ -47,6 +47,11 @@ SEEK_THRESHOLD_MS = 25
 SEEK_REPORT_MS = 400
 # Players briefly report nothing between tracks; only clear after this long.
 NOTHING_PLAYING_GRACE_MS = 2000
+# Right after a track change Apple Music can still report the previous track's
+# duration under the new title. For this long, a duration equal to the
+# previous track's is not believed (nor used for the lyrics lookup) unless it
+# persists; a different value is taken at once.
+DURATION_HOLD_MS = 3000
 # After a control the player accepted, poll this often for a while so the
 # resulting play/pause/seek reaches clients at once.
 FAST_POLL_INTERVAL_S = 0.05
@@ -96,6 +101,12 @@ class Engine:
         self._last_playback_sent_ms = 0
         self._nothing_since: int | None = None
         self._source_app = ""
+        # Duration as last reported for the current track, and a reported
+        # value not accepted yet (the previous track's, see DURATION_HOLD_MS).
+        self._reported_duration: int | None = None
+        self._held_duration: int | None = None
+        self._duration_hold_until = 0
+        self._lyrics_waiting = False  # lookup deferred until the duration is accepted
         self._config_mtime = self._mtime()
         # Player controls as last read: what it supports, shuffle, repeat.
         self._controls: dict[str, bool] = no_controls()
@@ -151,7 +162,7 @@ class Engine:
         """Call `listener()` after config.json has been re-read (hot reload)."""
         self._config_listeners.append(listener)
 
-    def _playback(self, at: int) -> dict[str, Any]:
+    def _playback(self, at: int, reason: str = "") -> dict[str, Any]:
         return P.playback_msg(
             self.track.id if self.track else None,
             self.clock.playing if self.track else False,
@@ -160,6 +171,8 @@ class Engine:
             self._controls,
             self._shuffle,
             self._repeat,
+            rate=self.clock.rate(at) if self.track else 0.0,
+            reason=reason,
         )
 
     async def set_lyrics_offset(self, ms: int) -> None:
@@ -330,6 +343,8 @@ class Engine:
                 self._art_hash = None
                 self._cancel_lyrics()
                 self.lyrics = P.Lyrics(track_id=None, status="not_found")
+                self._held_duration = None
+                self._lyrics_waiting = False
                 self.clock.playing = False
                 self._controls, self._shuffle, self._repeat = no_controls(), None, None
                 await self._send_track_change(now)
@@ -340,7 +355,9 @@ class Engine:
         self._controls, self._shuffle, self._repeat = controls
         if snap.source_app != self._source_app:
             self._source_app = snap.source_app
-            self.clock.forget_player()
+            # Named, so the clock reads a known player (Apple Music) right
+            # from the first report instead of learning it at a track start.
+            self.clock.forget_player(snap.source_app)
 
         artist, album = split_artist_album(snap.artist, snap.album)
         tid = track_id(snap.title, artist, album)
@@ -350,12 +367,18 @@ class Engine:
             return
 
         meta_changed = False
-        if snap.duration_ms != self.track.duration_ms:
-            log.info("duration update: %s -> %s", self.track.duration_ms, snap.duration_ms)
-            self.track.duration_ms = snap.duration_ms
-            self.clock.duration_ms = snap.duration_ms
+        accepted, duration = self._accept_duration(snap.duration_ms, now)
+        if accepted and duration != self.track.duration_ms:
+            log.info("duration update: %s -> %s", self.track.duration_ms, duration)
+            self.track.duration_ms = duration
+            self.clock.duration_ms = duration
             meta_changed = True
-            self._lyrics_duration_changed()
+            if not self._lyrics_waiting:
+                self._lyrics_duration_changed()
+        if accepted and self._lyrics_waiting:
+            self._lyrics_waiting = False
+            if self._lyrics_task is None:
+                self._start_lyrics()
         if now >= self._next_art_check_ms:
             meta_changed |= await self._refresh_art(snap, now)
         if meta_changed:
@@ -380,17 +403,45 @@ class Engine:
             log.info("%s at %.1fs (drift %+dms)", upd.reason, self.clock.position(now) / 1000, upd.drift_ms)
         if (upd.changed or controls_changed or self._force_playback
                 or now - self._last_playback_sent_ms >= HEARTBEAT_MS):
-            await self._send_playback(now)
+            # Heartbeats and control-forced sends carry no reason.
+            await self._send_playback(now, upd.reason if upd.changed else "")
+
+    def _accept_duration(self, reported: int | None, now: int) -> tuple[bool, int | None]:
+        """(accepted, duration) for the current track's reported duration.
+        Not accepted while it is still the previous track's value within
+        DURATION_HOLD_MS of the track change. Within that time a missing
+        duration doesn't end the hold, and the old value isn't taken back
+        after a new one arrived."""
+        self._reported_duration = reported
+        if self._held_duration is not None:
+            if now < self._duration_hold_until:
+                if reported is None or reported == self._held_duration:
+                    return False, None
+                return True, reported
+            self._held_duration = None
+        return True, reported
 
     async def _new_track(self, snap: MediaSnapshot, tid: str, artist: str, album: str, now: int) -> None:
+        # The previous track's last reported duration (none after "nothing playing").
+        prev_duration = self._reported_duration if self.track is not None else None
+        self._reported_duration = snap.duration_ms
+        duration = snap.duration_ms
+        self._held_duration = None
+        if duration is not None and duration == prev_duration:
+            # Probably still the previous track's length: wait for the real one.
+            self._held_duration = duration
+            self._duration_hold_until = now + DURATION_HOLD_MS
+            duration = None
+            log.debug("duration %s held: same as the previous track's", snap.duration_ms)
+        self._lyrics_waiting = self._held_duration is not None
         self.track = P.Track(
             id=tid, title=snap.title.strip(), artist=artist, album=album,
-            duration_ms=snap.duration_ms, art_url=None, color=FALLBACK_COLOR,
+            duration_ms=duration, art_url=None, color=FALLBACK_COLOR,
             palette=[FALLBACK_COLOR] * 3, source_app=snap.source_app,
         )
         self._art_hash = None
         self._track_started_ms = now
-        self.clock.duration_ms = snap.duration_ms
+        self.clock.duration_ms = duration
         self.clock.reset(snap.position_ms, snap.updated_at_ms, snap.playing, now)
         self._cancel_lyrics()
         self.lyrics = P.Lyrics(track_id=tid, status="loading")
@@ -401,7 +452,9 @@ class Engine:
         log.info("track: %s — %s — %s [%s]", self.track.title, artist, album, snap.source_app)
         await self._send_track_change(now)
         # Started after `loading` is out, so a cached result can't overtake it.
-        if self.track is not None and self.track.id == tid and self._lyrics_task is None:
+        # With the duration held, the lookup starts once it is accepted.
+        if (self.track is not None and self.track.id == tid and self._lyrics_task is None
+                and not self._lyrics_waiting):
             self._start_lyrics()
 
     # -- lyrics --------------------------------------------------------------
@@ -466,10 +519,12 @@ class Engine:
         await self._broadcast(P.lyrics_msg(self.lyrics), None)
         await self._send_playback(now)
 
-    async def _send_playback(self, now: int) -> None:
+    async def _send_playback(self, now: int, reason: str = "") -> None:
+        """`reason`: the clock's label for the change ("play", "pause",
+        "seek", "adjust"); "" for heartbeats, track changes and forced sends."""
         self._last_playback_sent_ms = now
         self._force_playback = False
-        await self._broadcast(self._playback(now), None)
+        await self._broadcast(self._playback(now, reason), None)
 
     async def _refresh_art(self, snap: MediaSnapshot, now: int) -> bool:
         """Re-read the cover; if it changed, update art_url and colors."""

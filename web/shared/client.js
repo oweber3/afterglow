@@ -66,7 +66,7 @@ export class AfterglowClient {
     this._WS = WebSocketImpl || (typeof WebSocket !== "undefined" ? WebSocket : null);
 
     this.track = null;      // Track object or null (nothing playing)
-    this.playback = null;   // {track_id, playing, position_ms, sampled_at_ms}
+    this.playback = null;   // {track_id, playing, position_ms, sampled_at_ms, rate, reason, ...}
     this.lyrics = null;     // {track_id, status, lines, plain}
     this.settings = { lyrics_offset_ms: 0 };
     this.audio = null;      // {level, beat}
@@ -220,13 +220,14 @@ export class AfterglowClient {
 
   get lyricsOffsetMs() { return this.settings.lyrics_offset_ms || 0; }
 
-  // Live playback position in ms: interpolated while playing, clamped to
-  // [0, duration] when the duration is known. No lyrics offset. 0 before the
-  // first playback message.
+  // Live playback position in ms: interpolated while playing (at the
+  // message's `rate`, 1 when absent), clamped to [0, duration] when the
+  // duration is known. No lyrics offset. 0 before the first playback message.
   positionMs(now = Date.now()) {
     const p = this.playback;
     if (!p) return 0;
-    let pos = p.playing ? p.position_ms + (now - p.sampled_at_ms) : p.position_ms;
+    const rate = typeof p.rate === "number" && Number.isFinite(p.rate) ? p.rate : 1;
+    let pos = p.playing ? p.position_ms + (now - p.sampled_at_ms) * rate : p.position_ms;
     const dur = this.track && this.track.duration_ms;
     if (dur) pos = Math.min(pos, dur);
     return Math.max(pos, 0);
@@ -237,7 +238,8 @@ export class AfterglowClient {
     const g = this._g;
     if (!g) return;
     if (msg.reason === "seek") this._g = null;                    // follow at once
-    else if (this.playback && !!this.playback.playing !== !!msg.playing) g.holdStart = null; // play/pause: restart timer only
+    else if (msg.reason === "play" || msg.reason === "pause"
+      || (this.playback && !!this.playback.playing !== !!msg.playing)) g.holdStart = null; // play/pause: restart timer only
   }
 
   // Position to look lyrics up with: positionMs() + lyrics_offset_ms. Never

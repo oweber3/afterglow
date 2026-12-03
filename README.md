@@ -195,27 +195,30 @@ Sent when the song changes, and again for the same song when its details are cor
 
 ### `playback` (server → client)
 
-Sent on play, pause, seek and song change, plus a heartbeat every 2 s.
+Sent on play, pause, seek, song change and every change of the position's speed, plus a heartbeat every 2 s.
 
 ```json
 { "v": 1, "type": "playback", "track_id": "a1b2c3d4e5f6",
   "playing": true, "position_ms": 83412, "sampled_at_ms": 1764700000123,
   "controls": { "play_pause": true, "next": true, "previous": true,
                 "seek": false, "shuffle": false, "repeat": false },
-  "shuffle": null, "repeat": null }
+  "shuffle": null, "repeat": null, "rate": 1.0, "reason": "" }
 ```
 
 - `controls` (added): which `control` actions the player accepts right now, as the player reports them. All `false` when nothing is playing. Apple Music for Windows reports some as unsupported (seen: `seek`, `shuffle`, `repeat`), so hide or disable those buttons.
 - `shuffle` (added): `true` / `false`, or `null` if the player doesn't say. `repeat` (added): `none`, `track`, `list`, or `null`. Both `null` when nothing is playing. A change of `controls`, `shuffle` or `repeat` is sent at once.
+- `rate` (added): how fast the position moves from `sampled_at_ms` on: `1.0` is real time; while the backend corrects its estimate it is between `0.9` and `1.1` (see [Timing](#timing)); `0` while paused or with nothing playing. **Clients must multiply the elapsed time by `rate`** (below). Missing (older backends) means `1.0`.
+- `reason` (added): why this message was sent. `play` (resumed), `pause`, `seek` (the position moved by more than 400 ms: a real seek), `adjust` (a small correction, or the start or end of one: the speed changed), or `""` (heartbeat, song change, or a change of `controls` / `shuffle` / `repeat`). Big backward moves come with `seek` or a song change. An `adjust` can still move the position back a little (a correction, or the clock settling in the first seconds after a resume), so a view that never wants to replay a word may hold its position on a backward non-`seek` message until the real one catches up (`web/shared/client.js` does, for up to 2.5 s).
 
 Live position:
 
 ```js
-pos = playing ? position_ms + (Date.now() - sampled_at_ms) : position_ms
+rate = typeof rate === "number" ? rate : 1          // older backends send no rate
+pos = playing ? position_ms + (Date.now() - sampled_at_ms) * rate : position_ms
 pos = Math.min(Math.max(pos, 0), duration_ms)   // when duration_ms is known
 ```
 
-All windows run on the same PC with the same clock, so every screen computes the same position and changes on the same word.
+All windows run on the same PC with the same clock, so every screen computes the same position and changes on the same word. A client that applies `rate` follows the backend's position line exactly; the line only jumps where a message's `reason` says it moved. One that ignores `rate` sees small steps (about 10 ms) each time the line is re-sent during a correction.
 
 ### `lyrics` (server → client)
 
@@ -364,42 +367,13 @@ The server listens on `127.0.0.1` only by default. WebSocket connections from we
 
 ## Timing
 
-### What Apple Music reports
+**What Apple Music reports.** Whole seconds, rounded down, on a timer of about 1025 ms. Each timer report carries the position at the *previous* report's time ("one report stale"); reports caused by an event (track start, resume, pause, seek) carry the position at their own time. A track's audio starts at its first "0 s" report; the next report still says 0 s about 1.25 s later because it is stale. Read at face value the reports put the position about 1 s behind the audio, and they disagree with each other by up to 90 ms. Read as stale, every stretch agrees to within a few ms and matches the PC's audio output to within ±40 ms (measured against the system audio at 4 track starts). At a track change the title can arrive with the old track's position, and its duration, for a moment.
 
-Windows' media controls give a position plus the time it was measured. Apple Music for Windows reports:
+**How the backend estimates the position.** Each report narrows the true position to a 1-second window; the clock keeps the recent windows that agree and aims at the middle of their overlap (at a track start: the start). One disagreeing report is ignored unless it is 200 ms or more off (a seek, followed at once). Two agreeing reports showing a small shift are slewed. The position sent to views is a continuous line, `position_ms` at `sampled_at_ms` moving at `rate`; corrections change `rate` by up to ±10% instead of jumping. There is no backward correction in a track's first 5 s, and none within the 25 ms noise band. For 3 s after a track change, reports on the old track's timeline are ignored, and a duration equal to the old track's is not used (nor the lyrics looked up with it) unless it is still reported after those 3 s. Apple Music is recognised by its app id, so its reports are read as stale from the first one; players that report exact positions are taken as they are.
 
-- **whole seconds only** (rounded down), about every 1026 ms, with roughly ±9 ms of timestamp jitter;
-- so, taken at face value, the position runs in a sawtooth against a steady clock: about 26 ms slower per report, then a 1-second jump every ~39 reports. **Raw drift: up to 1000 ms** during steady playback, and about 2 s across two tracks once you include real events (below).
+**Limits.** After a seek, the new position is known only to within ±0.5 s until the reports slide across a second boundary (up to about 40 s), and a seek under about 0.5 s may not show for that long. The clock follows the music leaving the PC: Bluetooth headphones add their own delay, which `lyrics_offset_ms` corrects (negative = later).
 
-Real events seen in the measurement (2 tracks, 670 reports):
-
-- At a track change Apple Music reports "0 s" about 1.2 s before playback actually starts.
-- Occasional shifts of 0.25–1.1 s mid-song (stalls or Apple Music correcting itself), and a single stray report off by 0.54 s that immediately went back.
-
-### How the backend estimates the position
-
-Each report says "at time *t*, the true position was between *pos* and *pos* + 1 s". While playing, the backend keeps the last 60 reports, takes the overlap of their windows, and uses the middle. Because Apple Music's report timer slowly slides against the second boundary, that overlap shrinks to about 25 ms within roughly 30 reports.
-
-If a new report doesn't fit the overlap within the **tolerance**, the position really changed. The history is then thrown away and the estimate restarts from the new report. Pauses and resumes use the player's own pause/resume report when it arrives, even if the status change was noticed a poll earlier. Players that report exact positions (not whole seconds) are detected and their reports are used as-is.
-
-**Tolerance (the seek threshold): 25 ms.** That is about 2.5× the measured timestamp jitter. Replaying the recorded reports through the clock at different tolerances (error against the position reconstructed afterwards from all of a segment's reports):
-
-| tolerance | worst error | reports over 0.5 s | reports over 0.25 s |
-|---|---|---|---|
-| 10 ms | 479 ms | 0 of 670 | 9 |
-| **25 ms** | **484 ms** | **0 of 670** | **9** |
-| 50–150 ms | 514 ms | 1 | 9 |
-| 250 ms | 854 ms | 4 | 11 |
-| 400 ms | 905 ms | 21 | 41 |
-
-At 25 ms: typical (median) error 5 ms, 90% of reports within 32 ms, 95% within 117 ms. The larger errors all come in the first seconds after a track start or a shift, while the overlap is still wide.
-
-While paused, a reported position more than 150 ms away from ours counts as a seek.
-
-### Known limitations (accepted)
-
-- **Right after a track start or a seek**, the error can be up to 0.5 s (half of Apple Music's 1-second report window). It shrinks as reports arrive and is usually under 50 ms within about 30 s.
-- **A jump of 0.5–1 s** (a tiny scrub, or a stall) can be indistinguishable from normal reports for a while, because it still fits inside a 1-second window. The position can then be off by up to the size of the jump for up to about 25 s before the reports reveal it. Normal seeks (1.2 s or more) are caught on the next report.
+**Tools.** `tools.record_smtc --audio` records reports plus the audio level (to `%LOCALAPPDATA%\Afterglow\recordings`; contains song titles, don't commit). `tools.replay_samples <files> --describe --seeks 10` replays them through the old and new clock and prints steps, stalls/bursts, error and seek-follow times.
 
 ## Project layout
 
