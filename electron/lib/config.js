@@ -141,4 +141,33 @@ async function editConfigFile(path, change) {
   return data;
 }
 
-module.exports = { CONFIG_ENV, userConfigPath, configPathFor, ensureConfigDir, parsePort, parseConfigText, resolvePort, setAllEnabled, setMonitorView, editConfigFile };
+// Afterglow Dev (lib/channel.js) has its own port, so it can run next to Afterglow.
+// Its backend writes every default into a new config.json, the normal port 8765
+// included, and resolvePort trusts config.json; so before the port is chosen,
+// make the dev build's file say its own port: create it with that port, or change
+// 8765 (the backend's default, never a choice) to it. Any other port is kept.
+// Synchronous: main.js picks the port while it loads. Returns what it did:
+// 'created' | 'changed' | 'kept' | 'skipped' (unreadable: left alone).
+const STABLE_PORT = 8765;
+function claimPort(file, port) {
+  if (port === STABLE_PORT) return 'kept';
+  let data = null;
+  try {
+    data = parseConfigText(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    if (err.code !== 'ENOENT') return 'skipped';
+  }
+  if (data && parsePort(data.port) !== STABLE_PORT) return 'kept';
+  const out = data ? { ...data, port } : { port };
+  const tmp = `${file}.electron-${process.pid}-${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(out, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, file);
+  } catch {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+    return 'skipped';
+  }
+  return data ? 'changed' : 'created';
+}
+
+module.exports = { CONFIG_ENV, userConfigPath, configPathFor, ensureConfigDir, parsePort, parseConfigText, resolvePort, setAllEnabled, setMonitorView, editConfigFile, claimPort, STABLE_PORT };
