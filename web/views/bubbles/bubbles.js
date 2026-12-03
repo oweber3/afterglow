@@ -1,7 +1,10 @@
+import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { currentLine, wordTimings } from "../../shared/timing.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
 import { spring, clamp01 } from "./spring.js";
+
+autoHideCursor();
 
 const portrait = () => innerHeight > innerWidth;
 const maxVisible = () => (portrait() ? 7 : 4);   // bubbles on screen, newest included

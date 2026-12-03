@@ -1,7 +1,10 @@
+import { autoHideCursor } from "../../shared/cursor.js";
 // Constellation view: each word of the current line becomes a 4-point star.
 import { AfterglowClient } from "../../shared/client.js";
 import { currentLine, currentWord } from "../../shared/timing.js";
 import { spring, bloom } from "./spring.js";
+
+autoHideCursor();
 
 const FADE_MS = 400;        // an old line fading out (lyric time)
 const LINE_DRAW_MS = 200;   // a link drawing itself from the previous node
