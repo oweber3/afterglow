@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   DEFAULTS, DEFAULT_PALETTE, GlowModel, Crossfade, smoothLevel, springAt, springStep, paletteOf, easeInOut,
   perimeterPoint, edgeHeads, normStyle, Ramp, pulseLayers, energyOf,
+  hexToOklab, oklabToHex, vivid, glowTone, mixOklab, ringStops, fadeAt, fadeStops, cometAt, layerDepths, LOOK,
 } from "../renderer/glow.mjs";
 
 const PAL_A = ["#ff0000", "#00ff00", "#0000ff"];
@@ -577,4 +578,105 @@ test("the frame loop keeps running until the wave has settled", () => {
     if (Math.abs(out.wave) > 1e-3) assert.equal(out.settled, false);
   }
   assert.ok(lastBusy > 1000 + DEFAULTS.waveDelayMs + DEFAULTS.waveHoldMs);
+});
+
+// -- look: colours, falloff, comet profile, depths -------------------------------------------------------
+const chroma = (hex) => Math.hypot(hexToOklab(hex)[1], hexToOklab(hex)[2]);
+const hue = (hex) => Math.atan2(hexToOklab(hex)[2], hexToOklab(hex)[1]);
+
+test("OKLab round trip", () => {
+  for (const c of ["#000000", "#ffffff", "#8a4fff", "#ff9f1c", "#2ec4b6", "#123456"]) {
+    assert.equal(oklabToHex(hexToOklab(c)), c);
+  }
+  assert.ok(Math.abs(hexToOklab("#ffffff")[0] - 1) < 1e-3);
+  assert.match(oklabToHex([0.7, 0.4, 0.4]), /^#[0-9a-f]{6}$/, "out of gamut is brought into sRGB");
+});
+
+test("vivid: dark colours lifted, near-whites kept coloured, hue kept, greys stay grey", () => {
+  for (const c of ["#4b2a99", "#0b6e6a", "#c4470a", "#d9b8ff", "#ffe0a3", "#bff5ee", "#8a4fff"]) {
+    const v = vivid(c);
+    const L = hexToOklab(v)[0];
+    assert.ok(L >= LOOK.minL - 0.01 && L <= LOOK.maxL + 0.01, `${c} -> ${v} L ${L}`);
+    assert.ok(chroma(v) >= LOOK.minChroma - 0.02, `${c} -> ${v} stays coloured`);
+    assert.ok(Math.abs(hue(v) - hue(c)) < 0.12, `${c} -> ${v} keeps its hue`);
+  }
+  assert.ok(chroma(vivid("#808080")) < 0.01, "grey stays grey");
+  assert.ok(chroma(vivid("#ffffff")) < 0.01 && hexToOklab(vivid("#ffffff"))[0] <= LOOK.maxL + 0.01, "white is toned down");
+});
+
+test("glowTone: deeper and more saturated than the line colour", () => {
+  for (const c of ["#d9b8ff", "#ffe0a3", "#8a4fff", "#2ec4b6"]) {
+    assert.ok(chroma(glowTone(c)) >= chroma(vivid(c)) - 0.01, c);
+    assert.ok(hexToOklab(glowTone(c))[0] <= LOOK.glowL[1] + 0.01, c);
+  }
+});
+
+test("mixOklab: ends are the inputs", () => {
+  assert.equal(mixOklab("#8a4fff", "#ff9f1c", 0), "#8a4fff");
+  assert.equal(mixOklab("#8a4fff", "#ff9f1c", 1), "#ff9f1c");
+});
+
+test("ringStops: palette evenly along the perimeter, angles increase, no seam", () => {
+  const pal = ["#ff0000", "#00ff00", "#0000ff"];
+  for (const [w, h] of [[2560, 1440], [1080, 1920]]) {
+    const { fromDeg, stops } = ringStops(pal, w, h, 200, 48);
+    assert.equal(fromDeg, 200);
+    assert.equal(stops.length, 49);
+    assert.equal(stops[0][1], 0);
+    assert.equal(stops[48][1], 360);
+    assert.equal(stops[0][0], stops[48][0], "starts and ends on the same colour");
+    for (let i = 1; i < stops.length; i++) assert.ok(stops[i][1] >= stops[i - 1][1]);
+    // each palette colour sits at an equal share of the perimeter (stops 0, 16, 32)
+    assert.equal(stops[16][0], vivid(pal[1]));
+    assert.equal(stops[32][0], vivid(pal[2]));
+  }
+  const g = ringStops(pal, 2560, 1440, 200, 48, glowTone);
+  assert.equal(g.stops[16][0], glowTone(pal[1]));
+});
+
+test("fade: 1 at the edge, 0 at the depth with zero slope, never rising", () => {
+  assert.equal(fadeAt(0), 1);
+  assert.equal(fadeAt(1), 0);
+  assert.ok(fadeAt(0.999) < 1e-5, "no hard inner edge");
+  let prev = 2;
+  for (let t = 0; t <= 1; t += 0.01) {
+    assert.ok(fadeAt(t) <= prev);
+    prev = fadeAt(t);
+  }
+  const st = fadeStops(20);
+  assert.equal(st.length, 20);
+  assert.deepEqual(st[0], [0, 1]);
+  assert.equal(st[19][0], 1);
+  assert.ok(st[1][0] < 1 / 19, "denser near the edge");
+});
+
+test("comet profile: soft tail start, brightest at the head, soft lead, no jumps", () => {
+  const pal = ["#8a4fff", "#4b2a99", "#d9b8ff"];
+  const T = 1584;
+  const P = 95;
+  assert.equal(cometAt(T, T, P, pal)[1], 0, "tail fades in from nothing");
+  assert.equal(cometAt(-P, T, P, pal)[1], 0, "light ahead fades out");
+  assert.equal(cometAt(0, T, P, pal)[1], 1);
+  let prev = cometAt(-P, T, P, pal)[1];
+  for (let o = -P + 1; o <= T; o += 1) {
+    const a = cometAt(o, T, P, pal)[1];
+    assert.ok(Math.abs(a - prev) < 0.05, `no jump at ${o}`);
+    assert.ok(a <= 1);
+    prev = a;
+  }
+  assert.ok(cometAt(T - 10, T, P, pal)[1] < 0.001, "zero slope at the tail end");
+  const head = cometAt(0, T, P, pal)[0];
+  assert.ok(chroma(head) > 0.05, "the head stays coloured (not white)");
+});
+
+test("layer depths: whole px, grow with the border width, sized to the screen", () => {
+  const a = layerDepths(2560, 1440, 4);
+  const b = layerDepths(2560, 1440, 6);
+  const c = layerDepths(2560, 1440, 8);
+  for (const d of [a, b, c, layerDepths(1080, 1920, 6)]) {
+    for (const k of ["halo", "bloom", "flare"]) assert.ok(Number.isInteger(d[k]) && d[k] > 0);
+    assert.ok(d.halo < d.bloom && d.bloom < d.flare);
+  }
+  assert.ok(a.bloom < b.bloom && b.bloom < c.bloom);
+  assert.equal(b.bloom, 144, "border 6 on 2560x1440 keeps the original bloom depth");
 });

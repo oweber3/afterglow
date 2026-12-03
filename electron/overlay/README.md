@@ -10,12 +10,16 @@ In both styles the colors cross-fade to the new album's colors when the song cha
 ## What it does
 
 - **One window per enabled display** (`displays.getEnabledDisplays()`; follows `onEnabledDisplaysChanged`). Each is transparent, frameless, always on top (above the taskbar), ignores the mouse (`setIgnoreMouseEvents(true, {forward: true})`), is left out of the taskbar, and can never take focus (`focusable: false`, shown with `showInactive()`).
-- **Border.** A 6 px border (4 to 8, configurable) drawn as a gradient of `track.palette` that runs continuously around the screen, with a soft glow fading inward. Glow layers: a short halo, a wider bloom, and a widest flare layer that only lights up on beats (pulse). Corners are mitred, so the glow doesn't double up there.
+- **Border.** A 6 px line (4 to 8, configurable) drawn as a gradient of `track.palette` that runs continuously around the screen, with a soft glow fading inward. Glow layers: a short halo, a wider bloom, and a widest flare layer that only lights up on beats (pulse). Their depths are whole pixels, scale with the screen (3.4 %, 10 % and 17 % of its shorter side, at least 36, 100 and 160 px) and with the border width (× √(width / 6), so 4 px is a little tighter and 8 px reaches further).
+- **Finish.**
+  - *Colours.* The palette runs evenly along the perimeter (c0 → c1 → c2 → c0, each a third of the way round, measured along the edges rather than by angle, so long and short edges get the same pace), blended in OKLab, ending on the colour it started with (no seam). Each colour is made fit to glow on black: OKLab lightness kept between 0.64 and 0.79 (dark palette entries are lifted, near-whites pulled down so they stay coloured) with at least 0.12 chroma; greys stay grey. The inward glow uses a deeper, more saturated tone of the same colours (lightness 0.58 to 0.72, chroma at least 0.17), so pale palettes glow as colour rather than grey haze.
+  - *Falloff.* The glow fades as (1 − t)^2.2 over the layer's depth (20 mask stops, denser near the edge): bright at the line, no visible steps, and zero slope at the inner end so it has no hard inner edge.
+  - *Corners.* Each soft layer is four edge strips plus four corner squares. In a corner the fade is radial round the layer's inner corner point, so the glow turns the corner on quarter circles that meet the strips with the same value and slope: no crease, no dark notch, nothing drawn twice. The line's top and bottom run the full width and the sides fit between them, so the corners aren't doubled either.
 - **Level and beats.** The audio level is smoothed (40 ms attack, 220 ms release), then a damped spring (stiffness 300, damping 20) follows it, so changes overshoot slightly and settle. The **beat flare** is a stiffer spring (stiffness 1400, damping 40) held for 80 ms after `beat: true`. It peaks about 70 ms after the beat (about 1.1 at default sensitivity), dips slightly below rest, and has settled about 250 ms after the beat. Beats less than 150 ms apart count as one.
 
 ### Orbit
 
-- Two comets, opposite each other (the second a little dimmer). Each is a gradient bar, faint tail to bright head, slid along the four edge strips with `translate`. Near a corner the head is on one edge and the tail still on the other, so the comet visibly bends round the corner. The tail is 20 % of the perimeter.
+- Two comets, opposite each other (the second at 70 %). Each is a gradient bar slid along the edge strips with `translate`: a tail 20 % of the perimeter long that fades in from nothing (alpha (1 − t)² · (1 − 0.15 t), running c2 → c1 → c0 towards the head), the head (c0 with 22 % white mixed in, so it stays coloured), and a soft lead of about 1.2 % of the perimeter ahead of it. The comet's glow over the inward glow uses the same falloff as the border; in each corner it is a small canvas filled while a comet passes, running along the same quarter circles as the border's corner glow, so comets sweep round corners instead of being cut at a mitre. On the line itself the comet runs straight round the corner.
 - **Constant speed along the perimeter, not constant angle.** The comet covers the same number of pixels per second on the long and the short edges. Base speed is one lap every 7 s.
 - **Beat push.** A spring (stiffness 200, damping 18) adds to the speed for 90 ms after each beat. Speed rises to about 1.6× about 110 ms after the beat, eases back to normal within about 300 ms, and dips to about 0.95× before settling. It never goes below 0.3× or backwards. The same beat flare also brightens the comet.
 - **Comet brightness** follows the smoothed level. The border underneath stays softly lit.
@@ -26,7 +30,7 @@ In both styles the colors cross-fade to the new album's colors when the song cha
 The level drives both the glow's intensity and its **reach** (how far it extends inward), and each beat kicks it. The numbers are layer opacities before `glow_brightness`; `pulseLayers()` in `renderer/glow.mjs`.
 
 - **Level.** The smoothed, spring-followed level is stretched so that 0.15 counts as quietest and 0.9 as fullest (a little spring overshoot past that is allowed, up to 1.15). From quiet to full: the border line goes 0.55 → 1, the short halo 0.2 → 0.95, and the wide bloom 0.03 → 0.65, so quiet passages show little more than the border and a short halo, loud choruses a glow reaching about 10 % of the screen height inward. With the mock's audio that is the halo moving between about 0.35 and 0.6 and the bloom between 0.13 and 0.32 between beats.
-- **Beats** come in two parts. The flare (the stiff spring above: peak about 80 ms after the beat) lifts the border (+0.3) and the halo (+0.45). A second, softer wave (stiffness 600, damping 34, starting 40 ms after the beat and held for 110 ms) peaks about 155 ms after the beat at about 0.95 and has settled about 280 ms after it; it lights the widest flare layer (0.8) and, with the flare, the bloom (+0.35). The near layers peak first and the wide ones about 70 ms later, so each kick rolls inward from the edges and then settles. Measured over the mock (border 6, 2560x1440, a column away from the corners): the glow's reach goes from about 90 px between beats to about 200 px at the kick, and stays above 150 px for about 150 ms (before this change: 92 → 193 px for about 50 ms).
+- **Beats** come in two parts. The flare (the stiff spring above: peak about 80 ms after the beat) lifts the border (+0.3) and the halo (+0.45). A second, softer wave (stiffness 600, damping 34, starting 40 ms after the beat and held for 110 ms) peaks about 155 ms after the beat at about 0.95 and has settled about 280 ms after it; it lights the widest flare layer (0.8) and, with the flare, the bloom (+0.35). The near layers peak first and the wide ones about 70 ms later, so each kick rolls inward from the edges and then settles. Measured over the mock (border 6, 2560x1440, a column away from the corners, 10 frames 50 ms apart): the glow's reach goes from about 85-95 px between beats to about 190 px at the kick and stays above 140 px for about 150 ms, and the glow 30 px in goes from about 45 to 150 (of 255) and back (before: reach 92 → 193 px for about 50 ms, 30 px in 38 → 95).
 - `glow_beat_sensitivity` scales both beat parts (0 = no kicks); `glow_brightness` scales everything. Calm (0.6 / 0.3 / 5) gives a dim glow with small kicks, Lively (1 / 1 / 8) the full range with kicks about 1.4 times the default.
 - Only layer opacities change per frame; the layers are painted once.
 
@@ -53,7 +57,7 @@ Read from the backend's `settings` message when present. Missing or invalid valu
 
 ## Cost
 
-Paint happens once per palette. Each frame changes only layer opacity and, in orbit, the `translate` of 16 small comet sprites, so the GPU does the work. Updates are capped at 60 per second, even on 144/240 Hz screens. The frame loop stops completely when nothing moves: pulse with a steady glow, reduced motion, or faded out. Orbit always moves while shown.
+Paint happens once per palette and screen size. Each frame changes only layer opacity and, in orbit, the `translate` of the comet sprites, plus a small corner canvas (about 72 x 72 px, shown at twice the size) filled while a comet passes that corner; everything else is the GPU's work. Strips and corners with no comet on them are hidden. Updates are capped at 60 per second, even on 144/240 Hz screens. The frame loop stops completely when nothing moves: pulse with a steady glow, reduced motion, or faded out. Orbit always moves while shown.
 
 Measured on this PC (12 cores, three screens, mock feed with audio at 30 Hz, 10 s runs; "% of one core" as Electron reports it):
 
@@ -63,6 +67,15 @@ Measured on this PC (12 cores, three screens, mock feed with audio at 30 Hz, 10 
 | pulse | 0.9 % | 5–9 % | 0.4–0.75 % |
 | orbit | 1.2–1.3 % | 6–10 % | 0.5–0.8 % |
 | reduced motion | 0.1 % | 3–5 % | 0.2–0.4 % |
+
+Those figures are from the original overlay. After the glow-polish changes, measured with `tests/perf` (`npm run app`, orbit, three screens, 60 s; % of one core, process CPU time):
+
+| | each glow page: main thread busy | its renderer process | private MB | GPU process (whole app) |
+|---|---|---|---|---|
+| before | 1.6 % | 4.6 % | 42–46 | 48.8 % |
+| after | 2.0–2.2 % | 5.1–5.3 % | 43–45 | 43.9 % |
+
+The GPU process gained most: the comet glow no longer masks moving sprites (an offscreen pass per strip per frame) and empty strips are hidden. The page itself does a little more per frame: the corner canvases are filled pixel by pixel (at half resolution, into a reused buffer) while a comet passes. An earlier try that restyled a CSS gradient per frame for the corners grew each page to about 100 MB, so don't do that.
 
 ## Running it
 
@@ -116,9 +129,10 @@ manager.js           one transparent click-through window per enabled display
 preload.js           bridge: feed messages in, "ready" out
 launch.js            dev launcher: the app + the overlay, with options and diagnostics
 renderer/index.html  the glow page (strict CSP, no network access of its own)
-renderer/overlay.css layers, gradient, masks, comet sprites
+renderer/overlay.css layers, strips and corners, masks, comet sprites
 renderer/overlay.mjs messages and settings -> model -> layer opacities and comet positions, frame loop
-renderer/glow.mjs    pure logic: smoothing, springs, flare, beat push, perimeter positions,
+renderer/glow.mjs    pure logic: smoothing, springs, flare, beat wave and pulse layers, beat push,
+                     perimeter positions, colours (OKLab), ring stops, falloff, comet profile, depths,
                      style and color cross-fades, pause fade
 test/                node --test: glow.test.mjs (logic), manager.test.js (windows, fake BrowserWindow)
 ```

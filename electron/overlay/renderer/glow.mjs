@@ -476,3 +476,176 @@ export class GlowModel {
     return this.vis <= 0 && !this.shown(nowMs);
   }
 }
+
+// -- look: colours, falloff, comet profile (pure; used to build the gradients) --------
+
+const hexRgb = (hex) => {
+  let h = hex.slice(1);
+  if (h.length === 3) h = h.replace(/./g, "$&$&");
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+};
+const toLin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const fromLin = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+
+// sRGB hex -> OKLab [L, a, b] (Björn Ottosson's matrices).
+export function hexToOklab(hex) {
+  const [r, g, b] = hexRgb(hex).map(toLin);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
+// OKLab -> linear sRGB (may be out of gamut).
+function oklabToLin([L, a, b]) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+}
+const inGamut = (rgb) => rgb.every((c) => c >= -1e-4 && c <= 1 + 1e-4);
+
+// OKLab -> "#rrggbb", reducing chroma (keeping lightness and hue) until it fits sRGB.
+export function oklabToHex(lab) {
+  let [L, a, b] = lab;
+  let rgb = oklabToLin([L, a, b]);
+  for (let k = 0; k < 30 && !inGamut(rgb); k++) {
+    a *= 0.92;
+    b *= 0.92;
+    rgb = oklabToLin([L, a, b]);
+  }
+  return "#" + rgb.map((c) => Math.round(clamp(fromLin(clamp(c, 0, 1)), 0, 1) * 255).toString(16).padStart(2, "0")).join("");
+}
+
+export const LOOK = Object.freeze({
+  minL: 0.64,        // OKLab lightness range for glow colours: dark palette colours are lifted
+  maxL: 0.79,        // (a glow can't be dark) and near-whites pulled down so they stay coloured
+  minChroma: 0.12,   // coloured (not grey) palette entries get at least this much chroma
+  greyChroma: 0.03,  // below this a colour counts as grey and keeps its (lack of) hue
+  headWhite: 0.22,   // comet head: this much white mixed in (OKLab), so it stays coloured
+  glowL: [0.58, 0.72], // the soft inward glow: deeper and more saturated than the line, so a
+  glowChroma: 0.17,    // pale palette colour glows as colour, not as grey haze over black
+});
+
+// A palette colour made fit to glow on black: lightness kept within LOOK's
+// range, colour kept vivid (no muddy greys from dark palette entries, no
+// near-white that reads as plain white).
+export function vivid(hex) {
+  const [L, a, b] = hexToOklab(hex);
+  const C = Math.hypot(a, b);
+  const L2 = clamp(L, LOOK.minL, LOOK.maxL);
+  if (C < LOOK.greyChroma) return oklabToHex([L2, a, b]);
+  const C2 = Math.max(C, LOOK.minChroma) / C;
+  return oklabToHex([L2, a * C2, b * C2]);
+}
+
+// The tone of a palette colour for the soft inward glow layers.
+export function glowTone(hex) {
+  const [L, a, b] = hexToOklab(hex);
+  const C = Math.hypot(a, b);
+  const L2 = clamp(L, LOOK.glowL[0], LOOK.glowL[1]);
+  if (C < LOOK.greyChroma) return oklabToHex([L2, a, b]);
+  const k = Math.max(C, LOOK.glowChroma) / C;
+  return oklabToHex([L2, a * k, b * k]);
+}
+
+export function mixOklab(hexA, hexB, t) {
+  const A = hexToOklab(hexA);
+  const B = hexToOklab(hexB);
+  return oklabToHex(A.map((v, i) => v + (B[i] - v) * t));
+}
+
+// Colour stops for the border's conic gradient: the (vivid) palette runs
+// evenly along the perimeter, c0 -> c1 -> c2 -> c0, starting at the edge
+// point in direction `fromDeg` (CSS angle: 0 = up, clockwise). Stops are
+// placed by perimeter length, not by angle, so the colours flow at the same
+// pace along long and short edges. Returns {fromDeg, stops: [[hex, deg]]}
+// with degrees from fromDeg, 0..360, the last stop equal to the first (no seam).
+// `tone` maps each palette colour first (vivid for the line, glowTone for the glow).
+export function ringStops(palette, w, h, fromDeg = 200, n = 48, tone = vivid) {
+  const pal = palette.map(tone);
+  const cx = w / 2;
+  const cy = h / 2;
+  const P = 2 * (w + h);
+  const angleOf = (x, y) => mod((Math.atan2(x - cx, cy - y) * 180) / Math.PI, 360);
+  // perimeter position of the start direction
+  const rad = (fromDeg * Math.PI) / 180;
+  const dx = Math.sin(rad);
+  const dy = -Math.cos(rad);
+  const k = Math.min(dx ? (dx > 0 ? w - cx : -cx) / dx : Infinity, dy ? (dy > 0 ? h - cy : -cy) / dy : Infinity);
+  const sx = cx + dx * k;
+  const sy = cy + dy * k;
+  let s0;
+  if (sy <= 1e-6) s0 = sx;
+  else if (sx >= w - 1e-6) s0 = w + sy;
+  else if (sy >= h - 1e-6) s0 = w + h + (w - sx);
+  else s0 = 2 * w + h + (h - sy);
+  const stops = [];
+  for (let i = 0; i <= n; i++) {
+    const f = i / n;
+    const { x, y } = perimeterPoint((s0 + f * P) / P, w, h);
+    let deg = i === n ? 360 : mod(angleOf(x, y) - fromDeg, 360);
+    if (i > 0 && deg < stops[i - 1][1]) deg = stops[i - 1][1];
+    const seg = f * 3;
+    const j = Math.min(2, Math.floor(seg));
+    stops.push([mixOklab(pal[j], pal[(j + 1) % 3], seg - j), deg]);
+  }
+  stops[0][1] = 0;
+  return { fromDeg, stops };
+}
+
+// Inward falloff of the soft glow layers: 1 at the edge, 0 at the layer's
+// depth, smooth (zero slope) at the inner end so there's no visible inner edge.
+export function fadeAt(t) {
+  const x = clamp(t, 0, 1);
+  return (1 - x) ** 2.2;
+}
+
+// [t, alpha] stops for the falloff, denser near the edge where it changes fastest.
+export function fadeStops(n = 20) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = (i / (n - 1)) ** 1.35;
+    out.push([t, fadeAt(t)]);
+  }
+  return out;
+}
+
+// Orbit comet along the perimeter, by distance `o` behind the head (px;
+// negative = ahead of it). Returns [hexColour, alpha]. The tail fades in
+// softly from nothing (zero slope at its end), the head is the brightest
+// point, a little whiter than c0, and the light ahead of it falls off softly.
+export function cometAt(o, tail, pad, palette) {
+  const pal = palette.map(vivid);
+  if (o < 0) {
+    const x = -o / pad;
+    return [mixOklab(pal[0], "#ffffff", LOOK.headWhite), x >= 1 ? 0 : (1 - x * x) ** 2];
+  }
+  const t = clamp(o / tail, 0, 1);
+  const alpha = (1 - t) ** 2 * (1 - 0.15 * t);
+  let colour;
+  if (t < 0.04) colour = mixOklab(mixOklab(pal[0], "#ffffff", LOOK.headWhite), pal[0], t / 0.04);
+  else if (t < 0.45) colour = mixOklab(pal[0], pal[1], (t - 0.04) / 0.41);
+  else colour = mixOklab(pal[1], pal[2], Math.min(1, (t - 0.45) / 0.55));
+  return [colour, alpha];
+}
+
+// Layer depths in whole px (pieces must abut on whole pixels) for a screen
+// and border width: the glow reaches a little further with a wider border.
+export function layerDepths(w, h, borderPx = 6) {
+  const vmin = Math.min(w, h);
+  const k = Math.sqrt(clamp(borderPx, 4, 8) / 6);
+  return {
+    halo: Math.round(Math.max(36, 0.034 * vmin) * k),
+    bloom: Math.round(Math.max(100, 0.1 * vmin) * k),
+    flare: Math.round(Math.max(160, 0.17 * vmin) * k),
+  };
+}
