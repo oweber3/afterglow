@@ -2,7 +2,7 @@
 
 A free Windows 11 app that shows the song playing in Apple Music as animated synced lyrics, a full-screen album art view, and a glowing border around your screens.
 
-**Status:** the backend sends live synced lyrics (LRCLIB) and system audio levels. Six views (kinetic, bubbles, constellation, ribbon, neon, album art) run in the desktop app, one full-screen window per monitor. The glow overlay is still to come (see [Roadmap](#roadmap)).
+**Status:** the backend sends live synced lyrics (AMLL TTML DB and LRCLIB) and system audio levels. Six views (kinetic, bubbles, constellation, ribbon, neon, album art) run in the desktop app, one full-screen window per monitor. The glow overlay is still to come (see [Roadmap](#roadmap)).
 
 ## Requirements
 
@@ -126,7 +126,24 @@ A monitor shows Afterglow only when `all_monitors_enabled` is true, its `enabled
 
 Monitors are detected automatically every 3 seconds. A monitor seen for the first time is added with a default view: the main monitor gets `kinetic`, a portrait monitor gets `bubbles`, and any other gets `album_art`. A monitor's ID comes from its EDID maker and product code plus its connection path, so it stays the same across reboots and when other monitors are plugged in or out. Entries for unplugged monitors are kept, so their settings come back when they are reconnected.
 
-Album art is cached in `%LOCALAPPDATA%\Afterglow\cache\art` and lyrics in `%LOCALAPPDATA%\Afterglow\cache\lyrics` (outside the repo). A "not found" answer is remembered for 24 hours; a failed lookup (no network) is not remembered. Lyrics cached before word timing was added are looked up once more (the old copy is kept if that fails).
+Album art is cached in `%LOCALAPPDATA%\Afterglow\cache\art` and lyrics in `%LOCALAPPDATA%\Afterglow\cache\lyrics` (outside the repo). A "not found" answer is remembered for 24 hours; a failed lookup (no network) is not remembered. Lyrics cached before word timing or the AMLL source was added are looked up once more (the old copy is kept if that fails). The AMLL index is cached in `%LOCALAPPDATA%\Afterglow\cache\amll` and refreshed at most weekly.
+
+### Lyrics sources and coverage
+
+Lyrics come from two providers, tried in this order: the [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) (community, CC0, per-word timing) and [LRCLIB](https://lrclib.net). The first word-synced result wins and stops the search; a line-synced result is kept only if nothing later is word-synced.
+
+- AMLL files are keyed by NetEase, QQ, Spotify and Apple Music ids, which Windows does not give us, so Afterglow looks songs up by title and artist in the database's index (about 1.7 MB, downloaded once in the background; the first song after a fresh install skips AMLL), then fetches only the chosen file and checks its stated length against the player's (within 2 s). It uses open GitHub file URLs only: no Apple, NetEase, QQ, Spotify or Musixmatch API and no token. The database holds about 3,500 files, mostly Chinese, Japanese and mainstream pop, so expect little for hip-hop; LRCLIB covers most of the rest.
+- `AFTERGLOW_LYRICS_SOURCES` (environment variable) picks the providers and their order, e.g. `lrclib` to turn AMLL off, or `lrclib,amll`. Unknown names are ignored.
+
+To measure how often word timing is found, by genre (rap on its own line):
+
+```powershell
+.venv\Scripts\python -m tools.lyrics_coverage --from-cache                # every song the app has looked up so far
+.venv\Scripts\python -m tools.lyrics_coverage --listen 60 --from-cache    # also watch what plays for the next hour (read only)
+.venv\Scripts\python -m tools.lyrics_coverage --report-only               # show the last report again
+```
+
+Play a rap-heavy playlist in Apple Music while `--listen 60` runs; every track heard for 20 s or more is added. The track list, per-track results and `report.md` are saved in `%LOCALAPPDATA%\Afterglow\cache\coverage` (a rerun only measures new tracks; `--remeasure` redoes all). Genres come from the public iTunes Search API, which means each track's title and artist are sent to Apple (`--no-genre` skips that). Requests are limited to 2 per second per host, and the report holds track names only, no lyric text.
 
 ## Troubleshooting
 
@@ -220,19 +237,19 @@ Sent once per song (and again when its status changes, e.g. `loading` → `synce
 }
 ```
 
-- `status`: `loading`, `synced`, `plain`, `instrumental`, or `not_found`. On a new song the backend sends `loading` at once, looks the lyrics up on [LRCLIB](https://lrclib.net) in the background, then sends the result. Nothing playing (`track` null) is `not_found` with `track_id` null.
+- `status`: `loading`, `synced`, `plain`, `instrumental`, or `not_found`. On a new song the backend sends `loading` at once, looks the lyrics up in the background (see [Lyrics sources and coverage](#lyrics-sources-and-coverage)), then sends the result. Nothing playing (`track` null) is `not_found` with `track_id` null.
 - If Apple Music corrects a placeholder duration after the song starts and the first result was not `synced`, the backend looks again with the real duration and sends the new result only if it is better (e.g. `plain` → `synced`).
 - A result that arrives after the song has changed is dropped. Always check `track_id` against the current track anyway.
 - `lines`: only for `synced`. `end_ms` is when the next line starts (the song's end for the last line). Empty `text` is an instrumental gap; the bubbles view shows typing dots there.
 - `plain`: the unsynced text when `status` is `plain`, otherwise `null`.
 - `word_synced` (added): sent with `synced` only. `true` when lines carry real per-word timing (`words`), `false` for line timing only. Missing (older backends) means `false`.
-- `source` (added): which lyric provider the result came from, e.g. `"lrclib"` (the mock sends `"mock"`). Sent with `synced`, `plain` and `instrumental`; absent for `loading` and `not_found`.
+- `source` (added): which lyric provider the result came from, `"amll"` or `"lrclib"` (the mock sends `"mock"`). Sent with `synced`, `plain` and `instrumental`; absent for `loading` and `not_found`.
 - `words` (added, per line): real word timing, when known. `text` is trimmed; `end_ms` is the next word's start, and the last word's is the line's `sung_end_ms`. The words may be split differently from splitting `text` on spaces (punctuation, hyphens): index words by their position in `words`. Lines without word timing (and gap lines) have no `words` key; a song can mix both.
 - `sung_end_ms` (added, per line): when the line is actually finished being sung, which can be well before `end_ms`. Present on word-synced lyrics, even on a line whose words were unusable.
 - Word timing: `web/shared/timing.js` uses `words` when present (exact times, plus a 40 ms visual lead). Otherwise it estimates: a line's time is split across its words, weighted by word length, over `[start_ms, sung_end_ms]` when `sung_end_ms` is present.
 - For lyric timing use `pos + lyrics_offset_ms` (see `settings`).
 
-Where lyrics come from: providers are tried in order (only LRCLIB so far) and a word-synced result beats a line-synced one. Within LRCLIB the preference is: per-word timing (the record's `lyricsfile`) > enhanced LRC (`syncedLyrics` with `<mm:ss.xx>` word tags) > line timing (`syncedLyrics`) > plain text. Every candidate must match the song: title and artist close enough and, when the player reports a duration, within ±2 s of it. A word-synced file has no gap lines, so the backend adds one (text `""`) where the singing pauses for 4 s or more, starting 1 s after the sung end. Word data that fails checks (words out of order, outside the line, or not adding up to the line's text) is dropped for that line only.
+Where lyrics come from: providers are tried in order (AMLL TTML DB, then LRCLIB) and a word-synced result beats a line-synced one; the chain stops at the first word-synced result. From AMLL the words come from the TTML file's syllable timing (syllables with no space between them are joined into one word; translation, romanisation and background-vocal layers are ignored). Within LRCLIB the preference is: per-word timing (the record's `lyricsfile`) > enhanced LRC (`syncedLyrics` with `<mm:ss.xx>` word tags) > line timing (`syncedLyrics`) > plain text. Every candidate must match the song: title and artist close enough and, when the player reports a duration, within ±2 s of it. A word-synced file has no gap lines, so the backend adds one (text `""`) where the singing pauses for 4 s or more, starting 1 s after the sung end. Word data that fails checks (words out of order, outside the line, or not adding up to the line's text) is dropped for that line only.
 
 ### `settings` (server → client)
 
@@ -395,7 +412,8 @@ afterglow/            Python backend
   monitors.py         monitor detection (no admin)
   config.py           config.json
   engine.py           polling, state, lyrics lookups, and pushing messages
-  lyrics.py           LRCLIB lookup, LRC parser, lyrics cache
+  lyrics.py           provider chain, LRCLIB lookup, LRC parser, lyrics cache
+  lyrics_amll.py      AMLL TTML DB provider (index lookup, TTML parser)
   audio.py            system audio level and beat detection (WASAPI loopback)
   trackinfo.py        track id, "Artist — Album" split
   protocol.py         message format v1 (source of truth)
@@ -405,7 +423,7 @@ web/shared/           browser modules shared by views (feed client, lyric timing
 web/test/             test page
 electron/             desktop app (see electron/README.md)
 mock/                 mock feed with made-up songs (see mock/README.md)
-tools/                measure_drift.py, replay_samples.py, build_places.py
+tools/                measure_drift.py, replay_samples.py, build_places.py, lyrics_coverage.py
 tests/                Python (pytest) and JavaScript (node --test) tests
 ```
 

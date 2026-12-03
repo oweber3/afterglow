@@ -21,6 +21,16 @@ from afterglow.lyrics import (
     parse_lrc,
 )
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def lrclib_only(monkeypatch):
+    """These tests fake LRCLIB only: keep the default chain off the AMLL
+    provider (which would download its index from the real network)."""
+    monkeypatch.setenv(lyrics.SOURCES_ENV, "lrclib")
+
+
 LRC = """[ar:Made Up Band]
 [ti:Paper Lanterns]
 [length: 03:35]
@@ -795,8 +805,24 @@ def test_word_data_reaches_the_protocol_message(tmp_path):
     assert plain["source"] == "lrclib" and "word_synced" not in plain
 
 
-def test_default_chain_is_lrclib():
-    assert [p.name for p in lyrics.DEFAULT_PROVIDERS] == ["lrclib"]
+def test_default_chain_is_amll_then_lrclib():
+    assert [p.name for p in lyrics.DEFAULT_PROVIDERS] == ["amll", "lrclib"]
+    assert [p.name for p in lyrics.default_providers("")] == ["amll", "lrclib"]
+
+
+def test_sources_env_var_picks_and_orders_providers(monkeypatch):
+    monkeypatch.setenv(lyrics.SOURCES_ENV, "lrclib")
+    assert [p.name for p in lyrics.default_providers()] == ["lrclib"]
+    monkeypatch.setenv(lyrics.SOURCES_ENV, " LRCLIB , amll,lrclib")
+    assert [p.name for p in lyrics.default_providers()] == ["lrclib", "amll"]
+    monkeypatch.setenv(lyrics.SOURCES_ENV, "amll")
+    assert [p.name for p in lyrics.default_providers()] == ["amll"]
+    monkeypatch.setenv(lyrics.SOURCES_ENV, "nonsense,,")  # nothing valid: the default chain
+    assert [p.name for p in lyrics.default_providers()] == ["amll", "lrclib"]
+    monkeypatch.delenv(lyrics.SOURCES_ENV)
+    assert [p.name for p in lyrics.default_providers()] == ["amll", "lrclib"]
+    # one object per provider, so the AMLL index stays in memory between songs
+    assert lyrics.default_providers()[0] is lyrics.default_providers()[0]
 
 
 # --------------------------------------------------------------- mock data

@@ -11,11 +11,13 @@ Providers
     (see ``LyricsProvider``). It returns its best match for the song, None when
     it has nothing, and raises ``LookupFailed`` when a request failed (so a
     "not found" is not cached). Every candidate is scored with
-    ``score_candidate`` and rejected below ``MATCH_THRESHOLD``. Only LRCLIB
-    exists so far (``LrclibProvider``).
+    ``score_candidate`` and rejected below ``MATCH_THRESHOLD``. Two exist:
+    AMLL TTML DB (``lyrics_amll.AmllProvider``, per-word timing, a small
+    community database) and LRCLIB (``LrclibProvider``).
 
 Chain
-    ``fetch_lyrics`` runs the providers in order. A later provider's result
+    ``fetch_lyrics`` runs the providers in order (AMLL, then LRCLIB; see
+    ``default_providers``). A later provider's result
     replaces an earlier one only if it ranks higher (word-synced > line-synced
     > plain / instrumental), so a word-synced result beats a line-synced one
     from an earlier provider. It stops at the first word-synced result. The
@@ -77,8 +79,9 @@ DEFAULT_LAST_LINE_MS = 5000
 # line were 4.4 s and longer; elsewhere almost all were under 4 s.
 GAP_MIN_SILENCE_MS = 4000
 GAP_HOLD_MS = 1000
-# 2: word sync and source. Entries written by older versions are looked up again once.
-CACHE_VERSION = 2
+# 2: word sync and source. 3: the AMLL provider joined the chain. Entries written by
+# older versions are looked up again once (and kept if that lookup fails).
+CACHE_VERSION = 3
 
 
 # --------------------------------------------------------------------------
@@ -433,7 +436,25 @@ def parse_lyricsfile(lyricsfile: Any, duration_ms: int | None = None) -> list[di
         end = _ms(raw.get("end_ms"))
         rows.append((start, _squash(raw["text"]), end if end is not None and end >= start else None,
                      raw.get("words")))
-    rows.sort(key=lambda r: r[0])  # stable
+    return assemble_word_lines(rows, duration_ms)
+
+
+def assemble_word_lines(rows: list[tuple[int, str, int | None, Any]],
+                        duration_ms: int | None = None, *,
+                        require_words: bool = True) -> list[dict[str, Any]] | None:
+    """Common last step of every word-timed parser (lyricsfile, TTML).
+
+    ``rows``: ``(start_ms, text, sung_end_ms or None, raw_words)`` per sung
+    line, ``raw_words`` being ``[{text, start_ms}]`` (see ``_words_for_line``)
+    or None. Sorts them by start (stable), adds gap lines (text "") for long
+    silences, gives each line ``end_ms`` = the next line's start (the song's end
+    for the last), ``sung_end_ms`` and, when valid, ``words``. A line whose
+    words fail validation keeps its timing but loses its words. None when
+    there are no rows, or no line has words and ``require_words``.
+    """
+    if not rows:
+        return None
+    rows = sorted(rows, key=lambda r: r[0])  # stable
 
     # Gap lines for long silences (and for a long outro, when the length is known).
     laid: list[tuple[int, str, int | None, Any]] = []
@@ -460,7 +481,7 @@ def parse_lyricsfile(lyricsfile: Any, duration_ms: int | None = None) -> list[di
             if words:
                 line["words"] = words
         lines.append(line)
-    if not any("words" in line for line in lines):
+    if require_words and not any("words" in line for line in lines):
         return None
     return lines
 
@@ -709,7 +730,50 @@ class LrclibProvider:
         return found
 
 
-DEFAULT_PROVIDERS: tuple[LyricsProvider, ...] = (LrclibProvider(),)
+SOURCES_ENV = "AFTERGLOW_LYRICS_SOURCES"
+_DEFAULT_ORDER = ("amll", "lrclib")
+_known: dict[str, LyricsProvider] = {}
+
+
+def _known_providers() -> dict[str, LyricsProvider]:
+    """The provider objects, built once (the AMLL one keeps its index in memory).
+    Built on first use: lyrics_amll imports this module."""
+    if not _known:
+        from .lyrics_amll import AmllProvider
+        _known["amll"] = AmllProvider()
+        _known["lrclib"] = LrclibProvider()
+    return _known
+
+
+def default_providers(sources: str | None = None) -> tuple[LyricsProvider, ...]:
+    """The default chain: AMLL, then LRCLIB.
+
+    ``sources`` (default: the ``AFTERGLOW_LYRICS_SOURCES`` environment
+    variable) is a comma list of provider names in the order to try, e.g.
+    ``"lrclib"`` to turn AMLL off. Unknown names are ignored; if nothing valid
+    is left the full default chain is used.
+    """
+    if sources is None:
+        sources = os.environ.get(SOURCES_ENV, "")
+    known = _known_providers()
+    names: list[str] = []
+    for raw in sources.split(","):
+        name = raw.strip().lower()
+        if not name:
+            continue
+        if name not in known:
+            log.warning("%s: unknown lyrics source %r ignored", SOURCES_ENV, name)
+        elif name not in names:
+            names.append(name)
+    return tuple(known[n] for n in (names or _DEFAULT_ORDER))
+
+
+def __getattr__(name: str) -> Any:
+    # DEFAULT_PROVIDERS = (AmllProvider(), LrclibProvider()), built lazily (see _known_providers).
+    if name == "DEFAULT_PROVIDERS":
+        known = _known_providers()
+        return tuple(known[n] for n in _DEFAULT_ORDER)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # --------------------------------------------------------------------------
@@ -729,10 +793,12 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     tests) supply their own ``httpx.AsyncClient``. ``refresh`` skips reading
     the cache (the result is still saved), e.g. to retry once the player has
     corrected a placeholder duration. ``providers`` overrides the chain
-    (default ``DEFAULT_PROVIDERS``).
+    (default: ``default_providers()``, AMLL then LRCLIB, or what the
+    ``AFTERGLOW_LYRICS_SOURCES`` environment variable names).
 
-    A cache entry written by an older cache version (before word sync) is
-    looked up again once; if that lookup fails the old entry is still used.
+    A cache entry written by an older cache version (before word sync, or
+    before the AMLL provider) is looked up again once; if that lookup fails
+    the old entry is still used.
     """
     title = (title or "").strip()
     artist = (artist or "").strip()
@@ -750,7 +816,7 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     stale = cached  # an older version's find: replaced by this lookup
 
     query = TrackQuery(title, artist, album, duration_ms)
-    chain = tuple(DEFAULT_PROVIDERS if providers is None else providers)
+    chain = default_providers() if providers is None else tuple(providers)
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S))
     had_error = False
