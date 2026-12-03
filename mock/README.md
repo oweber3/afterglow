@@ -33,7 +33,7 @@ Start the mock, then open the view in a browser. Pages are served by the mock it
 
 - `http://127.0.0.1:8765/views/<name>/` (for example `views/kinetic`)
 - `http://127.0.0.1:8765/test/` (the test page)
-- the client's `?ws=ws://127.0.0.1:8766/ws` query parameter points a page at a different feed
+- the client's `?ws=ws://127.0.0.1:8766/ws` query parameter points a page at a different feed (loopback `ws://`/`wss://` addresses only; the real backend also refuses pages served from another port unless `AFTERGLOW_DEV_ORIGINS` allows them, README "Security")
 
 ### Flags
 

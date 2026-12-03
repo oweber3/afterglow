@@ -7,6 +7,7 @@ import contextlib
 import inspect
 import json
 import logging
+import os
 import re
 import threading
 from pathlib import Path
@@ -417,18 +418,36 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     return app
 
 
-_LOCAL_ORIGIN = re.compile(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$")
+# Dev only: extra browser origins allowed to connect, comma-separated exact
+# origins (e.g. "http://127.0.0.1:5173" for a page served by another local dev
+# server). Empty by default. README "Security".
+DEV_ORIGINS_ENV = "AFTERGLOW_DEV_ORIGINS"
 
 
-def origin_allowed(origin: str | None, host: str, port: int) -> bool:
-    """Allow non-browser clients (no Origin) and pages served from this PC.
+def _host_in_url(host: str) -> str:
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
 
-    Pages on any local port are fine (e.g. a dev server for a view); pages
-    from the internet are refused.
+
+def origin_allowed(origin: str | None, host: str, port: int,
+                   extra: str | None = None) -> bool:
+    """Allow non-browser clients (no Origin) and this backend's own pages.
+
+    A browser page may connect only if it was served by this server:
+    http://127.0.0.1:<port>, http://localhost:<port>, http://[::1]:<port> or
+    the configured host:port. Pages on other local ports (another local web
+    app) and on the internet are refused. `extra` (default: the
+    AFTERGLOW_DEV_ORIGINS environment variable) adds exact origins, for
+    development only.
     """
     if origin is None:
         return True
-    return bool(_LOCAL_ORIGIN.match(origin)) or origin == f"http://{host}:{port}"
+    own = {f"http://{h}:{port}" for h in ("127.0.0.1", "localhost", "[::1]", _host_in_url(host))}
+    if origin in own:
+        return True
+    if extra is None:
+        extra = os.environ.get(DEV_ORIGINS_ENV, "")
+    allowed = {o.strip().rstrip("/") for o in extra.split(",") if o.strip()}
+    return origin in allowed
 
 
 def handle_audio_in_text(feed: AppAudioFeed, raw: str) -> None:

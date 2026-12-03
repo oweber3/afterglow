@@ -124,7 +124,7 @@ fi
 
 step "Electron app and disk image (electron-builder)"
 cd "$electron"
-npm install --no-audit --no-fund
+npm ci --no-audit --no-fund
 rm -rf "$appdir"
 # Ad-hoc signing (mac.identity "-" in electron/package.json): no certificate.
 npx --no-install electron-builder --mac dmg "--$arch" --publish never

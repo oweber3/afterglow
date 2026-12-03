@@ -9,11 +9,12 @@ import threading
 import time
 
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from afterglow.config import Config
 from afterglow.engine import Engine
 from afterglow.protocol import audio_msg
-from afterglow.server import Hub, create_app
+from afterglow.server import DEV_ORIGINS_ENV, Hub, create_app, origin_allowed
 
 
 class FakeAudio:
@@ -486,3 +487,62 @@ def test_health_identifies_afterglow(tmp_path):
     with TestClient(app) as client:
         r = client.get("/health")
         assert r.status_code == 200 and r.json() == {"app": "afterglow"}
+
+
+# -- origin check: only this backend's own pages (plus clients with no Origin) --
+def test_origin_own_pages_allowed_in_every_spelling():
+    for o in ("http://127.0.0.1:8765", "http://localhost:8765", "http://[::1]:8765"):
+        assert origin_allowed(o, "127.0.0.1", 8765, extra="")
+    assert origin_allowed("http://192.168.1.5:8765", "192.168.1.5", 8765, extra="")
+    assert origin_allowed("http://[::1]:9000", "::1", 9000, extra="")
+
+
+def test_origin_other_local_ports_refused():
+    for o in ("http://127.0.0.1:8000", "http://localhost:3000", "http://[::1]:5173",
+              "http://127.0.0.1", "http://localhost", "https://127.0.0.1:8765",
+              "http://127.0.0.1:87650"):
+        assert not origin_allowed(o, "127.0.0.1", 8765, extra=""), o
+
+
+def test_origin_internet_and_null_refused():
+    for o in ("https://evil.example", "http://evil.example:8765", "http://127.0.0.1.evil.example",
+              "http://127.0.0.1:8765.evil.example", "null", "file://", ""):
+        assert not origin_allowed(o, "127.0.0.1", 8765, extra=""), o
+
+
+def test_origin_none_allowed():
+    assert origin_allowed(None, "127.0.0.1", 8765, extra="")
+
+
+def test_dev_origins_opt_in(monkeypatch):
+    monkeypatch.delenv(DEV_ORIGINS_ENV, raising=False)
+    assert not origin_allowed("http://127.0.0.1:5173", "127.0.0.1", 8765)
+    monkeypatch.setenv(DEV_ORIGINS_ENV, " http://127.0.0.1:5173/ , http://localhost:3000")
+    assert origin_allowed("http://127.0.0.1:5173", "127.0.0.1", 8765)
+    assert origin_allowed("http://localhost:3000", "127.0.0.1", 8765)
+    assert not origin_allowed("http://localhost:3001", "127.0.0.1", 8765)
+    assert not origin_allowed("null", "127.0.0.1", 8765)
+
+
+def _ws_accepted(app, path, origin):
+    headers = {"origin": origin} if origin is not None else {}
+    with TestClient(app) as client:
+        try:
+            with client.websocket_connect(path, headers=headers) as ws:
+                if path == "/ws":
+                    ws.receive_text()
+            return True
+        except WebSocketDisconnect:
+            return False
+
+
+def test_ws_and_audio_in_enforce_the_origin_rule(tmp_path, monkeypatch):
+    monkeypatch.delenv(DEV_ORIGINS_ENV, raising=False)
+    app, _ = make_app(tmp_path, FakeAudio(), audio_enabled=False)
+    for path in ("/ws", "/audio-in"):
+        assert _ws_accepted(app, path, None)
+        assert _ws_accepted(app, path, "http://127.0.0.1:8765")
+        assert _ws_accepted(app, path, "http://localhost:8765")
+        assert not _ws_accepted(app, path, "http://localhost:3000")
+        assert not _ws_accepted(app, path, "https://evil.example")
+        assert not _ws_accepted(app, path, "null")

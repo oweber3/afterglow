@@ -117,8 +117,8 @@ if (-not $SkipBackend) {
 Step "Electron app and installer (electron-builder)"
 Push-Location $electron
 try {
-    npm install --no-audit --no-fund
-    Check "npm install"
+    npm ci --no-audit --no-fund
+    Check "npm ci"
     foreach ($old in @("win-unpacked")) {
         $p = Join-Path $out $old
         if (Test-Path $p) { Remove-Item -Recurse -Force $p }
