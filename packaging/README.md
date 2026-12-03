@@ -74,7 +74,7 @@ One command builds `packaging/out/Afterglow-<version>-arm64.dmg` (on an Intel Ma
 ./packaging/build.sh --skip-backend # reuse the frozen backend (only the Electron side changed)
 ```
 
-It builds for the Mac it runs on (Apple Silicon or Intel, not both). Needs Python 3.12 (`python3.12`, for example from python.org), Node 24, no Apple Developer account and no certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, the disk image tool) and took about 2 minutes on an Apple Silicon Mac; later builds take about 1 minute. Everything it writes is git-ignored: `packaging/out/`, `packaging/.venv-build/` and `electron/build/icon.icns`. The disk image is about 145 MB, the app about 305 MB on disk (Electron about 245 MB, the frozen backend about 56 MB).
+It builds for the Mac it runs on (Apple Silicon or Intel, not both). Needs Python 3.12 (`python3.12`, for example from python.org), Node 24, no Apple Developer account and no certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, the disk image tool), so it takes longer the first time on a Mac; a build from a fresh clone took about 1 minute on an Apple Silicon Mac that had those downloads cached, and later builds take about the same. Everything it writes is git-ignored: `packaging/out/`, `packaging/.venv-build/` and `electron/build/icon.icns`. The disk image is about 145 MB, the app about 305 MB on disk (Electron about 245 MB, the frozen backend about 56 MB).
 
 ### What it does
 
