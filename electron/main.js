@@ -15,6 +15,7 @@ const { resolvePort, editConfigFile } = require('./lib/config');
 const { VIEWS, viewLabel } = require('./lib/views');
 const { createTrayIcon } = require('./lib/trayicon');
 const displaysApi = require('./displays');
+const overlay = require('./overlay');
 
 const ROOT = path.resolve(__dirname, '..');
 const CONFIG_PATH = path.join(ROOT, 'config.json');
@@ -118,6 +119,7 @@ async function start() {
 
   registerHotkeys();
   createTray();
+  overlay.start();
 
   const quitAfter = Number(process.env.AFTERGLOW_QUIT_AFTER_MS);
   if (quitAfter > 0) setTimeout(() => app.quit(), quitAfter); // for smoke tests
@@ -244,6 +246,7 @@ async function shutdown() {
   log('quitting');
   globalShortcut.unregisterAll();
   if (feed) feed.stop();
+  overlay.stop();
   if (windows) windows.closeAll();
   if (tray && !tray.isDestroyed()) tray.destroy();
   if (backend) await backend.stop();

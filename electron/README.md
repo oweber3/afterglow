@@ -96,3 +96,5 @@ npm test
 ```
 
 Covers monitor-to-display matching, view cycling, the layout rules, `config.json` editing, the in-memory (mock) mode, backend start/stop, and the feed client. Manual check: run with the mock on port 8805, confirm one window per screen at exactly the screen's size, try each hotkey, then quit (and once, end the Electron process in Task Manager): in both cases no `python.exe` running `backend_guard.py` should be left and port 8805 should be free.
+
+The glow border around each screen is documented in [overlay/README.md](overlay/README.md).
