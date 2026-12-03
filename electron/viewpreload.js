@@ -1,8 +1,19 @@
 'use strict';
 // Preload for the view pages (sandboxed, context-isolated). Exposes only:
-//   window.afterglow.isDesktopApp   true
-//   window.afterglow.openSettings() open (or focus) the settings window
-//   window.afterglow.cycleView()    next view on this page's monitor
+//   window.afterglow.isDesktopApp     true
+//   window.afterglow.openSettings()   open (or focus) the settings window
+//   window.afterglow.cycleView()      next view on this page's monitor
+//   window.afterglow.exitFullScreen() close the lyric windows, back to the home window
+// and adds, without any help from the view itself:
+//   - Esc leaves full screen (back to the home window). A page that uses Esc
+//     for itself keeps it: if, when the key goes down, the page has something
+//     open (an element with aria-hidden="false", e.g. the album view's
+//     expanded cover, or one marked data-afterglow-esc="open"), or the page
+//     calls preventDefault() on that Esc, this press is the page's and the
+//     next one exits. main.js makes the decision (lib/appstate.js escapeAction).
+//   - A small "Exit full screen" button in the top-left corner that fades in
+//     when the mouse moves and hides again with the page's cursor idle timer
+//     (the .cursor-idle class from web/shared/cursor.js), or after 3 s.
 // Channel names: see lib/settingsbridge.js (repeated here: a sandboxed
 // preload can't require local files).
 
@@ -16,4 +27,98 @@ contextBridge.exposeInMainWorld('afterglow', {
   cycleView() {
     ipcRenderer.send('afterglow:cycle-view');
   },
+  exitFullScreen() {
+    ipcRenderer.send('afterglow:exit-full-screen');
+  },
+});
+
+// -- Esc ---------------------------------------------------------------------------
+
+const ESC_OPEN_SELECTOR = '[aria-hidden="false"], [data-afterglow-esc="open"]';
+
+function plainEscape(e) {
+  return e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.repeat;
+}
+
+// Capture phase on window: runs before any of the page's own key handlers,
+// so "something was open" is read before the page closes it.
+window.addEventListener('keydown', (e) => {
+  if (!plainEscape(e)) return;
+  let pageOpen = false;
+  try {
+    pageOpen = Boolean(document.querySelector(ESC_OPEN_SELECTOR));
+  } catch {
+    pageOpen = false;
+  }
+  // After every handler has run: did the page take it?
+  setTimeout(() => {
+    ipcRenderer.send('afterglow:escape', { pageOpen, defaultPrevented: Boolean(e.defaultPrevented) });
+  }, 0);
+}, true);
+
+// -- exit control ---------------------------------------------------------------------
+
+const HIDE_AFTER_MS = 3000;
+
+function addExitControl() {
+  if (!document.documentElement || document.getElementById('afterglow-exit-host')) return;
+  const host = document.createElement('div');
+  host.id = 'afterglow-exit-host';
+  // Inline styles (CSSOM), so a page's Content-Security-Policy can't block them.
+  Object.assign(host.style, {
+    position: 'fixed', top: '14px', left: '14px', zIndex: '2147483647',
+    opacity: '0', transition: 'opacity .35s ease', pointerEvents: 'none',
+  });
+  const root = host.attachShadow({ mode: 'closed' });
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = '✕  Exit full screen';
+  btn.title = 'Back to the Afterglow window (Esc)';
+  Object.assign(btn.style, {
+    font: '500 13px "Segoe UI", system-ui, sans-serif', color: '#e8e8ee', letterSpacing: '.01em',
+    background: 'rgba(16, 16, 22, .72)', border: '1px solid rgba(255, 255, 255, .16)',
+    borderRadius: '999px', padding: '7px 14px', cursor: 'pointer', backdropFilter: 'blur(8px)',
+    boxShadow: '0 4px 18px rgba(0, 0, 0, .35)', outline: 'none',
+  });
+  btn.addEventListener('mouseenter', () => { btn.style.background = 'rgba(40, 40, 52, .9)'; hovering = true; show(); });
+  btn.addEventListener('mouseleave', () => { btn.style.background = 'rgba(16, 16, 22, .72)'; hovering = false; arm(); });
+  btn.addEventListener('click', () => ipcRenderer.send('afterglow:exit-full-screen'));
+  root.append(btn);
+  // Keep clicks on the button away from the page (the album view's cover etc.).
+  for (const type of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick', 'wheel']) {
+    host.addEventListener(type, (e) => e.stopPropagation());
+  }
+  document.documentElement.append(host);
+
+  let visible = false;
+  let hovering = false;
+  let timer = null;
+  function setVisible(v) {
+    if (visible === v) return;
+    visible = v;
+    host.style.opacity = v ? '1' : '0';
+    host.style.pointerEvents = v ? 'auto' : 'none';
+  }
+  function arm() {
+    clearTimeout(timer);
+    if (!hovering) timer = setTimeout(() => setVisible(false), HIDE_AFTER_MS);
+  }
+  function show() {
+    setVisible(true);
+    arm();
+  }
+  window.addEventListener('mousemove', show, { passive: true, capture: true });
+  document.addEventListener('mouseleave', () => { if (!hovering) setVisible(false); });
+  // Hide together with the cursor when the page's idle timer fires.
+  new MutationObserver(() => {
+    if (document.documentElement.classList.contains('cursor-idle') && !hovering) setVisible(false);
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  try {
+    addExitControl();
+  } finally {
+    ipcRenderer.send('afterglow:view-ready');
+  }
 });

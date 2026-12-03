@@ -18,7 +18,7 @@ Stop the real backend first (same port), then:
 .venv\Scripts\python.exe mock\feed.py
 ```
 
-On connect a client gets `track`, `lyrics`, `playback`, `settings`, `monitors` (a fake 3-monitor desk: 2560x1440 primary `kinetic`, 2560x1440 `album_art`, 1080x1920 portrait rotated 270 `bubbles`), `status`. After that: `audio` at 30 Hz with a beat every 500 ms (silent while paused), `playback` on every change plus a heartbeat every 2 s (`rate` is always 1.0 while playing, 0 while paused; `reason` is `seek` for a `control` seek, a seek key or a `/mock/control` `position_ms`, `play` / `pause` when the playing state changes, and `""` for heartbeats and track changes), and `status` when it changes (at most once a second; `source_app` "Mock Feed", `audio` "on", `version` "mock"). Unknown messages are ignored.
+On connect a client gets `track`, `lyrics`, `playback`, `settings`, `monitors` (a fake 3-monitor desk: 2560x1440 primary `kinetic`, 2560x1440 `album_art`, 1080x1920 portrait rotated 270 `bubbles`), `status`. After that: `audio` at 30 Hz with a beat every 500 ms (silent while paused), `playback` on every change plus a heartbeat every 2 s (`rate` is always 1.0 while playing, 0 while paused; `reason` is `seek` for a `control` seek, a seek key or a `/mock/control` `position_ms`, `play` / `pause` when the playing state changes, and `""` for heartbeats and track changes), and `status` when it changes (at most once a second; `source_app` "Mock Feed" unless set with `/mock/control`, `audio` "on", `version` "mock", `playing`, and `apple_music_open` / `apple_music_installed` `null` unless set). Unknown messages are ignored.
 
 Client messages, as in the real backend (nothing is saved to disk):
 
@@ -79,6 +79,9 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 | `bubbles_header`, `bubbles_background` | the Bubbles view's options (`song` / `clock` / `both` / `none`; `black` / `art`), sent in `settings`; also accepted in `set_settings` |
 | `bubbles_place_card`, `lyrics_text_scale`, `accent_color` | look options, sent in `settings` and accepted in `set_settings`: `true` / `false` (default `true`); a number 0.75 to 1.5 (default 1.0); `"album"` (default) or a lower-case `"#rrggbb"`. Bad values: 400 here, rejected in `set_settings`. |
 | `motion` | `true` / `false`: tracks carry `motion` (as `--motion`); the current track is sent again. `true` without ffmpeg returns 400. |
+| `source_app` | the player's app id, as Windows reports it (default `"Mock Feed"`), e.g. `"Spotify.exe"` or `"AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"`. Sent in `track.source_app` (the track is re-sent) and `status.source_app`. |
+| `apple_music_open`, `apple_music_installed` | `true` / `false` / `null` (default `null`): the `status` fields of the same name. With `source_app`, `playing` and `track` they produce every state of the desktop app's home window: Apple Music playing or paused, another player, nothing playing, Apple Music open with nothing loaded, not installed. |
+| `disconnect_ms` | 0 to 120000: drop every WebSocket client now and refuse new ones for that long, like a backend that stopped (the desktop app shows "reconnecting"). |
 | `controls` | which player buttons work, e.g. `{"seek": false, "shuffle": false}` (keys: `play_pause`, `next`, `previous`, `seek`, `shuffle`, `repeat`; unnamed keys keep their value). Sent as `playback.controls`; a disabled control sent by a client is ignored. |
 
 Bad input returns HTTP 400 with `{"error": "..."}`. `GET /mock/state` returns the current state, including the track list:

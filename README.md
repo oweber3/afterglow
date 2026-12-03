@@ -34,7 +34,7 @@ py -3.12 -m venv .venv
 
 ### Desktop app
 
-The Electron app starts the backend for you and opens a full-screen view on each monitor, with global hotkeys and a tray icon. Needs Node 24 and the Python environment above.
+The Electron app starts the backend for you and opens the Afterglow window: what is playing, whether Apple Music is connected, your monitors, and a **Start full screen** button that opens a full-screen view on each monitor (Esc, or the "Exit full screen" button that appears when you move the mouse, comes back). It keeps running in the tray, with global hotkeys (Ctrl+Alt+F toggles full screen). "Start in full screen when Afterglow opens" in Settings skips the window; this development copy (`npm start`, real backend) starts in full screen until you change that setting once. Needs Node 24 and the Python environment above.
 
 ```powershell
 cd electron
@@ -301,13 +301,18 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 
 ### `status` (server → client)
 
-(added) A summary for the settings window. Sent on connect (after `monitors`) and whenever it changes, at most once a second (changes in between are folded into the next one).
+(added) A summary for the settings and home windows. Sent on connect (after `monitors`) and whenever it changes, at most once a second (changes in between are folded into the next one).
 
 ```json
 { "v": 1, "type": "status", "source_app": "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App",
   "track_title": "Song", "track_artist": "Artist", "lyrics_status": "synced",
-  "audio": "on", "version": "0.1.0", "connected": true }
+  "audio": "on", "version": "0.1.0", "connected": true,
+  "playing": true, "apple_music_open": true, "apple_music_installed": true }
 ```
+
+- `playing` (added): the followed track is playing (`false` when paused or nothing is playing).
+- `apple_music_open` (added): Apple Music has a Windows media session right now (it is open with a song loaded, playing or paused). The backend always follows Apple Music's session when there is one, so `false` with a track means another player is being followed. `null` until the first read.
+- `apple_music_installed` (added): Apple Music for Windows is installed for this user, judged by its package data folder under `%LOCALAPPDATA%\Packages` (read-only, no admin rights or account; checked once a minute). `null` when it can't tell. Best effort: a leftover folder can make it say `true`.
 
 - `source_app`, `track_title`, `track_artist`: `null` when nothing is playing.
 - `lyrics_status`: as in `lyrics`.

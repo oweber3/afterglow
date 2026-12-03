@@ -21,4 +21,8 @@ contextBridge.exposeInMainWorld('afterglowSettings', {
   setLaunchAtStartup(on) {
     return ipcRenderer.invoke('settings:login-item', { openAtLogin: Boolean(on) });
   },
+  // The app's own settings (start in full screen, closing the home window quits).
+  setAppPrefs(patch) {
+    return ipcRenderer.invoke('settings:app-prefs', patch);
+  },
 });

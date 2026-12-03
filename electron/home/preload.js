@@ -1,0 +1,21 @@
+'use strict';
+// Preload for the home page (sandboxed, context-isolated). Messages in from
+// the main process, button actions out. Channel names: see
+// lib/settingsbridge.js (repeated here: a sandboxed preload can't require
+// local files).
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('afterglowHome', {
+  onMessage(fn) {
+    if (typeof fn !== 'function') return;
+    ipcRenderer.on('home:msg', (_ev, msg) => fn(msg));
+  },
+  ready() {
+    ipcRenderer.send('home:ready');
+  },
+  // 'toggleFullScreen' | 'openSettings' | 'quit'
+  action(action, arg) {
+    ipcRenderer.send('home:action', { action: String(action), arg: arg === undefined ? null : arg });
+  },
+});

@@ -1,6 +1,6 @@
 # Electron app
 
-The desktop app. It starts the Python backend, opens one borderless full-screen window per monitor that should show Afterglow, and adds global hotkeys and a tray icon.
+The desktop app. It opens the Afterglow (home) window, starts the Python backend, and on "Start full screen" opens one borderless full-screen window per monitor that should show Afterglow (plus the glow). It keeps running in the tray, with global hotkeys.
 
 ## Setup and run
 
@@ -18,6 +18,10 @@ npm run mock           # mock feed (mock/feed.py) instead of the real backend
 | `AFTERGLOW_MOCK=1` or `--mock` | Start `mock/feed.py` instead of the backend. Hotkeys then change views in memory only; `config.json` is never touched. |
 | `AFTERGLOW_PORT=N` or `--port N` | Port for the backend or mock. Default: `port` in `config.json` (real backend), else 8765. |
 | `AFTERGLOW_QUIT_AFTER_MS=N` | Quit by itself after N ms (smoke tests). |
+| `AFTERGLOW_START=home` or `fullscreen` | Ignore the "Start in full screen" setting for this run (tests, screenshots). |
+| `AFTERGLOW_APP_STATE=path` | Mock only: the file for the app's own preferences (default `%TEMP%\afterglow-mock-app-state.json`). Delete it to see the first run again. |
+
+**Development default:** a development copy started with `npm start` against the real backend starts **in full screen** (as before) until "Start in full screen when Afterglow opens" is changed once in Settings; then the saved choice wins. A packaged install and the mock start with the home window (the setting is off by default).
 
 While developing, use the mock on a spare port so you don't clash with the real backend:
 
@@ -29,8 +33,12 @@ If something already answers HTTP on the port when the app starts (for example t
 
 ## What it does
 
+- **Home window** (`home/`). What opens when the app starts, in the settings window's style: a "Now playing" card that says plainly what the app sees (Apple Music playing or paused with the track, another player being followed instead and its name, nothing playing, Apple Music open with nothing loaded, Apple Music not installed, the backend starting, reconnecting or restarting; from the `status` message's `playing`, `apple_music_open`, `apple_music_installed` and `source_app`, and the app's own backend state), a small picture of the monitors with the view each will show, the **Start full screen** / **Stop full screen** button, a "How it works" panel (open on the first run, closed afterwards) with the hotkeys, a Settings button, and **Quit Afterglow**. No playback controls: it is not a player. Closing the window hides it to the tray (the bottom line says so; the first time, a tray notification says so too); "Closing the Afterglow window quits" in Settings makes it quit instead. Starting the app again while it runs (Start menu, shortcut) shows the window.
+- **Full screen.** Start/Stop full screen (button, Ctrl+Alt+F, tray) opens or closes the lyric windows and the glow together; stopping returns to the home window. The window on the primary display takes focus, so Esc works at once. If every screen is off, the button stays on the home window and says so. Ways back: **Esc** on any lyric window; the **"Exit full screen"** button that fades in at the top left when the mouse moves and hides again with the page's cursor idle timer (or after 3 s); Alt+F4 on a lyric window; Stop full screen in the tray. The album view keeps its own Esc: with the cover expanded, the first Esc collapses it and the next one exits (see "For view pages" below for how).
+- **Startup.** Starts with the home window, or straight in full screen if "Start in full screen when Afterglow opens" is on. Started by "Launch at Windows startup" (the registered command line has `--launched-at-login`): quietly in the tray, no home window, and in full screen only if that setting is on.
+- **App preferences** (`lib/appprefs.js`). "Start in full screen", "Closing the Afterglow window quits", and two flags (the intro was shown, the tray notice was shown) are stored in `config.json` under `"desktop_app"`, edited only by the app (atomically, keeping every other key; the backend keeps keys it doesn't know). They are not in the backend's `settings` message: the settings window gets them from the main process. With the mock they go to a temp file instead (see `AFTERGLOW_APP_STATE`).
 - **Backend.** Runs `.venv\Scripts\python electron\backend_guard.py backend|mock --port N` from the repo root and waits until `http://127.0.0.1:N/` answers (up to 30 s). `backend_guard.py` runs the backend in the same Python process and watches its stdin pipe (on Windows by polling it, never with a blocking read: a pending read makes loading the audio library hang): when the app quits, or crashes and Windows closes the pipe, the backend stops like Ctrl+C (forced after 3 s). So a crashed app never leaves the backend holding the port. If the backend itself stops while the app runs, it is restarted (up to 5 times in a row, then the app shows an error and quits).
-- **Windows.** Follows the `monitors` message on `ws://127.0.0.1:N/ws`. Each monitor with `active: true` gets a borderless full-screen window loading `http://127.0.0.1:N/views/<folder>/` (`album_art` is in folder `album`, the others use their own name). Windows open without taking focus, cover the taskbar, and don't show in it. Alt+F4 doesn't close them; turn a screen off with the hotkeys or the tray. A page that fails to load (backend restarting) or crashes is retried every 2 s.
+- **Windows.** Follows the `monitors` message on `ws://127.0.0.1:N/ws`. Each monitor with `active: true` gets a borderless full-screen window loading `http://127.0.0.1:N/views/<folder>/` (`album_art` is in folder `album`, the others use their own name). Only while full screen is on. Windows open without taking focus (except the one focused when you start full screen yourself), cover the taskbar, and don't show in it. Alt+F4 leaves full screen; turn a single screen off with the hotkeys or the tray. A page that fails to load (backend restarting) or crashes is retried every 2 s.
 - **Matching monitors to displays.** The backend's positions and sizes are physical pixels; Electron's are DIPs. Each display is converted with `screen.dipToScreenRect` and matched by position and size (2 px tolerance); if the layout is momentarily out of step, by size and nearest position.
 - **No `monitors` message.** If the feed is connected but sends no `monitors` message within 3 s, every display gets a default view: main = kinetic, portrait = bubbles, any other = album_art.
 - **Changes without restart.** Displays plugged in or out, resolution or scale changes, and `config.json` edits (the backend re-sends `monitors` within a few seconds) open, move, reload or close windows as needed.
@@ -39,12 +47,14 @@ If something already answers HTTP on the port when the app starts (for example t
 
 | Key | Does |
 |---|---|
+| Ctrl+Alt+F | Start or stop full screen |
+| Esc (on a lyric window) | Leave full screen, back to the home window |
 | Ctrl+Alt+S | Open the settings window (or bring it to the front) |
 | Ctrl+Alt+A | All monitors on/off (`all_monitors_enabled`) |
 | Ctrl+Alt+1 / 2 / 3 | Next view on display 1 / 2 / 3: kinetic, bubbles, constellation, ribbon, neon, album_art, off, then around again (`monitors.<id>.view`) |
 | Ctrl+Alt+Q | Quit (also stops the backend) |
 
-Displays are numbered left to right (then top to bottom) by their desktop position. The tray menu shows the same numbers and offers the same actions; there you can also pick a view directly. Clicking the tray icon opens the menu.
+Displays are numbered left to right (then top to bottom) by their desktop position. The tray menu shows the same numbers and offers the same actions; there you can also pick a view directly, open the home window ("Open Afterglow") and start or stop full screen. Clicking the tray icon opens the home window; right-clicking it opens the menu. The home window's "How it works" panel lists the hotkeys and marks any that another app has taken.
 
 With the real backend, these write `config.json` at the repo root: re-read, change only those keys, keep everything else (including keys we don't know), and replace the file atomically. The change shows at once; the backend's next `monitors` message (within about 3 s) confirms it. If `config.json` is not valid JSON it is left alone and the change is not saved.
 
@@ -54,11 +64,11 @@ If another app already uses one of these key combinations, it's skipped (logged)
 
 Opens from the tray ("Settings…"), Ctrl+Alt+S, or a view page calling `window.afterglow.openSettings()`. There is only one; asking again brings it to the front. It opens centred on the screen it was asked from (the view's screen, or the one under the mouse pointer), is a normal window, and closes with Esc.
 
-Every control applies at once through `set_settings` (no Save button). "Saving…" turns into "✓ Saved" when the backend's next `settings` / `monitors` message shows the new value, or "Not saved" after 3 s if it doesn't (rejected value, or backend not connected; the control then shows the backend's value again). Contents: the monitor layout to scale (click a monitor, then switch it on/off or pick its view; picking a view also turns the monitor on), all monitors on/off, lyrics offset (−2000…+2000 ms in 50 ms steps, Reset), glow on/off, style, thickness, brightness and beat sensitivity, reduced motion, launch at Windows startup, and a status line (backend connection, player, track, lyrics status). The accent colour follows the current track.
+Every control applies at once through `set_settings` (no Save button). "Saving…" turns into "✓ Saved" when the backend's next `settings` / `monitors` message shows the new value, or "Not saved" after 3 s if it doesn't (rejected value, or backend not connected; the control then shows the backend's value again). Contents: the monitor layout to scale (click a monitor, then switch it on/off or pick its view; picking a view also turns the monitor on), all monitors on/off, lyrics offset (−2000…+2000 ms in 50 ms steps, Reset), glow on/off, style, thickness, brightness and beat sensitivity, reduced motion, launch at Windows startup, start in full screen when Afterglow opens, closing the Afterglow window quits (these two are the app's own, saved by the main process: see "App preferences"), and a status line (backend connection, player, track, lyrics status). The accent colour follows the current track.
 
 - **How it talks to the backend.** The page is a local file and the backend only accepts WebSocket connections from local http pages, so the main process relays: it forwards the feed's `settings`, `monitors`, `status` and `track` messages to the page over IPC, and sends the page's changes as `set_settings` on its own feed connection (after checking them again). The monitors the page shows include the app's own pending changes, so a hotkey change in mock mode (kept in memory) shows there too; a change made in the settings window replaces an earlier hotkey change for the same monitor.
 - **Mock mode.** Changes go to the mock over `set_settings` (it keeps them in memory). The hotkeys still change views in memory only.
-- **Launch at Windows startup** uses Electron's `app.setLoginItemSettings` (stored by Windows, not `config.json`). A packaged build registers its own exe. A development copy registers `electron.exe` plus this folder (what `npm start` runs), so it starts the real backend from this checkout; the window says so. Not available with the mock feed (shown disabled), so a test run never changes your startup apps.
+- **Launch at Windows startup** uses Electron's `app.setLoginItemSettings` (stored by Windows, not `config.json`). A packaged build registers its own exe. A development copy registers `electron.exe` plus this folder (what `npm start` runs), so it starts the real backend from this checkout; the window says so. Both add `--launched-at-login`, so a sign-in start stays in the tray; an entry registered by an earlier version (without the flag) is recognised and switched over the next time the settings window opens. Not available with the mock feed (shown disabled), so a test run never changes your startup apps.
 
 ### For view pages
 
@@ -68,9 +78,12 @@ View windows get a preload script that exposes only this (context isolation on, 
 window.afterglow.isDesktopApp   // true (undefined in a normal browser)
 window.afterglow.openSettings() // open or focus the settings window
 window.afterglow.cycleView()    // next view on this page's own monitor (like Ctrl+Alt+<n>)
+window.afterglow.exitFullScreen() // leave full screen, back to the home window
 ```
 
 The main process accepts these only from its own view windows showing a page from the backend's origin.
+
+The same preload adds Esc and the "Exit full screen" corner button to every view, so no view has to do anything. **A view that uses Esc for itself** keeps it if, when Esc goes down, it has an element with `aria-hidden="false"` or `data-afterglow-esc="open"` (what the album view's expanded cover has), or if it calls `preventDefault()` on that Esc keydown; then that press is the view's and the next one leaves full screen. The button is a closed shadow-DOM element `#afterglow-exit-host` at the top left; it hides when the page's `<html>` gets the `cursor-idle` class (`web/shared/cursor.js`).
 
 ## For other main-process modules (the glow overlay)
 
@@ -91,14 +104,20 @@ displays.getBackendInfo();
 // { port, httpUrl: "http://127.0.0.1:8805", wsUrl: "ws://127.0.0.1:8805/ws", mock }
 ```
 
-The list only includes screens that are showing a view and are matched to a connected display. Listeners are called after the app has updated its own windows, only when the list actually changed.
+The list only includes screens that are showing a view and are matched to a connected display, and is empty unless full screen is on. Listeners are called after the app has updated its own windows, only when the list actually changed.
 
 ## Files
 
 ```
-main.js               app entry: backend, feed, windows, hotkeys, tray, quit
+main.js               app entry: home window, full screen, backend, feed, windows, hotkeys, tray, quit
 displays.js           getEnabledDisplays() / onEnabledDisplaysChanged() for other modules
-viewpreload.js        window.afterglow for view pages (openSettings, cycleView, isDesktopApp)
+viewpreload.js        window.afterglow for view pages, Esc and the "Exit full screen" button
+home/index.js         the home window: feed relay, app state, IPC
+home/preload.js       bridge for the home page
+home/renderer/        the home page (index.html, home.css, home.mjs, model.mjs = pure logic)
+lib/appstate.js       home vs full screen rules: startup modes, transitions, Esc, close, hotkeys
+lib/appprefs.js       the app's own preferences (config.json "desktop_app", or a temp file with the mock)
+lib/homebridge.js     the screens the home window draws, its message shapes
 settings/index.js     the settings window: feed relay, IPC, startup setting
 settings/preload.js   bridge for the settings page
 settings/renderer/    the settings page (index.html, settings.css, settings.mjs, model.mjs = pure logic)
@@ -123,6 +142,6 @@ cd electron
 npm test
 ```
 
-Covers monitor-to-display matching, view cycling, the layout rules, `config.json` editing, the in-memory (mock) mode, backend start/stop, the feed client, and the settings window's pure parts (setting validation, pending/saved logic, monitor diagram maths, labels, IPC message shapes, window placement, the startup command line). Manual check: run with the mock on port 8805, confirm one window per screen at exactly the screen's size, try each hotkey, then quit (and once, end the Electron process in Task Manager): in both cases no `python.exe` running `backend_guard.py` should be left and port 8805 should be free.
+Covers monitor-to-display matching, view cycling, the layout rules, `config.json` editing, the in-memory (mock) mode, backend start/stop, the feed client, and the settings window's pure parts (setting validation, pending/saved logic, monitor diagram maths, labels, IPC message shapes, window placement, the startup command line), and the home window and full screen (startup modes incl. launch at sign-in, start/stop transitions, the Esc ordering run through the real view preload in a fake page, close behaviour, the first-run flag, app preferences in `config.json`, the connection card's texts for every state). Manual check: run with the mock on port 8805, confirm one window per screen at exactly the screen's size, try each hotkey, then quit (and once, end the Electron process in Task Manager): in both cases no `python.exe` running `backend_guard.py` should be left and port 8805 should be free.
 
 The glow border around each screen is documented in [overlay/README.md](overlay/README.md).

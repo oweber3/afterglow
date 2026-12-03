@@ -20,7 +20,7 @@ from .clock import PositionClock
 from .color import FALLBACK_COLOR, extract_colors
 from .config import Config
 from .lyrics import fetch_lyrics
-from .smtc import MediaReader, MediaSnapshot, no_controls
+from .smtc import MediaReader, MediaSnapshot, apple_music_installed, no_controls
 from .trackinfo import split_artist_album, track_id
 
 log = logging.getLogger(__name__)
@@ -61,6 +61,8 @@ FAST_POLL_WINDOW_MS = 1500
 CONTROL_TIMEOUT_S = 5.0
 # `status` goes out at most this often.
 STATUS_MIN_INTERVAL_MS = 1000
+# How often `status.apple_music_installed` is looked up again (a folder listing).
+INSTALL_CHECK_INTERVAL_MS = 60_000
 
 Broadcast = Callable[[dict[str, Any], str | None], Awaitable[None]]
 # fetch(title, artist, album, duration_ms, *, cache_dir, refresh) -> object with
@@ -135,6 +137,9 @@ class Engine:
         self.audio_state: Callable[[], str] = lambda: "on" if self.config.audio_enabled else "off"
         self._last_status: dict[str, Any] | None = None
         self._last_status_sent_ms = 0
+        # status.apple_music_installed: (value, when it was looked up)
+        self._am_installed: tuple[bool | None, int] | None = None
+        self.check_apple_music_installed: Callable[[], bool | None] = apple_music_installed
 
     # -- snapshot for newly connected clients --------------------------------
     def snapshot(self) -> list[dict[str, Any]]:
@@ -160,7 +165,20 @@ class Engine:
             lyrics_status=self.lyrics.status,
             audio=self.audio_state(),
             version=__version__,
+            playing=bool(t) and bool(self.clock.playing),
+            apple_music_open=getattr(self.reader, "apple_music_open", None),
+            apple_music_installed=self._apple_music_installed(),
         )
+
+    def _apple_music_installed(self) -> bool | None:
+        now = now_ms()
+        if self._am_installed is None or now - self._am_installed[1] >= INSTALL_CHECK_INTERVAL_MS:
+            try:
+                value = self.check_apple_music_installed()
+            except Exception:  # never let this break the status message
+                value = None
+            self._am_installed = (value, now)
+        return self._am_installed[0]
 
     async def maybe_send_status(self, now: int) -> None:
         """Broadcast `status` if it changed, at most once per STATUS_MIN_INTERVAL_MS.

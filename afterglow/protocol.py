@@ -168,17 +168,34 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
     )
 
 
+_OMIT: Any = object()  # status_msg: an added field that was not passed is left out
+
+
 def status_msg(source_app: str | None, track_title: str | None, track_artist: str | None,
-               lyrics_status: str, audio: str, version: str) -> dict[str, Any]:
-    """For the settings window. `audio`: "on" | "off" (config) | "unavailable" (failed).
+               lyrics_status: str, audio: str, version: str, *, playing: Any = _OMIT,
+               apple_music_open: Any = _OMIT,
+               apple_music_installed: Any = _OMIT) -> dict[str, Any]:
+    """For the settings and home windows. `audio`: "on" | "off" (config) | "unavailable" (failed).
 
     Carries `connected: true` as well: web/shared/client.js reports its own
     connection changes as a "status" event shaped {connected}, and this
     message arrives through the same event, so its listeners stay correct.
+
+    Added fields: `playing` (the followed track is playing), `apple_music_open`
+    (Apple Music has a media session: it is open with a song loaded; None =
+    not known yet) and `apple_music_installed` (None = can't tell). Each is
+    included when passed (the engine always passes all three).
     """
+    extra: dict[str, Any] = {}
+    if playing is not _OMIT:
+        extra["playing"] = bool(playing)
+    for key, value in (("apple_music_open", apple_music_open),
+                       ("apple_music_installed", apple_music_installed)):
+        if value is not _OMIT:
+            extra[key] = None if value is None else bool(value)
     return _msg("status", source_app=source_app, track_title=track_title,
                 track_artist=track_artist, lyrics_status=lyrics_status, audio=audio,
-                version=version, connected=True)
+                version=version, connected=True, **extra)
 
 
 def audio_msg(level: float, beat: bool) -> dict[str, Any]:

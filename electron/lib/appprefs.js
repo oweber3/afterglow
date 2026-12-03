@@ -1,0 +1,101 @@
+'use strict';
+// The desktop app's own preferences. Stored in config.json (the same file
+// as every other setting) under one key the backend doesn't use:
+//
+//   "desktop_app": {
+//     "start_full_screen": false,   // "Start in full screen when Afterglow opens"
+//     "close_quits": false,         // closing the home window quits (else: hides to the tray)
+//     "intro_seen": true,           // "How it works" was shown once (open on the first run only)
+//     "close_notice_shown": true    // the one-time "still running in the tray" notice was shown
+//   }
+//
+// The backend keeps keys it doesn't know when it saves config.json, and the
+// app edits only this key (atomically, like the hotkeys). The backend's
+// `settings` message doesn't carry these: the settings window gets them from
+// the main process, like "Launch at Windows startup".
+//
+// With the mock feed config.json is never touched: the preferences go to a
+// small JSON file in the temp folder (AFTERGLOW_APP_STATE names another file).
+
+const fs = require('node:fs');
+const { parseConfigText, editConfigFile } = require('./config');
+
+const SECTION = 'desktop_app';
+const KEYS = ['start_full_screen', 'close_quits', 'intro_seen', 'close_notice_shown'];
+
+// startFullScreenDefault: what "Start in full screen" is when it was never
+// set. A fresh install: false (the home window first). A development copy
+// started with `npm start` against the real backend: true, so the owner's
+// workflow is unchanged (straight to the lyric screens) until the switch is
+// changed once in Settings.
+function defaultPrefs({ startFullScreenDefault = false } = {}) {
+  return { start_full_screen: Boolean(startFullScreenDefault), close_quits: false, intro_seen: false, close_notice_shown: false };
+}
+
+// The preferences from a parsed config object (bad values: the default).
+function readPrefs(data, defaults = defaultPrefs()) {
+  const sec = data && typeof data === 'object' && data[SECTION] && typeof data[SECTION] === 'object' && !Array.isArray(data[SECTION])
+    ? data[SECTION]
+    : {};
+  const out = { ...defaults };
+  for (const k of KEYS) if (typeof sec[k] === 'boolean') out[k] = sec[k];
+  return out;
+}
+
+// Only known keys with boolean values; null if nothing is left.
+function sanitizePrefsPatch(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
+  const out = {};
+  for (const k of KEYS) if (typeof patch[k] === 'boolean') out[k] = patch[k];
+  return Object.keys(out).length ? out : null;
+}
+
+// Apply a patch to a config object (in place), keeping everything else.
+function applyPrefsPatch(data, patch) {
+  const cur = data[SECTION] && typeof data[SECTION] === 'object' && !Array.isArray(data[SECTION]) ? data[SECTION] : {};
+  data[SECTION] = { ...cur, ...patch };
+  return data;
+}
+
+// Reads once at start, keeps the values in memory, writes changes through.
+// path: config.json (real backend) or the mock's state file.
+class PrefsStore {
+  constructor({ path, defaults = defaultPrefs(), log = () => {} }) {
+    this.path = path;
+    this.defaults = defaults;
+    this.log = log;
+    this.prefs = { ...defaults };
+    this.writes = Promise.resolve();
+  }
+
+  load() {
+    let data = null;
+    try {
+      data = parseConfigText(fs.readFileSync(this.path, 'utf8'));
+    } catch (err) {
+      if (err.code !== 'ENOENT') this.log(`app preferences: could not read ${this.path} (${err.message}); using defaults`);
+    }
+    this.prefs = readPrefs(data, this.defaults);
+    return this.get();
+  }
+
+  get() {
+    return { ...this.prefs };
+  }
+
+  // Changes the value at once; saving happens in the background (serialized).
+  // Resolves to true if saved.
+  set(patch) {
+    const clean = sanitizePrefsPatch(patch);
+    if (!clean) return Promise.resolve(false);
+    this.prefs = { ...this.prefs, ...clean };
+    const run = this.writes.then(() => editConfigFile(this.path, (data) => applyPrefsPatch(data, clean)));
+    this.writes = run.catch(() => {});
+    return run.then(() => true, (err) => {
+      this.log(`app preferences not saved: ${err.message}`);
+      return false;
+    });
+  }
+}
+
+module.exports = { SECTION, KEYS, defaultPrefs, readPrefs, sanitizePrefsPatch, applyPrefsPatch, PrefsStore };

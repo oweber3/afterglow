@@ -570,3 +570,23 @@ def test_probe_try_seek_goes_backward_near_the_end(monkeypatch, capsys):
     session.position_ms = DURATION_MS - 2_000
     _probe_try_seek(monkeypatch, session, capsys)
     assert session.calls[0] == ("seek", (DURATION_MS - 7_000) * 10_000)
+
+
+def test_reader_reports_whether_apple_music_has_a_session():
+    async def go():
+        reader = MediaReader()
+        assert reader.apple_music_open is None  # not read yet
+        apple = FakeSession()
+        other = FakeSession()
+        other.source_app_user_model_id = "Spotify.exe"
+        reader._mgr = SimpleNamespace(get_sessions=lambda: [other, apple], get_current_session=lambda: other)
+        assert (await reader.read()).source_app == apple.source_app_user_model_id
+        assert reader.apple_music_open is True
+        reader._mgr = SimpleNamespace(get_sessions=lambda: [other], get_current_session=lambda: other)
+        assert (await reader.read()).source_app == "Spotify.exe"
+        assert reader.apple_music_open is False
+        reader._mgr = SimpleNamespace(get_sessions=lambda: [], get_current_session=lambda: None)
+        assert await reader.read() is None
+        assert reader.apple_music_open is False
+
+    run(go())

@@ -84,7 +84,8 @@ def test_connect_order_and_shapes(mock):
         assert {k: settings[k] for k in GLOW} == GLOW
         assert status == {"v": 1, "type": "status", "source_app": "Mock Feed",
                           "track_title": track["track"]["title"], "track_artist": track["track"]["artist"],
-                          "lyrics_status": "synced", "audio": "on", "version": "mock", "connected": True}
+                          "lyrics_status": "synced", "audio": "on", "version": "mock", "connected": True,
+                          "playing": True, "apple_music_open": None, "apple_music_installed": None}
         t = track["track"]
         assert len(t["id"]) == 12 and t["art_url"] == f"/art/{t['id']}.jpg"
         assert len(t["palette"]) == 3 and t["palette"][0] == t["color"]
@@ -406,7 +407,10 @@ def test_control_rejects_bad_input(mock):
     base = f"http://127.0.0.1:{mock}"
     for bad in ({"track": 9}, {"track": "x"}, {"playing": "yes"}, {"lyrics_status": "weird"},
                 {"position_ms": "soon"}, {"reduced_motion": "yes"}, [1, 2],
-                {"controls": {"next": "no"}}, {"controls": {"fly": True}}, {"controls": [1]}):
+                {"controls": {"next": "no"}}, {"controls": {"fly": True}}, {"controls": [1]},
+                {"source_app": ""}, {"source_app": 5}, {"apple_music_open": "yes"},
+                {"apple_music_installed": 1}, {"disconnect_ms": -1}, {"disconnect_ms": 10**9},
+                {"disconnect_ms": True}):
         assert httpx.post(f"{base}/mock/control", json=bad).status_code == 400, bad
     assert httpx.post(f"{base}/mock/control", content="{nope").status_code == 400
 
@@ -556,3 +560,47 @@ def test_look_options_logic_without_server():
                             "bubbles_place_card": False}) == ["accent_color"]
     m = st.settings_msg()
     assert (m["lyrics_text_scale"], m["accent_color"], m["bubbles_place_card"]) == (1.5, "album", False)
+
+
+def test_connection_states_for_the_home_window(mock):
+    """status.playing / apple_music_open / apple_music_installed and the player's
+    app id can be set, so the desktop app's home window can show each state."""
+    base = f"http://127.0.0.1:{mock}"
+    httpx.post(f"{base}/mock/control", json={"track": 0, "playing": True})
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+        for _ in range(6):
+            recv(ws)
+        r = httpx.post(f"{base}/mock/control", json={
+            "source_app": "Spotify.exe", "apple_music_open": False, "apple_music_installed": True,
+            "playing": False})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["source_app"] == "Spotify.exe" and body["apple_music_open"] is False
+        assert body["apple_music_installed"] is True
+        t = recv_until(ws, lambda m: m["type"] == "track")
+        assert t["track"]["source_app"] == "Spotify.exe"
+        st = recv_until(ws, lambda m: m["type"] == "status" and m["source_app"] == "Spotify.exe", timeout=3)
+        assert st["playing"] is False and st["apple_music_open"] is False and st["apple_music_installed"] is True
+        httpx.post(f"{base}/mock/control", json={"track": None})
+        st = recv_until(ws, lambda m: m["type"] == "status" and m["track_title"] is None, timeout=3)
+        assert st["source_app"] is None and st["playing"] is False
+        # back to defaults for the other tests
+        httpx.post(f"{base}/mock/control", json={
+            "track": 0, "playing": True, "source_app": "Mock Feed", "apple_music_open": None,
+            "apple_music_installed": None})
+
+
+def test_disconnect_drops_clients_and_refuses_new_ones_for_a_while(mock):
+    base = f"http://127.0.0.1:{mock}"
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+        recv(ws)
+        assert httpx.post(f"{base}/mock/control", json={"disconnect_ms": 800}).status_code == 200
+        with pytest.raises(Exception):  # closed by the mock
+            for _ in range(200):
+                recv(ws, timeout=2)
+    with pytest.raises(Exception):  # refused while "offline"
+        with connect(f"ws://127.0.0.1:{mock}/ws", open_timeout=2) as ws:
+            recv(ws, timeout=2)
+    time.sleep(1.0)
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:  # back
+        assert recv(ws)["type"] == "track"

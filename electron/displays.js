@@ -11,7 +11,9 @@
 //   displays.getBackendInfo() -> { port, httpUrl, wsUrl, mock } (null before start)
 //
 // Only screens that are active (shown) and matched to a connected display are
-// listed. Listeners run after the main process has updated its own windows.
+// listed, and only while full screen is on (the home window shows none: the
+// glow follows the lyric windows). Listeners run after the main process has
+// updated its own windows.
 
 let controller = null;
 let backendInfo = null;

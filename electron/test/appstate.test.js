@@ -1,0 +1,244 @@
+'use strict';
+// Home window vs full screen: startup modes, transitions, Esc ordering (with
+// the real view preload in a fake page), close behaviour, app preferences.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const appstate = require('../lib/appstate');
+const { defaultPrefs, readPrefs, sanitizePrefsPatch, applyPrefsPatch, PrefsStore } = require('../lib/appprefs');
+const { screensForHome } = require('../lib/homebridge');
+const { Controller } = require('../lib/controller');
+const { monitorsMsg, displays } = require('./fixtures');
+
+const ROOT = path.join(__dirname, '..');
+
+test('startupMode: home first, start in full screen, launch at sign-in, overrides', () => {
+  const { startupMode } = appstate;
+  assert.deepEqual(startupMode({}), { fullScreen: false, showHome: true }, 'fresh install: the home window');
+  assert.deepEqual(startupMode({ startFullScreen: true }), { fullScreen: true, showHome: false });
+  // Launch at Windows startup: quietly in the tray; full screen only if that setting is on.
+  assert.deepEqual(startupMode({ launchedAtLogin: true, startFullScreen: false }), { fullScreen: false, showHome: false });
+  assert.deepEqual(startupMode({ launchedAtLogin: true, startFullScreen: true }), { fullScreen: true, showHome: false });
+  assert.deepEqual(startupMode({ launchedAtLogin: true, override: 'home' }), { fullScreen: false, showHome: true });
+  assert.deepEqual(startupMode({ override: 'fullscreen' }), { fullScreen: true, showHome: false });
+  assert.equal(appstate.parseStartOverride('Home'), 'home');
+  assert.equal(appstate.parseStartOverride('fullscreen'), 'fullscreen');
+  assert.equal(appstate.parseStartOverride('full-screen'), 'fullscreen');
+  assert.equal(appstate.parseStartOverride(''), null);
+  assert.equal(appstate.parseStartOverride('banana'), null);
+  assert.equal(appstate.launchedAtLogin(['electron.exe', 'C:\\repo\\electron', '--launched-at-login']), true);
+  assert.equal(appstate.launchedAtLogin(['electron.exe', '.']), false);
+  assert.equal(appstate.launchedAtLogin(undefined), false);
+});
+
+test('fullScreenTransition: start, stop, toggle, nothing to show', () => {
+  const t = appstate.fullScreenTransition;
+  assert.deepEqual(t({ current: false, action: 'start', enabledCount: 3 }), { fullScreen: true, showHome: false, refused: null });
+  assert.deepEqual(t({ current: true, action: 'stop', enabledCount: 3 }), { fullScreen: false, showHome: true, refused: null });
+  assert.deepEqual(t({ current: false, action: 'toggle', enabledCount: 1 }), { fullScreen: true, showHome: false, refused: null });
+  assert.deepEqual(t({ current: true, action: 'toggle', enabledCount: 1 }), { fullScreen: false, showHome: true, refused: null });
+  // Every screen off: stay on the home window and say why.
+  assert.deepEqual(t({ current: false, action: 'start', enabledCount: 0 }), { fullScreen: false, showHome: true, refused: 'no-screens' });
+  // Monitors not known yet (backend still starting): allowed, windows open when they arrive.
+  assert.deepEqual(t({ current: false, action: 'start', enabledCount: 0, layoutKnown: false }), { fullScreen: true, showHome: false, refused: null });
+  // Stopping always works.
+  assert.deepEqual(t({ current: false, action: 'stop', enabledCount: 0 }), { fullScreen: false, showHome: true, refused: null });
+});
+
+test('escapeAction: the page keeps an Esc it used, otherwise exit', () => {
+  assert.equal(appstate.escapeAction({}), 'exit');
+  assert.equal(appstate.escapeAction({ pageOpen: true }), 'page');
+  assert.equal(appstate.escapeAction({ defaultPrevented: true }), 'page');
+});
+
+test('closeHomeAction: hide to the tray with a one-time notice, or quit', () => {
+  assert.deepEqual(appstate.closeHomeAction({}), { action: 'hide', showNotice: true });
+  assert.deepEqual(appstate.closeHomeAction({ noticeShown: true }), { action: 'hide', showNotice: false });
+  assert.deepEqual(appstate.closeHomeAction({ closeQuits: true }), { action: 'quit', showNotice: false });
+});
+
+test('first run: "How it works" open once, closed afterwards', () => {
+  assert.equal(appstate.introOpen({ introSeen: false }), true);
+  assert.equal(appstate.introOpen({ introSeen: true }), false);
+  assert.equal(appstate.introOpen(), true);
+});
+
+test('hotkeys: Ctrl+Alt+F added without clashing; the home window lists them', () => {
+  const accels = appstate.HOTKEYS.map((h) => h.accel);
+  assert.equal(new Set(accels).size, accels.length);
+  for (const k of ['Ctrl+Alt+F', 'Ctrl+Alt+S', 'Ctrl+Alt+A', 'Ctrl+Alt+1', 'Ctrl+Alt+2', 'Ctrl+Alt+3', 'Ctrl+Alt+Q']) assert.ok(accels.includes(k), k);
+  const rows = appstate.hotkeyRows(['Ctrl+Alt+2']);
+  const keys = rows.map((r) => r.keys);
+  assert.deepEqual(keys, ['Ctrl+Alt+F', 'Ctrl+Alt+1 / 2 / 3', 'Ctrl+Alt+A', 'Ctrl+Alt+S', 'Ctrl+Alt+Q', 'Esc']);
+  assert.equal(rows.find((r) => r.keys.startsWith('Ctrl+Alt+1')).ok, false, 'one of 1/2/3 is taken');
+  assert.ok(rows.filter((r) => r.keys !== 'Ctrl+Alt+1 / 2 / 3').every((r) => r.ok));
+  for (const want of [/full screen/i, /view/i, /settings/i, /quit/i]) assert.ok(rows.some((r) => want.test(r.label)), String(want));
+});
+
+// -- the view preload's Esc handling, in a fake page ------------------------------------
+
+// Runs viewpreload.js against a minimal window/document. `page.open` is what
+// document.querySelector finds; page handlers are added like the album view's
+// (window keydown listener, bubble phase, added after the preload's).
+function fakeView() {
+  const sent = [];
+  const exposed = {};
+  const listeners = [];
+  const page = { open: false };
+  const window = {
+    addEventListener(type, fn, opts) {
+      listeners.push({ type, fn, capture: opts === true || Boolean(opts && opts.capture) });
+    },
+  };
+  const document = {
+    documentElement: null, // no DOM: the exit control is skipped
+    querySelector(sel) {
+      assert.match(sel, /aria-hidden="false"/);
+      return page.open ? {} : null;
+    },
+    addEventListener() {},
+  };
+  const electron = {
+    contextBridge: { exposeInMainWorld: (name, api) => (exposed[name] = api) },
+    ipcRenderer: { send: (ch, arg) => sent.push([ch, arg]) },
+  };
+  const ctx = vm.createContext({
+    require: (m) => {
+      assert.equal(m, 'electron');
+      return electron;
+    },
+    window, document, setTimeout, clearTimeout, MutationObserver: class { observe() {} },
+  });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'viewpreload.js'), 'utf8'), ctx);
+  const keydown = async (key = 'Escape', mods = {}) => {
+    const e = {
+      type: 'keydown', key, repeat: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+    };
+    for (const l of listeners.filter((x) => x.type === 'keydown' && x.capture)) l.fn(e);
+    for (const l of listeners.filter((x) => x.type === 'keydown' && !x.capture)) l.fn(e);
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  return { sent, exposed, page, window, keydown, escapes: () => sent.filter(([ch]) => ch === 'afterglow:escape').map(([, a]) => a) };
+}
+
+// What main.js does with each report.
+const decide = (reports) => reports.map((r) => appstate.escapeAction(r));
+
+test('Esc on the album view: the first press collapses the expanded cover, the second exits', async () => {
+  const v = fakeView();
+  // The album view's own handler: Esc collapses the cover (its overlay is aria-hidden="false" while open).
+  v.window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') v.page.open = false;
+  });
+  v.page.open = true; // cover expanded
+  await v.keydown();
+  assert.equal(v.page.open, false, 'the album view collapsed it');
+  await v.keydown();
+  assert.deepEqual(decide(v.escapes()), ['page', 'exit']);
+});
+
+test('Esc on a view without its own Esc exits at once; modified or other keys do nothing', async () => {
+  const v = fakeView();
+  await v.keydown('Escape', { shiftKey: true });
+  await v.keydown('Escape', { repeat: true });
+  await v.keydown('a');
+  assert.deepEqual(v.escapes(), []);
+  await v.keydown();
+  assert.deepEqual(decide(v.escapes()), ['exit']);
+});
+
+test('Esc that the page prevents stays with the page', async () => {
+  const v = fakeView();
+  v.window.addEventListener('keydown', (e) => e.preventDefault());
+  await v.keydown();
+  assert.deepEqual(decide(v.escapes()), ['page']);
+});
+
+test('view preload API: exitFullScreen sends the exit request', () => {
+  const v = fakeView();
+  assert.equal(v.exposed.afterglow.isDesktopApp, true);
+  v.exposed.afterglow.exitFullScreen();
+  assert.deepEqual(v.sent.at(-1), ['afterglow:exit-full-screen', undefined]);
+});
+
+// -- preferences ----------------------------------------------------------------------
+
+test('prefs: defaults, development default, bad values, patches', () => {
+  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false });
+  assert.equal(defaultPrefs({ startFullScreenDefault: true }).start_full_screen, true);
+  const d = defaultPrefs({ startFullScreenDefault: true });
+  assert.deepEqual(readPrefs({}, d), d);
+  assert.deepEqual(readPrefs(null, d), d);
+  assert.deepEqual(readPrefs({ desktop_app: 'x' }, d), d);
+  assert.deepEqual(readPrefs({ desktop_app: { start_full_screen: false, close_quits: 'yes', intro_seen: true } }, d),
+    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false });
+  assert.deepEqual(sanitizePrefsPatch({ close_quits: true, junk: 1, intro_seen: 'y' }), { close_quits: true });
+  assert.equal(sanitizePrefsPatch({ junk: true }), null);
+  assert.equal(sanitizePrefsPatch([true]), null);
+  const data = { port: 8765, desktop_app: { intro_seen: true, future_key: 3 } };
+  applyPrefsPatch(data, { close_quits: true });
+  assert.deepEqual(data, { port: 8765, desktop_app: { intro_seen: true, future_key: 3, close_quits: true } });
+});
+
+test('PrefsStore: keeps the rest of config.json, survives a missing or broken file', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afterglow-prefs-'));
+  try {
+    const file = path.join(dir, 'config.json');
+    fs.writeFileSync(file, JSON.stringify({ port: 8765, monitors: { A: { view: 'neon' } }, unknown: [1] }));
+    const s = new PrefsStore({ path: file });
+    assert.deepEqual(s.load(), defaultPrefs());
+    assert.equal(await s.set({ start_full_screen: true, nope: 1 }), true);
+    assert.equal(s.get().start_full_screen, true);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual(saved, { port: 8765, monitors: { A: { view: 'neon' } }, unknown: [1], desktop_app: { start_full_screen: true } });
+    assert.equal(new PrefsStore({ path: file }).load().start_full_screen, true, 'read back on the next start');
+    assert.equal(await s.set({ nope: 1 }), false);
+
+    const missing = new PrefsStore({ path: path.join(dir, 'none', 'state.json'), defaults: defaultPrefs({ startFullScreenDefault: true }) });
+    assert.equal(missing.load().start_full_screen, true);
+    assert.equal(await missing.set({ intro_seen: true }), false, 'folder missing: not saved, but kept in memory');
+    assert.equal(missing.get().intro_seen, true);
+
+    const broken = path.join(dir, 'broken.json');
+    fs.writeFileSync(broken, '{nope');
+    const logs = [];
+    const b = new PrefsStore({ path: broken, log: (m) => logs.push(m) });
+    assert.deepEqual(b.load(), defaultPrefs());
+    assert.equal(await b.set({ close_quits: true }), false);
+    assert.equal(fs.readFileSync(broken, 'utf8'), '{nope', 'a broken config.json is left alone');
+    assert.ok(logs.length >= 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// -- the screens the home window draws ----------------------------------------------------
+
+test('screensForHome: backend monitors with the app\'s own changes, or the displays', async () => {
+  const c = new Controller({ persist: 'memory' });
+  c.setDisplays(displays());
+  assert.deepEqual(screensForHome(c.getLayout(), null), [], 'nothing known yet');
+  c.useDefaults();
+  const defaults = screensForHome(c.getLayout(), null);
+  assert.equal(defaults.length, 3);
+  assert.ok(defaults.every((s) => Number.isFinite(s.x) && s.width > 0));
+  const msg = monitorsMsg();
+  const c2 = new Controller({ persist: 'memory' });
+  c2.setDisplays(displays());
+  c2.setMonitors(msg);
+  await c2.cycleView(3); // portrait: bubbles -> constellation (in memory)
+  const shown = screensForHome(c2.getLayout(), msg);
+  assert.deepEqual(shown.map((s) => [s.number, s.view, s.active]), [[1, 'album_art', true], [2, 'kinetic', true], [3, 'constellation', true]]);
+  const portrait = shown[2];
+  assert.equal(portrait.width, 1080);
+  assert.equal(portrait.height, 1920);
+  await c2.toggleAll();
+  assert.ok(screensForHome(c2.getLayout(), msg).every((s) => !s.active));
+  assert.deepEqual(screensForHome(null, msg), []);
+});

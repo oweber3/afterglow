@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src http://127.0.0.1:*">
+<title>Afterglow</title>
+<link rel="stylesheet" href="../../settings/renderer/settings.css">
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+<header>
+  <h1>Afterglow</h1>
+  <button type="button" id="open-settings">Settings</button>
+</header>
+
+<main class="home">
+  <section class="now" aria-labelledby="h-now" aria-live="polite">
+    <div class="head"><h2 id="h-now">Now playing</h2><span id="mock-note" class="small" hidden></span></div>
+    <div class="now-body">
+      <div class="art" id="art" aria-hidden="true"><img id="art-img" alt="" hidden></div>
+      <div class="now-text">
+        <div class="state"><span class="dot" id="state-dot"></span><span id="state-title">Starting…</span></div>
+        <div class="track" id="track" hidden><b id="track-title"></b><span id="track-artist"></span></div>
+        <p class="hint" id="state-detail"></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="screens" aria-labelledby="h-screens">
+    <div class="head"><h2 id="h-screens">Your screens</h2></div>
+    <div id="diagram" class="diagram home-diagram" role="img" aria-label="Your monitors and the view each one shows"></div>
+    <button type="button" id="primary" class="primary">Start full screen</button>
+    <p class="hint center" id="screens-hint"></p>
+  </section>
+
+  <details id="how" class="how">
+    <summary><h2>How it works</h2></summary>
+    <div class="how-body">
+      <p>Afterglow shows the song playing in Apple Music as moving, synced lyrics, full screen on your monitors.</p>
+      <ol>
+        <li>Play a song in Apple Music. Afterglow finds it by itself; the card above says what it sees.</li>
+        <li>Press <b>Start full screen</b>. Each monitor shows the view in the picture above (pick them in Settings).</li>
+        <li>To come back here, press <b>Esc</b> on a lyric screen, or move the mouse and click <b>Exit full screen</b> in the top-left corner.</li>
+      </ol>
+      <p class="hint">These keys work from anywhere in Windows:</p>
+      <table class="keys" id="keys"></table>
+      <p class="hint">Afterglow keeps running in the tray (the icon at the bottom right of the taskbar). Click it for the same actions, and to quit.</p>
+    </div>
+  </details>
+</main>
+
+<footer class="home-footer">
+  <span id="close-note"></span>
+  <button type="button" id="quit">Quit Afterglow</button>
+</footer>
+
+<script type="module" src="home.mjs"></script>
+</body>
+</html>

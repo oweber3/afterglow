@@ -8,6 +8,7 @@ const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
 const files = ['main.js', 'displays.js', 'viewpreload.js', 'settings/index.js', 'settings/preload.js',
+  'home/index.js', 'home/preload.js',
   ...fs.readdirSync(path.join(ROOT, 'lib')).map((f) => path.join('lib', f))]
   .filter((f) => f.endsWith('.js'));
 
