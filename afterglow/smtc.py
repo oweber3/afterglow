@@ -37,20 +37,23 @@ def _ms(td: Any) -> int:
     return int(td.total_seconds() * 1000)
 
 
-def _epoch_ms(dt: Any, fallback: int) -> int:
+def _epoch_ms(dt: Any, now: int) -> int | None:
     try:
         ms = int(dt.timestamp() * 1000)
     except (OverflowError, OSError, ValueError, AttributeError):
-        return fallback
-    # Unset WinRT DateTime is year 1601; treat anything absurd as "now".
-    if ms < 1_000_000_000_000 or ms > fallback + 60_000:
-        return fallback
+        return None
+    # An unset WinRT DateTime is year 1601; anything absurd counts as unset.
+    if ms < 1_000_000_000_000 or ms > now + 60_000:
+        return None
     return ms
 
 
 class MediaReader:
     def __init__(self) -> None:
         self._mgr: SessionManager | None = None
+        # For players that don't timestamp their reports: when the reported
+        # position last changed.
+        self._pos_seen: tuple[str, int, int] | None = None
 
     async def start(self) -> None:
         self._mgr = await SessionManager.request_async()
@@ -76,14 +79,21 @@ class MediaReader:
         if props is None or not (props.title or "").strip():
             return None
         duration = _ms(timeline.end_time) - _ms(timeline.start_time)
+        position = max(0, _ms(timeline.position))
+        app = session.source_app_user_model_id or ""
+        updated_at = _epoch_ms(timeline.last_updated_time, now)
+        if updated_at is None:
+            if self._pos_seen is None or self._pos_seen[:2] != (app, position):
+                self._pos_seen = (app, position, now)
+            updated_at = self._pos_seen[2]
         return MediaSnapshot(
-            source_app=session.source_app_user_model_id or "",
+            source_app=app,
             title=props.title or "",
             artist=props.artist or "",
             album=props.album_title or "",
             duration_ms=duration if duration > 0 else None,
-            position_ms=max(0, _ms(timeline.position)),
-            updated_at_ms=_epoch_ms(timeline.last_updated_time, now),
+            position_ms=position,
+            updated_at_ms=updated_at,
             playing=info is not None and info.playback_status == Status.PLAYING,
             thumbnail=props.thumbnail,
         )
@@ -100,6 +110,6 @@ class MediaReader:
             buf = Buffer(size)
             result = await stream.read_async(buf, size, InputStreamOptions.READ_AHEAD)
             return bytes(memoryview(result))[: result.length]
-        except OSError as e:
+        except Exception as e:  # any WinRT failure just means "no art yet"
             log.debug("thumbnail read failed: %s", e)
             return None

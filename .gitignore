@@ -19,3 +19,6 @@ dist/
 
 # Claude Code worktrees (other sessions' checkouts)
 .claude/worktrees/
+
+# Raw timing samples (contain song titles)
+*.jsonl

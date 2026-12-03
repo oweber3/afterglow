@@ -40,13 +40,14 @@ py -3.12 -m venv .venv
 
 ### Measuring timing drift
 
-Let a song play in Apple Music without seeking, then run:
+Let Apple Music play without seeking, then run:
 
 ```powershell
-.venv\Scripts\python -m tools.measure_drift --seconds 180
+.venv\Scripts\python -m tools.measure_drift --tracks 2 --out samples.jsonl
+.venv\Scripts\python -m tools.replay_samples samples.jsonl
 ```
 
-It prints how far Apple Music's reported position strays from a steady clock. The seek threshold is set from this number (see [Timing](#timing)).
+The first command prints how far each report strays from a steady clock and saves the raw reports. The second replays them through the real position clock. The tolerance in [Timing](#timing) was chosen this way. `samples.jsonl` contains song titles, so don't commit it.
 
 ## Test page
 
@@ -203,10 +204,14 @@ Sent on connect and whenever monitors are plugged in or out, rearranged, or `con
 
 Raw timing data for the test page, sent on each new position report from the player. Only sent to clients that subscribe (see below). Not for views.
 
+- `drift_ms`: how far our position is outside the window this report allows (0 = consistent).
+- `seek_threshold_ms`: the tolerance from [Timing](#timing).
+- `event`: `""`, `play`, `pause`, `seek` (the estimate moved more than 400 ms), or `adjust` (a smaller correction, pushed right away).
+
 ```json
 { "v": 1, "type": "debug", "source_app": "...", "playing": true,
   "reported_pos_ms": 83000, "reported_age_ms": 412, "reported_live_ms": 83412,
-  "predicted_ms": 83390, "drift_ms": 22, "event": "", "seek_threshold_ms": 750,
+  "predicted_ms": 83390, "drift_ms": 0, "event": "", "seek_threshold_ms": 25,
   "at_ms": 1764700000123 }
 ```
 
@@ -241,13 +246,42 @@ The server listens on `127.0.0.1` only by default. WebSocket connections from we
 
 ## Timing
 
-Windows' media controls report a position plus the time it was measured. Apple Music updates this irregularly, so the backend interpolates (`position + time since measured` while playing) and keeps its own steady clock. It moves that clock only when:
+### What Apple Music reports
 
-- the song changes,
-- playback is paused or resumed,
-- or the reported position disagrees with the prediction by more than the **seek threshold**. That's a seek; smaller differences are reporting noise and are ignored so the time doesn't jitter.
+Windows' media controls give a position plus the time it was measured. Apple Music for Windows reports:
 
-While paused, any change over 150 ms counts as a seek. The playing threshold is currently **750 ms (provisional)**. It will be set from measured Apple Music drift (`tools/measure_drift.py`), and the measurement will be recorded here.
+- **whole seconds only** (rounded down), about every 1026 ms, with roughly ±9 ms of timestamp jitter;
+- so, taken at face value, the position runs in a sawtooth against a steady clock: about 26 ms slower per report, then a 1-second jump every ~39 reports. **Raw drift: up to 1000 ms** during steady playback, and about 2 s across two tracks once you include real events (below).
+
+Real events seen in the measurement (2 tracks, 670 reports):
+
+- At a track change Apple Music reports "0 s" about 1.2 s before playback actually starts.
+- Occasional shifts of 0.25–1.1 s mid-song (stalls or Apple Music correcting itself), and a single stray report off by 0.54 s that immediately went back.
+
+### How the backend estimates the position
+
+Each report says "at time *t*, the true position was between *pos* and *pos* + 1 s". While playing, the backend keeps the last 60 reports, takes the overlap of their windows, and uses the middle. Because Apple Music's report timer slowly slides against the second boundary, that overlap shrinks to about 25 ms within roughly 30 reports.
+
+If a new report doesn't fit the overlap within the **tolerance**, the position really changed. The history is then thrown away and the estimate restarts from the new report. Pauses and resumes use the player's own pause/resume report when it arrives, even if the status change was noticed a poll earlier. Players that report exact positions (not whole seconds) are detected and their reports are used as-is.
+
+**Tolerance (the seek threshold): 25 ms.** That is about 2.5× the measured timestamp jitter. Replaying the recorded reports through the clock at different tolerances (error against the position reconstructed afterwards from all of a segment's reports):
+
+| tolerance | worst error | reports over 0.5 s | reports over 0.25 s |
+|---|---|---|---|
+| 10 ms | 479 ms | 0 of 670 | 9 |
+| **25 ms** | **484 ms** | **0 of 670** | **9** |
+| 50–150 ms | 514 ms | 1 | 9 |
+| 250 ms | 854 ms | 4 | 11 |
+| 400 ms | 905 ms | 21 | 41 |
+
+At 25 ms: typical (median) error 5 ms, 90% of reports within 32 ms, 95% within 117 ms. The larger errors all come in the first seconds after a track start or a shift, while the overlap is still wide.
+
+While paused, a reported position more than 150 ms away from ours counts as a seek.
+
+### Known limitations (accepted)
+
+- **Right after a track start or a seek**, the error can be up to 0.5 s (half of Apple Music's 1-second report window). It shrinks as reports arrive and is usually under 50 ms within about 30 s.
+- **A jump of 0.5–1 s** (a tiny scrub, or a stall) can be indistinguishable from normal reports for a while, because it still fits inside a 1-second window. The position can then be off by up to the size of the jump for up to about 25 s before the reports reveal it. Normal seeks (1.2 s or more) are caught on the next report.
 
 ## Project layout
 
@@ -255,7 +289,7 @@ While paused, any change over 150 ms counts as a seek. The playing threshold is 
 afterglow/            Python backend
   __main__.py         entry point (python -m afterglow)
   smtc.py             reads Windows media controls; prefers the Apple Music session
-  clock.py            position interpolation and seek/pause detection
+  clock.py            position estimate from whole-second reports; seek/pause handling
   color.py            album color and palette (Pillow)
   monitors.py         monitor detection (no admin)
   config.py           config.json
@@ -264,13 +298,13 @@ afterglow/            Python backend
   server.py           FastAPI HTTP + WebSocket server
 web/test/             step 1 test page
 web/shared/           browser modules shared by views
-tools/measure_drift.py
+tools/               measure_drift.py, replay_samples.py
 tests/
 ```
 
 ## Roadmap
 
-1. ✅ Backend + test page (final timing check against Apple Music pending)
+1. ✅ Backend + test page (final eye check against Apple Music pending)
 2. LRCLIB synced lyrics, `[` / `]` offset keys
 3. Kinetic type view (Electron, one window per monitor)
 4. Album art view

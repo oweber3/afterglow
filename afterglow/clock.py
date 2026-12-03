@@ -1,106 +1,212 @@
 """Playback position model.
 
 Windows media controls report (position, last_updated_time). Apple Music
-updates that pair irregularly, so the live position is interpolated:
+reports position in whole seconds (rounded down), about once a second, so a
+single report only says "the true position is somewhere in this 1-second
+window". Taken at face value that gives a sawtooth error of up to 1 s.
 
-    live = reported_position + (now - last_updated_time)   while playing
+While playing we instead track offset = true_position - wall_clock. Each
+report narrows the possible offset to [pos - t, pos - t + quantum]. We keep
+the last WINDOW reports, take the overlap of their windows and use its
+middle. Apple Music's report timer slowly slides against the second
+boundary, so the overlap shrinks to tens of ms within about a minute.
 
-We keep our own anchor (position at a wall-clock instant) and only move it
-when something real happens: a track change, play/pause, or a reported
-position that disagrees with our prediction by more than the seek threshold.
-Small disagreements are reporting noise and are ignored so the time never
-jitters on screen.
+If a new report doesn't fit the overlap (allowing `tolerance_ms` for
+timestamp jitter), the position really changed (a seek, a stall, a resume
+we saw late). The history is then stale and is dropped, so the
+estimate follows the new position at once instead of averaging old and new.
+
+A move of the estimate by more than `seek_report_ms` is reported as a
+"seek"; smaller corrections are pushed to clients without a label.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 
-# While paused, any position change bigger than this is a seek.
+# Reports kept for the estimate (~1 minute at Apple Music's ~1 s cadence).
+WINDOW = 60
+# While paused, a reported position outside our value by more than this is a seek.
 PAUSED_SEEK_THRESHOLD_MS = 150
+# Uncertainty assumed for a resume point (each side).
+RESUME_SLACK_MS = 100
+# Estimate moves bigger than this are pushed to clients right away.
+PUSH_MOVE_MS = 60
 
 
 @dataclass
 class ClockUpdate:
-    changed: bool  # anchor moved: clients need a new playback message
-    reason: str  # "", "play", "pause", "seek"
-    new_sample: bool  # the media session reported a new (position, time) pair
-    reported_live_ms: int  # what the session's numbers imply right now
-    predicted_ms: int  # what our model predicted right now (before any change)
-    drift_ms: int  # reported_live - predicted
+    changed: bool  # clients need a fresh playback message
+    reason: str  # "", "play", "pause", "seek", "adjust"
+    new_sample: bool  # the session reported a new (position, time) pair
+    reported_live_ms: int  # what this report alone implies right now (window middle)
+    predicted_ms: int  # our position right now, before this report
+    drift_ms: int  # how far our prediction is outside this report's window (0 = inside)
 
 
 class PositionClock:
-    def __init__(self, seek_threshold_ms: int) -> None:
-        self.seek_threshold_ms = seek_threshold_ms
-        self.anchor_pos_ms = 0
-        self.anchor_wall_ms = 0
+    def __init__(self, tolerance_ms: int, seek_report_ms: int = 400, window: int = WINDOW) -> None:
+        self.tolerance_ms = tolerance_ms
+        self.seek_report_ms = seek_report_ms
         self.playing = False
         self.duration_ms: int | None = None
+        self._windows: deque[tuple[float, float]] = deque(maxlen=window)
+        self._offset = 0.0  # true position - wall clock, while playing
+        self._paused_pos = 0.0
         self._last_sample: tuple[int, int] | None = None
+        self._seen_fine = False  # player has reported a non-whole-second position
+        self._pause_pending = False  # paused, but the player's pause report hasn't come yet
+        self._resume_pending = False  # resumed, but the player's resume report hasn't come yet
 
     # -- model -------------------------------------------------------------
+    def quantum(self, pos_ms: int) -> int:
+        """Reporting granularity. A player that only ever reports whole
+        seconds is assumed to round down: true position in [pos, pos + 1000)."""
+        if pos_ms % 1000:
+            self._seen_fine = True
+        return 0 if self._seen_fine else 1000
+
+    def forget_player(self) -> None:
+        """A different app is now the source: relearn its reporting style."""
+        self._seen_fine = False
+
+    def _raw_position(self, now_ms: int) -> float:
+        return self._offset + now_ms if self.playing else self._paused_pos
+
     def position(self, now_ms: int) -> int:
-        pos = self.anchor_pos_ms
-        if self.playing:
-            pos += now_ms - self.anchor_wall_ms
+        pos = self._raw_position(now_ms)
         if self.duration_ms:
             pos = min(pos, self.duration_ms)
-        return max(0, pos)
+        return max(0, int(round(pos)))
 
-    def _set(self, pos_ms: int, now_ms: int) -> None:
-        if self.duration_ms:
-            pos_ms = min(pos_ms, self.duration_ms)
-        self.anchor_pos_ms = max(0, int(pos_ms))
-        self.anchor_wall_ms = now_ms
+    def _bounds(self) -> tuple[float, float]:
+        return max(a for a, _ in self._windows), min(b for _, b in self._windows)
+
+    def _recompute(self) -> None:
+        lo, hi = self._bounds()
+        # Within tolerance the windows may not quite overlap; the middle of
+        # the conflict is the least-wrong compromise.
+        self._offset = (lo + hi) / 2
+
+    def _restart_playing(self, lo: float, hi: float) -> None:
+        self._windows.clear()
+        self._windows.append((lo, hi))
+        self._recompute()
+
+    def _add_window(self, a: float, b: float) -> None:
+        """Add a report window. If it contradicts the history, the position
+        changed at some point we can't pin down, so the history is stale:
+        start over from this report."""
+        if self._windows:
+            lo, hi = self._bounds()
+            if max(a - hi, lo - b) > self.tolerance_ms:
+                self._windows.clear()
+        self._windows.append((a, b))
+        self._recompute()
 
     @staticmethod
-    def reported_live(
-        reported_pos_ms: int, reported_at_ms: int, playing: bool, now_ms: int
-    ) -> int:
-        if not playing:
-            return reported_pos_ms
-        age = max(0, now_ms - reported_at_ms)
-        return reported_pos_ms + age
+    def _signed_outside(value: float, lo: float, hi: float) -> float:
+        """0 if value is in [lo, hi]; else how far the window is from it
+        (positive: the report is ahead of us)."""
+        if value < lo:
+            return lo - value
+        if value > hi:
+            return hi - value
+        return 0.0
 
     # -- inputs ------------------------------------------------------------
-    def reset(
-        self, reported_pos_ms: int, reported_at_ms: int, playing: bool, now_ms: int
-    ) -> None:
-        """New track: trust the session's numbers outright."""
+    def reset(self, pos_ms: int, at_ms: int, playing: bool, now_ms: int) -> None:
+        """New track: start over from this report."""
+        q = self.quantum(pos_ms)
         self.playing = playing
-        self._set(self.reported_live(reported_pos_ms, reported_at_ms, playing, now_ms), now_ms)
-        self._last_sample = (reported_pos_ms, reported_at_ms)
+        self._pause_pending = self._resume_pending = False
+        if playing:
+            self._restart_playing(pos_ms - at_ms, pos_ms - at_ms + q)
+        else:
+            self._windows.clear()
+            self._paused_pos = pos_ms + q / 2
+        self._last_sample = (pos_ms, at_ms)
 
-    def update(
-        self, reported_pos_ms: int, reported_at_ms: int, playing: bool, now_ms: int
-    ) -> ClockUpdate:
-        sample = (reported_pos_ms, reported_at_ms)
+    def update(self, pos_ms: int, at_ms: int, playing: bool, now_ms: int) -> ClockUpdate:
+        sample = (pos_ms, at_ms)
         new_sample = sample != self._last_sample
         self._last_sample = sample
+        q = self.quantum(pos_ms)
 
-        predicted = self.position(now_ms)
-        live = self.reported_live(reported_pos_ms, reported_at_ms, playing, now_ms)
-        drift = live - predicted
+        predicted = self._raw_position(now_ms)
+        live_lo = pos_ms + (max(0, now_ms - at_ms) if playing else 0)
+        drift = self._signed_outside(predicted, live_lo, live_lo + q) if new_sample else 0.0
 
         def result(changed: bool, reason: str) -> ClockUpdate:
-            return ClockUpdate(changed, reason, new_sample, live, predicted, drift)
+            return ClockUpdate(changed, reason, new_sample, int(live_lo + q / 2),
+                               int(round(predicted)), int(round(drift)))
 
+        def moved(reason_if_big: str = "seek") -> ClockUpdate:
+            delta = self._raw_position(now_ms) - predicted
+            if abs(delta) > self.seek_report_ms:
+                return result(True, reason_if_big)
+            if abs(delta) > PUSH_MOVE_MS:
+                return result(True, "adjust")
+            return result(False, "")
+
+        # -- play / pause transitions ------------------------------------
         if playing != self.playing:
             self.playing = playing
+            if not playing:  # paused
+                was_offset = self._offset
+                self._resume_pending = False
+                if new_sample:
+                    self._paused_pos = self._pause_point(was_offset, pos_ms, at_ms, q)
+                else:
+                    # We noticed the pause before the player reported it;
+                    # refine when its report arrives.
+                    self._paused_pos = predicted
+                    self._pause_pending = True
+                return result(True, "pause")
+            # resumed
+            self._pause_pending = False
+            start = self._paused_pos
             if new_sample:
-                # The session reported the transition with a fresh position.
-                self._set(live, now_ms)
+                if abs(self._signed_outside(start, pos_ms, pos_ms + q)) > PAUSED_SEEK_THRESHOLD_MS:
+                    start = pos_ms + q / 2  # moved while paused
+                t0 = at_ms
             else:
-                # No fresh numbers: freeze/resume exactly where we were.
-                self._set(predicted, now_ms)
-            return result(True, "play" if playing else "pause")
+                t0 = now_ms  # provisional: up to one poll late
+                self._resume_pending = True
+            self._restart_playing(start - t0 - RESUME_SLACK_MS, start - t0 + RESUME_SLACK_MS)
+            return result(True, "play")
 
         if not new_sample:
             return result(False, "")
 
-        threshold = self.seek_threshold_ms if playing else PAUSED_SEEK_THRESHOLD_MS
-        if abs(drift) > threshold:
-            self._set(live, now_ms)
-            return result(True, "seek")
-        return result(False, "")
+        # -- same state, fresh report --------------------------------------
+        if not playing:
+            if self._pause_pending:
+                # The player's own pause report: pin the pause point with it.
+                self._pause_pending = False
+                self._paused_pos = self._pause_point(self._offset, pos_ms, at_ms, q)
+                return moved()
+            if abs(self._signed_outside(self._paused_pos, pos_ms, pos_ms + q)) > PAUSED_SEEK_THRESHOLD_MS:
+                self._paused_pos = pos_ms + q / 2
+                return result(True, "seek")
+            return result(False, "")
+
+        if self._resume_pending:
+            self._resume_pending = False
+            if abs(self._signed_outside(self._paused_pos, pos_ms, pos_ms + q)) <= PAUSED_SEEK_THRESHOLD_MS:
+                # The player's resume report: it says when playback really restarted.
+                start = self._paused_pos
+                self._restart_playing(start - at_ms - RESUME_SLACK_MS, start - at_ms + RESUME_SLACK_MS)
+                return moved()
+
+        self._add_window(pos_ms - at_ms, pos_ms - at_ms + q)
+        return moved()
+
+    def _pause_point(self, offset: float, pos_ms: int, at_ms: int, q: int) -> float:
+        """Paused position from the player's pause report, refined by our
+        running estimate when the two agree."""
+        ours = offset + at_ms
+        if abs(self._signed_outside(ours, pos_ms, pos_ms + q)) > PAUSED_SEEK_THRESHOLD_MS:
+            return pos_ms + q / 2  # paused somewhere else entirely
+        return min(max(ours, pos_ms), pos_ms + q)

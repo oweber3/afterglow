@@ -32,8 +32,9 @@ def test_track_id_ignores_case_and_whitespace_not_duration():
 
 
 # -- clock -------------------------------------------------------------------
-def make_clock(pos=10_000, at=1_000_000, playing=True):
-    c = PositionClock(seek_threshold_ms=750)
+# Positions that are not whole seconds are treated as exact reports.
+def make_clock(pos=10_001, at=1_000_000, playing=True):
+    c = PositionClock(tolerance_ms=25)
     c.duration_ms = 200_000
     c.reset(pos, at, playing, at)
     return c
@@ -41,56 +42,95 @@ def make_clock(pos=10_000, at=1_000_000, playing=True):
 
 def test_interpolates_while_playing():
     c = make_clock()
-    assert c.position(1_000_000 + 2_500) == 12_500
+    assert c.position(1_000_000 + 2_500) == 12_501
 
 
-def test_small_drift_ignored_large_drift_is_seek():
+def test_large_jump_is_seek():
     c = make_clock()
-    # session reports 300 ms ahead of our prediction: noise, keep anchor
-    u = c.update(12_300, 1_002_000, True, 1_002_000)
-    assert u.new_sample and not u.changed and u.drift_ms == 300
-    assert c.position(1_002_000) == 12_000
-    # 30 s jump: seek
-    u = c.update(42_000, 1_003_000, True, 1_003_000)
+    u = c.update(42_001, 1_003_000, True, 1_003_000)
     assert u.changed and u.reason == "seek"
-    assert c.position(1_003_000) == 42_000
+    assert c.position(1_003_000) == 42_001
 
 
 def test_stale_report_is_interpolated_not_treated_as_seek():
     c = make_clock()
-    # same sample seen again 5 s later: no new information, no change
-    u = c.update(10_000, 1_000_000, True, 1_005_000)
+    u = c.update(10_001, 1_000_000, True, 1_005_000)
     assert not u.new_sample and not u.changed
-    assert c.position(1_005_000) == 15_000
+    assert c.position(1_005_000) == 15_001
 
 
 def test_pause_freezes_and_resume_continues():
     c = make_clock()
-    u = c.update(10_000, 1_000_000, False, 1_004_000)  # paused, no fresh numbers
+    u = c.update(10_001, 1_000_000, False, 1_004_000)  # paused, no fresh report
     assert u.changed and u.reason == "pause"
-    assert c.position(1_004_000) == 14_000
-    assert c.position(1_010_000) == 14_000  # stays frozen
-    u = c.update(10_000, 1_000_000, True, 1_010_000)
+    assert c.position(1_004_000) == 14_001
+    assert c.position(1_010_000) == 14_001  # stays frozen
+    u = c.update(10_001, 1_000_000, True, 1_010_000)
     assert u.reason == "play"
-    assert c.position(1_011_000) == 15_000
-
-
-def test_pause_with_fresh_report_uses_report():
-    c = make_clock()
-    u = c.update(13_800, 1_004_000, False, 1_004_000)
-    assert u.reason == "pause"
-    assert c.position(1_009_000) == 13_800
+    assert c.position(1_011_000) == 15_001
 
 
 def test_seek_while_paused():
     c = make_clock(playing=False)
-    u = c.update(50_000, 1_001_000, False, 1_001_000)
-    assert u.changed and u.reason == "seek" and c.position(1_002_000) == 50_000
+    u = c.update(50_001, 1_001_000, False, 1_001_000)
+    assert u.changed and u.reason == "seek" and c.position(1_002_000) == 50_001
 
 
 def test_position_clamped_to_duration():
-    c = make_clock(pos=199_000)
+    c = make_clock(pos=199_001)
     assert c.position(1_000_000 + 10_000) == 200_000
+
+
+def simulate_apple_music(true_offset, start, n, period=1025):
+    """Yield (pos, at) like Apple Music: whole seconds, rounded down."""
+    for i in range(n):
+        at = start + i * period
+        yield (at + true_offset) // 1000 * 1000, at
+
+
+def test_whole_second_reports_converge_without_false_seeks():
+    true_offset = 37_640 - 1_000_000  # true position 37.640 s at t=1_000_000
+    reports = list(simulate_apple_music(true_offset, 1_000_000, 90))
+    c = PositionClock(tolerance_ms=25)
+    c.reset(*reports[0], True, reports[0][1])
+    errors = []
+    for pos, at in reports[1:]:
+        u = c.update(pos, at, True, at + 40)
+        assert u.reason in ("", "adjust"), f"false {u.reason} at {pos}"
+        errors.append(abs(c.position(at + 40) - (at + 40 + true_offset)))
+    assert max(errors) < 500  # never worse than half a second
+    assert len(c._windows) > 50  # no history was thrown away
+    assert max(errors[-20:]) < 40  # and tight once a minute of reports is in
+
+
+def test_whole_second_seek_detected():
+    true_offset = 37_640 - 1_000_000
+    reports = list(simulate_apple_music(true_offset, 1_000_000, 30))
+    c = PositionClock(tolerance_ms=25)
+    c.reset(*reports[0], True, reports[0][1])
+    for pos, at in reports[1:]:
+        c.update(pos, at, True, at + 40)
+    at = reports[-1][1] + 1025
+    u = c.update(((at + true_offset) // 1000 + 20) * 1000, at, True, at + 40)  # +20 s
+    assert u.reason == "seek"
+
+
+def test_whole_second_pause_resume_keeps_precision():
+    true_offset = 37_640 - 1_000_000
+    reports = list(simulate_apple_music(true_offset, 1_000_000, 80))
+    c = PositionClock(tolerance_ms=25)
+    c.reset(*reports[0], True, reports[0][1])
+    for pos, at in reports[1:]:
+        c.update(pos, at, True, at + 40)
+    t_pause = reports[-1][1] + 600
+    true_at_pause = t_pause + true_offset
+    u = c.update(true_at_pause // 1000 * 1000, t_pause, False, t_pause + 200)
+    assert u.reason == "pause"
+    assert abs(c.position(t_pause + 10_000) - true_at_pause) < 60
+    t_resume = t_pause + 10_000
+    u = c.update(true_at_pause // 1000 * 1000, t_resume, True, t_resume + 150)
+    assert u.reason == "play"
+    assert abs(c.position(t_resume + 3_000) - (true_at_pause + 3_000)) < 160
 
 
 # -- color -------------------------------------------------------------------
@@ -199,3 +239,74 @@ def test_origin_check():
     assert not origin_allowed("http://127.0.0.1.evil.example", "127.0.0.1", 8765)
     assert not origin_allowed("null", "127.0.0.1", 8765)
     assert origin_allowed("http://192.168.1.5:8765", "192.168.1.5", 8765)
+
+
+# Regression cases from review: small jumps, late pause/resume reports.
+def _converged_clock(true_offset, n=80):
+    reports = list(simulate_apple_music(true_offset, 1_000_000, n))
+    c = PositionClock(tolerance_ms=25)
+    c.reset(*reports[0], True, reports[0][1])
+    for pos, at in reports[1:]:
+        c.update(pos, at, True, at + 40)
+    return c, reports[-1][1]
+
+
+def _jump_errors(jump, phase, n=40):
+    true_offset = 37_000 + phase - 1_000_000
+    c, t = _converged_clock(true_offset)
+    new_offset = true_offset + jump
+    errors = []
+    for i in range(1, n):
+        at = t + i * 1025
+        c.update((at + new_offset) // 1000 * 1000, at, True, at + 40)
+        errors.append(abs(c.position(at + 40) - (at + 40 + new_offset)))
+    return errors
+
+
+def test_real_seeks_followed_within_one_report():
+    for jump in (-30_000, -5000, -1700, -1200, 1200, 5000, 30_000):
+        for phase in range(0, 1000, 100):
+            errors = _jump_errors(jump, phase, n=60)
+            assert max(errors) <= 500, (jump, phase, errors[:5])  # half a report window
+            assert max(errors[45:]) < 100, (jump, phase)  # then it narrows
+
+
+def test_subsecond_jumps_resolve_within_half_a_minute():
+    # Whole-second reports can't tell a 0.5-1 s jump apart right away;
+    # the error is bounded by the jump and clears as reports slide.
+    for jump in (-900, -600, 600, 900):
+        for phase in range(0, 1000, 100):
+            errors = _jump_errors(jump, phase)
+            assert max(errors) <= abs(jump) + 50, (jump, phase)
+            assert max(errors[25:]) < 500, (jump, phase)
+
+
+def test_pause_noticed_before_report_is_refined():
+    true_offset = 37_640 - 1_000_000
+    c, t = _converged_clock(true_offset)
+    t_pause = t + 600
+    true_at_pause = t_pause + true_offset
+    last = (t + true_offset) // 1000 * 1000
+    c.update(last, t, False, t_pause + 250)  # status flips first, old report
+    c.update(true_at_pause // 1000 * 1000, t_pause, False, t_pause + 300)  # then the report
+    assert abs(c.position(t_pause + 5000) - true_at_pause) < 60
+
+
+def test_resume_noticed_before_report_is_refined():
+    true_offset = 37_640 - 1_000_000
+    c, t = _converged_clock(true_offset)
+    t_pause = t + 600
+    true_at_pause = t_pause + true_offset
+    paused_report = true_at_pause // 1000 * 1000
+    c.update(paused_report, t_pause, False, t_pause + 40)
+    t_resume = t_pause + 10_000
+    c.update(paused_report, t_pause, True, t_resume + 250)  # status flips first
+    c.update(paused_report, t_resume, True, t_resume + 300)  # then the resume report
+    assert abs(c.position(t_resume + 2000) - (true_at_pause + 2000)) < 120
+
+
+def test_exact_player_whole_second_not_rounded():
+    c = PositionClock(tolerance_ms=25)
+    c.reset(12_345, 1_000_000, True, 1_000_000)  # exact reporter
+    c.update(0, 2_000_000, False, 2_000_000)  # paused at exactly 0
+    assert c.position(2_000_100) < 10

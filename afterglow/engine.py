@@ -32,8 +32,15 @@ ART_FAST_INTERVAL_MS = 1000
 ART_SLOW_INTERVAL_MS = 5000
 ART_CACHE_KEEP = 300
 
-# Set from measured drift; see README "Timing".
-SEEK_THRESHOLD_MS = 750
+# A report that disagrees with recent reports by more than this means the
+# position really moved. Measured on Apple Music: reports every ~1026 ms with
+# about +/-9 ms timestamp jitter; 25 ms scored best on recorded playback
+# (see README "Timing").
+SEEK_THRESHOLD_MS = 25
+# Estimate moves bigger than this are labelled "seek" in events/logs.
+SEEK_REPORT_MS = 400
+# Players briefly report nothing between tracks; only clear after this long.
+NOTHING_PLAYING_GRACE_MS = 2000
 
 Broadcast = Callable[[dict[str, Any], str | None], Awaitable[None]]
 
@@ -54,7 +61,7 @@ class Engine:
         self.art_dir = (cache_dir or default_cache_dir()) / "art"
         self.art_dir.mkdir(parents=True, exist_ok=True)
         self.reader = MediaReader()
-        self.clock = PositionClock(SEEK_THRESHOLD_MS)
+        self.clock = PositionClock(SEEK_THRESHOLD_MS, SEEK_REPORT_MS)
 
         self.track: P.Track | None = None
         self.lyrics = P.Lyrics(track_id=None, status="not_found")
@@ -63,6 +70,8 @@ class Engine:
         self._track_started_ms = 0
         self._next_art_check_ms = 0
         self._last_playback_sent_ms = 0
+        self._nothing_since: int | None = None
+        self._source_app = ""
         self._config_mtime = self._mtime()
 
     # -- snapshot for newly connected clients --------------------------------
@@ -154,7 +163,9 @@ class Engine:
         snap = await self.reader.read()
         now = now_ms()
         if snap is None:
-            if self.track is not None:
+            if self._nothing_since is None:
+                self._nothing_since = now
+            if self.track is not None and now - self._nothing_since >= NOTHING_PLAYING_GRACE_MS:
                 log.info("nothing playing")
                 self.track = None
                 self._art_hash = None
@@ -162,6 +173,10 @@ class Engine:
                 self.clock.playing = False
                 await self._send_track_change(now)
             return
+        self._nothing_since = None
+        if snap.source_app != self._source_app:
+            self._source_app = snap.source_app
+            self.clock.forget_player()
 
         artist, album = split_artist_album(snap.artist, snap.album)
         tid = track_id(snap.title, artist, album)
@@ -192,11 +207,11 @@ class Engine:
                 predicted_ms=upd.predicted_ms,
                 drift_ms=upd.drift_ms,
                 event=upd.reason,
-                seek_threshold_ms=self.clock.seek_threshold_ms,
+                seek_threshold_ms=self.clock.tolerance_ms,
                 at_ms=now,
             ), "debug")
             log.debug("sample drift=%+dms event=%s", upd.drift_ms, upd.reason or "-")
-        if upd.changed:
+        if upd.changed and upd.reason != "adjust":
             log.info("%s at %.1fs (drift %+dms)", upd.reason, self.clock.position(now) / 1000, upd.drift_ms)
         if upd.changed or now - self._last_playback_sent_ms >= HEARTBEAT_MS:
             await self._send_playback(now)
@@ -211,9 +226,12 @@ class Engine:
         self._track_started_ms = now
         self.clock.duration_ms = snap.duration_ms
         self.clock.reset(snap.position_ms, snap.updated_at_ms, snap.playing, now)
-        await self._refresh_art(snap, now)
         # Lyrics arrive in step 2; until then every track reports not_found.
         self.lyrics = P.Lyrics(track_id=tid, status="not_found")
+        try:
+            await self._refresh_art(snap, now)
+        except Exception:  # never lose the track change over album art
+            log.exception("album art read failed")
         log.info("track: %s — %s — %s [%s]", self.track.title, artist, album, snap.source_app)
         await self._send_track_change(now)
 

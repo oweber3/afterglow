@@ -86,12 +86,12 @@
 <section>
   <h2>Timing debug</h2>
   <dl>
-    <dt>Reported position</dt><dd id="d-rep">–</dd>
+    <dt>Last report</dt><dd id="d-rep">–</dd>
     <dt>Report age</dt><dd id="d-age">–</dd>
-    <dt>Drift (reported − ours)</dt><dd id="d-drift">–</dd>
+    <dt>Outside report window</dt><dd id="d-drift">–</dd>
     <dt>Seek threshold</dt><dd id="d-thr">–</dd>
-    <dt>Max |drift| this track</dt><dd id="d-max">–</dd>
-    <dt>Samples this track</dt><dd id="d-n">–</dd>
+    <dt>Max outside, this track</dt><dd id="d-max">–</dd>
+    <dt>Reports this track</dt><dd id="d-n">–</dd>
   </dl>
   <div class="log" id="log"></div>
 </section>
@@ -165,7 +165,7 @@ ag.addEventListener("debug", (e) => {
   const row = document.createElement("div");
   row.className = d.event;
   const time = new Date(d.at_ms).toLocaleTimeString([], { hour12: false });
-  row.textContent = `${time}  drift ${String(d.drift_ms).padStart(6)} ms  age ${String(d.reported_age_ms).padStart(6)} ms  ${d.playing ? "▶" : "❚❚"} ${d.event}`;
+  row.textContent = `${time}  pos ${fmt(d.reported_pos_ms)}  outside ${String(d.drift_ms).padStart(5)} ms  age ${String(d.reported_age_ms).padStart(6)} ms  ${d.playing ? "▶" : "❚❚"} ${d.event}`;
   $("log").prepend(row);
   while ($("log").childElementCount > 200) $("log").lastChild.remove();
 });
