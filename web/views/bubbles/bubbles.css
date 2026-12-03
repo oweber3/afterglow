@@ -151,10 +151,15 @@ html, body {
 }
 .s0 .card { transform-origin: 0 100%; }
 .s1 .card { transform-origin: 100% 100%; }
-.card .map { position: relative; height: calc(var(--u) * 12.5 * var(--k)); }
+.card .map { position: relative; height: calc(var(--u) * 15 * var(--k)); }   /* ~62 % of the card */
 .card .mapclip {
   position: absolute; inset: 0; overflow: hidden; border-radius: var(--r) var(--r) 0 0;
-  background: #16181d;
+  background: #202a35;
+}
+/* a subtle inner top highlight and a hairline under the map, like an attachment */
+.card .mapclip::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 -1px 0 rgba(0,0,0,.35);
 }
 .card .mapc {
   position: absolute; left: -4%; top: -4%; width: 108%; height: 108%;

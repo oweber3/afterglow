@@ -575,7 +575,7 @@ function drawPlace(it, e, rd, pos, now) {
   let dx = 0, dy = 0;
   if (!rd && !STILL) {   // very slow drift of the map (wall clock: an idle effect)
     const t = now / 1000 + pc.phase;
-    dx = 1.6 * Math.sin(t / 9); dy = 1.1 * Math.sin(t / 13 + 1);
+    dx = 0.5 * Math.sin(t / 9); dy = 0.4 * Math.sin(t / 13 + 1);   // small: the pin sits on a feature
   }
   const mt = `translate3d(${dx.toFixed(2)}%,${dy.toFixed(2)}%,0) scale(${m.sc.toFixed(4)})`;
   const mo = m.op.toFixed(3);
@@ -627,7 +627,7 @@ function makePlaceCard(item, place) {
   name.textContent = place.display || place.name;
   const kind = document.createElement("div");
   kind.className = "pkind";
-  kind.textContent = P.KIND_LABEL[place.kind] || "Place";
+  kind.textContent = P.labelsOf(place).sub;
   info.append(name, kind);
   card.append(map, info);
   item.el.appendChild(card);
@@ -645,13 +645,13 @@ function layoutPlace(pc) {
   const key = w + "x" + h;
   if (key === pc.size) return;
   pc.size = key;
-  const k = Math.min(1.5, devicePixelRatio || 1);
+  const k = Math.min(2, devicePixelRatio || 1);
   const cw = Math.round(w * 1.08 * k), ch = Math.round(h * 1.08 * k);   // a little extra for the drift
   pc.canvas.width = cw; pc.canvas.height = ch;
-  if (!pc.spec) pc.spec = P.mapSpec(pc.data.name, pc.data.kind, w / h);
-  P.drawMap(pc.canvas, pc.spec, pc.color);
+  if (!pc.spec) pc.spec = P.mapSpec(pc.data.name, pc.data.kind, w / h, P.labelsOf(pc.data).short);
+  P.drawMap(pc.canvas, pc.spec, { w, h }, k, 0.04);
   const x = pc.spec.pin[0];
-  const y = Math.min(0.8, Math.max(0.64, pc.spec.pin[1]));   // low enough that the head stays on the map
+  const y = pc.spec.pin[1];   // mapSpec keeps it low enough that the head stays on the map
   for (const el of [pc.pin, pc.shadow, pc.ripple, pc.pulse]) { el.style.left = (x * 100).toFixed(2) + "%"; el.style.top = (y * 100).toFixed(2) + "%"; }
   pc.dropPx = y * h + pc.pin.offsetHeight * 0.3;   // from the top edge of the card
   pc.lastP = "";
