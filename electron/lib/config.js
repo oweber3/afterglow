@@ -22,20 +22,21 @@ const APP_DIR = 'Afterglow';
 // The installed app's per-user config.json: %APPDATA%\Afterglow\config.json
 // on Windows, ~/Library/Application Support/Afterglow/config.json on a Mac
 // (where Electron keeps the app's own data too: app.getPath('userData')).
-function userConfigPath(env = process.env, platform = process.platform) {
+// appDir: the folder's name; "Afterglow Dev" for the dev build (lib/channel.js).
+function userConfigPath(env = process.env, platform = process.platform, appDir = APP_DIR) {
   if (platform === 'darwin') {
     const home = env.HOME || os.homedir();
-    return nodePath.join(home, 'Library', 'Application Support', APP_DIR, 'config.json');
+    return nodePath.join(home, 'Library', 'Application Support', appDir, 'config.json');
   }
   const base = env.APPDATA || nodePath.join(os.homedir(), 'AppData', 'Roaming');
-  return nodePath.join(base, APP_DIR, 'config.json');
+  return nodePath.join(base, appDir, 'config.json');
 }
 
 // config.json to use: AFTERGLOW_CONFIG, else the per-user file when packaged,
 // else <root>/config.json (development, exactly as before).
-function configPathFor({ root, packaged = false, env = process.env, platform = process.platform }) {
+function configPathFor({ root, packaged = false, env = process.env, platform = process.platform, appDir = APP_DIR }) {
   if (env[CONFIG_ENV]) return nodePath.resolve(env[CONFIG_ENV]);
-  if (packaged) return userConfigPath(env, platform);
+  if (packaged) return userConfigPath(env, platform, appDir);
   return nodePath.join(root, 'config.json');
 }
 
@@ -71,7 +72,8 @@ function parseConfigText(text) {
 
 // Port to use: AFTERGLOW_PORT / --port, else config.json's port (real backend
 // only; the mock ignores config.json), else 8765.
-function resolvePort({ envPort, argPort, mock, configPath }) {
+// defaultPort: 8765, or the dev build's own (lib/channel.js), so both can run at once.
+function resolvePort({ envPort, argPort, mock, configPath, defaultPort = 8765 }) {
   const explicit = parsePort(argPort) ?? parsePort(envPort);
   if (explicit) return explicit;
   if (!mock && configPath) {
@@ -82,7 +84,7 @@ function resolvePort({ envPort, argPort, mock, configPath }) {
       // missing or unreadable: the backend will create it with the default
     }
   }
-  return 8765;
+  return defaultPort;
 }
 
 function setAllEnabled(data, value) {

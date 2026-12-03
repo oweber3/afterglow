@@ -1,0 +1,67 @@
+// Afterglow Dev: the build of the develop branch that installs next to the normal
+// app (its own name, install folder, settings and port; see electron/lib/channel.js)
+// and updates itself from the "dev-build" prerelease on GitHub, which
+// .github/workflows/dev-build.yml replaces on every push to develop.
+//
+//   node packaging/dev-config.mjs config <out.json>        electron-builder config for it
+//   node packaging/dev-config.mjs version <vX.Y.Z> <run>   its version: X.Y.(Z+1)-dev.<run>
+//
+// build.ps1 -Channel dev runs the first; the workflow the second.
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const DEV_TAG = "dev-build";
+export const DEV_URL = `https://github.com/oweber3/afterglow/releases/download/${DEV_TAG}`;
+export const DEV_SETUP = "Afterglow-Dev-Setup.exe";
+
+// The normal build config (electron/package.json "build") turned into Afterglow Dev's.
+// Every name that Windows or Electron uses to tell apps apart changes: appId (the
+// installer's identity), the package name (the install folder), productName (the
+// app's data folder, single-instance lock, startup entry, shortcuts).
+export function devBuildConfig(build) {
+  const c = structuredClone(build);
+  c.appId = `${build.appId}.dev`;
+  c.productName = "Afterglow Dev";
+  c.extraMetadata = { ...(build.extraMetadata || {}), name: "afterglow-dev", productName: "Afterglow Dev", afterglowChannel: "dev" };
+  c.win = { ...build.win, executableName: "AfterglowDev", publish: [{ provider: "generic", url: DEV_URL }] };
+  c.nsis = {
+    ...build.nsis,
+    shortcutName: "Afterglow Dev",
+    uninstallDisplayName: "Afterglow Dev",
+    artifactName: DEV_SETUP.replace(".exe", ".${ext}"),
+  };
+  delete c.mac;
+  delete c.dmg;
+  return c;
+}
+
+// The dev build's version: just above the latest release, then the run number, so
+// each build is newer than the one before (and than the release it starts from).
+export function devVersion(latestTag, run) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(latestTag || "").trim());
+  const n = Number(run);
+  if (!m || !Number.isInteger(n) || n < 1) return null;
+  return `${m[1]}.${m[2]}.${Number(m[3]) + 1}-dev.${n}`;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const [cmd, a, b] = process.argv.slice(2);
+  if (cmd === "config" && a) {
+    const electron = join(dirname(fileURLToPath(import.meta.url)), "..", "electron");
+    const pkg = JSON.parse(readFileSync(join(electron, "package.json"), "utf8"));
+    writeFileSync(a, JSON.stringify(devBuildConfig(pkg.build), null, 2));
+    console.log(`Afterglow Dev config: ${a}`);
+  } else if (cmd === "version" && a && b) {
+    const v = devVersion(a, b);
+    if (!v) {
+      console.error(`not a release tag and run number: ${a} ${b}`);
+      process.exit(2);
+    }
+    console.log(v);
+  } else {
+    console.error("usage: node packaging/dev-config.mjs config <out.json> | version <vX.Y.Z> <run>");
+    process.exit(2);
+  }
+}
