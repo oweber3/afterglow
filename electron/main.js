@@ -22,8 +22,10 @@ const appstate = require('./lib/appstate');
 const { screensForHome } = require('./lib/homebridge');
 const displaysApi = require('./displays');
 const overlay = require('./overlay');
+const audioCapture = require('./audio');
 const { SettingsWindow } = require('./settings');
 const { HomeWindow } = require('./home');
+const audioHelper = require('./lib/audiohelper');
 
 const ROOT = path.resolve(__dirname, '..');
 const IS_MAC = process.platform === 'darwin';
@@ -70,6 +72,7 @@ let notice = null; // home window note: null | 'no-screens'
 let introOpen = false; // "How it works" open in this run's home window
 let failedHotkeys = [];
 let lastMonitorsMsg = null;
+let audioHelperRun = null; // macOS development copy: the separate capture app (lib/audiohelper.js)
 
 if (!app.requestSingleInstanceLock()) {
   log('already running');
@@ -223,6 +226,7 @@ async function start() {
   });
   feed.start();
   overlay.start();
+  if (IS_MAC && !MOCK) startAudioCapture();
 
   const quitAfter = Number(process.env.AFTERGLOW_QUIT_AFTER_MS);
   if (quitAfter > 0) setTimeout(() => app.quit(), quitAfter); // for smoke tests
@@ -516,6 +520,17 @@ function buildMacMenu() {
   ]);
 }
 
+// macOS: the backend can't capture system audio itself; the app does and sends
+// it in (audio/, lib/audiofeed.js). Windows captures in the backend. A
+// development copy started from a terminal runs the capture as a separate app
+// so macOS can allow it (lib/audiohelper.js explains).
+function startAudioCapture() {
+  const url = `ws://127.0.0.1:${PORT}/audio-in`;
+  const mode = audioHelper.captureMode({ platform: process.platform, packaged: app.isPackaged, ppid: process.ppid, env: process.env });
+  if (mode === 'helper') audioHelperRun = audioHelper.startHelper({ url, log });
+  else if (mode === 'in-process') audioCapture.start({ url, log });
+}
+
 // -- shutdown --------------------------------------------------------------------
 
 async function shutdown() {
@@ -524,6 +539,8 @@ async function shutdown() {
   if (settings) settings.stop();
   if (home) home.stop();
   if (feed) feed.stop();
+  audioCapture.stop();
+  if (audioHelperRun) audioHelperRun.stop();
   overlay.stop();
   if (windows) windows.closeAll();
   if (tray && !tray.isDestroyed()) tray.destroy();
