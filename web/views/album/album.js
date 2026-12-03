@@ -2,9 +2,12 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { spring, breath, smoothStep } from "./motion.js";
 import { splitTitle } from "./title.js";
-import { chooseArt, coverGeometry, normMode, ASPECT } from "./motionart.js";
+import { chooseArt, coverGeometry, cropPosition, normMode, ASPECT } from "./motionart.js";
 import { frameGate } from "../../shared/framecap.js";
-import { expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM } from "./expand.js";
+import {
+  expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM,
+  dragPan, canPan, easePan, albumKey, readPans, rememberPan, PAN_CLICK_PX, PAN_RESET_MS,
+} from "./expand.js";
 import { createArtSwap } from "./artswap.js";
 import { createSeekDrag } from "./seekdrag.js";
 import { hasLyricText } from "../../shared/timing.js";
@@ -130,11 +133,13 @@ function showTrack(t) {
       setBigText(t);
     }
     updateLyrics(true);
+    loadPan();
   } else {
     // same song, details corrected: update in place, nothing restarts
     if (!els.info.classList.contains("swap")) setText(t);
     applyColors(t);
     setArt(t.art_url || null);
+    loadPan();
   }
   syncMotion();
 }
@@ -421,10 +426,75 @@ const MODE_KEY = "afterglow.album.cover." + monitorKey();
 let coverMode = normMode(store.get(MODE_KEY));
 modeTarget = modeP = coverMode === "fill" ? 1 : 0;
 
+// ---- Fill: drag the artwork to choose the crop ----
+// In Fill the artwork is cropped; dragging it (pointer down on the artwork, move
+// more than PAN_CLICK_PX) moves which part shows, 1:1 with the pointer, never past
+// its edges. Double-click goes back to the default crop. The position (fractions,
+// see expand.js) is remembered per album and per screen; null = the default crop.
+// It feeds coverGeometry for both layers, so Fit, Fill, the switch between them
+// and the open/close motion all land on the chosen crop.
+const PAN_KEY = "afterglow.album.pan." + monitorKey();
+const CLICK_WAIT_MS = 300;   // a click in Fill waits this long for a second one (double-click)
+let panPos = null;           // { x, y } chosen for the album showing, or null (default)
+let panKey = null;           // albumKey of the album showing
+let panAnim = null;          // { from, to, at } double-click reset in progress
+let panDrag = null;          // { id, x0, y0, start, g, moved }
+let suppressClick = false;   // the click that ends a drag
+let clickTimer = 0;
+let pressAt = null;           // where the last press on the expanded view began
+const curPan = () => panPos || cropPosition(innerWidth, innerHeight);
+// the layer the eye is on: the video once it shows, else the still cover
+const panGeom = () => (mv && mv.shown && !fading && gVid ? gVid : gStill);
+const panning = () => overlayOn && expTarget === 1 && coverMode === "fill" && canPan(panGeom(), innerWidth, innerHeight);
+function markPannable() {
+  expandEl.classList.toggle("pannable", canPan(panGeom(), innerWidth, innerHeight));
+}
+// new offsets for the layers (sizes do not change, so no layout)
+function applyPan() {
+  const W = innerWidth, H = innerHeight, pos = curPan();
+  if (gStill) gStill = coverGeometry(ASPECT.still, W, H, pos);
+  if (gVid && mv) gVid = coverGeometry(mvAspect(mv), W, H, pos);
+}
+function savePan() {
+  if (!panKey) return;
+  store.set(PAN_KEY, JSON.stringify(rememberPan(readPans(store.get(PAN_KEY)), panKey, panPos)));
+}
+function loadPan() {
+  const k = albumKey(ag.track);
+  if (k === panKey) return;
+  panKey = k;
+  panAnim = null;
+  endPanDrag(false);
+  const p = k ? readPans(store.get(PAN_KEY))[k] : null;
+  panPos = p ? { x: p[0], y: p[1] } : null;
+  applyPan();
+}
+function resetPan() {
+  panAnim = null;
+  if (panPos && !still && !reduced) panAnim = { from: { ...panPos }, to: cropPosition(innerWidth, innerHeight), at: animNow };
+  else { panPos = null; applyPan(); }
+  // the default crop needs no entry: forget the album
+  if (panKey) store.set(PAN_KEY, JSON.stringify(rememberPan(readPans(store.get(PAN_KEY)), panKey, null)));
+}
+function panFrame(now) {
+  if (!panAnim) return;
+  const t = (now - panAnim.at) / PAN_RESET_MS;
+  panPos = easePan(panAnim.from, panAnim.to, t);
+  if (t >= 1) { panPos = null; panAnim = null; }
+  applyPan();
+}
+function endPanDrag(commit) {
+  if (!panDrag) return;
+  const d = panDrag;
+  panDrag = null;
+  expandEl.classList.remove("panning");
+  if (d.moved && commit) savePan();
+}
+
 let gStill = null;   // coverGeometry for the still cover (square)
 let gVid = null;     // and for the motion video, when there is one
 function layoutLayer(el, aspect) {
-  const g = coverGeometry(aspect, innerWidth, innerHeight);
+  const g = coverGeometry(aspect, innerWidth, innerHeight, curPan());
   el.style.width = `${g.w.toFixed(1)}px`;
   el.style.height = `${g.h.toFixed(1)}px`;
   el.style.marginLeft = `${(-g.w / 2).toFixed(1)}px`;
@@ -451,6 +521,7 @@ function layoutExpanded() {
   const fitSide = gStill.w * gStill.fitScale;
   layoutBox(shadowBig, fitSide, gStill.w / fitSide);
   if (mv) gVid = layoutLayer(bigMotion, mvAspect(mv));
+  markPannable();
 }
 const mvAspect = (m) => (m.video.videoWidth && m.video.videoHeight ? m.video.videoWidth / m.video.videoHeight : m.aspect);
 // in Fit the video box contains the still box (else the still fades out under it)
@@ -521,6 +592,8 @@ function openOverlay() {
 function closeOverlay() {
   overlayOn = false;
   expP = 0; expV = 0;
+  if (panAnim) { panAnim = null; panPos = null; applyPan(); }   // a reset still moving lands now
+  endPanDrag(true);
   moveControls(false);
   expandEl.classList.remove("open");
   body.classList.remove("cover-out");
@@ -534,6 +607,7 @@ function closeOverlay() {
 function setExpanded(on) {
   if (on && !ag.track) return false;
   const v = on ? 1 : 0;
+  clearTimeout(clickTimer);
   if (v === expTarget) return false;
   expTarget = v;
   if (on) {
@@ -579,6 +653,7 @@ function expandFrame(dt) {
   }
   if (expTarget === 0 && expP <= 0) { closeOverlay(); return; }
   motionArtFrame(now);
+  panFrame(now);
   if (!coverRect || !gStill) return;
   const W = innerWidth, H = innerHeight;
   const look = expandLook({
@@ -772,8 +847,48 @@ addEventListener("resize", () => {
   if (overlayOn) layoutExpanded();
   if (mv || expTarget === 1) syncMotion();
 });
+expandEl.addEventListener("pointerdown", (e) => {
+  suppressClick = false;
+  pressAt = { x: e.clientX, y: e.clientY };
+  if (e.button !== 0 || panDrag || e.target.closest("#modeBtn, #bigCtl") || !panning()) return;
+  panAnim = null;   // grabbing it mid-reset keeps it where it is
+  panDrag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, start: curPan(), g: panGeom(), moved: false };
+  try { expandEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+});
+expandEl.addEventListener("pointermove", (e) => {
+  const d = panDrag;
+  if (!d || d.id !== e.pointerId) return;
+  const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+  if (!d.moved) {
+    if (Math.hypot(dx, dy) <= PAN_CLICK_PX) return;
+    d.moved = true;
+    expandEl.classList.add("panning");
+  }
+  panPos = dragPan(d.start, dx, dy, d.g, innerWidth, innerHeight);
+  applyPan();
+});
+expandEl.addEventListener("pointerup", (e) => {
+  if (!panDrag || panDrag.id !== e.pointerId) return;
+  if (panDrag.moved) suppressClick = true;
+  endPanDrag(true);
+});
+expandEl.addEventListener("pointercancel", () => endPanDrag(true));
+expandEl.addEventListener("lostpointercapture", () => endPanDrag(true));
+expandEl.addEventListener("dragstart", (e) => e.preventDefault());
 expandEl.addEventListener("click", (e) => {
   if (e.target.closest("#modeBtn, #bigCtl")) return;
+  // the end of a drag (in Fill, or a press that wandered off in Fit), not a click
+  const wandered = pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > PAN_CLICK_PX;
+  pressAt = null;
+  if (suppressClick || wandered) { suppressClick = false; return; }
+  // In Fill a double-click resets the crop, so a single click waits a moment to
+  // see whether a second one follows before it collapses the cover.
+  if (panning()) {
+    if (e.detail >= 2) { clearTimeout(clickTimer); resetPan(); return; }
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => { if (expTarget === 1) setExpanded(false); }, CLICK_WAIT_MS);
+    return;
+  }
   toggleExpanded();
 });
 renderModeBtn();
