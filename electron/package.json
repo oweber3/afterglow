@@ -59,6 +59,9 @@
       "icon": "build/icon.ico",
       "executableName": "Afterglow"
     },
+    "mac": {
+      "icon": "build/icon.png"
+    },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
@@ -67,6 +70,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Afterglow",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
       "uninstallDisplayName": "Afterglow",
       "artifactName": "Afterglow-Setup-${version}.${ext}",
       "include": "build/installer.nsh",

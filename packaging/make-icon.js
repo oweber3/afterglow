@@ -5,6 +5,9 @@
 // 256 is PNG, the rest classic BMP entries (what every Windows tool, NSIS
 // included, reads).
 //
+// Also writes icon.png (1024 px) next to it: the source electron-builder makes
+// the macOS app icon from, for when there is a Mac build.
+//
 //   node packaging/make-icon.js [out.ico]
 
 const fs = require('node:fs');
@@ -96,7 +99,9 @@ if (require.main === module) {
   const out = path.resolve(process.argv[2] || path.join(__dirname, '..', 'electron', 'build', 'icon.ico'));
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, buildIco());
-  console.log(`icon written: ${out}`);
+  const png = path.join(path.dirname(out), 'icon.png');
+  fs.writeFileSync(png, encodePng(iconRgba(1024), 1024));
+  console.log(`icons written: ${out}, ${png}`);
 }
 
 module.exports = { buildIco, iconRgba, encodePng, SIZES };

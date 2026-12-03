@@ -27,3 +27,4 @@ dist/
 packaging/out/
 packaging/.venv-build/
 electron/build/icon.ico
+electron/build/icon.png

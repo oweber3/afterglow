@@ -104,3 +104,11 @@ test('SVG: valid shape, background optional', () => {
   assert.ok((svg.match(/<path /g) || []).length > 100);
   assert.doesNotMatch(logoSvg({ background: false }), /<rect/);
 });
+
+test('the packaged app, installer, uninstaller and Mac build all use the generated icons', () => {
+  const build = require('../package.json').build;
+  assert.equal(build.win.icon, 'build/icon.ico');
+  assert.equal(build.nsis.installerIcon, 'build/icon.ico');
+  assert.equal(build.nsis.uninstallerIcon, 'build/icon.ico');
+  assert.equal(build.mac.icon, 'build/icon.png');
+});

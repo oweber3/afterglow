@@ -9,13 +9,13 @@ One command builds `packaging\out\Afterglow-Setup-<version>.exe` (the version is
 
 Run it directly in a PowerShell window. In Windows PowerShell 5.1, redirecting its output (`*>&1`, `2>&1`, `| Out-File`) makes the tools' normal progress messages on stderr stop the build; to capture a log, use `Start-Process powershell -ArgumentList "-File packaging\build.ps1" -RedirectStandardOutput build.log -RedirectStandardError build.err -Wait -NoNewWindow` instead.
 
-Needs Python 3.12 (`py -3.12`), Node 24, no admin rights and no code-signing certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, NSIS); later builds take about a minute. Everything it writes is git-ignored: `packaging\out\`, `packaging\.venv-build\` and `electron\build\icon.ico`.
+Needs Python 3.12 (`py -3.12`), Node 24, no admin rights and no code-signing certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, NSIS); later builds take about a minute. Everything it writes is git-ignored: `packaging\out\`, `packaging\.venv-build\`, `electron\build\icon.ico` and `electron\build\icon.png`.
 
 ## What it does
 
 1. **Python build environment** `packaging\.venv-build` with the exact versions in `requirements-build.txt` (the backend's packages plus PyInstaller). Change a version there, rebuild and test to update.
 2. **Web files**: a copy of `web\` holding only the files tracked by git (so nothing local or private ends up in the installer).
-3. **Icon**: `make-icon.js` draws `electron\build\icon.ico` from the logo in `electron\lib\logo.js` (an arc of light on a dark rounded square).
+3. **Icon**: `make-icon.js` draws `electron\build\icon.ico` from the logo in `electron\lib\logo.js` (an arc of light on a dark rounded square), on every build, `-SkipBackend` included. It is the icon of `Afterglow.exe`, the installer, the uninstaller, the Start menu and desktop shortcuts and the backend. It also writes `electron\build\icon.png` (1024 px), the source for a future macOS app icon.
 4. **Backend**: PyInstaller freezes `electron\backend_guard.py` with the `afterglow` package, its libraries and the web files into `packaging\out\backend\afterglow-backend\` (one folder, starts faster than one file); recipe in `afterglow-backend.spec`. A quick `--help` run checks that it starts.
 5. **App and installer**: electron-builder (settings in the `build` section of `electron\package.json`) packages the Electron app with the frozen backend in `resources\backend\` and writes the NSIS installer. `electron\build\installer.nsh` removes the "Launch at Windows startup" entry on uninstall.
 
