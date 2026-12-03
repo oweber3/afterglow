@@ -3,6 +3,7 @@ import { AfterglowClient } from "../../shared/client.js";
 import { wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate } from "../../shared/framecap.js";
 import { textScale, accentFor } from "../../shared/prefs.js";
+import { mountControlBar } from "../../shared/controlbar.js";
 import {
   clamp01,
   DROP_MS,
@@ -31,6 +32,7 @@ import {
 autoHideCursor();
 
 const ag = new AfterglowClient();
+mountControlBar(ag);
 
 const params = new URLSearchParams(location.search);
 const STILL = params.has("still") && params.get("still") !== "0";

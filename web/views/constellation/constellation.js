@@ -5,6 +5,7 @@ import { currentLine, currentWord, hasLyricText } from "../../shared/timing.js";
 import { spring, bloom } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
 import { textScale, accentFor } from "../../shared/prefs.js";
+import { mountControlBar } from "../../shared/controlbar.js";
 
 autoHideCursor();
 
@@ -19,6 +20,7 @@ const reducedMotion = () =>
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
 const ag = new AfterglowClient();
+mountControlBar(ag);
 
 let W = 1, H = 1, VMIN = 1, dpr = 1;
 function resize() {

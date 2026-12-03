@@ -10,6 +10,7 @@ import * as P from "./placecard.js";
 import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES } from "./options.js";
 import { textScale, accentFor, placeCardOn } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT } from "../../shared/fonts.js";
+import { mountControlBar } from "../../shared/controlbar.js";
 
 autoHideCursor();
 
@@ -25,6 +26,7 @@ const caption = $("caption");
 const toast = $("toast");
 
 const ag = new AfterglowClient();
+mountControlBar(ag);
 
 // ---- motion settings -----------------------------------------------------------
 const qs = new URLSearchParams(location.search);
