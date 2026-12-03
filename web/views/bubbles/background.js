@@ -1,0 +1,128 @@
+// Album-art background for the bubbles view: the cover, enlarged, heavily blurred and
+// darkened, drifting and zooming slowly, breathing with the audio level.
+// The blur is done once per track on a small canvas (upscaled by CSS, which smooths it
+// further); each frame only transform and opacity change.
+const CROSS_MS = 600;
+const STILL_PHASE = 15000;
+
+export function createBackground(root, { still = false } = {}) {
+  const drift = document.createElement("div");
+  drift.className = "bg-drift";
+  const dim = document.createElement("div");
+  dim.className = "bg-dim";
+  root.append(drift, dim);
+
+  let key = null;          // what the newest layer shows
+  let layers = [];         // [{el, born}] oldest first; born = null while loading
+  let phase = still ? STILL_PHASE : 0, speed = 0, level = 0, lum = 0.4;
+  let lastTf = "", lastDim = "";
+
+  function paint(canvas, track, img) {
+    const ctx = canvas.getContext("2d");
+    const cw = canvas.width, ch = canvas.height;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, cw, ch);
+    const r = Math.min(cw, ch) * 0.075;
+    ctx.filter = `blur(${r.toFixed(1)}px)`;
+    if (img) {
+      const s = Math.max(cw / img.naturalWidth, ch / img.naturalHeight) * 1.3;
+      const w = img.naturalWidth * s, h = img.naturalHeight * s;
+      ctx.drawImage(img, (cw - w) / 2, (ch - h) / 2, w, h);
+    } else {
+      const p = (track && track.palette && track.palette.length ? track.palette : [track && track.color || "#333"]);
+      const g = ctx.createLinearGradient(0, 0, cw, ch);
+      g.addColorStop(0, p[0]);
+      g.addColorStop(1, p[1] || p[0]);
+      ctx.fillStyle = g;
+      ctx.fillRect(-r * 2, -r * 2, cw + r * 4, ch + r * 4);
+      if (p[2]) {
+        const rg = ctx.createRadialGradient(cw * 0.7, ch * 0.3, 0, cw * 0.7, ch * 0.3, Math.max(cw, ch) * 0.6);
+        rg.addColorStop(0, p[2] + "99");
+        rg.addColorStop(1, p[2] + "00");
+        ctx.fillStyle = rg;
+        ctx.fillRect(0, 0, cw, ch);
+      }
+    }
+    ctx.filter = "none";
+    // how bright the result is (0..1): bright covers get darkened more
+    try {
+      const d = ctx.getImageData(0, 0, cw, ch).data;
+      let sum = 0, n = 0;
+      for (let i = 0; i < d.length; i += 16) { sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; n++; }
+      return sum / n / 255;
+    } catch { return 0.5; }
+  }
+
+  function addLayer(track) {
+    const canvas = document.createElement("canvas");
+    const W = innerWidth || 1, H = innerHeight || 1;
+    const base = 180;
+    canvas.width = W >= H ? base : Math.round((base * W) / H);
+    canvas.height = W >= H ? Math.round((base * H) / W) : base;
+    canvas.className = "bg-layer";
+    canvas.style.opacity = "0";
+    const layer = { el: canvas, born: null, lum: 0.4 };
+    layers.push(layer);
+    drift.appendChild(canvas);
+    const ready = (lum) => { layer.lum = lum; if (layers.includes(layer)) layer.born = performance.now(); };
+    const url = track && track.art_url;
+    if (url) {
+      const img = new Image();
+      img.onload = () => ready(paint(canvas, track, img));
+      img.onerror = () => ready(paint(canvas, track, null));
+      img.src = url;
+    } else {
+      ready(paint(canvas, track, null));
+    }
+  }
+
+  return {
+    frame(now, dt, track, { playing, reduced, level: lvl, beatAgo }) {
+      const k = track ? track.id + "|" + (track.art_url || (track.palette || []).join()) : "";
+      if (k !== key) {
+        key = k;
+        if (track) addLayer(track);
+        else layers.push({ el: null, born: now });   // fade everything out to black
+      }
+      // cross-fade: the newest ready layer fades in over the older ones (wall clock)
+      let newest = -1;
+      for (let i = layers.length - 1; i >= 0; i--) if (layers[i].born != null) { newest = i; break; }
+      if (newest >= 0) {
+        const L = layers[newest];
+        const a = still ? 1 : Math.min(1, (now - L.born) / CROSS_MS);
+        if (L.el) L.el.style.opacity = a.toFixed(3);
+        else for (let i = 0; i < newest; i++) if (layers[i].el) layers[i].el.style.opacity = (1 - a).toFixed(3);
+        if (a >= 1) {   // fully covered: drop the older ones
+          for (let i = 0; i < newest; i++) if (layers[i].el) layers[i].el.remove();
+          layers = layers.slice(newest);
+          if (!layers[0].el) layers = [];
+        }
+      }
+
+      // drift and zoom on a long loop; eases to a stop when paused
+      if (!still && !reduced) {
+        speed += ((playing ? 1 : 0) - speed) * Math.min(1, dt / 700);
+        phase += dt * speed;
+      }
+      const T = 2 * Math.PI;
+      const x = 2.4 * Math.sin((T * phase) / 47000);
+      const y = 1.8 * Math.sin((T * phase) / 61000 + 1.3);
+      const z = 1.045 + 0.035 * Math.sin((T * phase) / 53000 + 0.7);
+      const tf = `translate3d(${x.toFixed(3)}%,${y.toFixed(3)}%,0) scale(${z.toFixed(4)})`;
+      if (tf !== lastTf) { drift.style.transform = tf; lastTf = tf; }
+
+      // breathing: brighter with the smoothed level, a small lift on each beat
+      // base darkening: ~50 %, more for bright covers so white text keeps its contrast
+      const top = newest >= 0 && layers[newest] ? layers[newest].lum ?? 0.4 : 0.4;
+      lum += (top - lum) * Math.min(1, dt / 300);
+      let d = 0.42 + 0.34 * lum;
+      if (!still && !reduced) {
+        level += ((lvl || 0) - level) * Math.min(1, dt / 250);
+        const beat = beatAgo < 1500 ? Math.exp(-beatAgo / 300) : 0;
+        d -= 0.09 * level + 0.05 * beat;
+      }
+      const ds = d.toFixed(3);
+      if (ds !== lastDim) { dim.style.opacity = ds; lastDim = ds; }
+    },
+  };
+}

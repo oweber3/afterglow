@@ -1,13 +1,20 @@
+/* Nunito (SIL Open Font License, fonts/OFL.txt): rounded sans for the clock */
+@font-face { font-family: "Afterglow Rounded"; font-weight: 900; font-display: block; src: url("fonts/nunito-latin-900-normal.woff2") format("woff2"); }
+@font-face { font-family: "Afterglow Rounded"; font-weight: 600; font-display: block; src: url("fonts/nunito-latin-600-normal.woff2") format("woff2"); }
 :root {
   --u: 1vmin;
+  --clock: calc(var(--u) * 13);
   --gray: #2c2c2e;
   --blue: #0a84ff;
   --col: 44vw;   /* landscape column, centred */
   --bw: 80%;
   --k: 1;
+  --head-h: calc(var(--u) * 21);   /* same for every header option, so the thread never moves */
+  --anchor: 72%;   /* bottom edge of the newest bubble, from the top of the screen */
   color-scheme: dark;
 }
-@media (orientation: portrait) { :root { --k: 1.3; --col: 84vw; --bw: 78%; } }
+@media (orientation: portrait) { :root { --k: 1.3; --col: 84vw; --bw: 78%; --anchor: 78%;
+  --clock: calc(var(--u) * 16); --head-h: calc(var(--u) * 24); } }
 * { box-sizing: border-box; }
 html, body {
   margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff;
@@ -18,13 +25,66 @@ html, body {
 /* chat header */
 .head {
   position: absolute; left: 0; right: 0; top: 0;
-  height: calc(var(--u) * 17);
-  display: flex; align-items: center; justify-content: center; gap: calc(var(--u) * 2.4);
-  padding-top: calc(var(--u) * 1.5);
+  height: var(--head-h);
   background: linear-gradient(#000 70%, transparent);
-  z-index: 5; transition: opacity .5s;
+  z-index: 5;
 }
-.head.hidden { opacity: 0; }
+.bg-art .head { background: linear-gradient(rgba(0,0,0,.45) 55%, transparent); }
+.hpart {
+  position: absolute; inset: 0; padding-top: calc(var(--u) * 1.5);
+  display: flex; align-items: center; justify-content: center; gap: calc(var(--u) * 2.4);
+  opacity: 0; transition: opacity .25s ease; pointer-events: none;
+}
+.hpart.on { opacity: 1; }
+.hclock {
+  flex-direction: column; gap: 0; justify-content: flex-start; padding-top: calc(var(--u) * 2.4);
+  font-family: "Afterglow Rounded", "Segoe UI Variable Display", system-ui, sans-serif;
+  --frost: color-mix(in srgb, var(--tc, #fff) 22%, #fff);
+}
+.cdate {
+  font-size: calc(var(--u) * 2.6); font-weight: 600; line-height: 1.2; letter-spacing: .01em;
+  color: var(--frost); opacity: .9;
+  text-shadow: 0 0 calc(var(--u) * 1.5) rgba(0,0,0,.45);
+}
+.ctime {
+  font-size: var(--clock); font-weight: 900; line-height: .92; letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1;
+  color: var(--frost); opacity: .78;
+  text-shadow: 0 0 calc(var(--u) * 3) rgba(0,0,0,.4), 0 0 calc(var(--u) * 5) color-mix(in srgb, var(--tc, #fff) 30%, transparent);
+}
+.csong {
+  margin-top: calc(var(--u) * .9); max-width: 80vw; font-size: calc(var(--u) * 2.1); color: #aeaeb2; line-height: 1.2;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .25s ease;
+}
+.csong.on { opacity: 1; }
+.reduced .hpart, .reduced .csong { transition-duration: .12s; }
+
+/* album-art background (bg=art) */
+.bg { position: absolute; inset: 0; overflow: hidden; display: none; background: #000; }
+.bg-art .bg { display: block; }
+.bg-drift { position: absolute; inset: -12%; will-change: transform; }
+.bg-layer { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bg-dim { position: absolute; inset: 0; background: #000; opacity: .5; will-change: opacity; }
+
+/* header / background pills: appear with the mouse, fade with the cursor */
+.ui {
+  position: absolute; top: calc(var(--u) * 2); right: calc(var(--u) * 2); z-index: 8;
+  display: flex; gap: calc(var(--u) * 1); transition: opacity .3s ease;
+}
+body.ui-idle .ui { opacity: 0; pointer-events: none; }
+.pill {
+  display: inline-flex; align-items: center; gap: calc(var(--u) * .8);
+  height: calc(var(--u) * 4.2); padding: 0 calc(var(--u) * 1.8);
+  border: 0; border-radius: 999px; cursor: pointer;
+  background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 .15vmin rgba(255,255,255,.12);
+  color: rgba(255,255,255,.85); font: 500 calc(var(--u) * 1.8) "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  letter-spacing: .02em; transition: background .2s ease, transform .15s ease;
+}
+.pill i { font-style: normal; opacity: .7; }
+.pill:hover { background: rgba(255,255,255,.17); color: #fff; }
+.pill:active { transform: scale(.94); }
+.pill:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .avatar {
   width: calc(var(--u) * 9); height: calc(var(--u) * 9); border-radius: 50%;
   background: #333 center / cover no-repeat; flex: none;
@@ -37,7 +97,7 @@ html, body {
 .chat {
   position: absolute; left: 50%; transform: translateX(-50%);
   width: var(--col);
-  top: calc(var(--u) * 17); bottom: calc(var(--u) * 6);
+  top: var(--head-h); bottom: calc(100% - var(--anchor));
 }
 .stack { position: absolute; inset: 0; }
 
@@ -56,9 +116,22 @@ html, body {
   border-radius: calc(var(--u) * 3.6 * var(--k));
   font-size: calc(var(--u) * 4.4 * var(--k)); line-height: 1.22; font-weight: 500;
   overflow-wrap: anywhere; text-wrap: pretty;
+  position: relative; isolation: isolate;
 }
 .s0 .bubble { background: var(--gray); border-bottom-left-radius: calc(var(--u) * 0.8); }
 .s1 .bubble { background: var(--blue); border-bottom-right-radius: calc(var(--u) * 0.8); }
+.bg-art .s0 .bubble { background: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
+/* sung-emphasis highlight (behind the text) and ripple rings: driven by bubbles.js */
+.bubble .hl, .bubble .ring {
+  position: absolute; pointer-events: none; border-radius: inherit; opacity: 0;
+}
+.bubble .hl { inset: 0; z-index: -1; background: rgba(255,255,255,1); }
+.bubble .ring {
+  --rc: #fff;
+  inset: calc(var(--u) * -0.4); border: calc(var(--u) * 0.4) solid var(--rc);
+  box-shadow: 0 0 calc(var(--u) * 1.2) var(--rc), inset 0 0 calc(var(--u) * .5) var(--rc);
+  will-change: transform, opacity;
+}
 .w { display: inline-block; opacity: 0; transform-origin: 50% 100%; }
 
 /* typing dots */
