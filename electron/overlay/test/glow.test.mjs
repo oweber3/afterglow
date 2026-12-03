@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULTS, DEFAULT_PALETTE, GlowModel, Crossfade, smoothLevel, springAt, springStep, paletteOf, easeInOut,
+  perimeterPoint, edgeHeads, normStyle, Ramp,
 } from "../renderer/glow.mjs";
 
 const PAL_A = ["#ff0000", "#00ff00", "#0000ff"];
@@ -19,7 +20,8 @@ function run(m, t0, t1, onFrame = () => {}, frameMs = 16) {
   return out;
 }
 
-function playingModel(now = 0, opts) {
+// The original tests describe the pulse style; orbit tests pass { style: "orbit" }.
+function playingModel(now = 0, opts = { style: "pulse" }) {
   const m = new GlowModel(opts);
   m.setConnected(true, now);
   m.setTrack(track("t1"), now);
@@ -314,4 +316,192 @@ test("feed lost or track gone counts as paused: fade after 5 s", () => {
   n.setTrack(null, 1000);
   assert.equal(run(n, 1000, 5900).visibility, 1);
   assert.equal(run(n, 5916, 8000).visibility, 0);
+});
+
+// -- orbit style: perimeter geometry --------------------------------------------------------------
+const LAND = [2560, 1440];
+const PORT = [1080, 1920];
+
+function near(a, b) {
+  assert.equal(a.edge, b.edge);
+  assert.ok(Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6, `${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+}
+
+test("perimeterPoint: corners and edges, landscape and portrait, clockwise from top-left", () => {
+  const [w, h] = LAND; // perimeter 8000
+  near(perimeterPoint(0, w, h), { edge: "t", x: 0, y: 0 });
+  near(perimeterPoint(1280 / 8000, w, h), { edge: "t", x: 1280, y: 0 });
+  near(perimeterPoint(2560 / 8000, w, h), { edge: "r", x: 2560, y: 0 });
+  near(perimeterPoint(0.5, w, h), { edge: "b", x: 2560, y: 1440 });
+  near(perimeterPoint(0.75, w, h), { edge: "b", x: 560, y: 1440 });
+  near(perimeterPoint(7000 / 8000, w, h), { edge: "l", x: 0, y: 1000 }); // 440 px up from the bottom-left corner
+  near(perimeterPoint(1.25, w, h), perimeterPoint(0.25, w, h));
+  near(perimeterPoint(-0.25, w, h), perimeterPoint(0.75, w, h));
+
+  const [pw, ph] = PORT; // perimeter 6000
+  near(perimeterPoint(1080 / 6000, pw, ph), { edge: "r", x: 1080, y: 0 });
+  near(perimeterPoint(0.5, pw, ph), { edge: "b", x: 1080, y: 1920 });
+  near(perimeterPoint(0.6, pw, ph), { edge: "b", x: 480, y: 1920 });
+});
+
+test("perimeterPoint: constant speed along the edges, not constant angle", () => {
+  for (const [w, h] of [LAND, PORT]) {
+    const n = 2000;
+    const p = 2 * (w + h);
+    let prev = perimeterPoint(0, w, h);
+    const onEdge = { t: 0, r: 0, b: 0, l: 0 };
+    for (let i = 1; i <= n; i++) {
+      const pt = perimeterPoint(i / n, w, h);
+      onEdge[pt.edge]++;
+      const step = Math.abs(pt.x - prev.x) + Math.abs(pt.y - prev.y); // path length, also round a corner
+      assert.ok(Math.abs(step - p / n) < 1e-6, `${w}x${h} step ${i}: ${step}`);
+      prev = pt;
+    }
+    // Time on an edge is proportional to its length (a constant angle would give
+    // the short edges far more than their share on a 16:9 or 9:16 screen).
+    assert.ok(Math.abs(onEdge.t / n - w / p) < 0.002, `${w}x${h}: top ${onEdge.t / n} vs ${w / p}`);
+    assert.ok(Math.abs(onEdge.r / n - h / p) < 0.002);
+  }
+});
+
+test("edgeHeads: head distance per edge; a tail runs back round the corner", () => {
+  const [w, h] = LAND; // 8000
+  const e = edgeHeads((w + 100) / 8000, w, h); // head 100 px down the right edge
+  assert.ok(Math.abs(e.r - 100) < 1e-6);
+  assert.ok(Math.abs(e.t - (w + 100)) < 1e-6, "top edge: head is 100 px past its end, so the tail shows there");
+  assert.ok(Math.abs(e.b - (8000 - h + 100)) < 1e-6, "bottom edge not reached yet (far round the lap)");
+  const tail = 1200;
+  const shows = (u, len) => u < len + tail;
+  assert.equal(shows(e.r, h), true);
+  assert.equal(shows(e.t, w), true);
+  assert.equal(shows(e.b, w), false);
+  assert.equal(shows(e.l, h), false);
+
+  // Portrait: a 1200 px tail behind a head 100 px down the right edge covers
+  // the whole (1080 px) top edge and reaches the top of the left edge.
+  const [pw, ph] = PORT;
+  const q = edgeHeads((pw + 100) / 6000, pw, ph);
+  assert.equal(shows(q.t, pw), true);
+  assert.ok(Math.abs(q.l - (pw + ph + 100)) < 1e-6);
+  assert.equal(shows(q.l, ph), true);
+});
+
+// -- orbit style: speed, beat push, brightness ---------------------------------------------------
+test("orbit: one lap per lapMs at base speed with no audio; never settles (it moves)", () => {
+  const m = playingModel(0, { style: "orbit" });
+  const out = run(m, 0, 3500, () => {}, 10);
+  assert.ok(Math.abs(out.phase - 0.5) < 0.005, `phase ${out.phase}`);
+  assert.equal(out.speed, 1);
+  assert.equal(out.orbit, 1);
+  assert.equal(out.settled, false);
+  assert.ok(DEFAULTS.lapMs >= 6000 && DEFAULTS.lapMs <= 8000);
+});
+
+function pushCurve(opts, sensitivity) {
+  const m = playingModel(0, opts);
+  if (sensitivity !== undefined) m.setBeatSensitivity(sensitivity);
+  run(m, 0, 1000);
+  m.setAudio({ level: 0.5, beat: true }, 1000);
+  const speeds = [];
+  run(m, 1000, 1800, (out, t) => speeds.push([t - 1000, out.speed]), 4);
+  return speeds;
+}
+
+test("beat push: springy speed-up, eases back with a slight dip, never below minSpeed", () => {
+  const s = pushCurve({ style: "orbit" });
+  const [peakAt, peak] = s.reduce((a, b) => (b[1] > a[1] ? b : a));
+  assert.ok(peak > 1.4 && peak < 2.2, `peak speed ${peak}`);
+  assert.ok(peakAt > 40 && peakAt < 250, `peaks at ${peakAt} ms`);
+  const dip = Math.min(...s.filter(([t]) => t > peakAt).map(([, v]) => v));
+  assert.ok(dip < 1 && dip > 0.85, `springs past base a little (${dip})`);
+  assert.ok(Math.abs(s[s.length - 1][1] - 1) < 0.02, "back to base speed");
+  assert.ok(s.every(([, v]) => v >= DEFAULTS.minSpeed));
+});
+
+test("beat sensitivity scales the push and the flare; 0 turns beats off", () => {
+  const peak = (sens) => Math.max(...pushCurve({ style: "orbit" }, sens).map(([, v]) => v));
+  assert.ok(peak(1) > peak(0.7) && peak(0.7) > peak(0.3));
+  assert.equal(peak(0), 1);
+  const m = playingModel(0);
+  m.setBeatSensitivity(0.35);
+  m.setAudio({ level: 0.5, beat: true }, 100);
+  let fl = 0;
+  run(m, 100, 400, (out) => { fl = Math.max(fl, out.flare); }, 4);
+  assert.ok(fl > 0.4 && fl < 0.65, `half-strength flare ${fl}`);
+});
+
+test("orbit with reduced motion: no orbiting, steady glow", () => {
+  const m = playingModel(0, { style: "orbit" });
+  m.setReducedMotion(true);
+  let out = run(m, 0, 2000);
+  assert.equal(out.orbit, 0);
+  const phase = out.phase;
+  for (let t = 2000; t < 4000; t += 33) m.setAudio({ level: 1, beat: true }, t);
+  out = run(m, 2000, 4000);
+  assert.equal(out.phase, phase, "comets don't move");
+  assert.equal(out.speed, 1);
+  assert.ok(Math.abs(out.brightness - DEFAULTS.steady) < 1e-3);
+});
+
+// -- style switching and settings ---------------------------------------------------------------------
+test("normStyle accepts orbit/pulse only", () => {
+  assert.equal(normStyle("orbit"), "orbit");
+  assert.equal(normStyle(" Pulse "), "pulse");
+  assert.equal(normStyle("rainbow"), null);
+  assert.equal(normStyle(3), null);
+});
+
+test("style switch cross-fades over styleFadeMs, both ways, without jumps", () => {
+  const m = playingModel(0, { style: "orbit" });
+  run(m, 0, 1000);
+  m.setStyle("pulse");
+  const ws = [];
+  run(m, 1000, 2000, (out) => ws.push(out.orbit), 16);
+  assert.ok(ws[0] > 0.99);
+  assert.equal(ws[ws.length - 1], 0);
+  const mid = ws[Math.round(DEFAULTS.styleFadeMs / 2 / 16)];
+  assert.ok(mid > 0.3 && mid < 0.7, `half-way ${mid}`);
+  for (let i = 1; i < ws.length; i++) assert.ok(Math.abs(ws[i] - ws[i - 1]) < 0.06, "no pop");
+  const doneAt = ws.findIndex((w) => w === 0) * 16;
+  assert.ok(Math.abs(doneAt - DEFAULTS.styleFadeMs) <= 32, `done at ${doneAt}`);
+
+  m.setStyle("orbit");
+  assert.ok(run(m, 2000, 2350).orbit > 0.3);
+  m.setStyle("bogus"); // ignored
+  assert.equal(run(m, 2366, 3000).orbit, 1);
+
+  const r = new Ramp(700, 0);
+  r.advance(0, 1);
+  assert.equal(r.advance(350), 0.5);
+  assert.equal(r.done, false);
+  assert.equal(r.advance(700), 1);
+  assert.equal(r.done, true);
+});
+
+test("starting in a style shows it at once (no fade at startup); orbit is the default", () => {
+  assert.equal(new GlowModel({ style: "pulse" }).step(0).orbit, 0);
+  assert.equal(new GlowModel({ style: "orbit" }).step(0).orbit, 1);
+  assert.equal(new GlowModel().step(0).orbit, 1);
+  // Settings arriving before anything is on screen also apply at once.
+  const m = new GlowModel();
+  m.setReducedMotion(true);
+  assert.equal(m.step(0).orbit, 0);
+  const n = new GlowModel({ style: "pulse" });
+  n.setStyle("orbit");
+  assert.equal(n.step(0).orbit, 1);
+});
+
+test("glow_enabled false fades out; glow_brightness is clamped 0..1", () => {
+  const m = playingModel(0, { style: "orbit" });
+  assert.equal(run(m, 0, 1000).visibility, 1);
+  m.setEnabled(false);
+  assert.equal(run(m, 1016, 1016 + DEFAULTS.fadeOutMs + 32).visibility, 0);
+  m.setEnabled(true);
+  assert.equal(run(m, 2600, 2600 + DEFAULTS.fadeInMs + 32).visibility, 1);
+  m.setBrightness(0.4);
+  assert.equal(m.step(3300).gain, 0.4);
+  m.setBrightness(7);
+  assert.equal(m.step(3316).gain, 1);
+  m.setBrightness("x");
+  assert.equal(m.step(3332).gain, 1);
 });

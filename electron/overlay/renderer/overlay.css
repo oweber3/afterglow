@@ -1,7 +1,8 @@
 /* Glow border: four edge strips per layer, each painted with one shared
    viewport-sized conic gradient so the colors run continuously around the
    screen. Layers: core (the 4-8 px border), halo (short inward glow), bloom
-   (wide glow) and flare (widest, only on beats). Paint happens once per
+   (wide glow) and flare (widest, only on beats); in the orbit style, comet
+   sprites (ccore, cglow) travel along the same strips. Paint happens once per
    palette; per frame only the layers' opacity changes (set from overlay.mjs),
    so the compositor (GPU) does the work. */
 
@@ -41,6 +42,15 @@ html, body {
   --c0: #e0457b;
   --c1: #7b2cbf;
   --c2: #3a86ff;
+  /* Comet sprite, tail -> head along the direction of travel; --hf is where
+     the head sits (set from overlay.mjs), the rest is a short glow ahead. */
+  --head: color-mix(in oklab, var(--c0) 55%, white);
+  --comet: rgb(0 0 0 / 0) 0%,
+           color-mix(in srgb, var(--c2) 30%, transparent) calc(var(--hf) * .3),
+           color-mix(in srgb, var(--c1) 75%, transparent) calc(var(--hf) * .65),
+           var(--c0) calc(var(--hf) * .93),
+           var(--head) var(--hf),
+           rgb(0 0 0 / 0) 100%;
 }
 .slot[data-slot="1"] { opacity: 0; }
 .slot.empty { display: none; }
@@ -51,6 +61,9 @@ html, body {
 .grp.bloom { --w: var(--bloom); opacity: .25; }
 .grp.flare { --w: var(--flare); opacity: 0; }
 .grp.flare.idle { visibility: hidden; }
+.grp.ccore { --w: var(--bw);    opacity: 0; }
+.grp.cglow { --w: var(--bloom); opacity: 0; }
+.grp.comet.idle { visibility: hidden; }
 
 .e {
   position: absolute;
@@ -64,19 +77,30 @@ html, body {
 .e.r { right: 0; top: 0;   width: var(--w); height: 100vh; background-position: 100% 0; }
 
 /* Soft layers fade inward and meet at mitred corners (no double glow there). */
-.grp:not(.core) .e.t {
+.halo .e.t, .bloom .e.t, .flare .e.t, .cglow .e.t {
   mask-image: linear-gradient(to bottom, var(--fade));
   clip-path: polygon(0 0, 100% 0, calc(100% - var(--w)) 100%, var(--w) 100%);
 }
-.grp:not(.core) .e.b {
+.halo .e.b, .bloom .e.b, .flare .e.b, .cglow .e.b {
   mask-image: linear-gradient(to top, var(--fade));
   clip-path: polygon(var(--w) 0, calc(100% - var(--w)) 0, 100% 100%, 0 100%);
 }
-.grp:not(.core) .e.l {
+.halo .e.l, .bloom .e.l, .flare .e.l, .cglow .e.l {
   mask-image: linear-gradient(to right, var(--fade));
   clip-path: polygon(0 0, 100% var(--w), 100% calc(100% - var(--w)), 0 100%);
 }
-.grp:not(.core) .e.r {
+.halo .e.r, .bloom .e.r, .flare .e.r, .cglow .e.r {
   mask-image: linear-gradient(to left, var(--fade));
   clip-path: polygon(0 var(--w), 100% 0, 100% 100%, 0 calc(100% - var(--w)));
 }
+
+/* Orbit comets: sprites slid along the edge strips with translate (overlay.mjs). */
+.comet .e { background: none; overflow: hidden; }
+.cm { position: absolute; left: 0; top: 0; will-change: transform; transform: translate3d(-99999px, 0, 0); }
+.e.t .cm, .e.b .cm { width: var(--cl); height: 100%; }
+.e.r .cm, .e.l .cm { width: 100%; height: var(--cl); }
+.e.t .cm { background: linear-gradient(to right,  var(--comet)); }
+.e.r .cm { background: linear-gradient(to bottom, var(--comet)); }
+.e.b .cm { background: linear-gradient(to left,   var(--comet)); }
+.e.l .cm { background: linear-gradient(to top,    var(--comet)); }
+.cm.k1 { opacity: .7; }

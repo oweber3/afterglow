@@ -1,39 +1,88 @@
 # Glow overlay
 
-A glowing border around every screen that shows an Afterglow view, in the current album's colors. It brightens with the music, flares on each beat, cross-fades to the new colors when the song changes, and fades away after 5 seconds of pause.
+A glowing border around every screen that shows an Afterglow view, in the current album's colors. There are two styles:
+
+- **orbit** (default): the border stays softly lit, and two comets of light (bright head, long fading tail) travel round the screen's edges and turn the corners, speeding up briefly on each beat.
+- **pulse**: the whole border brightens with the music and flares on each beat.
+
+In both styles the colors cross-fade to the new album's colors when the song changes, and the glow fades away after 5 seconds of pause.
 
 ## What it does
 
 - **One window per enabled display** (`displays.getEnabledDisplays()`; follows `onEnabledDisplaysChanged`). Each is transparent, frameless, always on top (above the taskbar), ignores the mouse (`setIgnoreMouseEvents(true, {forward: true})`), is left out of the taskbar, and can never take focus (`focusable: false`, shown with `showInactive()`).
-- **Look.** A 6 px border (4 to 8, configurable) drawn as a gradient of `track.palette` that runs continuously around the screen, with a soft glow fading inward. Three glow layers: a short halo, a wider bloom, and a widest flare layer that only lights up on beats. Corners are mitred, so the glow doesn't double up there.
-- **Brightness** follows `audio.level`. The level is smoothed first (40 ms attack, 220 ms release), then a damped spring (stiffness 300, damping 20) follows it, so changes overshoot slightly and settle. The **beat flare** is a stiffer spring (stiffness 1400, damping 40) held at 1 for 80 ms after `beat: true`. It peaks about 70 ms after the beat at about 1.1, dips slightly below rest, and has settled about 250 ms after the beat, well before the next beat at 120 BPM. Beats less than 150 ms apart count as one.
-- **No `audio` messages** (none at all, or none for 750 ms): a steady glow at a fixed brightness.
-- **Reduced motion** (`settings.reduced_motion: true`, the OS "show animations" setting off, i.e. `prefers-reduced-motion`, or `AFTERGLOW_GLOW_MOTION=reduced`): steady glow, no flare, no overshoot. The color cross-fade and the pause fade still happen; they are plain opacity fades.
+- **Border.** A 6 px border (4 to 8, configurable) drawn as a gradient of `track.palette` that runs continuously around the screen, with a soft glow fading inward. Glow layers: a short halo, a wider bloom, and a widest flare layer that only lights up on beats (pulse). Corners are mitred, so the glow doesn't double up there.
+- **Level and beats.** The audio level is smoothed (40 ms attack, 220 ms release), then a damped spring (stiffness 300, damping 20) follows it, so changes overshoot slightly and settle. The **beat flare** is a stiffer spring (stiffness 1400, damping 40) held for 80 ms after `beat: true`. It peaks about 70 ms after the beat (about 1.1 at default sensitivity), dips slightly below rest, and has settled about 250 ms after the beat. Beats less than 150 ms apart count as one.
+
+### Orbit
+
+- Two comets, opposite each other (the second a little dimmer). Each is a gradient bar, faint tail to bright head, slid along the four edge strips with `translate`. Near a corner the head is on one edge and the tail still on the other, so the comet visibly bends round the corner. The tail is 20 % of the perimeter.
+- **Constant speed along the perimeter, not constant angle.** The comet covers the same number of pixels per second on the long and the short edges. Base speed is one lap every 7 s.
+- **Beat push.** A spring (stiffness 200, damping 18) adds to the speed for 90 ms after each beat. Speed rises to about 1.6× about 110 ms after the beat, eases back to normal within about 300 ms, and dips to about 0.95× before settling. It never goes below 0.3× or backwards. The same beat flare also brightens the comet.
+- **Comet brightness** follows the smoothed level. The border underneath stays softly lit.
+- **No audio:** the comets orbit at base speed, steady brightness.
+
+### Pulse
+
+The original behaviour, unchanged: brightness follows the level, and the flare layer lights up on each beat.
+
+### Both styles
+
+- **No `audio` messages** (none at all, or none for 750 ms): steady brightness.
+- **Reduced motion** (`settings.reduced_motion: true`, the OS "show animations" setting off, i.e. `prefers-reduced-motion`, or `AFTERGLOW_GLOW_MOTION=reduced`): a steady glow in either style. No comets, no flare, no overshoot. The color cross-fade and the pause fade still happen; they are plain opacity fades.
+- **Switching style** while shown cross-fades over 700 ms (the comets fade out while the pulse glow fades in, and the reverse). Before anything is on screen, the new style applies at once.
 - **Track change:** the colors cross-fade over 800 ms. The same song with corrected colors (album art arriving late) also cross-fades.
-- **Pause:** stays lit for 5 s, then fades out over 1.5 s, and fades back in over 0.6 s when playback resumes. Nothing playing (`track: null`) and a lost feed count as paused. Starting the app while paused shows nothing until playback starts.
-- **Cost.** Paint happens once per palette. Each frame only changes the opacity of a few composited layers, so the GPU does the work. Updates are capped at 60 per second, even on 144/240 Hz screens. The frame loop stops completely when nothing moves: steady glow, reduced motion, or faded out. Measured on this PC (12 cores, three screens, mock feed with audio at 30 Hz): the three glow pages together use about 1 % of one core, and the whole app with the overlay about 0.4 to 0.8 % of the machine, against 0.2 to 0.6 % without it.
+- **Pause:** stays lit for 5 s, then fades out over 1.5 s, and fades back in over 0.6 s when playback resumes. Nothing playing (`track: null`), a lost feed and `glow_enabled: false` all fade it out. Starting the app while paused shows nothing until playback starts.
+
+## Settings
+
+Read from the backend's `settings` message when present. Missing or invalid values fall back to the default.
+
+| Field | Values | Default |
+|---|---|---|
+| `glow_style` | `"orbit"` or `"pulse"` | `"orbit"` (or `AFTERGLOW_GLOW_STYLE` / `--glow-style`) |
+| `glow_enabled` | bool | `true` |
+| `glow_brightness` | 0..1, multiplies the whole glow | `1` |
+| `glow_beat_sensitivity` | 0..1. Scales the beat flare (pulse), push and comet flash (orbit); 0 = ignore beats | `0.7` (the strength described above) |
+| `glow_border_px` | 4..8 | `6` (or `AFTERGLOW_GLOW_BORDER_PX`) |
+| `reduced_motion` | bool | `false` |
+
+## Cost
+
+Paint happens once per palette. Each frame changes only layer opacity and, in orbit, the `translate` of 16 small comet sprites, so the GPU does the work. Updates are capped at 60 per second, even on 144/240 Hz screens. The frame loop stops completely when nothing moves: pulse with a steady glow, reduced motion, or faded out. Orbit always moves while shown.
+
+Measured on this PC (12 cores, three screens, mock feed with audio at 30 Hz, 10 s runs; "% of one core" as Electron reports it):
+
+| | glow pages | whole app | share of the machine |
+|---|---|---|---|
+| no overlay | – | 3–7 % | 0.2–0.6 % |
+| pulse | 0.9 % | 5–9 % | 0.4–0.75 % |
+| orbit | 1.2–1.3 % | 6–10 % | 0.5–0.8 % |
+| reduced motion | 0.1 % | 3–5 % | 0.2–0.4 % |
 
 ## Running it
 
-Until `main.js` loads the overlay itself (see "Wiring into main.js"), use the dev launcher. It starts the whole app plus the glow. From `electron/`:
+`main.js` starts the overlay. To try options and diagnostics, use the dev launcher. It runs the whole app, with the overlay started using the launcher's options. From `electron/`:
 
 ```powershell
-$env:AFTERGLOW_MOCK = "1"; $env:AFTERGLOW_PORT = "8808"; npx electron overlay/launch.js
+$env:AFTERGLOW_MOCK = "1"; $env:AFTERGLOW_PORT = "8808"; npx electron overlay/launch.js --glow-style pulse
 ```
 
-Quit with Ctrl+Alt+Q or the tray. The mock plays at once (audio at 30 Hz, a beat every 500 ms). Drive it with `POST http://127.0.0.1:8808/mock/control` (`{"track":1}` shows the cross-fade, `{"playing":false}` the pause fade).
+Quit with Ctrl+Alt+Q or the tray. The mock plays at once (audio at 30 Hz, a beat every 500 ms). Drive it with `POST http://127.0.0.1:8808/mock/control` (`{"track":1}` shows the color cross-fade, `{"playing":false}` the pause fade).
 
 | Setting | Meaning |
 |---|---|
-| `AFTERGLOW_GLOW_BORDER_PX=N` | Border width in px, 4 to 8 (default 6). A `glow_border_px` field in the `settings` message overrides it. |
+| `AFTERGLOW_GLOW_STYLE=orbit\|pulse` | Default style (also `start({style})`, launcher `--glow-style`) |
+| `AFTERGLOW_GLOW_BORDER_PX=N` | Border width in px, 4 to 8 (default 6) |
 | `AFTERGLOW_GLOW_MOTION=reduced` | Force reduced motion |
+| `AFTERGLOW_GLOW_SWITCH=ms:style,...` | Launcher only: switch style live at these times, as a settings change would |
 | `AFTERGLOW_GLOW_METRICS=1` | Launcher only: log CPU use every 2 s (glow pages, GPU, main process, total) |
 | `AFTERGLOW_GLOW_CAPTURE=<dir>`, `AFTERGLOW_GLOW_CAPTURE_AT=ms,ms` | Launcher only: save PNGs of each glow window (over dark grey) |
 | `AFTERGLOW_GLOW_CAPTURE_FLARE=1` | Launcher only: hold the beat flare at its peak for those captures |
-| `AFTERGLOW_GLOW_TRACE=1` | Launcher only: write per-frame values (visibility, brightness, flare, cross-fade) to `<capture dir>/trace-<n>.json` just before `AFTERGLOW_QUIT_AFTER_MS` |
+| `AFTERGLOW_GLOW_CAPTURE_CORNER=px` | Launcher only: put the first comet's head this far past the top-right corner before each capture |
+| `AFTERGLOW_GLOW_TRACE=1` | Launcher only: write per-frame values (visibility, brightness, flare, color cross-fade, beat, style weight, comet position, speed) to `<capture dir>/trace-<n>.json` just before `AFTERGLOW_QUIT_AFTER_MS` |
 | `AFTERGLOW_GLOW_OFF=1` | Launcher only: don't start the overlay (CPU baseline) |
 
-## Wiring into main.js
+## API
 
 ```js
 const overlay = require('./overlay');
@@ -41,28 +90,29 @@ overlay.start();   // any time after require; waits for app ready and for the ba
 overlay.stop();    // optional; it also cleans up on its own when the app quits
 ```
 
-`start(options)` accepts `borderPx`, `reducedMotion`, `wsUrl` (defaults to `displays.getBackendInfo().wsUrl`) and `log`. On `before-quit` the glow windows close at once. The feed connection is closed on `will-quit`, after the backend has stopped, so the backend doesn't log errors from a socket closing while it shuts down.
+`start(options)` accepts `borderPx`, `style`, `reducedMotion`, `wsUrl` (defaults to `displays.getBackendInfo().wsUrl`) and `log`. Only the first call counts. On `before-quit` the glow windows close at once. The feed connection is closed on `will-quit`, after the backend has stopped.
 
 ## Over full-screen games
 
 The glow only appears on screens that show an Afterglow view. A game can still end up in front of a view window.
 
 - **Exclusive full screen** (older DirectX games with "Fullscreen" rather than "Borderless"/"Windowed fullscreen"): the game takes over that monitor and Windows draws no other window on it, always-on-top ones included. The glow is simply not visible there while the game runs and comes back when you leave the game. It never takes focus, so it can't knock the game out of full screen or minimize it. Other monitors keep glowing.
-- **Borderless / windowed full screen** (most modern games, and DirectX 12/flip-model games, which Windows' "fullscreen optimizations" treat the same way): the game is an ordinary window. The glow is drawn on top of the game's edges, and clicks and keys still go to the game. Because another window overlaps the game, Windows can't hand the game the screen directly ("independent flip"). That can add a little latency and, on some setups, affect variable refresh rate. If that matters, turn that screen's view off (Ctrl+Alt+1/2/3 or the tray), which removes its glow too.
+- **Borderless / windowed full screen** (most modern games, and DirectX 12/flip-model games, which Windows' "fullscreen optimizations" treat the same way): the game is an ordinary window. The glow is drawn on top of the game's edges, and clicks and keys still go to the game. Because another window overlaps the game, Windows can't hand the game the screen directly ("independent flip"). That can add a little latency and, on some setups, affect variable refresh rate. If that matters, set `glow_enabled` to false or turn that screen's view off (Ctrl+Alt+1/2/3 or the tray).
 - The overlay is a normal window, not something injected into the game, so anti-cheat software has nothing to object to.
 
 ## Files
 
 ```
-index.js            start() / stop(): feed (web/shared/client.js, in the main process) -> glow windows
-manager.js          one transparent click-through window per enabled display
-preload.js          bridge: feed messages in, "ready" out
-launch.js           dev launcher: the app + the overlay, with optional diagnostics
-renderer/index.html the glow page (strict CSP, no network access of its own)
-renderer/overlay.css layers, gradient, masks
-renderer/overlay.mjs messages -> model -> layer opacities, frame loop
-renderer/glow.mjs   pure logic: smoothing, springs, flare, cross-fade, pause fade
-test/               node --test: glow.test.mjs (logic), manager.test.js (windows, fake BrowserWindow)
+index.js             start() / stop(): feed (web/shared/client.js, in the main process) -> glow windows
+manager.js           one transparent click-through window per enabled display
+preload.js           bridge: feed messages in, "ready" out
+launch.js            dev launcher: the app + the overlay, with options and diagnostics
+renderer/index.html  the glow page (strict CSP, no network access of its own)
+renderer/overlay.css layers, gradient, masks, comet sprites
+renderer/overlay.mjs messages and settings -> model -> layer opacities and comet positions, frame loop
+renderer/glow.mjs    pure logic: smoothing, springs, flare, beat push, perimeter positions,
+                     style and color cross-fades, pause fade
+test/                node --test: glow.test.mjs (logic), manager.test.js (windows, fake BrowserWindow)
 ```
 
 The feed runs once in the main process instead of in each page. That way the page can load from `file://` (the backend refuses WebSocket connections from `file://` pages), all screens share one connection, and the page gets no network access at all.
@@ -71,5 +121,5 @@ The feed runs once in the main process instead of in each page. That way the pag
 
 ```powershell
 cd electron
-node --test "overlay/test/*.test.*"
+npm test     # includes overlay/test
 ```

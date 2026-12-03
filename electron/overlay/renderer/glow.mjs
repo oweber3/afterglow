@@ -25,7 +25,76 @@ export const DEFAULTS = Object.freeze({
   fadeOutMs: 1500,
   fadeInMs: 600,
   maxStepMs: 250,           // longer frame gaps (sleep, hidden) are clamped
+  // Styles ("orbit" | "pulse") and settings
+  style: "orbit",
+  styleFadeMs: 700,         // switching style cross-fades over this long
+  beatSensitivity: 0.7,     // default; gain = sensitivity / 0.7 (1 = the pulse flare as designed)
+  // Orbit
+  lapMs: 7000,              // one lap of the perimeter at base speed (constant speed along the edges)
+  pushSpring: Object.freeze({ stiffness: 200, damping: 18, mass: 1 }), // beat push on the speed
+  pushHoldMs: 90,
+  pushAmount: 1.2,          // speed multiplier added at a full-strength beat (before the spring overshoot)
+  minSpeed: 0.3,            // the push spring may undershoot; never slower than this, never backwards
 });
+
+export const STYLES = Object.freeze(["orbit", "pulse"]);
+
+// "orbit" | "pulse", or null for anything else.
+export function normStyle(s) {
+  if (typeof s !== "string") return null;
+  const v = s.trim().toLowerCase();
+  return STYLES.includes(v) ? v : null;
+}
+
+const mod = (a, n) => ((a % n) + n) % n;
+
+// Point on the screen edge for `phase` (0..1, one lap) going clockwise from the
+// top-left corner at constant speed along the perimeter (not constant angle).
+export function perimeterPoint(phase, w, h) {
+  const p = 2 * (w + h);
+  let s = Math.round(mod(phase, 1) * p * 1e6) / 1e6; // exact at corners despite float phase
+  if (s >= p) s -= p;
+  if (s < w) return { edge: "t", x: s, y: 0 };
+  s -= w;
+  if (s < h) return { edge: "r", x: w, y: s };
+  s -= h;
+  if (s < w) return { edge: "b", x: w - s, y: h };
+  s -= w;
+  return { edge: "l", x: 0, y: h - s };
+}
+
+// Where a comet head at `phase` is relative to each edge: the distance along
+// that edge's direction of travel from its starting corner (top: from the
+// left, right: from the top, bottom: from the right, left: from the bottom),
+// taken modulo the perimeter. A comet with a tail of length T shows on an edge
+// when 0 <= u < edgeLength + T, so its tail runs around corners onto earlier edges.
+export function edgeHeads(phase, w, h) {
+  const p = 2 * (w + h);
+  const s = mod(phase, 1) * p;
+  return { t: mod(s, p), r: mod(s - w, p), b: mod(s - w - h, p), l: mod(s - 2 * w - h, p) };
+}
+
+// A 0..1 value moving linearly toward 0 or 1 over `durationMs`, eased on output.
+export class Ramp {
+  constructor(durationMs, value = 0) {
+    this.durationMs = durationMs;
+    this.v = value;
+    this.target = value;
+    this.lastMs = null;
+  }
+  advance(nowMs, target = this.target) {
+    this.target = target;
+    if (this.lastMs !== null && nowMs > this.lastMs) {
+      const d = (nowMs - this.lastMs) / this.durationMs;
+      this.v = this.target > this.v ? Math.min(this.target, this.v + d) : Math.max(this.target, this.v - d);
+    }
+    this.lastMs = nowMs;
+    return easeInOut(this.v);
+  }
+  get done() {
+    return this.v === this.target;
+  }
+}
 
 const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
 
@@ -176,6 +245,51 @@ export class GlowModel {
     this.vis = 0;                     // linear 0..1
     this.fade = new Crossfade(this.o.crossfadeMs);
     this.lastMs = null;
+    // settings
+    this.style = normStyle(this.o.style) || "orbit";
+    this.enabled = true;
+    this.brightnessScale = 1;
+    this.beatGain = 1;
+    this.setBeatSensitivity(this.o.beatSensitivity);
+    // orbit
+    this.orbit = new Ramp(this.o.styleFadeMs, this.style === "orbit" ? 1 : 0);
+    this.phase = 0;
+    this.push = { x: 0, v: 0 };
+  }
+
+  // -- settings ---------------------------------------------------------------
+  setStyle(style) {
+    const s = normStyle(style);
+    if (s) this.style = s;
+    this._snapIfHidden();
+  }
+
+  // Nothing on screen yet (startup, faded out): switch looks without a fade.
+  _snapIfHidden() {
+    if (this.vis > 0 || !this.orbit) return;
+    this.orbit.v = this.orbit.target = this.orbitTarget();
+  }
+
+  setEnabled(enabled) {
+    this.enabled = enabled !== false;
+  }
+
+  // 0..1 multiplier on the whole glow.
+  setBrightness(x) {
+    const n = Number(x);
+    this.brightnessScale = Number.isFinite(n) ? clamp(n, 0, 1) : 1;
+  }
+
+  // 0..1: how strongly beats flare (pulse) or push (orbit). The default (0.7)
+  // gives gain 1; 0 turns beats off.
+  setBeatSensitivity(x) {
+    const n = Number(x);
+    const s = Number.isFinite(n) ? clamp(n, 0, 1) : DEFAULTS.beatSensitivity;
+    this.beatGain = s / DEFAULTS.beatSensitivity;
+  }
+
+  orbitTarget() {
+    return this.style === "orbit" && !this.reduced ? 1 : 0;
   }
 
   // -- inputs -----------------------------------------------------------------
@@ -216,7 +330,8 @@ export class GlowModel {
       this.level = this.rawLevel; // first message after a gap: no slow ramp from 0
     }
     this.lastAudioMs = nowMs;
-    if (msg.beat === true && this.playing && !this.reduced && nowMs - this.lastBeatMs >= this.o.minBeatGapMs) {
+    if (msg.beat === true && this.playing && !this.reduced && this.beatGain > 0 &&
+        nowMs - this.lastBeatMs >= this.o.minBeatGapMs) {
       this.lastBeatMs = nowMs;
     }
   }
@@ -227,6 +342,7 @@ export class GlowModel {
       this.flare = { x: 0, v: 0 };
       this.lastBeatMs = -Infinity;
     }
+    this._snapIfHidden();
   }
 
   // -- derived ----------------------------------------------------------------
@@ -236,6 +352,7 @@ export class GlowModel {
 
   // Should the glow be shown at all right now?
   shown(nowMs) {
+    if (!this.enabled) return false;
     if (!this.connected || !this.track) {
       return this.pausedSinceMs > -Infinity && nowMs - this.pausedSinceMs < this.o.pauseFadeAfterMs;
     }
@@ -263,30 +380,40 @@ export class GlowModel {
       this.flare = { x: 0, v: 0 };
     } else {
       this.bright = springStep(this.bright, bt, dt, o.spring);
-      const ft = nowMs - this.lastBeatMs < o.flareHoldMs ? 1 : 0;
-      this.flare = springStep(this.flare, ft, dt, o.flareSpring);
+      const beatOn = nowMs - this.lastBeatMs < o.flareHoldMs;
+      this.flare = springStep(this.flare, beatOn ? this.beatGain : 0, dt, o.flareSpring);
     }
+    const pushOn = !this.reduced && nowMs - this.lastBeatMs < o.pushHoldMs;
+    this.push = this.reduced ? { x: 0, v: 0 } : springStep(this.push, pushOn ? o.pushAmount * this.beatGain : 0, dt, o.pushSpring);
 
     const show = this.shown(nowMs);
     if (show) this.vis = Math.min(1, this.vis + dt / o.fadeInMs);
     else this.vis = Math.max(0, this.vis - dt / o.fadeOutMs);
 
     this.fade.advance(nowMs);
-
+    const orbitW = this.orbit.advance(nowMs, this.orbitTarget());
     const hidden = !show && this.vis <= 0;
+    const speed = Math.max(o.minSpeed, 1 + this.push.x);
+    if (orbitW > 0 && !hidden) this.phase = mod(this.phase + (dt / o.lapMs) * speed, 1);
+
     const settled = hidden || (
       Math.abs(this.bright.x - bt) < 1e-3 && Math.abs(this.bright.v) < 1e-3 &&
       Math.abs(this.flare.x) < 1e-3 && Math.abs(this.flare.v) < 1e-3 &&
-      nowMs - this.lastBeatMs >= o.flareHoldMs &&
+      nowMs - this.lastBeatMs >= Math.max(o.flareHoldMs, o.pushHoldMs) &&
       this.fade.done && this.vis >= 1 &&
+      orbitW <= 0 && this.orbit.done &&   // comets always move
       (this.reduced || !this.audioLive(nowMs) || Math.abs(this.level - this.rawLevel) < 1e-3));
 
     return {
       visibility: easeInOut(this.vis),
+      gain: this.brightnessScale,  // glow_brightness, multiply the whole glow by it
       brightness: this.bright.x,   // may overshoot a little
-      flare: this.flare.x,         // 0 at rest, ~1 at peak, may overshoot/undershoot
+      flare: this.flare.x,         // 0 at rest, ~beatGain at peak, may overshoot/undershoot
       weights: this.fade.weights(),
       palettes: this.fade.palettes.slice(),
+      orbit: orbitW,               // 0 = pulse look, 1 = orbit look (cross-fades)
+      phase: this.phase,           // comet head position, 0..1 around the perimeter
+      speed,                       // current lap speed multiplier (1 = base)
       reduced: this.reduced,
       shown: show,
       // Nothing will change until the next input or `wakeAtMs` (the pause

@@ -20,7 +20,9 @@ const FORWARD = ['track', 'playback', 'settings', 'audio'];
 let current = null;
 
 // options: borderPx (4-8, default 6 or AFTERGLOW_GLOW_BORDER_PX),
-//          reducedMotion (or AFTERGLOW_GLOW_MOTION=reduced), wsUrl, log
+//          style ("orbit" | "pulse", or AFTERGLOW_GLOW_STYLE; default orbit),
+//          reducedMotion (or AFTERGLOW_GLOW_MOTION=reduced), wsUrl, log.
+// The settings message (glow_style, glow_border_px, ...) overrides these.
 function start(options = {}) {
   if (current) return current.ready;
   const { app, ipcMain } = require('electron');
@@ -37,6 +39,9 @@ function start(options = {}) {
     const border = options.borderPx ?? process.env.AFTERGLOW_GLOW_BORDER_PX;
     if (border !== undefined && border !== '') query.border = String(border);
     if (options.reducedMotion || process.env.AFTERGLOW_GLOW_MOTION === 'reduced') query.motion = 'reduced';
+    // Default style until the settings message carries glow_style.
+    const style = options.style || process.env.AFTERGLOW_GLOW_STYLE;
+    if (style) query.style = String(style);
     if (process.env.AFTERGLOW_GLOW_TRACE === '1') query.trace = '1'; // dev: keep per-frame values
     s.windows = new OverlayWindows({ query, log });
 
