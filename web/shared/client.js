@@ -24,14 +24,30 @@ export const MAX_OFFSET_MS = 10000;
 
 const EVENTS = ["track", "playback", "lyrics", "settings", "audio", "monitors", "status", "backendStatus"];
 
-// Where to connect. ?ws=<url> wins. When the page is served over http(s) use
-// the page's own host (ws:// or wss://), otherwise 127.0.0.1:8765. Safe in Node
-// (no window/location): pass `loc` ({protocol, host, search}) to simulate a page.
+// Hosts a ?ws= override may point at: this computer only.
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+// A ?ws= value we follow: ws:// or wss:// on a loopback host. Anything else
+// (another computer, a website, another scheme) returns null, so a link can't
+// point a view at an outside server.
+export function loopbackWsUrl(raw) {
+  try {
+    const u = new URL(raw);
+    if ((u.protocol === "ws:" || u.protocol === "wss:") && LOOPBACK_HOSTS.has(u.hostname)) return raw;
+  } catch { /* not a URL */ }
+  return null;
+}
+
+// Where to connect. ?ws=<url> wins when it is a loopback ws:// or wss:// URL
+// (ignored otherwise). When the page is served over http(s) use the page's
+// own host (ws:// or wss://), otherwise 127.0.0.1:8765. Safe in Node (no
+// window/location): pass `loc` ({protocol, host, search}) to simulate a page.
 export function resolveUrl(loc = typeof location !== "undefined" ? location : null) {
   if (loc) {
     try {
       const q = new URLSearchParams(loc.search || "").get("ws");
-      if (q) return q;
+      const ok = q ? loopbackWsUrl(q) : null;
+      if (ok) return ok;
     } catch { /* ignore */ }
     if (loc.protocol === "http:" || loc.protocol === "https:") {
       return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}/ws`;

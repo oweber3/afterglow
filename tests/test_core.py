@@ -343,7 +343,7 @@ def test_origin_check():
 
     assert origin_allowed(None, "127.0.0.1", 8765)
     assert origin_allowed("http://127.0.0.1:8765", "127.0.0.1", 8765)
-    assert origin_allowed("http://localhost:8000", "127.0.0.1", 8765)
+    assert not origin_allowed("http://localhost:8000", "127.0.0.1", 8765, extra="")
     assert not origin_allowed("https://evil.example", "127.0.0.1", 8765)
     assert not origin_allowed("http://127.0.0.1.evil.example", "127.0.0.1", 8765)
     assert not origin_allowed("null", "127.0.0.1", 8765)
