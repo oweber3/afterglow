@@ -75,14 +75,14 @@ function addExitControl() {
     btn.type = 'button';
     btn.textContent = label;
     btn.title = title;
+    // The app windows' look (settings.css): flat grey, thin border, small corners.
     Object.assign(btn.style, {
-      font: '500 13px "Segoe UI", system-ui, sans-serif', color: '#e8e8ee', letterSpacing: '.01em',
-      background: 'rgba(16, 16, 22, .72)', border: '1px solid rgba(255, 255, 255, .16)',
-      borderRadius: '999px', padding: '7px 14px', cursor: 'pointer', backdropFilter: 'blur(8px)',
-      boxShadow: '0 4px 18px rgba(0, 0, 0, .35)', outline: 'none', marginRight: '8px',
+      font: '400 12px "Segoe UI", system-ui, sans-serif', color: '#d4d4d4',
+      background: 'rgba(30, 30, 30, .92)', border: '1px solid #454545',
+      borderRadius: '3px', padding: '5px 12px', cursor: 'pointer', outline: 'none', marginRight: '6px',
     });
-    btn.addEventListener('mouseenter', () => { btn.style.background = 'rgba(40, 40, 52, .9)'; hovering = true; show(); });
-    btn.addEventListener('mouseleave', () => { btn.style.background = 'rgba(16, 16, 22, .72)'; hovering = false; arm(); });
+    btn.addEventListener('mouseenter', () => { btn.style.background = '#353535'; btn.style.color = '#f2f2f2'; hovering = true; show(); });
+    btn.addEventListener('mouseleave', () => { btn.style.background = 'rgba(30, 30, 30, .92)'; btn.style.color = '#d4d4d4'; hovering = false; arm(); });
     btn.addEventListener('click', () => ipcRenderer.send(channel));
     return btn;
   };
