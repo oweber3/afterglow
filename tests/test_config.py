@@ -296,3 +296,23 @@ def test_frozen_guard_passes_the_mac_script_host_flag_through(monkeypatch):
     monkeypatch.setattr(sys, "frozen", False, raising=False)
     with pytest.raises(SystemExit):
         guard.main()
+
+
+def test_font_styles_defaults_validation_and_hand_edits(tmp_path):
+    from afterglow.config import FONT_STYLES, validate_setting as v
+
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert (cfg.settings["bubbles_clock_font"], cfg.settings["bubbles_song_font"]) == ("rounded", "system")
+    for key in ("bubbles_clock_font", "bubbles_song_font"):
+        for value in FONT_STYLES:
+            assert v(key, value) == (True, value)
+        for bad in ("Serif", "", None, 1, ["thin"]):
+            assert v(key, bad)[0] is False, (key, bad)
+    assert cfg.apply_settings({"bubbles_clock_font": "serif", "bubbles_song_font": "comic"}) == ["bubbles_song_font"]
+    saved = json.loads(path.read_text())
+    assert (saved["bubbles_clock_font"], saved["bubbles_song_font"]) == ("serif", "system")
+    # Hand edits: anything unknown falls back to the default.
+    path.write_text(json.dumps({"bubbles_clock_font": "wingdings", "bubbles_song_font": "thin"}))
+    cfg.reload()
+    assert (cfg.settings["bubbles_clock_font"], cfg.settings["bubbles_song_font"]) == ("rounded", "thin")

@@ -161,7 +161,8 @@ function render() {
   $("glow-on").closest("section").classList.toggle("dim", !eff.glow_enabled);
 
   // Bubbles view
-  for (const [name, key] of [["bubbles-header", "bubbles_header"], ["bubbles-background", "bubbles_background"]]) {
+  for (const [name, key] of [["bubbles-header", "bubbles_header"], ["bubbles-background", "bubbles_background"],
+    ["clock-font", "bubbles_clock_font"], ["song-font", "bubbles_song_font"]]) {
     for (const r of document.querySelectorAll(`input[name="${name}"]`)) {
       r.checked = r.value === eff[key];
       r.disabled = !live;
@@ -343,6 +344,11 @@ $("bubbles-header").addEventListener("change", (e) => {
 $("bubbles-background").addEventListener("change", (e) => {
   if (e.target.name === "bubbles-background") send({ bubbles_background: e.target.value });
 });
+for (const [name, key] of [["clock-font", "bubbles_clock_font"], ["song-font", "bubbles_song_font"]]) {
+  $(name).addEventListener("change", (e) => {
+    if (e.target.name === name) send({ [key]: e.target.value });
+  });
+}
 $("bubbles-place-card").addEventListener("change", (e) => send({ bubbles_place_card: e.target.checked }));
 
 const scale = $("text-scale");

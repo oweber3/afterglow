@@ -66,8 +66,8 @@ test("sanitizePatch: monitors", () => {
 
 test("every settings key in the README is handled", () => {
   assert.deepEqual(SETTING_KEYS.sort(), [
-    "accent_color", "all_monitors_enabled", "bubbles_background", "bubbles_header", "bubbles_place_card",
-    "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
+    "accent_color", "all_monitors_enabled", "bubbles_background", "bubbles_clock_font", "bubbles_header",
+    "bubbles_place_card", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
     "lyrics_text_scale", "motion_artwork", "reduced_motion",
   ]);
 });
@@ -87,6 +87,17 @@ test("bubbles options: the four headers and two backgrounds only; saved like the
   assert.deepEqual(p.reconcile(flattenState(settingsMsg({ bubbles_header: "song" }), null), 100), { confirmed: [], failed: [] });
   assert.deepEqual(p.reconcile(flattenState(settingsMsg({ bubbles_header: "clock" }), null), 200),
     { confirmed: ["bubbles_header"], failed: [] });
+});
+
+test("bubbles font styles: six styles only; clock rounded and song system by default", async () => {
+  const { DEFAULTS, FONT_STYLES } = await import("../settings/renderer/model.mjs");
+  assert.equal(DEFAULTS.bubbles_clock_font, "rounded");
+  assert.equal(DEFAULTS.bubbles_song_font, "system");
+  assert.deepEqual(FONT_STYLES, ["system", "rounded", "clean", "thin", "serif", "condensed"]);
+  for (const key of ["bubbles_clock_font", "bubbles_song_font"]) {
+    for (const f of FONT_STYLES) assert.deepEqual(sanitizePatch({ [key]: f }).settings, { [key]: f });
+    assert.deepEqual(sanitizePatch({ [key]: "Comic" }).rejected, [key]);
+  }
 });
 
 test("motion artwork switch: a bool only, off by default", async () => {

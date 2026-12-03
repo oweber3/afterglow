@@ -222,7 +222,7 @@ export function setupTips(platform = "win32") {
     { keys: "Move the mouse", text: "Exit full screen and Settings buttons show up in the top-left corner." },
     { keys: k("Ctrl+Alt+F"), text: "Start or stop full screen from any app." },
     { keys: `${k("Ctrl+Alt+1")} / 2 / 3`, text: "Next look on monitor 1, 2 or 3." },
-    { keys: "Bubbles", text: "Click the top of the screen to switch between the song, a clock, or both." },
+    { keys: "Bubbles", text: "Click the top of the screen to switch between the song, a clock, both, or nothing." },
     {
       keys: mac ? "Menu bar" : "Tray",
       text: mac
