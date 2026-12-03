@@ -1,6 +1,7 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { spring, breath, smoothStep } from "./motion.js";
+import { splitTitle } from "./title.js";
 
 autoHideCursor({ idleMs: 3000 });
 
@@ -91,11 +92,22 @@ function setArt(url) {
   if (img.complete && img.naturalWidth) show();
 }
 
+// title without "(feat. X)"; artist line "Artist · with X" with the credit dimmer
+function fillTitle(titleEl, artistEl, t) {
+  const s = splitTitle(t.title, t.artist);
+  titleEl.textContent = s.title;
+  artistEl.textContent = s.artist;
+  if (s.featured) {
+    const f = document.createElement("span");
+    f.className = "feat";
+    f.textContent = (s.artist ? " · with " : "with ") + s.featured;
+    artistEl.appendChild(f);
+  }
+}
+function setBigText(t) { fillTitle($("bigTitle"), $("bigArtist"), t); }
 function setText(t) {
-  els.title.textContent = t.title || "";
-  els.artist.textContent = t.artist || "";
-  $("bigTitle").textContent = t.title || "";
-  $("bigArtist").textContent = t.artist || "";
+  fillTitle(els.title, els.artist, t);
+  setBigText(t);
 }
 
 function showTrack(t) {
@@ -122,8 +134,7 @@ function showTrack(t) {
     else {
       els.info.classList.add("swap");
       swapTimer = setTimeout(() => { if (ag.track) setText(ag.track); els.info.classList.remove("swap"); }, 300);
-      $("bigTitle").textContent = t.title || "";
-      $("bigArtist").textContent = t.artist || "";
+      setBigText(t);
     }
     updateLyrics(true);
   } else {
