@@ -3,6 +3,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { currentLine, currentWord } from "../../shared/timing.js";
 import { spring, bloom } from "./spring.js";
+import { frameGate } from "../../shared/framecap.js";
 
 autoHideCursor();
 
@@ -362,8 +363,10 @@ function camera(idleT, reduced) {
   };
 }
 
+const gate = frameGate();
 function frame(now) {
   requestAnimationFrame(frame);
+  if (!gate(now)) return;
   const reduced = reducedMotion();
   const idleT = STILL ? 20000 : now;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
