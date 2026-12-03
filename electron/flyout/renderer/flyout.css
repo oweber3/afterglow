@@ -1,0 +1,67 @@
+/* Tray flyout (look.css first). Concept C: a quick-settings panel. */
+:root { --panel: #221c24; }
+html, body { height: auto; background: var(--panel); overflow: hidden; }
+.panel { position: relative; display: flex; flex-direction: column; max-height: 100vh; border: 1px solid var(--line-hi); border-radius: 8px; overflow: hidden; }
+.now, .go-wrap, .foot { flex: none; }
+
+/* now playing */
+.now { position: relative; padding: 16px 16px 16px; overflow: hidden; }
+.now .glow { position: absolute; left: -50px; top: -90px; width: 300px; height: 240px; opacity: .22; filter: blur(60px); }
+.now-row { position: relative; display: flex; align-items: center; gap: 14px; }
+.now .art { flex: none; width: 64px; height: 64px; border-radius: 6px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
+.now-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.now .title { font-size: 15px; font-weight: 600; color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.now .sub { font-size: 12px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.now .sub:empty { display: none; }
+.now .state { margin-top: 4px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--faint); }
+.now .dot { width: 6px; height: 6px; }
+.now .bar { position: relative; margin-top: 14px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.now .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .5s linear; }
+
+/* the big button */
+.go-wrap { padding: 0 12px; }
+.go {
+  width: 100%; display: flex; align-items: center; gap: 14px; border: 0; border-radius: 8px;
+  padding: 13px 16px; background: var(--accent); color: var(--on-accent); text-align: left;
+  transition: background .15s;
+}
+.go:hover { background: color-mix(in srgb, var(--accent) 88%, white); }
+.go.stop { background: var(--raise-hi); color: var(--text-hi); }
+.go.stop:hover { background: rgba(255, 255, 255, 0.14); }
+.go-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.go-title { font-size: 14px; font-weight: 600; }
+.go-sub { font-size: 12px; opacity: .78; }
+.go-sub:empty { display: none; }
+.go-key { flex: none; font-size: 11px; font-weight: 600; opacity: .7; }
+
+/* screens: a row each; a click opens its looks under it */
+.screens { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 14px 6px 6px; }
+.screens h2 { margin: 0; padding: 0 10px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.row {
+  display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 6px;
+  padding: 7px 10px; background: none; color: var(--text); font-size: 13px; text-align: left;
+}
+.row:hover, .row[aria-expanded="true"] { background: var(--raise); }
+.row .pv { flex: none; width: 44px; height: 26px; border-radius: 3px; }
+.row .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .look { color: var(--muted); }
+.row.off .look { color: var(--faint); }
+.row svg { flex: none; color: var(--faint); transition: transform .15s; }
+.row[aria-expanded="true"] svg { transform: rotate(90deg); }
+.looks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 6px 10px 12px; }
+.looks button {
+  display: flex; flex-direction: column; align-items: center; gap: 5px; border: 0; border-radius: 6px;
+  padding: 5px 2px 4px; background: none; color: var(--muted); font-size: 11px;
+}
+.looks button:hover { background: var(--raise); color: var(--text-hi); }
+.looks .pv { width: 100%; aspect-ratio: 16 / 9; height: auto; border-radius: 4px; }
+.looks button[aria-checked="true"] { color: var(--text-hi); }
+.looks button[aria-checked="true"] .pv { box-shadow: 0 0 0 2px var(--accent); }
+.empty { padding: 8px 10px; color: var(--faint); font-size: 12px; margin: 0; }
+
+/* footer */
+.foot { display: flex; align-items: center; gap: 2px; padding: 6px 8px; border-top: 1px solid var(--line); background: rgba(0, 0, 0, 0.18); }
+.foot .logo { color: var(--accent); margin: 0 6px 0 8px; flex: none; }
+.foot .open { border: 0; border-radius: 6px; background: none; padding: 6px 8px; color: var(--muted); font-size: 12px; }
+.foot .open:hover { background: var(--raise-hi); color: var(--text-hi); }
+.foot .spacer { flex: 1; }

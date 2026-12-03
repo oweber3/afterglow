@@ -1,0 +1,188 @@
+// Tray flyout page. The same messages as the home page (see home/renderer/home.mjs),
+// through window.afterglowFlyout; buttons go back as actions. Logic is shared with the
+// home page (home/renderer/model.mjs, previews.mjs).
+
+import {
+  connectionView, trackLine, artUrl, viewLabel, primaryLabel, uiAccent, livePosition, setupViewOptions,
+} from "../../home/renderer/model.mjs";
+import { sortMonitors } from "../../settings/renderer/model.mjs";
+import { previewEl } from "../../home/renderer/previews.mjs";
+
+const bridge = window.afterglowFlyout;
+const $ = (id) => document.getElementById(id);
+
+const state = { app: {}, status: null, track: null, playback: null, connected: false };
+let open = null; // the screen number whose looks are showing
+
+bridge.onMessage((msg) => {
+  if (!msg || typeof msg !== "object") return;
+  switch (msg.type) {
+    case "snapshot":
+      state.app = { ...(msg.app || {}) };
+      state.status = msg.status || null;
+      state.track = msg.track || null;
+      state.playback = msg.playback || null;
+      state.connected = Boolean(msg.connected);
+      break;
+    case "app": {
+      const { type, ...rest } = msg;
+      state.app = { ...state.app, ...rest };
+      break;
+    }
+    case "status": state.status = msg; break;
+    case "track": state.track = msg.track || null; break;
+    case "playback": state.playback = msg; renderBar(); return;
+    case "connection":
+      state.connected = Boolean(msg.connected);
+      if (!state.connected) state.status = null;
+      break;
+    default: return;
+  }
+  render();
+});
+
+const view = () => connectionView({ backend: state.app.backend || "starting", connected: state.connected, status: state.status, platform: state.app.platform });
+
+function render() {
+  const { app, status, track } = state;
+  const v = view();
+  const { title, artist } = trackLine(status, track);
+  const showTrack = Boolean(v.showTrack && title);
+  const art = showTrack ? artUrl(track, app.httpOrigin) : null;
+
+  const { accent, onAccent } = uiAccent(showTrack ? track : null);
+  document.documentElement.style.setProperty("--accent", accent);
+  document.documentElement.style.setProperty("--on-accent", onAccent);
+
+  $("title").textContent = showTrack ? title : v.title;
+  $("sub").textContent = showTrack ? artist : v.detail;
+  $("state").textContent = showTrack ? v.title : "";
+  $("dot").className = `dot ${v.tone}`;
+  $("dot").hidden = !showTrack;
+  const img = $("art-img");
+  if (art) {
+    if (img.getAttribute("src") !== art) img.src = art;
+    img.hidden = false;
+  } else {
+    img.hidden = true;
+    img.removeAttribute("src");
+  }
+  renderBar();
+
+  // the big button
+  const screens = app.screens || [];
+  const active = screens.filter((s) => s.active).length;
+  const full = Boolean(app.fullScreen);
+  $("go").classList.toggle("stop", full);
+  $("go-title").textContent = primaryLabel(full, active);
+  $("go-sub").textContent = full
+    ? "Esc on any lyric screen stops it too"
+    : active === 0 && screens.length ? "Every screen is off. Pick a look below." : "";
+  const key = (app.hotkeys || []).find((r) => /full screen/i.test(r.label || ""));
+  $("go-key").textContent = key && key.ok ? key.keys : "";
+
+  renderRows(screens, art);
+  sendSize();
+}
+
+function renderBar() {
+  const { track, playback } = state;
+  const dur = track && Number.isFinite(track.duration_ms) && track.duration_ms > 0 ? track.duration_ms : null;
+  const pos = view().showTrack && dur ? livePosition(playback, track) : null;
+  $("bar").hidden = pos === null;
+  if (pos !== null) $("bar-fill").style.width = `${Math.min(100, (pos / dur) * 100).toFixed(2)}%`;
+}
+setInterval(() => { if (state.playback && state.playback.playing) renderBar(); }, 1000);
+
+const CHEVRON = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+
+let rowsSig = "";
+function renderRows(screens, art) {
+  const sorted = sortMonitors(screens);
+  const sig = JSON.stringify([sorted.map((s) => [s.id, s.number, s.name, s.view, s.active]), art, open]);
+  if (sig === rowsSig) return;
+  rowsSig = sig;
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+  const box = $("rows");
+  box.replaceChildren();
+  if (!sorted.length) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "Looking for your monitors…";
+    box.append(p);
+    return;
+  }
+  for (const s of sorted) {
+    const current = s.active ? s.view : "off";
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = `row${s.active ? "" : " off"}`;
+    row.dataset.key = `row-${s.number}`;
+    row.setAttribute("aria-expanded", String(open === s.number));
+    row.setAttribute("aria-label", `${s.name || `Screen ${s.number}`}: ${s.active ? viewLabel(s.view) : "off"}. Change look`);
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = s.name || `Screen ${s.number}`;
+    const look = document.createElement("span");
+    look.className = "look";
+    look.textContent = s.active ? viewLabel(s.view) : "Off";
+    row.append(previewEl(current, { art }), name, look);
+    row.insertAdjacentHTML("beforeend", CHEVRON);
+    row.addEventListener("click", () => {
+      open = open === s.number ? null : s.number;
+      render();
+    });
+    box.append(row);
+    if (open === s.number) {
+      const looks = document.createElement("div");
+      looks.className = "looks";
+      looks.setAttribute("role", "radiogroup");
+      looks.setAttribute("aria-label", `Look for ${s.name || `screen ${s.number}`}`);
+      for (const o of setupViewOptions()) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.dataset.key = `look-${s.number}-${o.value}`;
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", String(o.value === current));
+        const label = document.createElement("span");
+        label.textContent = o.label;
+        b.append(previewEl(o.value, { art }), label);
+        b.addEventListener("click", () => {
+          if (o.value !== current) bridge.action("setView", { number: s.number, view: o.value });
+        });
+        looks.append(b);
+      }
+      box.append(looks);
+    }
+  }
+  if (focused) {
+    const again = box.querySelector(`[data-key="${focused}"]`);
+    if (again) again.focus();
+  }
+}
+
+// The window fits the panel: its full height, even while a short window makes the
+// screens list scroll (so the window can grow again when there is room).
+let lastHeight = 0;
+function sendSize() {
+  const panel = $("panel"), screens = panel.querySelector(".screens");
+  const h = Math.ceil(panel.getBoundingClientRect().height - screens.clientHeight + screens.scrollHeight);
+  if (h && h !== lastHeight) {
+    lastHeight = h;
+    bridge.size(h);
+  }
+}
+const sizes = new ResizeObserver(sendSize);
+sizes.observe($("panel"));
+sizes.observe($("rows"));
+
+$("go").addEventListener("click", () => bridge.action("toggleFullScreen"));
+$("open-home").addEventListener("click", () => bridge.action("openHome"));
+$("open-settings").addEventListener("click", () => bridge.action("openSettings"));
+$("quit").addEventListener("click", () => bridge.action("quit"));
+addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") bridge.action("close");
+});
+
+render();
+bridge.ready();

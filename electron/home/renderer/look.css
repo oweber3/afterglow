@@ -1,0 +1,149 @@
+/* Afterglow's look for the home window and the tray flyout: a warm near-black, the
+   album's colour as the one accent (set by script as --accent / --on-accent), a soft
+   glow of it behind the art, rounded controls. The settings window keeps its own
+   stylesheet (settings/renderer/settings.css). */
+:root {
+  color-scheme: dark;
+  --bg: #141015;
+  --raise: rgba(255, 255, 255, 0.055);
+  --raise-hi: rgba(255, 255, 255, 0.09);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-hi: rgba(255, 255, 255, 0.16);
+  --text: #ece6ee;
+  --text-hi: #ffffff;
+  --muted: #b3aab7;
+  --faint: #918895;
+  --ok: #5fd38d;
+  --warn: #e8b04a;
+  --bad: #ff7070;
+  --accent: #f2955a;
+  --on-accent: #16100c;
+  --radius: 8px;
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 13px/1.45 var(--font);
+  user-select: none; -webkit-font-smoothing: antialiased;
+  transition: --accent .6s;
+}
+@property --accent { syntax: "<color>"; inherits: true; initial-value: #f2955a; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+/* the glow: the album's colour, blurred, behind the art */
+.glow {
+  position: fixed; pointer-events: none; border-radius: 50%;
+  background: var(--accent); opacity: .17; filter: blur(90px);
+}
+
+/* status dot */
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.dot.ok { background: var(--ok); }
+.dot.wait, .dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); }
+
+/* buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border: 0; border-radius: 6px; padding: 7px 14px; background: var(--raise); color: var(--text);
+  font-size: 13px; transition: background .15s;
+}
+.btn:hover { background: var(--raise-hi); color: var(--text-hi); }
+.btn.main {
+  border-radius: 999px; padding: 11px 22px 11px 18px; font-size: 14px; font-weight: 600;
+  background: var(--accent); color: var(--on-accent);
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.btn.main:hover { background: color-mix(in srgb, var(--accent) 88%, white); color: var(--on-accent); }
+.btn.main.stop { background: var(--raise-hi); color: var(--text-hi); box-shadow: none; }
+.btn.main.stop:hover { background: rgba(255, 255, 255, 0.14); }
+.btn.main svg { flex: none; }
+.icon-btn {
+  display: grid; place-items: center; width: 34px; height: 30px; border: 0; border-radius: 6px;
+  background: none; color: var(--muted);
+}
+.icon-btn:hover { background: var(--raise-hi); color: var(--text-hi); }
+.link { background: none; border: 0; padding: 4px 0; color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.link:hover { color: var(--text-hi); }
+
+kbd {
+  font: 11px var(--mono); color: var(--text); border: 1px solid var(--line-hi); border-radius: 4px;
+  padding: 1px 6px; background: rgba(255, 255, 255, 0.03);
+}
+
+/* album art; with no cover, a calm placeholder with the ring */
+.art { position: relative; overflow: hidden; background: #201a22; display: grid; place-items: center; }
+.art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.art .ring { width: 34%; height: 34%; color: color-mix(in srgb, var(--accent) 55%, #4a404d); }
+.art:has(img:not([hidden])) .ring { display: none; }
+
+/* -- view drawings (previews.mjs) ------------------------------------------------- */
+.pv {
+  container-type: size; position: relative; overflow: hidden; border-radius: 6px;
+  background: #0b090c; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.pv .in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6cqmin; padding: 0 12%; }
+.pv i { display: block; flex: none; }
+.pv .l { width: 70%; height: max(2px, 3.5cqmin); border-radius: 9px; background: rgba(255, 255, 255, 0.22); }
+.pv .l.hi { width: 88%; height: max(3px, 6cqmin); background: #fff; }
+/* album: cover + three lines; above them on a tall screen */
+.pv-album_art .in { flex-direction: row; gap: 9cqmin; padding: 0 10%; }
+@container (max-aspect-ratio: 1/1) { .pv-album_art .in { flex-direction: column; } }
+.pv-album_art .art { width: 36cqmin; height: 36cqmin; border-radius: 3px; position: relative; inset: auto; object-fit: cover; background: linear-gradient(160deg, var(--accent), #2b1f30); }
+.pv-album_art .stack { flex: 1; width: 100%; display: flex; flex-direction: column; gap: 6cqmin; }
+@container (max-aspect-ratio: 1/1) { .pv-album_art .stack { flex: none; width: 70%; align-items: center; } }
+/* bubbles: chat bubbles, one each side */
+.pv-bubbles .in { align-items: stretch; gap: 5cqmin; }
+.pv-bubbles .b { height: max(4px, 10cqmin); border-radius: 99px; background: rgba(255, 255, 255, 0.15); width: 52%; }
+.pv-bubbles .b:nth-child(2) { width: 74%; align-self: flex-end; background: #fff; }
+.pv-bubbles .b:nth-child(3) { width: 60%; }
+/* cascade: lines stepping down and across, the newest brightest */
+.pv-cascade .in { align-items: flex-start; gap: 6cqmin; }
+.pv-cascade .l { width: 45%; }
+.pv-cascade .l:nth-child(1) { opacity: .35; }
+.pv-cascade .l:nth-child(2) { margin-left: 10%; opacity: .6; }
+.pv-cascade .l:nth-child(3) { margin-left: 20%; }
+.pv-cascade .l:nth-child(4) { margin-left: 30%; width: 55%; height: max(3px, 6cqmin); background: #fff; }
+/* constellation: stars around a line */
+.pv-constellation .d { position: absolute; width: max(2px, 3.5cqmin); height: max(2px, 3.5cqmin); border-radius: 50%; background: #fff; }
+.pv-constellation .d:nth-child(1) { left: 18%; top: 24%; }
+.pv-constellation .d:nth-child(2) { left: 70%; top: 20%; opacity: .6; }
+.pv-constellation .d:nth-child(3) { left: 30%; top: 72%; opacity: .5; }
+.pv-constellation .d:nth-child(4) { left: 78%; top: 70%; }
+.pv-constellation .d:nth-child(5) { left: 52%; top: 32%; opacity: .7; }
+.pv-constellation .l.hi { width: 56%; }
+/* kinetic: big type */
+.pv-kinetic .in { align-items: flex-start; gap: 5cqmin; }
+.pv-kinetic .k { height: max(5px, 15cqmin); width: 72%; border-radius: 3px; background: #fff; }
+.pv-kinetic .k:nth-child(2) { height: max(3px, 9cqmin); width: 44%; background: rgba(255, 255, 255, 0.4); }
+/* neon: a glowing line in the accent */
+.pv-neon .n { width: 76%; height: max(3px, 6cqmin); border-radius: 9px; background: var(--accent); box-shadow: 0 0 8cqmin var(--accent), 0 0 2cqmin var(--accent); }
+.pv-neon .l { width: 50%; opacity: .6; }
+/* ribbon: a band across the screen */
+.pv-ribbon .band { width: 140%; height: max(6px, 18cqmin); background: rgba(255, 255, 255, 0.14); transform: rotate(-9deg); display: grid; place-items: center; }
+.pv-ribbon .band::after { content: ""; width: 50%; height: max(2px, 4cqmin); border-radius: 9px; background: #fff; }
+/* off */
+.pv-off { background: transparent; box-shadow: none; border: 1px dashed var(--line-hi); }
+.pv-off .off { font-style: normal; font-size: max(10px, 13cqmin); color: var(--faint); }
+
+/* -- the view picker (a popover listing every view) ---------------------------------- */
+.picker {
+  margin: 0; padding: 6px; width: 232px; border: 1px solid var(--line-hi); border-radius: 10px;
+  background: #221c24; color: var(--text); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  position: fixed; inset: auto;
+}
+.picker button {
+  display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 6px;
+  padding: 6px 8px; background: none; text-align: left; font-size: 13px;
+}
+.picker button:hover, .picker button:focus-visible { background: var(--raise-hi); outline: none; }
+.picker .pv { flex: none; width: 48px; height: 27px; border-radius: 4px; }
+.picker .name { flex: 1; }
+.picker .check { width: 14px; height: 14px; color: var(--accent); visibility: hidden; }
+.picker button[aria-checked="true"] .check { visibility: visible; }
