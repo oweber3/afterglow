@@ -1,6 +1,9 @@
+import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { timingAt, wordTimings } from "../../shared/timing.js";
 import { spring } from "./spring.js";
+
+autoHideCursor();
 
 const ag = new AfterglowClient();
 

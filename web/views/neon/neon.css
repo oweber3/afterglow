@@ -10,7 +10,6 @@ html, body {
   background: #060609;
   font-family: "Nunito", "Varela Round", "Quicksand", "Arial Rounded MT Bold", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   font-weight: 800;
-  cursor: none;
 }
 
 /* The wall: very faint brick courses and a vignette. Static. */

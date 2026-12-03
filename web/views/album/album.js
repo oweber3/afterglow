@@ -1,5 +1,8 @@
+import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { spring, breath, smoothStep } from "./motion.js";
+
+autoHideCursor();
 
 const $ = (id) => document.getElementById(id);
 const rootStyle = document.documentElement.style;

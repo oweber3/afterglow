@@ -1,5 +1,8 @@
+import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { timingAt, wordTimings, splitWords } from "../../shared/timing.js";
+
+autoHideCursor();
 
 const ag = new AfterglowClient();
 
