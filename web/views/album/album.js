@@ -5,6 +5,7 @@ import { splitTitle } from "./title.js";
 import { chooseArt, coverGeometry, normMode, ASPECT } from "./motionart.js";
 import { frameGate } from "../../shared/framecap.js";
 import { expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM } from "./expand.js";
+import { createArtSwap } from "./artswap.js";
 import { hasLyricText } from "../../shared/timing.js";
 
 autoHideCursor({ idleMs: 3000 });
@@ -47,11 +48,8 @@ const glowBg = (p) =>
   `radial-gradient(circle at 60% 20%, ${p[2]} 0%, transparent 55%)`;
 
 let shownId = null;        // track id currently displayed
-let shownArt;              // art_url currently displayed (null = placeholder)
 let shownPal = "";
 let glowFront = $("glowA"), glowBack = $("glowB");
-let artFront = null;       // front <img>, or null while the placeholder shows
-let artBack = els.artA;
 let swapTimer = 0;
 let lastSec = -1, lastTotal = "", lastFill = -1;
 
@@ -80,31 +78,9 @@ function applyColors(t) {
   [glowFront, glowBack] = [glowBack, glowFront];
 }
 
-function setArt(url) {
-  if (url === shownArt) return;
-  shownArt = url;
-  syncBigArt();
-  if (!url) {
-    if (artFront) artFront.classList.remove("on");
-    artFront = null;
-    els.artPh.classList.add("on");
-    return;
-  }
-  const img = artBack;
-  const show = () => {
-    if (shownArt !== url || img.getAttribute("src") !== url) return;
-    img.classList.add("on");
-    if (artFront && artFront !== img) artFront.classList.remove("on");
-    els.artPh.classList.remove("on");
-    artFront = img;
-    artBack = img === els.artA ? els.artB : els.artA;
-  };
-  img.classList.remove("on");
-  img.onload = show;
-  img.onerror = () => {};
-  img.src = url;
-  if (img.complete && img.naturalWidth) show();
-}
+// the small cover; the expanded view follows it (a cover that fails to load shows the placeholder in both)
+const art = createArtSwap({ a: els.artA, b: els.artB, ph: els.artPh, onChange: () => syncBigArt() });
+const setArt = (url) => art.set(url);
 
 // title without "(feat. X)"; artist line "Artist · with X" with the credit dimmer
 function fillTitle(titleEl, artistEl, t) {
@@ -481,7 +457,7 @@ const videoCoversStill = () => !!(gVid && gStill) &&
   gVid.w * gVid.fitScale >= gStill.w * gStill.fitScale - 1 && gVid.h * gVid.fitScale >= gStill.h * gStill.fitScale - 1;
 
 function syncBigArt() {
-  const url = shownArt || null;
+  const url = art.url;
   for (const [wrap, img] of [[bigArt, $("bigArtImg")], [$("bigBg"), $("bigBgImg")]]) {
     if (url) { if (img.getAttribute("src") !== url) img.src = url; wrap.classList.add("has"); }
     else { wrap.classList.remove("has"); img.removeAttribute("src"); }
