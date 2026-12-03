@@ -1,6 +1,7 @@
 import { AfterglowClient } from "../../shared/client.js";
-import { currentLine, currentWord } from "../../shared/timing.js";
+import { currentLine, wordTimings } from "../../shared/timing.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
+import { spring, clamp01 } from "./spring.js";
 
 const portrait = () => innerHeight > innerWidth;
 const maxVisible = () => (portrait() ? 7 : 4);   // bubbles on screen, newest included
@@ -14,6 +15,18 @@ const head = $("head");
 const toast = $("toast");
 
 const ag = new AfterglowClient();
+
+// ---- motion settings -----------------------------------------------------------
+const qs = new URLSearchParams(location.search);
+const STILL = qs.has("still") && qs.get("still") !== "0";
+if (STILL) document.documentElement.classList.add("still");
+const mq = matchMedia("(prefers-reduced-motion: reduce)");
+const reduced = () => ag.settings.reduced_motion === true || mq.matches || qs.get("motion") === "reduced";
+const ANIM_MS = 1000;   // after this many ms into a line, everything is settled
+const WORD_MS = 280;    // one word's fade-in
+const FADE_MS = 120;    // reduced-motion fade
+const POP_RATE = 1.15;  // spring time scale: the pop settles in about 350 ms
+const REDUCED_CSS = () => document.documentElement.classList.toggle("reduced", reduced());
 
 // ---- header -----------------------------------------------------------------
 let shownTrackId = null;
@@ -45,19 +58,20 @@ function metaOf(lines) {
 }
 
 // ---- state -> wanted items --------------------------------------------------
-// Returns {keys: [{key, kind, idx, side}] newest first, caption}
+// Pure function of the position. Returns {wanted: [{key, kind, idx, side}] newest first,
+// caption, current, t} where t is the lyric time of the last change to the stack.
 function computeWanted(pos) {
   const t = ag.track;
-  if (!t) return { wanted: [], caption: "Nothing playing" };
+  if (!t) return { wanted: [], caption: "Nothing playing", t: null };
   const ly = ag.lyrics;
   if (!ly || ly.track_id !== t.id || ly.status === "loading") {
-    return { wanted: [{ key: "dots", kind: "dots", side: 0 }], caption: "" };
+    return { wanted: [{ key: "dots", kind: "dots", side: 0 }], caption: "", t: null };
   }
-  if (ly.status === "instrumental") return { wanted: [], caption: "Instrumental" };
-  if (ly.status === "not_found") return { wanted: [], caption: "No lyrics found" };
-  if (ly.status === "plain") return { wanted: [], caption: "These lyrics aren’t timed" };
+  if (ly.status === "instrumental") return { wanted: [], caption: "Instrumental", t: null };
+  if (ly.status === "not_found") return { wanted: [], caption: "No lyrics found", t: null };
+  if (ly.status === "plain") return { wanted: [], caption: "These lyrics aren’t timed", t: null };
   const lines = ag.syncedLines;
-  if (!lines.length) return { wanted: [], caption: "No lyrics found" };
+  if (!lines.length) return { wanted: [], caption: "No lyrics found", t: null };
 
   const m = metaOf(lines);
   const cl = currentLine(lines, pos);
@@ -73,34 +87,41 @@ function computeWanted(pos) {
   if (dotsSide !== null) wanted.push({ key: "dots", kind: "dots", side: dotsSide });
 
   // real lines started so far, newest first
-  let n = 0;
   for (let k = m.real.length - 1; k >= 0 && wanted.length < maxVisible(); k--) {
     const i = m.real[k];
     if (i > cl.index) continue;
     wanted.push({ key: "l" + i, kind: "line", idx: i, side: m.side.get(i) });
-    n++;
   }
-  return { wanted, caption: "", current: cl.gap ? -1 : cl.index };
+  let tc = null; // lyric time of the last change to what is shown
+  if (cl.index >= 0) tc = cl.gap && pos >= cl.line.end_ms ? cl.line.end_ms : cl.line.start_ms;
+  return { wanted, caption: "", current: cl.gap ? -1 : cl.index, t: tc };
 }
 
 // ---- items ------------------------------------------------------------------
 const PIN_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#ff453a" d="M12 2C7.6 2 4.5 5.2 4.5 9.3c0 5.2 6 11.6 7.1 12.7a.6.6 0 0 0 .8 0c1.1-1.1 7.1-7.5 7.1-12.7C19.5 5.2 16.4 2 12 2Z"/><circle cx="12" cy="9.3" r="2.8" fill="#1c1c1e"/></svg>`;
 
 const items = new Map(); // key -> item
+let ghosts = [];         // items of the previous track, fading out by wall clock
 let unit = 10;           // px per vmin
 let lastTrackKey = "";
 
 function makeItem(w, lines) {
   const el = document.createElement("div");
   el.className = `item s${w.side}`;
-  const item = { key: w.key, kind: w.kind, idx: w.idx, side: w.side, el, h: 0, y: 0, ty: 0, op: 0, top: 0, sc: 1, leaving: false, words: null, shown: "", wordEls: [], cardEl: null, lastT: "", lastO: "" };
+  const item = {
+    key: w.key, kind: w.kind, idx: w.idx, el, h: 0, born: performance.now(),
+    bubEl: null, wordEls: [], wt: null, cardEl: null,
+    lastT: "", lastO: "", lastS: "", lastW: "", lastC: "",
+  };
   if (w.kind === "dots") {
     const b = document.createElement("div");
     b.className = "bubble dots";
     b.innerHTML = "<i></i><i></i><i></i>";
     el.appendChild(b);
+    item.bubEl = b;
   } else {
-    const text = lines[w.idx].text;
+    const line = lines[w.idx];
+    const text = line.text;
     const place = findPlace(text);
     if (place) {
       const card = document.createElement("div");
@@ -129,6 +150,10 @@ function makeItem(w, lines) {
       item.wordEls.push(sp);
     });
     el.appendChild(b);
+    item.bubEl = b;
+    item.wt = wordTimings(line);
+    item.start = line.start_ms;
+    item.end = line.end_ms;
   }
   stack.appendChild(el);
   item.h = el.offsetHeight;
@@ -142,43 +167,8 @@ function measureAll() {
 new ResizeObserver(measureAll).observe(stack);
 addEventListener("resize", measureAll);
 
-function setWords(item, upTo, frac) {
-  // upTo: words with index < upTo fully shown; word at upTo fades by frac
-  const sig = upTo + ":" + (frac * 20 | 0);
-  if (sig === item.shown) return;
-  item.shown = sig;
-  const w = item.wordEls;
-  for (let i = 0; i < w.length; i++) {
-    w[i].style.opacity = i < upTo ? 1 : i === upTo ? frac : 0;
-  }
-}
-
-function reconcile(wanted, current, lines) {
-  const trackKey = (ag.track ? ag.track.id : "") + "|" + (ag.lyrics ? ag.lyrics.track_id + ag.lyrics.status : "");
-  if (trackKey !== lastTrackKey) { // song or lyrics changed: drop everything quickly
-    lastTrackKey = trackKey;
-    for (const it of items.values()) { it.leaving = true; it.fast = true; }
-  }
-  const keep = new Set();
-  let created = 0;
-  wanted.forEach((w, rank) => {
-    keep.add(w.key);
-    let it = items.get(w.key);
-    if (it && it.leaving) { // came back (e.g. small seek): treat as new
-      it.el.remove(); items.delete(w.key); it = null;
-    }
-    if (!it) {
-      it = makeItem(w, lines);
-      it.fresh = true;
-      items.set(w.key, it);
-      created++;
-    }
-    it.rank = rank;
-  });
-  for (const [key, it] of items) {
-    if (!keep.has(key)) it.leaving = true;
-  }
-  return created;
+function ensure(list, lines) {
+  for (const w of list) if (!items.has(w.key)) items.set(w.key, makeItem(w, lines));
 }
 
 function rankOpacity(rank, n) {
@@ -187,78 +177,169 @@ function rankOpacity(rank, n) {
   return 1 - (0.78 * rank) / (n - 1); // newest 1 -> oldest 0.22
 }
 
-function layout(dt, created) {
+// Resting position (px up from the bottom, as a negative y) and opacity of each item
+function layoutOf(wanted) {
   const gap = unit * 1.2;
   const nMax = maxVisible();
   const H = stack.clientHeight;
-  const live = [...items.values()].filter((i) => !i.leaving).sort((a, b) => a.rank - b.rank);
+  const out = new Map();
   let off = 0;
-  for (const it of live) {
-    it.ty = -off;
-    const topEdge = off + it.h;
-    off = topEdge + gap;
-    it.tOp = rankOpacity(it.rank, nMax);
-    if (topEdge > H) it.tOp = 0;
-    if (it.fresh) {
-      it.fresh = false;
-      if (created === 1 && it.rank === 0) { // the one new bubble pops in
-        it.y = it.ty + unit * 4; it.op = 0; it.sc = 0.82;
-        if (it.cardEl) requestAnimationFrame(() => it.cardEl.classList.add("show"));
-      } else { // jumps (load, seek): no animation
-        it.y = it.ty; it.op = it.tOp; it.sc = 1;
-        if (it.cardEl) { it.cardEl.style.transition = "none"; it.cardEl.classList.add("show"); }
-      }
-    }
-  }
-  const kMove = 1 - Math.exp(-dt * 11);
-  const kFade = 1 - Math.exp(-dt * 9);
-  for (const [key, it] of items) {
-    if (it.leaving) {
-      const k = 1 - Math.exp(-dt * (it.fast ? 24 : it.kind === "dots" ? 22 : 8));
-      it.op += (0 - it.op) * k;
-      if (it.kind === "dots") it.sc += (0.85 - it.sc) * k;
-      if (it.op < 0.015) { it.el.remove(); items.delete(key); continue; }
+  wanted.forEach((w, rank) => {
+    const it = items.get(w.key);
+    const top = off + it.h;
+    let op = rankOpacity(rank, nMax);
+    if (top > H) op = 0;
+    out.set(w.key, { y: -off, op });
+    off = top + gap;
+  });
+  return out;
+}
+
+// ---- per-frame drawing (everything lyric-driven is a function of pos) -----------
+function drawStack(S, P, pos, lines, now, rd) {
+  const el = S.t == null ? Infinity : pos - S.t;
+  const LS = layoutOf(S.wanted);
+  const LP = P === S ? LS : layoutOf(P.wanted);
+  const sm = rd ? 1 : spring(el);          // slide spring
+  const sf = rd ? clamp01(el / FADE_MS) : clamp01(sm);
+
+  const draw = new Map(); // key -> {y, op, sc}
+  // present before and now: slide with the spring; leaving ones follow their newer neighbour
+  let lastD = 0;
+  for (const w of P.wanted) {
+    const b = LP.get(w.key), a = LS.get(w.key);
+    if (a) {
+      draw.set(w.key, { y: b.y + (a.y - b.y) * sm, op: b.op + (a.op - b.op) * sf, sc: 1 });
+      lastD = a.y - b.y;
     } else {
-      it.y += (it.ty - it.y) * kMove;
-      it.op += (it.tOp - it.op) * kFade;
-      it.sc += (1 - it.sc) * kMove;
+      const fade = clamp01(el / (w.kind === "dots" ? 140 : rd ? FADE_MS : 260));
+      draw.set(w.key, {
+        y: b.y + (rd ? 0 : lastD * sm),
+        op: b.op * (1 - fade),
+        sc: w.kind === "dots" && !rd ? 1 - 0.15 * fade : 1,
+        bl: w.kind === "dots" || rd ? 0 : unit * 0.4 * fade,
+      });
     }
-    const t = `translate3d(0,${it.y.toFixed(1)}px,0) scale(${it.sc.toFixed(3)})`;
-    if (t !== it.lastT) { it.el.style.transform = t; it.lastT = t; }
-    const o = it.op.toFixed(3);
-    if (o !== it.lastO) { it.el.style.opacity = o; it.lastO = o; }
   }
+  // new this change: pop in from the tail corner
+  for (const w of S.wanted) {
+    if (draw.has(w.key)) continue;
+    const a = LS.get(w.key);
+    const it = items.get(w.key);
+    const e = S.t == null ? (STILL ? 1e9 : now - it.born) : el;
+    draw.set(w.key, {
+      y: a.y,
+      op: a.op * clamp01(e / (rd ? FADE_MS : 130)),
+      sc: rd ? 1 : 0.3 + 0.7 * spring(e * POP_RATE),
+    });
+  }
+
+  for (const [key, it] of items) {
+    const d = draw.get(key);
+    if (!d) { it.el.remove(); items.delete(key); continue; }
+    const t = `translate3d(0,${d.y.toFixed(1)}px,0)`;
+    if (t !== it.lastT) { it.el.style.transform = t; it.lastT = t; }
+    const o = d.op.toFixed(3);
+    if (o !== it.lastO) { it.el.style.opacity = o; it.lastO = o; }
+    const s = d.sc === 1 ? "" : `scale(${d.sc.toFixed(3)})`;
+    if (s !== it.lastS) { it.bubEl.style.transform = s; it.lastS = s; }
+    const f = d.bl > 0.05 ? `blur(${d.bl.toFixed(1)}px)` : "";
+    if (f !== it.lastF) { it.el.style.filter = f; it.lastF = f; }
+    if (it.kind === "line") { drawWords(it, pos, rd); drawCard(it, pos, rd); }
+  }
+}
+
+function wordOpacity(it, i, pos, rd) {
+  if (rd) return clamp01((pos - it.start) / FADE_MS);
+  const x = clamp01((pos - it.wt[i].start_ms) / WORD_MS);
+  return 1 - (1 - x) * (1 - x) * (1 - x);
+}
+
+function drawWords(it, pos, rd) {
+  if (it.lastW === "done" && pos > it.end) return;
+  const w = it.wordEls;
+  const os = [];
+  let sig = "";
+  let allDone = true;
+  for (let i = 0; i < w.length; i++) {
+    const o = wordOpacity(it, i, pos, rd);
+    os.push(o);
+    if (o < 1) allDone = false;
+    sig += ((o * 40) | 0) + ",";
+  }
+  if (allDone && pos > it.end) sig = "done";
+  if (sig === it.lastW) return;
+  it.lastW = sig;
+  const blurPx = unit * 0.32;
+  for (let i = 0; i < w.length; i++) {
+    const o = os[i];
+    w[i].style.opacity = o;
+    w[i].style.filter = rd || o >= 0.98 ? "" : `blur(${((1 - o) * blurPx).toFixed(2)}px)`;
+  }
+}
+
+function drawCard(it, pos, rd) {
+  const c = it.cardEl;
+  if (!c) return;
+  const e = pos - it.start;
+  let sig, op, tf = "none", fl = "";
+  if (e > 1500) { sig = "end"; op = 1; }
+  else if (rd) { op = clamp01(e / FADE_MS); sig = op.toFixed(2); }
+  else {
+    const sp = spring(e, 220, 11); // soft bounce: lower damping
+    op = clamp01(e / 160);
+    const ty = -unit * 6 * (1 - sp), sc = 0.9 + 0.1 * sp, bl = unit * 0.3 * (1 - clamp01(e / 250));
+    tf = `translate3d(0,${ty.toFixed(1)}px,0) scale(${sc.toFixed(3)})`;
+    fl = bl > 0.05 ? `blur(${bl.toFixed(1)}px)` : "";
+    sig = op.toFixed(2) + tf + fl;
+  }
+  if (sig === it.lastC) return;
+  it.lastC = sig;
+  c.style.opacity = op;
+  c.style.transform = tf;
+  c.style.filter = fl;
 }
 
 // ---- main loop ----------------------------------------------------------------
 let capShown = "";
-let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000);
-  last = now;
   updateHeader();
+  REDUCED_CSS();
   const pos = ag.livePositionMs();
   const lines = ag.syncedLines;
-  const { wanted, caption: cap, current } = computeWanted(pos);
-  if (cap !== capShown) {
-    capShown = cap;
-    if (cap) caption.textContent = cap;
-    caption.classList.toggle("on", !!cap);
+  const rd = reduced();
+  const S = computeWanted(pos);
+  if (S.caption !== capShown) {
+    capShown = S.caption;
+    if (S.caption) caption.textContent = S.caption;
+    caption.classList.toggle("on", !!S.caption);
   }
-  const created = reconcile(wanted, current, lines);
-  layout(dt, created);
 
-  // word-by-word fill
-  for (const it of items.values()) {
-    if (it.kind !== "line" || it.leaving) continue;
-    if (it.idx === current) {
-      const cw = currentWord(lines[it.idx], pos);
-      const ix = cw.index < 0 ? 0 : cw.index;
-      setWords(it, ix, cw.index < 0 ? 0 : cw.progress);
-    } else {
-      setWords(it, it.wordEls.length, 0);
+  // new song or new lyrics: old bubbles fade out by wall clock (instantly with ?still=1)
+  const trackKey = (ag.track ? ag.track.id : "") + "|" + (ag.lyrics ? ag.lyrics.track_id + ag.lyrics.status : "");
+  if (trackKey !== lastTrackKey) {
+    lastTrackKey = trackKey;
+    for (const it of items.values()) {
+      if (STILL) { it.el.remove(); continue; }
+      it.ghostAt = now; it.op0 = parseFloat(it.lastO) || 0;
+      ghosts.push(it);
     }
+    items.clear();
   }
+  if (ghosts.length) {
+    ghosts = ghosts.filter((g) => {
+      const k = (now - g.ghostAt) / (rd ? FADE_MS : 220);
+      if (k >= 1) { g.el.remove(); return false; }
+      g.el.style.opacity = (g.op0 * (1 - k)).toFixed(3);
+      return true;
+    });
+  }
+
+  // what the stack looked like just before the latest change (for the springs)
+  const P = S.t != null && pos - S.t < ANIM_MS ? computeWanted(S.t - 1) : S;
+  ensure(S.wanted, lines);
+  if (P !== S) ensure(P.wanted, lines);
+  drawStack(S, P, pos, lines, now, rd);
   requestAnimationFrame(frame);
 }
 
