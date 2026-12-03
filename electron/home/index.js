@@ -16,7 +16,7 @@ const { appMessage } = require('../lib/homebridge');
 
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
-const SIZE = { width: 780, height: 860 };
+const SIZE = { width: 780, height: 720 };
 const FORWARD = ['status', 'track'];
 const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'finishSetup', 'runSetup'];
 

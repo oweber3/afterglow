@@ -107,7 +107,6 @@ bridge.onMessage((msg) => {
 function render() {
   const eff = { ...DEFAULTS, ...pending.effective(flattenState(server.settings, server.monitors)) };
   const live = server.connected && Boolean(server.settings);
-  document.documentElement.style.setProperty("--accent", accentColor(server.track));
 
   renderScreens(eff, live && Boolean(server.monitors));
 
@@ -388,5 +387,22 @@ async function setAppPref(key, value) {
 $("start-full-screen").addEventListener("change", (e) => setAppPref("start_full_screen", e.target.checked));
 $("close-quits").addEventListener("change", (e) => setAppPref("close_quits", e.target.checked));
 
-render();
+// -- side menu: one page at a time (the last one shown is remembered) ----------------
+const PAGE_KEY = "afterglow.settings.page";
+function showPage(name) {
+  const pages = [...document.querySelectorAll("section.page")];
+  if (!pages.some((p) => p.dataset.page === name)) name = pages[0].dataset.page;
+  for (const p of pages) p.hidden = p.dataset.page !== name;
+  for (const b of document.querySelectorAll(".sidenav button")) {
+    if (b.dataset.page === name) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  }
+  document.querySelector("main").scrollTop = 0;
+  try { localStorage.setItem(PAGE_KEY, name); } catch { /* storage unavailable */ }
+  render(); // the monitor picture needs its page visible to measure itself
+}
+for (const b of document.querySelectorAll(".sidenav button")) b.addEventListener("click", () => showPage(b.dataset.page));
+let firstPage = "screens";
+try { firstPage = localStorage.getItem(PAGE_KEY) || firstPage; } catch { /* storage unavailable */ }
+showPage(firstPage);
 bridge.ready();
