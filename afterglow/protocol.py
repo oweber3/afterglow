@@ -15,7 +15,7 @@ from typing import Any, Literal
 PROTOCOL_VERSION = 1
 
 LyricsStatus = Literal["loading", "synced", "plain", "instrumental", "not_found"]
-VIEWS = ("kinetic", "bubbles", "constellation", "album_art", "off")
+VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "album_art", "off")
 
 
 @dataclass
@@ -92,8 +92,13 @@ def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:
     )
 
 
-def settings_msg(lyrics_offset_ms: int) -> dict[str, Any]:
-    return _msg("settings", lyrics_offset_ms=int(lyrics_offset_ms))
+def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False) -> dict[str, Any]:
+    return _msg("settings", lyrics_offset_ms=int(lyrics_offset_ms), reduced_motion=bool(reduced_motion))
+
+
+def audio_msg(level: float, beat: bool) -> dict[str, Any]:
+    """System audio level (0..1) and beat flag, about 30 per second."""
+    return _msg("audio", level=round(float(level), 3), beat=bool(beat))
 
 
 def monitors_msg(all_enabled: bool, monitors: list[dict[str, Any]]) -> dict[str, Any]:

@@ -80,7 +80,10 @@
   <div class="swatches" id="swatches"></div>
   <h2 style="margin-top:22px">Lyrics</h2>
   <div class="state" id="lyrics">–</div>
-  <div class="state">Lyrics offset: <span id="offset">0</span> ms</div>
+  <div class="state">Lyrics offset: <span id="offset">0</span> ms · reduced motion <span id="motion">off</span></div>
+  <h2 style="margin-top:22px">Audio</h2>
+  <div class="bar"><div id="level"></div></div>
+  <div class="state" id="audio">no audio yet</div>
 </section>
 
 <section>
@@ -151,7 +154,21 @@ ag.on("lyrics", () => {
   const l = ag.lyrics;
   $("lyrics").textContent = l ? `${l.status}${l.lines.length ? ` · ${l.lines.length} lines` : ""}` : "–";
 });
-ag.on("settings", () => { $("offset").textContent = ag.lyricsOffsetMs; });
+ag.on("settings", () => {
+  $("offset").textContent = ag.lyricsOffsetMs;
+  $("motion").textContent = ag.settings && ag.settings.reduced_motion ? "on" : "off";
+});
+
+let audioFrames = 0, beats = 0, audioSince = performance.now();
+ag.on("audio", (m) => {
+  audioFrames++; if (m.beat) beats++;
+  $("level").style.width = `${Math.round(Math.min(1, Math.max(0, m.level)) * 100)}%`;
+  const s = (performance.now() - audioSince) / 1000;
+  if (s >= 2) {
+    $("audio").textContent = `level ${m.level.toFixed(2)} · ${Math.round(audioFrames / s)} frames/s · ${beats} beats in ${s.toFixed(0)} s`;
+    audioFrames = 0; beats = 0; audioSince = performance.now();
+  }
+});
 
 ag.on("debug", (d) => {
   $("d-rep").textContent = `${fmt(d.reported_pos_ms)}  (${d.reported_pos_ms} ms)`;

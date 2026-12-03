@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
 import re
+import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator, Callable
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, RedirectResponse
@@ -21,40 +24,227 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 ART_NAME = re.compile(r"^[0-9a-f]{12}\.jpg$")
 TOPICS = {"debug"}
 
+AudioStreamFactory = Callable[[], AsyncIterator[dict[str, Any]]]
+# Loading the audio module (numpy, OpenBLAS) normally takes well under a second.
+AUDIO_LOAD_TIMEOUT_S = 15.0
+STDIN_PROBE_S = 0.5
+
+
+class AudioUnavailable(RuntimeError):
+    """Audio can't be loaded in this process."""
+
+
+def stdin_read_pending(timeout_s: float = STDIN_PROBE_S) -> bool:
+    """Windows: True if a thread of this process is blocked reading a stdin pipe.
+
+    electron/backend_guard.py does that to notice when the app goes away.
+    While such a read is pending, Windows makes other calls on the pipe wait,
+    and loading numpy's OpenBLAS DLL is one of them: it then hangs while
+    holding the loader lock, and from then on no new thread can start, which
+    freezes the server. PeekNamedPipe waits the same way, so it is the probe
+    (on a throwaway daemon thread). Not a pipe, or no pending read: False.
+    """
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        handle = msvcrt.get_osfhandle(0)
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        peek = k32.PeekNamedPipe
+        peek.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID,
+                         ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    except (OSError, ValueError, AttributeError, ImportError):
+        return False
+    done = threading.Event()
+
+    def probe() -> None:
+        try:
+            avail = wintypes.DWORD()
+            peek(handle, None, 0, None, ctypes.byref(avail), None)
+        finally:
+            done.set()
+
+    threading.Thread(target=probe, name="afterglow-stdin-probe", daemon=True).start()
+    return not done.wait(timeout_s)
+
+
+async def load_audio_stream(timeout_s: float = AUDIO_LOAD_TIMEOUT_S) -> AudioStreamFactory:
+    """Import afterglow.audio on a daemon thread and return its audio_stream.
+
+    Refuses (AudioUnavailable) when stdin_read_pending(): see there. Raises
+    TimeoutError if the import doesn't finish in time.
+    """
+    if await asyncio.to_thread(stdin_read_pending):
+        raise AudioUnavailable(
+            "stdin is a pipe that another thread is blocked reading (electron/backend_guard.py); "
+            "loading the audio library now would hang the server")
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future[AudioStreamFactory] = loop.create_future()
+    fut.add_done_callback(lambda f: f.cancelled() or f.exception())  # late failures: no warning
+
+    def settle(ok: bool, value: Any) -> None:
+        if fut.done():
+            return
+        if ok:
+            fut.set_result(value)
+        else:
+            fut.set_exception(value)
+
+    def work() -> None:
+        try:
+            from .audio import audio_stream
+        except BaseException as e:  # noqa: BLE001 (reported to the awaiting task)
+            loop.call_soon_threadsafe(settle, False, e)
+        else:
+            loop.call_soon_threadsafe(settle, True, audio_stream)
+
+    threading.Thread(target=work, name="afterglow-audio-import", daemon=True).start()
+    try:
+        return await asyncio.wait_for(asyncio.shield(fut), timeout_s)
+    except asyncio.TimeoutError:
+        raise AudioUnavailable(f"loading the audio module took over {timeout_s:.0f} s") from None
+
+
+def _dumps(msg: dict[str, Any]) -> str:
+    return json.dumps(msg, separators=(",", ":"))
+
 
 class Hub:
     """Connected WebSocket clients and their optional topic subscriptions."""
 
     def __init__(self) -> None:
         self.clients: dict[WebSocket, set[str]] = {}
+        self._busy: set[WebSocket] = set()  # clients with a stream frame still being sent
+        self._pending: set[asyncio.Task[None]] = set()
+        self._listeners: list[Callable[[], None]] = []
+
+    def on_clients_changed(self, listener: Callable[[], None]) -> None:
+        self._listeners.append(listener)
+
+    def _notify(self) -> None:
+        for listener in self._listeners:
+            try:
+                listener()
+            except Exception:
+                log.exception("client listener failed")
+
+    def add(self, ws: WebSocket) -> None:
+        self.clients[ws] = set()
+        self._notify()
+
+    def remove(self, ws: WebSocket) -> None:
+        if self.clients.pop(ws, None) is not None:
+            self._busy.discard(ws)
+            self._notify()
 
     async def broadcast(self, msg: dict[str, Any], topic: str | None = None) -> None:
         if not self.clients:
             return
-        text = json.dumps(msg, separators=(",", ":"))
+        text = _dumps(msg)
         targets = [ws for ws, subs in self.clients.items() if topic is None or topic in subs]
         results = await asyncio.gather(*(ws.send_text(text) for ws in targets), return_exceptions=True)
         for ws, res in zip(targets, results):
             if isinstance(res, Exception):
-                self.clients.pop(ws, None)
+                self.remove(ws)
+
+    def send_stream(self, msg: dict[str, Any]) -> None:
+        """Send a frame of a high-rate stream (audio) to every client without
+        waiting. A client still busy with the previous frame skips this one,
+        so a slow client loses frames instead of queueing them or holding up
+        the others."""
+        if not self.clients:
+            return
+        text = _dumps(msg)
+        for ws in list(self.clients):
+            if ws in self._busy:
+                continue
+            self._busy.add(ws)
+            task = asyncio.create_task(self._send_frame(ws, text))
+            self._pending.add(task)
+            task.add_done_callback(self._pending.discard)
+
+    async def _send_frame(self, ws: WebSocket, text: str) -> None:
+        try:
+            await ws.send_text(text)
+        except Exception:
+            self.remove(ws)
+        finally:
+            self._busy.discard(ws)
 
 
-_LOCAL_ORIGIN = re.compile(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$")
+class AudioPump:
+    """Runs the audio stream while at least one client is connected and
+    audio is enabled, and broadcasts its frames.
 
-
-def origin_allowed(origin: str | None, host: str, port: int) -> bool:
-    """Allow non-browser clients (no Origin) and pages served from this PC.
-
-    Pages on any local port are fine (e.g. a dev server for a view); pages
-    from the internet are refused.
+    A failure of the stream is logged once; the server then carries on
+    without audio.
     """
-    if origin is None:
-        return True
-    return bool(_LOCAL_ORIGIN.match(origin)) or origin == f"http://{host}:{port}"
+
+    def __init__(self, hub: Hub, enabled: Callable[[], bool],
+                 stream_factory: AudioStreamFactory | None = None) -> None:
+        """`stream_factory` None = load afterglow.audio when first needed."""
+        self.hub = hub
+        self.enabled = enabled
+        self.stream_factory = stream_factory
+        self.failed = False
+        self._task: asyncio.Task[None] | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    def update(self) -> None:
+        """Start or stop to match the clients and the config."""
+        want = bool(self.hub.clients) and self.enabled() and not self.failed
+        if want and not self.running:
+            self._task = asyncio.create_task(self._run(), name="afterglow-audio")
+        elif not want and self.running:
+            assert self._task is not None
+            self._task.cancel()
+            self._task = None
+
+    async def stop(self) -> None:
+        task, self._task = self._task, None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    async def _run(self) -> None:
+        try:
+            if self.stream_factory is None:
+                self.stream_factory = await load_audio_stream()
+            log.info("audio: started")
+            async with contextlib.aclosing(self.stream_factory()) as stream:
+                async for msg in stream:
+                    self.hub.send_stream(msg)
+        except asyncio.CancelledError:
+            log.info("audio: stopped")
+            raise
+        except AudioUnavailable as e:
+            self.failed = True
+            log.error("audio unavailable: %s; continuing without audio", e)
+        except Exception:
+            self.failed = True
+            log.exception("audio capture failed; continuing without audio")
 
 
-def create_app(engine: Engine, hub: Hub, host: str, port: int) -> FastAPI:
-    app = FastAPI(title="Afterglow", docs_url=None, redoc_url=None, openapi_url=None)
+def create_app(engine: Engine, hub: Hub, host: str, port: int,
+               audio_stream_factory: AudioStreamFactory | None = None) -> FastAPI:
+    pump = AudioPump(hub, lambda: engine.config.audio_enabled, audio_stream_factory)
+    hub.on_clients_changed(pump.update)
+    engine.add_config_listener(pump.update)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        await pump.stop()
+
+    app = FastAPI(title="Afterglow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.audio = pump
 
     @app.get("/")
     async def root() -> RedirectResponse:
@@ -81,20 +271,34 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int) -> FastAPI:
             await ws.close(code=1008)
             return
         await ws.accept()
-        for msg in engine.snapshot():
-            await ws.send_text(json.dumps(msg, separators=(",", ":")))
-        hub.clients[ws] = set()
         try:
+            for msg in engine.snapshot():
+                await ws.send_text(_dumps(msg))
+            hub.add(ws)
             while True:
                 raw = await ws.receive_text()
                 await handle_client_message(engine, hub, ws, raw)
         except WebSocketDisconnect:
             pass
         finally:
-            hub.clients.pop(ws, None)
+            hub.remove(ws)
 
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
     return app
+
+
+_LOCAL_ORIGIN = re.compile(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$")
+
+
+def origin_allowed(origin: str | None, host: str, port: int) -> bool:
+    """Allow non-browser clients (no Origin) and pages served from this PC.
+
+    Pages on any local port are fine (e.g. a dev server for a view); pages
+    from the internet are refused.
+    """
+    if origin is None:
+        return True
+    return bool(_LOCAL_ORIGIN.match(origin)) or origin == f"http://{host}:{port}"
 
 
 async def handle_client_message(engine: Engine, hub: Hub, ws: WebSocket, raw: str) -> None:
@@ -111,5 +315,5 @@ async def handle_client_message(engine: Engine, hub: Hub, ws: WebSocket, raw: st
         await engine.set_lyrics_offset(value)
     elif kind == "subscribe":
         topics = msg.get("topics")
-        if isinstance(topics, list):
+        if isinstance(topics, list) and ws in hub.clients:
             hub.clients[ws] = {t for t in topics if t in TOPICS}

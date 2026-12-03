@@ -17,10 +17,15 @@ from . import protocol as P
 from .clock import PositionClock
 from .color import FALLBACK_COLOR, extract_colors
 from .config import Config
+from .lyrics import fetch_lyrics
 from .smtc import MediaReader, MediaSnapshot
 from .trackinfo import split_artist_album, track_id
 
 log = logging.getLogger(__name__)
+
+# How good a lyrics result is. A re-fetch (after a duration correction) only
+# replaces what clients already have if it is better.
+LYRICS_RANK = {"loading": -1, "not_found": 0, "instrumental": 1, "plain": 1, "synced": 2}
 
 POLL_INTERVAL_S = 0.25
 MONITOR_INTERVAL_S = 3.0
@@ -43,6 +48,9 @@ SEEK_REPORT_MS = 400
 NOTHING_PLAYING_GRACE_MS = 2000
 
 Broadcast = Callable[[dict[str, Any], str | None], Awaitable[None]]
+# fetch(title, artist, album, duration_ms, *, cache_dir, refresh) -> object with
+# .status, .lines ([{start_ms, end_ms, text}]) and .plain, like lyrics.LyricsResult.
+LyricsFetcher = Callable[..., Awaitable[Any]]
 
 
 def now_ms() -> int:
@@ -55,11 +63,18 @@ def default_cache_dir() -> Path:
 
 
 class Engine:
-    def __init__(self, config: Config, broadcast: Broadcast, cache_dir: Path | None = None) -> None:
+    def __init__(self, config: Config, broadcast: Broadcast, cache_dir: Path | None = None,
+                 lyrics_fetcher: LyricsFetcher | None = None) -> None:
         self.config = config
         self._broadcast = broadcast
-        self.art_dir = (cache_dir or default_cache_dir()) / "art"
+        base = cache_dir or default_cache_dir()
+        self.art_dir = base / "art"
         self.art_dir.mkdir(parents=True, exist_ok=True)
+        self.lyrics_dir = base / "lyrics"
+        self._fetch_lyrics: LyricsFetcher = lyrics_fetcher or fetch_lyrics
+        self._lyrics_task: asyncio.Task[None] | None = None
+        self._lyrics_gen = 0  # bumped whenever a running lookup becomes stale
+        self._config_listeners: list[Callable[[], None]] = []
         self.reader = MediaReader()
         self.clock = PositionClock(SEEK_THRESHOLD_MS, SEEK_REPORT_MS)
 
@@ -80,9 +95,16 @@ class Engine:
             P.track_msg(self.track),
             P.lyrics_msg(self.lyrics),
             self._playback(now_ms()),
-            P.settings_msg(self.config.lyrics_offset_ms),
+            self._settings_msg(),
             self._monitors_msg(),
         ]
+
+    def _settings_msg(self) -> dict[str, Any]:
+        return P.settings_msg(self.config.lyrics_offset_ms, self.config.reduced_motion)
+
+    def add_config_listener(self, listener: Callable[[], None]) -> None:
+        """Call `listener()` after config.json has been re-read (hot reload)."""
+        self._config_listeners.append(listener)
 
     def _playback(self, at: int) -> dict[str, Any]:
         return P.playback_msg(
@@ -93,15 +115,18 @@ class Engine:
         )
 
     async def set_lyrics_offset(self, ms: int) -> None:
-        value = await asyncio.to_thread(self.config.set_lyrics_offset, ms)
+        await asyncio.to_thread(self.config.set_lyrics_offset, ms)
         # _config_mtime is deliberately not updated here: recording the mtime
         # after our write could hide another program's write that lands just
         # after it. The monitor loop re-reads our own write once, harmlessly.
-        await self._broadcast(P.settings_msg(value), None)
+        await self._broadcast(self._settings_msg(), None)
 
     # -- main loops ----------------------------------------------------------
     async def run(self) -> None:
-        await asyncio.gather(self._media_loop(), self._monitor_loop())
+        try:
+            await asyncio.gather(self._media_loop(), self._monitor_loop())
+        finally:
+            self._cancel_lyrics()
 
     async def _media_loop(self) -> None:
         while True:
@@ -136,10 +161,15 @@ class Engine:
         config_changed = mtime != self._config_mtime
         if config_changed:
             self._config_mtime = mtime
-            old_offset = self.config.lyrics_offset_ms
+            old_settings = self._settings_msg()
             await asyncio.to_thread(self.config.reload)
-            if self.config.lyrics_offset_ms != old_offset:
-                await self._broadcast(P.settings_msg(self.config.lyrics_offset_ms), None)
+            for listener in self._config_listeners:
+                try:
+                    listener()
+                except Exception:
+                    log.exception("config listener failed")
+            if self._settings_msg() != old_settings:
+                await self._broadcast(self._settings_msg(), None)
         if detected != self.monitors or config_changed:
             known = set(self.config.data["monitors"])
             if any(m["id"] not in known for m in detected):
@@ -180,6 +210,7 @@ class Engine:
                 log.info("nothing playing")
                 self.track = None
                 self._art_hash = None
+                self._cancel_lyrics()
                 self.lyrics = P.Lyrics(track_id=None, status="not_found")
                 self.clock.playing = False
                 await self._send_track_change(now)
@@ -202,6 +233,7 @@ class Engine:
             self.track.duration_ms = snap.duration_ms
             self.clock.duration_ms = snap.duration_ms
             meta_changed = True
+            self._lyrics_duration_changed()
         if now >= self._next_art_check_ms:
             meta_changed |= await self._refresh_art(snap, now)
         if meta_changed:
@@ -237,14 +269,71 @@ class Engine:
         self._track_started_ms = now
         self.clock.duration_ms = snap.duration_ms
         self.clock.reset(snap.position_ms, snap.updated_at_ms, snap.playing, now)
-        # Lyrics arrive in step 2; until then every track reports not_found.
-        self.lyrics = P.Lyrics(track_id=tid, status="not_found")
+        self._cancel_lyrics()
+        self.lyrics = P.Lyrics(track_id=tid, status="loading")
         try:
             await self._refresh_art(snap, now)
         except Exception:  # never lose the track change over album art
             log.exception("album art read failed")
         log.info("track: %s — %s — %s [%s]", self.track.title, artist, album, snap.source_app)
         await self._send_track_change(now)
+        # Started after `loading` is out, so a cached result can't overtake it.
+        if self.track is not None and self.track.id == tid and self._lyrics_task is None:
+            self._start_lyrics()
+
+    # -- lyrics --------------------------------------------------------------
+    def _start_lyrics(self, refresh: bool = False) -> None:
+        """Look up the current track's lyrics in the background."""
+        assert self.track is not None
+        self._cancel_lyrics()
+        gen = self._lyrics_gen
+        t = self.track
+        self._lyrics_task = asyncio.create_task(
+            self._lyrics_job(gen, t.id, t.title, t.artist, t.album, t.duration_ms, refresh),
+            name="afterglow-lyrics")
+
+    def _cancel_lyrics(self) -> None:
+        """Make any running lookup stale (its result is dropped) and stop it."""
+        self._lyrics_gen += 1
+        task, self._lyrics_task = self._lyrics_task, None
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    def _lyrics_duration_changed(self) -> None:
+        """The player corrected the duration. A lookup made with the old one
+        may have missed: try again, unless we already have synced lyrics."""
+        if self._lyrics_task is not None:
+            return  # still running; it re-checks the duration when it finishes
+        if self.lyrics.status != "synced":
+            log.info("duration changed; looking up lyrics again")
+            self._start_lyrics(refresh=True)
+
+    async def _lyrics_job(self, gen: int, tid: str, title: str, artist: str, album: str,
+                          duration_ms: int | None, refresh: bool) -> None:
+        try:
+            result = await self._fetch_lyrics(title, artist, album, duration_ms,
+                                              cache_dir=self.lyrics_dir, refresh=refresh)
+            lyrics = _to_lyrics(tid, result)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # fetch_lyrics shouldn't raise; never let lyrics break the engine
+            log.exception("lyrics lookup failed")
+            lyrics = P.Lyrics(track_id=tid, status="not_found")
+        if gen != self._lyrics_gen or self.track is None or self.track.id != tid:
+            log.debug("dropping stale lyrics for %s", tid)
+            return
+        self._lyrics_task = None
+        if refresh and LYRICS_RANK[lyrics.status] <= LYRICS_RANK[self.lyrics.status]:
+            log.info("lyrics re-check: still %s", self.lyrics.status)
+        else:
+            log.info("lyrics: %s%s", lyrics.status, f" ({len(lyrics.lines)} lines)" if lyrics.lines else "")
+            self.lyrics = lyrics
+            await self._broadcast(P.lyrics_msg(lyrics), None)
+        # The duration was corrected while we were looking: try again with it.
+        if (self.lyrics.status != "synced" and self.track is not None and self.track.id == tid
+                and self.track.duration_ms != duration_ms and self._lyrics_task is None):
+            log.info("duration changed during lookup; looking up lyrics again")
+            self._start_lyrics(refresh=True)
 
     async def _send_track_change(self, now: int) -> None:
         await self._broadcast(P.track_msg(self.track), None)
@@ -299,3 +388,17 @@ class Engine:
                 old.unlink()
             except OSError:
                 pass
+
+
+def _to_lyrics(tid: str, result: Any) -> P.Lyrics:
+    """A fetcher result (lyrics.LyricsResult) as the protocol's Lyrics."""
+    status = getattr(result, "status", "not_found")
+    if status == "synced":
+        lines = [P.LyricLine(int(ln["start_ms"]), int(ln["end_ms"]), str(ln["text"]))
+                 for ln in result.lines]
+        return P.Lyrics(track_id=tid, status="synced", lines=lines)
+    if status == "plain" and isinstance(result.plain, str):
+        return P.Lyrics(track_id=tid, status="plain", plain=result.plain)
+    if status == "instrumental":
+        return P.Lyrics(track_id=tid, status="instrumental")
+    return P.Lyrics(track_id=tid, status="not_found")

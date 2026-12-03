@@ -61,6 +61,15 @@ def recv(ws, timeout=5):
     return json.loads(ws.recv(timeout=timeout))
 
 
+def recv_until(ws, pred, timeout=5):
+    """Skip messages until one matches `pred`; return it."""
+    end = time.time() + timeout
+    while True:
+        m = recv(ws, max(0.05, end - time.time()))
+        if pred(m):
+            return m
+
+
 def test_connect_order_and_shapes(mock):
     with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
         first = [recv(ws) for _ in range(5)]
@@ -75,7 +84,7 @@ def test_connect_order_and_shapes(mock):
         assert any(ln["text"] == "" for ln in lyrics["lines"]), "gap line"
         assert lyrics["lines"][0]["start_ms"] > 3000, "instrumental intro"
         assert playback["track_id"] == t["id"] and playback["playing"] is True
-        assert settings["lyrics_offset_ms"] == 0
+        assert settings["lyrics_offset_ms"] == 0 and settings["reduced_motion"] is False
         ms = monitors["monitors"]
         assert monitors["all_enabled"] is True and len(ms) == 3
         assert [(m["width"], m["height"], m["rotation"], m["view"]) for m in ms] == [
@@ -167,15 +176,17 @@ def test_control_endpoint(mock):
         assert r.status_code == 200
         body = r.json()
         assert body["track"] == 2 and body["playing"] is False and body["lyrics_status"] == "plain"
-        got = {}
-        while len(got) < 3:
-            m = recv(ws)
-            if m["type"] != "audio":
-                got[m["type"]] = m
-        assert got["track"]["track"]["title"] == "Slow Cartography"
-        assert got["lyrics"]["status"] == "plain" and got["lyrics"]["lines"] == []
-        assert "Chicago" in got["lyrics"]["plain"]
-        assert got["playback"]["playing"] is False and got["playback"]["position_ms"] == 40000
+        tid = body["tracks"][2]["id"]
+        # Messages sent before the control call (a heartbeat, the previous
+        # track's playback) may still be queued: wait for the ones that match.
+        track = recv_until(ws, lambda m: m["type"] == "track" and (m["track"] or {}).get("id") == tid)
+        lyrics = recv_until(ws, lambda m: m["type"] == "lyrics" and m["track_id"] == tid)
+        playback = recv_until(ws, lambda m: m["type"] == "playback" and m["track_id"] == tid
+                              and m["playing"] is False)
+        assert track["track"]["title"] == "Slow Cartography"
+        assert lyrics["status"] == "plain" and lyrics["lines"] == []
+        assert "Chicago" in lyrics["plain"]
+        assert playback["position_ms"] == 40000
         # a late joiner gets the same state
         with connect(f"ws://127.0.0.1:{mock}/ws") as late:
             msgs = [recv(late) for _ in range(3)]
@@ -191,36 +202,48 @@ def test_control_endpoint(mock):
                     break
         # nothing playing
         httpx.post(f"{base}/mock/control", json={"track": None})
-        seen = {}
-        while "track" not in seen or "playback" not in seen:
-            m = recv(ws)
-            seen[m["type"]] = m
-        assert seen["track"]["track"] is None
-        assert seen["playback"]["track_id"] is None and seen["playback"]["playing"] is False
-        assert seen["lyrics"]["track_id"] is None
+        assert recv_until(ws, lambda m: m["type"] == "track")["track"] is None
+        assert recv_until(ws, lambda m: m["type"] == "lyrics")["track_id"] is None
+        pb = recv_until(ws, lambda m: m["type"] == "playback" and m["track_id"] is None)
+        assert pb["playing"] is False
         # back to a track, playing
         httpx.post(f"{base}/mock/control", json={"track": 0, "position_ms": 1000, "playing": True})
         assert httpx.get(f"{base}/mock/state").json()["playing"] is True
 
 
+def test_control_reduced_motion(mock):
+    base = f"http://127.0.0.1:{mock}"
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+        for _ in range(5):
+            recv(ws)
+        r = httpx.post(f"{base}/mock/control", json={"reduced_motion": True})
+        assert r.status_code == 200 and r.json()["reduced_motion"] is True
+        m = recv_until(ws, lambda m: m["type"] == "settings")
+        assert m["reduced_motion"] is True and m["lyrics_offset_ms"] == 0
+        with connect(f"ws://127.0.0.1:{mock}/ws") as late:
+            assert [recv(late) for _ in range(4)][3]["reduced_motion"] is True
+        httpx.post(f"{base}/mock/control", json={"reduced_motion": False})
+        assert recv_until(ws, lambda m: m["type"] == "settings")["reduced_motion"] is False
+
+
 def test_control_rejects_bad_input(mock):
     base = f"http://127.0.0.1:{mock}"
     for bad in ({"track": 9}, {"track": "x"}, {"playing": "yes"}, {"lyrics_status": "weird"},
-                {"position_ms": "soon"}, [1, 2]):
+                {"position_ms": "soon"}, {"reduced_motion": "yes"}, [1, 2]):
         assert httpx.post(f"{base}/mock/control", json=bad).status_code == 400, bad
     assert httpx.post(f"{base}/mock/control", content="{nope").status_code == 400
 
 
 def test_start_flags_and_stdin_not_a_terminal():
     proc, port = start("--track", "1", "--position", "20000", "--paused",
-                       "--lyrics-status", "instrumental", "--offset", "300")
+                       "--lyrics-status", "instrumental", "--offset", "300", "--reduced-motion")
     try:
         with connect(f"ws://127.0.0.1:{port}/ws") as ws:
             msgs = [recv(ws) for _ in range(5)]
         assert msgs[0]["track"]["title"] == "Neon Weather"
         assert msgs[1]["status"] == "instrumental"
         assert msgs[2]["playing"] is False and msgs[2]["position_ms"] == 20000
-        assert msgs[3]["lyrics_offset_ms"] == 300
+        assert msgs[3]["lyrics_offset_ms"] == 300 and msgs[3]["reduced_motion"] is True
         assert proc.poll() is None  # stdin was /dev/null; still running
     finally:
         proc.terminate()
