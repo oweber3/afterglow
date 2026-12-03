@@ -52,6 +52,9 @@ test('message shapes', async () => {
   assert.deepEqual(setSettingsMessage({ glow_style: 'pulse', glow_border_px: 12 }, sanitizePatch),
     { v: 1, type: 'set_settings', settings: { glow_style: 'pulse' } });
   assert.equal(setSettingsMessage({ glow_border_px: 12 }, sanitizePatch), null);
+  assert.deepEqual(setSettingsMessage({ lyrics_text_scale: 1.25, accent_color: '#336699', bubbles_place_card: false, glow_border_px: 12 }, sanitizePatch),
+    { v: 1, type: 'set_settings', settings: { lyrics_text_scale: 1.25, accent_color: '#336699', bubbles_place_card: false } });
+  assert.equal(setSettingsMessage({ lyrics_text_scale: 2, accent_color: 'blue', bubbles_place_card: 'x' }, sanitizePatch), null);
   assert.equal(setSettingsMessage('junk', sanitizePatch), null);
 });
 

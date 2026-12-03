@@ -315,7 +315,8 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
 
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
-ADDED_DEFAULTS = {"motion_artwork": False, "bubbles_header": "song", "bubbles_background": "black"}
+ADDED_DEFAULTS = {"motion_artwork": False, "bubbles_header": "song", "bubbles_background": "black",
+                  "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album"}
 
 
 def test_glow_settings_hot_reload(tmp_path):
@@ -902,5 +903,52 @@ def test_bubbles_options_sent_set_and_hot_reloaded(tmp_path):
         await engine.sync_monitors([])
         s = [m for m in sent if m["type"] == "settings"][-1]
         assert (s["bubbles_header"], s["bubbles_background"]) == ("clock", "black")
+
+    run(go())
+
+
+def test_settings_message_is_pinned(tmp_path):
+    """The whole `settings` message: every key, in wire order, with its default."""
+    async def go():
+        engine, _ = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        msg = engine.snapshot()[3]
+        assert list(msg) == [
+            "v", "type", "lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_style",
+            "glow_border_px", "glow_brightness", "glow_beat_sensitivity", "motion_artwork",
+            "bubbles_header", "bubbles_background", "bubbles_place_card", "lyrics_text_scale",
+            "accent_color"]
+        assert msg == {
+            "v": 1, "type": "settings", "lyrics_offset_ms": 0, "reduced_motion": False,
+            "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
+            "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7, "motion_artwork": False,
+            "bubbles_header": "song", "bubbles_background": "black",
+            "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album"}
+
+    run(go())
+
+
+def test_look_options_set_rejected_and_hot_reloaded(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        await engine.set_settings({"lyrics_text_scale": 1.25, "accent_color": "#ff8800",
+                                   "bubbles_place_card": False})
+        s = [m for m in sent if m["type"] == "settings"][-1]
+        assert (s["lyrics_text_scale"], s["accent_color"], s["bubbles_place_card"]) == (1.25, "#ff8800", False)
+        saved = json.loads(engine.config.path.read_text())
+        assert (saved["lyrics_text_scale"], saved["accent_color"], saved["bubbles_place_card"]) == (1.25, "#ff8800", False)
+        # Bad values are rejected one by one; the good one in the same message still applies.
+        await engine.set_settings({"lyrics_text_scale": 3, "accent_color": "red", "bubbles_place_card": "no"})
+        s = [m for m in sent if m["type"] == "settings"][-1]
+        assert (s["lyrics_text_scale"], s["accent_color"], s["bubbles_place_card"]) == (1.25, "#ff8800", False)
+        await engine.set_settings({"accent_color": "album", "lyrics_text_scale": 99})
+        s = [m for m in sent if m["type"] == "settings"][-1]
+        assert (s["accent_color"], s["lyrics_text_scale"]) == ("album", 1.25)
+        data = json.loads(engine.config.path.read_text())
+        data.update(lyrics_text_scale=0.9, accent_color="#00ff00", bubbles_place_card=True)
+        engine.config.path.write_text(json.dumps(data))
+        engine._config_mtime = -1
+        await engine.sync_monitors([])
+        s = [m for m in sent if m["type"] == "settings"][-1]
+        assert (s["lyrics_text_scale"], s["accent_color"], s["bubbles_place_card"]) == (0.9, "#00ff00", True)
 
     run(go())

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   sanitizePatch, flattenState, flattenPatch, PendingEdits, diagramLayout, sortMonitors, viewLabel,
   formatOffset, percent, prettySourceApp, statusParts, accentColor, monitorOn, monitorSwitchPatch,
-  monitorViewPatch, VIEW_CHOICES, VIEWS, SETTING_KEYS, isMonitorId,
+  monitorViewPatch, VIEW_CHOICES, VIEWS, SETTING_KEYS, isMonitorId, DEFAULTS, GLOW_PRESETS, glowPresetOf,
 } from "../settings/renderer/model.mjs";
 import fixtures from "./fixtures.js";
 
@@ -66,8 +66,9 @@ test("sanitizePatch: monitors", () => {
 
 test("every settings key in the README is handled", () => {
   assert.deepEqual(SETTING_KEYS.sort(), [
-    "all_monitors_enabled", "bubbles_background", "bubbles_header", "glow_beat_sensitivity", "glow_border_px",
-    "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms", "motion_artwork", "reduced_motion",
+    "accent_color", "all_monitors_enabled", "bubbles_background", "bubbles_header", "bubbles_place_card",
+    "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
+    "lyrics_text_scale", "motion_artwork", "reduced_motion",
   ]);
 });
 
@@ -223,4 +224,37 @@ test("accentColor: the track colour when it is a plain hex colour", () => {
   assert.equal(accentColor({ color: "#e0457b" }), "#e0457b");
   assert.equal(accentColor({ color: "red; background:url(x)" }), "#8a8aff");
   assert.equal(accentColor(null), "#8a8aff");
+});
+
+test("look options: defaults are neutral; text scale 0.75..1.5, accent 'album' or lower-case #rrggbb, place card a bool", () => {
+  assert.equal(DEFAULTS.lyrics_text_scale, 1);
+  assert.equal(DEFAULTS.accent_color, "album");
+  assert.equal(DEFAULTS.bubbles_place_card, true);
+  for (const v of [0.75, 1, 1.05, 1.5]) assert.deepEqual(sanitizePatch({ lyrics_text_scale: v }).settings, { lyrics_text_scale: v });
+  for (const v of [0.7, 1.55, 0, "1", null, NaN, true]) assert.equal(sanitizePatch({ lyrics_text_scale: v }).settings, null, String(v));
+  for (const v of ["album", "#000000", "#ff8800"]) assert.deepEqual(sanitizePatch({ accent_color: v }).settings, { accent_color: v });
+  for (const v of ["Album", "#FF8800", "#fff", "ff8800", "#ff88000", "#gg0000", "red", "", null, 5]) {
+    assert.equal(sanitizePatch({ accent_color: v }).settings, null, String(v));
+  }
+  assert.deepEqual(sanitizePatch({ bubbles_place_card: false }).settings, { bubbles_place_card: false });
+  assert.deepEqual(sanitizePatch({ bubbles_place_card: "no" }), { settings: null, rejected: ["bubbles_place_card"] });
+  // echoed back by the backend -> confirmed
+  const p = new PendingEdits({ timeoutMs: 3000 });
+  p.add({ lyrics_text_scale: 1.2, accent_color: "#ff8800" }, 0);
+  assert.deepEqual(p.reconcile(flattenState(settingsMsg({ lyrics_text_scale: 1.2, accent_color: "#ff8800" }), null), 100),
+    { confirmed: ["lyrics_text_scale", "accent_color"], failed: [] });
+});
+
+test("glow presets: all inside the allowed ranges, normal is the default, current preset found or null", () => {
+  assert.deepEqual(Object.keys(GLOW_PRESETS), ["calm", "normal", "lively"]);
+  for (const p of Object.values(GLOW_PRESETS)) assert.equal(sanitizePatch({ ...p }).rejected.length, 0);
+  assert.deepEqual({ ...GLOW_PRESETS.normal }, {
+    glow_brightness: DEFAULTS.glow_brightness, glow_beat_sensitivity: DEFAULTS.glow_beat_sensitivity, glow_border_px: DEFAULTS.glow_border_px,
+  });
+  assert.equal(glowPresetOf(DEFAULTS), "normal");
+  assert.equal(glowPresetOf({ ...DEFAULTS, ...GLOW_PRESETS.calm }), "calm");
+  assert.equal(glowPresetOf({ ...DEFAULTS, ...GLOW_PRESETS.lively }), "lively");
+  assert.equal(glowPresetOf({ ...DEFAULTS, glow_brightness: 0.8 }), null);
+  assert.equal(glowPresetOf({}), null);
+  assert.deepEqual(sanitizePatch({ ...GLOW_PRESETS.calm }).settings, { ...GLOW_PRESETS.calm });
 });

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -40,6 +41,11 @@ DEFAULTS: dict[str, Any] = {
     # Bubbles view options (set in the settings window).
     "bubbles_header": "song",
     "bubbles_background": "black",
+    "bubbles_place_card": True,
+    # Look options used by the views: lyric text size (a factor) and the accent
+    # colour ("album" follows the album, or a fixed "#rrggbb").
+    "lyrics_text_scale": 1.0,
+    "accent_color": "album",
     "monitors": {},
 }
 
@@ -49,13 +55,18 @@ REPLACE_RETRY_S = 0.05
 READ_RETRIES = 4
 READ_RETRY_S = 0.1
 BORDER_PX_RANGE = (4, 8)
+TEXT_SCALE_RANGE = (0.75, 1.5)
+ACCENT_ALBUM = "album"
+_HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 # Settings sent on the `settings` message, in message order.
 SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_style",
                  "glow_border_px", "glow_brightness", "glow_beat_sensitivity", "motion_artwork",
-                 "bubbles_header", "bubbles_background")
+                 "bubbles_header", "bubbles_background",
+                 "bubbles_place_card", "lyrics_text_scale", "accent_color")
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
-_BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork")
+_BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
+              "bubbles_place_card")
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Keys with a fixed set of values.
 CHOICES: dict[str, tuple[str, ...]] = {
@@ -99,6 +110,14 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
         if n is None or not 0.0 <= n <= 1.0:
             return False, None
         return True, n
+    if key == "lyrics_text_scale":
+        n = _number(value)
+        if n is None or not TEXT_SCALE_RANGE[0] <= n <= TEXT_SCALE_RANGE[1]:
+            return False, None
+        return True, n
+    if key == "accent_color":
+        ok = isinstance(value, str) and (value == ACCENT_ALBUM or bool(_HEX_COLOR.match(value)))
+        return ok, value
     return False, None
 
 
@@ -151,6 +170,15 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     for key in ("bubbles_header", "bubbles_background"):  # anything else: the default
         if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
             out[key] = DEFAULTS[key]
+    if not isinstance(out["bubbles_place_card"], bool):
+        out["bubbles_place_card"] = DEFAULTS["bubbles_place_card"]
+    n = _number(out["lyrics_text_scale"])  # a number is clamped, anything else: the default
+    out["lyrics_text_scale"] = (DEFAULTS["lyrics_text_scale"] if n is None
+                                else max(TEXT_SCALE_RANGE[0], min(TEXT_SCALE_RANGE[1], n)))
+    accent = out["accent_color"]
+    if isinstance(accent, str) and accent.lower() != accent and _HEX_COLOR.match(accent.lower()):
+        accent = accent.lower()  # a hand-typed "#FFAA00" is fine
+    out["accent_color"] = accent if validate_setting("accent_color", accent)[0] else DEFAULTS["accent_color"]
     return out
 
 
