@@ -7,6 +7,8 @@ One command builds `packaging\out\Afterglow-Setup-<version>.exe` (the version is
 .\packaging\build.ps1 -SkipBackend # reuse the frozen backend (only the Electron side changed)
 ```
 
+Run it directly in a PowerShell window. In Windows PowerShell 5.1, redirecting its output (`*>&1`, `2>&1`, `| Out-File`) makes the tools' normal progress messages on stderr stop the build; to capture a log, use `Start-Process powershell -ArgumentList "-File packaging\build.ps1" -RedirectStandardOutput build.log -RedirectStandardError build.err -Wait -NoNewWindow` instead.
+
 Needs Python 3.12 (`py -3.12`), Node 24, no admin rights and no code-signing certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, NSIS); later builds take about a minute. Everything it writes is git-ignored: `packaging\out\`, `packaging\.venv-build\` and `electron\build\icon.ico`.
 
 ## What it does
