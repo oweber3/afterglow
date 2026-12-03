@@ -355,6 +355,10 @@ test('electron-updater: no automatic download, a logger, and an error listener s
   assert.equal(au.autoInstallOnAppQuit, true);
   assert.equal(au.allowPrerelease, false);
   assert.equal(au.allowDowngrade, false);
+  const dev = fakeAutoUpdater();
+  electronUpdaterEngine({ autoUpdater: dev, prerelease: true });
+  assert.equal(dev.allowPrerelease, true, 'Afterglow Dev takes its X.Y.Z-dev.N builds');
+  assert.equal(dev.allowDowngrade, false);
   assert.equal(au.disableWebInstaller, true);
   assert.doesNotThrow(() => au.emit('error', new Error('net::ERR_NAME_NOT_RESOLVED')));
   au.logger.error(new Error('boom'));

@@ -83,13 +83,15 @@ function releasePageEngine({ fetchFn, currentVersion, openUrl }) {
 
 // Engine for Windows: electron-updater's autoUpdater (GitHub provider, from
 // resources/app-update.yml, written by electron-builder). The updater only
-// downloads or installs when Updater says so.
-function electronUpdaterEngine({ autoUpdater, log = () => {} }) {
+// downloads or installs when Updater says so. prerelease: Afterglow Dev, whose
+// versions are X.Y.Z-dev.N and which reads dev.yml from the dev-build prerelease
+// (generic provider; packaging/dev-config.mjs).
+function electronUpdaterEngine({ autoUpdater, log = () => {}, prerelease = false }) {
   const say = (level) => (m) => log(`updater ${level}: ${m instanceof Error ? m.message : m}`);
   autoUpdater.logger = { info: say('info'), warn: say('warn'), error: say('error'), debug() {} };
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.allowPrerelease = false;
+  autoUpdater.allowPrerelease = prerelease === true;
   autoUpdater.allowDowngrade = false;
   autoUpdater.disableWebInstaller = true; // the release has the full installer only
   // Without a listener an 'error' event would throw. The logger above has

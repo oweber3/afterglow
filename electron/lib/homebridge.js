@@ -49,6 +49,7 @@ const BACKEND_STATES = ['starting', 'running', 'restarting', 'failed'];
 //        mock, port, notice, platform, update }   notice: null | 'no-screens'
 //        update: null | { text, button } (a new version: lib/updates.js updateText)
 //        platform: process.platform ("darwin": Mac wording)
+//        channel: 'stable' | 'dev' (Afterglow Dev: lib/channel.js)
 //        setup: show the first-time setup instead of the home page
 function appMessage(app) {
   return { type: 'app', ...app };

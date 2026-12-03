@@ -33,7 +33,8 @@ const feedback = require('./lib/feedback');
 const ROOT = path.resolve(__dirname, '..');
 const IS_MAC = process.platform === 'darwin';
 // config.json: the repo root in development; the per-user file (APPDATA) in the installed app. See lib/config.js.
-const CONFIG_PATH = configPathFor({ root: ROOT, packaged: app.isPackaged });
+const CHANNEL = require('./lib/channel').channelOf(require('./package.json')); // Afterglow or Afterglow Dev
+const CONFIG_PATH = configPathFor({ root: ROOT, packaged: app.isPackaged, appDir: CHANNEL.appDir });
 if (app.isPackaged) ensureConfigDir(CONFIG_PATH); // first run: the app may save its preferences before the backend creates the file
 const FALLBACK_AFTER_MS = 3000; // connected but no `monitors` message: use defaults
 const MAX_RESTARTS = 5;
@@ -45,7 +46,7 @@ const argPort = (() => {
   return argv[i].includes('=') ? argv[i].split('=')[1] : argv[i + 1];
 })();
 const MOCK = process.env.AFTERGLOW_MOCK === '1' || argv.includes('--mock');
-const PORT = resolvePort({ envPort: process.env.AFTERGLOW_PORT, argPort, mock: MOCK, configPath: CONFIG_PATH });
+const PORT = resolvePort({ envPort: process.env.AFTERGLOW_PORT, argPort, mock: MOCK, configPath: CONFIG_PATH, defaultPort: CHANNEL.defaultPort });
 const HTTP_URL = `http://127.0.0.1:${PORT}`;
 const WS_URL = `ws://127.0.0.1:${PORT}/ws`;
 const HTTP_ORIGIN = new URL(HTTP_URL).origin;
@@ -409,6 +410,7 @@ function pushApp() {
     port: PORT,
     notice,
     platform: process.platform,
+    channel: CHANNEL.id,
     update: homeUpdate(),
   };
   home.setApp(state);
@@ -423,7 +425,7 @@ function createUpdater(p) {
   let engine = null;
   try {
     if (mode === 'install') {
-      engine = updates.electronUpdaterEngine({ autoUpdater: require('electron-updater').autoUpdater, log });
+      engine = updates.electronUpdaterEngine({ autoUpdater: require('electron-updater').autoUpdater, log, prerelease: CHANNEL.id === 'dev' });
     } else if (mode === 'notify') {
       engine = updates.releasePageEngine({ fetchFn: (url, opts) => net.fetch(url, opts), currentVersion, openUrl: (url) => shell.openExternal(url) });
     }
@@ -554,7 +556,7 @@ function registerHotkeys() {
 
 function createTray() {
   tray = new Tray(IS_MAC ? createMenuBarIcon(nativeImage) : createTrayIcon(nativeImage));
-  tray.setToolTip(MOCK ? `Afterglow (mock feed, port ${PORT})` : 'Afterglow');
+  tray.setToolTip(MOCK ? `${CHANNEL.name} (mock feed, port ${PORT})` : CHANNEL.name);
   // Windows: click opens the flyout (the quick panel), right-click the menu
   // (Windows shows it by itself). macOS: a click opens the menu, as menu bar icons do.
   if (!IS_MAC) tray.on('click', () => (flyout ? flyout.toggle(tray.getBounds()) : showHome()));
@@ -564,7 +566,7 @@ function createTray() {
 
 function updateTray(layout) {
   if (!tray || tray.isDestroyed()) return;
-  const header = MOCK ? `Afterglow - mock feed :${PORT}` : `Afterglow - port ${PORT}`;
+  const header = MOCK ? `${CHANNEL.name} - mock feed :${PORT}` : `${CHANNEL.name} - port ${PORT}`;
   const upd = updater ? updates.updateText(updater.getState()) : null;
   const template = [
     { label: header, enabled: false },
