@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULTS, DEFAULT_PALETTE, GlowModel, Crossfade, smoothLevel, springAt, springStep, paletteOf, easeInOut,
-  perimeterPoint, edgeHeads, normStyle, Ramp,
+  perimeterPoint, edgeHeads, normStyle, Ramp, pulseLayers, energyOf,
 } from "../renderer/glow.mjs";
 
 const PAL_A = ["#ff0000", "#00ff00", "#0000ff"];
@@ -504,4 +504,77 @@ test("glow_enabled false fades out; glow_brightness is clamped 0..1", () => {
   assert.equal(m.step(3316).gain, 1);
   m.setBrightness("x");
   assert.equal(m.step(3332).gain, 1);
+});
+
+// -- pulse: level drives intensity and reach, beats roll in -----------------------------------------
+const brightAt = (level) => DEFAULTS.floor + DEFAULTS.range * level;
+
+test("pulse layers: wide dynamic range from quiet to loud, reach grows with the level", () => {
+  const quiet = pulseLayers({ brightness: brightAt(0.1) });
+  const mid = pulseLayers({ brightness: brightAt(0.5) });
+  const loud = pulseLayers({ brightness: brightAt(0.9) });
+  for (const k of ["core", "halo", "bloom"]) {
+    assert.ok(quiet[k] < mid[k] && mid[k] < loud[k], `${k} rises with the level`);
+  }
+  assert.ok(loud.halo / quiet.halo > 4, `halo range ${quiet.halo} -> ${loud.halo}`);
+  assert.ok(loud.bloom / quiet.bloom > 15, `bloom (reach) range ${quiet.bloom} -> ${loud.bloom}`);
+  assert.ok(quiet.core >= 0.5, "the border itself never goes dark");
+  assert.equal(quiet.flare, 0, "no beat: the widest layer is off");
+  assert.ok(Math.abs(energyOf(brightAt(0.9)) - 1) < 1e-9);
+  assert.ok(energyOf(brightAt(1.2)) <= 1.15, "spring overshoot is capped");
+});
+
+test("pulse layers: a beat lifts every layer, the widest only through the wave", () => {
+  const rest = pulseLayers({ brightness: brightAt(0.5) });
+  const near = pulseLayers({ brightness: brightAt(0.5), flare: 1, wave: 0 });
+  const far = pulseLayers({ brightness: brightAt(0.5), flare: 0, wave: 1 });
+  assert.ok(near.halo > rest.halo + 0.3 && near.core > rest.core);
+  assert.equal(near.flare, 0);
+  assert.ok(far.flare > 0.7 && far.bloom > rest.bloom);
+  assert.equal(far.halo, rest.halo, "the wave leaves the near layers alone");
+});
+
+test("beat wave: peaks after the flare (rolls inward), settles before the next beat at 120 BPM", () => {
+  const m = playingModel(0);
+  run(m, 0, 500);
+  m.setAudio({ level: 0.4, beat: true }, 500);
+  let fPeak = [0, 0];
+  let wPeak = [0, 0];
+  run(m, 500, 1000, (out, t) => {
+    if (out.flare > fPeak[0]) fPeak = [out.flare, t];
+    if (out.wave > wPeak[0]) wPeak = [out.wave, t];
+  }, 4);
+  assert.ok(wPeak[0] > 0.85 && wPeak[0] < 1.05, `wave peak ${wPeak[0]}`);
+  assert.ok(wPeak[1] - fPeak[1] >= 50, `wave ${wPeak[1] - 500} ms after the beat, flare ${fPeak[1] - 500} ms`);
+  assert.ok(wPeak[1] - 500 < 200, "still reads as part of the beat");
+  assert.ok(Math.abs(m.step(900).wave) < 0.05, "settled within 400 ms");
+});
+
+test("beat wave follows sensitivity (0 = none) and is off in reduced motion", () => {
+  const peakWave = (sens, reduced = false) => {
+    const m = playingModel(0);
+    m.setBeatSensitivity(sens);
+    m.setReducedMotion(reduced);
+    m.setAudio({ level: 0.5, beat: true }, 100);
+    let w = 0;
+    run(m, 100, 500, (out) => { w = Math.max(w, out.wave); }, 4);
+    return w;
+  };
+  assert.ok(peakWave(1) > peakWave(0.7) && peakWave(0.7) > peakWave(0.3));
+  assert.equal(peakWave(0), 0);
+  assert.equal(peakWave(1, true), 0);
+});
+
+test("the frame loop keeps running until the wave has settled", () => {
+  const m = playingModel(0);
+  run(m, 0, 1000);
+  m.setAudio({ level: 0.5, beat: true }, 1000);
+  let lastBusy = 0;
+  for (let t = 1000; t <= 1600; t += 4) {
+    m.setAudio({ level: 0.5, beat: false }, t);
+    const out = m.step(t);
+    if (!out.settled) lastBusy = t;
+    if (Math.abs(out.wave) > 1e-3) assert.equal(out.settled, false);
+  }
+  assert.ok(lastBusy > 1000 + DEFAULTS.waveDelayMs + DEFAULTS.waveHoldMs);
 });

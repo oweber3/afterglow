@@ -11,7 +11,7 @@
 // default 1), glow_beat_sensitivity (0..1, default 0.7), glow_border_px (4..8,
 // default 6), reduced_motion (bool, default false).
 
-import { GlowModel, normStyle, edgeHeads } from "./glow.mjs";
+import { GlowModel, normStyle, edgeHeads, pulseLayers } from "./glow.mjs";
 
 const params = new URLSearchParams(location.search);
 const root = document.documentElement;
@@ -191,14 +191,16 @@ function render(out) {
   const f = Math.max(out.flare, -0.2);
   const o = out.orbit; // 0 = pulse, 1 = orbit; in between while switching
   const mix = (pulse, orbit) => pulse * (1 - o) + orbit * o;
-  // Pulse: brightness drives core/halo/bloom; the flare lights the widest
-  // layer and lifts the halo. Orbit: the border stays softly lit and the comets
-  // carry the music (brightness, beat flare). Springs overshoot a little; only
-  // the final opacity is clamped.
-  setOpacity("core", mix(0.6 + 0.4 * b, 0.4 + 0.15 * b));
-  setOpacity("halo", mix(0.15 + 0.75 * b + 0.15 * f, 0.12 + 0.2 * b));
-  setOpacity("bloom", mix(0.05 + 0.3 * b + 0.1 * f, 0.04 + 0.06 * b));
-  const flareO = clamp(0.55 * f * (1 - o), 0, 1);
+  // Pulse (pulseLayers in glow.mjs): the level drives intensity and reach
+  // (how much of the wide bloom lights), beats kick the near layers first and
+  // the wide ones a little later. Orbit: the border stays softly lit and the
+  // comets carry the music (brightness, beat flare). Springs overshoot a
+  // little; only the final opacity is clamped.
+  const p = pulseLayers(out);
+  setOpacity("core", mix(p.core, 0.4 + 0.15 * b));
+  setOpacity("halo", mix(p.halo, 0.12 + 0.2 * b));
+  setOpacity("bloom", mix(p.bloom, 0.04 + 0.06 * b));
+  const flareO = clamp(p.flare * (1 - o), 0, 1);
   setOpacity("flare", flareO);
   for (const el of flareGroups) el.classList.toggle("idle", flareO < 0.5 / 255);
   const comet = o * clamp(0.35 + 0.75 * b + 0.35 * f, 0, 1.2);
@@ -251,6 +253,7 @@ function frame() {
   render(out);
   if (trace) {
     trace.push([Math.round(now), +out.visibility.toFixed(3), +out.brightness.toFixed(3), +out.flare.toFixed(3),
+      +out.wave.toFixed(3),
       +out.weights[0].toFixed(3), model.lastBeatMs !== traceBeat ? 1 : 0,
       +out.orbit.toFixed(3), +out.phase.toFixed(4), +out.speed.toFixed(3)]);
     traceBeat = model.lastBeatMs;

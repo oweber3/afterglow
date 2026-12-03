@@ -3,7 +3,7 @@
 A glowing border around every screen that shows an Afterglow view, in the current album's colors. There are two styles:
 
 - **orbit** (default): the border stays softly lit, and two comets of light (bright head, long fading tail) travel round the screen's edges and turn the corners, speeding up briefly on each beat.
-- **pulse**: the whole border brightens with the music and flares on each beat.
+- **pulse**: the whole glow breathes with the music (brighter and reaching further inward when it's loud) and kicks on each beat with a flare that rolls in from the edges.
 
 In both styles the colors cross-fade to the new album's colors when the song changes, and the glow fades away after 5 seconds of pause.
 
@@ -23,7 +23,12 @@ In both styles the colors cross-fade to the new album's colors when the song cha
 
 ### Pulse
 
-The original behaviour, unchanged: brightness follows the level, and the flare layer lights up on each beat.
+The level drives both the glow's intensity and its **reach** (how far it extends inward), and each beat kicks it. The numbers are layer opacities before `glow_brightness`; `pulseLayers()` in `renderer/glow.mjs`.
+
+- **Level.** The smoothed, spring-followed level is stretched so that 0.15 counts as quietest and 0.9 as fullest (a little spring overshoot past that is allowed, up to 1.15). From quiet to full: the border line goes 0.55 → 1, the short halo 0.2 → 0.95, and the wide bloom 0.03 → 0.65, so quiet passages show little more than the border and a short halo, loud choruses a glow reaching about 10 % of the screen height inward. With the mock's audio that is the halo moving between about 0.35 and 0.6 and the bloom between 0.13 and 0.32 between beats.
+- **Beats** come in two parts. The flare (the stiff spring above: peak about 80 ms after the beat) lifts the border (+0.3) and the halo (+0.45). A second, softer wave (stiffness 600, damping 34, starting 40 ms after the beat and held for 110 ms) peaks about 155 ms after the beat at about 0.95 and has settled about 280 ms after it; it lights the widest flare layer (0.8) and, with the flare, the bloom (+0.35). The near layers peak first and the wide ones about 70 ms later, so each kick rolls inward from the edges and then settles. Measured over the mock (border 6, 2560x1440, a column away from the corners): the glow's reach goes from about 90 px between beats to about 200 px at the kick, and stays above 150 px for about 150 ms (before this change: 92 → 193 px for about 50 ms).
+- `glow_beat_sensitivity` scales both beat parts (0 = no kicks); `glow_brightness` scales everything. Calm (0.6 / 0.3 / 5) gives a dim glow with small kicks, Lively (1 / 1 / 8) the full range with kicks about 1.4 times the default.
+- Only layer opacities change per frame; the layers are painted once.
 
 ### Both styles
 
@@ -79,7 +84,7 @@ Quit with Ctrl+Alt+Q or the tray. The mock plays at once (audio at 30 Hz, a beat
 | `AFTERGLOW_GLOW_CAPTURE=<dir>`, `AFTERGLOW_GLOW_CAPTURE_AT=ms,ms` | Launcher only: save PNGs of each glow window (over dark grey) |
 | `AFTERGLOW_GLOW_CAPTURE_FLARE=1` | Launcher only: hold the beat flare at its peak for those captures |
 | `AFTERGLOW_GLOW_CAPTURE_CORNER=px` | Launcher only: put the first comet's head this far past the top-right corner before each capture |
-| `AFTERGLOW_GLOW_TRACE=1` | Launcher only: write per-frame values (visibility, brightness, flare, color cross-fade, beat, style weight, comet position, speed) to `<capture dir>/trace-<n>.json` just before `AFTERGLOW_QUIT_AFTER_MS` |
+| `AFTERGLOW_GLOW_TRACE=1` | Launcher only: write per-frame values (time, visibility, brightness, flare, wave, color cross-fade, beat, style weight, comet position, speed) to `<capture dir>/trace-<n>.json` just before `AFTERGLOW_QUIT_AFTER_MS` |
 | `AFTERGLOW_GLOW_CAPTURE_OVER=view` | Launcher only: composite each capture over the view window on the same screen instead of dark grey |
 | `AFTERGLOW_GLOW_CAPTURE_SEQ=n:ms` | Launcher only: at each capture time take n crops ms apart (crop `AFTERGLOW_GLOW_CAPTURE_RECT=x,y,w,h`, default `0,0,640,400`), each logged with the brightness, flare and time since the beat |
 | `AFTERGLOW_GLOW_SET=<json>` | Launcher only, mock only: send these settings once (`set_settings`), e.g. `{"glow_style":"pulse","glow_border_px":8}` |

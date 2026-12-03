@@ -138,7 +138,7 @@ async function captureSeq(ms, n, gap) {
       const due = t0 + k * gap;
       if (Date.now() < due) await new Promise((res) => setTimeout(res, due - Date.now()));
       const img = await entry.win.webContents.capturePage(rect);
-      const state = await entry.win.webContents.executeJavaScript('JSON.stringify(window.__glow && window.__glow.lastOut && {b: window.__glow.lastOut.brightness, f: window.__glow.lastOut.flare, sinceBeat: performance.now() - window.__glow.model.lastBeatMs})');
+      const state = await entry.win.webContents.executeJavaScript('JSON.stringify(window.__glow && window.__glow.lastOut && {b: window.__glow.lastOut.brightness, f: window.__glow.lastOut.flare, w: window.__glow.lastOut.wave, sinceBeat: performance.now() - window.__glow.model.lastBeatMs})');
       shots.push({ k, t: Date.now() - t0, img, state });
     }
     for (const { k, t, img, state } of shots) {

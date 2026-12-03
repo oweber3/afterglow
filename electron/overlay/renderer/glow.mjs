@@ -19,6 +19,11 @@ export const DEFAULTS = Object.freeze({
   flareSpring: Object.freeze({ stiffness: 1400, damping: 40, mass: 1 }), // beat flare: peak ~100 ms
   flareHoldMs: 80,          // flare target stays at 1 this long after a beat
   minBeatGapMs: 150,        // beats closer than this are one flare
+  // Pulse: a second, softer spring for the beat "wave" that lights the wide
+  // layers a little after the near ones, so each beat rolls in from the edges.
+  waveSpring: Object.freeze({ stiffness: 600, damping: 34, mass: 1 }),
+  waveDelayMs: 40,
+  waveHoldMs: 110,
   reducedEaseMs: 150,       // reduced motion: plain exponential approach, no overshoot
   crossfadeMs: 800,         // palette change on track change
   pauseFadeAfterMs: 5000,   // fade out after being paused this long
@@ -228,6 +233,35 @@ export class Crossfade {
   }
 }
 
+// Pulse look: layer opacities (before glow_brightness and the fades) from the
+// model's output. The level drives both intensity and reach: quiet music
+// lights little more than the border and a short halo, loud music fills the
+// wide bloom too. Beats kick the near layers first (flare, ~80 ms) and the
+// wide ones a little later (wave, ~155 ms), so the kick rolls inward.
+export const PULSE = Object.freeze({
+  levelLo: 0.15,            // smoothed level at which the glow is at its quietest
+  levelHi: 0.9,             // ... and at its fullest
+});
+
+// Smoothed level (0..1, may overshoot slightly with the spring) from the
+// brightness the model reports (floor + range * level).
+export function energyOf(brightness, o = DEFAULTS) {
+  const level = (brightness - o.floor) / o.range;
+  return clamp((level - PULSE.levelLo) / (PULSE.levelHi - PULSE.levelLo), -0.1, 1.15);
+}
+
+export function pulseLayers({ brightness, flare = 0, wave = 0 }, o = DEFAULTS) {
+  const e = energyOf(brightness, o);
+  const fN = Math.max(flare, -0.2);
+  const fW = Math.max(wave, -0.2);
+  return {
+    core: 0.55 + 0.45 * e + 0.3 * fN,
+    halo: 0.2 + 0.75 * e + 0.45 * fN,
+    bloom: 0.03 + 0.62 * Math.max(e, 0) ** 1.2 + 0.35 * (fN + fW) / 2,
+    flare: 0.8 * fW,
+  };
+}
+
 export class GlowModel {
   constructor(options = {}) {
     this.o = { ...DEFAULTS, ...options };
@@ -242,6 +276,7 @@ export class GlowModel {
     this.lastBeatMs = -Infinity;
     this.bright = { x: this.o.steady, v: 0 };
     this.flare = { x: 0, v: 0 };
+    this.wave = { x: 0, v: 0 };
     this.vis = 0;                     // linear 0..1
     this.fade = new Crossfade(this.o.crossfadeMs);
     this.lastMs = null;
@@ -340,6 +375,7 @@ export class GlowModel {
     this.reduced = !!reduced;
     if (this.reduced) {
       this.flare = { x: 0, v: 0 };
+      this.wave = { x: 0, v: 0 };
       this.lastBeatMs = -Infinity;
     }
     this._snapIfHidden();
@@ -378,10 +414,13 @@ export class GlowModel {
       const k = dt > 0 ? 1 - Math.exp(-dt / o.reducedEaseMs) : 0;
       this.bright = { x: this.bright.x + (bt - this.bright.x) * k, v: 0 };
       this.flare = { x: 0, v: 0 };
+      this.wave = { x: 0, v: 0 };
     } else {
       this.bright = springStep(this.bright, bt, dt, o.spring);
-      const beatOn = nowMs - this.lastBeatMs < o.flareHoldMs;
-      this.flare = springStep(this.flare, beatOn ? this.beatGain : 0, dt, o.flareSpring);
+      const since = nowMs - this.lastBeatMs;
+      this.flare = springStep(this.flare, since < o.flareHoldMs ? this.beatGain : 0, dt, o.flareSpring);
+      const waveOn = since >= o.waveDelayMs && since < o.waveDelayMs + o.waveHoldMs;
+      this.wave = springStep(this.wave, waveOn ? this.beatGain : 0, dt, o.waveSpring);
     }
     const pushOn = !this.reduced && nowMs - this.lastBeatMs < o.pushHoldMs;
     this.push = this.reduced ? { x: 0, v: 0 } : springStep(this.push, pushOn ? o.pushAmount * this.beatGain : 0, dt, o.pushSpring);
@@ -399,7 +438,8 @@ export class GlowModel {
     const settled = hidden || (
       Math.abs(this.bright.x - bt) < 1e-3 && Math.abs(this.bright.v) < 1e-3 &&
       Math.abs(this.flare.x) < 1e-3 && Math.abs(this.flare.v) < 1e-3 &&
-      nowMs - this.lastBeatMs >= Math.max(o.flareHoldMs, o.pushHoldMs) &&
+      Math.abs(this.wave.x) < 1e-3 && Math.abs(this.wave.v) < 1e-3 &&
+      nowMs - this.lastBeatMs >= Math.max(o.flareHoldMs, o.pushHoldMs, o.waveDelayMs + o.waveHoldMs) &&
       this.fade.done && this.vis >= 1 &&
       orbitW <= 0 && this.orbit.done &&   // comets always move
       (this.reduced || !this.audioLive(nowMs) || Math.abs(this.level - this.rawLevel) < 1e-3));
@@ -409,6 +449,7 @@ export class GlowModel {
       gain: this.brightnessScale,  // glow_brightness, multiply the whole glow by it
       brightness: this.bright.x,   // may overshoot a little
       flare: this.flare.x,         // 0 at rest, ~beatGain at peak, may overshoot/undershoot
+      wave: this.wave.x,           // the slower beat wave (pulse's wide layers), peaks ~0.95 * beatGain
       weights: this.fade.weights(),
       palettes: this.fade.palettes.slice(),
       orbit: orbitW,               // 0 = pulse look, 1 = orbit look (cross-fades)
