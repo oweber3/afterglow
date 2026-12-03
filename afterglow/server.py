@@ -28,6 +28,8 @@ AudioStreamFactory = Callable[[], AsyncIterator[dict[str, Any]]]
 # Loading the audio module (numpy, OpenBLAS) normally takes well under a second.
 AUDIO_LOAD_TIMEOUT_S = 15.0
 STDIN_PROBE_S = 0.5
+# A client whose send takes longer than this has stopped reading.
+SEND_TIMEOUT_S = 2.0
 
 
 class AudioUnavailable(RuntimeError):
@@ -97,9 +99,11 @@ async def load_audio_stream(timeout_s: float = AUDIO_LOAD_TIMEOUT_S) -> AudioStr
         try:
             from .audio import audio_stream
         except BaseException as e:  # noqa: BLE001 (reported to the awaiting task)
-            loop.call_soon_threadsafe(settle, False, e)
+            ok, value = False, e
         else:
-            loop.call_soon_threadsafe(settle, True, audio_stream)
+            ok, value = True, audio_stream
+        with contextlib.suppress(RuntimeError):  # the loop may be gone by now
+            loop.call_soon_threadsafe(settle, ok, value)
 
     threading.Thread(target=work, name="afterglow-audio-import", daemon=True).start()
     try:
@@ -145,10 +149,25 @@ class Hub:
             return
         text = _dumps(msg)
         targets = [ws for ws, subs in self.clients.items() if topic is None or topic in subs]
-        results = await asyncio.gather(*(ws.send_text(text) for ws in targets), return_exceptions=True)
+        results = await asyncio.gather(
+            *(asyncio.wait_for(ws.send_text(text), SEND_TIMEOUT_S) for ws in targets),
+            return_exceptions=True)
         for ws, res in zip(targets, results):
-            if isinstance(res, Exception):
+            if isinstance(res, asyncio.TimeoutError):
+                # Not reading: drop it rather than stall everyone. Its page
+                # reconnects and gets a fresh snapshot.
+                log.warning("closing a WebSocket client that stopped reading")
                 self.remove(ws)
+                task = asyncio.create_task(self._close(ws))
+                self._pending.add(task)
+                task.add_done_callback(self._pending.discard)
+            elif isinstance(res, Exception):
+                self.remove(ws)
+
+    @staticmethod
+    async def _close(ws: WebSocket) -> None:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(ws.close(code=1011), SEND_TIMEOUT_S)
 
     def send_stream(self, msg: dict[str, Any]) -> None:
         """Send a frame of a high-rate stream (audio) to every client without
@@ -272,9 +291,15 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
             return
         await ws.accept()
         try:
-            for msg in engine.snapshot():
+            snap = engine.snapshot()
+            for msg in snap:
                 await ws.send_text(_dumps(msg))
             hub.add(ws)
+            # Anything that changed while the snapshot was being sent was
+            # broadcast before this client joined: send the current state.
+            for i, msg in enumerate(engine.snapshot()):
+                if i != 2 and msg != snap[i]:  # [2] playback: its timestamp always differs
+                    await ws.send_text(_dumps(msg))
             while True:
                 raw = await ws.receive_text()
                 await handle_client_message(engine, hub, ws, raw)

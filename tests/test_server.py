@@ -280,6 +280,34 @@ def test_slow_client_drops_audio_frames_and_does_not_stall_others():
     asyncio.run(go())
 
 
+def test_broadcast_drops_a_client_that_stopped_reading(monkeypatch):
+    from afterglow import server
+
+    monkeypatch.setattr(server, "SEND_TIMEOUT_S", 0.1)
+
+    class Stuck(FakeWS):
+        closed = False
+
+        async def close(self, code=1000):
+            self.closed = True
+
+    async def go():
+        hub = Hub()
+        fast, stuck = FakeWS(), Stuck(slow=True)
+        hub.add(fast)
+        hub.add(stuck)
+        t0 = time.monotonic()
+        await hub.broadcast({"v": 1, "type": "settings"})
+        assert time.monotonic() - t0 < 1.0
+        assert fast.got and stuck not in hub.clients
+        await asyncio.sleep(0.01)
+        assert stuck.closed
+        await hub.broadcast({"v": 1, "type": "track"})  # no longer waits on it
+        assert len(fast.got) == 2
+
+    asyncio.run(go())
+
+
 def test_failed_stream_send_removes_client():
     class Broken:
         async def send_text(self, text):
