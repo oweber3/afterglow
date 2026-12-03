@@ -474,6 +474,10 @@ Views honour the `?ws=<url>` query parameter (point a page at another feed, e.g.
 
 **Limits.** After a seek, the new position is known only to within ±0.5 s until the reports slide across a second boundary (up to about 40 s), and a seek under about 0.5 s may not show for that long. The clock follows the music leaving the PC: Bluetooth headphones add their own delay (often 150-250 ms), which `lyrics_offset_ms` corrects (negative = later).
 
+**Late track starts.** Sometimes Apple Music for Windows sends a track's first "0 s" report about 1 s before the audio starts. It then reports "0 s" a third time, about 2.2 s after the start instead of moving on at about 1.2 s. The clock then places song time 0 just before the first timer report and steps back once (labelled `adjust`, nothing is sung yet). Measured late starts were 0.96-1.25 s; one 0.3-0.8 s late would be read as about 1 s late.
+
+**Scrubbing (Windows).** While Apple Music's progress bar is dragged, reports come every 15-20 ms, mixing the dragged and the old position; the last one carries the release position at its own time, and the audio restarts from it about 0.2 s later. A report under 300 ms after the previous one that is far off the clock (or the third such report in a row, after a track's first 5 s) is taken as a drag: the clock holds its line until the burst ends, then steps once to the release position (a `seek`).
+
 **Seek re-reports.** Apple Music on the Mac (streamed songs) reports a seek's position at once, then 0.4-0.7 s later re-reports it 0.4-0.6 s earlier. A step back of at most 750 ms within 1.5 s of a seek is taken as part of it: the clock follows it but labels it `adjust`, so views hold the lyrics for that moment instead of jumping back.
 
 ### Lyric timing end to end
