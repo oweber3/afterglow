@@ -107,6 +107,24 @@ let ghosts = [];         // items of the previous track, fading out by wall cloc
 let unit = 10;           // px per vmin
 let lastTrackKey = "";
 
+// <wordGroups>
+// Group a line's word timings (one entry per rendered word span) into real words: entries
+// with no whitespace between them in the line text (syllables, punctuation) share a group.
+// Returns [[{text, ti}]], ti = index into timings. Pure, no DOM.
+export function wordGroups(text, timings) {
+  const groups = [];
+  let cur = 0;
+  timings.forEach((t, ti) => {
+    const at = text.indexOf(t.text, cur);
+    const joined = ti > 0 && at === cur;
+    if (at >= 0) cur = at + t.text.length;
+    if (joined) groups[groups.length - 1].push({ text: t.text, ti });
+    else groups.push([{ text: t.text, ti }]);
+  });
+  return groups;
+}
+// </wordGroups>
+
 function makeItem(w, lines) {
   const el = document.createElement("div");
   el.className = `item s${w.side}`;
@@ -143,17 +161,27 @@ function makeItem(w, lines) {
     }
     const b = document.createElement("div");
     b.className = "bubble";
-    text.split(/\s+/).filter(Boolean).forEach((word, i, arr) => {
-      const sp = document.createElement("span");
-      sp.className = "w";
-      sp.textContent = word;
-      b.appendChild(sp);
-      if (i < arr.length - 1) b.appendChild(document.createTextNode(" "));
-      item.wordEls.push(sp);
+    const wt = wordTimings(line);
+    const groups = wordGroups(text, wt);
+    groups.forEach((g, gi) => {
+      let host = b;
+      if (g.length > 1) {   // syllables of one word: unbreakable, no gap between them
+        host = document.createElement("span");
+        host.style.cssText = "display:inline-block;white-space:nowrap";
+        b.appendChild(host);
+      }
+      for (const e of g) {
+        const sp = document.createElement("span");
+        sp.className = "w";
+        sp.textContent = e.text;
+        host.appendChild(sp);
+        item.wordEls[e.ti] = sp;
+      }
+      if (gi < groups.length - 1) b.appendChild(document.createTextNode(" "));
     });
     el.appendChild(b);
     item.bubEl = b;
-    item.wt = wordTimings(line);
+    item.wt = wt;
     item.start = line.start_ms;
     item.end = line.end_ms;
   }
@@ -376,6 +404,7 @@ function drawCard(it, pos, rd) {
 // ---- main loop ----------------------------------------------------------------
 let capShown = "";
 function frame(now) {
+  requestAnimationFrame(frame);   // first, so one bad frame never stops the loop
   updateHeader();
   REDUCED_CSS();
   const pos = ag.livePositionMs();
@@ -413,7 +442,6 @@ function frame(now) {
   ensure(S.wanted, lines);
   if (P !== S) ensure(P.wanted, lines);
   drawStack(S, P, pos, lines, now, rd);
-  requestAnimationFrame(frame);
 }
 
 // ---- offset keys ---------------------------------------------------------------

@@ -92,7 +92,6 @@ function pointAt(c, s, o = P) {
 // ---------- text measuring ----------
 const mctx = document.createElement("canvas").getContext("2d");
 mctx.font = `800 100px ${FONT}`;
-const advCache = new Map();
 // Advance of each glyph of a word at 100 px, including the kerning with the next glyph.
 const wAdvCache = new Map();
 function advances(text) {
@@ -298,7 +297,11 @@ function hexRgb(h) {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(h || "");
   return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [255, 255, 255];
 }
+let colorKey = null;
 function setColors(track) {
+  const key = JSON.stringify([track && track.palette, track && track.color]);
+  if (key === colorKey) return;
+  colorKey = key;
   const p = (track && track.palette && track.palette.length ? track.palette : [track && track.color]).map(hexRgb);
   const c0 = hexRgb(track && track.color);
   pal = [p[1] || c0, p[0] || c0, p[2] || p[1] || c0]; // main color in the middle
@@ -415,7 +418,7 @@ function frame(now) {
     for (const [k, l] of layouts) { l.el.remove(); layouts.delete(k); }
     return;
   }
-  if (track.id !== curTrackId) { curTrackId = track.id; trackT0 = now; }
+  if (track.id !== curTrackId) { curTrackId = track.id; trackT0 = now; wAdvCache.clear(); }
   setColors(track);
   const fade = STILL ? 1 : clamp01((now - trackT0) / TRACK_FADE_MS);
   const ro = fade.toFixed(3);
