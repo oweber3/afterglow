@@ -18,7 +18,7 @@ export const BAR = { medianAbsMs: 50, p95Ms: 120 };
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function parseArgs(argv) {
-  const o = { views: ALL_VIEWS, seconds: 60, fpsCap: "", json: null, tracks: [1, 2], repeats: 5 };
+  const o = { views: ALL_VIEWS, seconds: 60, fpsCap: "", json: null, tracks: [0, 1, 2], repeats: 5 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => argv[++i];

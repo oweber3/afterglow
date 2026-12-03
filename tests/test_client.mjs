@@ -1,7 +1,7 @@
 // Run: node --test tests/test_client.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AfterglowClient, resolveUrl, FALLBACK_URL } from "../web/shared/client.js";
+import { AfterglowClient, resolveUrl, FALLBACK_URL, LYRICS_LEAD_MS, builtInLeadMs } from "../web/shared/client.js";
 
 class FakeWS {
   static all = [];
@@ -408,4 +408,70 @@ test("guard: play and pause only restart the hold timer", () => {
   pb(r.ws, { playing: true, position_ms: 10900, sampled_at_ms: 2000, rate: 1, reason: "play" });
   assert.equal(r.ag.livePositionMs(2000), 11000);
   assert.equal(r.ag.livePositionMs(2150), 11050);
+});
+
+// ---- built-in lyrics lead ---------------------------------------------------
+const syncedFor = (id, extra = {}) => ({
+  v: 1, type: "lyrics", track_id: id, status: "synced", word_synced: false,
+  lines: [{ start_ms: 1000, end_ms: 3000, text: "made up line" }], plain: null, ...extra,
+});
+
+test("builtInLeadMs: the lead for synced lyrics, 0 for anything else", () => {
+  assert.ok(LYRICS_LEAD_MS > 0 && LYRICS_LEAD_MS <= 150);
+  assert.equal(builtInLeadMs({ status: "synced", word_synced: true }), LYRICS_LEAD_MS);
+  assert.equal(builtInLeadMs({ status: "synced", word_synced: false }), LYRICS_LEAD_MS);
+  for (const status of ["loading", "plain", "instrumental", "not_found"]) assert.equal(builtInLeadMs({ status }), 0);
+  assert.equal(builtInLeadMs(null), 0);
+});
+
+test("livePositionMs adds the built-in lead only while the current track has synced lyrics", () => {
+  const { ag, ws } = make();
+  ws.recv({ v: 1, type: "track", track: { id: "a", duration_ms: 60000 } });
+  ws.recv({ v: 1, type: "playback", track_id: "a", playing: true, position_ms: 1000, sampled_at_ms: 5000 });
+  assert.equal(ag.livePositionMs(5500), 1500); // no lyrics yet: nothing to lead
+  ws.recv({ v: 1, type: "lyrics", track_id: "a", status: "loading", lines: [], plain: null });
+  assert.equal(ag.livePositionMs(5500), 1500);
+  ws.recv(syncedFor("a"));
+  assert.equal(ag.builtInLeadMs, LYRICS_LEAD_MS);
+  assert.equal(ag.livePositionMs(5500), 1500 + LYRICS_LEAD_MS);
+  assert.equal(ag.positionMs(5500), 1500); // the song position itself is untouched
+  ws.recv(syncedFor("old")); // lyrics of another track: not used
+  assert.equal(ag.builtInLeadMs, 0);
+});
+
+test("the user's offset is a fine adjustment on top of the built-in lead", () => {
+  const { ag, ws } = make();
+  ws.recv({ v: 1, type: "track", track: { id: "a", duration_ms: 60000 } });
+  ws.recv(syncedFor("a", { word_synced: true }));
+  ws.recv({ v: 1, type: "playback", track_id: "a", playing: true, position_ms: 10000, sampled_at_ms: 0 });
+  assert.equal(ag.lyricsShiftMs, LYRICS_LEAD_MS);
+  ws.recv({ v: 1, type: "settings", lyrics_offset_ms: -150 });
+  assert.equal(ag.lyricsShiftMs, LYRICS_LEAD_MS - 150);
+  assert.equal(ag.livePositionMs(0), 10000 + LYRICS_LEAD_MS - 150);
+  ws.recv({ v: 1, type: "settings", lyrics_offset_ms: 0 });
+  assert.equal(ag.livePositionMs(0), 10000 + LYRICS_LEAD_MS); // offset 0 = the built-in default
+  assert.equal(ag.lyricsOffsetMs, 0); // the slider value itself is not changed
+});
+
+test("guard: synced lyrics arriving mid-song move the lyric position forward, never hold", () => {
+  const { ag, ws } = make();
+  ws.recv({ v: 1, type: "track", track: { id: "a", duration_ms: 60000 } });
+  ws.recv({ v: 1, type: "playback", track_id: "a", playing: true, position_ms: 10000, sampled_at_ms: 0, reason: "" });
+  assert.equal(ag.livePositionMs(0), 10000);
+  ws.recv(syncedFor("a"));
+  assert.equal(ag.livePositionMs(10), 10010 + LYRICS_LEAD_MS);
+  assert.equal(ag.guardStats.holds, 0);
+});
+
+test("guard: a seek's small re-report labelled adjust is held, not replayed", () => {
+  // The backend labels Apple Music's re-report of a seek ~0.4-0.6 s earlier
+  // "adjust" (afterglow/clock.py SEEK_REREPORT_MS): the lyrics wait for it.
+  const { ag, ws } = make();
+  ws.recv({ v: 1, type: "track", track: { id: "a", duration_ms: 300000 } });
+  ws.recv(syncedFor("a"));
+  ws.recv({ v: 1, type: "playback", track_id: "a", playing: true, position_ms: 60000, sampled_at_ms: 0, reason: "seek" });
+  const atSeek = ag.livePositionMs(500);
+  ws.recv({ v: 1, type: "playback", track_id: "a", playing: true, position_ms: 59870, sampled_at_ms: 500, reason: "adjust" });
+  assert.equal(ag.livePositionMs(500), atSeek); // held, not 630 ms back
+  assert.equal(ag.livePositionMs(1200), 59870 + 700 + LYRICS_LEAD_MS); // caught up and moving again
 });
