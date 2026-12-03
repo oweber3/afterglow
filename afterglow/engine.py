@@ -20,7 +20,8 @@ from .clock import PositionClock
 from .color import FALLBACK_COLOR, extract_colors
 from .config import Config
 from .lyrics import fetch_lyrics
-from .smtc import MediaReader, MediaSnapshot, apple_music_installed, no_controls
+from . import platform as plat
+from .platform.base import MediaSnapshot, no_controls
 from .trackinfo import split_artist_album, track_id
 
 log = logging.getLogger(__name__)
@@ -78,8 +79,7 @@ def now_ms() -> int:
 
 
 def default_cache_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "Afterglow" / "cache"
+    return plat.cache_dir()
 
 
 class Engine:
@@ -106,7 +106,7 @@ class Engine:
         self._motion_on = config.motion_artwork
         self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._config_listeners.append(self._motion_setting_changed)
-        self.reader = MediaReader()
+        self.reader = plat.create_media_reader()
         self.clock = PositionClock(SEEK_THRESHOLD_MS, SEEK_REPORT_MS)
 
         self.track: P.Track | None = None
@@ -139,7 +139,7 @@ class Engine:
         self._last_status_sent_ms = 0
         # status.apple_music_installed: (value, when it was looked up)
         self._am_installed: tuple[bool | None, int] | None = None
-        self.check_apple_music_installed: Callable[[], bool | None] = apple_music_installed
+        self.check_apple_music_installed: Callable[[], bool | None] = plat.apple_music_installed
 
     # -- snapshot for newly connected clients --------------------------------
     def snapshot(self) -> list[dict[str, Any]]:
@@ -308,11 +308,9 @@ class Engine:
             self._wake.clear()
 
     async def _monitor_loop(self) -> None:
-        from .monitors import detect_monitors
-
         while True:
             try:
-                detected = await asyncio.to_thread(detect_monitors)
+                detected = await asyncio.to_thread(plat.detect_monitors)
                 await self.sync_monitors(detected)
             except asyncio.CancelledError:
                 raise

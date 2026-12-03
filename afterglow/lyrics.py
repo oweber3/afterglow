@@ -46,6 +46,8 @@ from typing import Any, Iterable, Protocol
 import httpx
 import yaml
 
+from . import platform as plat
+
 log = logging.getLogger("afterglow.lyrics")
 
 # The C build of PyYAML's safe loader when present (about 7x faster), else the
@@ -165,8 +167,7 @@ _NOT_FOUND = LyricsResult()
 
 
 def default_cache_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "Afterglow" / "cache" / "lyrics"
+    return plat.cache_dir("lyrics")
 
 
 # --------------------------------------------------------------------------

@@ -1,5 +1,9 @@
 # Afterglow on a Mac: what works, what doesn't, what to do
 
+> **Status (2026-12-03): the platform boundary is in place.** The backend now reaches the operating system only through `afterglow/platform/` (section 3's layout; `afterglow/smtc.py` and `afterglow/monitors.py` are one-line shims for the old import paths). The Windows code moved unchanged; checked on the PC with identical monitor IDs, the real reader and the real backend before and after. `import afterglow.engine` no longer needs winrt, and on a non-Windows system the backend starts with nothing playing, no audio and no monitors.
+>
+> **Left for the Mac** (fill in `afterglow/platform/macos/__init__.py`, whose functions are stubs that raise `NotImplementedError` pointing here): the Apple Music reader and `apple_music_installed` (2.1/2.2), monitors (2.4), `cache_dir` (`~/Library/Caches/Afterglow`; until then it falls back to the old `~/AppData/Local` path, 2.5), audio capture (2.3, or leave it off), and `stdin_read_pending` (just `return False`). Not done at all: the Electron changes (2.7), `run.sh` (2.8), `pyobjc` lines in `requirements.txt` (the Windows-only packages already carry `sys_platform == "win32"` markers, 2.9), the developer tools that still import `afterglow.smtc` (2.10), and `test_controls.py`, which tests the Windows reader and should be skipped on a Mac.
+
 Status: investigation only (read from the code on the PC, nothing run on a Mac). Where a claim is a guess about macOS rather than something I checked in this repo, it says **unsure**. Nothing here is built yet.
 
 ## The short answer

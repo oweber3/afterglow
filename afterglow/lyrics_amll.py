@@ -44,6 +44,7 @@ from typing import Any
 
 import httpx
 
+from . import platform as plat
 from .lyrics import (
     MATCH_THRESHOLD,
     STATUS_SYNCED,
@@ -80,8 +81,7 @@ _FILE_NAME = re.compile(r"^[A-Za-z0-9_.\-]+\.ttml$")
 
 
 def default_amll_cache_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "Afterglow" / "cache" / "amll"
+    return plat.cache_dir("amll")
 
 
 # --------------------------------------------------------------------------

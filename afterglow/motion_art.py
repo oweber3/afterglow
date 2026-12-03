@@ -36,6 +36,7 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from . import platform as plat
 from .lyrics import MATCH_THRESHOLD, TrackQuery, clean_title, score_candidate
 
 log = logging.getLogger("afterglow.motion")
@@ -706,8 +707,7 @@ class MotionFinder:
 # --------------------------------------------------------------------------
 
 def default_cache_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "Afterglow" / "cache" / "motion"
+    return plat.cache_dir("motion")
 
 
 _default_finder: MotionFinder | None = None
