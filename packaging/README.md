@@ -144,7 +144,7 @@ A second app, **Afterglow Dev**, for trying what is on `develop` day to day with
 - **Built** by `.github/workflows/dev-build.yml` on every push to `develop`: all tests, then `build.ps1 -Channel dev -Version X.Y.Z-dev.N` (one patch above the latest release, N = the run number, so every build is newer than the last). `packaging/dev-config.mjs` makes its electron-builder config from the normal one.
 - **Published** to the `dev-build` prerelease on GitHub, replacing its files each time: `Afterglow-Dev-Setup.exe`, its `.blockmap` and `dev.yml` (electron-builder names the updater file after the `-dev` in the version). A prerelease is never the latest release, so the site's download buttons and the normal app's updater never see it.
 - **First install:** https://github.com/oweber3/afterglow/releases/download/dev-build/Afterglow-Dev-Setup.exe (Windows SmartScreen warns, as for the normal installer: More info > Run anyway). After that it updates itself like Afterglow does.
-- **Locally:** `.\packaginguild.ps1 -Channel dev -Version 0.2.1-dev.1` (add `-SkipBackend` to reuse the last frozen backend).
+- **Locally:** `.\packaging\build.ps1 -Channel dev -Version 0.2.1-dev.1` (add `-SkipBackend` to reuse the last frozen backend).
 
 ## The Mac app
 
