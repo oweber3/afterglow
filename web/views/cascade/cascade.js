@@ -782,3 +782,7 @@ window.addEventListener("keydown", (e) => {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.remove("on"), 1400);
 });
+
+// ---- background behind the view (settings.cascade_background: black, art or color) ----
+import { mountBackdrop } from "../../shared/backdrop.js";
+mountBackdrop(ag, "cascade", { reduced: reduced });

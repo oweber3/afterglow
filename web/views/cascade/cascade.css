@@ -383,3 +383,6 @@ html, body {
     transition: none;
   }
 }
+
+/* A chosen backdrop (album art or colours, web/shared/backdrop.js) shows through the stage. */
+html.ag-bd #stage { background: transparent; }

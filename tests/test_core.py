@@ -241,7 +241,9 @@ def test_message_shapes():
                                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7,
                                  "motion_artwork": False, "bubbles_header": "song",
                                  "bubbles_background": "black", "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
-                                 "bubbles_clock_font": "rounded", "bubbles_song_font": "system"}
+                                 "bubbles_clock_font": "rounded", "bubbles_song_font": "system", "kinetic_background": "black", "constellation_background": "black",
+                                 "ribbon_background": "black", "neon_background": "black",
+                                 "cascade_background": "black", "album_background": "color"}
     assert P.settings_msg(5, True)["reduced_motion"] is True
     st = P.status_msg("app", "T", "A", "synced", "on", "0.1.0")
     assert st == {"v": 1, "type": "status", "source_app": "app", "track_title": "T",
@@ -279,7 +281,9 @@ def test_glow_defaults_and_hand_edits(tmp_path):
                             "glow_beat_sensitivity": 0.7, "motion_artwork": False,
                             "bubbles_header": "song", "bubbles_background": "black",
                             "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
-                                 "bubbles_clock_font": "rounded", "bubbles_song_font": "system"}
+                                 "bubbles_clock_font": "rounded", "bubbles_song_font": "system", "kinetic_background": "black", "constellation_background": "black",
+                                 "ribbon_background": "black", "neon_background": "black",
+                                 "cascade_background": "black", "album_background": "color"}
     saved = json.loads(path.read_text())
     assert saved["glow_style"] == "orbit" and saved["glow_border_px"] == 6
     # Hand edits: numbers out of range are clamped, nonsense falls back to the default.

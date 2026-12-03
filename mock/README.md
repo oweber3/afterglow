@@ -76,8 +76,9 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 | `lyrics_status` | `loading`, `synced`, `plain`, `instrumental`, `not_found`, or `auto` (= `synced`). Stays until changed or the track changes. `plain` sends the lyrics as plain text. |
 | `lyrics_offset_ms` | shared lyrics offset, clamped to +-10000 |
 | `reduced_motion` | `true` / `false`: sent as `settings.reduced_motion` |
-| `bubbles_header`, `bubbles_background` | the Bubbles view's options (`song` / `clock` / `both` / `none`; `black` / `art`), sent in `settings`; also accepted in `set_settings` |
+| `bubbles_header`, `bubbles_background` | the Bubbles view's options (`song` / `clock` / `both` / `none`; `black` / `art` / `color`), sent in `settings`; also accepted in `set_settings` |
 | `bubbles_clock_font`, `bubbles_song_font` | font styles of the Bubbles clock and song header (`system` / `rounded` / `clean` / `thin` / `serif` / `condensed`), sent in `settings`; also accepted in `set_settings` |
+| `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `album_background` | each view's background: `black`, `art` (blurred album art) or `color` (soft album colours); default `black`, except `album_background`: `color`. Sent in `settings`, accepted in `set_settings`. |
 | `bubbles_place_card`, `lyrics_text_scale`, `accent_color` | look options, sent in `settings` and accepted in `set_settings`: `true` / `false` (default `true`); a number 0.75 to 1.5 (default 1.0); `"album"` (default) or a lower-case `"#rrggbb"`. Bad values: 400 here, rejected in `set_settings`. |
 | `motion` | `true` / `false`: tracks carry `motion` (as `--motion`); the current track is sent again. `true` without ffmpeg returns 400. |
 | `source_app` | the player's app id, as Windows reports it (default `"Mock Feed"`), e.g. `"Spotify.exe"` or `"AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"`. Sent in `track.source_app` (the track is re-sent) and `status.source_app`. |

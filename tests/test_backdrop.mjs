@@ -1,0 +1,103 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  backdropColors, darken, artDim, sceneKey, fieldPose, contrast, relativeLuminance, rgbToHsv, hexToRgb,
+  FIELD_VALUE, BASE_VALUE, ART_TARGET, ART_DIM_MIN, ART_DIM_MAX,
+} from "../web/shared/backdrop.js";
+
+const HEX = /^#[0-9a-f]{6}$/;
+const value = (hex) => rgbToHsv(hexToRgb(hex))[2];
+const hue = (hex) => rgbToHsv(hexToRgb(hex))[0];
+
+test("darken: caps brightness, keeps hue, leaves dark colours alone", () => {
+  const d = darken("#ff9f1c", 0.3);
+  assert.match(d, HEX);
+  assert.ok(value(d) <= 0.3 + 1 / 255);
+  assert.ok(Math.abs(hue(d) - hue("#ff9f1c")) < 3);
+  assert.equal(value(darken("#101010", 0.3)), value("#101010"));
+  assert.equal(darken("#000000", 0.3), "#000000");
+});
+
+test("backdropColors: three dark fields and a darker base from the palette", () => {
+  const { base, fields } = backdropColors({ color: "#8a4fff", palette: ["#8a4fff", "#4b2a99", "#d9b8ff"] });
+  assert.equal(fields.length, 3);
+  for (const [i, f] of fields.entries()) {
+    assert.match(f, HEX);
+    assert.ok(value(f) <= FIELD_VALUE[i] + 1 / 255, f);
+  }
+  assert.match(base, HEX);
+  assert.ok(value(base) <= BASE_VALUE + 1 / 255);
+  assert.ok(Math.abs(hue(fields[0]) - hue("#8a4fff")) < 3, "keeps the album's hue");
+});
+
+test("backdropColors: falls back to color, then grey; skips invalid entries", () => {
+  const one = backdropColors({ color: "#2ec4b6", palette: [] });
+  assert.equal(one.fields.length, 3);
+  assert.ok(Math.abs(hue(one.fields[2]) - hue("#2ec4b6")) < 3);
+  for (const t of [null, undefined, {}, { palette: ["red", 5, null] }, { color: "#zzzzzz" }]) {
+    const c = backdropColors(t);
+    assert.equal(c.fields.length, 3);
+    for (const f of c.fields) assert.match(f, HEX);
+  }
+  const mixed = backdropColors({ palette: ["nope", "#FF0000"] });
+  assert.ok(Math.abs(hue(mixed.fields[0]) - 0) < 3 || Math.abs(hue(mixed.fields[0]) - 360) < 3);
+});
+
+test("backdropColors: white lyrics keep at least 7:1 contrast and the brightest accent 3:1, for any hue", () => {
+  for (let h = 0; h < 360; h += 15) {
+    for (const s of [0, 0.5, 1]) {
+      // the brightest palette the backend can send: full value
+      const c = (hh) => {
+        const f = (n) => { const k = (n + hh / 60) % 6; return 1 - s * Math.max(0, Math.min(k, 4 - k, 1)); };
+        return "#" + [f(5), f(3), f(1)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+      };
+      const pal = [c(h), c(h + 30), c(h - 30)];
+      const { fields, base } = backdropColors({ palette: pal });
+      for (const f of [...fields, base]) {
+        assert.ok(contrast("#ffffff", f) >= 7, `white on ${f} (${pal})`);
+        // an accent-coloured lyric (the palette colour itself) on its own darkened field
+        assert.ok(contrast(pal[0], f) >= 3 || relativeLuminance(pal[0]) < 0.2, `${pal[0]} on ${f}`);
+      }
+    }
+  }
+});
+
+test("artDim: brings bright pictures down to the target, within limits", () => {
+  assert.equal(artDim(0), ART_DIM_MIN);
+  assert.equal(artDim(0.1), ART_DIM_MIN);
+  assert.equal(artDim(1), ART_DIM_MAX);
+  const d = artDim(0.4);
+  assert.ok(Math.abs(0.4 * (1 - d) - ART_TARGET) < 1e-9);
+  for (const l of [0.2, 0.3, 0.5, 0.7, 0.9, 1]) assert.ok(l * (1 - artDim(l)) <= Math.max(ART_TARGET, 1 - ART_DIM_MAX) + 1e-9);
+  for (const bad of [NaN, undefined, "x"]) { const v = artDim(bad); assert.ok(v >= ART_DIM_MIN && v <= ART_DIM_MAX); }
+  assert.ok(artDim(0.2) <= artDim(0.5) && artDim(0.5) <= artDim(0.8), "brighter: darker");
+});
+
+test("sceneKey: black or no track is empty; a new key on track, art or palette change", () => {
+  const t = { id: "a", art_url: "/art/a.jpg", palette: ["#ff0000", "#00ff00", "#0000ff"] };
+  assert.equal(sceneKey("black", t), "");
+  assert.equal(sceneKey("art", null), "");
+  assert.equal(sceneKey("color", null), "");
+  assert.equal(sceneKey("bogus", t), "");
+  assert.notEqual(sceneKey("art", t), sceneKey("color", t));
+  assert.equal(sceneKey("art", t), sceneKey("art", { ...t }));
+  assert.notEqual(sceneKey("art", t), sceneKey("art", { ...t, art_url: "/art/b.jpg" }));
+  assert.equal(sceneKey("art", t), sceneKey("art", { ...t, palette: ["#111111"] }), "art follows the picture only");
+  assert.notEqual(sceneKey("color", t), sceneKey("color", { ...t, palette: ["#00ffff", "#00ff00", "#0000ff"] }));
+  assert.equal(sceneKey("color", t), sceneKey("color", { ...t, art_url: "/art/b.jpg" }), "colours follow the palette only");
+});
+
+test("fieldPose: slow, bounded, distinct per field", () => {
+  for (let i = 0; i < 3; i++) {
+    let prev = fieldPose(i, 0);
+    for (let t = 0; t <= 900000; t += 1000 / 30) {
+      const p = fieldPose(i, t);
+      for (const k of ["x", "y", "s"]) assert.ok(Number.isFinite(p[k]));
+      assert.ok(Math.abs(p.x) < 40 && Math.abs(p.y) < 40 && p.s > 0.85 && p.s < 1.15);
+      // under 0.4 % of the screen's larger side a second (about 10 px at 2560): barely noticed
+      assert.ok(Math.abs(p.x - prev.x) * 30 < 0.4 && Math.abs(p.y - prev.y) * 30 < 0.4);
+      prev = p;
+    }
+  }
+  assert.notDeepEqual(fieldPose(0, 1000), fieldPose(1, 1000));
+});
