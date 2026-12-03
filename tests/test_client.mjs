@@ -33,7 +33,23 @@ test("resolveUrl: fallback, page host, ?ws= override", () => {
   assert.equal(resolveUrl({ protocol: "file:", host: "", search: "" }), "ws://127.0.0.1:8765/ws");
   assert.equal(resolveUrl({ protocol: "http:", host: "127.0.0.1:9000", search: "" }), "ws://127.0.0.1:9000/ws");
   assert.equal(resolveUrl({ protocol: "https:", host: "x.test", search: "?a=1" }), "wss://x.test/ws");
-  assert.equal(resolveUrl({ protocol: "http:", host: "h:1", search: "?ws=ws://other:2/ws" }), "ws://other:2/ws");
+  assert.equal(resolveUrl({ protocol: "http:", host: "h:1", search: "?ws=ws://127.0.0.1:2/ws" }), "ws://127.0.0.1:2/ws");
+});
+
+test("resolveUrl: ?ws= is honoured only for loopback ws:// and wss://", () => {
+  const page = (ws) => resolveUrl({ protocol: "http:", host: "127.0.0.1:8765", search: "?ws=" + encodeURIComponent(ws) });
+  const own = "ws://127.0.0.1:8765/ws";
+  for (const ok of ["ws://127.0.0.1:8766/ws", "ws://localhost:8766/ws", "ws://[::1]:8766/ws", "wss://localhost/ws"]) {
+    assert.equal(page(ok), ok, ok);
+  }
+  for (const bad of ["wss://evil.example/ws", "ws://evil.example:8765/ws", "ws://127.0.0.1.evil.example/ws",
+    "ws://localhost.evil.example/ws", "ws://192.168.1.5:8765/ws", "http://127.0.0.1:8766/ws",
+    "https://127.0.0.1/ws", "javascript:alert(1)", "not a url", "//127.0.0.1:8766/ws"]) {
+    assert.equal(page(bad), own, bad);
+  }
+  assert.equal(resolveUrl({ protocol: "file:", host: "", search: "?ws=wss://evil.example/ws" }), FALLBACK_URL);
+  // Unencoded in a real link, too.
+  assert.equal(resolveUrl({ protocol: "http:", host: "127.0.0.1:8765", search: "?ws=wss://evil.example/ws" }), own);
 });
 
 test("keeps latest messages and fires events", () => {
