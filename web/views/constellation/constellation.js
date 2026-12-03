@@ -278,7 +278,7 @@ function drawConstellation(items, wordIndex, age, accent, alphaMul, idleT, reduc
   const sizeOf = (d) => Math.max(0.3, 1 - 0.28 * d);
   const alphaOf = (d) => Math.max(0.4, 1 - 0.25 * d);
   const drawP = reduced ? 1 : easeOut(clamp01(age / LINE_DRAW_MS));
-  const labelT = reduced ? fadeT : clamp01((age - (n > 0 ? LINE_DRAW_MS : 100)) / 100);
+  const labelT = reduced ? fadeT : clamp01((age - (n > 0 ? LINE_DRAW_MS : 100)) / 160);
 
   ctx.lineWidth = Math.max(1, VMIN * 0.0014);
   for (let i = 1; i <= n; i++) {
