@@ -1,5 +1,6 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
+import { frameGate } from "../../shared/framecap.js";
 import { timingAt, wordTimings, splitWords } from "../../shared/timing.js";
 
 autoHideCursor();
@@ -211,8 +212,10 @@ function showCard(track, on) {
 // ---------- frame loop ----------
 const washState = { op: "" };
 
-function frame() {
+const gate = frameGate();
+function frame(now) {
   requestAnimationFrame(frame);
+  if (!gate(now)) return;
   const track = ag.track;
   applyColors(track);
 

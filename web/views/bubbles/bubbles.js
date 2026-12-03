@@ -1,6 +1,7 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { currentLine, wordTimings } from "../../shared/timing.js";
+import { frameGate } from "../../shared/framecap.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
 import { spring, clamp01 } from "./spring.js";
 import * as M from "./motion.js";
@@ -660,8 +661,10 @@ function layoutPlace(pc) {
 // ---- main loop ----------------------------------------------------------------
 let capShown = "";
 let lastNow = 0;
+const gate = frameGate();
 function frame(now) {
   requestAnimationFrame(frame);   // first, so one bad frame never stops the loop
+  if (!gate(now)) return;
   const dt = lastNow ? Math.min(100, now - lastNow) : 16;
   lastNow = now;
   updateHeader();
