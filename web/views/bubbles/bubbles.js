@@ -237,6 +237,7 @@ function drawStack(S, P, pos, lines, now, rd) {
     });
   }
 
+  const lineOrder = S.wanted.filter((w) => w.kind === "line").map((w) => w.key); // newest first
   for (const [key, it] of items) {
     const d = draw.get(key);
     if (!d) { it.el.remove(); items.delete(key); continue; }
@@ -244,12 +245,25 @@ function drawStack(S, P, pos, lines, now, rd) {
     if (t !== it.lastT) { it.el.style.transform = t; it.lastT = t; }
     const o = d.op.toFixed(3);
     if (o !== it.lastO) { it.el.style.opacity = o; it.lastO = o; }
-    const B = it.kind === "line" && !rd ? bubbleBump(it, pos) : 0;
-    const sc = d.sc * (1 + 0.035 * B);
-    const lift = -unit * 0.2 * B;
-    const s = sc === 1 && !lift ? "" : `translate3d(0,${lift.toFixed(2)}px,0) scale(${sc.toFixed(4)})`;
+    let B = 0, T = 0;
+    if (it.kind === "line" && !rd) {
+      [B, T] = bubbleBump(it, pos);
+      const k = lineOrder.indexOf(key);
+      if (k > 0) { // ripple from the (up to) two newer bubbles below
+        for (let r = 0; r < RIPPLE.length && k - 1 - r >= 0; r++) {
+          const src = items.get(lineOrder[k - 1 - r]);
+          const [b2, t2] = bubbleBump(src, pos - RIPPLE[r][1]);
+          B += RIPPLE[r][0] * b2; T += RIPPLE[r][0] * t2;
+        }
+      }
+    }
+    const sc = d.sc * (1 + BUMP_SCALE * B);
+    const sx = sc * (1 + BUMP_SQUASH * B), sy = sc * (1 - BUMP_SQUASH * B);
+    const lift = -unit * BUMP_LIFT * B;
+    const tilt = BUMP_TILT * T;
+    const s = !B && d.sc === 1 ? "" : `translate3d(0,${lift.toFixed(2)}px,0) rotate(${tilt.toFixed(3)}deg) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
     if (s !== it.lastS) { it.bubEl.style.transform = s; it.lastS = s; }
-    const br = B > 0.01 ? `brightness(${(1 + 0.05 * B).toFixed(3)})` : "";
+    const br = B > 0.01 ? `brightness(${(1 + BUMP_BRIGHT * B).toFixed(3)})` : "";
     if (br !== it.lastB) { it.bubEl.style.filter = br; it.lastB = br; }
     const f = d.bl > 0.05 ? `blur(${d.bl.toFixed(1)}px)` : "";
     if (f !== it.lastF) { it.el.style.filter = f; it.lastF = f; }
@@ -276,21 +290,32 @@ function wordState(it, i, pos) {
   };
 }
 
-// Bubble reaction to the words landing: one small swell + lift per word, damped when
-// words are closer together than the bump's settle time. Pure function of pos.
-const BUMP_MS = 360, BUMP_SETTLE = 220;
+// Bubble reaction to the words landing: a jelly bump per word (swell, squash/stretch,
+// lift, alternating tilt, brightness) on a damped wobble with one overshoot and one
+// rebound, settled by ~320 ms. Bumps shrink (floor 0.5) when words are closer than the
+// settle time. Pure function of pos.
+const BUMP_MS = 340, BUMP_SETTLE = 320;
+const BUMP_SCALE = 0.08, BUMP_SQUASH = 0.0075, BUMP_LIFT = 0.6, BUMP_TILT = 0.5, BUMP_BRIGHT = 0.10;
+const RIPPLE = [[0.35, 40], [0.15, 80]];   // [share, delay ms] for the bubbles above
+function bumpKernel(e) { // 0 -> 1 peak (~40 ms) -> -0.3 rebound -> 0
+  return 1.7 * Math.exp(-e / 80) * Math.sin((2 * Math.PI * e) / 190);
+}
 function bubbleBump(it, pos) {
-  let B = 0;
+  let B = 0, T = 0;
   const wt = it.wt;
-  for (let i = 0; i < wt.length; i++) {
+  const last = wt.length - 1;
+  for (let i = 0; i <= last; i++) {
     const e = pos - wt[i].start_ms;
     if (e <= 0) break;
     if (e >= BUMP_MS) continue;
     const gap = i === 0 ? 1e9 : wt[i].start_ms - wt[i - 1].start_ms;
-    const wgt = Math.max(0.3, Math.min(1, gap / BUMP_SETTLE));
-    B += wgt * 2 * Math.sin((2 * Math.PI * e) / 240) * Math.exp(-e / 90);
+    let w = Math.max(0.5, Math.min(1, gap / BUMP_SETTLE));
+    if (i === 0 || i === last) w *= 1.2;
+    const k = w * bumpKernel(e);
+    B += k;
+    T += (i % 2 ? -1 : 1) * k;
   }
-  return Math.max(-0.6, Math.min(1.4, B));
+  return [Math.max(-0.8, Math.min(1.6, B)), Math.max(-1.6, Math.min(1.6, T))];
 }
 
 function measureWords(it) {
