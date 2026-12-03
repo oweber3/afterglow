@@ -161,19 +161,20 @@ html, body {
   opacity: 0; will-change: transform, opacity;
 }
 .card .pin {
-  position: absolute; width: calc(var(--u) * 4.2 * var(--k)); height: calc(var(--u) * 5.6 * var(--k));
-  margin-left: calc(var(--u) * -2.1 * var(--k)); margin-top: calc(var(--u) * -5.6 * var(--k));
-  transform-origin: 50% 100%; opacity: 0; will-change: transform, opacity;
-  filter: drop-shadow(0 calc(var(--u) * .3) calc(var(--u) * .5) rgba(0,0,0,.5));
+  /* viewBox 40 x 50, the point at y 49: its tip sits on the ground spot */
+  position: absolute; width: calc(var(--u) * 5.84 * var(--k)); height: calc(var(--u) * 7.3 * var(--k));
+  margin-left: calc(var(--u) * -2.92 * var(--k)); margin-top: calc(var(--u) * -7.15 * var(--k));
+  transform-origin: 50% 98%; opacity: 0; will-change: transform, opacity;
+  filter: drop-shadow(0 calc(var(--u) * .25) calc(var(--u) * .4) rgba(0,0,0,.45));
 }
-.card .pin svg { display: block; width: 100%; height: 100%; }
+.card .pin svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .card .pshadow, .card .ripple, .card .pulse {
   position: absolute; border-radius: 50%; pointer-events: none; opacity: 0;
 }
 .card .pshadow {
-  width: calc(var(--u) * 3.6 * var(--k)); height: calc(var(--u) * 1.1 * var(--k));
-  margin: calc(var(--u) * -.55 * var(--k)) 0 0 calc(var(--u) * -1.8 * var(--k));
-  background: radial-gradient(closest-side, rgba(0,0,0,.75), rgba(0,0,0,0));
+  width: calc(var(--u) * 3 * var(--k)); height: calc(var(--u) * .9 * var(--k));
+  margin: calc(var(--u) * -.45 * var(--k)) 0 0 calc(var(--u) * -1.5 * var(--k));
+  background: radial-gradient(closest-side, rgba(0,0,0,.85), rgba(0,0,0,0));
 }
 .card .ripple, .card .pulse {
   width: calc(var(--u) * 5 * var(--k)); height: calc(var(--u) * 1.9 * var(--k));

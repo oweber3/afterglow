@@ -50,7 +50,14 @@ test("pin falls, squashes on landing, bounces and settles; ripple and name follo
   const mid = P.pinAt(P.FALL_MS / 2);
   assert.ok(mid.y > 0.5 && mid.y < 1 && mid.sy > 1, "falling, stretched");
   const land = P.pinAt(P.FALL_MS + 1);
-  assert.ok(land.sy < 0.8 && land.sx > 1.1, "squash on landing");
+  assert.ok(land.sy < 0.9 && land.sx > 1.05, "squash on landing");
+  assert.ok(land.sy > 0.8 && land.sx < 1.15, "small enough that the head stays round");
+  let over = 0;
+  for (let e = P.FALL_MS + 60; e < P.FALL_MS + 400; e += 5) {
+    const s = P.pinAt(e);
+    over = Math.max(over, Math.min(s.sx, s.sy));
+  }
+  assert.ok(over > 1.01, "the head overshoots a little on the bounce");
   assert.ok(land.name < 0.5);
   let hop = 0;
   for (let e = P.FALL_MS; e < P.FALL_MS + 400; e += 5) hop = Math.max(hop, P.pinAt(e).y);
@@ -65,12 +72,29 @@ test("pin falls, squashes on landing, bounces and settles; ripple and name follo
   assert.ok(r.op > 0 && r.op < 1, "reduced motion: plain fade");
 });
 
-test("map fades in and settles from 1.08 to 1; pin colour stays readable", () => {
+test("map fades in and settles from 1.08 to 1", () => {
   assert.equal(P.mapIn(0).sc, 1.08);
   assert.ok(Math.abs(P.mapIn(2000).sc - 1) < 1e-9 && P.mapIn(2000).op === 1);
   assert.equal(P.mapIn(30, true).sc, 1);
-  assert.equal(P.pinColor("#111111"), "#ff5a4f");
-  assert.equal(P.pinColor(undefined), "#ff5a4f");
-  assert.equal(P.pinColor("#ff9f1c"), "rgb(255,159,28)");
   assert.equal(P.KIND_LABEL.neighborhood, "Neighbourhood");
+});
+
+test("the pin: a red balloon marker with a white centre and a glyph per kind", () => {
+  const svg = P.pinSvg("city", 7);
+  assert.match(svg, /viewBox="0 0 40 50"/, "height about 1.25-1.3 x the head width");
+  assert.match(svg, /id="pg7"/, "unique gradient id");
+  assert.match(svg, /stroke="#a9160d"/, "darker red rim");
+  assert.match(svg, /<circle cx="20" cy="20" r="7.2" fill="#fff"\/>/, "white centre, 38 % of the head");
+  for (const c of [P.PIN_TOP, P.PIN_BOTTOM]) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+    assert.ok(r > 200 && g < 100 && b < 90, `${c} is red`);
+  }
+  assert.notEqual(P.pinSvg("city", 1), P.pinSvg("city", 2));
+  const kinds = { city: "city", arena: "landmark", landmark: "landmark", bridge: "bridge", neighborhood: "house",
+    street: "house", country: "flag", state: "flag", region: "flag", mystery: "dot", undefined: "dot" };
+  for (const [k, g] of Object.entries(kinds)) {
+    assert.equal(P.glyphFor(k === "undefined" ? undefined : k), g);
+    assert.ok(P.pinSvg(k, 1).includes(P.GLYPHS[g]));
+  }
+  for (const g of Object.values(P.GLYPHS)) assert.ok(g.includes(P.PIN_RED), "glyph in the pin's red");
 });
