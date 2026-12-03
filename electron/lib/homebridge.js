@@ -50,6 +50,7 @@ const BACKEND_STATES = ['starting', 'running', 'restarting', 'failed'];
 //        update: null | { text, button } (a new version: lib/updates.js updateText)
 //        platform: process.platform ("darwin": Mac wording)
 //        channel: 'stable' | 'dev' (Afterglow Dev: lib/channel.js)
+//        logo: the logo's arc as a PNG data URL (lib/logo.js)
 //        setup: show the first-time setup instead of the home page
 function appMessage(app) {
   return { type: 'app', ...app };

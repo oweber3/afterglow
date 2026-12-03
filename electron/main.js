@@ -15,7 +15,7 @@ const { WindowManager } = require('./lib/windows');
 const { physicalRect } = require('./lib/match');
 const { resolvePort, editConfigFile, configPathFor, ensureConfigDir } = require('./lib/config');
 const { VIEWS, viewLabel } = require('./lib/views');
-const { createTrayIcon, createMenuBarIcon, createAppIcon } = require('./lib/trayicon');
+const { createTrayIcon, createMenuBarIcon, createAppIcon, ringPixels } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed } = require('./lib/settingsbridge');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
@@ -395,6 +395,13 @@ function onHomeClose() {
   return false;
 }
 
+// The logo's arc (as in the tray) as a PNG data URL, for the home window and the flyout.
+let logoCache = null;
+function logoUrl() {
+  if (!logoCache) logoCache = nativeImage.createFromBitmap(ringPixels(64), { width: 64, height: 64 }).toDataURL();
+  return logoCache;
+}
+
 // Everything the home window shows besides the feed's own messages.
 function pushApp() {
   if (!home || !controller || !prefs) return;
@@ -411,6 +418,7 @@ function pushApp() {
     notice,
     platform: process.platform,
     channel: CHANNEL.id,
+    logo: logoUrl(),
     update: homeUpdate(),
   };
   home.setApp(state);

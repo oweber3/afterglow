@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src http://127.0.0.1:*">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src http://127.0.0.1:* data:">
 <title>Afterglow</title>
 <link rel="stylesheet" href="look.css">
 <link rel="stylesheet" href="home.css">
@@ -11,7 +11,7 @@
 <div class="glow" aria-hidden="true"></div>
 
 <header class="titlebar">
-  <svg class="logo" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>
+  <img class="logo" data-logo alt="" width="16" height="16">
   <span class="app-name" id="app-name">Afterglow</span>
   <span id="mock-note" class="pill" hidden></span>
   <span class="spacer"></span>
@@ -46,7 +46,7 @@
     <h1 class="step-title">Play a song in Apple Music</h1>
     <p class="lead" id="setup-music-lead"></p>
     <div class="setup-now" aria-live="polite">
-      <div class="art"><img id="setup-art" alt="" hidden><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></div>
+      <div class="art"><img id="setup-art" alt="" hidden><img class="ring" data-logo alt=""></div>
       <div class="now-text">
         <div class="state"><span class="dot" id="setup-dot"></span><span id="setup-state"></span></div>
         <div class="track" id="setup-track" hidden><b id="setup-track-title"></b> <span id="setup-track-artist"></span></div>
@@ -83,7 +83,7 @@
 
 <main class="home" id="home">
   <section class="hero" aria-live="polite" aria-label="Now playing">
-    <div class="art cover" id="art"><img id="art-img" alt="" hidden><svg class="ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></div>
+    <div class="art cover" id="art"><img id="art-img" alt="" hidden><img class="ring" data-logo alt=""></div>
     <div class="hero-text">
       <div class="state" id="state"><span class="dot" id="state-dot"></span><span id="state-title">Starting…</span></div>
       <h1 class="title" id="hero-title">Starting…</h1>

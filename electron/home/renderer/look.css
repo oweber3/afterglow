@@ -79,9 +79,11 @@ kbd {
 
 /* album art; with no cover, a calm placeholder with the ring */
 .art { position: relative; overflow: hidden; background: #201a22; display: grid; place-items: center; }
-.art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-.art .ring { width: 34%; height: 34%; color: color-mix(in srgb, var(--accent) 55%, #4a404d); }
-.art:has(img:not([hidden])) .ring { display: none; }
+.art img:not(.ring) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.art .ring { width: 46%; height: 46%; opacity: .9; }
+.art:has(> img:not(.ring):not([hidden])) .ring { display: none; }
+/* the logo (lib/logo.js, sent by the main process); nothing shows until it arrives */
+img[data-logo]:not([src]) { visibility: hidden; }
 
 /* -- view drawings (previews.mjs) ------------------------------------------------- */
 .pv {
