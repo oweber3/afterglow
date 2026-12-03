@@ -22,8 +22,9 @@ class WindowManager {
   // other windows; main.js puts the settings window back in front).
   // onExitRequest(reason): Alt+F4 on a lyric window, or Esc on one whose page
   // never loaded (so the view preload can't handle it): leave full screen.
-  constructor({ baseUrl, log = console.log, onShown = () => {}, onExitRequest = () => {} }) {
+  constructor({ baseUrl, log = console.log, onShown = () => {}, onExitRequest = () => {}, platform = process.platform }) {
     this.baseUrl = baseUrl;
+    this.platform = platform;
     this.onShown = onShown;
     this.onExitRequest = onExitRequest;
     this.origin = new URL(baseUrl).origin;
@@ -93,7 +94,9 @@ class WindowManager {
       // screen, spilling onto the next monitor, and without the thick frame
       // setFullScreen() does nothing. Full-screen windows can't be resized anyway.
       resizable: true,
-      fullscreenable: true,
+      // macOS uses simple full screen (place()); native full screen stays off
+      // so the window can't be sent into a Space of its own.
+      fullscreenable: this.platform !== 'darwin',
       skipTaskbar: true,
       autoHideMenuBar: true,
       backgroundColor: '#000000',
@@ -167,7 +170,16 @@ class WindowManager {
   }
 
   // Put the window on its display, then make it full screen there.
+  // macOS: "simple" full screen (the window covers its display, menu bar and
+  // Dock hide while Afterglow is in front), not native full screen, which
+  // would move every window into a Space of its own with a slide animation.
   place(win, bounds) {
+    if (this.platform === 'darwin') {
+      if (win.isSimpleFullScreen()) win.setSimpleFullScreen(false);
+      win.setBounds(bounds);
+      win.setSimpleFullScreen(true);
+      return;
+    }
     if (win.isFullScreen()) win.setFullScreen(false);
     win.setBounds(bounds);
     win.setFullScreen(true);

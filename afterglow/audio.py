@@ -46,6 +46,7 @@ for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"):
 
 import numpy as np  # noqa: E402
 
+from afterglow.platform.base import AudioUnavailable, NoAudio
 from afterglow.protocol import audio_msg
 
 log = logging.getLogger(__name__)
@@ -242,6 +243,8 @@ async def audio_stream(fps: float = FPS, source: Source | None = None,
     level-0 message is yielded when pausing, then nothing until it returns
     True again (it is polled every ``IDLE_POLL_S``). Without it, always on."""
     src: Source = source if source is not None else _default_source()
+    if source is None and isinstance(src, NoAudio):  # this platform can't capture system audio
+        raise AudioUnavailable("no system audio capture on this platform")
     analyzer = Analyzer(src.sample_rate)
     max_block = int(src.sample_rate * MAX_BLOCK_S)
     period = 1.0 / fps

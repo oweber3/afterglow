@@ -182,10 +182,19 @@ def test_development_default_is_the_repo_root():
 
 def test_installed_backend_uses_the_per_user_file(tmp_path):
     env = {"APPDATA": str(tmp_path / "Roaming")}
-    path = resolve_config_path(env=env, frozen=True)
+    path = resolve_config_path(env=env, frozen=True, platform="win32")
     assert path == tmp_path / "Roaming" / "Afterglow" / "config.json"
-    assert path == user_config_path(env)
-    assert user_config_path({}) == Path.home() / "AppData" / "Roaming" / "Afterglow" / "config.json"
+    assert path == user_config_path(env, "win32")
+    assert user_config_path({}, "win32") == Path.home() / "AppData" / "Roaming" / "Afterglow" / "config.json"
+
+
+def test_installed_backend_on_a_mac_uses_application_support(tmp_path):
+    """The Mac app keeps config.json beside Electron's own data, never in the app bundle."""
+    env = {"HOME": str(tmp_path), "APPDATA": "C:/ignored"}
+    path = resolve_config_path(env=env, frozen=True, platform="darwin")
+    assert path == tmp_path / "Library" / "Application Support" / "Afterglow" / "config.json"
+    assert user_config_path({}, "darwin") == Path.home() / "Library" / "Application Support" / "Afterglow" / "config.json"
+    assert resolve_config_path(None, env=env, frozen=False, platform="darwin") == config_mod.DEFAULT_PATH
 
 
 def test_config_argument_then_environment_variable_win(tmp_path):
@@ -197,8 +206,9 @@ def test_config_argument_then_environment_variable_win(tmp_path):
 
 
 def test_first_run_creates_the_per_user_folder(tmp_path):
-    path = resolve_config_path(env={"APPDATA": str(tmp_path / "Roaming")}, frozen=True)
-    assert not path.parent.exists()
+    path = resolve_config_path(env={"APPDATA": str(tmp_path / "Roaming"), "HOME": str(tmp_path / "home")},
+                               frozen=True)
+    assert path.is_relative_to(tmp_path) and not path.parent.exists()
     cfg = Config(path)
     assert json.loads(path.read_text("utf-8"))["port"] == 8765
     cfg.set_lyrics_offset(-300)
@@ -266,3 +276,23 @@ def test_frozen_guard_runs_the_bundled_backend_and_has_no_mock(monkeypatch):
     with pytest.raises(SystemExit) as e:
         guard.main()
     assert "not part of the installed app" in str(e.value)
+
+
+def test_frozen_guard_passes_the_mac_script_host_flag_through(monkeypatch):
+    """The frozen Mac backend starts its AppleScript helper as
+    `<backend executable> --macos-script-host`; the guard must hand that to
+    afterglow.__main__.run unchanged (which then runs script_host)."""
+    guard = _load_guard()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    watched = []
+    monkeypatch.setattr(guard, "_watch_parent", lambda: watched.append(1))
+    ran = {}
+    monkeypatch.setattr(main_mod, "run", lambda: ran.setdefault("argv", list(sys.argv)))
+    monkeypatch.setattr(sys, "argv", ["afterglow-backend", "--macos-script-host"])
+    guard.main()
+    assert ran["argv"] == ["afterglow-backend", "--macos-script-host"]
+    assert watched == []  # no parent watch thread: the helper exits when its stdin closes
+    # Not frozen (development): the flag is not a guard mode.
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    with pytest.raises(SystemExit):
+        guard.main()

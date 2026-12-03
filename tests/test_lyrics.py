@@ -21,6 +21,8 @@ from afterglow.lyrics import (
     parse_lrc,
 )
 
+import sys
+
 import pytest
 
 
@@ -414,6 +416,7 @@ def test_corrupt_cache_file_is_ignored(tmp_path):
     assert fake.paths == ["/api/get", "/api/search"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows cache folder (macOS: ~/Library/Caches)")
 def test_default_cache_dir_uses_localappdata(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert lyrics.default_cache_dir() == tmp_path / "Afterglow" / "cache" / "lyrics"

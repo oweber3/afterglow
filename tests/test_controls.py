@@ -11,8 +11,14 @@ import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import sys
+
 import pytest
-from fastapi.testclient import TestClient
+
+if sys.platform != "win32":
+    pytest.skip("the Windows SMTC reader (afterglow/platform/windows/media.py)", allow_module_level=True)
+
+from fastapi.testclient import TestClient  # noqa: E402
 
 import afterglow.engine as engine_mod
 from afterglow.config import Config

@@ -9,8 +9,10 @@
 // loginItemSpec), so the app knows it was started by "Launch at Windows startup".
 const LOGIN_ARG = '--launched-at-login';
 
-function launchedAtLogin(argv) {
-  return Array.isArray(argv) && argv.includes(LOGIN_ARG);
+// macOS passes no arguments to login items: there `wasOpenedAtLogin` (from
+// app.getLoginItemSettings()) says it instead.
+function launchedAtLogin(argv, { wasOpenedAtLogin = false } = {}) {
+  return Boolean(wasOpenedAtLogin) || (Array.isArray(argv) && argv.includes(LOGIN_ARG));
 }
 
 // AFTERGLOW_START=home|fullscreen forces the first screen (tests, screenshots).
@@ -87,19 +89,27 @@ const HOTKEYS = Object.freeze([
   { accel: 'Ctrl+Alt+Q', action: 'quit', label: 'Quit Afterglow' },
 ]);
 
+// An accelerator as the user's keyboard names it: "Ctrl+Alt+F" on Windows,
+// "⌃⌥F" (Control, Option) on a Mac.
+function keyLabel(accel, platform = process.platform) {
+  if (platform !== 'darwin') return accel;
+  const sym = { Ctrl: '⌃', Control: '⌃', Alt: '⌥', Option: '⌥', Shift: '⇧', Cmd: '⌘', Command: '⌘' };
+  return String(accel).split('+').map((p) => sym[p] || p).join('');
+}
+
 // The rows the home window lists: [{ keys, label, ok }] (ok: registered).
 // failed: accelerators that could not be registered (another app has them).
-function hotkeyRows(failed = []) {
+function hotkeyRows(failed = [], platform = process.platform) {
   const bad = new Set(failed);
   const rows = [];
   for (const h of HOTKEYS) {
     if (!h.label) continue;
     if (h.action === 'cycle1') {
       const keys = ['Ctrl+Alt+1', 'Ctrl+Alt+2', 'Ctrl+Alt+3'];
-      rows.push({ keys: 'Ctrl+Alt+1 / 2 / 3', label: 'Next view on monitor 1, 2 or 3', ok: keys.every((k) => !bad.has(k)) });
+      rows.push({ keys: `${keyLabel('Ctrl+Alt+1', platform)} / 2 / 3`, label: 'Next view on monitor 1, 2 or 3', ok: keys.every((k) => !bad.has(k)) });
       continue;
     }
-    rows.push({ keys: h.accel, label: h.label, ok: !bad.has(h.accel) });
+    rows.push({ keys: keyLabel(h.accel, platform), label: h.label, ok: !bad.has(h.accel) });
   }
   rows.push({ keys: 'Esc', label: 'On a lyric screen: back to this window (album view: closes the big cover first)', ok: true });
   return rows;
@@ -115,5 +125,6 @@ module.exports = {
   closeHomeAction,
   introOpen,
   HOTKEYS,
+  keyLabel,
   hotkeyRows,
 };

@@ -17,7 +17,10 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import platform as _platform
+from .audiofeed import FEED, AppAudioFeed
+from .platform.base import AudioUnavailable  # noqa: F401  (raised here and by afterglow.audio)
 from .engine import Engine
+from .protocol import audio_capture_msg
 
 log = logging.getLogger(__name__)
 
@@ -42,10 +45,6 @@ class NoCacheStaticFiles(StaticFiles):
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
         return response
-
-
-class AudioUnavailable(RuntimeError):
-    """Audio can't be loaded in this process."""
 
 
 def stdin_read_pending(timeout_s: float = STDIN_PROBE_S) -> bool:
@@ -280,7 +279,16 @@ def _accepts_active(factory: Any) -> bool:
 
 
 def create_app(engine: Engine, hub: Hub, host: str, port: int,
-               audio_stream_factory: AudioStreamFactory | None = None) -> FastAPI:
+               audio_stream_factory: AudioStreamFactory | None = None,
+               audio_feed: AppAudioFeed | None = None,
+               audio_from_app: bool | None = None) -> FastAPI:
+    """`audio_feed`: where `/audio-in` samples go (default: the process-wide
+    afterglow.audiofeed.FEED, which the macOS audio source reads).
+    `audio_from_app`: whether this platform's audio comes from that feed
+    (default: ask the platform); then `status.audio` is "unavailable" while no
+    desktop app feeds it."""
+    feed = FEED if audio_feed is None else audio_feed
+    fed_by_app = _platform.audio_from_app() if audio_from_app is None else audio_from_app
     # Audio is captured only while a song is loaded: with nothing playing
     # (track null) the capture is released and no `audio` messages are sent.
     pump = AudioPump(hub, lambda: engine.config.audio_enabled, audio_stream_factory,
@@ -291,7 +299,9 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     def audio_state() -> str:
         if not engine.config.audio_enabled:
             return "off"
-        return "unavailable" if pump.failed else "on"
+        if pump.failed or (fed_by_app and not feed.available):
+            return "unavailable"
+        return "on"
 
     engine.audio_state = audio_state
 
@@ -302,6 +312,7 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
 
     app = FastAPI(title="Afterglow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.audio = pump
+    app.state.audio_feed = feed
 
     @app.get("/")
     async def root() -> RedirectResponse:
@@ -360,6 +371,42 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
         finally:
             hub.remove(ws)
 
+    @app.websocket("/audio-in")
+    async def audio_in(ws: WebSocket) -> None:
+        # The desktop app's system audio (macOS): see afterglow/audiofeed.py
+        # and README "Audio from the desktop app".
+        origin = ws.headers.get("origin")
+        if not origin_allowed(origin, host, port):
+            log.warning("refused audio feed from origin %s", origin)
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        wanted: asyncio.Queue[bool] = asyncio.Queue()
+        handle = feed.attach(wanted.put_nowait)
+
+        async def tell() -> None:
+            while True:
+                on = await wanted.get()
+                await ws.send_text(_dumps(audio_capture_msg(on)))
+
+        teller = asyncio.create_task(tell(), name="afterglow-audio-in")
+        try:
+            while True:
+                msg = await ws.receive()
+                if msg["type"] == "websocket.disconnect":
+                    break
+                if msg.get("bytes"):
+                    feed.push(msg["bytes"])
+                elif msg.get("text"):
+                    handle_audio_in_text(feed, msg["text"])
+        except WebSocketDisconnect:
+            pass
+        finally:
+            feed.detach(handle)
+            teller.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await teller
+
     app.mount("/", NoCacheStaticFiles(directory=WEB_DIR, html=True), name="web")
     return app
 
@@ -376,6 +423,17 @@ def origin_allowed(origin: str | None, host: str, port: int) -> bool:
     if origin is None:
         return True
     return bool(_LOCAL_ORIGIN.match(origin)) or origin == f"http://{host}:{port}"
+
+
+def handle_audio_in_text(feed: AppAudioFeed, raw: str) -> None:
+    """A text message from the desktop app on /audio-in (`audio_capture_state`)."""
+    try:
+        msg = json.loads(raw)
+        kind = msg.get("type")
+    except (ValueError, AttributeError):
+        return
+    if kind == "audio_capture_state" and isinstance(msg.get("state"), str):
+        feed.set_state(msg["state"])
 
 
 async def handle_client_message(engine: Engine, hub: Hub, ws: WebSocket, raw: str) -> None:

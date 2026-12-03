@@ -2,10 +2,12 @@
 
 The rest of afterglow/ imports this package instead of Windows-only modules.
 `sys.platform` picks the implementation: afterglow/platform/windows/ on Windows
-(the original code, moved), afterglow/platform/macos/ on macOS (stubs for now:
-docs/mac-port.md). Any platform whose implementation raises NotImplementedError
-(macOS today, Linux always) gets the harmless fallbacks below, so the backend
-still starts: nothing playing, no audio, no monitors.
+(the original code, moved), afterglow/platform/macos/ on macOS (Apple Music
+through AppleScript, CoreGraphics monitors: docs/mac-port.md). Anything an
+implementation hasn't got (NotImplementedError: macOS audio capture; Linux
+gets the macOS module, whose PyObjC imports fail) or can't import (ImportError)
+gets the harmless fallbacks below, so the backend still starts: nothing
+playing, no audio, no monitors.
 
 Importing this package loads nothing platform-specific; each call imports what
 it needs. The shared types (MediaSnapshot, the MediaReader protocol) are in
@@ -17,6 +19,7 @@ Functions:
   detect_monitors()       list of monitor dicts (afterglow/monitors.py's format)
   enable_dpi_awareness()  called once at start-up
   create_audio_source()   an afterglow.audio Source (loopback capture)
+  audio_from_app()        True if that source is fed by the desktop app (/audio-in)
   stdin_read_pending(t)   Windows-only stdin probe (see windows/process.py)
   cache_dir(name="")      the per-user cache folder (+ a sub-folder `name`)
 """
@@ -33,7 +36,7 @@ from .base import MediaReader, MediaSnapshot, NoAudio, NullMediaReader, no_contr
 
 __all__ = [
     "MediaReader", "MediaSnapshot", "NoAudio", "NullMediaReader", "no_controls",
-    "apple_music_installed", "cache_dir", "create_audio_source", "create_media_reader",
+    "apple_music_installed", "audio_from_app", "cache_dir", "create_audio_source", "create_media_reader",
     "detect_monitors", "enable_dpi_awareness", "implementation_name", "stdin_read_pending",
 ]
 
@@ -60,6 +63,12 @@ def _call(name: str, fallback: Any, *args: Any) -> Any:
             _warned.add(name)
             log.info("platform: %s (using the fallback)", e)
         return fallback() if callable(fallback) else fallback
+    except ImportError as e:  # e.g. PyObjC not installed on a Mac
+        if name not in _warned:
+            _warned.add(name)
+            log.warning("platform: %s needs a package that isn't installed (%s); using the fallback. "
+                        "Install requirements.txt again.", name, e)
+        return fallback() if callable(fallback) else fallback
 
 
 def create_media_reader() -> MediaReader:
@@ -80,6 +89,10 @@ def enable_dpi_awareness() -> None:
 
 def create_audio_source() -> Any:
     return _call("create_audio_source", NoAudio)
+
+
+def audio_from_app() -> bool:
+    return bool(_call("audio_from_app", False))
 
 
 def stdin_read_pending(timeout_s: float | None = None) -> bool:

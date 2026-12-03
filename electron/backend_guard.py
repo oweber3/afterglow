@@ -3,6 +3,8 @@
     python backend_guard.py backend [--port N]
     python backend_guard.py mock [--port N]
     afterglow-backend.exe backend [--port N] [--config PATH]   (installed app)
+    afterglow-backend --macos-script-host                       (installed Mac app's
+                                                                 AppleScript helper)
 
 In the installed app this file is frozen (with the backend and web/) into
 afterglow-backend.exe by packaging/build.ps1; there it does the same job.
@@ -111,6 +113,14 @@ def is_frozen() -> bool:
 
 
 def main() -> None:
+    if is_frozen() and len(sys.argv) > 1 and sys.argv[1] == "--macos-script-host":
+        # The Mac backend starts its AppleScript helper as `<this executable>
+        # --macos-script-host` (afterglow/platform/macos/applescript.py
+        # host_command). It exits by itself when its stdin closes.
+        from afterglow.__main__ import run
+
+        run()
+        return
     if len(sys.argv) < 2 or sys.argv[1] not in ("backend", "mock"):
         sys.exit("usage: backend_guard.py backend|mock [args...]")
     mode, rest = sys.argv[1], sys.argv[2:]

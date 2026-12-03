@@ -1,4 +1,8 @@
-# Packaging: the Windows installer
+# Packaging: the Windows installer and the Mac app
+
+Windows: `packaging\build.ps1` (below). Mac: `packaging/build.sh` ([further down](#the-mac-app)). Both freeze the backend with the same PyInstaller recipe (`afterglow-backend.spec`) and package the app with electron-builder (the `build` section of `electron/package.json`).
+
+## The Windows installer
 
 One command builds `packaging\out\Afterglow-Setup-<version>.exe` (the version is `electron/package.json`'s):
 
@@ -9,17 +13,17 @@ One command builds `packaging\out\Afterglow-Setup-<version>.exe` (the version is
 
 Run it directly in a PowerShell window. In Windows PowerShell 5.1, redirecting its output (`*>&1`, `2>&1`, `| Out-File`) makes the tools' normal progress messages on stderr stop the build; to capture a log, use `Start-Process powershell -ArgumentList "-File packaging\build.ps1" -RedirectStandardOutput build.log -RedirectStandardError build.err -Wait -NoNewWindow` instead.
 
-Needs Python 3.12 (`py -3.12`), Node 24, no admin rights and no code-signing certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, NSIS); later builds take about a minute. Everything it writes is git-ignored: `packaging\out\`, `packaging\.venv-build\` and `electron\build\icon.ico`.
+Needs Python 3.12 (`py -3.12`), Node 24, no admin rights and no code-signing certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, NSIS); later builds take about a minute. Everything it writes is git-ignored: `packaging\out\`, `packaging\.venv-build\`, `electron\build\icon.ico` and `electron\build\icon.png`.
 
-## What it does
+### What it does
 
 1. **Python build environment** `packaging\.venv-build` with the exact versions in `requirements-build.txt` (the backend's packages plus PyInstaller). Change a version there, rebuild and test to update.
 2. **Web files**: a copy of `web\` holding only the files tracked by git (so nothing local or private ends up in the installer).
-3. **Icon**: `make-icon.js` draws `electron\build\icon.ico` from the tray icon's glowing ring.
+3. **Icon**: `make-icon.js` draws `electron\build\icon.ico` from the logo in `electron\lib\logo.js` (an arc of light on a dark rounded square), on every build, `-SkipBackend` included. It is the icon of `Afterglow.exe`, the installer, the uninstaller, the Start menu and desktop shortcuts and the backend. It also writes `electron\build\icon.png` (1024 px), the source for a future macOS app icon.
 4. **Backend**: PyInstaller freezes `electron\backend_guard.py` with the `afterglow` package, its libraries and the web files into `packaging\out\backend\afterglow-backend\` (one folder, starts faster than one file); recipe in `afterglow-backend.spec`. A quick `--help` run checks that it starts.
 5. **App and installer**: electron-builder (settings in the `build` section of `electron\package.json`) packages the Electron app with the frozen backend in `resources\backend\` and writes the NSIS installer. `electron\build\installer.nsh` removes the "Launch at Windows startup" entry on uninstall.
 
-## The installed app
+### The installed app
 
 | | |
 |---|---|
@@ -41,7 +45,7 @@ $env:AFTERGLOW_PORT = "8913"; $env:AFTERGLOW_QUIT_AFTER_MS = "60000"
 & "$env:LOCALAPPDATA\Programs\Afterglow\Afterglow.exe"
 ```
 
-## Testing a build
+### Testing a build
 
 ```powershell
 .\packaging\test-install.ps1     # newest setup file in packaging\out; ports 8913 (mock) and 8914 (backend)
@@ -60,3 +64,62 @@ Start-Process "$dir\Uninstall Afterglow.exe" -ArgumentList "/S" -Wait
 ```
 
 What only a person can check: the SmartScreen prompt and the normal (not silent) install, the app with real Apple Music, and "Launch at Windows startup" across a sign-out and sign-in (the tests never turn it on).
+
+## The Mac app
+
+One command builds `packaging/out/Afterglow-<version>-arm64.dmg` (on an Intel Mac `-x64`) and the app itself, `packaging/out/mac-arm64/Afterglow.app` (Intel: `packaging/out/mac/`):
+
+```bash
+./packaging/build.sh                # everything
+./packaging/build.sh --skip-backend # reuse the frozen backend (only the Electron side changed)
+```
+
+It builds for the Mac it runs on (Apple Silicon or Intel, not both). Needs Python 3.12 (`python3.12`, for example from python.org), Node 24, no Apple Developer account and no certificate. The first build downloads its tools (pip packages, npm packages, the Electron zip, the disk image tool), so it takes longer the first time on a Mac; a build from a fresh clone took about 1 minute on an Apple Silicon Mac that had those downloads cached, and later builds take about the same. Everything it writes is git-ignored: `packaging/out/`, `packaging/.venv-build/` and `electron/build/icon.icns`. The disk image is about 145 MB, the app about 305 MB on disk (Electron about 245 MB, the frozen backend about 56 MB).
+
+### What it does
+
+The same steps as `build.ps1`:
+
+1. **Python build environment** `packaging/.venv-build` with the exact versions in `requirements-build-mac.txt` (the backend's packages with PyObjC instead of winrt, plus PyInstaller).
+2. **Web files**: a copy of `web/` holding only the files tracked by git.
+3. **Icon**: `make-icon.js --icns` draws `electron/build/icon.icns` (the same glowing ring, on Apple's icon grid).
+4. **Backend**: PyInstaller freezes the backend into `packaging/out/backend/afterglow-backend/` (same `afterglow-backend.spec`; on a Mac it adds `afterglow/platform/macos` and PyObjC). Two smoke tests: `afterglow-backend backend --help`, and the Apple Music reader's AppleScript helper, which the frozen backend starts as `afterglow-backend --macos-script-host`, must answer a script (`return 1 + 1`, which asks no other app and shows no prompt).
+5. **App and disk image**: electron-builder packages the app with the frozen backend in `Afterglow.app/Contents/Resources/backend/`, signs the whole app ad hoc (`mac.identity: "-"`, no hardened runtime) and writes the `.dmg`. The script then checks the signature (`codesign --verify --deep --strict`).
+
+### The built app
+
+| | |
+|---|---|
+| Install | Open the `.dmg` and drag Afterglow to Applications (or run `packaging/out/mac-arm64/Afterglow.app` where it is) |
+| Bundle id | `com.afterglow.desktop` (the Automation permission is stored under it) |
+| Settings | `~/Library/Application Support/Afterglow/config.json` (also Electron's own browser data, in the same folder) |
+| Caches | `~/Library/Caches/Afterglow` |
+| Backend | `Afterglow.app/Contents/Resources/backend/afterglow-backend backend --port N --config <settings file>`, started by the app; it starts its AppleScript helper (`afterglow-backend --macos-script-host`) and both stop when the app quits, or when it is force-quit (their stdin closes) |
+| Open at login | Settings → General → "Open at login" registers the app itself as a login item (System Settings → General → Login Items); it then starts quietly in the menu bar |
+| Uninstall | Quit it, drag Afterglow from Applications to the Trash; settings and caches stay in the folders above |
+
+**Opening it the first time.** The app is ad-hoc signed and not notarized (that needs a paid Apple Developer account). An app you built yourself on this Mac opens normally. A copy downloaded or copied from elsewhere carries the quarantine flag and macOS refuses it ("Afterglow" can't be opened / "Apple could not verify ..."). Click **Done**, then open **System Settings → Privacy & Security**, scroll to the message about Afterglow and click **Open Anyway**, then confirm with your password or Touch ID. Do this only for a copy you built or trust. (Right-click → Open no longer skips the check on current macOS.)
+
+**The Automation prompt.** The first time Afterglow reads Music, macOS asks: *"Afterglow" wants access to control "Music"*, with the reason from the app's `NSAppleEventsUsageDescription`. Click **Allow**; without it Afterglow can't see what is playing (the home window says so). To change your mind later: System Settings → Privacy & Security → Automation → Afterglow → Music. Because the app is only ad-hoc signed, macOS may ask again after you install a new build.
+
+There is no mock feed in the built app. To try it against the mock, start the mock from a development copy first; the app then uses it instead of starting its own backend:
+
+```bash
+.venv/bin/python mock/feed.py --port 8913     # in the repo, leave it running
+```
+
+```bash
+open -n packaging/out/mac-arm64/Afterglow.app --env AFTERGLOW_PORT=8913 --env AFTERGLOW_QUIT_AFTER_MS=60000
+```
+
+### Testing a build
+
+There is no automated install test on the Mac yet (`test-install.ps1` is Windows only). By hand, with Music open (the app never starts Music itself):
+
+```bash
+open -n packaging/out/mac-arm64/Afterglow.app --env AFTERGLOW_PORT=8921 --stdout /tmp/afterglow.log --stderr /tmp/afterglow.err
+```
+
+Launch it with `open` (not by running `Contents/MacOS/Afterglow` from a terminal), so macOS treats Afterglow, not the terminal, as the app asking to control Music. Use a port other than 8765 if a development backend is running. The log shows the backend starting from `Contents/Resources/backend`, the settings file in Application Support and the track Music is playing; the home window shows it under Now playing. Quit with ⌘Q, then check nothing is left: `pgrep -lf afterglow-backend` prints nothing.
+
+What only a person can check: the Open Anyway flow on a downloaded copy, the Automation prompt on a Mac that has never allowed Afterglow, and Open at login across a log out and log in.

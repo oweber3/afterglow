@@ -202,6 +202,8 @@ Play a rap-heavy playlist in Apple Music while `--listen 60` runs; every track h
 
 Afterglow listens to the Windows default output device. Music routed to another device, muted in the volume mixer, or played in exclusive mode is not heard.
 
+On a Mac the desktop app captures the audio and macOS must allow it once ("System Audio Recording"); without the app (`./run.sh` alone) there is no audio. See [Mac](#mac).
+
 ## Message format v1
 
 Everything (the test page, every view, and the glow overlay) reads one WebSocket feed:
@@ -339,12 +341,13 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 ```
 
 - `playing` (added): the followed track is playing (`false` when paused or nothing is playing).
-- `apple_music_open` (added): Apple Music has a Windows media session right now (it is open with a song loaded, playing or paused). The backend always follows Apple Music's session when there is one, so `false` with a track means another player is being followed. `null` until the first read.
-- `apple_music_installed` (added): Apple Music for Windows is installed for this user, judged by its package data folder under `%LOCALAPPDATA%\Packages` (read-only, no admin rights or account; checked once a minute). `null` when it can't tell. Best effort: a leftover folder can make it say `true`.
+- `apple_music_open` (added): Apple Music has a Windows media session right now (it is open with a song loaded, playing or paused). The backend always follows Apple Music's session when there is one, so `false` with a track means another player is being followed. `null` until the first read. On a Mac: the Music app is running (with or without a song); only Music is followed there.
+- `apple_music_installed` (added): Apple Music for Windows is installed for this user, judged by its package data folder under `%LOCALAPPDATA%\Packages` (read-only, no admin rights or account; checked once a minute). `null` when it can't tell. Best effort: a leftover folder can make it say `true`. On a Mac: the Music app is present.
+- On a Mac `source_app` is the Music app's bundle id, `"com.apple.Music"`.
 
 - `source_app`, `track_title`, `track_artist`: `null` when nothing is playing.
 - `lyrics_status`: as in `lyrics`.
-- `audio`: `on`, `off` (`audio_enabled` is `false`) or `unavailable` (capture failed or the audio library could not load).
+- `audio`: `on`, `off` (`audio_enabled` is `false`) or `unavailable` (capture failed or the audio library could not load; on a Mac also while the desktop app isn't sending audio or macOS refused it).
 - `version`: the backend's version.
 - `connected` is always `true`. `web/shared/client.js` reports its own connection changes as a `status` event shaped `{connected}`, and this message arrives through the same event; the field keeps listeners that only read `connected` correct. To tell the two apart, check `msg.type === "status"`.
 
@@ -417,6 +420,24 @@ About 30 per second, from system audio loopback (whatever plays on the default o
 - `beat`: `true` on the frame where a low-end (kick/bass) onset is detected; at most one every 250 ms.
 - Capture runs only while at least one client is connected **and** a song is loaded (`track` is not `null`); when nothing is loaded it is released and no `audio` messages are sent. It does not run at all when `audio_enabled` is `false` in `config.json`. If capture fails, the backend logs it once and carries on without audio.
 - Frames are not queued: a client that can't keep up skips frames instead of falling behind.
+- On a Mac the backend can't hear system audio itself: the desktop app captures it and sends it in on `/audio-in` (next section). The analysis and these messages are the same as on Windows.
+
+### Audio from the desktop app: `/audio-in` (added)
+
+A second WebSocket, `ws://127.0.0.1:<port>/audio-in`, for the desktop app on a Mac (`electron/audio/`, `electron/lib/audiofeed.js`). Views don't use it. Same origin rule as `/ws`. On the server side, `afterglow/audiofeed.py` turns it into the audio source that `afterglow/audio.py` analyses.
+
+Server → app, on connecting and whenever it changes:
+```json
+{ "v": 1, "type": "audio_capture", "on": true }
+```
+`on: true` while the backend wants audio (a client is connected to `/ws`, a song is loaded and `audio_enabled` is on); the app captures only then.
+
+App → server:
+- **Binary frames**: system audio samples, 32-bit float, little-endian, mono, 48000 Hz, any length (the app sends 512 samples, about 11 ms, per frame). Samples that arrive while `on` is `false` are dropped.
+- ```json
+  { "v": 1, "type": "audio_capture_state", "state": "capturing" }
+  ```
+  `state`: `capturing` (samples are flowing), `stopped`, `denied` (macOS refused: the audio arrives already ended) or `failed`. While it is `denied` or `failed`, or while no app is connected, the backend treats audio as having no device (level 0) and `status.audio` is `unavailable`.
 
 ### HTTP
 
@@ -456,10 +477,11 @@ afterglow/            Python backend
   lyrics_amll.py      AMLL TTML DB provider (index lookup, TTML parser)
   motion_art.py       unofficial Apple Music motion artwork lookup and cache (off by default)
   audio.py            system audio level and beat detection (WASAPI loopback)
+  audiofeed.py        the macOS audio source: samples the desktop app sends to /audio-in
   trackinfo.py        track id, "Artist — Album" split
   protocol.py         message format v1 (source of truth)
   server.py           FastAPI HTTP + WebSocket server, audio broadcast
-  platform/           the only code that talks to the operating system: windows/ (media session, monitors, audio, process), macos/ (stubs, see docs/mac-port.md)
+  platform/           the only code that talks to the operating system: windows/ (media session, monitors, audio, process), macos/ (Apple Music, monitors, the app-fed audio; see docs/mac-port.md)
   smtc.py, monitors.py  one-line shims for the old import paths
 web/views/<name>/     the views: kinetic, bubbles, constellation, ribbon, neon, cascade, album
 web/shared/           browser modules shared by views (feed client, lyric timing, icons, places, framecap.js = 60 fps cap, prefs.js = text size / accent colour settings, cursor)
@@ -467,6 +489,7 @@ web/test/             test page
 electron/             desktop app (see electron/README.md)
   home/               the home window
   overlay/            the glow border (see electron/overlay/README.md)
+  audio/              macOS system audio capture for the backend (hidden window, Electron loopback)
 mock/                 mock feed with made-up songs (see mock/README.md)
 packaging/            Windows installer build and test (see packaging/README.md)
 tools/                measure_drift.py, replay_samples.py, build_places.py, lyrics_coverage.py, probe_controls.py, record_smtc.py
@@ -479,7 +502,7 @@ docs/mac-port.md      what a Mac port needs and what is done
 
 ## Mac
 
-Not supported yet. The backend now reaches Windows only through `afterglow/platform/`, so the Mac parts (reading Apple Music, monitors, audio, Electron details) have a defined place to go. What works, what doesn't and the plan are in [docs/mac-port.md](docs/mac-port.md).
+In progress. The backend runs on a Mac: it reads and controls Apple Music (the Music app) through AppleScript and detects monitors through CoreGraphics (`afterglow/platform/macos/`). The desktop app runs too (`cd electron; npm install; npm start`): full screen, the glow, the menu bar icon and the hotkeys (⌃⌥F and so on) are adapted to the Mac (electron/README.md "Mac"). System audio works through the desktop app: it captures what the Mac plays (Electron's loopback audio, a Core Audio tap, macOS 14.2 or later) and sends it to the backend (`/audio-in`), so the glow reacts to the beat as on Windows. macOS asks once whether the app may record system audio: allow it (System Settings > Privacy & Security > Screen & System Audio Recording, "System Audio Recording Only", if you said no). A development copy started from a terminal runs the capture as a small separate Electron app, and that is what macOS names in the prompt ("Electron"); electron/README.md "Mac" explains. The backend alone (`./run.sh`) has no audio (`status.audio` is `unavailable`). There is no Mac installer yet. Start the backend alone with `./run.sh` (creates `.venv` on first run). The first time it reads Music, macOS asks whether the app running it (Terminal, or Electron) may control Music: allow it. What works, what doesn't and the plan are in [docs/mac-port.md](docs/mac-port.md).
 
 ## Roadmap
 
@@ -492,4 +515,4 @@ Not supported yet. The backend now reaches Windows only through `afterglow/platf
 7. ✅ Glow overlay (orbit and pulse, presets in the settings window)
 8. ✅ Home window, Start/Stop full screen, settings window, text size, accent colour and glow presets
 9. ✅ Windows installer (`packaging\build.ps1`)
-10. Mac port: platform boundary done, Mac code and Electron changes still to do (see [docs/mac-port.md](docs/mac-port.md))
+10. Mac port: platform boundary and the Mac backend (Apple Music reader, monitors) done; desktop app adapted; system audio through the desktop app; multi-display checks and a Mac installer still to do (see [docs/mac-port.md](docs/mac-port.md))

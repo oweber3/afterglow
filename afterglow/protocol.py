@@ -210,3 +210,8 @@ def monitors_msg(all_enabled: bool, monitors: list[dict[str, Any]]) -> dict[str,
 def debug_msg(**fields: Any) -> dict[str, Any]:
     """Raw timing data for the test page. Only sent to clients that subscribe."""
     return _msg("debug", **fields)
+
+
+def audio_capture_msg(on: bool) -> dict[str, Any]:
+    """Server -> desktop app on `/audio-in`: capture system audio now (or stop)."""
+    return _msg("audio_capture", on=bool(on))

@@ -296,7 +296,7 @@ export const percent = (x) => `${Math.round((Number(x) || 0) * 100)}%`;
 export function prettySourceApp(id) {
   if (!id) return null;
   const s = String(id);
-  if (/applemusic/i.test(s)) return "Apple Music";
+  if (/applemusic|^com\.apple\.music$/i.test(s)) return "Apple Music";
   if (/spotify/i.test(s)) return "Spotify";
   if (/zunemusic|groove/i.test(s)) return "Media Player";
   // "Publisher.AppName_hash!App" or "C:\...\app.exe" -> "AppName" / "app"

@@ -241,7 +241,9 @@ class SettingsWindow {
 
   loginItemState() {
     const spec = this.loginSpec();
-    if (!spec.supported) return { supported: false, openAtLogin: false, note: spec.note };
+    const label = spec.label || null;
+    const platform = process.platform;
+    if (!spec.supported) return { supported: false, openAtLogin: false, note: spec.note, label, platform };
     let openAtLogin = false;
     try {
       openAtLogin = Boolean(this.app.getLoginItemSettings({ path: spec.path, args: spec.args }).openAtLogin);
@@ -256,7 +258,7 @@ class SettingsWindow {
     } catch (err) {
       this.log(`could not read the startup setting: ${err.message}`);
     }
-    return { supported: true, openAtLogin, note: spec.note };
+    return { supported: true, openAtLogin, note: spec.note, label, platform };
   }
 
   setLoginItem(openAtLogin) {

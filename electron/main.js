@@ -6,7 +6,7 @@
 
 const os = require('node:os');
 const path = require('node:path');
-const { app, screen, globalShortcut, Tray, Menu, nativeImage, dialog, session, ipcMain } = require('electron');
+const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain } = require('electron');
 
 const { Backend } = require('./lib/backend');
 const { FeedClient } = require('./lib/feed');
@@ -15,17 +15,20 @@ const { WindowManager } = require('./lib/windows');
 const { physicalRect } = require('./lib/match');
 const { resolvePort, editConfigFile, configPathFor, ensureConfigDir } = require('./lib/config');
 const { VIEWS, viewLabel } = require('./lib/views');
-const { createTrayIcon } = require('./lib/trayicon');
+const { createTrayIcon, createMenuBarIcon, createAppIcon } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed } = require('./lib/settingsbridge');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
 const { screensForHome } = require('./lib/homebridge');
 const displaysApi = require('./displays');
 const overlay = require('./overlay');
+const audioCapture = require('./audio');
 const { SettingsWindow } = require('./settings');
 const { HomeWindow } = require('./home');
+const audioHelper = require('./lib/audiohelper');
 
 const ROOT = path.resolve(__dirname, '..');
+const IS_MAC = process.platform === 'darwin';
 // config.json: the repo root in development; the per-user file (APPDATA) in the installed app. See lib/config.js.
 const CONFIG_PATH = configPathFor({ root: ROOT, packaged: app.isPackaged });
 if (app.isPackaged) ensureConfigDir(CONFIG_PATH); // first run: the app may save its preferences before the backend creates the file
@@ -69,6 +72,7 @@ let notice = null; // home window note: null | 'no-screens'
 let introOpen = false; // "How it works" open in this run's home window
 let failedHotkeys = [];
 let lastMonitorsMsg = null;
+let audioHelperRun = null; // macOS development copy: the separate capture app (lib/audiohelper.js)
 
 if (!app.requestSingleInstanceLock()) {
   log('already running');
@@ -82,6 +86,11 @@ app.on('second-instance', () => {
 
 app.on('window-all-closed', () => {
   // Keep running in the tray with no windows.
+});
+
+// macOS: clicking the Dock icon (or opening the app again) shows the home window.
+app.on('activate', () => {
+  if (!shuttingDown && home && !fullScreen) showHome();
 });
 
 app.on('before-quit', (ev) => {
@@ -111,7 +120,9 @@ async function start() {
   // install and the mock open the home window first.
   prefs = new PrefsStore({ path: PREFS_PATH, defaults: defaultPrefs({ startFullScreenDefault: !MOCK && !app.isPackaged }), log });
   const p = prefs.load();
-  const atLogin = appstate.launchedAtLogin(process.argv);
+  const atLogin = appstate.launchedAtLogin(process.argv, {
+    wasOpenedAtLogin: IS_MAC && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin,
+  });
   const mode = appstate.startupMode({
     launchedAtLogin: atLogin,
     startFullScreen: p.start_full_screen,
@@ -142,7 +153,7 @@ async function start() {
   });
   home = new HomeWindow({
     feed,
-    icon: createTrayIcon(nativeImage),
+    icon: createAppIcon(nativeImage),
     httpOrigin: HTTP_ORIGIN,
     log,
     onAction: (action) => {
@@ -159,7 +170,7 @@ async function start() {
     windows,
     httpOrigin: HTTP_ORIGIN,
     mock: MOCK,
-    icon: createTrayIcon(nativeImage),
+    icon: createAppIcon(nativeImage),
     log,
     prefs,
     onPrefsChanged: () => pushApp(),
@@ -178,6 +189,7 @@ async function start() {
   home.start();
   settings.start(); // before feed.start(), so it sees the first messages
   registerHotkeys();
+  if (IS_MAC) Menu.setApplicationMenu(buildMacMenu());
   createTray();
   pushApp();
   if (mode.showHome) showHome();
@@ -214,6 +226,7 @@ async function start() {
   });
   feed.start();
   overlay.start();
+  if (IS_MAC && !MOCK) startAudioCapture();
 
   const quitAfter = Number(process.env.AFTERGLOW_QUIT_AFTER_MS);
   if (quitAfter > 0) setTimeout(() => app.quit(), quitAfter); // for smoke tests
@@ -311,7 +324,17 @@ function onHomeClose() {
     return false; // shutdown destroys it
   }
   home.hide();
-  if (a.showNotice && tray && !tray.isDestroyed()) {
+  if (a.showNotice && IS_MAC) {
+    try {
+      new Notification({
+        title: 'Afterglow is still running',
+        body: 'It stays in the menu bar. Click the ring icon at the top right of the screen to open it again, or to quit.',
+      }).show();
+    } catch (err) {
+      log(`notice failed: ${err.message}`);
+    }
+    prefs.set({ close_notice_shown: true });
+  } else if (a.showNotice && tray && !tray.isDestroyed()) {
     try {
       tray.displayBalloon({
         title: 'Afterglow is still running',
@@ -339,6 +362,7 @@ function pushApp() {
     mock: MOCK,
     port: PORT,
     notice,
+    platform: process.platform,
   });
 }
 
@@ -405,10 +429,11 @@ function registerHotkeys() {
 }
 
 function createTray() {
-  tray = new Tray(createTrayIcon(nativeImage));
+  tray = new Tray(IS_MAC ? createMenuBarIcon(nativeImage) : createTrayIcon(nativeImage));
   tray.setToolTip(MOCK ? `Afterglow (mock feed, port ${PORT})` : 'Afterglow');
-  // Click: the home window. Right-click: the menu (Windows shows it by itself).
-  tray.on('click', () => showHome());
+  // Windows: click opens the home window, right-click the menu (Windows shows
+  // it by itself). macOS: a click opens the menu, as menu bar icons do.
+  if (!IS_MAC) tray.on('click', () => showHome());
   tray.on('balloon-click', () => showHome());
   updateTray(controller.getLayout());
 }
@@ -466,6 +491,46 @@ function updateTray(layout) {
   tray.setContextMenu(Menu.buildFromTemplate(template));
 }
 
+// macOS application menu (the menu bar while an Afterglow window is in front).
+function buildMacMenu() {
+  return Menu.buildFromTemplate([
+    {
+      label: 'Afterglow',
+      submenu: [
+        { role: 'about', label: 'About Afterglow' },
+        { type: 'separator' },
+        { label: 'Settings…', accelerator: 'Cmd+,', click: () => actions.openSettings() },
+        { type: 'separator' },
+        { role: 'hide', label: 'Hide Afterglow' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { label: 'Quit Afterglow', accelerator: 'Cmd+Q', click: () => actions.quit() },
+      ],
+    },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Open Afterglow', click: () => actions.showHome() },
+        { label: 'Start or Stop Full Screen', accelerator: 'Ctrl+Alt+F', registerAccelerator: false, click: () => actions.toggleFullScreen() },
+      ],
+    },
+    { role: 'windowMenu' },
+  ]);
+}
+
+// macOS: the backend can't capture system audio itself; the app does and sends
+// it in (audio/, lib/audiofeed.js). Windows captures in the backend. A
+// development copy started from a terminal runs the capture as a separate app
+// so macOS can allow it (lib/audiohelper.js explains).
+function startAudioCapture() {
+  const url = `ws://127.0.0.1:${PORT}/audio-in`;
+  const mode = audioHelper.captureMode({ platform: process.platform, packaged: app.isPackaged, ppid: process.ppid, env: process.env });
+  if (mode === 'helper') audioHelperRun = audioHelper.startHelper({ url, log });
+  else if (mode === 'in-process') audioCapture.start({ url, log });
+}
+
 // -- shutdown --------------------------------------------------------------------
 
 async function shutdown() {
@@ -474,6 +539,8 @@ async function shutdown() {
   if (settings) settings.stop();
   if (home) home.stop();
   if (feed) feed.stop();
+  audioCapture.stop();
+  if (audioHelperRun) audioHelperRun.stop();
   overlay.stop();
   if (windows) windows.closeAll();
   if (tray && !tray.isDestroyed()) tray.destroy();

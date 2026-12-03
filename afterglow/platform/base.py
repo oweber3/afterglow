@@ -10,7 +10,8 @@ engine and the server can import this module on any computer.
   ``apple_music_open`` attribute.
 - ``NullMediaReader`` / ``NoAudio``: what a platform without an implementation
   yet gets, so the backend starts and simply reports "nothing playing" and
-  "no audio device".
+  "no audio device" (as the default source, NoAudio makes
+  afterglow.audio.audio_stream raise ``AudioUnavailable``: status "unavailable").
 """
 
 from __future__ import annotations
@@ -79,6 +80,10 @@ class NullMediaReader:
 
     async def read_thumbnail(self, thumbnail: Any) -> bytes | None:
         return None
+
+
+class AudioUnavailable(RuntimeError):
+    """Audio can't be captured in this process (afterglow.server stops trying)."""
 
 
 class NoAudio:

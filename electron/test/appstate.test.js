@@ -33,6 +33,9 @@ test('startupMode: home first, start in full screen, launch at sign-in, override
   assert.equal(appstate.launchedAtLogin(['electron.exe', 'C:\\repo\\electron', '--launched-at-login']), true);
   assert.equal(appstate.launchedAtLogin(['electron.exe', '.']), false);
   assert.equal(appstate.launchedAtLogin(undefined), false);
+  // macOS: login items get no arguments; the app asks wasOpenedAtLogin instead.
+  assert.equal(appstate.launchedAtLogin(['Afterglow'], { wasOpenedAtLogin: true }), true);
+  assert.equal(appstate.launchedAtLogin(['Afterglow'], { wasOpenedAtLogin: false }), false);
 });
 
 test('fullScreenTransition: start, stop, toggle, nothing to show', () => {
@@ -71,12 +74,20 @@ test('hotkeys: Ctrl+Alt+F added without clashing; the home window lists them', (
   const accels = appstate.HOTKEYS.map((h) => h.accel);
   assert.equal(new Set(accels).size, accels.length);
   for (const k of ['Ctrl+Alt+F', 'Ctrl+Alt+S', 'Ctrl+Alt+A', 'Ctrl+Alt+1', 'Ctrl+Alt+2', 'Ctrl+Alt+3', 'Ctrl+Alt+Q']) assert.ok(accels.includes(k), k);
-  const rows = appstate.hotkeyRows(['Ctrl+Alt+2']);
+  const rows = appstate.hotkeyRows(['Ctrl+Alt+2'], 'win32');
   const keys = rows.map((r) => r.keys);
   assert.deepEqual(keys, ['Ctrl+Alt+F', 'Ctrl+Alt+1 / 2 / 3', 'Ctrl+Alt+A', 'Ctrl+Alt+S', 'Ctrl+Alt+Q', 'Esc']);
   assert.equal(rows.find((r) => r.keys.startsWith('Ctrl+Alt+1')).ok, false, 'one of 1/2/3 is taken');
   assert.ok(rows.filter((r) => r.keys !== 'Ctrl+Alt+1 / 2 / 3').every((r) => r.ok));
   for (const want of [/full screen/i, /view/i, /settings/i, /quit/i]) assert.ok(rows.some((r) => want.test(r.label)), String(want));
+});
+
+test('hotkeys on a Mac: shown as Control-Option symbols, same keys registered', () => {
+  assert.equal(appstate.keyLabel('Ctrl+Alt+F', 'darwin'), '⌃⌥F');
+  assert.equal(appstate.keyLabel('Ctrl+Alt+F', 'win32'), 'Ctrl+Alt+F');
+  const rows = appstate.hotkeyRows([], 'darwin');
+  assert.deepEqual(rows.map((r) => r.keys), ['⌃⌥F', '⌃⌥1 / 2 / 3', '⌃⌥A', '⌃⌥S', '⌃⌥Q', 'Esc']);
+  assert.equal(appstate.hotkeyRows(['Ctrl+Alt+S'], 'darwin').find((r) => r.keys === '⌃⌥S').ok, false);
 });
 
 // -- the view preload's Esc handling, in a fake page ------------------------------------
