@@ -18,7 +18,7 @@ const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const SIZE = { width: 780, height: 860 };
 const FORWARD = ['status', 'track'];
-const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit'];
+const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'finishSetup', 'runSetup'];
 
 class HomeWindow {
   // feed: FeedClient. onAction(action, arg): a button in the page.

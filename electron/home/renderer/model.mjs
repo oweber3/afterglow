@@ -1,6 +1,6 @@
 // Home page: pure logic (no DOM), tested by test/home-model.test.mjs.
 
-import { prettySourceApp, viewLabel } from "../../settings/renderer/model.mjs";
+import { prettySourceApp, viewLabel, VIEW_CHOICES } from "../../settings/renderer/model.mjs";
 
 export { viewLabel };
 
@@ -177,4 +177,57 @@ export function artUrl(track, httpOrigin) {
   if (/^https?:\/\//i.test(u)) return u;
   if (!httpOrigin || !u.startsWith("/")) return null;
   return httpOrigin.replace(/\/+$/, "") + u;
+}
+
+// -- first-time setup ------------------------------------------------------------------
+// Four steps: welcome, Apple Music, a view per screen, getting around.
+
+export const SETUP_STEPS = 4;
+
+// The step after a Next (+1) or Back (-1), kept within 1..SETUP_STEPS.
+export function setupStep(step, delta = 0) {
+  const n = Number.isInteger(step) ? step : 1;
+  return Math.min(SETUP_STEPS, Math.max(1, n + delta));
+}
+
+// Step 2: the line under the title and the Next button's label. kind: connectionView().kind.
+export function setupMusicCopy(kind) {
+  if (kind === "playing" || kind === "paused" || kind === "other") {
+    return { lead: "Afterglow found it. You're all set here.", next: "Next" };
+  }
+  return {
+    lead: "Open Apple Music and start any song. Afterglow finds it by itself, and the card below turns green when it does.",
+    next: "I'll do this later",
+  };
+}
+
+// Step 3: the line under the title. screens: the home window's screens list.
+export function setupScreensLead(screens = []) {
+  if (!screens.length) return "Looking for your monitors…";
+  if (screens.length === 1) return "Afterglow fills your screen with one of these looks. Kinetic is a good place to start.";
+  return "Each monitor can show a different look, or none. Bubbles suits a screen turned on its side.";
+}
+
+// Step 3's choices for one screen: every view, then Off.
+export function setupViewOptions() {
+  return [...VIEW_CHOICES, { value: "off", label: "Off" }];
+}
+
+// Step 4: how to get around. [{ keys, text }].
+export function setupTips(platform = "win32") {
+  const mac = platform === "darwin";
+  const k = (s) => (mac ? s.replace("Ctrl+Alt+", "⌃⌥") : s);
+  return [
+    { keys: "Esc", text: "On a lyric screen: back to the home screen." },
+    { keys: "Move the mouse", text: "Exit full screen and Settings buttons show up in the top-left corner." },
+    { keys: k("Ctrl+Alt+F"), text: "Start or stop full screen from any app." },
+    { keys: `${k("Ctrl+Alt+1")} / 2 / 3`, text: "Next look on monitor 1, 2 or 3." },
+    { keys: "Bubbles", text: "Click the top of the screen to switch between the song, a clock, or both." },
+    {
+      keys: mac ? "Menu bar" : "Tray",
+      text: mac
+        ? "Afterglow keeps running in the menu bar (the ring icon at the top right). Click it to open Afterglow or quit."
+        : "Afterglow keeps running in the tray (bottom right of the taskbar). Click it to open Afterglow; right-click to quit.",
+    },
+  ];
 }

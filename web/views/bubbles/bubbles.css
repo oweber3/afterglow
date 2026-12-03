@@ -28,7 +28,7 @@ html, body {
   position: absolute; left: 0; right: 0; top: 0;
   height: var(--head-h);
   background: linear-gradient(#000 70%, transparent);
-  z-index: 5;
+  z-index: 5; cursor: pointer;   /* a click switches song / clock / both */
 }
 .bg-art .head { background: linear-gradient(rgba(0,0,0,.45) 55%, transparent); }
 .hpart {

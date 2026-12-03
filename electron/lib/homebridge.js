@@ -45,9 +45,10 @@ const BACKEND_STATES = ['starting', 'running', 'restarting', 'failed'];
 //   { type: 'app', ...app }          (app state below)
 //   { type: 'status' | 'track', ... } (feed messages)
 //   { type: 'connection', connected }
-// app: { fullScreen, backend, screens, hotkeys, introOpen, closeQuits,
+// app: { fullScreen, backend, screens, hotkeys, introOpen, setup, closeQuits,
 //        mock, port, notice, platform }   notice: null | 'no-screens'
 //        platform: process.platform ("darwin": Mac wording)
+//        setup: show the first-time setup instead of the home page
 function appMessage(app) {
   return { type: 'app', ...app };
 }

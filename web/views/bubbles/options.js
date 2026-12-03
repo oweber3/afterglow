@@ -15,3 +15,11 @@ export function pickOption(values, fromUrl, fromSettings) {
 export function staleKeys(keys) {
   return keys.filter((k) => /^afterglow\.bubbles\.(header|background)\./.test(k));
 }
+
+// Clicking the header steps through the shown options: song, clock, both, song, ...
+// ("none" leaves an empty strip; a click there brings the song back).
+const CLICK_CYCLE = ["song", "clock", "both"];
+export function nextHeader(current) {
+  const i = CLICK_CYCLE.indexOf(current);
+  return CLICK_CYCLE[(i + 1) % CLICK_CYCLE.length];
+}

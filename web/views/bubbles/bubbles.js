@@ -7,7 +7,7 @@ import { spring, clamp01 } from "./spring.js";
 import * as M from "./motion.js";
 import { createBackground } from "./background.js";
 import * as P from "./placecard.js";
-import { pickOption, staleKeys, HEADER_VALUES, BG_VALUES } from "./options.js";
+import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES } from "./options.js";
 import { textScale, accentFor, placeCardOn } from "../../shared/prefs.js";
 
 autoHideCursor();
@@ -35,7 +35,23 @@ const FADE_MS = M.FADE_MS;
 const REDUCED_CSS = () => document.documentElement.classList.toggle("reduced", reduced());
 
 // ---- header and background options: from the settings window (URL overrides) ------
-const headerOpt = { get: () => pickOption(HEADER_VALUES, qs.get("header"), ag.settings && ag.settings.bubbles_header) };
+// A click on the header shows the next option at once (headerClicked) and saves it like the
+// settings window does. The backend answers every set_settings with a `settings` message (the
+// saved value, or the old one if saving failed), and that answer wins. After a click the URL
+// parameter (a testing override) no longer applies.
+let headerClicked = null;
+let urlHeader = qs.get("header");
+const headerOpt = {
+  get: () => pickOption(HEADER_VALUES, headerClicked ? null : urlHeader, headerClicked || (ag.settings && ag.settings.bubbles_header)),
+};
+$("head").addEventListener("click", () => {
+  const next = nextHeader(headerOpt.get());
+  headerClicked = next;
+  urlHeader = null;
+  ag.setSettings({ bubbles_header: next });   // not connected: shown here until the next `settings`
+  updateHeader();
+});
+ag.on("settings", () => { headerClicked = null; });
 const bgOpt = { get: () => pickOption(BG_VALUES, qs.get("bg"), ag.settings && ag.settings.bubbles_background) };
 // an earlier version stored a per-monitor choice here; it must not linger
 try {
@@ -95,7 +111,7 @@ function updateHeader() {
       $("title").textContent = t.title || "";
       $("artist").textContent = t.artist || "";
       $("avatar").style.backgroundImage = t.art_url ? `url("${t.art_url}")` : "none";
-      $("cSong").textContent = [t.title, t.artist].filter(Boolean).join(" Â· ");
+      $("cSong").textContent = [t.title, t.artist].filter(Boolean).join(" · ");
       const ac = accentColor();
       $("head").style.setProperty("--tc", /^#[0-9a-f]{6}$/i.test(ac || "") ? ac : "#ffffff");
     }

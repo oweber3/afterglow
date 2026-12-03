@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   connectionView, playerName, screensHint, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
+  SETUP_STEPS, setupStep, setupMusicCopy, setupScreensLead, setupViewOptions, setupTips,
 } from "../home/renderer/model.mjs";
 
 const APPLE = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
@@ -136,4 +137,43 @@ test("Mac wording: menu bar instead of the tray, no Windows or Microsoft Store",
   assert.match(connectionView({ connected: true, status }).detail, /Microsoft Store/);
   const playing = { type: "status", track_title: "T", source_app: "com.apple.Music", playing: true };
   assert.equal(connectionView({ connected: true, status: playing, platform: "darwin" }).kind, "playing");
+});
+
+// -- first-time setup ------------------------------------------------------------------
+
+test("setup: steps stay within 1..4", () => {
+  assert.equal(SETUP_STEPS, 4);
+  assert.equal(setupStep(1, 1), 2);
+  assert.equal(setupStep(4, 1), 4);
+  assert.equal(setupStep(1, -1), 1);
+  assert.equal(setupStep(3, -1), 2);
+  assert.equal(setupStep(undefined), 1);
+});
+
+test("setup: the music step's button says whether a song was found", () => {
+  assert.equal(setupMusicCopy("playing").next, "Next");
+  assert.equal(setupMusicCopy("paused").next, "Next");
+  assert.equal(setupMusicCopy("nothing").next, "I'll do this later");
+  assert.equal(setupMusicCopy("starting").next, "I'll do this later");
+  assert.match(setupMusicCopy("idle").lead, /Apple Music/);
+});
+
+test("setup: screens step wording and choices", () => {
+  assert.match(setupScreensLead([]), /Looking/);
+  assert.match(setupScreensLead([{ id: "a" }]), /your screen/);
+  assert.match(setupScreensLead([{ id: "a" }, { id: "b" }]), /Each monitor/);
+  const opts = setupViewOptions().map((o) => o.value);
+  assert.ok(opts.includes("kinetic") && opts.includes("bubbles"));
+  assert.equal(opts.at(-1), "off");
+});
+
+test("setup: tips use the platform's keys and names", () => {
+  const win = setupTips("win32");
+  const mac = setupTips("darwin");
+  assert.ok(win.some((t) => t.keys === "Ctrl+Alt+F"));
+  assert.ok(mac.some((t) => t.keys === "⌃⌥F"));
+  assert.ok(win.some((t) => t.keys === "Tray"));
+  assert.ok(mac.some((t) => t.keys === "Menu bar"));
+  assert.ok(win.some((t) => /Settings/.test(t.text)), "mentions the Settings button");
+  assert.ok(win.some((t) => t.keys === "Bubbles"), "mentions the clickable bubbles header");
 });

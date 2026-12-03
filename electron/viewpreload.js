@@ -11,9 +11,9 @@
 //     expanded cover, or one marked data-afterglow-esc="open"), or the page
 //     calls preventDefault() on that Esc, this press is the page's and the
 //     next one exits. main.js makes the decision (lib/appstate.js escapeAction).
-//   - A small "Exit full screen" button in the top-left corner that fades in
-//     when the mouse moves and hides again with the page's cursor idle timer
-//     (the .cursor-idle class from web/shared/cursor.js), or after 3 s.
+//   - Small "Exit full screen" and "Settings" buttons in the top-left corner
+//     that fade in when the mouse moves and hide again with the page's cursor
+//     idle timer (the .cursor-idle class from web/shared/cursor.js), or after 3 s.
 // Channel names: see lib/settingsbridge.js (repeated here: a sandboxed
 // preload can't require local files).
 
@@ -70,20 +70,26 @@ function addExitControl() {
     opacity: '0', transition: 'opacity .35s ease', pointerEvents: 'none',
   });
   const root = host.attachShadow({ mode: 'closed' });
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.textContent = '✕  Exit full screen';
-  btn.title = 'Back to the Afterglow window (Esc)';
-  Object.assign(btn.style, {
-    font: '500 13px "Segoe UI", system-ui, sans-serif', color: '#e8e8ee', letterSpacing: '.01em',
-    background: 'rgba(16, 16, 22, .72)', border: '1px solid rgba(255, 255, 255, .16)',
-    borderRadius: '999px', padding: '7px 14px', cursor: 'pointer', backdropFilter: 'blur(8px)',
-    boxShadow: '0 4px 18px rgba(0, 0, 0, .35)', outline: 'none',
-  });
-  btn.addEventListener('mouseenter', () => { btn.style.background = 'rgba(40, 40, 52, .9)'; hovering = true; show(); });
-  btn.addEventListener('mouseleave', () => { btn.style.background = 'rgba(16, 16, 22, .72)'; hovering = false; arm(); });
-  btn.addEventListener('click', () => ipcRenderer.send('afterglow:exit-full-screen'));
-  root.append(btn);
+  const pill = (label, title, channel) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    btn.title = title;
+    Object.assign(btn.style, {
+      font: '500 13px "Segoe UI", system-ui, sans-serif', color: '#e8e8ee', letterSpacing: '.01em',
+      background: 'rgba(16, 16, 22, .72)', border: '1px solid rgba(255, 255, 255, .16)',
+      borderRadius: '999px', padding: '7px 14px', cursor: 'pointer', backdropFilter: 'blur(8px)',
+      boxShadow: '0 4px 18px rgba(0, 0, 0, .35)', outline: 'none', marginRight: '8px',
+    });
+    btn.addEventListener('mouseenter', () => { btn.style.background = 'rgba(40, 40, 52, .9)'; hovering = true; show(); });
+    btn.addEventListener('mouseleave', () => { btn.style.background = 'rgba(16, 16, 22, .72)'; hovering = false; arm(); });
+    btn.addEventListener('click', () => ipcRenderer.send(channel));
+    return btn;
+  };
+  root.append(
+    pill('✕  Exit full screen', 'Back to the Afterglow window (Esc)', 'afterglow:exit-full-screen'),
+    pill('⚙  Settings', 'Open Afterglow settings', 'afterglow:open-settings'),
+  );
   // Keep clicks on the button away from the page (the album view's cover etc.).
   for (const type of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick', 'wheel']) {
     host.addEventListener(type, (e) => e.stopPropagation());

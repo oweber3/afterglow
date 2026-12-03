@@ -13,7 +13,61 @@
   <button type="button" id="open-settings">Settings</button>
 </header>
 
-<main class="home">
+<main id="setup" class="setup" hidden aria-labelledby="setup-title">
+  <div class="setup-progress" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+  <p class="setup-count small" id="setup-count"></p>
+
+  <section class="step" data-step="1">
+    <h2 class="step-title" id="setup-title">Welcome to Afterglow</h2>
+    <p class="lead">Afterglow turns the song playing in Apple Music into moving, synced lyrics, full screen on your monitors, with a soft glow around the edges that pulses with the beat.</p>
+    <p class="hint">Three quick steps get it ready. You can change everything later in Settings.</p>
+    <div class="step-buttons">
+      <button type="button" class="link" data-setup="skip">Skip setup</button>
+      <button type="button" class="primary next" data-setup="next">Get started</button>
+    </div>
+  </section>
+
+  <section class="step" data-step="2" hidden>
+    <h2 class="step-title">Play a song in Apple Music</h2>
+    <p class="lead" id="setup-music-lead"></p>
+    <div class="now-body setup-now" aria-live="polite">
+      <div class="art" aria-hidden="true"><img id="setup-art" alt="" hidden></div>
+      <div class="now-text">
+        <div class="state"><span class="dot" id="setup-dot"></span><span id="setup-state"></span></div>
+        <div class="track" id="setup-track" hidden><b id="setup-track-title"></b><span id="setup-track-artist"></span></div>
+        <p class="hint" id="setup-detail"></p>
+      </div>
+    </div>
+    <div class="step-buttons">
+      <button type="button" class="link" data-setup="back">Back</button>
+      <button type="button" class="primary next" data-setup="next" id="setup-music-next">Next</button>
+    </div>
+  </section>
+
+  <section class="step" data-step="3" hidden>
+    <h2 class="step-title">Pick a look for each screen</h2>
+    <p class="lead" id="setup-screens-lead"></p>
+    <div id="setup-diagram" class="diagram home-diagram" role="img" aria-label="Your monitors and the view each one shows"></div>
+    <div id="setup-screens" class="setup-screens"></div>
+    <div class="step-buttons">
+      <button type="button" class="link" data-setup="back">Back</button>
+      <button type="button" class="primary next" data-setup="next">Next</button>
+    </div>
+  </section>
+
+  <section class="step" data-step="4" hidden>
+    <h2 class="step-title">Getting around</h2>
+    <ul class="tips" id="setup-tips"></ul>
+    <div class="step-buttons">
+      <button type="button" class="link" data-setup="back">Back</button>
+      <span class="spacer"></span>
+      <button type="button" class="secondary" data-setup="done">Go to the home screen</button>
+      <button type="button" class="primary next" data-setup="start">Start full screen</button>
+    </div>
+  </section>
+</main>
+
+<main class="home" id="home">
   <section class="now" aria-labelledby="h-now" aria-live="polite">
     <div class="head"><h2 id="h-now">Now playing</h2><span id="mock-note" class="small" hidden></span></div>
     <div class="now-body">
@@ -40,16 +94,17 @@
       <ol>
         <li>Play a song in Apple Music. Afterglow finds it by itself; the card above says what it sees.</li>
         <li>Press <b>Start full screen</b>. Each monitor shows the view in the picture above (pick them in Settings).</li>
-        <li>To come back here, press <b>Esc</b> on a lyric screen, or move the mouse and click <b>Exit full screen</b> in the top-left corner.</li>
+        <li>To come back here, press <b>Esc</b> on a lyric screen, or move the mouse and click <b>Exit full screen</b> in the top-left corner (<b>Settings</b> is right next to it).</li>
       </ol>
       <p class="hint" id="keys-hint">These keys work from anywhere in Windows:</p>
       <table class="keys" id="keys"></table>
       <p class="hint" id="tray-hint">Afterglow keeps running in the tray (the icon at the bottom right of the taskbar). Click it for the same actions, and to quit.</p>
+      <p class="hint"><button type="button" class="link" id="run-setup">Run the first-time setup again</button></p>
     </div>
   </details>
 </main>
 
-<footer class="home-footer">
+<footer class="home-footer" id="home-footer">
   <span id="close-note"></span>
   <button type="button" id="quit">Quit Afterglow</button>
 </footer>
