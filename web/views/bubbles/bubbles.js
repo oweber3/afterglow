@@ -6,6 +6,7 @@ import { spring, clamp01 } from "./spring.js";
 import * as M from "./motion.js";
 import { createBackground } from "./background.js";
 import * as P from "./placecard.js";
+import { pickOption, staleKeys, HEADER_VALUES, BG_VALUES } from "./options.js";
 
 autoHideCursor();
 
@@ -31,58 +32,15 @@ const reduced = () => ag.settings.reduced_motion === true || mq.matches || qs.ge
 const FADE_MS = M.FADE_MS;
 const REDUCED_CSS = () => document.documentElement.classList.toggle("reduced", reduced());
 
-// ---- per-monitor options (header, background) ----------------------------------
-const store = {
-  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode etc. */ } },
-};
-const monitorKey = () => {   // same key as the album view's Lyrics pill
-  const m = qs.get("monitor");
-  if (m) return m;
-  const s = window.screen || {};
-  return `${s.availLeft ?? 0},${s.availTop ?? 0},${s.width}x${s.height}`;
-};
-// URL wins, then the choice stored on this monitor, then the feed's setting, then the default.
-function option(name, values, urlKey, settingsKey) {
-  const key = `afterglow.bubbles.${name}.${monitorKey()}`;
-  const fromUrl = values.includes(qs.get(urlKey)) ? qs.get(urlKey) : null;
-  let picked = null;
-  return {
-    get() {
-      if (picked) return picked;
-      if (fromUrl) return fromUrl;
-      const s = store.get(key);
-      if (values.includes(s)) return s;
-      const f = ag.settings && ag.settings[settingsKey];
-      return values.includes(f) ? f : values[0];
-    },
-    cycle() {
-      picked = values[(values.indexOf(this.get()) + 1) % values.length];
-      store.set(key, picked);
-      return picked;
-    },
-  };
-}
-const headerOpt = option("header", ["song", "clock", "both", "none"], "header", "bubbles_header");
-const bgOpt = option("background", ["black", "art"], "bg", "bubbles_background");
-const LABEL = { song: "Song", clock: "Clock", both: "Both", none: "None", black: "Black", art: "Album art" };
-
-function wirePill(el, opt, what) {
-  const show = () => {
-    const v = LABEL[opt.get()];
-    el.querySelector("span").textContent = `${what}: ${v}`;
-    el.title = `${what}: ${v} (click to change)`;
-    el.setAttribute("aria-label", `${what}: ${v}. Click to change.`);
-  };
-  el.addEventListener("click", (e) => { opt.cycle(); show(); e.currentTarget.blur(); });
-  return show;
-}
-const showHeadPill = wirePill($("pHead"), headerOpt, "Header");
-const showBgPill = wirePill($("pBg"), bgOpt, "Background");
-// the pills appear with the mouse and fade with the cursor after 2 s idle
-body.classList.add("ui-idle");
-addEventListener("mousemove", () => body.classList.remove("ui-idle"), { passive: true });
-addEventListener("afterglow:idle", (e) => body.classList.toggle("ui-idle", !!(e.detail && e.detail.idle)));
+// ---- header and background options: from the settings window (URL overrides) ------
+const headerOpt = { get: () => pickOption(HEADER_VALUES, qs.get("header"), ag.settings && ag.settings.bubbles_header) };
+const bgOpt = { get: () => pickOption(BG_VALUES, qs.get("bg"), ag.settings && ag.settings.bubbles_background) };
+// an earlier version stored a per-monitor choice here; it must not linger
+try {
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+  for (const k of staleKeys(keys)) localStorage.removeItem(k);
+} catch { /* storage unavailable */ }
 
 // ---- header -------------------------------------------------------------------
 let shownTrackId = null, shownMode = "", clockKey = "";
@@ -127,7 +85,6 @@ function updateHeader() {
   $("hSong").classList.toggle("on", mode === "song" && !!t);
   $("hClock").classList.toggle("on", mode === "clock" || mode === "both");
   $("cSong").classList.toggle("on", mode === "both" && !!t);
-  showHeadPill();
 }
 
 // ---- background ---------------------------------------------------------------
@@ -713,7 +670,7 @@ function frame(now) {
   REDUCED_CSS();
   const rd = reduced();
   const bgMode = bgOpt.get();
-  if (bgMode !== bgShown) { bgShown = bgMode; body.classList.toggle("bg-art", bgMode === "art"); showBgPill(); }
+  if (bgMode !== bgShown) { bgShown = bgMode; body.classList.toggle("bg-art", bgMode === "art"); }
   if (bgMode === "art") {
     const playing = !!(ag.playback && ag.playback.playing);
     background.frame(now, dt, ag.track, { playing, reduced: rd, level: ag.audio ? ag.audio.level || 0 : 0, beatAgo: now - beatT });

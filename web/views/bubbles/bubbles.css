@@ -67,24 +67,6 @@ html, body {
 .bg-layer { position: absolute; inset: 0; width: 100%; height: 100%; }
 .bg-dim { position: absolute; inset: 0; background: #000; opacity: .5; will-change: opacity; }
 
-/* header / background pills: appear with the mouse, fade with the cursor */
-.ui {
-  position: absolute; top: calc(var(--u) * 2); right: calc(var(--u) * 2); z-index: 8;
-  display: flex; gap: calc(var(--u) * 1); transition: opacity .3s ease;
-}
-body.ui-idle .ui { opacity: 0; pointer-events: none; }
-.pill {
-  display: inline-flex; align-items: center; gap: calc(var(--u) * .8);
-  height: calc(var(--u) * 4.2); padding: 0 calc(var(--u) * 1.8);
-  border: 0; border-radius: 999px; cursor: pointer;
-  background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 .15vmin rgba(255,255,255,.12);
-  color: rgba(255,255,255,.85); font: 500 calc(var(--u) * 1.8) "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  letter-spacing: .02em; transition: background .2s ease, transform .15s ease;
-}
-.pill i { font-style: normal; opacity: .7; }
-.pill:hover { background: rgba(255,255,255,.17); color: #fff; }
-.pill:active { transform: scale(.94); }
-.pill:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .avatar {
   width: calc(var(--u) * 9); height: calc(var(--u) * 9); border-radius: 50%;
   background: #333 center / cover no-repeat; flex: none;
