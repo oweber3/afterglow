@@ -31,15 +31,23 @@
 
     <!-- Hero -->
     <section class="band hero" aria-labelledby="title">
-      <div class="wrap">
-        <p class="eyebrow">Afterglow</p>
-        <h1 id="title">Every word.<br>Every screen.</h1>
-        <p class="sub">Afterglow follows Apple Music and fills your monitors with the lyrics as they're sung, the album art and a glow around the edges.</p>
-        <p class="actions">
-          <a class="pill" href="#download">Download free</a>
-          <a class="more" href="#views">See the views</a>
-        </p>
-        <p class="platform-line">Windows 11 now. Mac coming soon.</p>
+      <div class="wrap hero-grid">
+        <div class="hero-text">
+          <h1 id="title" class="sing" aria-label="Lyrics that light up as they're sung.">
+            <span aria-hidden="true">Lyrics</span> <span aria-hidden="true">that</span> <span aria-hidden="true">light</span> <span aria-hidden="true">up</span> <span aria-hidden="true">as</span> <span aria-hidden="true">they're</span> <span aria-hidden="true">sung.</span>
+          </h1>
+          <p class="sub">Afterglow follows Apple Music and fills your monitors with the words, the album art and a glow around the edges.</p>
+          <p class="actions">
+            <a class="pill" href="#download">Download free</a>
+            <a class="more" href="#views">See the views</a>
+          </p>
+          <p class="platform-line">Windows 11 now. Mac coming soon.</p>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <img class="card c1" src="img/views/neon.jpg" width="1600" height="900" alt="">
+          <img class="card c2" src="img/views/bubbles.jpg" width="1600" height="900" alt="">
+          <img class="card c3" src="img/views/kinetic.jpg" width="1600" height="900" alt="">
+        </div>
       </div>
     </section>
 
@@ -214,7 +222,7 @@
 
   <footer class="foot">
     <div class="wrap">
-      <p>Afterglow is an independent project, not made by or affiliated with Apple.</p>
+      <p class="foot-mark">afterglow</p>
       <p><a href="https://github.com/oweber3/afterglow/releases">Releases</a> &nbsp;·&nbsp; <a href="https://github.com/oweber3/afterglow">Source</a></p>
     </div>
   </footer>

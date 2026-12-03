@@ -56,6 +56,23 @@
     document.querySelector(".picker").addEventListener("focusin", stop);
   }
 
+  // The headline sings: each word lights up in turn, then it starts again.
+  var line = document.querySelector(".sing");
+  if (line && !still) {
+    var words = Array.prototype.slice.call(line.querySelectorAll("span"));
+    var w = 0;
+    line.classList.add("live");
+    (function step() {
+      words.forEach(function (s, k) {
+        s.classList.toggle("sung", k < w);
+        s.classList.toggle("now", k === w);
+      });
+      w++;
+      if (w > words.length) { w = 0; setTimeout(step, 2600); }
+      else setTimeout(step, w === words.length ? 900 : 420);
+    })();
+  }
+
   // The menu button on narrow screens.
   var menu = document.querySelector(".menu");
   var toggle = menu && menu.querySelector(".menu-toggle");

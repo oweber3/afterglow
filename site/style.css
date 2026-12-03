@@ -66,12 +66,27 @@ h4 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
 .small { color: var(--dim); font-size: .82rem; }
 
 /* ---------- Hero ---------- */
-.hero { padding: 120px 0 100px; }
-.hero h1 {
-  background: linear-gradient(100deg, #1d1d1f 30%, #c2410c 62%, #8a4fff 80%, #0e9488);
-  -webkit-background-clip: text; background-clip: text; color: transparent;
-  padding-bottom: .06em;
+.hero { padding: 96px 0 104px; text-align: left; overflow: hidden; }
+.hero-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; max-width: 1180px; }
+.hero h1 { font-size: clamp(2.8rem, 6vw, 4.6rem); line-height: 1.04; letter-spacing: -0.045em; }
+.hero .sub { margin-left: 0; font-size: 1.2rem; }
+.hero .actions { justify-content: flex-start; }
+
+/* Headline words light up in turn, the way the lyric views do */
+.sing span { transition: color .35s, text-shadow .35s; }
+.sing.live span { color: #c7c7cc; }
+.sing.live span.sung { color: var(--ink); }
+.sing.live span.now { color: var(--accent); text-shadow: 0 0 24px color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* Fanned screenshots */
+.hero-art { position: relative; aspect-ratio: 1 / .82; }
+.hero-art .card {
+  position: absolute; width: 78%; height: auto; border-radius: 14px; background: #000;
+  box-shadow: 0 0 0 5px #1a1a1a, 0 30px 60px -24px rgba(0, 0, 0, .45);
 }
+.hero-art .c1 { top: 0; right: 0; transform: rotate(5deg); }
+.hero-art .c2 { top: 26%; left: 0; transform: rotate(-4deg); }
+.hero-art .c3 { bottom: 0; right: 6%; transform: rotate(1.5deg); box-shadow: 0 0 0 5px #1a1a1a, 0 30px 70px -20px var(--accent); transition: box-shadow .6s; }
 .actions { margin: 34px 0 0; display: flex; gap: 28px; justify-content: center; align-items: center; flex-wrap: wrap; }
 .pill {
   display: inline-block; padding: 12px 24px; border-radius: 999px;
@@ -199,6 +214,7 @@ kbd {
 .foot { background: var(--grey); color: var(--dim); font-size: .78rem; padding: 22px 0 40px; }
 .foot .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--rule); padding-top: 18px; }
 .foot p { margin: 0; }
+.foot-mark { font-weight: 600; color: var(--ink); letter-spacing: -0.02em; }
 
 /* ---------- Narrow screens ---------- */
 @media (max-width: 760px) {
@@ -216,7 +232,9 @@ kbd {
   .menu li:last-child a { margin-top: 14px; text-align: center; padding: 11px; font-size: 1rem; }
 
   .band { padding: 72px 0; }
-  .hero { padding: 72px 0 64px; }
+  .hero { padding: 56px 0 64px; }
+  .hero-grid { grid-template-columns: 1fr; gap: 40px; }
+  .hero-art { width: 92%; margin: 0 auto; }
   .sub { font-size: 1.12rem; }
   .bento, .platforms, .trio, .steps { grid-template-columns: 1fr; }
   .tile { padding: 28px; border-radius: 22px; }
