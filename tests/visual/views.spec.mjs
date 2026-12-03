@@ -1,0 +1,232 @@
+import { test as base, expect } from "@playwright/test";
+import { spawn } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..", "..");
+const VIEWS_DIR = path.join(ROOT, "web", "views");
+const PORT = Number(process.env.AFTERGLOW_MOCK_PORT || 8806);
+const BASE = `http://127.0.0.1:${PORT}`;
+const PY = process.env.AFTERGLOW_PYTHON ||
+  path.join(ROOT, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+
+// Views are discovered from web/views/*/index.html, so a new view is picked up
+// automatically and a missing one is simply not generated (skipped, not failed).
+const views = readdirSync(VIEWS_DIR, { withFileTypes: true })
+  .filter((d) => d.isDirectory() && existsSync(path.join(VIEWS_DIR, d.name, "index.html")))
+  .map((d) => d.name)
+  .sort();
+
+const VIEWPORTS = {
+  landscape: { width: 2560, height: 1440 },
+  portrait: { width: 1080, height: 1920 },
+};
+
+// Mock tracks (made-up): 0 Paper Lanterns, 1 Neon Weather, 2 Slow Cartography.
+// Track 0: intro until 6 s, line 6-10.5 s, gap line at 24 s, Lisbon line 27-32 s.
+const SCENARIOS = {
+  "instrumental-intro": { track: 0, position_ms: 3000 },
+  "mid-line": { track: 0, position_ms: 12500 },
+  "gap": { track: 0, position_ms: 25500 },
+  "place-line": { track: 0, position_ms: 29000 },
+  "track-change": { track: 1, position_ms: 15000 }, // played after track 0 was shown
+  "status-loading": { track: 0, position_ms: 12500, lyrics_status: "loading" },
+  "status-plain": { track: 0, position_ms: 12500, lyrics_status: "plain" },
+  "status-instrumental": { track: 0, position_ms: 12500, lyrics_status: "instrumental" },
+  "status-not-found": { track: 0, position_ms: 12500, lyrics_status: "not_found" },
+  "nothing-playing": { track: null },
+  // positions filled in at run time (see loadMotionPoints)
+  "motion-word-60": { track: 0 },
+  "motion-word-150": { track: 0 },
+  "motion-line-80": { track: 0 },
+};
+
+// Word/line timings for motion captures, computed with the app's own timing.js
+// from the mock's lyrics message (track 0). Lyric-driven animation is a pure
+// function of position, so pausing N ms after a start freezes that frame.
+const { wordTimings } = await import(pathToFileURL(path.join(ROOT, "web", "shared", "timing.js")).href);
+const MOTION_LINE = 1;  // "Drifting slowly out of reach", starts at 10.5 s
+const MOTION_WORD = 2;  // "out"
+async function loadMotionPoints(mock) {
+  await mock.control({ track: 0, position_ms: 0, playing: false, lyrics_status: "auto" });
+  const lines = await new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+    const t = setTimeout(() => reject(new Error("no lyrics message")), 10000);
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.type === "lyrics" && m.lines?.length) { clearTimeout(t); ws.close(); resolve(m.lines); }
+    };
+    ws.onerror = () => reject(new Error("ws error"));
+  });
+  const line = lines[MOTION_LINE];
+  const word = wordTimings(line)[MOTION_WORD];
+  return {
+    "motion-word-60": Math.round(word.start_ms + 60),
+    "motion-word-150": Math.round(word.start_ms + 150),
+    "motion-line-80": Math.round(line.start_ms + 80),
+  };
+}
+
+async function waitForHttp(url, ms = 20000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { if ((await fetch(url)).ok) return; } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`mock did not come up at ${url}`);
+}
+
+class Mock {
+  async start() {
+    let busy = false;
+    try { busy = (await fetch(`${BASE}/mock/state`)).ok; } catch { /* free */ }
+    if (busy) throw new Error(`port ${PORT} already serves a mock (another run, or an orphan): stop it first`);
+    this.proc = spawn(PY, ["mock/feed.py", "--port", String(PORT), "--paused"], {
+      cwd: ROOT, stdio: "ignore",
+    });
+    await waitForHttp(`${BASE}/mock/state`);
+  }
+  async stop() {
+    if (!this.proc) return;
+    const p = this.proc;
+    this.proc = null;
+    const exited = new Promise((r) => p.once("exit", r));
+    // The venv python on Windows is a launcher with a child: kill the whole tree.
+    if (process.platform === "win32") spawn("taskkill", ["/PID", String(p.pid), "/T", "/F"], { stdio: "ignore" });
+    else p.kill();
+    await Promise.race([exited, new Promise((r) => setTimeout(r, 3000))]);
+  }
+  async control(body) {
+    const r = await fetch(`${BASE}/mock/control`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(`mock control ${r.status}: ${await r.text()}`);
+  }
+}
+
+const test = base.extend({
+  mock: [async ({}, use) => {
+    const m = new Mock();
+    await m.start();
+    await use(m);
+    await m.stop();
+  }, { scope: "worker" }],
+
+  // Every test fails on console errors / uncaught page errors.
+  errors: [async ({ page }, use) => {
+    const errors = [];
+    page.on("console", (m) => { if (m.type() === "error") errors.push(`console: ${m.text()}`); });
+    page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+    await use(errors);
+    // Refused WebSocket connections are expected only while the mock is down on purpose.
+    const real = errors.filter((e) => !(test.info().title.includes("reconnects") &&
+      /WebSocket connection to .* failed|ERR_CONNECTION_REFUSED/.test(e)));
+    expect(real, "console/page errors").toEqual([]);
+  }, { auto: true }],
+});
+
+// Wait until fonts are loaded, the page received data, and layout/transitions settled.
+async function settle(page, ms = 3000) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(ms);
+}
+
+async function showScenario(mock, page, view, scenario) {
+  let s = SCENARIOS[scenario];
+  if (scenario.startsWith("motion-")) s = { track: 0, position_ms: (await loadMotionPoints(mock))[scenario] };
+  const url = `${BASE}/views/${view}/?still=1`;
+  if (scenario === "track-change") {
+    // Show track 0 first, then switch while the page is open.
+    await mock.control({ track: 0, position_ms: 12500, playing: false, lyrics_status: "auto" });
+    await page.goto(url);
+    await settle(page, 1200);
+    await mock.control({ ...s, playing: false });
+  } else {
+    await mock.control({ lyrics_status: "auto" });
+    await mock.control({ ...s, playing: false });
+    await page.goto(url);
+  }
+  await settle(page);
+}
+
+function sanityText(text) {
+  expect(text).not.toMatch(/\b(undefined|NaN|null)\b|\[object/);
+}
+
+for (const [vpName, viewport] of Object.entries(VIEWPORTS)) {
+  for (const view of views) {
+    test.describe(`${view} ${vpName}`, () => {
+      test.use({ viewport });
+      for (const scenario of Object.keys(SCENARIOS)) {
+        test(scenario, async ({ page, mock }) => {
+          await showScenario(mock, page, view, scenario);
+          sanityText(await page.evaluate(() => document.body.innerText));
+          await expect(page).toHaveScreenshot(`${view}-${vpName}-${scenario}.png`);
+        });
+      }
+    });
+  }
+}
+
+for (const view of views) {
+  test.describe(`${view} behavior`, () => {
+    test.use({ viewport: VIEWPORTS.landscape });
+
+    test("reconnects after the mock restarts", async ({ page, mock }) => {
+      await page.addInitScript(() => {
+        const Native = window.WebSocket;
+        window.__ws = { opens: 0, messagesSinceLastOpen: 0 };
+        window.WebSocket = class extends Native {
+          constructor(...a) {
+            super(...a);
+            this.addEventListener("open", () => { window.__ws.opens++; window.__ws.messagesSinceLastOpen = 0; });
+            this.addEventListener("message", () => { window.__ws.messagesSinceLastOpen++; });
+          }
+        };
+      });
+      await mock.control({ track: 0, position_ms: 12500, playing: true, lyrics_status: "auto" });
+      await page.goto(`${BASE}/views/${view}/`);
+      await page.waitForFunction(() => window.__ws.opens >= 1 && window.__ws.messagesSinceLastOpen > 0);
+
+      await mock.stop();
+      await page.waitForTimeout(1500);
+      await mock.start();
+
+      await page.waitForFunction(() => window.__ws.opens >= 2 && window.__ws.messagesSinceLastOpen > 0,
+        null, { timeout: 30000 });
+      // Page is still healthy and showing the restarted mock's data (track 0 at start).
+      await mock.control({ track: 0, position_ms: 12500, playing: false });
+      await settle(page, 1200);
+      sanityText(await page.evaluate(() => document.body.innerText));
+    });
+  });
+}
+
+// Frame-rate check (run alone: npm run fps). Mock plays live on track 0 inside the
+// lyric section (position 36 s, the fast section, is the heaviest animation load).
+for (const view of views) {
+  test(`${view} frame rate @fps`, async ({ page, mock }) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize(VIEWPORTS.landscape);
+    await mock.control({ track: 0, position_ms: 30000, playing: true, lyrics_status: "auto" });
+    await page.goto(`${BASE}/views/${view}/`);
+    await settle(page, 2000);
+    const stamps = await page.evaluate(() => new Promise((resolve) => {
+      const t = []; const t0 = performance.now();
+      const f = (n) => { t.push(n); if (n - t0 < 10000) requestAnimationFrame(f); else resolve(t); };
+      requestAnimationFrame(f);
+    }));
+    const dts = stamps.slice(1).map((v, i) => v - stamps[i]);
+    const fps = (dts.length * 1000) / (stamps.at(-1) - stamps[0]);
+    const slow = (100 * dts.filter((d) => d > 33).length) / dts.length;
+    console.log(`FPS ${view}: avg ${fps.toFixed(1)} fps, ${slow.toFixed(2)}% frames > 33 ms (${dts.length} frames)`);
+    expect(fps, `${view} avg fps`).toBeGreaterThanOrEqual(55);
+    expect(slow, `${view} % slow frames`).toBeLessThanOrEqual(1);
+  });
+}
+
+test("at least one view exists", () => {
+  expect(views.length).toBeGreaterThan(0);
+});

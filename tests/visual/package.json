@@ -1,0 +1,15 @@
+{
+  "name": "afterglow-visual-tests",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "update": "playwright test --update-snapshots --grep-invert @fps",
+    "fps": "playwright test --grep @fps",
+    "setup": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0"
+  }
+}
