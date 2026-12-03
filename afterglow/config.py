@@ -199,6 +199,9 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
         # A file without "monitors" must not share (and then change) the default's dict:
         # the change would also land in self.data, look like "nothing changed" and never be saved.
         out["monitors"] = {}
+    # A hand-edited entry that isn't an object (null, a string, a list) is
+    # dropped: the monitor is then treated as new and gets its default view.
+    out["monitors"] = {k: v for k, v in out["monitors"].items() if isinstance(v, dict)}
     for entry in out["monitors"].values():
         if entry.get("view") not in VIEWS:
             entry["view"] = "off"
