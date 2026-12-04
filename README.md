@@ -191,7 +191,7 @@ A hand-edited `bubbles_header` / `bubbles_background` / `bubbles_clock_font` / `
 
 #### Each view's look options
 
-Every lyric view has its own look options. They are listed once, in `web/shared/data/viewoptions.json` (`"options"`), which the backend (`afterglow/viewoptions.py`), the mock feed, the views' quick panels and the settings window all read; a new option is added there. Each default is the view's look from before the option existed, so a `config.json` without them looks the same. A view also takes each option as a URL parameter, which wins over the setting (for testing: Kinetic, Neon and Ribbon use the key, e.g. `?kinetic_card=always`; the others a short name, e.g. `?layout=card`, see the view's `options.js`).
+Every lyric view has its own look options. They are listed once, in `web/shared/data/viewoptions.json` (`"options"`), which the backend (`afterglow/viewoptions.py`), the mock feed, the views' quick panels and the settings window all read; a new option is added there. Each default keeps the view's look from before the option existed, so a `config.json` without them looks the same, except the song cards that Neon and Ribbon now show by default (`neon_card`, `ribbon_card`). A view also takes each option as a URL parameter, which wins over the setting (for testing: Kinetic, Neon and Ribbon use the key, e.g. `?kinetic_card=always`; the others a short name, e.g. `?layout=card`, see the view's `options.js`).
 
 | Key | View | Values | Default | What it does |
 |---|---|---|---|---|
