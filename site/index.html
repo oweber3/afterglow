@@ -4,25 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Afterglow: synced lyrics for Apple Music, on every screen</title>
-  <meta name="description" content="Afterglow is a free desktop app that turns the song playing in Apple Music into synced lyrics, album art and a glow around your screens.">
+  <meta name="description" content="Afterglow is a free app for Windows 11 and Mac that turns the song playing in Apple Music into synced lyrics, album art and a glow around your screens.">
+  <meta name="theme-color" content="#000000">
   <link rel="icon" href="img/logo.svg" type="image/svg+xml">
   <link rel="icon" href="img/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="img/favicon-16.png" sizes="16x16" type="image/png">
   <link rel="apple-touch-icon" href="img/icon-180.png">
   <meta property="og:title" content="Afterglow">
-  <meta property="og:description" content="Synced lyrics, album art and a glow around every screen. Free for Windows 11.">
+  <meta property="og:description" content="Synced lyrics, album art and a glow around every screen. Free for Windows 11 and Mac.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://oweber3.github.io/afterglow/img/share.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="style.css">
-  <script src="site.js" defer></script>
+  <link rel="stylesheet" href="style.css?v=4">
+  <script>try { if (sessionStorage.getItem("ag-opened")) document.documentElement.className += " seen"; else sessionStorage.setItem("ag-opened", "1"); } catch (e) {}</script>
+  <script src="site.js?v=4" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="bar">
     <div class="bar-inner">
-      <a class="wordmark" href="#main"><img src="img/logo.svg" width="26" height="26" alt="">afterglow</a>
+      <a class="wordmark" href="#main"><img src="img/logo.svg" width="26" height="26" alt="">AFTERGLOW</a>
       <nav class="menu" aria-label="Sections">
         <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="menu-links">Menu</button>
         <ul id="menu-links">
@@ -38,25 +40,24 @@
 
   <main id="main">
 
-    <!-- Hero -->
-    <section class="band hero" aria-labelledby="title">
-      <div class="wrap hero-grid">
-        <div class="hero-text">
-          <h1 id="title" class="sing" aria-label="Lyrics that light up as they're sung.">
-            <span aria-hidden="true">Lyrics</span> <span aria-hidden="true">that</span> <span aria-hidden="true">light</span> <span aria-hidden="true">up</span> <span aria-hidden="true">as</span> <span aria-hidden="true">they're</span> <span aria-hidden="true">sung.</span>
-          </h1>
-          <p class="sub">Afterglow follows Apple Music and fills your monitors with the words, the album art and a glow around the edges.</p>
-          <p class="actions">
-            <a class="pill" href="#download">Download free</a>
-            <a class="more" href="#views">See the views</a>
-          </p>
-          <p class="platform-line">For Windows 11 and Macs (Apple silicon or Intel).</p>
+    <!-- Hero. The opening (from the app's first-time setup: the Eclipse's disc slides off, the name rises)
+         plays above the headline, which is there from the first frame. -->
+    <section class="band dark hero" aria-labelledby="title">
+      <div class="edge-glow" aria-hidden="true"></div>
+      <div class="wrap hero-inner">
+        <div class="opening" aria-hidden="true">
+          <div class="opening-mark"><i class="halo"></i><i class="corona"></i><i class="disc"></i></div>
+          <p class="opening-word">AFTERGLOW</p>
         </div>
-        <div class="hero-art" aria-hidden="true">
-          <img class="card c1" src="img/views/neon.jpg" width="1600" height="900" alt="">
-          <img class="card c2" src="img/views/bubbles.jpg" width="1600" height="900" alt="">
-          <img class="card c3" src="img/views/kinetic.jpg" width="1600" height="900" alt="">
-        </div>
+        <h1 id="title" class="sing" aria-label="Lyrics that light up as they're sung.">
+          <span aria-hidden="true">Lyrics</span> <span aria-hidden="true">that</span> <span aria-hidden="true">light</span> <span aria-hidden="true">up</span> <span aria-hidden="true">as</span> <span aria-hidden="true">they're</span> <span aria-hidden="true">sung.</span>
+        </h1>
+        <p class="sub">Afterglow follows Apple Music and fills your screens with the words, the album art and a glow around the edges.</p>
+        <p class="actions">
+          <a class="pill" href="#download">Download free</a>
+          <a class="more" href="#views">See the views</a>
+        </p>
+        <p class="platform-line">For Windows 11 and Mac (Apple silicon or Intel).</p>
       </div>
     </section>
 
@@ -64,42 +65,44 @@
     <section class="band dark views" id="views" aria-labelledby="views-title">
       <div class="wrap">
         <h2 id="views-title">Eight ways to see a song.</h2>
-        <p class="sub">Give each monitor its own. Switch any time with a hotkey.</p>
+        <p class="sub">Give each screen its own. Switch any time with a shortcut.</p>
 
-        <div class="stage" id="stage" data-view="kinetic">
+        <div class="stage" id="stage" data-view="kinetic" role="tabpanel" aria-labelledby="tab-kinetic">
           <div class="monitor">
-            <img id="stage-img" src="img/views/kinetic.jpg" width="1600" height="900"
+            <img id="stage-img" src="img/views/kinetic.webp"
+                 srcset="img/views/kinetic-800.webp 800w, img/views/kinetic.webp 1600w"
+                 sizes="(max-width: 980px) 92vw, 924px" width="1600" height="900" loading="lazy" decoding="async"
                  alt="Kinetic view: the word “sky” large in orange with a cloud icon, the words before it smaller above.">
           </div>
         </div>
 
         <div class="picker" role="tablist" aria-label="Lyric views">
-          <button role="tab" aria-selected="true" aria-controls="stage" data-view="kinetic" data-color="#ff9f1c"
+          <button role="tab" id="tab-kinetic" aria-selected="true" aria-controls="stage" data-view="kinetic" data-color="#ff9f1c"
                   data-what="One word at a time, big, with the line stacking up above it."
                   data-alt="Kinetic view: the word “sky” large in orange with a cloud icon, the words before it smaller above.">Kinetic</button>
-          <button role="tab" aria-selected="false" aria-controls="stage" data-view="bubbles" data-color="#8a4fff"
-                  data-what="The song as a text thread. Name a city and a map drops in."
+          <button role="tab" id="tab-bubbles" aria-selected="false" aria-controls="stage" data-view="bubbles" data-color="#8a4fff"
+                  data-what="The song as a text thread. Name a real place and a map card drops in; lines about leaving get a route, lines about the sea or the city get a mood map."
                   data-alt="Bubbles view: lyrics as chat bubbles, with a map card for Lisbon above the line that names it.">Bubbles</button>
-          <button role="tab" aria-selected="false" aria-controls="stage" data-view="constellation" data-color="#2ec4b6"
+          <button role="tab" id="tab-constellation" aria-selected="false" aria-controls="stage" data-view="constellation" data-color="#2ec4b6"
                   data-what="Every word is a star, joined up as it's sung."
                   data-alt="Constellation view: each word a star on a night sky, joined by thin lines, the current word glowing teal.">Constellation</button>
-          <button role="tab" aria-selected="false" aria-controls="stage" data-view="ribbon" data-color="#ff9f1c"
+          <button role="tab" id="tab-ribbon" aria-selected="false" aria-controls="stage" data-view="ribbon" data-color="#ff9f1c"
                   data-what="Lines ride a wave while a spark traces the voice."
                   data-alt="Ribbon view: a lyric line curving along a wave, a spark of orange light passing over the word being sung.">Ribbon</button>
-          <button role="tab" aria-selected="false" aria-controls="stage" data-view="neon" data-color="#2ec4b6"
+          <button role="tab" id="tab-neon" aria-selected="false" aria-controls="stage" data-view="neon" data-color="#2ec4b6"
                   data-what="Tube lettering that switches on word by word."
                   data-alt="Neon view: the line in outlined neon letters, the sung words lit teal and the rest still dark.">Neon</button>
-          <button role="tab" aria-selected="false" aria-controls="stage" data-view="cascade" data-color="#2ec4b6"
+          <button role="tab" id="tab-cascade" aria-selected="false" aria-controls="stage" data-view="cascade" data-color="#2ec4b6"
                   data-what="Lines fall away in layers behind the one being sung."
                   data-alt="Cascade view: the current line large at the top with an underline following the voice, earlier lines fading below.">Cascade</button>
-          <button role="tab" aria-selected="false" aria-controls="stage" data-view="lens" data-color="#ff9f1c"
-                  data-what="Words roll in on a wheel, as if seen through a fish-eye lens."
+          <button role="tab" id="tab-lens" aria-selected="false" aria-controls="stage" data-view="lens" data-color="#ff9f1c"
+                  data-what="Words roll past on a turning wheel, each one landing big as it's sung."
                   data-alt="Lens view: the word “painting” large with a paintbrush icon, the word before it small above and the next word waiting below, over a soft glow of the album's colours.">Lens</button>
-          <button role="tab" aria-selected="false" aria-controls="stage" data-view="album" data-color="#ff9f1c"
-                  data-what="The cover, full size, with the room lit in its colour."
+          <button role="tab" id="tab-album" aria-selected="false" aria-controls="stage" data-view="album" data-color="#ff9f1c"
+                  data-what="The cover, full size, with the room lit in its colour. Works for every song, lyrics or not."
                   data-alt="Album view: a large cover with the song title, a progress bar and playback buttons, lit by an orange glow.">Album</button>
         </div>
-        <p class="what" id="view-what">One word at a time, big, with the line stacking up above it.</p>
+        <p class="what" id="view-what" aria-live="off">One word at a time, big, with the line stacking up above it.</p>
         <p class="note">Real screenshots, using the app's made-up test songs.</p>
       </div>
     </section>
@@ -112,29 +115,39 @@
           <article class="tile wide">
             <div class="tile-text">
               <h3>Word by word.</h3>
-              <p>When a song has word-level timing, each word lands the moment it's sung. Otherwise Afterglow follows it line by line.</p>
+              <p>When a song has word-level timing, each word lands the moment it's sung. Otherwise Afterglow lights each line up across its length.</p>
             </div>
             <p class="karaoke" aria-hidden="true"><span class="on">Paper lanterns on</span> the water tonight</p>
           </article>
           <article class="tile dark-tile">
-            <div class="glow-demo" aria-hidden="true"><span></span></div>
+            <div class="glow-demo" aria-hidden="true"><span>the water tonight</span></div>
             <h3>A glow around the edge.</h3>
-            <p>Light runs round each monitor, or pulses with the beat.</p>
+            <p>Pick how the light moves: Orbit runs round each screen, Pulse breathes with the beat, and Drift glides round the edge, speeding up and easing off. Start from Calm, Normal or Lively, then fine-tune.</p>
           </article>
           <article class="tile">
-            <div class="screens-demo" aria-hidden="true"><img src="img/views/kinetic.jpg" width="1600" height="900" alt=""><img src="img/views/constellation.jpg" width="1600" height="900" alt=""></div>
-            <h3>Every monitor.</h3>
-            <p>One full-screen window per display, each with its own view, however your screens are arranged.</p>
+            <div class="screens-demo" aria-hidden="true"><img src="img/views/kinetic-480.webp" srcset="img/views/kinetic-480.webp 480w, img/views/kinetic-800.webp 800w" sizes="(max-width: 760px) 38vw, 200px" width="480" height="270" loading="lazy" decoding="async" alt=""><img src="img/views/constellation-480.webp" srcset="img/views/constellation-480.webp 480w, img/views/constellation-800.webp 800w" sizes="(max-width: 760px) 38vw, 200px" width="480" height="270" loading="lazy" decoding="async" alt=""></div>
+            <h3>Every screen.</h3>
+            <p>One full-screen window per display, each with its own view, however your screens are arranged. A portrait screen starts on Bubbles.</p>
           </article>
           <article class="tile">
             <div class="keys-demo" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F</kbd></div>
             <h3>Out of the way.</h3>
-            <p>It lives in the tray or menu bar. One shortcut starts it (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>F</kbd> on a Mac), and <kbd>Esc</kbd> gets you out. Move the mouse for play, pause and skip; it fades away when you stop.</p>
+            <p>It lives in the tray or the menu bar. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd> starts it (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>F</kbd> on a Mac) and <kbd>Esc</kbd> gets you out. Move the mouse for a glass player bar with previous, play, next and a progress bar you can drag to seek. It can open when you sign in, and it updates itself.</p>
           </article>
           <article class="tile">
             <div class="swatches" aria-hidden="true"><span style="--c:#ff9f1c"></span><span style="--c:#8a4fff"></span><span style="--c:#2ec4b6"></span><span style="--c:#ff5c8a"></span></div>
             <h3>Yours to tune.</h3>
-            <p>Text size, font and alignment, an accent colour that follows the album or stays put, the album art or its colours behind the lyrics, a timing offset for Bluetooth delay, and calmer motion.</p>
+            <p>Six lyric fonts, text size and alignment, an accent colour that follows the album or stays put, a black, album-art or soft-colour background for each view, and calmer motion.</p>
+          </article>
+          <article class="tile">
+            <div class="screens-demo" aria-hidden="true"><img src="img/views/lens-480.webp" srcset="img/views/lens-480.webp 480w, img/views/lens-800.webp 800w" sizes="(max-width: 760px) 38vw, 200px" width="480" height="270" loading="lazy" decoding="async" alt=""><img src="img/views/neon-480.webp" srcset="img/views/neon-480.webp 480w, img/views/neon-800.webp 800w" sizes="(max-width: 760px) 38vw, 200px" width="480" height="270" loading="lazy" decoding="async" alt=""></div>
+            <h3>See it before you pick it.</h3>
+            <p>Settings shows every view playing live, so you can try a look and watch it change. The Settings button on any screen opens a small panel with just that view's options.</p>
+          </article>
+          <article class="tile">
+            <div class="keys-demo" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>,</kbd><kbd>.</kbd></div>
+            <h3>Right for each song.</h3>
+            <p>If one song's lyrics run a little early or late, nudge them 0.1&nbsp;seconds at a time and Afterglow remembers it for that song. For Bluetooth delay, one offset in Settings moves everything. Lyrics files that can't fit the song are skipped, so the words stay in step.</p>
           </article>
         </div>
       </div>
@@ -148,32 +161,32 @@
         <div class="platforms">
           <article class="tile platform">
             <h3>Windows 11</h3>
-            <p>Works with Apple Music for Windows, and falls back to other players in Windows' media controls. Installs for your account only.</p>
+            <p>Works with Apple Music for Windows. Other players that show up in Windows' media controls work too, though the timing is tuned for Apple Music. Installs for your account only.</p>
             <a class="pill" href="https://github.com/oweber3/afterglow/releases/latest/download/Afterglow-Setup.exe">Download for Windows</a>
             <p class="small">Setup file, about 135&nbsp;MB.</p>
             <p class="small first-note">First time? Windows warns you once. <a href="#first-run">Here's what to click</a>.</p>
           </article>
           <article class="tile platform">
-            <h3>macOS</h3>
-            <p>Works with the Music app. For Macs with Apple silicon (M1 or later) or Intel, macOS 13 or later; the glow follows the beat on macOS 14.2 and later.</p>
+            <h3>Mac</h3>
+            <p>Works with the Music app on macOS 13 or later. The glow follows the beat on macOS 14.2 and later.</p>
             <div class="pills">
               <a class="pill" href="https://github.com/oweber3/afterglow/releases/latest/download/Afterglow-Mac.dmg">Download for Apple silicon</a>
               <a class="pill alt" href="https://github.com/oweber3/afterglow/releases/latest/download/Afterglow-Mac-Intel.dmg">Download for Intel Mac</a>
             </div>
-            <p class="small">Disk image, about 145&nbsp;MB. Drag Afterglow to Applications.</p>
+            <p class="small">Disk image, about 145&nbsp;MB. Drag Afterglow to Applications. Not sure which? Apple menu → About This Mac: a chip named “Apple M…” is Apple silicon.</p>
             <p class="small first-note">First time? macOS blocks it once. <a href="#first-run">Here's how to open it</a>.</p>
           </article>
         </div>
 
         <div class="first-run" id="first-run">
           <h3>Opening it the first time.</h3>
-          <p>Afterglow isn't code-signed yet, so your computer warns you once. Only continue for a copy from this page or the releases page.</p>
+          <p>Afterglow isn't code-signed, so your computer warns you once. Only continue for a copy from this page or the releases page.</p>
           <div class="steps">
             <div>
               <h4>Windows</h4>
               <ol>
                 <li>Open the setup file.</li>
-                <li>When "Windows protected your PC" appears, click <strong>More info</strong>.</li>
+                <li>When “Windows protected your PC” appears, click <strong>More info</strong>.</li>
                 <li>Click <strong>Run anyway</strong>.</li>
               </ol>
             </div>
@@ -195,15 +208,15 @@
     <section class="band grey" id="privacy" aria-labelledby="privacy-title">
       <div class="wrap">
         <h2 id="privacy-title">Private by design.</h2>
-        <p class="sub">No account, no analytics. It runs on your computer and only goes online to find lyrics.</p>
+        <p class="sub">No account, no analytics. It runs on your computer and only goes online for lyrics and updates.</p>
         <div class="trio">
           <article class="tile">
             <p class="label">Reads</p>
-            <p>The current song's title, artist, album, length and cover from your player, and your monitor layout. How loud your speakers are, for the beat. Nothing is recorded.</p>
+            <p>The current song's title, artist, album, length and cover from your player, and your screen layout. For the beat, it listens to what your computer is playing. Nothing is recorded.</p>
           </article>
           <article class="tile">
             <p class="label">Sends</p>
-            <p>The song's title, artist and length to <a href="https://lrclib.net">LRCLIB</a> and the <a href="https://github.com/amll-dev/amll-ttml-db">AMLL TTML DB</a> to find lyrics. With the unofficial motion artwork option on (it's off by default), title and artist also go to Apple's catalog.</p>
+            <p>The song's title, artist and length to <a href="https://lrclib.net">LRCLIB</a> to find lyrics. The <a href="https://github.com/amll-dev/amll-ttml-db">AMLL TTML DB</a>'s song list is downloaded and searched on your computer. Update checks go to GitHub. With the unofficial motion artwork option on (it's off by default), title and artist also go to Apple's catalog.</p>
           </article>
           <article class="tile">
             <p class="label">Keeps</p>
@@ -218,28 +231,49 @@
       <div class="wrap narrow">
         <h2 id="faq-title">Questions.</h2>
         <details>
-          <summary>A song has no lyrics</summary>
-          <p>Lyrics come from free community databases, and not every song is in them. Pop is well covered; hip-hop less so. The album view works for every song.</p>
+          <summary>Why does a song have no lyrics?</summary>
+          <p>Lyrics come from free community databases, and not every song is in them. Pop is well covered; hip-hop less so. The Album view works for every song.</p>
         </details>
         <details>
-          <summary>The words are a little early or late</summary>
-          <p>Bluetooth headphones add their own delay. Change the lyrics offset in Settings, or press <kbd>[</kbd> and <kbd>]</kbd> on a lyric screen to nudge it 50&nbsp;ms at a time.</p>
+          <summary>Why are the words a little early or late?</summary>
+          <p>Bluetooth headphones add their own delay: change the lyrics offset in Settings → Appearance for everything. For one song, press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>,</kbd> or <kbd>.</kbd> (<kbd>⌃</kbd> <kbd>⌥</kbd> on a Mac) to nudge it 0.1&nbsp;seconds earlier or later; Afterglow remembers it.</p>
         </details>
         <details>
-          <summary>The glow doesn't move with the music</summary>
-          <p>On Windows, Afterglow listens to your default output device, so music sent elsewhere, muted in the volume mixer or played in exclusive mode isn't heard. On a Mac it needs macOS 14.2 or later and the "System Audio Recording" permission: check System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording.</p>
+          <summary>Why doesn't the glow move with the music?</summary>
+          <p>On Windows, Afterglow listens to your default output device, so music sent elsewhere, muted in the volume mixer or played in exclusive mode isn't heard. On a Mac it needs macOS 14.2 or later and the System Audio Recording permission: check System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording.</p>
         </details>
         <details>
           <summary>Can I use Spotify?</summary>
-          <p>Afterglow is made for Apple Music. On Windows, other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music.</p>
+          <p>Afterglow is made for Apple Music. On Windows, other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app only.</p>
         </details>
         <details>
           <summary>How do I change a screen's view, or turn one off?</summary>
-          <p>In Settings → Screens, click a monitor and pick its view or switch it off. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>1</kbd>, <kbd>2</kbd> or <kbd>3</kbd> also steps through the views on displays 1 to 3.</p>
+          <p>In Settings → Screens, click a screen and pick its view or switch it off; the preview shows the view live. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>1</kbd>, <kbd>2</kbd> or <kbd>3</kbd> also steps through the views, then off, on screens 1 to 3.</p>
+        </details>
+        <details>
+          <summary>What are the keyboard shortcuts?</summary>
+          <p>On a Mac, use <kbd>⌃</kbd> <kbd>⌥</kbd> (Control, Option) in place of <kbd>Ctrl</kbd> <kbd>Alt</kbd>.</p>
+          <dl class="keys">
+            <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd></dt><dd>Start or stop full screen</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Next view on screen 1, 2 or 3</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>A</kbd></dt><dd>All screens on or off</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>,</kbd> <kbd>.</kbd></dt><dd>This song's lyrics a bit earlier or later</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>S</kbd></dt><dd>Open Settings</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Q</kbd></dt><dd>Quit Afterglow</dd>
+            <dt><kbd>Esc</kbd></dt><dd>Leave full screen</dd>
+          </dl>
+        </details>
+        <details>
+          <summary>Does it update itself?</summary>
+          <p>Yes, on Windows and on a Mac. It checks shortly after it starts and every few hours, downloads a new version in the background and installs it when you quit or click Restart now. To choose when, turn off Install updates automatically in Settings → General. A Mac copy run straight from the disk image or a read-only folder points you to the download page instead.</p>
         </details>
         <details>
           <summary>How do I uninstall it?</summary>
-          <p>Windows Settings → Apps → Installed apps → Afterglow → Uninstall. Your settings and cache stay in your user folders; delete the Afterglow folders there to remove them.</p>
+          <p>Windows: Settings → Apps → Installed apps → Afterglow → Uninstall. Mac: quit Afterglow and drag it from Applications to the Trash. Your settings and cache stay behind; to remove them, delete the Afterglow folders in <code>%APPDATA%</code> and <code>%LOCALAPPDATA%</code> on Windows, or in <code>~/Library/Application Support</code> and <code>~/Library/Caches</code> on a Mac.</p>
+        </details>
+        <details>
+          <summary>Found a bug, or have an idea?</summary>
+          <p>Choose Report a problem or Suggest an idea in Afterglow's tray or menu bar menu, or <a href="https://github.com/oweber3/afterglow/issues/new/choose">open an issue on GitHub</a>. The form opens in your browser and nothing is sent until you submit it.</p>
         </details>
       </div>
     </section>
@@ -248,7 +282,7 @@
   <footer class="foot">
     <div class="wrap">
       <p class="foot-mark"><img src="img/logo.svg" width="18" height="18" alt="">afterglow</p>
-      <p><a href="https://github.com/oweber3/afterglow/releases">Releases</a> &nbsp;·&nbsp; <a href="https://github.com/oweber3/afterglow">Source</a></p>
+      <p><a href="https://github.com/oweber3/afterglow/releases">Releases</a> &nbsp;·&nbsp; <a href="https://github.com/oweber3/afterglow/issues/new/choose">Report a problem</a> &nbsp;·&nbsp; <a href="https://github.com/oweber3/afterglow">Source</a></p>
     </div>
   </footer>
 </body>
