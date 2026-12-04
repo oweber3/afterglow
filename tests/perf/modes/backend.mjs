@@ -29,7 +29,8 @@ async function sampleTree(rootPid, seconds) {
   return {
     pids, samples: cpuPct.length,
     cpuMeanPct: mean(cpuPct), cpuMedianPct: percentile(cpuPct, 0.5), cpuMaxPct: Math.max(...cpuPct),
-    privateMeanMB: mean(priv), privateEndMB: priv[priv.length - 1], workingSetMeanMB: mean(ws),
+    privateMeanMB: mean(priv), privateStartMB: priv[0], privateEndMB: priv[priv.length - 1], workingSetMeanMB: mean(ws),
+    privateSeries: priv.map((x) => +x.toFixed(1)),
     cpuSeries: cpuPct.map((x) => +x.toFixed(2)),
   };
 }
@@ -45,6 +46,9 @@ async function waitHttp(port, ms = 30000) {
 
 export async function run(args) {
   const seconds = Number(args.seconds) || 60;
+  // --client-seconds N: a longer window for the realistic state (one client), e.g. 600 for 10 minutes.
+  const clientSeconds = Number(args["client-seconds"]) || seconds;
+  const channel = args.channel && args.channel !== true ? String(args.channel) : undefined;
   const rows = [];
   const notes = [];
 
@@ -74,7 +78,7 @@ export async function run(args) {
     log(`real backend, no client, ${seconds}s`);
     rows.push({ name: "real backend, no client", ...(await sampleTree(proc.pid, seconds)) });
 
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true, channel });
     const page = await browser.newPage();
     const state = { track: null, status: null, playback: null, lyrics: null };
     page.on("websocket", (ws) => ws.on("framereceived", (f) => {
@@ -88,8 +92,8 @@ export async function run(args) {
     }));
     await page.goto(`http://127.0.0.1:${port}/test/`);
     await sleep(5000);
-    log(`real backend, one client (test page, headless), ${seconds}s`);
-    rows.push({ name: "real backend, one client", ...(await sampleTree(proc.pid, seconds)) });
+    log(`real backend, one client (test page, headless), ${clientSeconds}s`);
+    rows.push({ name: `real backend, one client${clientSeconds !== seconds ? ` (${clientSeconds}s)` : ""}`, ...(await sampleTree(proc.pid, clientSeconds)) });
     const summary = {
       track: state.track && state.track.title ? `${state.track.artist ?? ""} - ${state.track.title}` : "none",
       status: state.status,
@@ -107,9 +111,9 @@ export async function run(args) {
   printTable(`Backend, ${seconds}s per state, sampled every second (CPU = % of ONE core)`, [
     { h: "state", k: "name" },
     { h: "CPU mean%", k: "cpuMeanPct", d: 2 }, { h: "CPU median%", k: "cpuMedianPct", d: 2 }, { h: "CPU max%", k: "cpuMaxPct", d: 1 },
-    { h: "private MB (mean)", k: "privateMeanMB" }, { h: "private MB (end)", k: "privateEndMB" }, { h: "working set MB", k: "workingSetMeanMB" },
+    { h: "private MB (start)", k: "privateStartMB" }, { h: "private MB (mean)", k: "privateMeanMB" }, { h: "private MB (end)", k: "privateEndMB" }, { h: "working set MB", k: "workingSetMeanMB" },
     { h: "samples", k: "samples", d: 0 },
   ], rows);
   console.log("Process tree sampled: python launcher + its child(ren) (pids " + rows.map((r) => r.pids.join("+")).join(" | ") + ")");
-  saveJson(outPath(args, "backend"), { mode: "backend", date: new Date().toISOString(), env: envInfo(), options: { seconds }, rows, notes, backendLogTail: logLines.slice(-30) });
+  saveJson(outPath(args, "backend"), { mode: "backend", date: new Date().toISOString(), env: envInfo(), options: { seconds, clientSeconds, channel }, rows, notes, backendLogTail: logLines.slice(-30) });
 }

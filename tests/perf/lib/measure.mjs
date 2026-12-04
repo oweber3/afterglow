@@ -10,9 +10,11 @@ const NO_THROTTLE_FLAGS = [
   "--disable-renderer-backgrounding",
 ];
 
-export async function launchBrowser() {
+// channel: e.g. "msedge" (the installed Edge) when Playwright's own Chromium can't run here.
+export async function launchBrowser(channel) {
   return chromium.launch({
     headless: false,
+    channel: channel || undefined,
     ignoreDefaultArgs: NO_THROTTLE_FLAGS,
     args: ["--window-position=0,0", "--force-device-scale-factor=1", "--autoplay-policy=no-user-gesture-required"],
   });
