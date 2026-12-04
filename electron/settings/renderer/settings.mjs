@@ -7,8 +7,9 @@ import {
   VIEW_CHOICES, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, diagramLayout, sortMonitors,
   viewLabel, formatOffset, percent, statusParts, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
   TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
-  BACKGROUND_VIEWS, alignRow,
+  alignRow, VIEW_GROUPS, groupSummary, screensShowing, onScreensLabel,
 } from "./model.mjs";
+import { previewEl } from "../../home/renderer/previews.mjs";
 
 const bridge = window.afterglowSettings;
 const $ = (id) => document.getElementById(id);
@@ -135,7 +136,7 @@ function render() {
   const shown = fixed ? eff.accent_color : lastFixed || accentColor(server.track);
   if (picker.value !== shown) picker.value = shown;
   picker.disabled = !live || !fixed;
-  $("accent-pick").classList.toggle("disabled", !fixed);
+  $("accent-pick").hidden = !fixed;
   for (const b of $("accent-swatches").children) {
     b.disabled = !live || !fixed;
     b.setAttribute("aria-pressed", String(fixed && eff.accent_color === b.dataset.color));
@@ -158,21 +159,19 @@ function render() {
     r.checked = r.value === preset;
     r.disabled = !live;
   }
-  $("glow-preset-note").textContent = preset ? "Sets thickness, brightness and beat sensitivity together" : "Custom: the sliders below are not on a preset";
-  $("glow-on").closest("section").classList.toggle("dim", !eff.glow_enabled);
+  $("glow-preset-note").textContent = preset ? "Sets the three sliders below together" : "Custom: the sliders below are not on a preset";
+  $("glow-group").classList.toggle("dim", !eff.glow_enabled);
 
-  // Bubbles view
-  for (const [name, key] of [["bubbles-header", "bubbles_header"], ["bubbles-background", "bubbles_background"],
-    ["clock-font", "bubbles_clock_font"], ["song-font", "bubbles_song_font"],
-    ["lyrics-font", "lyrics_font"], ["lyrics-align", "lyrics_align"],
-    ...BACKGROUND_VIEWS.map((v) => [`${v}-background`, `${v}_background`])]) {
+  // Lyrics, all screens
+  for (const [name, key] of [["lyrics-font", "lyrics_font"], ["lyrics-align", "lyrics_align"]]) {
     for (const r of document.querySelectorAll(`input[name="${name}"]`)) {
       r.checked = r.value === eff[key];
       r.disabled = !live;
     }
   }
 
-  setChecked($("bubbles-place-card"), eff.bubbles_place_card !== false, !live);
+  // Each look's own options
+  renderViewGroups(eff, live);
 
   // Lyric alignment: off when no screen shows a view it applies to
   const ar = alignRow(eff);
@@ -182,10 +181,9 @@ function render() {
 
   // General
   setChecked($("reduced-motion"), eff.reduced_motion, !live);
-  setChecked($("motion-artwork"), eff.motion_artwork === true, !live);
   const li = server.loginItem || { supported: false, openAtLogin: false, note: "" };
   setChecked($("startup"), li.openAtLogin, !li.supported);
-  $("startup").closest("label").classList.toggle("disabled", !li.supported);
+  $("startup").closest(".setting").classList.toggle("disabled", !li.supported);
   if (li.label) $("startup-label").textContent = li.label;
   $("startup-note").textContent = li.note || "Starts Afterglow when you sign in to Windows";
   if (li.platform === "darwin") $("close-quits-note").textContent = "Otherwise it keeps running in the menu bar";
@@ -255,13 +253,14 @@ function renderScreens(eff, live) {
   ].filter(Boolean).join(" · ");
   setChecked($("mon-on"), monitorOn(enabled, view), !live);
 
-  const box = $("mon-views");
+  const box = $("mon-view-tiles");
   if (!box.querySelector("input")) {
     for (const c of VIEW_CHOICES) {
       const label = document.createElement("label");
-      label.innerHTML = `<input type="radio" name="mon-view"><span></span>`;
+      label.innerHTML = `<input type="radio" name="mon-view"><span class="tile"><em></em></span>`;
       label.querySelector("input").value = c.value;
-      label.querySelector("span").textContent = c.label;
+      label.querySelector("em").textContent = c.label;
+      label.querySelector(".tile").prepend(previewEl(c.value));
       box.append(label);
     }
   }
@@ -312,6 +311,7 @@ new ResizeObserver(() => render()).observe($("diagram"));
 function renderStatus() {
   const p = statusParts(server);
   $("conn-dot").classList.toggle("ok", p.connected);
+  $("conn-dot").classList.toggle("wait", !p.connected);
   $("st-backend").textContent = `Backend ${p.backend}`;
   $("st-source").textContent = p.source;
   $("st-track").textContent = p.track;
@@ -347,20 +347,11 @@ for (const [id, key] of [["glow-border", "glow_border_px"], ["glow-brightness", 
   el.addEventListener("change", () => sendThrottled(key, { [key]: value() }, true));
 }
 
-$("bubbles-header").addEventListener("change", (e) => {
-  if (e.target.name === "bubbles-header") send({ bubbles_header: e.target.value });
-});
-$("bubbles-background").addEventListener("change", (e) => {
-  if (e.target.name === "bubbles-background") send({ bubbles_background: e.target.value });
-});
-for (const [name, key] of [["clock-font", "bubbles_clock_font"], ["song-font", "bubbles_song_font"],
-  ["lyrics-font", "lyrics_font"], ["lyrics-align", "lyrics_align"],
-  ...BACKGROUND_VIEWS.map((v) => [`${v}-background`, `${v}_background`])]) {
+for (const [name, key] of [["lyrics-font", "lyrics_font"], ["lyrics-align", "lyrics_align"]]) {
   $(name).addEventListener("change", (e) => {
     if (e.target.name === name) send({ [key]: e.target.value });
   });
 }
-$("bubbles-place-card").addEventListener("change", (e) => send({ bubbles_place_card: e.target.checked }));
 
 const scale = $("text-scale");
 const scaleValue = () => Math.round(Number(scale.value) * 100) / 100;
@@ -394,7 +385,6 @@ $("glow-preset").addEventListener("change", (e) => {
   if (e.target.name === "glow-preset" && p) send({ ...p });
 });
 $("reduced-motion").addEventListener("change", (e) => send({ reduced_motion: e.target.checked }));
-$("motion-artwork").addEventListener("change", (e) => send({ motion_artwork: e.target.checked }));
 $("startup").addEventListener("change", async (e) => {
   const want = e.target.checked;
   showSaved("saving");
@@ -432,6 +422,97 @@ async function updatesAction(action) {
 $("update-check").addEventListener("click", () => updatesAction("check"));
 $("update-action").addEventListener("click", () => updatesAction("act"));
 
+// -- Customize: one folding group per look, built from VIEW_GROUPS (model.mjs) ----------
+// A choice row's radios are named and id'd after its key (e.g. "album_background"); a switch is
+// the checkbox with that id. Open groups are remembered.
+const OPEN_KEY = "afterglow.settings.openLooks";
+let openLooks = new Set();
+try { openLooks = new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || "[]")); } catch { /* storage unavailable */ }
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+function textCell(tag, row, forId) {
+  const t = el(tag, "text", row.label);
+  if (forId) t.htmlFor = forId;
+  if (row.help) t.append(el("small", "", row.help));
+  return t;
+}
+function buildViewGroups() {
+  const box = $("view-groups");
+  for (const g of VIEW_GROUPS) {
+    const d = el("details", "view");
+    d.dataset.view = g.view;
+    d.open = openLooks.has(g.view);
+    const sum = el("summary");
+    const name = el("span", "view-name");
+    name.append(el("b", "", g.label), el("small", "view-sum"));
+    sum.append(previewEl(g.view), name, el("span", "on-screens"), el("span", "chev"));
+    const body = el("div", "group");
+    for (const row of g.rows) {
+      if (row.type === "switch") {
+        const lab = el("label", "setting");
+        const input = el("input");
+        Object.assign(input, { type: "checkbox", id: row.key });
+        input.setAttribute("role", "switch");
+        input.addEventListener("change", () => send({ [row.key]: input.checked }));
+        const ctl = el("span", "control end");
+        ctl.append(input);
+        lab.append(textCell("span", row), ctl);
+        body.append(lab);
+      } else {
+        const fs = el("fieldset", "setting");
+        fs.id = row.key;
+        const chips = el("div", row.font ? "control chips fonts" : "control chips");
+        for (const [value, label] of row.options) {
+          const lab = el("label");
+          const input = el("input");
+          Object.assign(input, { type: "radio", name: row.key, value });
+          lab.append(input, el("span", "", label));
+          chips.append(lab);
+        }
+        fs.addEventListener("change", (e) => {
+          if (e.target.name === row.key) send({ [row.key]: e.target.value });
+        });
+        fs.append(textCell("legend", row), chips);
+        body.append(fs);
+      }
+    }
+    d.addEventListener("toggle", () => {
+      if (d.open) openLooks.add(g.view);
+      else openLooks.delete(g.view);
+      try { localStorage.setItem(OPEN_KEY, JSON.stringify([...openLooks])); } catch { /* storage unavailable */ }
+    });
+    d.append(sum, body);
+    box.append(d);
+  }
+}
+buildViewGroups();
+
+function renderViewGroups(eff, live) {
+  const mons = server.monitors ? server.monitors.monitors : [];
+  for (const g of VIEW_GROUPS) {
+    const d = document.querySelector(`details.view[data-view="${g.view}"]`);
+    d.querySelector(".view-sum").textContent = groupSummary(g, eff);
+    const on = live ? screensShowing(g.view, mons, eff) : [];
+    const tag = d.querySelector(".on-screens");
+    tag.textContent = onScreensLabel(on);
+    tag.hidden = !on.length;
+    for (const row of g.rows) {
+      if (row.type === "switch") setChecked($(row.key), eff[row.key] == null ? DEFAULTS[row.key] === true : eff[row.key] === true, !live);
+      else {
+        for (const r of document.querySelectorAll(`input[name="${row.key}"]`)) {
+          r.checked = r.value === eff[row.key];
+          r.disabled = !live;
+        }
+      }
+    }
+  }
+}
+
 // -- side menu: one page at a time (the last one shown is remembered) ----------------
 const PAGE_KEY = "afterglow.settings.page";
 function showPage(name) {
@@ -449,5 +530,6 @@ function showPage(name) {
 for (const b of document.querySelectorAll(".sidenav button")) b.addEventListener("click", () => showPage(b.dataset.page));
 let firstPage = "screens";
 try { firstPage = localStorage.getItem(PAGE_KEY) || firstPage; } catch { /* storage unavailable */ }
+if (firstPage === "lyrics" || firstPage === "look") firstPage = "customize"; // the pages before Customize
 showPage(firstPage);
 bridge.ready();

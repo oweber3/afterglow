@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('afterglowHome', {
   },
   // 'toggleFullScreen' | 'openSettings' | 'quit' | 'setView' ({number, view})
   // | 'finishSetup' ({fullScreen}) | 'runSetup' | 'update' (the update note's button)
+  // | 'control' ({command, ms?})
   action(action, arg) {
     ipcRenderer.send('home:action', { action: String(action), arg: arg === undefined ? null : arg });
   },
