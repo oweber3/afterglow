@@ -66,9 +66,10 @@ ART_STALE_RETRY_S = 0.05
 # add the thumbnail a moment after the title; a reader can lower it with an
 # `art_fallback_wait_ms` attribute (the Mac reader: Music's "no artwork" lasts).
 ART_FALLBACK_WAIT_MS = 2000
-# After an online lookup found nothing, the song's cover is looked up again only
-# after this long (and so logged once per lookup, not on every art check). Not
-# less than coverlookup's MISS_TTL_S and ERROR_TTL_S, so each ask is a real lookup.
+# After an online lookup found nothing, that song (track id and length) is
+# looked up again only after this long, also when it comes back meanwhile (and
+# so logged once per lookup, not on every art check or revisit). Not less than
+# coverlookup's MISS_TTL_S and ERROR_TTL_S, so each ask is a real lookup.
 ART_ONLINE_RETRY_MS = 120_000
 
 # A report that disagrees with recent reports by more than this means the
@@ -178,7 +179,10 @@ class Engine:
         self._art_source: str | None = None
         self._player_art_hash: str | None = None  # the current track's cover from the player
         self._art_none_logged = False  # "the player has no cover" logged for this track
-        self._cover_retry_ms = 0  # no online lookup for the current track before this (wall ms)
+        # Lookup key (track id|duration) -> time.monotonic() before which it isn't
+        # looked up again (it found nothing); survives track changes, like the
+        # finder's own memory of the miss.
+        self._cover_retry: dict[str, float] = {}
         self._track_announced = False  # the current track's `track` message is out
         self._track_started_ms = 0
         self._next_art_check_ms = 0
@@ -794,6 +798,11 @@ class Engine:
                 self._start_motion()
             return
         self._cancel_motion()
+        if self._cover_task is not None:
+            # It may be asking the catalog through motion artwork's token: stop
+            # it; the next art check looks the cover up without the catalog.
+            self._cover_task.cancel()
+            self._cover_task = None
         if self.track is not None and self.track.motion:
             self.track.motion = None
             task = asyncio.get_running_loop().create_task(self._broadcast(P.track_msg(self.track), None))
@@ -808,8 +817,7 @@ class Engine:
     def _shift_deadlines(self, jump: int) -> None:
         """The PC's clock jumped: keep the poll loop's own timers (all on the
         wall clock) running as if it hadn't."""
-        for name in ("_track_started_ms", "_next_art_check_ms", "_cover_retry_ms",
-                     "_last_playback_sent_ms", "_duration_hold_until", "_fast_poll_until",
+        for name in ("_track_started_ms", "_next_art_check_ms", "_last_playback_sent_ms", "_duration_hold_until", "_fast_poll_until",
                      "_last_status_sent_ms"):
             setattr(self, name, getattr(self, name) + jump)
         if self._nothing_since is not None:
@@ -906,7 +914,6 @@ class Engine:
         self._art_source = None
         self._player_art_hash = None
         self._art_none_logged = False
-        self._cover_retry_ms = 0
 
     async def _art_job(self, snap: MediaSnapshot, tid: str) -> None:
         try:
@@ -984,7 +991,8 @@ class Engine:
         setting is on; None means "can't ask", and the lookup goes on without it."""
         if not self.config.motion_artwork:
             return None
-        return await self._motion().catalog_songs(title, artist, album, duration_ms)
+        songs = await self._motion().catalog_songs(title, artist, album, duration_ms)
+        return songs if self.config.motion_artwork else None  # switched off meanwhile
 
     def _player_gave_no_art(self, tid: str) -> None:
         """The player has no cover for the current track `tid`: log it once,
@@ -1002,8 +1010,9 @@ class Engine:
         wait = getattr(self.reader, "art_fallback_wait_ms", ART_FALLBACK_WAIT_MS)
         if not isinstance(wait, (int, float)):
             wait = ART_FALLBACK_WAIT_MS
-        now = now_ms()
-        if now - self._track_started_ms < wait or now < self._cover_retry_ms:
+        if now_ms() - self._track_started_ms < wait:
+            return
+        if time.monotonic() < self._cover_retry.get(self._cover_key(t), 0.0):
             return
         if self._lyrics_waiting:
             # The reported duration is still the previous song's (held): a lookup
@@ -1011,6 +1020,10 @@ class Engine:
             return
         self._cover_task = asyncio.get_running_loop().create_task(
             self._cover_job(tid, t.title, t.artist, t.album, t.duration_ms))
+
+    @staticmethod
+    def _cover_key(t: P.Track) -> str:
+        return f"{t.id}|{t.duration_ms}"
 
     def _cover_duration_changed(self) -> None:
         """The current track's duration changed: an online cover (or a running
@@ -1021,16 +1034,21 @@ class Engine:
             self._cover_task = None
         if self._art_source == "online":
             self._art_source = None
-        self._cover_retry_ms = 0  # a new lookup key: asked at the next art check
 
     async def _cover_job(self, tid: str, title: str, artist: str, album: str,
                          duration_ms: int | None) -> None:
         try:
-            data = await self._fetch_cover(f"{tid}|{duration_ms}", title, artist, album, duration_ms)
+            key = f"{tid}|{duration_ms}"
+            data = await self._fetch_cover(key, title, artist, album, duration_ms)
+            if not data:
+                # The finder remembers the miss whether or not the song is still
+                # on, so the retry time is kept for this song either way.
+                now = time.monotonic()
+                self._cover_retry = {k: t for k, t in self._cover_retry.items() if t > now}
+                self._cover_retry[key] = now + ART_ONLINE_RETRY_MS / 1000
             if not self._online_cover_wanted(tid):
                 return
             if not data:
-                self._cover_retry_ms = now_ms() + ART_ONLINE_RETRY_MS
                 log.info("album art: no cover online either for %s — %s (asked again later)", title, artist)
                 return
             digest = hashlib.sha1(data).hexdigest()[:12]

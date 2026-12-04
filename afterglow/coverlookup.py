@@ -16,7 +16,9 @@ their single (a different length, so rejected) is found. When the search has
 no acceptable match and a `catalog` is given (the engine passes the motion
 artwork module's Apple Music catalog search, motion_art.MotionFinder.
 catalog_songs, which uses the web player's public token), the song is looked
-up there with the same matching rules, and its cover taken from the catalog's
+up there with stricter rules (catalog_rank: the same title, the same artist,
+the same length when both are known, and the same album preferred), and its
+cover taken from the catalog's
 artwork URL (or, without one, from itunes.apple.com/lookup?id=<album>). No
 catalog, or it can't answer: a miss, as without it.
 
@@ -42,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 import time
 from collections import OrderedDict
 from typing import Any, Awaitable, Callable
@@ -49,7 +52,8 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from .lyrics import MATCH_THRESHOLD, USER_AGENT, TrackQuery, clean_title, score_candidate
+from .lyrics import (DURATION_TOLERANCE_MS, MATCH_THRESHOLD, USER_AGENT, TrackQuery, _normalize,
+                     _similarity, clean_title, score_candidate)
 
 log = logging.getLogger("afterglow.cover")
 
@@ -74,13 +78,19 @@ class RequestFailed(Exception):
 
 
 def search_host_ok(url: str) -> bool:
-    u = urlparse(url)
-    return u.scheme == "https" and u.hostname == SEARCH_HOST
+    try:
+        u = urlparse(url)
+        return u.scheme == "https" and u.hostname == SEARCH_HOST
+    except ValueError:  # e.g. an unmatched "[" (urlparse takes it for an IPv6 address)
+        return False
 
 
 def image_host_ok(url: str) -> bool:
-    u = urlparse(url)
-    return u.scheme == "https" and (u.hostname or "").endswith(IMAGE_HOST_SUFFIX)
+    try:
+        u = urlparse(url)
+        return u.scheme == "https" and (u.hostname or "").endswith(IMAGE_HOST_SUFFIX)
+    except ValueError:
+        return False
 
 
 def art_url(artwork_url_100: str) -> str | None:
@@ -106,6 +116,59 @@ def catalog_art_url(template: Any) -> str | None:
     if "{" in url or "}" in url or not image_host_ok(url):
         return None
     return url
+
+
+def _same_title(a: str, b: str) -> bool:
+    """Equal once case, punctuation and clean_title's noise ("(feat. X)",
+    "- Remastered 2011", "[Explicit]", "- Single Version") are set aside:
+    those name the same song. "Home" and "Home Again" are not the same."""
+    return bool(_normalize(clean_title(a))) and _normalize(clean_title(a)) == _normalize(clean_title(b))
+
+
+_ARTIST_SPLIT = re.compile(r"\s*(?:,|&|/|;|\+|\band\b|\bwith\b|\bx\b|\bfeat\.?|\bft\.?|\bfeaturing\b)\s*",
+                           re.IGNORECASE)
+
+
+def _same_artist(a: str, b: str) -> bool:
+    """Equal, or the same first-named artist ("A & B" for "A"), once case and
+    punctuation are set aside. "Made-Up" is not "The Made-Up Band"."""
+    na, nb = _normalize(a), _normalize(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    first = lambda s: _normalize(next((p for p in _ARTIST_SPLIT.split(s) if p.strip()), ""))
+    fa, fb = first(a), first(b)
+    return bool(fa) and fa == fb
+
+
+def catalog_rank(song: dict[str, Any], title: str, artist: str, album: str,
+                 duration_ms: int | None) -> int:
+    """How well a catalog song matches, stricter than the search's scoring
+    (the catalog answers loosely, and a near title there is another song):
+    0 rejected; else 3 same album, 2 an album unknown on either side, 1
+    another album (only with both lengths known and equal).
+
+    Always: the same title (_same_title) and artist (_same_artist), and the
+    same length (within DURATION_TOLERANCE_MS) when both are known. A song
+    with no length is taken only from the same album, or when the player
+    gives no album."""
+    dur = song.get("duration_ms")
+    dur = dur if isinstance(dur, int) and not isinstance(dur, bool) and dur > 0 else None
+    if not _same_title(title, str(song.get("name") or "")) or \
+            not _same_artist(artist, str(song.get("artist") or "")):
+        return 0
+    both = bool(duration_ms) and dur is not None
+    if both and abs(dur - duration_ms) > DURATION_TOLERANCE_MS:
+        return 0
+    cand_album = str(song.get("album") or "")
+    if not album.strip() or not cand_album.strip():
+        return 2 if both or not duration_ms or not album.strip() else 0
+    same_album = (_normalize(clean_title(album)) == _normalize(clean_title(cand_album))
+                  or _similarity(clean_title(album), clean_title(cand_album)) >= 0.85)
+    if same_album:
+        return 3
+    return 1 if both else 0
 
 
 def best_match(results: list[Any], title: str, artist: str, album: str,
@@ -276,9 +339,7 @@ class CoverFinder:
     async def _from_catalog(self, title: str, artist: str, album: str,
                             duration_ms: int | None) -> tuple[str | None, dict[str, Any] | None]:
         """(image URL, the song as a search-style result) from the catalog's
-        best match that has a cover, or (None, None)."""
-        import json
-
+        best match (catalog_rank) that has a cover, or (None, None)."""
         assert self._catalog is not None
         try:
             songs = await self._catalog(title, artist, album, duration_ms)
@@ -287,31 +348,44 @@ class CoverFinder:
         except Exception as e:  # the catalog shouldn't raise; never let it break the lookup
             log.info("cover lookup: catalog search failed (%r)", e)
             return None, None
-        for song in songs or []:
-            if not isinstance(song, dict):
+        ranked = []
+        for song in songs if isinstance(songs, list) else []:
+            if isinstance(song, dict):
+                rank = catalog_rank(song, title, artist, album, duration_ms)
+                if rank:
+                    ranked.append((rank, song))
+        ranked.sort(key=lambda r: -r[0])  # stable: the catalog's order within a rank
+        for _, song in ranked:
+            try:
+                url = await self._catalog_song_art(song)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # one odd song never ends the search
+                log.info("cover lookup: a catalog song's cover was unusable (%r)", e)
                 continue
-            # Matched as strictly as a search result, whatever the catalog did:
-            # title and artist, and the length when the catalog gives one.
-            dur = song.get("duration_ms")
-            dur = dur if isinstance(dur, int) and not isinstance(dur, bool) and dur > 0 else None
-            cand = TrackQuery(str(song.get("name") or ""), str(song.get("artist") or ""),
-                              str(song.get("album") or ""), dur)
-            wanted = TrackQuery(title, artist, album, duration_ms if dur else None)
-            if score_candidate(wanted, cand) < MATCH_THRESHOLD:
-                continue
-            found = {"trackName": cand.title, "artistName": cand.artist, "collectionName": cand.album}
-            url = catalog_art_url(song.get("artwork"))
-            album_id = str(song.get("album_id") or "")
-            if url is None and album_id.isdigit():
-                try:
-                    raw = await self._get(LOOKUP_URL, {"id": album_id}, search_host_ok, MAX_SEARCH_BYTES)
-                    results = json.loads(raw).get("results") or []
-                    art100 = next((r.get("artworkUrl100") for r in results
-                                   if isinstance(r, dict) and r.get("artworkUrl100")), None)
-                except (RequestFailed, ValueError, AttributeError) as e:
-                    log.info("cover lookup: catalog album lookup failed (%s)", e)
-                    art100 = None
-                url = art_url(art100) if art100 else None
             if url is not None:
-                return url, found
+                return url, {"trackName": song.get("name"), "artistName": song.get("artist"),
+                             "collectionName": song.get("album")}
         return None, None
+
+    async def _catalog_song_art(self, song: dict[str, Any]) -> str | None:
+        """The image URL for a catalog song: its artwork template, else its
+        album's from itunes.apple.com/lookup; None if neither is usable."""
+        import json
+
+        try:
+            url = catalog_art_url(song.get("artwork"))
+        except ValueError:
+            url = None
+        album_id = str(song.get("album_id") or "")
+        if url is None and album_id.isdigit():
+            try:
+                raw = await self._get(LOOKUP_URL, {"id": album_id}, search_host_ok, MAX_SEARCH_BYTES)
+                results = json.loads(raw).get("results") or []
+                art100 = next((r.get("artworkUrl100") for r in results
+                               if isinstance(r, dict) and r.get("artworkUrl100")), None)
+            except (RequestFailed, ValueError, AttributeError, TypeError) as e:
+                log.info("cover lookup: catalog album lookup failed (%s)", e)
+                art100 = None
+            url = art_url(art100) if isinstance(art100, str) else None
+        return url

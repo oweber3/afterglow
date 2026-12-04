@@ -1540,12 +1540,18 @@ def test_a_failed_lookup_is_tried_again_and_recovers(tmp_path):
         await engine.poll_media()
         await settle()
         assert len(covers.calls) == 1  # not at once: only after ART_ONLINE_RETRY_MS
-        engine._cover_retry_ms -= engine_mod.ART_ONLINE_RETRY_MS  # that long later
+        later(engine)  # ART_ONLINE_RETRY_MS later
         engine._next_art_check_ms = 0
         await engine.poll_media()  # the next art check asks again
         await until(lambda: engine.track.art_url == _art_of(BLUE))
         assert len(covers.calls) == 2
     run(go())
+
+
+def later(engine):
+    """As if ART_ONLINE_RETRY_MS had passed for every remembered miss."""
+    engine._cover_retry = {k: t - engine_mod.ART_ONLINE_RETRY_MS / 1000 - 1
+                           for k, t in engine._cover_retry.items()}
 
 
 def test_no_cover_online_is_logged_once_per_lookup(tmp_path, caplog):
@@ -1565,7 +1571,7 @@ def test_no_cover_online_is_logged_once_per_lookup(tmp_path, caplog):
             await engine.poll_media()
             await settle()
         assert len(covers.calls) == 1
-        engine._cover_retry_ms -= engine_mod.ART_ONLINE_RETRY_MS  # later: asked (and logged) again
+        later(engine)  # asked (and logged) again
         engine._next_art_check_ms = 0
         await engine.poll_media()
         await until(lambda: len(covers.calls) == 2)
@@ -1573,6 +1579,93 @@ def test_no_cover_online_is_logged_once_per_lookup(tmp_path, caplog):
     run(go())
     logged = [r.getMessage() for r in caplog.records]
     assert sum("no cover online either" in m for m in logged) == 2
+
+
+def test_a_revisited_song_neither_relogs_nor_extends_its_retry(tmp_path, caplog):
+    caplog.set_level("INFO", logger="afterglow.engine")
+
+    async def go():
+        covers = FakeCovers({})
+        reader = NoArtReader("First Song")
+        reader.skip("First Song")
+        engine, _ = make_covers(tmp_path, covers, reader)
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 1)
+        await settle()
+        first_key = covers.calls[0].key
+        deadline = engine._cover_retry[first_key]
+        engine.reader.skip("Second Song")
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 2)
+        await settle()
+        engine.reader.skip("First Song")  # back before the retry time: not asked, not logged
+        await engine.poll_media()
+        for _ in range(3):
+            engine._next_art_check_ms = 0
+            await engine.poll_media()
+            await settle()
+        assert len(covers.calls) == 2
+        assert engine._cover_retry[first_key] == deadline  # not pushed back
+        later(engine)
+        engine._next_art_check_ms = 0
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 3)
+        assert covers.calls[2].key == first_key
+        await settle()
+    run(go())
+    logged = [r.getMessage() for r in caplog.records if "no cover online either" in r.getMessage()]
+    assert len(logged) == 3  # First, Second, First again after the retry time
+
+
+def test_a_clock_jump_does_not_move_the_retry_time(tmp_path):
+    async def go():
+        covers = FakeCovers({})
+        engine, _ = make_covers(tmp_path, covers)
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 1)
+        await settle()
+        before = dict(engine._cover_retry)
+        engine._shift_deadlines(-3_600_000)
+        engine._shift_deadlines(+7_200_000)
+        assert engine._cover_retry == before  # time.monotonic(): no wall clock in it
+    run(go())
+
+
+def test_switching_motion_artwork_off_stops_a_running_lookup(tmp_path):
+    """The lookup may be asking the catalog with motion artwork's token: its
+    answer must not land once the setting is off."""
+    async def go():
+        covers = FakeCovers({"Paper Lanterns": _png(BLUE)}, hold=True)
+        engine, sent = make_covers(tmp_path, covers)
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 1)
+        await engine.set_settings({"motion_artwork": False})
+        await settle()
+        assert engine._cover_task is None
+        covers.calls[0].release.set()  # its answer would come now
+        await asyncio.sleep(0.1)
+        assert engine.track.art_url is None
+        covers.hold = False
+        engine._next_art_check_ms = 0
+        await engine.poll_media()  # looked up afresh (without the catalog)
+        await until(lambda: engine.track.art_url == _art_of(BLUE))
+        assert len(covers.calls) == 2
+    run(go())
+
+
+def test_the_catalog_answer_is_dropped_if_motion_artwork_went_off_meanwhile(tmp_path):
+    async def go():
+        engine, _ = make_covers(tmp_path, FakeCovers())
+
+        class SlowCatalog:
+            async def catalog_songs(self, *args):
+                set_motion_setting(engine, False)
+                return [{"name": "Paper Lanterns"}]
+
+        engine._motion_finder = SlowCatalog()
+        set_motion_setting(engine, True)
+        assert await engine._catalog_songs("Paper Lanterns", "Made Up Band", "", 1000) is None
+    run(go())
 
 
 def test_the_online_retry_waits_out_the_lookups_memory():
