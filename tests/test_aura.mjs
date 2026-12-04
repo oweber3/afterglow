@@ -1,0 +1,269 @@
+// The Aura view: options, colours from the art, the colour fields' paths, the lyric stack and the card.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  auraOptions, pickOption, pickSwitch, DRIFT_VALUES, INTENSITY_VALUES, SOFTNESS_VALUES, INTENSITY, SOFTNESS, DRIFT_SPEED,
+} from "../web/views/aura/options.js";
+import {
+  extractColors, fieldColors, tone, baseColor, warmHue, varyRgb, fieldPose, FIELD_COUNT, idleBreath,
+  rgbToHsv, hexToRgb, contrast, FALLBACK,
+} from "../web/views/aura/field.js";
+import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates, LINGER_MS } from "../web/views/aura/stack.js";
+import { songFraction } from "../web/views/aura/card.js";
+
+const root = new URL("../", import.meta.url);
+
+// ---- options ------------------------------------------------------------------------------
+
+test("options: defaults when nothing is set", () => {
+  const o = auraOptions({}, "");
+  assert.equal(o.drift, "medium");
+  assert.equal(o.intensity, "rich");
+  assert.equal(o.softness, "soft");
+  assert.equal(o.card, true);
+  assert.equal(o.pulse, true);
+  assert.equal(o.speed, 1);
+  assert.deepEqual(o.tone, INTENSITY.rich);
+  assert.deepEqual(o.edge, SOFTNESS.soft);
+  assert.deepEqual(auraOptions(null, undefined), o, "no settings at all: the same");
+});
+
+test("options: settings are followed, invalid values ignored, the URL wins", () => {
+  const s = { aura_drift: "slow", aura_intensity: "vivid", aura_softness: "dreamy", aura_card: false, aura_pulse: false };
+  const o = auraOptions(s, "");
+  assert.deepEqual([o.drift, o.intensity, o.softness, o.card, o.pulse], ["slow", "vivid", "dreamy", false, false]);
+  assert.equal(o.speed, DRIFT_SPEED.slow);
+  const bad = auraOptions({ aura_drift: "warp", aura_intensity: 3, aura_card: "no", aura_pulse: 0 }, "");
+  assert.deepEqual([bad.drift, bad.intensity, bad.card, bad.pulse], ["medium", "rich", true, true]);
+  const url = auraOptions(s, "?drift=fast&intensity=soft&softness=defined&card=1&pulse=true");
+  assert.deepEqual([url.drift, url.intensity, url.softness, url.card, url.pulse], ["fast", "soft", "defined", true, true]);
+  assert.equal(auraOptions({}, "?card=0").card, false);
+  assert.equal(auraOptions({}, "?drift=nope").drift, "medium");
+});
+
+test("options: pickOption and pickSwitch", () => {
+  assert.equal(pickOption(["a", "b"], "b", "a"), "b");
+  assert.equal(pickOption(["a", "b"], null, "b"), "b");
+  assert.equal(pickOption(["a", "b"], "x", "y"), "a");
+  assert.equal(pickSwitch(null, undefined), true);
+  assert.equal(pickSwitch("false", true), false);
+  assert.equal(pickSwitch(null, false), false);
+  for (const values of [DRIFT_VALUES, INTENSITY_VALUES, SOFTNESS_VALUES]) assert.equal(new Set(values).size, 3);
+  assert.ok(DRIFT_SPEED.slow < DRIFT_SPEED.medium && DRIFT_SPEED.medium < DRIFT_SPEED.fast);
+  assert.ok(INTENSITY.soft.value < INTENSITY.rich.value && INTENSITY.rich.value < INTENSITY.vivid.value);
+  assert.ok(SOFTNESS.defined.blur < SOFTNESS.soft.blur && SOFTNESS.soft.blur < SOFTNESS.dreamy.blur);
+});
+
+// ---- colours ------------------------------------------------------------------------------
+
+function pixels(colors) {   // [[r,g,b,count], ...] -> RGBA bytes
+  const out = [];
+  for (const [r, g, b, n] of colors) for (let i = 0; i < n; i++) out.push(r, g, b, 255);
+  return Uint8ClampedArray.from(out);
+}
+
+test("extractColors: the cover's main colours, most prominent first, near-black skipped", () => {
+  const data = pixels([[220, 40, 40, 300], [30, 60, 200, 120], [0, 0, 0, 500], [10, 200, 90, 40]]);
+  const c = extractColors(data, 5);
+  assert.equal(c.length, 3);
+  assert.equal(c[0], "#dc2828");
+  assert.equal(c[1], "#1e3cc8");
+  assert.equal(c[2], "#0ac85a");
+  assert.deepEqual(extractColors(pixels([[0, 0, 0, 50]])), [], "all black: nothing");
+  assert.deepEqual(extractColors(new Uint8ClampedArray(0)), []);
+});
+
+test("extractColors: greys count less than colours and transparent pixels not at all", () => {
+  const data = pixels([[200, 200, 200, 400], [200, 120, 30, 200]]);
+  const c = extractColors(data);
+  assert.equal(c[0], "#c8781e", "the orange wins over a larger grey area");
+  const clear = Uint8ClampedArray.from([255, 0, 0, 0, 255, 0, 0, 0]);
+  assert.deepEqual(extractColors(clear), []);
+});
+
+test("fieldColors: art first, palette after, no near-duplicates, 3..max", () => {
+  assert.deepEqual(fieldColors(["#ff0000"], ["#fe0101", "#00ff00", "#0000ff"]), ["#ff0000", "#00ff00", "#0000ff"]);
+  assert.equal(fieldColors(["#111111", "#222222", "#333333", "#444444", "#555555", "#666666"].map((c, i) => c.replace(/.$/, String(i))), [], 3).length <= 3, true);
+  const one = fieldColors(["#8a4fff"], []);
+  assert.equal(one.length, 3, "a one-colour cover gets a gentle spread");
+  assert.equal(one[0], "#8a4fff");
+  assert.notEqual(one[1], one[2]);
+  assert.deepEqual(fieldColors([], []), FALLBACK);
+  assert.deepEqual(fieldColors(null, ["bad", 5, "#ABCDEF"]).slice(0, 1), ["#abcdef"]);
+});
+
+test("warmHue: yellows are pulled toward orange, other hues untouched", () => {
+  assert.equal(warmHue(20), 20);
+  assert.equal(warmHue(200), 200);
+  assert.equal(warmHue(35), 35);
+  assert.ok(warmHue(60) < 45);
+  assert.ok(warmHue(84) < 50);
+  assert.equal(warmHue(-340), 20);
+});
+
+test("tone: never brighter than the intensity's ceiling, never grey", () => {
+  for (const [name, t] of Object.entries(INTENSITY)) {
+    for (const hex of ["#ffffff", "#ffe0a3", "#8a4fff", "#2ec4b6", "#101010", "#ff0000"]) {
+      const [, s, v] = rgbToHsv(tone(hex, t));
+      assert.ok(v <= t.value + 0.01, `${name} ${hex}: v ${v}`);
+      assert.ok(v >= t.value * 0.7, `${name} ${hex}: lifted to a glow`);
+      assert.ok(s >= 0.3, `${name} ${hex}: s ${s}`);
+    }
+  }
+  const [, , vb] = rgbToHsv(baseColor("#ff9f1c"));
+  assert.ok(vb < 0.08, "the base is nearly black");
+});
+
+test("readability: white words stay readable over the brightest field (with the centre shade)", () => {
+  // The scrim lays at least 30% black (--ag-black-30) under the lyrics.
+  const SHADE = 0.7;
+  for (const [name, t] of Object.entries(INTENSITY)) {
+    for (const hex of ["#ffe0a3", "#ff9f1c", "#2ec4b6", "#4ade80", "#f4d35e", "#ffffff", "#22d3ee"]) {
+      for (const lift of [1, 0.85]) {
+        const rgb = varyRgb(tone(hex, t), 0, lift).map((c) => c * SHADE);
+        const c = contrast([255, 255, 255], rgb);
+        assert.ok(c >= 3, `${name} ${hex}: contrast ${c.toFixed(2)} (large text needs 3)`);
+      }
+    }
+  }
+});
+
+test("varyRgb: a field's shade never passes the colour's own brightness", () => {
+  const rgb = hexToRgb("#a05020");
+  const [, , v] = rgbToHsv(rgb);
+  for (let i = 0; i < FIELD_COUNT; i++) {
+    const p = fieldPose(i, 0);
+    assert.ok(p.lift <= 1, `field ${i}: lift ${p.lift}`);
+    const [, , v2] = rgbToHsv(varyRgb(rgb, p.hue, p.lift));
+    assert.ok(v2 <= v + 0.01);
+  }
+});
+
+// ---- the fields' paths --------------------------------------------------------------------
+
+test("fieldPose: slow, smooth and mostly on screen", () => {
+  for (let i = 0; i < FIELD_COUNT; i++) {
+    let prev = fieldPose(i, 0);
+    for (let t = 0; t < 600; t += 0.5) {
+      const p = fieldPose(i, t);
+      assert.ok(p.x > -0.15 && p.x < 1.15 && p.y > -0.15 && p.y < 1.15, `field ${i} at ${t}`);
+      assert.ok(p.r > 0.15 && p.r < 0.5);
+      // at most ~2.5% of the screen per half second at drift speed 1: a drift, not a dash
+      assert.ok(Math.hypot(p.x - prev.x, p.y - prev.y) < 0.025, `field ${i} jumps at ${t}`);
+      prev = p;
+    }
+  }
+  const a = fieldPose(0, 10), b = fieldPose(0, 70);
+  assert.notDeepEqual(a, b, "it moves");
+});
+
+test("idleBreath: 0..1, about ten seconds a breath", () => {
+  for (let ms = 0; ms < 20000; ms += 250) {
+    const v = idleBreath(ms);
+    assert.ok(v >= 0 && v <= 1);
+  }
+  assert.ok(Math.abs(idleBreath(0) - idleBreath(10000)) < 1e-9);
+});
+
+// ---- the lyric stack ----------------------------------------------------------------------
+
+const LINES = [
+  { start_ms: 0, end_ms: 3000, text: "" },
+  { start_ms: 3000, end_ms: 6000, text: "Lanterns over quiet water" },
+  { start_ms: 6000, end_ms: 9000, text: "Count the ripples one by one" },
+  { start_ms: 9000, end_ms: 14000, text: "" },
+  { start_ms: 14000, end_ms: 17000, text: "Morning finds the paper boats" },
+  { start_ms: 17000, end_ms: 19000, text: "Folded slow" },
+];
+
+test("stackAt: intro, lines, a gap and the end", () => {
+  assert.deepEqual(stackAt(LINES, 500), { current: -1, prev: -1, next: 1, rest: true });
+  assert.deepEqual(stackAt(LINES, -100), { current: -1, prev: -1, next: 1, rest: true });
+  assert.deepEqual(stackAt(LINES, 3500), { current: 1, prev: -1, next: 2, rest: false });
+  assert.deepEqual(stackAt(LINES, 7000), { current: 2, prev: 1, next: 4, rest: false });
+  assert.deepEqual(stackAt(LINES, 10000), { current: -1, prev: 2, next: 4, rest: true });
+  assert.deepEqual(stackAt(LINES, 18000), { current: 5, prev: 4, next: -1, rest: false });
+  assert.deepEqual(stackAt(LINES, 19000 + LINGER_MS - 1).current, 5, "the last line lingers a moment");
+  assert.deepEqual(stackAt(LINES, 19000 + LINGER_MS + 1), { current: -1, prev: 5, next: -1, rest: false });
+  assert.deepEqual(stackAt([], 100), { current: -1, prev: -1, next: -1, rest: false });
+  assert.deepEqual(stackAt(null, 100), { current: -1, prev: -1, next: -1, rest: false });
+});
+
+test("stackAt: a long silence without a gap line ends the line, the next line takes over on time", () => {
+  const lines = [
+    { start_ms: 0, end_ms: 2000, text: "Hold the lantern high" },
+    { start_ms: 12000, end_ms: 14000, text: "Let it burn" },
+  ];
+  assert.equal(stackAt(lines, 2000 + LINGER_MS - 10).current, 0);
+  assert.deepEqual(stackAt(lines, 2000 + LINGER_MS + 10), { current: -1, prev: 0, next: 1, rest: true });
+  assert.equal(stackAt(lines, 12000).current, 1);
+});
+
+test("slotsFor: current in the middle, neighbours around it, one more waiting on each side", () => {
+  const m = slotsFor(LINES, stackAt(LINES, 7000));
+  assert.deepEqual([...m.entries()].sort((a, b) => a[1] - b[1]), [[1, -1], [2, 0], [4, 1], [5, 2]]);
+  const gap = slotsFor(LINES, stackAt(LINES, 10000));
+  assert.deepEqual([...gap.entries()].sort((a, b) => a[1] - b[1]), [[1, -2], [2, -1], [4, 1], [5, 2]]);
+  assert.equal(slotsFor(LINES, { current: -1, prev: -1, next: -1 }).size, 0);
+});
+
+test("slotOffsets: stacked outward from the middle without overlap", () => {
+  const y = slotOffsets({ 0: 200, "-1": 100, 1: 100 }, 20, 100);
+  assert.equal(y[0], 0);
+  assert.equal(y[-1], -(100 + 20 + 100 * SLOT_LOOK[-1].s / 2));
+  assert.equal(y[1], 100 + 20 + 100 * SLOT_LOOK[1].s / 2);
+  assert.ok(y[-2] < y[-1] && y[2] > y[1]);
+  const empty = slotOffsets({}, 20, 100);
+  assert.equal(empty[1], -empty[-1], "an empty middle keeps the neighbours where a one-row line would put them");
+  for (const s of [-2, -1, 0, 1, 2]) assert.ok(SLOT_LOOK[s].o >= 0 && SLOT_LOOK[s].o <= 1);
+  assert.ok(SLOT_LOOK[0].s === 1 && SLOT_LOOK[0].o === 1);
+  assert.ok(SLOT_LOOK[-1].o < SLOT_LOOK[1].o, "the line just sung is fainter than the one coming");
+});
+
+test("approach: eases toward the target, snaps with no time constant", () => {
+  assert.equal(approach(0, 10, 100, 0), 10);
+  const a = approach(0, 10, 100, 100);
+  assert.ok(a > 6 && a < 7);
+  assert.equal(approach(5, 10, 0, 100), 5);
+  assert.equal(approach(5, 10, -50, 100), 5);
+});
+
+test("wordStates: sung, now and soon", () => {
+  const words = [{ start_ms: 0, end_ms: 100 }, { start_ms: 100, end_ms: 200 }, { start_ms: 200, end_ms: 300 }];
+  assert.deepEqual(wordStates(words, 150), ["sung", "now", "soon"]);
+  assert.deepEqual(wordStates(words, -1), ["soon", "soon", "soon"]);
+  assert.deepEqual(wordStates(words, 300), ["sung", "sung", "sung"]);
+});
+
+// ---- the card ----------------------------------------------------------------------------
+
+test("songFraction: 0..1, 0 without a duration", () => {
+  assert.equal(songFraction(30000, 60000), 0.5);
+  assert.equal(songFraction(90000, 60000), 1);
+  assert.equal(songFraction(-5, 60000), 0);
+  assert.equal(songFraction(1000, 0), 0);
+  assert.equal(songFraction(1000, undefined), 0);
+  assert.equal(songFraction(NaN, 1000), 0);
+});
+
+// ---- the page follows the views' shared rules ---------------------------------------------
+
+test("aura.js: demo client, quick panel, frame cap, shared look settings", () => {
+  const src = readFileSync(new URL("web/views/aura/aura.js", root), "utf8");
+  assert.match(src, /import \{ createClient \} from "\.\.\/\.\.\/shared\/demo\.js";/);
+  assert.match(src, /const ag = createClient\(\);/);
+  assert.match(src, /mountQuickPanel\(ag,/);
+  assert.match(src, /viewQuickOptions\("aura"\)/);
+  assert.match(src, /frameGate\(\)/);
+  assert.match(src, /quietCap\(/);
+  for (const f of ["textScale", "lyricsFont", "lyricsAlign", "accentFor", "reduced_motion"]) assert.ok(src.includes(f), f);
+});
+
+test("aura.css: no hard-coded colours where a token exists", () => {
+  const css = readFileSync(new URL("web/views/aura/aura.css", root), "utf8");
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i, "hex colours come from tokens.css");
+  assert.doesNotMatch(css, /rgba?\(/, "rgba colours come from tokens.css");
+  assert.match(css, /var\(--lyrics-font,/);
+  assert.match(css, /var\(--ts\)/);
+});
