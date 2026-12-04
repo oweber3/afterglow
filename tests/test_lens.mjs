@@ -6,7 +6,7 @@ import {
   END_HOLD_MS, ROLL_OVERSHOOT, SHORT_GAP_MS, fitScale, focusedLine, lineRoll, projectWord, rollSpring, stepRoll,
   wheelMetrics, wordAngle, wordPose, wordWindow,
 } from "../web/views/lens/geometry.js";
-import { wordLook, wordStyle } from "../web/views/lens/typography.js";
+import { accentWords, wordLook, wordStyle } from "../web/views/lens/typography.js";
 import {
   DEFAULTS, HIGHLIGHTS, MIN_CONTRAST, SETTING_KEYS, contrastOnBlack, highlightFor, readOptions,
 } from "../web/views/lens/options.js";
@@ -173,7 +173,8 @@ test("lens.css: unsung words are dim and plain; the sung and singing ones share 
   assert.doesNotMatch(rule(".next .word-content"), /--hl|background/, "the word to come is never highlighted");
   assert.match(rule(".now .word-content"), /color: var\(--hl\)/);
   assert.match(rule(".sung .word-content"), /color: var\(--hl\)/);
-  assert.doesNotMatch(css, /\.accented/, "no highlight tile on the words below");
+  // the colour box is only for the few random words (lens_accent_words), never for a look
+  assert.doesNotMatch(css, /\.(next|now|sung)[^{]*\{[^}]*background/, "no highlight tile on the words below");
   assert.doesNotMatch(css, /word-[a-z]+ \{[^}]*transition/, "a word never fades between looks");
 });
 
@@ -188,22 +189,28 @@ test("lens.css: a line without timing wraps inside the screen", () => {
 test("options: defaults, then the settings, then a URL override", () => {
   assert.deepEqual(readOptions(undefined, ""), DEFAULTS);
   assert.deepEqual(readOptions({}, "?highlight=teal&songcard=maybe"), DEFAULTS, "unknown values are ignored");
-  assert.deepEqual(readOptions({ lens_highlight: "white", lens_song_card: false }), { highlight: "white", songCard: false, text: "glow" });
+  assert.deepEqual(readOptions({ lens_highlight: "white", lens_song_card: false }), { highlight: "white", songCard: false, text: "glow", accentWords: true });
   const overridden = readOptions({ lens_highlight: "white", lens_song_card: false }, "?songcard=1&highlight=FF9F1C");
-  assert.deepEqual(overridden, { highlight: "#ff9f1c", songCard: true, text: "glow" });
+  assert.deepEqual(overridden, { highlight: "#ff9f1c", songCard: true, text: "glow", accentWords: true });
   assert.equal(readOptions({ lens_highlight: "#22D3EE" }).highlight, "#22d3ee");
   assert.equal(readOptions({ lens_song_card: "no" }).songCard, true, "only a real false hides the card");
-  assert.deepEqual(Object.values(SETTING_KEYS).sort(), ["lens_highlight", "lens_song_card", "lens_text"]);
+  assert.deepEqual(Object.values(SETTING_KEYS).sort(), ["lens_accent_words", "lens_highlight", "lens_song_card", "lens_text"]);
   assert.deepEqual(HIGHLIGHTS, ["accent", "white"]);
   assert.equal(readOptions({}).text, "glow", "glowing text is the default");
   assert.equal(readOptions({ lens_text: "plain" }).text, "plain");
+  assert.equal(readOptions({}).accentWords, true, "random word highlights are on by default");
+  assert.equal(readOptions({ lens_accent_words: false }).accentWords, false);
+  assert.equal(readOptions({ lens_accent_words: false }, "?lens_accent_words=1").accentWords, true, "the URL wins");
+  assert.equal(readOptions({}, "?lens_accent_words=0").accentWords, false);
+  assert.equal(readOptions({ lens_accent_words: "off" }).accentWords, true, "only a real boolean counts");
+  assert.equal(readOptions({}, "?lens_text=plain").text, "plain");
   assert.equal(readOptions({ lens_text: "plain" }, "?text=glow").text, "glow", "the URL wins");
   assert.equal(readOptions({ lens_text: "neon" }, "?text=bold").text, "glow", "unknown values are ignored");
 });
 
 test("the glass card's options are not Lens options any more", () => {
   const options = readOptions({ lens_tilt: "steep", lens_surface: "clear" });
-  assert.deepEqual(Object.keys(options).sort(), ["highlight", "songCard", "text"]);
+  assert.deepEqual(Object.keys(options).sort(), ["accentWords", "highlight", "songCard", "text"]);
 });
 
 test("highlight colour: the song's colour when it reads well, else lifted toward white", () => {
@@ -281,6 +288,47 @@ test("the view drives the wheel from the spring and keeps reduced motion unsmoot
 });
 
 // ---- the view's files ----------------------------------------------------------------------------
+
+const WORDS = "we go go go now on and on run run run to the top of the hill and we do it all again and again hey hey hey we say yes yes yes".split(" ");
+
+test("accent words: the same ones every time, for the same track, line and words", () => {
+  const first = accentWords("track-1", 3, WORDS);
+  assert.deepEqual(accentWords("track-1", 3, WORDS), first);
+  assert.equal(first.length, WORDS.length);
+  assert.notDeepEqual(accentWords("track-2", 3, WORDS), first, "another track picks other words");
+  assert.notDeepEqual(accentWords("track-1", 4, WORDS), first, "another line picks other words");
+});
+
+test("accent words: never two in a row, never a one-letter word or bare punctuation", () => {
+  const texts = ["I", "a", "--", "...", "!", "ok", "yes", "Ünï", "x", "—"];
+  for (let line = 0; line < 400; line++) {
+    const picked = accentWords("t", line, texts);
+    picked.forEach((on, index) => {
+      if (on) assert.ok(Array.from(texts[index].replace(/[^\p{L}\p{N}]/gu, "")).length >= 2, `${line}:${texts[index]}`);
+      if (on && index > 0) assert.ok(!picked[index - 1], "no neighbours");
+    });
+    const all = accentWords("t", line, WORDS);
+    all.forEach((on, index) => { if (on && index > 0) assert.ok(!all[index - 1]); });
+  }
+});
+
+test("accent words: about one word in five", () => {
+  let boxed = 0;
+  let total = 0;
+  for (let line = 0; line < 600; line++) {
+    for (const on of accentWords("density", line, WORDS)) { total++; if (on) boxed++; }
+  }
+  const share = boxed / total;
+  assert.ok(share > 0.15 && share < 0.25, `share ${share}`);
+  assert.deepEqual(accentWords("t", 0, []), []);
+});
+
+test("accent words: a box behind the text in every mode, with no layout change", () => {
+  const css = lensFile("lens.css");
+  assert.match(css, /\.accented \.word-text \{[^}]*background: var\(--hl\);[^}]*color: var\(--ag-black\);/);
+  assert.doesNotMatch(css, /\.text-plain \.accented/, "plain text keeps the box");
+  assert.match(lensFile("lens.js"), /options\.accentWords/);
+});
 
 test("plain text: the root class turns off every glow, the colours stay", () => {
   const css = lensFile("lens.css");

@@ -21,7 +21,7 @@ import { lineIndexAt, wordTimings } from "../../shared/timing.js";
 import {
   LINE_ROLL_MS, fitScale, focusedLine, lineRoll, projectWord, ROLL_LEAD_MS, rollSpring, stepRoll, wheelMetrics, wordAngle, wordPose, wordWindow,
 } from "./geometry.js";
-import { wordLook, wordStyle } from "./typography.js";
+import { accentWords, wordLook, wordStyle } from "./typography.js";
 import { highlightFor, readOptions } from "./options.js";
 
 const FADE_MS = 140;
@@ -340,6 +340,12 @@ function renderWords(target, words, center, preview, pulse, started) {
       rows.set(index, row);
     }
     attachIcon(row, words[index].text);
+    target.accents ??= target.plain ? [] : accentWords(target.source.track?.id, target.lineIndex, words.map((word) => word.text));
+    const accent = options.accentWords && !!target.accents[index];
+    if (row.accent !== accent) {
+      row.element.classList.toggle("accented", accent);
+      row.accent = accent;
+    }
     const look = wordLook(index, wordIndex, started, target.leaving);
     if (row.look !== look) {
       row.element.classList.replace(row.look, look);
