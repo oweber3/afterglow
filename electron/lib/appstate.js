@@ -96,6 +96,10 @@ const HOTKEYS = Object.freeze([
   { accel: 'Ctrl+Alt+3', action: 'cycle3', label: null },
   { accel: 'Ctrl+Alt+A', action: 'toggleAll', label: 'All monitors on or off' },
   { accel: 'Ctrl+Alt+S', action: 'openSettings', label: 'Open settings' },
+  // Comma and period: [ and ] are typed with AltGr (= Ctrl+Alt) on many layouts,
+  // and Ctrl+Alt+arrows rotate the screen on some graphics drivers.
+  { accel: 'Ctrl+Alt+,', action: 'lyricsEarlier', label: 'This song: lyrics a bit earlier' },
+  { accel: 'Ctrl+Alt+.', action: 'lyricsLater', label: 'This song: lyrics a bit later' },
   { accel: 'Ctrl+Alt+Q', action: 'quit', label: 'Quit Afterglow' },
 ]);
 

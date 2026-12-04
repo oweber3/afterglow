@@ -106,9 +106,9 @@ test('global timing shortcuts register alongside existing shortcuts and call the
       } },
     },
   );
-  assert.equal(registered.size, appstate.HOTKEYS.length + 2);
-  registered.get('Ctrl+Alt+[')();
-  registered.get('Ctrl+Alt+]')();
+  assert.equal(registered.size, appstate.HOTKEYS.length);
+  registered.get('Ctrl+Alt+,')();
+  registered.get('Ctrl+Alt+.')();
   assert.deepEqual(nudges, ['earlier', 'later']);
   assert.match(main, /globalShortcut\.unregisterAll\(\)/);
 });

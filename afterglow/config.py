@@ -176,7 +176,9 @@ def _song_offset(value: Any) -> int | None:
 
 
 def merge_song_offsets(current: dict[str, int], patch: dict[str, int | None]) -> dict[str, int]:
-    offsets = {key: ms for key, ms in {**current, **patch}.items() if ms}
+    # Touched songs move to the end, so the cap drops the least recently nudged.
+    merged = {k: v for k, v in current.items() if k not in patch} | patch
+    offsets = {key: ms for key, ms in merged.items() if ms}
     return dict(list(offsets.items())[-MAX_SONG_OFFSETS:])
 
 
