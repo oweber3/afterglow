@@ -16,7 +16,7 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 - **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
 - **Out of the way.** It lives in the tray or menu bar, can start with your computer, and updates itself.
 
-Lyrics come from the community databases AMLL TTML DB and LRCLIB, so not every song has them (the Album view works for every song). Afterglow keeps a song's translated or romanised lyrics when the source has them, but doesn't show them on screen yet.
+Lyrics come from the community databases AMLL TTML DB and LRCLIB, so not every song has them (the Album view works for every song).
 
 ## Requirements
 
