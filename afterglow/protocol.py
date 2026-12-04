@@ -23,6 +23,16 @@ CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat"
 REPEAT_MODES = ("none", "track", "list")
 GLOW_STYLES = ("orbit", "pulse", "drift")
 AUDIO_STATES = ("on", "off", "unavailable")
+LIGHTS_ACTIONS = ("discover", "pair", "cancel", "forget", "identify")
+LIGHTS_DEFAULTS: dict[str, Any] = {
+    "lights_enabled": False,
+    "lights_source": "album",
+    "lights_color": "#ff8a3d",
+    "lights_brightness": 0.7,
+    "lights_speed": "medium",
+    "lights_dim_on_pause": True,
+    "lights_targets": [],
+}
 
 
 @dataclass
@@ -202,6 +212,20 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         glass_background=glass_background,
         **{key: view_options.get(key, default) for key, default in VIEW_OPTION_DEFAULTS.items()},
     )
+
+
+def lights_settings_fields(settings: dict[str, Any]) -> dict[str, Any]:
+    """The public settings extension. Never copy provider-owned configuration."""
+    fields = {key: settings.get(key, default) for key, default in LIGHTS_DEFAULTS.items()}
+    fields["lights_targets"] = list(fields["lights_targets"])
+    return fields
+
+
+def lights_msg(state: str, *, provider: str = "hue", bridges: list[dict[str, Any]] | None = None,
+               bridge: dict[str, str] | None = None, targets: list[dict[str, Any]] | None = None,
+               error: str | None = None) -> dict[str, Any]:
+    return _msg("lights", provider=provider, state=state, bridges=bridges or [], bridge=bridge,
+                targets=(targets or []) if state == "connected" else [], error=error)
 
 
 _OMIT: Any = object()  # status_msg: an added field that was not passed is left out
