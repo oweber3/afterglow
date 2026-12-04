@@ -607,6 +607,100 @@ test("confirmsSeek: only a report near the newest target counts", () => {
   assert.equal(confirmsSeek(playing, { position_ms: 130000 }, 6000), true, "no sample time: now");
 });
 
+test("confirmsSeek: a report nearer to an older unreported seek is that seek's", () => {
+  // Codex's case: a drag to 0:01, then a seek to 0:00; the drag's late report (1000) is within the
+  // tolerance of 0 but is the drag's
+  const drag = { ms: 1000, at: 1000, playing: false };
+  const key = { ms: 0, at: 1100, playing: false };
+  assert.equal(confirmsSeek(key, { position_ms: 1000 }, 1200, 1500, [drag]), false);
+  assert.equal(confirmsSeek(key, { position_ms: 0 }, 1200, 1500, [drag]), true);
+  assert.equal(confirmsSeek(key, { position_ms: 400 }, 1200, 1500, [drag]), true, "nearer to the newest");
+  // near the start with no older seek: confirmed as usual
+  assert.equal(confirmsSeek(key, { position_ms: 300 }, 1200), true);
+  // the same target asked for twice (clamped at the end): either report confirms it
+  assert.equal(confirmsSeek({ ms: 200000, at: 5, playing: false }, { position_ms: 200000 }, 10, 1500, [{ ms: 200000, at: 1, playing: false }]), true);
+});
+
+test("a drag's late report near a newer seek to the start does not clear it", () => {
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const ctl = { play_pause: true, seek: true };
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 200000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: ctl });
+  s.ag.setLivePos(50000);
+  const hit = findByClass(s.doc.body.children[0], "ag-cb-hit");
+  hit.setRect({ left: 0, width: 200, top: 0, height: 10 });
+  hit.dispatchEvent({ type: "pointerdown", pointerId: 1, button: 0, clientX: 1, preventDefault() {} });
+  hit.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: 1 });
+  assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 1000 });
+  assert.equal(barApi.seek(barApi.positionMs() - 5000), true, "Left: to the start");
+  assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 0 });
+  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", position_ms: 1000, controls: ctl });
+  assert.equal(barApi.positionMs(), 0, "still the seek to the start");
+  assert.equal(barApi.seek(barApi.positionMs() + 5000), true);
+  assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 5000 }, "Right counts from 0:00, not 0:01");
+  // the reports of 0:00 and then 0:05 arrive: the last one clears it
+  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", position_ms: 0, controls: ctl });
+  assert.equal(barApi.positionMs(), 5000);
+  s.ag.setLivePos(5000);
+  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", position_ms: 5000, controls: ctl });
+  s.ag.setLivePos(5200);
+  assert.equal(barApi.positionMs(), 5200, "the live position again");
+  barApi.destroy();
+});
+
+test("paused: the thumb moves when the track is resized", () => {
+  const s = setupEnv();
+  let roCallback = null;
+  s.win.ResizeObserver = class { constructor(fn) { roCallback = fn; } observe() {} disconnect() {} };
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  const ctl = { play_pause: true, seek: true };
+  s.ag.setLivePos(60000);
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 120000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: ctl });
+  const track = findByClass(root, "ag-cb-track");
+  const thumb = findByClass(root, "ag-cb-thumb");
+  track.setRect({ left: 0, width: 200, top: 0, height: 10 });
+  roCallback([{ target: track }]);
+  assert.equal(thumb.style.transform, "translate3d(100.0px,0,0)");
+  track.setRect({ left: 0, width: 100, top: 0, height: 10 });
+  roCallback([{ target: track }]);
+  assert.equal(s.rafCallbacks.size, 0, "still no loop");
+  assert.equal(thumb.style.transform, "translate3d(50.0px,0,0)");
+  barApi.destroy();
+});
+
+test("paused: a seek the player never reports leaves the bar when it runs out", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 100000 });
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  const ctl = { play_pause: true, seek: true };
+  s.ag.setLivePos(30000);
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 120000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: ctl });
+  const elapsed = findByClass(root, "ag-cb-elapsed");
+  assert.equal(elapsed.textContent, "0:30");
+  assert.equal(barApi.seek(90000), true);
+  assert.equal(elapsed.textContent, "1:30");
+  t.mock.timers.tick(1000);
+  assert.equal(elapsed.textContent, "1:30", "held a while");
+  // replaced by a newer seek: its own full hold
+  assert.equal(barApi.seek(100000), true);
+  t.mock.timers.tick(1000);
+  assert.equal(elapsed.textContent, "1:40");
+  t.mock.timers.tick(700);
+  assert.equal(s.rafCallbacks.size, 0, "no loop needed for it");
+  assert.equal(elapsed.textContent, "0:30", "back to the live position, unreported");
+  // a reported seek cancels its timer
+  assert.equal(barApi.seek(60000), true);
+  s.ag.setLivePos(60000);
+  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", position_ms: 60000, controls: ctl });
+  barApi.destroy();
+  t.mock.timers.tick(5000);
+});
+
 test("a player that can seek but reports no duration still takes key and lyric-line seeks", () => {
   const s = setupEnv();
   const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
