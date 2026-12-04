@@ -2,7 +2,7 @@
 // in-page anchors exist, and images have alt text.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { join, dirname, resolve, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -170,4 +170,21 @@ test("the keyboard shortcut list has the floating lyrics keys", () => {
   const keys = /<dl class="keys">([\s\S]*?)<\/dl>/.exec(index);
   assert.ok(keys, "shortcut list");
   for (const k of ["F", "A", "L", "T", "S", "Q"]) assert.match(keys[1], new RegExp(`<kbd>Alt</kbd> <kbd>${k}</kbd>`), k);
+});
+
+test("every 'With your music' tab has its clip in both formats and a still, each small enough for the web", () => {
+  const tabs = [...index.matchAll(/<button type="button" class="reel-tab"[\s\S]*?>/g)].map((m) => m[0]);
+  assert.ok(tabs.length >= 2, `${tabs.length} tabs`);
+  assert.equal(tabs.filter((t) => /aria-selected="true"/.test(t)).length, 1, "exactly one tab selected");
+  for (const t of tabs) {
+    const clip = (t.match(/\sdata-clip="([a-z0-9-]+)"/) || [])[1];
+    assert.ok(clip, t);
+    assert.match(t, /\sdata-alt="[^"]{10,}"/, t);
+    assert.match(t, /\sdata-color="#[0-9a-f]{6}"/i, t);
+    for (const [ext, max] of [["mp4", 2.5e6], ["webm", 2.5e6], ["webp", 2e5]]) {
+      const f = join(root, "video", "real", `${clip}.${ext}`);
+      assert.ok(existsSync(f), f);
+      assert.ok(statSync(f).size <= max, `${clip}.${ext} is ${statSync(f).size} bytes`);
+    }
+  }
 });
