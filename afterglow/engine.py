@@ -970,7 +970,7 @@ def _to_lyrics(tid: str, result: Any) -> P.Lyrics:
 
 
 def _to_line(ln: dict[str, Any]) -> P.LyricLine:
-    """One fetcher line; `words`, `sung_end_ms`, `translation`, `roman` are passed through when present."""
+    """One fetcher line; `words`, `sung_end_ms`, `translation`, `roman`, `singer`, `bg` are passed through when present."""
     words = None
     if ln.get("words"):
         words = [
@@ -993,4 +993,32 @@ def _to_line(ln: dict[str, Any]) -> P.LyricLine:
         sung_end_ms=None if sung is None else int(sung),
         translation=str(tr) if isinstance(tr, str) and tr else None,
         roman=str(ro) if isinstance(ro, str) and ro else None,
+        singer=_singer(ln.get("singer")),
+        bg=_bg(ln.get("bg")),
     )
+
+
+def _singer(value: Any) -> int | None:
+    """0 (group), 1 or 2; anything else is dropped."""
+    return value if type(value) is int and value in (0, 1, 2) else None
+
+
+def _bg(value: Any) -> dict[str, Any] | None:
+    """Backing vocals `{text, start_ms, end_ms, words?}`; malformed data is dropped."""
+    if not isinstance(value, dict) or not isinstance(value.get("text"), str) or not value["text"]:
+        return None
+    try:
+        bg: dict[str, Any] = {
+            "text": value["text"],
+            "start_ms": int(value["start_ms"]),
+            "end_ms": int(value["end_ms"]),
+        }
+        words = value.get("words")
+        if words:
+            bg["words"] = [
+                {"text": str(w["text"]), "start_ms": int(w["start_ms"]), "end_ms": int(w["end_ms"])}
+                for w in words
+            ]
+    except (KeyError, TypeError, ValueError):
+        return None
+    return bg
