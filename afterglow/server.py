@@ -21,13 +21,15 @@ from . import platform as _platform
 from .audiofeed import FEED, AppAudioFeed
 from .platform.base import AudioUnavailable  # noqa: F401  (raised here and by afterglow.audio)
 from .engine import Engine
-from .protocol import audio_capture_msg
+from .lights.controller import LightsController
+from .lights.model import Connector
+from .protocol import audio_capture_msg, lights_settings_fields
 
 log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 ART_NAME = re.compile(r"^[0-9a-f]{12}\.jpg$")
-TOPICS = {"debug"}
+TOPICS = {"debug", "lights"}
 
 AudioStreamFactory = Callable[[], AsyncIterator[dict[str, Any]]]
 # Loading the audio module (numpy, OpenBLAS) normally takes well under a second.
@@ -135,6 +137,8 @@ class Hub:
         self._busy: set[WebSocket] = set()  # clients with a stream frame still being sent
         self._pending: set[asyncio.Task[None]] = set()
         self._listeners: list[Callable[[], None]] = []
+        self.lights: LightsController | None = None
+        self._last_lights_settings: dict[str, Any] | None = None
 
     def on_clients_changed(self, listener: Callable[[], None]) -> None:
         self._listeners.append(listener)
@@ -155,7 +159,32 @@ class Hub:
             self._busy.discard(ws)
             self._notify()
 
+    def wire_message(self, msg: dict[str, Any]) -> dict[str, Any]:
+        if self.lights is not None and msg["type"] == "settings":
+            return msg | lights_settings_fields(self.lights.config.data)
+        return msg
+
+    def config_changed(self, settings_message: Callable[[], dict[str, Any]]) -> None:
+        if self.lights is None:
+            return
+        self.lights.settings_changed()
+        if lights_settings_fields(self.lights.config.data) != self._last_lights_settings:
+            # The engine broadcasts regular settings changes itself. Check
+            # again after it has had a chance to send that message. A file
+            # edit that changes only lights settings still needs a broadcast.
+            async def send_if_needed() -> None:
+                assert self.lights is not None
+                if lights_settings_fields(self.lights.config.data) != self._last_lights_settings:
+                    await self.broadcast(settings_message())
+
+            task = asyncio.create_task(send_if_needed())
+            self._pending.add(task)
+            task.add_done_callback(self._pending.discard)
+
     async def broadcast(self, msg: dict[str, Any], topic: str | None = None) -> None:
+        if self.lights is not None and msg["type"] == "settings":
+            self._last_lights_settings = lights_settings_fields(self.lights.config.data)
+        msg = self.wire_message(msg)
         if not self.clients:
             return
         text = _dumps(msg)
@@ -282,7 +311,8 @@ def _accepts_active(factory: Any) -> bool:
 def create_app(engine: Engine, hub: Hub, host: str, port: int,
                audio_stream_factory: AudioStreamFactory | None = None,
                audio_feed: AppAudioFeed | None = None,
-               audio_from_app: bool | None = None) -> FastAPI:
+               audio_from_app: bool | None = None,
+               lights_connector: Connector | None = None) -> FastAPI:
     """`audio_feed`: where `/audio-in` samples go (default: the process-wide
     afterglow.audiofeed.FEED, which the macOS audio source reads).
     `audio_from_app`: whether this platform's audio comes from that feed
@@ -305,11 +335,20 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
         return "on"
 
     engine.audio_state = audio_state
+    lights = LightsController(engine.config, engine.art_dir.parent,
+                              lambda msg: hub.broadcast(msg, "lights"), lights_connector)
+    hub.lights = lights
+    engine.lights_playback = lights.set_playback
+    engine.add_config_listener(lambda: hub.config_changed(engine._settings_msg))
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
-        await pump.stop()
+        lights.start()
+        try:
+            yield
+        finally:
+            await lights.stop()
+            await pump.stop()
 
     app = FastAPI(title="Afterglow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.audio = pump
@@ -360,13 +399,14 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
             return
         await ws.accept()
         try:
-            snap = engine.snapshot()
+            snap = [hub.wire_message(msg) for msg in engine.snapshot()]
             for msg in snap:
                 await ws.send_text(_dumps(msg))
             hub.add(ws)
             # Anything that changed while the snapshot was being sent was
             # broadcast before this client joined: send the current state.
             for i, msg in enumerate(engine.snapshot()):
+                msg = hub.wire_message(msg)
                 # [2] is playback: always sent fresh (its timestamp differs anyway).
                 if i == 2 or msg != snap[i]:
                     await ws.send_text(_dumps(msg))
@@ -470,7 +510,7 @@ async def handle_client_message(engine: Engine, hub: Hub, ws: WebSocket, raw: st
     if kind == "control":
         # Runs in the background: this client's next message isn't held up
         # by a slow player, and the polling loop never waits on it.
-        engine.request_control(msg.get("action"), msg.get("position_ms"))
+        engine.request_control(msg.get("action"), msg.get("position_ms"), level=msg.get("level"))
     elif kind == "set_settings":
         await engine.set_settings(msg.get("settings"))
     elif kind == "set_offset":
@@ -482,4 +522,10 @@ async def handle_client_message(engine: Engine, hub: Hub, ws: WebSocket, raw: st
     elif kind == "subscribe":
         topics = msg.get("topics")
         if isinstance(topics, list) and ws in hub.clients:
-            hub.clients[ws] = {t for t in topics if t in TOPICS}
+            previous = hub.clients[ws]
+            current = {t for t in topics if isinstance(t, str) and t in TOPICS}
+            hub.clients[ws] = current
+            if "lights" in current - previous and hub.lights is not None:
+                await ws.send_text(_dumps(hub.lights.message))
+    elif kind == "lights_action" and hub.lights is not None:
+        hub.lights.request(msg)

@@ -1,22 +1,23 @@
-// What's new in the home window (home/renderer/whatsnew.mjs): commit text is drawn
-// as plain text only (a stand-in document that refuses innerHTML), the newest
-// version in full and older ones folded.
+// What's new in the home window (home/renderer/whatsnew.mjs): a short list per
+// version drawn as plain text only (a stand-in document that refuses innerHTML),
+// "and N more", the release-page link for released versions, the newest open.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { renderWhatsNew, formatDate, whatsNewLead, changeCount, SECTIONS } from "../home/renderer/whatsnew.mjs";
+import { renderWhatsNew, formatDate, whatsNewLead, moreLine, hasReleasePage } from "../home/renderer/whatsnew.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-// A tiny DOM: elements with tag, className, textContent, children. Setting
+// A tiny DOM: elements with tag, className, textContent, dataset, children. Setting
 // innerHTML / outerHTML or calling insertAdjacentHTML fails the test.
 class FakeEl {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
     this.className = "";
+    this.dataset = {};
     this.children = [];
     this._text = "";
   }
@@ -43,69 +44,87 @@ const doc = { createElement: (tag) => new FakeEl(tag) };
 
 const NASTY = '<img src=x onerror="alert(1)"> & <script>bad()</script>';
 const VERSIONS = [
-  { version: "0.5.0", date: "2026-12-04", new: ["Glass view", NASTY], fixed: ["Lyrics stay in time"], faster: [] },
-  { version: "0.4.0", date: "2026-12-03", new: ["Aura view"], fixed: [], faster: ["Settings opens faster"] },
-  { version: "0.3.1", date: "bad", new: [], fixed: ["One fix"], faster: [] },
+  { version: "0.5.0", date: "2026-12-04", highlights: ["New Glass view", NASTY, "Floating lyrics"], more: 30 },
+  { version: "0.4.0", date: "2026-12-03", highlights: ["A fresh first-time setup"], more: 1 },
+  { version: "0.3.1", date: "bad", highlights: ["One fix"], more: 0 },
+  { version: "0.3.2-dev.4", date: "2026-12-05", highlights: ["Dev build"], more: 2 },
 ];
 
-test("drawn as text only: markup in a note stays visible text", () => {
+test("drawn as text only: markup in a line stays visible text", () => {
   const box = new FakeEl("div");
   renderWhatsNew(box, VERSIONS, doc);
   const items = box.all("li").map((li) => li.textContent);
-  assert.ok(items.includes(NASTY), "the note's text, untouched");
+  assert.ok(items.includes(NASTY), "the line's text, untouched");
   assert.equal(box.all("img").length, 0);
   assert.equal(box.all("script").length, 0);
 });
 
-test("newest version in full, older ones folded with a count", () => {
+test("one short list per version, then 'and N more', and the release page", () => {
   const box = new FakeEl("div");
   renderWhatsNew(box, VERSIONS, doc);
-  assert.equal(box.children.length, 3);
-  const [latest, older, oldest] = box.children;
+  assert.equal(box.children.length, 4);
+  const [latest, older, oldest, dev] = box.children;
   assert.equal(latest.tagName, "SECTION");
   assert.match(latest.textContent, /Afterglow 0\.5\.0/);
   assert.match(latest.textContent, /December 4, 2026/);
-  assert.deepEqual(latest.all("h4").map((h) => h.textContent), ["New", "Fixed"]); // no empty "Faster"
+  assert.equal(latest.all("li").length, 3);
+  assert.equal(latest.all("h4").length, 0); // no New / Fixed / Faster groups
+  assert.match(latest.textContent, /and 30 more fixes and improvements/);
+  const link = latest.all("button")[0];
+  assert.equal(link.textContent, "See everything that changed");
+  assert.equal(link.dataset.release, "0.5.0");
+  assert.equal(link.type, "button");
+  // older versions: folded, each with its own short list
   assert.equal(older.tagName, "DETAILS");
-  assert.equal(older.open, undefined); // folded
-  const summary = older.all("summary")[0];
-  assert.match(summary.textContent, /Afterglow 0\.4\.0/);
-  assert.match(summary.textContent, /2 changes/);
-  assert.match(oldest.all("summary")[0].textContent, /1 change$/);
-  assert.doesNotMatch(oldest.textContent, /bad/); // an unreadable date is left out
+  assert.equal(older.open, undefined);
+  assert.match(older.all("summary")[0].textContent, /Afterglow 0\.4\.0/);
+  assert.match(older.textContent, /and 1 more fix or improvement/);
+  assert.equal(older.all("button")[0].dataset.release, "0.4.0");
+  // nothing more: no "more" line, still the link; an unreadable date left out
+  assert.doesNotMatch(oldest.textContent, /more/);
+  assert.equal(oldest.all("button").length, 1);
+  assert.doesNotMatch(oldest.textContent, /bad/);
+  // a dev build's version has no release page
+  assert.equal(dev.all("button").length, 0);
+  assert.match(dev.textContent, /and 2 more/);
 });
 
 test("rendering again replaces what was there; nothing to show is empty", () => {
   const box = new FakeEl("div");
   renderWhatsNew(box, VERSIONS, doc);
   renderWhatsNew(box, VERSIONS.slice(1), doc);
-  assert.equal(box.children.length, 2);
+  assert.equal(box.children.length, 3);
   renderWhatsNew(box, null, doc);
   assert.equal(box.children.length, 0);
   renderWhatsNew(box, [null, { nope: 1 }, "x"], doc);
   assert.equal(box.children.length, 0);
 });
 
-test("dates, counts and the lead line", () => {
+test("dates, 'more' lines, release pages and the lead line", () => {
   assert.equal(formatDate("2026-12-03"), "December 3, 2026");
   assert.equal(formatDate("2026-01-31"), "January 31, 2026");
   for (const bad of ["", null, "2026-13-01", "2026-12-00", "3 Dec", "2026-12-03T00:00:00Z"]) assert.equal(formatDate(bad), "", String(bad));
-  assert.equal(changeCount(VERSIONS[0]), 3);
-  assert.deepEqual(SECTIONS.map((s) => s.title), ["New", "Fixed", "Faster"]);
-  assert.match(whatsNewLead({ mode: "update", versions: VERSIONS.slice(0, 1) }), /updated to 0\.5\.0\. Here's what changed\./);
-  assert.match(whatsNewLead({ mode: "update", versions: VERSIONS }), /since you last looked/);
+  assert.equal(moreLine(0), "");
+  assert.equal(moreLine(-2), "");
+  assert.equal(moreLine("5"), "");
+  assert.equal(moreLine(1), "and 1 more fix or improvement");
+  assert.equal(moreLine(30), "and 30 more fixes and improvements");
+  assert.ok(hasReleasePage("0.5.0"));
+  for (const bad of ["0.5.1-dev.2", "v0.5.0", "", null]) assert.ok(!hasReleasePage(bad), String(bad));
+  assert.match(whatsNewLead({ mode: "update", versions: VERSIONS }), /updated to 0\.5\.0\. The highlights:/);
   assert.match(whatsNewLead({ mode: "history", versions: VERSIONS }), /newest first/);
   assert.match(whatsNewLead({ mode: "history", versions: [] }), /no notes/);
   assert.match(whatsNewLead(null), /no notes/);
 });
 
-test("the page never uses innerHTML for What's new", () => {
+test("the page never uses innerHTML for What's new, and asks the main process to open links", () => {
   const mod = readFileSync(join(HERE, "..", "home", "renderer", "whatsnew.mjs"), "utf8");
-  assert.doesNotMatch(mod.replace(/\/\/.*$/gm, ""), /innerHTML|outerHTML|insertAdjacentHTML/);
+  assert.doesNotMatch(mod.replace(/\/\/.*$/gm, ""), /innerHTML|outerHTML|insertAdjacentHTML|window\.open|location/);
   const page = readFileSync(join(HERE, "..", "home", "renderer", "home.mjs"), "utf8");
   const fn = page.slice(page.indexOf("function renderWhatsNewDialog"), page.indexOf("function renderByline"));
   assert.ok(fn.length > 0);
   assert.doesNotMatch(fn, /innerHTML/);
+  assert.match(page, /bridge\.action\("openRelease", \{ version: b\.dataset\.release \}\)/);
   const html = readFileSync(join(HERE, "..", "home", "renderer", "index.html"), "utf8");
   for (const id of ["whatsnew", "whatsnew-body", "whatsnew-lead", "open-whatsnew", "close-whatsnew", "whatsnew-done", "app-version"]) {
     assert.match(html, new RegExp(`id="${id}"`), id);

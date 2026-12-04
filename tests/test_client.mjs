@@ -178,6 +178,22 @@ test("control sends a control message; seek carries a rounded, non-negative posi
   assert.deepEqual(ws.sent.at(-1), { v: 1, type: "control", action: "next" });
 });
 
+test("control volume sends the level, clamped, and needs a number", () => {
+  const { ag, ws } = make();
+  assert.equal(ag.control("volume", 0.4237), true);
+  assert.deepEqual(ws.sent.at(-1), { v: 1, type: "control", action: "volume", level: 0.424 });
+  ag.control("volume", 7);
+  assert.equal(ws.sent.at(-1).level, 1);
+  ag.control("volume", -1);
+  assert.equal(ws.sent.at(-1).level, 0);
+  const n = ws.sent.length;
+  assert.equal(ag.control("volume"), false);
+  assert.equal(ag.control("volume", null), false);
+  assert.equal(ag.control("volume", "loud"), false);
+  assert.equal(ws.sent.length, n);
+  ag.close();
+});
+
 test("control and setSettings while disconnected return false and do not throw", () => {
   FakeWS.all = [];
   const ag = new AfterglowClient({ WebSocketImpl: FakeWS });

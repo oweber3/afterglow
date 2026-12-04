@@ -353,7 +353,8 @@ ADDED_DEFAULTS = {"motion_artwork": False, "bubbles_header": "song", "bubbles_ba
                                  "cascade_background": "black", "album_background": "color",
                                  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
                                  "bubbles_map_moments": True, "glass_background": "black",
-                                 "lyrics_extra": "off", **VIEW_OPTION_DEFAULTS}
+                                 "lyrics_extra": "off",
+                                 "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal", **VIEW_OPTION_DEFAULTS}
 
 
 def test_glow_settings_hot_reload(tmp_path):
@@ -961,7 +962,8 @@ def test_settings_message_is_pinned(tmp_path):
             "accent_color", "bubbles_clock_font", "bubbles_song_font", "kinetic_background",
             "constellation_background", "ribbon_background", "neon_background", "cascade_background",
             "album_background", "lyrics_font", "lyrics_align", "lens_background", "bubbles_map_moments", "glass_background",
-            "lyrics_extra", *VIEW_OPTION_DEFAULTS]
+            "lyrics_extra",
+            "controlbar_hide", "controlbar_position", "controlbar_size", *VIEW_OPTION_DEFAULTS]
         assert msg == {
             "v": 1, "type": "settings", "lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False,
             "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
@@ -973,7 +975,8 @@ def test_settings_message_is_pinned(tmp_path):
                                  "cascade_background": "black", "album_background": "color",
                                  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
                                  "bubbles_map_moments": True, "glass_background": "black",
-                                 "lyrics_extra": "off", **VIEW_OPTION_DEFAULTS}
+                                 "lyrics_extra": "off",
+                                 "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal", **VIEW_OPTION_DEFAULTS}
 
     run(go())
 

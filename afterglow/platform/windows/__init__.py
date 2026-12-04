@@ -13,8 +13,9 @@ from typing import Any
 
 def create_media_reader() -> Any:
     from .media import MediaReader
+    from .volume import SessionVolume
 
-    return MediaReader()
+    return MediaReader(volume=SessionVolume())
 
 
 def apple_music_installed() -> bool | None:

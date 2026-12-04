@@ -1,13 +1,21 @@
 // Hover player bar for lyric views: appears on mouse activity (via cursor.js's
 // `afterglow:idle` event) and fades out when idle. Pure helpers are exported at
 // the top so they can be unit-tested in Node without a browser.
-import { accentFor } from "./prefs.js";
+import { accentFor, controlBarPrefs, CONTROLBAR_HIDE_MS } from "./prefs.js";
 import { loadUITokens } from "./tokens.js";
+// Each view's display name (the one list, shared with the settings window and the quick panel).
+import VIEW_OPTIONS from "./data/viewoptions.json" with { type: "json" };
 
 const STYLE_ID = "afterglow-controlbar-style";
 const PENDING_SEEK_MS = 1500;
 const PENDING_SEEK_SETTLE_MS = 80;
 const PENDING_SEEK_MATCH_MS = 1500;
+const LONG_PRESS_MS = 500;
+const POP_IDLE_MS = 3000;
+const WAKE_THROTTLE_MS = 100;
+const VOLUME_SEND_MS = 100;   // about 10 volume messages a second while dragging
+const VOLUME_STEP = 0.05;     // one wheel notch or arrow key
+const VOLUME_BUSY_MS = 800;   // after the user's last volume input the player's echo does not move the slider
 
 const ICONS = {
   previous:
@@ -18,6 +26,18 @@ const ICONS = {
     '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="3.8" height="14" rx="1.3" fill="currentColor"/><rect x="13.7" y="5" width="3.8" height="14" rx="1.3" fill="currentColor"/></svg>',
   next:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6.4v11.2c0 .7.8 1.1 1.4.7l8-5.6c.5-.4.5-1.1 0-1.5l-8-5.6C6.8 5.3 6 5.7 6 6.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><rect x="17" y="5.5" width="2.4" height="13" rx="1.2" fill="currentColor"/></svg>',
+  shuffle:
+    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.2c1.5 0 2.9.8 3.7 2l4.2 6c.8 1.2 2.2 2 3.7 2H20M3 17h3.2c1.5 0 2.9-.8 3.7-2M14.1 9c.8-1.2 2.2-2 3.7-2H20M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5"/></svg>',
+  repeat:
+    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v-1a4 4 0 0 1 4-4h11M16 4l3.5 3-3.5 3M20 12v1a4 4 0 0 1-4 4H5M8 14l-3.5 3L8 20"/></svg>',
+  views:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2" fill="currentColor"/><rect x="13" y="4" width="7" height="7" rx="2" fill="currentColor"/><rect x="4" y="13" width="7" height="7" rx="2" fill="currentColor"/><rect x="13" y="13" width="7" height="7" rx="2" fill="currentColor"/></svg>',
+  volumeMute:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4H4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="m16 9.5 5 5m0-5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  volumeLow:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4H4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  volumeHigh:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4H4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
 };
 
 const CSS = `
@@ -54,6 +74,23 @@ const CSS = `
   transition: opacity 200ms ease, transform 200ms ease;
   will-change: opacity, transform;
 }
+/* at the top of the screen instead of the bottom (controlbar_position) */
+.ag-cb.ag-cb-top {
+  bottom: auto;
+  top: var(--ag-cb-top, 4vh);
+  transition: opacity 200ms ease, transform 200ms ease, top 200ms ease;
+}
+.ag-cb.ag-cb-top:not(.ag-cb-visible):not(.ag-cb-reduced) { transform: translate3d(-50%, -0.8vmin, 0); }
+/* smaller, without the time text (controlbar_size) */
+.ag-cb.ag-cb-compact {
+  --ag-cb-btn: clamp(24px, 3.3vmin, 50px);
+  --ag-cb-big: clamp(34px, 4.8vmin, 70px);
+  --ag-cb-extra: clamp(22px, 2.9vmin, 42px);
+  --ag-cb-track-w: clamp(90px, 16vmin, 260px);
+  gap: clamp(var(--ag-space-6), 1vmin, var(--ag-space-14));
+  padding: clamp(var(--ag-space-4), 0.6vmin, var(--ag-space-10)) clamp(var(--ag-space-10), 1.4vmin, var(--ag-space-22));
+}
+.ag-cb.ag-cb-compact .ag-cb-time { display: none; }
 .ag-cb *, .ag-cb *::before, .ag-cb *::after { box-sizing: border-box; }
 .ag-cb [hidden] { display: none !important; }
 .ag-cb.ag-cb-visible {
@@ -61,12 +98,15 @@ const CSS = `
   pointer-events: auto;
   transform: translate3d(-50%, 0, 0);
 }
-.ag-cb.ag-cb-reduced {
+.ag-cb.ag-cb-reduced,
+.ag-cb.ag-cb-reduced.ag-cb-top {
   transform: translate3d(-50%, 0, 0);
   transition: opacity 200ms ease;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ag-cb {
+  .ag-cb,
+  .ag-cb.ag-cb-top,
+  .ag-cb.ag-cb-top:not(.ag-cb-visible) {
     transform: translate3d(-50%, 0, 0);
     transition: opacity 200ms ease;
   }
@@ -142,6 +182,40 @@ const CSS = `
 }
 .ag-cb-btn.ag-cb-extra svg { width: 56%; height: 56%; }
 .ag-cb-btn.ag-cb-extra:hover { background: var(--ag-white-17); }
+/* shuffle and repeat: small, no disc; lit (and dotted) while on */
+.ag-cb-btn.ag-cb-mode {
+  width: var(--ag-cb-extra);
+  height: var(--ag-cb-extra);
+  color: var(--ag-white-60);
+}
+.ag-cb-btn.ag-cb-mode svg { width: 62%; height: 62%; }
+.ag-cb-btn.ag-cb-mode:hover { color: var(--ag-white); }
+.ag-cb-btn.ag-cb-mode.ag-cb-on { color: var(--ag-white); }
+.ag-cb-btn.ag-cb-mode.ag-cb-on::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 6%;
+  width: clamp(3px, 0.4vmin, 5px);
+  height: clamp(3px, 0.4vmin, 5px);
+  margin-left: calc(-0.5 * clamp(3px, 0.4vmin, 5px));
+  border-radius: var(--ag-radius-circle);
+  background: var(--ag-cb-accent);
+}
+.ag-cb-badge {
+  position: absolute;
+  right: 12%;
+  top: 12%;
+  display: grid;
+  place-items: center;
+  min-width: 1.15em;
+  height: 1.15em;
+  border-radius: var(--ag-radius-pill);
+  background: var(--ag-white);
+  color: var(--ag-play-ink);
+  font: 700 clamp(8px, 1vmin, 11px)/1 var(--ag-font-player);
+  pointer-events: none;
+}
 .ag-cb.ag-cb-reduced .ag-cb-btn,
 .ag-cb.ag-cb-reduced .ag-cb-btn:hover,
 .ag-cb.ag-cb-reduced .ag-cb-btn:active { transform: none; }
@@ -246,7 +320,81 @@ const CSS = `
   gap: clamp(var(--ag-space-4), 0.6vmin, var(--ag-space-8));
   flex: none;
 }
+/* the view menu and the volume slider: a small pop-up over (or, at the top, under) its button */
+.ag-cb-wrap { position: relative; display: flex; flex: none; }
+.ag-cb-pop {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + clamp(14px, 2.2vmin, 28px));
+  z-index: 2;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  padding: var(--ag-space-0-25em);
+  border-radius: var(--ag-radius-0-75em);
+  background: var(--ag-quick-menu-fill);
+  -webkit-backdrop-filter: var(--ag-quick-menu-backdrop);
+  backdrop-filter: var(--ag-quick-menu-backdrop);
+  box-shadow: var(--ag-quick-glass-ring), var(--ag-quick-menu-shadow);
+  color: var(--ag-white);
+  font: 400 var(--ag-text-quick)/1.25 var(--ag-font-system);
+  text-align: left;
+  white-space: nowrap;
+  animation: ag-cb-pop-in 140ms ease-out;
+}
+.ag-cb.ag-cb-top .ag-cb-pop { bottom: auto; top: calc(100% + clamp(14px, 2.2vmin, 28px)); }
+@keyframes ag-cb-pop-in { from { opacity: 0; } }
+.ag-cb.ag-cb-reduced .ag-cb-pop { animation: none; }
+@media (prefers-reduced-motion: reduce) { .ag-cb-pop { animation: none; } }
+.ag-cb-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ag-space-0-5em);
+  width: 100%;
+  min-height: 2em;
+  margin: 0;
+  padding: 0 var(--ag-space-0-75em) 0 var(--ag-space-0-5em);
+  border: 0;
+  border-radius: var(--ag-radius-0-375em);
+  background: transparent;
+  color: var(--ag-white);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ag-cb-menu-item:hover { background: var(--ag-white-12); }
+.ag-cb-menu-item:focus { outline: none; }
+.ag-cb-menu-item:focus-visible { background: var(--ag-white-12); outline: 2px solid var(--ag-white-85); outline-offset: -2px; }
+.ag-cb-menu-tick { flex: none; width: 1em; text-align: center; }
+.ag-cb-volpop { display: flex; align-items: center; padding: var(--ag-space-0-5em) var(--ag-space-0-75em); }
+.ag-cb-volrange {
+  --fill: 50%;
+  appearance: none;
+  -webkit-appearance: none;
+  width: clamp(96px, 14vmin, 200px);
+  height: 1.5em;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.ag-cb-volrange::-webkit-slider-runnable-track {
+  height: 0.25em;
+  border-radius: var(--ag-radius-pill);
+  background: linear-gradient(to right, var(--ag-slider-fill) var(--fill), var(--ag-slider-track) var(--fill));
+}
+.ag-cb-volrange::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 1.25em;
+  height: 1.25em;
+  margin-top: calc(-1 * var(--ag-space-0-5em));
+  border-radius: var(--ag-radius-circle);
+  background: var(--ag-white);
+  box-shadow: var(--ag-quick-thumb-shadow);
+}
+.ag-cb-volrange:focus { outline: none; }
+.ag-cb-volrange:focus-visible::-webkit-slider-thumb { box-shadow: var(--ag-quick-focus-ring), var(--ag-quick-thumb-shadow); }
 `;
+
+const ACTIVITY_EVENTS = ["mousemove", "mousedown", "wheel"];
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
@@ -260,7 +408,7 @@ export function formatTime(ms) {
 // Determine bar and button visibility from playback.controls and whether a track exists.
 export function visibleButtons(controls, hasTrack) {
   if (!hasTrack || !controls || typeof controls !== "object") {
-    return { bar: false, previous: false, play_pause: false, next: false, seek: false };
+    return { bar: false, previous: false, play_pause: false, next: false, seek: false, shuffle: false, repeat: false, volume: false };
   }
   return {
     bar: true,
@@ -268,6 +416,10 @@ export function visibleButtons(controls, hasTrack) {
     play_pause: controls.play_pause === true,
     next: controls.next === true,
     seek: controls.seek === true,
+    // a player that does not report them (or reports false) gets no dead buttons
+    shuffle: controls.shuffle === true,
+    repeat: controls.repeat === true,
+    volume: controls.volume === true,
   };
 }
 
@@ -293,10 +445,113 @@ export function playPauseMeta(playing) {
     : { icon: "play", label: "Play" };
 }
 
-// Whether the bar should currently be visible on screen.
-export function isBarShown({ idle, hovering, dragging, hasControls, hasTrack }) {
+// Whether the bar should currently be visible on screen. `hide` is controlbar_hide: "never" keeps it
+// up; "normal" follows the cursor's idle timer; "fast" and "slow" follow `awake` (the bar's own
+// timer, see CONTROLBAR_HIDE_MS) instead. `holding`: a panel or pop-up is open.
+export function isBarShown({ idle, hovering, dragging, hasControls, hasTrack, hide = "normal", awake = null, holding = false }) {
   if (!hasControls || !hasTrack) return false;
-  return !idle || !!hovering || !!dragging;
+  if (hide === "never") return true;
+  const active = (hide === "fast" || hide === "slow") && awake !== null ? !!awake : !idle;
+  return active || !!hovering || !!dragging || !!holding;
+}
+
+// Where the bar's top edge goes when it sits at the top of the screen: 4% down, or just under the
+// view's own top elements (song card, header, sign) that it would otherwise cover. `rects` are the
+// elements' {left, right, top, bottom}; only those across the bar's width and in the upper part of the
+// screen count. The bar never goes lower than a third of the screen.
+export function barTopPx(viewportH, bar, rects, gap = 8) {
+  const base = viewportH * 0.04;
+  let top = base;
+  for (const r of rects || []) {
+    if (!r || !(r.right > bar.left) || !(r.left < bar.right) || !(r.bottom > 0) || r.top > viewportH * 0.4) continue;
+    top = Math.max(top, r.bottom + gap);
+  }
+  return Math.round(Math.min(top, Math.max(base, viewportH / 3)));
+}
+
+// The hotkey cycle (VIEWS in afterglow/protocol.py without "off"); tests/test_controlbar.mjs keeps it equal.
+export const VIEW_CYCLE = ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "album_art"];
+
+// The view after `current` in the cycle (the first one when `current` is not in it).
+export function nextViewName(current, order = VIEW_CYCLE) {
+  const i = order.indexOf(current);
+  return order[(i + 1) % order.length];
+}
+
+// A view's display name, from the shared list of views (the Album view's folder is "album").
+export function viewLabel(name) {
+  const key = name === "album_art" ? "album" : name;
+  const v = Object.hasOwn(VIEW_OPTIONS.views || {}, key) ? VIEW_OPTIONS.views[key] : null;
+  return v && typeof v.label === "string" ? v.label : String(name);
+}
+
+// The monitor this view window is on: the `monitor` URL parameter (the desktop app puts the monitor's
+// id on every view window's address, electron/lib/views.js). null in a plain browser tab.
+export function monitorIdFromSearch(search) {
+  try {
+    const id = new URLSearchParams(search || "").get("monitor");
+    return id && id.length <= 200 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+// The monitor entry (from the `monitors` message) of `id`, or null.
+export function monitorEntry(monitors, id) {
+  const list = monitors && Array.isArray(monitors.monitors) ? monitors.monitors : [];
+  return (id && list.find((m) => m && m.id === id)) || null;
+}
+
+// Shuffle button state (playback.shuffle: true / false / null) and repeat (none / list / track / null).
+export function shuffleMeta(shuffle) {
+  return shuffle === true ? { on: true, label: "Shuffle on" } : { on: false, label: "Shuffle off" };
+}
+export function repeatMeta(repeat) {
+  if (repeat === "list") return { on: true, badge: "", label: "Repeat all" };
+  if (repeat === "track") return { on: true, badge: "1", label: "Repeat one" };
+  return { on: false, badge: "", label: "Repeat off" };
+}
+
+// Which speaker icon a volume (0..1, null = unknown) gets.
+export function volumeIcon(v) {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "volumeHigh";
+  return v <= 0.001 ? "volumeMute" : v < 0.5 ? "volumeLow" : "volumeHigh";
+}
+
+// One step up (dir > 0) or down from a volume, rounded to whole steps and kept within 0..1.
+export function stepVolume(v, dir, step = VOLUME_STEP) {
+  const base = (typeof v === "number" && Number.isFinite(v) ? v : 0.5) / step;
+  // to the next multiple of the step in that direction (0.52 up is 0.55, down is 0.5)
+  const n = (dir > 0 ? Math.floor(base + 1e-6) + 1 : Math.ceil(base - 1e-6) - 1) * step;
+  return clamp01(Math.round(n * 1000) / 1000);
+}
+
+// Sends volume levels at most every `intervalMs` while dragging: the first at once, then the latest
+// one as the interval ends. flush() sends the final value right away (the release of the slider).
+export function createVolumeSender(send, { intervalMs = VOLUME_SEND_MS, now = Date.now, setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (t) => clearTimeout(t) } = {}) {
+  let last = -Infinity;
+  let pending = null;
+  let timer = null;
+  const fire = (v) => { last = now(); pending = null; send(v); };
+  return {
+    push(v) {
+      const wait = last + intervalMs - now();
+      if (wait <= 0 && timer === null) { fire(v); return; }
+      pending = v;
+      if (timer === null) {
+        timer = setTimer(() => { timer = null; if (pending !== null) fire(pending); }, Math.max(0, wait));
+      }
+    },
+    flush(v = pending) {
+      if (timer !== null) { clearTimer(timer); timer = null; }
+      pending = null;
+      if (typeof v === "number") fire(v);
+    },
+    cancel() {
+      if (timer !== null) { clearTimer(timer); timer = null; }
+      pending = null;
+    },
+  };
 }
 
 // Position (ms) displayed on the progress bar: drag overrides live playback,
@@ -376,7 +631,14 @@ export function mountControlBar(ag, options = {}) {
   const prevBtn = el("button", "ag-cb-btn ag-cb-prev", { type: "button", title: "Previous", "aria-label": "Previous", "data-act": "previous", html: ICONS.previous });
   const playBtn = el("button", "ag-cb-btn ag-cb-play", { type: "button", title: "Play", "aria-label": "Play", "data-act": "play_pause", html: ICONS.play });
   const nextBtn = el("button", "ag-cb-btn ag-cb-next", { type: "button", title: "Next", "aria-label": "Next", "data-act": "next", html: ICONS.next });
-  btnGroup.append(prevBtn, playBtn, nextBtn);
+  const shuffleBtn = el("button", "ag-cb-btn ag-cb-mode ag-cb-shuffle", { type: "button", title: "Shuffle off", "aria-label": "Shuffle", "aria-pressed": "false", "data-act": "shuffle", html: ICONS.shuffle });
+  const repeatBtn = el("button", "ag-cb-btn ag-cb-mode ag-cb-repeat", { type: "button", title: "Repeat off", "aria-label": "Repeat", "aria-pressed": "false", "data-act": "repeat", html: ICONS.repeat });
+  const repeatBadge = el("span", "ag-cb-badge", { text: "1", "aria-hidden": "true" });
+  repeatBadge.hidden = true;
+  repeatBtn.appendChild(repeatBadge);
+  shuffleBtn.hidden = true;
+  repeatBtn.hidden = true;
+  btnGroup.append(shuffleBtn, prevBtn, playBtn, nextBtn, repeatBtn);
 
   const progressWrap = el("div", "ag-cb-progress");
   const elapsedEl = el("span", "ag-cb-time ag-cb-elapsed", { text: "0:00" });
@@ -394,6 +656,24 @@ export function mountControlBar(ag, options = {}) {
   const extrasEl = el("div", "ag-cb-extras");
   extrasEl.hidden = true;
 
+  // volume: a speaker button with a small slider over it (only when the player lets other apps set it)
+  const volWrap = el("div", "ag-cb-wrap");
+  const volBtn = el("button", "ag-cb-btn ag-cb-extra ag-cb-vol", { type: "button", title: "Volume", "aria-label": "Volume", "aria-haspopup": "true", "aria-expanded": "false", "data-cb-id": "volume", html: ICONS.volumeHigh });
+  const volPop = el("div", "ag-cb-pop ag-cb-volpop", { role: "group", "aria-label": "Volume" });
+  const volInput = el("input", "ag-cb-volrange", { type: "range", min: "0", max: "100", step: "1", "aria-label": "Volume" });
+  volPop.appendChild(volInput);
+  volWrap.append(volBtn, volPop);
+  volWrap.hidden = true;
+  volPop.hidden = true;
+  // switch view: a click goes to the next view, a right-click or long press lists them all
+  const viewWrap = el("div", "ag-cb-wrap");
+  const viewBtn = el("button", "ag-cb-btn ag-cb-extra ag-cb-view", { type: "button", title: "Next view", "aria-label": "Next view", "aria-haspopup": "menu", "aria-expanded": "false", "data-cb-id": "view", html: ICONS.views });
+  const viewMenu = el("div", "ag-cb-pop ag-cb-menu", { role: "menu", "aria-label": "Views" });
+  viewWrap.append(viewBtn, viewMenu);
+  viewWrap.hidden = true;
+  viewMenu.hidden = true;
+  extrasEl.append(volWrap, viewWrap);
+
   root.append(btnGroup, progressWrap, sepEl, extrasEl);
   host.appendChild(root);
 
@@ -409,6 +689,31 @@ export function mountControlBar(ag, options = {}) {
   let barW = 0;
   let trackId = ag.track ? ag.track.id : null;
 
+  const setT = options.setTimeout || (win.setTimeout ? win.setTimeout.bind(win) : globalThis.setTimeout);
+  const clearT = options.clearTimeout || (win.clearTimeout ? win.clearTimeout.bind(win) : globalThis.clearTimeout);
+  // The bar's options (controlbar_hide / _position / _size) and its own hide timer for "fast" and "slow"
+  // ("normal" follows the cursor's idle timer, "never" keeps the bar up).
+  let prefs = { hide: "normal", position: "bottom", size: "normal" };
+  let awake = !cursorIdle;
+  let awakeTimer = null;
+  let lastWake = 0;
+  let holds = 0;
+  // The monitor this window is on (the desktop app puts it in the address); no monitor, no view button.
+  const avoidTop = Array.isArray(options.avoidTop) ? options.avoidTop : []; // selectors of the view's top elements
+  const monitorId = options.monitorId !== undefined ? options.monitorId : monitorIdFromSearch(searchStr);
+  let openPop = null; // "view" | "volume" | null: one pop-up at a time
+  let popTimer = null;
+  let pointerInPop = false;
+  let menuItems = [];
+  let pressTimer = null;
+  let longFired = false;
+  let volume = null;
+  let volDragging = false;
+  let volBusyUntil = 0;
+  let lastVolPct = -1;
+  let lastVolIcon = "";
+  const sender = createVolumeSender((v) => ag.control("volume", v), { setTimer: setT, clearTimer: clearT });
+
   // Seek drag state: bound to the track id on which pointerdown occurred.
   const drag = { active: false, pointerId: -1, frac: 0, trackId: null };
   let pendingSeek = null;
@@ -420,6 +725,9 @@ export function mountControlBar(ag, options = {}) {
   let lastTotal = "";
   let lastFill = "";
   let lastThumb = "";
+  let lastShuffle = "";
+  let lastRepeat = "";
+  let lastViewTitle = "";
 
   const rAF = win.requestAnimationFrame?.bind(win) || globalThis.requestAnimationFrame;
   const cAF = win.cancelAnimationFrame?.bind(win) || globalThis.cancelAnimationFrame;
@@ -532,11 +840,15 @@ export function mountControlBar(ag, options = {}) {
       dragging: drag.active,
       hasControls: !!currentControls(),
       hasTrack: !!ag.track,
+      hide: prefs.hide,
+      awake,
+      holding: holds > 0 || openPop !== null,
     });
     if (show === visible) return;
     visible = show;
     root.classList.toggle("ag-cb-visible", show);
     if (show) {
+      placeTop();
       root.removeAttribute("aria-hidden");
       startLoop();
     } else {
@@ -550,7 +862,9 @@ export function mountControlBar(ag, options = {}) {
     prevBtn.hidden = !f.previous;
     playBtn.hidden = !f.play_pause;
     nextBtn.hidden = !f.next;
-    btnGroup.hidden = !f.previous && !f.play_pause && !f.next;
+    shuffleBtn.hidden = !f.shuffle;
+    repeatBtn.hidden = !f.repeat;
+    btnGroup.hidden = !f.previous && !f.play_pause && !f.next && !f.shuffle && !f.repeat;
 
     const playing = !!(ag.playback && ag.playback.playing);
     if (playing !== lastPlaying) {
@@ -561,19 +875,355 @@ export function mountControlBar(ag, options = {}) {
       playBtn.setAttribute("aria-label", meta.label);
     }
 
+    if (f.shuffle) {
+      const m = shuffleMeta(ag.playback && ag.playback.shuffle);
+      if (m.label !== lastShuffle) {
+        lastShuffle = m.label;
+        shuffleBtn.classList.toggle("ag-cb-on", m.on);
+        shuffleBtn.setAttribute("aria-pressed", String(m.on));
+        shuffleBtn.title = m.label;
+      }
+    }
+    if (f.repeat) {
+      const m = repeatMeta(ag.playback && ag.playback.repeat);
+      if (m.label !== lastRepeat) {
+        lastRepeat = m.label;
+        repeatBtn.classList.toggle("ag-cb-on", m.on);
+        repeatBtn.setAttribute("aria-pressed", String(m.on));
+        repeatBtn.title = m.label;
+        repeatBadge.hidden = !m.badge;
+        repeatBadge.textContent = m.badge || "1";
+      }
+    }
+    renderVolume(f.volume);
+    renderView();
+
     const seekable = canSeekNow();
     progressWrap.classList.toggle("ag-cb-seekable", seekable);
     hitEl.setAttribute("role", seekable ? "slider" : "progressbar");
     if (!seekable && drag.active) cancelDrag();
+    syncExtras();
     syncVisibility();
     if (visible) renderProgress(Date.now());
   }
 
   function syncExtras() {
-    const hasExtra = extrasEl.children && extrasEl.children.length > 0;
+    const hasExtra = !!extrasEl.children && Array.from(extrasEl.children).some((c) => !c.hidden);
     sepEl.hidden = !hasExtra;
     extrasEl.hidden = !hasExtra;
   }
+
+  // ---- the bar's options ----
+  const hideDelay = () => CONTROLBAR_HIDE_MS[prefs.hide] ?? null; // null: "normal" or "never"
+  function clearAwake() {
+    if (awakeTimer === null) return;
+    clearT(awakeTimer);
+    awakeTimer = null;
+  }
+  // Activity (or a panel closing): "fast" and "slow" keep the bar up for their own delay.
+  function wake(force = false) {
+    const delay = hideDelay();
+    if (delay === null) return;
+    const now = Date.now();
+    if (!force && awake && now - lastWake < WAKE_THROTTLE_MS) return;
+    lastWake = now;
+    awake = true;
+    clearAwake();
+    awakeTimer = setT(() => {
+      awakeTimer = null;
+      awake = false;
+      syncVisibility();
+    }, delay);
+    syncVisibility();
+  }
+  // At the top of the screen the bar sits under the view's own top elements instead of over them.
+  let lastTop = "";
+  function placeTop() {
+    let value = "";
+    if (prefs.position === "top" && avoidTop.length && typeof doc.querySelectorAll === "function") {
+      const rects = [];
+      for (const sel of avoidTop) {
+        for (const e of doc.querySelectorAll(sel)) {
+          const r = e.getBoundingClientRect();
+          if (!r.width || !r.height) continue;
+          const cs = typeof win.getComputedStyle === "function" ? win.getComputedStyle(e) : null;
+          if (cs && (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.05)) continue;
+          rects.push(r);
+        }
+      }
+      const b = root.getBoundingClientRect();
+      const gap = Math.max(6, Math.round(Math.min(win.innerWidth, win.innerHeight) * 0.012));
+      value = `${barTopPx(win.innerHeight, b, rects, gap)}px`;
+    }
+    if (value === lastTop) return;
+    lastTop = value;
+    if (value) root.style.setProperty("--ag-cb-top", value);
+    else root.style.removeProperty("--ag-cb-top");
+  }
+  function syncPrefs() {
+    const next = controlBarPrefs(ag.settings);
+    const hideChanged = next.hide !== prefs.hide;
+    prefs = next;
+    root.classList.toggle("ag-cb-top", prefs.position === "top");
+    root.classList.toggle("ag-cb-compact", prefs.size === "compact");
+    placeTop();
+    if (hideChanged) {
+      clearAwake();
+      if (hideDelay() !== null) wake(true);
+      else awake = !cursorIdle;
+    }
+    syncVisibility();
+  }
+
+  // ---- pop-ups: the view menu and the volume slider ----
+  const POP = { view: [viewWrap, viewBtn, viewMenu], volume: [volWrap, volBtn, volPop] };
+
+  function holdAwake(hold) {
+    try {
+      const Ev = win.CustomEvent || globalThis.CustomEvent;
+      win.dispatchEvent(new Ev("afterglow:hold-awake", { detail: { hold } }));
+    } catch { /* ignore */ }
+  }
+  const within = (node, ancestor) => {
+    for (let n = node; n; n = n.parentNode) if (n === ancestor) return true;
+    return false;
+  };
+
+  function armPopIdle() {
+    if (popTimer !== null) clearT(popTimer);
+    popTimer = setT(() => {
+      popTimer = null;
+      if (openPop === null) return;
+      const [wrap] = POP[openPop];
+      if (pointerInPop || within(doc.activeElement, wrap)) { armPopIdle(); return; }
+      closePop(false);
+    }, POP_IDLE_MS);
+  }
+
+  function keepPopOnScreen(pop) {
+    pop.style.transform = "";
+    const r = pop.getBoundingClientRect();
+    const vw = win.innerWidth;
+    if (typeof vw !== "number" || typeof r.right !== "number" || !r.width) return;
+    const edge = 8;
+    const shift = r.left < edge ? edge - r.left : r.right > vw - edge ? vw - edge - r.right : 0;
+    if (shift) pop.style.transform = `translateX(calc(-50% + ${Math.round(shift)}px))`;
+  }
+
+  function onPopOutside(e) {
+    if (openPop !== null && within(e.target, POP[openPop][0])) return;
+    closePop(false);
+  }
+  function onPopKey(e) {
+    if (openPop === null) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closePop(true);
+      return;
+    }
+    if (e.key === "Tab") { closePop(false); return; }
+    if (openPop !== "view" || !menuItems.length) return;
+    const i = menuItems.indexOf(e.target);
+    let to = -1;
+    if (e.key === "ArrowDown") to = (i + 1) % menuItems.length;
+    else if (e.key === "ArrowUp") to = (i <= 0 ? menuItems.length : i) - 1;
+    else if (e.key === "Home") to = 0;
+    else if (e.key === "End") to = menuItems.length - 1;
+    if (to < 0) return;
+    e.preventDefault();
+    if (menuItems[to].focus) menuItems[to].focus({ preventScroll: true });
+  }
+
+  function closePop(restoreFocus = false) {
+    if (openPop === null) return;
+    const [, btn, pop] = POP[openPop];
+    openPop = null;
+    pop.hidden = true;
+    delete pop.dataset.afterglowEsc; // electron/viewpreload.js: Esc closes this, not full screen
+    btn.setAttribute("aria-expanded", "false");
+    if (popTimer !== null) { clearT(popTimer); popTimer = null; }
+    pointerInPop = false;
+    win.removeEventListener("pointerdown", onPopOutside, true);
+    win.removeEventListener("keydown", onPopKey, true);
+    if (pop === viewMenu) { viewMenu.textContent = ""; menuItems = []; }
+    holdAwake(false);
+    syncVisibility();
+    if (restoreFocus && btn.focus) btn.focus({ preventScroll: true });
+  }
+
+  function openPopup(which) {
+    if (openPop === which) return;
+    closePop(false);
+    const [, btn, pop] = POP[which];
+    openPop = which;
+    if (which === "view") buildMenu();
+    pop.hidden = false;
+    pop.dataset.afterglowEsc = "open";
+    btn.setAttribute("aria-expanded", "true");
+    keepPopOnScreen(pop);
+    holdAwake(true);
+    syncVisibility();
+    win.addEventListener("pointerdown", onPopOutside, true);
+    win.addEventListener("keydown", onPopKey, true);
+    armPopIdle();
+    if (which === "view") {
+      const cur = currentView();
+      const item = menuItems[Math.max(0, VIEW_CYCLE.indexOf(cur))];
+      if (item && item.focus) item.focus({ preventScroll: true });
+    }
+  }
+
+  // ---- switch view ----
+  const currentView = () => {
+    const entry = monitorEntry(ag.monitors, monitorId);
+    return entry ? entry.view : null;
+  };
+
+  function setView(name) {
+    if (!monitorId || !VIEW_CYCLE.includes(name) || name === currentView()) return false;
+    return ag.setSettings({ monitors: { [monitorId]: { view: name } } });
+  }
+
+  function buildMenu() {
+    menuItems = [];
+    viewMenu.textContent = "";
+    const cur = currentView();
+    for (const name of VIEW_CYCLE) {
+      const on = name === cur;
+      const item = el("button", "ag-cb-menu-item", { type: "button", role: "menuitemradio", "aria-checked": String(on), "data-view": name });
+      item.append(el("span", "ag-cb-menu-tick", { "aria-hidden": "true", text: on ? "\u2713" : "" }), el("span", "", { text: viewLabel(name) }));
+      item.addEventListener("click", () => {
+        closePop(true);
+        setView(name);
+      });
+      viewMenu.appendChild(item);
+      menuItems.push(item);
+    }
+  }
+
+  function renderView() {
+    const entry = typeof ag.setSettings === "function" ? monitorEntry(ag.monitors, monitorId) : null;
+    viewWrap.hidden = !entry;
+    if (!entry) {
+      if (openPop === "view") closePop(false);
+      return;
+    }
+    const label = viewLabel(nextViewName(entry.view));
+    const title = `Next view: ${label} (right-click for all views)`;
+    if (title === lastViewTitle) return;
+    lastViewTitle = title;
+    viewBtn.title = title;
+    viewBtn.setAttribute("aria-label", `Next view: ${label}`);
+  }
+
+  function cancelPress() {
+    if (pressTimer === null) return;
+    clearT(pressTimer);
+    pressTimer = null;
+  }
+  function onViewPointerDown(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    longFired = false;
+    cancelPress();
+    pressTimer = setT(() => {
+      pressTimer = null;
+      longFired = true;
+      openPopup("view");
+    }, LONG_PRESS_MS);
+  }
+  function onViewClick(e) {
+    if (longFired) { longFired = false; return; }
+    if (openPop === "view") { closePop(true); return; }
+    const next = nextViewName(currentView());
+    setView(next);
+    if (e.detail > 0 && viewBtn.blur) viewBtn.blur();
+  }
+  function onViewContext(e) {
+    e.preventDefault();
+    cancelPress();
+    if (openPop === "view") closePop(true);
+    else openPopup("view");
+  }
+  function onViewKey(e) {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    openPopup("view");
+  }
+
+  // ---- volume ----
+  function showVolume(v) {
+    const pct = Math.round(clamp01(v) * 100);
+    if (pct !== lastVolPct) {
+      lastVolPct = pct;
+      volInput.value = String(pct);
+      volInput.style.setProperty("--fill", `${pct}%`);
+      volInput.setAttribute("aria-valuetext", `${pct}%`);
+      volBtn.title = `Volume ${pct}%`;
+    }
+    const icon = volumeIcon(v);
+    if (icon !== lastVolIcon) {
+      lastVolIcon = icon;
+      volBtn.innerHTML = ICONS[icon];
+    }
+  }
+  function renderVolume(supported) {
+    volWrap.hidden = !supported;
+    if (!supported) {
+      if (openPop === "volume") closePop(false);
+      return;
+    }
+    const pv = ag.playback && typeof ag.playback.volume === "number" && Number.isFinite(ag.playback.volume) ? clamp01(ag.playback.volume) : null;
+    // the player's own report does not pull the slider back while it is being used
+    if (pv !== null && !volDragging && Date.now() >= volBusyUntil) {
+      volume = pv;
+      showVolume(pv);
+    } else if (lastVolPct < 0) {
+      showVolume(volume === null ? 0.5 : volume);
+    }
+  }
+  function userVolume(v, final) {
+    volume = clamp01(v);
+    volBusyUntil = Date.now() + VOLUME_BUSY_MS;
+    showVolume(volume);
+    if (final) sender.flush(volume);
+    else sender.push(volume);
+  }
+  function endVolDrag() {
+    if (!volDragging) return;
+    volDragging = false;
+    win.removeEventListener("pointerup", endVolDrag, true);
+    win.removeEventListener("pointercancel", endVolDrag, true);
+    userVolume(Number(volInput.value) / 100, true);
+  }
+  const onVolInput = () => { userVolume(Number(volInput.value) / 100, false); armPopIdle(); };
+  const onVolChange = () => { userVolume(Number(volInput.value) / 100, true); };
+  function onVolDown() {
+    volDragging = true;
+    win.addEventListener("pointerup", endVolDrag, true);
+    win.addEventListener("pointercancel", endVolDrag, true);
+  }
+  function onVolClick(e) {
+    if (openPop === "volume") closePop(true);
+    else openPopup("volume");
+    if (e.detail > 0 && openPop !== "volume" && volBtn.blur) volBtn.blur();
+  }
+  function onVolWheel(e) {
+    if (!flagsNow().volume) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dir = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0;
+    if (!dir) return;
+    userVolume(stepVolume(volume === null ? 0.5 : volume, dir), false);
+    if (openPop === "volume") armPopIdle();
+  }
+  function onVolKey(e) {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    userVolume(stepVolume(volume === null ? 0.5 : volume, e.key === "ArrowUp" ? 1 : -1), false);
+  }
+  const onPopEnter = () => { pointerInPop = true; };
+  const onPopLeave = () => { pointerInPop = false; if (openPop !== null) armPopIdle(); };
 
   // ---- DOM events ----
   function onBarClick(e) {
@@ -650,6 +1300,22 @@ export function mountControlBar(ag, options = {}) {
 
   function onIdle(e) {
     cursorIdle = !!(e.detail && e.detail.idle);
+    if (!cursorIdle) wake(true);
+    syncVisibility();
+  }
+  let lastPlace = 0;
+  const onActivity = () => {
+    wake(false);
+    // the view's own cards come and go: look again as the mouse moves (not more than 4 times a second)
+    if (prefs.position === "top" && visible) {
+      const now = Date.now();
+      if (now - lastPlace > 250) { lastPlace = now; placeTop(); }
+    }
+  };
+  // a panel or pop-up opened or closed (cursor.js keeps the screen awake while one is open)
+  function onHold(e) {
+    holds = Math.max(0, holds + (e && e.detail && e.detail.hold ? 1 : -1));
+    wake(true);
     syncVisibility();
   }
 
@@ -671,6 +1337,23 @@ export function mountControlBar(ag, options = {}) {
   function onMediaChange() { syncReduced(); }
 
   btnGroup.addEventListener("click", onBarClick);
+  viewBtn.addEventListener("click", onViewClick);
+  viewBtn.addEventListener("pointerdown", onViewPointerDown);
+  viewBtn.addEventListener("pointerup", cancelPress);
+  viewBtn.addEventListener("pointerleave", cancelPress);
+  viewBtn.addEventListener("pointercancel", cancelPress);
+  viewBtn.addEventListener("contextmenu", onViewContext);
+  viewBtn.addEventListener("keydown", onViewKey);
+  volBtn.addEventListener("click", onVolClick);
+  volBtn.addEventListener("keydown", onVolKey);
+  volInput.addEventListener("input", onVolInput);
+  volInput.addEventListener("change", onVolChange);
+  volInput.addEventListener("pointerdown", onVolDown);
+  for (const w of [viewWrap, volWrap]) {
+    w.addEventListener("mouseenter", onPopEnter);
+    w.addEventListener("mouseleave", onPopLeave);
+  }
+  volWrap.addEventListener("wheel", onVolWheel, { passive: false });
   hitEl.addEventListener("pointerdown", onPointerDown);
   hitEl.addEventListener("pointermove", onPointerMove);
   hitEl.addEventListener("pointerup", onPointerUp);
@@ -681,9 +1364,12 @@ export function mountControlBar(ag, options = {}) {
   doc.addEventListener("mouseleave", onDocLeave);
   doc.addEventListener("mouseout", onDocLeave);
   win.addEventListener("afterglow:idle", onIdle);
+  win.addEventListener("afterglow:hold-awake", onHold);
+  for (const t of ACTIVITY_EVENTS) win.addEventListener(t, onActivity, { passive: true });
   win.addEventListener("keydown", onKeyDown);
   win.addEventListener("keyup", onKeyUp);
   win.addEventListener("resize", measureBar);
+  win.addEventListener("resize", placeTop);
   if (mq && mq.addEventListener) mq.addEventListener("change", onMediaChange);
 
   // ---- Afterglow client subscriptions ----
@@ -700,6 +1386,7 @@ export function mountControlBar(ag, options = {}) {
         lastThumb = "";
       }
       syncAccent();
+      placeTop();
       renderControls();
     }),
     ag.on("playback", (msg) => {
@@ -709,13 +1396,17 @@ export function mountControlBar(ag, options = {}) {
     ag.on("settings", () => {
       syncAccent();
       syncReduced();
+      syncPrefs();
     }),
+    ag.on("monitors", renderView),
   ];
 
   // Initial sync (in case ag already received state before mountControlBar).
   syncReduced();
   syncAccent();
+  syncPrefs();
   renderControls();
+  syncExtras();
 
   return {
     // Add an extra round button at the right end of the bar (returns the button element).
@@ -742,6 +1433,11 @@ export function mountControlBar(ag, options = {}) {
       visible = false;
       stopLoop();
       cancelDrag();
+      closePop(false);
+      endVolDrag();
+      cancelPress();
+      clearAwake();
+      sender.cancel();
       for (const unsub of unsubs) {
         try { unsub(); } catch { /* ignore */ }
       }
@@ -749,6 +1445,8 @@ export function mountControlBar(ag, options = {}) {
         try { resizeObs.disconnect(); } catch { /* ignore */ }
       }
       btnGroup.removeEventListener("click", onBarClick);
+      win.removeEventListener("afterglow:hold-awake", onHold);
+      for (const t of ACTIVITY_EVENTS) win.removeEventListener(t, onActivity);
       hitEl.removeEventListener("pointerdown", onPointerDown);
       hitEl.removeEventListener("pointermove", onPointerMove);
       hitEl.removeEventListener("pointerup", onPointerUp);
@@ -762,6 +1460,7 @@ export function mountControlBar(ag, options = {}) {
       win.removeEventListener("keydown", onKeyDown);
       win.removeEventListener("keyup", onKeyUp);
       win.removeEventListener("resize", measureBar);
+      win.removeEventListener("resize", placeTop);
       if (mq && mq.removeEventListener) mq.removeEventListener("change", onMediaChange);
       root.remove();
     },

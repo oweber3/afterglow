@@ -218,3 +218,61 @@ test("specOption: switches, segments, a menu when the labels would not fit, colo
     else for (const v of o.values) assert.deepEqual(settingsPatch(o, v.value), { [k]: v.value.toLowerCase() }, k);
   }
 });
+
+test("the player bar's options: the same values as the backend, in the panels that open from the bar", async () => {
+  const { CONTROLBAR_OPTIONS, CONTROLBAR_GROUP } = await import("../web/shared/quickpanel.js");
+  const choices = Object.fromEntries([...config.matchAll(/"(controlbar_\w+)": \(([^)]*)\)/g)].map(([, k, v]) => [k, [...v.matchAll(/"(\w+)"/g)].map((m) => m[1])]));
+  assert.deepEqual(CONTROLBAR_OPTIONS.map((o) => o.key), ["controlbar_hide", "controlbar_position", "controlbar_size"]);
+  for (const o of CONTROLBAR_OPTIONS) assert.deepEqual(values(o), choices[o.key], o.key);
+  assert.deepEqual(CONTROLBAR_OPTIONS.map((o) => o.default), ["normal", "bottom", "normal"]);
+  assert.equal(CONTROLBAR_GROUP.title, "Player bar");
+  const hide = CONTROLBAR_OPTIONS[0];
+  assert.equal(currentValue(hide, {}), "normal");
+  assert.equal(currentValue(hide, { controlbar_hide: "never" }), "never");
+  assert.equal(currentValue(hide, { controlbar_hide: "bogus" }), "normal");
+  assert.deepEqual(settingsPatch(hide, "slow"), { controlbar_hide: "slow" });
+  assert.equal(settingsPatch(hide, "sometimes"), null);
+  assert.deepEqual(settingsPatch(CONTROLBAR_OPTIONS[1], "top"), { controlbar_position: "top" });
+  assert.deepEqual(settingsPatch(CONTROLBAR_OPTIONS[2], "compact"), { controlbar_size: "compact" });
+});
+
+test("a panel opened from the bar lists the bar's options; one from another button does not", () => {
+  class Element {
+    children = [];
+    dataset = {};
+    style = { setProperty() {} };
+    classList = { toggle() {} };
+    append(...nodes) { this.children.push(...nodes); }
+    appendChild(n) { this.children.push(n); return n; }
+    setAttribute() {}
+    addEventListener() {}
+    focus() {}
+  }
+  const doc = { body: new Element(), getElementById: () => ({}), createElement: () => new Element() };
+  const win = { addEventListener() {}, requestAnimationFrame() {}, setTimeout() {} };
+  const titles = (p) => {
+    const out = [];
+    const walk = (n) => { if (n.className === "ag-qp-heading") out.push(n.textContent); (n.children || []).forEach(walk); };
+    walk(p.panel);
+    return out;
+  };
+  const make = (extra) => mountQuickPanel(new AfterglowClient({ autoConnect: false }), { document: doc, window: win, ...extra });
+  assert.ok(!titles(make({})).includes("Player bar"));
+  const withBar = make({ bar: { addButton: () => new Element() } });
+  assert.ok(titles(withBar).includes("Player bar"));
+});
+
+test("panelPlacement puts the panel under the anchor when the bar sits at the top", () => {
+  const viewport = { width: 1920, height: 1080 };
+  const anchor = { left: 1500, top: 40, right: 1540, bottom: 80 };
+  const panel = { width: 400, height: 500 };
+  const r = panelPlacement({ anchor, panel, viewport, gap: 12, below: true });
+  assert.equal(r.top, 92);
+  assert.equal("bottom" in r, false);
+  assert.ok(r.left >= 12 && r.left + 400 <= 1920 - 12);
+  assert.equal(r.maxHeight, 1080 - 12 - 92);
+  // a panel taller than the room scrolls inside instead of running off the screen
+  assert.equal(panelPlacement({ anchor, panel: { width: 400, height: 2000 }, viewport, gap: 12, below: true }).maxHeight, 976);
+  // the default stays above the anchor
+  assert.ok("bottom" in panelPlacement({ anchor: { left: 900, top: 900, right: 940, bottom: 940 }, panel, viewport, gap: 12 }));
+});
