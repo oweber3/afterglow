@@ -604,6 +604,250 @@ function injectStyle(doc) {
   (doc.head || doc.documentElement).appendChild(style);
 }
 
+
+const domEl = (doc, tag, cls, attrs = {}) => {
+  const node = doc.createElement(tag);
+  if (cls) node.className = cls;
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "text") node.textContent = v;
+    else if (k === "html") node.innerHTML = v;
+    else node.setAttribute(k, v);
+  }
+  return node;
+};
+
+const within = (node, ancestor) => {
+  for (let n = node; n; n = n.parentNode) if (n === ancestor) return true;
+  return false;
+};
+
+// Keep a pop-up (centred over its button) inside the window.
+function keepPopOnScreen(win, pop) {
+  pop.style.transform = "";
+  const r = pop.getBoundingClientRect();
+  const vw = win.innerWidth;
+  if (typeof vw !== "number" || typeof r.right !== "number" || !r.width) return;
+  const edge = 8;
+  const shift = r.left < edge ? edge - r.left : r.right > vw - edge ? vw - edge - r.right : 0;
+  if (shift) pop.style.transform = `translateX(calc(-50% + ${Math.round(shift)}px))`;
+}
+
+// The view button, shared by the player bar and the Album screen: a click goes to the next view (the
+// monitor's `view` through ag.setSettings), a right-click, long press or Up/Down lists them all.
+// `button` sits inside a wrapper (options.wrap, or its parent) that is hidden while this window has no
+// monitor entry; the pop-up menu is added to that wrapper. Options: monitorId, icon (true: the bar's
+// icon), onOpen (the menu is about to open), onChange (it opened or closed), document, window, setTimeout,
+// clearTimeout. Returns { wrap, menu, open, close(restoreFocus), isOpen, render, destroy }.
+export function mountViewSwitch(ag, button, options = {}) {
+  const doc = options.document || button?.ownerDocument || globalThis.document;
+  const win = options.window || doc?.defaultView || globalThis.window;
+  if (!doc || !win || !button) {
+    return { wrap: null, menu: null, open() {}, close() {}, isOpen: () => false, render() {}, destroy() {} };
+  }
+  injectStyle(doc);
+  const setT = options.setTimeout || (win.setTimeout ? win.setTimeout.bind(win) : globalThis.setTimeout);
+  const clearT = options.clearTimeout || (win.clearTimeout ? win.clearTimeout.bind(win) : globalThis.clearTimeout);
+  const monitorId = options.monitorId !== undefined ? options.monitorId : monitorIdFromSearch(win.location?.search || "");
+  const wrap = options.wrap || button.parentNode;
+  const menu = options.menu || domEl(doc, "div", "ag-cb-pop ag-cb-menu", { role: "menu", "aria-label": "Views" });
+  if (!menu.parentNode) wrap.appendChild(menu);
+  menu.hidden = true;
+  wrap.hidden = true;
+  button.setAttribute("aria-haspopup", "menu");
+  button.setAttribute("aria-expanded", "false");
+  if (options.icon) button.innerHTML = ICONS.views;
+
+  let isOpen = false;
+  let menuItems = [];
+  let popTimer = null;
+  let pointerInPop = false;
+  let pressTimer = null;
+  let longFired = false;
+  let lastTitle = "";
+
+  const currentView = () => {
+    const entry = monitorEntry(ag.monitors, monitorId);
+    return entry ? entry.view : null;
+  };
+  function setView(name) {
+    if (!monitorId || !VIEW_CYCLE.includes(name) || name === currentView()) return false;
+    return ag.setSettings({ monitors: { [monitorId]: { view: name } } });
+  }
+  function holdAwake(hold) {
+    try {
+      const Ev = win.CustomEvent || globalThis.CustomEvent;
+      win.dispatchEvent(new Ev("afterglow:hold-awake", { detail: { hold } }));
+    } catch { /* ignore */ }
+  }
+  function armIdle() {
+    if (popTimer !== null) clearT(popTimer);
+    popTimer = setT(() => {
+      popTimer = null;
+      if (!isOpen) return;
+      if (pointerInPop || within(doc.activeElement, wrap)) { armIdle(); return; }
+      close(false);
+    }, POP_IDLE_MS);
+  }
+  function buildMenu() {
+    menuItems = [];
+    menu.textContent = "";
+    const cur = currentView();
+    for (const name of VIEW_CYCLE) {
+      const on = name === cur;
+      const item = domEl(doc, "button", "ag-cb-menu-item", { type: "button", role: "menuitemradio", "aria-checked": String(on), "data-view": name });
+      item.append(domEl(doc, "span", "ag-cb-menu-tick", { "aria-hidden": "true", text: on ? "\u2713" : "" }), domEl(doc, "span", "", { text: viewLabel(name) }));
+      item.addEventListener("click", () => {
+        close(true);
+        setView(name);
+      });
+      menu.appendChild(item);
+      menuItems.push(item);
+    }
+  }
+  function onOutside(e) {
+    if (within(e.target, wrap)) return;
+    close(false);
+  }
+  function onPopKey(e) {
+    if (!isOpen) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+      return;
+    }
+    if (e.key === "Tab") { close(false); return; }
+    if (!menuItems.length) return;
+    const i = menuItems.indexOf(e.target);
+    let to = -1;
+    if (e.key === "ArrowDown") to = (i + 1) % menuItems.length;
+    else if (e.key === "ArrowUp") to = (i <= 0 ? menuItems.length : i) - 1;
+    else if (e.key === "Home") to = 0;
+    else if (e.key === "End") to = menuItems.length - 1;
+    if (to < 0) return;
+    e.preventDefault();
+    if (menuItems[to].focus) menuItems[to].focus({ preventScroll: true });
+  }
+  function close(restoreFocus = false) {
+    if (!isOpen) return;
+    isOpen = false;
+    menu.hidden = true;
+    delete menu.dataset.afterglowEsc; // electron/viewpreload.js: Esc closes this, not full screen
+    button.setAttribute("aria-expanded", "false");
+    if (popTimer !== null) { clearT(popTimer); popTimer = null; }
+    pointerInPop = false;
+    win.removeEventListener("pointerdown", onOutside, true);
+    win.removeEventListener("keydown", onPopKey, true);
+    menu.textContent = "";
+    menuItems = [];
+    holdAwake(false);
+    if (options.onChange) options.onChange(false);
+    if (restoreFocus && button.focus) button.focus({ preventScroll: true });
+  }
+  function open() {
+    if (isOpen) return;
+    if (options.onOpen) options.onOpen();
+    isOpen = true;
+    buildMenu();
+    menu.hidden = false;
+    menu.dataset.afterglowEsc = "open";
+    button.setAttribute("aria-expanded", "true");
+    keepPopOnScreen(win, menu);
+    holdAwake(true);
+    if (options.onChange) options.onChange(true);
+    win.addEventListener("pointerdown", onOutside, true);
+    win.addEventListener("keydown", onPopKey, true);
+    armIdle();
+    const item = menuItems[Math.max(0, VIEW_CYCLE.indexOf(currentView()))];
+    if (item && item.focus) item.focus({ preventScroll: true });
+  }
+
+  function render() {
+    const entry = typeof ag.setSettings === "function" ? monitorEntry(ag.monitors, monitorId) : null;
+    wrap.hidden = !entry;
+    if (!entry) {
+      if (isOpen) close(false);
+      return;
+    }
+    const label = viewLabel(nextViewName(entry.view));
+    const title = `Next view: ${label} (right-click for all views)`;
+    if (title === lastTitle) return;
+    lastTitle = title;
+    button.title = title;
+    button.setAttribute("aria-label", `Next view: ${label}`);
+  }
+
+  function cancelPress() {
+    if (pressTimer === null) return;
+    clearT(pressTimer);
+    pressTimer = null;
+  }
+  function onPointerDown(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    longFired = false;
+    cancelPress();
+    pressTimer = setT(() => {
+      pressTimer = null;
+      longFired = true;
+      open();
+    }, LONG_PRESS_MS);
+  }
+  function onClick(e) {
+    if (longFired) { longFired = false; return; }
+    if (isOpen) { close(true); return; }
+    setView(nextViewName(currentView()));
+    if (e.detail > 0 && button.blur) button.blur();
+  }
+  function onContext(e) {
+    e.preventDefault();
+    cancelPress();
+    if (isOpen) close(true);
+    else open();
+  }
+  function onKey(e) {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    open();
+  }
+  const onEnter = () => { pointerInPop = true; };
+  const onLeave = () => { pointerInPop = false; if (isOpen) armIdle(); };
+
+  button.addEventListener("click", onClick);
+  button.addEventListener("pointerdown", onPointerDown);
+  button.addEventListener("pointerup", cancelPress);
+  button.addEventListener("pointerleave", cancelPress);
+  button.addEventListener("pointercancel", cancelPress);
+  button.addEventListener("contextmenu", onContext);
+  button.addEventListener("keydown", onKey);
+  wrap.addEventListener("mouseenter", onEnter);
+  wrap.addEventListener("mouseleave", onLeave);
+  const unsub = ag.on("monitors", render);
+  render();
+
+  return {
+    wrap,
+    menu,
+    open,
+    close,
+    isOpen: () => isOpen,
+    render,
+    destroy() {
+      close(false);
+      cancelPress();
+      if (typeof unsub === "function") { try { unsub(); } catch { /* ignore */ } }
+      button.removeEventListener("click", onClick);
+      button.removeEventListener("pointerdown", onPointerDown);
+      button.removeEventListener("pointerup", cancelPress);
+      button.removeEventListener("pointerleave", cancelPress);
+      button.removeEventListener("pointercancel", cancelPress);
+      button.removeEventListener("contextmenu", onContext);
+      button.removeEventListener("keydown", onKey);
+      wrap.removeEventListener("mouseenter", onEnter);
+      wrap.removeEventListener("mouseleave", onLeave);
+    },
+  };
+}
+
 // Mount the hover player control bar onto a lyric view.
 export function mountControlBar(ag, options = {}) {
   const doc = options.document || options.target?.ownerDocument || globalThis.document;
@@ -668,10 +912,8 @@ export function mountControlBar(ag, options = {}) {
   // switch view: a click goes to the next view, a right-click or long press lists them all
   const viewWrap = el("div", "ag-cb-wrap");
   const viewBtn = el("button", "ag-cb-btn ag-cb-extra ag-cb-view", { type: "button", title: "Next view", "aria-label": "Next view", "aria-haspopup": "menu", "aria-expanded": "false", "data-cb-id": "view", html: ICONS.views });
-  const viewMenu = el("div", "ag-cb-pop ag-cb-menu", { role: "menu", "aria-label": "Views" });
-  viewWrap.append(viewBtn, viewMenu);
+  viewWrap.append(viewBtn);
   viewWrap.hidden = true;
-  viewMenu.hidden = true;
   extrasEl.append(volWrap, viewWrap);
 
   root.append(btnGroup, progressWrap, sepEl, extrasEl);
@@ -701,12 +943,13 @@ export function mountControlBar(ag, options = {}) {
   // The monitor this window is on (the desktop app puts it in the address); no monitor, no view button.
   const avoidTop = Array.isArray(options.avoidTop) ? options.avoidTop : []; // selectors of the view's top elements
   const monitorId = options.monitorId !== undefined ? options.monitorId : monitorIdFromSearch(searchStr);
-  let openPop = null; // "view" | "volume" | null: one pop-up at a time
+  const viewSwitch = mountViewSwitch(ag, viewBtn, {
+    document: doc, window: win, monitorId, setTimeout: setT, clearTimeout: clearT,
+    onOpen: () => closePop(false), onChange: () => syncVisibility(),
+  });
+  let openPop = null; // "volume" | null (the view menu is mountViewSwitch's; the two never show together)
   let popTimer = null;
   let pointerInPop = false;
-  let menuItems = [];
-  let pressTimer = null;
-  let longFired = false;
   let volume = null;
   let volDragging = false;
   let volBusyUntil = 0;
@@ -727,7 +970,6 @@ export function mountControlBar(ag, options = {}) {
   let lastThumb = "";
   let lastShuffle = "";
   let lastRepeat = "";
-  let lastViewTitle = "";
 
   const rAF = win.requestAnimationFrame?.bind(win) || globalThis.requestAnimationFrame;
   const cAF = win.cancelAnimationFrame?.bind(win) || globalThis.cancelAnimationFrame;
@@ -842,7 +1084,7 @@ export function mountControlBar(ag, options = {}) {
       hasTrack: !!ag.track,
       hide: prefs.hide,
       awake,
-      holding: holds > 0 || openPop !== null,
+      holding: holds > 0 || openPop !== null || viewSwitch.isOpen(),
     });
     if (show === visible) return;
     visible = show;
@@ -896,7 +1138,7 @@ export function mountControlBar(ag, options = {}) {
       }
     }
     renderVolume(f.volume);
-    renderView();
+    viewSwitch.render();
 
     const seekable = canSeekNow();
     progressWrap.classList.toggle("ag-cb-seekable", seekable);
@@ -975,8 +1217,8 @@ export function mountControlBar(ag, options = {}) {
     syncVisibility();
   }
 
-  // ---- pop-ups: the view menu and the volume slider ----
-  const POP = { view: [viewWrap, viewBtn, viewMenu], volume: [volWrap, volBtn, volPop] };
+  // ---- pop-up: the volume slider (the view menu is mountViewSwitch's) ----
+  const POP = { volume: [volWrap, volBtn, volPop] };
 
   function holdAwake(hold) {
     try {
@@ -984,10 +1226,6 @@ export function mountControlBar(ag, options = {}) {
       win.dispatchEvent(new Ev("afterglow:hold-awake", { detail: { hold } }));
     } catch { /* ignore */ }
   }
-  const within = (node, ancestor) => {
-    for (let n = node; n; n = n.parentNode) if (n === ancestor) return true;
-    return false;
-  };
 
   function armPopIdle() {
     if (popTimer !== null) clearT(popTimer);
@@ -998,16 +1236,6 @@ export function mountControlBar(ag, options = {}) {
       if (pointerInPop || within(doc.activeElement, wrap)) { armPopIdle(); return; }
       closePop(false);
     }, POP_IDLE_MS);
-  }
-
-  function keepPopOnScreen(pop) {
-    pop.style.transform = "";
-    const r = pop.getBoundingClientRect();
-    const vw = win.innerWidth;
-    if (typeof vw !== "number" || typeof r.right !== "number" || !r.width) return;
-    const edge = 8;
-    const shift = r.left < edge ? edge - r.left : r.right > vw - edge ? vw - edge - r.right : 0;
-    if (shift) pop.style.transform = `translateX(calc(-50% + ${Math.round(shift)}px))`;
   }
 
   function onPopOutside(e) {
@@ -1022,17 +1250,7 @@ export function mountControlBar(ag, options = {}) {
       closePop(true);
       return;
     }
-    if (e.key === "Tab") { closePop(false); return; }
-    if (openPop !== "view" || !menuItems.length) return;
-    const i = menuItems.indexOf(e.target);
-    let to = -1;
-    if (e.key === "ArrowDown") to = (i + 1) % menuItems.length;
-    else if (e.key === "ArrowUp") to = (i <= 0 ? menuItems.length : i) - 1;
-    else if (e.key === "Home") to = 0;
-    else if (e.key === "End") to = menuItems.length - 1;
-    if (to < 0) return;
-    e.preventDefault();
-    if (menuItems[to].focus) menuItems[to].focus({ preventScroll: true });
+    if (e.key === "Tab") closePop(false);
   }
 
   function closePop(restoreFocus = false) {
@@ -1046,7 +1264,6 @@ export function mountControlBar(ag, options = {}) {
     pointerInPop = false;
     win.removeEventListener("pointerdown", onPopOutside, true);
     win.removeEventListener("keydown", onPopKey, true);
-    if (pop === viewMenu) { viewMenu.textContent = ""; menuItems = []; }
     holdAwake(false);
     syncVisibility();
     if (restoreFocus && btn.focus) btn.focus({ preventScroll: true });
@@ -1055,100 +1272,18 @@ export function mountControlBar(ag, options = {}) {
   function openPopup(which) {
     if (openPop === which) return;
     closePop(false);
+    viewSwitch.close(false);
     const [, btn, pop] = POP[which];
     openPop = which;
-    if (which === "view") buildMenu();
     pop.hidden = false;
     pop.dataset.afterglowEsc = "open";
     btn.setAttribute("aria-expanded", "true");
-    keepPopOnScreen(pop);
+    keepPopOnScreen(win, pop);
     holdAwake(true);
     syncVisibility();
     win.addEventListener("pointerdown", onPopOutside, true);
     win.addEventListener("keydown", onPopKey, true);
     armPopIdle();
-    if (which === "view") {
-      const cur = currentView();
-      const item = menuItems[Math.max(0, VIEW_CYCLE.indexOf(cur))];
-      if (item && item.focus) item.focus({ preventScroll: true });
-    }
-  }
-
-  // ---- switch view ----
-  const currentView = () => {
-    const entry = monitorEntry(ag.monitors, monitorId);
-    return entry ? entry.view : null;
-  };
-
-  function setView(name) {
-    if (!monitorId || !VIEW_CYCLE.includes(name) || name === currentView()) return false;
-    return ag.setSettings({ monitors: { [monitorId]: { view: name } } });
-  }
-
-  function buildMenu() {
-    menuItems = [];
-    viewMenu.textContent = "";
-    const cur = currentView();
-    for (const name of VIEW_CYCLE) {
-      const on = name === cur;
-      const item = el("button", "ag-cb-menu-item", { type: "button", role: "menuitemradio", "aria-checked": String(on), "data-view": name });
-      item.append(el("span", "ag-cb-menu-tick", { "aria-hidden": "true", text: on ? "\u2713" : "" }), el("span", "", { text: viewLabel(name) }));
-      item.addEventListener("click", () => {
-        closePop(true);
-        setView(name);
-      });
-      viewMenu.appendChild(item);
-      menuItems.push(item);
-    }
-  }
-
-  function renderView() {
-    const entry = typeof ag.setSettings === "function" ? monitorEntry(ag.monitors, monitorId) : null;
-    viewWrap.hidden = !entry;
-    if (!entry) {
-      if (openPop === "view") closePop(false);
-      return;
-    }
-    const label = viewLabel(nextViewName(entry.view));
-    const title = `Next view: ${label} (right-click for all views)`;
-    if (title === lastViewTitle) return;
-    lastViewTitle = title;
-    viewBtn.title = title;
-    viewBtn.setAttribute("aria-label", `Next view: ${label}`);
-  }
-
-  function cancelPress() {
-    if (pressTimer === null) return;
-    clearT(pressTimer);
-    pressTimer = null;
-  }
-  function onViewPointerDown(e) {
-    if (e.button !== undefined && e.button !== 0) return;
-    longFired = false;
-    cancelPress();
-    pressTimer = setT(() => {
-      pressTimer = null;
-      longFired = true;
-      openPopup("view");
-    }, LONG_PRESS_MS);
-  }
-  function onViewClick(e) {
-    if (longFired) { longFired = false; return; }
-    if (openPop === "view") { closePop(true); return; }
-    const next = nextViewName(currentView());
-    setView(next);
-    if (e.detail > 0 && viewBtn.blur) viewBtn.blur();
-  }
-  function onViewContext(e) {
-    e.preventDefault();
-    cancelPress();
-    if (openPop === "view") closePop(true);
-    else openPopup("view");
-  }
-  function onViewKey(e) {
-    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-    e.preventDefault();
-    openPopup("view");
   }
 
   // ---- volume ----
@@ -1337,22 +1472,13 @@ export function mountControlBar(ag, options = {}) {
   function onMediaChange() { syncReduced(); }
 
   btnGroup.addEventListener("click", onBarClick);
-  viewBtn.addEventListener("click", onViewClick);
-  viewBtn.addEventListener("pointerdown", onViewPointerDown);
-  viewBtn.addEventListener("pointerup", cancelPress);
-  viewBtn.addEventListener("pointerleave", cancelPress);
-  viewBtn.addEventListener("pointercancel", cancelPress);
-  viewBtn.addEventListener("contextmenu", onViewContext);
-  viewBtn.addEventListener("keydown", onViewKey);
   volBtn.addEventListener("click", onVolClick);
   volBtn.addEventListener("keydown", onVolKey);
   volInput.addEventListener("input", onVolInput);
   volInput.addEventListener("change", onVolChange);
   volInput.addEventListener("pointerdown", onVolDown);
-  for (const w of [viewWrap, volWrap]) {
-    w.addEventListener("mouseenter", onPopEnter);
-    w.addEventListener("mouseleave", onPopLeave);
-  }
+  volWrap.addEventListener("mouseenter", onPopEnter);
+  volWrap.addEventListener("mouseleave", onPopLeave);
   volWrap.addEventListener("wheel", onVolWheel, { passive: false });
   hitEl.addEventListener("pointerdown", onPointerDown);
   hitEl.addEventListener("pointermove", onPointerMove);
@@ -1398,7 +1524,6 @@ export function mountControlBar(ag, options = {}) {
       syncReduced();
       syncPrefs();
     }),
-    ag.on("monitors", renderView),
   ];
 
   // Initial sync (in case ag already received state before mountControlBar).
@@ -1434,8 +1559,8 @@ export function mountControlBar(ag, options = {}) {
       stopLoop();
       cancelDrag();
       closePop(false);
+      viewSwitch.destroy();
       endVolDrag();
-      cancelPress();
       clearAwake();
       sender.cancel();
       for (const unsub of unsubs) {
