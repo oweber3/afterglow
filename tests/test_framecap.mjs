@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createGate, parseFps, frameCap, DEFAULT_FPS } from "../web/shared/framecap.js";
+import { createGate, parseFps, frameCap, quietCap, DEFAULT_FPS, QUIET_FPS } from "../web/shared/framecap.js";
 
 // Simulate `seconds` of a display at `hz`; returns rendered timestamps.
 function run(hz, seconds, { jitter = 0, fps = 60, start = 1000, skip = null, seed = 1 } = {}) {
@@ -105,4 +105,51 @@ test("parseFps", () => {
 });
 test("frameCap defaults to 60 without a location", () => {
   assert.equal(frameCap(), DEFAULT_FPS);
+});
+
+// setFps: the rate changes on the fly, without a burst or a stall at the switch.
+function runSwitching(hz, plan) {
+  // plan: [[seconds, fps], ...]
+  const gate = createGate(plan[0][1]);
+  const p = 1000 / hz;
+  const out = [];
+  let t = 1000, end = 1000;
+  for (const [sec, fps] of plan) {
+    gate.setFps(fps);
+    end += sec * 1000;
+    const seg = [];
+    for (; t < end; t += p) if (gate(t)) seg.push(t);
+    out.push(seg);
+  }
+  return out;
+}
+test("setFps: 60 -> 30 -> 60 on a 240 Hz screen", () => {
+  const [a, b, c] = runSwitching(240, [[3, 60], [3, QUIET_FPS], [3, 60]]);
+  assert.ok(Math.abs(a.length / 3 - 60) < 1, `a ${a.length / 3}`);
+  assert.ok(Math.abs(b.length / 3 - 30) < 1, `b ${b.length / 3}`);
+  assert.ok(Math.abs(c.length / 3 - 60) < 1, `c ${c.length / 3}`);
+  const all = [...a, ...b, ...c];
+  const sp = spacing(all);
+  assert.ok(Math.max(...sp) < 34.5, `no stall: ${Math.max(...sp)}`);
+  assert.ok(Math.min(...sp) > 16, `no burst: ${Math.min(...sp)}`);
+});
+test("setFps(Infinity) lifts the cap, and a finite rate brings it back", () => {
+  const [a, b] = runSwitching(240, [[2, Infinity], [2, 60]]);
+  assert.ok(a.length / 2 > 230, `uncapped ${a.length / 2}`);
+  assert.ok(Math.abs(b.length / 2 - 60) < 1, `capped ${b.length / 2}`);
+});
+test("gate.fps() reports the current cap; setFps with the same value changes nothing", () => {
+  const g = createGate(60);
+  assert.equal(g.fps(), 60);
+  g.setFps(0);
+  assert.equal(g.fps(), Infinity);
+  g.setFps(30);
+  assert.equal(g.fps(), 30);
+});
+test("quietCap: 30 while paused, the page cap while playing, never above a lower cap", () => {
+  assert.equal(quietCap(true, 60), 60);
+  assert.equal(quietCap(false, 60), QUIET_FPS);
+  assert.equal(quietCap(false, 24), 24);
+  assert.equal(quietCap(false, Infinity), QUIET_FPS);
+  assert.equal(quietCap(true, Infinity), Infinity);
 });
