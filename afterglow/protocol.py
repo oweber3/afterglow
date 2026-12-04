@@ -9,6 +9,7 @@ existing types and fields are never renamed or removed.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, Literal
@@ -90,6 +91,8 @@ class LyricLine:
     sung_end_ms: int | None = None  # when the line is actually finished being sung
     translation: str | None = None
     roman: str | None = None
+    singer: int | None = None
+    bg: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Optional keys only when present, so line-only lines are unchanged."""
@@ -110,6 +113,10 @@ class LyricLine:
             d["translation"] = self.translation
         if self.roman:
             d["roman"] = self.roman
+        if self.singer is not None:
+            d["singer"] = self.singer
+        if self.bg is not None:
+            d["bg"] = self.bg
         return d
 
 
@@ -167,6 +174,12 @@ def playback_msg(
     )
 
 
+def duet_fields(singers: Iterable[int | None]) -> dict[str, bool]:
+    """Include the duet flag when the source distinguishes singer roles."""
+    assigned = [singer for singer in singers if singer is not None]
+    return {"duet": assigned.count(2) >= 2} if assigned else {}
+
+
 def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:
     """`word_synced` is sent with `synced` lyrics only; `source` only with a
     found result (`synced`, `plain`, `instrumental`), never with `loading` /
@@ -182,6 +195,7 @@ def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:
     )
     if lyrics.status == "synced":
         msg["word_synced"] = bool(lyrics.word_synced)
+        msg.update(duet_fields(ln.singer for ln in lyrics.lines))
     if lyrics.source and lyrics.status in ("synced", "plain", "instrumental"):
         msg["source"] = lyrics.source
     return msg

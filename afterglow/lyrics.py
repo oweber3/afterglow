@@ -124,9 +124,10 @@ SPREAD_MAX_SPAN_MS = 30_000
 # filtering. 5: timing agreement. 6: single-file timing checks, copies of
 # one upload count once for completeness. 7: clean/explicit preference.
 # 8: translated and romanised lyrics (translation, roman, translation_lang, roman_lang).
+# 9: TTML singer roles and timed backing vocals.
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
-CACHE_VERSION = 8
+CACHE_VERSION = 9
 
 
 # --------------------------------------------------------------------------
@@ -147,7 +148,7 @@ class TrackQuery:
 class LyricsResult:
     """A provider's (or the chain's) answer.
 
-    ``lines``: ``[{start_ms, end_ms, text, sung_end_ms?, words?, translation?, roman?}]`` with
+    ``lines``: ``[{start_ms, end_ms, text, sung_end_ms?, words?, translation?, roman?, singer?, bg?}]`` with
     ``words`` = ``[{text, start_ms, end_ms, roman?}]`` (only for synced).
     ``score``: the match score of the candidate it came from (0..1).
     ``complete``: False when the provider could not finish checking for a
@@ -178,6 +179,8 @@ class LyricsResult:
     def to_message(self, track_id: str) -> dict[str, Any]:
         """The ``lyrics`` message of Message format v1. ``word_synced`` is
         sent with ``synced`` only; ``source`` only when something was found."""
+        from .protocol import duet_fields
+
         msg: dict[str, Any] = {
             "v": 1,
             "type": "lyrics",
@@ -190,6 +193,7 @@ class LyricsResult:
         }
         if self.status == STATUS_SYNCED:
             msg["word_synced"] = self.word_synced
+            msg.update(duet_fields(line.get("singer") for line in self.lines))
         if self.status != STATUS_NOT_FOUND and self.source:
             msg["source"] = self.source
         return msg
@@ -538,7 +542,8 @@ def assemble_word_lines(rows: list[tuple[int, str, int | None, Any]],
     silences, gives each line ``end_ms`` = the next line's start (the song's end
     for the last), ``sung_end_ms`` and, when valid, ``words``. Optional
     ``extras`` (parallel to ``rows``) carries ``translation``, ``roman``, and
-    optional ``word_romans`` (``[(text, start_ms), ...]``). A line whose words
+    optional ``word_romans`` (``[(text, start_ms), ...]``), plus independent
+    ``singer`` and ``bg`` data. A line whose words
     fail validation keeps its timing but loses its words. None when there are
     no rows, or no line has words and ``require_words``.
     """
@@ -574,6 +579,9 @@ def assemble_word_lines(rows: list[tuple[int, str, int | None, Any]],
             if words:
                 line["words"] = words
         if text and extra:
+            for key in ("singer", "bg"):
+                if key in extra:
+                    line[key] = extra[key]
             tr = extra.get("translation")
             ro = extra.get("roman")
             if isinstance(tr, str) and tr:
