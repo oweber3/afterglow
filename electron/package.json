@@ -44,6 +44,10 @@
       {
         "from": "../web/shared/tokens.css",
         "to": "web/shared/tokens.css"
+      },
+      {
+        "from": "../web/shared/logo",
+        "to": "web/shared/logo"
       }
     ],
     "electronLanguages": [
