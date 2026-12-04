@@ -4,12 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Afterglow - Lens</title>
+  <link rel="stylesheet" href="../../shared/tokens.css">
   <link rel="stylesheet" href="../../shared/fonts.css">
   <link rel="stylesheet" href="lens.css">
 </head>
 <body>
   <main id="lens" aria-label="Lyrics">
-    <div id="layers" aria-hidden="true"></div>
+    <div class="stage" aria-hidden="true">
+      <div id="sway" class="sway">
+        <div id="lean" class="lean">
+          <article id="card" class="card glass">
+            <header id="song" class="song" hidden>
+              <div class="cover"><div id="cover-img" class="cover-img"></div></div>
+              <div class="who">
+                <div id="song-title" class="song-title"></div>
+                <div id="song-artist" class="song-artist"></div>
+              </div>
+            </header>
+            <div id="lyrics" class="lyrics">
+              <div id="track" class="track"></div>
+              <div id="status" class="status"></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </div>
     <p id="current-text" class="visually-hidden">Nothing playing</p>
   </main>
   <script type="module" src="lens.js"></script>
