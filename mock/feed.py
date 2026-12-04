@@ -1,4 +1,4 @@
-﻿"""Mock Afterglow server: speaks message format v1 with made-up music.
+"""Mock Afterglow server: speaks message format v1 with made-up music.
 
 Same host, port and paths as the real backend (127.0.0.1:8765, /ws, /art/<id>.jpg)
 and it serves the repo's web/ folder at / the same way, so a view is at
@@ -69,7 +69,7 @@ GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 # The bubbles view's options (settings window), with their allowed values.
 # (The clock and song font styles are carried here too: same kind of choice.)
-FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed")
+FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed", "heros")
 # (So are the other views' backgrounds, *_background: black, blurred album art, album colours or the
 # sharp album art, "cover", which the Album view does not have.)
 BACKGROUNDS = ("black", "art", "color", "cover")

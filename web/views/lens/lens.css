@@ -41,8 +41,8 @@ body { margin: 0; }
   width: max-content;
   transform: translate(-50%, -50%);
   font-size: min(calc(22vmin * var(--text-scale) * var(--word-size)), var(--word-width-limit));
-  font-family: var(--lyrics-font, "Afterglow Clean", "Helvetica Neue", Arial, sans-serif);
-  font-weight: var(--lyrics-wb, 650);
+  font-family: var(--lyrics-font, "Afterglow Heros", "Helvetica Neue", Helvetica, Arial, sans-serif);
+  font-weight: var(--lyrics-wb, 700);
   line-height: 0.98;
   letter-spacing: -0.035em;
   text-align: center;

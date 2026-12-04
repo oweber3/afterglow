@@ -8,7 +8,8 @@
 //   thin       Inter, light weights (lock-screen style)
 //   serif      Newsreader (an editorial serif)
 //   condensed  Roboto Condensed (tall and narrow)
-export const FONT_STYLES = ["system", "rounded", "clean", "thin", "serif", "condensed"];
+//   heros      TeX Gyre Heros (a Helvetica clone, regular and bold only)
+export const FONT_STYLES = ["system", "rounded", "clean", "thin", "serif", "condensed", "heros"];
 export const CLOCK_FONT_DEFAULT = "rounded";
 export const SONG_FONT_DEFAULT = "system";
 
@@ -33,10 +34,11 @@ const LYRICS_FAMILIES = {
   thin: `"Afterglow Clean", ${SANS}`,
   serif: `"Afterglow Serif", Georgia, "Times New Roman", serif`,
   condensed: `"Afterglow Condensed", "Arial Narrow", ${SANS}`,
+  heros: `"Afterglow Heros", "Helvetica Neue", Helvetica, Arial, ${SANS}`,
 };
 // The bundled font a style needs loaded before text can be measured (none for view/system).
 const LYRICS_FACES = { rounded: "Afterglow Rounded", clean: "Afterglow Clean", thin: "Afterglow Clean",
-  serif: "Afterglow Serif", condensed: "Afterglow Condensed" };
+  serif: "Afterglow Serif", condensed: "Afterglow Condensed", heros: "Afterglow Heros" };
 
 // The CSS font-family list for a style, or null for "view" (and anything unknown).
 export function lyricsFamily(style) {

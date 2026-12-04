@@ -17,7 +17,7 @@ const RANGE_SEND_MS = 90;
 
 // Labels as the settings window words them (electron/settings/renderer/index.html).
 const BACKGROUND_VALUES = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colours"]];
-const FONT_VALUES = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"]];
+const FONT_VALUES = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"], ["heros", "Helvetica-like"]];
 export const ACCENT_SWATCHES = [
   ["#ff5a5f", "Coral"], ["#ff9f1c", "Amber"], ["#f4d35e", "Gold"], ["#4ade80", "Green"],
   ["#22d3ee", "Cyan"], ["#8a8aff", "Violet"], ["#f472b6", "Pink"], ["#ffffff", "White"],
