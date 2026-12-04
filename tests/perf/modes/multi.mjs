@@ -2,12 +2,12 @@
 // bubbles, kinetic, album) plus a glow page per screen, all animating together
 // in one headed Chromium (each window its own renderer process, as in Electron),
 // optionally with CPU throttling to act like a weaker machine.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { chromium } from "playwright";
-import { MB, Mock, killTree, ROOT, envInfo, frameStats, log, outPath, percentile, printTable, procSnapshot, saveJson, sleep, systemCpuMeter } from "../lib/common.mjs";
-import { pageMetrics, processInfo } from "../lib/measure.mjs";
+import { MB, Mock, killTree, ROOT, envInfo, frameStats, log, outPath, percentile, portFree, printTable, procSnapshot, saveJson, sleep, systemCpuMeter } from "../lib/common.mjs";
+// Playwright (and measure.mjs, which loads it) are imported when run() needs them, so the
+// cleanup can be tested without a browser (tests/test_perf_multi.mjs).
 
 const GLOW_ORIGIN = "http://glow.test";
 const GLOW_DIR = path.join(ROOT, "electron", "overlay", "renderer");
@@ -73,7 +73,28 @@ function gpuMeter() {
     buf = lines.pop();
     for (const l of lines) { const v = Number(l.trim().replace(",", ".")); if (l.trim() && Number.isFinite(v)) vals.push(v); }
   });
-  return { reset: () => { vals.length = 0; }, stop: () => { killTree(child.pid); return vals.slice(); } };
+  let on = true;
+  return {
+    reset: () => { vals.length = 0; },
+    stop: () => { if (on) { on = false; killTree(child.pid); } return vals.slice(); },
+  };
+}
+
+// Whatever still listens on `port` (Windows): the mock's server, if killing its process tree
+// left it running.
+function killPortListeners(port) {
+  if (process.platform !== "win32") return;
+  const ps = `Get-NetTCPConnection -LocalPort ${Number(port)} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique`;
+  const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8" });
+  for (const pid of String(r.stdout || "").split(/\s+/).map(Number).filter((n) => n > 0)) killTree(pid);
+}
+
+// Stops the mock this run started (never one that was already on the port: Mock.start refuses
+// those without spawning): its process tree, then anything left listening on its port.
+async function stopMock(mock, port) {
+  if (!mock.proc) return;
+  await mock.stop();
+  if (!(await portFree(port))) killPortListeners(port);
 }
 
 const sumType = (list, type) => list.filter((p) => p.type === type).reduce((s, p) => s + p.cpuTime, 0);
@@ -101,7 +122,8 @@ async function openWindow(browser, { url, x, y, w, h, glow, wsUrl, throttle }) {
   return { ctx, page, cdp };
 }
 
-export async function run(args) {
+// deps: stand-ins for tests (Mock, launch, gpuMeter, processInfo, pageMetrics, sleep).
+export async function run(args, deps = {}) {
   const views = String(args.views && args.views !== true ? args.views : "bubbles,kinetic,album").split(",").map((s) => s.trim()).filter(Boolean);
   const glow = args["no-glow"] ? false : true;
   const throttle = Number(args.throttle ?? 4) || 1;
@@ -113,18 +135,27 @@ export async function run(args) {
   const port = Number(args.port) || 8950;
   const dpr = Number(args.dpr) || 1; // 2: like a Retina screen (four times the pixels)
   const base = `http://127.0.0.1:${port}`;
-  const mock = new Mock(port, ["--track", "1", "--position", "31000"]);
-  await mock.start();
-  // Playwright's own flags keep occluded windows rendering: the windows overlap
-  // on one monitor here, but each stands for a screen of its own.
   const channel = args.channel && args.channel !== true ? String(args.channel) : undefined; // e.g. msedge
-  const browser = await chromium.launch({
-    headless: false,
-    channel,
-    args: [`--force-device-scale-factor=${dpr}`, "--autoplay-policy=no-user-gesture-required"],
-  });
+  const nap = deps.sleep || sleep;
+  const measure = deps.pageMetrics && deps.processInfo ? null : await import("../lib/measure.mjs");
+  const pageMetrics = deps.pageMetrics || measure.pageMetrics;
+  const processInfo = deps.processInfo || measure.processInfo;
+  const launch = deps.launch || (async (o) => (await import("playwright")).chromium.launch(o));
+  // One cleanup scope for everything this run starts (mock, browser, GPU sampler): each is
+  // stopped on success and on any error, whatever step failed.
+  const mock = new (deps.Mock || Mock)(port, ["--track", "1", "--position", "31000"]);
+  let browser = null;
+  let gpu = null;
   const wins = [];
   try {
+    await mock.start();
+    // Playwright's own flags keep occluded windows rendering: the windows overlap
+    // on one monitor here, but each stands for a screen of its own.
+    browser = await launch({
+      headless: false,
+      channel,
+      args: [`--force-device-scale-factor=${dpr}`, "--autoplay-policy=no-user-gesture-required"],
+    });
     await mock.reposition();
     if (args.paused) await mock.control({ playing: false });
     for (let i = 0; i < views.length; i++) {
@@ -136,11 +167,11 @@ export async function run(args) {
         wins.push({ name: `glow ${i + 1}`, ...(await openWindow(browser, { url: gurl, x: 0, y: 0, w, h, glow: true, wsUrl: `ws://127.0.0.1:${port}/ws`, throttle })) });
       }
     }
-    await sleep(settle * 1000);
+    await nap(settle * 1000);
     const bcdp = await browser.newBrowserCDPSession();
     log(`${label}: measuring ${seconds}s (${wins.length} windows)`);
-    const gpu = gpuMeter();
-    await sleep(2500); // the counter's first samples cover start-up
+    gpu = (deps.gpuMeter || gpuMeter)();
+    await nap(2500); // the counter's first samples cover start-up
     gpu.reset();
     const sys = systemCpuMeter();
     const m0 = await Promise.all(wins.map((x) => pageMetrics(x.cdp)));
@@ -151,10 +182,11 @@ export async function run(args) {
       requestAnimationFrame(tick);
     })));
     const w0 = process.hrtime.bigint();
-    await sleep(seconds * 1000);
+    await nap(seconds * 1000);
     const wall = Number(process.hrtime.bigint() - w0) / 1e9;
     const tss = await Promise.all(wins.map((x) => x.page.evaluate(() => { window.__perfRaf.stop = true; return window.__perfRaf.ts; })));
     const gpuVals = gpu.stop();
+    gpu = null;
     const m1 = await Promise.all(wins.map((x) => pageMetrics(x.cdp)));
     const p1 = await processInfo(bcdp);
     const cpu = (type) => (100 * (sumType(p1, type) - sumType(p0, type))) / wall;
@@ -197,7 +229,8 @@ export async function run(args) {
     saveJson(file, { mode: "multi", env: envInfo(), options: { views, glow, throttle, seconds, size: [w, h], dpr, query, channel }, rows, total });
     log(`saved ${file}`);
   } finally {
-    await browser.close().catch(() => {});
-    await mock.stop();
+    if (gpu) gpu.stop();
+    if (browser) await browser.close().catch(() => {});
+    await stopMock(mock, port);
   }
 }
