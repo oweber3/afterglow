@@ -675,3 +675,17 @@ def test_a_catalog_song_without_a_length_reaches_the_cover_finder(tmp_path):
             await finder.aclose()
 
     run(go())
+
+
+def test_a_malformed_result_is_skipped_not_the_whole_answer(tmp_path):
+    async def go():
+        finder, apple, clock = make(tmp_path)
+        bad = song("13", "Glass Rivers", "Odd Lanterns", "Night Harbour", 102)
+        bad["relationships"] = {"albums": [{"id": "102"}]}  # a list where an object belongs
+        no_attrs = {"id": "15", "attributes": ["not", "an", "object"]}
+        apple.songs = [bad, no_attrs, *apple.songs]
+        songs = await finder.catalog_songs(*FIND)
+        assert [s["id"] for s in songs] == ["11"]
+        assert await finder.find_motion(*FIND) is not None  # motion's own lookup too
+
+    run(go())
