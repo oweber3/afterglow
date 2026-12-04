@@ -1,5 +1,5 @@
 import { autoHideCursor } from "../../shared/cursor.js";
-import { AfterglowClient } from "../../shared/client.js";
+import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { spring, breath, smoothStep } from "./motion.js";
 import { splitTitle } from "./title.js";
 import { chooseArt, coverGeometry, cropPosition, normMode, ASPECT } from "./motionart.js";
@@ -11,7 +11,7 @@ import {
 import { createArtSwap } from "./artswap.js";
 import { createSeekDrag } from "./seekdrag.js";
 import { hasLyricText } from "../../shared/timing.js";
-import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
+import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor({ idleMs: 3000 });
 
@@ -31,7 +31,7 @@ const body = document.body;
 const qs = new URLSearchParams(location.search);
 const lyricsParam = qs.get("lyrics") === "1";
 
-const ag = new AfterglowClient();
+const ag = createClient();
 const els = {
   artA: $("artA"), artB: $("artB"), artPh: $("artPh"),
   title: $("title"), artist: $("artist"), info: $("info"), fill: $("fill"),
@@ -901,7 +901,7 @@ $("tView").hidden = !hasView;
 function callApp(fn) { try { const r = fn(); if (r && typeof r.catch === "function") r.catch(() => {}); } catch { /* ignore */ } }
 $("tView").addEventListener("click", (e) => { callApp(() => app.cycleView()); e.currentTarget.blur(); });
 // Settings opens a small panel with this view's look (its "All settings…" link opens the window).
-export const QUICK_SETTINGS = quickOptions("album", ["background", "motion_artwork"]);
+export const QUICK_SETTINGS = viewQuickOptions("album"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Album", groups: QUICK_SETTINGS, anchor: $("tSettings"), row: $("toolbar"), avoid: [$("controls"), $("pillRow")] });
 $("tGlow").addEventListener("click", (e) => { ag.setSettings({ glow_enabled: ag.settings.glow_enabled === false }); e.currentTarget.blur(); });
 $("tMotion").addEventListener("click", (e) => { ag.setSettings({ reduced_motion: ag.settings.reduced_motion !== true }); e.currentTarget.blur(); });
