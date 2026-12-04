@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   backdropColors, darken, artDim, sceneKey, fieldPose, contrast, relativeLuminance, rgbToHsv, hexToRgb,
   FIELD_VALUE, BASE_VALUE, ART_TARGET, ART_DIM_MIN, ART_DIM_MAX,
+  coverDim, coverLum, COVER_TARGET, COVER_DIM_MIN, COVER_DIM_MAX,
 } from "../web/shared/backdrop.js";
+import { BACKGROUNDS } from "../web/shared/prefs.js";
 
 const HEX = /^#[0-9a-f]{6}$/;
 const value = (hex) => rgbToHsv(hexToRgb(hex))[2];
@@ -85,6 +87,43 @@ test("sceneKey: black or no track is empty; a new key on track, art or palette c
   assert.equal(sceneKey("art", t), sceneKey("art", { ...t, palette: ["#111111"] }), "art follows the picture only");
   assert.notEqual(sceneKey("color", t), sceneKey("color", { ...t, palette: ["#00ffff", "#00ff00", "#0000ff"] }));
   assert.equal(sceneKey("color", t), sceneKey("color", { ...t, art_url: "/art/b.jpg" }), "colours follow the palette only");
+});
+
+test("sceneKey: cover is its own scene, following the picture like art", () => {
+  assert.ok(BACKGROUNDS.includes("cover"));
+  const t = { id: "a", art_url: "/art/a.jpg", palette: ["#ff0000", "#00ff00", "#0000ff"] };
+  assert.equal(sceneKey("cover", null), "");
+  assert.notEqual(sceneKey("cover", t), "");
+  assert.notEqual(sceneKey("cover", t), sceneKey("art", t), "switching blurred <-> sharp cross-fades");
+  assert.equal(sceneKey("cover", t).split("|")[0], "cover");
+  assert.notEqual(sceneKey("cover", t), sceneKey("cover", { ...t, art_url: "/art/b.jpg" }));
+  assert.equal(sceneKey("cover", t), sceneKey("cover", { ...t, palette: ["#111111"] }));
+});
+
+test("coverDim: lighter than the blurred art's, darker for brighter covers, within limits", () => {
+  assert.equal(coverDim(0), COVER_DIM_MIN);
+  assert.equal(coverDim(1), COVER_DIM_MAX);
+  assert.ok(COVER_DIM_MAX < 0.7 && COVER_DIM_MIN < ART_DIM_MIN, "the real art still shows");
+  const d = coverDim(0.5);
+  assert.ok(Math.abs(0.5 * (1 - d) - COVER_TARGET) < 1e-9);
+  assert.ok(coverDim(0.3) <= coverDim(0.6) && coverDim(0.6) <= coverDim(0.9));
+  for (const l of [0, 0.2, 0.5, 0.8, 1]) assert.ok(coverDim(l) <= artDim(l), `lighter than art at ${l}`);
+  for (const bad of [NaN, undefined, "x"]) { const v = coverDim(bad); assert.ok(v >= COVER_DIM_MIN && v <= COVER_DIM_MAX); }
+});
+
+test("coverLum: mean brightness, pulled up by bright patches", () => {
+  const px = (n, rgb) => Array.from({ length: n }, () => [...rgb, 255]).flat();
+  assert.equal(coverLum(new Uint8ClampedArray(px(16, [0, 0, 0]))), 0);
+  assert.ok(Math.abs(coverLum(new Uint8ClampedArray(px(16, [255, 255, 255]))) - 1) < 1e-9);
+  assert.ok(Math.abs(coverLum(new Uint8ClampedArray(px(16, [128, 128, 128]))) - 128 / 255) < 1e-9);
+  // a dark cover with a white patch: brighter than its mean says
+  const data = new Uint8ClampedArray([...px(85, [10, 10, 10]), ...px(15, [255, 255, 255])]);
+  let mean = 0;
+  for (let i = 0; i < data.length; i += 4) mean += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+  mean /= data.length / 4;
+  assert.ok(coverLum(data) > mean + 0.2);
+  assert.equal(coverLum(null), 0.5);
+  assert.equal(coverLum([]), 0.5);
 });
 
 test("fieldPose: slow, bounded, distinct per field", () => {

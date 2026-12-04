@@ -1,6 +1,8 @@
 // Shared background layer behind a view's content: "black" (nothing), "art" (the cover,
-// enlarged, heavily blurred and darkened) or "color" (two or three large, soft fields of the
-// album's colours on a dark base, drifting very slowly).
+// enlarged, heavily blurred and darkened), "color" (two or three large, soft fields of the
+// album's colours on a dark base, drifting very slowly) or "cover" (the album art itself, sharp,
+// filling the screen under a light scrim; drag on empty background to pan it, double-click to
+// reset, like the Album view's Fill. The crop is remembered per album and screen: pan.js).
 //
 //   import { mountBackdrop } from "../../shared/backdrop.js";
 //   mountBackdrop(ag, "neon", { reduced: () => isReduced() });
@@ -17,10 +19,14 @@
 // transparent; a view whose own elements paint an opaque base adds `html.ag-bd` rules to make
 // that base transparent, so its own effects (vignettes, glows) stay on top of the backdrop.
 //
-// URL overrides for testing: ?bg=black|art|color, ?still=1.
+// URL overrides for testing: ?bg=black|art|color|cover, ?still=1.
 
-import { backgroundMode, BACKGROUNDS } from "./prefs.js";
+import { backgroundMode, backgroundsFor, BACKGROUNDS } from "./prefs.js";
 import { createGate, frameCap } from "./framecap.js";
+import {
+  dragPan, canPan, easePan, coverRect, cropPosition, albumKey, readPans, rememberPan,
+  PAN_CLICK_PX, PAN_RESET_MS, NO_PAN_SELECTOR,
+} from "./pan.js";
 
 // ---- pure helpers (tests/test_backdrop.mjs) -------------------------------------------
 
@@ -29,6 +35,10 @@ export const FIELD_VALUE = [0.34, 0.27, 0.22]; // HSV value (brightness) cap of 
 export const BASE_VALUE = 0.075;               // the dark base under the fields
 export const ART_TARGET = 0.12;                // mean brightness the art is darkened to
 export const ART_DIM_MIN = 0.5, ART_DIM_MAX = 0.88;
+// "cover": a lighter scrim than the blurred art's, so the picture still looks like the real
+// thing, brought to COVER_TARGET (for the brighter of its mean and its bright parts).
+export const COVER_TARGET = 0.26;
+export const COVER_DIM_MIN = 0.35, COVER_DIM_MAX = 0.66;
 export const FADE_TRACK_MS = 1200, FADE_MODE_MS = 500, FADE_REDUCED_MS = 200;
 export const DRIFT_FPS = 30;
 
@@ -100,11 +110,35 @@ export function artDim(lum) {
   return Math.max(ART_DIM_MIN, Math.min(ART_DIM_MAX, d));
 }
 
+// How bright a picture looks behind lyrics (0..1), from its pixels (RGBA bytes, every `step`th
+// pixel): the brighter of its mean and the middle of its mean and its bright parts (the 90th
+// percentile), so a dark cover with a white patch still gets enough dimming. Empty input: 0.5.
+export function coverLum(data, step = 1) {
+  if (!data || !data.length) return 0.5;
+  const ls = [];
+  for (let i = 0; i + 2 < data.length; i += 4 * Math.max(1, step | 0)) {
+    ls.push((0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255);
+  }
+  if (!ls.length) return 0.5;
+  const mean = ls.reduce((a, b) => a + b, 0) / ls.length;
+  ls.sort((a, b) => a - b);
+  const p90 = ls[Math.min(ls.length - 1, Math.floor(ls.length * 0.9))];
+  return Math.max(mean, (mean + p90) / 2);
+}
+
+// How much black goes over the sharp cover (0..1) for a picture of brightness `lum`: enough
+// to bring it to COVER_TARGET, within COVER_DIM_MIN..COVER_DIM_MAX (always lighter than "art").
+export function coverDim(lum) {
+  const l = Number.isFinite(lum) ? Math.max(0, Math.min(1, lum)) : 0.5;
+  const d = l > 0 ? 1 - COVER_TARGET / l : 0;
+  return Math.max(COVER_DIM_MIN, Math.min(COVER_DIM_MAX, d));
+}
+
 // What a scene shows; a new key means a new scene (cross-fade). Black, or nothing playing,
 // is the empty key "".
 export function sceneKey(mode, track) {
   if (!track || mode === "black" || !BACKGROUNDS.includes(mode)) return "";
-  if (mode === "art") return "art|" + (track.art_url || "") + "|" + (track.art_url ? "" : (track.palette || []).join());
+  if (mode === "art" || mode === "cover") return mode + "|" + (track.art_url || "") + "|" + (track.art_url ? "" : (track.palette || []).join());
   return "color|" + backdropColors(track).fields.join();
 }
 
@@ -136,6 +170,10 @@ html.ag-bd body { background: transparent !important; }
 .ag-bd-art { position: absolute; left: -6%; top: -6%; width: 112%; height: 112%; }
 .ag-bd-field { position: absolute; left: 50%; top: 50%; width: 120vmax; height: 120vmax;
   margin: -60vmax 0 0 -60vmax; will-change: transform; }
+.ag-bd-cover { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; }
+.ag-bd-scrim { position: absolute; inset: 0;
+  background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 45%, rgba(0,0,0,.38) 100%), rgba(0,0,0,var(--ag-bd-dim, .4)); }
+html.ag-bd-panning, html.ag-bd-panning * { cursor: grabbing !important; user-select: none !important; }
 `;
 
 function addStyle() {
@@ -200,6 +238,31 @@ function paintArt(canvas, img, track) {
   ctx.fillRect(0, 0, cw, ch);
 }
 
+// The sharp cover's brightness, measured once per picture on a tiny canvas (0.5 when it can't
+// be read, e.g. a cross-origin picture).
+function measureCover(img) {
+  try {
+    const c = document.createElement("canvas");
+    c.width = c.height = 24;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, 24, 24);
+    return coverLum(ctx.getImageData(0, 0, 24, 24).data);
+  } catch { return 0.5; }
+}
+
+// Where the "cover" crops are kept: per screen, as the Album view keeps its own (shared by
+// every view on that screen, so switching view keeps the crop).
+function panStoreKey() {
+  let m = null;
+  try { m = new URLSearchParams(location.search).get("monitor"); } catch { /* no location */ }
+  const s = window.screen || {};
+  return "afterglow.backdrop.pan." + (m || `${s.availLeft ?? 0},${s.availTop ?? 0},${s.width}x${s.height}`);
+}
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode etc. */ } },
+};
+
 // The layer itself. Usually through mountBackdrop below.
 export function createBackdrop({ still = false } = {}) {
   addStyle();
@@ -213,6 +276,7 @@ export function createBackdrop({ still = false } = {}) {
   let scenes = [];           // [{el, key, fields: [canvas]}], oldest first
   let raf = 0, gate = null, t0 = performance.now();
   const T_STILL = 20000;     // the frozen pose under ?still=1
+  const PAN_KEY = panStoreKey();
 
   function setHtmlClass() {
     document.documentElement.classList.toggle("ag-bd", scenes.some((s) => s.key !== ""));
@@ -253,6 +317,8 @@ export function createBackdrop({ still = false } = {}) {
       el.style.background = base;
       s.fields = fields.map(fieldCanvas);
       el.append(...s.fields);
+    } else if (k.startsWith("cover|") && track.art_url) {
+      makeCover(s, track);
     } else {
       const canvas = document.createElement("canvas");
       const W = innerWidth || 1, H = innerHeight || 1, B = 200;
@@ -275,6 +341,148 @@ export function createBackdrop({ still = false } = {}) {
     return s;
   }
 
+  // ---- "cover": the sharp art, cover-fitted, panned by dragging --------------------------
+  // s.cover = { img, aspect, key (albumKey), pos ({x, y} or null = the default crop), rect }.
+  // Painted once per picture; it moves only while it is dragged (or eased back on a
+  // double-click), so nothing runs per frame while idle.
+  function makeCover(s, t) {
+    const img = new Image();
+    img.className = "ag-bd-cover";
+    img.alt = "";
+    img.draggable = false;
+    img.decoding = "async";
+    const scrim = document.createElement("div");
+    scrim.className = "ag-bd-scrim";
+    const key = albumKey(t);
+    const saved = key ? readPans(store.get(PAN_KEY))[key] : null;
+    s.cover = { img, aspect: 1, key, pos: saved ? { x: saved[0], y: saved[1] } : null, rect: null };
+    s.el.append(img, scrim);
+    s.ready = new Promise((resolve) => {   // fade in once the picture is ready
+      img.onload = () => {
+        s.cover.aspect = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1;
+        scrim.style.setProperty("--ag-bd-dim", coverDim(measureCover(img)).toFixed(3));
+        layoutCover(s);
+        resolve();
+      };
+      img.onerror = () => {                // no picture after all: the blurred mode's fallback
+        img.remove(); scrim.remove(); s.cover = null;
+        const canvas = document.createElement("canvas");
+        canvas.width = 200; canvas.height = 120;
+        canvas.className = "ag-bd-art";
+        s.el.appendChild(canvas);
+        paintArt(canvas, null, t);
+        syncListeners();
+        resolve();
+      };
+      img.src = t.art_url;
+    });
+  }
+  const coverPos = (c) => c.pos || cropPosition(innerWidth, innerHeight);
+  function layoutCover(s) {
+    const c = s && s.cover;
+    if (!c) return;
+    const W = innerWidth || 1, H = innerHeight || 1;
+    const r = coverRect(c.aspect, W, H, coverPos(c));
+    c.rect = r;
+    c.img.style.width = r.w.toFixed(1) + "px";
+    c.img.style.height = r.h.toFixed(1) + "px";
+    c.img.style.transform = `translate3d(${r.x.toFixed(1)}px,${r.y.toFixed(1)}px,0)`;
+  }
+  // the newest scene, when it is a cover that can move on this screen
+  function pannable() {
+    const s = scenes[scenes.length - 1];
+    const c = s && s.cover;
+    return c && c.rect && canPan(c.rect, innerWidth, innerHeight) ? s : null;
+  }
+  function rememberCover(c, pos) {
+    if (c.key) store.set(PAN_KEY, JSON.stringify(rememberPan(readPans(store.get(PAN_KEY)), c.key, pos)));
+  }
+  const ownTarget = (e) => !!(e.target && e.target.closest && e.target.closest(NO_PAN_SELECTOR));
+
+  let drag = null;           // { id, x0, y0, start, g, s, moved }
+  let anim = null;           // { s, from, to, at } double-click reset in progress
+  let swallowClick = false;  // the click that ends a drag
+  function onDown(e) {
+    swallowClick = false;
+    if (drag || e.button !== 0 || !e.isPrimary || ownTarget(e)) return;
+    const s = pannable();
+    if (!s) return;
+    anim = null;               // grabbing it mid-reset keeps it where it is
+    drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, start: coverPos(s.cover), g: s.cover.rect, s, moved: false };
+  }
+  function onMove(e) {
+    const d = drag;
+    if (!d || d.id !== e.pointerId) return;
+    const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+    if (!d.moved) {
+      if (Math.hypot(dx, dy) <= PAN_CLICK_PX) return;   // still a click
+      d.moved = true;
+      document.documentElement.classList.add("ag-bd-panning");
+      try { document.documentElement.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      try { getSelection().removeAllRanges(); } catch { /* ignore */ }
+    }
+    if (!d.s.cover) return;
+    d.s.cover.pos = dragPan(d.start, dx, dy, d.g, innerWidth, innerHeight);
+    layoutCover(d.s);
+  }
+  function endDrag(e) {
+    const d = drag;
+    if (!d || (e && e.pointerId !== d.id)) return;
+    drag = null;
+    document.documentElement.classList.remove("ag-bd-panning");
+    try { document.documentElement.releasePointerCapture(d.id); } catch { /* ignore */ }
+    if (!d.moved) return;
+    swallowClick = !!e && e.type === "pointerup";
+    if (d.s.cover) rememberCover(d.s.cover, d.s.cover.pos);
+  }
+  // the click that ends a drag is not a click on whatever is under the pointer
+  function onClick(e) {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }
+  function onDblClick(e) {
+    if (ownTarget(e)) return;
+    const s = pannable();
+    if (!s || !s.cover.pos) return;
+    const c = s.cover;
+    rememberCover(c, null);    // the default crop needs no entry: forget the album
+    if (still || reduced) { c.pos = null; layoutCover(s); return; }
+    anim = { s, from: { ...c.pos }, to: cropPosition(innerWidth, innerHeight), at: performance.now() };
+    requestAnimationFrame(resetFrame);
+  }
+  function resetFrame(now) {
+    const a = anim;
+    if (!a) return;
+    const c = a.s.cover;
+    if (!c) { anim = null; return; }
+    const t = (now - a.at) / PAN_RESET_MS;
+    c.pos = easePan(a.from, a.to, t);
+    if (t >= 1) { c.pos = null; anim = null; }
+    layoutCover(a.s);
+    if (anim) requestAnimationFrame(resetFrame);
+  }
+  function onResize() {
+    for (const s of scenes) layoutCover(s);
+  }
+  // listeners only while a cover shows: nothing at all for the other modes
+  let listening = false;
+  function syncListeners() {
+    const want = scenes.some((s) => s.cover);
+    if (want === listening) return;
+    listening = want;
+    const f = want ? "addEventListener" : "removeEventListener";
+    window[f]("pointerdown", onDown, true);
+    window[f]("pointermove", onMove, true);
+    window[f]("pointerup", endDrag, true);
+    window[f]("pointercancel", endDrag, true);
+    window[f]("click", onClick, true);
+    window[f]("dblclick", onDblClick);
+    window[f]("resize", onResize);
+    if (!want) { if (drag) endDrag(null); anim = null; swallowClick = false; }
+  }
+
   function apply() {
     const k = sceneKey(mode, track);
     if (k === key) return;
@@ -287,7 +495,10 @@ export function createBackdrop({ still = false } = {}) {
     s.el.style.setProperty("--ag-bd-fade", ms + "ms");
     root.appendChild(s.el);
     scenes.push(s);
+    if (drag) endDrag(null);                 // a new scene: a drag on the old one ends here
+    anim = null;
     setHtmlClass();
+    syncListeners();
     poseFields(still ? T_STILL : performance.now() - t0);
     const done = () => {
       // fully covered: drop the older scenes; a finished fade to black removes everything
@@ -297,6 +508,7 @@ export function createBackdrop({ still = false } = {}) {
       scenes = scenes.slice(i);
       if (s.key === "") { s.el.remove(); scenes = []; }
       setHtmlClass();
+      syncListeners();
       syncLoop();
     };
     const show = () => {
@@ -326,6 +538,7 @@ export function createBackdrop({ still = false } = {}) {
       raf = 0;
       root.remove();
       scenes = [];
+      syncListeners();
       document.documentElement.classList.remove("ag-bd");
     },
   };
@@ -338,7 +551,7 @@ export function createBackdrop({ still = false } = {}) {
 export function mountBackdrop(ag, view, { reduced = () => false, modeFor = null } = {}) {
   const qs = new URLSearchParams(location.search);
   const still = qs.has("still") && qs.get("still") !== "0";
-  const urlMode = BACKGROUNDS.includes(qs.get("bg")) ? qs.get("bg") : null;
+  const urlMode = backgroundsFor(view).includes(qs.get("bg")) ? qs.get("bg") : null;
   const bd = createBackdrop({ still });
   const pick = () => (modeFor ? modeFor(ag.settings) : urlMode || backgroundMode(ag.settings, view));
   const sync = () => bd.update({ mode: pick(), track: ag.track, reduced: reduced() });

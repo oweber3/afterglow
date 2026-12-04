@@ -5,7 +5,7 @@
 // Pure helpers are exported first so they can be tested in Node without a browser.
 import {
   BACKGROUNDS, LYRICS_FONTS, LYRICS_ALIGNS, TEXT_SCALE_MIN, TEXT_SCALE_MAX,
-  backgroundMode, textScale, fixedAccent, accentFor,
+  backgroundMode, backgroundsFor, backgroundDefault, textScale, fixedAccent, accentFor,
 } from "./prefs.js";
 // Which options each view has, in order: the same list the settings window shows.
 import VIEW_OPTIONS from "./data/viewoptions.json" with { type: "json" };
@@ -16,7 +16,7 @@ export const IDLE_CLOSE_MS = 4000;
 const RANGE_SEND_MS = 90;
 
 // Labels as the settings window words them (electron/settings/renderer/index.html).
-const BACKGROUND_VALUES = [["black", "Black"], ["art", "Album art"], ["color", "Album colours"]];
+const BACKGROUND_VALUES = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colours"]];
 const FONT_VALUES = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"]];
 export const ACCENT_SWATCHES = [
   ["#ff5a5f", "Coral"], ["#ff9f1c", "Amber"], ["#f4d35e", "Gold"], ["#4ade80", "Green"],
@@ -40,8 +40,12 @@ export const OPTIONS = Object.freeze({
 });
 
 export function backgroundOption(view) {
-  const def = view === "album" ? "color" : "black";
-  return { ...choice(view + "_background", "Background", BACKGROUND_VALUES, def), view };
+  const allowed = backgroundsFor(view);
+  const values = BACKGROUND_VALUES.filter(([v]) => allowed.includes(v));
+  // the choices do not fit side by side in the panel (the label would be cut): a menu
+  const o = { ...choice(view + "_background", "Background", values, backgroundDefault(view)), view };
+  if (values.length > 3 || values.reduce((n, [, label]) => n + label.length, 0) > 30) o.display = "select";
+  return o;
 }
 
 // A colour option's named values that are a colour of their own (the rest, "accent", show as

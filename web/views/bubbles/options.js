@@ -2,7 +2,7 @@
 // window and arrive on the feed's `settings` message; a URL parameter overrides them (for
 // testing). Pure, no DOM.
 export const HEADER_VALUES = ["song", "clock", "both", "none"];
-export const BG_VALUES = ["black", "art", "color"];
+export const BG_VALUES = ["black", "art", "color", "cover"];
 
 // URL parameter, then the settings field, then the default (the first value).
 export function pickOption(values, fromUrl, fromSettings) {

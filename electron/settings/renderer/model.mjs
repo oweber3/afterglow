@@ -169,9 +169,12 @@ export function glowPresetOf(values) {
 
 // The bubbles view's options (picked here, read by the view from `settings`).
 export const BUBBLES_HEADERS = ["song", "clock", "both", "none"];
-export const BUBBLES_BACKGROUNDS = ["black", "art", "color"];
-// What a view shows behind its lyrics: black, the blurred album art, or soft album colours.
-export const BACKGROUNDS = ["black", "art", "color"];
+export const BUBBLES_BACKGROUNDS = ["black", "art", "color", "cover"];
+// What a view shows behind its lyrics: black, the blurred album art, soft album colours, or the
+// album art itself ("cover", sharp; every view but Album, whose own cover sits in front).
+export const BACKGROUNDS = ["black", "art", "color", "cover"];
+export const ALBUM_BACKGROUNDS = ["black", "art", "color"];
+export const backgroundsFor = (view) => (view === "album" ? ALBUM_BACKGROUNDS : BACKGROUNDS);
 // The views with a `<view>_background` setting (Bubbles has bubbles_background above).
 export const BACKGROUND_VIEWS = ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "album"];
 // Font styles of the Bubbles clock and song header (same list as web/shared/fonts.js).
@@ -203,11 +206,13 @@ export function alignRow(eff) {
 // in-screen quick panel too. The settings page fetches it from the backend and builds its groups
 // with viewGroupsFrom(); OPTION_ROWS says how each key looks here. Every row sends
 // `{ [key]: value }`: a "choice" row one of its option values, a "switch" row true/false.
-export const BACKGROUND_OPTIONS = [["black", "Black"], ["art", "Album art"], ["color", "Album colours"]];
+export const BACKGROUND_OPTIONS = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colours"]];
+// A view's background choices, as the page lists them (Album has no "cover").
+export const backgroundOptionsFor = (view) => BACKGROUND_OPTIONS.filter(([v]) => backgroundsFor(view).includes(v));
 export const FONT_OPTIONS = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"]];
 export const HEADER_OPTIONS = [["song", "Song"], ["clock", "Clock"], ["both", "Both"], ["none", "None"]];
 export const OPTION_ROWS = Object.freeze({
-  ...Object.fromEntries(["bubbles", ...BACKGROUND_VIEWS].map((v) => [`${v}_background`, { type: "choice", label: "Background", options: BACKGROUND_OPTIONS }])),
+  ...Object.fromEntries(["bubbles", ...BACKGROUND_VIEWS].map((v) => [`${v}_background`, { type: "choice", label: "Background", options: backgroundOptionsFor(v) }])),
   motion_artwork: { type: "switch", label: "Motion artwork (unofficial)" },
   bubbles_header: { type: "choice", label: "Header", options: HEADER_OPTIONS },
   bubbles_clock_font: { type: "choice", font: true, label: "Clock font", options: FONT_OPTIONS },
@@ -349,7 +354,7 @@ const RULES = {
   bubbles_map_moments: bool,
   bubbles_clock_font: (v) => (FONT_STYLES.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_song_font: (v) => (FONT_STYLES.includes(v) ? { ok: true, value: v } : BAD),
-  ...Object.fromEntries(BACKGROUND_VIEWS.map((view) => [`${view}_background`, (v) => (BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD)])),
+  ...Object.fromEntries(BACKGROUND_VIEWS.map((view) => [`${view}_background`, (v) => (backgroundsFor(view).includes(v) ? { ok: true, value: v } : BAD)])),
   lyrics_font: (v) => (LYRICS_FONTS.includes(v) ? { ok: true, value: v } : BAD),
   lyrics_align: (v) => (LYRICS_ALIGNS.includes(v) ? { ok: true, value: v } : BAD),
   lyrics_text_scale: (v) => (isNum(v) && v >= TEXT_SCALE.min && v <= TEXT_SCALE.max ? { ok: true, value: v } : BAD),

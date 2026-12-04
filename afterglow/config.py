@@ -91,8 +91,8 @@ DEFAULTS: dict[str, Any] = {
     # Font styles: the Bubbles view's clock and song header (see FONT_STYLES).
     "bubbles_clock_font": "rounded",
     "bubbles_song_font": "system",
-    # Background behind each view (BACKGROUNDS): black, the blurred album art, or soft album
-    # colours. The Album view defaults to album colours (its plain black looked bare).
+    # Background behind each view (BACKGROUNDS): black, the blurred album art, soft album
+    # colours, or the sharp album art (not Album). The Album view defaults to album colours (its plain black looked bare).
     "kinetic_background": "black",
     "constellation_background": "black",
     "ribbon_background": "black",
@@ -137,8 +137,11 @@ _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Font styles for bubbles_clock_font / bubbles_song_font: "system" is the OS font (SF Pro on a Mac, Segoe
 # on Windows); the others are fonts bundled with the views (web/shared/fonts).
 FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed")
-# View backgrounds: "black", "art" (the album art, blurred and darkened), "color" (soft album colours).
-BACKGROUNDS = ("black", "art", "color")
+# View backgrounds: "black", "art" (the album art, blurred and darkened), "color" (soft album colours),
+# "cover" (the album art itself, sharp, filling the screen; any <view>_background but Album's, whose
+# own sharp cover sits in front of its background already).
+BACKGROUNDS = ("black", "art", "color", "cover")
+ALBUM_BACKGROUNDS = ("black", "art", "color")
 VIEW_BACKGROUND_KEYS = ("kinetic_background", "constellation_background", "ribbon_background",
                         "neon_background", "cascade_background", "album_background",
                         "lens_background")
@@ -150,6 +153,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "bubbles_clock_font": FONT_STYLES,
     "bubbles_song_font": FONT_STYLES,
     **{key: BACKGROUNDS for key in VIEW_BACKGROUND_KEYS},
+    "album_background": ALBUM_BACKGROUNDS,
     "lyrics_font": ("view",) + FONT_STYLES,
     "lyrics_align": ("view", "left", "center"),
 }
