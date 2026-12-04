@@ -98,7 +98,7 @@ test("lyric font and alignment: the values, the defaults, and the Alignment row"
   assert.equal(alignRow(flat([["a", "kinetic"], ["b", "off"]])).disabled, true);
   assert.equal(alignRow(flat([["a", "off"]])).disabled, false);
   assert.equal(alignRow(flat([["a", "kinetic"]], { all_monitors_enabled: false })).disabled, false);
-  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Kinetic, Constellation or Lens/);
+  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Kinetic, Constellation, Lens or Album/);
 });
 
 test("view backgrounds: black, art or color for every view; Album defaults to colours", async () => {
@@ -540,4 +540,18 @@ test("settings page: Screens, Appearance, Glow, General; the lyric options for a
   // each view's options are built from the shared list, never written out a second time
   for (const key of ["kinetic_background", "bubbles_header", "motion_artwork", "motion-artwork", "bubbles-place-card"]) assert.ok(!html.includes(`id="${key}"`), key);
   assert.ok(!html.includes("look.css"), "its own stylesheet (the home window's restyle is separate)");
+});
+
+test("Alignment row: greyed when the screens show only views that ignore it (Album too)", async () => {
+  const { alignRow, ALIGN_FIXED_VIEWS, ALIGN_NOTE, VIEW_INFO } = await import("../settings/renderer/model.mjs");
+  const list = JSON.parse(fs.readFileSync(new URL("../../web/shared/data/viewoptions.json", import.meta.url), "utf8"));
+  // the views whose lyric options (web/shared/data/viewoptions.json) leave out lyrics_align
+  const ignoring = VIEW_INFO.filter((v) => list.views[v.folder] && !list.views[v.folder].lyrics.includes("lyrics_align")).map((v) => v.value);
+  assert.deepEqual([...ALIGN_FIXED_VIEWS].sort(), ignoring.sort());
+  const flat = (views) => ({ all_monitors_enabled: true,
+    ...Object.fromEntries(views.flatMap(([id, v]) => [[`monitors.${id}.view`, v], [`monitors.${id}.enabled`, true]])) });
+  assert.equal(alignRow(flat([["a", "album_art"]])).disabled, true, "Album only");
+  assert.equal(alignRow(flat([["a", "album_art"], ["b", "lens"]])).disabled, true);
+  assert.equal(alignRow(flat([["a", "album_art"], ["b", "aura"]])).disabled, false);
+  assert.match(ALIGN_NOTE, /Album/);
 });
