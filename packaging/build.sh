@@ -5,6 +5,11 @@
 #
 #   ./packaging/build.sh
 #   ./packaging/build.sh --skip-backend   # reuse the frozen backend (only the Electron side changed)
+#   ./packaging/build.sh --channel dev --version 0.2.1-dev.5
+#       Afterglow Dev (Afterglow Dev.app, Afterglow-Dev-<version>-<arch>.dmg and
+#       -mac.zip), which installs next to Afterglow and updates from the develop
+#       branch's builds: packaging/dev-config.mjs. --version stamps that version
+#       instead of electron/package.json's, without changing the file.
 #
 # build.ps1's twin. Steps: a Python build environment with pinned versions
 # (packaging/.venv-build), the backend frozen with PyInstaller (no Python needed
@@ -20,13 +25,33 @@
 set -euo pipefail
 
 skip_backend=0
-for arg in "$@"; do
-  case "$arg" in
+channel=stable
+version_arg=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --skip-backend) skip_backend=1 ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
-    *) echo "unknown option: $arg" >&2; exit 2 ;;
+    --channel) [ $# -ge 2 ] || { echo "--channel needs stable or dev" >&2; exit 2; }; channel="$2"; shift ;;
+    --version) [ $# -ge 2 ] || { echo "--version needs X.Y.Z or X.Y.Z-dev.N" >&2; exit 2; }; version_arg="$2"; shift ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
+  shift
 done
+case "$channel" in
+  stable) prefix=Afterglow; appname=Afterglow ;;
+  dev) prefix=Afterglow-Dev; appname="Afterglow Dev" ;;
+  *) echo "--channel must be stable or dev, not $channel" >&2; exit 2 ;;
+esac
+if [ -n "$version_arg" ] && ! [[ "$version_arg" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+)?$ ]]; then
+  echo "--version must be X.Y.Z or X.Y.Z-dev.N, not $version_arg" >&2; exit 2
+fi
+# The app picks where it updates from by its version (lib/updates.js): a Dev
+# app needs a -dev.N version, and only a Dev app may have one.
+case "$channel:$version_arg" in
+  dev:*-dev.*) ;;
+  dev:*) echo "--channel dev needs --version X.Y.Z-dev.N" >&2; exit 2 ;;
+  stable:*-dev.*) echo "a -dev.N version is for --channel dev" >&2; exit 2 ;;
+esac
 
 started=$(date +%s)
 pack="$(cd "$(dirname "$0")" && pwd)"
@@ -179,11 +204,17 @@ npm ci --no-audit --no-fund
 rm -rf "$appdir"
 # mac.identity "-" in electron/package.json: ad hoc, unless sign_args hands the
 # signing to packaging/mac-sign.js (the certificate above).
-CSC_IDENTITY_AUTO_DISCOVERY=false npx --no-install electron-builder --mac dmg "--$arch" --publish never ${sign_args[@]+"${sign_args[@]}"}
+builder_args=(--mac dmg "--$arch" --publish never)
+if [ "$channel" = dev ]; then
+  node "$pack/dev-config.mjs" config "$out/builder-dev.json"
+  builder_args+=(--config "$out/builder-dev.json")
+fi
+if [ -n "$version_arg" ]; then builder_args+=("-c.extraMetadata.version=$version_arg"); fi
+CSC_IDENTITY_AUTO_DISCOVERY=false npx --no-install electron-builder "${builder_args[@]}" ${sign_args[@]+"${sign_args[@]}"}
 
-version=$(node -p "require('./package.json').version")
-dmg="$out/Afterglow-$version-$arch.dmg"
-app="$appdir/Afterglow.app"
+if [ -n "$version_arg" ]; then version="$version_arg"; else version=$(node -p "require('./package.json').version"); fi
+dmg="$out/$prefix-$version-$arch.dmg"
+app="$appdir/$appname.app"
 [ -f "$dmg" ] || die "electron-builder finished but $dmg is missing"
 [ -d "$app" ] || die "electron-builder finished but $app is missing"
 codesign --verify --deep --strict "$app" || die "the app's signature does not verify"
@@ -199,7 +230,7 @@ fi
 
 # The in-app updater's copy (lib/updates.js): ditto keeps the framework
 # symlinks, extended attributes and the signature intact.
-zip="$out/Afterglow-$version-$arch-mac.zip"
+zip="$out/$prefix-$version-$arch-mac.zip"
 rm -f "$zip"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
 [ -s "$zip" ] || die "could not write $zip"

@@ -237,6 +237,15 @@ A second app, **Afterglow Dev**, for trying what is on `develop` day to day with
 - **First install:** https://github.com/oweber3/afterglow/releases/download/dev-build/Afterglow-Dev-Setup.exe (Windows SmartScreen warns, as for the normal installer: More info > Run anyway). After that it updates itself like Afterglow does.
 - **Locally:** `.\packaging\build.ps1 -Channel dev -Version 0.2.1-dev.1` (add `-SkipBackend` to reuse the last frozen backend).
 
+**On the Mac (Apple Silicon).** The same workflow builds **Afterglow Dev.app** at the same time (job `build-mac`: `./packaging/build.sh --channel dev --version X.Y.Z-dev.N`, the same version as Windows), signed with the Afterglow certificate like releases (the `MAC_CERT_*` secrets; ad hoc without them). It has its own bundle id (`com.afterglow.desktop.dev`), so macOS keeps its permissions apart from Afterglow's, and its own settings and port as on Windows.
+
+- **Published** by job `publish-mac`, only once the Windows job passed the tests and published: `Afterglow-Dev-Mac.dmg` (first install), `Afterglow-Dev-Mac.zip` and `dev-mac.json` (written by `node packaging/updater-files.mjs --mac-dev`), on the same `dev-build` prerelease. None of these names is a release's, and nothing else reads them. The zip goes up before `dev-mac.json`; a Mac Dev app that checks in between finds a file that doesn't match and simply tries again at its next check.
+- **If the Mac build fails**, Windows is published all the same; the prerelease keeps the last Mac build, and the Mac Dev app stays on it until a later build succeeds.
+- **Updates:** the Mac Dev app reads `dev-mac.json` (never the latest release) and installs the zip itself, exactly as Afterglow does with a release ("Updates" in `electron/README.md`); its downloads go to `~/Library/Caches/com.afterglow.desktop.update-dev`. Afterglow itself never looks at the prerelease.
+- **First install:** https://github.com/oweber3/afterglow/releases/download/dev-build/Afterglow-Dev-Mac.dmg. Open it, drag **Afterglow Dev** to Applications, and open it from there (the first time: System Settings > Privacy & Security > **Open Anyway**, as for Afterglow). Only a copy in Applications updates itself.
+- **No Intel Mac Dev build** (it would add the slowest job to every push); an Intel Mac uses releases.
+- **Locally:** `./packaging/build.sh --channel dev --version 0.2.1-dev.1` (add `--skip-backend` to reuse the last frozen backend).
+
 ## The Mac app
 
 One command builds `packaging/out/Afterglow-<version>-arm64.dmg` (on an Intel Mac `-x64`) and the app itself, `packaging/out/mac-arm64/Afterglow.app` (Intel: `packaging/out/mac/`):

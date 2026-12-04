@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { devBuildConfig, devVersion, DEV_URL, DEV_SETUP } from "../packaging/dev-config.mjs";
+import { devBuildConfig, devVersion, DEV_URL, DEV_SETUP, DEV_DMG_BUILT, DEV_MAC_DMG } from "../packaging/dev-config.mjs";
 
 const pkg = JSON.parse(readFileSync(new URL("../electron/package.json", import.meta.url), "utf8"));
 const normal = pkg.build;
@@ -33,7 +33,17 @@ test("the normal config is left alone, and the rest is kept", () => {
   assert.deepEqual(dev.extraResources, normal.extraResources);
   assert.deepEqual(dev.files, normal.files);
   assert.equal(dev.nsis.include, normal.nsis.include, "the uninstall step (startup entry) is kept");
-  assert.equal(dev.mac, undefined, "Windows only");
+  assert.deepEqual(dev.mac, normal.mac, "the Mac app's settings and signing are kept");
+});
+
+test("Mac: Afterglow Dev.app with its own bundle id and disk image name", () => {
+  assert.equal(dev.appId, "com.afterglow.desktop.dev", "macOS keeps its permissions apart from Afterglow's");
+  assert.equal(dev.dmg.artifactName, "Afterglow-Dev-${version}-${arch}.${ext}");
+  assert.equal(DEV_DMG_BUILT, dev.dmg.artifactName);
+  assert.notEqual(dev.dmg.artifactName, normal.dmg.artifactName);
+  assert.equal(dev.dmg.title, "Afterglow Dev ${version}");
+  assert.equal(DEV_MAC_DMG, "Afterglow-Dev-Mac.dmg");
+  assert.equal(normal.dmg.artifactName, "Afterglow-${version}-${arch}.${ext}", "the normal one is unchanged");
 });
 
 test("versions: above the latest release, rising with each build", () => {

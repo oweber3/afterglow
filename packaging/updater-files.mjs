@@ -21,6 +21,13 @@
 //   node packaging/updater-files.mjs --mac-intel <folder> <version>
 //
 // renames its zip and adds it to the published latest-mac.json.
+//
+// Afterglow Dev on the Mac (.github/workflows/dev-build.yml):
+//
+//   node packaging/updater-files.mjs --mac-dev <folder> <version>
+//
+// renames build.sh --channel dev's Afterglow-Dev-<version>-arm64-mac.zip to
+// Afterglow-Dev-Mac.zip and writes dev-mac.json for the dev-build prerelease.
 
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync, existsSync, statSync } from "node:fs";
@@ -29,7 +36,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 // The app's updater: the manifest is checked with the parser the app uses.
-const { MAC_ZIPS, MAC_MANIFEST, parseMacManifest } = createRequire(import.meta.url)("../electron/lib/updates.js");
+const { MAC_ZIPS, MAC_MANIFEST, MAC_DEV_ZIPS, MAC_DEV_MANIFEST, parseMacManifest } = createRequire(import.meta.url)("../electron/lib/updates.js");
 
 export const FINAL_NAME = "Afterglow-Setup.exe";
 export const builtName = (version) => `Afterglow-Setup-${version}.exe`;
@@ -99,17 +106,21 @@ export function prepare(dir, version) {
 
 // -- Mac ------------------------------------------------------------------------
 
-export { MAC_ZIPS, MAC_MANIFEST };
+export { MAC_ZIPS, MAC_MANIFEST, MAC_DEV_ZIPS, MAC_DEV_MANIFEST };
 export const builtMacZip = (version, arch) => `Afterglow-${version}-${arch}-mac.zip`;
+export const builtMacDevZip = (version, arch) => `Afterglow-Dev-${version}-${arch}-mac.zip`;
 const REQUIRED_MAC = ["arm64"];
 
-// Renames the Mac zips in `dir` and writes latest-mac.json; returns the
-// problems found (empty: ready).
-export function prepareMac(dir, version) {
+// Renames the Mac zips in `dir` and writes latest-mac.json (dev: true, Afterglow
+// Dev's, dev-mac.json); returns the problems found (empty: ready).
+export function prepareMac(dir, version, { dev = false } = {}) {
+  const zips = dev ? MAC_DEV_ZIPS : MAC_ZIPS;
+  const manifestName = dev ? MAC_DEV_MANIFEST : MAC_MANIFEST;
+  const builtName = dev ? builtMacDevZip : builtMacZip;
   const files = [];
   const problems = [];
-  for (const [arch, name] of Object.entries(MAC_ZIPS)) {
-    const built = join(dir, builtMacZip(version, arch));
+  for (const [arch, name] of Object.entries(zips)) {
+    const built = join(dir, builtName(version, arch));
     if (!existsSync(built)) {
       if (REQUIRED_MAC.includes(arch)) problems.push(`missing ${built}`);
       continue;
@@ -120,11 +131,11 @@ export function prepareMac(dir, version) {
   }
   if (problems.length) return problems;
   const manifest = { version, files };
-  writeFileSync(join(dir, MAC_MANIFEST), `${JSON.stringify(manifest, null, 2)}
+  writeFileSync(join(dir, manifestName), `${JSON.stringify(manifest, null, 2)}
 `);
   // Read back and checked as the app will.
-  const read = parseMacManifest(JSON.parse(readFileSync(join(dir, MAC_MANIFEST), "utf8")), version);
-  if (!read) return [`${MAC_MANIFEST} is not one the app accepts`];
+  const read = parseMacManifest(JSON.parse(readFileSync(join(dir, manifestName), "utf8")), version, zips);
+  if (!read) return [`${manifestName} is not one the app accepts`];
   for (const f of read.files) {
     const p = join(dir, f.name);
     if (statSync(p).size !== f.size || sha512Base64(p) !== f.sha512) problems.push(`${f.name}: size or SHA-512 does not match`);
@@ -158,7 +169,17 @@ export function addIntelToManifest(dir, version) {
   return [];
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && process.argv[2] === "--mac-intel") {
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && process.argv[2] === "--mac-dev") {
+  const [dir, version] = process.argv.slice(3);
+  if (!dir || !/^\d+\.\d+\.\d+-dev\.\d+$/.test(version || "")) {
+    console.error("usage: node packaging/updater-files.mjs --mac-dev <folder> <X.Y.Z-dev.N>");
+    process.exit(2);
+  }
+  const problems = prepareMac(dir, version, { dev: true });
+  for (const p of problems) console.error(`::error::${MAC_DEV_MANIFEST}: ${p}`);
+  if (problems.length) process.exit(1);
+  console.log(`${MAC_DEV_MANIFEST} lists ${MAC_DEV_ZIPS.arm64} (version ${version}); size and SHA-512 match`);
+} else if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && process.argv[2] === "--mac-intel") {
   const [dir, version] = process.argv.slice(3);
   if (!dir || !/^\d+\.\d+\.\d+$/.test(version || "")) {
     console.error("usage: node packaging/updater-files.mjs --mac-intel <folder> <version>");
