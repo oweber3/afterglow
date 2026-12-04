@@ -316,6 +316,25 @@ test('settings from the tray: size, backing, open on start, reset place', () => 
   assert.deepEqual(FakeWin.all[0].getBounds(), fl.defaultBounds(PRIMARY, 52));
 });
 
+test('open on start: opens once per run, also when first-time setup ends', () => {
+  const { w } = setup({ floating_lyrics: { open_on_start: true } });
+  w.openOnStart();
+  assert.equal(w.isOpen(), true);
+  w.close();
+  w.openOnStart(); // e.g. "Run setup again" finished later: the window you closed stays closed
+  assert.equal(w.isOpen(), false);
+  const off = setup({ floating_lyrics: { open_on_start: false } }).w;
+  off.openOnStart();
+  assert.equal(off.isOpen(), false);
+});
+
+test('main.js: the floating window opens on start after the first-time setup too', () => {
+  const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  const finish = main.slice(main.indexOf('finishSetup:'), main.indexOf('setupPref:'));
+  assert.match(finish, /floating\.openOnStart\(\)/, 'finishing setup opens it when set to');
+  assert.match(main, /if \(!setupOpen && floating\) floating\.openOnStart\(\)/);
+});
+
 // -- wiring ------------------------------------------------------------------------------
 
 test('main.js: tray, hotkeys, home window and the tray panel reach the floating window', () => {
@@ -325,7 +344,6 @@ test('main.js: tray, hotkeys, home window and the tray panel reach the floating 
   assert.match(main, /label: 'Floating lyrics'/);
   assert.match(main, /if \(action === 'toggleFloating'\) return actions\.toggleFloating\(\);[\s\S]*if \(action === 'toggleFloating'\) return actions\.toggleFloating\(\);/, 'home and flyout');
   assert.match(main, /floating\.stop\(\)/);
-  assert.match(main, /open_on_start\) floating\.open\(\)/);
   assert.ok(require('../home').ACTIONS.includes('toggleFloating'));
   const home = fs.readFileSync(path.join(ROOT, 'home', 'renderer', 'index.html'), 'utf8');
   assert.match(home, /id="floating-btn"/);

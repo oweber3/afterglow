@@ -59,6 +59,7 @@ class FloatingWindow {
     this.follow = null; // { kind: 'drag'|'resize', timer, start, cursor, until }
     this.saveTimer = null;
     this.stopped = false;
+    this.openedOnStart = false; // "Open when Afterglow starts" done this run (openOnStart)
     this.onIpc = null;
   }
 
@@ -275,6 +276,15 @@ class FloatingWindow {
     this.save({ ...s, opacity });
     this.sendState();
     this.onChange();
+  }
+
+  // "Open when Afterglow starts": at start-up, or when the first-time setup ends (start-up skips
+  // it while the setup shows). Once a run, so a window closed since stays closed.
+  openOnStart() {
+    if (this.openedOnStart || this.stopped) return;
+    if (!this.settings.open_on_start) return;
+    this.openedOnStart = true;
+    this.open();
   }
 
   setOpenOnStart(on) {
