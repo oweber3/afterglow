@@ -1,0 +1,38 @@
+{
+  "0.5.0": [
+    "New Glass view, and Lens is back to its fish-eye wheel: only the word being sung lights up",
+    "New Aura view: soft album colours drift behind big, calm lyrics",
+    "Use the real album art as any view's background, and drag it to frame it",
+    "Floating lyrics: a small window that stays on top while you work (Ctrl+Alt+L)",
+    "Every view has its own song card and lots of new look options in Settings",
+    "Explicit songs get the uncensored lyrics, and lyrics stay in time after sleep, scrubbing or a late start"
+  ],
+  "0.4.0": [
+    "A fresh first-time setup, and Afterglow's new Eclipse logo",
+    "Play, pause, skip and drag to seek right from the Afterglow window",
+    "Nudge a song's lyrics earlier or later, and Afterglow remembers it for that song",
+    "A new glow style, Drift: a line of light that glides around the screen edge",
+    "A new settings window with live previews of every view, and a small panel for each screen's look",
+    "On a Mac, Afterglow now installs updates itself and keeps its permissions"
+  ],
+  "0.3.1": [
+    "Picking a look in the Afterglow window turns your screens back on when they were all switched off"
+  ],
+  "0.3.0": [
+    "Lens, a new view where each word rolls in on a 3D wheel, as if seen through a fish-eye lens",
+    "Choose the lyric font and alignment for every view, and show the album art or soft album colours behind the lyrics",
+    "A player bar on every lyric screen when you move the mouse",
+    "A new look for the Afterglow window, and a quick panel from the tray icon",
+    "Lyrics stay in time after a late song start or a scrub in Apple Music"
+  ],
+  "0.2.0": [
+    "Afterglow updates itself on Windows, and tells you about new versions on a Mac",
+    "A first-time setup that gets you going in a few steps",
+    "A cleaner look for the Afterglow and settings windows",
+    "Lyrics show on time by default, and no longer jump back after you seek"
+  ],
+  "0.1.0": [
+    "The first release: your Apple Music lyrics, glowing on every screen",
+    "Smoother and lighter: every view runs at a steady 60 frames a second"
+  ]
+}
