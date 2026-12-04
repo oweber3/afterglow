@@ -309,16 +309,22 @@ class FakeReader:
 
 # -- the view side: web/shared/client.js's position logic -----------------------
 class ViewClock:
-    """positionMs() and livePositionMs() of web/shared/client.js (guard on,
-    lyrics offset 0; the built-in lead is a constant shift, left out)."""
+    """nowMs(), positionMs() and livePositionMs() of web/shared/client.js
+    (guard on, lyrics offset 0; the built-in lead is a constant shift, left
+    out). The page's performance.now() is real time (tau)."""
 
     def __init__(self) -> None:
+        self.anchor: tuple[float, float] | None = None  # (wall, mono) at the last playback message
         self.track: dict[str, Any] | None = None
         self.playback: dict[str, Any] | None = None
         self.has_reason = False
         self.g: dict[str, Any] | None = None
 
-    def handle(self, msg: dict[str, Any]) -> None:
+    def now(self, wall: float, mono: float) -> float:
+        a = self.anchor
+        return a[0] + (mono - a[1]) if a else wall
+
+    def handle(self, msg: dict[str, Any], wall: float = 0.0, mono: float = 0.0) -> None:
         if msg["type"] == "track":
             self.track = msg.get("track")
         elif msg["type"] == "playback":
@@ -331,6 +337,7 @@ class ViewClock:
                 elif (msg.get("reason") in ("play", "pause")
                       or (self.playback and bool(self.playback["playing"]) != bool(msg["playing"]))):
                     g["hold"] = None
+            self.anchor = (wall, mono)
             self.playback = msg
 
     def position(self, now: float) -> float:
@@ -511,12 +518,13 @@ def score(run: Run) -> Score:
     wrong = 0
     for tau in range(0, sc.end + 1, SAMPLE_MS):
         while j < len(msgs) and msgs[j][0] <= tau:
-            view.handle(msgs[j][1])
+            view.handle(msgs[j][1], w.wall(msgs[j][0]), msgs[j][0])
             j += 1
         if tau < sc.score_from or w.asleep(tau) or view.playback is None:
             continue
         tr, truth = p.true(tau)
-        shown = view.live(w.wall(tau))
+        now = view.now(w.wall(tau), tau)
+        shown = view.live(now)
         shown_at.append((tau, w.wall(tau), shown))
         title = view.track and view.track.get("title")
         if tr is None or title != TRACKS[tr][0]:

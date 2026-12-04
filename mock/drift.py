@@ -138,6 +138,13 @@ def _no_tl_long(w, p, at):
     p.no_timeline.append((30 * S, 33 * S))
 
 
+@_case("no_timeline_new_song", "no position for 3 s, then another song is playing", 60 * S, [31 * S])
+def _no_tl_new(w, p, at):
+    _playing(at, p)
+    p.no_timeline.append((30 * S, 33 * S))
+    at(31 * S, lambda: p.skip(31 * S))
+
+
 @_case("stale_position", "the session stops updating the position for 5 s while the song plays",
        60 * S, [30 * S])
 def _stale(w, p, at):
@@ -216,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         data = [{"case": sc.name, "about": sc.about, "wrong_word_s": s.wrong_word_s,
                  "wrong_song_s": s.wrong_song_s, "p95_ms": s.p95_ms,
                  "max_ms": s.max_ms, "settle_s": s.settle_s,
-                 "messages": [{"tau": t, **m} for t, m in run.msgs],
+                 "messages": [{"tau": t, "wall": run.world.wall(t), **m} for t, m in run.msgs],
                  "wall_jumps": run.world.jumps, "sleeps": run.world.sleeps,
                  # what web/shared/client.js should show: [tau, wall clock, position], every sample
                  "shown": [[t, wall, round(pos, 3)] for t, wall, pos in s.shown]}

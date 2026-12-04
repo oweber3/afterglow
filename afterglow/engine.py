@@ -68,6 +68,10 @@ SEEK_THRESHOLD_MS = 25
 SEEK_REPORT_MS = 400
 # Players briefly report nothing between tracks; only clear after this long.
 NOTHING_PLAYING_GRACE_MS = 2000
+# The same song back within this long after "nothing playing" (Apple Music now
+# and then gives no timeline for a few seconds mid-song) keeps the playback
+# clock's estimate instead of placing the position again from scratch.
+SAME_SONG_RETURN_MS = 20_000
 # Right after a track change Apple Music can still report the previous track's
 # duration under the new title. For this long, a duration equal to the
 # previous track's is not believed (nor used for the lyrics lookup) unless it
@@ -152,6 +156,7 @@ class Engine:
         self._next_art_check_ms = 0
         self._last_playback_sent_ms = 0
         self._nothing_since: int | None = None
+        self._gone: tuple[str, int] | None = None  # (track id, when) of the song "nothing playing" ended
         self._source_app = ""
         # Duration as last reported for the current track, and a reported
         # value not accepted yet (the previous track's, see DURATION_HOLD_MS).
@@ -421,6 +426,7 @@ class Engine:
                 self._nothing_since = now
             if self.track is not None and now - self._nothing_since >= NOTHING_PLAYING_GRACE_MS:
                 log.info("nothing playing")
+                self._gone = (self.track.id, now)
                 self.track = None
                 self._art_hash = None
                 self._stale_art, self._art_held = {}, False
@@ -430,8 +436,9 @@ class Engine:
                 self.lyrics = P.Lyrics(track_id=None, status="not_found")
                 self._held_duration = None
                 self._lyrics_waiting = False
-                self.clock.playing = False
                 self._controls, self._shuffle, self._repeat = no_controls(), None, None
+                # The clock is left as it is (views see no track): if the same
+                # song comes back soon, it carries on from its estimate.
                 await self._send_track_change(now)
             return
         self._nothing_since = None
@@ -448,7 +455,11 @@ class Engine:
         tid = track_id(snap.title, artist, album)
 
         if self.track is None or tid != self.track.id:
-            await self._new_track(snap, tid, artist, album, now)
+            gone, self._gone = self._gone, None
+            # (Back paused: it stopped somewhere in the gap; start over from the report.)
+            same_song = (self.track is None and gone is not None and gone[0] == tid and snap.playing
+                         and 0 <= now - gone[1] <= SAME_SONG_RETURN_MS)
+            await self._new_track(snap, tid, artist, album, now, keep_clock=same_song)
             return
 
         meta_changed = False
@@ -509,9 +520,13 @@ class Engine:
             self._held_duration = None
         return True, reported
 
-    async def _new_track(self, snap: MediaSnapshot, tid: str, artist: str, album: str, now: int) -> None:
+    async def _new_track(self, snap: MediaSnapshot, tid: str, artist: str, album: str, now: int,
+                         keep_clock: bool = False) -> None:
+        """`keep_clock`: the same song back shortly after "nothing playing":
+        the playback clock carries on from its estimate (fed this report)."""
         # The previous track's last reported duration (none after "nothing playing").
         prev_duration = self._reported_duration if self.track is not None else None
+        first_seen = self.track is None  # Afterglow just started, or after "nothing playing"
         self._reported_duration = snap.duration_ms
         duration = snap.duration_ms
         self._held_duration = None
@@ -532,9 +547,13 @@ class Engine:
         self._cancel_art()
         self._track_started_ms = now
         self.clock.duration_ms = duration
-        self.clock.reset(snap.position_ms, self.wall_watch.stamp(snap.position_ms, snap.updated_at_ms),
-                         snap.playing, now,
-                         slack_ms=snap.position_slack_ms)
+        stamp = self.wall_watch.stamp(snap.position_ms, snap.updated_at_ms)
+        if keep_clock:
+            log.info("same song back after a gap: keeping the playback clock")
+            self.clock.update(snap.position_ms, stamp, snap.playing, now, slack_ms=snap.position_slack_ms)
+        else:
+            self.clock.reset(snap.position_ms, stamp, snap.playing, now, slack_ms=snap.position_slack_ms,
+                             first_seen=first_seen)
         self._cancel_lyrics()
         self._cancel_motion()
         self.lyrics = P.Lyrics(track_id=tid, status="loading")
@@ -704,6 +723,8 @@ class Engine:
             setattr(self, name, getattr(self, name) + jump)
         if self._nothing_since is not None:
             self._nothing_since += jump
+        if self._gone is not None:
+            self._gone = (self._gone[0], self._gone[1] + jump)
 
     async def _send_playback(self, now: int, reason: str = "") -> None:
         """`reason`: the clock's label for the change ("play", "pause",

@@ -39,14 +39,22 @@ BARS = {
     "join_after_event": (8.0, 200, 30.0),
     "double_skip": (0.6, 20, 0.5),
     "no_timeline_short": (0.1, 20, 0.5),
-    # The engine drops the song after 2 s with no timeline, then joins again.
-    "no_timeline_long": (7.0, 350, 9.0),
+    # The engine shows "nothing playing" after 2 s with no timeline (the 1 s of
+    # wrong song); the same song back keeps the clock. Before: 6.4 s wrong, p95
+    # 294 ms, settle 7.9 s (placed again from scratch).
+    "no_timeline_long": (1.2, 20, 3.5),
+    # ...but another song is a new start, not a continuation. Its start report
+    # is missed; before: taken from the next "0 s" (a timer report), 1.2 s
+    # late, 22.9 s wrong, p95 1062 ms, settle 29 s. Left: 2 s of "nothing playing".
+    "no_timeline_new_song": (2.7, 20, 3.0),
     "stale_position": (0.1, 20, 0.5),
-    # Before: 23.1 s wrong, p95 ~1500 ms, settle 29.9 s (5 s ahead, then slewing).
-    "clock_forward": (0.5, 20, 0.5),
-    "clock_back": (0.5, 20, 0.5),
+    # Before: 23.1 s wrong, p95 ~1500 ms, settle 29.9 s (5 s ahead, then
+    # slewing); 0.16 s once the backend re-anchored views, 0 since client.js
+    # interpolates with performance.now().
+    "clock_forward": (0.05, 20, 0.1),
+    "clock_back": (0.05, 20, 0.1),
     # Before the engine's own timers were moved too: the song was dropped at once.
-    "clock_jump_no_timeline": (1.5, 20, 1.5),
+    "clock_jump_no_timeline": (0.05, 20, 0.1),
     "busy": (0.1, 20, 0.5),
     # Before: 23.5 s wrong, p95 1479 ms, settle 29.9 s (showed the song's end on waking).
     "sleep": (2.5, 150, 1.0),
@@ -266,3 +274,82 @@ def test_a_correction_after_a_jump_ahead_still_goes_out_as_a_seek(tmp_path):
     asyncio.run(eng._send_playback(W0, "adjust"))
     asyncio.run(eng._send_playback(W0 + 250, "adjust"))
     assert [m["reason"] for m in sent] == ["seek", "adjust"]
+
+
+def test_a_first_seen_zero_that_was_the_first_timer_report_is_corrected():
+    """The start report was missed: the first "0 s" seen is the first timer
+    report (~1.2 s after the start). The next report on the timer's cadence
+    says "1 s", which a start report's next report never does."""
+    c = PositionClock(25, 400)
+    c.forget_player(APP)
+    c.duration_ms = 300_000
+    start = W0  # the song really started here (report not seen)
+    first_timer = start + 1240
+    c.reset(0, first_timer, True, first_timer + 100, first_seen=True)  # read as the start: 1.2 s late
+    nxt = first_timer + 1025
+    u = c.update(1000, nxt, True, nxt + 20)
+    assert u.reason == "seek"
+    assert abs(c.position(nxt + 20) - (nxt + 20 - start + 40)) <= 100
+
+
+def test_a_one_second_report_after_a_followed_track_change_is_not_a_missed_start():
+    """While a track was being followed, a "0 s" then "1 s" on the cadence
+    (a gapless start's burst, a seek to 1 s) is not a missed start report:
+    the rule is only for tracks first seen (found by review)."""
+    c = PositionClock(25, 400)
+    c.forget_player(APP)
+    c.duration_ms = 300_000
+    t = W0
+    c.reset(0, t, True, t + 20)  # first_seen=False: the start report itself
+    u = c.update(1000, t + 1000, True, t + 1020)
+    assert u.reason != "seek"
+    assert c.position(t + 1020) < 1500
+
+
+def test_same_song_back_paused_starts_over(tmp_path, monkeypatch):
+    """The same song back after "nothing playing" but paused: it stopped
+    somewhere in the gap, so its position comes from the report, not from the
+    running estimate (found by review)."""
+    import asyncio
+
+    import afterglow.engine as engine_mod
+    from afterglow.config import Config
+    from afterglow.engine import Engine
+    from afterglow.platform.base import MediaSnapshot
+
+    t = [W0]
+    monkeypatch.setattr(engine_mod, "now_ms", lambda: t[0])
+    sent = []
+
+    async def broadcast(msg, topic=None):
+        sent.append(msg)
+
+    class Reader:
+        snap = None
+        apple_music_open = True
+
+        async def read(self):
+            return self.snap
+
+        async def read_thumbnail(self, _):
+            return None
+
+    async def go():
+        eng = Engine(Config(tmp_path / "config.json"), broadcast, cache_dir=tmp_path / "cache")
+        eng.reader = Reader()
+        eng.reader.snap = MediaSnapshot(APP, "Made Up", "Band", "Album", 200_000, 30_000, W0, True, None)
+        await eng.poll_media()
+        eng.reader.snap = None
+        for _ in range(10):  # 2.5 s of no timeline: "nothing playing"
+            t[0] += 250
+            await eng.poll_media()
+        assert eng.track is None
+        t[0] += 5000
+        eng.reader.snap = MediaSnapshot(APP, "Made Up", "Band", "Album", 200_000, 30_000, W0, False, None)
+        await eng.poll_media()
+        pb = [m for m in sent if m["type"] == "playback"][-1]
+        assert pb["playing"] is False and abs(pb["position_ms"] - 30_500) <= 500
+        for task in list(eng._bg_tasks):
+            task.cancel()
+
+    asyncio.run(go())

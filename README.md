@@ -399,6 +399,8 @@ pos = Math.min(Math.max(pos, 0), duration_ms)   // when duration_ms is known
 
 All windows run on the same PC with the same clock, so every screen computes the same position and changes on the same word. A client that applies `rate` follows the backend's position line exactly; the line only jumps where a message's `reason` says it moved. One that ignores `rate` sees small steps (about 10 ms) each time the line is re-sent during a correction.
 
+`sampled_at_ms` is the PC's wall clock (`Date.now()` terms). If that clock jumps (time sync, a manual change), the backend notices within a poll and sends a fresh `playback` on the new clock (`reason` `seek` after a jump ahead). `web/shared/client.js` also reads `Date.now()` only when a `playback` message arrives and moves on with `performance.now()` in between, so a jump can't move its position even for that moment.
+
 ### `lyrics` (server → client)
 
 Sent once per song (and again when its status changes, e.g. `loading` → `synced`), and to every newly connected client.
@@ -618,6 +620,12 @@ Views honour the `?ws=<url>` query parameter (point a page at another feed, e.g.
 **Scrubbing (Windows).** While Apple Music's progress bar is dragged, reports come every 15-20 ms, mixing the dragged and the old position; the last one carries the release position at its own time, and the audio restarts from it about 0.2 s later. A report under 300 ms after the previous one that is far off the clock (or the third such report in a row, after a track's first 5 s) is taken as a drag: the clock holds its line until the burst ends, then steps once to the release position (a `seek`).
 
 **Seek re-reports.** Apple Music on the Mac (streamed songs) reports a seek's position at once, then 0.4-0.7 s later re-reports it 0.4-0.6 s earlier. A step back of at most 750 ms within 1.5 s of a seek is taken as part of it: the clock follows it but labels it `adjust`, so views hold the lyrics for that moment instead of jumping back.
+
+**Clock jumps, sleep and gaps.** Everything above is on the PC's wall clock, the clock Apple Music stamps its reports with and views extrapolate with. Each poll the backend compares the wall clock with the monotonic clock; a jump of 100 ms or more (time sync, a manual change) moves the playback clock, the poll loop's own timers and any report made before the jump onto the new time, and views are re-anchored at once. No poll for 30 s or more while playing means the PC slept (or hung): the position is held where it was instead of having run on through the sleep, and the next report made after the gap places it again, as a `seek`. When Apple Music gives no timeline for over 2 s the backend says "nothing playing"; if the same song comes back within 20 s the clock carries on from its estimate instead of starting over.
+
+**Joins and missed starts.** A first report seen mid-song is read as a timer report (one report stale). If the next one, a timer period later, carries the same whole second, the first was an event's (fresh, at its own time) and the clock steps back about a second. A first "0 s" seen is read as the song's start report; if the next one comes on the timer's cadence (not ~1.2 s later) and already says "1 s", the start report was missed and the song began about 1.2 s earlier: the clock steps forward.
+
+**Drift suite.** `.venv\Scripts\python -m mock.drift` replays every tricky case (late starts, joins, drags, seeks, pauses, skips, missing or stale timelines, clock jumps, a busy machine, sleep) through the real engine and clock with a simulated Apple Music, and scores what `client.js` would show against the true position; `tests/test_drift.py` holds a bar per case. How Apple Music itself behaves on waking from sleep, after a clock jump or without a timeline for long was not measured: those cases check that the backend recovers whatever the first reports say. See mock/README.md.
 
 ### Lyric timing end to end
 
