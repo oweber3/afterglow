@@ -1,6 +1,7 @@
 """Show what the current media session says it supports, live.
 
     .venv\\Scripts\\python -m tools.probe_controls [--seconds N] [--json] [--try-seek]
+        [--uia] [--try-uia-seek]
 
 Lists every media session Windows knows about (and which one Afterglow would
 pick), then prints the picked session's control flags (every `is_*_enabled`),
@@ -14,6 +15,13 @@ before each call): it asks for a seek about 5 s away, reads the position back,
 then seeks back to the exact original position and reads it back again. It
 never plays, pauses or skips, and does nothing if Apple Music is playing,
 closed, or in any other state.
+
+`--uia` (read only) looks for Apple Music's progress slider through UI
+Automation, the path Afterglow seeks Apple Music with (SMTC seeks are ignored),
+and prints which slider was found, its value and range (seconds), whether each
+Apple Music window is minimised, and how long the lookup took.
+`--try-uia-seek` is the same away-and-back test as `--try-seek` but through
+that slider, with the same rules: Apple Music only, only while paused.
 
 Output includes the song title (in the terminal only; nothing is written to disk).
 """
@@ -34,6 +42,11 @@ from winrt.windows.media.control import (
 )
 
 from afterglow.smtc import APPLE_MUSIC_MARKER, TICKS_PER_MS, pick_session
+
+try:  # the UI Automation seek helper (Windows only, plain ctypes)
+    from afterglow.platform.windows import scrubber
+except Exception:  # pragma: no cover
+    scrubber = None  # type: ignore[assignment]
 
 STATUS_NAMES = {int(v): v.name for v in Status}
 SEEK_STEP_MS = 5_000
@@ -185,6 +198,84 @@ async def try_seek(session: Any, as_json: bool) -> None:
            "at_original": back["timeline"]["position_ms"] == orig_ms}, as_json, "try_seek")
 
 
+def _new_automation() -> Any:
+    return scrubber.UIAutomation() if scrubber is not None else None
+
+
+def _window_states() -> list[dict[str, Any]]:
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    out = []
+    for hwnd in scrubber.apple_music_windows():
+        buf = ctypes.create_unicode_buffer(128)
+        user32.GetWindowTextW(hwnd, buf, len(buf))
+        out.append({"window": buf.value, "visible": bool(user32.IsWindowVisible(hwnd)),
+                    "minimised": bool(user32.IsIconic(hwnd))})
+    return out
+
+
+def probe_uia(as_json: bool, automation: Any = None, windows: Any = None) -> Any:
+    """Read only: find Apple Music's slider and print what it says. Returns it (or None)."""
+    automation = automation if automation is not None else _new_automation()
+    if automation is None:
+        _line({"found": False, "why": "UI Automation helper unavailable"}, as_json, "uia")
+        return None
+    t0 = time.perf_counter()
+    try:
+        slider = automation.find_slider()
+    except Exception as e:
+        _line({"found": False, "why": repr(e)}, as_json, "uia")
+        return None
+    took = round((time.perf_counter() - t0) * 1000)
+    data: dict[str, Any] = {"found": slider is not None, "find_ms": took,
+                            "windows": windows() if windows is not None else _window_states()}
+    if slider is not None:
+        data.update(slider=slider.automation_id, value_s=_safe(slider.value),
+                    max_s=_safe(slider.maximum), read_only=_safe(slider.read_only))
+    _line(data, as_json, "uia")
+    return slider
+
+
+async def try_uia_seek(session: Any, as_json: bool, automation: Any = None) -> None:
+    """--try-seek through Apple Music's slider. Same guard: Apple Music, paused."""
+
+    def guard(step: str) -> bool:
+        ok = _is_apple(session) and _status(session) == "PAUSED"
+        if not ok:
+            _line({"step": step, "skipped": True,
+                   "why": f"app={session.source_app_user_model_id!r} status={_status(session)}"},
+                  as_json, "try_uia_seek")
+        return ok
+
+    if not guard("check"):
+        return
+    slider = probe_uia(as_json, automation, windows=None if automation is None else (lambda: []))
+    if slider is None:
+        _line({"step": "check", "skipped": True, "why": "slider not found"}, as_json, "try_uia_seek")
+        return
+    original_s = float(slider.value())
+    end_s = float(slider.maximum())
+    target_s = original_s + SEEK_STEP_MS / 1000
+    if target_s > end_s - 1:
+        target_s = max(0.0, original_s - SEEK_STEP_MS / 1000)
+    before = describe(session)["timeline"]["position_ms"]
+    _line({"step": "before", "slider_s": original_s, "position_ms": before, "target_s": target_s},
+          as_json, "try_uia_seek")
+
+    for step, value in (("seek_away", target_s), ("seek_back", original_s)):
+        if not guard(step):
+            return
+        t0 = time.perf_counter()
+        slider.set_value(value)
+        took = round((time.perf_counter() - t0) * 1000)
+        await asyncio.sleep(SETTLE_S)
+        after = describe(session)
+        _line({"step": step, "set_s": value, "call_ms": took, "slider_s": _safe(slider.value),
+               "position_ms": after["timeline"]["position_ms"], "status": after.get("status")},
+              as_json, "try_uia_seek")
+
+
 async def watch(mgr: Any, session: Any, seconds: float | None, as_json: bool) -> None:
     loop = asyncio.get_running_loop()
     changed = asyncio.Event()
@@ -238,6 +329,10 @@ async def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true", help="one JSON object per line")
     ap.add_argument("--try-seek", action="store_true",
                     help="Apple Music only, only while paused: seek ~5 s away and back once")
+    ap.add_argument("--uia", action="store_true",
+                    help="read only: look for Apple Music's progress slider (UI Automation)")
+    ap.add_argument("--try-uia-seek", action="store_true",
+                    help="like --try-seek, through Apple Music's own slider (paused only)")
     args = ap.parse_args(argv)
 
     mgr = await SessionManager.request_async()
@@ -252,8 +347,12 @@ async def main(argv: list[str] | None = None) -> int:
         if session is None:
             _line({"picked": None, "note": "no media session appeared"}, args.json, "result")
             return 0
+    if args.uia and not args.try_uia_seek:
+        probe_uia(args.json)
     if args.try_seek:
         await try_seek(session, args.json)
+    if args.try_uia_seek:
+        await try_uia_seek(session, args.json)
     left = None if deadline is None else max(0.0, deadline - time.monotonic())
     await watch(mgr, session, left, args.json)
     return 0
