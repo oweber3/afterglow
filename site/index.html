@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Afterglow: synced lyrics for Apple Music, on every screen</title>
   <meta name="description" content="Afterglow is a free desktop app that turns the song playing in Apple Music into synced lyrics, album art and a glow around your screens.">
-  <link rel="icon" href="img/logo.svg?v=2" type="image/svg+xml">
+  <link rel="icon" href="img/logo.svg" type="image/svg+xml">
   <link rel="icon" href="img/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="img/favicon-16.png" sizes="16x16" type="image/png">
   <link rel="apple-touch-icon" href="img/icon-180.png">
@@ -22,7 +22,7 @@
 
   <header class="bar">
     <div class="bar-inner">
-      <a class="wordmark" href="#main"><img src="img/logo.svg?v=2" width="26" height="26" alt="">afterglow</a>
+      <a class="wordmark" href="#main"><img src="img/logo.svg" width="26" height="26" alt="">afterglow</a>
       <nav class="menu" aria-label="Sections">
         <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="menu-links">Menu</button>
         <ul id="menu-links">
@@ -38,11 +38,16 @@
 
   <main id="main">
 
-    <!-- Opening: the Eclipse logo comes in, then the name (same opening as the app's first-time setup) -->
+    <!-- Opening: same as the app's first-time setup (a line of light runs round the edge, the Eclipse slides in, the name rises) -->
     <section class="band dark opening" aria-hidden="true">
-      <div class="bloom" aria-hidden="true"></div>
-      <div class="opening-mark" id="opening-mark" aria-hidden="true"><img src="img/logo.svg?v=2" width="240" height="240" alt=""></div>
-      <p class="opening-word" aria-hidden="true">AFTERGLOW</p>
+      <div class="edge-glow"></div>
+      <svg class="edge-line" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <defs><linearGradient id="edge-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb23a"/><stop offset=".45" stop-color="#ff6281"/><stop offset="1" stop-color="#9b57ff"/></linearGradient></defs>
+        <path class="blur" d="M50 0 H100 V100 H0 V0 H50" pathLength="100"/>
+        <path d="M50 0 H100 V100 H0 V0 H50" pathLength="100"/>
+      </svg>
+      <div class="opening-mark"><i class="halo"></i><i class="corona"></i><i class="disc"></i></div>
+      <p class="opening-word">AFTERGLOW</p>
     </section>
 
     <!-- Hero -->
@@ -268,7 +273,7 @@
 
   <footer class="foot">
     <div class="wrap">
-      <p class="foot-mark"><img src="img/logo.svg?v=2" width="18" height="18" alt="">afterglow</p>
+      <p class="foot-mark"><img src="img/logo.svg" width="18" height="18" alt="">afterglow</p>
       <p><a href="https://github.com/oweber3/afterglow/releases">Releases</a> &nbsp;·&nbsp; <a href="https://github.com/oweber3/afterglow">Source</a></p>
     </div>
   </footer>
