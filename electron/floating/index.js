@@ -197,6 +197,10 @@ class FloatingWindow {
     win.once('ready-to-show', () => {
       if (!win.isDestroyed()) win.showInactive(); // never takes focus from what you're doing
     });
+    // A first load that failed (backend not up yet) and then worked on a retry.
+    wc.on('did-finish-load', () => {
+      if (!win.isDestroyed() && !win.isVisible()) win.showInactive();
+    });
     const onMoved = () => this.scheduleSave();
     win.on('moved', onMoved);
     win.on('resized', onMoved);
@@ -215,6 +219,7 @@ class FloatingWindow {
 
   close() {
     if (!this.isOpen()) return;
+    this.endFollow(); // a drag still held: keep where it got to
     this.flushSave();
     this.destroyWindow();
   }
@@ -238,8 +243,12 @@ class FloatingWindow {
     this.onChange();
   }
 
+  // Ctrl+Alt+T and the tray. Turning it on while the window is closed opens the window,
+  // so a setting you can't see never waits for the next open.
   toggleClickThrough() {
-    this.setClickThrough(!this.settings.click_through);
+    const on = !this.settings.click_through;
+    this.setClickThrough(on);
+    if (on && !this.isOpen()) this.open();
   }
 
   applyClickThrough(on) {
@@ -345,7 +354,9 @@ class FloatingWindow {
       const b = kind === 'drag' ? floating.movedBounds(start, cursor, now) : floating.resizedBounds(start, cursor, now);
       const cur = this.win.getBounds();
       if (kind === 'drag') {
-        if (b.x !== cur.x || b.y !== cur.y) this.win.setPosition(b.x, b.y);
+        // setBounds with the starting size: crossing monitors with different scaling
+        // must not change the size on the way (setPosition can, on Windows).
+        if (b.x !== cur.x || b.y !== cur.y || b.width !== cur.width || b.height !== cur.height) this.win.setBounds(b);
       } else if (b.width !== cur.width || b.height !== cur.height) {
         this.win.setBounds(b);
       }
@@ -358,6 +369,7 @@ class FloatingWindow {
     if (!this.follow) return;
     clearInterval(this.follow.timer);
     this.follow = null;
+    this.sendState(); // the page drops its dragging look (it may never see the button go up)
     // The place after a drag on another monitor: keep it whole on that screen.
     if (this.isOpen()) {
       this.onDisplaysChanged();

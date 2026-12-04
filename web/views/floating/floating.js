@@ -37,6 +37,8 @@ function applyState(next) {
   root.style.setProperty("--size", `${state.fontSize}px`);
   root.style.setProperty("--backing", String(state.opacity));
   body.classList.toggle("through", state.clickThrough);
+  // A drag or resize the app ended (click-through came on mid-drag): no grabbing look left.
+  if (state.clickThrough) $("panel").classList.remove("dragging", "resizing");
   if (state.clickThrough && !was.clickThrough) {
     const key = state.keys.clickThrough;
     toast(key ? `Click-through on. ${key} or the tray icon turns it off` : "Click-through on. The tray icon turns it off");
@@ -226,5 +228,5 @@ function wake() {
 
 for (const ev of ["track", "playback", "lyrics", "settings", "status"]) ag.on(ev, wake);
 document.addEventListener("visibilitychange", wake);
-new ResizeObserver(() => { shownKey = ""; render(); }).observe($("text"));
+new ResizeObserver(() => refit()).observe($("text")); // cheap while the corner is dragged
 wake();

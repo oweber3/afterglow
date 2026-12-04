@@ -139,6 +139,7 @@ class FakeWin extends EventEmitter {
   setIgnoreMouseEvents(on) { this.ignore = on; }
   setFocusable(on) { this.focusable = on; }
   isFocused() { return false; }
+  isVisible() { return this.shown; }
   blur() {}
   showInactive() { this.shown = true; }
   loadURL(u) { this.loaded.push(u); return Promise.resolve(); }
@@ -219,10 +220,17 @@ test('click-through: remembered, applied on open, turned off from outside the wi
   assert.equal(again.ignore, false);
   assert.equal(again.focusable, true);
   assert.equal(w.state().clickThrough, false);
-  // with the window closed the setting still changes
+  // turned on while the window is closed: it opens, so the setting is never hidden
   w.close();
   w.toggleClickThrough();
   assert.equal(w.state().clickThrough, true);
+  assert.equal(w.isOpen(), true);
+  assert.equal(FakeWin.all.at(-1).ignore, true);
+  // turned off while closed: only the setting changes
+  w.close();
+  w.toggleClickThrough();
+  assert.equal(w.state().clickThrough, false);
+  assert.equal(w.isOpen(), false);
 });
 
 test('page actions: only from its own page; text size, close', () => {
@@ -254,13 +262,28 @@ test('drag follows the cursor and the new place is saved per monitor', async () 
   cursor.y -= 400;
   await new Promise((r) => setTimeout(r, 60));
   fromPage(CHANNELS.action, { action: 'dragEnd' });
-  assert.deepEqual(win.getBounds(), { ...start, x: start.x + 2800, y: start.y - 400 });
+  assert.deepEqual(win.getBounds(), { ...start, x: start.x + 2800, y: start.y - 400 }, 'the size is kept across monitors');
+  assert.equal(win.sent.at(-1)[0], CHANNELS.state, 'the page hears the drag ended');
   w.close(); // saves at once
   const saved = prefs.get().floating_lyrics;
   assert.equal(saved.last_monitor, fl.displayKey(SECOND));
   assert.deepEqual(saved.positions[fl.displayKey(SECOND)], win.getBounds());
   w.open();
   assert.deepEqual(FakeWin.all[1].getBounds(), win.getBounds(), 'opens where it was');
+});
+
+test('closing mid-drag keeps the place it got to; a retried load still shows the window', async () => {
+  const { w, prefs, cursor, fromPage } = setup();
+  w.open();
+  const win = FakeWin.all[0];
+  win.webContents.emit('did-finish-load');
+  assert.equal(win.shown, true);
+  fromPage(CHANNELS.action, { action: 'dragStart' });
+  cursor.x += 50;
+  await new Promise((r) => setTimeout(r, 60));
+  w.close();
+  assert.equal(w.follow, null);
+  assert.equal(prefs.get().floating_lyrics.positions[fl.displayKey(PRIMARY)].x, win.getBounds().x);
 });
 
 test('resize from the grip; not while click-through', async () => {
