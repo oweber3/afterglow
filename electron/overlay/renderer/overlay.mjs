@@ -4,21 +4,23 @@
 // loop stops while nothing changes (steady glow, reduced motion, faded out).
 //
 // URL options (defaults until the settings message says otherwise):
-// ?border=4..8 (core border px), ?motion=reduced, ?style=orbit|pulse.
+// ?border=4..8 (core border px), ?motion=reduced, ?style=orbit|pulse|drift.
 //
-// Settings message fields read (all optional): glow_style ("orbit" | "pulse",
+// Settings message fields read (all optional): glow_style ("orbit" | "pulse" | "drift",
 // default "orbit"), glow_enabled (bool, default true), glow_brightness (0..1,
 // default 1), glow_beat_sensitivity (0..1, default 0.7), glow_border_px (4..8,
 // default 6), reduced_motion (bool, default false), accent_color ("album" or "#rrggbb",
 // default "album": a fixed colour replaces the track's palette).
 
 import {
-  GlowModel, normStyle, edgeHeads, pulseLayers, ringStops, fadeStops, fadeAt, cometAt, layerDepths, glowTone,
+  GlowModel, normStyle, edgeHeads, pulseLayers, ringStops, fadeStops, fadeAt, cometAt, layerDepths,
+  glowTone, vivid, mixOklab, driftSample,
 } from "./glow.mjs";
 
 const params = new URLSearchParams(location.search);
 const root = document.documentElement;
 const glow = document.getElementById("glow");
+const driftEl = document.getElementById("drift");
 const slots = [...document.querySelectorAll(".slot")];
 const queryStyle = normStyle(params.get("style")) || "orbit";
 const model = new GlowModel({ style: queryStyle });
@@ -143,6 +145,9 @@ const built = slots.map((slot) => {
   return s;
 });
 const groups = (name) => built.map((s) => s.groups[name]);
+const coreGroups = groups("core");
+const haloGroups = groups("halo");
+const bloomGroups = groups("bloom");
 const flareGroups = groups("flare");
 const cometGroups = [...groups("ccore"), ...groups("cglow")];
 
@@ -183,6 +188,7 @@ function measure() {
   cornerMaps = null;
   lastXform.clear();
   shownLook.fill(null);
+  measureDrift(w, h);
 }
 
 // Per slot: the palette's border ring and comet colours, rebuilt when the
@@ -232,8 +238,260 @@ function applyLook(i, pal) {
     alpha[j] = a;
   }
   cometTables[i] = { rgb, alpha, n };
+  driftTables[i] = { core: buildDriftLut(pal, vivid), glow: buildDriftLut(pal, glowTone) };
 }
 addEventListener("resize", () => { measure(); wake(); });
+
+// -- drift style ----------------------------------------------------------------------
+// Four slim edge canvases along the perimeter (middle of the screen untouched),
+// painted from two tiny offscreen blur strips (0.25x and 0.5x) plus crisp core.
+const DRIFT_TAU = Math.PI * 2;
+const DRIFT_MARGIN = 6;
+const DRIFT_RADIUS = 14;
+const DRIFT_PAD = 24;
+const ALPHA_STR = Array.from({ length: 1001 }, (_, i) => `${(i / 1000).toFixed(3)})`);
+const driftTables = [null, null];
+const driftNodes = {
+  t: driftEl.querySelector(".de.t"), b: driftEl.querySelector(".de.b"),
+  l: driftEl.querySelector(".de.l"), r: driftEl.querySelector(".de.r"),
+};
+const makeScratch = () => { const c = document.createElement("canvas"); return { c, ctx: c.getContext("2d") }; };
+const driftScratch = {
+  h2: makeScratch(), h3: makeScratch(),
+  v2: makeScratch(), v3: makeScratch(),
+};
+let driftGeom = [];
+let driftHw = new Float32Array(0);
+let driftStopIdx = new Int32Array(0);
+let driftStopAng = new Float64Array(0);
+let driftCoreStr = [];
+let driftGlowStr = [];
+let driftStrips = [];
+let driftDpr = 1;
+
+function buildDriftLut(palette, tone) {
+  const pal = palette.map(tone);
+  const rgb = new Uint8Array(256 * 3);
+  const prefix = new Array(256);
+  for (let i = 0; i < 256; i++) {
+    const seg = (i / 256) * 3;
+    const j = Math.min(2, Math.floor(seg));
+    const v = parseInt(mixOklab(pal[j], pal[(j + 1) % 3], seg - j).slice(1), 16);
+    const r = v >> 16, g = (v >> 8) & 255, b = v & 255;
+    rgb[i * 3] = r; rgb[i * 3 + 1] = g; rgb[i * 3 + 2] = b;
+    prefix[i] = `rgba(${r},${g},${b},`;
+  }
+  return { rgb, prefix };
+}
+
+function measureDrift(vw, vh) {
+  driftGeom = [];
+  driftStrips = [];
+  const w = vw - DRIFT_MARGIN * 2, h = vh - DRIFT_MARGIN * 2;
+  if (w <= 40 || h <= 40) return;
+  const r = Math.min(DRIFT_RADIUS, w * 0.45, h * 0.45);
+  const l = DRIFT_MARGIN, t = DRIFT_MARGIN, cx = vw * 0.5, cy = vh * 0.5, raw = [];
+  const line = (x0, y0, x1, y1, nx, ny) => {
+    const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 24));
+    for (let i = 0; i < n; i++) raw.push([x0 + (x1 - x0) * (i / n), y0 + (y1 - y0) * (i / n), nx, ny]);
+  };
+  const arc = (ax, ay, a0) => {
+    const n = Math.max(4, Math.round((Math.PI * 0.5 * r) / 2));
+    for (let i = 0; i < n; i++) {
+      const a = a0 + (i / n) * Math.PI * 0.5, nx = Math.cos(a), ny = Math.sin(a);
+      raw.push([ax + r * nx, ay + r * ny, nx, ny]);
+    }
+  };
+  line(l + w, cy, l + w, t + h - r, 1, 0);   arc(l + w - r, t + h - r, 0);
+  line(l + w - r, t + h, l + r, t + h, 0, 1); arc(l + r, t + h - r, Math.PI * 0.5);
+  line(l, t + h - r, l, t + r, -1, 0);        arc(l + r, t + r, Math.PI);
+  line(l + r, t, l + w - r, t, 0, -1);        arc(l + w - r, t + r, Math.PI * 1.5);
+  line(l + w, t + r, l + w, cy, 1, 0);
+
+  let perim = 0, prevAng = 0;
+  const dists = raw.map((p, i) => {
+    const q = raw[(i + 1) % raw.length], d = perim;
+    perim += Math.hypot(q[0] - p[0], q[1] - p[1]);
+    return d;
+  });
+  driftGeom = raw.map((p, i) => {
+    const ang = Math.max(prevAng, i === 0 ? 0 : ((Math.atan2(p[1] - cy, p[0] - cx) / DRIFT_TAU) + 1) % 1);
+    prevAng = ang;
+    return [p[0], p[1], p[2], p[3], dists[i] / perim, ang];
+  });
+  driftHw = new Float32Array(driftGeom.length);
+
+  // Place gradient stops about every 24 px along straight edges and finely round corners.
+  const stopIdxList = [];
+  let lastDist = -Infinity, lastAng = -Infinity;
+  for (let i = 0; i < driftGeom.length; i++) {
+    const ang = driftGeom[i][5];
+    if (i === 0 || dists[i] - lastDist >= 24 || ang - lastAng >= 0.004) {
+      stopIdxList.push(i);
+      lastDist = dists[i];
+      lastAng = ang;
+    }
+  }
+  driftStopIdx = Int32Array.from(stopIdxList);
+  driftStopAng = Float64Array.from(stopIdxList, (idx) => driftGeom[idx][5]);
+  driftCoreStr = new Array(stopIdxList.length);
+  driftGlowStr = new Array(stopIdxList.length);
+
+  const D = Math.min(32, Math.floor(Math.min(vw, vh) / 16) * 8);
+  if (D < 16) { driftGeom = []; return; }
+  driftDpr = Math.min(devicePixelRatio || 1, 1.5);
+  const oyB = Math.max(0, Math.floor((vh - D - DRIFT_PAD) / 8) * 8);
+  const oxR = Math.max(0, Math.floor((vw - D - DRIFT_PAD) / 8) * 8);
+  const oyV = Math.max(0, D - DRIFT_PAD);
+  const bhV = Math.max(0, Math.min(vh - oyV, vh - 2 * D + 2 * DRIFT_PAD));
+  const cut = D + DRIFT_PAD + 24;
+  const N = driftGeom.length;
+  const sliceArc = (pred) => {
+    let firstOutside = -1;
+    for (let i = 0; i < N; i++) {
+      if (!pred(driftGeom[i])) { firstOutside = i; break; }
+    }
+    if (firstOutside < 0) return Int32Array.from({ length: N }, (_, k) => k);
+    let start = -1, count = 0;
+    for (let k = 0; k < N; k++) {
+      const idx = (firstOutside + k) % N;
+      if (pred(driftGeom[idx])) {
+        if (start < 0) start = idx;
+        count++;
+      } else if (start >= 0) break;
+    }
+    const out = new Int32Array(count);
+    for (let k = 0; k < count; k++) out[k] = (start + k) % N;
+    return out;
+  };
+  const stopSlice = (pts) => {
+    const a0 = driftGeom[pts[0]][5], a1 = driftGeom[pts[pts.length - 1]][5];
+    const wraps = a0 > a1;
+    const out = [];
+    for (let s = 0; s < driftStopAng.length; s++) {
+      const a = driftStopAng[s];
+      if (wraps ? (a >= a0 || a <= a1) : (a >= a0 && a <= a1)) out.push(s);
+    }
+    return { idx: Int32Array.from(out), wraps };
+  };
+  const specs = [
+    { key: "t", x: 0, y: 0, w: vw, h: D, ox: 0, oy: 0, s2: driftScratch.h2, s3: driftScratch.h3, pred: (g) => g[1] <= cut },
+    { key: "b", x: 0, y: vh - D, w: vw, h: D, ox: 0, oy: oyB, s2: driftScratch.h2, s3: driftScratch.h3, pred: (g) => g[1] >= vh - cut },
+    { key: "l", x: 0, y: D, w: D, h: vh - 2 * D, ox: 0, oy: oyV, s2: driftScratch.v2, s3: driftScratch.v3, pred: (g) => g[0] <= cut },
+    { key: "r", x: vw - D, y: D, w: D, h: vh - 2 * D, ox: oxR, oy: oyV, s2: driftScratch.v2, s3: driftScratch.v3, pred: (g) => g[0] >= vw - cut },
+  ];
+  const sizeMip = (b2, b3, bw, bh) => {
+    const w3 = Math.max(1, Math.ceil((bw + 16) / 8)), h3 = Math.max(1, Math.ceil((bh + 16) / 8));
+    for (const [b, m] of [[b2, 2], [b3, 1]]) {
+      const cw = w3 * m, ch = h3 * m;
+      if (b.c.width !== cw) b.c.width = cw;
+      if (b.c.height !== ch) b.c.height = ch;
+    }
+  };
+  sizeMip(driftScratch.h2, driftScratch.h3, vw, D + DRIFT_PAD);
+  sizeMip(driftScratch.v2, driftScratch.v3, D + DRIFT_PAD, bhV);
+  driftStrips = specs.map((sp) => {
+    const node = driftNodes[sp.key];
+    node.style.left = `${sp.x}px`; node.style.top = `${sp.y}px`;
+    node.style.width = `${sp.w}px`; node.style.height = `${sp.h}px`;
+    node.width = Math.max(1, Math.round(sp.w * driftDpr));
+    node.height = Math.max(1, Math.round(sp.h * driftDpr));
+    const pts = sliceArc(sp.pred);
+    const stops = stopSlice(pts);
+    return { ...sp, pts, stops, ctx: node.getContext("2d") };
+  });
+}
+
+function traceStripRibbon(targetCtx, pts, scale) {
+  const n = pts.length;
+  targetCtx.beginPath();
+  for (let k = 0; k < n; k++) {
+    const i = pts[k], g = driftGeom[i], hw = driftHw[i] * scale;
+    const x = g[0] + g[2] * hw, y = g[1] + g[3] * hw;
+    k === 0 ? targetCtx.moveTo(x, y) : targetCtx.lineTo(x, y);
+  }
+  for (let k = n - 1; k >= 0; k--) {
+    const i = pts[k], g = driftGeom[i], hw = driftHw[i] * scale;
+    targetCtx.lineTo(g[0] - g[2] * hw, g[1] - g[3] * hw);
+  }
+  targetCtx.closePath();
+}
+
+function makeStripGrad(targetCtx, cx, cy, stopMeta, strs) {
+  const grad = targetCtx.createConicGradient(0, cx, cy);
+  const { idx, wraps } = stopMeta;
+  for (let k = 0; k < idx.length; k++) {
+    const s = idx[k];
+    grad.addColorStop(driftStopAng[s], strs[s]);
+  }
+  if (wraps) grad.addColorStop(1, strs[0]);
+  return grad;
+}
+
+function renderDrift(out) {
+  if (!driftGeom.length) return;
+  const [w0, w1] = out.weights;
+  const t0 = out.palettes[0] ? driftTables[0] : null;
+  const t1 = out.palettes[1] ? driftTables[1] : null;
+  const active0 = t0 && w0 > 0.001, active1 = t1 && w1 > 0.001;
+  if (!active0 && !active1) return;
+
+  const bwScale = (shownBorder ?? queryBorder) / 6;
+  const tSec = out.driftTimeMs * 0.001;
+  const colorShift = out.driftPos * 0.65 - tSec * 0.02;
+
+  for (let i = 0; i < driftGeom.length; i++) {
+    driftHw[i] = driftSample(driftGeom[i][4], out.driftPos, out.driftTimeMs, out.driftPhases).halfWidth * bwScale;
+  }
+
+  for (let s = 0; s < driftStopIdx.length; s++) {
+    const g = driftGeom[driftStopIdx[s]], u = g[4];
+    const alpha = driftSample(u, out.driftPos, out.driftTimeMs, out.driftPhases).alpha;
+    const f = (((u - colorShift) % 1) + 1) % 1;
+    const idx = Math.min(255, Math.floor(f * 256));
+    const aIdx = Math.min(1000, Math.max(0, Math.round(alpha * 1000)));
+    const aStr = ALPHA_STR[aIdx];
+    if (active0 && active1) {
+      const j = idx * 3, c0 = t0.core.rgb, c1 = t1.core.rgb, g0 = t0.glow.rgb, g1 = t1.glow.rgb;
+      driftCoreStr[s] = `rgba(${Math.round(c0[j] * w0 + c1[j] * w1)},${Math.round(c0[j + 1] * w0 + c1[j + 1] * w1)},${Math.round(c0[j + 2] * w0 + c1[j + 2] * w1)},${aStr}`;
+      driftGlowStr[s] = `rgba(${Math.round(g0[j] * w0 + g1[j] * w1)},${Math.round(g0[j + 1] * w0 + g1[j + 1] * w1)},${Math.round(g0[j + 2] * w0 + g1[j + 2] * w1)},${aStr}`;
+    } else {
+      const tbl = active0 ? t0 : t1;
+      driftCoreStr[s] = tbl.core.prefix[idx] + aStr;
+      driftGlowStr[s] = tbl.glow.prefix[idx] + aStr;
+    }
+  }
+
+  const cx = geo.w * 0.5, cy = geo.h * 0.5;
+  for (const sp of driftStrips) {
+    const c2 = sp.s2.ctx, c3 = sp.s3.ctx;
+    c2.setTransform(1, 0, 0, 1, 0, 0);
+    c2.clearRect(0, 0, sp.s2.c.width, sp.s2.c.height);
+    c2.setTransform(0.25, 0, 0, 0.25, -sp.ox * 0.25, -sp.oy * 0.25);
+    c2.fillStyle = makeStripGrad(c2, cx, cy, sp.stops, driftGlowStr);
+    traceStripRibbon(c2, sp.pts, 2.2);
+    c2.fill();
+
+    c3.globalCompositeOperation = "copy";
+    c3.drawImage(sp.s2.c, 0, 0, sp.s3.c.width, sp.s3.c.height);
+    c2.setTransform(1, 0, 0, 1, 0, 0);
+    c2.globalCompositeOperation = "screen";
+    c2.globalAlpha = 0.85;
+    c2.drawImage(sp.s3.c, 0, 0, sp.s2.c.width, sp.s2.c.height);
+    c2.globalAlpha = 1;
+    c2.globalCompositeOperation = "source-over";
+
+    const sc = sp.ctx;
+    sc.setTransform(driftDpr, 0, 0, driftDpr, -sp.x * driftDpr, -sp.y * driftDpr);
+    sc.clearRect(sp.x, sp.y, sp.w, sp.h);
+    sc.drawImage(sp.s2.c, (sp.x - sp.ox) * 0.25, (sp.y - sp.oy) * 0.25, sp.w * 0.25, sp.h * 0.25, sp.x, sp.y, sp.w, sp.h);
+    sc.globalCompositeOperation = "screen";
+    sc.fillStyle = makeStripGrad(sc, cx, cy, sp.stops, driftCoreStr);
+    traceStripRibbon(sc, sp.pts, 1.0);
+    sc.fill();
+    sc.globalCompositeOperation = "source-over";
+  }
+}
 
 // -- comets (orbit style) -----------------------------------------------------------
 // Positions are in "edge coordinates": u = distance of the head along the
@@ -374,8 +632,8 @@ function placeComets(si, phase) {
 // Opacity is written straight onto the composited layers (not through
 // inherited custom properties, which would restyle every strip), and only when
 // it changes by a visible step (1/255).
-const layers = { vis: [glow], core: groups("core"), halo: groups("halo"), bloom: groups("bloom"), flare: flareGroups,
-  ccore: groups("ccore"), cglow: groups("cglow"), w0: [slots[0]], w1: [slots[1]] };
+const layers = { vis: [glow], core: coreGroups, halo: haloGroups, bloom: bloomGroups, flare: flareGroups,
+  ccore: groups("ccore"), cglow: groups("cglow"), drift: [driftEl], w0: [slots[0]], w1: [slots[1]] };
 const written = new Map();
 function setOpacity(name, value) {
   const q = Math.round(clamp(value, 0, 1) * 255);
@@ -393,35 +651,48 @@ function render(out) {
 
   const b = out.brightness;
   const f = Math.max(out.flare, -0.2);
-  const o = out.orbit; // 0 = pulse, 1 = orbit; in between while switching
-  const mix = (pulse, orbit) => pulse * (1 - o) + orbit * o;
+  const o = out.orbit; // 0..1 orbit look
+  const d = out.drift; // 0..1 drift look
+  const p = Math.max(0, 1 - o - d); // pulse look
   // Pulse (pulseLayers in glow.mjs): the level drives intensity and reach
   // (how much of the wide bloom lights), beats kick the near layers first and
   // the wide ones a little later. Orbit: the border stays softly lit and the
-  // comets carry the music (brightness, beat flare). Springs overshoot a
-  // little; only the final opacity is clamped.
+  // comets carry the music (brightness, beat flare). Drift: renders its own
+  // continuous edge line in #drift. Springs overshoot a little; only the final
+  // opacity is clamped.
   const pl = pulseLayers(out);
-  setOpacity("core", mix(pl.core, 0.4 + 0.15 * b));
-  setOpacity("halo", mix(pl.halo, 0.12 + 0.2 * b));
-  setOpacity("bloom", mix(pl.bloom, 0.04 + 0.06 * b));
-  const flareO = clamp(pl.flare * (1 - o), 0, 1);
+  const coreO = clamp(p * pl.core + o * (0.4 + 0.15 * b), 0, 1);
+  const haloO = clamp(p * pl.halo + o * (0.12 + 0.2 * b), 0, 1);
+  const bloomO = clamp(p * pl.bloom + o * (0.04 + 0.06 * b), 0, 1);
+  const flareO = clamp(pl.flare * p, 0, 1);
+  setOpacity("core", coreO);
+  setOpacity("halo", haloO);
+  setOpacity("bloom", bloomO);
   setOpacity("flare", flareO);
+  for (const g of coreGroups) g.classList.toggle("idle", coreO < 0.5 / 255);
+  for (const g of haloGroups) g.classList.toggle("idle", haloO < 0.5 / 255);
+  for (const g of bloomGroups) g.classList.toggle("idle", bloomO < 0.5 / 255);
   for (const g of flareGroups) g.classList.toggle("idle", flareO < 0.5 / 255);
   const comet = o * clamp(0.35 + 0.75 * b + 0.35 * f, 0, 1.2);
   setOpacity("ccore", comet);
   setOpacity("cglow", comet * 0.9);
   const cometsOn = comet >= 0.5 / 255;
   for (const g of cometGroups) g.classList.toggle("idle", !cometsOn);
+  const driftO = clamp(d, 0, 1);
+  setOpacity("drift", driftO);
+  const driftOn = driftO >= 0.5 / 255;
+  driftEl.classList.toggle("idle", !driftOn);
   setOpacity("w0", out.weights[0]);
   setOpacity("w1", out.weights[1]);
 
   out.palettes.forEach((pal, i) => {
     if (pal) applyLook(i, pal);
-    slots[i].classList.toggle("empty", !pal || out.weights[i] <= 0.001);
+    slots[i].classList.toggle("empty", !pal || out.weights[i] <= 0.001 || (p + o <= 0.001));
   });
   if (cometsOn) {
     out.palettes.forEach((pal, i) => { if (pal && out.weights[i] > 0.001) placeComets(i, out.phase); });
   }
+  if (driftOn) renderDrift(out);
 }
 
 // At most ~60 updates a second, also on 144/240 Hz screens: a soft glow gains

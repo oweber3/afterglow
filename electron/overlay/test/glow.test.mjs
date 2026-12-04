@@ -5,6 +5,7 @@ import {
   DEFAULTS, DEFAULT_PALETTE, GlowModel, Crossfade, smoothLevel, springAt, springStep, paletteOf, easeInOut,
   perimeterPoint, edgeHeads, normStyle, Ramp, pulseLayers, energyOf,
   hexToOklab, oklabToHex, vivid, glowTone, mixOklab, ringStops, fadeAt, fadeStops, cometAt, layerDepths, LOOK,
+  DRIFT_WAVES, driftPhases, driftSpeedAt, driftSample,
 } from "../renderer/glow.mjs";
 
 const PAL_A = ["#ff0000", "#00ff00", "#0000ff"];
@@ -445,9 +446,10 @@ test("orbit with reduced motion: no orbiting, steady glow", () => {
 });
 
 // -- style switching and settings ---------------------------------------------------------------------
-test("normStyle accepts orbit/pulse only", () => {
+test("normStyle accepts orbit/pulse/drift only", () => {
   assert.equal(normStyle("orbit"), "orbit");
   assert.equal(normStyle(" Pulse "), "pulse");
+  assert.equal(normStyle(" Drift "), "drift");
   assert.equal(normStyle("rainbow"), null);
   assert.equal(normStyle(3), null);
 });
@@ -482,6 +484,8 @@ test("style switch cross-fades over styleFadeMs, both ways, without jumps", () =
 test("starting in a style shows it at once (no fade at startup); orbit is the default", () => {
   assert.equal(new GlowModel({ style: "pulse" }).step(0).orbit, 0);
   assert.equal(new GlowModel({ style: "orbit" }).step(0).orbit, 1);
+  assert.equal(new GlowModel({ style: "drift" }).step(0).drift, 1);
+  assert.equal(new GlowModel({ style: "drift" }).step(0).orbit, 0);
   assert.equal(new GlowModel().step(0).orbit, 1);
   // Settings arriving before anything is on screen also apply at once.
   const m = new GlowModel();
@@ -694,4 +698,116 @@ test("ringStops: the colours run all the way round at any screen size and start 
       assert.ok(maxGap < 60, `${w}x${h} from ${from}: gap ${maxGap}`);
     }
   }
+});
+
+// -- drift style: travelling wave pattern, surging speed, presets, determinism, reduced motion --------
+test("drift: pattern travels continuously around the perimeter and wraps smoothly", () => {
+  const m = playingModel(0, { style: "drift" });
+  let prevPos = 0;
+  let totalTravel = 0;
+  const out = run(m, 0, 12000, (o, t) => {
+    assert.equal(o.drift, 1);
+    assert.equal(o.orbit, 0);
+    assert.equal(o.settled, false);
+    if (t > 0) {
+      let dp = o.driftPos - prevPos;
+      if (dp < 0) dp += 1;
+      assert.ok(dp > 0 && dp < 0.02, `smooth step at t=${t}: dp=${dp}`);
+      totalTravel += dp;
+    }
+    prevPos = o.driftPos;
+  }, 16);
+  assert.ok(totalTravel > 0.8 && totalTravel < 1.8, `total travel in 12s: ${totalTravel}`);
+  assert.ok(out.driftPos >= 0 && out.driftPos < 1);
+  // Spatial sample wraps seamlessly at u=0 and u=1 and varies along its length
+  const a0 = driftSample(0, out.driftPos, out.driftTimeMs, out.driftPhases);
+  const a1 = driftSample(1, out.driftPos, out.driftTimeMs, out.driftPhases);
+  assert.ok(Math.abs(a0.alpha - a1.alpha) < 1e-12 && Math.abs(a0.halfWidth - a1.halfWidth) < 1e-12);
+  let minA = 1, maxA = 0, minW = 10, maxW = 0;
+  for (let i = 0; i < 200; i++) {
+    const s = driftSample(i / 200, out.driftPos, out.driftTimeMs, out.driftPhases);
+    minA = Math.min(minA, s.alpha); maxA = Math.max(maxA, s.alpha);
+    minW = Math.min(minW, s.halfWidth); maxW = Math.max(maxW, s.halfWidth);
+  }
+  assert.ok(minA < 0.1 && maxA > 0.75, `alpha spans dim troughs to bright swells: ${minA}..${maxA}`);
+  assert.ok(minW < 0.6 && maxW > 2.4, `thickness varies: ${minW}..${maxW}`);
+});
+
+test("drift: speed surges and eases smoothly within bounds; Calm/Normal/Lively scale travel and surge", () => {
+  const stats = (sens) => {
+    const m = playingModel(0, { style: "drift", beatSensitivity: sens });
+    const speeds = [];
+    run(m, 0, DEFAULTS.driftSurgePeriodMs * 2, (o, t) => { if (t > 0) speeds.push(o.driftSpeed); }, 16);
+    const min = Math.min(...speeds), max = Math.max(...speeds);
+    let maxJump = 0;
+    for (let i = 1; i < speeds.length; i++) maxJump = Math.max(maxJump, Math.abs(speeds[i] - speeds[i - 1]));
+    return { min, max, maxJump, pos: m.driftPos };
+  };
+  const zero = stats(0);
+  const calm = stats(0.3);
+  const normal = stats(0.7);
+  const lively = stats(1.0);
+  assert.ok(Math.abs(zero.max - zero.min) < 1e-9 && zero.min > 0, "sensitivity 0 glides steadily with no surge");
+  for (const s of [calm, normal, lively]) {
+    assert.ok(s.min > 0 && s.max > s.min * 3, `surges cleanly: ${s.min}..${s.max}`);
+    assert.ok(s.maxJump < 0.025, `smooth speed change per 16ms frame: ${s.maxJump}`);
+  }
+  assert.ok(calm.min < normal.min && normal.min < lively.min, "base speed grows Calm < Normal < Lively");
+  assert.ok(calm.max < normal.max && normal.max < lively.max, "peak surge grows Calm < Normal < Lively");
+  assert.ok(calm.pos < normal.pos && normal.pos < lively.pos, "overall travel distance grows Calm < Normal < Lively");
+  assert.ok(Math.abs(driftSpeedAt(0, 0.7) - (0.032 + 0.25 * Math.pow(0.5, 2.5))) < 1e-9);
+});
+
+test("drift: deterministic with a fixed seed and unaffected by audio beats", () => {
+  const runSeeded = (seed, startMs, withAudio = false) => {
+    const m = playingModel(startMs, { style: "drift", seed });
+    for (let t = startMs; t <= startMs + 4000; t += 16) {
+      if (withAudio && t % 500 === 0) m.setAudio({ level: 1, beat: true }, t);
+      m.step(t);
+    }
+    return m.step(startMs + 4016);
+  };
+  const a = runSeeded(42, 0, false);
+  const b = runSeeded(42, 25000, true);
+  const c = runSeeded(99, 0, false);
+  assert.deepEqual(a.driftPhases, b.driftPhases);
+  assert.equal(a.driftPos, b.driftPos);
+  assert.equal(a.driftSpeed, b.driftSpeed);
+  assert.equal(a.driftTimeMs, b.driftTimeMs);
+  assert.notDeepEqual(a.driftPhases, c.driftPhases);
+  assert.deepEqual(driftPhases(0), DRIFT_WAVES.map((w) => w.phase));
+});
+
+test("drift with reduced motion: line does not travel, settles to even glow", () => {
+  const m = playingModel(0, { style: "drift" });
+  run(m, 0, 1000);
+  m.setReducedMotion(true);
+  const outFade = run(m, 1016, 2000);
+  assert.equal(outFade.drift, 0);
+  assert.equal(outFade.driftSpeed, 0);
+  assert.equal(outFade.settled, true);
+  const posAtStop = outFade.driftPos;
+  const tAtStop = outFade.driftTimeMs;
+  for (let t = 2000; t <= 4000; t += 33) m.setAudio({ level: 1, beat: true }, t);
+  const outLater = run(m, 2016, 4000);
+  assert.equal(outLater.driftPos, posAtStop, "reduced motion does not travel");
+  assert.equal(outLater.driftTimeMs, tAtStop, "reduced motion does not morph");
+  assert.equal(outLater.driftSpeed, 0);
+  assert.equal(outLater.settled, true);
+});
+
+test("drift style cross-fades cleanly to and from orbit and pulse", () => {
+  const m = playingModel(0, { style: "orbit" });
+  run(m, 0, 1000);
+  m.setStyle("drift");
+  const mid = run(m, 1016, 1350);
+  assert.ok(mid.orbit > 0.2 && mid.orbit < 0.8 && mid.drift > 0.2 && mid.drift < 0.8);
+  assert.ok(mid.orbit + mid.drift <= 1 + 1e-9);
+  const done = run(m, 1366, 2000);
+  assert.equal(done.orbit, 0);
+  assert.equal(done.drift, 1);
+  m.setStyle("pulse");
+  const back = run(m, 2016, 3000);
+  assert.equal(back.drift, 0);
+  assert.equal(back.orbit, 0);
 });

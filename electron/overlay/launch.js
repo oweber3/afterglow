@@ -4,7 +4,7 @@
 //
 //   $env:AFTERGLOW_MOCK="1"; $env:AFTERGLOW_PORT="8808"; npx electron overlay/launch.js --glow-style pulse
 //
-//   --glow-style orbit|pulse         default style (same as AFTERGLOW_GLOW_STYLE); the
+//   --glow-style orbit|pulse|drift   default style (same as AFTERGLOW_GLOW_STYLE); the
 //                                    settings message's glow_style wins when present
 // Optional diagnostics (development only):
 //   AFTERGLOW_QUIT_AFTER_MS=N        quit by itself (handled by main.js)

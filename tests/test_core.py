@@ -336,6 +336,8 @@ def test_validate_setting():
     assert v("glow_border_px", 4) == (True, 4) and v("glow_border_px", 8.0) == (True, 8)
     assert v("glow_brightness", 0) == (True, 0.0) and v("glow_beat_sensitivity", 1) == (True, 1.0)
     assert v("glow_style", "pulse") == (True, "pulse")
+    assert v("glow_style", "drift") == (True, "drift")
+    assert set(P.GLOW_STYLES) == {"orbit", "pulse", "drift"}
     assert v("glow_enabled", False) == (True, False)
 
 
