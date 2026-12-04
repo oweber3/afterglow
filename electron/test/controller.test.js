@@ -48,6 +48,38 @@ test('view "off" closes that display only', async () => {
   assert.deepEqual(c.getEnabledDisplays().map((d) => d.monitorId).sort(), ['ACR1202-2e552a', 'AUS2489-401af5']);
 });
 
+test('picking a look in the home window switches the screen and all monitors back on', async () => {
+  const data = {
+    all_monitors_enabled: false,
+    monitors: { 'AUS2489-401af5': { name: 'VG249Q3A', view: 'lens', enabled: false } },
+  };
+  const c = new Controller({ persist: 'config', confirmMs: 5000, writeConfig: async (fn) => fn(data) });
+  c.setDisplays(displays());
+  // As the backend reports it with the master switch off: nothing active.
+  const msg = monitorsMsg({ all_enabled: false });
+  msg.monitors.forEach((m) => { m.active = false; });
+  c.setMonitors(msg);
+  assert.equal(c.getEnabledDisplays().length, 0);
+
+  await c.showView(3, 'cascade');
+  assert.equal(data.all_monitors_enabled, true);
+  assert.equal(data.monitors['AUS2489-401af5'].view, 'cascade');
+  assert.equal(data.monitors['AUS2489-401af5'].enabled, true);
+  assert.equal(c.getLayout().allEnabled, true); // shown at once, before the backend confirms
+  assert.equal(views(c)['AUS2489-401af5'], 'cascade');
+  assert.ok(c.getEnabledDisplays().some((d) => d.monitorId === 'AUS2489-401af5'));
+});
+
+test('picking "off" in the home window only turns that screen off', async () => {
+  const data = { all_monitors_enabled: true, monitors: {} };
+  const c = new Controller({ persist: 'config', confirmMs: 5000, writeConfig: async (fn) => fn(data) });
+  c.setDisplays(displays());
+  c.setMonitors(monitorsMsg());
+  await c.showView(1, 'off');
+  assert.equal(data.all_monitors_enabled, true);
+  assert.deepEqual(c.getEnabledDisplays().map((d) => d.monitorId).sort(), ['ACR1202-2e552a', 'AUS2489-401af5']);
+});
+
 test('config mode: writes the right change, shows it at once, then follows the backend', async () => {
   let now = 1000;
   const data = { port: 8765, other: 'keep', all_monitors_enabled: true, monitors: { 'AUS2489-401af5': { name: 'VG249Q3A', view: 'bubbles', enabled: true } } };
