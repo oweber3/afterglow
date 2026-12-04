@@ -54,8 +54,74 @@ main.home {
 .byline { margin: 0; font-size: 15px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .byline .album { color: var(--faint); }
 .progress { margin-top: 12px; display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
-.progress .bar { flex: 1; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
-.progress .bar i { display: block; height: 100%; width: 0; border-radius: 2px; background: var(--accent); transition: width .5s linear; }
+.progress .time { flex: none; min-width: 3.2ch; }
+.progress .elapsed { text-align: right; }
+.progress .total { text-align: left; }
+.progress.dragging .elapsed { color: var(--text-hi); }
+.progress .hit {
+  position: relative; flex: 1; min-width: 0;
+  padding: 9px 0; margin: -9px 0;
+  touch-action: none; cursor: default; border-radius: 4px;
+}
+.progress.seekable .hit { cursor: pointer; }
+.progress .bar {
+  width: 100%; height: 4px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14); overflow: hidden;
+  transition: transform .15s ease;
+}
+.progress.seekable .hit:hover .bar,
+.progress.seekable .hit:focus-visible .bar,
+.progress.dragging .bar {
+  transform: scaleY(1.4);
+}
+.progress .bar i {
+  display: block; width: 100%; height: 100%; border-radius: inherit;
+  background: var(--accent); transform-origin: 0 50%; transform: scaleX(0);
+}
+.progress .thumb {
+  position: absolute; top: 50%; left: 0;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 70%, transparent), 0 1px 4px rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -50%);
+  opacity: 0; pointer-events: none;
+  transition: opacity .15s ease;
+}
+.progress.seekable .hit:hover .thumb,
+.progress.seekable .hit:focus-visible .thumb,
+.progress.dragging .thumb {
+  opacity: 1;
+}
+
+.controls { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; }
+.ctrl-btn {
+  display: grid; place-items: center; flex: none;
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--raise); color: var(--text);
+  transition: background .15s, color .15s, transform .12s, box-shadow .15s;
+}
+.ctrl-btn svg { display: block; width: 17px; height: 17px; pointer-events: none; }
+.ctrl-btn:hover { background: var(--raise-hi); color: var(--text-hi); }
+.ctrl-btn:active { transform: scale(0.92); }
+.ctrl-btn.ctrl-play {
+  width: 40px; height: 40px;
+  background: var(--accent); color: var(--on-accent);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.ctrl-btn.ctrl-play svg { width: 19px; height: 19px; }
+.ctrl-btn.ctrl-play:hover {
+  background: color-mix(in srgb, var(--accent) 88%, white); color: var(--on-accent);
+  box-shadow: 0 6px 22px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+.ctrl-btn.ctrl-play:active { transform: scale(0.92); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ctrl-btn, .progress .bar, .progress .thumb { transition: none; }
+  .ctrl-btn:active, .ctrl-btn.ctrl-play:active,
+  .progress.seekable .hit:hover .bar,
+  .progress.seekable .hit:focus-visible .bar,
+  .progress.dragging .bar { transform: none; }
+}
 .detail { margin: 6px 0 0; max-width: 52ch; font-size: 13px; color: var(--muted); }
 .detail:empty { display: none; }
 
