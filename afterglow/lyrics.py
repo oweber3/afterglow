@@ -787,11 +787,13 @@ def _record_to_result(record: Any, duration_ms: int | None,
         other = _LRC_TAG.sub("", other) if isinstance(other, str) else ""
         return bool(other.strip()) and not is_censored_text(other)
 
+    censored_words: list[dict[str, Any]] | None = None
     if record.get("hasWordSync") is True:
         lines = parse_lyricsfile(record.get("lyricsfile"), duration_ms)
         if usable(lines) and censored_only_here(lines):
             log.info("lyrics: LRCLIB record %s word file is a clean edit; using its LRC text",
                      record.get("id"))
+            censored_words = lines
         elif usable(lines):
             return LyricsResult(STATUS_SYNCED, lines, None, True, SOURCE_LRCLIB), _KIND_WORD_FILE
     if _has_synced(record):
@@ -802,6 +804,9 @@ def _record_to_result(record: Any, duration_ms: int | None,
         lines = parse_lrc(synced, duration_ms)
         if any(line["text"] for line in lines) and usable(lines):
             return LyricsResult(STATUS_SYNCED, lines, None, False, SOURCE_LRCLIB), _KIND_LINE
+    if censored_words:
+        # The uncensored text had no usable timing: the clean edit beats plain text or nothing.
+        return LyricsResult(STATUS_SYNCED, censored_words, None, True, SOURCE_LRCLIB), _KIND_WORD_FILE
     plain = record.get("plainLyrics")
     if isinstance(plain, str) and plain.strip():
         return (LyricsResult(STATUS_PLAIN, [], plain.replace("\r\n", "\n").strip(),
@@ -984,7 +989,8 @@ _CLEAN_MARK = re.compile(r"(?<!un)\bclean\b", re.IGNORECASE)
 
 # A word cut to its first letter and a dash ("b-", "n—"), another way clean transcriptions mask
 # words. One could be a singer breaking off, so it takes two; "I-", "a-" and "o-" never count.
-_DASH_MASK = re.compile(r"(?<![\w'*\-‐‑–—])([^\W\d_])[\-‐‑–—]+(?=\s|[,.!?;:)\]\"']|$)", re.MULTILINE)
+_DASH_MASK = re.compile(r"(?<![\w'*\-‐‑–—―])([^\W\d_])[\-‐‑–—―]+(?=\s|[,.!?;:)\]\"'’”]|$)(?=\W*(\w?))",
+                        re.MULTILINE)
 _DASH_MASK_MIN = 2
 
 
@@ -993,7 +999,9 @@ def is_censored_text(text: str) -> bool:
     text = text or ""
     if _MASKED_WORD.search(text):
         return True
-    dashed = [m.group(1) for m in _DASH_MASK.finditer(text) if m.group(1).lower() not in "iao"]
+    # A stutter ("w- w- what", "d- don't") runs into a word that starts with the same letter.
+    dashed = [m.group(1) for m in _DASH_MASK.finditer(text)
+              if m.group(1).lower() not in "iao" and m.group(2).lower() != m.group(1).lower()]
     return len(dashed) >= _DASH_MASK_MIN
 
 
