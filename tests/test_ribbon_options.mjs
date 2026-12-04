@@ -99,3 +99,33 @@ test("styles: the card and the sung-word colours", () => {
   assert.match(css, /data-sung="accent"/);
   assert.match(css, /data-sung="dim"/);
 });
+
+// A fake document for mountSongCard: an element's width follows its text and the page's font.
+function cardDoc() {
+  const page = { font: "view" };
+  const make = () => {
+    const e = {
+      className: "", dataset: {}, style: {}, textContent: "", children: [],
+      setAttribute() {}, append(...c) { e.children.push(...c); },
+      getBoundingClientRect() {
+        const w = e.textContent.length * (page.font === "view" ? 10 : 20);
+        return { left: 100, right: 100 + w, top: 10, bottom: 40, width: w, height: 30 };
+      },
+    };
+    return e;
+  };
+  return { page, doc: { createElement: make, defaultView: { innerWidth: 1920, innerHeight: 1080 } } };
+}
+
+test("song card: its ribbon follows a lyrics font change (measured again)", async () => {
+  const { mountSongCard } = await import("../web/views/ribbon/songcard.js");
+  const { page, doc } = cardDoc();
+  const root = { append() {} };
+  const card = mountSongCard(root, doc);
+  const t = { title: "Paper Lanterns", artist: "Night" };
+  const before = card.update(t, { alpha: 1, place: "left", font: "view" });
+  assert.equal(before.right - before.left, 140);
+  page.font = "serif";   // the lyrics font switched: the card's text is now wider
+  const after = card.update(t, { alpha: 1, place: "left", font: "serif" });
+  assert.equal(after.right - after.left, 280, "the ribbon spans the text in the new font");
+});
