@@ -6,6 +6,7 @@ import { findPlace, ready as placesReady } from "../../shared/places.js";
 import { spring, clamp01 } from "./spring.js";
 import * as M from "./motion.js";
 import { createBackground } from "./background.js";
+import { createArtGate } from "./artgate.js";
 import * as P from "./placecard.js";
 import { planMoments, momentLabels } from "./mapwords.js";
 import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES } from "./options.js";
@@ -159,6 +160,22 @@ function updateClock() {
   $("cTime").textContent = c.time;
   $("cDate").textContent = c.date;
 }
+// The header cover: the old cover goes the moment the track changes (the circle shows the
+// song's colour), and the new one fades in once it has loaded, if it is still the current one.
+const avatarGate = createArtGate();
+function showAvatar(t) {
+  const el = $("avatar"), im = $("avatarImg");
+  const col = (t.palette && t.palette[0]) || t.color || "";
+  el.style.backgroundColor = /^#[0-9a-f]{6}$/i.test(col) ? col : "";
+  const key = t.id + "|" + (t.art_url || "");
+  if (key === avatarGate.key) return;   // only the title or artist text changed
+  im.classList.remove("on");
+  im.style.backgroundImage = "none";
+  avatarGate.request(key, t.art_url, (url) => {
+    im.style.backgroundImage = `url("${url}")`;
+    im.classList.add("on");
+  });
+}
 function updateHeader() {
   const t = ag.track;
   const mode = headerOpt.get();
@@ -168,7 +185,7 @@ function updateHeader() {
     if (t) {
       $("title").textContent = t.title || "";
       $("artist").textContent = t.artist || "";
-      $("avatar").style.backgroundImage = t.art_url ? `url("${t.art_url}")` : "none";
+      showAvatar(t);
       $("cSong").textContent = [t.title, t.artist].filter(Boolean).join(" · ");
       const ac = accentColor();
       $("head").style.setProperty("--tc", /^#[0-9a-f]{6}$/i.test(ac || "") ? ac : "#ffffff");

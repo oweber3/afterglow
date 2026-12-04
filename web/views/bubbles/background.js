@@ -2,6 +2,7 @@
 // darkened, drifting and zooming slowly, breathing with the audio level.
 // The blur is done once per track on a small canvas (upscaled by CSS, which smooths it
 // further); each frame only transform and opacity change.
+import { createArtGate } from "./artgate.js";
 const CROSS_MS = 600;
 const STILL_PHASE = 15000;
 
@@ -53,7 +54,10 @@ export function createBackground(root, { still = false } = {}) {
     } catch { return 0.5; }
   }
 
-  function addLayer(track) {
+  // art loads are tied to the track key: a cover for an earlier track is never painted
+  const gate = createArtGate();
+
+  function addLayer(track, img = null, under = null) {
     const canvas = document.createElement("canvas");
     const W = innerWidth || 1, H = innerHeight || 1;
     const base = 180;
@@ -64,16 +68,23 @@ export function createBackground(root, { still = false } = {}) {
     const layer = { el: canvas, born: null, lum: 0.4 };
     layers.push(layer);
     drift.appendChild(canvas);
-    const ready = (lum) => { layer.lum = lum; if (layers.includes(layer)) layer.born = performance.now(); };
-    const url = track && track.art_url;
-    if (url) {
-      const img = new Image();
-      img.onload = () => ready(paint(canvas, track, img));
-      img.onerror = () => ready(paint(canvas, track, null));
-      img.src = url;
-    } else {
-      ready(paint(canvas, track, null));
-    }
+    // a cover that loads while its colour layer is still fading in carries on from the same
+    // fade, so the previous song's cover underneath never lingers
+    const ready = (lum) => {
+      layer.lum = lum;
+      if (!layers.includes(layer)) return;
+      const t = performance.now();
+      layer.born = under && under.born != null && t - under.born < CROSS_MS ? under.born : t;
+    };
+    ready(paint(canvas, track, img));
+    return layer;
+  }
+
+  // The new track shows at once as its colours; the cover fades in over them once loaded,
+  // and only if that track is still the current one.
+  function startTrack(track, k) {
+    const ph = addLayer(track, null);
+    gate.request(k, track.art_url, (url, img) => addLayer(track, img, ph));
   }
 
   return {
@@ -81,8 +92,8 @@ export function createBackground(root, { still = false } = {}) {
       const k = track ? track.id + "|" + (track.art_url || (track.palette || []).join()) : "";
       if (k !== key) {
         key = k;
-        if (track) addLayer(track);
-        else layers.push({ el: null, born: now });   // fade everything out to black
+        if (track) startTrack(track, k);
+        else { gate.clear(); layers.push({ el: null, born: now }); }   // fade everything out to black
       }
       // cross-fade: the newest ready layer fades in over the older ones (wall clock)
       let newest = -1;
