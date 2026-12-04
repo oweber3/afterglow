@@ -104,7 +104,7 @@ bridge.onMessage((msg) => {
       if (msg.platform === "darwin") document.body.classList.add("mac");
       if (typeof msg.logo === "string" && msg.logo.startsWith("data:image/")) {
         const logo = $("logo");
-        logo.src = msg.logo;
+        if (!logo.getAttribute("src")) logo.src = msg.logo;
         logo.hidden = false;
       }
       break;
