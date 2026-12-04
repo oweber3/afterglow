@@ -510,7 +510,7 @@ async def handle_client_message(engine: Engine, hub: Hub, ws: WebSocket, raw: st
     if kind == "control":
         # Runs in the background: this client's next message isn't held up
         # by a slow player, and the polling loop never waits on it.
-        engine.request_control(msg.get("action"), msg.get("position_ms"))
+        engine.request_control(msg.get("action"), msg.get("position_ms"), level=msg.get("level"))
     elif kind == "set_settings":
         await engine.set_settings(msg.get("settings"))
     elif kind == "set_offset":

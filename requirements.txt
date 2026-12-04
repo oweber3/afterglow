@@ -8,6 +8,7 @@ winrt-Windows.Media.Control>=3.0; sys_platform == "win32"
 winrt-Windows.Storage.Streams>=3.0; sys_platform == "win32"
 winrt-Windows.Foundation>=3.0; sys_platform == "win32"
 winrt-Windows.Foundation.Collections>=3.0; sys_platform == "win32"
+pycaw>=20251023; sys_platform == "win32"
 numpy>=1.26
 soundcard>=0.4.6
 pyyaml>=6.0
