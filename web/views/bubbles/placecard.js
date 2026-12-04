@@ -120,7 +120,8 @@ export function mapSpec(name, kind, aspect = 2.8, label = "") {
   for (let i = 0; i + 1 < bounds.length; i++) {
     const poly = [...bounds[i], ...[...bounds[i + 1]].reverse()];
     const xs = poly.map((p) => p[0]);
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const cx = (minX + maxX) / 2;
     const ang = base + R(-0.3, 0.3);
     const s = dense ? R(0.05, 0.064) : R(0.085, 0.115);
     const s2 = s * (dense ? R(1, 1.3) : R(1, 1.6));
@@ -130,12 +131,14 @@ export function mapSpec(name, kind, aspect = 2.8, label = "") {
     const streets = [];
     for (let u = -L; u <= L; u += s) streets.push([P(u, -L), P(u, L)]);
     for (let v = -L; v <= L; v += s2) streets.push([P(-L, v), P(L, v)]);
-    // irregular blocks in the cells (only near the visible map)
+    // irregular blocks in the cells (only near the visible map). Tens of thousands of cells are
+    // tested, so the test allocates nothing (same numbers as P); a stall when a card appeared.
     const blocks = [];
     for (let u = -L; u < L; u += s) {
       for (let v = -L; v < L; v += s2) {
-        const c = P(u + s / 2, v + s2 / 2);
-        if (c[0] < Math.min(...xs) - 0.1 || c[0] > Math.max(...xs) + 0.1 || c[1] < -0.1 || c[1] > 1.1) continue;
+        const cu = u + s / 2, cv = v + s2 / 2;
+        const c0 = cx + cu * ca - cv * sa, c1 = 0.5 + cu * sa + cv * ca;
+        if (c0 < minX - 0.1 || c0 > maxX + 0.1 || c1 < -0.1 || c1 > 1.1) continue;
         if (r() > (dense ? 0.85 : 0.62)) continue;
         const ins = 0.17;
         const j = () => R(-0.06, 0.06) * s;
