@@ -1,6 +1,7 @@
 // The Album view's own look options. They are chosen in the app's settings window and arrive
 // on the feed's `settings` message (key = album_<name>); a URL parameter overrides each one
-// for testing (?layout=card&glow=strong&controls=off). Pure, no DOM.
+// for testing (?layout=card&glow=strong&idle=off). Pure, no DOM. album_progress and album_controls
+// are retired (the player bar has the time bar and the buttons): still sent, never read.
 //
 // kind "choice": one of `values`; kind "toggle": a boolean (from the URL: 1/0, on/off,
 // true/false). The first entry of each list is not necessarily the default: see `default`.
@@ -27,8 +28,6 @@ export const OPTIONS = Object.freeze([
   choice("album_align", "align", "Song details", "Title, artist and album under the cover, centred or on the left",
     [["center", "Centred"], ["left", "Left"]], "center"),
   toggle("album_show_album", "album", "Album name", "Show the album under the artist", false),
-  toggle("album_progress", "progress", "Progress bar", "Show the time bar", true),
-  toggle("album_controls", "controls", "Player buttons", "Show play, pause, skip, shuffle and repeat", true),
   choice("album_lyrics_size", "lyricsize", "Lyrics size", "Text size of the lyrics",
     [["small", "Small"], ["medium", "Medium"], ["large", "Large"]], "medium"),
   choice("album_lyrics_dim", "lyricdim", "Other lines", "How bright the lyric lines around the sung one are",
@@ -113,7 +112,7 @@ export function lookOf(o) {
     data: {
       layout: o.layout, cover: o.cover, corners: o.corners, glow: o.glow, align: o.align,
       lyrsize: o.lyricsize, lyrdim: o.lyricdim, card: o.card,
-      progress: o.progress ? "on" : "off", idletext: o.idle ? "on" : "off",
+      idletext: o.idle ? "on" : "off",
     },
     vars: { "--glow-on": String(glow.on), "--glow-size": String(glow.size) },
   };

@@ -182,6 +182,12 @@ const CSS = `
 }
 .ag-cb-btn.ag-cb-extra svg { width: 56%; height: 56%; }
 .ag-cb-btn.ag-cb-extra:hover { background: var(--ag-white-17); }
+/* a toggle (addButton's pressed): a white disc with a dark icon while on, like the play button */
+.ag-cb-btn.ag-cb-extra[aria-pressed="true"],
+.ag-cb-btn.ag-cb-extra[aria-pressed="true"]:hover {
+  background: var(--ag-play-fill);
+  color: var(--ag-play-ink);
+}
 /* shuffle and repeat: small, no disc; lit (and dotted) while on */
 .ag-cb-btn.ag-cb-mode {
   width: var(--ag-cb-extra);
@@ -632,7 +638,7 @@ function keepPopOnScreen(win, pop) {
   if (shift) pop.style.transform = `translateX(calc(-50% + ${Math.round(shift)}px))`;
 }
 
-// The view button, shared by the player bar and the Album screen: a click goes to the next view (the
+// The view button (the player bar's, and usable on its own): a click goes to the next view (the
 // monitor's `view` through ag.setSettings), a right-click, long press or Up/Down lists them all.
 // `button` sits inside a wrapper (options.wrap, or its parent) that is hidden while this window has no
 // monitor entry; the pop-up menu is added to that wrapper. Options: monitorId, icon (true: the bar's
@@ -1535,9 +1541,11 @@ export function mountControlBar(ag, options = {}) {
 
   return {
     // Add an extra round button at the right end of the bar (returns the button element).
-    addButton({ id, label, icon, onClick } = {}) {
+    // `pressed` (true/false) makes it a toggle: it is lit while its aria-pressed is "true".
+    addButton({ id, label, icon, onClick, pressed } = {}) {
       const btn = el("button", "ag-cb-btn ag-cb-extra", { type: "button" });
       if (id) btn.dataset.cbId = String(id);
+      if (typeof pressed === "boolean") btn.setAttribute("aria-pressed", String(pressed));
       if (label) {
         btn.title = label;
         btn.setAttribute("aria-label", label);

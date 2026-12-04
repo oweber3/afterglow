@@ -514,6 +514,12 @@ test("reduced motion, addButton, and destroy behave cleanly", () => {
   assert.equal(btn.getAttribute("aria-label"), "Quick settings");
   btn.dispatchEvent({ type: "click", detail: 1 });
   assert.equal(clicks, 1);
+  assert.equal(btn.getAttribute("aria-pressed"), null, "a plain button is no toggle");
+
+  // a toggle (the Album screen's lyrics button): aria-pressed from the start
+  const toggle = barApi.addButton({ id: "lyrics", label: "Show lyrics", icon: "L", pressed: false });
+  assert.equal(toggle.getAttribute("aria-pressed"), "false");
+  assert.equal(barApi.addButton({ id: "x", pressed: true }).getAttribute("aria-pressed"), "true");
 
   barApi.destroy();
   assert.equal(s.doc.body.children.length, 0);

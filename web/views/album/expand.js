@@ -8,19 +8,14 @@
 //
 // Stages (normal motion):
 //   p 0 .. 0.6   the backdrop fades in over the collapsed view (opaque from 0.6 on)
-//   p 0.6        the progress bar and controls move between the two views; at this
-//                point the collapsed view is hidden and the overlay's text is
-//                invisible, so the move cannot be seen
-//   p 0.6 .. 1   title, artist, controls and the corner button fade in
+//   p 0.6 .. 1   title, artist and the corner button fade in
 //   p 0.4 .. 1   a playing motion video fades out on close (it only fades in after
 //                the cover has landed, which album.js times)
 // Reduced motion: nothing moves or scales; the expanded view fades in place.
 
 export const BG_END = 0.6;       // backdrop fully opaque from here
-export const INFO_START = 0.6;   // title, controls, corner button start fading in
-export const SWAP = 0.6;         // controls live in the overlay at p >= SWAP
+export const INFO_START = 0.6;   // title and corner button start fading in
 export const VIDEO_GONE = 0.4;   // a motion video is fully faded out below this
-export const REDUCED_SWAP = 0.5;
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
@@ -38,9 +33,8 @@ const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
  *   art: { x, y, s, r (corner radius before scaling), op }
  *   vid: { x, y, s } (the video layer moved with the cover as one piece) or null
  *   shadowSlot / shadowBig: opacity of the collapsed-style / expanded-style shadow
- *   bg, info, chrome: backdrop / title+controls / corner button opacity
+ *   bg, info, chrome: backdrop / title / corner button opacity
  *   video: multiplier for a playing motion video's opacity
- *   controlsInside: whether the progress bar and controls belong in the overlay
  *   hideSlot: hide the collapsed cover (the moving one takes its place)
  */
 export function expandLook(o) {
@@ -67,7 +61,7 @@ export function expandLook(o) {
   if (reduced) {
     return {
       art: { x, y, s, r, op: q }, vid: v, shadowSlot: 0, shadowBig: 1,
-      bg: q, info: q, chrome: q, video: q, controlsInside: p >= REDUCED_SWAP, hideSlot: false,
+      bg: q, info: q, chrome: q, video: q, hideSlot: false,
     };
   }
   const info = clamp01((p - INFO_START) / (1 - INFO_START));
@@ -80,7 +74,6 @@ export function expandLook(o) {
     info,
     chrome: info,
     video: clamp01((p - VIDEO_GONE) / (1 - VIDEO_GONE)),
-    controlsInside: p >= SWAP,
     hideSlot: true,
   };
 }
