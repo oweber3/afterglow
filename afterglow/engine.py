@@ -16,7 +16,7 @@ from PIL import Image
 
 from . import __version__
 from . import protocol as P
-from .clock import PositionClock
+from .clock import PositionClock, WallClockWatch
 from .color import FALLBACK_COLOR, extract_colors
 from .config import Config
 from .lyrics import fetch_lyrics
@@ -132,6 +132,8 @@ class Engine:
         self._config_listeners.append(self._motion_setting_changed)
         self.reader = plat.create_media_reader()
         self.clock = PositionClock(SEEK_THRESHOLD_MS, SEEK_REPORT_MS)
+        # Jumps of the PC's clock: the clock is moved onto the new time (clock.WallClockWatch).
+        self.wall_watch = WallClockWatch()
 
         self.track: P.Track | None = None
         self.lyrics = P.Lyrics(track_id=None, status="not_found")
@@ -166,6 +168,7 @@ class Engine:
         self._wake = asyncio.Event()  # interrupts the media loop's sleep
         self._fast_poll_until = 0
         self._force_playback = False  # send playback on the next poll
+        self._jump_reason = ""  # reason for the next reasonless playback message after a clock jump
         # "on" | "off" | "unavailable"; server.create_app wires in the audio pump.
         self.audio_state: Callable[[], str] = lambda: "on" if self.config.audio_enabled else "off"
         self._last_status: dict[str, Any] | None = None
@@ -403,6 +406,16 @@ class Engine:
     async def poll_media(self) -> None:
         snap = await self.reader.read()
         now = now_ms()
+        jump = self.wall_watch.check()
+        if jump:
+            log.info("the PC's clock jumped %+d ms", jump)
+            self.clock.shift_time(jump)
+            self._shift_deadlines(jump)
+            # Views re-anchor on the new clock at once. Their Date.now() jumped
+            # too, so after a jump ahead the next message moves their position
+            # back: a "seek", or the client's guard would hold it there.
+            self._force_playback = True
+            self._jump_reason = "seek" if jump > SEEK_REPORT_MS else "adjust"
         if snap is None:
             if self._nothing_since is None:
                 self._nothing_since = now
@@ -457,7 +470,8 @@ class Engine:
         if meta_changed:
             await self._broadcast(P.track_msg(self.track), None)
 
-        upd = self.clock.update(snap.position_ms, snap.updated_at_ms, snap.playing, now,
+        upd = self.clock.update(snap.position_ms, self.wall_watch.stamp(snap.position_ms, snap.updated_at_ms),
+                                snap.playing, now,
                                 slack_ms=snap.position_slack_ms)
         if upd.new_sample:
             await self._broadcast(P.debug_msg(
@@ -518,7 +532,8 @@ class Engine:
         self._cancel_art()
         self._track_started_ms = now
         self.clock.duration_ms = duration
-        self.clock.reset(snap.position_ms, snap.updated_at_ms, snap.playing, now,
+        self.clock.reset(snap.position_ms, self.wall_watch.stamp(snap.position_ms, snap.updated_at_ms),
+                         snap.playing, now,
                          slack_ms=snap.position_slack_ms)
         self._cancel_lyrics()
         self._cancel_motion()
@@ -681,11 +696,23 @@ class Engine:
         await self._broadcast(P.lyrics_msg(self.lyrics), None)
         await self._send_playback(now)
 
+    def _shift_deadlines(self, jump: int) -> None:
+        """The PC's clock jumped: keep the poll loop's own timers (all on the
+        wall clock) running as if it hadn't."""
+        for name in ("_track_started_ms", "_next_art_check_ms", "_last_playback_sent_ms",
+                     "_duration_hold_until", "_fast_poll_until", "_last_status_sent_ms"):
+            setattr(self, name, getattr(self, name) + jump)
+        if self._nothing_since is not None:
+            self._nothing_since += jump
+
     async def _send_playback(self, now: int, reason: str = "") -> None:
         """`reason`: the clock's label for the change ("play", "pause",
         "seek", "adjust"); "" for heartbeats, track changes and forced sends."""
         self._last_playback_sent_ms = now
         self._force_playback = False
+        if self._jump_reason == "seek" and reason in ("", "adjust"):
+            reason = "seek"
+        reason, self._jump_reason = reason or self._jump_reason, ""
         await self._broadcast(self._playback(now, reason), None)
 
     # -- album art -----------------------------------------------------------

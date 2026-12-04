@@ -126,3 +126,17 @@ requestAnimationFrame(frame);
 ### Tests
 
 `.venv\Scripts\python -m pytest tests/test_mock.py` starts the mock on a free port and checks every message type, the order on connect, audio, `set_offset`, `set_settings`, `control`, `status`, art and the control endpoint.
+
+## Lyric drift suite (the playback clock against a simulated Apple Music)
+
+The mock feed above sends exact positions, so it never exercises the backend's playback clock. `mock/smtc_sim.py` does: a simulated Apple Music media session that reports the way Apple Music for Windows was measured to (whole seconds, one report stale, event reports fresh, title before position at a song change, late audio starts, drag bursts), plus the things that make lyrics drift: no timeline for a while, a position that stops updating, the PC's clock jumping, a machine too busy to poll, sleep. It drives the real `Engine` and `PositionClock` on virtual time (no ports, no windows, repeatable to the millisecond) and replays the playback messages through a copy of `web/shared/client.js`'s position logic, guard included.
+
+```powershell
+.venv\Scripts\python -m mock.drift                  # table of every case
+.venv\Scripts\python -m mock.drift --only sleep     # cases whose name contains "sleep"
+.venv\Scripts\python -m mock.drift --json out.json  # plus every message and what a view showed
+```
+
+Columns: `wrong word` (seconds the shown word was not the sung one, made-up word grid of 250-650 ms words), `(song)` (of which another song or none was shown), `p95` / `max` (|shown - true| in ms while on the right song), `settle` (worst seconds from a tricky moment until the view stays within 100 ms). `tests/test_drift.py` holds a bar per case; `tests/test_drift_view.mjs` replays every case through the real `web/shared/client.js` and checks it shows exactly the scored positions. To add a case, add a `@_case` function to `mock/drift.py` and its bar to `BARS` in `tests/test_drift.py`.
+
+What the simulation cannot know: how Apple Music behaves on waking from sleep, after a clock jump, or when its timeline goes missing for long. Those cases use plausible behaviour (the timer carries on; reports keep their usual staleness) and check that the backend recovers whatever the first reports say.

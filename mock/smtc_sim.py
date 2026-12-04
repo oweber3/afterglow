@@ -62,10 +62,18 @@ class World:
         self.jumps: list[tuple[int, int]] = []  # (tau, delta ms)
         self.sleeps: list[tuple[int, int]] = []  # [from, to) tau: machine asleep
         self.busy: list[tuple[int, int]] = []  # [from, to) tau: the engine can't poll
+        self.mono_sleeps = True  # the monotonic clock runs while asleep (else it stops)
 
     def wall(self, tau: float | None = None) -> int:
         tau = self.tau if tau is None else tau
         return WALL0 + int(tau) + sum(d for t, d in self.jumps if t <= tau)
+
+    def mono(self, tau: float | None = None) -> float:
+        """The PC's monotonic clock (time.monotonic())."""
+        tau = self.tau if tau is None else tau
+        if self.mono_sleeps:
+            return float(tau)
+        return tau - sum(max(0, min(tau, b) - a) for a, b in self.sleeps)
 
     def asleep(self, tau: float) -> bool:
         return any(a <= tau < b for a, b in self.sleeps)
@@ -435,15 +443,22 @@ async def run_engine(sc: Scenario, cache_dir: Path) -> Run:
         eng = Engine(Config(cache_dir / "config.json"), broadcast, cache_dir=cache_dir / "cache",
                      lyrics_fetcher=no_lyrics)
         eng.reader = FakeReader(player)
-        eng.ART_INLINE_WAIT_S = 0  # no effect (module constant); the fake has no art
+        if hasattr(eng, "wall_watch"):  # (absent before the clock-jump fix: lets old code be scored)
+            from afterglow.clock import WallClockWatch
+
+            eng.wall_watch = WallClockWatch(wall=lambda: world.wall(), mono=lambda: world.mono())
         tau = 0
         i = 0
         while tau <= sc.end:
-            tau = int(world.resume_at(tau))
-            while i < len(events) and events[i][0] <= tau:
-                world.tau = events[i][0]
-                events[i][1]()
-                i += 1
+            while True:  # events up to now (one may put the machine to sleep)
+                while i < len(events) and events[i][0] <= tau:
+                    world.tau = events[i][0]
+                    events[i][1]()
+                    i += 1
+                later = int(world.resume_at(tau))
+                if later == tau:
+                    break
+                tau = later
             world.tau = tau
             player.advance(tau)
             await eng.poll_media()
@@ -481,6 +496,7 @@ class Score:
     max_ms: float  # worst |shown - true| (ms), while on the right song
     settle_s: float  # worst time from a mark until it stays within SETTLED_MS
     samples: list[tuple[int, float | None]]  # (tau, error ms; None = wrong track)
+    shown: list[tuple[int, int, float]]  # (tau, wall clock, position the view showed) per sample
 
 
 
@@ -491,6 +507,7 @@ def score(run: Run) -> Score:
     msgs = run.msgs
     j = 0
     samples: list[tuple[int, float | None]] = []
+    shown_at: list[tuple[int, int, float]] = []
     wrong = 0
     for tau in range(0, sc.end + 1, SAMPLE_MS):
         while j < len(msgs) and msgs[j][0] <= tau:
@@ -500,6 +517,7 @@ def score(run: Run) -> Score:
             continue
         tr, truth = p.true(tau)
         shown = view.live(w.wall(tau))
+        shown_at.append((tau, w.wall(tau), shown))
         title = view.track and view.track.get("title")
         if tr is None or title != TRACKS[tr][0]:
             samples.append((tau, None))
@@ -520,4 +538,4 @@ def score(run: Run) -> Score:
         if late:
             settle = max(settle, (late[-1] + SAMPLE_MS - m) / 1000)
     return Score(wrong * SAMPLE_MS / 1000, wrong_song * SAMPLE_MS / 1000, p95, errs[-1] if errs else 0.0,
-                 settle, samples)
+                 settle, samples, shown_at)
