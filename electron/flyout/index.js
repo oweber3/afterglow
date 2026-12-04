@@ -17,7 +17,7 @@ const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const SIZE = { width: 360, height: 420 }; // the height follows the page (flyout:size)
 const ACTIONS = ['toggleFullScreen', 'setView', 'openHome', 'openSettings', 'quit', 'close'];
-const BG = '#221c24'; // flyout.css --panel
+const BG = '#0d0f17'; // flyout.css --panel
 
 class FlyoutWindow extends HomeWindow {
   constructor(opts) {
