@@ -57,6 +57,7 @@ from .lyrics import (
     assemble_word_lines,
     clean_title,
     score_candidate,
+    timing_problem,
 )
 
 log = logging.getLogger("afterglow.lyrics.amll")
@@ -497,6 +498,10 @@ class AmllProvider:
                 continue
             lines = _lines_for(doc, query.duration_ms)
             if not lines:
+                continue
+            problem = timing_problem(lines, query.duration_ms or doc.duration_ms)
+            if problem:
+                log.info("amll: skipping %s: %s", cand.entry.file, problem)
                 continue
             word_synced = any("words" in line for line in lines)
             return LyricsResult(STATUS_SYNCED, lines, None, word_synced, SOURCE_AMLL, score)
