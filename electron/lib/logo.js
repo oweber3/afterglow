@@ -115,8 +115,14 @@ function tileCoverage(size, rr, sub) {
   const half = size / 2;
   const inner = half - rr;
   const inv = 1 / (sub * sub);
+  const rr2 = rr * rr;
   for (let y = 0; y < size; y++) {
+    const cy = Math.max(0, Math.abs(y + 0.5 - half) - inner);
     for (let x = 0; x < size; x++) {
+      const cx = Math.max(0, Math.abs(x + 0.5 - half) - inner);
+      const d = Math.hypot(cx, cy);
+      if (d <= rr - 1) { cov[y * size + x] = 1; continue; }
+      if (d >= rr + 1) continue;
       let hit = 0;
       for (let sy = 0; sy < sub; sy++) {
         const py = y + (sy + 0.5) / sub;
@@ -124,7 +130,7 @@ function tileCoverage(size, rr, sub) {
         for (let sx = 0; sx < sub; sx++) {
           const px = x + (sx + 0.5) / sub;
           const qx = Math.max(0, Math.abs(px - half) - inner);
-          if (qx * qx + qy * qy <= rr * rr) hit++;
+          if (qx * qx + qy * qy <= rr2) hit++;
         }
       }
       cov[y * size + x] = hit * inv;
@@ -139,7 +145,12 @@ function circleCoverage(size, cx, cy, r, sub) {
   const r2 = r * r;
   const inv = 1 / (sub * sub);
   for (let y = 0; y < size; y++) {
+    const dy0 = y + 0.5 - cy;
     for (let x = 0; x < size; x++) {
+      const dx0 = x + 0.5 - cx;
+      const d = Math.hypot(dx0, dy0);
+      if (d <= r - 1) { cov[y * size + x] = 1; continue; }
+      if (d >= r + 1) continue;
       let hit = 0;
       for (let sy = 0; sy < sub; sy++) {
         const dy = y + (sy + 0.5) / sub - cy;
@@ -156,7 +167,7 @@ function circleCoverage(size, cx, cy, r, sub) {
 
 // Straight (not premultiplied) RGBA, top row first.
 function logoRgba(size, { small = size <= 20, background = true } = {}) {
-  const sub = 4;
+  const sub = 8;
   const inv = 1 / (sub * sub);
   const cx = size * 0.5;
   const cy = size * 0.5;
@@ -166,7 +177,20 @@ function logoRgba(size, { small = size <= 20, background = true } = {}) {
   // Render the sharp corona circle (premultiplied Float32Array).
   const corona = new Float32Array(size * size * 4);
   for (let y = 0; y < size; y++) {
+    const dy0 = y + 0.5 - cy;
     for (let x = 0; x < size; x++) {
+      const dx0 = x + 0.5 - cx;
+      const d = Math.hypot(dx0, dy0);
+      if (d >= rCorona + 1) continue;
+      const i = (y * size + x) * 4;
+      if (d <= rCorona - 1 && d > 2) {
+        const c = colourAt(angleOf(dx0, dy0));
+        corona[i] = c[0];
+        corona[i + 1] = c[1];
+        corona[i + 2] = c[2];
+        corona[i + 3] = 1;
+        continue;
+      }
       let pr = 0, pg = 0, pb = 0, pa = 0;
       for (let sy = 0; sy < sub; sy++) {
         const dy = y + (sy + 0.5) / sub - cy;
@@ -181,7 +205,6 @@ function logoRgba(size, { small = size <= 20, background = true } = {}) {
           }
         }
       }
-      const i = (y * size + x) * 4;
       corona[i] = pr * inv;
       corona[i + 1] = pg * inv;
       corona[i + 2] = pb * inv;
