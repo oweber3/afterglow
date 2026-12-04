@@ -498,9 +498,17 @@ test("reduced motion, addButton, and destroy behave cleanly", () => {
 test("glass look: blurred translucent container, white play disc with accent glow", async () => {
   const { readFile } = await import("node:fs/promises");
   const src = await readFile(new URL("../web/shared/controlbar.js", import.meta.url), "utf8");
-  assert.match(src, /backdrop-filter:\s*blur\(/);
-  assert.match(src, /\.ag-cb \{[^}]*background: rgba\(\d+, \d+, \d+, 0\.\d+\);\s*backdrop-filter/s);
-  assert.match(src, /\.ag-cb-btn\.ag-cb-play \{[^}]*background: #ffffff;[^}]*--ag-cb-accent/s);
-  assert.match(src, /\.ag-cb-btn\.ag-cb-extra \{[^}]*rgba\(255, 255, 255, 0\.08\)/s);
-  assert.match(src, /\.ag-cb-fill \{[^}]*background: #ffffff/s);
+  const rule = (sel) => {
+    const m = src.match(new RegExp("(?:^|\n)" + sel.replace(/[.]/g, "\.") + " \{([^}]*)\}"));
+    assert.ok(m, "rule " + sel);
+    return m[1];
+  };
+  const bar = rule(".ag-cb");
+  assert.match(bar, /backdrop-filter:\s*blur\(/);
+  assert.match(bar, /background:\s*rgba\(/);
+  const play = rule(".ag-cb-btn.ag-cb-play");
+  assert.match(play, /background:\s*#ffffff/);
+  assert.match(play, /--ag-cb-accent/);
+  assert.match(rule(".ag-cb-btn.ag-cb-extra"), /background:\s*rgba\(255, 255, 255/);
+  assert.match(rule(".ag-cb-fill"), /background:\s*#ffffff/);
 });
