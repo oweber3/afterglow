@@ -8,6 +8,7 @@
 // A page that embeds a demo view (an iframe) can talk to it with postMessage:
 //   { type: "afterglow-demo", settings: {...} }   the look settings to show (lyrics_font, ...)
 //   { type: "afterglow-demo", paused: true|false } stop or restart the song (and the beat)
+//   { type: "afterglow-demo", suspended: true|false } also stop or restart the view's motion
 // URL: ?demo=1, plus &clear=1 for a see-through page (see hidePlayerChrome) and &pause=<ms> to
 // hold the song at that point (a still picture of the view; with &still=1 the views skip their motion).
 // Only the embedding page (window.parent) is listened to. Nothing goes the other way except
@@ -85,7 +86,8 @@ export function demoAudio(pos, lastBeatIndex) {
 // page itself is see-through, so a preview can melt into the page around it (a view's own
 // background layers, e.g. album art, still show).
 const CHROME_CSS = ".ag-cb, .ag-qp { display: none !important; } html.ag-demo, html.ag-demo * { cursor: none !important; }"
-  + " html.ag-clear, html.ag-clear body { background: transparent !important; }";
+  + " html.ag-clear, html.ag-clear body { background: transparent !important; }"
+  + " html.ag-suspended *, html.ag-suspended *::before, html.ag-suspended *::after { animation-play-state: paused !important; }";
 function hidePlayerChrome(doc) {
   doc.documentElement.classList.add("ag-demo");
   try {
@@ -108,6 +110,45 @@ function freezePage(doc, win) {
   try { for (const a of doc.getAnimations()) a.pause(); } catch { /* older engine */ }
   win.requestAnimationFrame = () => 0; // the loop asks for its next frame and never gets it
   for (const v of doc.querySelectorAll("video")) { try { v.pause(); } catch { /* ignore */ } }
+}
+
+// Keep one pending callback per stopped loop and resume it on the next real refresh.
+// Install this only when a running embedded preview first loses focus.
+function suspendFrames(win) {
+  const request = win.requestAnimationFrame.bind(win);
+  const cancel = win.cancelAnimationFrame.bind(win);
+  let suspended = false;
+  let nextId = 0;
+  const waiting = new Map();
+  const schedule = (id, entry) => {
+    entry.nativeId = request((now) => {
+      waiting.delete(id);
+      entry.callback(now);
+    });
+  };
+  win.requestAnimationFrame = (callback) => {
+    const id = --nextId;
+    const entry = { callback, nativeId: null };
+    waiting.set(id, entry);
+    if (!suspended) schedule(id, entry);
+    return id;
+  };
+  win.cancelAnimationFrame = (id) => {
+    if (id >= 0) cancel(id);
+    const entry = waiting.get(id);
+    if (entry?.nativeId != null) cancel(entry.nativeId);
+    waiting.delete(id);
+  };
+  return (pause) => {
+    if (pause === suspended) return;
+    suspended = pause;
+    for (const [id, entry] of waiting) {
+      if (pause) {
+        cancel(entry.nativeId);
+        entry.nativeId = null;
+      } else schedule(id, entry);
+    }
+  };
 }
 
 export class DemoClient extends AfterglowClient {
@@ -144,8 +185,19 @@ export class DemoClient extends AfterglowClient {
     if (!data || typeof data !== "object" || data.type !== DEMO_MESSAGE) return;
     const s = cleanSettings(data.settings);
     if (s) this._handle({ v: 1, type: "settings", ...s });
-    if (data.paused === true) this.pause();
+    if (typeof data.suspended === "boolean" && this._holdAt === null) this.suspend(data.suspended);
+    else if (data.paused === true) this.pause();
     else if (data.paused === false) this.resume();
+  }
+
+  suspend(paused) {
+    if (typeof window !== "undefined" && typeof document !== "undefined") {
+      if (paused) this._suspendFrames ??= suspendFrames(window);
+      this._suspendFrames?.(paused);
+      document.documentElement.classList.toggle("ag-suspended", paused);
+    }
+    if (paused) this.pause();
+    else this.resume();
   }
 
   start() {
