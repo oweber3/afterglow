@@ -273,7 +273,11 @@ function setupEnv({ reducedMedia = false, initialCursorIdle = false } = {}) {
 test("mountControlBar injects style once, hides without track/controls, and reacts to playback", () => {
   const s = setupEnv();
   const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
-  assert.equal(s.styles.length, 1);
+  assert.equal(s.styles.length, 2);
+  const [tokens, style] = s.styles;
+  assert.equal(tokens.rel, "stylesheet");
+  assert.match(tokens.href, /\/shared\/tokens\.css$/);
+  assert.equal(style.id, "afterglow-controlbar-style");
 
   const root = s.doc.body.children[0];
   assert.ok(root.classList.contains("ag-cb"));
@@ -519,17 +523,22 @@ test("reduced motion, addButton, and destroy behave cleanly", () => {
 test("glass look: blurred translucent container, white play disc with accent glow", async () => {
   const { readFile } = await import("node:fs/promises");
   const src = await readFile(new URL("../web/shared/controlbar.js", import.meta.url), "utf8");
+  const tokens = await readFile(new URL("../web/shared/tokens.css", import.meta.url), "utf8");
+  const values = new Map([...tokens.matchAll(/^\s*(--ag-[\w-]+):\s*([^;]+);/gm)]
+    .map(([, name, value]) => [name, value]));
+  const resolveTokens = (text) => text.replace(/var\((--ag-[\w-]+)\)/g, (ref, name) =>
+    values.has(name) ? resolveTokens(values.get(name)) : ref);
   const rule = (sel) => {
     const m = src.match(new RegExp("(?:^|\n)" + sel.replace(/[.]/g, "\.") + " \{([^}]*)\}"));
     assert.ok(m, "rule " + sel);
-    return m[1];
+    return resolveTokens(m[1]);
   };
   const bar = rule(".ag-cb");
   assert.match(bar, /backdrop-filter:\s*blur\(/);
   assert.match(bar, /background:\s*rgba\(/);
   const play = rule(".ag-cb-btn.ag-cb-play");
-  assert.match(play, /background:\s*#ffffff/);
+  assert.match(play, /background:\s*#fff(?:fff)?;/);
   assert.match(play, /--ag-cb-accent/);
   assert.match(rule(".ag-cb-btn.ag-cb-extra"), /background:\s*rgba\(255, 255, 255/);
-  assert.match(rule(".ag-cb-fill"), /background:\s*#ffffff/);
+  assert.match(rule(".ag-cb-fill"), /background:\s*#fff(?:fff)?;/);
 });

@@ -1,0 +1,220 @@
+/* Shared Afterglow UI tokens. See docs/design.md. */
+@property --ag-ambient-accent { syntax: "<color>"; inherits: true; initial-value: #f08a5d; }
+@property --ag-home-accent { syntax: "<color>"; inherits: true; initial-value: #f2955a; }
+
+:root {
+  /* Colours */
+  --ag-accent-blue: #0a84ff;
+  --ag-auto-swatch-dark: #636366;
+  --ag-auto-swatch-light: #8e8e93;
+  --ag-auto-swatch-pale: #aeaeb2;
+  --ag-black: #000;
+  --ag-black-06: rgba(0, 0, 0, 0.06);
+  --ag-black-22: rgba(0, 0, 0, 0.22);
+  --ag-black-25: rgba(0, 0, 0, 0.25);
+  --ag-black-28: rgba(0, 0, 0, 0.28);
+  --ag-black-30: rgba(0, 0, 0, 0.3);
+  --ag-black-35: rgba(0, 0, 0, 0.35);
+  --ag-black-40: rgba(0, 0, 0, 0.4);
+  --ag-black-45: rgba(0, 0, 0, 0.45);
+  --ag-black-50: rgba(0, 0, 0, 0.5);
+  --ag-black-55: rgba(0, 0, 0, 0.55);
+  --ag-black-60: rgba(0, 0, 0, 0.6);
+  --ag-black-80: rgba(0, 0, 0, 0.8);
+  --ag-canvas: #07090d;
+  --ag-canvas-top: #0d0b1c;
+  --ag-control-fill: rgba(118, 118, 128, 0.24);
+  --ag-control-hover: rgba(118, 118, 128, 0.34);
+  --ag-control-ink: #1c1c1e;
+  --ag-dialog-scrim: rgba(4, 5, 9, 0.65);
+  --ag-error: #ff7a7a;
+  --ag-faint: #7c8494;
+  --ag-floating-bar-fill: rgba(30, 30, 38, 0.34);
+  --ag-flyout: #0d0f17;
+  --ag-glass: rgba(255, 255, 255, 0.06);
+  --ag-glass-hover: rgba(255, 255, 255, 0.11);
+  --ag-heading: #e8ebf2;
+  --ag-home-error: #ff7070;
+  --ag-home-faint: #7f8898;
+  --ag-home-focus: #9db4ff;
+  --ag-home-on-accent: #16100c;
+  --ag-home-success: #4ec27a;
+  --ag-line: rgba(255, 255, 255, 0.1);
+  --ag-line-strong: rgba(255, 255, 255, 0.18);
+  --ag-monitor-frame: #1b1a26;
+  --ag-monitor-frame-off: #2c2b3a;
+  --ag-monitor-off: #0d0c14;
+  --ag-monitor-stand: #252433;
+  --ag-monitor-stand-clear: #25243300;
+  --ag-muted: #9aa3b2;
+  --ag-on-white: #111;
+  --ag-play-ink: #0c0c10;
+  --ag-play-pressed: #e6e6ea;
+  --ag-popover: #14161f;
+  --ag-preview-canvas: #07070b;
+  --ag-quick-control-hover: rgba(118, 118, 128, 0.36);
+  --ag-quick-menu-fill: rgba(44, 44, 46, 0.92);
+  --ag-quick-muted: rgba(235, 235, 245, 0.6);
+  --ag-quick-panel-fill: rgba(30, 30, 32, 0.9);
+  --ag-quick-select-menu: #2c2c2e;
+  --ag-quick-switch-off: rgba(120, 120, 128, 0.32);
+  --ag-select-menu: #161821;
+  --ag-selected-fill: rgba(255, 255, 255, 0.92);
+  --ag-success: #7fd9a0;
+  --ag-swatch-focus-ring: rgb(38, 38, 40);
+  --ag-swatch-ring: rgb(40, 40, 42);
+  --ag-text: #e9ecf1;
+  --ag-thumbnail-art: #2b1f30;
+  --ag-thumbnail-canvas: #0b090c;
+  --ag-titlebar-fill: rgba(7, 9, 13, 0.72);
+  --ag-warning: #e8b04a;
+  --ag-white: #fff;
+  --ag-white-05: rgba(255, 255, 255, 0.05);
+  --ag-white-08: rgba(255, 255, 255, 0.08);
+  --ag-white-12: rgba(255, 255, 255, 0.12);
+  --ag-white-14: rgba(255, 255, 255, 0.14);
+  --ag-white-15: rgba(255, 255, 255, 0.15);
+  --ag-white-16: rgba(255, 255, 255, 0.16);
+  --ag-white-17: rgba(255, 255, 255, 0.17);
+  --ag-white-20: rgba(255, 255, 255, 0.2);
+  --ag-white-22: rgba(255, 255, 255, 0.22);
+  --ag-white-25: rgba(255, 255, 255, 0.25);
+  --ag-white-30: rgba(255, 255, 255, 0.3);
+  --ag-white-40: rgba(255, 255, 255, 0.4);
+  --ag-white-50: rgba(255, 255, 255, 0.5);
+  --ag-white-60: rgba(255, 255, 255, 0.6);
+  --ag-white-85: rgba(255, 255, 255, 0.85);
+  --ag-white-90: rgba(255, 255, 255, 0.9);
+
+  /* Control states */
+  --ag-play-fill: var(--ag-white);
+  --ag-slider-fill: var(--ag-white);
+  --ag-slider-track: var(--ag-white-20);
+  --ag-switch-on: var(--ag-white);
+
+  /* Blur and glass */
+  --ag-floating-bar-backdrop: blur(22px) saturate(1.5) brightness(0.5);
+  --ag-flyout-glow-blur: blur(60px);
+  --ag-glass-backdrop: blur(16px);
+  --ag-home-glow-blur: blur(110px);
+  --ag-overlay-backdrop: blur(6px);
+  --ag-quick-menu-backdrop: blur(40px);
+  --ag-quick-panel-backdrop: blur(50px) saturate(1.1);
+  --ag-shortcut-backdrop: blur(14px);
+  --ag-titlebar-backdrop: blur(18px);
+
+  /* Shared glass rings and shadows */
+  --ag-floating-bar-ring: inset 0 0 0 1px var(--ag-white-14);
+  --ag-floating-bar-shadow: 0 8px 30px var(--ag-black-28);
+  --ag-player-bar-shadow: 0 0.8vmin 3vmin var(--ag-black-28);
+  --ag-quick-glass-ring: inset 0 0 0 1px var(--ag-white-12);
+  --ag-quick-panel-shadow: 0 1.5em 4em var(--ag-black-45);
+  --ag-quick-menu-shadow: 0 .75em 2em var(--ag-black-45);
+  --ag-popover-shadow: 0 18px 50px var(--ag-black-55);
+  --ag-dialog-shadow: 0 24px 70px var(--ag-black-60);
+  --ag-flyout-art-shadow: 0 10px 28px var(--ag-black-45);
+  --ag-preview-shadow: 0 0 0 1px var(--ag-white-16), 0 24px 60px -24px var(--ag-black-80);
+  --ag-card-ring: inset 0 0 0 1px var(--ag-line);
+  --ag-card-hover-ring: inset 0 0 0 1px var(--ag-line-strong);
+  --ag-selected-ring: 0 0 0 2px var(--ag-white);
+  --ag-quick-focus-ring: 0 0 0 2px var(--ag-white-85);
+  --ag-quick-segment-shadow: 0 1px 3px var(--ag-black-30), 0 0 0 .5px var(--ag-black-06);
+  --ag-quick-thumb-shadow: 0 1px 4px var(--ag-black-35);
+  --ag-settings-thumb-shadow: 0 1px 6px var(--ag-black-50);
+  --ag-quick-switch-shadow: 0 2px 4px var(--ag-black-25);
+  --ag-settings-switch-shadow: 0 1px 4px var(--ag-black-40);
+  --ag-play-disc-shadow: 0 0.2vmin 0.8vmin var(--ag-black-40);
+
+  /* Type */
+  --ag-font-home: "AG Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --ag-font-mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
+  --ag-font-player: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --ag-font-settings: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --ag-font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --ag-text-0-875em: 0.875em;
+  --ag-text-1-25em: 1.25em;
+  --ag-text-11: 11px;
+  --ag-text-12: 12px;
+  --ag-text-12-5: 12.5px;
+  --ag-text-13: 13px;
+  --ag-text-13-5: 13.5px;
+  --ag-text-14: 14px;
+  --ag-text-15: 15px;
+  --ag-text-17: 17px;
+  --ag-text-20: 20px;
+  --ag-text-22: 22px;
+  --ag-text-24: 24px;
+  --ag-text-30: 30px;
+  --ag-text-34: 34px;
+  --ag-text-hero: clamp(36px, 6vh, 64px);
+  --ag-text-player-time: clamp(11px, 1.35vmin, 15px);
+  --ag-text-quick: clamp(13px, 1.55vmin, 24px);
+  --ag-text-quick-portrait: clamp(13px, 2vmin, 26px);
+  --ag-text-thumbnail: max(10px, 13cqmin);
+
+  /* Radii */
+  --ag-radius-0-5em: 0.5em;
+  --ag-radius-0-75em: 0.75em;
+  --ag-radius-0-375em: 0.375em;
+  --ag-radius-0-625em: 0.625em;
+  --ag-radius-1-25em: 1.25em;
+  --ag-radius-2: 2px;
+  --ag-radius-3: 3px;
+  --ag-radius-4: 4px;
+  --ag-radius-5: 5px;
+  --ag-radius-6: 6px;
+  --ag-radius-7: 7px;
+  --ag-radius-8: 8px;
+  --ag-radius-9: 9px;
+  --ag-radius-10: 10px;
+  --ag-radius-12: 12px;
+  --ag-radius-14: 14px;
+  --ag-radius-16: 16px;
+  --ag-radius-18: 18px;
+  --ag-radius-22: 22px;
+  --ag-radius-99: 99px;
+  --ag-radius-bar: 9999px;
+  --ag-radius-circle: 50%;
+  --ag-radius-pill: 999px;
+
+  /* Spacing */
+  --ag-space-0-3em: 0.3em;
+  --ag-space-0-5em: 0.5em;
+  --ag-space-0-25em: 0.25em;
+  --ag-space-0-35em: 0.35em;
+  --ag-space-0-75em: 0.75em;
+  --ag-space-0-125em: 0.125em;
+  --ag-space-1: 1px;
+  --ag-space-1em: 1em;
+  --ag-space-2: 2px;
+  --ag-space-2em: 2em;
+  --ag-space-3: 3px;
+  --ag-space-4: 4px;
+  --ag-space-5: 5px;
+  --ag-space-6: 6px;
+  --ag-space-6-5: 6.5px;
+  --ag-space-7: 7px;
+  --ag-space-8: 8px;
+  --ag-space-9: 9px;
+  --ag-space-10: 10px;
+  --ag-space-11: 11px;
+  --ag-space-12: 12px;
+  --ag-space-13: 13px;
+  --ag-space-14: 14px;
+  --ag-space-16: 16px;
+  --ag-space-18: 18px;
+  --ag-space-20: 20px;
+  --ag-space-22: 22px;
+  --ag-space-24: 24px;
+  --ag-space-26: 26px;
+  --ag-space-28: 28px;
+  --ag-space-30: 30px;
+  --ag-space-34: 34px;
+  --ag-space-36: 36px;
+  --ag-space-44: 44px;
+  --ag-space-46: 46px;
+
+  /* Control icons */
+  --ag-quick-select-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 16'%3E%3Cpath d='M4 6.5 7 3.5l3 3M4 9.5l3 3 3-3' fill='none' stroke='%23fff' stroke-opacity='.75' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --ag-settings-select-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239aa3b2' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}

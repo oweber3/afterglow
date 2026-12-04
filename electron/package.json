@@ -40,6 +40,10 @@
       {
         "from": "../web/shared/client.js",
         "to": "web/shared/client.js"
+      },
+      {
+        "from": "../web/shared/tokens.css",
+        "to": "web/shared/tokens.css"
       }
     ],
     "electronLanguages": [
