@@ -216,7 +216,7 @@ export const backgroundsFor = (view) => (view === "album" ? ALBUM_BACKGROUNDS : 
 // The views with a `<view>_background` setting (Bubbles has bubbles_background above).
 export const BACKGROUND_VIEWS = ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "glass", "album"];
 // Font styles of the Bubbles clock and song header (same list as web/shared/fonts.js).
-export const FONT_STYLES = ["system", "rounded", "clean", "thin", "serif", "condensed"];
+export const FONT_STYLES = ["system", "rounded", "clean", "thin", "serif", "condensed", "heros"];
 // The lyric font of every lyric view ("view" = each view's own) and the line alignment.
 export const LYRICS_FONTS = ["view", ...FONT_STYLES];
 export const LYRICS_ALIGNS = ["view", "left", "center"];
@@ -251,7 +251,7 @@ export function alignRow(eff) {
 export const BACKGROUND_OPTIONS = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colours"]];
 // A view's background choices, as the page lists them (Album has no "cover").
 export const backgroundOptionsFor = (view) => BACKGROUND_OPTIONS.filter(([v]) => backgroundsFor(view).includes(v));
-export const FONT_OPTIONS = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"]];
+export const FONT_OPTIONS = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"], ["heros", "Helvetica-like"]];
 export const HEADER_OPTIONS = [["song", "Song"], ["clock", "Clock"], ["both", "Both"], ["none", "None"]];
 export const OPTION_ROWS = Object.freeze({
   ...Object.fromEntries(["bubbles", ...BACKGROUND_VIEWS].map((v) => [`${v}_background`, { type: "choice", label: "Background", options: backgroundOptionsFor(v) }])),

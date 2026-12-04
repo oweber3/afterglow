@@ -94,3 +94,19 @@ test("every lyric view follows the lyric font", () => {
     assert.ok(js.includes("lyricsFont(ag.settings)") && js.includes("loadLyricsFont("), v);
   }
 });
+
+test("Helvetica-like (heros): bundled regular and bold, licence beside them, Lens's default", () => {
+  assert.match(lyricsFamily("heros"), /^"Afterglow Heros", "Helvetica Neue"/);
+  assert.deepEqual(lyricsFontVars("heros"), { "--lyrics-font": lyricsFamily("heros"), "--lyrics-wb": "", "--lyrics-wr": "" });
+  const css = readFileSync(new URL("../web/shared/fonts.css", import.meta.url), "utf8");
+  for (const weight of ["regular", "bold"]) {
+    for (const subset of ["latin", "latin-ext"]) {
+      const file = `heros-${subset}-${weight}.woff2`;
+      assert.ok(css.includes(`fonts/${file}`), file);
+      assert.ok(existsSync(new URL(`../web/shared/fonts/${file}`, import.meta.url)), file);
+    }
+  }
+  assert.ok(existsSync(new URL("../web/shared/fonts/GUST-FONT-LICENSE.txt", import.meta.url)));
+  const lens = readFileSync(new URL("../web/views/lens/lens.css", import.meta.url), "utf8");
+  assert.match(lens, /var\(--lyrics-font, "Afterglow Heros"/);
+});

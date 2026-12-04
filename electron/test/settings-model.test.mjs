@@ -166,7 +166,7 @@ test("bubbles font styles: six styles only; clock rounded and song system by def
   const { DEFAULTS, FONT_STYLES } = await import("../settings/renderer/model.mjs");
   assert.equal(DEFAULTS.bubbles_clock_font, "rounded");
   assert.equal(DEFAULTS.bubbles_song_font, "system");
-  assert.deepEqual(FONT_STYLES, ["system", "rounded", "clean", "thin", "serif", "condensed"]);
+  assert.deepEqual(FONT_STYLES, ["system", "rounded", "clean", "thin", "serif", "condensed", "heros"]);
   for (const key of ["bubbles_clock_font", "bubbles_song_font"]) {
     for (const f of FONT_STYLES) assert.deepEqual(sanitizePatch({ [key]: f }).settings, { [key]: f });
     assert.deepEqual(sanitizePatch({ [key]: "Comic" }).rejected, [key]);
