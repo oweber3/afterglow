@@ -15,13 +15,12 @@ const {
 } = require('../lib/settingsbridge');
 const { updateText } = require('../lib/updates');
 
-// The real Afterglow logo (lib/logo.js, as in the tray) as a PNG data URL, for the page's title bar.
+// The shared Eclipse logo PNG as a data URL, for the page's title bar fallback.
 let logoCache = null;
 function logoUrl() {
   if (!logoCache) {
-    const { nativeImage } = require('electron');
-    const { ringPixels } = require('../lib/trayicon');
-    logoCache = nativeImage.createFromBitmap(ringPixels(64), { width: 64, height: 64 }).toDataURL();
+    const { logoDataUrl } = require('../lib/trayicon');
+    logoCache = logoDataUrl(64);
   }
   return logoCache;
 }
