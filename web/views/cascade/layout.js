@@ -261,6 +261,8 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
   const indentEm = typeof opts.indentEm === "number" ? opts.indentEm : m.indentEm;
   const indent100 = indentEm * REF_FS;
   const space100 = SPACE_EM * REF_FS;
+  // opts.rowPitchEm: distance between rows in em (cascade_spacing), default ROW_PITCH_EM
+  const pitchEm = typeof opts.rowPitchEm === "number" && opts.rowPitchEm > 0 ? opts.rowPitchEm : ROW_PITCH_EM;
   const widthCapAtMaxFs = (maxBlockW * REF_FS) / Math.max(1, maxFs);
 
   if (G === 0) {
@@ -268,7 +270,7 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
       rows: [],
       fs: maxFs,
       indentPx: indentEm * maxFs,
-      rowPitch: ROW_PITCH_EM * maxFs,
+      rowPitch: pitchEm * maxFs,
       blockW: 0,
       blockH: 0,
       x0: W / 2,
@@ -281,7 +283,8 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
 
   for (let n = 1; n <= upperN; n++) {
     const split = bestSplitForRows(groupWidths100, space100, indent100, n, widthCapAtMaxFs, m.portrait);
-    const blockH100 = n * ROW_PITCH_EM * REF_FS;
+    // the last row needs only its own height (the underline sits inside ROW_PITCH_EM)
+    const blockH100 = ((n - 1) * pitchEm + ROW_PITCH_EM) * REF_FS;
     const fsW = (maxBlockW * REF_FS) / Math.max(1, split.blockW100);
     const fsH = (maxBlockH * REF_FS) / Math.max(1, blockH100);
     const fs = Math.min(maxFs, fsW, fsH);
@@ -323,7 +326,7 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
         rows: split.rows,
         fs,
         indentPx: indentEm * fs,
-        rowPitch: ROW_PITCH_EM * fs,
+        rowPitch: pitchEm * fs,
         blockW,
         blockH: (blockH100 * fs) / REF_FS,
         rowWidths: renderedRowWidths,
@@ -335,14 +338,44 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
   return best;
 }
 
-// Compute active center Y (~44% of screen height) and echo center Y (~0.55x scale)
+// Top of the shared player bar (web/shared/controlbar.js: bottom 4vh, a 6.2vmin play disc
+// clamped to 42..92 px, 0.9vmin padding clamped to 6..14 px). Lyrics keep clear of it even
+// while it is hidden, so nothing jumps when the pointer moves.
+export function playerBarTop(W, H) {
+  const minDim = Math.min(W, H);
+  const clamp = (lo, v, hi) => Math.max(lo, Math.min(hi, v));
+  return H * 0.96 - clamp(42, minDim * 0.062, 92) - 2 * clamp(6, minDim * 0.009, 14);
+}
+
+// The vertical band the lyrics may use: below the song card (cardBottom px, 0 when the card is
+// off or not at the top) and above the player bar.
+export function lyricsBand(W, H, cardBottom = 0) {
+  const minDim = Math.min(W, H);
+  const top = cardBottom > 0 ? cardBottom + minDim * 0.022 : H * 0.06;
+  const bottom = Math.min(H * 0.955, playerBarTop(W, H) - minDim * 0.02);
+  return { top, bottom: Math.max(bottom, top + H * 0.3) };
+}
+
+// The default band (no card, no bar) and how much of it the given band keeps (used to shrink
+// the block height limit so active + echo still fit).
+const DEFAULT_TOP = 0.06;
+const DEFAULT_BOTTOM = 0.955;
+export function bandScale(band, H) {
+  if (!band) return 1;
+  return Math.min(1, (band.bottom - band.top) / ((DEFAULT_BOTTOM - DEFAULT_TOP) * H));
+}
+
+// Compute active center Y (~44% of the band) and echo center Y (~0.55x scale)
 // so active and echo blocks never collide and leave comfortable space between them.
-export function computeVerticalPositions(curBlockH, prevBlockH, H, minDim) {
-  const safeTop = H * 0.06;
-  const safeBottom = H * 0.955;
-  const activeCenter = H * 0.44;
-  const maxActiveCenter = H * 0.56 - curBlockH / 2;
-  const activeTop = Math.max(safeTop, Math.min(activeCenter - curBlockH / 2, maxActiveCenter));
+// band: { top, bottom } in px (lyricsBand); default 6%..95.5% of H.
+export function computeVerticalPositions(curBlockH, prevBlockH, H, minDim, band = null) {
+  const safeTop = band ? band.top : H * DEFAULT_TOP;
+  const safeBottom = band ? band.bottom : H * DEFAULT_BOTTOM;
+  const Hb = Math.max(1, safeBottom - safeTop);
+  const k = Hb / ((DEFAULT_BOTTOM - DEFAULT_TOP) * H);   // 1 for the default band
+  const activeCenter = safeTop + Hb * ((0.44 - DEFAULT_TOP) / (DEFAULT_BOTTOM - DEFAULT_TOP));
+  const maxActiveTop = (blockH) => safeTop + Hb * ((0.56 - DEFAULT_TOP) / (DEFAULT_BOTTOM - DEFAULT_TOP)) - blockH / 2;
+  const activeTop = Math.max(safeTop, Math.min(activeCenter - curBlockH / 2, maxActiveTop(curBlockH)));
   const actualActiveCenter = activeTop + curBlockH / 2;
   const activeBottom = activeTop + curBlockH;
 
@@ -350,9 +383,9 @@ export function computeVerticalPositions(curBlockH, prevBlockH, H, minDim) {
     return { activeTop, activeCenter: actualActiveCenter, echoCenter: actualActiveCenter };
   }
 
-  const gap = Math.max(H * 0.052, minDim * 0.042);
-  const minSinkDy = H * 0.24;
-  const prevActiveTop = Math.max(safeTop, Math.min(activeCenter - prevBlockH / 2, H * 0.56 - prevBlockH / 2));
+  const gap = Math.max(H * 0.052, minDim * 0.042) * k;
+  const minSinkDy = H * 0.24 * k;
+  const prevActiveTop = Math.max(safeTop, Math.min(activeCenter - prevBlockH / 2, maxActiveTop(prevBlockH)));
   const prevActiveCenter = prevActiveTop + prevBlockH / 2;
   const echoHalfH = 0.5 * ECHO_SCALE * prevBlockH;
 
