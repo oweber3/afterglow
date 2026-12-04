@@ -92,6 +92,10 @@ EXACT_SLACK_MS = 50
 # reply that took about 1/3 s or more) is not used to move the clock at all:
 # Music was busy, and its position could be from any moment of the wait.
 UNTRUSTED_SLACK_MS = 150
+# ...but never more than this many in a row: if Music stays that slow, the
+# next report is used (widened by its slack), so a seek made meanwhile is
+# still followed within about a second or two.
+UNTRUSTED_MAX_RUN = 3
 # A shift shown by two agreeing reports (not a lone far-off one) is slewed
 # unless it is at least this big.
 PAIR_STEP_MS = 1000
@@ -224,6 +228,7 @@ class PositionClock:
         self._burst_run = 0  # playing reports in a row under BURST_GAP_MS apart
         self._slack = EXACT_SLACK_MS  # timing slack of the report being handled (exact players)
         self.untrusted_reports = 0  # playing reports skipped as too unsure (UNTRUSTED_SLACK_MS)
+        self._untrusted_run = 0  # ...in a row
 
     # -- model -------------------------------------------------------------
     def quantum(self, pos_ms: int) -> int:
@@ -472,17 +477,23 @@ class PositionClock:
             reason = "seek" if abs(after - before) > self.seek_report_ms else "adjust"
             self.last_reason = reason
             return ClockUpdate(True, reason, True, int(after), int(round(before)), 0, self.rate())
-        if (new_sample and slack_ms is not None and slack_ms > UNTRUSTED_SLACK_MS
+        untrusted = slack_ms is not None and slack_ms > UNTRUSTED_SLACK_MS
+        if new_sample and not untrusted:
+            self._untrusted_run = 0
+        if (new_sample and untrusted and self._untrusted_run < UNTRUSTED_MAX_RUN
                 and playing and self.playing and self._scrub is None):
             # Still playing, but too unsure when this position was read to
             # move the clock (a late reply would look like a jump ahead).
             # Keep the line; the next prompt reply corrects it if needed.
             self.untrusted_reports += 1
+            self._untrusted_run += 1
             steered = self._steer(now_ms)
             if steered:
                 self.last_reason = "adjust"
             here = int(round(self._raw_position(now_ms)))
             return ClockUpdate(steered, "adjust" if steered else "", False, here, here, 0, self.rate())
+        if new_sample and untrusted:
+            self._untrusted_run = 0  # used after all (a long slow stretch, or not playing)
         self._last_sample = sample
         if new_sample and self._from_old_timeline(pos_ms, at_ms, now_ms):
             # Just after a skip: the previous track's position under the new
