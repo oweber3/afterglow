@@ -93,6 +93,7 @@ DEFAULTS: dict[str, Any] = {
     "neon_background": "black",
     "cascade_background": "black",
     "album_background": "color",
+    "lens_background": "black",
     # Lyric font and alignment for every lyric view: "view" keeps each view's own font and
     # layout; otherwise a FONT_STYLES font, and "left" or "center" lines.
     "lyrics_font": "view",
@@ -117,7 +118,7 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_sty
                  "bubbles_clock_font", "bubbles_song_font") + (
                  "kinetic_background", "constellation_background", "ribbon_background",
                  "neon_background", "cascade_background", "album_background") + (
-                 "lyrics_font", "lyrics_align")
+                 "lyrics_font", "lyrics_align", "lens_background")
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
@@ -129,7 +130,8 @@ FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed")
 # View backgrounds: "black", "art" (the album art, blurred and darkened), "color" (soft album colours).
 BACKGROUNDS = ("black", "art", "color")
 VIEW_BACKGROUND_KEYS = ("kinetic_background", "constellation_background", "ribbon_background",
-                        "neon_background", "cascade_background", "album_background")
+                        "neon_background", "cascade_background", "album_background",
+                        "lens_background")
 # Keys with a fixed set of values.
 CHOICES: dict[str, tuple[str, ...]] = {
     "glow_style": GLOW_STYLES,

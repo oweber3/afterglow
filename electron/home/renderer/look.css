@@ -112,6 +112,10 @@ img[data-logo]:not([src]) { visibility: hidden; }
 .pv-cascade .l:nth-child(2) { margin-left: 10%; opacity: .6; }
 .pv-cascade .l:nth-child(3) { margin-left: 20%; }
 .pv-cascade .l:nth-child(4) { margin-left: 30%; width: 55%; height: max(3px, 6cqmin); background: #fff; }
+/* lens: one big word on a wheel, a smaller one above it */
+.pv-lens .in { gap: 4cqmin; }
+.pv-lens .l { width: 30%; opacity: .35; }
+.pv-lens .w { width: 56%; height: max(5px, 14cqmin); border-radius: 99px; background: #fff; }
 /* constellation: stars around a line */
 .pv-constellation .d { position: absolute; width: max(2px, 3.5cqmin); height: max(2px, 3.5cqmin); border-radius: 50%; background: #fff; }
 .pv-constellation .d:nth-child(1) { left: 18%; top: 24%; }

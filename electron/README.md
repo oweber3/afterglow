@@ -53,7 +53,7 @@ If an Afterglow backend or the mock feed already answers on the port when the ap
 | Esc (on a lyric window) | Leave full screen, back to the home window |
 | Ctrl+Alt+S | Open the settings window (or bring it to the front) |
 | Ctrl+Alt+A | All monitors on/off (`all_monitors_enabled`) |
-| Ctrl+Alt+1 / 2 / 3 | Next view on display 1 / 2 / 3: kinetic, bubbles, constellation, ribbon, neon, cascade, album_art, off, then around again (`monitors.<id>.view`) |
+| Ctrl+Alt+1 / 2 / 3 | Next view on display 1 / 2 / 3: kinetic, bubbles, constellation, ribbon, neon, cascade, lens, album_art, off, then around again (`monitors.<id>.view`) |
 | Ctrl+Alt+Q | Quit (also stops the backend) |
 
 Displays are numbered left to right (then top to bottom) by their desktop position. The tray menu shows the same numbers and offers the same actions; there you can also pick a view directly, open the home window ("Open Afterglow") and start or stop full screen. Clicking the tray icon opens the tray flyout (with Open Afterglow); right-clicking it opens the menu. The home window's "How it works" panel lists the hotkeys and marks any that another app has taken.

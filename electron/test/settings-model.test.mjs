@@ -15,8 +15,8 @@ const settingsMsg = (o = {}) => ({
 });
 
 test("view picker offers the six views in the spec's order", () => {
-  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon", "Cascade"]);
-  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "cascade", "off"]);
+  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon", "Cascade", "Lens"]);
+  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "cascade", "lens", "off"]);
 });
 
 test("sanitizePatch keeps valid values and rejects bad ones, key by key", () => {
@@ -70,7 +70,7 @@ test("every settings key in the README is handled", () => {
     "bubbles_place_card", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
     "lyrics_text_scale", "motion_artwork", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
-    "neon_background", "ribbon_background", "lyrics_font", "lyrics_align",
+    "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lens_background",
   ].sort());
 });
 
@@ -94,12 +94,12 @@ test("lyric font and alignment: the values, the defaults, and the Alignment row"
   assert.equal(alignRow(flat([["a", "kinetic"], ["b", "off"]])).disabled, true);
   assert.equal(alignRow(flat([["a", "off"]])).disabled, false);
   assert.equal(alignRow(flat([["a", "kinetic"]], { all_monitors_enabled: false })).disabled, false);
-  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Kinetic or Constellation/);
+  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Kinetic, Constellation or Lens/);
 });
 
 test("view backgrounds: black, art or color for every view; Album defaults to colours", async () => {
   const { DEFAULTS, BACKGROUND_VIEWS } = await import("../settings/renderer/model.mjs");
-  assert.deepEqual(BACKGROUND_VIEWS, ["kinetic", "constellation", "ribbon", "neon", "cascade", "album"]);
+  assert.deepEqual(BACKGROUND_VIEWS, ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "album"]);
   for (const view of BACKGROUND_VIEWS) {
     const key = `${view}_background`;
     assert.equal(DEFAULTS[key], view === "album" ? "color" : "black");

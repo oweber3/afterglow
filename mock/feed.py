@@ -51,7 +51,7 @@ STATUS_MIN_INTERVAL_MS = 1000
 VERSION = "mock"
 MOCK_SOURCE_APP = "Mock Feed"  # status/track source_app until /mock/control sets another
 MAX_DISCONNECT_MS = 120_000  # /mock/control disconnect_ms upper bound
-VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "album_art", "off")
+VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "album_art", "off")
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat control's cycle
 GLOW_STYLES = ("orbit", "pulse")
@@ -64,7 +64,8 @@ FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed")
 BACKGROUNDS = ("black", "art", "color")
 VIEW_BACKGROUND_DEFAULTS = {"kinetic_background": "black", "constellation_background": "black",
                             "ribbon_background": "black", "neon_background": "black",
-                            "cascade_background": "black", "album_background": "color"}
+                            "cascade_background": "black", "album_background": "color",
+                            "lens_background": "black"}
 # (And the lyric font and alignment of every lyric view: "view" = each view's own.)
 LYRICS_FONTS = ("view",) + FONT_STYLES
 LYRICS_ALIGNS = ("view", "left", "center")

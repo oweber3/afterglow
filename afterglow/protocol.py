@@ -15,7 +15,7 @@ from typing import Any, Literal
 PROTOCOL_VERSION = 1
 
 LyricsStatus = Literal["loading", "synced", "plain", "instrumental", "not_found"]
-VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "album_art", "off")
+VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "album_art", "off")
 # Client -> server "control" actions; also the keys of playback.controls.
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_MODES = ("none", "track", "list")
@@ -152,7 +152,8 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  kinetic_background: str = "black", constellation_background: str = "black",
                  ribbon_background: str = "black", neon_background: str = "black",
                  cascade_background: str = "black", album_background: str = "color",
-                 lyrics_font: str = "view", lyrics_align: str = "view") -> dict[str, Any]:
+                 lyrics_font: str = "view", lyrics_align: str = "view",
+                 lens_background: str = "black") -> dict[str, Any]:
     """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
     that); the order here is the order on the wire."""
     return _msg(
@@ -180,6 +181,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         album_background=album_background,
         lyrics_font=lyrics_font,
         lyrics_align=lyrics_align,
+        lens_background=lens_background,
     )
 
 
