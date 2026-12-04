@@ -292,7 +292,7 @@ def test_fetcher_exception_is_not_found(tmp_path):
 def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
     async def go():
         engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
-        assert engine.snapshot()[3] == {"v": 1, "type": "settings", "lyrics_offset_ms": 0,
+        assert engine.snapshot()[3] == {"v": 1, "type": "settings", "lyrics_offset_ms": 0, "song_offsets_ms": {},
                                         "reduced_motion": False, **GLOW_DEFAULTS,
                                         **ADDED_DEFAULTS}
         calls = []
@@ -310,7 +310,7 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
         assert engine.snapshot()[3]["reduced_motion"] is True
         assert calls and calls[-1] is False  # listeners see the new config
         await engine.set_lyrics_offset(120)  # offset changes keep the flag
-        assert sent[-1] == {"v": 1, "type": "settings", "lyrics_offset_ms": 120, "reduced_motion": True,
+        assert sent[-1] == {"v": 1, "type": "settings", "lyrics_offset_ms": 120, "song_offsets_ms": {}, "reduced_motion": True,
                             **GLOW_DEFAULTS, **ADDED_DEFAULTS}
 
     run(go())
@@ -351,10 +351,12 @@ def test_set_settings_applies_valid_keys_and_broadcasts(tmp_path):
         sent.clear()
         await engine.set_settings({"glow_enabled": False, "glow_beat_sensitivity": 2,
                                    "lyrics_offset_ms": -300, "nonsense": True,
+                                   "song_offsets_ms": {"paper band\nfolded sky": 500},
                                    "monitors": {"MON1-a": {"view": "ribbon"}}})
         assert [m["type"] for m in sent] == ["settings", "monitors"]
         s = sent[0]
         assert s["glow_enabled"] is False and s["lyrics_offset_ms"] == -300
+        assert s["song_offsets_ms"] == {"paper band\nfolded sky": 500}
         assert s["glow_beat_sensitivity"] == 0.7  # 2 is out of range: rejected, the rest applied
         assert sent[1]["monitors"][0]["view"] == "ribbon"
         saved = json.loads(engine.config.path.read_text())
@@ -924,14 +926,14 @@ def test_settings_message_is_pinned(tmp_path):
         engine, _ = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
         msg = engine.snapshot()[3]
         assert list(msg) == [
-            "v", "type", "lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_style",
+            "v", "type", "lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_enabled", "glow_style",
             "glow_border_px", "glow_brightness", "glow_beat_sensitivity", "motion_artwork",
             "bubbles_header", "bubbles_background", "bubbles_place_card", "lyrics_text_scale",
             "accent_color", "bubbles_clock_font", "bubbles_song_font", "kinetic_background",
             "constellation_background", "ribbon_background", "neon_background", "cascade_background",
             "album_background", "lyrics_font", "lyrics_align", "lens_background", "bubbles_map_moments"]
         assert msg == {
-            "v": 1, "type": "settings", "lyrics_offset_ms": 0, "reduced_motion": False,
+            "v": 1, "type": "settings", "lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False,
             "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
             "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7, "motion_artwork": False,
             "bubbles_header": "song", "bubbles_background": "black",

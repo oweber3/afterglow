@@ -3,7 +3,7 @@
 Same host, port and paths as the real backend (127.0.0.1:8765, /ws, /art/<id>.jpg)
 and it serves the repo's web/ folder at / the same way, so a view is at
 http://127.0.0.1:8765/views/<name>/ and shared modules at /shared/... Stop the
-real backend first (same port). Standalone: does not import the backend.
+real backend first (same port).
 
     python mock/feed.py
     python mock/feed.py --track 1 --position 20000 --paused --port 8766
@@ -40,7 +40,14 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+ROOT = Path(__file__).resolve().parent.parent
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(ROOT))
+
+from afterglow.config import merge_song_offsets, validate_setting as validate_backend_setting
+from afterglow.lyrics import cache_key
+
+WEB_DIR = ROOT / "web"
 ART_NAME = re.compile(r"^[0-9a-f]{12}\.jpg$")
 STATUSES = ("loading", "synced", "plain", "instrumental", "not_found")
 AUDIO_HZ = 30
@@ -337,6 +344,7 @@ class State:
         self.base_pos = 0
         self.base_at = now_ms()
         self.offset_ms = offset_ms
+        self.song_offsets_ms: dict[str, int] = {}
         self.reduced_motion = reduced_motion
         self.glow: dict[str, Any] = dict(GLOW_DEFAULTS)
         self.bubbles: dict[str, str] = dict(BUBBLES_DEFAULTS)
@@ -449,6 +457,13 @@ class State:
             if key == "monitors":
                 rejected += self._set_monitors(value)
                 continue
+            if key == "song_offsets_ms":
+                ok, patch = validate_backend_setting(key, value)
+                if ok:
+                    self.song_offsets_ms = merge_song_offsets(self.song_offsets_ms, patch)
+                else:
+                    rejected.append(key)
+                continue
             ok, v = validate_setting(key, value)
             if key not in GLOW_DEFAULTS and key not in BUBBLES_DEFAULTS and key not in LOOK_DEFAULTS and key not in (
                     "lyrics_offset_ms", "reduced_motion", "all_monitors_enabled"):
@@ -505,7 +520,8 @@ class State:
         track = {
             "id": s["id"], "title": s["title"], "artist": s["artist"], "album": s["album"],
             "duration_ms": s["duration_ms"], "art_url": f"/art/{s['id']}.jpg",
-            "color": s["color"], "palette": list(s["palette"]), "source_app": self.source_app}
+            "color": s["color"], "palette": list(s["palette"]), "source_app": self.source_app,
+            "song_key": cache_key(s["title"], s["artist"])}
         if self.motion:
             track["motion"] = {v: f"/motion/{f}" for v, (f, _, _) in MOTION_FILES.items()}
         return {"v": 1, "type": "track", "track": track}
@@ -539,6 +555,7 @@ class State:
 
     def settings_msg(self) -> dict[str, Any]:
         return {"v": 1, "type": "settings", "lyrics_offset_ms": self.offset_ms,
+                "song_offsets_ms": self.song_offsets_ms,
                 "reduced_motion": self.reduced_motion, **self.glow, **self.bubbles, **self.look}
 
     def monitors_msg(self) -> dict[str, Any]:

@@ -39,6 +39,9 @@ class Track:
     motion: dict[str, str | None] | None = None
 
     def to_dict(self) -> dict[str, Any]:
+        # The lyrics module loads platform adapters that use protocol constants.
+        from .lyrics import cache_key
+
         d: dict[str, Any] = {
             "id": self.id,
             "title": self.title,
@@ -49,6 +52,7 @@ class Track:
             "color": self.color,
             "palette": list(self.palette),
             "source_app": self.source_app,
+            "song_key": cache_key(self.title, self.artist),
         }
         if self.motion and (self.motion.get("square") or self.motion.get("tall")):
             d["motion"] = {"square": self.motion.get("square"), "tall": self.motion.get("tall")}
@@ -154,12 +158,14 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  cascade_background: str = "black", album_background: str = "color",
                  lyrics_font: str = "view", lyrics_align: str = "view",
                  lens_background: str = "black",
-                 bubbles_map_moments: bool = True) -> dict[str, Any]:
+                 bubbles_map_moments: bool = True,
+                 song_offsets_ms: dict[str, int] | None = None) -> dict[str, Any]:
     """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
     that); the order here is the order on the wire."""
     return _msg(
         "settings",
         lyrics_offset_ms=int(lyrics_offset_ms),
+        song_offsets_ms=dict(song_offsets_ms or {}),
         reduced_motion=bool(reduced_motion),
         glow_enabled=bool(glow_enabled),
         glow_style=glow_style,

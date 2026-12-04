@@ -11,15 +11,15 @@
 // whether that hides the window or quits).
 
 const path = require('node:path');
-const { CHANNELS, centredBounds } = require('../lib/settingsbridge');
+const { CHANNELS, centredBounds, songTimingMessage } = require('../lib/settingsbridge');
 const { appMessage } = require('../lib/homebridge');
 
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const SIZE = { width: 780, height: 640 };
-const FORWARD = ['status', 'track', 'playback'];
+const FORWARD = ['status', 'track', 'playback', 'settings'];
 const BG = '#07090d'; // the page's background (look.css --bg)
-const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'finishSetup', 'runSetup', 'update', 'control'];
+const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'finishSetup', 'runSetup', 'update', 'control', 'songTiming'];
 
 class HomeWindow {
   // feed: FeedClient. onAction(action, arg): a button in the page.
@@ -37,7 +37,7 @@ class HomeWindow {
     this.onClose = onClose;
     this.win = null;
     this.pageReady = false;
-    this.last = { status: null, track: null, playback: null };
+    this.last = { status: null, track: null, playback: null, settings: null };
     this.app = {};
     this.offs = [];
     this.allowClose = false;
@@ -56,6 +56,8 @@ class HomeWindow {
       // A new connection starts over: the old status may be stale.
       this.last.status = null;
       this.last.playback = null;
+      this.last.track = null;
+      this.last.settings = null;
       this.send({ type: 'connection', connected: false });
     };
     this.feed.on('message', onMessage);
@@ -79,13 +81,31 @@ class HomeWindow {
         status: this.last.status,
         track: this.last.track,
         playback: this.last.playback,
+        settings: this.last.settings,
         connected: this.feed.connected,
       });
     });
     on(this.channels.action, (ev, msg) => {
       if (!fromPage(ev) || !msg || !this.actions.includes(msg.action)) return;
+      if (msg.action === 'songTiming') {
+        if (msg.arg?.key === this.last.track?.song_key) this.nudgeSongTiming(msg.arg?.direction);
+        return;
+      }
       Promise.resolve(this.onAction(msg.action, msg.arg)).catch((err) => this.log(`${this.name}: ${msg.action} failed: ${err.message}`));
     });
+  }
+
+  nudgeSongTiming(direction) {
+    if (!this.feed.connected) return false;
+    const msg = songTimingMessage(this.last.track, this.last.settings, direction);
+    if (!msg || !this.feed.send(msg)) return false;
+    const key = this.last.track.song_key;
+    const ms = msg.settings.song_offsets_ms[key];
+    const offsets = { ...this.last.settings.song_offsets_ms, [key]: ms };
+    if (!ms) delete offsets[key];
+    this.last.settings = { ...this.last.settings, song_offsets_ms: offsets };
+    this.send(this.last.settings);
+    return true;
   }
 
   // App state for the page (merged into what it has). See lib/homebridge.js.

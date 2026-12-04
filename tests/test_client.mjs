@@ -491,3 +491,13 @@ test("guard: a seek's small re-report labelled adjust is held, not replayed", ()
   assert.equal(ag.livePositionMs(500), atSeek); // held, not 630 ms back
   assert.equal(ag.livePositionMs(1200), 59870 + 700 + LYRICS_LEAD_MS); // caught up and moving again
 });
+test("song timing changes the lyric position for that track only", () => {
+  const ag = new AfterglowClient({ autoConnect: false });
+  const song_key = "paper band\nfolded sky";
+  ag._handle({ type: "track", track: { id: "made-up", song_key } });
+  ag._handle({ type: "settings", lyrics_offset_ms: 200, song_offsets_ms: { [song_key]: 500 } });
+  assert.equal(ag.livePositionMs(), ag.builtInLeadMs + 700);
+  assert.equal(ag.lyricsOffsetMs, 200);
+  ag._handle({ type: "track", track: { id: "another", song_key: "paper band\nwindow lights" } });
+  assert.equal(ag.livePositionMs(), ag.builtInLeadMs + 200);
+});

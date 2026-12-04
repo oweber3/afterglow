@@ -16,7 +16,7 @@ import { openPicker, closePicker } from "./picker.mjs";
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
 
-const state = { app: {}, status: null, track: null, playback: null, connected: false };
+const state = { app: {}, status: null, track: null, playback: null, settings: null, connected: false };
 let step = 1; // first-time setup: the step showing
 let setupShown = false;
 let introApplied = false;
@@ -44,6 +44,7 @@ bridge.onMessage((msg) => {
       state.status = msg.status || null;
       state.track = msg.track || null;
       state.playback = msg.playback || null;
+      state.settings = msg.settings || null;
       state.connected = Boolean(msg.connected);
       syncTrackChange();
       break;
@@ -53,6 +54,10 @@ bridge.onMessage((msg) => {
       break;
     }
     case "status": state.status = msg; break;
+    case "settings":
+      state.settings = msg;
+      renderControls();
+      return;
     case "track":
       state.track = msg.track || null;
       syncTrackChange();
@@ -68,6 +73,7 @@ bridge.onMessage((msg) => {
       if (!state.connected) {
         state.status = null;
         state.playback = null;
+        state.settings = null;
         cancelDrag();
         keyHold = null;
         pendingSeek = null;
@@ -195,10 +201,18 @@ function sendControl(command, ms) {
 
 function renderControls() {
   const f = controlsFlagsNow();
+  const key = state.track?.song_key;
+  const showTiming = Boolean(currentConnectionView().showTrack && key && state.settings);
+  const ms = state.settings?.song_offsets_ms?.[key] || 0;
+  $("song-timing").hidden = !showTiming;
+  $("timing-value").textContent = `${ms > 0 ? "+" : ""}${(ms / 1000).toFixed(1)} s`;
+  $("timing-earlier").disabled = ms >= 5000;
+  $("timing-later").disabled = ms <= -5000;
+  $("timing-reset").hidden = !ms;
   $("ctrl-prev").hidden = !f.previous;
   $("ctrl-play").hidden = !f.play_pause;
   $("ctrl-next").hidden = !f.next;
-  $("controls").hidden = !f.previous && !f.play_pause && !f.next;
+  $("controls").hidden = !showTiming && !f.previous && !f.play_pause && !f.next;
 
   const playing = Boolean(state.playback && state.playback.playing);
   if (playing !== lastPlaying) {
@@ -522,6 +536,13 @@ hitEl.addEventListener("keyup", (e) => {
   if (isKeyboardSeekKey(e.key)) commitKeyboardSeek();
 });
 hitEl.addEventListener("blur", commitKeyboardSeek);
+
+for (const direction of ["earlier", "later", "reset"]) {
+  $(`timing-${direction}`).addEventListener("click", () => {
+    const key = state.track?.song_key;
+    if (key) bridge.action("songTiming", { key, direction });
+  });
+}
 
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));

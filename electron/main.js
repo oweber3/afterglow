@@ -575,6 +575,8 @@ const HOTKEY_ACTIONS = {
   toggleAll: actions.toggleAll,
   openSettings: actions.openSettings,
   quit: actions.quit,
+  lyricsEarlier: () => home?.nudgeSongTiming('earlier'),
+  lyricsLater: () => home?.nudgeSongTiming('later'),
 };
 
 function registerHotkeys() {
@@ -587,7 +589,7 @@ function registerHotkeys() {
     });
     if (!ok) {
       failedHotkeys.push(accel);
-      log(`could not register ${accel} (another app is using it); use the tray menu instead`);
+      log(`could not register ${accel} (another app is using it)`);
     }
   }
 }
