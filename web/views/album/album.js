@@ -11,6 +11,7 @@ import {
 import { createArtSwap } from "./artswap.js";
 import { createSeekDrag } from "./seekdrag.js";
 import { hasLyricText } from "../../shared/timing.js";
+import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor({ idleMs: 3000 });
 
@@ -896,12 +897,12 @@ renderModeBtn();
 // ---- toolbar ----
 const app = window.afterglow;
 const hasView = !!app && typeof app.cycleView === "function";
-const hasSettings = !!app && typeof app.openSettings === "function";
 $("tView").hidden = !hasView;
-$("tSettings").hidden = !hasSettings;
 function callApp(fn) { try { const r = fn(); if (r && typeof r.catch === "function") r.catch(() => {}); } catch { /* ignore */ } }
 $("tView").addEventListener("click", (e) => { callApp(() => app.cycleView()); e.currentTarget.blur(); });
-$("tSettings").addEventListener("click", (e) => { callApp(() => app.openSettings()); e.currentTarget.blur(); });
+// Settings opens a small panel with this view's look (its "All settings…" link opens the window).
+export const QUICK_SETTINGS = quickOptions("album", ["background", "motion_artwork"]);
+mountQuickPanel(ag, { title: "Album", groups: QUICK_SETTINGS, anchor: $("tSettings") });
 $("tGlow").addEventListener("click", (e) => { ag.setSettings({ glow_enabled: ag.settings.glow_enabled === false }); e.currentTarget.blur(); });
 $("tMotion").addEventListener("click", (e) => { ag.setSettings({ reduced_motion: ag.settings.reduced_motion !== true }); e.currentTarget.blur(); });
 $("tAll").addEventListener("click", (e) => {
