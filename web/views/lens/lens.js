@@ -61,6 +61,7 @@ let sourceDirty = true;
 let seeked = false;
 let remeasure = false;
 let scene = null;
+let lastPosition = 0;
 
 // ---- look: options, colours, motion preference ---------------------------------------------
 
@@ -150,7 +151,7 @@ function showCover(t) {
   const loader = new Image();
   loader.onload = () => {
     if (coverKey !== key) return;
-    img.style.backgroundImage = `url("${t.art_url}")`;
+    img.style.backgroundImage = `url(${JSON.stringify(String(t.art_url))})`;
     img.classList.add("on");
   };
   loader.src = t.art_url;
@@ -276,7 +277,7 @@ function makeRow(index) {
     element.append(span);
     spans.push(span);
   });
-  return { element, spans, lit: 0, active: -1, offset: null };
+  return { element, spans, lit: 0, active: -1, offset: null, role: "" };
 }
 
 function currentY() {
@@ -309,10 +310,9 @@ function setRole(row, index, anchor) {
   row.element.classList.toggle("next", role === "next");
   row.element.style.opacity = lineOpacity(offset);
   row.element.style.scale = lineScale(offset);
-  if (role !== "now") {
-    const { lit, active } = wordsLit(scene.source.lines[index], role, 0, row.spans.length);
-    setWords(row, lit, active);
-  }
+  row.role = role;
+  const { lit, active } = wordsLit(scene.source.lines[index], role, lastPosition, row.spans.length);
+  setWords(row, lit, active);
 }
 
 // Show the lines around `anchor`, rolling up from where they were when `animate` is set.
@@ -338,10 +338,8 @@ function setAnchor(anchor, animate) {
     }
     next = row.element;
   }
-  for (const [index, row] of rows) setRole(row, index, anchor);
   scene.anchor = anchor;
-  box.classList.remove("on");
-  box.classList.add("jump");
+  for (const [index, row] of rows) setRole(row, index, anchor);
   currentText.textContent = src.lines[anchor].text || "Instrumental break";
   placeTrack(before);
 }
@@ -352,6 +350,7 @@ function placeTrack(before = null) {
   if (!row) return;
   const { offsetTop, offsetHeight } = row.element;
   const to = trackOffset(offsetTop, offsetHeight, lyricsArea.clientHeight);
+  if (before === null && to === scene.y) return; // nothing moved: let a roll in progress finish
   moveTrack(before === null ? null : before - offsetTop, to);
 }
 
@@ -364,11 +363,13 @@ function setWords(row, lit, active) {
     row.spans[row.active]?.classList.remove("on");
     row.spans[active]?.classList.add("on");
     row.active = active;
-    if (row.offset === 0) placeBox(row);
+    if (active >= 0 || box.parentNode === row.element) placeBox(row);
   }
 }
 
-// The box behind the word being sung, a little larger than the word.
+// The box behind the word being sung, a little larger than the word. One box: it sits in the
+// row whose word is being sung (the line just rolled up while its last word lasts, else the
+// current line), and moves into a row without a glide.
 function placeBox(row) {
   const span = row.spans[row.active];
   if (!span) {
@@ -392,12 +393,15 @@ function placeBox(row) {
   box.classList.add("on");
 }
 
+// Only the current line and the one just above it can still change with the clock.
 function updateWords(position) {
-  const row = scene.rows.get(scene.anchor);
-  const line = scene.source.lines[scene.anchor];
-  if (!row || !line) return;
-  const { lit, active } = wordsLit(line, "now", position, row.spans.length);
-  setWords(row, lit, active);
+  for (const index of [scene.anchor - 1, scene.anchor]) {
+    const row = scene.rows.get(index);
+    const line = scene.source.lines[index];
+    if (!row || !line) continue;
+    const { lit, active } = wordsLit(line, row.role, position, row.spans.length);
+    setWords(row, lit, active);
+  }
 }
 
 // ---- every frame: only cheap checks unless a line or word changes ---------------------------
@@ -414,6 +418,7 @@ startLoop(() => {
     return;
   }
   const position = ag.livePositionMs();
+  lastPosition = position;
   const anchor = anchorLine(source.lines, position);
   if (anchor !== scene.anchor) {
     // Roll to the next line or two; jump (no roll) after a seek or a bigger skip.
@@ -421,7 +426,7 @@ startLoop(() => {
     setAnchor(anchor, roll);
   } else if (remeasure) {
     placeTrack();
-    const row = scene.rows.get(scene.anchor);
+    const row = box.parentNode && [...scene.rows.values()].find((r) => r.element === box.parentNode);
     if (row) {
       box.classList.add("jump");
       placeBox(row);

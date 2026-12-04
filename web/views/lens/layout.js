@@ -42,15 +42,16 @@ export function wordProgress(words, positionMs, lineEndMs = Infinity) {
   return { lit, active };
 }
 
-// How many words of a line are lit and which one has the box, from its role: a sung line is
-// lit through (and keeps that look), a waiting line is never lit, and the line being sung lights
-// word by word. Lines without word timing (plain lyrics) light as a whole when their turn comes.
+// How many words of a line are lit and which one has the box. A waiting line is never lit. The
+// line being sung, and a sung line, follow the clock: their words light as they are sung, so the
+// line just rolled up keeps its box on its last word until that word is over (the roll starts a
+// moment before the next line), then stays lit through. Lines without word timing (plain
+// lyrics) light as a whole when their turn comes.
 // line: {start_ms, end_ms, words: [{start_ms}]}; wordCount: the words shown for it.
 export function wordsLit(line, role, positionMs, wordCount = line?.words?.length ?? 0) {
-  if (role === "sung") return { lit: wordCount, active: -1 };
-  if (role !== "now" || !line) return { lit: 0, active: -1 };
+  if (role === "next" || !line) return { lit: 0, active: -1 };
   if (line.words?.length) return wordProgress(line.words, positionMs, line.end_ms);
-  return { lit: positionMs >= line.start_ms ? wordCount : 0, active: -1 };
+  return { lit: role === "sung" || positionMs >= line.start_ms ? wordCount : 0, active: -1 };
 }
 
 // The indexes of the lines on the card around the anchor: [first, last].

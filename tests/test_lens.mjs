@@ -42,7 +42,23 @@ test("a sung line keeps its lit look as it rolls up and away", () => {
   assert.deepEqual(litAt(9000)[2], { lit: 4, active: -1 }, "the last line stays lit after the song's words end");
 });
 
-test("the box sits on one word at a time, in the current line only", () => {
+test("a line sung right up to the next one keeps its box until its last word is over", () => {
+  // The card starts rolling ROLL_LEAD_MS before the next line; the words still follow the clock.
+  const tight = [
+    { start_ms: 8000, end_ms: 10000, words: [{ start_ms: 8000 }, { start_ms: 9000 }, { start_ms: 9600 }] },
+    { start_ms: 10100, end_ms: 12000, words: [{ start_ms: 10100 }, { start_ms: 11000 }] },
+  ];
+  const at = (position) => {
+    const anchor = anchorLine(tight, position);
+    return tight.map((line, index) => wordsLit(line, lineRole(index, anchor), position));
+  };
+  assert.equal(anchorLine(tight, 9800), 1, "the roll has begun");
+  assert.deepEqual(at(9800), [{ lit: 3, active: 2 }, { lit: 0, active: -1 }]);
+  assert.deepEqual(at(10050), [{ lit: 3, active: -1 }, { lit: 0, active: -1 }]);
+  assert.deepEqual(at(10200), [{ lit: 3, active: -1 }, { lit: 1, active: 0 }]);
+});
+
+test("the box sits on one word at a time, never on a waiting line", () => {
   for (const position of [500, 1200, 2000, 3450, 4500, 6100, 7400]) {
     const boxes = litAt(position).filter(({ active }) => active >= 0);
     assert.ok(boxes.length <= 1, `at ${position}`);
