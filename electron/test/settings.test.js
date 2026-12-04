@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 
 const {
   CHANNELS, FORWARD_TYPES, snapshotMessage, connectionMessage, setSettingsMessage, layoutChanges,
-  monitorsForWindow, centredBounds, loginItemSpec, senderAllowed,
+  monitorsForWindow, centredBounds, loginItemSpec, senderAllowed, loopbackOrigin,
 } = require('../lib/settingsbridge');
 const { Controller } = require('../lib/controller');
 const { FeedClient } = require('../lib/feed');
@@ -58,7 +58,14 @@ test('message shapes', async () => {
   const { sanitizePatch } = await loadModel();
   assert.deepEqual(connectionMessage(1), { type: 'connection', connected: true });
   const snap = snapshotMessage({ settings: { type: 'settings' }, connected: true, loginItem: { supported: false } });
-  assert.deepEqual(Object.keys(snap).sort(), ['appPrefs', 'connected', 'loginItem', 'mock', 'monitors', 'settings', 'status', 'track', 'type', 'updates']);
+  assert.deepEqual(Object.keys(snap).sort(), ['appPrefs', 'connected', 'loginItem', 'mock', 'monitors', 'previewOrigin', 'settings', 'status', 'track', 'type', 'updates']);
+  assert.equal(snap.previewOrigin, null);
+  // the live previews load from the backend's own origin: http on this computer only
+  assert.equal(snapshotMessage({ previewOrigin: 'http://127.0.0.1:8945' }).previewOrigin, 'http://127.0.0.1:8945');
+  assert.equal(snapshotMessage({ previewOrigin: 'http://127.0.0.1:8945/x' }).previewOrigin, 'http://127.0.0.1:8945');
+  for (const bad of ['https://example.com', 'http://192.168.1.2:8765', 'file:///C:/x', 'javascript:alert(1)', 42]) {
+    assert.equal(loopbackOrigin(bad), null, String(bad));
+  }
   assert.equal(snap.appPrefs, null);
   assert.equal(snap.updates, null);
   assert.equal(snap.type, 'snapshot');
@@ -199,4 +206,28 @@ test('FeedClient.send: only while open', () => {
   assert.deepEqual(sent, [{ v: 1, type: 'set_settings', settings: { glow_enabled: false } }]);
   feed.stop();
   assert.equal(feed.send({ type: 'x' }), false);
+});
+
+test('settings window: only a reload of the page itself stops the messages, not a preview iframe loading', () => {
+  const { mainFrameReload } = require('../settings');
+  assert.equal(mainFrameReload({ isMainFrame: true, isSameDocument: false }), true, 'the page reloads');
+  assert.equal(mainFrameReload({ isMainFrame: false, isSameDocument: false }), false, 'a preview iframe loads');
+  assert.equal(mainFrameReload({ isMainFrame: true, isSameDocument: true }), false, 'a #hash change');
+  assert.equal(mainFrameReload({}, false, true), true, 'older Electron: separate arguments');
+  assert.equal(mainFrameReload({}, false, false), false);
+  const src = fs.readFileSync(path.join(ROOT, 'settings', 'index.js'), 'utf8');
+  assert.ok(!src.includes("'did-start-loading'"), 'did-start-loading also fires for iframes');
+  assert.match(src, /previewOrigin: this\.httpOrigin/);
+});
+
+test('settings page: the previews may load from the backend on this computer only', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'index.html'), 'utf8');
+  const csp = /Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /script-src 'self';/);
+  assert.match(csp, /frame-src http:\/\/127\.0\.0\.1:\*;/);
+  assert.match(csp, /connect-src http:\/\/127\.0\.0\.1:\*$/);
+  const js = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'settings.mjs'), 'utf8');
+  assert.match(js, /setAttribute\("sandbox", "allow-scripts allow-same-origin"\)/, 'previews cannot open windows or navigate the page');
+  assert.match(js, /e\.origin !== server\.previewOrigin/, 'messages from previews are checked');
 });

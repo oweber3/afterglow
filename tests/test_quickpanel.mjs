@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   OPTIONS, VALID, quickOptions, backgroundOption, currentValue, settingsPatch, panelPlacement,
-  formatScale, mountQuickPanel,
+  formatScale, mountQuickPanel, viewQuickOptions, VIEW_OPTIONS,
 } from "../web/shared/quickpanel.js";
 import { FONT_STYLES } from "../web/shared/fonts.js";
 
@@ -113,6 +113,23 @@ test("every view mounts the panel with its own background", () => {
   for (const v of views) {
     const src = readFileSync(new URL(`web/views/${v}/${v}.js`, root), "utf8");
     assert.match(src, /mountQuickPanel\(ag,/, v);
-    assert.match(src, new RegExp(`quickOptions\\("${v}", \\["background"`), v);
+    assert.match(src, new RegExp(`viewQuickOptions\\("${v}"\\)`), v);
+    assert.equal(viewQuickOptions(v)[0].options[0].key, `${v}_background`, `${v}: its background first`);
   }
+});
+
+test("the shared list (data/viewoptions.json): every view, known keys only, the same lists as before", () => {
+  assert.deepEqual(Object.keys(VIEW_OPTIONS.views).sort(), readdirSync(new URL("web/views/", root)).sort());
+  const keys = (v) => viewQuickOptions(v).flatMap((g) => g.options.map((o) => o.key));
+  for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {
+    assert.equal(keys(v).length, d.own.length + d.lyrics.length, `${v}: no unknown key`);
+    for (const o of d.own) assert.ok(!o.help || !/\.$/.test(o.help), `${v} ${o.key}: help without a full stop`);
+  }
+  assert.deepEqual(keys("bubbles"), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card",
+    "bubbles_map_moments", "lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+  assert.equal(viewQuickOptions("bubbles")[0].options.find((o) => o.key === "bubbles_map_moments").needs, "bubbles_place_card");
+  assert.deepEqual(keys("album"), ["album_background", "motion_artwork"]);
+  assert.deepEqual(keys("kinetic"), ["kinetic_background", "lyrics_text_scale", "lyrics_font", "accent_color"]);
+  assert.deepEqual(keys("neon"), ["neon_background", "lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+  assert.deepEqual(viewQuickOptions("nope"), []);
 });
