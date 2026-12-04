@@ -258,6 +258,8 @@ function render() {
   const eff = { ...DEFAULTS, ...pending.effective(flattenState(server.settings, server.monitors)) };
   const live = server.connected && Boolean(server.settings);
   document.body.style.setProperty("--tint", accentColor(server.track, "#f08a5d"));
+  // the accent of switches and sliders, as in the views' settings panel: the fixed accent, else the song's colour
+  document.body.style.setProperty("--ui", isHexColor(eff.accent_color) ? eff.accent_color : accentColor(server.track, "#0a84ff"));
 
   renderMonitors(eff, live && Boolean(server.monitors));
   renderHero(eff, live);
