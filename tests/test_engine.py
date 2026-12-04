@@ -1796,3 +1796,26 @@ def test_concurrent_stores_of_covers_are_safe(tmp_path, monkeypatch):
     for f in files:
         with Image.open(f) as img:
             img.load()  # every file whole
+
+
+def test_switching_motion_off_while_the_online_cover_is_being_sent_sends_it_again(tmp_path):
+    """The cover was found and set; only its send was left when the lookup was
+    cancelled: the track goes out again, so no view stays without it."""
+    async def go():
+        gate = asyncio.Event()
+        engine, sent = make_covers(tmp_path, FakeCovers({"Paper Lanterns": _png(BLUE)}))
+        plain = engine._broadcast
+
+        async def slow_broadcast(msg, topic=None):
+            if msg.get("type") == "track" and msg["track"].get("art_url") == _art_of(BLUE) and not gate.is_set():
+                gate.set()
+                await asyncio.sleep(10)  # the cover job's send, cancelled below
+            await plain(msg, topic)
+
+        engine._broadcast = slow_broadcast
+        await engine.poll_media()
+        await asyncio.wait_for(gate.wait(), 5)
+        await engine.set_settings({"motion_artwork": False})
+        await settle()
+        assert [t["art_url"] for t in _tracks(sent, "Paper Lanterns")][-1] == _art_of(BLUE)
+    run(go())

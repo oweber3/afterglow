@@ -443,24 +443,27 @@ class MotionFinder:
         except AttributeError as e:
             raise MotionError("search: unexpected response") from e
         out = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            a = item.get("attributes") or {}
-            if not isinstance(a, dict):
-                continue
-            dur = a.get("durationInMillis")
-            cand = TrackQuery(str(a.get("name") or ""), str(a.get("artistName") or ""),
-                              str(a.get("albumName") or ""),
-                              int(dur) if isinstance(dur, (int, float)) and not isinstance(dur, bool) else None)
-            rel_albums = ((item.get("relationships") or {}).get("albums") or {}).get("data") or []
-            album_id = next((str(x["id"]) for x in rel_albums if isinstance(x, dict) and x.get("id")), None)
-            art = a.get("artwork")
-            art_template = art.get("url") if isinstance(art, dict) else None
-            out.append({"id": str(item.get("id") or ""), "album": cand.album,
-                        "album_id": album_id or _album_id_from_url(a.get("url")),
-                        "name": cand.title, "artist": cand.artist, "duration_ms": cand.duration_ms,
-                        "artwork": art_template if isinstance(art_template, str) else None})
+        for item in items if isinstance(items, list) else []:
+            try:
+                if not isinstance(item, dict):
+                    continue
+                a = item.get("attributes") or {}
+                if not isinstance(a, dict):
+                    continue
+                dur = a.get("durationInMillis")
+                cand = TrackQuery(str(a.get("name") or ""), str(a.get("artistName") or ""),
+                                  str(a.get("albumName") or ""),
+                                  int(dur) if isinstance(dur, (int, float)) and not isinstance(dur, bool) else None)
+                rel_albums = ((item.get("relationships") or {}).get("albums") or {}).get("data") or []
+                album_id = next((str(x["id"]) for x in rel_albums if isinstance(x, dict) and x.get("id")), None)
+                art = a.get("artwork")
+                art_template = art.get("url") if isinstance(art, dict) else None
+                out.append({"id": str(item.get("id") or ""), "album": cand.album,
+                            "album_id": album_id or _album_id_from_url(a.get("url")),
+                            "name": cand.title, "artist": cand.artist, "duration_ms": cand.duration_ms,
+                            "artwork": art_template if isinstance(art_template, str) else None})
+            except (AttributeError, TypeError, KeyError, ValueError, OverflowError):
+                continue  # one malformed result never drops the others
         return out
 
     async def _song_album_id(self, song_id: str) -> str | None:
