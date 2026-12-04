@@ -37,6 +37,8 @@ fix: lyrics stay in time after the PC sleeps
 | `perf:` | the same thing, faster or lighter | PATCH (0.0.**x**) | **Faster** |
 | `revert:` | undoing an earlier change | PATCH (0.0.**x**) | **Reverted** |
 
+(`release:`, the MAJOR type, has its own section below.)
+
 Afterglow examples from real releases:
 
 - `feat: new Glass view: your lyrics on a glass card that drifts and tilts in 3D` → 0.4.0 to 0.5.0
@@ -66,6 +68,27 @@ nothing. Merge commits (`Merge feat/...`) are ignored.
 A guard checks this: `tests/test_commit_subjects.mjs` fails if any commit since the last
 release (merges aside) doesn't start with one of the types above. Reword such a commit
 before it reaches `develop`.
+
+## A deliberate MAJOR release: `release:`
+
+Breaking changes alone never give a MAJOR number here (see below). The only way to
+get one is a commit of type `release:`. It is for a deliberate milestone such as 1.0,
+and it is **the owner's decision only**: nobody adds it on their own.
+
+| Type | Use it for | Version | In the release notes under |
+|---|---|---|---|
+| `release:` | a deliberate milestone, owner decision only | MAJOR (**x**.0.0) | nowhere (hidden) |
+
+Make it as the last commit before releasing, empty so it changes no files:
+
+```
+git commit --allow-empty -m "release: Afterglow 1.0"
+```
+
+From 0.4.0 that releases **1.0.0**. The commit itself isn't a note line; the release
+notes list the other commits as usual, and "What's new" shows the `1.0.0` entry of
+`packaging/highlights.json`, so write it first (see "Where the version shows").
+Any later `release:` commit goes to the next MAJOR (1.x.y to 2.0.0).
 
 ## Breaking changes
 

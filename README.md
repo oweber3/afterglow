@@ -1,23 +1,46 @@
 # Afterglow
 
-A free Windows 11 app that shows the song playing in Apple Music as animated synced lyrics, a full-screen album art view, and a glowing border around your screens.
+Synced lyrics for Apple Music, on every screen. Afterglow follows the song you're playing and fills your displays with its lyrics, the album art and a soft glow around the edges. Free, with no account, no ads and no admin rights.
 
-**Status:** working on Windows 11. The backend sends live synced lyrics (AMLL TTML DB and LRCLIB) and system audio levels. Ten views (kinetic, bubbles, constellation, ribbon, neon, cascade, lens, aura, glass, album art) run in the desktop app, one full-screen window per monitor, with the glow border (orbit or pulse) around each screen. The app opens a home window first, has a settings window (views per monitor, text size, accent colour, glow presets and more), and can be built into a per-user Windows installer. The Mac is not supported yet (see [Mac](#mac)).
+**[Download the latest release](https://github.com/oweber3/afterglow/releases/latest)**: [`Afterglow-Setup.exe`](https://github.com/oweber3/afterglow/releases/latest/download/Afterglow-Setup.exe) for Windows 11, [`Afterglow-Mac.dmg`](https://github.com/oweber3/afterglow/releases/latest/download/Afterglow-Mac.dmg) for a Mac with Apple silicon, [`Afterglow-Mac-Intel.dmg`](https://github.com/oweber3/afterglow/releases/latest/download/Afterglow-Mac-Intel.dmg) for an Intel Mac. Website: <https://oweber3.github.io/afterglow/>.
+
+## What it does
+
+- **Ten views.** Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade, Lens, Aura, Glass and Album. Each has its own look options and an optional song card, set in Settings (which shows every view playing live) or in a small panel on the screen itself.
+- **Lyrics in time.** Word by word when the song has word timing, line by line otherwise. They stay in step after a skip, a late start or waking your PC. Explicit songs get the uncensored lyrics. Duets and backing vocals show in Bubbles. If one song runs early or late, nudge it 0.1 s at a time (Ctrl+Alt+, and Ctrl+Alt+.) and Afterglow remembers it for that song.
+- **Every screen.** One full-screen window per display, each with its own view. Start or stop with Ctrl+Alt+F (Ctrl+Option+F on a Mac). Floating lyrics (Ctrl+Alt+L) is a small see-through window that stays on top while you work.
+- **Real album art, live when available.** Use the cover as any view's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalogue.
+- **A glow around each screen.** Orbit, Pulse or Drift, in Calm, Normal or Lively, following the beat.
+- **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next view. Choose where it sits, how big it is and when it hides.
+- **Lights that follow the album colours.** Philips Hue lights and Govee lamps (over your home network, no account) can fade to the song's colours. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
+- **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
+- **Out of the way.** It lives in the tray or menu bar, can start with your computer, and updates itself.
+
+Lyrics come from the community databases AMLL TTML DB and LRCLIB, so not every song has them (the Album view works for every song).
 
 ## Requirements
 
-- Windows 11
-- Apple Music for Windows (other players that show up in Windows' media controls also work as a fallback)
+- Windows 11, or macOS 13 or later (the glow follows the beat on macOS 14.2 or later)
+- Apple Music (or, on Windows, another player that shows up in Windows' media controls)
 
 To run from a repo checkout (development) you also need Python 3.12 or newer (`py -3.12` must work) and, for the desktop app, Node 24. The installed app needs neither: Python and the backend are bundled (see [Install](#install)).
 
 No admin rights, accounts, API keys or paid services.
 
+## First run
+
+Afterglow isn't code-signed, so your computer warns you once. Only continue with a copy from the releases page.
+
+- **Windows:** open the setup file. When "Windows protected your PC" appears, click **More info**, then **Run anyway**.
+- **Mac:** open the disk image and drag Afterglow to Applications. Open it, then close the warning. In System Settings > Privacy & Security, scroll down and click **Open Anyway**. When asked whether Afterglow may control Music, click **Allow**. Optionally allow System Audio Recording so the glow follows the beat.
+
+A short first-time setup then checks that Apple Music is playing and helps you pick a view per screen.
+
 ## Install
 
 Afterglow can be installed like a normal Windows app from a single setup file. The installed app needs no Python or Node: the backend is bundled.
 
-**Download** `Afterglow-Setup.exe` from the [latest release](https://github.com/oweber3/afterglow/releases/latest) (Mac: `Afterglow-Mac.dmg`), or build it yourself:
+**Download** `Afterglow-Setup.exe` from the [latest release](https://github.com/oweber3/afterglow/releases/latest) (Mac: `Afterglow-Mac.dmg`, or `Afterglow-Mac-Intel.dmg` on an Intel Mac; on a Mac, see [First run](#first-run)), or build it yourself:
 
 **Build the setup file** (on a PC with Python 3.12 and Node 24; the first build downloads its tools; after that a build takes about a minute):
 
@@ -30,7 +53,7 @@ It writes `packaging\out\Afterglow-Setup-<version>.exe` (about 135 MB; about 380
 **Install:** double-click the setup file. It installs for your Windows account only (no admin rights) into `%LOCALAPPDATA%\Programs\Afterglow`, adds Afterglow to the Start menu and the desktop, and opens it. The setup file is not code-signed, so Windows shows **"Windows protected your PC"** (SmartScreen) the first time: click **More info**, then **Run anyway**. Do that only for a setup file you built yourself or got from someone you trust.
 
 - **Your settings** are in `%APPDATA%\Afterglow\config.json` (the installed app never uses the repo's `config.json`), lyric and artwork caches in `%LOCALAPPDATA%\Afterglow`. Updating or uninstalling keeps both; delete those folders by hand to remove them.
-- **Updates:** the installed app checks GitHub for a new release shortly after it starts and every few hours, downloads it in the background and installs it when Afterglow quits (or at once with **Restart now** in the Afterglow window). Settings > General shows the version, has **Check for updates**, and **Install updates automatically** (on by default; off: it only tells you, and downloads when you click). Your settings are kept. On a Mac it tells you about a new version and opens the download page: the Mac app isn't signed with an Apple Developer certificate, so it can't replace itself. Copies run with `npm start` never update. Afterglow 0.1.0 has no updater yet: install the next version by hand once.
+- **Updates:** the installed app checks GitHub for a new release shortly after it starts and every few hours, downloads it in the background and installs it when Afterglow quits (or at once with **Restart now** in the Afterglow window). Settings > General shows the version, has **Check for updates**, and **Install updates automatically** (on by default; off: it only tells you, and downloads when you click). Your settings are kept. On a Mac it also installs updates itself and keeps its permissions; a copy run straight from the disk image or a read-only folder points you to the download page instead. Copies run with `npm start` never update. Afterglow 0.1.0 has no updater yet: install the next version by hand once.
 - **What's new:** the first time Afterglow opens after an update, the Afterglow window shows a short summary of what changed since the version you last saw, with **See everything that changed** for the full list on GitHub. It's always there under (?) → **What's new**, and in the tray menu. What each part of the version number means: [docs/VERSIONING.md](docs/VERSIONING.md).
 - **Launch at Windows startup** (in Settings) registers the installed `Afterglow.exe`; uninstalling removes that entry.
 - **Uninstall:** Windows Settings → Apps → Installed apps → Afterglow → Uninstall.
@@ -795,7 +818,7 @@ docs/mac-port.md      what a Mac port needs and what is done
 
 ## Mac
 
-In progress. The backend runs on a Mac: it reads and controls Apple Music (the Music app) through AppleScript and detects monitors through CoreGraphics (`afterglow/platform/macos/`). The desktop app runs too (`cd electron; npm install; npm start`): full screen, the glow, the menu bar icon and the hotkeys (⌃⌥F and so on) are adapted to the Mac (electron/README.md "Mac"). System audio works through the desktop app: it captures what the Mac plays (Electron's loopback audio, a Core Audio tap, macOS 14.2 or later) and sends it to the backend (`/audio-in`), so the glow reacts to the beat as on Windows. macOS asks once whether the app may record system audio: allow it (System Settings > Privacy & Security > Screen & System Audio Recording, "System Audio Recording Only", if you said no). A development copy started from a terminal runs the capture as a small separate Electron app, and that is what macOS names in the prompt ("Electron"); electron/README.md "Mac" explains. The backend alone (`./run.sh`) has no audio (`status.audio` is `unavailable`). There is no Mac installer yet. Start the backend alone with `./run.sh` (creates `.venv` on first run). The first time it reads Music, macOS asks whether the app running it (Terminal, or Electron) may control Music: allow it. What works, what doesn't and the plan are in [docs/mac-port.md](docs/mac-port.md).
+Afterglow runs on macOS 13 or later with the Music app, from a disk image (`Afterglow-Mac.dmg` for Apple silicon, `Afterglow-Mac-Intel.dmg` for Intel); see [First run](#first-run). The backend reads and controls Music through AppleScript and detects monitors through CoreGraphics (`afterglow/platform/macos/`). System audio comes through the desktop app (Electron's loopback capture, a Core Audio tap, macOS 14.2 or later), which sends it to the backend on `/audio-in`; macOS asks once whether the app may record system audio: allow it (System Settings > Privacy & Security > Screen & System Audio Recording, "System Audio Recording Only", if you said no). A development copy started from a terminal runs the capture as a small separate Electron app, and that is what macOS names in the prompt ("Electron"); electron/README.md "Mac" explains. The backend alone (`./run.sh`) has no audio (`status.audio` is `unavailable`). The first time it reads Music, macOS asks whether the app running it (Terminal, or Electron) may control Music: allow it. What works, what doesn't and the plan are in [docs/mac-port.md](docs/mac-port.md).
 
 ## Roadmap
 
@@ -808,4 +831,4 @@ In progress. The backend runs on a Mac: it reads and controls Apple Music (the M
 7. ✅ Glow overlay (orbit and pulse, presets in the settings window)
 8. ✅ Home window, Start/Stop full screen, settings window, text size, accent colour and glow presets
 9. ✅ Windows installer (`packaging\build.ps1`)
-10. Mac port: platform boundary and the Mac backend (Apple Music reader, monitors) done; desktop app adapted; system audio through the desktop app; multi-display checks and a Mac installer still to do (see [docs/mac-port.md](docs/mac-port.md))
+10. Mac port: backend, desktop app, system audio and a Mac installer done; more multi-display checks still to do (see [docs/mac-port.md](docs/mac-port.md))
