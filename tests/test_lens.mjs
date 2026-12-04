@@ -188,18 +188,22 @@ test("lens.css: a line without timing wraps inside the screen", () => {
 test("options: defaults, then the settings, then a URL override", () => {
   assert.deepEqual(readOptions(undefined, ""), DEFAULTS);
   assert.deepEqual(readOptions({}, "?highlight=teal&songcard=maybe"), DEFAULTS, "unknown values are ignored");
-  assert.deepEqual(readOptions({ lens_highlight: "white", lens_song_card: false }), { highlight: "white", songCard: false });
+  assert.deepEqual(readOptions({ lens_highlight: "white", lens_song_card: false }), { highlight: "white", songCard: false, text: "glow" });
   const overridden = readOptions({ lens_highlight: "white", lens_song_card: false }, "?songcard=1&highlight=FF9F1C");
-  assert.deepEqual(overridden, { highlight: "#ff9f1c", songCard: true });
+  assert.deepEqual(overridden, { highlight: "#ff9f1c", songCard: true, text: "glow" });
   assert.equal(readOptions({ lens_highlight: "#22D3EE" }).highlight, "#22d3ee");
   assert.equal(readOptions({ lens_song_card: "no" }).songCard, true, "only a real false hides the card");
-  assert.deepEqual(Object.values(SETTING_KEYS).sort(), ["lens_highlight", "lens_song_card"]);
+  assert.deepEqual(Object.values(SETTING_KEYS).sort(), ["lens_highlight", "lens_song_card", "lens_text"]);
   assert.deepEqual(HIGHLIGHTS, ["accent", "white"]);
+  assert.equal(readOptions({}).text, "glow", "glowing text is the default");
+  assert.equal(readOptions({ lens_text: "plain" }).text, "plain");
+  assert.equal(readOptions({ lens_text: "plain" }, "?text=glow").text, "glow", "the URL wins");
+  assert.equal(readOptions({ lens_text: "neon" }, "?text=bold").text, "glow", "unknown values are ignored");
 });
 
 test("the glass card's options are not Lens options any more", () => {
   const options = readOptions({ lens_tilt: "steep", lens_surface: "clear" });
-  assert.deepEqual(Object.keys(options).sort(), ["highlight", "songCard"]);
+  assert.deepEqual(Object.keys(options).sort(), ["highlight", "songCard", "text"]);
 });
 
 test("highlight colour: the song's colour when it reads well, else lifted toward white", () => {
@@ -277,6 +281,13 @@ test("the view drives the wheel from the spring and keeps reduced motion unsmoot
 });
 
 // ---- the view's files ----------------------------------------------------------------------------
+
+test("plain text: the root class turns off every glow, the colours stay", () => {
+  const css = lensFile("lens.css");
+  assert.match(css, /\.text-plain \.word-content \{ text-shadow: none; \}/);
+  assert.match(lensFile("lens.js"), /classList\.toggle\("text-plain", options\.text === "plain"\)/);
+  assert.match(css, /\.sung \.word-content \{ color: var\(--hl\); \}/);
+});
 
 test("Lens is the wheel, builds its own song card and imports nothing from another view", () => {
   const others = readdirSync(new URL("../web/views/", import.meta.url)).filter((v) => v !== "lens");

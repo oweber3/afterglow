@@ -221,7 +221,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `controlbar_size` | `normal`, or `compact` (smaller, without the time text). Default `normal`. |
 | `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Bubbles, Ribbon, Neon, Cascade): `view` (each view's own layout), `left` or `center`. Kinetic, Constellation, Lens and Glass keep their own layout. Default `view`. |
 | `lyrics_extra` | Extra line shown under each lyric when available: `off`, `translation` or `roman` (romanisation). Default `off`. |
-| `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (88 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
+| `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (89 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
 | `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `lens`, `aura`, `glass`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
 
@@ -312,6 +312,7 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `ribbon_sung` | Ribbon | `white`, `accent`, `dim` | `white` | Sung words: the colour of words already sung |
 | `lens_song_card` | Lens | `true`, `false` | `true` | Song card: the song and artist on top |
 | `lens_highlight` | Lens | `accent`, `white`, or a colour `"#rrggbb"` | `accent` | Sung words: the colour a word lights up in as it is sung, and keeps |
+| `lens_text` | Lens | `glow`, `plain` | `glow` | Text: lit words glow, or are plain with no glow (same colours and rules) |
 | `aura_card` | Aura | `true`, `false` | `true` | Song card: the song and artist at the top |
 | `aura_intensity` | Aura | `soft`, `rich`, `vivid` | `rich` | Colour strength: how bright and saturated the colours are |
 | `aura_softness` | Aura | `defined`, `soft`, `dreamy` | `soft` | Edges: how blurred the colours' edges are |
@@ -518,7 +519,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `lyrics_font` (added, `view` | `system` | `rounded` | `clean` | `thin` | `serif` | `condensed` | `heros`, default `view`) and `lyrics_align` (added, `view` | `left` | `center`, default `view`): the lyric font and line alignment of every lyric view, same meaning as in `config.json`. A missing or unknown value means `view`.
 - `lyrics_extra` (added, `off` | `translation` | `roman`, default `off`): whether lyric views show a translation or romanisation under each line, same meaning as in `config.json`. A missing or unknown value means `off`.
 - `controlbar_hide` (added, `fast` | `normal` | `slow` | `never`, default `normal`), `controlbar_position` (added, `bottom` | `top`, default `bottom`) and `controlbar_size` (added, `normal` | `compact`, default `normal`): the hover player bar's hide delay, place and size, same meaning as in `config.json`. A missing or unknown value means the default. Sent after `glass_background`, before the views' own look options.
-- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `glass_tilt`, 88 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
+- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `glass_tilt`, 89 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on. A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 - The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue` in the config file and keeps it out of the WebSocket settings.
 

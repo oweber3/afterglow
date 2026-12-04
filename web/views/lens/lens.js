@@ -105,6 +105,7 @@ function updateLook() {
   root.style.setProperty("--hl", highlightFor(options.highlight, color, palette));
   reduced = motionOverride || motionPreference.matches || !!ag.settings?.reduced_motion;
   root.classList.toggle("reduced", reduced);
+  root.classList.toggle("text-plain", options.text === "plain");
   updateSong();
 }
 

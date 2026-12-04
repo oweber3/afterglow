@@ -81,6 +81,7 @@ export const VIEW_OPTION_SPECS = Object.freeze({
   "ribbon_lift": {"kind":"toggle","label":"Lift the sung word","help":"The word being sung rises a little off the curve","default":true},
   "ribbon_sung": {"kind":"choice","label":"Sung words","help":"The colour of words already sung","values":[["white","White"],["accent","Accent"],["dim","Dimmed"]],"default":"white"},
   "lens_song_card": {"kind":"toggle","label":"Song card","help":"The song and artist on top","default":true},
+  "lens_text": {"kind":"choice","label":"Text","help":"Glowing lit words, or plain text with no glow","values":[["glow","Glow"],["plain","Plain"]],"default":"glow"},
   "lens_highlight": {"kind":"color","label":"Sung words","help":"The colour a word lights up in as it is sung, and keeps","values":[["accent","Accent"],["white","White"]],"default":"accent"},
   "aura_card": {"kind":"toggle","label":"Song card","help":"The song and artist at the top","default":true},
   "aura_intensity": {"kind":"choice","label":"Colour strength","help":"How bright and saturated the colours are","values":[["soft","Soft"],["rich","Rich"],["vivid","Vivid"]],"default":"rich"},
