@@ -1328,9 +1328,105 @@ def test_cache_version_bump_rechecks_v4_timing(tmp_path):
     peers = [_timing_record(2, _COMPLETE_STARTS),
              _timing_record(3, [s + 0.2 for s in _COMPLETE_STARTS])]
     assert run_fetch(FakeLrclib(get=drifting, search=peers), tmp_path).lines[0]["start_ms"] == 9000
-    assert json.loads(path.read_text(encoding="utf-8"))["v"] == 5
+    assert json.loads(path.read_text(encoding="utf-8"))["v"] == lyrics.CACHE_VERSION
 
     next_lookup = FakeLrclib(fail=httpx.ConnectError("offline"))
     assert run_fetch(next_lookup, tmp_path).lines[0]["start_ms"] == 9000
     assert next_lookup.requests == []
 
+
+
+# ------------------------------------------------- single-file timing checks
+
+def _sung(*starts, text="Made-up line"):
+    return [{"start_ms": s, "end_ms": s + 1000, "text": f"{text} {i}"} for i, s in enumerate(starts)]
+
+
+def test_timing_problem_accepts_ordinary_lyrics():
+    lines = _sung(*range(12_000, 200_000, 3_500))
+    assert lyrics.timing_problem(lines, 215_000) is None
+    assert lyrics.timing_problem(lines, None) is None
+    assert lyrics.timing_problem([], 215_000) is None
+
+
+def test_timing_problem_line_after_the_song_ends():
+    assert lyrics.timing_problem(_sung(10_000, 20_000, 221_000), 215_000)
+    # a few seconds over is tolerated (rounding, fade-outs)
+    assert lyrics.timing_problem(_sung(10_000, 20_000, 219_000), 215_000) is None
+    # without the song's length there is nothing to check against
+    assert lyrics.timing_problem(_sung(10_000, 20_000, 400_000), None) is None
+
+
+def test_timing_problem_all_lines_at_one_time_or_crammed():
+    assert lyrics.timing_problem(_sung(0, 0, 0, 0, 0), 215_000) == "lines are crammed together"
+    # a translation or backing line stamped just after its original: not crammed
+    offset_pairs = [line for s in range(10_000, 60_000, 5_000) for line in _sung(s, s + 10)]
+    assert lyrics.timing_problem(offset_pairs, 120_000) is None
+    # credit lines bunched at 0:00 before ordinary lyrics: not crammed
+    credits = _sung(0, 0, 0, 0) + _sung(*range(12_000, 200_000, 4_000))
+    assert lyrics.timing_problem(credits, 215_000) is None
+    # most of the file in one bunch, a few lines spread out: crammed
+    assert lyrics.timing_problem(_sung(*range(0, 1_200, 100), 30_000, 60_000), 215_000)
+    assert lyrics.timing_problem(_sung(*range(0, 1_000, 100)), None) == "lines are crammed together"
+    # a translation under each original (same start) counts once: not crammed
+    pairs = [line for s in range(10_000, 60_000, 4_000) for line in _sung(s, s)]
+    assert lyrics.timing_problem(pairs, 215_000) is None
+    # one quick back-to-back pair among normal lines is fine
+    assert lyrics.timing_problem(_sung(10_000, 10_150, 14_000, 18_000, 22_000), 215_000) is None
+
+
+def test_timing_problem_squeezed_into_a_small_part_of_the_song():
+    squeezed = _sung(*range(5_000, 30_000, 2_500))  # 10 lines inside 25 s of a 215 s song
+    assert lyrics.timing_problem(squeezed, 215_000)
+    # a 7-minute track with one real 45 s verse keeps it
+    assert lyrics.timing_problem(_sung(*range(60_000, 105_000, 4_000)), 420_000) is None
+    # a short song or few lines: no judgement
+    assert lyrics.timing_problem(squeezed, 60_000) is None
+    assert lyrics.timing_problem(_sung(5_000, 8_000, 11_000), 215_000) is None
+
+
+def test_timing_problem_ignores_placeholder_lines():
+    lines = _sung(10_000, 40_000, 80_000) + [{"start_ms": 300_000, "end_ms": 301_000, "text": "♪"}]
+    assert lyrics.timing_problem(lines, 215_000) is None
+
+
+CRAMMED_LRC = "".join(f"[00:{10 + i // 10:02d}.{(i % 10) * 10:02d}]Crammed made-up line {i}\n" for i in range(12))
+PAST_END_LRC = "[00:10.00]Early made-up line\n[00:20.00]Middle made-up line\n[04:00.00]Too late made-up line\n"
+
+
+@pytest.mark.parametrize("lrc", [CRAMMED_LRC, PAST_END_LRC])
+def test_single_record_with_broken_timing_falls_back_to_plain(tmp_path, lrc):
+    res = run_fetch(FakeLrclib(get=record(syncedLyrics=lrc)), tmp_path)
+    assert res.status == STATUS_PLAIN
+    assert res.plain == "First made-up line\nSecond made-up line"
+
+
+def test_broken_timing_without_plain_lyrics_is_not_used(tmp_path):
+    res = run_fetch(FakeLrclib(get=record(syncedLyrics=CRAMMED_LRC, plainLyrics=None)), tmp_path)
+    assert res.status == STATUS_NOT_FOUND
+
+
+def test_broken_word_file_falls_back_to_the_records_line_timing(tmp_path):
+    late = WORD_LINES + [wline("Too late made up", 250_000, 252_000, [250_000, 250_500, 251_000, 251_500])]
+    res = run_fetch(FakeLrclib(get=word_record(late)), tmp_path)
+    assert res.status == STATUS_SYNCED and res.word_synced is False
+    assert res.lines[0]["text"] == "First made-up line"
+
+
+def test_many_copies_of_one_short_upload_do_not_outvote_a_complete_one(tmp_path):
+    # LRCLIB lists one upload under many albums: the copies are one witness.
+    short = _make_lrc(_SHORT_STARTS, "Short line")
+    copies = [record(id=10 + i, albumName="Imaginary" if i == 0 else f"Made-up compilation {i}",
+                     syncedLyrics=short) for i in range(6)]
+    complete = record(id=2, albumName="Made-up compilation 9", syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full line"))
+    res = run_fetch(FakeLrclib(get=copies[0], search=copies + [complete]), tmp_path)
+    assert res.status == STATUS_SYNCED
+    assert res.lines[0]["text"] == "Full line 1"
+    assert lyrics.measure_completeness(res.lines).last_start_ms == 199_000
+
+
+def test_copies_of_one_upload_alone_are_still_used(tmp_path):
+    short = _make_lrc(_SHORT_STARTS, "Short line")
+    copies = [record(id=10 + i, albumName=f"Made-up compilation {i}", syncedLyrics=short) for i in range(3)]
+    res = run_fetch(FakeLrclib(get=copies[0], search=copies), tmp_path)
+    assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "Short line 1"

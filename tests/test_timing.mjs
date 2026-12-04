@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   currentLine, currentWord, wordTimings, wordWeight, lineIndexAt, timingAt, splitWords,
   MS_PER_WORD, MS_PER_LETTER, WORD_LEAD_MS, REAL_WORD_LEAD_MS,
+  SPREAD_FRACTION, MAX_SPREAD_FACTOR, adlibFlags,
 } from "../web/shared/timing.js";
 
 // Estimated sung time of a text under the exported constants.
@@ -181,20 +182,39 @@ test("constants are exported", () => {
   assert.ok(WORD_LEAD_MS > 0);
 });
 
-test("a slow 4-word line finishes its words early", () => {
+test("a slow 4-word line spreads its words over most of the line", () => {
   const est = estOf(HOLD);
-  const line = { start_ms: 10000, end_ms: 10000 + est * 6, text: HOLD };
+  const span = est * 2.5;                       // slow, but under the 3x cap
+  const line = { start_ms: 10000, end_ms: 10000 + span, text: HOLD };
   const w = wordTimings(line, NO_LEAD);
   assert.equal(w.length, 4);
   assert.equal(w[0].start_ms, 10000);
+  const base = SPREAD_FRACTION * span;
+  near(w[3].start_ms - 10000, (base * (wordWeight("hold") + wordWeight("me") + wordWeight("close")))
+    / HOLD.split(" ").reduce((a, x) => a + wordWeight(x), 0));
   const sung = w[3].end_ms - 10000;
-  assert.ok(sung >= est && sung <= est * 1.15 + 1e-9, `sung ${sung}`);
-  assert.ok(sung < est * 6 / 3);
+  assert.ok(sung > base && sung <= base * 1.15 + 1e-9, `sung ${sung}`);
+  assert.ok(sung < span);                       // the line still holds briefly at the end
   for (let i = 1; i < 4; i++) assert.equal(w[i].start_ms, w[i - 1].end_ms); // tiles
   // with the default lead the words still tile and the end is unchanged
   const d = wordTimings(line);
   assert.equal(d[3].end_ms, w[3].end_ms);
   for (let i = 1; i < 4; i++) assert.equal(d[i].start_ms, d[i - 1].end_ms);
+});
+
+test("a very long line spreads its words over at most 3x the estimate", () => {
+  const est = estOf(HOLD);
+  const line = { start_ms: 0, end_ms: est * 40, text: HOLD };  // no gap line before a long instrumental
+  const w = wordTimings(line, NO_LEAD);
+  const sung = w[3].end_ms;
+  assert.ok(sung > MAX_SPREAD_FACTOR * est && sung <= MAX_SPREAD_FACTOR * est * 1.15 + 1e-9, `sung ${sung}`);
+});
+
+test("a line just longer than the estimate stays at the estimate's pace or slower", () => {
+  const est = estOf(HOLD);
+  const line = { start_ms: 0, end_ms: est * 1.2, text: HOLD };  // 0.7 * span < estimate
+  const w = wordTimings(line, NO_LEAD);
+  assert.ok(w[3].end_ms >= est && w[3].end_ms <= est * 1.15 + 1e-9);
 });
 
 test("fast lines (span <= estimate) match the old behaviour when lead is 0", () => {
@@ -247,16 +267,17 @@ test("options override the constants", () => {
   const line = { start_ms: 0, end_ms: 200000, text: "one two" };
   const a = wordTimings(line, { msPerWord: 500, msPerLetter: 100, leadMs: 0 });
   const est = 2 * 500 + 6 * 100;
+  const base = MAX_SPREAD_FACTOR * est;  // 200 s line: the cap applies
   const sung = a[1].end_ms;
-  assert.ok(sung > est && sung <= est * 1.15 + 1e-9, `sung ${sung}`);
+  assert.ok(sung > base && sung <= base * 1.15 + 1e-9, `sung ${sung}`);
   const b = wordTimings(line, NO_LEAD);
   assert.ok(b[1].end_ms < sung);
 });
 
-test("a single held word may run past its share, capped at 1.15x estimate", () => {
+test("a single held word may run past its share, capped at 1.15x its spread", () => {
   const line = { start_ms: 0, end_ms: 10000, text: "Oh" };
   const w = wordTimings(line);
-  near(w[0].end_ms, estimateOf("Oh") * 1.15);
+  near(w[0].end_ms, MAX_SPREAD_FACTOR * estimateOf("Oh") * 1.15);
 });
 
 // ---- visual lead ----
@@ -423,4 +444,51 @@ test("no words but sung_end_ms: the estimate fills [start_ms, sung_end_ms]", () 
   // a sung_end_ms past end_ms is capped at end_ms
   const over = { start_ms: 0, end_ms: 1000, sung_end_ms: 9000, text: "a b" };
   assert.equal(wordTimings(over, NO_LEAD)[1].end_ms, 1000);
+});
+
+// ---- background vocals (ad-libs) ----
+
+test("adlibFlags marks the words inside parentheses", () => {
+  const words = "Lanterns burn so bright (yeah, yeah) all night".split(" ");
+  assert.deepEqual(adlibFlags(words), [false, false, false, false, true, true, false, false]);
+  assert.deepEqual(adlibFlags(["(Ooh)"]), [true]);
+  assert.deepEqual(adlibFlags("(Ooh, ooh) and (hey)".split(" ")), [true, true, false, true]);
+  // an unclosed bracket marks nothing from where it opened
+  assert.deepEqual(adlibFlags("(oh no and on".split(" ")), [false, false, false, false]);
+  assert.deepEqual(adlibFlags("(hey) then (oh no".split(" ")), [true, false, false, false]);
+  assert.deepEqual(adlibFlags([]), []);
+});
+
+test("wordTimings flags ad-libs, for estimated and real words", () => {
+  const est = wordTimings({ start_ms: 0, end_ms: 4000, text: "Hold the flame (yeah)" });
+  assert.deepEqual(est.map((w) => !!w.adlib), [false, false, false, true]);
+  assert.ok(!("adlib" in est[0]));
+  const real = wordTimings({
+    start_ms: 0, end_ms: 4000, sung_end_ms: 3000, text: "Hold on (hey)",
+    words: [{ text: "Hold", start_ms: 0 }, { text: "on", start_ms: 800 }, { text: "(hey)", start_ms: 2000 }],
+  });
+  assert.deepEqual(real.map((w) => !!w.adlib), [false, false, true]);
+  assert.equal(real[2].start_ms, 2000 - REAL_WORD_LEAD_MS); // times unchanged
+});
+
+test("an estimated ad-lib gets a short beat, the main words the rest", () => {
+  const plain = wordTimings({ start_ms: 0, end_ms: 600, text: "Hold the flame" }, NO_LEAD);
+  const withAd = wordTimings({ start_ms: 0, end_ms: 600, text: "Hold the flame (yeah)" }, NO_LEAD);
+  const share = (ws, i) => ws[i].end_ms - ws[i].start_ms;
+  assert.ok(share(withAd, 3) < share(withAd, 0));
+  assert.ok(share(withAd, 3) < 600 * 0.1 + 1e-9, `ad-lib share ${share(withAd, 3)}`);
+  assert.ok(withAd[2].end_ms > plain[2].end_ms * 0.85);
+});
+
+test("a bracket inside a word is not an ad-lib", () => {
+  assert.deepEqual(adlibFlags("my friend(s) are here (yeah)".split(" ")), [false, false, false, false, true]);
+  assert.deepEqual(adlibFlags(['"(Hey)"', "you"]), [true, false]);
+});
+
+test("a line that is all ad-lib keeps the normal pace", () => {
+  const all = { start_ms: 0, end_ms: 19000, text: "(Ooh, ooh)" };
+  const bare = { start_ms: 0, end_ms: 19000, text: "Ooh, ooh" };
+  const a = wordTimings(all, NO_LEAD), b = wordTimings(bare, NO_LEAD);
+  assert.deepEqual(a.map((w) => [w.start_ms, w.end_ms]), b.map((w) => [w.start_ms, w.end_ms]));
+  assert.ok(a.every((w) => w.adlib));
 });

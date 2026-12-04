@@ -484,3 +484,14 @@ def test_chain_amll_line_timed_result_loses_to_a_word_synced_lrclib(tmp_path):
                                                 "[00:20.00]<00:20.00>Second <00:20.50>made-up <00:21.00>line<00:22.00>\n")
     res = chain_fetch(Both(github, word_record), provider, tmp_path)
     assert res.source == "lrclib" and res.word_synced
+
+
+def test_file_with_timing_past_the_songs_end_is_skipped(tmp_path):
+    late = WORD_BODY + '<p begin="04:10.000" end="04:12.000">Too late made-up line</p>'
+    fake = FakeGithub(files={"200-1-aaaa0002.ttml": ttml(late).encode(),
+                             "100-1-aaaa0001.ttml": ttml(WORD_BODY).encode()})
+    provider = make(fake, tmp_path)
+    run(lambda: provider.warm(5))
+    res = fetch_once(provider, fake)
+    assert res.word_synced and all(line["start_ms"] < 215000 for line in res.lines)
+    assert fake.paths[-2:] == ["200-1-aaaa0002.ttml", "100-1-aaaa0001.ttml"]
