@@ -118,6 +118,11 @@ h4 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
 @keyframes orbit { to { --turn: 360deg; } }
 .monitor img { display: block; width: 100%; height: auto; border-radius: 11px; background: #000; transition: opacity .16s; }
 .monitor img.swap { opacity: 0; }
+.monitor .stage-video {
+  position: absolute; left: 8px; top: 8px; width: calc(100% - 16px); height: calc(100% - 16px);
+  border-radius: 11px; object-fit: cover; background: #000; opacity: 0; transition: opacity .25s; pointer-events: none;
+}
+.monitor .stage-video.on { opacity: 1; }
 
 .picker {
   display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 2px;
@@ -248,6 +253,7 @@ kbd {
   .stage { margin-top: 36px; }
   .monitor { padding: 4px; border-radius: 12px; }
   .monitor img { border-radius: 8px; }
+  .monitor .stage-video { left: 4px; top: 4px; width: calc(100% - 8px); height: calc(100% - 8px); border-radius: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
