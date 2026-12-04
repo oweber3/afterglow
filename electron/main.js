@@ -435,19 +435,36 @@ function pushApp() {
 // -- updates (lib/updates.js) ------------------------------------------------------
 
 function createUpdater(p) {
-  const mode = updates.updateMode({ platform: process.platform, packaged: app.isPackaged, mock: MOCK });
+  let mode = updates.updateMode({ platform: process.platform, packaged: app.isPackaged, mock: MOCK });
   const currentVersion = app.getVersion();
+  const fetchFn = (url, opts) => net.fetch(url, opts);
+  const openUrl = (url) => shell.openExternal(url);
   let engine = null;
+  let reason = null;
   try {
-    if (mode === 'install') {
+    if (mode === 'install' && IS_MAC) {
+      // Replaces its own Afterglow.app, if it may (lib/updates.js); else the download page.
+      const bundle = updates.macBundlePath(process.execPath);
+      reason = updates.macInstallBlocker({ bundle });
+      if (reason) {
+        mode = 'notify';
+        log(`updates: download page only (${reason}: ${bundle})`);
+      } else {
+        engine = updates.macUpdateEngine({
+          fetchFn, currentVersion, openUrl, arch: process.arch, bundle,
+          workDir: path.join(os.homedir(), 'Library', 'Caches', 'com.afterglow.desktop.update'),
+          quit: () => app.quit(), log,
+        });
+        engine.cleanup().catch(() => {});
+      }
+    } else if (mode === 'install') {
       engine = updates.electronUpdaterEngine({ autoUpdater: require('electron-updater').autoUpdater, log, prerelease: CHANNEL.id === 'dev' });
-    } else if (mode === 'notify') {
-      engine = updates.releasePageEngine({ fetchFn: (url, opts) => net.fetch(url, opts), currentVersion, openUrl: (url) => shell.openExternal(url) });
     }
+    if (mode === 'notify') engine = updates.releasePageEngine({ fetchFn, currentVersion, openUrl });
   } catch (err) {
     log(`updates: could not start the updater (${err.message})`);
   }
-  return new updates.Updater({ mode: engine ? mode : 'off', currentVersion, engine, autoInstall: p.auto_update, log });
+  return new updates.Updater({ mode: engine ? mode : 'off', currentVersion, engine, autoInstall: p.auto_update, reason, log });
 }
 
 // The home window's note: only when there is something to do.
@@ -691,7 +708,10 @@ function startAudioCapture() {
 async function shutdown() {
   log('quitting');
   globalShortcut.unregisterAll();
-  if (updater) updater.stop();
+  if (updater) {
+    updater.beforeQuit(); // Mac: install a downloaded version once Afterglow has quit
+    updater.stop();
+  }
   if (settings) settings.stop();
   if (home) home.stop();
   if (flyout) flyout.stop();
