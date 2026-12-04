@@ -205,6 +205,9 @@ class FloatingWindow {
     const onMoved = () => this.scheduleSave();
     win.on('moved', onMoved);
     win.on('resized', onMoved);
+    // Closed by Windows (Alt+F4, shutting down) rather than close(): save a pending move while
+    // the window can still say where it is ('closed' comes after it is gone).
+    win.on('close', () => { if (this.win === win) { this.endFollow(); this.flushSave(); } });
     win.on('closed', () => {
       if (this.win !== win) return;
       this.endFollow();
