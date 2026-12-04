@@ -12,6 +12,7 @@ import {
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
 import { openPicker, closePicker } from "./picker.mjs";
+import { renderWhatsNew, whatsNewLead } from "./whatsnew.mjs";
 
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
@@ -155,6 +156,24 @@ function render() {
   $("update-text").textContent = up ? up.text : "";
   $("update-button").textContent = up && up.button ? up.button : "";
   $("update-button").hidden = !(up && up.button);
+
+  $("app-version").textContent = typeof app.version === "string" ? app.version : "";
+  renderWhatsNewDialog(app);
+}
+
+// What's new: after an update (once), or asked for from "How it works" or the tray.
+// The main process sends { id, mode, versions } in the app state until it's closed.
+let whatsNewShownId = null;
+function renderWhatsNewDialog(app) {
+  const wn = app.whatsNew && typeof app.whatsNew === "object" ? app.whatsNew : null;
+  if (!wn || wn.id === whatsNewShownId || app.setup === true || $("help").open) return;
+  whatsNewShownId = wn.id;
+  $("whatsnew-lead").textContent = whatsNewLead(wn);
+  renderWhatsNew($("whatsnew-body"), wn.versions);
+  const d = $("whatsnew");
+  if (!d.open) d.showModal();
+  $("whatsnew-done").focus({ preventScroll: true });
+  d.scrollTop = 0; // the newest version first
 }
 
 function renderByline(artist, album) {
@@ -731,6 +750,16 @@ $("help").addEventListener("click", (ev) => { // a click on the backdrop closes 
   const outside = ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
   if (ev.target === $("help") && outside) $("help").close();
 });
+$("help").addEventListener("close", () => render()); // a What's new waiting for it
+$("open-whatsnew").addEventListener("click", () => { $("help").close(); bridge.action("whatsNew"); });
+$("close-whatsnew").addEventListener("click", () => $("whatsnew").close());
+$("whatsnew-done").addEventListener("click", () => $("whatsnew").close());
+$("whatsnew").addEventListener("click", (ev) => { // a click on the backdrop closes it
+  const r = $("whatsnew").getBoundingClientRect();
+  const outside = ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+  if (ev.target === $("whatsnew") && outside) $("whatsnew").close();
+});
+$("whatsnew").addEventListener("close", () => bridge.action("whatsNewSeen", { id: whatsNewShownId }));
 $("quit").addEventListener("click", () => bridge.action("quit"));
 $("run-setup").addEventListener("click", () => { $("help").close(); bridge.action("runSetup"); });
 $("update-button").addEventListener("click", () => bridge.action("update"));
