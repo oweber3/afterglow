@@ -70,7 +70,8 @@ test("panelPlacement: above the anchor, inside the viewport", () => {
   assert.equal(panelPlacement({ anchor: a(1050, 1800, 30), panel, viewport }).left, 668);
   assert.equal(panelPlacement({ anchor: a(0, 1800, 30), panel, viewport }).left, 12);
   // too tall for the space above: stays above the anchor and scrolls inside
-  assert.equal(panelPlacement({ anchor: a(0, 50, 30), panel, viewport }).maxHeight, 120);
+  assert.equal(panelPlacement({ anchor: a(0, 50, 30), panel, viewport }).maxHeight, 26);
+  assert.equal(panelPlacement({ anchor: a(0, 10, 30), panel, viewport }).maxHeight, 0);
 });
 
 test("panelPlacement: keeps clear of the avoided rects", () => {
@@ -86,6 +87,10 @@ test("panelPlacement: keeps clear of the avoided rects", () => {
   const narrow = { width: 1600, height: 1440 };
   const q = panelPlacement({ anchor, panel, viewport: narrow, row: { ...row, left: 300, right: 1500 }, avoid: [controls], gap: 12 });
   assert.equal(q.bottom, 1440 - 1028);
+  // beside would run off the bottom of the screen: not used
+  const low = { left: 1010, top: 1400, right: 1545, bottom: 1500 };
+  const r = panelPlacement({ anchor, panel, viewport, row: low, avoid: [controls], gap: 12 });
+  assert.notEqual(r.left, 1612);
   // nothing in the way: plain above the anchor
   assert.equal(panelPlacement({ anchor, panel, viewport, row, avoid: [{ left: 0, top: 0, right: 10, bottom: 10 }], gap: 12 }).bottom, 132);
 });
