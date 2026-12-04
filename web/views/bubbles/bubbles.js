@@ -11,6 +11,7 @@ import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES } from "./o
 import { textScale, accentFor, placeCardOn, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
+import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor();
 
@@ -26,7 +27,9 @@ const caption = $("caption");
 const toast = $("toast");
 
 const ag = new AfterglowClient();
-mountControlBar(ag);
+// ---- the Settings button on the player bar: a small panel with this view's look ----
+export const QUICK_SETTINGS = quickOptions("bubbles", ["background", "bubbles_header", "bubbles_place_card", "bubbles_clock_font", "bubbles_song_font"], ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
 
 // ---- motion settings -----------------------------------------------------------
 const qs = new URLSearchParams(location.search);

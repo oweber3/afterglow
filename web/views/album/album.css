@@ -110,7 +110,7 @@ body.ui-idle .ui { opacity: 0; pointer-events: none; }
 .rb:active, .tb:active, .pill:active, .rb.big:active { transform: scale(.92); }
 .rb.big:active { background: #e6e6ea; }
 .rb.big:focus-visible { outline-color: #fff; outline-offset: .5vmin; }
-.rb.on, .tb.on, .pill.on { color: var(--accent);
+.rb.on, .tb.on, .pill.on, #tSettings[aria-expanded="true"] { color: var(--accent);
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   box-shadow: inset 0 0 0 .15vmin color-mix(in srgb, var(--accent) 55%, transparent), 0 0 2.4vmin color-mix(in srgb, var(--accent) 35%, transparent); }
 .badge { position: absolute; right: 8%; top: 10%; min-width: 2.4vmin; height: 2.4vmin; padding: 0 .5vmin; border-radius: 1.2vmin;
