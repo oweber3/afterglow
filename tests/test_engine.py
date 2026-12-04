@@ -1381,3 +1381,174 @@ def test_covers_held_by_a_song_whose_hold_ran_out_are_not_carried_on(tmp_path, m
         await settle()
         assert [t["art_url"] for t in _tracks(sent, "Third Song")] == [_art_of(RED)]
     run(go())
+
+
+# -- album art: the online cover when the player has none ------------------------
+# Apple Music on a Mac reports no artwork for many streamed songs whose cover
+# isn't in its local cache, often for the whole song; the engine then looks the
+# cover up online (afterglow/coverlookup.py, faked here).
+class NoArtReader(FakeReader):
+    """A player with no cover (`art` None) until the test gives it one."""
+
+    def __init__(self, title="Paper Lanterns", wait_ms=0):
+        super().__init__()
+        self.art = None
+        self.snap = snap(title)
+        if wait_ms is not None:
+            self.art_fallback_wait_ms = wait_ms  # 0: like the Mac reader
+
+    def skip(self, title):
+        self.snap = snap(title, duration_ms=180_000 + len(title))
+
+    async def read_thumbnail(self, thumbnail):
+        return self.art
+
+
+class FakeCovers:
+    """CoverFetcher stand-in: answers `covers[title]` (None = no match). With
+    `hold`, each call waits until the test releases it."""
+
+    def __init__(self, covers=None, hold=False):
+        self.covers = covers or {}
+        self.hold = hold
+        self.calls = []
+
+    async def __call__(self, key, title, artist, album, duration_ms):
+        call = SimpleNamespace(key=key, title=title, release=asyncio.Event())
+        self.calls.append(call)
+        if self.hold:
+            await call.release.wait()
+        return self.covers.get(title)
+
+
+def make_covers(tmp_path, covers, reader=None):
+    sent = []
+
+    async def broadcast(msg, topic=None):
+        sent.append(msg)
+
+    engine = Engine(Config(tmp_path / "config.json"), broadcast, cache_dir=tmp_path / "cache",
+                    lyrics_fetcher=FakeFetcher(auto=NOT_FOUND), cover_fetcher=covers)
+    engine.reader = reader or NoArtReader()
+    return engine, sent
+
+
+def test_a_song_the_player_has_no_cover_for_gets_the_online_one(tmp_path, caplog):
+    caplog.set_level("INFO", logger="afterglow.engine")
+
+    async def go():
+        covers = FakeCovers({"Paper Lanterns": _png(BLUE)})
+        engine, sent = make_covers(tmp_path, covers)
+        await engine.poll_media()
+        await until(lambda: engine.track.art_url == _art_of(BLUE))
+        await settle()
+        assert covers.calls[0].key == engine.track.id
+        assert [t["art_url"] for t in _tracks(sent, "Paper Lanterns")][-1] == _art_of(BLUE)  # announced
+        for _ in range(3):  # later checks: no new lookups, nothing logged again
+            engine._next_art_check_ms = 0
+            await engine.poll_media()
+            await settle()
+        assert len(covers.calls) == 1
+    run(go())
+    logged = [r.getMessage() for r in caplog.records]
+    assert sum("no artwork from the player" in m for m in logged) == 1
+    assert any("using the online cover" in m for m in logged)
+
+
+def test_the_players_own_cover_replaces_the_online_one(tmp_path):
+    async def go():
+        engine, sent = make_covers(tmp_path, FakeCovers({"Paper Lanterns": _png(BLUE)}))
+        await engine.poll_media()
+        await until(lambda: engine.track.art_url == _art_of(BLUE))
+        engine.reader.art = _png(RED)  # Music has the real cover now
+        engine._next_art_check_ms = 0
+        await engine.poll_media()
+        await until(lambda: engine.track.art_url == _art_of(RED))
+        await settle()
+        assert [t["art_url"] for t in _tracks(sent, "Paper Lanterns")][-1] == _art_of(RED)
+    run(go())
+
+
+def test_an_online_cover_never_replaces_the_players(tmp_path):
+    async def go():
+        covers = FakeCovers({"Paper Lanterns": _png(BLUE)}, hold=True)
+        engine, sent = make_covers(tmp_path, covers)
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 1)  # looking it up (slowly)
+        engine.reader.art = _png(RED)
+        engine._next_art_check_ms = 0
+        await engine.poll_media()
+        await until(lambda: engine.track.art_url == _art_of(RED))
+        covers.calls[0].release.set()  # the lookup would end after the real cover came
+        await asyncio.sleep(0.1)
+        assert engine.track.art_url == _art_of(RED)
+        assert _art_of(BLUE) not in [t["art_url"] for t in _tracks(sent, "Paper Lanterns")]
+    run(go())
+
+
+def test_a_slow_lookup_never_gives_one_songs_cover_to_the_next(tmp_path):
+    async def go():
+        covers = FakeCovers({"First Song": _png(BLUE), "Second Song": _png(GREEN)}, hold=True)
+        engine, sent = make_covers(tmp_path, covers, NoArtReader("First Song"))
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 1)
+        engine.reader.skip("Second Song")  # a quick skip while the first lookup runs
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 2)
+        covers.calls[0].release.set()  # the first song's answer would arrive late
+        await asyncio.sleep(0.1)
+        assert engine.track.title == "Second Song" and engine.track.art_url is None
+        covers.calls[1].release.set()
+        await until(lambda: engine.track.art_url == _art_of(GREEN))
+        await settle()
+        assert {t["art_url"] for t in _tracks(sent, "Second Song")} <= {None, _art_of(GREEN)}
+        assert all(t["art_url"] is None for t in _tracks(sent, "First Song"))
+    run(go())
+
+
+def test_a_failed_lookup_is_tried_again_and_recovers(tmp_path):
+    async def go():
+        covers = FakeCovers({})  # offline / no match at first
+        engine, _ = make_covers(tmp_path, covers)
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 1)
+        await settle()
+        assert engine.track.art_url is None
+        covers.covers["Paper Lanterns"] = _png(BLUE)  # back online
+        engine._next_art_check_ms = 0
+        await engine.poll_media()  # the next art check asks again
+        await until(lambda: engine.track.art_url == _art_of(BLUE))
+        assert len(covers.calls) == 2
+    run(go())
+
+
+def test_the_lookup_waits_for_a_late_thumbnail_by_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine_mod, "ART_FALLBACK_WAIT_MS", 60_000)
+
+    async def go():
+        covers = FakeCovers({"Paper Lanterns": _png(BLUE)})
+        engine, _ = make_covers(tmp_path, covers, NoArtReader(wait_ms=None))  # no attribute: Windows
+        await engine.poll_media()
+        await settle()
+        assert covers.calls == []  # not yet: the thumbnail may still come
+        engine._track_started_ms -= 60_000
+        engine._next_art_check_ms = 0
+        await engine.poll_media()
+        await until(lambda: engine.track.art_url == _art_of(BLUE))
+    run(go())
+
+
+def test_a_reused_cover_file_is_marked_recently_used(tmp_path):
+    import os
+
+    async def go():
+        engine, _ = make_covers(tmp_path, FakeCovers())
+        engine.reader.art = _png(RED)
+        name = _art_of(RED)[len("/art/"):]
+        engine._store_art(_png(RED), name[:-len(".jpg")])
+        path = engine.art_dir / name
+        os.utime(path, (1_000_000, 1_000_000))  # an old file: first in line for pruning
+        await engine.poll_media()
+        await until(lambda: engine.track.art_url == _art_of(RED))
+        assert path.stat().st_mtime > 1_000_000 + 86_400
+    run(go())
