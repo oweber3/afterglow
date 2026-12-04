@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from ..config import Config
-from ..protocol import LIGHTS_ACTIONS, lights_msg
+from ..protocol import GOVEE_ACTIONS, LIGHTS_ACTIONS, lights_msg
 from .discovery import lan_host
+from .govee import GoveeLights, Transport
 from .hue import HueConnector, load_pairing
 from .model import Bridge, Connector, ConnectorError, Inventory, Pairing, Playback
 from .sync import Journal, RateLimit, fades, selected_lamps
@@ -27,12 +28,14 @@ Publish = Callable[[dict[str, Any]], Awaitable[None]]
 
 class LightsController:
     def __init__(self, config: Config, cache_dir: Path, publish: Publish,
-                 connector: Connector | None = None):
+                 connector: Connector | None = None, govee_transport: Transport | None = None):
         self.config = config
         self.cache_dir = cache_dir
         self.publish = publish
         self.connector = connector or HueConnector()
         self.pairing = load_pairing(config.data.get("hue"))
+        # Govee runs its own loop beside the Hue one and shares the settings.
+        self.govee = GoveeLights(config, cache_dir, self._republish, govee_transport)
         self.bridges: dict[str, Bridge] = {}
         self.inventory: Inventory | None = None
         self.playback: Playback | None = None
@@ -54,7 +57,8 @@ class LightsController:
         state = ("connecting" if self.pairing else "not_paired") if self._enabled else "off"
         self._message = lights_msg(state,
                                    provider=self.connector.provider,
-                                   bridge=self.pairing.bridge.public() if self.pairing else None)
+                                   bridge=self.pairing.bridge.public() if self.pairing else None,
+                                   govee=self.govee.public())
 
     @property
     def message(self) -> dict[str, Any]:
@@ -65,16 +69,21 @@ class LightsController:
         self._wake = asyncio.Event()
         self._interrupt_action = asyncio.Event()
         self._task = asyncio.create_task(self._run(), name="afterglow-lights")
+        self.govee.start()
 
     async def stop(self) -> None:
         self._closing = True
         self._wake.set()
         self._interrupt_action.set()
-        if self._task is not None:
-            await self._task
-            self._task = None
+        try:
+            if self._task is not None:
+                await self._task
+                self._task = None
+        finally:
+            await self.govee.stop()
 
     def set_playback(self, playback: Playback | None) -> None:
+        self.govee.set_playback(playback)
         if playback != self.playback:
             self.playback = playback
             self._wake.set()
@@ -87,9 +96,13 @@ class LightsController:
                 self._preview = False
         self._enabled = enabled
         self._wake.set()
+        self.govee.wake()
 
     def request(self, message: dict[str, Any]) -> None:
         action = message.get("action")
+        if action in GOVEE_ACTIONS:
+            self.govee.request(action)
+            return
         if action == "identify" and self.message["state"] != "connected":
             return
         if action in LIGHTS_ACTIONS:
@@ -112,11 +125,15 @@ class LightsController:
             bridge=self._public(self.pairing.bridge.public()) if self.pairing else None,
             bridges=[self._public(b.public(discovered=True)) for b in self.bridges.values()],
             targets=[self._public(t.public()) for t in self.inventory.targets] if self.inventory else [],
-            error=error,
+            error=error, govee=self.govee.public(),
         )
         if self._message != message:
             self._message = message
             await self.publish(message)
+
+    async def _republish(self) -> None:
+        """Govee changed: send the same Hue state with the new Govee part."""
+        await self._publish(self._message["state"], self._message["error"])
 
     def _open_journal(self, pairing: Pairing) -> Journal:
         path = self.cache_dir / f"hue-snapshot-{pairing.bridge.id}.json"
