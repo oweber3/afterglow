@@ -798,13 +798,18 @@ class Engine:
                 self._start_motion()
             return
         self._cancel_motion()
+        resend = False
         if self._cover_task is not None:
             # It may be asking the catalog through motion artwork's token: stop
             # it; the next art check looks the cover up without the catalog.
+            # If it had already set the cover and was only sending it, send again.
             self._cover_task.cancel()
             self._cover_task = None
+            resend = self._art_source == "online" and self._track_announced
         if self.track is not None and self.track.motion:
             self.track.motion = None
+            resend = True
+        if self.track is not None and resend:
             task = asyncio.get_running_loop().create_task(self._broadcast(P.track_msg(self.track), None))
             self._bg_tasks.add(task)
             task.add_done_callback(self._bg_tasks.discard)

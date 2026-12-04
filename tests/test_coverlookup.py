@@ -284,35 +284,45 @@ def test_catalog_artwork_must_be_an_apple_image_url():
     assert all(r.url.host != "evil.example" for r in api.requests)
 
 
+def rank_of(song, album="Night Garden", dur=215_000, title="Paper Lanterns"):
+    return C.catalog_rank(song, title, "The Made-Up Band", album, dur)
+
+
 def test_the_catalog_needs_the_same_title_not_a_near_one():
     # "Home Again" contains "Home": the lyrics scoring calls that close; the catalog path does not
     home_again = cat_song(name="Home Again", artist="The Made-Up Band", album="Night Garden")
     api = FakeApi(results=[])
     assert find(cat_finder(api, FakeCatalog([home_again])), title="Home") is None
     assert len(api.requests) == 1
-    assert C.catalog_rank(home_again, "Home", "The Made-Up Band", "Night Garden", 215_000) == 0
-    assert C.catalog_rank(cat_song(name="Home"), "Home", "The Made-Up Band", "Night Garden", 215_000) == 3
+    assert rank_of(home_again, title="Home") == 0
+    assert rank_of(cat_song(name="Home"), title="Home") > 0
     # only noise apart: case, punctuation, "(feat. X)", "- Remastered", "[Explicit]"
     for same in ("paper lanterns", "Paper Lanterns (feat. Someone Else)", "Paper Lanterns - Remastered 2011",
                  "Paper Lanterns [Explicit]", "Paper-Lanterns!"):
-        assert C.catalog_rank(cat_song(name=same), "Paper Lanterns", "The Made-Up Band",
-                              "Night Garden", 215_000) == 3, same
-    for other in ("Paper Lanterns Reprise", "Paper Lanterns (Live)", "Paper", "Lanterns"):
-        assert C.catalog_rank(cat_song(name=other), "Paper Lanterns", "The Made-Up Band",
-                              "Night Garden", 215_000) == 0, other
+        assert rank_of(cat_song(name=same)) > 0, same
+    for other in ("Paper Lanterns Reprise", "Paper Lanterns (Live)", "Paper", "Lanterns",
+                  "Paper Lanterns (Stereo Live)", "Paper Lanterns - Acoustic Remastered",
+                  "Paper Lanterns [Demo] [Explicit]"):
+        assert rank_of(cat_song(name=other)) == 0, other
+    # the same version words on both sides: the same song
+    assert rank_of(cat_song(name="Paper Lanterns (Live)"), title="Paper Lanterns (Live)") > 0
 
 
 def test_the_catalog_needs_the_same_artist():
-    rank = lambda a: C.catalog_rank(cat_song(artist=a), "Paper Lanterns", "The Made-Up Band",
-                                    "Night Garden", 215_000)
-    assert rank("the made-up band") == 3
-    assert rank("The Made-Up Band & A Friend") == 3  # more names, word for word
+    rank = lambda a: rank_of(cat_song(artist=a))
+    assert rank("the made-up band") > 0
+    assert rank("The Made-Up Band feat. A Friend") > 0  # a guest
+    assert rank("The Made-Up Band with Friends") > 0
+    assert rank("The Made-Up Band x Someone") > 0
+    assert rank("The Made-Up Band & A Friend") == 0  # "&" may be one name: not split
     assert rank("The Made-Up Bandits") == 0
     assert rank("Made-Up") == 0
-    assert rank("The Made-Up Band, Another Name feat. Someone") == 3
-    assert rank("Someone & The Made-Up Band") == 0  # another lead artist
-    assert not C._same_artist("Sandy Waxwing", "S")  # "and", "x" inside a word don't split it
-    assert C._same_artist("Sandy Waxwing", "Sandy Waxwing with Friends")
+    assert rank("Someone feat. The Made-Up Band") == 0  # another lead artist
+    assert not C._same_artist("Earth", "Earth, Wind & Fire")
+    assert not C._same_artist("Earth, Wind & Fire", "Earth")
+    assert C._same_artist("Earth, Wind & Fire feat. A Guest", "Earth, Wind & Fire")
+    assert not C._same_artist("Sandy Waxwing", "S")
+    assert not C._same_artist("Max Wax", "Max")  # "x" inside a word doesn't split
 
 
 def test_the_catalog_prefers_the_players_album():
@@ -322,15 +332,48 @@ def test_the_catalog_prefers_the_players_album():
     assert find(cat_finder(api, FakeCatalog([other, same]))) == IMAGE
     assert str(api.requests[-1].url) == CAT600  # the same album's, though listed second
     # another album only with both lengths known and equal
-    assert C.catalog_rank(other, "Paper Lanterns", "The Made-Up Band", "Night Garden", 215_000) == 1
-    assert C.catalog_rank({**other, "duration_ms": None}, "Paper Lanterns", "The Made-Up Band",
-                          "Night Garden", 215_000) == 0
-    assert C.catalog_rank(other, "Paper Lanterns", "The Made-Up Band", "Night Garden", None) == 0
+    assert 0 < rank_of(other) < rank_of(same)
+    assert rank_of({**other, "duration_ms": None}) == 0
+    assert rank_of(other, dur=None) == 0
     # albums that differ only by edition words count as the same
-    assert C.catalog_rank(cat_song(album="Night Garden (Deluxe Edition)", dur=None),
-                          "Paper Lanterns", "The Made-Up Band", "Night Garden", 215_000) == 3
+    assert rank_of(cat_song(album="Night Garden (Deluxe Edition)", dur=None)) > 0
     # no album from the player: title, artist and length decide
-    assert C.catalog_rank(other, "Paper Lanterns", "The Made-Up Band", "", 215_000) == 2
+    assert rank_of(other, album="") > 0
+
+
+def test_the_exact_album_with_its_length_beats_a_similar_album_without_one():
+    live = cat_song(album="Night Garden Live", dur=None, artwork=TEMPLATE.replace("cat/alog", "live"))
+    exact = cat_song()
+    assert rank_of(exact) > rank_of(live) > 0
+    assert rank_of(exact) > rank_of(cat_song(dur=None)) > rank_of(live)
+    api = FakeApi(results=[])
+    assert find(cat_finder(api, FakeCatalog([live, exact]))) == IMAGE
+    assert str(api.requests[-1].url) == CAT600
+
+
+def test_no_album_and_no_length_is_rejected_when_the_player_gives_an_album():
+    bare = cat_song(album="", dur=None)
+    assert rank_of(bare) == 0
+    assert rank_of(cat_song(album="")) > 0  # with a matching length: kept
+    assert rank_of(bare, album="") > 0  # the player gives no album either
+
+
+def test_a_template_with_a_port_is_refused_and_the_next_source_is_tried():
+    assert C.catalog_art_url("https://is1-ssl.mzstatic.com:bad/a/{w}x{h}bb.jpg") is None
+    assert C.catalog_art_url("https://is1-ssl.mzstatic.com:8443/a/{w}x{h}bb.jpg") is None
+    assert not C.image_host_ok("https://is1-ssl.mzstatic.com:443/a.jpg")
+    assert not C.search_host_ok("https://itunes.apple.com:444/search")
+    # an image that fails to download: the album lookup, then the next song
+    api = FakeApi(results=[])
+    api.routes[CAT600] = httpx.Response(500)
+    api.routes[C.LOOKUP_URL] = httpx.Response(200, json={"results": [{"artworkUrl100": ART100}]})
+    assert find(cat_finder(api, FakeCatalog([cat_song()]))) == IMAGE
+    assert str(api.requests[-1].url) == ART600
+    api = FakeApi(results=[])
+    second = TEMPLATE.replace("cat/alog", "second")
+    api.routes[CAT600] = httpx.Response(500)
+    assert find(cat_finder(api, FakeCatalog([cat_song(album_id=None), cat_song(artwork=second)]))) == IMAGE
+    assert str(api.requests[-1].url) == second.replace("{w}x{h}", "600x600")
 
 
 def test_a_malformed_artwork_template_falls_through():
