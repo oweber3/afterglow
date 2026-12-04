@@ -23,3 +23,84 @@ export function nextHeader(current) {
   const i = CLICK_CYCLE.indexOf(current);
   return CLICK_CYCLE[(i + 1) % CLICK_CYCLE.length];
 }
+
+// ---- look options ---------------------------------------------------------------
+// Each option: its setting key, the URL parameter that overrides it (for testing), a label and
+// one line of help for the settings window, and its values (the first listed is not
+// necessarily the default: see `default`). Read with readOptions(settings, params).
+const choice = (key, param, label, help, values, def) =>
+  ({ key, param, label, help, kind: "choice", values: values.map(([value, text]) => ({ value, label: text })), default: def });
+const toggle = (key, param, label, help, def) => ({ key, param, label, help, kind: "toggle", default: def });
+
+export const OPTIONS = Object.freeze([
+  choice("bubbles_card_style", "card", "Song card", "How the song looks at the top of the chat",
+    [["row", "Side by side"], ["stack", "Contact"], ["compact", "Compact"]], "row"),
+  toggle("bubbles_card_album", "album", "Album name", "Show the album under the artist in the song card", false),
+  choice("bubbles_theme", "theme", "Bubble colour", "The colour of the sung side's bubbles",
+    [["classic", "Blue"], ["album", "Album colour"], ["gradient", "Album gradient"], ["green", "Green"], ["mono", "Grey"]], "classic"),
+  choice("bubbles_shape", "shape", "Bubble shape", "How round the bubbles are",
+    [["round", "Round"], ["pill", "Pill"], ["square", "Square"]], "round"),
+  choice("bubbles_tail", "tail", "Tails", "The little tail at the bottom corner of each bubble",
+    [["corner", "Corner"], ["curl", "Curl"], ["none", "None"]], "corner"),
+  choice("bubbles_history", "history", "Earlier lines", "How many earlier lines stay in the chat",
+    [["few", "Few"], ["normal", "Some"], ["many", "Many"]], "normal"),
+  choice("bubbles_column", "column", "Chat width", "How wide the chat is on the screen",
+    [["narrow", "Narrow"], ["normal", "Normal"], ["wide", "Wide"]], "normal"),
+  choice("bubbles_bounce", "bounce", "Bounce", "How much the words and bubbles bounce as they're sung",
+    [["calm", "Calm"], ["normal", "Normal"], ["lively", "Lively"]], "normal"),
+  toggle("bubbles_ripples", "ripples", "Ripples", "Rings that ripple off a bubble on strong beats", true),
+  toggle("bubbles_typing", "typing", "Typing dots", "Dots before a line arrives, in the intro and in gaps", true),
+]);
+
+const TRUE = new Set(["1", "on", "true", "yes"]), FALSE = new Set(["0", "off", "false", "no"]);
+function readOne(o, fromUrl, fromSettings) {
+  if (o.kind === "toggle") {
+    const u = fromUrl == null ? "" : String(fromUrl).toLowerCase();
+    if (TRUE.has(u)) return true;
+    if (FALSE.has(u)) return false;
+    return typeof fromSettings === "boolean" ? fromSettings : o.default;
+  }
+  const ok = (v) => o.values.some((x) => x.value === v);
+  if (ok(fromUrl)) return fromUrl;
+  if (ok(fromSettings)) return fromSettings;
+  return o.default;
+}
+
+// { [param]: value } for every option: URL parameter, then the setting, then the default.
+// `params` is a URLSearchParams (or anything with get()), `settings` the feed's settings.
+export function readOptions(settings, params) {
+  const s = settings || {};
+  const out = {};
+  for (const o of OPTIONS) out[o.param] = readOne(o, params && params.get ? params.get(o.param) : null, s[o.key]);
+  return out;
+}
+
+// Bubbles on screen, newest included, for the "Earlier lines" option.
+export function visibleCount(history, portrait) {
+  const n = { few: [3, 4], normal: [4, 7], many: [6, 10] }[history] || [4, 7];
+  return portrait ? n[1] : n[0];
+}
+// Multiplier of the word hop and bubble bump for the "Bounce" option.
+export function bounceScale(bounce) {
+  return bounce === "calm" ? 0.45 : bounce === "lively" ? 1.6 : 1;
+}
+
+// Text colour on a bubble of colour `hex` (or the mean of a gradient's colours): white unless
+// the bubble is too light for it, then near-black. Pure.
+export function inkFor(hexes) {
+  const list = (Array.isArray(hexes) ? hexes : [hexes]).filter((h) => /^#[0-9a-f]{6}$/i.test(h || ""));
+  if (!list.length) return "#ffffff";
+  const lum = (h) => {
+    const n = parseInt(h.slice(1), 16);
+    const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+      const x = v / 255;
+      return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const L = list.reduce((a, h) => a + lum(h), 0) / list.length;
+  // white, as on the classic blue bubble, while it keeps large-text contrast (3:1); else
+  // whichever of white and #111 reads better
+  const cw = 1.05 / (L + 0.05), cb = (L + 0.05) / (0.0056 + 0.05);
+  return cw >= 3 || cw >= cb ? "#ffffff" : "#111111";
+}

@@ -13,6 +13,10 @@ import { canvasBlurWorks, glowBaker } from "./glowbake.js";
 import { createSeekDrag } from "./seekdrag.js";
 import { hasLyricText } from "../../shared/timing.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
+import { createBackdrop } from "../../shared/backdrop.js";
+import { backgroundMode, BACKGROUNDS } from "../../shared/prefs.js";
+import { readOptions, lookOf, themePalette, cornerRadiusPx } from "./options.js";
+import { setAlbumText, isCardLayout } from "./card.js";
 
 autoHideCursor({ idleMs: 3000 });
 
@@ -31,11 +35,14 @@ const rootStyle = document.documentElement.style;
 const body = document.body;
 const qs = new URLSearchParams(location.search);
 const lyricsParam = qs.get("lyrics") === "1";
+// the view's own look options (options.js): settings album_*, overridden by URL parameters
+let opts = readOptions({}, qs);
+let optsKey = "";
 
 const ag = createClient();
 const els = {
   artA: $("artA"), artB: $("artB"), artPh: $("artPh"),
-  title: $("title"), artist: $("artist"), info: $("info"), fill: $("fill"),
+  title: $("title"), artist: $("artist"), album: $("album"), info: $("info"), fill: $("fill"),
   elapsed: $("elapsed"), total: $("total"), lyr: $("lyr"), scroll: $("lyrScroll"), note: $("lyrNote"),
   progress: $("progress"), barHit: $("barHit"), bar: $("bar"), thumb: $("thumb"), tip: $("tip"),
 };
@@ -71,8 +78,9 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode etc. */ } },
 };
 
+// the album's colours, or the fixed theme chosen in album_colors
 function applyColors(t) {
-  const p = palOf(t);
+  const p = themePalette(opts.colors) || palOf(t);
   const key = p.join();
   if (key === shownPal) return;
   shownPal = key;
@@ -103,9 +111,13 @@ function fillTitle(titleEl, artistEl, t) {
     artistEl.appendChild(f);
   }
 }
-function setBigText(t) { fillTitle($("bigTitle"), $("bigArtist"), t); }
+function setBigText(t) {
+  fillTitle($("bigTitle"), $("bigArtist"), t);
+  setAlbumText($("bigAlbum"), t, opts.album);
+}
 function setText(t) {
   fillTitle(els.title, els.artist, t);
+  setAlbumText(els.album, t, opts.album);
   setBigText(t);
 }
 
@@ -176,7 +188,7 @@ function renderControls() {
     btn.hidden = !ok;
     if (ok) shown++;
   }
-  row.hidden = !c || !shown || !ag.track;
+  row.hidden = !c || !shown || !ag.track || !opts.controls;
   if (c) {
     const playing = !!(p && p.playing);
     const use = ctl.play_pause.querySelector("use");
@@ -269,13 +281,19 @@ const monitorKey = () => {
   return `${s.availLeft ?? 0},${s.availTop ?? 0},${s.width}x${s.height}`;
 };
 const LYR_KEY = "afterglow.album.lyrics." + monitorKey();
-let lyricsOpen = lyricsParam || store.get(LYR_KEY) === "1";
+let lyricsOpen = lyricsParam || store.get(LYR_KEY) === "1";   // the Lyrics pill (cover layout)
+// the card layout always shows the lyrics (its pill is hidden)
+const lyricsShown = () => lyricsOpen || isCardLayout(opts);
+let lyrShownWas = null;
 function applyLyricsOpen() {
-  body.classList.toggle("lyr-open", lyricsOpen);
+  const shown = lyricsShown();
+  body.classList.toggle("lyr-open", shown);
   const pill = $("lyrPill");
   pill.classList.toggle("on", lyricsOpen);
   pill.setAttribute("aria-pressed", String(lyricsOpen));
   pill.title = lyricsOpen ? "Hide lyrics" : "Show lyrics";
+  if (shown === lyrShownWas) return;
+  lyrShownWas = shown;
   lyrKey = "";
   updateLyrics(true);
 }
@@ -294,7 +312,7 @@ let lines = [], lineEls = [], lineTop = [], lineH = [], curIdx = -2, boxH = 0, s
 function setMode(m) { lyrMode = m; els.lyr.dataset.mode = m; }
 
 function updateLyrics(force) {
-  if (!lyricsOpen) return;
+  if (!lyricsShown()) return;
   const l = ag.lyrics;
   const t = ag.track;
   const ok = !!(l && t && l.track_id === t.id);
@@ -371,7 +389,7 @@ function lineAt(pos) {
 function lyricsFrame(pos, dt) {
   // the panel is laid out whenever it is open (body.lyr-open); sizes are measured
   // only when its content or size changes, not every frame
-  if (!lyricsOpen) return;
+  if (!lyricsShown()) return;
   if (lyrMode === "plain") {
     if (needMeasure) measureLines();
     const box = boxH, h = plainH;
@@ -547,9 +565,11 @@ let ctlHolder = null;
 function moveControls(intoExpanded) {
   const prog = els.progress, row = $("controls");
   if (intoExpanded && !ctlHolder) {
-    // from the line above (the artist) to the pill row's margin: measured on the
-    // neighbours, because #progress's margin collapses with #barHit's negative one
-    const above = prog.previousElementSibling;
+    // from the line above (the album or the artist: the nearest one that is laid out)
+    // to the pill row's margin: measured on the neighbours, because #progress's margin
+    // collapses with #barHit's negative one
+    let above = prog.previousElementSibling;
+    while (above.previousElementSibling && !above.offsetParent) above = above.previousElementSibling;
     const top = above.offsetTop + above.offsetHeight;
     const pr = $("pillRow");
     const bottom = pr.offsetTop - parseFloat(getComputedStyle(pr).marginTop || "0");
@@ -663,7 +683,7 @@ function expandFrame(dt) {
   const W = innerWidth, H = innerHeight;
   const look = expandLook({
     p: expP, m: modeP, W, H, cover: coverRect, still: gStill, vid: mv && gVid ? gVid : null,
-    radius: 0.03 * Math.min(W, H), dim: body.classList.contains("paused") ? 0.55 : 1, reduced,
+    radius: cornerRadiusPx(opts.corners, coverRect.w, Math.min(W, H)), dim: body.classList.contains("paused") ? 0.55 : 1, reduced,
   });
   if (look.controlsInside !== !!ctlHolder) moveControls(look.controlsInside);
   if (body.classList.contains("cover-out") !== look.hideSlot) body.classList.toggle("cover-out", look.hideSlot);
@@ -927,6 +947,35 @@ function renderToolbar() {
   setToggle($("tAll"), all, all ? "All monitors: on (click to turn all off)" : "All monitors: off (click to turn all on)");
 }
 
+// ---- look options (options.js, card.js) ----
+// Read at start and on every settings message; applied live through data-* attributes on
+// <body> (album.css, card.css), CSS variables and a few cached values. Nothing reloads.
+function applyOptions() {
+  const next = readOptions(ag.settings, qs);
+  const key = JSON.stringify(next);
+  if (key === optsKey) return;
+  const first = optsKey === "";
+  optsKey = key;
+  const prev = opts;
+  opts = next;
+  const look = lookOf(opts);
+  for (const [k, v] of Object.entries(look.data)) if (body.dataset[k] !== v) body.dataset[k] = v;
+  for (const [k, v] of Object.entries(look.vars)) rootStyle.setProperty(k, v);
+  if (opts.glow === "off") { setStyle(glowsEl, "opacity", "0"); setStyle(glowsEl, "transform", ""); }
+  if (first) return;   // the start-up code below does the rest
+  if (prev.colors !== opts.colors) { applyColors(ag.track || {}); syncBackLayer(); }
+  if (ag.track && prev.album !== opts.album) {
+    setAlbumText(els.album, ag.track, opts.album);
+    setAlbumText($("bigAlbum"), ag.track, opts.album);
+  }
+  renderControls();
+  applyLyricsOpen();
+  measureBar();
+  needMeasure = true;
+  // the cover may have moved or changed size under an open expanded view
+  if (overlayOn) layoutExpanded();
+}
+
 // ---- motion (wall-clock only; no lyric-driven animation in this view) ----
 const still = qs.get("still") === "1";
 const mq = matchMedia("(prefers-reduced-motion: reduce)");
@@ -938,7 +987,7 @@ function syncReduced() {
   reduced = r;
   body.classList.toggle("reduced", r);
 }
-ag.on("settings", () => { syncReduced(); renderToolbar(); syncMotion(); });
+ag.on("settings", () => { syncReduced(); applyOptions(); renderToolbar(); syncMotion(); });
 mq.addEventListener && mq.addEventListener("change", () => { syncReduced(); syncMotion(); });
 syncReduced();
 
@@ -960,7 +1009,8 @@ function motionFrame(now, dt) {
   if (!still && !reduced) sc = 0.92 + 0.08 * spring(now - springStart);
   setStyle(coverEl, "transform", sc === 1 ? "" : `scale(${sc.toFixed(4)})`);
 
-  // breathing glow
+  // breathing glow (album_glow "off": not drawn at all)
+  if (opts.glow === "off") return;
   let s, p = 0;
   if (still) s = STILL_PHASE;
   else {
@@ -1043,6 +1093,7 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("keyup", (e) => { if (e.key === " " || e.code === "Space") e.preventDefault(); });
 
+applyOptions();
 applyColors({});
 applyLyricsOpen();
 renderToolbar();
@@ -1051,5 +1102,17 @@ measureBar();
 requestAnimationFrame(frame);
 
 // ---- background behind the view (settings.album_background: black, art or color) ----
-import { mountBackdrop } from "../../shared/backdrop.js";
-mountBackdrop(ag, "album", { reduced: reducedNow });
+// Like mountBackdrop (shared/backdrop.js), but the album colours follow album_colors: with a
+// fixed colour theme the soft colour fields use the theme too.
+const bdStill = qs.has("still") && qs.get("still") !== "0";
+const bdUrlMode = BACKGROUNDS.includes(qs.get("bg")) ? qs.get("bg") : null;
+const backLayer = createBackdrop({ still: bdStill });
+function syncBackLayer() {
+  const t = ag.track, theme = themePalette(opts.colors);
+  const track = t && theme ? { ...t, color: theme[0], palette: theme } : t;
+  backLayer.update({ mode: bdUrlMode || backgroundMode(ag.settings, "album"), track, reduced: reducedNow() });
+}
+ag.on("settings", syncBackLayer);
+ag.on("track", syncBackLayer);
+mq.addEventListener && mq.addEventListener("change", syncBackLayer);
+syncBackLayer();
