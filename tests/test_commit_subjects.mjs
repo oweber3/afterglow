@@ -47,6 +47,13 @@ test("anything else is refused, with the reason", () => {
   assert.match(subjectProblem("hello"), /type: what changed/);
 });
 
+// Commits that already landed with a subject the release can't read. History is never
+// rewritten (no force pushes), so the way out is to list the commit here: add the first
+// 7+ characters of its hash, with a note. semantic-release simply ignores such commits.
+const EXEMPT = [
+  // "abc1234", // "Update README.md" (made in the GitHub web editor)
+];
+
 function git(args) {
   return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
@@ -65,12 +72,12 @@ test("every commit since the last release follows the standard", (t) => {
     return;
   }
   const last = tags[tags.length - 1];
-  const out = git(["log", "--no-merges", "--format=%h %s", `${last}..HEAD`]);
+  const out = git(["log", "--no-merges", "--format=%H %s", `${last}..HEAD`]);
   const bad = [];
   for (const line of out.split(/\r?\n/).filter(Boolean)) {
     const [hash, ...rest] = line.split(" ");
     const why = subjectProblem(rest.join(" "));
     if (why) bad.push(`${hash} "${rest.join(" ")}": ${why}`);
   }
-  assert.deepEqual(bad, [], `commit subjects since ${last} that the release can't read (reword them; docs/VERSIONING.md):\n${bad.join("\n")}`);
+  assert.deepEqual(bad, [], `commit subjects since ${last} that the release can't read (future commits: use a release type; one already on develop: add its hash to EXEMPT in this file; docs/VERSIONING.md):\n${bad.join("\n")}`);
 });
