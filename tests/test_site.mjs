@@ -123,10 +123,36 @@ test("images have a size set, so nothing shifts as they load", () => {
   }
 });
 
+const pickerViews = [...index.matchAll(/role="tab"[^>]*data-view="([\w-]+)"/g)].map((m) => m[1]);
+
 test("every view in the picker has its stills and clip", () => {
-  const views = [...index.matchAll(/role="tab"[^>]*data-view="([\w-]+)"/g)].map((m) => m[1]);
-  assert.equal(views.length, 8);
-  for (const v of views) {
+  assert.ok(pickerViews.length >= 9, `${pickerViews.length} views`);
+  for (const v of ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "album"]) assert.ok(pickerViews.includes(v), v);
+  assert.equal(new Set(pickerViews).size, pickerViews.length, "no view twice");
+  for (const v of pickerViews) {
     for (const f of [`img/views/${v}.webp`, `img/views/${v}-800.webp`, `video/views/${v}.mp4`]) assert.ok(existsSync(join(root, f)), f);
   }
+});
+
+test("every picker tab describes its view and has alt text for its still", () => {
+  const tabs = [...index.matchAll(/<button role="tab"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(tabs.length, pickerViews.length);
+  for (const t of tabs) {
+    assert.match(t, /\sdata-what="[^"]{10,}"/, t);
+    assert.match(t, /\sdata-alt="[^"]{10,}"/, t);
+    assert.match(t, /\sdata-color="#[0-9a-f]{6}"/i, t);
+  }
+});
+
+test("the views heading counts the views in the picker", () => {
+  const words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+  const m = /<h2 id="views-title">(\w+) ways to see a song\.<\/h2>/.exec(index);
+  assert.ok(m, "views heading");
+  assert.equal(m[1].toLowerCase(), words[pickerViews.length]);
+});
+
+test("the keyboard shortcut list has the floating lyrics keys", () => {
+  const keys = /<dl class="keys">([\s\S]*?)<\/dl>/.exec(index);
+  assert.ok(keys, "shortcut list");
+  for (const k of ["F", "A", "L", "T", "S", "Q"]) assert.match(keys[1], new RegExp(`<kbd>Alt</kbd> <kbd>${k}</kbd>`), k);
 });
