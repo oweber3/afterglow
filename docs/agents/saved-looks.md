@@ -2,7 +2,7 @@
 
 Branch: `feat/saved-looks`. Port 8927.
 
-Owns: afterglow/config.py, mock/feed.py, README.md, tests/test_config.py, tests/test_mock.py, electron/settings/renderer/ and its tests, web/shared/quickpanel.js (only to add a Looks row), and tests for those. Nothing else.
+Owns: afterglow/config.py, afterglow/protocol.py, tests/test_core.py, tests/test_engine.py, mock/feed.py, README.md, tests/test_config.py, tests/test_mock.py, electron/settings/renderer/ and its tests, web/shared/quickpanel.js (only to add a Looks row), and tests for those. Nothing else. (A new setting key also has to be added to `settings_msg` in afterglow/protocol.py, since the engine passes every config key to it, and to the pinned settings dicts in tests/test_core.py and tests/test_engine.py; those files are yours for that.)
 
 Read first: docs/agents/custom-common.md, README.md (`settings`, `set_settings`, per-monitor `look`), afterglow/config.py, electron/settings/renderer/, web/shared/quickpanel.js.
 

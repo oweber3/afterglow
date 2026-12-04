@@ -2,7 +2,7 @@
 
 Branch: `feat/lyric-style`. Port 8923.
 
-Owns: afterglow/config.py, mock/feed.py, README.md, tests/test_config.py, tests/test_mock.py, web/shared/prefs.js, web/shared/fonts.js, web/shared/fonts.css, tests/test_prefs.mjs, tests/test_fonts.mjs, the lyric views (web/views/kinetic, bubbles, constellation, ribbon, neon, cascade; only the lyric font and layout code), electron/settings/renderer/ and electron's settings tests. Nothing else.
+Owns: afterglow/config.py, afterglow/protocol.py, tests/test_core.py, tests/test_engine.py, mock/feed.py, README.md, tests/test_config.py, tests/test_mock.py, web/shared/prefs.js, web/shared/fonts.js, web/shared/fonts.css, tests/test_prefs.mjs, tests/test_fonts.mjs, the lyric views (web/views/kinetic, bubbles, constellation, ribbon, neon, cascade; only the lyric font and layout code), electron/settings/renderer/ and electron's settings tests. Nothing else. (A new setting key also has to be added to `settings_msg` in afterglow/protocol.py, since the engine passes every config key to it, and to the pinned settings dicts in tests/test_core.py and tests/test_engine.py; those files are yours for that.)
 
 Read first: docs/agents/custom-common.md (your keys: `lyrics_font`, `lyrics_align`), docs/agents/overnight-common.md, docs/agents/views-common.md, web/shared/fonts.js and fonts.css (the bundled font styles Bubbles already offers for its clock and song header), README.md, each view's code.
 
