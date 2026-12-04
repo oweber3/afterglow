@@ -28,7 +28,8 @@ test("quickOptions: the view's own group, then the shared lyric group", () => {
   const g = quickOptions("bubbles", ["background", "bubbles_header", "nope"], ["lyrics_text_scale", "accent_color", "glow_enabled"]);
   assert.equal(g.length, 2);
   assert.deepEqual(g[0].options.map((o) => o.key), ["bubbles_background", "bubbles_header"]);
-  assert.equal(g[1].title, "Lyrics — all screens");
+  assert.equal(g[0].title, "");
+  assert.equal(g[1].title, "Lyrics on all screens");
   assert.deepEqual(g[1].options.map((o) => o.key), ["lyrics_text_scale", "accent_color"]);
   assert.equal(quickOptions("album", ["background", "motion_artwork"]).length, 1);
 });
