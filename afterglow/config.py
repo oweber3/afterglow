@@ -78,6 +78,9 @@ DEFAULTS: dict[str, Any] = {
     "bubbles_header": "song",
     "bubbles_background": "black",
     "bubbles_place_card": True,
+    # With the place card on: also journey and mood maps for lines about leaving, towns,
+    # roads, the sea and home (false: only lines naming a real place get a card).
+    "bubbles_map_moments": True,
     # Look options used by the views: lyric text size (a factor) and the accent
     # colour ("album" follows the album, or a fixed "#rrggbb").
     "lyrics_text_scale": 1.0,
@@ -118,11 +121,12 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_sty
                  "bubbles_clock_font", "bubbles_song_font") + (
                  "kinetic_background", "constellation_background", "ribbon_background",
                  "neon_background", "cascade_background", "album_background") + (
-                 "lyrics_font", "lyrics_align", "lens_background")
+                 "lyrics_font", "lyrics_align", "lens_background") + (
+                 "bubbles_map_moments",)
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
-              "bubbles_place_card")
+              "bubbles_place_card", "bubbles_map_moments")
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Font styles for bubbles_clock_font / bubbles_song_font: "system" is the OS font (SF Pro on a Mac, Segoe
 # on Windows); the others are fonts bundled with the views (web/shared/fonts).
@@ -245,8 +249,9 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
                 *VIEW_BACKGROUND_KEYS, "lyrics_font", "lyrics_align"):  # anything else: the default
         if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
             out[key] = DEFAULTS[key]
-    if not isinstance(out["bubbles_place_card"], bool):
-        out["bubbles_place_card"] = DEFAULTS["bubbles_place_card"]
+    for key in ("bubbles_place_card", "bubbles_map_moments"):
+        if not isinstance(out[key], bool):
+            out[key] = DEFAULTS[key]
     n = _number(out["lyrics_text_scale"])  # a number is clamped, anything else: the default
     out["lyrics_text_scale"] = (DEFAULTS["lyrics_text_scale"] if n is None
                                 else max(TEXT_SCALE_RANGE[0], min(TEXT_SCALE_RANGE[1], n)))

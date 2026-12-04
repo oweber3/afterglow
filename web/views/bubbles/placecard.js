@@ -234,9 +234,11 @@ export function drawMap(canvas, spec, box, k = 1, margin = 0.04) {
     for (const b of spec.borders) stroke(b, C.border, 0.008);
     ctx.setLineDash([]);
   } else {
+    drawMoodUnder(ctx, spec, path, smooth);
     for (const rg of spec.regions) {   // blocks and fine streets, clipped to their neighbourhood
       ctx.save();
-      path(rg.poly); ctx.clip();
+      if (rg.smooth) smooth(rg.poly); else path(rg.poly);
+      ctx.clip();
       ctx.fillStyle = C.block;
       for (const b of rg.blocks) { path(b); ctx.fill(); }
       ctx.strokeStyle = C.minor; ctx.lineWidth = rg.dense ? 0.009 : 0.012;
@@ -245,9 +247,11 @@ export function drawMap(canvas, spec, box, k = 1, margin = 0.04) {
       ctx.stroke();
       ctx.restore();
     }
+    drawMoodOver(ctx, spec, path);
     for (const p of spec.parks) { smooth(p); ctx.fillStyle = C.park; ctx.fill(); }
     for (const p of spec.plazas) { smooth(p); ctx.fillStyle = C.plaza; ctx.fill(); }
     for (const w of spec.water) { path(w); ctx.fillStyle = C.water; ctx.fill(); ctx.strokeStyle = C.shore; ctx.lineWidth = 0.01; ctx.stroke(); }
+    for (const sw of spec.swells || []) stroke(sw, "rgba(120,170,230,.3)", 0.008);
     for (const rd of spec.roads) {
       if (rd.cls === "major") stroke(rd.pts, C.major, 0.026);
     }
@@ -307,7 +311,7 @@ export function glyphFor(kind) {
   return "dot";
 }
 // The pin as SVG markup; uid keeps gradient ids unique in the page.
-export function pinSvg(kind, uid) {
+export function pinSvg(kind, uid, glyph = glyphFor(kind)) {
   const g = `pg${uid}`, h = `ph${uid}`;
   return `<svg viewBox="0 0 40 50" aria-hidden="true">
 <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${PIN_TOP}"/><stop offset="1" stop-color="${PIN_BOTTOM}"/></linearGradient>
@@ -315,7 +319,7 @@ export function pinSvg(kind, uid) {
 <path d="${PIN_BODY}" fill="url(#${g})" stroke="${PIN_RIM}" stroke-width="1"/>
 <ellipse cx="12.6" cy="11.4" rx="7.4" ry="4.6" transform="rotate(-32 12.6 11.4)" fill="url(#${h})"/>
 <circle cx="20" cy="20" r="7.2" fill="#fff"/>
-${GLYPHS[glyphFor(kind)]}</svg>`;
+${GLYPHS[glyph] || GLYPHS.dot}</svg>`;
 }
 
 // ---- timing and motion (pure functions of lyric time) ----------------------------
@@ -385,4 +389,248 @@ export function mapIn(e, reduced = false) {
   const k = clamp01(e / 420);
   const ease = 1 - (1 - k) ** 3;
   return { op: clamp01(e / 180), sc: 1.08 - 0.08 * ease };
+}
+
+// ---- map moments: journey and mood maps (lines that are about a kind of place) -------------
+// Same visual language as the real map: same palette, streets, blocks, water and pin. Seeded
+// by the line, so a line always gets the same map. A journey (and the road mood) also has a
+// route: a dot travels along it while the line is sung.
+Object.assign(MAP_COLORS, { field: "#212c30", field2: "#222d2d", field3: "#242c33", sand: "#3a3729", lot: "#323e4e" });
+export const ROUTE_BLUE = "#0a84ff", ROUTE_DOTS = "#8fc6ff";
+export const MOMENT_GLYPH = { journey: "flag", town: "town", city: "city", road: "road", ocean: "wave", home: "house" };
+Object.assign(GLYPHS, {
+  town: `<path d="M15.2 24.6v-4.8l2.6-2V24.6M17.8 24.6V17.2L20 14.6l2.2 2.6V24.6M22.2 24.6v-5.6h2.6v5.6" fill="${PIN_RED}"/>`,
+  road: `<path d="M16.2 25 18.9 15M23.8 25 21.1 15" stroke="${PIN_RED}" stroke-width="1.5" stroke-linecap="round" fill="none"/><path d="M20 16.2v1.6M20 19.6v1.8M20 23.2v1.8" stroke="${PIN_RED}" stroke-width="1.1" stroke-linecap="round"/>`,
+  wave: `<path d="M14.8 18.2q1.3-1.6 2.6 0t2.6 0 2.6 0 2.6 0M14.8 22.2q1.3-1.6 2.6 0t2.6 0 2.6 0 2.6 0" fill="none" stroke="${PIN_RED}" stroke-width="1.5" stroke-linecap="round"/>`,
+});
+
+// Catmull-Rom through the points, n samples per segment.
+function spline(pts, n = 12) {
+  const out = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+    for (let k = 0; k < n; k++) {
+      const t = k / n, t2 = t * t, t3 = t2 * t;
+      out.push([0, 1].map((d) => 0.5 * (2 * p1[d] + (-p0[d] + p2[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2 + (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3)));
+    }
+  }
+  out.push(pts[pts.length - 1].slice());
+  return out;
+}
+
+// The point a fraction k (0..1) of the way along a polyline, by length.
+export function pointAlong(pts, k) {
+  if (!pts.length) return [0, 0];
+  const seg = [];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(l); total += l; }
+  let d = clamp01(k) * total;
+  for (let i = 0; i < seg.length; i++) {
+    if (d <= seg[i] || i === seg.length - 1) {
+      const f = seg[i] ? Math.min(1, d / seg[i]) : 0;
+      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f];
+    }
+    d -= seg[i];
+  }
+  return pts[pts.length - 1].slice();
+}
+
+// kind: journey | town | city | road | ocean | home; seedText: the lyric line.
+export function moodSpec(kind, seedText, aspect = 2.8) {
+  if (kind === "city") {   // a dense downtown: the real map's tightest grid
+    const s = mapSpec("mood|" + seedText, "neighborhood", aspect, "");
+    return { ...s, mood: "city", glyph: MOMENT_GLYPH.city };
+  }
+  const r = rng(hashSeed(kind + "|" + String(seedText).toLowerCase()));
+  const R = (a, b) => a + (b - a) * r();
+  const A = aspect;
+  const out = { style: kind, mood: kind, aspect: A, water: [], parks: [], plazas: [], blocks: [], regions: [], roads: [], borders: [],
+    channel: null, fields: [], sand: [], lots: [], minor: [], route: null, start: null, label: "", glyph: MOMENT_GLYPH[kind] || "dot",
+    pin: [R(0.44, 0.56), R(0.64, 0.7)] };
+  const blob = (cx, cy, rx, ry, n = 10) => {
+    const ph = R(0, 6.28), pts = [];
+    for (let i = 0; i < n; i++) { const a = ph + (i / n) * Math.PI * 2, k = R(0.8, 1.12); pts.push([cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k]); }
+    return pts;
+  };
+  const wave = (y0, amp, n = 18, x0 = -0.3, x1 = A + 0.3) => {
+    const ph = R(0, 6.28), f = R(1.3, 2.2), ph2 = R(0, 6.28), pts = [];
+    for (let i = 0; i <= n; i++) { const x = x0 + ((x1 - x0) * i) / n; pts.push([x, y0 + amp * Math.sin(ph + x * f) + amp * 0.3 * Math.sin(ph2 + x * f * 2.6)]); }
+    return pts;
+  };
+  // a patchwork of fields over the whole map (the countryside around)
+  const fields = (keep = 0.7) => {
+    const ang = R(-0.5, 0.5), ca = Math.cos(ang), sa = Math.sin(ang), s = R(0.2, 0.28), s2 = s * R(0.7, 1.1);
+    const L = A + 1;
+    for (let u = -L; u < L; u += s) for (let v = -L; v < L; v += s2) {
+      const P = (a, b) => [A / 2 + a * ca - b * sa, 0.5 + a * sa + b * ca];
+      const c = P(u + s / 2, v + s2 / 2);
+      if (c[0] < -0.3 || c[0] > A + 0.3 || c[1] < -0.3 || c[1] > 1.3 || r() > keep) continue;
+      const ins = 0.06;
+      const shade = ["field", "field2", "field3"][Math.floor(R(0, 3))];
+      out.fields.push({ shade, poly: [[u + s * ins, v + s2 * ins], [u + s * (1 - ins), v + s2 * ins], [u + s * (1 - ins), v + s2 * (1 - ins)], [u + s * ins, v + s2 * (1 - ins)]].map(([a, b]) => P(a, b)) });
+    }
+  };
+  // a small grid of streets and blocks inside a blob (a town centre)
+  const cluster = (cx, cy, rx, ry, s, keep) => {
+    const poly = blob(cx, cy, rx, ry, 11);
+    const ang = R(-0.6, 0.6), ca = Math.cos(ang), sa = Math.sin(ang), s2 = s * R(1, 1.35);
+    const P = (u, v) => [cx + u * ca - v * sa, cy + u * sa + v * ca];
+    const L = Math.max(rx, ry) * 1.6;
+    const streets = [], blocks = [];
+    for (let u = -L; u <= L; u += s) streets.push([P(u, -L), P(u, L)]);
+    for (let v = -L; v <= L; v += s2) streets.push([P(-L, v), P(L, v)]);
+    for (let u = -L; u < L; u += s) for (let v = -L; v < L; v += s2) {
+      if (r() > keep) continue;
+      const ins = 0.18, j = () => R(-0.05, 0.05) * s;
+      blocks.push([[u + s * ins, v + s2 * ins], [u + s * (1 - ins), v + s2 * ins], [u + s * (1 - ins), v + s2 * (1 - ins)], [u + s * ins, v + s2 * (1 - ins)]].map(([a, b]) => P(a + j(), b + j())));
+    }
+    out.regions.push({ poly, streets, blocks, dense: false, smooth: true });
+  };
+
+  if (kind === "town") {
+    fields(0.75);
+    const cx = A * R(0.44, 0.56), cy = R(0.52, 0.6);
+    cluster(cx, cy, R(0.62, 0.78), R(0.42, 0.5), R(0.085, 0.1), 0.82);
+    out.roads.push({ pts: wave(cy + R(-0.06, 0.06), R(0.03, 0.06), 14), cls: "major" });
+    const tilt = R(-0.3, 0.3);
+    out.roads.push({ pts: [[cx - 0.8 * tilt, -0.3], [cx, cy], [cx + 0.8 * tilt, 1.3]], cls: "major" });
+    if (r() < 0.6) { const c = wave(R(0.12, 0.2), R(0.02, 0.04), 18); out.water.push([...c.map(([x, y]) => [x, y - 0.04]), ...c.reverse().map(([x, y]) => [x, y + 0.04])]); }
+    out.parks.push(blob(cx + R(-0.5, 0.5), cy - R(0.15, 0.25), R(0.08, 0.12), R(0.06, 0.09), 8));
+    out.pin = [cx / A + R(-0.04, 0.04), R(0.64, 0.7)];
+    out.minor.push(wave(R(0.85, 0.95), 0.03, 12));
+  } else if (kind === "home") {
+    // a quiet suburb: curving streets with house lots along them, trees, the pin on one house
+    const ys = [R(0.1, 0.18), R(0.42, 0.48), R(0.78, 0.84)];
+    const streets = ys.map((y) => wave(y, R(0.02, 0.05), 20));
+    for (const st of streets) out.minor.push(st);
+    for (let k = 0, n = 3; k < n; k++) {   // a few cross streets
+      const x = ((k + 0.5) / n) * A + R(-0.2, 0.2);
+      out.minor.push([[x + R(-0.1, 0.1), -0.3], [x + R(-0.06, 0.06), 0.5], [x + R(-0.1, 0.1), 1.3]]);
+    }
+    const yAt = (st, x) => { for (let i = 1; i < st.length; i++) if (st[i][0] >= x) { const a = st[i - 1], b = st[i], f = (x - a[0]) / (b[0] - a[0]); return a[1] + (b[1] - a[1]) * f; } return st[st.length - 1][1]; };
+    const lw = 0.075, lh = 0.06;
+    for (const st of streets) for (const side of [-1, 1]) for (let x = -0.1; x < A + 0.1; x += 0.12) {
+      if (r() < 0.18) continue;
+      const y = yAt(st, x) + side * 0.075;
+      const w = lw * R(0.85, 1.1), h = lh * R(0.85, 1.1);
+      out.lots.push([[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2]]);
+    }
+    for (let k = 0; k < 7; k++) out.parks.push(blob(R(0, A), R(0.05, 0.95), R(0.025, 0.045), R(0.02, 0.035), 7));
+    out.parks.push(blob(A * R(0.15, 0.3), R(0.55, 0.7), R(0.12, 0.16), R(0.07, 0.09), 9));
+    const px = A * R(0.46, 0.56);
+    out.pin = [px / A, yAt(streets[1], px) + 0.075 + 0.14];   // a house on the near side of the middle street
+    out.pin[1] = Math.min(0.76, Math.max(0.64, out.pin[1]));
+    // the home lot itself, a little larger and clear of the street
+    const hy = out.pin[1] - 0.01;
+    out.plazas.push([[px - 0.05, hy - 0.04], [px + 0.05, hy - 0.04], [px + 0.05, hy + 0.035], [px - 0.05, hy + 0.035]]);
+  } else if (kind === "ocean") {
+    // the sea on top, a strip of beach, a coast road and a few streets behind it; the pin on the sand
+    const shore = wave(R(0.5, 0.56), R(0.025, 0.05), 24);
+    const sandEnd = shore.map(([x, y]) => [x, y + R(0.075, 0.09)]);
+    out.water.push([...shore, [A + 0.3, -0.3], [-0.3, -0.3]]);
+    out.sand.push([...shore, ...[...sandEnd].reverse()]);
+    const road = sandEnd.map(([x, y]) => [x, y + 0.05]);
+    out.roads.push({ pts: road, cls: "major" });
+    const behind = [...road.map(([x, y]) => [x, y + 0.04]), [A + 0.5, 1.4], [-0.5, 1.4]];
+    const ang = R(-0.3, 0.3), ca = Math.cos(ang), sa = Math.sin(ang), s = R(0.09, 0.11), s2 = s * R(1, 1.3);
+    const P = (u, v) => [A / 2 + u * ca - v * sa, 0.8 + u * sa + v * ca];
+    const streets = [], blocks = [];
+    for (let u = -A; u <= A; u += s) streets.push([P(u, -1), P(u, 1)]);
+    for (let v = -1; v <= 1; v += s2) streets.push([P(-A, v), P(A, v)]);
+    for (let u = -A; u < A; u += s) for (let v = -1; v < 1; v += s2) {
+      if (r() > 0.7) continue;
+      blocks.push([[u + s * 0.18, v + s2 * 0.18], [u + s * 0.82, v + s2 * 0.18], [u + s * 0.82, v + s2 * 0.82], [u + s * 0.18, v + s2 * 0.82]].map(([a, b]) => P(a, b)));
+    }
+    out.regions.push({ poly: behind, streets, blocks, dense: false });
+    const px = A * R(0.42, 0.58);
+    const i = shore.findIndex(([x]) => x >= px);
+    const sy = shore[Math.max(0, i)][1], ey = sandEnd[Math.max(0, i)][1];
+    out.pin = [px / A, Math.max(0.62, (sy + ey) / 2 + 0.01)];
+    // a few soft swells on the water, short and parallel to the shore
+    out.swells = [];
+    for (let k = 0; k < 7; k++) {
+      const x0 = R(-0.1, A - 0.3), len = R(0.25, 0.5), y = R(0.08, 0.42);
+      if (y > out.pin[1] - 0.25 && Math.abs(x0 + len / 2 - px) < 0.4) continue;
+      const pts = [];
+      for (let i = 0; i <= 6; i++) { const x = x0 + (len * i) / 6; pts.push([x, y + 0.012 * Math.sin(i * 1.4)]); }
+      out.swells.push(pts);
+    }
+    for (let k = 0; k < 3; k++) out.parks.push(blob(R(0.1, A - 0.1), R(0.82, 1), R(0.05, 0.09), R(0.04, 0.06), 8));
+  } else if (kind === "road") {
+    // open country: fields, a river, a highway sweeping across; the dot drives along it to the pin
+    fields(0.8);
+    if (r() < 0.7) { const c = wave(R(0.12, 0.22), R(0.03, 0.06), 18); out.water.push([...c.map(([x, y]) => [x, y - 0.035]), ...c.reverse().map(([x, y]) => [x, y + 0.035])]); }
+    for (let k = 0; k < 3; k++) {
+      const x = A * R(0.1, 0.9);
+      out.minor.push([[x + R(-0.2, 0.2), -0.3], [x + R(-0.1, 0.1), 0.5], [x + R(-0.2, 0.2), 1.3]]);
+    }
+    out.minor.push(wave(R(0.84, 0.94), 0.03, 12));
+    const y0 = R(0.22, 0.36), y1 = R(0.64, 0.7), bend = (r() < 0.5 ? -1 : 1) * R(0.12, 0.2), END = 0.82;
+    const hy = (t) => y0 + (y1 - y0) * (t / END) + bend * Math.sin((Math.PI * t) / END);
+    const hw = [];
+    for (let i = 0; i <= 40; i++) { const t = -0.12 + (1.24 * i) / 40; hw.push([t * A, hy(t)]); }
+    out.roads.push({ pts: hw, cls: "highway" });
+    const route = [];
+    for (let i = 0; i <= 40; i++) { const t = 0.04 + ((END - 0.04) * i) / 40; route.push([t * A, hy(t)]); }
+    out.route = { pts: route, dotted: false };
+    out.pin = [END, y1];
+    cluster(END * A + R(-0.04, 0.08), y1 - R(0.02, 0.08), R(0.2, 0.26), R(0.16, 0.2), 0.08, 0.8);   // where the road arrives
+  } else {
+    // journey: from one little town to another, a dotted route between them along the roads
+    fields(0.65);
+    const sx = A * R(0.1, 0.16), sy = R(0.32, 0.52);
+    const ex = A * R(0.82, 0.88), ey = R(0.64, 0.7);
+    cluster(sx, sy, R(0.26, 0.32), R(0.2, 0.24), 0.085, 0.85);
+    cluster(ex, ey - 0.04, R(0.26, 0.32), R(0.2, 0.24), 0.085, 0.85);
+    if (r() < 0.75) {   // a river the route crosses
+      const x0 = A * R(0.42, 0.58);
+      const c = [];
+      for (let i = 0; i <= 14; i++) { const y = -0.3 + (1.6 * i) / 14; c.push([x0 + 0.08 * Math.sin(y * 3 + R(0, 0.3)), y]); }
+      out.water.push([...c.map(([x, y]) => [x - 0.035, y]), ...[...c].reverse().map(([x, y]) => [x + 0.035, y])]);
+    }
+    const ctrl = [[sx, sy], [A * R(0.32, 0.4), R(0.2, 0.8)], [A * R(0.6, 0.68), R(0.25, 0.8)], [ex, ey]];
+    const pts = spline(ctrl, 14);
+    out.roads.push({ pts: [[sx - 0.4, sy + R(-0.1, 0.1)], ...pts, [ex + 0.4, ey + R(-0.1, 0.1)]], cls: "major" });
+    for (let k = 0; k < 3; k++) out.minor.push(wave(R(0.1, 0.95), R(0.03, 0.07), 12));
+    out.route = { pts, dotted: true };
+    out.start = [sx / A, sy];
+    out.pin = [ex / A, ey];
+  }
+  return out;
+}
+
+// Extra layers of mood maps; drawMap calls it before the roads (lots, fields, sand, minor roads).
+export function drawMoodUnder(ctx, spec, path, smooth) {
+  const C = MAP_COLORS;
+  for (const f of spec.fields || []) { path(f.poly); ctx.fillStyle = C[f.shade]; ctx.fill(); }
+  for (const s of spec.sand || []) { smooth(s); ctx.fillStyle = C.sand; ctx.fill(); }
+}
+export function drawMoodOver(ctx, spec, path) {
+  const C = MAP_COLORS;
+  for (const l of spec.lots || []) { path(l); ctx.fillStyle = C.lot; ctx.fill(); }
+  ctx.strokeStyle = C.minor; ctx.lineWidth = 0.014;
+  for (const m of spec.minor || []) { path(m, false); ctx.stroke(); }
+}
+
+// The route as SVG path data in spec units.
+export function routeD(pts) {
+  return pts.map(([x, y], i) => (i ? "L" : "M") + x.toFixed(4) + " " + y.toFixed(4)).join("");
+}
+
+// The travelling dot, a pure function of lyric time: k 0..1 along the route (eased), dot
+// opacity (it fades in with the card and melts into the pin on arrival). Reduced motion: no
+// travel, the route is shown static.
+export function travelAt(pos, t0, t1, reduced = false) {
+  if (reduced) return { k: 1, dot: 0 };
+  const k = t1 > t0 ? clamp01((pos - t0) / (t1 - t0)) : pos >= t1 ? 1 : 0;
+  const ease = 0.5 - 0.5 * Math.cos(Math.PI * k);
+  const dot = clamp01((pos - t0 + 250) / 200) * (1 - clamp01((pos - t1 - 120) / 260));
+  return { k: ease, dot };
+}
+
+// When a moment card's dot leaves and arrives: from the line's first sung word to just before
+// its last word ends (at least 0.7 s of travel).
+export function travelWindow(wt, start, sungEnd) {
+  const t0 = wt.length ? wt[0].start_ms : start;
+  return { t0, t1: Math.max(t0 + 700, sungEnd - 120) };
 }
