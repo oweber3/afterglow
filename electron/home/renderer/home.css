@@ -30,7 +30,6 @@ body.mac .titlebar { padding-left: 84px; padding-right: 12px; }
 .titlebar .logo { flex: none; }
 .app-name { margin-left: 8px; font-size: 12px; letter-spacing: .2em; text-transform: uppercase; color: var(--text-hi); }
 .titlebar .spacer { flex: 1; }
-.titlebar .status-pill { margin-right: 6px; }
 .pill { margin-left: 10px; font-size: 11px; color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 99px; padding: 1px 9px; }
 
 /* -- a new version ---------------------------------------------------------------- */

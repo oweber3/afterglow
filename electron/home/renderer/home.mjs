@@ -104,9 +104,6 @@ function render() {
   heroTitle.classList.toggle("quiet", !showTrack);
   renderByline(showTrack ? artist : "", showTrack && track && track.album && title === track.title ? track.album : "");
   $("state-detail").textContent = v.detail;
-  $("status-pill").hidden = !showTrack;
-  $("status-text").textContent = showTrack ? v.title : "";
-  $("status-dot").className = `dot ${v.tone}`;
   showArt($("art-img"), art);
   renderControls();
   renderProgress();

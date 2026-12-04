@@ -826,13 +826,8 @@ function renderGlowRing(eff) {
 // -- status ----------------------------------------------------------------------------
 
 function renderStatus() {
-  const p = statusParts(server);
-  $("conn-dot").classList.toggle("ok", p.connected);
-  $("conn-dot").classList.toggle("wait", !p.connected);
-  $("st-backend").textContent = p.connected ? p.source : "Backend reconnecting…";
-  const trackLine = p.connected ? (p.lyrics !== "–" ? `${p.track} · ${p.lyrics}` : p.track) : "";
-  $("st-track").textContent = trackLine;
-  $("status").title = `Backend ${p.backend} · ${p.source} · ${p.track} · ${p.lyrics}`;
+  // Nothing while all is well; a short warning only when the backend is not connected.
+  $("conn-warn").hidden = statusParts(server).connected;
 }
 
 // -- controls ----------------------------------------------------------------------
