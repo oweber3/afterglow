@@ -70,3 +70,4 @@ html, body { height: auto; background: var(--ag-flyout); overflow: hidden; }
 .foot .open { border: 0; border-radius: var(--ag-radius-pill); background: none; padding: var(--ag-space-6) var(--ag-space-12); color: var(--ag-muted); font-size: var(--ag-text-12); }
 .foot .open:hover { background: var(--ag-glass-hover); color: var(--ag-white); }
 .foot .spacer { flex: 1; }
+.foot .icon-btn[aria-pressed="true"] { color: var(--ag-home-accent); background: var(--ag-glass); }

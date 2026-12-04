@@ -1,0 +1,164 @@
+/* Floating lyrics: a see-through window with a soft backing. Colours, radii and fonts from
+ * ../../shared/tokens.css (docs/design.md). --size, --backing and --accent are set by floating.js. */
+:root {
+  --size: 28px;
+  --backing: 0.6;
+  --accent: var(--ag-home-accent);
+  --unsung: var(--ag-white-85);
+  color-scheme: dark;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#panel {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  font-family: "Afterglow Clean", var(--ag-font-system);
+}
+#panel.dragging { cursor: grabbing; }
+
+#backing {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--ag-radius-16);
+  background: var(--ag-canvas);
+  opacity: var(--backing);
+  box-shadow: inset 0 0 0 1px var(--ag-line);
+  transition: box-shadow .2s ease;
+}
+body.hover:not(.through) #backing { box-shadow: inset 0 0 0 1px var(--ag-line-strong); }
+
+#text {
+  position: absolute;
+  inset: 0;
+  padding: calc(var(--size) * 0.45) calc(var(--size) * 0.8);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: calc(var(--size) * 0.3);
+  text-align: center;
+  pointer-events: none;
+}
+
+.line {
+  margin: 0;
+  overflow: hidden;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  /* Readable with no backing at all, even over a white page: a tight dark halo. */
+  text-shadow: 0 0 1px var(--ag-black-80), 0 0 2px var(--ag-black-80), 0 1px 3px var(--ag-black-80), 0 0 10px var(--ag-black-60);
+}
+.cur {
+  font-size: calc(var(--size) * var(--fit, 1));
+  font-weight: 650;
+  line-height: 1.22;
+  letter-spacing: -0.01em;
+  color: var(--unsung);
+  max-height: calc(var(--size) * 1.22 * 2 + 2px);
+}
+.next {
+  font-size: calc(var(--size) * 0.62);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ag-white-60);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cur.title { color: var(--ag-heading); font-weight: 600; }
+.cur.coming { opacity: .55; transition: opacity .3s ease; }
+.cur.title + .next, .next.sub { white-space: normal; }
+
+/* Words: sung ones in the accent colour, the one being sung fills left to right. */
+.w { display: inline; }
+.w.sung { color: var(--accent); }
+.w.now {
+  color: transparent;
+  background: linear-gradient(90deg, var(--accent) calc(var(--p, 0) * 100%), var(--unsung) calc(var(--p, 0) * 100%));
+  -webkit-background-clip: text;
+  background-clip: text;
+  /* text-shadow would paint over a clipped background: a drop shadow keeps it readable. */
+  text-shadow: none;
+  filter: drop-shadow(0 0 1px var(--ag-black-80)) drop-shadow(0 1px 2px var(--ag-black-60));
+}
+.w.adlib { font-size: .78em; opacity: .85; }
+
+/* The toolbar and grip: shown while the mouse is over the window (never in click-through). */
+#bar {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--ag-radius-99);
+  background: var(--ag-floating-bar-fill);
+  box-shadow: inset 0 0 0 1px var(--ag-line);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s ease;
+}
+#bar button {
+  all: unset;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--ag-radius-99);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ag-heading);
+  font: 600 var(--ag-text-12) var(--ag-font-home);
+  cursor: pointer;
+}
+#bar button:hover { background: var(--ag-glass-hover); }
+#bar button:focus-visible { outline: 2px solid var(--ag-home-focus); outline-offset: 1px; }
+#bar .minus, #bar .plus { font-size: 10px; margin-left: 1px; }
+#grip {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--ag-muted);
+  cursor: nwse-resize;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s ease;
+}
+body.hover:not(.through) #bar,
+body.hover:not(.through) #grip { opacity: 1; pointer-events: auto; }
+
+#toast {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 4px 10px;
+  border-radius: var(--ag-radius-99);
+  background: var(--ag-floating-bar-fill);
+  box-shadow: inset 0 0 0 1px var(--ag-line);
+  color: var(--ag-heading);
+  font: 500 var(--ag-text-11) var(--ag-font-home);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .25s ease;
+}
+#toast.show { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  #bar, #grip, #toast, #backing, .cur.coming { transition: none; }
+}

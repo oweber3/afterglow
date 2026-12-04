@@ -169,6 +169,9 @@ main.home {
 .tip:empty { display: none; }
 #screens-hint { color: var(--ag-text); }
 .actionbar .btn.main { flex: none; margin-left: auto; }
+.actionbar #floating-btn { flex: none; margin-left: auto; white-space: nowrap; }
+.actionbar #floating-btn:not([hidden]) + .btn.main { margin-left: 0; }
+.actionbar #floating-btn[aria-pressed="true"] { border-color: var(--ag-line-strong); color: var(--ag-white); }
 
 /* -- how it works (a dialog) ------------------------------------------------------------ */
 dialog.help {

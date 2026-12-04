@@ -100,8 +100,12 @@ const HOTKEYS = Object.freeze([
   // and Ctrl+Alt+arrows rotate the screen on some graphics drivers.
   { accel: 'Ctrl+Alt+,', action: 'lyricsEarlier', label: 'This song: lyrics a bit earlier' },
   { accel: 'Ctrl+Alt+.', action: 'lyricsLater', label: 'This song: lyrics a bit later' },
+  // L for lyrics, T for click-through: free in Windows and the other hotkeys.
+  { accel: 'Ctrl+Alt+L', action: 'toggleFloating', label: 'Open or close floating lyrics' },
+  { accel: 'Ctrl+Alt+T', action: 'floatingClickThrough', label: 'Floating lyrics: click-through on or off' },
   { accel: 'Ctrl+Alt+Q', action: 'quit', label: 'Quit Afterglow' },
 ]);
+const FLOATING_KEYS = Object.freeze({ toggle: 'Ctrl+Alt+L', clickThrough: 'Ctrl+Alt+T' });
 
 // An accelerator as the user's keyboard names it: "Ctrl+Alt+F" on Windows,
 // "⌃⌥F" (Control, Option) on a Mac.
@@ -140,6 +144,7 @@ module.exports = {
   closeHomeAction,
   introOpen,
   HOTKEYS,
+  FLOATING_KEYS,
   keyLabel,
   hotkeyRows,
 };

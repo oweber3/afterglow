@@ -135,7 +135,8 @@ test("the first quick panel section appears only when there is a song", () => {
 });
 
 test("every view mounts the panel with its own background", () => {
-  const views = readdirSync(new URL("web/views/", root));
+  // floating/ is the floating lyrics window's page, not a per-monitor view: no quick panel.
+  const views = readdirSync(new URL("web/views/", root)).filter((v) => v !== "floating");
   assert.ok(views.length >= 8);
   for (const v of views) {
     const src = readFileSync(new URL(`web/views/${v}/${v}.js`, root), "utf8");
@@ -146,7 +147,7 @@ test("every view mounts the panel with its own background", () => {
 });
 
 test("the shared list (data/viewoptions.json): every view, known keys only, the same lists as before", () => {
-  assert.deepEqual(Object.keys(VIEW_OPTIONS.views).sort(), readdirSync(new URL("web/views/", root)).sort());
+  assert.deepEqual(Object.keys(VIEW_OPTIONS.views).sort(), readdirSync(new URL("web/views/", root)).filter((v) => v !== "floating").sort());
   const keys = (v) => viewQuickOptions(v).flatMap((g) => g.options.map((o) => o.key));
   for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {
     assert.equal(keys(v).length, d.own.length + d.lyrics.length, `${v}: no unknown key`);
