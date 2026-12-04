@@ -154,7 +154,10 @@ export async function run(args, deps = {}) {
     browser = await launch({
       headless: false,
       channel,
-      args: [`--force-device-scale-factor=${dpr}`, "--autoplay-policy=no-user-gesture-required"],
+      args: [`--force-device-scale-factor=${dpr}`, "--autoplay-policy=no-user-gesture-required",
+        // Chromium's Local Network Access check blocks the glow page (http://glow.test)
+        // from reaching the mock on ws://127.0.0.1, leaving it blank and measured as free.
+        "--disable-features=LocalNetworkAccessChecks"],
     });
     await mock.reposition();
     if (args.paused) await mock.control({ playing: false });
