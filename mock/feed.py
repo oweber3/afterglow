@@ -47,7 +47,7 @@ if __name__ == "__main__" and not __package__:
 from afterglow.config import merge_song_offsets, validate_setting as validate_backend_setting
 from afterglow.lights.discovery import lan_host
 from afterglow.lyrics import cache_key
-from afterglow.protocol import LIGHTS_DEFAULTS, lights_msg, lights_settings_fields
+from afterglow.protocol import LIGHTS_DEFAULTS, clamp_volume, lights_msg, lights_settings_fields
 from afterglow.viewoptions import VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
 
 WEB_DIR = ROOT / "web"
@@ -62,7 +62,7 @@ VERSION = "mock"
 MOCK_SOURCE_APP = "Mock Feed"  # status/track source_app until /mock/control sets another
 MAX_DISCONNECT_MS = 120_000  # /mock/control disconnect_ms upper bound
 VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "album_art", "off")
-CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
+CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat", "volume")
 REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat control's cycle
 GLOW_STYLES = ("orbit", "pulse", "drift")
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
@@ -364,6 +364,7 @@ class State:
         self.controls = {a: True for a in CONTROL_ACTIONS}  # what the fake player supports
         self.shuffle = False
         self.repeat = "none"
+        self.volume = 1.0
         self.all_monitors_enabled = True
         self.monitors = [dict(m) for m in MONITORS]
         self.motion = motion  # tracks carry `motion` (the test videos must exist)
@@ -437,7 +438,7 @@ class State:
         """Nothing playing: nothing to control."""
         return {a: self.spec is not None and self.controls[a] for a in CONTROL_ACTIONS}
 
-    def control(self, action: Any, position_ms: Any = None) -> bool:
+    def control(self, action: Any, position_ms: Any = None, *, level: Any = None) -> bool:
         """A client's `control` message. Unknown or unsupported: ignored (False)."""
         if action not in CONTROL_ACTIONS or not self.effective_controls()[action]:
             return False
@@ -452,6 +453,12 @@ class State:
             self.step_track(1 if action == "next" else -1)
         elif action == "shuffle":
             self.shuffle = not self.shuffle
+            self.dirty.add("playback")
+        elif action == "volume":
+            volume = clamp_volume(level)
+            if volume is None:
+                return False
+            self.volume = round(volume, 2)
             self.dirty.add("playback")
         else:  # repeat: none -> list -> track -> none
             self.repeat = REPEAT_NEXT[self.repeat]
@@ -569,6 +576,7 @@ class State:
                 "playing": self.is_playing, "position_ms": self.position(),
                 "sampled_at_ms": now_ms(), "controls": self.effective_controls(),
                 "shuffle": self.shuffle if s else None, "repeat": self.repeat if s else None,
+                "volume": self.volume if s else None,
                 "rate": 1.0 if self.is_playing else 0.0, "reason": reason}
 
     def settings_msg(self) -> dict[str, Any]:
@@ -1001,7 +1009,7 @@ async def handle_client_message(state: State, raw: str | None) -> None:
     except (ValueError, AttributeError):
         return
     if kind == "control":
-        state.control(msg.get("action"), msg.get("position_ms"))
+        state.control(msg.get("action"), msg.get("position_ms"), level=msg.get("level"))
     elif kind == "set_settings":
         state.set_settings(msg.get("settings"))
     elif kind == "set_offset":
