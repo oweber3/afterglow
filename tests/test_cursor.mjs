@@ -70,13 +70,42 @@ test("movement restarts the timer", () => {
   }
 });
 
-test("leaving the window clears the timer", () => {
+test("leaving the window goes idle at once (the bar hides) and movement wakes it", () => {
   const s = setup();
   const c = autoHideCursor({ target: s.root });
-  s.advance();
+  assert.equal(c.isIdle(), false);
   s.doc.dispatchEvent({ type: "mouseleave" });
   assert.equal(s.timers.size, 0);
+  assert.equal(c.isIdle(), true);
+  assert.deepEqual(s.events, [true]);
+  move(s.win);
   assert.equal(c.isIdle(), false);
+});
+
+test("a mouseout with no target element counts as leaving; one into another element does not", () => {
+  const s = setup();
+  const c = autoHideCursor({ target: s.root });
+  s.doc.dispatchEvent({ type: "mouseout", relatedTarget: {} });
+  assert.equal(c.isIdle(), false);
+  s.doc.dispatchEvent({ type: "mouseout", relatedTarget: null });
+  assert.equal(c.isIdle(), true);
+});
+
+test("leaving the window while a hold is active keeps it awake", () => {
+  const s = setup();
+  const c = autoHideCursor({ target: s.root });
+  s.win.dispatchEvent({ type: "afterglow:hold-awake", detail: { hold: true } });
+  s.doc.dispatchEvent({ type: "mouseleave" });
+  assert.equal(c.isIdle(), false);
+});
+
+test("hold released after leaving: timer re-arms and the bar hides", () => {
+  const s = setup();
+  const c = autoHideCursor({ target: s.root });
+  s.win.dispatchEvent({ type: "afterglow:hold-awake", detail: { hold: true } });
+  s.win.dispatchEvent({ type: "afterglow:hold-awake", detail: { hold: false } });
+  s.advance();
+  assert.equal(c.isIdle(), true);
 });
 
 test("dispose removes listeners and timer", () => {
