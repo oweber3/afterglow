@@ -98,7 +98,7 @@ test("release: the Windows job uploads the updater files and the release publish
   assert.ok(publish.indexOf("updater-files.mjs") < publish.indexOf("semantic-release |"), "checked before anything is published");
 
   const assets = JSON.parse(read(".releaserc.json")).plugins.find((p) => Array.isArray(p) && p[0] === "@semantic-release/github")[1].assets.map((a) => a.path);
-  assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Mac-Intel.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml"]);
+  assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Mac-Intel.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml", "release-files/latest-mac.json", "release-files/Afterglow-Mac.zip", "release-files/Afterglow-Mac-Intel.zip"]);
 
   assert.match(read("packaging/build.ps1"), /--publish", "never"/, "electron-builder never uploads by itself");
 });
