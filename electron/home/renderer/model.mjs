@@ -333,6 +333,10 @@ export const PENDING_SEEK_MS = 1500;
 export const PENDING_SEEK_SETTLE_MS = 80;
 export const PENDING_SEEK_MATCH_MS = 1500;
 export const KEYBOARD_SEEK_STEP_MS = 5000;
+export const KEYBOARD_SEEK_END_MARGIN_MS = 1000;
+
+const KEYBOARD_SEEK_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
+export const isKeyboardSeekKey = (key) => KEYBOARD_SEEK_KEYS.has(key);
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
@@ -378,7 +382,7 @@ export function barPositionMs(liveMs, durationMs, dragFraction = null, pendingSe
     return seekMsFromFraction(dragFraction, dur);
   }
   if (pendingSeek && typeof pendingSeek.ms === "number") {
-    const elapsed = pendingSeek.playing ? Math.max(0, now - pendingSeek.at) : 0;
+    const elapsed = pendingSeek.playing && !pendingSeek.held ? Math.max(0, now - pendingSeek.at) : 0;
     return clampPos(pendingSeek.ms + elapsed);
   }
   const live = typeof liveMs === "number" && Number.isFinite(liveMs) ? liveMs : 0;
@@ -387,7 +391,7 @@ export function barPositionMs(liveMs, durationMs, dragFraction = null, pendingSe
 
 // Whether a pending seek has either expired or been matched by the backend's live position.
 export function shouldClearPendingSeek(pendingSeek, rawPos, now = Date.now()) {
-  if (!pendingSeek || typeof pendingSeek.ms !== "number") return false;
+  if (!pendingSeek || typeof pendingSeek.ms !== "number" || pendingSeek.held) return false;
   const age = now - pendingSeek.at;
   if (age > PENDING_SEEK_MS) return true;
   if (typeof rawPos === "number" && Number.isFinite(rawPos)) {
@@ -396,11 +400,42 @@ export function shouldClearPendingSeek(pendingSeek, rawPos, now = Date.now()) {
   return false;
 }
 
-// Target position (ms) for an ArrowLeft / ArrowRight seek on the focused bar, or null.
-export function keyboardSeekMs(currentPosMs, durationMs, key, stepMs = KEYBOARD_SEEK_STEP_MS) {
+// Target position (ms) for ArrowLeft / ArrowRight / Home / End on the focused bar, or null.
+export function keyboardSeekMs(
+  currentPosMs,
+  durationMs,
+  key,
+  stepMs = KEYBOARD_SEEK_STEP_MS,
+  endMarginMs = KEYBOARD_SEEK_END_MARGIN_MS,
+) {
   if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) return null;
+  if (key === "Home") return 0;
+  if (key === "End") return Math.max(0, Math.round(durationMs - endMarginMs));
   const delta = key === "ArrowLeft" ? -stepMs : key === "ArrowRight" ? stepMs : 0;
   if (!delta) return null;
   const cur = typeof currentPosMs === "number" && Number.isFinite(currentPosMs) ? currentPosMs : 0;
   return Math.max(0, Math.min(durationMs, Math.round(cur + delta)));
+}
+
+// Keydown step on the seek bar: initial keydown sends immediately; auto-repeat moves
+// only the shown position and marks the hold dirty so keyup sends one final seek.
+export function stepKeyboardSeek(holdState, { key, repeat = false, currentPosMs, durationMs, trackId = null } = {}) {
+  const sameTrack = Boolean(holdState && holdState.trackId === trackId);
+  const baseMs = sameTrack && typeof holdState.ms === "number" ? holdState.ms : currentPosMs;
+  const ms = keyboardSeekMs(baseMs, durationMs, key);
+  if (ms === null) return null;
+  if (!repeat) {
+    return { ms, send: true, hold: { ms, trackId, dirty: false } };
+  }
+  const prevDirty = Boolean(sameTrack && holdState.dirty);
+  const moved = !sameTrack || ms !== holdState.ms;
+  return { ms, send: false, hold: { ms, trackId, dirty: prevDirty || moved } };
+}
+
+// Final seek target (ms) when a held seek key is released or loses focus, or null.
+export function finishKeyboardSeek(holdState, trackId = null) {
+  if (!holdState || !holdState.dirty || holdState.trackId !== trackId || typeof holdState.ms !== "number") {
+    return null;
+  }
+  return holdState.ms;
 }
