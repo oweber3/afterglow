@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('afterglowHome', {
   // 'toggleFullScreen' | 'openSettings' | 'quit' | 'setView' ({number, view})
   // | 'finishSetup' ({fullScreen}) | 'runSetup' | 'update' (the update note's button)
   // | 'control' ({command, ms?}) | 'songTiming' ({key, direction}) | 'toggleFloating'
+  // | 'whatsNew' (show the whole history) | 'whatsNewSeen' ({id}: the What's new dialog closed)
   action(action, arg) {
     ipcRenderer.send('home:action', { action: String(action), arg: arg === undefined ? null : arg });
   },

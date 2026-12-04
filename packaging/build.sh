@@ -198,6 +198,17 @@ else
   echo "no MAC_CERT_P12_BASE64: signing ad hoc (macOS asks for its permissions again after each update)"
 fi
 
+step "What's new notes (packaging/whatsnew.mjs)"
+# The app's "What's new" (electron/whatsnew.json, git-ignored), from the same commit
+# messages the release reads. Needs the tags: workflows check out with fetch-depth 0.
+if [ -n "$version_arg" ]; then stamped="$version_arg"; else stamped=$(node -p "require('$electron/package.json').version"); fi
+if [ -e "$root/.git" ] && command -v git >/dev/null 2>&1; then
+  node "$pack/whatsnew.mjs" "$stamped" "$electron/whatsnew.json" || die "whatsnew.mjs failed"
+else
+  echo "not a git checkout: the app is built without What's new notes"
+  rm -f "$electron/whatsnew.json"
+fi
+
 step "Electron app and disk image (electron-builder)"
 cd "$electron"
 npm ci --no-audit --no-fund

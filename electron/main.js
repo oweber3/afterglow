@@ -31,6 +31,7 @@ const floatingRules = require('./lib/floating');
 const audioHelper = require('./lib/audiohelper');
 const updates = require('./lib/updates');
 const feedback = require('./lib/feedback');
+const whatsnew = require('./lib/whatsnew');
 
 const ROOT = path.resolve(__dirname, '..');
 const IS_MAC = process.platform === 'darwin';
@@ -82,6 +83,8 @@ let backendState = 'starting'; // lib/homebridge.js BACKEND_STATES
 let notice = null; // home window note: null | 'no-screens'
 let introOpen = false; // "How it works" open in this run's home window
 let setupOpen = false; // the home window shows the first-time setup
+let whatsNew = null; // what the home window's What's new shows (lib/whatsnew.js); null: nothing
+let whatsNewId = 0;
 let failedHotkeys = [];
 let lastMonitorsMsg = null;
 let audioHelperRun = null; // macOS development copy: the separate capture app (lib/audiohelper.js)
@@ -145,6 +148,18 @@ async function start() {
     setup: setupOpen,
   });
   introOpen = appstate.introOpen({ introSeen: p.intro_seen });
+  // What's new after an update (never on a fresh install, in a development copy or Afterglow Dev).
+  const wn = whatsnew.startupDecision({
+    current: app.getVersion(),
+    lastSeen: p.last_seen_version,
+    setupDone: !setupOpen,
+    dev: !app.isPackaged || CHANNEL.id === 'dev',
+    force: process.env.AFTERGLOW_WHATS_NEW === '1',
+    notes: whatsnew.loadNotes(undefined, log),
+  });
+  if (wn.record) prefs.set({ last_seen_version: wn.record });
+  whatsNew = whatsnew.updateState(wn.versions, ++whatsNewId);
+  if (whatsNew) log(`what's new: ${wn.versions.map((v) => v.version).join(', ')}`);
   updater = createUpdater(p);
   fullScreen = mode.fullScreen;
   log(`starting ${fullScreen ? 'in full screen' : 'with the home window'}${atLogin ? ' (launched at sign-in)' : ''}`);
@@ -184,6 +199,8 @@ async function start() {
       if (action === 'update') return actions.update();
       if (action === 'control') return actions.control(arg);
       if (action === 'toggleFloating') return actions.toggleFloating();
+      if (action === 'whatsNew') return actions.showWhatsNew();
+      if (action === 'whatsNewSeen') return actions.whatsNewSeen(arg);
       return undefined;
     },
     onClose: onHomeClose,
@@ -457,6 +474,8 @@ function pushApp() {
     logo: logoUrl(),
     update: homeUpdate(),
     floating: floating ? floating.state() : null,
+    version: app.getVersion(),
+    whatsNew,
   };
   home.setApp(state);
   if (flyout) flyout.setApp(state);
@@ -609,6 +628,22 @@ const actions = {
   toggleFloating: () => floating && !shuttingDown && floating.toggle(),
   toggleFloatingClickThrough: () => floating && !shuttingDown && floating.toggleClickThrough(),
   checkForUpdates: () => checkForUpdatesFromMenu(),
+  // "What's new" (home window, tray, Mac app menu): every version in this build's notes.
+  showWhatsNew: () => {
+    if (shuttingDown) return;
+    whatsNew = whatsnew.historyState(whatsNew, whatsnew.loadNotes(undefined, log), ++whatsNewId);
+    pushApp();
+    showHome();
+  },
+  // The page closed the What's new dialog ({ id }): an update's notes are now seen.
+  whatsNewSeen: (arg) => {
+    const id = arg && typeof arg === 'object' ? arg.id : null;
+    const r = whatsnew.closedState(whatsNew, id);
+    if (r.state === whatsNew) return;
+    whatsNew = r.state;
+    if (r.save) prefs.set({ last_seen_version: app.getVersion() });
+    pushApp();
+  },
   // "Report a problem…" / "Suggest an idea…": the GitHub issue form in the browser.
   feedback: (kind) => shell.openExternal(feedback.issueUrl(kind, { version: app.getVersion(), platform: process.platform })),
   quit: () => app.quit(),
@@ -705,6 +740,7 @@ function updateTray(layout) {
     { type: 'separator' },
     { label: 'Settings…', accelerator: 'Ctrl+Alt+S', registerAccelerator: false, click: () => actions.openSettings() },
     { label: 'Check for updates…', enabled: Boolean(upd && upd.canCheck), click: () => actions.checkForUpdates() },
+    { label: "What's new…", click: () => actions.showWhatsNew() },
     { label: 'Report a problem…', click: () => actions.feedback('bug') },
     { label: 'Suggest an idea…', click: () => actions.feedback('idea') },
     { type: 'separator' },
@@ -745,6 +781,7 @@ function buildMacMenu() {
       submenu: [
         { role: 'about', label: 'About Afterglow' },
         { label: 'Check for Updates…', enabled: updates.updateMode({ platform: process.platform, packaged: app.isPackaged, mock: MOCK }) !== 'off', click: () => actions.checkForUpdates() },
+        { label: "What's New…", click: () => actions.showWhatsNew() },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'Cmd+,', click: () => actions.openSettings() },
         { type: 'separator' },

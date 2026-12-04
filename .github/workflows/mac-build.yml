@@ -35,6 +35,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the tags and history: packaging/whatsnew.mjs (What's new)
 
       - uses: actions/setup-python@v6
         with:

@@ -114,6 +114,19 @@ if (-not $SkipBackend) {
     Check "make-icon.js"
 }
 
+Step "What's new notes (packaging/whatsnew.mjs)"
+# The app's "What's new" (electron/whatsnew.json, git-ignored), from the same commit
+# messages the release reads. Needs the tags: workflows check out with fetch-depth 0.
+$notes = Join-Path $electron "whatsnew.json"
+$stamped = if ($Version) { $Version } else { (Get-Content (Join-Path $electron "package.json") -Raw | ConvertFrom-Json).version }
+if ((Test-Path (Join-Path $root ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    node (Join-Path $pack "whatsnew.mjs") $stamped $notes
+    Check "whatsnew.mjs"
+} else {
+    Write-Host "not a git checkout: the app is built without What's new notes"
+    if (Test-Path $notes) { Remove-Item -Force $notes }
+}
+
 Step "Electron app and installer (electron-builder)"
 Push-Location $electron
 try {
