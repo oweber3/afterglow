@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import viewoptions
-from .protocol import GLOW_STYLES, VIEWS
+from .protocol import GLOW_STYLES, LIGHTS_DEFAULTS, VIEWS
 from .viewoptions import VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
 
 log = logging.getLogger(__name__)
@@ -108,6 +108,7 @@ DEFAULTS: dict[str, Any] = {
     # Each lyric view's own look options (album_layout, lens_tilt, ...): listed once, with their
     # values and defaults, in web/shared/data/viewoptions.json (afterglow/viewoptions.py).
     **VIEW_OPTION_DEFAULTS,
+    **LIGHTS_DEFAULTS,
     "monitors": {},
 }
 
@@ -131,9 +132,9 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
                  "lyrics_font", "lyrics_align", "lens_background") + (
                  "bubbles_map_moments", "glass_background") + tuple(VIEW_OPTIONS)
 # What a client may change with set_settings (plus "monitors").
-SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
+SETTABLE_KEYS = SETTINGS_KEYS + tuple(LIGHTS_DEFAULTS) + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
-              "bubbles_place_card", "bubbles_map_moments")
+              "bubbles_place_card", "bubbles_map_moments", "lights_enabled", "lights_dim_on_pause")
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Font styles for bubbles_clock_font / bubbles_song_font: "system" is the OS font (SF Pro on a Mac, Segoe
 # on Windows); the others are fonts bundled with the views (web/shared/fonts).
@@ -157,6 +158,8 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "album_background": ALBUM_BACKGROUNDS,
     "lyrics_font": ("view",) + FONT_STYLES,
     "lyrics_align": ("view", "left", "center"),
+    "lights_source": ("album", "accent", "fixed"),
+    "lights_speed": ("slow", "medium", "fast"),
 }
 
 
@@ -235,6 +238,16 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
     if key == "accent_color":
         ok = isinstance(value, str) and (value == ACCENT_ALBUM or bool(_HEX_COLOR.match(value)))
         return ok, value
+    if key == "lights_color":
+        return isinstance(value, str) and bool(_HEX_COLOR.fullmatch(value)), value
+    if key == "lights_brightness":
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.1 <= value <= 1.0:
+            return False, None
+        return True, float(value)
+    if key == "lights_targets":
+        if not isinstance(value, list) or len(value) > 50 or not all(isinstance(i, str) and i for i in value):
+            return False, None
+        return True, list(value)
     if key in VIEW_OPTIONS:
         return viewoptions.validate(key, value)
     return False, None
@@ -311,6 +324,9 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     out["accent_color"] = accent if validate_setting("accent_color", accent)[0] else DEFAULTS["accent_color"]
     for key in VIEW_OPTIONS:  # anything invalid: the default
         out[key] = viewoptions.lenient(key, out[key])
+    for key, default in LIGHTS_DEFAULTS.items():
+        ok, value = validate_setting(key, out[key])
+        out[key] = value if ok else ([] if key == "lights_targets" else default)
     return out
 
 
@@ -414,6 +430,16 @@ class Config:
     def settings(self) -> dict[str, Any]:
         """The fields of the `settings` message."""
         return {k: self.data[k] for k in SETTINGS_KEYS}
+
+    def save_hue_pairing(self, pairing: dict[str, str] | None) -> None:
+        """Only the backend pairing flow can set or clear Hue credentials."""
+        def change(data: dict[str, Any]) -> None:
+            if pairing is None:
+                data.pop("hue", None)
+            else:
+                data["hue"] = pairing
+
+        self.update(change)
 
     def apply_settings(self, changes: dict[str, Any]) -> list[str]:
         """Apply a client's set_settings: any subset of SETTABLE_KEYS plus

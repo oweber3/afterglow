@@ -45,7 +45,9 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(ROOT))
 
 from afterglow.config import merge_song_offsets, validate_setting as validate_backend_setting
+from afterglow.lights.discovery import lan_host
 from afterglow.lyrics import cache_key
+from afterglow.protocol import LIGHTS_DEFAULTS, lights_msg, lights_settings_fields
 from afterglow.viewoptions import VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
 
 WEB_DIR = ROOT / "web"
@@ -357,6 +359,7 @@ class State:
         self.glow: dict[str, Any] = dict(GLOW_DEFAULTS)
         self.bubbles: dict[str, str] = dict(BUBBLES_DEFAULTS)
         self.look: dict[str, Any] = dict(LOOK_DEFAULTS)
+        self.lights_settings = lights_settings_fields({})
         self.lyrics_status = lyrics_status  # "auto" or one of STATUSES
         self.controls = {a: True for a in CONTROL_ACTIONS}  # what the fake player supports
         self.shuffle = False
@@ -472,6 +475,13 @@ class State:
                 else:
                     rejected.append(key)
                 continue
+            if key in LIGHTS_DEFAULTS:
+                ok, v = validate_backend_setting(key, value)
+                if ok:
+                    self.lights_settings[key] = v
+                else:
+                    rejected.append(key)
+                continue
             ok, v = validate_setting(key, value)
             if key not in GLOW_DEFAULTS and key not in BUBBLES_DEFAULTS and key not in LOOK_DEFAULTS and key not in (
                     "lyrics_offset_ms", "reduced_motion", "all_monitors_enabled"):
@@ -564,7 +574,8 @@ class State:
     def settings_msg(self) -> dict[str, Any]:
         return {"v": 1, "type": "settings", "lyrics_offset_ms": self.offset_ms,
                 "song_offsets_ms": self.song_offsets_ms,
-                "reduced_motion": self.reduced_motion, **self.glow, **self.bubbles, **self.look}
+                "reduced_motion": self.reduced_motion, **self.glow, **self.bubbles, **self.look,
+                **lights_settings_fields(self.lights_settings)}
 
     def monitors_msg(self) -> dict[str, Any]:
         on = self.all_monitors_enabled
@@ -602,26 +613,96 @@ class State:
         }
 
 
+MOCK_BRIDGE = {"id": "001788fffe123456", "name": "Mock Hue Bridge", "host": "192.168.1.20"}
+MOCK_TARGETS = [
+    {"id": "room:living", "name": "Living room", "kind": "room", "lights": 2},
+    {"id": "zone:downstairs", "name": "Downstairs", "kind": "zone", "lights": 3},
+    {"id": "light:desk", "name": "Desk lamp", "kind": "light", "lights": 1},
+]
+
+
+class MockLights:
+    def __init__(self, hub: Hub, fail: bool):
+        self.hub = hub
+        self.fail = fail
+        self.message = lights_msg("off")
+        self.bridges: list[dict[str, Any]] = []
+        self.bridge: dict[str, str] | None = None
+        self.task: asyncio.Task[None] | None = None
+
+    def request(self, msg: dict[str, Any]) -> None:
+        if msg.get("action") in ("discover", "pair", "forget"):
+            if self.task is not None:
+                self.task.cancel()
+            self.task = asyncio.create_task(self.run(msg))
+
+    async def set_state(self, state: str, error: str | None = None) -> None:
+        msg = lights_msg(state, bridges=self.bridges, bridge=self.bridge,
+                         targets=MOCK_TARGETS if self.bridge else [], error=error)
+        if msg != self.message:
+            self.message = msg
+            await self.hub.send_all([msg], "lights")
+
+    async def run(self, msg: dict[str, Any]) -> None:
+        action = msg["action"]
+        if action == "discover":
+            await self.set_state("searching")
+            await asyncio.sleep(0.35)
+            self.bridges = [MOCK_BRIDGE]
+            await self.set_state("connected" if self.bridge else "not_paired")
+        elif action == "pair":
+            if "host" in msg:
+                if not lan_host(msg["host"]):
+                    await self.set_state("error", "bad_host")
+                    return
+            elif not any(b["id"] == msg.get("bridge_id") for b in self.bridges):
+                await self.set_state("error", "not_found")
+                return
+            await self.set_state("press_button")
+            await asyncio.sleep(3)
+            if self.fail:
+                await self.set_state("error", "button_timeout")
+            else:
+                self.bridge = {k: MOCK_BRIDGE[k] for k in ("id", "name")}
+                await self.set_state("connected")
+        else:
+            self.bridge = None
+            await self.set_state("not_paired" if self.hub.state.lights_settings["lights_enabled"] else "off")
+
+    async def settings_changed(self, was_enabled: bool) -> None:
+        enabled = self.hub.state.lights_settings["lights_enabled"]
+        if enabled != was_enabled and (self.task is None or self.task.done()):
+            await self.set_state(("connected" if self.bridge else "not_paired") if enabled else "off")
+
+    async def stop(self) -> None:
+        if self.task is not None:
+            self.task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.task
+
+
 class Hub:
     def __init__(self, state: State):
         self.state = state
-        self.clients: set[WebSocket] = set()
+        self.clients: dict[WebSocket, set[str]] = {}
         self._lock = asyncio.Lock()
         self._beat_n = -1
         self._last_beat_at = 0.0
         self._last_status: dict[str, Any] | None = None
         self._last_status_at = 0
 
-    async def send_all(self, msgs: list[dict[str, Any]]) -> None:
+    async def send_all(self, msgs: list[dict[str, Any]], topic: str | None = None) -> None:
         if not self.clients or not msgs:
             return
         texts = [json.dumps(m, separators=(",", ":")) for m in msgs]
-        for ws in list(self.clients):
+        for ws, topics in list(self.clients.items()):
+            if topic is not None and topic not in topics:
+                continue
             try:
                 for t in texts:
                     await ws.send_text(t)
             except Exception:
-                self.clients.discard(ws)
+                self.clients.pop(ws, None)
 
     async def flush(self) -> None:
         """Send whatever changed since the last flush."""
@@ -754,8 +835,9 @@ def parse_control(body: Any) -> tuple[dict[str, Any] | None, str | None]:
     return out, None
 
 
-def create_app(state: State) -> FastAPI:
+def create_app(state: State, *, lights_fail: bool = False) -> FastAPI:
     hub = Hub(state)
+    lights = MockLights(hub, lights_fail)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -766,6 +848,7 @@ def create_app(state: State) -> FastAPI:
             await task
         except asyncio.CancelledError:
             pass
+        await lights.stop()
 
     app = FastAPI(title="Afterglow mock", docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan)
@@ -870,16 +953,33 @@ def create_app(state: State) -> FastAPI:
         try:
             for msg in state.snapshot():
                 await ws.send_text(json.dumps(msg, separators=(",", ":")))
-            hub.clients.add(ws)
+            hub.clients[ws] = set()
             while True:
                 event = await ws.receive()
                 if event["type"] == "websocket.disconnect":
                     break
-                await handle_client_message(state, event.get("text"))
+                raw = event.get("text")
+                try:
+                    msg = json.loads(raw or "")
+                    kind = msg.get("type")
+                except (ValueError, AttributeError):
+                    continue
+                if kind == "subscribe" and isinstance(msg.get("topics"), list):
+                    previous = hub.clients[ws]
+                    topics = {t for t in msg["topics"] if isinstance(t, str) and t in ("lights", "debug")}
+                    hub.clients[ws] = topics
+                    if "lights" in topics - previous:
+                        await ws.send_json(lights.message)
+                elif kind == "lights_action":
+                    lights.request(msg)
+                else:
+                    was_enabled = state.lights_settings["lights_enabled"]
+                    await handle_client_message(state, raw)
+                    await lights.settings_changed(was_enabled)
         except Exception:
             pass
         finally:
-            hub.clients.discard(ws)
+            hub.clients.pop(ws, None)
 
     # Same as the real server: the web/ folder at "/", registered last so the
     # routes above win.
@@ -1003,6 +1103,7 @@ def main() -> None:
     ap.add_argument("--reduced-motion", action="store_true", help="send settings.reduced_motion = true")
     ap.add_argument("--motion", action="store_true",
                     help="tracks carry a `motion` field with a made-up test video (needs ffmpeg)")
+    ap.add_argument("--lights-fail", action="store_true", help="simulate a Hue pairing button timeout")
     a = ap.parse_args()
 
     if a.track.lower() in ("none", "null"):
@@ -1022,7 +1123,8 @@ def main() -> None:
             print(f"mock: --motion ignored: {why}", flush=True)
             motion = False
     state = State(track, not a.paused, a.position, a.offset, a.lyrics_status, a.reduced_motion, motion)
-    server = uvicorn.Server(uvicorn.Config(create_app(state), host=a.host, port=a.port, log_level="warning",
+    server = uvicorn.Server(uvicorn.Config(create_app(state, lights_fail=a.lights_fail),
+                                            host=a.host, port=a.port, log_level="warning",
                                             ws=ws_protocol()))
 
     interactive = bool(sys.stdin) and sys.stdin.isatty()
