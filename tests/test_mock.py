@@ -106,6 +106,23 @@ def test_connect_order_and_shapes(mock):
                 assert key in m
 
 
+def test_duet_track_message():
+    from mock.feed import State, TRACKS
+
+    index = next(i for i, track in enumerate(TRACKS) if track["title"] == "The Folded Dawn")
+    state = State(track=index, playing=False)
+    message = state.lyrics_msg()
+    assert message["duet"] is True and message["word_synced"] is True
+    assert [line.get("singer") for line in message["lines"]] == [1, 1, 2, 0, None, 2, 1, 2, 1, 0]
+    line = message["lines"][2]
+    assert line["text"] == "I'll pin it to the sky"
+    assert line["bg"] == {"text": "Higher still", "start_ms": 16200, "end_ms": 19300, "words": [
+        {"text": "Higher", "start_ms": 16200, "end_ms": 17200},
+        {"text": "still", "start_ms": 17500, "end_ms": 19300},
+    ]}
+    assert "duet" not in State(track=index, lyrics_status="plain").lyrics_msg()
+
+
 def test_audio_30hz_with_beats(mock):
     with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
         for _ in range(5):

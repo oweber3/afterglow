@@ -205,7 +205,8 @@ if sys.argv[1] == "reader":
                 pass
         except Exception:
             pass
-    threading.Thread(target=read, daemon=True).start()
+    # Keep Python alive until the parent closes the pipe and releases the stdin buffer.
+    threading.Thread(target=read).start()
     time.sleep(0.3)
 print(stdin_read_pending(0.5), flush=True)
 """
@@ -227,7 +228,7 @@ def test_stdin_probe_detects_a_blocked_reader_on_a_stdin_pipe():
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         line = p.stdout.readline().decode().strip()  # stdin stays open meanwhile
         p.stdin.close()
-        p.wait(10)
+        assert p.wait(10) == 0
         p.stdout.close()
         p.stderr.close()
         results[mode] = line
