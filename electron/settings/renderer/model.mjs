@@ -34,6 +34,7 @@ export const DEFAULTS = Object.freeze({
   bubbles_header: "song",
   bubbles_background: "black",
   bubbles_place_card: true,
+  bubbles_map_moments: true,
   lyrics_text_scale: 1,
   bubbles_clock_font: "rounded",
   bubbles_song_font: "system",
@@ -129,6 +130,8 @@ export const VIEW_GROUPS = [
     { key: "bubbles_clock_font", type: "choice", font: true, label: "Clock font", help: "System: Segoe UI on Windows, SF Pro on a Mac", options: FONT_OPTIONS },
     { key: "bubbles_song_font", type: "choice", font: true, label: "Song font", help: "The song title and artist in the header", options: FONT_OPTIONS },
     { key: "bubbles_place_card", type: "switch", label: "Place card", help: "A small card when a lyric names a place" },
+    // `needs`: only matters while that switch is on (greyed out otherwise; not in the summary)
+    { key: "bubbles_map_moments", type: "switch", label: "Journey and mood maps", help: "Now and then, a drawn map for lines about leaving, towns, roads, the sea or home", needs: "bubbles_place_card" },
   ] },
   { view: "cascade", label: "Cascade", rows: [background("cascade_background")] },
   { view: "constellation", label: "Constellation", rows: [background("constellation_background")] },
@@ -143,6 +146,7 @@ export function groupSummary(group, eff) {
   const parts = [];
   for (const row of group.rows) {
     const v = (eff || {})[row.key];
+    if (row.needs) continue;
     if (row.type === "switch") {
       if (v === true) parts.push(row.label.replace(/ \(.*\)$/, "") + " on");
     } else if (row.key.endsWith("_background")) {
@@ -192,6 +196,7 @@ const RULES = {
   bubbles_header: (v) => (BUBBLES_HEADERS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_background: (v) => (BUBBLES_BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_place_card: bool,
+  bubbles_map_moments: bool,
   bubbles_clock_font: (v) => (FONT_STYLES.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_song_font: (v) => (FONT_STYLES.includes(v) ? { ok: true, value: v } : BAD),
   ...Object.fromEntries(BACKGROUND_VIEWS.map((view) => [`${view}_background`, (v) => (BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD)])),

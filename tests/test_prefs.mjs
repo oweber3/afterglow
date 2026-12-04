@@ -94,3 +94,13 @@ test("lyricsAlign: view by default, left or center, anything else view", () => {
   for (const a of LYRICS_ALIGNS) assert.equal(lyricsAlign({ lyrics_align: a }), a);
   for (const bad of ["right", "centre", "Left", "", null, 0, false]) assert.equal(lyricsAlign({ lyrics_align: bad }), "view");
 });
+
+test("mapMomentsOn: on unless exactly false, and only with the place card", async () => {
+  const { mapMomentsOn } = await import("../web/shared/prefs.js");
+  assert.equal(mapMomentsOn(undefined), true);
+  assert.equal(mapMomentsOn({}), true, "an older backend without the key");
+  assert.equal(mapMomentsOn({ bubbles_map_moments: true }), true);
+  assert.equal(mapMomentsOn({ bubbles_map_moments: false }), false);
+  assert.equal(mapMomentsOn({ bubbles_map_moments: "no" }), true);
+  assert.equal(mapMomentsOn({ bubbles_map_moments: true, bubbles_place_card: false }), false);
+});

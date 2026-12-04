@@ -7,8 +7,9 @@ import { spring, clamp01 } from "./spring.js";
 import * as M from "./motion.js";
 import { createBackground } from "./background.js";
 import * as P from "./placecard.js";
+import { planMoments, momentLabels } from "./mapwords.js";
 import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES } from "./options.js";
-import { textScale, accentFor, placeCardOn, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
+import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
@@ -29,7 +30,25 @@ const toast = $("toast");
 const ag = new AfterglowClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = quickOptions("bubbles", ["background", "bubbles_header", "bubbles_place_card", "bubbles_clock_font", "bubbles_song_font"], ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
-mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
+// Journey and mood maps sit right under the place card; they only matter while it is on.
+const MAP_MOMENTS_OPTION = { key: "bubbles_map_moments", label: "Journey and mood maps", kind: "toggle", default: true };
+{
+  const own = QUICK_SETTINGS[0].options;
+  const at = own.findIndex((o) => o.key === "bubbles_place_card");
+  if (at >= 0) own.splice(at + 1, 0, MAP_MOMENTS_OPTION);
+}
+const quickPanel = mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
+// greyed out and not clickable while the place card is off (the panel itself has no such rule)
+function syncMapMomentsRow() {
+  const input = quickPanel.panel && quickPanel.panel.querySelector('input[id$="-bubbles_map_moments"]');
+  if (!input) return;
+  const off = !placeCardOn(ag.settings);
+  input.disabled = off;
+  const row = input.closest(".ag-qp-row");
+  if (row) { row.style.opacity = off ? "0.45" : ""; row.setAttribute("aria-disabled", String(off)); }
+}
+syncMapMomentsRow();
+ag.on("settings", syncMapMomentsRow);
 
 // ---- motion settings -----------------------------------------------------------
 const qs = new URLSearchParams(location.search);
@@ -99,7 +118,7 @@ if (document.fonts) document.fonts.addEventListener("loadingdone", () => measure
 
 // ---- look settings: text size, accent colour, place card (read when the settings change) ----
 const accentColor = () => accentFor(ag.track, ag.settings).color;
-let ts = 1, cardsOn = true, accentSeen = "";
+let ts = 1, cardsOn = true, momentsOn = true, accentSeen = "";
 ag.on("settings", () => {
   const v = textScale(ag.settings);
   if (v !== ts) {
@@ -109,6 +128,8 @@ ag.on("settings", () => {
   }
   const c = placeCardOn(ag.settings);
   if (c !== cardsOn) { cardsOn = c; lastTrackKey = ""; }   // the thread is built again, with or without cards
+  const mm = mapMomentsOn(ag.settings);
+  if (mm !== momentsOn) { momentsOn = mm; if (cardsOn) lastTrackKey = ""; }
   const a = accentColor();
   if (a !== accentSeen) {
     accentSeen = a;
@@ -196,6 +217,22 @@ function metaOf(lines) {
   });
   meta = { real, side };
   return meta;
+}
+
+// Which lines get a map card (cached per lines array and settings): line index ->
+// {place} (a real place: always) or {moment} (a journey or mood map: a few, spaced out).
+let planFor = null, planKey = "", cardPlan = new Map();
+function cardPlanOf(lines) {
+  const key = cardsOn + "|" + momentsOn;
+  if (planFor === lines && planKey === key) return cardPlan;
+  planFor = lines; planKey = key; cardPlan = new Map();
+  if (!cardsOn) return cardPlan;
+  const m = metaOf(lines);
+  const texts = m.real.map((i) => lines[i].text);
+  const places = texts.map((t) => findPlace(t));
+  places.forEach((p, k) => { if (p) cardPlan.set(m.real[k], { place: p }); });
+  if (momentsOn) for (const [k, mo] of planMoments(texts, places.map(Boolean))) cardPlan.set(m.real[k], { moment: mo });
+  return cardPlan;
 }
 
 // ---- state -> wanted items --------------------------------------------------
@@ -310,8 +347,8 @@ function makeItem(w, lines) {
   } else {
     const line = lines[w.idx];
     const text = line.text;
-    const place = cardsOn ? findPlace(text) : null;
-    if (place) item.place = makePlaceCard(item, place);
+    const plan = cardPlanOf(lines).get(w.idx);
+    if (plan) item.place = makePlaceCard(item, plan, text);
     const b = document.createElement("div");
     b.className = "bubble";
     const hl = document.createElement("b");
@@ -352,7 +389,16 @@ function makeItem(w, lines) {
     item.end = line.end_ms;
     const last = wt[wt.length - 1];
     item.sungEnd = Math.min(line.sung_end_ms || (last ? last.end_ms : line.end_ms), line.end_ms);
-    if (item.place) item.place.dropT = P.pinDropMs(wt, item.place.data.matched, line.start_ms, item.sungEnd);
+    const pc = item.place;
+    if (pc && pc.moment) {
+      // the dot travels while the line is sung; a journey's pin lands as the dot arrives, a
+      // mood's pin drops on its word like a real place (a road's no later than the arrival)
+      const tw = P.travelWindow(wt, line.start_ms, item.sungEnd);
+      pc.t0 = tw.t0; pc.t1 = tw.t1;
+      const onWord = P.pinDropMs(wt, pc.moment.matched, line.start_ms, item.sungEnd);
+      const kind = pc.moment.kind;
+      pc.dropT = kind === "journey" ? tw.t1 - P.FALL_MS : kind === "road" ? Math.min(onWord, tw.t1 - P.FALL_MS) : onWord;
+    } else if (pc) pc.dropT = P.pinDropMs(wt, pc.data.matched, line.start_ms, item.sungEnd);
   }
   stack.appendChild(el);
   measure(item);
@@ -663,11 +709,14 @@ function drawPlace(it, e, rd, pos, now) {
   }
   const mt = `translate3d(${dx.toFixed(2)}%,${dy.toFixed(2)}%,0) scale(${m.sc.toFixed(4)})`;
   const mo = m.op.toFixed(3);
-  if (mt !== pc.lastMT) { pc.canvas.style.transform = mt; pc.lastMT = mt; }
-  if (mo !== pc.lastMO) { pc.canvas.style.opacity = mo; pc.lastMO = mo; }
+  if (mt !== pc.lastMT) { pc.layer.style.transform = mt; pc.lastMT = mt; }
+  if (mo !== pc.lastMO) { pc.layer.style.opacity = mo; pc.lastMO = mo; }
+  if (pc.route) drawRoute(pc, pos, rd);
 
   const p = P.pinAt(pos - pc.dropT, rd);
-  const sig = [p.y, p.sx, p.sy, p.op, p.shadow, p.ripple.k, p.ripple.op, p.name].map((v) => v.toFixed(3)).join();
+  // a journey's title is there from the start of the trip; the pin only lands on arrival
+  const info = pc.moment && pc.moment.kind === "journey" ? Math.max(p.name, clamp01((pos - pc.t0 + 100) / (rd ? 120 : 300))) : p.name;
+  const sig = [p.y, p.sx, p.sy, p.op, p.shadow, p.ripple.k, p.ripple.op, p.name, info].map((v) => v.toFixed(3)).join();
   if (sig === pc.lastP) return;
   pc.lastP = sig;
   const lift = -p.y * pc.dropPx;
@@ -679,14 +728,30 @@ function drawPlace(it, e, rd, pos, now) {
   pc.shadow.style.opacity = (0.12 + 0.68 * sh * p.op).toFixed(3);
   pc.ripple.style.transform = `scale(${(0.3 + 2.6 * p.ripple.k).toFixed(3)})`;
   pc.ripple.style.opacity = p.ripple.op.toFixed(3);
-  pc.infoEl.style.opacity = p.name.toFixed(3);
+  pc.infoEl.style.opacity = info.toFixed(3);
   const landed = !rd && p.name >= 1 && p.ripple.op < 0.05;
   if (landed !== pc.pulsing) { pc.pulsing = landed; pc.pulse.classList.toggle("on", landed); }
 }
 
+// The travelling dot and the travelled part of the route (journey and road maps).
+function drawRoute(pc, pos, rd) {
+  const tv = P.travelAt(pos, pc.t0, pc.t1, rd);
+  const sig = tv.k.toFixed(4) + "|" + tv.dot.toFixed(3) + "|" + rd;   // reduced motion changes the route's look
+  if (sig === pc.lastR) return;
+  pc.lastR = sig;
+  const [x, y] = P.pointAlong(pc.spec.route.pts, tv.k);
+  const h = pc.h, w = pc.w;
+  pc.dot.style.transform = `translate3d(${(x * h + 0.04 * w).toFixed(1)}px,${(y * h + 0.04 * h).toFixed(1)}px,0)`;
+  pc.dot.style.opacity = tv.dot.toFixed(3);
+  // reduced motion: a road's route is shown whole; a journey keeps its dotted line
+  pc.prog.style.strokeDashoffset = rd ? (pc.route.dotted ? "1" : "0") : (1 - tv.k).toFixed(4);
+}
+
 let pinUid = 0;
 
-function makePlaceCard(item, place) {
+function makePlaceCard(item, plan, lineText) {
+  const moment = plan.moment || null;
+  const place = moment ? { name: lineText, kind: moment.kind, matched: moment.matched } : plan.place;
   const color = (ag.track && ag.track.color) || "#888888";
   const card = document.createElement("div");
   card.className = "card";
@@ -698,27 +763,32 @@ function makePlaceCard(item, place) {
   const ripple = document.createElement("b"); ripple.className = "ripple";
   const shadow = document.createElement("b"); shadow.className = "pshadow";
   const pin = document.createElement("b"); pin.className = "pin";
-  pin.innerHTML = P.pinSvg(place.kind, ++pinUid);
+  pin.innerHTML = moment ? P.pinSvg("", ++pinUid, P.MOMENT_GLYPH[moment.kind]) : P.pinSvg(place.kind, ++pinUid);
   map.style.setProperty("--pc", P.PIN_TINT);
   const clip = document.createElement("div");
   clip.className = "mapclip";
-  clip.appendChild(canvas);
+  const layer = document.createElement("div");   // everything that moves with the map
+  layer.className = "maplayer";
+  layer.appendChild(canvas);
+  clip.appendChild(layer);
   map.append(clip, pulse, ripple, shadow, pin);   // the pin is not clipped: it drops in from above
   const info = document.createElement("div");
   info.className = "pinfo";
   const name = document.createElement("div");
   name.className = "pname";
-  name.textContent = place.display || place.name;
+  const labels = moment ? momentLabels(moment) : null;
+  name.textContent = moment ? labels.name : place.display || place.name;
   const kind = document.createElement("div");
   kind.className = "pkind";
-  kind.textContent = P.labelsOf(place).sub;
+  kind.textContent = moment ? labels.sub : P.labelsOf(place).sub;
   info.append(name, kind);
   card.append(map, info);
   item.el.appendChild(card);
   item.cardEl = card;
   return {
-    data: place, infoEl: info, el: card, map, canvas, pin, shadow, ripple, pulse, color, phase: P.hashSeed(place.name) % 100,
-    spec: null, size: "", dropPx: 0, dropT: 0, lastP: "", lastMT: "", lastMO: "", pulsing: false,
+    data: place, moment, infoEl: info, el: card, map, layer, canvas, pin, shadow, ripple, pulse, color, phase: P.hashSeed(place.name) % 100,
+    spec: null, size: "", dropPx: 0, dropT: 0, t0: 0, t1: 0, w: 0, h: 0, route: null, dot: null, prog: null,
+    lastP: "", lastMT: "", lastMO: "", lastR: "", pulsing: false,
   };
 }
 
@@ -732,13 +802,60 @@ function layoutPlace(pc) {
   const k = Math.min(2, devicePixelRatio || 1);
   const cw = Math.round(w * 1.08 * k), ch = Math.round(h * 1.08 * k);   // a little extra for the drift
   pc.canvas.width = cw; pc.canvas.height = ch;
-  if (!pc.spec) pc.spec = P.mapSpec(pc.data.name, pc.data.kind, w / h, P.labelsOf(pc.data).short);
+  pc.w = w; pc.h = h;
+  // a moment map whose card changed shape is drawn again, so its route stays on its roads
+  if (pc.spec && pc.moment && Math.abs(w / h - pc.spec.aspect) > 0.03 * pc.spec.aspect) {
+    for (const el of pc.routeEls || []) el.remove();
+    pc.spec = null; pc.route = null; pc.routeEls = [];
+  }
+  if (!pc.spec) {
+    pc.spec = pc.moment ? P.moodSpec(pc.moment.kind, pc.data.name, w / h) : P.mapSpec(pc.data.name, pc.data.kind, w / h, P.labelsOf(pc.data).short);
+    if (pc.spec.route) makeRoute(pc);
+  }
   P.drawMap(pc.canvas, pc.spec, { w, h }, k, 0.04);
+  pc.lastR = "";
   const x = pc.spec.pin[0];
   const y = pc.spec.pin[1];   // mapSpec keeps it low enough that the head stays on the map
   for (const el of [pc.pin, pc.shadow, pc.ripple, pc.pulse]) { el.style.left = (x * 100).toFixed(2) + "%"; el.style.top = (y * 100).toFixed(2) + "%"; }
   pc.dropPx = y * h + pc.pin.offsetHeight * 0.3;   // from the top edge of the card
   pc.lastP = "";
+}
+
+// The route over the map (SVG in map units, inside the moving layer), the start marker and
+// the travelling dot.
+const SVG_NS = "http://www.w3.org/2000/svg";
+function makeRoute(pc) {
+  const sp = pc.spec, A = sp.aspect;
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "route" + (sp.route.dotted ? " dotted" : " road"));
+  svg.setAttribute("viewBox", `${(-0.04 * A).toFixed(4)} -0.04 ${(1.08 * A).toFixed(4)} 1.08`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  const d = P.routeD(sp.route.pts);
+  for (const c of ["rcase", "rdots", "rprog"]) {
+    if (c !== "rprog" && !sp.route.dotted) continue;
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("class", c);
+    path.setAttribute("d", d);
+    if (c === "rprog") path.setAttribute("pathLength", "1");
+    svg.appendChild(path);
+    if (c === "rprog") pc.prog = path;
+  }
+  pc.layer.appendChild(svg);
+  pc.routeEls = [svg];
+  if (sp.start) {
+    const s = document.createElement("b");
+    s.className = "sdot";
+    s.style.left = (((sp.start[0] * A + 0.04 * A) / (1.08 * A)) * 100).toFixed(2) + "%";
+    s.style.top = (((sp.start[1] + 0.04) / 1.08) * 100).toFixed(2) + "%";
+    pc.layer.appendChild(s);
+    pc.routeEls.push(s);
+  }
+  const dot = document.createElement("b");
+  dot.className = "tdot";
+  pc.layer.appendChild(dot);
+  pc.routeEls.push(dot);
+  pc.dot = dot;
+  pc.route = sp.route;
 }
 
 // ---- main loop ----------------------------------------------------------------

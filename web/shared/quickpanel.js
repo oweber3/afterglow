@@ -196,6 +196,7 @@ const CSS = `
   background: #fff; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25); transition: transform .2s cubic-bezier(.2,.8,.2,1); }
 .ag-qp input.ag-qp-switch:checked { background: var(--ag-qp-accent); }
 .ag-qp input.ag-qp-switch:checked::after { transform: translateX(1em); }
+.ag-qp input.ag-qp-switch:disabled { cursor: default; }
 .ag-qp input.ag-qp-switch:focus-visible, .ag-qp .ag-qp-link:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.85); outline-offset: 2px; }
 
 /* slider */
