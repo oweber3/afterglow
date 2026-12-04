@@ -20,15 +20,21 @@ export function fixedAccent(settings) {
   return typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null;
 }
 
-// <view>_background: "black", "art" (blurred album art) or "color" (soft album colours).
+// <view>_background: "black", "art" (blurred album art), "color" (soft album colours) or "cover"
+// (the album art itself, sharp, filling the screen; drag to pan). The Album view has no "cover":
+// its own sharp cover sits in front of its background already.
 // A missing or unknown value means the view's default: "color" for the Album view, else "black".
-export const BACKGROUNDS = ["black", "art", "color"];
+export const BACKGROUNDS = ["black", "art", "color", "cover"];
+export const ALBUM_BACKGROUNDS = ["black", "art", "color"];
+export function backgroundsFor(view) {
+  return view === "album" ? ALBUM_BACKGROUNDS : BACKGROUNDS;
+}
 export function backgroundDefault(view) {
   return view === "album" ? "color" : "black";
 }
 export function backgroundMode(settings, view) {
   const v = settings ? settings[view + "_background"] : undefined;
-  return BACKGROUNDS.includes(v) ? v : backgroundDefault(view);
+  return backgroundsFor(view).includes(v) ? v : backgroundDefault(view);
 }
 
 // lyrics_font: "view" (each view keeps its own font) or a bundled font style (fonts.js

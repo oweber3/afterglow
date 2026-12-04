@@ -938,6 +938,7 @@ function frame(now) {
     bgShown = bgMode;
     body.classList.toggle("bg-art", bgMode === "art");
     body.classList.toggle("bg-color", bgMode === "color");
+    body.classList.toggle("bg-cover", bgMode === "cover");
   }
   if (bgMode === "art") {
     const playing = !!(ag.playback && ag.playback.playing);
@@ -990,7 +991,7 @@ addEventListener("keydown", (e) => {
 unit = Math.min(innerWidth, innerHeight) / 100;
 placesReady.then(() => requestAnimationFrame(frame));
 
-// ---- "color" background: the shared backdrop (album colours, as in the other views) ----
+// ---- "color" and "cover" backgrounds: the shared backdrop (album colours, or the sharp art) ----
 // ("art" stays this view's own background.js: it breathes with the music.)
 import { mountBackdrop } from "../../shared/backdrop.js";
-mountBackdrop(ag, "bubbles", { reduced, modeFor: () => (bgOpt.get() === "color" ? "color" : "black") });
+mountBackdrop(ag, "bubbles", { reduced, modeFor: () => { const m = bgOpt.get(); return m === "color" || m === "cover" ? m : "black"; } });
