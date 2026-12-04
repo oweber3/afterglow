@@ -50,6 +50,11 @@ jobs:
 
       - name: Build the app
         run: ./packaging/build.sh
+        env:
+          # Signed like a release when the secrets exist, so a test build keeps
+          # the permissions an installed release was given (and vice versa).
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
 
       - name: Built for the expected CPU
         run: |
@@ -61,6 +66,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
-          path: packaging/out/Afterglow-*-${{ matrix.arch }}.dmg
+          path: |
+            packaging/out/Afterglow-*-${{ matrix.arch }}.dmg
+            packaging/out/Afterglow-*-${{ matrix.arch }}-mac.zip
           if-no-files-found: error
           retention-days: 30

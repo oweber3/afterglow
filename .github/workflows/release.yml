@@ -5,7 +5,12 @@
 #                 messages since the last v* tag: fix/perf -> 0.0.x, feat -> 0.x.0.
 #                 No releasable commits: nothing else runs.
 #   build         the Windows installer, the Apple Silicon .dmg and the Intel .dmg,
-#                 stamped with that version, while the tests are still running
+#                 stamped with that version, while the tests are still running.
+#                 The Mac builds also write the app as a .zip for the Mac app's own
+#                 updater, and are signed with the Afterglow signing certificate
+#                 (secrets MAC_CERT_P12_BASE64 and MAC_CERT_PASSWORD, made by
+#                 packaging/make-mac-cert.ps1) so macOS keeps the app's permissions
+#                 across updates; without the secrets they are signed ad hoc
 #   publish       only once the tests passed and the Windows and Apple Silicon
 #                 builds exist: semantic-release tags the commit, writes the notes
 #                 and creates the GitHub release with Afterglow-Setup.exe and
@@ -13,11 +18,16 @@
 #                 and Afterglow-Setup.exe.blockmap for the Windows app's updater
 #                 (electron-updater reads latest.yml from the latest release;
 #                 packaging/updater-files.mjs renames the files and checks latest.yml
-#                 against the installer)
+#                 against the installer), and Afterglow-Mac.zip with latest-mac.json
+#                 (Apple Silicon only) for the Mac app's updater (electron/lib/updates.js)
 #   attach-intel  the Intel build is the slowest, so the release does not wait for
-#                 it: once both exist it adds Afterglow-Mac-Intel.dmg to the release.
-#                 If the Intel build fails, the release stays without that file and
-#                 the run shows the failed job.
+#                 it: once both exist it adds Afterglow-Mac-Intel.dmg and
+#                 Afterglow-Mac-Intel.zip to the release, then replaces
+#                 latest-mac.json with one that also lists the Intel zip (the zip
+#                 first, so no Mac reads an entry for a file not there yet; Intel
+#                 Macs wait a few hours for it). If the Intel build fails, the
+#                 release stays without those files, Intel Macs offer the download
+#                 page, and the run shows the failed job.
 #
 # Nothing is committed back: the version lives in the tag; the builds stamp it
 # into electron/package.json on GitHub's machine only.
@@ -139,10 +149,16 @@ jobs:
         run: python -m venv packaging/.venv-build
       - name: Build the app
         run: ./packaging/build.sh
+        env:
+          # Signing certificate (build.sh signs ad hoc when these are empty).
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
       - uses: actions/upload-artifact@v7
         with:
           name: mac
-          path: packaging/out/Afterglow-${{ needs.version.outputs.version }}-arm64.dmg
+          path: |
+            packaging/out/Afterglow-${{ needs.version.outputs.version }}-arm64.dmg
+            packaging/out/Afterglow-${{ needs.version.outputs.version }}-arm64-mac.zip
           if-no-files-found: error
 
   build-mac-intel:
@@ -169,10 +185,15 @@ jobs:
         run: python -m venv packaging/.venv-build
       - name: Build the app
         run: ./packaging/build.sh
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
       - uses: actions/upload-artifact@v7
         with:
           name: mac-intel
-          path: packaging/out/Afterglow-${{ needs.version.outputs.version }}-x64.dmg
+          path: |
+            packaging/out/Afterglow-${{ needs.version.outputs.version }}-x64.dmg
+            packaging/out/Afterglow-${{ needs.version.outputs.version }}-x64-mac.zip
           if-no-files-found: error
 
   publish:
@@ -205,7 +226,9 @@ jobs:
         # The site's download buttons link to releases/latest/download/<name>,
         # so every release carries the same names, without the version.
         # updater-files.mjs renames the .exe and its .blockmap and points
-        # latest.yml at Afterglow-Setup.exe, then checks name, size and SHA-512.
+        # latest.yml at Afterglow-Setup.exe, then checks name, size and SHA-512;
+        # it also renames the Apple Silicon zip (Afterglow-Mac.zip) and writes
+        # latest-mac.json with its size and SHA-512 (attach-intel adds Intel's).
         run: |
           node packaging/updater-files.mjs release-files "$VERSION"
           mv "release-files/Afterglow-$VERSION-arm64.dmg" release-files/Afterglow-Mac.dmg
@@ -233,14 +256,24 @@ jobs:
     permissions:
       contents: write # add a file to the release
     steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
       - uses: actions/download-artifact@v8
         with:
           name: mac-intel
           path: release-files
-      - name: Add Afterglow-Mac-Intel.dmg to the release
+      - name: Add the Intel Mac files to the release
+        # The zip goes up before the manifest that names it. Replacing
+        # latest-mac.json leaves it missing for a moment: the Mac app treats
+        # that as "check again later", not as an error it shows.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           mv "release-files/Afterglow-$VERSION-x64.dmg" release-files/Afterglow-Mac-Intel.dmg
-          gh release upload "v$VERSION" release-files/Afterglow-Mac-Intel.dmg --clobber --repo "$GITHUB_REPOSITORY"
+          gh release download "v$VERSION" --pattern latest-mac.json --dir release-files --clobber --repo "$GITHUB_REPOSITORY"
+          node packaging/updater-files.mjs --mac-intel release-files "$VERSION"
+          gh release upload "v$VERSION" release-files/Afterglow-Mac-Intel.dmg release-files/Afterglow-Mac-Intel.zip --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "v$VERSION" release-files/latest-mac.json --clobber --repo "$GITHUB_REPOSITORY"

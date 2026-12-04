@@ -7,15 +7,25 @@
 //     automatically", on by default) and installs when Afterglow quits, or at
 //     once with "Restart now". With the setting off it only says a new version
 //     exists, and downloads when asked.
-//   Mac: the app is only ad-hoc signed, so it can't replace itself (Squirrel.Mac
-//     needs a Developer ID signature). It checks the same way and offers the
-//     release page.
+//   Mac (in Applications or any folder it may write to): macUpdateEngine below.
+//     Squirrel.Mac needs a paid Developer ID signature, so this does it itself:
+//     the same checks and setting; it downloads Afterglow-Mac.zip (or -Intel)
+//     named in the release's latest-mac.json, checks its size, SHA-512, bundle
+//     id, version and signature (signed like this copy), unpacks it, and when
+//     Afterglow quits (or on "Restart now") a small shell script swaps the app
+//     with two renames, keeping the old copy until the new one opens.
+//   Mac, anywhere else (the disk image, App Translocation, a folder it can't
+//     write to), or a release without the Mac update files: says so and offers
+//     the release page ("Open download page").
 //   Development copies (`npm start`), the mock feed, Linux: never check.
 //
 // Errors stay quiet (logged only); just a check the user asked for says
 // "Couldn't check for updates".
 
 const { EventEmitter } = require('node:events');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const REPO = Object.freeze({ owner: 'oweber3', repo: 'afterglow' });
 const RELEASES_URL = `https://github.com/${REPO.owner}/${REPO.repo}/releases/latest`;
@@ -23,13 +33,34 @@ const LATEST_API_URL = `https://api.github.com/repos/${REPO.owner}/${REPO.repo}/
 const FIRST_CHECK_MS = 30 * 1000; // after start: not while the backend and windows are starting
 const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 30 * 1000;
+const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 
-// 'install' (Windows: download and install), 'notify' (Mac: say so, open the
-// release page) or 'off'.
+// The Mac update files every release carries (release.yml, packaging/updater-files.mjs).
+const MAC_MANIFEST = 'latest-mac.json';
+const MAC_ZIPS = Object.freeze({ arm64: 'Afterglow-Mac.zip', x64: 'Afterglow-Mac-Intel.zip' });
+const MAX_UPDATE_BYTES = 2 * 1024 * 1024 * 1024;
+// The Intel build is added to a release after it is published (release.yml
+// attach-intel). Until this long after publishing, an Intel Mac that finds no
+// Intel zip in latest-mac.json waits for it; after that it offers the download page.
+const INTEL_GRACE_MS = 3 * 60 * 60 * 1000;
+
+// Why a Mac copy offers the download page instead of installing (state.manual).
+const MAC_REASONS = Object.freeze({
+  diskImage: 'Afterglow is running from its disk image. Drag it to Applications and open it from there to get updates by itself.',
+  translocated: 'To update by itself, Afterglow has to be opened from Applications. Drag it there and open it from there.',
+  readOnly: "Afterglow can't replace itself in the folder it is in.",
+  noFiles: 'This version has to be downloaded by hand.',
+  signature: 'This version is signed differently, so it has to be downloaded by hand.',
+  blocked: "macOS didn't let Afterglow replace itself (System Settings > Privacy & Security > App Management).",
+  failed: "Afterglow couldn't install it by itself.",
+});
+
+// 'install' (Windows, and a Mac copy that can replace itself: download and
+// install), 'notify' (a Mac copy that can't: say so, open the release page) or
+// 'off'. main.js turns a Mac 'install' into 'notify' when macInstallBlocker says so.
 function updateMode({ platform, packaged, mock = false }) {
   if (!packaged || mock) return 'off';
-  if (platform === 'win32') return 'install';
-  if (platform === 'darwin') return 'notify';
+  if (platform === 'win32' || platform === 'darwin') return 'install';
   return 'off';
 }
 
@@ -58,7 +89,10 @@ function parseLatestRelease(json) {
   const v = parseVersion(json.tag_name);
   if (!v) return null;
   const url = typeof json.html_url === 'string' && json.html_url.startsWith('https://github.com/') ? json.html_url : RELEASES_URL;
-  return { version: String(json.tag_name).replace(/^v/, ''), url };
+  const out = { version: String(json.tag_name).replace(/^v/, ''), url };
+  const published = Date.parse(json.published_at);
+  if (Number.isFinite(published)) out.published = published; // ms; the Mac engine uses it
+  return out;
 }
 
 // Engine for the Mac: asks GitHub for the latest release. fetchFn: Electron's
@@ -73,10 +107,385 @@ function releasePageEngine({ fetchFn, currentVersion, openUrl }) {
       if (!res.ok) throw new Error(`GitHub answered ${res.status}${res.status === 403 || res.status === 429 ? ' (rate limited)' : ''}`);
       const latest = parseLatestRelease(await res.json());
       if (!latest) throw new Error('no usable release on GitHub');
-      return { available: isNewer(latest.version, currentVersion), version: latest.version, url: latest.url };
+      const out = { available: isNewer(latest.version, currentVersion), version: latest.version, url: latest.url };
+      if (latest.published !== undefined) out.published = latest.published;
+      return out;
     },
     openPage(url) {
       return openUrl(url || RELEASES_URL);
+    },
+  };
+}
+
+// -- Mac: installing updates without Squirrel.Mac ------------------------------------
+
+// A file of release v<version> (fixed names, so the URL is built, not read).
+function releaseAssetUrl(version, name) {
+  return `https://github.com/${REPO.owner}/${REPO.repo}/releases/download/v${version}/${encodeURIComponent(name)}`;
+}
+
+// latest-mac.json (packaging/updater-files.mjs writes it) -> { version, files } or null.
+//   { "version": "1.4.0", "files": [{ "arch": "arm64", "name": "Afterglow-Mac.zip", "size": 123, "sha512": "<base64>" }] }
+function parseMacManifest(json, version) {
+  if (!json || typeof json !== 'object' || !Array.isArray(json.files)) return null;
+  if (!parseVersion(json.version) || (version && String(json.version) !== String(version))) return null;
+  const files = [];
+  for (const f of json.files) {
+    if (!f || typeof f !== 'object') return null;
+    const ok = Object.prototype.hasOwnProperty.call(MAC_ZIPS, f.arch) && f.name === MAC_ZIPS[f.arch]
+      && Number.isSafeInteger(f.size) && f.size > 0 && f.size <= MAX_UPDATE_BYTES
+      && typeof f.sha512 === 'string' && /^[A-Za-z0-9+/]{86}==$/.test(f.sha512);
+    if (!ok) return null;
+    files.push({ arch: f.arch, name: f.name, size: f.size, sha512: f.sha512 });
+  }
+  return { version: String(json.version), files };
+}
+
+// /Applications/Afterglow.app/Contents/MacOS/Afterglow -> /Applications/Afterglow.app (null if not in a bundle).
+function macBundlePath(execPath) {
+  const m = /^(\/.+?\.app)\/Contents\/MacOS\/[^/]+$/.exec(String(execPath || ''));
+  return m ? m[1] : null;
+}
+
+function canWritePath(p) {
+  try {
+    fs.accessSync(p, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Why this copy can't replace itself (a MAC_REASONS key), or null if it can.
+function macInstallBlocker({ bundle, canWrite = canWritePath }) {
+  if (!bundle) return 'readOnly';
+  // A downloaded app opened where it was (not moved) runs from a random,
+  // read-only copy: /private/var/folders/.../AppTranslocation/<id>/d/Afterglow.app
+  if (bundle.includes('/AppTranslocation/')) return 'translocated';
+  const parent = path.posix.dirname(bundle);
+  if (!canWrite(parent) || !canWrite(bundle)) return bundle.startsWith('/Volumes/') ? 'diskImage' : 'readOnly';
+  return null;
+}
+
+// '...' for /bin/sh, whatever the text holds.
+function shQuote(s) {
+  return `'${String(s).replace(/'/g, "'\\''")}'`;
+}
+
+// The script that installs a downloaded update once Afterglow has quit (run
+// detached with /bin/sh, so it outlives the app). It never touches the
+// installed copy until the new one has passed its signature check and sits
+// next to it; the swap is two renames in the same folder; the old copy is put
+// back if anything fails (and when relaunching, if the new copy won't open).
+// A failure is written to <workDir>/failed ("<version> <reason>"): the app
+// then offers the download page for that version instead of trying again.
+// tools: the macOS programs it runs (the tests put stand-ins there).
+const MAC_TOOLS = Object.freeze({ codesign: '/usr/bin/codesign', xattr: '/usr/bin/xattr', open: '/usr/bin/open' });
+// requirement: the designated requirement the new copy must satisfy (this
+// copy's, when it is certificate-signed), or null.
+function macSwapScript({ pid, app, newApp, workDir, version, relaunch, requirement = null, tools = MAC_TOOLS }) {
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error('macSwapScript: pid');
+  for (const [k, v] of Object.entries({ app, newApp, workDir })) {
+    if (typeof v !== 'string' || !v.startsWith('/')) throw new Error(`macSwapScript: ${k} must be an absolute path`);
+  }
+  if (!/\.app$/.test(app) || !/\.app$/.test(newApp)) throw new Error('macSwapScript: not an app bundle');
+  if (!parseVersion(version)) throw new Error('macSwapScript: version');
+  return `#!/bin/sh
+# Installs Afterglow ${version}. Written by Afterglow (electron/lib/updates.js),
+# run once after it quits; the log is update.log next to this script.
+PID=${pid}
+APP=${shQuote(app)}
+NEW=${shQuote(newApp)}
+WORK=${shQuote(workDir)}
+VERSION=${shQuote(version)}
+RELAUNCH=${relaunch ? 1 : 0}
+REQ=${shQuote(requirement || '')}
+CODESIGN=${shQuote(tools.codesign)}
+XATTR=${shQuote(tools.xattr)}
+OPEN=${shQuote(tools.open)}
+DIR=$(/usr/bin/dirname "$APP")
+NAME=$(/usr/bin/basename "$APP")
+STAGE="$DIR/.$NAME.new"
+OLD="$DIR/.$NAME.old"
+exec >>"$WORK/update.log" 2>&1
+log() { echo "$(/bin/date '+%Y-%m-%d %H:%M:%S') $*"; }
+relaunch() { if [ "$RELAUNCH" = 1 ]; then "$OPEN" "$APP"; fi; }
+fail() {
+  log "not installed: $2"
+  echo "$VERSION $1" > "$WORK/failed"
+  /bin/rm -rf "$STAGE"
+  relaunch
+  exit 1
+}
+log "installing $VERSION into $APP"
+# An earlier run stopped between its two renames: put the old copy back first.
+if [ ! -e "$APP" ] && [ -d "$OLD" ]; then /bin/mv "$OLD" "$APP" && log "put back the copy an earlier update left aside"; fi
+n=0
+while kill -0 "$PID" 2>/dev/null; do
+  n=$((n + 1))
+  if [ "$n" -gt 1200 ]; then log "Afterglow did not quit within 2 minutes: not installed"; exit 1; fi
+  /bin/sleep 0.1
+done
+# Opened again in the meantime: leave it running; the next quit installs.
+running() { case "$(/bin/ps -axo command= 2>/dev/null)" in *"$APP/Contents/MacOS/"*) return 0 ;; esac; return 1; }
+if running; then log "Afterglow was opened again: installing later"; /bin/rm -f "$0"; exit 0; fi
+if [ -d "$OLD" ]; then /bin/rm -rf "$OLD" || fail failed "could not remove an old leftover copy"; fi
+/bin/rm -rf "$STAGE"
+/bin/mv "$NEW" "$STAGE" || fail failed "could not move the new copy next to the old one"
+"$XATTR" -dr com.apple.quarantine "$STAGE" 2>/dev/null
+# Checked where it will run from, just before the swap: intact, and (for a
+# certificate-signed copy) signed with the same certificate.
+"$CODESIGN" --verify --deep --strict "$STAGE" || fail signature "the new copy's signature does not verify"
+if [ -n "$REQ" ]; then "$CODESIGN" --verify --deep --strict "-R=$REQ" "$STAGE" || fail signature "the new copy is not signed with this copy's certificate"; fi
+if running; then log "Afterglow was opened again: installing later"; /bin/rm -rf "$STAGE"; /bin/rm -f "$0"; exit 0; fi
+/bin/mv "$APP" "$OLD" || fail blocked "could not move the old copy aside"
+if ! /bin/mv "$STAGE" "$APP"; then
+  /bin/mv "$OLD" "$APP" || log "COULD NOT PUT THE OLD COPY BACK: it is $OLD (rename it to $NAME)"
+  fail blocked "could not put the new copy in place"
+fi
+/usr/bin/touch "$APP"
+if [ "$RELAUNCH" = 1 ] && ! "$OPEN" "$APP"; then
+  log "the new copy did not open: putting the old one back"
+  /bin/mv "$APP" "$DIR/.$NAME.bad" && /bin/mv "$OLD" "$APP"
+  /bin/mv "$DIR/.$NAME.bad" "$WORK/bad-$$" 2>/dev/null
+  echo "$VERSION failed" > "$WORK/failed"
+  "$OPEN" "$APP"
+  exit 1
+fi
+/bin/rm -f "$WORK/failed"
+# Out of the Applications folder first (a rename), then deleted; whatever
+# can't be deleted now is removed by the next start (macUpdateEngine cleanup).
+/bin/mv "$OLD" "$WORK/old-$$" 2>/dev/null || true
+/bin/rm -rf "$WORK/old-$$" "$OLD" "$WORK/$VERSION"
+log "installed $VERSION"
+/bin/rm -f "$0"
+`;
+}
+
+// Runs a program, no shell: resolves { stdout, stderr }, rejects with its message.
+function execRun(cmd, args, { timeout = 5 * 60 * 1000 } = {}) {
+  const { execFile } = require('node:child_process');
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(`${path.posix.basename(cmd)} failed: ${String(stderr || err.message).trim()}`));
+      else resolve({ stdout: String(stdout), stderr: String(stderr) });
+    });
+  });
+}
+
+// Starts a program that keeps running after Afterglow quits.
+function spawnDetached(cmd, args) {
+  const { spawn } = require('node:child_process');
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+  child.unref();
+}
+
+// `codesign -d -r- <app>` -> its designated requirement text, or null. An
+// implied one (no explicit requirement, the usual case) is printed as a
+// comment: "# designated => ...".
+function parseDesignatedRequirement(text) {
+  const m = /^(?:#\s*)?designated => (.+)$/m.exec(String(text || ''));
+  return m ? m[1].trim() : null;
+}
+
+// An ad-hoc signature's requirement names the exact code (cdhash): every build
+// differs. A certificate-signed one (release.yml's self-signed certificate)
+// names the certificate, so the next version must satisfy it.
+function isStableRequirement(req) {
+  return Boolean(req) && !/\bcdhash\b/.test(req);
+}
+
+function manualError(code, message) {
+  const err = new Error(message);
+  err.manual = code;
+  return err;
+}
+
+// Engine for a Mac copy that can replace itself (see the top of this file).
+//   fetchFn: net.fetch. openUrl: shell.openExternal. arch: process.arch.
+//   bundle: the running Afterglow.app. workDir: where downloads and the script
+//   go (~/Library/Caches/...). run(cmd, args): execRun. spawn(cmd, args):
+//   spawnDetached. quit(): app.quit. pid: this process. shPath: how the script
+//   names a path (the tests' Windows runs pass Git's /c/... form).
+function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workDir, run = execRun, spawn = spawnDetached, quit, pid = process.pid, shPath = (p) => p, now = Date.now, log = () => {} }) {
+  const releases = releasePageEngine({ fetchFn, currentVersion, openUrl });
+  const headers = { Accept: 'application/octet-stream', 'User-Agent': 'Afterglow-updater' };
+  let pending = null; // { version, file } found by the last check
+  let ready = null; // { version, newApp } downloaded, checked and unpacked
+  let installOnQuit = true;
+  let launched = false;
+
+  let requirement = null; // this copy's, when certificate-signed (set by verify)
+  const noteFailed = (version, code) => {
+    try {
+      fs.mkdirSync(workDir, { recursive: true });
+      fs.writeFileSync(path.join(workDir, 'failed'), `${version} ${code}\n`);
+    } catch {}
+  };
+  const readFailed = () => {
+    try {
+      const [version, code] = fs.readFileSync(path.join(workDir, 'failed'), 'utf8').trim().split(/\s+/);
+      return { version, code };
+    } catch {
+      return null;
+    }
+  };
+
+  const plistValue = async (app, key) => {
+    const r = await run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', path.join(app, 'Contents', 'Info.plist')]);
+    return r.stdout.trim();
+  };
+
+  // The unpacked app must be Afterglow, this version, intact, and (if this copy
+  // has a stable signature) signed with the same certificate.
+  const verify = async (newApp, version) => {
+    const [id, ownId, v] = await Promise.all([plistValue(newApp, 'CFBundleIdentifier'), plistValue(bundle, 'CFBundleIdentifier'), plistValue(newApp, 'CFBundleShortVersionString')]);
+    if (id !== ownId) throw manualError('signature', `the update is ${id}, not ${ownId}`);
+    if (v !== version) throw new Error(`the update says it is version ${v}, not ${version}`);
+    try {
+      await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', newApp]);
+    } catch (err) {
+      throw manualError('signature', `the update's signature does not verify (${err.message})`);
+    }
+    const own = await run('/usr/bin/codesign', ['-d', '-r-', bundle]);
+    const req = parseDesignatedRequirement(`${own.stdout}\n${own.stderr}`);
+    requirement = isStableRequirement(req) ? req : null;
+    if (requirement) {
+      try {
+        await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', `-R=${req}`, newApp]);
+      } catch {
+        throw manualError('signature', 'the update is not signed with the same certificate as this copy');
+      }
+    }
+  };
+
+  const launch = (relaunch) => {
+    if (!ready || launched) return false;
+    const script = path.join(workDir, 'install.sh');
+    fs.writeFileSync(script, macSwapScript({ pid, app: bundle, newApp: shPath(ready.newApp), workDir: shPath(workDir), version: ready.version, relaunch, requirement }), { mode: 0o700 });
+    spawn('/bin/sh', [script]);
+    launched = true;
+    log(`updates: installing version ${ready.version}${relaunch ? ' and restarting' : ' after Afterglow quits'}`);
+    return true;
+  };
+
+  return {
+    // Leftovers of an earlier update (the log and the failure note stay). Not
+    // while an install script from the last ten minutes is still there: it may
+    // be waiting to install (Afterglow was quit and opened again quickly).
+    async cleanup({ now = Date.now() } = {}) {
+      let names = [];
+      try {
+        names = await fs.promises.readdir(workDir);
+        const st = await fs.promises.stat(path.join(workDir, 'install.sh')).catch(() => null);
+        if (st && now - st.mtimeMs < 10 * 60 * 1000) return;
+      } catch {
+        return;
+      }
+      await Promise.all(names.filter((n) => n !== 'update.log' && n !== 'failed')
+        .map((n) => fs.promises.rm(path.join(workDir, n), { recursive: true, force: true }).catch(() => {})));
+    },
+
+    async check() {
+      const { published, ...r } = await releases.check();
+      if (!r.available) {
+        pending = null;
+        return r;
+      }
+      const failed = readFailed();
+      if (failed && failed.version === r.version) return { ...r, manual: ['blocked', 'signature', 'noFiles'].includes(failed.code) ? failed.code : 'failed' };
+      const res = await fetchFn(releaseAssetUrl(r.version, MAC_MANIFEST), { headers, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
+      // Every release has one (it is published with the release); missing means
+      // it is being replaced this moment (attach-intel): a quiet retry later.
+      if (res.status === 404) throw new Error(`${MAC_MANIFEST} is not in release ${r.version} (yet)`);
+      if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${MAC_MANIFEST}`);
+      const m = parseMacManifest(await res.json(), r.version);
+      if (!m) {
+        log(`updates: ${MAC_MANIFEST} of ${r.version} is not usable`);
+        return { ...r, manual: 'noFiles' };
+      }
+      const file = m.files.find((f) => f.arch === arch);
+      if (!file) {
+        // The Intel build is added after publishing (or failed): wait a while
+        // for it, then offer the download page.
+        if (arch === 'x64' && Number.isFinite(published) && now() - published < INTEL_GRACE_MS) {
+          log(`updates: version ${r.version} has no Intel update yet; checking again later`);
+          pending = null;
+          return { available: false, version: r.version, url: r.url };
+        }
+        return { ...r, manual: 'noFiles' };
+      }
+      pending = { version: r.version, file };
+      return r;
+    },
+
+    async download(onProgress = () => {}) {
+      const p = pending;
+      if (!p) throw new Error('nothing to download');
+      const dir = path.join(workDir, p.version);
+      await fs.promises.rm(dir, { recursive: true, force: true });
+      await fs.promises.mkdir(dir, { recursive: true });
+      try {
+        const zip = path.join(dir, 'update.zip');
+        const res = await fetchFn(releaseAssetUrl(p.version, p.file.name), { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+        if (res.status === 404) throw manualError('noFiles', `${p.file.name} is listed but missing from the release`);
+        if (!res.ok || !res.body) throw new Error(`GitHub answered ${res.status} for ${p.file.name}`);
+        const hash = createHash('sha512');
+        let got = 0;
+        const out = await fs.promises.open(zip, 'w');
+        try {
+          const reader = res.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            got += value.length;
+            if (got > p.file.size) {
+              reader.cancel().catch(() => {});
+              throw new Error(`the download is bigger than the ${p.file.size} bytes ${MAC_MANIFEST} says`);
+            }
+            hash.update(value);
+            await out.write(value);
+            onProgress((got / p.file.size) * 100);
+          }
+        } finally {
+          await out.close();
+        }
+        if (got !== p.file.size) throw new Error(`the download is incomplete (${got} of ${p.file.size} bytes)`);
+        if (hash.digest('base64') !== p.file.sha512) throw new Error('the download is damaged (its SHA-512 does not match); nothing was changed');
+        const unpacked = path.join(dir, 'app');
+        await run('/usr/bin/ditto', ['-x', '-k', zip, unpacked]);
+        await fs.promises.rm(zip, { force: true });
+        const apps = (await fs.promises.readdir(unpacked)).filter((n) => n.endsWith('.app'));
+        if (apps.length !== 1) throw new Error('the update holds no app');
+        const newApp = path.join(unpacked, apps[0]);
+        if (!(await fs.promises.lstat(newApp)).isDirectory()) throw manualError('signature', 'the update\'s app is not a folder');
+        await verify(newApp, p.version);
+        ready = { version: p.version, newApp };
+        launched = false;
+      } catch (err) {
+        await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+        // Not downloaded again for this version (a later version tries afresh).
+        if (err && err.manual) noteFailed(p.version, err.manual);
+        throw err;
+      }
+    },
+
+    setInstallOnQuit(on) {
+      installOnQuit = Boolean(on);
+    },
+
+    // "Restart now".
+    install() {
+      if (launch(true)) quit();
+    },
+
+    // Afterglow is quitting: install a ready update if the setting (or the user) says so.
+    beforeQuit() {
+      if (installOnQuit) launch(false);
+    },
+
+    openPage(url) {
+      return releases.openPage(url);
     },
   };
 }
@@ -125,19 +534,22 @@ function electronUpdaterEngine({ autoUpdater, log = () => {}, prerelease = false
 
 // status: 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'ready' | 'error'
 // error: null | 'check' | 'download' (only after something the user asked for)
-function initialState({ mode, currentVersion, autoInstall }) {
+// manual: null, or why a Mac copy offers the download page (a MAC_REASONS key)
+function initialState({ mode, currentVersion, autoInstall, reason = null }) {
   return {
     mode, current: currentVersion, autoInstall: Boolean(autoInstall),
-    status: 'idle', version: null, url: null, progress: null, error: null,
-    installOnQuit: Boolean(autoInstall), // Windows: a downloaded version installs when Afterglow quits
+    status: 'idle', version: null, url: null, progress: null, error: null, manual: reason,
+    installOnQuit: Boolean(autoInstall), // a downloaded version installs when Afterglow quits
   };
 }
 
 // The checks, downloads and what to tell the user. Emits 'change' (state).
 class Updater extends EventEmitter {
-  constructor({ mode, currentVersion, engine = null, autoInstall = true, log = () => {}, timers = { setTimeout, clearTimeout } }) {
+  // reason: a Mac copy that can't replace itself (mode 'notify'): why (MAC_REASONS key).
+  constructor({ mode, currentVersion, engine = null, autoInstall = true, reason = null, log = () => {}, timers = { setTimeout, clearTimeout } }) {
     super();
     this.engine = mode === 'off' ? null : engine;
+    this.reason = mode === 'notify' ? reason : null;
     this.log = log;
     this.timers = timers;
     this.timer = null;
@@ -146,7 +558,7 @@ class Updater extends EventEmitter {
     this.beforeManual = 'idle'; // the status before "Checking…"
     this.downloading = null; // the download under way
     this.userDownload = false; // the user asked for this download (setting off)
-    this.state = initialState({ mode: this.engine ? mode : 'off', currentVersion, autoInstall });
+    this.state = initialState({ mode: this.engine ? mode : 'off', currentVersion, autoInstall, reason: this.engine ? this.reason : null });
   }
 
   getState() {
@@ -203,13 +615,14 @@ class Updater extends EventEmitter {
         if (this.state.status === 'downloading' || this.state.status === 'ready') {
           // The user clicked "Download update" while this check ran: that wins.
         } else if (r && r.available && r.version) {
-          this.log(`updates: version ${r.version} is available (this is ${this.state.current})`);
-          this.set({ status: 'available', version: r.version, url: r.url || null, error: null });
+          const manual = r.manual || this.reason;
+          this.log(`updates: version ${r.version} is available (this is ${this.state.current})${manual ? `; download page only (${manual})` : ''}`);
+          this.set({ status: 'available', version: r.version, url: r.url || null, error: null, manual });
           // Not awaited: the check is done; the download reports on its own.
           if (this.state.mode === 'install' && this.state.autoInstall) this.download();
         } else {
           this.log(`updates: up to date (${this.state.current})`);
-          this.set({ status: 'up-to-date', version: null, url: null, error: null });
+          this.set({ status: 'up-to-date', version: null, url: null, error: null, manual: this.reason });
         }
       } catch (err) {
         // Offline, rate limited, no release files yet: logged; a background
@@ -230,7 +643,7 @@ class Updater extends EventEmitter {
   // Resolves when it is done (never rejects); this.downloading meanwhile.
   download({ byUser = false } = {}) {
     if (this.downloading) return this.downloading;
-    if (this.state.mode !== 'install' || this.state.status !== 'available') return Promise.resolve(this.getState());
+    if (this.state.mode !== 'install' || this.state.status !== 'available' || this.state.manual) return Promise.resolve(this.getState());
     if (byUser) this.userDownload = true;
     this.downloading = this.runDownload(byUser).finally(() => { this.downloading = null; });
     return this.downloading;
@@ -258,29 +671,46 @@ class Updater extends EventEmitter {
       this.set({ status: 'ready', progress: 100, error: null, installOnQuit: onQuit });
     } catch (err) {
       this.log(`updates: download failed: ${err && err.message ? err.message : err}`);
-      // Back to "available": the next check (or the button) tries again.
-      this.set({ status: 'available', progress: null, error: byUser ? 'download' : null });
+      if (err && err.manual) {
+        // Mac: this version can't be installed by Afterglow (e.g. signed
+        // differently): offer the download page, don't download it again.
+        this.set({ status: 'available', progress: null, error: null, manual: err.manual });
+      } else {
+        // Back to "available": the next check (or the button) tries again.
+        this.set({ status: 'available', progress: null, error: byUser ? 'download' : null });
+      }
     }
     return this.getState();
   }
 
-  // "Restart now" (Windows) or "Open download page" (Mac).
+  // "Restart now", "Download update" or "Open download page".
   act() {
-    const { mode, status, url } = this.state;
+    const { mode, status, url, manual } = this.state;
     if (mode === 'install' && status === 'ready') {
       this.log(`updates: restarting to install version ${this.state.version}`);
       this.engine.install();
       return 'install';
     }
+    if (status === 'available' && (mode === 'notify' || manual)) {
+      Promise.resolve(this.engine.openPage(url)).catch((err) => this.log(`updates: could not open the release page: ${err.message}`));
+      return 'open';
+    }
     if (mode === 'install' && status === 'available') {
       this.download({ byUser: true });
       return 'download';
     }
-    if (mode === 'notify' && status === 'available') {
-      Promise.resolve(this.engine.openPage(url)).catch((err) => this.log(`updates: could not open the release page: ${err.message}`));
-      return 'open';
-    }
     return null;
+  }
+
+  // Afterglow is quitting (main.js shutdown). The Mac engine installs a
+  // downloaded version now if it should (electron-updater does this itself).
+  beforeQuit() {
+    if (this.state.status !== 'ready' || !this.engine || typeof this.engine.beforeQuit !== 'function') return;
+    try {
+      this.engine.beforeQuit();
+    } catch (err) {
+      this.log(`updates: could not start installing: ${err.message}`);
+    }
   }
 
   // The "Install updates automatically" setting changed.
@@ -307,7 +737,7 @@ class Updater extends EventEmitter {
 function updateText(state) {
   const s = state || {};
   const v = s.version;
-  const mac = s.mode === 'notify';
+  const page = s.mode === 'notify' || Boolean(s.manual); // a Mac copy that can't install this version
   const out = { line: '', action: null, actionLabel: null, banner: null, tray: null, canCheck: s.mode !== 'off' };
   switch (s.mode === 'off' ? 'off' : s.status) {
     case 'off':
@@ -320,8 +750,9 @@ function updateText(state) {
       out.line = 'Afterglow is up to date.';
       break;
     case 'available':
-      if (mac) {
-        out.line = s.error === 'check' ? `Couldn't check for updates just now. Version ${v} is available.` : `Version ${v} is available. Download it from the release page.`;
+      if (page) {
+        const why = MAC_REASONS[s.manual] || 'Download it from the release page.';
+        out.line = s.error === 'check' ? `Couldn't check for updates just now. Version ${v} is available.` : `Version ${v} is available. ${why}`;
         Object.assign(out, { action: 'open', actionLabel: 'Open download page', banner: `Afterglow ${v} is available.`, tray: `Download Afterglow ${v}…` });
       } else {
         out.line = s.error === 'download' ? `Couldn't download version ${v}. Check your internet connection and try again.` : `Version ${v} is available.`;
@@ -347,6 +778,9 @@ function updateText(state) {
 
 module.exports = {
   REPO, RELEASES_URL, LATEST_API_URL, FIRST_CHECK_MS, CHECK_EVERY_MS, CHECK_TIMEOUT_MS,
+  MAC_MANIFEST, MAC_ZIPS, MAC_REASONS, MAX_UPDATE_BYTES, MAC_TOOLS, INTEL_GRACE_MS,
   updateMode, parseVersion, isNewer, parseLatestRelease, releasePageEngine, electronUpdaterEngine,
+  releaseAssetUrl, parseMacManifest, macBundlePath, macInstallBlocker, shQuote, macSwapScript,
+  parseDesignatedRequirement, isStableRequirement, macUpdateEngine, execRun, spawnDetached,
   Updater, updateText,
 };

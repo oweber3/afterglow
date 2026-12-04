@@ -8,7 +8,7 @@
 //     "intro_seen": true,           // "How it works" was shown once (open on the first run only)
 //     "setup_done": true,           // the first-time setup was finished (or skipped)
 //     "close_notice_shown": true,   // the one-time "still running in the tray" notice was shown
-//     "auto_update": true           // "Install updates automatically" (Windows; default on, lib/updates.js)
+//     "auto_update": true           // "Install updates automatically" (Windows and Mac; default on, lib/updates.js)
 //   }
 //
 // The backend keeps keys it doesn't know when it saves config.json, and the

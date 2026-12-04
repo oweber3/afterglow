@@ -1,8 +1,9 @@
-// The Windows updater's release files: packaging/updater-files.mjs (run by
+// The updaters' release files (Windows: latest.yml; Mac: latest-mac.json): packaging/updater-files.mjs (run by
 // release.yml) and the release settings that publish them.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ import { createHash } from "node:crypto";
 
 import {
   FINAL_NAME, builtName, rewriteLatestYml, readLatestYml, checkLatestYml, prepare,
+  MAC_MANIFEST, builtMacZip, prepareMac, addIntelToManifest,
 } from "../packaging/updater-files.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -101,7 +103,8 @@ test("release: the Windows job uploads the updater files and the release publish
   assert.ok(publish.indexOf("updater-files.mjs") < publish.indexOf("semantic-release |"), "checked before anything is published");
 
   const assets = JSON.parse(read(".releaserc.json")).plugins.find((p) => Array.isArray(p) && p[0] === "@semantic-release/github")[1].assets.map((a) => a.path);
-  assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml"]);
+  assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml", "release-files/latest-mac.json", "release-files/Afterglow-Mac.zip"]);
+  assert.ok(!assets.some((a) => /Intel/.test(a)), "the Intel files are added by attach-intel, after publishing");
 
   assert.match(read("packaging/build.ps1"), /--publish", "never"/, "electron-builder never uploads by itself");
 });
@@ -129,4 +132,100 @@ test("release: an Intel Mac build, added to the release as Afterglow-Mac-Intel.d
   assert.match(manual, /^on:\s*\n\s+workflow_dispatch:/m);
   assert.doesNotMatch(manual, /semantic-release|gh release/, "never releases");
   for (const label of ["macos-latest", "macos-15-intel"]) assert.ok(manual.includes(`runner: ${label}`), label);
+});
+
+test("Mac: the zips get their fixed names and latest-mac.json lists their sizes and SHA-512", () => {
+  const dir = mkdtempSync(join(tmpdir(), "afterglow-updater-files-"));
+  try {
+    const arm = Buffer.from("apple silicon app"), intel = Buffer.from("intel app!");
+    writeFileSync(join(dir, builtMacZip("2.0.0", "arm64")), arm);
+    writeFileSync(join(dir, builtMacZip("2.0.0", "x64")), intel);
+    assert.deepEqual(prepareMac(dir, "2.0.0"), []);
+    const m = JSON.parse(readFileSync(join(dir, MAC_MANIFEST), "utf8"));
+    const sha = (b) => createHash("sha512").update(b).digest("base64");
+    assert.deepEqual(m, { version: "2.0.0", files: [
+      { arch: "arm64", name: "Afterglow-Mac.zip", size: arm.length, sha512: sha(arm) },
+      { arch: "x64", name: "Afterglow-Mac-Intel.zip", size: intel.length, sha512: sha(intel) },
+    ] });
+    assert.ok(existsSync(join(dir, "Afterglow-Mac.zip")) && existsSync(join(dir, "Afterglow-Mac-Intel.zip")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // No Intel build: published without it. No Apple Silicon build: not published.
+  const noIntel = mkdtempSync(join(tmpdir(), "afterglow-updater-files-"));
+  try {
+    writeFileSync(join(noIntel, builtMacZip("2.0.0", "arm64")), "a");
+    assert.deepEqual(prepareMac(noIntel, "2.0.0"), []);
+    assert.deepEqual(JSON.parse(readFileSync(join(noIntel, MAC_MANIFEST), "utf8")).files.map((f) => f.arch), ["arm64"]);
+    assert.match(prepareMac(noIntel, "2.0.1")[0], /missing .*Afterglow-2\.0\.1-arm64-mac\.zip/);
+  } finally {
+    rmSync(noIntel, { recursive: true, force: true });
+  }
+});
+
+test("release: the Mac jobs upload the updater zip; publish names it and writes latest-mac.json", () => {
+  const wf = read(".github/workflows/release.yml").replace(/\r\n/g, "\n");
+  const arm = wf.slice(wf.indexOf("  build-mac:"), wf.indexOf("  build-mac-intel:"));
+  const intel = wf.slice(wf.indexOf("  build-mac-intel:"), wf.indexOf("  publish:"));
+  assert.ok(arm.includes("packaging/out/Afterglow-${{ needs.version.outputs.version }}-arm64-mac.zip"));
+  assert.ok(intel.includes("packaging/out/Afterglow-${{ needs.version.outputs.version }}-x64-mac.zip"));
+  for (const job of [arm, intel]) {
+    // The signing certificate from the secrets (build.sh signs ad hoc without them).
+    assert.match(job, /MAC_CERT_P12_BASE64: \$\{\{ secrets\.MAC_CERT_P12_BASE64 \}\}/);
+    assert.match(job, /MAC_CERT_PASSWORD: \$\{\{ secrets\.MAC_CERT_PASSWORD \}\}/);
+  }
+  const build = read("packaging/build.sh");
+  assert.match(build, /ditto -c -k --sequesterRsrc --keepParent "\$app" "\$zip"/);
+  assert.match(build, /-c\.mac\.sign=\$pack\/mac-sign\.js/);
+  assert.match(build, /if \[ -n "\$\{MAC_CERT_P12_BASE64:-\}" \]; then/, "no secrets: ad hoc, the build still works");
+});
+
+test("attach-intel: the Intel zip is added to the published latest-mac.json", () => {
+  const dir = mkdtempSync(join(tmpdir(), "afterglow-updater-files-"));
+  try {
+    const arm = Buffer.from("apple silicon app"), intel = Buffer.from("intel app!");
+    // What publish wrote (and the workflow downloads again).
+    writeFileSync(join(dir, builtMacZip("2.0.0", "arm64")), arm);
+    assert.deepEqual(prepareMac(dir, "2.0.0"), []);
+    rmSync(join(dir, "Afterglow-Mac.zip"));
+    writeFileSync(join(dir, builtMacZip("2.0.0", "x64")), intel);
+    assert.deepEqual(addIntelToManifest(dir, "2.0.0"), []);
+    const sha = (b) => createHash("sha512").update(b).digest("base64");
+    const m = JSON.parse(readFileSync(join(dir, MAC_MANIFEST), "utf8"));
+    assert.deepEqual(m.files, [
+      { arch: "arm64", name: "Afterglow-Mac.zip", size: arm.length, sha512: sha(arm) },
+      { arch: "x64", name: "Afterglow-Mac-Intel.zip", size: intel.length, sha512: sha(intel) },
+    ]);
+    assert.ok(existsSync(join(dir, "Afterglow-Mac-Intel.zip")));
+    // A re-run replaces the Intel entry instead of adding a second one.
+    writeFileSync(join(dir, builtMacZip("2.0.0", "x64")), intel);
+    assert.deepEqual(addIntelToManifest(dir, "2.0.0"), []);
+    assert.equal(JSON.parse(readFileSync(join(dir, MAC_MANIFEST), "utf8")).files.length, 2);
+    // Another release's manifest, or none: refused.
+    writeFileSync(join(dir, builtMacZip("2.0.1", "x64")), intel);
+    assert.match(addIntelToManifest(dir, "2.0.1")[0], /not one for 2\.0\.1/);
+    rmSync(join(dir, MAC_MANIFEST));
+    assert.match(addIntelToManifest(dir, "2.0.1")[0], /missing/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("release: attach-intel uploads the Intel zip before the manifest that names it", () => {
+  const wf = read(".github/workflows/release.yml").replace(/\r\n/g, "\n");
+  const attach = wf.slice(wf.indexOf("  attach-intel:"));
+  const order = ["gh release download", "updater-files.mjs --mac-intel", "release-files/Afterglow-Mac-Intel.zip --clobber", "release-files/latest-mac.json --clobber"];
+  const at = order.map((s) => attach.indexOf(s));
+  assert.ok(at.every((i) => i > 0), at.join(","));
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "download, add, zip up, then manifest");
+  assert.match(attach, /uses: actions\/checkout@v5/, "needs packaging/updater-files.mjs");
+  const publish = wf.slice(wf.indexOf("  publish:"), wf.indexOf("  attach-intel:"));
+  assert.doesNotMatch(publish, /mac-intel/, "publish never has the Intel files");
+});
+
+test("no signing certificate or key is ever committed", () => {
+  const tracked = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" }).split("\n");
+  assert.deepEqual(tracked.filter((f) => /\.(p12|pfx|cer|key|keychain|keychain-db)$/i.test(f)), []);
+  assert.match(read("packaging/make-mac-cert.ps1"), /OutDir must be outside the repository/);
 });

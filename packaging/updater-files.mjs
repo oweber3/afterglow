@@ -10,11 +10,26 @@
 // latest.yml against the file: version, name, size and SHA-512 must all
 // agree, or the release is not published (an updater that can't find or
 // verify the file would fail quietly on every user's PC).
+//
+// The Mac app's own updater (electron/lib/updates.js) reads latest-mac.json:
+// build.sh writes Afterglow-<version>-arm64-mac.zip (and -x64- on Intel); this
+// renames them to Afterglow-Mac.zip / Afterglow-Mac-Intel.zip and writes
+// latest-mac.json with each one's size and SHA-512, checked with the app's own
+// parser. The Apple Silicon zip is required. The Intel build is added after
+// the release is published (release.yml attach-intel):
+//
+//   node packaging/updater-files.mjs --mac-intel <folder> <version>
+//
+// renames its zip and adds it to the published latest-mac.json.
 
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+// The app's updater: the manifest is checked with the parser the app uses.
+const { MAC_ZIPS, MAC_MANIFEST, parseMacManifest } = createRequire(import.meta.url)("../electron/lib/updates.js");
 
 export const FINAL_NAME = "Afterglow-Setup.exe";
 export const builtName = (version) => `Afterglow-Setup-${version}.exe`;
@@ -82,16 +97,89 @@ export function prepare(dir, version) {
   });
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// -- Mac ------------------------------------------------------------------------
+
+export { MAC_ZIPS, MAC_MANIFEST };
+export const builtMacZip = (version, arch) => `Afterglow-${version}-${arch}-mac.zip`;
+const REQUIRED_MAC = ["arm64"];
+
+// Renames the Mac zips in `dir` and writes latest-mac.json; returns the
+// problems found (empty: ready).
+export function prepareMac(dir, version) {
+  const files = [];
+  const problems = [];
+  for (const [arch, name] of Object.entries(MAC_ZIPS)) {
+    const built = join(dir, builtMacZip(version, arch));
+    if (!existsSync(built)) {
+      if (REQUIRED_MAC.includes(arch)) problems.push(`missing ${built}`);
+      continue;
+    }
+    const final = join(dir, name);
+    renameSync(built, final);
+    files.push({ arch, name, size: statSync(final).size, sha512: sha512Base64(final) });
+  }
+  if (problems.length) return problems;
+  const manifest = { version, files };
+  writeFileSync(join(dir, MAC_MANIFEST), `${JSON.stringify(manifest, null, 2)}
+`);
+  // Read back and checked as the app will.
+  const read = parseMacManifest(JSON.parse(readFileSync(join(dir, MAC_MANIFEST), "utf8")), version);
+  if (!read) return [`${MAC_MANIFEST} is not one the app accepts`];
+  for (const f of read.files) {
+    const p = join(dir, f.name);
+    if (statSync(p).size !== f.size || sha512Base64(p) !== f.sha512) problems.push(`${f.name}: size or SHA-512 does not match`);
+  }
+  return problems;
+}
+
+// release.yml attach-intel: the release is already published with
+// latest-mac.json (Apple Silicon only, downloaded into `dir`). Renames the
+// Intel zip and adds (or replaces) its entry; returns the problems found. The
+// workflow uploads the zip first and this manifest after it, so no Mac ever
+// reads an entry for a file that isn't there yet.
+export function addIntelToManifest(dir, version) {
+  const built = join(dir, builtMacZip(version, "x64"));
+  const manifestPath = join(dir, MAC_MANIFEST);
+  for (const f of [built, manifestPath]) if (!existsSync(f)) return [`missing ${f}`];
+  let current;
+  try {
+    current = parseMacManifest(JSON.parse(readFileSync(manifestPath, "utf8")), version);
+  } catch {
+    current = null;
+  }
+  if (!current) return [`the published ${MAC_MANIFEST} is not one for ${version}`];
+  const final = join(dir, MAC_ZIPS.x64);
+  renameSync(built, final);
+  const entry = { arch: "x64", name: MAC_ZIPS.x64, size: statSync(final).size, sha512: sha512Base64(final) };
+  const manifest = { version, files: [...current.files.filter((f) => f.arch !== "x64"), entry] };
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  const read = parseMacManifest(JSON.parse(readFileSync(manifestPath, "utf8")), version);
+  if (!read || !read.files.some((f) => f.arch === "x64")) return [`${MAC_MANIFEST} is not one the app accepts`];
+  return [];
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && process.argv[2] === "--mac-intel") {
+  const [dir, version] = process.argv.slice(3);
+  if (!dir || !/^\d+\.\d+\.\d+$/.test(version || "")) {
+    console.error("usage: node packaging/updater-files.mjs --mac-intel <folder> <version>");
+    process.exit(2);
+  }
+  const problems = addIntelToManifest(dir, version);
+  for (const p of problems) console.error(`::error::${MAC_MANIFEST}: ${p}`);
+  if (problems.length) process.exit(1);
+  console.log(`${MAC_MANIFEST} now lists ${MAC_ZIPS.x64}; size and SHA-512 match`);
+} else if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [dir, version] = process.argv.slice(2);
   if (!dir || !/^\d+\.\d+\.\d+$/.test(version || "")) {
     console.error("usage: node packaging/updater-files.mjs <folder> <version>");
     process.exit(2);
   }
   const problems = prepare(dir, version);
-  if (problems.length) {
-    for (const p of problems) console.error(`::error::latest.yml: ${p}`);
-    process.exit(1);
-  }
+  const macProblems = prepareMac(dir, version);
+  for (const p of problems) console.error(`::error::latest.yml: ${p}`);
+  for (const p of macProblems) console.error(`::error::${MAC_MANIFEST}: ${p}`);
+  if (problems.length || macProblems.length) process.exit(1);
   console.log(`latest.yml points at ${FINAL_NAME} (version ${version}); size and SHA-512 match`);
+  const mac = JSON.parse(readFileSync(join(dir, MAC_MANIFEST), "utf8")).files.map((f) => `${f.name} (${f.arch})`);
+  console.log(`${MAC_MANIFEST} lists ${mac.join(" and ")}; sizes and SHA-512 match`);
 }

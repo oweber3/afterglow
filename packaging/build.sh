@@ -1,17 +1,21 @@
 #!/bin/bash
 # Build the Afterglow Mac app: packaging/out/Afterglow-<version>-<arch>.dmg
-# (and the app itself in packaging/out/mac-<arch>/Afterglow.app, or mac/ on Intel).
+# (and the app itself in packaging/out/mac-<arch>/Afterglow.app, or mac/ on Intel),
+# plus Afterglow-<version>-<arch>-mac.zip, the same app for the in-app updater.
 #
 #   ./packaging/build.sh
 #   ./packaging/build.sh --skip-backend   # reuse the frozen backend (only the Electron side changed)
 #
 # build.ps1's twin. Steps: a Python build environment with pinned versions
 # (packaging/.venv-build), the backend frozen with PyInstaller (no Python needed
-# on the target Mac), the app icon, then the Electron app packaged and ad-hoc
-# signed by electron-builder into a .dmg. Builds for this Mac's CPU (Apple
-# Silicon or Intel). Needs Python 3.12 (python3.12, e.g. from python.org), Node
-# 24 and an internet connection the first time (pip and npm downloads, the
-# Electron zip). No Apple Developer account: ad-hoc signed, not notarized.
+# on the target Mac), the app icon, then the Electron app packaged and signed
+# by electron-builder into a .dmg. Builds for this Mac's CPU (Apple Silicon or
+# Intel). Needs Python 3.12 (python3.12, e.g. from python.org), Node 24 and an
+# internet connection the first time (pip and npm downloads, the Electron zip).
+# No Apple Developer account, not notarized. Signing: with MAC_CERT_P12_BASE64
+# and MAC_CERT_PASSWORD set (release.yml passes the GitHub secrets; made by
+# make-mac-cert.ps1) the app is signed with that self-signed certificate, so
+# its permissions survive updates; without them, ad hoc as before.
 # Everything it writes is git-ignored.
 set -euo pipefail
 
@@ -19,7 +23,7 @@ skip_backend=0
 for arg in "$@"; do
   case "$arg" in
     --skip-backend) skip_backend=1 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -122,12 +126,60 @@ else
   [ -f "$electron/build/icon.icns" ] || node "$pack/make-icon.js" --icns
 fi
 
+# The signing certificate, if given: a temporary keychain holding it, removed
+# when the script ends. packaging/mac-sign.js signs with it.
+sign_args=()
+keychain=""
+p12=""
+cleanup_keychain() {
+  if [ -n "$p12" ]; then rm -f "$p12"; fi
+  if [ -n "$keychain" ]; then security delete-keychain "$keychain" 2>/dev/null || true; fi
+}
+trap cleanup_keychain EXIT
+if [ -n "${MAC_CERT_P12_BASE64:-}" ]; then
+  step "Signing certificate"
+  [ -n "${MAC_CERT_PASSWORD:-}" ] || die "MAC_CERT_P12_BASE64 is set but MAC_CERT_PASSWORD is not"
+  keychain="$out/afterglow-signing.keychain-db"
+  kc_pass="$(uuidgen)"
+  p12="$(mktemp "$out/cert.XXXXXX")"
+  security delete-keychain "$keychain" 2>/dev/null || true
+  if ! printf '%s' "$MAC_CERT_P12_BASE64" | base64 -D > "$p12" 2>/dev/null; then
+    printf '%s' "$MAC_CERT_P12_BASE64" | base64 --decode > "$p12" || { rm -f "$p12"; die "MAC_CERT_P12_BASE64 is not base64"; }
+  fi
+  security create-keychain -p "$kc_pass" "$keychain"
+  security set-keychain-settings -lut 21600 "$keychain"
+  security unlock-keychain -p "$kc_pass" "$keychain"
+  if ! security import "$p12" -f pkcs12 -k "$keychain" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign >/dev/null; then
+    rm -f "$p12"
+    die "could not import the certificate (wrong MAC_CERT_PASSWORD?)"
+  fi
+  rm -f "$p12"
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain" >/dev/null
+  # codesign looks for the certificate in the search list too.
+  search=()
+  while IFS= read -r k; do
+    k="${k#"${k%%[![:space:]]*}"}"; k="${k#\"}"; k="${k%\"}"
+    if [ -n "$k" ]; then search+=("$k"); fi
+  done < <(security list-keychains -d user)
+  security list-keychains -d user -s "$keychain" ${search[@]+"${search[@]}"}
+  # The certificate is self-signed, so find-identity marks it not trusted
+  # (CSSMERR_TP_NOT_TRUSTED); codesign signs with it all the same.
+  sign_id=$(security find-identity -p codesigning "$keychain" | awk '/^ *[0-9]+\) [0-9A-F]+ /{print $2; exit}')
+  [ ${#sign_id} = 40 ] || die "the certificate in MAC_CERT_P12_BASE64 has no code-signing identity"
+  echo "signing with certificate $sign_id"
+  export AFTERGLOW_MAC_SIGN_IDENTITY="$sign_id" AFTERGLOW_MAC_KEYCHAIN="$keychain"
+  sign_args=("-c.mac.sign=$pack/mac-sign.js")
+else
+  echo "no MAC_CERT_P12_BASE64: signing ad hoc (macOS asks for its permissions again after each update)"
+fi
+
 step "Electron app and disk image (electron-builder)"
 cd "$electron"
 npm ci --no-audit --no-fund
 rm -rf "$appdir"
-# Ad-hoc signing (mac.identity "-" in electron/package.json): no certificate.
-npx --no-install electron-builder --mac dmg "--$arch" --publish never
+# mac.identity "-" in electron/package.json: ad hoc, unless sign_args hands the
+# signing to packaging/mac-sign.js (the certificate above).
+CSC_IDENTITY_AUTO_DISCOVERY=false npx --no-install electron-builder --mac dmg "--$arch" --publish never ${sign_args[@]+"${sign_args[@]}"}
 
 version=$(node -p "require('./package.json').version")
 dmg="$out/Afterglow-$version-$arch.dmg"
@@ -136,8 +188,23 @@ app="$appdir/Afterglow.app"
 [ -d "$app" ] || die "electron-builder finished but $app is missing"
 codesign --verify --deep --strict "$app" || die "the app's signature does not verify"
 [ -x "$app/Contents/Resources/backend/afterglow-backend" ] || die "the backend is not in the app"
+# Printed as "designated => ..." or, when implied, "# designated => ...".
+requirement=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^#* *designated => //p')
+echo "designated requirement: $requirement"
+if [ -n "$keychain" ]; then
+  case "$requirement" in
+    *cdhash*|"") die "signed with the certificate, but the requirement is not stable: $requirement" ;;
+  esac
+fi
+
+# The in-app updater's copy (lib/updates.js): ditto keeps the framework
+# symlinks, extended attributes and the signature intact.
+zip="$out/Afterglow-$version-$arch-mac.zip"
+rm -f "$zip"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+[ -s "$zip" ] || die "could not write $zip"
 
 mb() { du -sk "$1" | awk '{printf "%.1f MB", $1 / 1024}'; }
 secs=$(( $(date +%s) - started ))
-printf '\n\033[32mDone in %dm%02ds: %s (%s); app %s (%s)\033[0m\n' \
-  $((secs / 60)) $((secs % 60)) "$dmg" "$(mb "$dmg")" "$app" "$(mb "$app")"
+printf '\n\033[32mDone in %dm%02ds: %s (%s); %s (%s); app %s (%s)\033[0m\n' \
+  $((secs / 60)) $((secs % 60)) "$dmg" "$(mb "$dmg")" "$zip" "$(mb "$zip")" "$app" "$(mb "$app")"
