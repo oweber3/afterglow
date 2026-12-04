@@ -1,43 +1,5 @@
 // The view picker, the singing headline and the phone menu. The page reads fine without this file.
 (function () {
-  var host = document.getElementById("opening-mark");
-  if (!host || !document.createElementNS) return;
-  var NS = "http://www.w3.org/2000/svg";
-  var STOPS = [[-40, [255, 176, 56]], [20, [255, 159, 28]], [95, [255, 92, 138]], [170, [158, 88, 255]], [240, [138, 79, 255]]];
-  function sm(a, b, x) { var t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
-  function colour(a) {
-    for (var i = 1; i < STOPS.length; i++) {
-      if (a <= STOPS[i][0]) {
-        var t = (a - STOPS[i - 1][0]) / (STOPS[i][0] - STOPS[i - 1][0]);
-        return STOPS[i - 1][1].map(function (v, k) { return Math.round(v + (STOPS[i][1][k] - v) * t); });
-      }
-    }
-    return STOPS[4][1];
-  }
-  var svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("viewBox", "0 0 100 100");
-  svg.innerHTML = '<defs><filter id="og" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3"/></filter></defs>' +
-    '<rect width="100" height="100" rx="22.5" fill="#0b0b0f"/><circle cx="50" cy="50" r="31" fill="none" stroke="#fff" stroke-opacity=".05"/>';
-  var glow = document.createElementNS(NS, "g"); glow.setAttribute("filter", "url(#og)");
-  var line = document.createElementNS(NS, "g");
-  svg.appendChild(glow); svg.appendChild(line);
-  function pt(d) { var r = (d - 90) * Math.PI / 180; return (50 + 31 * Math.cos(r)).toFixed(2) + " " + (50 + 31 * Math.sin(r)).toFixed(2); }
-  for (var a = -40; a < 240; a += 2.5) {
-    var k = sm(-40, 15, a + 1.25) * (1 - sm(150, 240, a + 1.25));
-    if (k < 0.01) continue;
-    var c = colour(a + 1.25), d = "M" + pt(a) + "A31 31 0 0 1 " + pt(a + 2.9);
-    [[glow, 6, k * 0.85], [line, 0.9 + 1.5 * k, Math.min(1, k * 1.2)]].forEach(function (g) {
-      var p = document.createElementNS(NS, "path");
-      p.setAttribute("d", d); p.setAttribute("fill", "none"); p.setAttribute("stroke", "rgb(" + c + ")");
-      p.setAttribute("stroke-width", g[1].toFixed(2)); p.setAttribute("stroke-linecap", "round");
-      p.style.setProperty("--t", ((a + 40) / 280).toFixed(3)); p.style.setProperty("--o", g[2].toFixed(3));
-      g[0].appendChild(p);
-    });
-  }
-  host.innerHTML = ""; host.appendChild(svg);
-})();
-
-(function () {
   var stage = document.getElementById("stage");
   var img = document.getElementById("stage-img");
   var what = document.getElementById("view-what");
