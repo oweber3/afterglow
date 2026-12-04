@@ -78,6 +78,9 @@ body { margin: 0; }
   text-shadow: 0 0 0.14em color-mix(in srgb, var(--hl) 35%, transparent);
 }
 
+/* lens_text "plain": the same colours and rules, no glow on any word. */
+.text-plain .word-content { text-shadow: none; }
+
 /* Already sung: keeps the lit colour as it rolls up and away (the wheel fades it with distance). */
 .sung .word-content { color: var(--hl); }
 
