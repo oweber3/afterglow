@@ -61,6 +61,10 @@ test('small sizes (20px and under): crisp crescent with no blur', () => {
 test('shared logo files exist in web/shared/logo/ with expected dimensions', () => {
   const dir = logoDir();
   assert.ok(fs.existsSync(path.join(dir, 'logo.svg')), 'logo.svg exists');
+  assert.equal(
+    fs.readFileSync(path.join(dir, 'mark.svg'), 'utf8').trim(), logoSvg({ background: false }),
+    'mark.svg is the tile-less logo (regenerate with packaging/make-icon.js --all)',
+  );
   assert.ok(fs.existsSync(path.join(dir, 'icon.ico')), 'icon.ico exists');
   assert.ok(fs.existsSync(path.join(dir, 'icon.icns')), 'icon.icns exists');
   for (const s of SHARED_PNG_SIZES) {
