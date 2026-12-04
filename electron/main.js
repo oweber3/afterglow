@@ -581,11 +581,7 @@ const HOTKEY_ACTIONS = {
 
 function registerHotkeys() {
   failedHotkeys = [];
-  const hotkeys = [...appstate.HOTKEYS,
-    { accel: 'Ctrl+Alt+[', action: 'lyricsEarlier' },
-    { accel: 'Ctrl+Alt+]', action: 'lyricsLater' },
-  ];
-  for (const { accel, action } of hotkeys) {
+  for (const { accel, action } of appstate.HOTKEYS) {
     const fn = HOTKEY_ACTIONS[action];
     const ok = globalShortcut.register(accel, () => {
       log(`hotkey ${accel}`);

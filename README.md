@@ -451,7 +451,7 @@ Send a `song_offsets_ms` object in `set_settings` to update individual songs. Fo
   "settings": { "song_offsets_ms": { "paper band\nfolded sky": 500 } } }
 ```
 
-Use `0` or `null` for a song to remove its entry. Other saved songs keep their values. In the lyric view's settings, open **This song**, or use the timing controls beside playback in the Afterglow home window. **Earlier** and **Later** move lyrics by 0.1 s. In the desktop app, **Ctrl+Alt+[** moves lyrics earlier and **Ctrl+Alt+]** moves them later (**Ctrl+Option** on Mac).
+Use `0` or `null` for a song to remove its entry. Other saved songs keep their values. In the lyric view's settings, open **This song**, or use the timing controls beside playback in the Afterglow home window. **Earlier** and **Later** move lyrics by 0.1 s. In the desktop app, **Ctrl+Alt+,** (comma) moves lyrics earlier and **Ctrl+Alt+.** (period) moves them later (**Ctrl+Option** on Mac).
 
 ### `audio` (server → client)
 
