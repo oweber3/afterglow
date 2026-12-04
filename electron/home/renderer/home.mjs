@@ -5,7 +5,8 @@
 import {
   connectionView, screensHint, primaryLabel, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
   uiAccent, livePosition, formatTime, tileSize,
-  visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek, keyboardSeekMs,
+  visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
+  isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
   SETUP_STEPS, setupStep, setupMusicCopy, setupScreensLead, setupTips,
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
@@ -23,12 +24,14 @@ let trackId = null;
 let lastPlaying = null;
 const drag = { active: false, pointerId: -1, frac: 0, trackId: null };
 let pendingSeek = null;
+let keyHold = null;
 
 function syncTrackChange() {
   const nextId = state.track ? state.track.id : null;
   if (nextId !== trackId) {
     trackId = nextId;
     cancelDrag();
+    keyHold = null;
     pendingSeek = null;
   }
 }
@@ -56,7 +59,7 @@ bridge.onMessage((msg) => {
       break;
     case "playback":
       state.playback = msg;
-      if (msg && msg.reason === "seek") pendingSeek = null;
+      if (msg && msg.reason === "seek" && !(pendingSeek && pendingSeek.held)) pendingSeek = null;
       renderControls();
       renderProgress();
       return;
@@ -66,6 +69,7 @@ bridge.onMessage((msg) => {
         state.status = null;
         state.playback = null;
         cancelDrag();
+        keyHold = null;
         pendingSeek = null;
       }
       break;
@@ -215,7 +219,11 @@ function renderControls() {
     hitEl.removeAttribute("tabindex");
     if (document.activeElement === hitEl) hitEl.blur();
   }
-  if (!seekable && drag.active) cancelDrag();
+  if (!seekable) {
+    if (drag.active) cancelDrag();
+    keyHold = null;
+    if (pendingSeek && pendingSeek.held) pendingSeek = null;
+  }
 }
 
 // The progress bar: the live position (README "Live position"), ticking while playing,
@@ -418,8 +426,8 @@ function fracFromEvent(e) {
   return x < 0 ? 0 : x > 1 ? 1 : x;
 }
 
-function startPendingSeek(ms, now = Date.now()) {
-  pendingSeek = { ms, at: now, playing: Boolean(state.playback && state.playback.playing) };
+function startPendingSeek(ms, now = Date.now(), held = false) {
+  pendingSeek = { ms, at: now, playing: Boolean(state.playback && state.playback.playing), held };
 }
 
 $("controls").addEventListener("click", (e) => {
@@ -433,6 +441,8 @@ $("controls").addEventListener("click", (e) => {
 const hitEl = $("progress-hit");
 hitEl.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || !canSeekNow()) return;
+  keyHold = null;
+  if (pendingSeek && pendingSeek.held) pendingSeek = null;
   drag.active = true;
   drag.pointerId = e.pointerId;
   drag.trackId = state.track ? state.track.id : null;
@@ -467,21 +477,51 @@ function finishDrag(e, commit) {
 hitEl.addEventListener("pointerup", (e) => finishDrag(e, true));
 hitEl.addEventListener("pointercancel", (e) => finishDrag(e, false));
 hitEl.addEventListener("lostpointercapture", () => { if (drag.active) finishDrag(null, false); });
+function commitKeyboardSeek() {
+  if (!keyHold) return;
+  const t = state.track;
+  const ms = canSeekNow() && t ? finishKeyboardSeek(keyHold, t.id) : null;
+  keyHold = null;
+  if (ms === null) {
+    if (pendingSeek && pendingSeek.held) pendingSeek = null;
+    return;
+  }
+  const now = Date.now();
+  sendControl("seek", ms);
+  startPendingSeek(ms, now, false);
+  renderProgress(now);
+}
+
 hitEl.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (!isKeyboardSeekKey(e.key)) return;
   if (!canSeekNow()) return;
   const t = state.track;
   const now = Date.now();
   const liveMs = livePosition(state.playback, t, now);
   const curMs = barPositionMs(liveMs, t.duration_ms, null, pendingSeek, now);
-  const ms = keyboardSeekMs(curMs, t.duration_ms, e.key);
-  if (ms === null) return;
+  const res = stepKeyboardSeek(keyHold, {
+    key: e.key,
+    repeat: Boolean(e.repeat),
+    currentPosMs: curMs,
+    durationMs: t.duration_ms,
+    trackId: t.id,
+  });
+  if (!res) return;
   e.preventDefault();
-  sendControl("seek", ms);
-  startPendingSeek(ms, now);
+  keyHold = res.hold;
+  if (res.send) {
+    sendControl("seek", res.ms);
+    startPendingSeek(res.ms, now, false);
+  } else if (res.hold.dirty) {
+    startPendingSeek(res.ms, now, true);
+  }
   renderProgress(now);
 });
+hitEl.addEventListener("keyup", (e) => {
+  if (isKeyboardSeekKey(e.key)) commitKeyboardSeek();
+});
+hitEl.addEventListener("blur", commitKeyboardSeek);
 
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
