@@ -64,6 +64,7 @@ DEFAULTS: dict[str, Any] = {
     "host": "127.0.0.1",
     "port": 8765,
     "lyrics_offset_ms": 0,
+    "song_offsets_ms": {},
     "all_monitors_enabled": True,
     "reduced_motion": False,
     "audio_enabled": True,
@@ -114,7 +115,7 @@ TEXT_SCALE_RANGE = (0.75, 1.5)
 ACCENT_ALBUM = "album"
 _HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 # Settings sent on the `settings` message, in message order.
-SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_style",
+SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_enabled", "glow_style",
                  "glow_border_px", "glow_brightness", "glow_beat_sensitivity", "motion_artwork",
                  "bubbles_header", "bubbles_background",
                  "bubbles_place_card", "lyrics_text_scale", "accent_color",
@@ -158,17 +159,48 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
+SONG_OFFSET_LIMIT_MS = 5000
+SONG_OFFSET_STEP_MS = 100
+MAX_SONG_OFFSETS = 2000
+
+
+def _song_offset(value: Any) -> int | None:
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and _number(value) is None:
+        return None
+    clamped = max(-SONG_OFFSET_LIMIT_MS, min(SONG_OFFSET_LIMIT_MS, value))
+    return round(clamped / SONG_OFFSET_STEP_MS) * SONG_OFFSET_STEP_MS
+
+
+def merge_song_offsets(current: dict[str, int], patch: dict[str, int | None]) -> dict[str, int]:
+    offsets = {key: ms for key, ms in {**current, **patch}.items() if ms}
+    return dict(list(offsets.items())[-MAX_SONG_OFFSETS:])
+
+
 def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
     """Strict check for a client's set_settings value: (ok, normalized value).
 
-    lyrics_offset_ms is clamped to +-10000 like set_offset; every other
-    out-of-range or wrongly typed value is rejected.
+    lyrics_offset_ms is clamped to +-10000 like set_offset. Per-song offsets
+    are clamped and rounded to a step; other out-of-range values are rejected.
     """
     if key == "lyrics_offset_ms":
         n = _number(value)
         if n is None:
             return False, None
         return True, max(-OFFSET_LIMIT_MS, min(OFFSET_LIMIT_MS, int(round(n))))
+    if key == "song_offsets_ms":
+        if not isinstance(value, dict):
+            return False, None
+        offsets = {}
+        for song, ms in value.items():
+            offset = _song_offset(ms)
+            if not isinstance(song, str) or not song or offset is None:
+                return False, None
+            offsets[song] = offset
+        return True, offsets
     if key in _BOOL_KEYS:
         return isinstance(value, bool), value
     if key in CHOICES:
@@ -239,6 +271,10 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         off = 0
     out["lyrics_offset_ms"] = max(-OFFSET_LIMIT_MS, min(OFFSET_LIMIT_MS, off))
+    stored = out["song_offsets_ms"]
+    out["song_offsets_ms"] = merge_song_offsets({}, {
+        song: _song_offset(ms) for song, ms in stored.items() if song
+    }) if isinstance(stored, dict) else {}
     for key in ("all_monitors_enabled", "reduced_motion", "audio_enabled", "glow_enabled"):
         out[key] = bool(out[key])
     # Unofficial feature: only a real `true` turns it on (not "false", 1, ...).
@@ -385,8 +421,11 @@ class Config:
         if "monitors" in changes and not isinstance(monitors, dict):
             rejected.append("monitors")
             monitors = None
+        song_offsets = accepted.pop("song_offsets_ms", None)
 
         def change(d: dict[str, Any]) -> None:
+            if song_offsets is not None:
+                d["song_offsets_ms"] = merge_song_offsets(d["song_offsets_ms"], song_offsets)
             d.update(accepted)
             entries = d.get("monitors")
             for mid, patch in (monitors or {}).items():

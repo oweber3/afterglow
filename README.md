@@ -118,6 +118,7 @@ Created on first run: at the repo root for a development copy (it is not committ
   "host": "127.0.0.1",
   "port": 8765,
   "lyrics_offset_ms": 0,
+  "song_offsets_ms": {},
   "all_monitors_enabled": true,
   "reduced_motion": false,
   "audio_enabled": true,
@@ -156,6 +157,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 |---|---|
 | `host`, `port` | Where the server listens. Keep `127.0.0.1` unless you want other devices on your network to reach it. `--host` / `--port` on the command line override these. |
 | `lyrics_offset_ms` | Lyrics timing offset, from −10000 to 10000. Positive shows lyrics earlier. A fine adjustment on top of the built-in lead (see [Lyric timing end to end](#lyric-timing-end-to-end)): 0 is right for most setups. Set with `[` / `]` (50 ms steps) in a view that has keyboard focus, and saved here. |
+| `song_offsets_ms` | Saved lyric timing nudges by `track.song_key` (default `{}`). Each offset is rounded to a 100 ms step and clamped to ±5000 ms. The oldest entries are dropped when the map exceeds 2000 songs. |
 | `all_monitors_enabled` | Master on/off for every monitor. |
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
@@ -263,6 +265,7 @@ Sent when the song changes, and again for the same song when its details are cor
 ```
 
 - `track` is `null` when nothing is playing.
+- `song_key` (added): the lyrics cache key, formed from normalized artist and cleaned, normalized title separated by a newline. Use the key sent by the server to look up or update this song's timing.
 - `id`: a 12-character hash of title + artist + album (case and surrounding spaces ignored). Duration is not part of it, because Apple Music can report a placeholder duration and correct it later. Same `id` = same song: update in place, don't restart animations.
 - `duration_ms`: may be `null` if the player doesn't report one.
 - `art_url`: a path on the same server, or `null` if there's no art yet. The file name is a hash of the image, so a new URL means a new image.
@@ -349,6 +352,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
+- `song_offsets_ms` (added): the full map of saved song offsets. Add the current song's entry to the lyric position alongside the built-in lead and global offset. A missing entry means zero. Playback progress and seek positions use the original playback clock.
 - `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
 - `glow_enabled`, `glow_style` (`orbit` | `pulse`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
 - `bubbles_header` (`song` | `clock` | `both` | `none`), `bubbles_background` (`black` | `art` | `color`) (added): the Bubbles view's options, same meaning as in `config.json`; set from the settings window.
@@ -439,6 +443,15 @@ Opt-in streams. The only topic is `debug`.
                 "monitors": { "AUS2489-401af5": { "view": "neon", "enabled": true } } } }
 ```
 (added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `bubbles_map_moments` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background`, `lyrics_font`, `lyrics_align`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
+
+Send a `song_offsets_ms` object in `set_settings` to update individual songs. For example, this shows the made-up song “Folded Sky” 0.5 s earlier on every lyric view.
+
+```json
+{ "v": 1, "type": "set_settings",
+  "settings": { "song_offsets_ms": { "paper band\nfolded sky": 500 } } }
+```
+
+Use `0` or `null` for a song to remove its entry. Other saved songs keep their values. In the lyric view's settings, open **This song**, or use the timing controls beside playback in the Afterglow home window. **Earlier** and **Later** move lyrics by 0.1 s. In the desktop app, **Ctrl+Alt+[** moves lyrics earlier and **Ctrl+Alt+]** moves them later (**Ctrl+Option** on Mac).
 
 ### `audio` (server → client)
 
