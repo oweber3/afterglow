@@ -670,3 +670,29 @@ def test_view_backgrounds_over_control(mock):
     assert r.status_code == 200 and r.json()["constellation_background"] == "color"
     assert httpx.post(f"{base}/mock/control", json={"constellation_background": "rainbow"}).status_code == 400
     httpx.post(f"{base}/mock/control", json={"constellation_background": "black"})
+
+
+def test_view_look_options_logic_without_server():
+    """Each view's own look options: the same list, defaults and rules as the backend."""
+    sys.path.insert(0, str(ROOT / "mock"))
+    import feed
+
+    from afterglow.viewoptions import VIEW_OPTION_DEFAULTS
+
+    st = feed.State(track=0)
+    m = st.settings_msg()
+    assert {k: m[k] for k in VIEW_OPTION_DEFAULTS} == VIEW_OPTION_DEFAULTS
+    assert sorted(st.set_settings({"album_layout": "card", "lens_highlight": "#a0b0c0", "neon_wash": False,
+                                   "ribbon_trail": "huge", "aura_pulse": "no"})) == ["aura_pulse", "ribbon_trail"]
+    m = st.settings_msg()
+    assert (m["album_layout"], m["lens_highlight"], m["neon_wash"]) == ("card", "#a0b0c0", False)
+    assert (m["ribbon_trail"], m["aura_pulse"]) == ("normal", True)
+    assert "aura" in feed.VIEWS
+
+
+def test_view_look_options_over_control(mock):
+    base = f"http://127.0.0.1:{mock}"
+    r = httpx.post(f"{base}/mock/control", json={"kinetic_card": "always"})
+    assert r.status_code == 200 and r.json()["kinetic_card"] == "always"
+    assert httpx.post(f"{base}/mock/control", json={"kinetic_card": "sometimes"}).status_code == 400
+    httpx.post(f"{base}/mock/control", json={"kinetic_card": "off"})

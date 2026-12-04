@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { OPTIONS, panelGroups, tubeColours, CLASSIC, strikeLevel, buzzLevel, BUZZ_PERIOD_MS } from "../web/views/neon/options.js";
+import { OPTIONS, tubeColours, CLASSIC, strikeLevel, buzzLevel, BUZZ_PERIOD_MS } from "../web/views/neon/options.js";
 import { cardShown, fitScale, MIN_FIT, START_SHOW_MS } from "../web/views/neon/songcard.js";
 import { viewQuickOptions, currentValue, settingsPatch } from "../web/shared/quickpanel.js";
 
@@ -27,7 +27,7 @@ test("every option is a well-formed choice or switch the quick panel can show", 
 });
 
 test("the quick panel: background first, then the view's groups, then the lyric options", () => {
-  const groups = panelGroups(viewQuickOptions("neon"));
+  const groups = viewQuickOptions("neon");
   assert.equal(groups[0].options[0].key, "neon_background");
   assert.deepEqual(groups.slice(1, -1).map((g) => g.title), ["Song card", "Tubes", "Wall"]);
   assert.equal(groups.at(-1).title, "Lyrics on all screens");

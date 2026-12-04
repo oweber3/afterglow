@@ -1,0 +1,75 @@
+// Run: node --test tests/test_viewoptions.mjs
+// The one list of each view's own look options (web/shared/data/viewoptions.json "options")
+// agrees with what every view reads (web/views/<view>/options.js) and with the settings
+// window's copy (electron/settings/renderer/viewoptions.mjs).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { VIEW_OPTION_SPECS } from "../electron/settings/renderer/viewoptions.mjs";
+
+const LIST = JSON.parse(readFileSync(new URL("../web/shared/data/viewoptions.json", import.meta.url), "utf8"));
+const view = (v) => import(`../web/views/${v}/options.js`);
+const keysOf = (prefix) => Object.keys(LIST.options).filter((k) => k.startsWith(prefix + "_"));
+const valuesOf = (key) => LIST.options[key].values.map(([value]) => value).sort();
+
+test("the settings window's copy is the same list", () => {
+  assert.deepEqual(VIEW_OPTION_SPECS, LIST.options,
+    "electron/settings/renderer/viewoptions.mjs is out of date: run node electron/settings/renderer/viewoptions.mjs --write");
+});
+
+test("views that declare OPTIONS: same keys, kinds, values and defaults", async () => {
+  for (const v of ["album", "bubbles", "cascade", "constellation", "kinetic", "neon", "ribbon"]) {
+    const { OPTIONS } = await view(v);
+    assert.deepEqual(OPTIONS.map((o) => o.key).sort(), keysOf(v).sort(), v);
+    for (const o of OPTIONS) {
+      const s = LIST.options[o.key];
+      assert.equal(s.kind, o.kind, o.key);
+      assert.equal(s.default, o.default, o.key);
+      if (o.kind === "choice") assert.deepEqual(valuesOf(o.key), o.values.map((x) => x.value).sort(), o.key);
+    }
+  }
+});
+
+test("Lens: same keys, values and defaults", async () => {
+  const { SETTING_KEYS, DEFAULTS, ROTATION, SPEED, TILT, SURFACES, HIGHLIGHTS, readOptions } = await view("lens");
+  assert.deepEqual(Object.values(SETTING_KEYS).sort(), keysOf("lens").sort());
+  assert.deepEqual(valuesOf("lens_rotation"), Object.keys(ROTATION).sort());
+  assert.deepEqual(valuesOf("lens_speed"), Object.keys(SPEED).sort());
+  assert.deepEqual(valuesOf("lens_tilt"), Object.keys(TILT).sort());
+  assert.deepEqual(valuesOf("lens_surface"), [...SURFACES].sort());
+  assert.deepEqual(valuesOf("lens_highlight"), [...HIGHLIGHTS].sort());
+  assert.equal(LIST.options.lens_highlight.kind, "color");
+  for (const [name, key] of Object.entries(SETTING_KEYS)) assert.equal(LIST.options[key].default, DEFAULTS[name], key);
+  assert.equal(readOptions({ lens_highlight: "#a0b0c0" }).highlight, "#a0b0c0", "a fixed colour reaches the view");
+});
+
+test("Aura: same keys, values and defaults", async () => {
+  const { DRIFT_VALUES, INTENSITY_VALUES, SOFTNESS_VALUES, auraOptions } = await view("aura");
+  assert.deepEqual(keysOf("aura").sort(), ["aura_card", "aura_drift", "aura_intensity", "aura_pulse", "aura_softness"]);
+  assert.deepEqual(valuesOf("aura_drift"), [...DRIFT_VALUES].sort());
+  assert.deepEqual(valuesOf("aura_intensity"), [...INTENSITY_VALUES].sort());
+  assert.deepEqual(valuesOf("aura_softness"), [...SOFTNESS_VALUES].sort());
+  const d = auraOptions({});
+  assert.deepEqual([d.drift, d.intensity, d.softness, d.card, d.pulse],
+    ["aura_drift", "aura_intensity", "aura_softness", "aura_card", "aura_pulse"].map((k) => LIST.options[k].default));
+});
+
+test("defaults keep each view's look: a view given every default reads what it reads with no settings", async () => {
+  const defaults = Object.fromEntries(Object.entries(LIST.options).map(([k, s]) => [k, s.default]));
+  for (const v of ["album", "bubbles", "cascade", "constellation"]) {
+    const { readOptions } = await view(v);
+    assert.deepEqual(readOptions(defaults, new URLSearchParams()), readOptions({}, new URLSearchParams()), v);
+  }
+  assert.deepEqual((await view("lens")).readOptions(defaults, ""), (await view("lens")).readOptions({}, ""));
+  const aura = await view("aura");
+  assert.deepEqual(aura.auraOptions(defaults, ""), aura.auraOptions({}, ""));
+});
+
+test("the URL still wins over the setting", async () => {
+  const { readOptions } = await view("cascade");
+  assert.equal(readOptions({ cascade_card: "glass" }, new URLSearchParams("card=minimal")).card, "minimal");
+  const lens = await view("lens");
+  assert.equal(lens.readOptions({ lens_tilt: "steep" }, "?tilt=flat").tilt, "flat");
+  const aura = await view("aura");
+  assert.equal(aura.auraOptions({ aura_card: true }, "?card=0").card, false);
+});
