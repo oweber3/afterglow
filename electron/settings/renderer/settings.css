@@ -100,7 +100,7 @@ h2 { font-size: 22px; font-weight: 600; margin: 22px 0 14px; color: #fff; letter
   position: relative; overflow: hidden; background: #000; border-radius: 10px; isolation: isolate;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 24px 60px -24px rgba(0, 0, 0, .8);
 }
-.screen-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; opacity: 0; transition: opacity .5s; }
+.screen-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; opacity: 0; transition: opacity .15s; }
 .screen-frame iframe.ready { opacity: 1; }
 .screen-frame .ph {
   position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 8px;
