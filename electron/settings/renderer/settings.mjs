@@ -7,7 +7,7 @@ import {
   VIEW_CHOICES, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, diagramLayout, sortMonitors,
   viewLabel, formatOffset, percent, statusParts, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
   TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
-  alignRow, VIEW_GROUPS, groupSummary, screensShowing,
+  alignRow, VIEW_GROUPS, groupSummary, screensShowing, onScreensLabel,
 } from "./model.mjs";
 import { previewEl } from "../../home/renderer/previews.mjs";
 
@@ -499,7 +499,7 @@ function renderViewGroups(eff, live) {
     d.querySelector(".view-sum").textContent = groupSummary(g, eff);
     const on = live ? screensShowing(g.view, mons, eff) : [];
     const tag = d.querySelector(".on-screens");
-    tag.textContent = on.length ? `On screen ${on.join(" and ")}` : "";
+    tag.textContent = onScreensLabel(on);
     tag.hidden = !on.length;
     for (const row of g.rows) {
       if (row.type === "switch") setChecked($(row.key), eff[row.key] == null ? DEFAULTS[row.key] === true : eff[row.key] === true, !live);
