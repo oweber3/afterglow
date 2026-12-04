@@ -17,7 +17,7 @@ from .viewoptions import VIEW_OPTION_DEFAULTS
 PROTOCOL_VERSION = 1
 
 LyricsStatus = Literal["loading", "synced", "plain", "instrumental", "not_found"]
-VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "album_art", "off")
+VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "album_art", "off")
 # Client -> server "control" actions; also the keys of playback.controls.
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_MODES = ("none", "track", "list")
@@ -161,6 +161,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  lyrics_font: str = "view", lyrics_align: str = "view",
                  lens_background: str = "black",
                  bubbles_map_moments: bool = True,
+                 glass_background: str = "black",
                  song_offsets_ms: dict[str, int] | None = None,
                  **view_options: Any) -> dict[str, Any]:
     """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
@@ -198,6 +199,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         lyrics_align=lyrics_align,
         lens_background=lens_background,
         bubbles_map_moments=bool(bubbles_map_moments),
+        glass_background=glass_background,
         **{key: view_options.get(key, default) for key, default in VIEW_OPTION_DEFAULTS.items()},
     )
 

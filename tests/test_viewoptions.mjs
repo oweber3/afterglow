@@ -31,16 +31,26 @@ test("views that declare OPTIONS: same keys, kinds, values and defaults", async 
 });
 
 test("Lens: same keys, values and defaults", async () => {
-  const { SETTING_KEYS, DEFAULTS, ROTATION, SPEED, TILT, SURFACES, HIGHLIGHTS, readOptions } = await view("lens");
+  const { SETTING_KEYS, DEFAULTS, HIGHLIGHTS, readOptions } = await view("lens");
   assert.deepEqual(Object.values(SETTING_KEYS).sort(), keysOf("lens").sort());
-  assert.deepEqual(valuesOf("lens_rotation"), Object.keys(ROTATION).sort());
-  assert.deepEqual(valuesOf("lens_speed"), Object.keys(SPEED).sort());
-  assert.deepEqual(valuesOf("lens_tilt"), Object.keys(TILT).sort());
-  assert.deepEqual(valuesOf("lens_surface"), [...SURFACES].sort());
+  assert.deepEqual(keysOf("lens").sort(), ["lens_highlight", "lens_song_card"]);
   assert.deepEqual(valuesOf("lens_highlight"), [...HIGHLIGHTS].sort());
   assert.equal(LIST.options.lens_highlight.kind, "color");
   for (const [name, key] of Object.entries(SETTING_KEYS)) assert.equal(LIST.options[key].default, DEFAULTS[name], key);
   assert.equal(readOptions({ lens_highlight: "#a0b0c0" }).highlight, "#a0b0c0", "a fixed colour reaches the view");
+});
+
+test("Glass: same keys, values and defaults", async () => {
+  const { SETTING_KEYS, DEFAULTS, ROTATION, SPEED, TILT, SURFACES, HIGHLIGHTS, readOptions } = await view("glass");
+  assert.deepEqual(Object.values(SETTING_KEYS).sort(), keysOf("glass").sort());
+  assert.deepEqual(valuesOf("glass_rotation"), Object.keys(ROTATION).sort());
+  assert.deepEqual(valuesOf("glass_speed"), Object.keys(SPEED).sort());
+  assert.deepEqual(valuesOf("glass_tilt"), Object.keys(TILT).sort());
+  assert.deepEqual(valuesOf("glass_surface"), [...SURFACES].sort());
+  assert.deepEqual(valuesOf("glass_highlight"), [...HIGHLIGHTS].sort());
+  assert.equal(LIST.options.glass_highlight.kind, "color");
+  for (const [name, key] of Object.entries(SETTING_KEYS)) assert.equal(LIST.options[key].default, DEFAULTS[name], key);
+  assert.equal(readOptions({ glass_highlight: "#a0b0c0" }).highlight, "#a0b0c0", "a fixed colour reaches the view");
 });
 
 test("Aura: same keys, values and defaults", async () => {
@@ -61,6 +71,7 @@ test("defaults keep each view's look: a view given every default reads what it r
     assert.deepEqual(readOptions(defaults, new URLSearchParams()), readOptions({}, new URLSearchParams()), v);
   }
   assert.deepEqual((await view("lens")).readOptions(defaults, ""), (await view("lens")).readOptions({}, ""));
+  assert.deepEqual((await view("glass")).readOptions(defaults, ""), (await view("glass")).readOptions({}, ""));
   const aura = await view("aura");
   assert.deepEqual(aura.auraOptions(defaults, ""), aura.auraOptions({}, ""));
 });
@@ -69,7 +80,9 @@ test("the URL still wins over the setting", async () => {
   const { readOptions } = await view("cascade");
   assert.equal(readOptions({ cascade_card: "glass" }, new URLSearchParams("card=minimal")).card, "minimal");
   const lens = await view("lens");
-  assert.equal(lens.readOptions({ lens_tilt: "steep" }, "?tilt=flat").tilt, "flat");
+  assert.equal(lens.readOptions({ lens_song_card: true }, "?songcard=0").songCard, false);
+  const glass = await view("glass");
+  assert.equal(glass.readOptions({ glass_tilt: "steep" }, "?tilt=flat").tilt, "flat");
   const aura = await view("aura");
   assert.equal(aura.auraOptions({ aura_card: true }, "?card=0").card, false);
 });

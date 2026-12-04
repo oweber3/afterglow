@@ -11,6 +11,7 @@ const PARTS = {
   kinetic: [["k", 2]],
   lens: [["l", 1], ["w", 1]],
   aura: [["glow", 2], ["l hi", 1]],
+  glass: [["gc", 1]],
   neon: [["n", 1], ["l", 1]],
   ribbon: [["band", 1]],
   off: [["off", 1]],
