@@ -19,7 +19,7 @@ const PRELOAD = path.join(__dirname, 'preload.js');
 const SIZE = { width: 780, height: 640 };
 const FORWARD = ['status', 'track', 'playback', 'settings'];
 const BG = '#07090d'; // the page's background (look.css --bg)
-const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'finishSetup', 'runSetup', 'update', 'control', 'songTiming'];
+const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'finishSetup', 'runSetup', 'update', 'control', 'songTiming', 'setupPref'];
 
 class HomeWindow {
   // feed: FeedClient. onAction(action, arg): a button in the page.
@@ -219,4 +219,32 @@ class HomeWindow {
   }
 }
 
-module.exports = { HomeWindow, PAGE, PRELOAD, ACTIONS, FORWARD };
+// The setup's preferences step: { key, on } from the page (untrusted) -> what to change,
+// with the same names the settings window uses: { login: bool } for the login item, or
+// { prefs: patch } for lib/appprefs.js. null for anything else.
+const SETUP_PREFS = {
+  startFullScreen: (on) => ({ start_full_screen: on }),
+  keepRunning: (on) => ({ close_quits: !on }),
+  autoUpdate: (on) => ({ auto_update: on }),
+};
+function setupPrefChange(arg) {
+  if (!arg || typeof arg !== 'object' || typeof arg.on !== 'boolean') return null;
+  if (arg.key === 'openAtLogin') return { login: arg.on };
+  if (typeof arg.key !== 'string' || !Object.hasOwn(SETUP_PREFS, arg.key)) return null;
+  return { prefs: SETUP_PREFS[arg.key](arg.on) };
+}
+
+// What the preferences step shows: the login item's state (settings/index.js
+// loginItemState()) and the app's prefs (lib/appprefs.js).
+function setupPrefsState(loginItem, prefs) {
+  const l = loginItem && typeof loginItem === 'object' ? loginItem : {};
+  const p = prefs && typeof prefs === 'object' ? prefs : {};
+  return {
+    openAtLogin: { supported: Boolean(l.supported), on: Boolean(l.openAtLogin) },
+    startFullScreen: Boolean(p.start_full_screen),
+    closeQuits: Boolean(p.close_quits),
+    autoUpdate: p.auto_update !== false,
+  };
+}
+
+module.exports = { HomeWindow, PAGE, PRELOAD, ACTIONS, FORWARD, setupPrefChange, setupPrefsState };

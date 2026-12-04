@@ -183,51 +183,95 @@ export function artUrl(track, httpOrigin) {
 }
 
 // -- first-time setup ------------------------------------------------------------------
-// Four steps: welcome, Apple Music, a view per screen, getting around.
+// Welcome, Apple Music, a view per screen, preferences (when the app sends them), getting around.
 
-export const SETUP_STEPS = 4;
-
-// The step after a Next (+1) or Back (-1), kept within 1..SETUP_STEPS.
-export function setupStep(step, delta = 0) {
-  const n = Number.isInteger(step) ? step : 1;
-  return Math.min(SETUP_STEPS, Math.max(1, n + delta));
+// The steps to show, in order. setupPrefs: the main process's `setupPrefs` (none: no
+// preferences step, e.g. an older main process).
+export function setupSteps(setupPrefs) {
+  const steps = ["welcome", "music", "screens"];
+  if (setupPrefs && typeof setupPrefs === "object") steps.push("prefs");
+  steps.push("around");
+  return steps;
 }
 
-// Step 2: the line under the title and the Next button's label. kind: connectionView().kind.
-export function setupMusicCopy(kind) {
-  if (kind === "playing" || kind === "paused" || kind === "other") {
-    return { lead: "Afterglow found it. You're all set here.", next: "Next" };
-  }
+// The step after a Next (+1) or Back (-1), kept within 1..count.
+export function setupStep(step, delta, count) {
+  const n = Number.isInteger(step) ? step : 1;
+  return Math.min(count, Math.max(1, n + delta));
+}
+
+// The glass bar under each step: the quiet button on the left, the main one(s) on the right.
+// [{ action, label, main }]; actions: skip, back, next, done, start.
+export function setupBar(step, count) {
+  const left = step === 1 ? { action: "skip", label: "Skip setup" } : { action: "back", label: "Back" };
+  if (step === 1) return { left, right: [{ action: "next", label: "Get started", main: true }] };
+  if (step >= count) return { left, right: [{ action: "done", label: "Home screen" }, { action: "start", label: "Start full screen", main: true }] };
+  return { left, right: [{ action: "next", label: "Next", main: true }] };
+}
+
+// Step 2: how Afterglow works with Apple Music. No live status: it needs nothing from the
+// user here, and Next always works. On a Mac, a line about the two macOS permission prompts.
+export function setupMusicCopy(platform = "win32") {
+  const mac = platform === "darwin";
   return {
-    lead: "Open Apple Music and start any song. Afterglow finds it by itself, and the card below turns green when it does.",
-    next: "I'll do this later",
+    lead: "There's nothing to connect or sign in to. Afterglow follows whatever Apple Music is playing.",
+    rows: [
+      { icon: "play", title: "Play any song in Apple Music", text: "On this computer, whenever you like." },
+      { icon: "follow", title: "Afterglow picks it up automatically", text: "Including skips, pauses and seeking." },
+      { icon: "lyrics", title: "Synced lyrics, full screen", text: "Each line lights up as it's sung." },
+    ],
+    note: mac ? "macOS will ask whether Afterglow may control Music and record system audio (for the glow's beat). Choose Allow for both." : "",
   };
 }
 
-// Step 3: the line under the title. screens: the home window's screens list.
+// Step 4: the preferences. setupPrefs: { openAtLogin: { supported, on }, startFullScreen,
+// closeQuits, autoUpdate } from the main process. Returns [{ key, title, text, on }];
+// "keep running" is the opposite of close_quits. A row the app can't change is left out.
+export function setupPrefRows(setupPrefs, platform = "win32") {
+  const p = setupPrefs && typeof setupPrefs === "object" ? setupPrefs : {};
+  const where = platform === "darwin" ? "the menu bar" : "the tray";
+  const rows = [];
+  const login = p.openAtLogin;
+  if (login && login.supported) {
+    rows.push({ key: "openAtLogin", title: "Open Afterglow when I sign in", text: `It waits quietly in ${where} until you need it.`, on: Boolean(login.on) });
+  }
+  if (typeof p.startFullScreen === "boolean") {
+    rows.push({ key: "startFullScreen", title: "Go straight to full screen when it opens", text: "Skip the home window and show lyrics right away.", on: p.startFullScreen });
+  }
+  if (typeof p.closeQuits === "boolean") {
+    rows.push({ key: "keepRunning", title: "Keep running when I close the window", text: `Afterglow stays in ${where}. Turn off to quit on close.`, on: !p.closeQuits });
+  }
+  if (typeof p.autoUpdate === "boolean") {
+    rows.push({ key: "autoUpdate", title: "Install updates automatically", text: "New versions install when you quit Afterglow.", on: p.autoUpdate });
+  }
+  return rows;
+}
+
+// Step 3 (screens): the line under the title. screens: the home window's screens list.
 export function setupScreensLead(screens = []) {
   if (!screens.length) return "Looking for your monitors…";
   if (screens.length === 1) return "Afterglow fills your screen with one of these looks. Kinetic is a good place to start.";
   return "Each monitor can show a different look, or none. Bubbles suits a screen turned on its side.";
 }
 
-// Step 3's choices for one screen: every view, then Off.
+// The screens step's choices for one screen: every view, then Off.
 export function setupViewOptions() {
   return [...VIEW_CHOICES, { value: "off", label: "Off" }];
 }
 
-// Step 4: how to get around. [{ keys, text }].
+// The last step: how to get around. [{ keys, text }].
 export function setupTips(platform = "win32") {
   const mac = platform === "darwin";
   const k = (s) => (mac ? s.replace("Ctrl+Alt+", "⌃⌥") : s);
   return [
     { keys: "Esc", text: "On a lyric screen: back to the home screen." },
-    { keys: "Move the mouse", text: "Exit full screen and Settings buttons show up in the top-left corner." },
+    { keys: "Move the mouse", key: false, text: "Exit full screen and Settings buttons show up in the top-left corner." },
     { keys: k("Ctrl+Alt+F"), text: "Start or stop full screen from any app." },
     { keys: `${k("Ctrl+Alt+1")} / 2 / 3`, text: "Next look on monitor 1, 2 or 3." },
-    { keys: "Bubbles", text: "Click the top of the screen to switch between the song, a clock, both, or nothing." },
+    { keys: "Bubbles", key: false, text: "Click the top of the screen to switch between the song, a clock, both, or nothing." },
     {
       keys: mac ? "Menu bar" : "Tray",
+      key: false,
       text: mac
         ? "Afterglow keeps running in the menu bar (the ring icon at the top right). Click it to open Afterglow or quit."
         : "Afterglow keeps running in the tray (bottom right of the taskbar). Click it for quick controls; right-click to quit.",
