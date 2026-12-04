@@ -66,6 +66,21 @@ function setSettingsMessage(patch, sanitize) {
   return settings ? { v: 1, type: 'set_settings', settings } : null;
 }
 
+const CONTROL_COMMANDS = ['play_pause', 'previous', 'next', 'seek'];
+
+// The `control` message for the feed from a home-page `{ command, ms? }` action,
+// or null if invalid.
+function controlMessage(arg) {
+  if (!arg || typeof arg !== 'object' || Array.isArray(arg)) return null;
+  const { command, ms } = arg;
+  if (!CONTROL_COMMANDS.includes(command)) return null;
+  if (command === 'seek') {
+    if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
+    return { v: 1, type: 'control', action: 'seek', position_ms: Math.max(0, Math.round(ms)) };
+  }
+  return { v: 1, type: 'control', action: command };
+}
+
 // The parts of a sent patch the app's own layout tracks (Controller.noteSent):
 // the master switch and per-monitor views. They replace any earlier hotkey
 // change for the same thing until the backend confirms them.
@@ -156,6 +171,8 @@ module.exports = {
   updatesMessage,
   connectionMessage,
   setSettingsMessage,
+  controlMessage,
+  CONTROL_COMMANDS,
   layoutChanges,
   monitorsForWindow,
   centredBounds,

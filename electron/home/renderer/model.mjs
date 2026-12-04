@@ -326,3 +326,81 @@ export function tileSize(screen, height = 96) {
   const ratio = w > 0 && h > 0 ? w / h : 16 / 9;
   return { width: Math.round(height * Math.min(2.4, Math.max(0.5, ratio))), height };
 }
+
+// -- player controls and seekable progress bar -----------------------------------------
+
+export const PENDING_SEEK_MS = 1500;
+export const PENDING_SEEK_SETTLE_MS = 80;
+export const PENDING_SEEK_MATCH_MS = 1500;
+export const KEYBOARD_SEEK_STEP_MS = 5000;
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+
+// Determine control visibility from `playback.controls` and whether a track exists.
+export function visibleControls(controls, hasTrack) {
+  if (!hasTrack || !controls || typeof controls !== "object") {
+    return { previous: false, play_pause: false, next: false, seek: false };
+  }
+  return {
+    previous: controls.previous === true,
+    play_pause: controls.play_pause === true,
+    next: controls.next === true,
+    seek: controls.seek === true,
+  };
+}
+
+// Play/Pause button icon key and accessible label.
+export function playPauseMeta(playing) {
+  return playing ? { icon: "pause", label: "Pause" } : { icon: "play", label: "Play" };
+}
+
+// Convert a normalized bar fraction [0, 1] into a seek position in milliseconds,
+// or null when the track duration is unknown.
+export function seekMsFromFraction(fraction, durationMs) {
+  if (typeof fraction !== "number" || !Number.isFinite(fraction)) return null;
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) return null;
+  return Math.round(clamp01(fraction) * durationMs);
+}
+
+// Normalized progress in [0, 1] for the bar fill and thumb.
+export function progressFraction(positionMs, durationMs) {
+  if (typeof positionMs !== "number" || !Number.isFinite(positionMs)) return 0;
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) return 0;
+  return clamp01(positionMs / durationMs);
+}
+
+// Position (ms) displayed on the progress bar: active drag overrides live playback,
+// followed by a pending-seek hold until the player catches up.
+export function barPositionMs(liveMs, durationMs, dragFraction = null, pendingSeek = null, now = Date.now()) {
+  const dur = typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+  const clampPos = (v) => (dur ? Math.min(Math.max(v, 0), dur) : Math.max(v, 0));
+  if (typeof dragFraction === "number" && Number.isFinite(dragFraction) && dur > 0) {
+    return seekMsFromFraction(dragFraction, dur);
+  }
+  if (pendingSeek && typeof pendingSeek.ms === "number") {
+    const elapsed = pendingSeek.playing ? Math.max(0, now - pendingSeek.at) : 0;
+    return clampPos(pendingSeek.ms + elapsed);
+  }
+  const live = typeof liveMs === "number" && Number.isFinite(liveMs) ? liveMs : 0;
+  return clampPos(live);
+}
+
+// Whether a pending seek has either expired or been matched by the backend's live position.
+export function shouldClearPendingSeek(pendingSeek, rawPos, now = Date.now()) {
+  if (!pendingSeek || typeof pendingSeek.ms !== "number") return false;
+  const age = now - pendingSeek.at;
+  if (age > PENDING_SEEK_MS) return true;
+  if (typeof rawPos === "number" && Number.isFinite(rawPos)) {
+    return Math.abs(rawPos - pendingSeek.ms) < PENDING_SEEK_MATCH_MS && age > PENDING_SEEK_SETTLE_MS;
+  }
+  return false;
+}
+
+// Target position (ms) for an ArrowLeft / ArrowRight seek on the focused bar, or null.
+export function keyboardSeekMs(currentPosMs, durationMs, key, stepMs = KEYBOARD_SEEK_STEP_MS) {
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) return null;
+  const delta = key === "ArrowLeft" ? -stepMs : key === "ArrowRight" ? stepMs : 0;
+  if (!delta) return null;
+  const cur = typeof currentPosMs === "number" && Number.isFinite(currentPosMs) ? currentPosMs : 0;
+  return Math.max(0, Math.min(durationMs, Math.round(cur + delta)));
+}

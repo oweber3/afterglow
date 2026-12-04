@@ -5,6 +5,8 @@ import {
   connectionView, playerName, screensHint, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
   SETUP_STEPS, setupStep, setupMusicCopy, setupScreensLead, setupViewOptions, setupTips,
   uiAccent, onColour, BRAND_ACCENT, livePosition, formatTime, tileSize,
+  visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs,
+  shouldClearPendingSeek, keyboardSeekMs, PENDING_SEEK_MS, PENDING_SEEK_SETTLE_MS, KEYBOARD_SEEK_STEP_MS,
 } from "../home/renderer/model.mjs";
 import { PREVIEW_VIEWS } from "../home/renderer/previews.mjs";
 import { VIEWS } from "../settings/renderer/model.mjs";
@@ -231,4 +233,66 @@ test("screen pictures keep the monitor's shape, within limits", () => {
 
 test("every view the backend accepts has a drawing", () => {
   for (const v of VIEWS) assert.ok(PREVIEW_VIEWS.includes(v), v);
+});
+
+// -- player controls and seeking -----------------------------------------------------------
+
+test("visibleControls follows playback.controls strictly and requires a track", () => {
+  const allOn = { previous: true, play_pause: true, next: true, seek: true };
+  assert.deepEqual(visibleControls(allOn, false), { previous: false, play_pause: false, next: false, seek: false });
+  assert.deepEqual(visibleControls(null, true), { previous: false, play_pause: false, next: false, seek: false });
+  assert.deepEqual(visibleControls(undefined, true), { previous: false, play_pause: false, next: false, seek: false });
+  assert.deepEqual(visibleControls({ play_pause: true, next: false, previous: "yes", seek: 1 }, true), {
+    previous: false, play_pause: true, next: false, seek: false,
+  });
+  assert.deepEqual(visibleControls(allOn, true), allOn);
+});
+
+test("playPauseMeta switches icon and accessible label by playing state", () => {
+  assert.deepEqual(playPauseMeta(false), { icon: "play", label: "Play" });
+  assert.deepEqual(playPauseMeta(true), { icon: "pause", label: "Pause" });
+});
+
+test("seekMsFromFraction and progressFraction clamp within [0, duration]", () => {
+  assert.equal(seekMsFromFraction(0, 200000), 0);
+  assert.equal(seekMsFromFraction(0.5, 200000), 100000);
+  assert.equal(seekMsFromFraction(1, 200000), 200000);
+  assert.equal(seekMsFromFraction(-0.2, 200000), 0);
+  assert.equal(seekMsFromFraction(1.4, 200000), 200000);
+  assert.equal(seekMsFromFraction(0.5, 0), null);
+  assert.equal(seekMsFromFraction(0.5, null), null);
+  assert.equal(seekMsFromFraction(Number.NaN, 200000), null);
+
+  assert.equal(progressFraction(0, 100000), 0);
+  assert.equal(progressFraction(50000, 100000), 0.5);
+  assert.equal(progressFraction(150000, 100000), 1);
+  assert.equal(progressFraction(-500, 100000), 0);
+  assert.equal(progressFraction(50000, 0), 0);
+  assert.equal(progressFraction(50000, null), 0);
+});
+
+test("barPositionMs and shouldClearPendingSeek prevent snapping back during seek", () => {
+  assert.equal(barPositionMs(10000, 100000, 0.75, { ms: 20000, at: 1000, playing: false }, 1100), 75000);
+  assert.equal(barPositionMs(10000, 100000, null, { ms: 40000, at: 1000, playing: true }, 1250), 40250);
+  assert.equal(barPositionMs(10000, 100000, null, { ms: 40000, at: 1000, playing: false }, 1250), 40000);
+  assert.equal(barPositionMs(-500, 100000), 0);
+  assert.equal(barPositionMs(120000, 100000), 100000);
+
+  const pending = { ms: 40000, at: 1000, playing: true };
+  assert.equal(shouldClearPendingSeek(pending, 10000, 1000 + PENDING_SEEK_SETTLE_MS + 50), false, "old position still held");
+  assert.equal(shouldClearPendingSeek(pending, 40100, 1000 + PENDING_SEEK_SETTLE_MS), false, "still within settle window");
+  assert.equal(shouldClearPendingSeek(pending, 40100, 1000 + PENDING_SEEK_SETTLE_MS + 1), true, "player caught up");
+  assert.equal(shouldClearPendingSeek(pending, 10000, 1000 + PENDING_SEEK_MS + 1), true, "timeout expires hold");
+  assert.equal(shouldClearPendingSeek(null, 40000, 2000), false);
+});
+
+test("keyboardSeekMs steps 5 s left/right and clamps to [0, duration]", () => {
+  assert.equal(KEYBOARD_SEEK_STEP_MS, 5000);
+  assert.equal(keyboardSeekMs(30000, 100000, "ArrowRight"), 35000);
+  assert.equal(keyboardSeekMs(30000, 100000, "ArrowLeft"), 25000);
+  assert.equal(keyboardSeekMs(2000, 100000, "ArrowLeft"), 0);
+  assert.equal(keyboardSeekMs(98000, 100000, "ArrowRight"), 100000);
+  assert.equal(keyboardSeekMs(30000, 100000, "ArrowUp"), null);
+  assert.equal(keyboardSeekMs(30000, 0, "ArrowRight"), null);
+  assert.equal(keyboardSeekMs(30000, null, "ArrowLeft"), null);
 });
