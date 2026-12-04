@@ -1,7 +1,8 @@
 // Lens: the lyrics on a card that drifts slowly in 3D, with the song and artist on top.
 //
 // The line being sung sits near the top of the card. Its words light one by one as they are
-// sung, and a box in the highlight colour glides from word to word. Sung lines keep their lit
+// sung, and the word being sung sits on a solid tile in the highlight colour, in dark type.
+// The tile is drawn behind each word by CSS, so it never covers text. Sung lines keep their lit
 // colour as they roll up and fade; waiting lines below stay plain. The card sways, leans and
 // turns a few degrees, driven by Web Animations on the compositor (no per-frame script), and
 // holds still while the music is paused, under reduced motion and with ?still=1.
@@ -208,7 +209,7 @@ function readSource() {
     const lines = ag.syncedLines.map((line) => {
       const text = line.text?.trim() || "";
       const words = text ? wordTimings(line, { leadMs: 0 }) : [];
-      // The box leaves the line when its last word has been sung.
+      // The tile leaves the line when its last word has been sung.
       const sungEnd = words.length ? words[words.length - 1].end_ms : line.end_ms;
       return { text, start_ms: line.start_ms, end_ms: Math.min(line.end_ms ?? Infinity, sungEnd ?? Infinity), words };
     });
@@ -235,13 +236,9 @@ function addText(parent, className, text) {
 
 // ---- the scene: the lines of one source on the card ----------------------------------------
 
-const box = document.createElement("div");
-box.className = "box";
-
 function buildScene(src) {
   scene?.roll?.cancel();
   track.replaceChildren();
-  box.classList.remove("on");
   track.style.transform = "";
   scene = { source: src, rows: new Map(), anchor: -1, y: 0, roll: null };
 
@@ -363,34 +360,7 @@ function setWords(row, lit, active) {
     row.spans[row.active]?.classList.remove("on");
     row.spans[active]?.classList.add("on");
     row.active = active;
-    if (active >= 0 || box.parentNode === row.element) placeBox(row);
   }
-}
-
-// The box behind the word being sung, a little larger than the word. One box: it sits in the
-// row whose word is being sung (the line just rolled up while its last word lasts, else the
-// current line), and moves into a row without a glide.
-function placeBox(row) {
-  const span = row.spans[row.active];
-  if (!span) {
-    box.classList.remove("on");
-    return;
-  }
-  if (box.parentNode !== row.element) {
-    row.element.prepend(box);
-    box.classList.add("jump");
-  }
-  const size = parseFloat(getComputedStyle(row.element).fontSize) || 16;
-  const padX = size * 0.12;
-  const padY = size * 0.03;
-  box.style.width = `${span.offsetWidth + 2 * padX}px`;
-  box.style.height = `${span.offsetHeight + 2 * padY}px`;
-  box.style.transform = `translate(${span.offsetLeft - padX}px, ${span.offsetTop - padY}px)`;
-  if (box.classList.contains("jump")) {
-    void box.offsetWidth; // place it without a glide, then let it glide from here on
-    box.classList.remove("jump");
-  }
-  box.classList.add("on");
 }
 
 // Only the current line and the one just above it can still change with the clock.
@@ -426,11 +396,6 @@ startLoop(() => {
     setAnchor(anchor, roll);
   } else if (remeasure) {
     placeTrack();
-    const row = box.parentNode && [...scene.rows.values()].find((r) => r.element === box.parentNode);
-    if (row) {
-      box.classList.add("jump");
-      placeBox(row);
-    }
   }
   remeasure = false;
   seeked = false;

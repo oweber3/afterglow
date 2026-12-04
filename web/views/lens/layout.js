@@ -3,8 +3,8 @@
 //
 // The card shows a few lines at a time. The line being sung sits near the top; the lines below
 // it are waiting (plain, dimmer); the lines above it were sung and keep their lit colour as they
-// roll up and fade away. Inside the line being sung, each word lights as it is sung and a box
-// glides from word to word. No other line ever gets the box or lit words ahead of time.
+// roll up and fade away. Inside the line being sung, each word lights as it is sung and the word
+// being sung sits on a solid tile. No other line ever gets the tile or lit words ahead of time.
 
 import { ROTATION, SPEED, TILT } from "./options.js";
 
@@ -32,7 +32,7 @@ export function lineRole(index, anchor) {
 }
 
 // Inside the line being sung: `lit` words have started (they stay lit), and `active` is the word
-// the box sits on: the latest lit word until the line ends, then -1. Before the line starts,
+// the tile sits under: the latest lit word until the line ends, then -1. Before the line starts,
 // nothing is lit. words: [{start_ms}] in order; lineEndMs: when the line is over.
 export function wordProgress(words, positionMs, lineEndMs = Infinity) {
   if (!words?.length) return { lit: 0, active: -1 };
@@ -42,9 +42,9 @@ export function wordProgress(words, positionMs, lineEndMs = Infinity) {
   return { lit, active };
 }
 
-// How many words of a line are lit and which one has the box. A waiting line is never lit. The
+// How many words of a line are lit and which one has the tile. A waiting line is never lit. The
 // line being sung, and a sung line, follow the clock: their words light as they are sung, so the
-// line just rolled up keeps its box on its last word until that word is over (the roll starts a
+// line just rolled up keeps its tile on its last word until that word is over (the roll starts a
 // moment before the next line), then stays lit through. Lines without word timing (plain
 // lyrics) light as a whole when their turn comes.
 // line: {start_ms, end_ms, words: [{start_ms}]}; wordCount: the words shown for it.
@@ -64,7 +64,7 @@ export function lineWindow(anchor, count) {
 // Sung lines stay brighter than waiting ones at the same distance: they keep their lit look
 // while they roll away, and only fade as they near the top edge.
 const SUNG_FADE = [1, 0.74, 0.46, 0.2];
-const NEXT_FADE = [1, 0.85, 0.62, 0.42, 0.28, 0.17, 0.08];
+const NEXT_FADE = [1, 0.72, 0.52, 0.36, 0.24, 0.15, 0.07];
 export function lineOpacity(offset) {
   const table = offset < 0 ? SUNG_FADE : NEXT_FADE;
   return table[Math.abs(offset)] ?? 0;
@@ -147,7 +147,8 @@ export function farCornerScale(plan, width, height, perspective) {
   return perspective / (perspective + depth);
 }
 
-// The perspective distance for a card of this width: far enough that the type keeps its shape.
-export function perspectiveFor(cardWidth) {
-  return Math.round(cardWidth * 2.4);
+// The perspective distance for a card of this size: far enough that the type keeps its shape
+// (from its longer side, so a tall portrait card leaning back stays readable at the top).
+export function perspectiveFor(cardWidth, cardHeight = cardWidth) {
+  return Math.round(Math.max(cardWidth, cardHeight) * 2.4);
 }

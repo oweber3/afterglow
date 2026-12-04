@@ -159,8 +159,8 @@ test("reduced motion and rotation off keep the card still, at its resting angle"
 
 test("readability: even the strongest settings keep the far corner at 85% of full size", () => {
   const strongest = driftPlan({ rotation: "strong", speed: "fast", tilt: "steep" });
-  for (const [width, height] of [[1440, 1150], [950, 1330], [700, 560]]) {
-    const scale = farCornerScale(strongest, width, height, perspectiveFor(width));
+  for (const [width, height] of [[1997, 1181], [950, 1613], [998, 590], [1440, 1150]]) {
+    const scale = farCornerScale(strongest, width, height, perspectiveFor(width, height));
     assert.ok(scale >= 0.85, `${width}x${height}: ${scale}`);
   }
   assert.equal(farCornerScale(driftPlan({ rotation: "off", tilt: "flat" }), 1000, 800, 2400), 1);
@@ -220,7 +220,9 @@ test("lens.css takes its colours from the shared tokens", () => {
   const css = lensFile("lens.css");
   assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i, "no hard-coded hex colours");
   assert.doesNotMatch(css, /rgba?\(\s*\d/i, "no hard-coded rgb colours");
-  assert.match(css, /\.line\.next \.w \{ color: var\(--ag-white-40\); \}/, "waiting lines are never lit");
+  assert.match(css, /\.line\.next \.w \{ color: var\(--ag-white-30\); \}/, "waiting lines are never lit, and dim");
+  assert.doesNotMatch(css, /\.w[^{]*\{[^}]*transition/, "a word never fades between looks");
+  assert.match(css, /\.w::before \{[^}]*z-index: -1;/, "the tile is behind the letters");
 });
 
 test("the drift runs on the compositor, not in the per-frame script", () => {
