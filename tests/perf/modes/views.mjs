@@ -1,5 +1,5 @@
 // npm run views: every view in a headed, full-screen 2560x1440 Chromium, one at a time.
-import { Mock, capQuery, envInfo, log, outPath, pickViews, printTable, saveJson, sleep } from "../lib/common.mjs";
+import { Mock, capQuery, envInfo, gpuMeter, log, outPath, pickViews, printTable, saveJson, sleep } from "../lib/common.mjs";
 import { launchBrowser, openPage, phaseA, phaseB } from "../lib/measure.mjs";
 
 export const VIEW_COLUMNS = [
@@ -15,6 +15,7 @@ export const VIEW_COLUMNS = [
   { h: "browser%", k: "browserCpuPct" },
   { h: "total%", k: (r) => r.rendererCpuPct + r.gpuCpuPct + r.browserCpuPct },
   { h: "sys CPU%", k: "systemCpuPct" },
+  { h: "GPU 3D%", k: "gpu3dPct" },
 ];
 export const FRAME_COLUMNS = [
   { h: "view", k: "name" },
@@ -34,6 +35,7 @@ export const FRAME_COLUMNS = [
 export async function measureOne({ browser, name, url, seconds, settle, frameSeconds, hide }) {
   const { ctx, page, cdp, windowId } = await openPage(browser, url);
   const bcdp = await browser.newBrowserCDPSession();
+  let gpu = null;
   try {
     if (hide === "tab") {
       const other = await ctx.newPage();
@@ -45,10 +47,17 @@ export async function measureOne({ browser, name, url, seconds, settle, frameSec
     }
     await sleep(settle * 1000);
     log(`${name}: measuring ${seconds}s + ${frameSeconds}s`);
+    // Whole-machine GPU 3D use while the counters run (compare with the blank-page row).
+    gpu = gpuMeter();
+    await sleep(2500); // the counter's first samples cover start-up
+    gpu.reset();
     const a = await phaseA({ page, cdp, bcdp, seconds });
+    const gv = gpu.stop();
+    gpu = null;
     const b = await phaseB({ page, bcdp, seconds: frameSeconds });
-    return { name, url, ...a, ...b };
+    return { name, url, ...a, ...b, gpu3dPct: gv.length ? gv.reduce((s, x) => s + x, 0) / gv.length : NaN };
   } finally {
+    if (gpu) gpu.stop();
     await bcdp.detach().catch(() => {});
     await ctx.close().catch(() => {});
   }
@@ -59,24 +68,31 @@ export async function run(args) {
   const seconds = Number(args.seconds) || 20;
   const settle = args.settle === undefined ? 3 : Number(args.settle);
   const frameSeconds = Number(args["frame-seconds"]) || 10;
-  const query = capQuery(args);
-  const port = 8900;
+  // --bg art|cover|color|black: every view's background (the views' own ?bg=); --motion: the
+  // mock's tracks carry its test motion-artwork video (needs ffmpeg on PATH); --paused: measure
+  // the paused look instead of playing.
+  const params = new URLSearchParams(capQuery(args).slice(1));
+  if (args.bg && args.bg !== true) params.set("bg", String(args.bg));
+  const query = params.toString() ? `?${params}` : "";
+  const paused = !!args.paused;
+  const port = Number(args.port) || 8900;
   const base = `http://127.0.0.1:${port}`;
-  const mock = new Mock(port, ["--track", "1", "--position", "31000"]);
+  const mock = new Mock(port, ["--track", "1", "--position", "31000", ...(args.motion ? ["--motion"] : [])]);
   await mock.start();
   const rows = [];
   try {
     // A fresh browser per measurement: clean processes, nothing left from the previous view.
     const one = async (name, url, hide) => {
       await mock.reposition();
-      const browser = await launchBrowser();
+      if (paused) await mock.control({ playing: false });
+      const browser = await launchBrowser(args.channel && args.channel !== true ? String(args.channel) : undefined);
       try { rows.push(await measureOne({ browser, name, url, seconds, settle, frameSeconds, hide })); }
       catch (err) { log(`${name} failed: ${err.message}`); rows.push({ name: `${name} (FAILED)` }); }
       finally { await browser.close().catch(() => {}); }
     };
     if (!args["no-baseline"] && !args.views) {
       await mock.reposition();
-      const browser = await launchBrowser();
+      const browser = await launchBrowser(args.channel && args.channel !== true ? String(args.channel) : undefined);
       try { rows.push(await measureOne({ browser, name: "(blank page)", url: "about:blank", seconds, settle: 1, frameSeconds: 4 })); }
       finally { await browser.close().catch(() => {}); }
     }
@@ -88,7 +104,7 @@ export async function run(args) {
   } finally {
     await mock.stop();
   }
-  const title = `Views, headed Chromium 2560x1440, ${seconds}s counters + ${frameSeconds}s frames${query ? `, URL ${query}` : ""}`;
+  const title = `Views, headed Chromium full screen, ${paused ? "paused" : "playing"}${args.motion ? ", motion artwork" : ""}, ${seconds}s counters + ${frameSeconds}s frames${query ? `, URL ${query}` : ""}`;
   printTable(`${title}\nCPU: % of ONE core per second (main busy = time the page's main thread ran tasks)`, VIEW_COLUMNS, rows);
   printTable("Frames and memory (painted = compositor frames the page submitted to the GPU)", FRAME_COLUMNS, rows);
   saveJson(outPath(args, "views"), { mode: "views", date: new Date().toISOString(), env: envInfo(), options: { views, seconds, settle, frameSeconds, query }, rows });

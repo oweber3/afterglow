@@ -10,6 +10,7 @@ npm run soak                # 7 views x 5 min = about 38 min (`-- --minutes 1` f
 npm run app                 # about 2.5 min
 npm run backend             # about 3.5 min
 npm run multi               # about 1 min: several screens at once (see below)
+npm run startup             # about 1 min per run: app start-up, Electron memory, settings window
 ```
 
 The repo's Python venv (`.venv` at the repo root) must exist. Close other heavy programs first: the tables include "sys CPU%" (whole-PC load while measuring) so you can see when something else was running. Do not touch the mouse or keyboard during a run: the browser windows are full screen on the main monitor.
@@ -27,8 +28,14 @@ The repo's Python venv (`.venv` at the repo root) must exist. Close other heavy 
 | `--minutes N` | soak | minutes per view (default 5); `--sample-seconds N` sample spacing (default 30) |
 | `--no-hidden`, `--no-baseline` | views | skip the hidden-kinetic rows / the blank-page row |
 | `--settings-seconds N`, `--no-settings` | app | length of the settings-window measurement (20) / skip it |
+| `--channel msedge` | views, soak, multi, backend | use the installed Edge instead of Playwright's Chromium (when that one can't run, e.g. blocked by a security policy) |
+| `--bg X` | views | the background query for every view (`art`, `cover`, `color`, `black`) |
+| `--motion` | views | turn on the mock's moving album art (needs `ffmpeg` on PATH) |
+| `--paused` | views | measure with the mock paused (each view's paused look) |
+| `--port N` | views | the mock's port (default 8900) |
+| `--client-seconds N` | backend | length of the one-client state (default: `--seconds`), for a long memory soak |
 
-Ports used: mock 8900 (views, soak, backend reference), 8950 (multi), Electron's mock 8902, real backend 8903, DevTools 9300 and Node inspector 9301. Nothing touches 8765.
+Ports used: mock 8900 (views, soak, backend reference), 8950 (multi), Electron's mock 8902, real backend 8903 (backend) and 8904 (startup `--real`), DevTools 9300 and Node inspector 9301. Nothing touches 8765.
 
 ## What each mode does
 
@@ -65,7 +72,17 @@ Several screens at once, like a computer with three monitors: one window per vie
 | `--channel msedge` | use the installed Edge instead of Playwright's Chromium (when that one can't run, e.g. blocked by a security policy) |
 | `--port N`, `--label TEXT` | the mock's port (default 8950) / the row's name |
 
+Views mode also reports **GPU 3D%** (see multi) for each view.
+
 Per window: main busy%, script%, style+layout%, rAF/s, frames over 33 ms (a visible stutter at 60 fps; total and per minute), the longest frame interval and the 99th percentile, JS heap. For the whole browser: renderer / GPU-process / browser CPU, renderer private memory, whole-PC CPU, and **GPU 3D%**: the Windows "GPU Engine" 3D utilisation counter summed over all processes, averaged over the run (the real GPU load, which the GPU process's CPU time doesn't show).
+
+### startup
+Starts Electron from this checkout N times (`--runs`, default 3; the first is a cold start), full screen, DevTools on 9300, and times from the moment it was spawned: the feed connecting (main-process log), the view page starting to load, its first paint and its load event. After 4 s it reads the private memory of every Electron process (by type: main, GPU, renderer, utility) and of the Python backend, then asks the view page for the settings window (as its gear button does) and times its first paint, its snapshot arriving (the logo gets its picture) and the live preview showing, and reads Electron's memory again.
+
+| Option | Meaning |
+|---|---|
+| `--real` | the real backend (port 8904, a temp `config.json` via `AFTERGLOW_CONFIG` and a temp `LOCALAPPDATA`: your settings and caches are never used) instead of the mock on 8902. Use it on a computer whose screens don't match the mock's three made-up monitors (the mock's layout then opens no view window) |
+| `--view NAME` | switch the screens to that view before opening settings (`set_settings` over the feed), then scroll the settings page down and up with the mouse wheel and time its frames (scroll smoothness: frames, 95th percentile, longest, frames over 33 ms) |
 
 ### backend
 Python process tree (venv launcher plus the real interpreter), sampled every second for 60 s in three states: the mock with no client (reference); the real backend (`python -m afterglow --port 8903`, `LOCALAPPDATA` pointed at a temp folder that is deleted afterwards, so your caches are never used) with no client; the same with one client (the test page in headless Chromium). Apple Music is not controlled: whatever it is doing is measured, and the player state the backend reported is printed and saved (`notes` in the JSON). The backend is stopped by its PID.

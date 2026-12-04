@@ -253,3 +253,23 @@ export function electronRunning() {
 }
 
 export const MB = (bytes) => bytes / 2 ** 20;
+
+// Whole-machine 3D engine use (% of the GPU, Windows performance counters), one value a second.
+export function gpuMeter() {
+  const ps = "while ($true) { $s = (Get-Counter '\\GPU Engine(*engtype_3D)\\Utilization Percentage' -ErrorAction SilentlyContinue).CounterSamples;" +
+    " [Console]::Out.WriteLine((($s | Measure-Object CookedValue -Sum).Sum)); [Console]::Out.Flush() }";
+  const child = spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: ["ignore", "pipe", "ignore"] });
+  const vals = [];
+  let buf = "";
+  child.stdout.on("data", (d) => {
+    buf += d;
+    const lines = buf.split("\n");
+    buf = lines.pop();
+    for (const l of lines) { const v = Number(l.trim().replace(",", ".")); if (l.trim() && Number.isFinite(v)) vals.push(v); }
+  });
+  let on = true;
+  return {
+    reset: () => { vals.length = 0; },
+    stop: () => { if (on) { on = false; killTree(child.pid); } return vals.slice(); },
+  };
+}
