@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   currentLine, currentWord, wordTimings, wordWeight, lineIndexAt, timingAt, splitWords,
   MS_PER_WORD, MS_PER_LETTER, WORD_LEAD_MS, REAL_WORD_LEAD_MS,
-  SPREAD_FRACTION, MAX_SPREAD_FACTOR,
+  SPREAD_FRACTION, MAX_SPREAD_FACTOR, adlibFlags,
 } from "../web/shared/timing.js";
 
 // Estimated sung time of a text under the exported constants.
@@ -444,4 +444,51 @@ test("no words but sung_end_ms: the estimate fills [start_ms, sung_end_ms]", () 
   // a sung_end_ms past end_ms is capped at end_ms
   const over = { start_ms: 0, end_ms: 1000, sung_end_ms: 9000, text: "a b" };
   assert.equal(wordTimings(over, NO_LEAD)[1].end_ms, 1000);
+});
+
+// ---- background vocals (ad-libs) ----
+
+test("adlibFlags marks the words inside parentheses", () => {
+  const words = "Lanterns burn so bright (yeah, yeah) all night".split(" ");
+  assert.deepEqual(adlibFlags(words), [false, false, false, false, true, true, false, false]);
+  assert.deepEqual(adlibFlags(["(Ooh)"]), [true]);
+  assert.deepEqual(adlibFlags("(Ooh, ooh) and (hey)".split(" ")), [true, true, false, true]);
+  // an unclosed bracket marks nothing from where it opened
+  assert.deepEqual(adlibFlags("(oh no and on".split(" ")), [false, false, false, false]);
+  assert.deepEqual(adlibFlags("(hey) then (oh no".split(" ")), [true, false, false, false]);
+  assert.deepEqual(adlibFlags([]), []);
+});
+
+test("wordTimings flags ad-libs, for estimated and real words", () => {
+  const est = wordTimings({ start_ms: 0, end_ms: 4000, text: "Hold the flame (yeah)" });
+  assert.deepEqual(est.map((w) => !!w.adlib), [false, false, false, true]);
+  assert.ok(!("adlib" in est[0]));
+  const real = wordTimings({
+    start_ms: 0, end_ms: 4000, sung_end_ms: 3000, text: "Hold on (hey)",
+    words: [{ text: "Hold", start_ms: 0 }, { text: "on", start_ms: 800 }, { text: "(hey)", start_ms: 2000 }],
+  });
+  assert.deepEqual(real.map((w) => !!w.adlib), [false, false, true]);
+  assert.equal(real[2].start_ms, 2000 - REAL_WORD_LEAD_MS); // times unchanged
+});
+
+test("an estimated ad-lib gets a short beat, the main words the rest", () => {
+  const plain = wordTimings({ start_ms: 0, end_ms: 600, text: "Hold the flame" }, NO_LEAD);
+  const withAd = wordTimings({ start_ms: 0, end_ms: 600, text: "Hold the flame (yeah)" }, NO_LEAD);
+  const share = (ws, i) => ws[i].end_ms - ws[i].start_ms;
+  assert.ok(share(withAd, 3) < share(withAd, 0));
+  assert.ok(share(withAd, 3) < 600 * 0.1 + 1e-9, `ad-lib share ${share(withAd, 3)}`);
+  assert.ok(withAd[2].end_ms > plain[2].end_ms * 0.85);
+});
+
+test("a bracket inside a word is not an ad-lib", () => {
+  assert.deepEqual(adlibFlags("my friend(s) are here (yeah)".split(" ")), [false, false, false, false, true]);
+  assert.deepEqual(adlibFlags(['"(Hey)"', "you"]), [true, false]);
+});
+
+test("a line that is all ad-lib keeps the normal pace", () => {
+  const all = { start_ms: 0, end_ms: 19000, text: "(Ooh, ooh)" };
+  const bare = { start_ms: 0, end_ms: 19000, text: "Ooh, ooh" };
+  const a = wordTimings(all, NO_LEAD), b = wordTimings(bare, NO_LEAD);
+  assert.deepEqual(a.map((w) => [w.start_ms, w.end_ms]), b.map((w) => [w.start_ms, w.end_ms]));
+  assert.ok(a.every((w) => w.adlib));
 });

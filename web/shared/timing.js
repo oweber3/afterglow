@@ -42,6 +42,35 @@ export function wordWeight(word) {
   return (word.match(LETTER) || []).length + 2;
 }
 
+// Background vocals and ad-libs: the words inside parentheses, e.g. the
+// "(yeah, yeah)" at the end of a rap line, or a whole "(Ooh, ooh)" line. One
+// flag per word of `words` (strings). Only a "(" starting a word and a ")"
+// ending one count, so "girl(s)" is a main word. An opening "(" never closed
+// in the line marks nothing, so a stray bracket can't swallow the rest of the line.
+const OPENS = /^[^\p{L}\p{N}]*\(/u;
+const CLOSES = /\)[^\p{L}\p{N}]*$/u;
+export function adlibFlags(words) {
+  const flags = [];
+  let depth = 0;
+  let openedAt = -1;
+  words.forEach((w, i) => {
+    const opens = OPENS.test(w) ? 1 : 0;
+    const closes = CLOSES.test(w) ? 1 : 0;
+    if (depth === 0 && opens > 0) openedAt = i;
+    flags.push(depth > 0 || opens > 0);
+    depth = Math.max(0, depth + opens - closes);
+  });
+  if (depth > 0) for (let i = openedAt; i < flags.length; i++) flags[i] = false;
+  return flags;
+}
+
+// Estimated weight of a word for spreading a line's time: an ad-lib gets a
+// short beat (often sung over the main line), any other word wordWeight().
+function spreadWeight(word, adlib) {
+  return adlib ? ADLIB_WEIGHT : wordWeight(word);
+}
+export const ADLIB_WEIGHT = 1;
+
 function clamp01(x) {
   return x < 0 ? 0 : x > 1 ? 1 : x;
 }
@@ -83,10 +112,11 @@ function letterCount(word) {
 function realTimings(line, ws, opts) {
   const lead = opts && Number.isFinite(opts.leadMs) ? Math.max(0, opts.leadMs) : REAL_WORD_LEAD_MS;
   const lineEnd = Number.isFinite(line.sung_end_ms) ? line.sung_end_ms : line.end_ms;
+  const adlib = adlibFlags(ws.map((w) => w.text));
   const out = ws.map((w, i) => {
     const next = i + 1 < ws.length ? ws[i + 1].start_ms : lineEnd;
     const end = Number.isFinite(w.end_ms) ? Math.min(w.end_ms, next) : next;
-    return { text: w.text.trim(), start_ms: w.start_ms, end_ms: Math.max(w.start_ms, end) };
+    return withAdlib({ text: w.text.trim(), start_ms: w.start_ms, end_ms: Math.max(w.start_ms, end) }, adlib[i]);
   });
   for (let i = 1; i < out.length; i++) {
     const shift = Math.min(lead, 0.4 * (ws[i].start_ms - ws[i - 1].start_ms));
@@ -96,7 +126,9 @@ function realTimings(line, ws, opts) {
   return out;
 }
 
-// [{text, start_ms, end_ms}] for one line. Empty for gap lines (text "").
+// [{text, start_ms, end_ms, adlib?}] for one line. Empty for gap lines (text "").
+// `adlib: true` marks a word inside parentheses (background vocal, see
+// adlibFlags), so a view can show it smaller or dimmer; the key is absent otherwise.
 // With server words (line.words): one entry per server word, at its exact
 // time, every word after the first REAL_WORD_LEAD_MS earlier (at most 40% of
 // the previous word's duration).
@@ -118,10 +150,14 @@ export function wordTimings(line, opts) {
   if (!words.length) return [];
   const msPerWord = opts && Number.isFinite(opts.msPerWord) ? opts.msPerWord : MS_PER_WORD;
   const msPerLetter = opts && Number.isFinite(opts.msPerLetter) ? opts.msPerLetter : MS_PER_LETTER;
-  const weights = words.map(wordWeight);
+  // A line that is all background vocal ("(Ooh, ooh)") has no main words to
+  // make room for: its words keep their normal weight.
+  const flagged = adlibFlags(words);
+  const shortBeat = flagged.every(Boolean) ? flagged.map(() => false) : flagged;
+  const weights = words.map((w, i) => spreadWeight(w, shortBeat[i]));
   const total = weights.reduce((a, b) => a + b, 0);
   const span = Math.max(0, line.end_ms - line.start_ms);
-  const estimate = words.reduce((a, w) => a + msPerWord + msPerLetter * letterCount(w), 0);
+  const estimate = words.reduce((a, w, i) => a + msPerWord + (shortBeat[i] ? 0 : msPerLetter * letterCount(w)), 0);
   const last = words.length - 1;
   let base = span;      // time the first n-1 words are spread over
   let sung = span;      // end of the last word
@@ -145,7 +181,12 @@ export function wordTimings(line, opts) {
   for (let i = 1; i <= last; i++) {
     shifted[i] = bounds[i] - Math.min(lead, 0.4 * (bounds[i] - bounds[i - 1]));
   }
-  return words.map((text, i) => ({ text, start_ms: shifted[i], end_ms: shifted[i + 1] }));
+  return words.map((text, i) => withAdlib({ text, start_ms: shifted[i], end_ms: shifted[i + 1] }, flagged[i]));
+}
+
+function withAdlib(timing, adlib) {
+  if (adlib) timing.adlib = true;
+  return timing;
 }
 
 // True when at least one line has words to show. "synced" lyrics whose lines
