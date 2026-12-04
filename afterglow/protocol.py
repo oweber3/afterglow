@@ -77,6 +77,7 @@ class LyricWord:
     text: str       # trimmed
     start_ms: int
     end_ms: int     # the next word's start; the last word ends at the line's sung_end_ms
+    roman: str | None = None
 
 
 @dataclass
@@ -87,6 +88,8 @@ class LyricLine:
     # Real per-word timing (word-synced lyrics only); None when the line has none.
     words: list[LyricWord] | None = None
     sung_end_ms: int | None = None  # when the line is actually finished being sung
+    translation: str | None = None
+    roman: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Optional keys only when present, so line-only lines are unchanged."""
@@ -94,8 +97,19 @@ class LyricLine:
         if self.sung_end_ms is not None:
             d["sung_end_ms"] = self.sung_end_ms
         if self.words:
-            d["words"] = [{"text": w.text, "start_ms": w.start_ms, "end_ms": w.end_ms}
-                          for w in self.words]
+            d["words"] = [
+                {
+                    "text": w.text,
+                    "start_ms": w.start_ms,
+                    "end_ms": w.end_ms,
+                    **({"roman": w.roman} if w.roman else {}),
+                }
+                for w in self.words
+            ]
+        if self.translation:
+            d["translation"] = self.translation
+        if self.roman:
+            d["roman"] = self.roman
         return d
 
 
@@ -107,6 +121,8 @@ class Lyrics:
     plain: str | None = None
     word_synced: bool = False  # lines carry real per-word timing
     source: str | None = None  # the lyric provider, e.g. "lrclib"; None when nothing was found
+    translation_lang: str | None = None
+    roman_lang: str | None = None
 
 
 def _msg(type_: str, **body: Any) -> dict[str, Any]:
@@ -161,6 +177,8 @@ def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:
         status=lyrics.status,
         lines=[ln.to_dict() for ln in lyrics.lines],
         plain=lyrics.plain,
+        translation_lang=lyrics.translation_lang if lyrics.status == "synced" else None,
+        roman_lang=lyrics.roman_lang if lyrics.status == "synced" else None,
     )
     if lyrics.status == "synced":
         msg["word_synced"] = bool(lyrics.word_synced)
@@ -183,6 +201,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  lens_background: str = "black",
                  bubbles_map_moments: bool = True,
                  glass_background: str = "black",
+                 lyrics_extra: str = "off",
                  controlbar_hide: str = "normal", controlbar_position: str = "bottom",
                  controlbar_size: str = "normal",
                  song_offsets_ms: dict[str, int] | None = None,
@@ -223,6 +242,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         lens_background=lens_background,
         bubbles_map_moments=bool(bubbles_map_moments),
         glass_background=glass_background,
+        lyrics_extra=lyrics_extra,
         controlbar_hide=controlbar_hide,
         controlbar_position=controlbar_position,
         controlbar_size=controlbar_size,

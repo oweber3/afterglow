@@ -101,10 +101,12 @@ DEFAULTS: dict[str, Any] = {
     "album_background": "color",
     "lens_background": "black",
     "glass_background": "black",
-    # Lyric font and alignment for every lyric view: "view" keeps each view's own font and
-    # layout; otherwise a FONT_STYLES font, and "left" or "center" lines.
+    # Lyric font, alignment, and extra layer (translation/romanisation) for lyric views:
+    # "view" keeps each view's own font and layout; otherwise a FONT_STYLES font, and
+    # "left" or "center" lines. lyrics_extra: "off" | "translation" | "roman".
     "lyrics_font": "view",
     "lyrics_align": "view",
+    "lyrics_extra": "off",
     # The hover player bar (web/shared/controlbar.js): how long it stays after the mouse stops
     # (CONTROLBAR_HIDE), at the bottom or top of the screen, and its size.
     "controlbar_hide": "normal",
@@ -135,7 +137,7 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
                  "kinetic_background", "constellation_background", "ribbon_background",
                  "neon_background", "cascade_background", "album_background") + (
                  "lyrics_font", "lyrics_align", "lens_background") + (
-                 "bubbles_map_moments", "glass_background") + (
+                 "bubbles_map_moments", "glass_background", "lyrics_extra") + (
                  "controlbar_hide", "controlbar_position", "controlbar_size") + tuple(VIEW_OPTIONS)
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + tuple(LIGHTS_DEFAULTS) + ("all_monitors_enabled",)
@@ -164,6 +166,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "album_background": ALBUM_BACKGROUNDS,
     "lyrics_font": ("view",) + FONT_STYLES,
     "lyrics_align": ("view", "left", "center"),
+    "lyrics_extra": ("off", "translation", "roman"),
     "controlbar_hide": ("fast", "normal", "slow", "never"),
     "controlbar_position": ("bottom", "top"),
     "controlbar_size": ("normal", "compact"),
@@ -318,7 +321,7 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:
         out[key] = _lenient_glow(key, out[key])
     for key in ("bubbles_header", "bubbles_background", "bubbles_clock_font", "bubbles_song_font",
-                *VIEW_BACKGROUND_KEYS, "lyrics_font", "lyrics_align",
+                *VIEW_BACKGROUND_KEYS, "lyrics_font", "lyrics_align", "lyrics_extra",
                 "controlbar_hide", "controlbar_position", "controlbar_size"):  # anything else: the default
         if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
             out[key] = DEFAULTS[key]

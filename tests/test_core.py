@@ -258,6 +258,17 @@ def test_message_shapes():
     assert P.playback_msg("abc", True, 0, 99, repeat="sometimes")["repeat"] is None
     ly = P.lyrics_msg(P.Lyrics("abc", "synced", [P.LyricLine(0, 500, "hi")]))
     assert ly["lines"] == [{"start_ms": 0, "end_ms": 500, "text": "hi"}] and ly["plain"] is None
+    assert ly["translation_lang"] is None and ly["roman_lang"] is None
+    ly_extra = P.lyrics_msg(P.Lyrics(
+        "abc", "synced",
+        [P.LyricLine(0, 500, "hi",
+                     words=[P.LyricWord("hi", 0, 500, roman="ha-i")],
+                     sung_end_ms=500, translation="hello", roman="hai")],
+        word_synced=True, source="amll", translation_lang="en", roman_lang="ja-Latn",
+    ))
+    assert ly_extra["translation_lang"] == "en" and ly_extra["roman_lang"] == "ja-Latn"
+    assert ly_extra["lines"][0]["translation"] == "hello" and ly_extra["lines"][0]["roman"] == "hai"
+    assert ly_extra["lines"][0]["words"][0]["roman"] == "ha-i"
     assert P.settings_msg(5) == {"v": 1, "type": "settings", "lyrics_offset_ms": 5, "song_offsets_ms": {},
                                  "reduced_motion": False, "glow_enabled": True,
                                  "glow_style": "orbit", "glow_border_px": 6,
@@ -269,6 +280,7 @@ def test_message_shapes():
                                  "cascade_background": "black", "album_background": "color",
                                  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
                                  "bubbles_map_moments": True, "glass_background": "black",
+                                 "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal", **VIEW_OPTION_DEFAULTS}
     assert P.settings_msg(5, True)["reduced_motion"] is True
     st = P.status_msg("app", "T", "A", "synced", "on", "0.1.0")
@@ -313,6 +325,7 @@ def test_glow_defaults_and_hand_edits(tmp_path):
                                  "cascade_background": "black", "album_background": "color",
                                  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
                                  "bubbles_map_moments": True, "glass_background": "black",
+                                 "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal", **VIEW_OPTION_DEFAULTS}
     saved = json.loads(path.read_text())
     assert saved["glow_style"] == "orbit" and saved["glow_border_px"] == 6

@@ -445,6 +445,25 @@ def test_bubbles_map_moments_default_validation_and_hand_edits(tmp_path):
     assert cfg.settings["bubbles_map_moments"] is True
 
 
+def test_lyrics_extra_default_validation_and_hand_edits(tmp_path):
+    from afterglow.config import SETTINGS_KEYS, SETTABLE_KEYS, validate_setting as v
+
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert cfg.settings["lyrics_extra"] == "off"
+    assert "lyrics_extra" in SETTINGS_KEYS and "lyrics_extra" in SETTABLE_KEYS
+    for value in ("off", "translation", "roman"):
+        assert v("lyrics_extra", value) == (True, value)
+    for bad in ("Translation", "both", "", None, 0, False, ["roman"]):
+        assert v("lyrics_extra", bad)[0] is False, bad
+    assert cfg.apply_settings({"lyrics_extra": "translation"}) == []
+    assert json.loads(path.read_text())["lyrics_extra"] == "translation"
+    assert cfg.apply_settings({"lyrics_extra": "bogus"}) == ["lyrics_extra"]
+    assert json.loads(path.read_text())["lyrics_extra"] == "translation"
+    path.write_text(json.dumps({"lyrics_extra": "roman"}))
+    assert cfg.reload()["lyrics_extra"] == "roman"
+    path.write_text(json.dumps({"lyrics_extra": "invalid"}))
+    assert cfg.reload()["lyrics_extra"] == "off"
 def test_controlbar_options_defaults_validation_and_hand_edits(tmp_path):
     from afterglow.config import SETTINGS_KEYS, validate_setting as v
 
