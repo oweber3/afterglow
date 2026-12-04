@@ -192,6 +192,11 @@ kbd {
 .steps > div { border-top: 1px solid var(--rule); padding-top: 18px; }
 .steps p { margin: 0; color: var(--dim); }
 .steps strong { color: var(--ink); font-weight: 600; }
+.steps ol { margin: 0; padding-left: 1.3em; color: var(--dim); display: grid; gap: 8px; }
+.steps li::marker { color: var(--ink); font-weight: 600; }
+.platform .first-note { margin-top: 6px; }
+.platform .first-note a { color: var(--blue); }
+.first-run { scroll-margin-top: 80px; }
 
 /* ---------- Privacy ---------- */
 .trio { margin-top: 56px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }

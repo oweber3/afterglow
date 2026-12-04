@@ -150,6 +150,7 @@
             <p>Works with Apple Music for Windows, and falls back to other players in Windows' media controls. Installs for your account only.</p>
             <a class="pill" href="https://github.com/oweber3/afterglow/releases/latest/download/Afterglow-Setup.exe">Download for Windows</a>
             <p class="small">Setup file, about 135&nbsp;MB.</p>
+            <p class="small first-note">First time? Windows warns you once. <a href="#first-run">Here's what to click</a>.</p>
           </article>
           <article class="tile platform">
             <h3>macOS</h3>
@@ -159,20 +160,30 @@
               <a class="pill alt" href="https://github.com/oweber3/afterglow/releases/latest/download/Afterglow-Mac-Intel.dmg">Download for Intel Mac</a>
             </div>
             <p class="small">Disk image, about 145&nbsp;MB. Drag Afterglow to Applications.</p>
+            <p class="small first-note">First time? macOS blocks it once. <a href="#first-run">Here's how to open it</a>.</p>
           </article>
         </div>
 
-        <div class="first-run">
+        <div class="first-run" id="first-run">
           <h3>Opening it the first time.</h3>
           <p>Afterglow isn't code-signed yet, so your computer warns you once. Only continue for a copy from this page or the releases page.</p>
           <div class="steps">
             <div>
               <h4>Windows</h4>
-              <p>When "Windows protected your PC" appears, click <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+              <ol>
+                <li>Open the setup file.</li>
+                <li>When "Windows protected your PC" appears, click <strong>More info</strong>.</li>
+                <li>Click <strong>Run anyway</strong>.</li>
+              </ol>
             </div>
             <div>
               <h4>Mac</h4>
-              <p>Open it once and close the warning. In <strong>System Settings → Privacy &amp; Security</strong>, click <strong>Open Anyway</strong>. When asked whether Afterglow may control Music, allow it. To let the glow follow the beat, also allow it to record system audio when asked.</p>
+              <ol>
+                <li>Open Afterglow from Applications, then close the warning.</li>
+                <li>Go to <strong>System Settings → Privacy &amp; Security</strong>, scroll down and click <strong>Open Anyway</strong>.</li>
+                <li>When asked whether Afterglow may control Music, click <strong>Allow</strong>.</li>
+                <li>Optional: allow it to <strong>record system audio</strong>, so the glow follows the beat.</li>
+              </ol>
             </div>
           </div>
         </div>
