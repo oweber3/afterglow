@@ -6,6 +6,7 @@
       "own": [
         { "key": "background", "help": "Behind the cover" },
         { "key": "motion_artwork", "label": "Motion artwork (unofficial)", "help": "Animated Apple Music covers, via an unofficial lookup. May stop working" },
+        { "key": "motion_backgrounds", "label": "Play live album art in backgrounds", "help": "Behind every view's album-art background", "needs": "motion_artwork" },
         { "key": "album_layout", "group": "Layout" },
         { "key": "album_card_style", "group": "Layout" },
         { "key": "album_cover_size", "group": "Layout" },

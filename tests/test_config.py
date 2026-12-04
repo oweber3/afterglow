@@ -91,22 +91,38 @@ def test_backup_failure_does_not_crash(tmp_path, monkeypatch):
     assert Config(path).data["port"] == 8765
 
 
-def test_motion_artwork_is_off_by_default_and_strict(tmp_path):
+def test_motion_artwork_is_on_by_default_and_a_saved_false_stays_false(tmp_path):
     path = tmp_path / "config.json"
     cfg = Config(path)
-    assert cfg.motion_artwork is False and cfg.settings["motion_artwork"] is False
-    assert json.loads(path.read_text())["motion_artwork"] is False
-    # Hand edits: only a real `true` turns the unofficial lookup on.
-    for value in ("true", "yes", 1, [1], {"on": True}, None):
-        path.write_text(json.dumps({"motion_artwork": value}))
-        assert cfg.reload()["motion_artwork"] is False, value
+    assert cfg.motion_artwork is True and cfg.settings["motion_artwork"] is True
+    assert cfg.motion_backgrounds is True and cfg.settings["motion_backgrounds"] is True
+    assert json.loads(path.read_text())["motion_artwork"] is True
+    # Never set (a file without the keys): on.
+    path.write_text(json.dumps({"port": 8765}))
+    assert cfg.reload()["motion_artwork"] is True and cfg.motion_backgrounds is True
+    # An explicit false stays false, for both switches.
+    path.write_text(json.dumps({"motion_artwork": False, "motion_backgrounds": False}))
+    cfg.reload()
+    assert cfg.motion_artwork is False and cfg.motion_backgrounds is False
+    path.write_text(json.dumps({"motion_artwork": False}))
+    cfg.reload()
+    assert cfg.motion_artwork is False and cfg.motion_backgrounds is True
+    # Hand edits: the unofficial lookup is on only for a real `true` (an oddity stays off); the
+    # backgrounds switch takes an oddity as its default (on).
+    for value in ("true", "false", "yes", 1, 0, [1], {"on": True}, None):
+        path.write_text(json.dumps({"motion_artwork": value, "motion_backgrounds": value}))
+        cfg.reload()
+        assert cfg.motion_artwork is False, value
+        assert cfg.motion_backgrounds is True, value
     path.write_text(json.dumps({"motion_artwork": True}))
     assert cfg.reload()["motion_artwork"] is True
-    # set_settings: a bool only.
-    assert cfg.apply_settings({"motion_artwork": "false"}) == ["motion_artwork"]
-    assert cfg.motion_artwork is True
-    assert cfg.apply_settings({"motion_artwork": False}) == []
-    assert json.loads(path.read_text())["motion_artwork"] is False
+    # set_settings: a bool only, both keys.
+    assert cfg.apply_settings({"motion_artwork": "false", "motion_backgrounds": 0}) == ["motion_artwork", "motion_backgrounds"]
+    assert cfg.motion_artwork is True and cfg.motion_backgrounds is True
+    assert cfg.apply_settings({"motion_artwork": False, "motion_backgrounds": False}) == []
+    saved = json.loads(path.read_text())
+    assert saved["motion_artwork"] is False and saved["motion_backgrounds"] is False
+    assert cfg.settings["motion_backgrounds"] is False
 
 
 def test_bubbles_options_defaults_validation_and_hand_edits(tmp_path):

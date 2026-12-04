@@ -148,7 +148,8 @@ export const DEFAULTS = Object.freeze({
   glow_brightness: 1,
   glow_beat_sensitivity: 0.7,
   all_monitors_enabled: true,
-  motion_artwork: false, // unofficial Apple Music motion artwork; off by default
+  motion_artwork: true, // unofficial Apple Music motion artwork; on by default (a saved false stays false)
+  motion_backgrounds: true, // play it behind the views too
   bubbles_header: "song",
   bubbles_background: "black",
   bubbles_place_card: true,
@@ -256,6 +257,7 @@ export const HEADER_OPTIONS = [["song", "Song"], ["clock", "Clock"], ["both", "B
 export const OPTION_ROWS = Object.freeze({
   ...Object.fromEntries(["bubbles", ...BACKGROUND_VIEWS].map((v) => [`${v}_background`, { type: "choice", label: "Background", options: backgroundOptionsFor(v) }])),
   motion_artwork: { type: "switch", label: "Motion artwork (unofficial)" },
+  motion_backgrounds: { type: "switch", label: "Play live album art in backgrounds" },
   bubbles_header: { type: "choice", label: "Header", options: HEADER_OPTIONS },
   bubbles_clock_font: { type: "choice", font: true, label: "Clock font", options: FONT_OPTIONS },
   bubbles_song_font: { type: "choice", font: true, label: "Song font", options: FONT_OPTIONS },
@@ -390,6 +392,7 @@ const RULES = {
   glow_brightness: unit,
   glow_beat_sensitivity: unit,
   motion_artwork: bool,
+  motion_backgrounds: bool,
   bubbles_header: (v) => (BUBBLES_HEADERS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_background: (v) => (BUBBLES_BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_place_card: bool,

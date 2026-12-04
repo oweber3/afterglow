@@ -346,7 +346,7 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
 
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
-ADDED_DEFAULTS = {"motion_artwork": False, "bubbles_header": "song", "bubbles_background": "black",
+ADDED_DEFAULTS = {"motion_artwork": True, "motion_backgrounds": True, "bubbles_header": "song", "bubbles_background": "black",
                   "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
                   "bubbles_clock_font": "rounded", "bubbles_song_font": "system", "kinetic_background": "black", "constellation_background": "black",
                                  "ribbon_background": "black", "neon_background": "black",
@@ -757,10 +757,11 @@ def set_motion_setting(engine, on, reload=True):
         engine._motion_on = on
 
 
-def test_motion_off_by_default_makes_no_lookup_and_no_field(tmp_path):
+def test_motion_saved_off_makes_no_lookup_and_no_field(tmp_path):
     async def go():
         motion = FakeMotion()
         engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND), motion)
+        set_motion_setting(engine, False)   # on by default now; a saved false stays false
         assert engine.config.motion_artwork is False
         assert engine.snapshot()[3]["motion_artwork"] is False
         engine.reader.snap = snap()
@@ -864,6 +865,7 @@ def test_motion_setting_hot_toggle(tmp_path):
     async def go():
         motion = FakeMotion()
         engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND), motion)
+        set_motion_setting(engine, False)
         engine.reader.snap = snap()
         await engine.poll_media()
         await settle()
@@ -958,7 +960,7 @@ def test_settings_message_is_pinned(tmp_path):
         assert list(msg) == [
             "v", "type", "lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_enabled", "glow_style",
             "glow_border_px", "glow_brightness", "glow_beat_sensitivity", "motion_artwork",
-            "bubbles_header", "bubbles_background", "bubbles_place_card", "lyrics_text_scale",
+            "motion_backgrounds", "bubbles_header", "bubbles_background", "bubbles_place_card", "lyrics_text_scale",
             "accent_color", "bubbles_clock_font", "bubbles_song_font", "kinetic_background",
             "constellation_background", "ribbon_background", "neon_background", "cascade_background",
             "album_background", "lyrics_font", "lyrics_align", "lens_background", "bubbles_map_moments", "glass_background",
@@ -967,8 +969,8 @@ def test_settings_message_is_pinned(tmp_path):
         assert msg == {
             "v": 1, "type": "settings", "lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False,
             "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
-            "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7, "motion_artwork": False,
-            "bubbles_header": "song", "bubbles_background": "black",
+            "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7, "motion_artwork": True,
+            "motion_backgrounds": True, "bubbles_header": "song", "bubbles_background": "black",
             "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
             "bubbles_clock_font": "rounded", "bubbles_song_font": "system", "kinetic_background": "black", "constellation_background": "black",
                                  "ribbon_background": "black", "neon_background": "black",
