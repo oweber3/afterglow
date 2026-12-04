@@ -479,7 +479,7 @@ export function updatesView(msg) {
     actionLabel: text.actionLabel || null,
     canCheck: Boolean(text.canCheck),
     busy: state.status === "checking" || state.status === "downloading",
-    // A Mac can't install by itself (see lib/updates.js); a development copy shows it greyed out.
+    // Hidden only for a Mac copy that can't replace itself (mode "notify": the disk image, a read-only folder; see lib/updates.js); a development copy shows it greyed out.
     showAutoInstall: state.mode !== "notify",
   };
 }

@@ -66,7 +66,7 @@ test('development copies, the mock feed and Linux never check', () => {
   assert.equal(updateMode({ platform: 'win32', packaged: true, mock: true }), 'off');
   assert.equal(updateMode({ platform: 'linux', packaged: true }), 'off');
   assert.equal(updateMode({ platform: 'win32', packaged: true }), 'install');
-  assert.equal(updateMode({ platform: 'darwin', packaged: true }), 'notify', 'ad-hoc signed: say so, no install');
+  assert.equal(updateMode({ platform: 'darwin', packaged: true }), 'install', 'a Mac copy installs too (main.js turns it into notify where it cannot)');
 });
 
 test('a development copy: no timer, no check, no engine call, and the page says why', async () => {
@@ -494,4 +494,489 @@ test('Mac check has a time limit', async () => {
 test('settings: the auto-install setting reaches the updater even if saving failed', () => {
   const src = require('node:fs').readFileSync(path.join(ROOT, 'settings', 'index.js'), 'utf8');
   assert.match(src, /\n {6}this\.onPrefsChanged\(prefs\);/, 'not only when saved');
+});
+
+// -- Mac: installing updates itself (macUpdateEngine, macSwapScript) -----------------------
+
+const fs = require('node:fs');
+const os = require('node:os');
+const { createHash } = require('node:crypto');
+const {
+  MAC_MANIFEST, MAC_ZIPS, MAC_REASONS, releaseAssetUrl, parseMacManifest, macBundlePath, macInstallBlocker,
+  shQuote, macSwapScript, parseDesignatedRequirement, isStableRequirement, macUpdateEngine,
+} = updates;
+
+const sha512 = (buf) => createHash('sha512').update(buf).digest('base64');
+const SHA = sha512(Buffer.from('x'));
+const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `afterglow-${name}-`));
+
+test('Mac manifest: only this repo\'s fixed file names, a real size and SHA-512, the release\'s own version', () => {
+  const good = { version: '1.4.0', files: [{ arch: 'arm64', name: 'Afterglow-Mac.zip', size: 10, sha512: SHA }, { arch: 'x64', name: 'Afterglow-Mac-Intel.zip', size: 11, sha512: SHA }] };
+  assert.deepEqual(parseMacManifest(good, '1.4.0'), good);
+  assert.equal(parseMacManifest(good, '1.5.0'), null, 'a manifest of another version');
+  const bad = (f) => parseMacManifest({ version: '1.4.0', files: [{ arch: 'arm64', name: 'Afterglow-Mac.zip', size: 10, sha512: SHA, ...f }] }, '1.4.0');
+  assert.equal(bad({ name: '../../evil.zip' }), null);
+  assert.equal(bad({ name: 'Afterglow-Mac-Intel.zip' }), null, 'the name must match the CPU');
+  assert.equal(bad({ arch: 'ppc' }), null);
+  assert.equal(bad({ arch: '__proto__' }), null);
+  assert.equal(bad({ size: 0 }), null);
+  assert.equal(bad({ size: 1.5 }), null);
+  assert.equal(bad({ size: 3 * 1024 ** 3 }), null);
+  assert.equal(bad({ sha512: 'abc' }), null);
+  assert.equal(parseMacManifest(null, '1.4.0'), null);
+  assert.equal(parseMacManifest({ version: 'x', files: [] }, null), null);
+  assert.equal(releaseAssetUrl('1.4.0', MAC_MANIFEST), 'https://github.com/oweber3/afterglow/releases/download/v1.4.0/latest-mac.json');
+  assert.deepEqual(MAC_ZIPS, { arm64: 'Afterglow-Mac.zip', x64: 'Afterglow-Mac-Intel.zip' });
+});
+
+test('Mac: where the app runs decides whether it can replace itself', () => {
+  assert.equal(macBundlePath('/Applications/Afterglow.app/Contents/MacOS/Afterglow'), '/Applications/Afterglow.app');
+  assert.equal(macBundlePath('/Users/me/Apps/My Afterglow.app/Contents/MacOS/Afterglow'), '/Users/me/Apps/My Afterglow.app');
+  assert.equal(macBundlePath('/usr/local/bin/electron'), null);
+  const writable = (set) => (p) => set.includes(p);
+  assert.equal(macInstallBlocker({ bundle: '/Applications/Afterglow.app', canWrite: writable(['/Applications', '/Applications/Afterglow.app']) }), null);
+  assert.equal(macInstallBlocker({ bundle: '/Applications/Afterglow.app', canWrite: writable(['/Applications/Afterglow.app']) }), 'readOnly', 'a standard user, admin-owned Applications');
+  assert.equal(macInstallBlocker({ bundle: '/Volumes/Afterglow 1.4.0/Afterglow.app', canWrite: () => false }), 'diskImage');
+  assert.equal(macInstallBlocker({ bundle: '/private/var/folders/x/AppTranslocation/ABC/d/Afterglow.app', canWrite: () => true }), 'translocated');
+  assert.equal(macInstallBlocker({ bundle: null, canWrite: () => true }), 'readOnly');
+  for (const k of ['diskImage', 'translocated', 'readOnly', 'noFiles', 'signature', 'blocked', 'failed']) assert.ok(MAC_REASONS[k], k);
+});
+
+test('Mac, a copy that can\'t replace itself: the download page, with the reason', async () => {
+  const engine = fakeEngine({ check: { available: true, version: '1.3.0', url: 'https://github.com/oweber3/afterglow/releases/tag/v1.3.0' } });
+  const u = new Updater({ mode: 'notify', reason: 'diskImage', currentVersion: '1.2.0', engine, timers: fakeTimers() });
+  await u.check();
+  const t = updateText(u.getState());
+  assert.equal(t.action, 'open');
+  assert.equal(t.line, `Version 1.3.0 is available. ${MAC_REASONS.diskImage}`);
+  assert.deepEqual(engine.calls, ['check'], 'never downloads');
+  // A Windows copy never carries a reason.
+  assert.equal(new Updater({ mode: 'install', reason: 'diskImage', currentVersion: '1', engine: fakeEngine(), timers: fakeTimers() }).getState().manual, null);
+});
+
+test('Mac, a version it can\'t install (no Mac files, signed differently): the download page, no download', async () => {
+  const engine = fakeEngine({ check: { available: true, version: '1.3.0', url: 'u', manual: 'noFiles' } });
+  const u = new Updater({ mode: 'install', currentVersion: '1.2.0', engine, timers: fakeTimers() });
+  await u.check();
+  await tick();
+  assert.equal(u.getState().manual, 'noFiles');
+  assert.deepEqual(engine.calls, ['check']);
+  assert.equal(updateText(u.getState()).actionLabel, 'Open download page');
+  assert.equal(u.act(), 'open');
+  await tick();
+  assert.deepEqual(engine.calls, ['check', 'open u']);
+
+  // Found out while downloading (the signature): stops offering the download.
+  const e2 = fakeEngine({ check: { available: true, version: '1.3.0', url: 'u' } });
+  e2.downloadResult = Object.assign(new Error('signed differently'), { manual: 'signature' });
+  const u2 = new Updater({ mode: 'install', currentVersion: '1.2.0', engine: e2, timers: fakeTimers() });
+  await u2.check();
+  await u2.downloading;
+  assert.equal(u2.getState().status, 'available');
+  assert.equal(u2.getState().manual, 'signature');
+  assert.equal(u2.getState().error, null);
+  assert.match(updateText(u2.getState()).line, /signed differently/);
+  await u2.download({ byUser: true });
+  assert.deepEqual(e2.calls, ['check', 'download'], 'not downloaded again');
+  // A later check that finds it installable again clears it.
+  e2.checkResult = { available: false, version: null };
+  await u2.check();
+  assert.equal(u2.getState().manual, null);
+});
+
+test('quitting: the engine is told only when an update is ready', async () => {
+  const engine = fakeEngine({ check: { available: true, version: '1.3.0' } });
+  engine.beforeQuit = () => engine.calls.push('beforeQuit');
+  const u = new Updater({ mode: 'install', currentVersion: '1.2.0', engine, timers: fakeTimers() });
+  u.beforeQuit();
+  await u.check();
+  await u.downloading;
+  u.beforeQuit();
+  assert.deepEqual(engine.calls, ['check', 'download', 'beforeQuit']);
+  // The Windows engine has none: nothing happens.
+  delete engine.beforeQuit;
+  u.beforeQuit();
+});
+
+test('designated requirement: a certificate-signed copy demands the same certificate; ad-hoc can\'t', () => {
+  const out = 'Executable=/Applications/Afterglow.app/Contents/MacOS/Afterglow\ndesignated => identifier "com.afterglow.desktop" and certificate root = H"0123abcd"\n';
+  const req = parseDesignatedRequirement(out);
+  assert.equal(req, 'identifier "com.afterglow.desktop" and certificate root = H"0123abcd"');
+  assert.equal(isStableRequirement(req), true);
+  assert.equal(isStableRequirement(parseDesignatedRequirement('designated => cdhash H"99aa"')), false);
+  assert.equal(parseDesignatedRequirement('nothing'), null);
+  assert.equal(isStableRequirement(null), false);
+});
+
+// A fake Mac: GitHub (fetch), the macOS tools (run) and the detached script (spawn).
+function fakeMac({ latest = '1.4.0', zip = Buffer.from('pretend this is a zipped Afterglow.app'), manifest, ownReq = 'designated => cdhash H"aa"', newVersion, newId = 'com.afterglow.desktop', codesignOk = true, requirementOk = true, arch = 'arm64', published, now } = {}) {
+  const workDir = tmp('mac-update');
+  const m = {
+    workDir, asked: [], ran: [], spawned: [], quits: 0, opened: [],
+    manifest: manifest !== undefined ? manifest : { version: latest, files: [{ arch: 'arm64', name: 'Afterglow-Mac.zip', size: zip.length, sha512: sha512(zip) }] },
+    zip,
+  };
+  m.fetchFn = async (url, opts) => {
+    m.asked.push(url);
+    assert.ok(opts.signal instanceof AbortSignal, `${url} has a time limit`);
+    if (url === LATEST_API_URL) return Response.json({ tag_name: `v${latest}`, html_url: `https://github.com/oweber3/afterglow/releases/tag/v${latest}`, ...(published ? { published_at: published } : {}) });
+    if (url === releaseAssetUrl(latest, MAC_MANIFEST)) return m.manifest === null ? new Response('Not Found', { status: 404 }) : Response.json(m.manifest);
+    if (url === releaseAssetUrl(latest, 'Afterglow-Mac.zip')) return new Response(m.zip);
+    return new Response('Not Found', { status: 404 });
+  };
+  m.run = async (cmd, args) => {
+    m.ran.push([path.posix.basename(cmd), ...args]);
+    if (cmd === '/usr/bin/ditto') {
+      fs.mkdirSync(path.join(args[3], 'Afterglow.app', 'Contents'), { recursive: true });
+      return { stdout: '', stderr: '' };
+    }
+    if (cmd === '/usr/bin/plutil') {
+      const own = /^[\\/]Applications[\\/]/.test(args[5]); // this copy's Info.plist
+      if (args[1] === 'CFBundleIdentifier') return { stdout: own ? 'com.afterglow.desktop\n' : `${newId}\n`, stderr: '' };
+      return { stdout: `${newVersion || latest}\n`, stderr: '' };
+    }
+    if (cmd === '/usr/bin/codesign') {
+      if (args[0] === '-d') return { stdout: '', stderr: `Executable=/x\n${ownReq}\n` };
+      if (args.some((a) => a.startsWith('-R='))) { if (!requirementOk) throw new Error('codesign failed: does not satisfy'); }
+      else if (!codesignOk) throw new Error('codesign failed: invalid signature');
+      return { stdout: '', stderr: '' };
+    }
+    throw new Error(`unexpected ${cmd}`);
+  };
+  m.engine = macUpdateEngine({
+    fetchFn: m.fetchFn, currentVersion: '1.3.0', openUrl: (u) => m.opened.push(u), arch, bundle: '/Applications/Afterglow.app',
+    workDir, run: m.run, spawn: (cmd, args) => m.spawned.push([cmd, ...args]), quit: () => { m.quits += 1; }, pid: 4242, ...(now ? { now } : {}),
+    shPath: (p) => p.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replace(/\\/g, '/'),
+  });
+  m.done = () => fs.rmSync(workDir, { recursive: true, force: true });
+  return m;
+}
+
+test('Mac engine: finds the version, downloads it, checks the SHA-512 and signature, unpacks it, installs on "Restart now"', async () => {
+  const m = fakeMac();
+  try {
+    const r = await m.engine.check();
+    assert.deepEqual(r, { available: true, version: '1.4.0', url: 'https://github.com/oweber3/afterglow/releases/tag/v1.4.0' });
+    assert.deepEqual(m.asked, [LATEST_API_URL, releaseAssetUrl('1.4.0', MAC_MANIFEST)]);
+    const progress = [];
+    await m.engine.download((p) => progress.push(p));
+    assert.equal(progress.at(-1), 100);
+    assert.deepEqual(m.ran.map((r) => r.slice(0, 3)), [
+      ['ditto', '-x', '-k'],
+      ['plutil', '-extract', 'CFBundleIdentifier'], ['plutil', '-extract', 'CFBundleIdentifier'], ['plutil', '-extract', 'CFBundleShortVersionString'],
+      ['codesign', '--verify', '--deep'],
+      ['codesign', '-d', '-r-'],
+    ], 'ad-hoc copy: no certificate check');
+    assert.ok(!fs.existsSync(path.join(m.workDir, '1.4.0', 'update.zip')), 'the zip is removed once unpacked');
+    assert.ok(fs.existsSync(path.join(m.workDir, '1.4.0', 'app', 'Afterglow.app')));
+
+    m.engine.install();
+    assert.equal(m.quits, 1);
+    assert.deepEqual(m.spawned, [['/bin/sh', path.join(m.workDir, 'install.sh')]]);
+    const script = fs.readFileSync(path.join(m.workDir, 'install.sh'), 'utf8');
+    assert.match(script, /^PID=4242$/m);
+    assert.match(script, /^APP='\/Applications\/Afterglow\.app'$/m);
+    assert.match(script, /^RELAUNCH=1$/m);
+    m.engine.beforeQuit();
+    m.engine.install();
+    assert.equal(m.spawned.length, 1, 'started once');
+  } finally {
+    m.done();
+  }
+});
+
+test('Mac engine: a damaged or wrong-sized download is refused before anything is unpacked', async () => {
+  for (const [what, patch, msg] of [
+    ['hash', (m) => { m.manifest.files[0].sha512 = sha512(Buffer.from('other')); }, /SHA-512 does not match/],
+    ['short', (m) => { m.manifest.files[0].size += 5; }, /incomplete/],
+    ['long', (m) => { m.manifest.files[0].size -= 5; }, /bigger than/],
+  ]) {
+    const m = fakeMac();
+    try {
+      patch(m);
+      await m.engine.check();
+      await assert.rejects(m.engine.download(), msg, what);
+      assert.deepEqual(m.ran, [], `${what}: nothing unpacked or run`);
+      assert.ok(!fs.existsSync(path.join(m.workDir, '1.4.0')), `${what}: the download is removed`);
+      m.engine.install();
+      assert.deepEqual(m.spawned, [], `${what}: nothing to install`);
+    } finally {
+      m.done();
+    }
+  }
+});
+
+test('Mac engine: the unpacked app must be Afterglow, this version, intact, and signed like this copy', async () => {
+  const certReq = 'designated => identifier "com.afterglow.desktop" and certificate root = H"0123"';
+  const cases = [
+    [{ newId: 'com.evil.app' }, 'signature'],
+    [{ codesignOk: false }, 'signature'],
+    [{ ownReq: certReq, requirementOk: false }, 'signature'],
+    [{ newVersion: '1.3.9' }, null],
+  ];
+  for (const [opts, manual] of cases) {
+    const m = fakeMac(opts);
+    try {
+      await m.engine.check();
+      const err = await m.engine.download().then(() => null, (e) => e);
+      assert.ok(err, JSON.stringify(opts));
+      assert.equal(err.manual || null, manual, JSON.stringify(opts));
+      assert.ok(!fs.existsSync(path.join(m.workDir, '1.4.0')));
+    } finally {
+      m.done();
+    }
+  }
+  const m = fakeMac({ ownReq: certReq });
+  try {
+    await m.engine.check();
+    await m.engine.download();
+    assert.ok(m.ran.some((r) => r[0] === 'codesign' && r.includes(`-R=${certReq.slice('designated => '.length)}`)), 'checked against this copy\'s requirement');
+  } finally {
+    m.done();
+  }
+});
+
+test('Mac engine: releases it can\'t install by itself offer the download page', async () => {
+  let m = fakeMac({ manifest: null });
+  try {
+    await assert.rejects(m.engine.check(), /latest-mac\.json is not in release 1\.4\.0/, 'being replaced by attach-intel: a quiet retry, not the download page');
+  } finally { m.done(); }
+  m = fakeMac({ arch: 'x64' });
+  try { assert.equal((await m.engine.check()).manual, 'noFiles', 'no Intel build in this release (and no publish date)'); } finally { m.done(); }
+  // The Intel build is attached after publishing: an Intel Mac waits for it a few hours, then offers the page.
+  const published = '2026-12-03T10:00:00Z';
+  const at = (h) => () => Date.parse(published) + h * 3600 * 1000;
+  m = fakeMac({ arch: 'x64', published, now: at(1) });
+  try {
+    assert.deepEqual(await m.engine.check(), { available: false, version: '1.4.0', url: 'https://github.com/oweber3/afterglow/releases/tag/v1.4.0' });
+    await assert.rejects(m.engine.download(), /nothing to download/);
+  } finally { m.done(); }
+  m = fakeMac({ arch: 'x64', published, now: at(4) });
+  try { assert.equal((await m.engine.check()).manual, 'noFiles', 'the Intel build failed'); } finally { m.done(); }
+  m = fakeMac({ published, now: at(1) });
+  try { assert.equal((await m.engine.check()).available, true, 'Apple Silicon never waits'); } finally { m.done(); }
+  m = fakeMac({ manifest: { version: '1.4.0', files: [{ arch: 'arm64', name: 'x.zip', size: 1, sha512: SHA }] } });
+  try { assert.equal((await m.engine.check()).manual, 'noFiles', 'an unusable manifest'); } finally { m.done(); }
+  m = fakeMac();
+  try {
+    fs.writeFileSync(path.join(m.workDir, 'failed'), '1.4.0 blocked\n');
+    assert.equal((await m.engine.check()).manual, 'blocked', 'the script could not swap it last time');
+    fs.writeFileSync(path.join(m.workDir, 'failed'), '1.3.5 failed\n');
+    assert.equal((await m.engine.check()).manual, undefined, 'an older failure does not count');
+  } finally { m.done(); }
+  m = fakeMac({ latest: '1.3.0' });
+  try {
+    assert.deepEqual(await m.engine.check(), { available: false, version: '1.3.0', url: 'https://github.com/oweber3/afterglow/releases/tag/v1.3.0' });
+    assert.deepEqual(m.asked, [LATEST_API_URL], 'up to date: nothing else fetched');
+  } finally { m.done(); }
+});
+
+test('Mac engine: installing on quit follows the setting; cleanup keeps the log', async () => {
+  const m = fakeMac();
+  try {
+    await m.engine.check();
+    await m.engine.download();
+    m.engine.setInstallOnQuit(false);
+    m.engine.beforeQuit();
+    assert.deepEqual(m.spawned, []);
+    m.engine.setInstallOnQuit(true);
+    m.engine.beforeQuit();
+    assert.equal(m.spawned.length, 1);
+    assert.equal(m.quits, 0, 'already quitting');
+    assert.match(fs.readFileSync(path.join(m.workDir, 'install.sh'), 'utf8'), /^RELAUNCH=0$/m);
+
+    fs.writeFileSync(path.join(m.workDir, 'update.log'), 'log');
+    fs.writeFileSync(path.join(m.workDir, 'failed'), '1.4.0 failed');
+    await m.engine.cleanup();
+    assert.ok(fs.existsSync(path.join(m.workDir, '1.4.0')), 'a fresh install script may still be waiting: nothing removed');
+    await m.engine.cleanup({ now: Date.now() + 11 * 60 * 1000 });
+    assert.deepEqual(fs.readdirSync(m.workDir).sort(), ['failed', 'update.log']);
+  } finally {
+    m.done();
+  }
+});
+
+test('Mac engine through the Updater: downloads in the background, then "Restart now"', async () => {
+  const m = fakeMac();
+  try {
+    const u = new Updater({ mode: 'install', currentVersion: '1.3.0', engine: m.engine, timers: fakeTimers() });
+    await u.check();
+    await u.downloading;
+    assert.equal(u.getState().status, 'ready');
+    const t = updateText(u.getState());
+    assert.equal(t.actionLabel, 'Restart now');
+    assert.equal(t.banner, 'Afterglow 1.4.0 is ready to install.');
+    assert.equal(u.act(), 'install');
+    assert.equal(m.quits, 1);
+    u.beforeQuit();
+    assert.equal(m.spawned.length, 1);
+  } finally {
+    m.done();
+  }
+});
+
+test('swap script: refuses odd input; quotes any path', () => {
+  const ok = { pid: 1, app: '/Applications/Afterglow.app', newApp: '/tmp/x/Afterglow.app', workDir: '/tmp/x', version: '1.4.0', relaunch: true };
+  assert.throws(() => macSwapScript({ ...ok, pid: 0 }));
+  assert.throws(() => macSwapScript({ ...ok, app: 'Applications/Afterglow.app' }));
+  assert.throws(() => macSwapScript({ ...ok, app: '/Applications' }));
+  assert.throws(() => macSwapScript({ ...ok, version: '1.4.0; rm -rf ~' }));
+  assert.equal(shQuote("it's $HOME `x`"), "'it'\\''s $HOME `x`'");
+  const s = macSwapScript({ ...ok, app: "/Users/o'b/$x/A.app" });
+  assert.match(s, /^APP='\/Users\/o'\\''b\/\$x\/A\.app'$/m);
+});
+
+// Runs the swap script for real with /bin/sh (macOS and Linux; Git's sh on
+// Windows), with stand-ins for codesign, xattr and open.
+function findSh() {
+  if (process.platform !== 'win32') return { sh: '/bin/sh', p: (x) => x };
+  const sh = 'C:\\Program Files\\Git\\usr\\bin\\sh.exe';
+  if (!fs.existsSync(sh)) return null;
+  return { sh, p: (x) => x.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replace(/\\/g, '/') };
+}
+
+function swapRun({ codesign = 0, open = 0, relaunch = true, requirement = null, strandedOld = false } = {}) {
+  const found = findSh();
+  const { execFileSync } = require('node:child_process');
+  const root = tmp('swap');
+  const apps = path.join(root, 'Apps Folder');
+  const work = path.join(root, "work 'dir'");
+  const app = path.join(apps, 'Afterglow.app');
+  const newApp = path.join(work, '1.4.0', 'app', 'Afterglow.app');
+  for (const [dir, label] of [[app, 'old'], [newApp, 'new']]) {
+    fs.mkdirSync(path.join(dir, 'Contents', 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'Contents', 'which'), label);
+  }
+  const stub = (name, code) => {
+    const f = path.join(root, name);
+    fs.writeFileSync(f, `#!/bin/sh\necho "${name} $*" >> "${found.p(path.join(root, 'calls'))}"\nexit ${code}\n`, { mode: 0o755 });
+    return found.p(f);
+  };
+  const tools = { codesign: stub('codesign', codesign), xattr: stub('xattr', 0), open: stub('open', open) };
+  const script = path.join(work, 'install.sh');
+  // A process that has already exited: the script does not wait.
+  const gone = require('node:child_process').spawnSync(process.execPath, ['-e', '']).pid;
+  if (strandedOld) fs.renameSync(app, path.join(apps, '.Afterglow.app.old'));
+  fs.writeFileSync(script, macSwapScript({ pid: gone, app: found.p(app), newApp: found.p(newApp), workDir: found.p(work), version: '1.4.0', relaunch, requirement, tools }));
+  let code = 0;
+  try { execFileSync(found.sh, [found.p(script)], { stdio: 'ignore' }); } catch (e) { code = e.status; }
+  const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : null);
+  return {
+    code, root,
+    installed: read(path.join(app, 'Contents', 'which')),
+    leftovers: fs.readdirSync(apps).filter((n) => n !== 'Afterglow.app'),
+    failed: read(path.join(work, 'failed')),
+    calls: (read(path.join(root, 'calls')) || '').split('\n').filter(Boolean).map((l) => l.split(' ')[0]),
+    callLines: (read(path.join(root, 'calls')) || '').split('\n').filter(Boolean),
+    log: read(path.join(work, 'update.log')) || '',
+    scriptLeft: fs.existsSync(script),
+  };
+}
+
+const shSkip = findSh() ? false : 'no /bin/sh here';
+
+test('swap script, for real: swaps the app, clears quarantine, relaunches, tidies up', { skip: shSkip }, () => {
+  const r = swapRun();
+  try {
+    assert.equal(r.code, 0, r.log);
+    assert.equal(r.installed, 'new');
+    assert.deepEqual(r.leftovers, [], 'no .old or .new copies left in the folder');
+    assert.equal(r.failed, null);
+    assert.deepEqual(r.calls, ['xattr', 'codesign', 'open'], 'checked in place, after quarantine is cleared');
+    assert.match(r.log, /installed 1\.4\.0/);
+    assert.equal(r.scriptLeft, false, 'the script removes itself');
+  } finally {
+    fs.rmSync(r.root, { recursive: true, force: true });
+  }
+});
+
+test('swap script, for real: a bad signature leaves the old copy and notes the failure', { skip: shSkip }, () => {
+  const r = swapRun({ codesign: 1 });
+  try {
+    assert.notEqual(r.code, 0);
+    assert.equal(r.installed, 'old');
+    assert.deepEqual(r.leftovers, []);
+    assert.equal(r.failed, '1.4.0 signature');
+    assert.deepEqual(r.calls, ['xattr', 'codesign', 'open'], 'the old copy is started again');
+  } finally {
+    fs.rmSync(r.root, { recursive: true, force: true });
+  }
+});
+
+test('swap script, for real: a new copy that won\'t open is replaced by the old one', { skip: shSkip }, () => {
+  const r = swapRun({ open: 1 });
+  try {
+    assert.equal(r.installed, 'old');
+    assert.deepEqual(r.leftovers, []);
+    assert.equal(r.failed, '1.4.0 failed');
+  } finally {
+    fs.rmSync(r.root, { recursive: true, force: true });
+  }
+});
+
+test('swap script, for real: installing on quit does not start the app', { skip: shSkip }, () => {
+  const r = swapRun({ relaunch: false });
+  try {
+    assert.equal(r.code, 0, r.log);
+    assert.equal(r.installed, 'new');
+    assert.deepEqual(r.calls, ['xattr', 'codesign']);
+  } finally {
+    fs.rmSync(r.root, { recursive: true, force: true });
+  }
+});
+
+test('main.js: the Mac updater is wired, and a ready update installs when Afterglow quits', () => {
+  const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  assert.match(main, /updates\.macInstallBlocker\(\{ bundle \}\)/);
+  assert.match(main, /updates\.macUpdateEngine\(\{/);
+  assert.match(main, /arch: process\.arch/);
+  assert.match(main, /reason, log \}\)/, 'the reason reaches the Updater');
+  const shutdown = main.slice(main.indexOf('async function shutdown()'));
+  assert.ok(shutdown.indexOf('updater.beforeQuit()') > 0 && shutdown.indexOf('updater.beforeQuit()') < shutdown.indexOf('backend.stop()'));
+});
+
+test('swap script, for real: a certificate-signed copy checks the same certificate before swapping', { skip: shSkip }, () => {
+  const req = 'identifier "com.afterglow.desktop" and certificate root = H"0123"';
+  let r = swapRun({ requirement: req });
+  try {
+    assert.equal(r.installed, 'new', r.log);
+    assert.ok(r.callLines.some((l) => l.includes(`-R=${req}`)), r.callLines.join('\n'));
+  } finally {
+    fs.rmSync(r.root, { recursive: true, force: true });
+  }
+  r = swapRun({ requirement: req, strandedOld: true });
+  try {
+    assert.equal(r.installed, 'new', 'a copy an interrupted run left aside is put back, then updated');
+    assert.deepEqual(r.leftovers, []);
+  } finally {
+    fs.rmSync(r.root, { recursive: true, force: true });
+  }
+});
+
+test('designated requirement: the implied form (printed as a comment) counts too', () => {
+  assert.equal(parseDesignatedRequirement('Executable=/x\n# designated => identifier "com.afterglow.desktop" and certificate leaf = H"ab"\n'),
+    'identifier "com.afterglow.desktop" and certificate leaf = H"ab"');
+});
+
+test('Mac engine: a version refused for its signature, or missing its zip, is not downloaded again', async () => {
+  const m = fakeMac({ codesignOk: false });
+  try {
+    await m.engine.check();
+    await assert.rejects(m.engine.download(), (e) => e.manual === 'signature');
+    assert.equal(fs.readFileSync(path.join(m.workDir, 'failed'), 'utf8').trim(), '1.4.0 signature');
+    assert.equal((await m.engine.check()).manual, 'signature', 'remembered across checks and restarts');
+  } finally {
+    m.done();
+  }
+  const m2 = fakeMac();
+  try {
+    const inner = m2.fetchFn;
+    const fetchFn = async (url, opts) => (url.endsWith('/Afterglow-Mac.zip') ? new Response('Not Found', { status: 404 }) : inner(url, opts));
+    const e = macUpdateEngine({ fetchFn, currentVersion: '1.3.0', openUrl: () => {}, arch: 'arm64', bundle: '/Applications/Afterglow.app', workDir: m2.workDir, run: m2.run, spawn: () => {}, quit: () => {} });
+    await e.check();
+    await assert.rejects(e.download(), (err) => err.manual === 'noFiles');
+    assert.equal((await e.check()).manual, 'noFiles');
+  } finally {
+    m2.done();
+  }
 });
