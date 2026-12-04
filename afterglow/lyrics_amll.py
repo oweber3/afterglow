@@ -60,6 +60,7 @@ from .lyrics import (
     assemble_word_lines,
     clean_title,
     score_candidate,
+    shared_ssl_context,
     timing_problem,
 )
 
@@ -665,7 +666,7 @@ class AmllProvider:
     async def _download_index(self) -> None:
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(INDEX_TIMEOUT_S), transport=self._transport,
-                                         follow_redirects=True) as http:
+                                         follow_redirects=True, verify=shared_ssl_context()) as http:
                 resp = await http.get(self.index_url, headers={"User-Agent": USER_AGENT})
             if resp.status_code != 200:
                 raise LookupFailed(f"HTTP {resp.status_code}")

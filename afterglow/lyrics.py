@@ -37,6 +37,7 @@ import logging
 import math
 import os
 import re
+import ssl
 import statistics
 import tempfile
 import time
@@ -60,6 +61,20 @@ _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 LRCLIB_URL = "https://lrclib.net/api"
 USER_AGENT = "Afterglow"
 REQUEST_TIMEOUT_S = 8.0
+
+_ssl_context: ssl.SSLContext | None = None
+
+
+def shared_ssl_context() -> ssl.SSLContext:
+    """The TLS settings every HTTP client here uses, made once.
+
+    Each new httpx client otherwise loads the certificate store again (about a
+    quarter of a second of CPU), and a lyrics lookup makes one for every new
+    song. Same verification as httpx's default."""
+    global _ssl_context
+    if _ssl_context is None:
+        _ssl_context = httpx.create_ssl_context()
+    return _ssl_context
 
 STATUS_SYNCED = "synced"
 STATUS_PLAIN = "plain"
@@ -1239,7 +1254,7 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     query = TrackQuery(title, artist, album, duration_ms, lang=lang)
     chain = default_providers() if providers is None else tuple(providers)
     own_client = client is None
-    http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S))
+    http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S), verify=shared_ssl_context())
     had_error = False
     result: LyricsResult | None = None
     try:
