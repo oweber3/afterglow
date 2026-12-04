@@ -15,7 +15,7 @@
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://oweber3.github.io/afterglow/img/share.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
   <script>try { if (sessionStorage.getItem("ag-opened")) document.documentElement.className += " seen"; else sessionStorage.setItem("ag-opened", "1"); } catch (e) {}</script>
   <script src="site.js?v=4" defer></script>
 </head>
@@ -64,7 +64,7 @@
     <!-- Views -->
     <section class="band dark views" id="views" aria-labelledby="views-title">
       <div class="wrap">
-        <h2 id="views-title">Eight ways to see a song.</h2>
+        <h2 id="views-title">Nine ways to see a song.</h2>
         <p class="sub">Give each screen its own. Switch any time with a shortcut.</p>
 
         <div class="stage" id="stage" data-view="kinetic" role="tabpanel" aria-labelledby="tab-kinetic">
@@ -98,6 +98,9 @@
           <button role="tab" id="tab-lens" aria-selected="false" aria-controls="stage" data-view="lens" data-color="#ff9f1c"
                   data-what="Words roll past on a turning wheel, each one landing big as it's sung."
                   data-alt="Lens view: the word “painting” large with a paintbrush icon, the word before it small above and the next word waiting below, over a soft glow of the album's colours.">Lens</button>
+          <button role="tab" id="tab-aura" aria-selected="false" aria-controls="stage" data-view="aura" data-color="#8a4fff"
+                  data-what="Soft colours from the album drift and breathe behind big, calm lyrics, the word being sung glowing."
+                  data-alt="Aura view: the line “Paper lanterns drifting on the water” large and white over soft purple and amber colours, the word “the” glowing, the lines before and after it small and faded.">Aura</button>
           <button role="tab" id="tab-album" aria-selected="false" aria-controls="stage" data-view="album" data-color="#ff9f1c"
                   data-what="The cover, full size, with the room lit in its colour. Works for every song, lyrics or not."
                   data-alt="Album view: a large cover with the song title, a progress bar and playback buttons, lit by an orange glow.">Album</button>
@@ -115,7 +118,7 @@
           <article class="tile wide">
             <div class="tile-text">
               <h3>Word by word.</h3>
-              <p>When a song has word-level timing, each word lands the moment it's sung. Otherwise Afterglow lights each line up across its length.</p>
+              <p>When a song has word-level timing, each word lands the moment it's sung. Otherwise Afterglow lights each line up across its length. The words stay in time when you skip around, start Afterglow mid-song or wake your computer from sleep.</p>
             </div>
             <p class="karaoke" aria-hidden="true"><span class="on">Paper lanterns on</span> the water tonight</p>
           </article>
@@ -137,7 +140,7 @@
           <article class="tile">
             <div class="swatches" aria-hidden="true"><span style="--c:#ff9f1c"></span><span style="--c:#8a4fff"></span><span style="--c:#2ec4b6"></span><span style="--c:#ff5c8a"></span></div>
             <h3>Yours to tune.</h3>
-            <p>Six lyric fonts, text size and alignment, an accent colour that follows the album or stays put, a black, album-art or soft-colour background for each view, and calmer motion.</p>
+            <p>Every view has its own look options, from colours and sizes to how it moves, and a song card made for it. Pick them in Settings or in that view's quick panel. Plus six lyric fonts, text size and alignment, an accent colour that follows the album or stays put, black, album-art or soft-colour backgrounds, and calmer motion.</p>
           </article>
           <article class="tile">
             <div class="screens-demo" aria-hidden="true"><img src="img/views/lens-480.webp" srcset="img/views/lens-480.webp 480w, img/views/lens-800.webp 800w" sizes="(max-width: 760px) 38vw, 200px" width="480" height="270" loading="lazy" decoding="async" alt=""><img src="img/views/neon-480.webp" srcset="img/views/neon-480.webp 480w, img/views/neon-800.webp 800w" sizes="(max-width: 760px) 38vw, 200px" width="480" height="270" loading="lazy" decoding="async" alt=""></div>
@@ -147,7 +150,17 @@
           <article class="tile">
             <div class="keys-demo" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>,</kbd><kbd>.</kbd></div>
             <h3>Right for each song.</h3>
-            <p>If one song's lyrics run a little early or late, nudge them 0.1&nbsp;seconds at a time and Afterglow remembers it for that song. For Bluetooth delay, one offset in Settings moves everything. Lyrics files that can't fit the song are skipped, so the words stay in step.</p>
+            <p>Explicit songs get the uncensored lyrics, and clean versions the clean ones. If one song's lyrics run a little early or late, nudge them 0.1&nbsp;seconds at a time and Afterglow remembers it for that song. For Bluetooth delay, one offset in Settings moves everything. Lyrics files that can't fit the song are skipped, so the words stay in step.</p>
+          </article>
+          <article class="tile wide float-tile">
+            <div class="tile-text">
+              <h3>Lyrics while you work.</h3>
+              <p>Floating lyrics is a small see-through window that stays on top of everything else. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>L</kbd> opens it; <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd> turns on click-through, so you can click what's underneath. Set its text size and how see-through it is, and have it open when Afterglow starts.</p>
+            </div>
+            <div class="float-demo" aria-hidden="true">
+              <i></i><i></i><i></i><i></i>
+              <p class="float-panel"><span><b>Paper lanterns on</b> the water</span><span>Carry the light back home</span></p>
+            </div>
           </article>
         </div>
       </div>
@@ -251,12 +264,18 @@
           <p>In Settings → Screens, click a screen and pick its view or switch it off; the preview shows the view live. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>1</kbd>, <kbd>2</kbd> or <kbd>3</kbd> also steps through the views, then off, on screens 1 to 3.</p>
         </details>
         <details>
+          <summary>Can I see the lyrics without going full screen?</summary>
+          <p>Yes: floating lyrics. Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>L</kbd>, or choose it in the tray or menu bar menu or on the home window, for a small see-through window that stays on top. Drag it where you like. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd> turns click-through on or off, so clicks go to the window underneath.</p>
+        </details>
+        <details>
           <summary>What are the keyboard shortcuts?</summary>
           <p>On a Mac, use <kbd>⌃</kbd> <kbd>⌥</kbd> (Control, Option) in place of <kbd>Ctrl</kbd> <kbd>Alt</kbd>.</p>
           <dl class="keys">
             <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd></dt><dd>Start or stop full screen</dd>
             <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Next view on screen 1, 2 or 3</dd>
             <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>A</kbd></dt><dd>All screens on or off</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>L</kbd></dt><dd>Open or close floating lyrics</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd></dt><dd>Floating lyrics: click-through on or off</dd>
             <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>,</kbd> <kbd>.</kbd></dt><dd>This song's lyrics a bit earlier or later</dd>
             <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>S</kbd></dt><dd>Open Settings</dd>
             <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Q</kbd></dt><dd>Quit Afterglow</dd>
