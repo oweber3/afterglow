@@ -353,9 +353,29 @@ class Config:
     def __init__(self, path: Path = DEFAULT_PATH) -> None:
         self.path = path
         self._lock = threading.Lock()
+        existed = self.path.exists()
         self.data = self._read()
-        if not self.path.exists():
+        if not existed:
             self._write(self.data)
+        elif self._migrate_motion_default():
+            try:
+                self._write(self.data)
+            except OSError:
+                log.exception("could not save the live album art default")
+
+    def _migrate_motion_default(self) -> bool:
+        """Once: a file from before `motion_backgrounds` existed has `motion_artwork: false` only
+        because that was the old default, so live album art is switched on and both keys are
+        written out. After that (the key is there) a saved false stays false."""
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(raw, dict) or "motion_backgrounds" in raw:
+            return False
+        self.data["motion_artwork"] = True
+        self.data["motion_backgrounds"] = True
+        return True
 
     def _read_file(self) -> dict[str, Any]:
         """Parse the file as it is on disk. Raises OSError or ValueError."""

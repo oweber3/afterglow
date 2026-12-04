@@ -503,3 +503,23 @@ def test_controlbar_options_defaults_validation_and_hand_edits(tmp_path):
     path.write_text(json.dumps({"controlbar_hide": "never", "controlbar_size": "huge"}))
     cfg = Config(path)
     assert (cfg.settings["controlbar_hide"], cfg.settings["controlbar_size"]) == ("never", "normal")
+
+
+def test_old_config_gets_live_album_art_once(tmp_path):
+    path = tmp_path / "config.json"
+    # a file from before motion_backgrounds: its saved false was only the old default
+    path.write_text(json.dumps({"port": 8765, "motion_artwork": False}))
+    cfg = Config(path)
+    assert cfg.motion_artwork is True and cfg.motion_backgrounds is True
+    saved = json.loads(path.read_text())
+    assert saved["motion_artwork"] is True and saved["motion_backgrounds"] is True
+    # once only: a false saved after that stays false across restarts
+    cfg.apply_settings({"motion_artwork": False})
+    assert Config(path).motion_artwork is False
+    # a file that already has motion_backgrounds keeps its false
+    path.write_text(json.dumps({"motion_artwork": False, "motion_backgrounds": True}))
+    assert Config(path).motion_artwork is False
+    # a file without the keys at all: on, and written out
+    path.write_text(json.dumps({"port": 8765}))
+    assert Config(path).motion_artwork is True
+    assert json.loads(path.read_text())["motion_backgrounds"] is True
