@@ -1411,3 +1411,22 @@ def test_broken_word_file_falls_back_to_the_records_line_timing(tmp_path):
     res = run_fetch(FakeLrclib(get=word_record(late)), tmp_path)
     assert res.status == STATUS_SYNCED and res.word_synced is False
     assert res.lines[0]["text"] == "First made-up line"
+
+
+def test_many_copies_of_one_short_upload_do_not_outvote_a_complete_one(tmp_path):
+    # LRCLIB lists one upload under many albums: the copies are one witness.
+    short = _make_lrc(_SHORT_STARTS, "Short line")
+    copies = [record(id=10 + i, albumName="Imaginary" if i == 0 else f"Made-up compilation {i}",
+                     syncedLyrics=short) for i in range(6)]
+    complete = record(id=2, albumName="Made-up compilation 9", syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full line"))
+    res = run_fetch(FakeLrclib(get=copies[0], search=copies + [complete]), tmp_path)
+    assert res.status == STATUS_SYNCED
+    assert res.lines[0]["text"] == "Full line 1"
+    assert lyrics.measure_completeness(res.lines).last_start_ms == 199_000
+
+
+def test_copies_of_one_upload_alone_are_still_used(tmp_path):
+    short = _make_lrc(_SHORT_STARTS, "Short line")
+    copies = [record(id=10 + i, albumName=f"Made-up compilation {i}", syncedLyrics=short) for i in range(3)]
+    res = run_fetch(FakeLrclib(get=copies[0], search=copies), tmp_path)
+    assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "Short line 1"
