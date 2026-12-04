@@ -47,7 +47,7 @@ if __name__ == "__main__" and not __package__:
 from afterglow.config import merge_song_offsets, validate_setting as validate_backend_setting
 from afterglow.lights.discovery import lan_host
 from afterglow.lyrics import cache_key
-from afterglow.protocol import LIGHTS_DEFAULTS, clamp_volume, lights_msg, lights_settings_fields
+from afterglow.protocol import LIGHTS_DEFAULTS, clamp_volume, duet_fields, lights_msg, lights_settings_fields
 from afterglow.viewoptions import VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
 
 WEB_DIR = ROOT / "web"
@@ -306,6 +306,40 @@ TRACKS: list[dict[str, Any]] = [
             57.0: ["shizuka na", "kaze no", "naka e"],
         },
     },
+    {
+        "id": "a1c0de000005", "title": "The Folded Dawn", "artist": "Juniper Vale & Silver Loom",
+        "album": "Small Hours", "duration_ms": 42000, "color": "#9368dc",
+        "palette": ["#9368dc", "#206c80", "#bce7e8"],
+        "lines": [
+            (6.0, "I stitched a paper sun"),
+            (10.0, "Kept it in my sleeve"),
+            (15.0, "I'll pin it to the sky"),
+            (20.0, "We can wake the blue"),
+            (25.0, ""),
+            (29.0, "Save a seam for rain"),
+            (30.4, "Button up the clouds"),
+            (31.8, "Bilbao rain rolls in"),
+            (33.2, "Keep one corner dry"),
+            (34.6, "We'll fold the dawn again"),
+        ],
+        "singers": {6.0: 1, 10.0: 1, 15.0: 2, 20.0: 0, 29.0: 2,
+                    30.4: 1, 31.8: 2, 33.2: 1, 34.6: 0},
+        "word_times": {
+            6.0: ([6.0, 6.3, 6.7, 7.1, 7.5], 8.7),
+            10.0: ([10.0, 10.4, 10.8, 11.3, 11.8], 13.5),
+            15.0: ([15.0, 15.3, 15.7, 16.0, 16.3, 16.7], 18.7),
+            20.0: ([20.0, 20.4, 20.9, 21.5, 22.0], 23.7),
+            29.0: ([29.0, 29.2, 29.4, 29.7, 29.9], 30.3),
+            30.4: ([30.4, 30.7, 31.0, 31.2], 31.7),
+            31.8: ([31.8, 32.1, 32.4, 32.7], 33.1),
+            33.2: ([33.2, 33.4, 33.7, 34.0], 34.5),
+            34.6: ([34.6, 35.0, 35.3, 35.7, 36.0], 38.5),
+        },
+        "background": {
+            15.0: [("Higher", 16.2, 17.2), ("still", 17.5, 19.3)],
+            34.6: [("Fold", 35.7, 36.3), ("the", 36.3, 36.6), ("light", 36.6, 39.0)],
+        },
+    },
 ]
 
 MONITORS = [
@@ -334,6 +368,8 @@ def build_lines(spec: dict[str, Any]) -> list[dict[str, Any]]:
     translations = spec.get("translations", {})
     romans = spec.get("romans", {})
     word_romans = spec.get("word_romans", {})
+    singers = spec.get("singers", {})
+    background = spec.get("background", {})
     out = []
     for i, ((start, text), (start_s, _)) in enumerate(zip(rows, spec["lines"])):
         end = rows[i + 1][0] if i + 1 < len(rows) else spec["duration_ms"]
@@ -361,6 +397,15 @@ def build_lines(spec: dict[str, Any]) -> list[dict[str, Any]]:
                 line["translation"] = translations[start_s]
             if start_s in romans and romans[start_s]:
                 line["roman"] = romans[start_s]
+            if start_s in singers:
+                line["singer"] = singers[start_s]
+            if start_s in background:
+                bg = background[start_s]
+                line["bg"] = {
+                    "text": " ".join(w for w, _, _ in bg),
+                    "start_ms": _ms(bg[0][1]), "end_ms": _ms(bg[-1][2]),
+                    "words": [{"text": w, "start_ms": _ms(s), "end_ms": _ms(e)} for w, s, e in bg],
+                }
         out.append(line)
     return out
 
@@ -677,6 +722,7 @@ class State:
         }
         if s and status == "synced":
             msg["word_synced"] = word_synced(s)
+            msg.update(duet_fields(line.get("singer") for line in lines))
         if s and status in ("synced", "plain", "instrumental"):
             msg["source"] = "mock"
         return msg

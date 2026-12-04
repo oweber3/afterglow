@@ -24,9 +24,9 @@ Only open GitHub raw URLs are used; no Apple, NetEase, QQ, Spotify or
 Musixmatch API, and no token.
 
 ``parse_ttml`` / ``read_ttml`` turn TTML into the common line/word shape.
-Main vocal text only for ``text`` / ``words`` (background-vocal ``x-bg`` spans
-are ignored; syllable spans with no space between them are merged into one
-word; duet singers' lines are kept like any other line). Optional
+Main vocal text only for ``text`` / ``words`` (syllable spans with no space
+between them are merged into one word). Singer roles and timed ``x-bg`` spans
+are kept separately per line. Optional
 ``translation`` and ``roman`` (from ``ttm:role="x-translation"`` / ``x-roman``
 spans or iTunes-style ``<translations>`` / ``<transliterations>`` head
 metadata) are kept separately per line without affecting main text or timing.
@@ -132,7 +132,7 @@ def _attr(node: ET.Element, name: str) -> str | None:
 class TtmlDoc:
     """A parsed TTML file: ``rows`` as ``assemble_word_lines`` takes them,
     the song length the file states (``<body dur>``), if any, plus per-row
-    optional ``extras`` (translation / roman) and chosen language codes."""
+    optional ``extras`` (translation, roman, singer, bg) and chosen language codes."""
     rows: list[tuple[int, str, int | None, Any]]
     duration_ms: int | None
     extras: list[dict[str, Any] | None] = field(default_factory=list)
@@ -202,6 +202,7 @@ def _collect(
     line: _Line,
     inline_tr: dict[str, str] | None = None,
     inline_ro: dict[str, tuple[str, list[tuple[str, int]] | None]] | None = None,
+    background: list[ET.Element] | None = None,
 ) -> None:
     for child in node:
         if _local(child.tag) == "span":
@@ -216,13 +217,47 @@ def _collect(
                 txt, rwords = _read_roman_element(child)
                 if txt:
                     inline_ro.setdefault(rlang, (txt, rwords))
+            elif role == "x-bg" and background is not None:
+                background.append(child)
             elif role.startswith("x-"):
-                pass  # translation, romanisation, background vocals: not main text
+                pass  # these layers are separate from the words being collected
             elif any(_local(c.tag) == "span" for c in child):
-                _collect(child, line, inline_tr, inline_ro)
+                _collect(child, line, inline_tr, inline_ro, background)
             else:
                 line.add(child.text or "", _time_ms(_attr(child, "begin")), _time_ms(_attr(child, "end")))
         line.gap(child.tail)
+
+
+def _read_background(spans: list[ET.Element]) -> dict[str, Any] | None:
+    words = []
+    starts, ends = [], []
+    for span in spans:
+        line = _Line()
+        try:
+            _collect(span, line)
+            begin, end = _time_ms(_attr(span, "begin")), _time_ms(_attr(span, "end"))
+        except (ValueError, ArithmeticError):
+            continue
+        if not line.timed or not line.words:
+            continue
+        if line.words[0][0].startswith("(") and line.words[-1][0].endswith(")"):
+            line.words[0][0] = line.words[0][0][1:].lstrip()
+            line.words[-1][0] = line.words[-1][0][:-1].rstrip()
+        timed = [(text, start, stop) for text, start, stop in line.words if text]
+        if not timed:
+            continue
+        words.extend({"text": text, "start_ms": start, "end_ms": stop} for text, start, stop in timed)
+        starts.extend(start for _, start, _ in timed)
+        ends.extend(stop for _, _, stop in timed)
+        if begin is not None:
+            starts.append(begin)
+        if end is not None:
+            ends.append(end)
+    if not words:
+        return None
+    words.sort(key=lambda word: word["start_ms"])
+    return {"text": _squash(" ".join(word["text"] for word in words)),
+            "start_ms": min(starts), "end_ms": max(ends), "words": words}
 
 
 def _read_p(
@@ -231,26 +266,29 @@ def _read_p(
     tuple[int, str, int | None, Any],
     dict[str, str],
     dict[str, tuple[str, list[tuple[str, int]] | None]],
+    dict[str, Any] | None,
 ] | None:
     p_begin, p_end = _time_ms(_attr(p, "begin")), _time_ms(_attr(p, "end"))
     line = _Line()
     inline_tr: dict[str, str] = {}
     inline_ro: dict[str, tuple[str, list[tuple[str, int]] | None]] = {}
-    _collect(p, line, inline_tr, inline_ro)
+    background: list[ET.Element] = []
+    _collect(p, line, inline_tr, inline_ro, background)
+    bg = _read_background(background)
     words = line.words
     if words and line.timed:
         text = _squash(" ".join(w[0] for w in words))
         start = words[0][1] if p_begin is None else min(p_begin, words[0][1])
         sung_end = max(w[2] for w in words)
         raw = [{"text": w[0] + " ", "start_ms": w[1]} for w in words]
-        return (start, text, sung_end, raw), inline_tr, inline_ro
+        return (start, text, sung_end, raw), inline_tr, inline_ro, bg
     # No usable word timing: a line-timed file (text straight in the <p>), or broken spans.
     text = _squash("".join(words_text for words_text in (w[0] + " " for w in words))) if words \
         else _squash(p.text or "")
     if not text or p_begin is None:
         return None
     row = (p_begin, text, p_end if p_end is not None and p_end >= p_begin else None, None)
-    return row, inline_tr, inline_ro
+    return row, inline_tr, inline_ro, bg
 
 
 def _lang_match(avail: list[str], target: str) -> str | None:
@@ -333,6 +371,18 @@ def _read_head_extras(
     return head_tr, head_ro, tr_langs, ro_langs
 
 
+def _singer_roles(rows: list[tuple[int, str, int | None, Any]], agents: list[str],
+                  groups: set[str]) -> dict[str, int]:
+    """Assign solo roles in the order they are first heard."""
+    heard = dict.fromkeys(agent for _, agent in sorted(zip(rows, agents), key=lambda p: p[0][0]) if agent)
+    if len(heard) < 2:
+        return {}
+    solo = [agent for agent in heard if agent not in groups]
+    roles = dict.fromkeys(heard, 0)
+    roles.update(zip(solo, (1, 2)))
+    return roles
+
+
 def read_ttml(ttml: str | bytes, *, lang: str | None = None) -> TtmlDoc | None:
     """Parse a TTML file into rows plus the stated duration and optional
     translations / romanisations. None (never raises) when it is not usable
@@ -352,6 +402,9 @@ def read_ttml(ttml: str | bytes, *, lang: str | None = None) -> TtmlDoc | None:
     duration_ms = None
     rows: list[tuple[int, str, int | None, Any]] = []
     row_maps: list[tuple[dict[str, str], dict[str, tuple[str, list[tuple[str, int]] | None]]]] = []
+    agents: list[str] = []
+    groups = {"v1000"}
+    backgrounds: list[dict[str, Any] | None] = []
     inline_tr_langs: list[str] = []
     inline_ro_langs: list[str] = []
     for node in root.iter():
@@ -359,6 +412,8 @@ def read_ttml(ttml: str | bytes, *, lang: str | None = None) -> TtmlDoc | None:
         if name == "body" and duration_ms is None:
             dur = _time_ms(_attr(node, "dur"))
             duration_ms = dur if dur and dur > 0 else None
+        elif name == "agent" and (_attr(node, "type") or "").lower() == "group":
+            groups.add((_attr(node, "id") or "").strip())
         elif name == "p":
             try:
                 parsed = _read_p(node)
@@ -366,7 +421,7 @@ def read_ttml(ttml: str | bytes, *, lang: str | None = None) -> TtmlDoc | None:
                 parsed = None
             if parsed is None:
                 continue
-            row, in_tr, in_ro = parsed
+            row, in_tr, in_ro, bg = parsed
             p_key = (_attr(node, "key") or "").strip()
             p_tr = {**(head_tr.get(p_key) or {}), **in_tr} if p_key else dict(in_tr)
             p_ro = {**(head_ro.get(p_key) or {}), **in_ro} if p_key else dict(in_ro)
@@ -378,6 +433,8 @@ def read_ttml(ttml: str | bytes, *, lang: str | None = None) -> TtmlDoc | None:
                     inline_ro_langs.append(k)
             rows.append(row)
             row_maps.append((p_tr, p_ro))
+            agents.append((_attr(node, "agent") or "").strip())
+            backgrounds.append(bg)
     if not rows:
         return None
 
@@ -393,9 +450,14 @@ def read_ttml(ttml: str | bytes, *, lang: str | None = None) -> TtmlDoc | None:
     chosen_tr = _pick_lang(used_tr_langs, lang)
     chosen_ro = _pick_lang(used_ro_langs, lang)
 
+    singers = _singer_roles(rows, agents, groups)
     extras: list[dict[str, Any] | None] = []
-    for p_tr, p_ro in row_maps:
+    for (p_tr, p_ro), agent, bg in zip(row_maps, agents, backgrounds):
         extra: dict[str, Any] = {}
+        if agent in singers:
+            extra["singer"] = singers[agent]
+        if bg is not None:
+            extra["bg"] = bg
         if chosen_tr is not None and chosen_tr in p_tr:
             extra["translation"] = p_tr[chosen_tr]
         if chosen_ro is not None and chosen_ro in p_ro:
@@ -416,7 +478,7 @@ def read_ttml(ttml: str | bytes, *, lang: str | None = None) -> TtmlDoc | None:
 
 def parse_ttml(ttml: str | bytes, duration_ms: int | None = None, *,
                lang: str | None = None) -> list[dict[str, Any]] | None:
-    """Lines (``[{start_ms, end_ms, text, sung_end_ms?, words?, translation?, roman?}]``,
+    """Lines (``[{start_ms, end_ms, text, sung_end_ms?, words?, translation?, roman?, singer?, bg?}]``,
     the shape of ``lyrics.parse_lyricsfile``) from TTML text. ``duration_ms``
     ends the last line (default: the file's own ``dur``). None when unusable."""
     doc = read_ttml(ttml, lang=lang)

@@ -851,7 +851,7 @@ def test_mock_word_data_is_valid():
         for line in lines:
             if line["text"]:
                 assert ("words" in line) == bool(has), "a worded track has words on every line"
-    assert worded.count(True) == 3 and worded.count(False) == 1
+    assert worded.count(True) == 4 and worded.count(False) == 1
 
 
 # ------------------------------------------- not_found cache and duration
@@ -1542,8 +1542,8 @@ def test_cache_preserves_translations_and_re_fetches_older_version(tmp_path):
     assert res.translation_lang == "en" and res.roman_lang == "ja-Latn"
     assert res.lines[0]["translation"] == "Wind" and res.lines[0]["roman"] == "kaze"
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["v"] == lyrics.CACHE_VERSION == 8
-    # Second fetch hits the v8 cache directly without calling provider again.
+    assert saved["v"] == lyrics.CACHE_VERSION
+    # Second fetch hits the current cache directly without calling the provider again.
     res2 = asyncio.run(go())
     assert prov.calls == 1
     assert res2 == res

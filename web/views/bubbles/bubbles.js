@@ -224,14 +224,18 @@ const onAccent = (t) => accents.some((b) => Math.abs(b - t) <= 120);
 let metaFor = null;
 let meta = { real: [], side: new Map() };
 function metaOf(lines) {
-  if (metaFor === lines) return meta;
+  const duet = ag.lyrics?.duet === true;
+  if (metaFor === lines && meta.duet === duet) return meta;
   metaFor = lines;
   const real = [];
   const side = new Map();
   lines.forEach((l, i) => {
-    if (l.text && l.text.trim()) { side.set(i, real.length % 2); real.push(i); }
+    if (l.text && l.text.trim()) {
+      side.set(i, duet ? Number(l.singer === 2) : real.length % 2);
+      real.push(i);
+    }
   });
-  meta = { real, side };
+  meta = { real, side, duet };
   return meta;
 }
 
@@ -280,13 +284,13 @@ function computeWanted(pos) {
     const next = m.real.find((i) => i > cl.index);
     if (next !== undefined) dotsSide = m.side.get(next);
   }
-  if (dotsSide !== null) wanted.push({ key: "dots", kind: "dots", side: dotsSide });
+  if (dotsSide !== null) wanted.push({ key: "dots", kind: "dots", side: dotsSide, duet: m.duet });
 
-  // real lines started so far, newest first
+  // Include an early backing vocal even when its main words have yet to start.
   for (let k = m.real.length - 1; k >= 0 && wanted.length < maxVisible(); k--) {
     const i = m.real[k];
-    if (i > cl.index) continue;
-    wanted.push({ key: "l" + i, kind: "line", idx: i, side: m.side.get(i) });
+    if (i > cl.index && !(lines[i].bg?.start_ms <= pos)) continue;
+    wanted.push({ key: "l" + i, kind: "line", idx: i, side: m.side.get(i), duet: m.duet });
   }
   return { wanted, caption: "", current: cl.gap ? -1 : cl.index, synced: true };
 }
@@ -294,11 +298,16 @@ function computeWanted(pos) {
 // Times at which the thread changes (a line or dots arrive), cached per lines array.
 let stepsFor = null, stepsKey = "", steps = [];
 function stepsOfLines(lines) {
-  const key = maxVisible() + "|" + (!opts || opts.typing);
+  const key = maxVisible() + "|" + (!opts || opts.typing) + "|" + (ag.lyrics?.duet === true);
   if (stepsFor === lines && stepsKey === key) return steps;
   stepsFor = lines; stepsKey = key;
   const sig = (p) => computeWanted(p).wanted.map((w) => w.key).join();
-  const cand = [0, ...lines.map((l) => l.start_ms)].sort((a, b) => a - b);
+  const cand = [0];
+  for (const line of lines) {
+    cand.push(line.start_ms);
+    if (line.bg?.start_ms < line.start_ms) cand.push(line.bg.start_ms);
+  }
+  cand.sort((a, b) => a - b);
   const times = [];
   for (const T of cand) if ((!times.length || times[times.length - 1] !== T) && sig(T) !== sig(T - 1)) times.push(T);
   steps = M.stepsOf(times);
@@ -339,20 +348,22 @@ function tint(hex, k) {
   return `rgb(${c.join(",")})`;
 }
 
-function ringColorFor(side) {
-  return side ? meRing : tint(accentColor(), 0.75);
+function ringColorFor(it) {
+  return it.side ? (it.duet ? duetRing : meRing) : tint(accentColor(), 0.75);
 }
 function setRingColor(it) {
   if (it.kind !== "line") return;
-  const c = ringColorFor(it.side);
+  const c = ringColorFor(it);
   for (const r of it.rings) r.el.style.setProperty("--rc", c);
 }
 
 function makeItem(w, lines) {
   const el = document.createElement("div");
   el.className = `item s${w.side}`;
+  if (w.duet && w.side === 1) el.classList.add("duet-sent");
   const item = {
-    key: w.key, kind: w.kind, idx: w.idx, side: w.side, el, h: 0, bw: 0, bh: 0, born: performance.now(),
+    key: w.key, kind: w.kind, idx: w.idx, side: w.side, duet: w.duet,
+    el, h: 0, bw: 0, bh: 0, born: performance.now(),
     bubEl: null, wordEls: [], wt: null, cardEl: null, rings: [], hl: null,
     lastT: "", lastO: "", lastS: "", lastW: "", lastC: "", lastF: "", lastB: "", lastH: "",
   };
@@ -364,6 +375,7 @@ function makeItem(w, lines) {
     item.bubEl = b;
   } else {
     const line = lines[w.idx];
+    if (w.duet && line.singer === 0) el.classList.add("duet-group");
     const text = line.text;
     const plan = cardPlanOf(lines).get(w.idx);
     if (plan) item.place = makePlaceCard(item, plan, text);
@@ -376,29 +388,21 @@ function makeItem(w, lines) {
     for (let r = 0; r < 2; r++) {
       const ring = document.createElement("b");
       ring.className = "ring";
-      ring.style.setProperty("--rc", ringColorFor(w.side));
+      ring.style.setProperty("--rc", ringColorFor(item));
       b.appendChild(ring);
       item.rings.push({ el: ring, last: "", id: null });
     }
     const wt = wordTimings(line);
-    const groups = wordGroups(text, wt);
-    groups.forEach((g, gi) => {
-      let host = b;
-      if (g.length > 1) {   // syllables of one word: unbreakable, no gap between them
-        host = document.createElement("span");
-        host.style.cssText = "display:inline-block;white-space:nowrap";
-        b.appendChild(host);
-      }
-      for (const e of g) {
-        const sp = document.createElement("span");
-        sp.className = "w";
-        sp.textContent = e.text;
-        host.appendChild(sp);
-        item.wordEls[e.ti] = sp;
-      }
-      if (gi < groups.length - 1) b.appendChild(document.createTextNode(" "));
-    });
+    item.wordEls = appendWords(b, text, wt);
     el.appendChild(b);
+    if (line.bg?.words?.length) {
+      const bg = document.createElement("div");
+      bg.className = "bubble background-vocal";
+      const words = wordTimings(line.bg); // same lead as the main words
+      const wordEls = appendWords(bg, line.bg.text, words);
+      el.appendChild(bg);
+      item.background = { ...line.bg, words, el: bg, wordEls };
+    }
     item.bubEl = b;
     item.wt = wt;
     item.real = Array.isArray(line.words) && line.words.length > 0;
@@ -421,6 +425,28 @@ function makeItem(w, lines) {
   stack.appendChild(el);
   measure(item);
   return item;
+}
+
+function appendWords(bubble, text, timings) {
+  const words = [];
+  const groups = wordGroups(text, timings);
+  groups.forEach((group, index) => {
+    let host = bubble;
+    if (group.length > 1) {   // syllables of one word: unbreakable, no gap between them
+      host = document.createElement("span");
+      host.style.cssText = "display:inline-block;white-space:nowrap";
+      bubble.appendChild(host);
+    }
+    for (const entry of group) {
+      const word = document.createElement("span");
+      word.className = "w";
+      word.textContent = entry.text;
+      host.appendChild(word);
+      words[entry.ti] = word;
+    }
+    if (index < groups.length - 1) bubble.appendChild(document.createTextNode(" "));
+  });
+  return words;
 }
 
 function measure(it) {
@@ -550,11 +576,23 @@ function drawStack(S, pos, lines, now, rd) {
     const f = blur > 0.05 ? `blur(${blur.toFixed(1)}px)` : "";
     if (f !== it.lastF) { it.el.style.filter = f; it.lastF = f; }
     if (it.kind === "line") {
+      if (it.background) drawBackgroundVocal(it, pos);
       drawBubble(it, pos, key === activeKey && !rd, rd);
       drawWords(it, pos, rd);
       drawCard(it, cardE, rd, pos, now);
       drawRings(it, pos, rd);
     }
+  }
+}
+
+function drawBackgroundVocal(it, pos) {
+  const bg = it.background;
+  it.el.classList.toggle("backing-first", pos < it.start);
+  bg.el.classList.toggle("on", pos >= bg.start_ms);
+  for (let i = 0; i < bg.words.length && i < bg.wordEls.length; i++) {
+    const word = bg.words[i];
+    bg.wordEls[i].classList.toggle("past", pos >= word.end_ms);
+    bg.wordEls[i].classList.toggle("singing", pos >= word.start_ms && pos < word.end_ms);
   }
 }
 
@@ -881,7 +919,7 @@ function makeRoute(pc) {
 // bubbles.css reads the data-* attributes on <html>; the bubble colour is set here because
 // it may follow the album.
 const root = document.documentElement;
-let bounceK = 1, meRing = "#d6ebff", themeKey = "";
+let bounceK = 1, meRing = "#d6ebff", duetRing = meRing, themeKey = "";
 function applyTheme() {
   const theme = opts ? opts.theme : "classic";
   const ac = accentFor(ag.track, ag.settings);
@@ -895,14 +933,26 @@ function applyTheme() {
     bg = `linear-gradient(160deg, ${a}, ${b})`; tail = b; ink = inkFor([a, b]); ring = tint(a, 0.7);
   } else if (theme === "green") { bg = tail = "#2fae55"; ink = "#ffffff"; ring = "#d4f5dd"; }
   else if (theme === "mono") { bg = tail = "#4a4a4f"; ink = "#ffffff"; ring = "#e5e5ea"; }
+  let duetBg = bg, duetTail = tail, duetInk = ink;
+  const second = pal[1] || pal[0] || accent;
+  if (theme === "classic" || theme === "album") {
+    duetBg = duetTail = second;
+    duetInk = inkFor(second);
+  } else if (theme === "gradient") {
+    duetTail = pal[2] || second;
+    duetBg = `linear-gradient(160deg, ${second}, ${duetTail})`;
+    duetInk = inkFor([second, duetTail]);
+  }
   root.dataset.theme = theme;
-  const key = [bg, ink, ring].join("|");
+  const key = [bg, ink, ring, duetBg, duetInk, second].join("|");
   if (key === themeKey) return;
   themeKey = key;
-  for (const [k, v] of [["--me-bg", bg], ["--me-tail", tail], ["--me-ink", ink]]) {
+  for (const [k, v] of [["--me-bg", bg], ["--me-tail", tail], ["--me-ink", ink],
+                        ["--duet-bg", duetBg], ["--duet-tail", duetTail], ["--duet-ink", duetInk]]) {
     if (v) root.style.setProperty(k, v); else root.style.removeProperty(k);
   }
   meRing = ring;
+  duetRing = theme === "green" || theme === "mono" ? ring : tint(second, 0.7);
   for (const it of items.values()) setRingColor(it);
 }
 function applyOptions() {
@@ -954,7 +1004,8 @@ function frame(now) {
   }
 
   // new song or new lyrics: old bubbles fade out by wall clock (instantly with ?still=1)
-  const trackKey = (ag.track ? ag.track.id : "") + "|" + (ag.lyrics ? ag.lyrics.track_id + ag.lyrics.status : "");
+  const trackKey = (ag.track ? ag.track.id : "") + "|" +
+    (ag.lyrics ? ag.lyrics.track_id + ag.lyrics.status + (ag.lyrics.duet === true) : "");
   if (trackKey !== lastTrackKey) {
     lastTrackKey = trackKey;
     for (const it of items.values()) {
