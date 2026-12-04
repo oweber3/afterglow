@@ -31,6 +31,9 @@ winrt-Windows.Media.Control==4!10.0.28000.2957
 winrt-Windows.Storage.Streams==4!10.0.28000.2957
 winrt-Windows.Foundation==4!10.0.28000.2957
 winrt-Windows.Foundation.Collections==4!10.0.28000.2957
+pycaw==20260927
+comtypes==1.5.0
+psutil==7.2.2
 numpy==2.5.5
 SoundCard==0.4.6
 cffi==2.1.1

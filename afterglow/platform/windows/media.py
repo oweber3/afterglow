@@ -139,7 +139,8 @@ def pick_session(mgr: Any) -> Session | None:
 
 
 class MediaReader:
-    def __init__(self) -> None:
+    def __init__(self, *, volume: Any = None) -> None:
+        self.volume = volume
         self._mgr: SessionManager | None = None
         # For players that don't timestamp their reports: when the reported
         # position last changed.

@@ -414,12 +414,13 @@ Sent on play, pause, seek, song change and every change of the position's speed,
 { "v": 1, "type": "playback", "track_id": "a1b2c3d4e5f6",
   "playing": true, "position_ms": 83412, "sampled_at_ms": 1764700000123,
   "controls": { "play_pause": true, "next": true, "previous": true,
-                "seek": false, "shuffle": false, "repeat": false },
-  "shuffle": null, "repeat": null, "rate": 1.0, "reason": "" }
+                "seek": false, "shuffle": false, "repeat": false, "volume": true },
+  "shuffle": null, "repeat": null, "volume": 0.42, "rate": 1.0, "reason": "" }
 ```
 
 - `controls` (added): which `control` actions the player accepts right now, as the player reports them. All `false` when nothing is playing. Apple Music for Windows reports some as unsupported (seen: `seek`, `shuffle`, `repeat`), so hide or disable those buttons. Apple Music for Windows does not accept seeks from other apps: it reports `seek: false`, and a `seek` request is answered as accepted but playback does not move (tested on Windows 11), so never take that answer as proof a seek happened, and seek timing can only be tested by dragging Apple Music's own progress bar. Apple Music on the Mac does seek. `seek` is passed on exactly as reported; `.venv\Scripts\python -m tools.probe_controls` shows every flag the player reports, live (read only; `--seconds N`, `--json`). Update (added), and this overrides the Apple Music for Windows notes above: the backend no longer seeks Apple Music for Windows through the media controls. It seeks it through Apple Music's own progress slider (see "Seeking Apple Music (Windows)" under [Timing](#timing)), and reports `seek: true` while it can find that slider, `false` when it can't. Other players' `seek` is still passed on exactly as reported.
 - `shuffle` (added): `true` / `false`, or `null` if the player doesn't say. `repeat` (added): `none`, `track`, `list`, or `null`. Both `null` when nothing is playing. A change of `controls`, `shuffle` or `repeat` is sent at once.
+- `volume` (added) is the player's volume from 0 to 1, rounded to two decimal places, or `null` when unknown. `controls.volume` is true while the backend can control the current player's volume. Windows uses that app's audio sessions in the volume mixer. On macOS it uses Music.app's sound volume. The backend sends a fresh `playback` when the volume changes and checks for outside changes about once a second while a player is loaded.
 - `rate` (added): how fast the position moves from `sampled_at_ms` on: `1.0` is real time; while the backend corrects its estimate it is between `0.9` and `1.1` (see [Timing](#timing)); `0` while paused or with nothing playing. **Clients must multiply the elapsed time by `rate`** (below). Missing (older backends) means `1.0`.
 - `reason` (added): why this message was sent. `play` (resumed), `pause`, `seek` (the position moved by more than 400 ms: a real seek), `adjust` (a small correction, or the start or end of one: the speed changed), or `""` (heartbeat, song change, or a change of `controls` / `shuffle` / `repeat`). Big backward moves come with `seek` or a song change. An `adjust` can still move the position back a little (a correction, or the clock settling in the first seconds after a resume), so a view that never wants to replay a word may hold its position on a backward non-`seek` message until the real one catches up (`web/shared/client.js` does, for up to 2.5 s).
 
@@ -602,7 +603,13 @@ Opt-in streams. Each subscription replaces the previous topics for that client. 
 ```json
 { "v": 1, "type": "control", "action": "seek", "position_ms": 61000 }
 ```
-(added) Controls the player: `action` is `play_pause`, `next`, `previous`, `seek`, `shuffle` (turns shuffle on/off) or `repeat` (cycles none → list → track → none). `position_ms` is only for `seek`; it is clamped to the song (0 to `duration_ms`). Unknown actions, a seek without a number, and anything the player refuses are ignored (no error is sent back). The resulting play/pause/seek arrives as a fresh `playback` message within a fraction of a second; check `playback.controls` to see which buttons to show. A `seek` is still sent to the player when `controls.seek` is `false` (the player decides), but views only offer seeking when it is `true`. To test whether Apple Music takes a seek anyway: pause it, then run `tools.probe_controls --try-seek`, which (only for Apple Music, only while paused) seeks about 5 s away and back to the exact original position and prints what each call returned and where the position ended up.
+(added) Controls the player: `action` is `play_pause`, `next`, `previous`, `seek`, `shuffle` (turns shuffle on/off), `repeat` (cycles none → list → track → none), or `volume`. `position_ms` is only for `seek`; it is clamped to the song (0 to `duration_ms`). Unknown actions, a seek without a number, and anything the player refuses are ignored (no error is sent back). The resulting play/pause/seek arrives as a fresh `playback` message within a fraction of a second; check `playback.controls` to see which buttons to show. A `seek` is still sent to the player when `controls.seek` is `false` (the player decides), but views only offer seeking when it is `true`. To test whether Apple Music takes a seek anyway: pause it, then run `tools.probe_controls --try-seek`, which (only for Apple Music, only while paused) seeks about 5 s away and back to the exact original position and prints what each call returned and where the position ended up.
+
+```json
+{ "v": 1, "type": "control", "action": "volume", "level": 0.42 }
+```
+
+`volume` sets the player's own volume. The backend clamps a finite numeric `level` to 0–1 and ignores missing or invalid levels and requests made while `controls.volume` is false.
 
 ```json
 { "v": 1, "type": "set_settings",
