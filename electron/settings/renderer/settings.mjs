@@ -502,7 +502,12 @@ function renderViewGroups(eff, live) {
     tag.textContent = onScreensLabel(on);
     tag.hidden = !on.length;
     for (const row of g.rows) {
-      if (row.type === "switch") setChecked($(row.key), eff[row.key] == null ? DEFAULTS[row.key] === true : eff[row.key] === true, !live);
+      if (row.type === "switch") {
+        // a dependent switch is greyed out while the switch it needs is off
+        const parentOff = row.needs ? (eff[row.needs] == null ? DEFAULTS[row.needs] !== true : eff[row.needs] !== true) : false;
+        setChecked($(row.key), eff[row.key] == null ? DEFAULTS[row.key] === true : eff[row.key] === true, !live || parentOff);
+        $(row.key).closest(".setting").classList.toggle("disabled", parentOff);
+      }
       else {
         for (const r of document.querySelectorAll(`input[name="${row.key}"]`)) {
           r.checked = r.value === eff[row.key];

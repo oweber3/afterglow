@@ -67,7 +67,7 @@ test("sanitizePatch: monitors", () => {
 test("every settings key in the README is handled", () => {
   assert.deepEqual(SETTING_KEYS.sort(), [
     "accent_color", "all_monitors_enabled", "bubbles_background", "bubbles_clock_font", "bubbles_header",
-    "bubbles_place_card", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
+    "bubbles_place_card", "bubbles_map_moments", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
     "lyrics_text_scale", "motion_artwork", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
     "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lens_background",
@@ -287,6 +287,9 @@ test("look options: defaults are neutral; text scale 0.75..1.5, accent 'album' o
   }
   assert.deepEqual(sanitizePatch({ bubbles_place_card: false }).settings, { bubbles_place_card: false });
   assert.deepEqual(sanitizePatch({ bubbles_place_card: "no" }), { settings: null, rejected: ["bubbles_place_card"] });
+  assert.equal(DEFAULTS.bubbles_map_moments, true);
+  assert.deepEqual(sanitizePatch({ bubbles_map_moments: false }).settings, { bubbles_map_moments: false });
+  assert.deepEqual(sanitizePatch({ bubbles_map_moments: 0 }), { settings: null, rejected: ["bubbles_map_moments"] });
   // echoed back by the backend -> confirmed
   const p = new PendingEdits({ timeoutMs: 3000 });
   p.add({ lyrics_text_scale: 1.2, accent_color: "#ff8800" }, 0);
@@ -328,11 +331,13 @@ test("Customize: one group per look, alphabetical, each with its own options and
   const keys = VIEW_GROUPS.flatMap((g) => g.rows.map((r) => r.key));
   assert.equal(new Set(keys).size, keys.length, "no option twice");
   const want = [...BACKGROUND_VIEWS.map((v) => `${v}_background`), "bubbles_background", "bubbles_header",
-    "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "motion_artwork"];
+    "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments", "motion_artwork"];
   assert.deepEqual([...keys].sort(), want.sort());
   const of = (view) => VIEW_GROUPS.find((g) => g.view === view).rows.map((r) => r.key);
   assert.deepEqual(of("album_art"), ["album_background", "motion_artwork"]);
-  assert.deepEqual(of("bubbles"), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card"]);
+  assert.deepEqual(of("bubbles"), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments"]);
+  const mm = VIEW_GROUPS.find((g) => g.view === "bubbles").rows.find((r) => r.key === "bubbles_map_moments");
+  assert.equal(mm.needs, "bubbles_place_card", "journey and mood maps depend on the place card");
   for (const g of VIEW_GROUPS) assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
 });
 

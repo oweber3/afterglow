@@ -30,7 +30,25 @@ const toast = $("toast");
 const ag = new AfterglowClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = quickOptions("bubbles", ["background", "bubbles_header", "bubbles_place_card", "bubbles_clock_font", "bubbles_song_font"], ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
-mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
+// Journey and mood maps sit right under the place card; they only matter while it is on.
+const MAP_MOMENTS_OPTION = { key: "bubbles_map_moments", label: "Journey and mood maps", kind: "toggle", default: true };
+{
+  const own = QUICK_SETTINGS[0].options;
+  const at = own.findIndex((o) => o.key === "bubbles_place_card");
+  if (at >= 0) own.splice(at + 1, 0, MAP_MOMENTS_OPTION);
+}
+const quickPanel = mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
+// greyed out and not clickable while the place card is off (the panel itself has no such rule)
+function syncMapMomentsRow() {
+  const input = quickPanel.panel && quickPanel.panel.querySelector('input[id$="-bubbles_map_moments"]');
+  if (!input) return;
+  const off = !placeCardOn(ag.settings);
+  input.disabled = off;
+  const row = input.closest(".ag-qp-row");
+  if (row) { row.style.opacity = off ? "0.45" : ""; row.setAttribute("aria-disabled", String(off)); }
+}
+syncMapMomentsRow();
+ag.on("settings", syncMapMomentsRow);
 
 // ---- motion settings -----------------------------------------------------------
 const qs = new URLSearchParams(location.search);
