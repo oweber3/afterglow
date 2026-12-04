@@ -93,6 +93,8 @@ export const VIEW_OPTION_SPECS = Object.freeze({
   "glass_rotation": {"kind":"choice","label":"Sway","help":"How far the card sways","values":[["off","Off"],["subtle","Subtle"],["gentle","Gentle"],["strong","Strong"]],"default":"gentle"},
   "glass_speed": {"kind":"choice","label":"Sway speed","help":"How quickly the card sways","values":[["slow","Slow"],["medium","Medium"],["fast","Fast"]],"default":"slow"},
   "glass_tilt": {"kind":"choice","label":"Tilt","help":"How far the card leans back","values":[["flat","Flat"],["slight","Slight"],["medium","Medium"],["steep","Steep"]],"default":"slight"},
+  "lens_text": {"kind":"choice","label":"Text","help":"Glowing lit words, or plain text with no glow","values":[["glow","Glow"],["plain","Plain"]],"default":"glow"},
+  "lens_accent_words": {"kind":"toggle","label":"Highlight random words","help":"A few words, picked at random, sit in a colour box","default":true},
 });
 
 // `node electron/settings/renderer/viewoptions.mjs --write`: copy the list again (Node only;

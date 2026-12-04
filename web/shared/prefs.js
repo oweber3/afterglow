@@ -39,7 +39,7 @@ export function backgroundMode(settings, view) {
 
 // lyrics_font: "view" (each view keeps its own font) or a bundled font style (fonts.js
 // FONT_STYLES; listed here too so this file keeps no imports). Anything else: "view".
-export const LYRICS_FONTS = ["view", "system", "rounded", "clean", "thin", "serif", "condensed"];
+export const LYRICS_FONTS = ["view", "system", "rounded", "clean", "thin", "serif", "condensed", "heros"];
 export function lyricsFont(settings) {
   const v = settings ? settings.lyrics_font : undefined;
   return LYRICS_FONTS.includes(v) ? v : "view";

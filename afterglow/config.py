@@ -149,7 +149,7 @@ _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Font styles for bubbles_clock_font / bubbles_song_font: "system" is the OS font (SF Pro on a Mac, Segoe
 # on Windows); the others are fonts bundled with the views (web/shared/fonts).
-FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed")
+FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed", "heros")
 # View backgrounds: "black", "art" (the album art, blurred and darkened), "color" (soft album colours),
 # "cover" (the album art itself, sharp, filling the screen; any <view>_background but Album's, whose
 # own sharp cover sits in front of its background already).

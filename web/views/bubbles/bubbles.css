@@ -49,6 +49,7 @@ html, body {
 .hclock[data-font="thin"] { --cf: "Afterglow Clean"; --cf-time-w: 200; --cf-date-w: 500; --cf-track: -.03em; --cf-size: 1.05; }
 .hclock[data-font="serif"] { --cf: "Afterglow Serif"; --cf-time-w: 500; --cf-track: -.02em; --cf-size: 1.05; }
 .hclock[data-font="condensed"] { --cf: "Afterglow Condensed"; --cf-time-w: 700; --cf-track: -.01em; --cf-size: 1.04; }
+.hclock[data-font="heros"] { --cf: "Afterglow Heros"; --cf-time-w: 700; --cf-date-w: 400; --cf-track: -.03em; }
 .cdate {
   font-size: calc(var(--u) * 2.6); font-weight: var(--cf-date-w, 600); line-height: 1.2; letter-spacing: .01em;
   color: var(--frost); opacity: .9;
@@ -77,6 +78,7 @@ html, body {
 .hsong[data-font="thin"], .csong[data-font="thin"] { --sf: "Afterglow Clean"; --sf-title-w: 300; }
 .hsong[data-font="serif"], .csong[data-font="serif"] { --sf: "Afterglow Serif"; --sf-title-w: 600; }
 .hsong[data-font="condensed"], .csong[data-font="condensed"] { --sf: "Afterglow Condensed"; --sf-title-w: 650; }
+.hsong[data-font="heros"], .csong[data-font="heros"] { --sf: "Afterglow Heros"; --sf-title-w: 700; }
 
 /* album-art background (bg=art) */
 .bg { position: absolute; inset: 0; overflow: hidden; display: none; background: #000; }

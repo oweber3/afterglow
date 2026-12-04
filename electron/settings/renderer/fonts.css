@@ -5,6 +5,7 @@
 @font-face { font-family: "Afterglow Clean"; font-weight: 100 900; font-display: swap; src: url("fonts/inter-latin-wght-normal.woff2") format("woff2"); }
 @font-face { font-family: "Afterglow Serif"; font-weight: 200 800; font-display: swap; src: url("fonts/newsreader-latin-wght-normal.woff2") format("woff2"); }
 @font-face { font-family: "Afterglow Condensed"; font-weight: 100 900; font-display: swap; src: url("fonts/roboto-condensed-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Afterglow Heros"; font-weight: 700; font-display: swap; src: url("fonts/heros-latin-bold.woff2") format("woff2"); } /* TeX Gyre Heros: GUST Font License (fonts/GUST-FONT-LICENSE.txt) */
 
 .fonts span { font-size: 13px; }
 .fonts input[value="system"] + span { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 600; }
@@ -13,3 +14,4 @@
 .fonts input[value="thin"] + span { font-family: "Afterglow Clean", system-ui, sans-serif; font-weight: 300; }
 .fonts input[value="serif"] + span { font-family: "Afterglow Serif", Georgia, serif; font-weight: 600; font-size: 14px; }
 .fonts input[value="condensed"] + span { font-family: "Afterglow Condensed", "Arial Narrow", sans-serif; font-weight: 650; }
+.fonts input[value="heros"] + span { font-family: "Afterglow Heros", "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; }
