@@ -84,6 +84,7 @@ FAST_POLL_INTERVAL_S = 0.05
 FAST_POLL_WINDOW_MS = 1500
 # A control call the player hasn't answered by then is given up (logged at debug).
 CONTROL_TIMEOUT_S = 5.0
+VOLUME_POLL_INTERVAL_S = 1.0
 # `status` goes out at most this often.
 STATUS_MIN_INTERVAL_MS = 1000
 # How often `status.apple_music_installed` is looked up again (a folder listing).
@@ -171,6 +172,11 @@ class Engine:
         self._controls: dict[str, bool] = no_controls()
         self._shuffle: bool | None = None
         self._repeat: str | None = None
+        self._volume: float | None = None
+        self._volume_source = ""
+        self._volume_at = float("-inf")
+        self._volume_pending: float | None = None
+        self._volume_task: asyncio.Task[None] | None = None
         self._control_tasks: set[asyncio.Task[None]] = set()
         self._wake = asyncio.Event()  # interrupts the media loop's sleep
         self._fast_poll_until = 0
@@ -244,11 +250,12 @@ class Engine:
             self.clock.playing if self.track else False,
             self.clock.position(at) if self.track else 0,
             at,
-            self._controls,
+            {**self._controls, "volume": self._volume is not None},
             self._shuffle,
             self._repeat,
             rate=self.clock.rate(at) if self.track else 0.0,
             reason=reason,
+            volume=self._volume,
         )
 
     async def set_lyrics_offset(self, ms: int) -> None:
@@ -284,10 +291,15 @@ class Engine:
         await self._broadcast(self._monitors_msg(), None)
 
     # -- playback control ------------------------------------------------------
-    def request_control(self, action: Any, position_ms: Any = None) -> asyncio.Task[None] | None:
-        """Start a control (play_pause, next, previous, seek, shuffle, repeat)
-        on the player in the background; returns its task, or None if the
-        request is ignored (unknown action, seek without a valid position)."""
+    def request_control(self, action: Any, position_ms: Any = None, *,
+                        level: Any = None) -> asyncio.Task[None] | None:
+        """Start a player control in the background, or return None if ignored."""
+        if action == "volume":
+            volume = P.clamp_volume(level)
+            if volume is None or self._volume is None:
+                return None
+            self._volume_pending = volume
+            return self._start_volume_job()
         if action not in P.CONTROL_ACTIONS:
             return None
         pos: int | None = None
@@ -302,6 +314,44 @@ class Engine:
         self._control_tasks.add(task)
         task.add_done_callback(self._control_tasks.discard)
         return task
+
+    def _start_volume_job(self) -> asyncio.Task[None]:
+        if self._volume_task is None or self._volume_task.done():
+            self._volume_task = asyncio.create_task(
+                self._update_volume(self._volume_source), name="afterglow-volume")
+        return self._volume_task
+
+    def _set_volume_source(self, source: str) -> bool:
+        if source == self._volume_source:
+            return False
+        if self._volume_task is not None:
+            self._volume_task.cancel()
+        self._volume_task = None
+        self._volume_pending = None
+        self._volume_source = source
+        self._volume_at = float("-inf")
+        changed = self._volume is not None
+        self._volume = None
+        return changed
+
+    async def _update_volume(self, source: str) -> None:
+        while True:
+            level, self._volume_pending = self._volume_pending, None
+            try:
+                result = await self.reader.volume(source, level)
+            except Exception as exc:
+                log.debug("volume operation failed: %r", exc)
+                result = None
+            volume = P.clamp_volume(result)
+            if volume is not None:
+                volume = round(volume, 2)
+            if volume != self._volume:
+                self._volume = volume
+                self._force_playback = True
+                self._wake.set()
+            # Drag events received during an operation collapse to the latest level.
+            if self._volume_pending is None:
+                return
 
     async def _control(self, action: str, pos: int | None) -> None:
         try:
@@ -327,6 +377,7 @@ class Engine:
         finally:
             self._cancel_lyrics()
             self._cancel_motion()
+            self._set_volume_source("")
             self._cancel_art()
             for task in list(self._control_tasks) + list(self._bg_tasks):
                 task.cancel()
@@ -424,6 +475,7 @@ class Engine:
             self._force_playback = True
             self._jump_reason = "seek" if jump > SEEK_REPORT_MS else "adjust"
         if snap is None:
+            volume_changed = self._set_volume_source("")
             if self._nothing_since is None:
                 self._nothing_since = now
             if self.track is not None and now - self._nothing_since >= NOTHING_PLAYING_GRACE_MS:
@@ -442,10 +494,19 @@ class Engine:
                 # The clock is left as it is (views see no track): if the same
                 # song comes back soon, it carries on from its estimate.
                 await self._send_track_change(now)
+            elif volume_changed and self._track_announced and self.track is not None:
+                await self._send_playback(now)
             return
         self._nothing_since = None
+        volume_changed = self._set_volume_source(snap.source_app)
+        monotonic_now = time.monotonic()
+        if (self._volume_source and callable(getattr(self.reader, "volume", None))
+                and (self._volume_task is None or self._volume_task.done())
+                and monotonic_now - self._volume_at >= VOLUME_POLL_INTERVAL_S):
+            self._volume_at = monotonic_now
+            self._start_volume_job()
         controls = (dict(snap.controls), snap.shuffle, snap.repeat)
-        controls_changed = controls != (self._controls, self._shuffle, self._repeat)
+        controls_changed = volume_changed or controls != (self._controls, self._shuffle, self._repeat)
         self._controls, self._shuffle, self._repeat = controls
         if snap.source_app != self._source_app:
             self._source_app = snap.source_app

@@ -15,7 +15,7 @@ from websockets.sync.client import connect
 
 ROOT = Path(__file__).resolve().parent.parent
 FEED = ROOT / "mock" / "feed.py"
-CONTROLS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
+CONTROLS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat", "volume")
 GLOW = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
         "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 
@@ -249,6 +249,8 @@ def test_playback_controls_over_websocket(mock):
         def playback(pred):
             return recv_until(ws, lambda m: m["type"] == "playback" and pred(m))
 
+        send(action="volume", level=0.42)
+        assert playback(lambda m: m["volume"] == 0.42)["controls"]["volume"] is True
         send(action="play_pause")
         assert playback(lambda m: m["playing"] is False)
         send(action="play_pause")

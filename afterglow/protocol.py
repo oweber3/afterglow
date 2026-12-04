@@ -10,6 +10,7 @@ existing types and fields are never renamed or removed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Any, Literal
 
 from .viewoptions import VIEW_OPTION_DEFAULTS
@@ -18,7 +19,7 @@ PROTOCOL_VERSION = 1
 
 LyricsStatus = Literal["loading", "synced", "plain", "instrumental", "not_found"]
 VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "album_art", "off")
-# Client -> server "control" actions; also the keys of playback.controls.
+# Transport actions exposed by the platform media readers.
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_MODES = ("none", "track", "list")
 GLOW_STYLES = ("orbit", "pulse", "drift")
@@ -116,25 +117,35 @@ def track_msg(track: Track | None) -> dict[str, Any]:
     return _msg("track", track=track.to_dict() if track else None)
 
 
+def clamp_volume(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not isfinite(value):
+        return None
+    return float(max(0, min(1, value)))
+
+
 def playback_msg(
     track_id: str | None, playing: bool, position_ms: int, sampled_at_ms: int,
     controls: dict[str, bool] | None = None, shuffle: bool | None = None, repeat: str | None = None,
-    rate: float = 1.0, reason: str = "",
+    rate: float = 1.0, reason: str = "", *, volume: float | None = None,
 ) -> dict[str, Any]:
     """`controls`: which CONTROL_ACTIONS the player supports (all False when
     None); `shuffle` / `repeat` ("none" | "track" | "list"): its current
     state, None when unknown. `rate`: how fast position_ms advances from
     sampled_at_ms (1.0 = real time, 0 while paused). `reason`: why this
     message was sent ("", "play", "pause", "seek", "adjust")."""
+    volume = clamp_volume(volume)
     return _msg(
         "playback",
         track_id=track_id,
         playing=playing,
         position_ms=int(position_ms),
         sampled_at_ms=int(sampled_at_ms),
-        controls={a: bool((controls or {}).get(a, False)) for a in CONTROL_ACTIONS},
+        controls={a: bool((controls or {}).get(a, False)) for a in (*CONTROL_ACTIONS, "volume")},
         shuffle=None if shuffle is None else bool(shuffle),
         repeat=repeat if repeat in REPEAT_MODES else None,
+        volume=None if volume is None else round(volume, 2),
         rate=round(float(rate), 4),
         reason=reason,
     )
