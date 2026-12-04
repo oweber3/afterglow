@@ -104,9 +104,10 @@ def test_motion_artwork_is_on_by_default_and_a_saved_false_stays_false(tmp_path)
     path.write_text(json.dumps({"motion_artwork": False, "motion_backgrounds": False}))
     cfg.reload()
     assert cfg.motion_artwork is False and cfg.motion_backgrounds is False
+    # A false without motion_backgrounds is the old default (a file from before it): switched on.
     path.write_text(json.dumps({"motion_artwork": False}))
     cfg.reload()
-    assert cfg.motion_artwork is False and cfg.motion_backgrounds is True
+    assert cfg.motion_artwork is True and cfg.motion_backgrounds is True
     # Hand edits: the unofficial lookup is on only for a real `true` (an oddity stays off); the
     # backgrounds switch takes an oddity as its default (on).
     for value in ("true", "false", "yes", 1, 0, [1], {"on": True}, None):
@@ -523,3 +524,18 @@ def test_old_config_gets_live_album_art_once(tmp_path):
     path.write_text(json.dumps({"port": 8765}))
     assert Config(path).motion_artwork is True
     assert json.loads(path.read_text())["motion_backgrounds"] is True
+
+
+def test_motion_switch_on_survives_a_failed_startup_write(tmp_path, monkeypatch):
+    import json as _json
+    from afterglow import config as C
+
+    p = tmp_path / "config.json"
+    p.write_text(_json.dumps({"motion_artwork": False}), encoding="utf-8")
+    real_write = C.Config._write
+    monkeypatch.setattr(C.Config, "_write", lambda self, data: (_ for _ in ()).throw(OSError("locked")))
+    cfg = C.Config(p)
+    assert cfg.data["motion_artwork"] is True
+    monkeypatch.setattr(C.Config, "_write", real_write)
+    cfg.update(lambda d: None)  # the next save re-reads the old file
+    assert cfg.data["motion_artwork"] is True

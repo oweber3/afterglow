@@ -17,7 +17,7 @@ export function coverVideoUrl(i) {
   const t = i && i.track;
   if (!t || i.still || i.reduced) return null;
   if (i.settings && i.settings.motion_artwork === false) return null;
-  const c = chooseArt(t.motion, i.width, i.height);
+  const c = chooseArt(t.motion, 1, 1); // the cover is square, so never the tall video
   return c.url && !(i.failed && i.failed.has(c.url)) ? c.url : null;
 }
 

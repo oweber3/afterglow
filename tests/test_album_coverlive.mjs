@@ -6,9 +6,9 @@ const SQ = "/motion/a-square.mp4", TALL = "/motion/a-tall.mp4";
 const track = { id: "t1", motion: { square: SQ, tall: TALL } };
 const base = { track, settings: {}, reduced: false, still: false, width: 1600, height: 900 };
 
-test("coverVideoUrl: the video that fits the window; none under the switch, reduced motion, ?still=1", () => {
+test("coverVideoUrl: the square video for the square cover; none under the switch, reduced motion, ?still=1", () => {
   assert.equal(coverVideoUrl(base), SQ);
-  assert.equal(coverVideoUrl({ ...base, width: 900, height: 1600 }), TALL);
+  assert.equal(coverVideoUrl({ ...base, width: 900, height: 1600 }), SQ, "the cover is square, even on a tall window");
   assert.equal(coverVideoUrl({ ...base, settings: { motion_artwork: true } }), SQ);
   assert.equal(coverVideoUrl({ ...base, settings: { motion_artwork: false } }), null);
   // motion_backgrounds is for the backgrounds only: the cover follows motion_artwork alone

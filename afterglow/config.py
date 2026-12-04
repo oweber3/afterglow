@@ -382,6 +382,11 @@ class Config:
         raw = json.loads(self.path.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             raise ValueError("top level must be an object")
+        if "motion_backgrounds" not in raw:
+            # A file from before motion_backgrounds: its motion_artwork false was only the old
+            # default (see _migrate_motion_default). Applied on every read, so a later write
+            # carries the switch-on even if the startup write failed.
+            raw = {**raw, "motion_artwork": True}
         return _normalize(raw)
 
     def _read(self) -> dict[str, Any]:
