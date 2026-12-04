@@ -16,6 +16,7 @@ import { canvasBlurWorks, glowBaker } from "./glowbake.js";
 import { createSeekDrag } from "./seekdrag.js";
 import { hasLyricText } from "../../shared/timing.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
+import { mountViewSwitch } from "../../shared/controlbar.js";
 import { createBackdrop } from "../../shared/backdrop.js";
 import { backgroundMode, ALBUM_BACKGROUNDS } from "../../shared/prefs.js";
 import { readOptions, lookOf, themePalette, cornerRadiusPx } from "./options.js";
@@ -933,11 +934,9 @@ expandEl.addEventListener("click", (e) => {
 renderModeBtn();
 
 // ---- toolbar ----
-const app = window.afterglow;
-const hasView = !!app && typeof app.cycleView === "function";
-$("tView").hidden = !hasView;
-function callApp(fn) { try { const r = fn(); if (r && typeof r.catch === "function") r.catch(() => {}); } catch { /* ignore */ } }
-$("tView").addEventListener("click", (e) => { callApp(() => app.cycleView()); e.currentTarget.blur(); });
+// The view button is the player bar's (web/shared/controlbar.js): a click goes to the next view, a right-click,
+// long press or Up/Down lists them all. It shows once this window knows its monitor.
+mountViewSwitch(ag, $("tView"), { icon: true });
 // Settings opens a small panel with this view's look (its "All settings…" link opens the window).
 export const QUICK_SETTINGS = viewQuickOptions("album"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Album", groups: QUICK_SETTINGS, anchor: $("tSettings"), row: $("toolbar"), avoid: [$("controls"), $("pillRow")] });
