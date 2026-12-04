@@ -75,10 +75,14 @@ for (const file of htmlFiles) {
   });
 }
 
-test("site logo matches the app's logo drawing", async () => {
+test("site logo matches the shared Eclipse logo assets", async () => {
   const { createRequire } = await import("node:module");
   const require = createRequire(import.meta.url);
   const { logoSvg } = require("../electron/lib/logo.js");
+  const shared = resolve(root, "..", "web", "shared", "logo");
   const onDisk = readFileSync(join(root, "img", "logo.svg"), "utf8").trim();
-  assert.equal(onDisk, logoSvg(), "regenerate site/img/logo.svg from electron/lib/logo.js");
+  assert.equal(onDisk, logoSvg(), "regenerate site/img/logo.svg with packaging/make-icon.js --all");
+  assert.equal(onDisk, readFileSync(join(shared, "logo.svg"), "utf8").trim());
+  assert.deepEqual(readFileSync(join(root, "img", "favicon-16.png")), readFileSync(join(shared, "logo-16.png")));
+  assert.deepEqual(readFileSync(join(root, "img", "favicon-32.png")), readFileSync(join(shared, "logo-32.png")));
 });
