@@ -110,6 +110,64 @@ export function alignRow(eff) {
   return { disabled: false, note: ALIGN_NOTE };
 }
 
+// -- Customize: one group per view, holding that view's own options -------------------------
+// The page builds these groups from this table (settings.mjs buildViewGroups). Every row sends
+// `{ [key]: value }`: a "choice" row one of its option values, a "switch" row true/false.
+// To add an option to a view: add one row here (and its rule to RULES below).
+export const BACKGROUND_OPTIONS = [["black", "Black"], ["art", "Album art"], ["color", "Album colours"]];
+export const FONT_OPTIONS = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"]];
+export const HEADER_OPTIONS = [["song", "Song"], ["clock", "Clock"], ["both", "Both"], ["none", "None"]];
+const background = (key, help = "") => ({ key, type: "choice", label: "Background", help, options: BACKGROUND_OPTIONS });
+export const VIEW_GROUPS = [
+  { view: "album_art", label: "Album", rows: [
+    background("album_background", "Behind the cover"),
+    { key: "motion_artwork", type: "switch", label: "Motion artwork (unofficial)", help: "Animated Apple Music covers, via an unofficial lookup. May stop working" },
+  ] },
+  { view: "bubbles", label: "Bubbles", rows: [
+    background("bubbles_background"),
+    { key: "bubbles_header", type: "choice", label: "Header", help: "Clicking the top of the look switches it too", options: HEADER_OPTIONS },
+    { key: "bubbles_clock_font", type: "choice", font: true, label: "Clock font", help: "System: Segoe UI on Windows, SF Pro on a Mac", options: FONT_OPTIONS },
+    { key: "bubbles_song_font", type: "choice", font: true, label: "Song font", help: "The song title and artist in the header", options: FONT_OPTIONS },
+    { key: "bubbles_place_card", type: "switch", label: "Place card", help: "A small card when a lyric names a place" },
+  ] },
+  { view: "cascade", label: "Cascade", rows: [background("cascade_background")] },
+  { view: "constellation", label: "Constellation", rows: [background("constellation_background")] },
+  { view: "kinetic", label: "Kinetic", rows: [background("kinetic_background")] },
+  { view: "lens", label: "Lens", rows: [background("lens_background")] },
+  { view: "neon", label: "Neon", rows: [background("neon_background")] },
+  { view: "ribbon", label: "Ribbon", rows: [background("ribbon_background")] },
+];
+
+// One line under a view group's name: its current choices, e.g. "Album art background · Clock header".
+export function groupSummary(group, eff) {
+  const parts = [];
+  for (const row of group.rows) {
+    const v = (eff || {})[row.key];
+    if (row.type === "switch") {
+      if (v === true) parts.push(row.label.replace(/ \(.*\)$/, "") + " on");
+    } else if (row.key.endsWith("_background")) {
+      const o = row.options.find(([value]) => value === v);
+      if (o) parts.push(`${o[1]} background`);
+    } else if (row.key === "bubbles_header") {
+      const o = row.options.find(([value]) => value === v);
+      if (o) parts.push(v === "none" ? "No header" : `${o[1]} header`);
+    }
+  }
+  return parts.join(" · ");
+}
+
+// The screen numbers (1-based, as in the diagram and tray) showing `view` right now.
+export function screensShowing(view, monitors, eff) {
+  const e = eff || {};
+  if (e.all_monitors_enabled === false) return [];
+  const out = [];
+  sortMonitors(monitors || []).forEach((m, i) => {
+    const v = e[`monitors.${m.id}.view`];
+    if (v === view && monitorOn(e[`monitors.${m.id}.enabled`], v)) out.push(i + 1);
+  });
+  return out;
+}
+
 // One rule per top-level `set_settings` key (same rules as the backend:
 // the offset is clamped, anything else out of range is rejected).
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
