@@ -502,7 +502,7 @@ function renderViewGroups(eff, live) {
     tag.textContent = on.length ? `On screen ${on.join(" and ")}` : "";
     tag.hidden = !on.length;
     for (const row of g.rows) {
-      if (row.type === "switch") setChecked($(row.key), eff[row.key] === true, !live);
+      if (row.type === "switch") setChecked($(row.key), eff[row.key] == null ? DEFAULTS[row.key] === true : eff[row.key] === true, !live);
       else {
         for (const r of document.querySelectorAll(`input[name="${row.key}"]`)) {
           r.checked = r.value === eff[row.key];
