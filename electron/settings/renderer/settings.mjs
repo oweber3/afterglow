@@ -568,6 +568,13 @@ function renderAppearance(eff, live) {
   }
   $("lyrics-align").classList.toggle("disabled", ar.disabled);
   $("lyrics-align-note").textContent = ar.note;
+
+  for (const name of ["hide", "position", "size"]) {
+    for (const r of document.querySelectorAll(`input[name="controlbar-${name}"]`)) {
+      r.checked = r.value === eff[`controlbar_${name}`];
+      r.disabled = !live;
+    }
+  }
 }
 
 function renderGlow(eff, live) {
@@ -1230,6 +1237,12 @@ $("lyrics-font-select").addEventListener("change", (e) => send({ lyrics_font: e.
 $("lyrics-align").addEventListener("change", (e) => {
   if (e.target.name === "lyrics-align") send({ lyrics_align: e.target.value });
 });
+
+for (const name of ["hide", "position", "size"]) {
+  $(`controlbar-${name}`).addEventListener("change", (e) => {
+    if (e.target.name === `controlbar-${name}`) send({ [`controlbar_${name}`]: e.target.value });
+  });
+}
 
 const scale = $("text-scale");
 const scaleValue = () => Math.round(Number(scale.value) * 100) / 100;

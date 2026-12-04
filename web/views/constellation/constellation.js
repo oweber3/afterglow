@@ -28,7 +28,7 @@ const ctx = canvas.getContext("2d");
 const ag = createClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("constellation"); // web/shared/data/viewoptions.json
-mountQuickPanel(ag, { title: "Constellation", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
+mountQuickPanel(ag, { title: "Constellation", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: [".cs-plate"] }) });
 
 let W = 1, H = 1, VMIN = 1, dpr = 1;
 function resize() {

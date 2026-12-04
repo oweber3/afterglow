@@ -167,6 +167,9 @@ export const DEFAULTS = Object.freeze({
   lyrics_font: "view", // each lyric view's own font
   lyrics_align: "view", // each lyric view's own layout
   accent_color: "album", // "album" follows the album; or a fixed "#rrggbb"
+  controlbar_hide: "normal", // the hover player bar: how long it stays
+  controlbar_position: "bottom",
+  controlbar_size: "normal",
   ...LIGHTS_DEFAULTS,
   // each lyric view's own look options (album_layout, lens_tilt, ...): viewoptions.mjs
   ...Object.fromEntries(Object.entries(VIEW_OPTION_SPECS).map(([key, spec]) => [key, spec.default])),
@@ -217,6 +220,10 @@ export const FONT_STYLES = ["system", "rounded", "clean", "thin", "serif", "cond
 // The lyric font of every lyric view ("view" = each view's own) and the line alignment.
 export const LYRICS_FONTS = ["view", ...FONT_STYLES];
 export const LYRICS_ALIGNS = ["view", "left", "center"];
+// The hover player bar (web/shared/controlbar.js): how long it stays after the mouse stops, where it sits, its size.
+export const CONTROLBAR_HIDES = ["fast", "normal", "slow", "never"];
+export const CONTROLBAR_POSITIONS = ["bottom", "top"];
+export const CONTROLBAR_SIZES = ["normal", "compact"];
 // The lyric views that ignore lyrics_align (their layout is their design).
 export const ALIGN_FIXED_VIEWS = ["kinetic", "constellation", "lens", "glass", "album_art"];
 
@@ -392,6 +399,9 @@ const RULES = {
   ...Object.fromEntries(BACKGROUND_VIEWS.map((view) => [`${view}_background`, (v) => (backgroundsFor(view).includes(v) ? { ok: true, value: v } : BAD)])),
   lyrics_font: (v) => (LYRICS_FONTS.includes(v) ? { ok: true, value: v } : BAD),
   lyrics_align: (v) => (LYRICS_ALIGNS.includes(v) ? { ok: true, value: v } : BAD),
+  controlbar_hide: (v) => (CONTROLBAR_HIDES.includes(v) ? { ok: true, value: v } : BAD),
+  controlbar_position: (v) => (CONTROLBAR_POSITIONS.includes(v) ? { ok: true, value: v } : BAD),
+  controlbar_size: (v) => (CONTROLBAR_SIZES.includes(v) ? { ok: true, value: v } : BAD),
   lyrics_text_scale: (v) => (isNum(v) && v >= TEXT_SCALE.min && v <= TEXT_SCALE.max ? { ok: true, value: v } : BAD),
   accent_color: (v) => (v === ACCENT_ALBUM || isHexColor(v) ? { ok: true, value: v } : BAD),
   // Lights (lights.mjs): same rules as the backend

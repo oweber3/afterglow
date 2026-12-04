@@ -37,6 +37,11 @@ test('viewUrl builds the HTTP view URL and refuses off and unsafe names', () => 
   assert.equal(viewUrl('http://127.0.0.1:8805', 'off'), null);
   assert.equal(viewUrl('http://127.0.0.1:8805', '../../etc'), null);
   assert.equal(viewUrl('http://127.0.0.1:8805', undefined), null);
+  // the monitor goes in the address, so the view's player bar knows which monitor it switches
+  assert.equal(viewUrl('http://127.0.0.1:8805', 'neon', 'AUS2489-401af5'), 'http://127.0.0.1:8805/views/neon/?monitor=AUS2489-401af5');
+  assert.equal(viewUrl('http://127.0.0.1:8805/', 'album_art', 'a b&c'), 'http://127.0.0.1:8805/views/album/?monitor=a%20b%26c');
+  assert.equal(viewUrl('http://127.0.0.1:8805', 'neon', ''), 'http://127.0.0.1:8805/views/neon/');
+  assert.equal(viewUrl('http://127.0.0.1:8805', 'off', 'X'), null);
   assert.equal(isSafeViewName('Kinetic'), false);
 });
 
