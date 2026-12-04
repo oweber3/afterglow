@@ -97,7 +97,7 @@ export function panelPlacement({ anchor, panel, viewport, row = null, avoid = []
   const vw = viewport.width, vh = viewport.height;
   const centreLeft = (cx) => Math.round(Math.min(Math.max(margin, vw - w - margin), Math.max(margin, cx - w / 2)));
   const cx = (anchor.left + anchor.right) / 2;
-  const fits = (left, top) => left >= margin - 0.5 && left + w <= vw - margin + 0.5 && top >= margin
+  const fits = (left, top) => left >= margin - 0.5 && left + w <= vw - margin + 0.5 && top >= margin && top + h <= vh - margin + 0.5
     && !avoid.some((a) => overlaps({ left, top, right: left + w, bottom: top + h }, a));
   const at = (left, bottomEdge) => ({ left: Math.round(left), bottom: Math.round(vh - bottomEdge), maxHeight: Math.round(bottomEdge - margin) });
 
@@ -115,7 +115,7 @@ export function panelPlacement({ anchor, panel, viewport, row = null, avoid = []
     if (fits(centreLeft(cx), top - h)) return at(centreLeft(cx), top);
   }
   const p = at(centreLeft(cx), above);
-  p.maxHeight = Math.max(120, p.maxHeight);
+  p.maxHeight = Math.max(0, p.maxHeight); // never taller than the room there is
   return p;
 }
 
@@ -278,11 +278,21 @@ export function mountQuickPanel(ag, options = {}) {
         let dragging = false;
         let lastInput = 0; // the slider is busy while dragged and just after a change, so echoes don't pull it back
         const busy = () => dragging || rangeTimer !== null || Date.now() - lastInput < 600;
-        input.addEventListener("pointerdown", () => { dragging = true; });
-        for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) input.addEventListener(t, () => { dragging = false; });
+        const DRAG_END = ["pointerup", "pointercancel", "blur"];
+        const endDrag = () => {
+          dragging = false;
+          for (const t of DRAG_END) win.removeEventListener(t, endDrag, true);
+        };
+        input.addEventListener("pointerdown", () => {
+          dragging = true;
+          // a release anywhere ends the drag, even outside the slider with no change event
+          for (const t of DRAG_END) win.addEventListener(t, endDrag, true);
+        });
+        input.addEventListener("lostpointercapture", endDrag);
+        const showValue = (v) => { const s = formatScale(v); out.textContent = s; input.setAttribute("aria-valuetext", s); };
         input.addEventListener("input", () => {
           lastInput = Date.now();
-          out.textContent = formatScale(Number(input.value));
+          showValue(Number(input.value));
           rangePending = () => send(option, input.value);
           if (rangeTimer === null) {
             rangePending();
@@ -297,7 +307,7 @@ export function mountQuickPanel(ag, options = {}) {
         row.append(input, out);
         wrap.append(label, row);
         section.append(wrap);
-        controls.push({ option, sync: (v) => { if (busy()) return; input.value = String(v); out.textContent = formatScale(v); } });
+        controls.push({ option, sync: (v) => { if (busy()) return; input.value = String(v); showValue(v); } });
         wrap.style.marginBottom = ".85em";
       } else if (option.display === "select") {
         const row = el("div", "ag-qp-row");
@@ -443,7 +453,8 @@ export function mountQuickPanel(ag, options = {}) {
   const onKey = (e) => {
     if (e.key === "Escape" && openNow) {
       lastInputKeyboard = true;
-      try { if (e.target.matches && e.target.matches("select:open")) return; } catch { /* :open unsupported */ }
+      // an open dropdown takes this Esc itself (focus is then on one of its options)
+      try { if (panel.querySelector("select:open")) return; } catch { /* :open unsupported */ }
       e.preventDefault();
       e.stopPropagation();
       close(true);
@@ -468,6 +479,8 @@ export function mountQuickPanel(ag, options = {}) {
     win.requestAnimationFrame(() => { if (openNow) panel.classList.add("open"); });
     openNow = true;
     setExpanded(true);
+    panel.dataset.afterglowEsc = "open"; // electron/viewpreload.js: Esc closes this, not full screen
+    holdAwake(true);
     pointerInside = false;
     panel.focus({ preventScroll: true });
     win.addEventListener("pointerdown", onOutside, true);
@@ -481,6 +494,8 @@ export function mountQuickPanel(ag, options = {}) {
     if (!openNow) return;
     openNow = false;
     setExpanded(false);
+    delete panel.dataset.afterglowEsc;
+    holdAwake(false); // wakes the bar (and the cursor) before focus goes back to the gear
     panel.classList.remove("open");
     const wasFocused = panel.contains(doc.activeElement);
     closeTimer = win.setTimeout(() => { closeTimer = null; if (!openNow) panel.hidden = true; }, panel.classList.contains("reduced") ? 0 : 220);
@@ -493,6 +508,11 @@ export function mountQuickPanel(ag, options = {}) {
       if (restoreFocus && anchorEl && lastInputKeyboard) anchorEl.focus({ preventScroll: true });
       else doc.activeElement.blur();
     }
+  }
+
+  // While open, the screen stays awake (cursor.js): the bar stays shown, the cursor visible.
+  function holdAwake(hold) {
+    try { win.dispatchEvent(new win.CustomEvent("afterglow:hold-awake", { detail: { hold } })); } catch { /* ignore */ }
   }
 
   const toggle = (from) => (openNow ? close(true) : open(from));
@@ -524,7 +544,8 @@ export function mountQuickPanel(ag, options = {}) {
       close(false);
       for (const u of unsubs) { try { u(); } catch { /* ignore */ } }
       if (options.anchor) options.anchor.removeEventListener("click", onAnchorClick);
-      if (rangeTimer !== null) win.clearTimeout(rangeTimer);
+      if (rangeTimer !== null) { win.clearTimeout(rangeTimer); rangeTimer = null; }
+      if (closeTimer !== null) { win.clearTimeout(closeTimer); closeTimer = null; }
       panel.remove();
     },
   };
