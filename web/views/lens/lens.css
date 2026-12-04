@@ -162,10 +162,10 @@ body { margin: 0; }
   overflow-wrap: break-word;
   transform-origin: 0 50%;
   transition: opacity 560ms ease, scale 620ms var(--ease-roll);
-  will-change: opacity, scale;
+  will-change: opacity; /* not scale: the current line is drawn sharp at full size */
 }
 
-.line[dir="rtl"] { transform-origin: 100% 50%; }
+.line:dir(rtl) { transform-origin: 100% 50%; }
 
 .w {
   position: relative;
@@ -178,12 +178,13 @@ body { margin: 0; }
 /* Lit: the words of the line being sung that have started, and every word of a sung line
    (they keep that look while they roll up and away). Waiting lines are never lit. */
 .line.now .w.lit,
-.line.sung .w { color: var(--hl); }
+.line.sung .w.lit { color: var(--hl); }
 
 .line.next .w { color: var(--ag-white-40); }
 
 /* The word being sung sits on the box, in dark type. */
-.line.now .w.on { color: var(--ag-on-white); }
+.line.now .w.on,
+.line.sung .w.on { color: var(--ag-on-white); }
 
 .box {
   position: absolute;
