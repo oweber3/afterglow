@@ -8,6 +8,7 @@
     "soak": "node run.mjs soak",
     "app": "node run.mjs app",
     "backend": "node run.mjs backend",
+    "multi": "node run.mjs multi",
     "setup": "playwright install chromium"
   },
   "devDependencies": {
