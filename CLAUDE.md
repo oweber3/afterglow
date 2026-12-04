@@ -1,4 +1,5 @@
 # Afterglow: rules for every session
+- UI work follows docs/design.md and uses the shared tokens in web/shared/tokens.css; never hard-code a colour, radius or font that a token covers.
 - Message format v1 in README.md is the contract. Fields and message types may be added, never renamed or removed.
 - You own ONLY the files named in your task. Never create or edit anything else. If you need a change elsewhere, write it up under "Requested changes" in your final message.
 - Step 1 (the backend core) has passed. Its files (afterglow/, tests/test_core.py, tools/, run.ps1, web/test/, README.md) are ordinary project files now: editable by whichever task is given them, off limits to every other task.

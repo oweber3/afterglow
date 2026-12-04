@@ -101,7 +101,7 @@ function render() {
 
   // the album's colour (Afterglow's amber with no song)
   const { accent, onAccent } = uiAccent(showTrack ? track : null);
-  document.documentElement.style.setProperty("--accent", accent);
+  document.documentElement.style.setProperty("--ag-home-accent", accent);
   document.documentElement.style.setProperty("--on-accent", onAccent);
 
   // now playing: the song big; with no song, the state big

@@ -58,7 +58,7 @@ function render() {
   const art = showTrack ? artUrl(track, app.httpOrigin) : null;
 
   const { accent, onAccent } = uiAccent(showTrack ? track : null);
-  document.documentElement.style.setProperty("--accent", accent);
+  document.documentElement.style.setProperty("--ag-home-accent", accent);
   document.documentElement.style.setProperty("--on-accent", onAccent);
 
   $("title").textContent = showTrack ? title : v.title;
