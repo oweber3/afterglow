@@ -258,7 +258,7 @@
   <section class="page plain" data-page="lights" aria-labelledby="tab-lights" id="page-lights" role="tabpanel" hidden>
     <div class="content">
       <h2 id="h-lights">Lights</h2>
-      <p class="sub">Make your Philips Hue lights follow the music's colours. Everything stays on your home network.</p>
+      <p class="sub">Make your Philips Hue and Govee lights follow the music's colours. Everything stays on your home network.</p>
 
       <p class="callout" id="lights-note" role="status" hidden></p>
       <p class="callout warn" id="lights-error" role="alert" hidden></p>
@@ -307,7 +307,24 @@
         <h3 class="group-title" id="h-lights-targets">Lights to use</h3>
         <p class="hint tgt-hint" id="lights-targets-hint"></p>
         <div id="lights-targets"></div>
+      </div>
 
+      <!-- Govee lights, over Govee's local LAN API -->
+      <div id="lights-govee" hidden>
+        <h3 class="group-title" id="h-lights-govee">Govee</h3>
+        <p class="callout warn" id="lights-govee-error" role="alert" hidden></p>
+        <div class="group" role="group" aria-labelledby="h-lights-govee">
+          <div class="setting">
+            <div class="text">Find your Govee lights<small id="lights-govee-note">Looks for them on your home network</small></div>
+            <span class="control end"><button type="button" class="btn" id="lights-govee-scan">Scan</button></span>
+          </div>
+          <div id="lights-govee-devices"></div>
+        </div>
+        <p class="hint tgt-hint govee-hint" id="lights-govee-hint" hidden></p>
+      </div>
+
+      <!-- the options, once there is a Hue Bridge or a Govee light -->
+      <div id="lights-sync" hidden>
         <h3 class="group-title" id="h-lights-sync">Sync</h3>
         <div class="group" id="lights-options" role="group" aria-labelledby="h-lights-sync">
           <label class="setting">
@@ -333,7 +350,7 @@
             <div class="control slider"><input type="range" id="lights-brightness" min="0.1" max="1" step="0.05"><output id="lights-brightness-value" for="lights-brightness"></output></div>
           </div>
           <fieldset class="setting" id="lights-speed">
-            <legend class="text">Fade speed<small>How fast the colours change</small></legend>
+            <legend class="text">Fade speed<small>How fast Hue lights change colour</small></legend>
             <div class="control chips">
               <label><input type="radio" name="lights-speed" value="slow"><span>Slow</span></label>
               <label><input type="radio" name="lights-speed" value="medium"><span>Medium</span></label>

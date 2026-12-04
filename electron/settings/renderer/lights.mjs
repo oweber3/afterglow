@@ -1,5 +1,5 @@
 // Settings > Lights: the page's pure logic (no DOM). The backend's `lights` message
-// (README.md, "Message format v1") says what the Hue connection is doing; this turns it into
+// (README.md, "Message format v1") says what the Hue connection and the Govee lights are doing; this turns it into
 // what the page shows: which screen, the plain words for each state and error, the pairing
 // countdown, the targets in groups, and the check of a hand-typed bridge address.
 
@@ -30,6 +30,28 @@ const KIND_NAMES = { room: "Room", zone: "Zone", light: "Light" };
 
 const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 
+const GOVEE_ID = /^govee:[0-9A-F]{2}(:[0-9A-F]{2}){5,7}$/;
+
+// The `govee` part of a `lights` message (added; an older backend sends none): { state, error, devices }.
+// `online` is true, false (not answering right now) or null (not checked yet).
+export function normalizeGovee(g) {
+  const src = g && typeof g === "object" ? g : {};
+  const devices = (Array.isArray(src.devices) ? src.devices : [])
+    .filter((d) => d && typeof d === "object" && typeof d.id === "string" && GOVEE_ID.test(d.id))
+    .map((d) => ({
+      id: d.id,
+      name: text(d.name, 80) || "Govee light",
+      sku: text(d.sku, 12),
+      ip: text(d.ip, 40),
+      online: d.online === true ? true : d.online === false ? false : null,
+    }));
+  return {
+    state: src.state === "searching" ? "searching" : "idle",
+    error: typeof src.error === "string" && src.error ? src.error : null,
+    devices,
+  };
+}
+
 // A `lights` message cleaned up: known shape or null. Lists are never missing; unknown states
 // are kept as "not_paired" so the page still offers a way forward.
 export function normalizeLights(msg) {
@@ -55,6 +77,7 @@ export function normalizeLights(msg) {
     bridge,
     targets,
     error: typeof msg.error === "string" && msg.error ? msg.error : null,
+    govee: normalizeGovee(msg.govee),
   };
 }
 
@@ -67,6 +90,29 @@ export const ERROR_TEXT = Object.freeze({
   failed: "Something went wrong talking to the Hue Bridge. Please try again.",
 });
 export const lightsErrorText = (code) => (!code ? "" : Object.hasOwn(ERROR_TEXT, code) ? ERROR_TEXT[code] : ERROR_TEXT.failed);
+
+// -- Govee ----------------------------------------------------------------------------
+
+// Shown whenever no Govee light has been found: the one setting people miss.
+export const GOVEE_LAN_HINT = "Turn on LAN Control for your lamp first: in the Govee Home app, open the lamp, tap the settings icon and switch on LAN Control. Keep the lamp on the same Wi-Fi as this computer.";
+
+export const GOVEE_ERROR_TEXT = Object.freeze({
+  not_found: "No Govee lights turned up. " + GOVEE_LAN_HINT + " Then scan again.",
+  port_busy: "Another app on this computer is using the port Govee lights answer on, so Afterglow can't hear them. Close other Govee or home-automation apps and scan again.",
+  failed: "Something went wrong looking for Govee lights. Please try again.",
+});
+export const goveeErrorText = (code) => (!code ? "" : Object.hasOwn(GOVEE_ERROR_TEXT, code) ? GOVEE_ERROR_TEXT[code] : GOVEE_ERROR_TEXT.failed);
+
+// The small line under a Govee light: "H6076 · 192.168.1.23", or that it isn't answering.
+export function goveeDetail(d) {
+  if (!d) return "";
+  if (d.online === false) return "Not answering right now. Afterglow keeps trying";
+  return [d.sku, d.ip].filter(Boolean).join(" · ");
+}
+
+// The Sync options show once there is something to sync: a paired Hue Bridge or a found Govee light.
+export const showSyncOptions = (screenKind, lights) =>
+  screenKind === "paired" || (screenKind === "setup" && Boolean(lights && lights.govee && lights.govee.devices.length));
 
 // The one line about the connection of a paired bridge: { text, tone } (tone: ok, warn, idle).
 export function bridgeStatus(lights) {
@@ -181,4 +227,5 @@ export const lightsActions = Object.freeze({
   cancel: () => ({ action: "cancel" }),
   forget: () => ({ action: "forget" }),
   identify: (target) => ({ action: "identify", target }),
+  goveeScan: () => ({ action: "govee_scan" }),
 });

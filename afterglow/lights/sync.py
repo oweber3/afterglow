@@ -44,26 +44,39 @@ def selected_lamps(inventory: Inventory, target_ids: list[str]) -> set[str]:
             if rid in inventory.coloured}
 
 
-def fades(inventory: Inventory, playback: Playback, settings: dict[str, Any],
-          selected: set[str]) -> list[Fade]:
+def source_colours(playback: Playback, settings: dict[str, Any]) -> tuple[str, ...]:
+    """The colours lamps take in turn. The first is the main colour."""
     source = settings["lights_source"]
     if source == "album":
-        colours = (playback.accent, *playback.palette[:3])
-    elif source == "fixed":
-        colours = (settings["lights_color"],)
-    else:
-        accent = settings["accent_color"]
-        colours = (playback.accent if accent == "album" else accent,)
+        return (playback.accent, *playback.palette[:3])
+    if source == "fixed":
+        return (settings["lights_color"],)
+    accent = settings["accent_color"]
+    return (playback.accent if accent == "album" else accent,)
 
+
+def base_brightness(playback: Playback, settings: dict[str, Any]) -> float:
+    """Brightness in percent before the per-colour floor."""
     dim = 0.3 if not playback.playing and settings["lights_dim_on_pause"] else 1.0
-    brightness = settings["lights_brightness"] * 100 * dim
+    return settings["lights_brightness"] * 100 * dim
+
+
+def colour_floor(luminance: float, settings: dict[str, Any]) -> float:
+    """Dark album colours are shown dimmer, but never fully dark."""
+    return max(0.25, min(1.0, luminance / 0.06)) if settings["lights_source"] == "album" else 1.0
+
+
+def fades(inventory: Inventory, playback: Playback, settings: dict[str, Any],
+          selected: set[str]) -> list[Fade]:
+    colours = source_colours(playback, settings)
+    brightness = base_brightness(playback, settings)
     duration = FADE_MS[settings["lights_speed"]]
     samples = [srgb_to_xy(colour) for colour in colours]
     bodies = {}
     for i, rid in enumerate(sorted(selected)):
         xy, luminance = samples[i % len(samples)]
         x, y = clamp_gamut(xy, inventory.lamps[rid].gamut)
-        floor = max(0.25, min(1.0, luminance / 0.06)) if source == "album" else 1.0
+        floor = colour_floor(luminance, settings)
         bodies[rid] = {"on": {"on": True}, "color": {"xy": {"x": x, "y": y}},
                        "dimming": {"brightness": round(brightness * floor, 2)},
                        "dynamics": {"duration": duration}}

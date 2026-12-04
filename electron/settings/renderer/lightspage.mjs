@@ -6,7 +6,7 @@ import { ACCENT_SWATCHES } from "./model.mjs";
 import {
   LIGHTS_DEFAULTS, normalizeLights, lightsScreen, lightsErrorText, buttonSecondsLeft, countdownText, BUTTON_SECONDS,
   groupTargets, targetDetail, toggleTarget, targetsHint, parseBridgeAddress, lightsActions, cancelStillApplies,
-  NOT_AVAILABLE_AFTER_MS, LIGHTS_BRIGHTNESS,
+  NOT_AVAILABLE_AFTER_MS, LIGHTS_BRIGHTNESS, goveeErrorText, goveeDetail, showSyncOptions, GOVEE_LAN_HINT,
 } from "./lights.mjs";
 
 const SOURCE_NOTES = {
@@ -30,6 +30,7 @@ export function createLightsPage(ctx) {
   const identifying = new Set();
   let targetsKey = "";
   let bridgesKey = "";
+  let goveeKey = "";
 
   const screen = () => lightsScreen({
     lights,
@@ -113,6 +114,62 @@ export function createLightsPage(ctx) {
     } else stopTick();
     if (setup) renderSetup(s, live);
     if (s.kind === "paired") renderPaired(s, eff, live);
+    const govee = ["setup", "paired"].includes(s.kind);
+    show("lights-govee", govee);
+    if (govee) renderGovee(eff, live);
+    const sync = showSyncOptions(s.kind, lights);
+    show("lights-sync", sync);
+    if (sync) renderSync(eff, live);
+  }
+
+  function renderGovee(eff, live) {
+    const g = lights.govee;
+    const scanning = g.state === "searching";
+    const scan = $("lights-govee-scan");
+    scan.textContent = scanning ? "Scanning…" : g.devices.length || g.error ? "Scan again" : "Scan";
+    scan.disabled = !live || scanning;
+    $("lights-govee-note").textContent = scanning ? "Looking on your home network…" : "Looks for them on your home network";
+    show("lights-govee-error", Boolean(g.error) && !scanning);
+    $("lights-govee-error").textContent = goveeErrorText(g.error);
+    // Until a light turns up, say plainly what to switch on (the error already says it after a scan).
+    show("lights-govee-hint", !g.devices.length && !g.error);
+    $("lights-govee-hint").textContent = GOVEE_LAN_HINT;
+
+    const selected = Array.isArray(eff.lights_targets) ? eff.lights_targets : [];
+    const key = JSON.stringify([g.devices, selected, live]);
+    if (key === goveeKey) return;
+    goveeKey = key;
+    const box = $("lights-govee-devices");
+    const hadFocus = box.contains(document.activeElement) ? document.activeElement.dataset.govee : null;
+    box.replaceChildren(...g.devices.map((d) => {
+      const row = document.createElement("label");
+      row.className = "setting";
+      row.classList.toggle("govee-off", d.online === false);
+      const words = document.createElement("span");
+      words.className = "text";
+      words.textContent = d.name;
+      const small = document.createElement("small");
+      small.textContent = goveeDetail(d);
+      words.append(small);
+      const control = document.createElement("span");
+      control.className = "control end";
+      const follow = document.createElement("span");
+      follow.className = "follow";
+      follow.textContent = "Follow the music";
+      follow.setAttribute("aria-hidden", "true");
+      const sw = document.createElement("input");
+      sw.type = "checkbox";
+      sw.setAttribute("role", "switch");
+      sw.className = "switch";
+      sw.checked = selected.includes(d.id);
+      sw.disabled = !live;
+      sw.dataset.govee = d.id;
+      sw.setAttribute("aria-label", `${d.name}: follow the music`);
+      control.append(follow, sw);
+      row.append(words, control);
+      return row;
+    }));
+    if (hadFocus) box.querySelector(`[data-govee="${CSS.escape(hadFocus)}"]`)?.focus();
   }
 
   function renderSetup(s, live) {
@@ -175,7 +232,9 @@ export function createLightsPage(ctx) {
       targetsKey = key;
       renderTargets(selected, live);
     }
+  }
 
+  function renderSync(eff, live) {
     const on = eff.lights_enabled === true;
     $("lights-enabled").checked = on;
     $("lights-enabled").disabled = !live;
@@ -310,6 +369,12 @@ export function createLightsPage(ctx) {
     identifying.add(id);
     setTimeout(() => { identifying.delete(id); ctx.scheduleRender(); }, 1800);
     ctx.scheduleRender();
+  });
+  $("lights-govee-scan").addEventListener("click", () => act(lightsActions.goveeScan()));
+  $("lights-govee-devices").addEventListener("change", (e) => {
+    const id = e.target.dataset && e.target.dataset.govee;
+    if (!id) return;
+    ctx.send({ lights_targets: toggleTarget(ctx.current().lights_targets, id, e.target.checked) });
   });
   $("lights-enabled").addEventListener("change", (e) => ctx.send({ lights_enabled: e.target.checked }));
   $("lights-source").addEventListener("change", (e) => {

@@ -25,6 +25,7 @@ test('actions: only the contract\'s, with their fields checked', () => {
   assert.deepEqual(actionMessage({ action: 'pair', host: 'hue.local' }), { ...base, action: 'pair', host: 'hue.local' });
   assert.deepEqual(actionMessage({ action: 'identify', target: 'room:abc' }), { ...base, action: 'identify', target: 'room:abc' });
   assert.deepEqual(actionMessage({ action: 'identify', target: 'light:3f2a-91' }), { ...base, action: 'identify', target: 'light:3f2a-91' });
+  assert.deepEqual(actionMessage({ action: 'govee_scan', ip: '8.8.8.8' }), { ...base, action: 'govee_scan' });
   // extra fields never pass through
   assert.deepEqual(actionMessage({ action: 'discover', app_key: 'secret', host: 'x' }), { ...base, action: 'discover' });
   for (const bad of [
