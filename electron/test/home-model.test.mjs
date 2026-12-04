@@ -5,6 +5,9 @@ import {
   connectionView, playerName, screensHint, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
   SETUP_STEPS, setupStep, setupMusicCopy, setupScreensLead, setupViewOptions, setupTips,
   uiAccent, onColour, BRAND_ACCENT, livePosition, formatTime, tileSize,
+  visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs,
+  shouldClearPendingSeek, keyboardSeekMs, isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
+  PENDING_SEEK_MS, PENDING_SEEK_SETTLE_MS, KEYBOARD_SEEK_STEP_MS, KEYBOARD_SEEK_END_MARGIN_MS,
 } from "../home/renderer/model.mjs";
 import { PREVIEW_VIEWS } from "../home/renderer/previews.mjs";
 import { VIEWS } from "../settings/renderer/model.mjs";
@@ -231,4 +234,125 @@ test("screen pictures keep the monitor's shape, within limits", () => {
 
 test("every view the backend accepts has a drawing", () => {
   for (const v of VIEWS) assert.ok(PREVIEW_VIEWS.includes(v), v);
+});
+
+// -- player controls and seeking -----------------------------------------------------------
+
+test("visibleControls follows playback.controls strictly and requires a track", () => {
+  const allOn = { previous: true, play_pause: true, next: true, seek: true };
+  assert.deepEqual(visibleControls(allOn, false), { previous: false, play_pause: false, next: false, seek: false });
+  assert.deepEqual(visibleControls(null, true), { previous: false, play_pause: false, next: false, seek: false });
+  assert.deepEqual(visibleControls(undefined, true), { previous: false, play_pause: false, next: false, seek: false });
+  assert.deepEqual(visibleControls({ play_pause: true, next: false, previous: "yes", seek: 1 }, true), {
+    previous: false, play_pause: true, next: false, seek: false,
+  });
+  assert.deepEqual(visibleControls(allOn, true), allOn);
+});
+
+test("playPauseMeta switches icon and accessible label by playing state", () => {
+  assert.deepEqual(playPauseMeta(false), { icon: "play", label: "Play" });
+  assert.deepEqual(playPauseMeta(true), { icon: "pause", label: "Pause" });
+});
+
+test("seekMsFromFraction and progressFraction clamp within [0, duration]", () => {
+  assert.equal(seekMsFromFraction(0, 200000), 0);
+  assert.equal(seekMsFromFraction(0.5, 200000), 100000);
+  assert.equal(seekMsFromFraction(1, 200000), 200000);
+  assert.equal(seekMsFromFraction(-0.2, 200000), 0);
+  assert.equal(seekMsFromFraction(1.4, 200000), 200000);
+  assert.equal(seekMsFromFraction(0.5, 0), null);
+  assert.equal(seekMsFromFraction(0.5, null), null);
+  assert.equal(seekMsFromFraction(Number.NaN, 200000), null);
+
+  assert.equal(progressFraction(0, 100000), 0);
+  assert.equal(progressFraction(50000, 100000), 0.5);
+  assert.equal(progressFraction(150000, 100000), 1);
+  assert.equal(progressFraction(-500, 100000), 0);
+  assert.equal(progressFraction(50000, 0), 0);
+  assert.equal(progressFraction(50000, null), 0);
+});
+
+test("barPositionMs and shouldClearPendingSeek prevent snapping back during seek", () => {
+  assert.equal(barPositionMs(10000, 100000, 0.75, { ms: 20000, at: 1000, playing: false }, 1100), 75000);
+  assert.equal(barPositionMs(10000, 100000, null, { ms: 40000, at: 1000, playing: true }, 1250), 40250);
+  assert.equal(barPositionMs(10000, 100000, null, { ms: 40000, at: 1000, playing: false }, 1250), 40000);
+  assert.equal(barPositionMs(-500, 100000), 0);
+  assert.equal(barPositionMs(120000, 100000), 100000);
+
+  const pending = { ms: 40000, at: 1000, playing: true };
+  assert.equal(shouldClearPendingSeek(pending, 10000, 1000 + PENDING_SEEK_SETTLE_MS + 50), false, "old position still held");
+  assert.equal(shouldClearPendingSeek(pending, 40100, 1000 + PENDING_SEEK_SETTLE_MS), false, "still within settle window");
+  assert.equal(shouldClearPendingSeek(pending, 40100, 1000 + PENDING_SEEK_SETTLE_MS + 1), true, "player caught up");
+  assert.equal(shouldClearPendingSeek(pending, 10000, 1000 + PENDING_SEEK_MS + 1), true, "timeout expires hold");
+  assert.equal(shouldClearPendingSeek(null, 40000, 2000), false);
+});
+
+test("keyboardSeekMs steps 5 s left/right, supports Home/End, and clamps within track", () => {
+  assert.equal(KEYBOARD_SEEK_STEP_MS, 5000);
+  assert.equal(KEYBOARD_SEEK_END_MARGIN_MS, 1000);
+  assert.equal(isKeyboardSeekKey("ArrowLeft"), true);
+  assert.equal(isKeyboardSeekKey("ArrowRight"), true);
+  assert.equal(isKeyboardSeekKey("Home"), true);
+  assert.equal(isKeyboardSeekKey("End"), true);
+  assert.equal(isKeyboardSeekKey("ArrowUp"), false);
+  assert.equal(keyboardSeekMs(30000, 100000, "ArrowRight"), 35000);
+  assert.equal(keyboardSeekMs(30000, 100000, "ArrowLeft"), 25000);
+  assert.equal(keyboardSeekMs(2000, 100000, "ArrowLeft"), 0);
+  assert.equal(keyboardSeekMs(98000, 100000, "ArrowRight"), 100000);
+  assert.equal(keyboardSeekMs(30000, 100000, "Home"), 0);
+  assert.equal(keyboardSeekMs(30000, 100000, "End"), 99000);
+  assert.equal(keyboardSeekMs(0, 500, "End"), 0, "short tracks clamp End to 0");
+  assert.equal(keyboardSeekMs(30000, 100000, "ArrowUp"), null);
+  assert.equal(keyboardSeekMs(30000, 0, "ArrowRight"), null);
+  assert.equal(keyboardSeekMs(30000, 0, "Home"), null);
+  assert.equal(keyboardSeekMs(30000, null, "End"), null);
+  assert.equal(keyboardSeekMs(30000, null, "ArrowLeft"), null);
+});
+
+test("held pendingSeek stays fixed at scrubbed position and does not auto-clear", () => {
+  const held = { ms: 40000, at: 1000, playing: true, held: true };
+  assert.equal(barPositionMs(10000, 100000, null, held, 2500), 40000);
+  assert.equal(shouldClearPendingSeek(held, 40000, 2500), false);
+  assert.equal(shouldClearPendingSeek(held, 10000, 1000 + PENDING_SEEK_MS + 5000), false);
+});
+
+test("stepKeyboardSeek and finishKeyboardSeek defer repeats until keyup", () => {
+  // Single tap: sends immediately on keydown, nothing extra on keyup.
+  const tap = stepKeyboardSeek(null, {
+    key: "ArrowRight", repeat: false, currentPosMs: 30000, durationMs: 100000, trackId: "t1",
+  });
+  assert.deepEqual(tap, { ms: 35000, send: true, hold: { ms: 35000, trackId: "t1", dirty: false } });
+  assert.equal(finishKeyboardSeek(tap.hold, "t1"), null);
+
+  // Held repeats: only move hold.ms without sending, then finishKeyboardSeek returns final ms.
+  const r1 = stepKeyboardSeek(tap.hold, {
+    key: "ArrowRight", repeat: true, currentPosMs: 35200, durationMs: 100000, trackId: "t1",
+  });
+  assert.deepEqual(r1, { ms: 40000, send: false, hold: { ms: 40000, trackId: "t1", dirty: true } });
+  const r2 = stepKeyboardSeek(r1.hold, {
+    key: "ArrowRight", repeat: true, currentPosMs: 35300, durationMs: 100000, trackId: "t1",
+  });
+  assert.deepEqual(r2, { ms: 45000, send: false, hold: { ms: 45000, trackId: "t1", dirty: true } });
+  assert.equal(finishKeyboardSeek(r2.hold, "t1"), 45000);
+
+  // Track changed mid-hold: finishKeyboardSeek refuses stale track seek.
+  assert.equal(finishKeyboardSeek(r2.hold, "t2"), null);
+
+  // Holding Home/End does not trigger a duplicate seek on keyup when position did not move.
+  const homeTap = stepKeyboardSeek(null, {
+    key: "Home", repeat: false, currentPosMs: 30000, durationMs: 100000, trackId: "t1",
+  });
+  assert.deepEqual(homeTap, { ms: 0, send: true, hold: { ms: 0, trackId: "t1", dirty: false } });
+  const homeRepeat = stepKeyboardSeek(homeTap.hold, {
+    key: "Home", repeat: true, currentPosMs: 0, durationMs: 100000, trackId: "t1",
+  });
+  assert.deepEqual(homeRepeat, { ms: 0, send: false, hold: { ms: 0, trackId: "t1", dirty: false } });
+  assert.equal(finishKeyboardSeek(homeRepeat.hold, "t1"), null);
+
+  // Repeat starting without prior non-repeat keydown still marks dirty and commits on keyup.
+  const coldRepeat = stepKeyboardSeek(null, {
+    key: "ArrowLeft", repeat: true, currentPosMs: 20000, durationMs: 100000, trackId: "t1",
+  });
+  assert.deepEqual(coldRepeat, { ms: 15000, send: false, hold: { ms: 15000, trackId: "t1", dirty: true } });
+  assert.equal(finishKeyboardSeek(coldRepeat.hold, "t1"), 15000);
 });

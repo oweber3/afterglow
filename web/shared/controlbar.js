@@ -22,25 +22,27 @@ const ICONS = {
 const CSS = `
 .ag-cb {
   --ag-cb-accent: #ffffff;
-  --ag-cb-btn: clamp(32px, 3.3vmin, 46px);
-  --ag-cb-big: clamp(38px, 4.1vmin, 56px);
-  --ag-cb-track-w: clamp(130px, 22vmin, 340px);
+  --ag-cb-btn: clamp(30px, 4.4vmin, 66px);
+  --ag-cb-big: clamp(42px, 6.2vmin, 92px);
+  --ag-cb-extra: clamp(28px, 3.7vmin, 54px);
+  --ag-cb-track-w: clamp(130px, 24vmin, 380px);
   position: fixed;
   left: 50%;
   bottom: 4vh;
   z-index: 1000;
   display: flex;
   align-items: center;
-  gap: clamp(8px, 1.1vmin, 16px);
+  gap: clamp(8px, 1.4vmin, 22px);
   max-width: calc(100vw - 4vmin);
   box-sizing: border-box;
-  padding: clamp(6px, 0.75vmin, 10px) clamp(12px, 1.5vmin, 20px);
+  padding: clamp(6px, 0.9vmin, 14px) clamp(14px, 2vmin, 30px);
   border-radius: 9999px;
-  background: rgba(18, 18, 22, 0.74);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 1vmin 3.2vmin rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  /* light glass: faint tint, real blur, thin ring; a soft shadow keeps it readable on bright backgrounds */
+  background: rgba(30, 30, 38, 0.34);
+  backdrop-filter: blur(22px) saturate(1.5) brightness(0.5);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5) brightness(0.5);
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 0.8vmin 3vmin rgba(0, 0, 0, 0.28);
   color: #ffffff;
   font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
   user-select: none;
@@ -85,7 +87,7 @@ const CSS = `
   border: 0;
   border-radius: 50%;
   background: transparent;
-  color: rgba(255, 255, 255, 0.86);
+  color: rgba(255, 255, 255, 0.85);
   cursor: pointer;
   flex: none;
   -webkit-tap-highlight-color: transparent;
@@ -94,11 +96,11 @@ const CSS = `
 .ag-cb-btn svg {
   display: block;
   width: 56%;
-  height: 56%;
+  height: 60%;
   pointer-events: none;
 }
 .ag-cb-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.17);
   color: #ffffff;
 }
 .ag-cb-btn:active { transform: scale(0.92); }
@@ -110,21 +112,21 @@ const CSS = `
 .ag-cb-btn.ag-cb-play {
   width: var(--ag-cb-big);
   height: var(--ag-cb-big);
-  margin: 0 clamp(2px, 0.25vmin, 4px);
+  margin: 0 clamp(2px, 0.5vmin, 8px);
   background: #ffffff;
   color: #0c0c10;
   box-shadow:
-    0 0 2.2vmin color-mix(in srgb, var(--ag-cb-accent) 45%, transparent),
-    0 2px 8px rgba(0, 0, 0, 0.35);
+    0 0 2.4vmin color-mix(in srgb, var(--ag-cb-accent) 60%, transparent),
+    0 0.2vmin 0.8vmin rgba(0, 0, 0, 0.4);
 }
-.ag-cb-btn.ag-cb-play svg { width: 48%; height: 48%; }
+.ag-cb-btn.ag-cb-play svg { width: 46%; height: 46%; }
 .ag-cb-btn.ag-cb-play:hover {
   background: #ffffff;
   color: #000000;
   transform: scale(1.05);
   box-shadow:
-    0 0 2.8vmin color-mix(in srgb, var(--ag-cb-accent) 68%, transparent),
-    0 3px 10px rgba(0, 0, 0, 0.45);
+    0 0 3.4vmin color-mix(in srgb, var(--ag-cb-accent) 80%, transparent),
+    0 0.2vmin 0.8vmin rgba(0, 0, 0, 0.4);
 }
 .ag-cb-btn.ag-cb-play:active {
   background: #e6e6ea;
@@ -132,10 +134,13 @@ const CSS = `
 }
 .ag-cb-btn.ag-cb-play:focus-visible { outline-color: #ffffff; }
 .ag-cb-btn.ag-cb-extra {
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  width: var(--ag-cb-extra);
+  height: var(--ag-cb-extra);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
-.ag-cb-btn.ag-cb-extra:hover { background: rgba(255, 255, 255, 0.2); }
+.ag-cb-btn.ag-cb-extra svg { width: 56%; height: 56%; }
+.ag-cb-btn.ag-cb-extra:hover { background: rgba(255, 255, 255, 0.17); }
 .ag-cb.ag-cb-reduced .ag-cb-btn,
 .ag-cb.ag-cb-reduced .ag-cb-btn:hover,
 .ag-cb.ag-cb-reduced .ag-cb-btn:active { transform: none; }
@@ -158,7 +163,8 @@ const CSS = `
   font-weight: 500;
   line-height: 1;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   font-variant-numeric: tabular-nums;
 }
 .ag-cb-elapsed { text-align: right; }
@@ -181,7 +187,7 @@ const CSS = `
   width: 100%;
   height: clamp(4px, 0.48vmin, 6px);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.2);
   overflow: hidden;
   transition: transform 160ms ease;
 }
@@ -203,7 +209,7 @@ const CSS = `
   width: 100%;
   height: 100%;
   border-radius: inherit;
-  background: var(--ag-cb-accent);
+  background: #ffffff;
   transform-origin: 0 50%;
   transform: scaleX(0);
   will-change: transform;
@@ -218,8 +224,8 @@ const CSS = `
   border-radius: 50%;
   background: #ffffff;
   box-shadow:
-    0 0 8px color-mix(in srgb, var(--ag-cb-accent) 70%, transparent),
-    0 1px 4px rgba(0, 0, 0, 0.5);
+    0 0 1.2vmin color-mix(in srgb, var(--ag-cb-accent) 80%, transparent),
+    0 1px 4px rgba(0, 0, 0, 0.4);
   opacity: 0;
   pointer-events: none;
   will-change: transform, opacity;
@@ -230,7 +236,7 @@ const CSS = `
 .ag-cb-sep {
   width: 1px;
   height: clamp(18px, 2.2vmin, 26px);
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.18);
   flex: none;
 }
 .ag-cb-extras {

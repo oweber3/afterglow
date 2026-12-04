@@ -609,7 +609,7 @@ test('designated requirement: a certificate-signed copy demands the same certifi
 });
 
 // A fake Mac: GitHub (fetch), the macOS tools (run) and the detached script (spawn).
-function fakeMac({ latest = '1.4.0', zip = Buffer.from('pretend this is a zipped Afterglow.app'), manifest, ownReq = 'designated => cdhash H"aa"', newVersion, newId = 'com.afterglow.desktop', codesignOk = true, requirementOk = true, arch = 'arm64' } = {}) {
+function fakeMac({ latest = '1.4.0', zip = Buffer.from('pretend this is a zipped Afterglow.app'), manifest, ownReq = 'designated => cdhash H"aa"', newVersion, newId = 'com.afterglow.desktop', codesignOk = true, requirementOk = true, arch = 'arm64', published, now } = {}) {
   const workDir = tmp('mac-update');
   const m = {
     workDir, asked: [], ran: [], spawned: [], quits: 0, opened: [],
@@ -619,7 +619,7 @@ function fakeMac({ latest = '1.4.0', zip = Buffer.from('pretend this is a zipped
   m.fetchFn = async (url, opts) => {
     m.asked.push(url);
     assert.ok(opts.signal instanceof AbortSignal, `${url} has a time limit`);
-    if (url === LATEST_API_URL) return Response.json({ tag_name: `v${latest}`, html_url: `https://github.com/oweber3/afterglow/releases/tag/v${latest}` });
+    if (url === LATEST_API_URL) return Response.json({ tag_name: `v${latest}`, html_url: `https://github.com/oweber3/afterglow/releases/tag/v${latest}`, ...(published ? { published_at: published } : {}) });
     if (url === releaseAssetUrl(latest, MAC_MANIFEST)) return m.manifest === null ? new Response('Not Found', { status: 404 }) : Response.json(m.manifest);
     if (url === releaseAssetUrl(latest, 'Afterglow-Mac.zip')) return new Response(m.zip);
     return new Response('Not Found', { status: 404 });
@@ -645,7 +645,7 @@ function fakeMac({ latest = '1.4.0', zip = Buffer.from('pretend this is a zipped
   };
   m.engine = macUpdateEngine({
     fetchFn: m.fetchFn, currentVersion: '1.3.0', openUrl: (u) => m.opened.push(u), arch, bundle: '/Applications/Afterglow.app',
-    workDir, run: m.run, spawn: (cmd, args) => m.spawned.push([cmd, ...args]), quit: () => { m.quits += 1; }, pid: 4242,
+    workDir, run: m.run, spawn: (cmd, args) => m.spawned.push([cmd, ...args]), quit: () => { m.quits += 1; }, pid: 4242, ...(now ? { now } : {}),
     shPath: (p) => p.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replace(/\\/g, '/'),
   });
   m.done = () => fs.rmSync(workDir, { recursive: true, force: true });
@@ -738,9 +738,23 @@ test('Mac engine: the unpacked app must be Afterglow, this version, intact, and 
 
 test('Mac engine: releases it can\'t install by itself offer the download page', async () => {
   let m = fakeMac({ manifest: null });
-  try { assert.equal((await m.engine.check()).manual, 'noFiles', 'a release from before this updater'); } finally { m.done(); }
+  try {
+    await assert.rejects(m.engine.check(), /latest-mac\.json is not in release 1\.4\.0/, 'being replaced by attach-intel: a quiet retry, not the download page');
+  } finally { m.done(); }
   m = fakeMac({ arch: 'x64' });
-  try { assert.equal((await m.engine.check()).manual, 'noFiles', 'no Intel build in this release'); } finally { m.done(); }
+  try { assert.equal((await m.engine.check()).manual, 'noFiles', 'no Intel build in this release (and no publish date)'); } finally { m.done(); }
+  // The Intel build is attached after publishing: an Intel Mac waits for it a few hours, then offers the page.
+  const published = '2026-12-03T10:00:00Z';
+  const at = (h) => () => Date.parse(published) + h * 3600 * 1000;
+  m = fakeMac({ arch: 'x64', published, now: at(1) });
+  try {
+    assert.deepEqual(await m.engine.check(), { available: false, version: '1.4.0', url: 'https://github.com/oweber3/afterglow/releases/tag/v1.4.0' });
+    await assert.rejects(m.engine.download(), /nothing to download/);
+  } finally { m.done(); }
+  m = fakeMac({ arch: 'x64', published, now: at(4) });
+  try { assert.equal((await m.engine.check()).manual, 'noFiles', 'the Intel build failed'); } finally { m.done(); }
+  m = fakeMac({ published, now: at(1) });
+  try { assert.equal((await m.engine.check()).available, true, 'Apple Silicon never waits'); } finally { m.done(); }
   m = fakeMac({ manifest: { version: '1.4.0', files: [{ arch: 'arm64', name: 'x.zip', size: 1, sha512: SHA }] } });
   try { assert.equal((await m.engine.check()).manual, 'noFiles', 'an unusable manifest'); } finally { m.done(); }
   m = fakeMac();

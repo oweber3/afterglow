@@ -39,6 +39,10 @@ const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 const MAC_MANIFEST = 'latest-mac.json';
 const MAC_ZIPS = Object.freeze({ arm64: 'Afterglow-Mac.zip', x64: 'Afterglow-Mac-Intel.zip' });
 const MAX_UPDATE_BYTES = 2 * 1024 * 1024 * 1024;
+// The Intel build is added to a release after it is published (release.yml
+// attach-intel). Until this long after publishing, an Intel Mac that finds no
+// Intel zip in latest-mac.json waits for it; after that it offers the download page.
+const INTEL_GRACE_MS = 3 * 60 * 60 * 1000;
 
 // Why a Mac copy offers the download page instead of installing (state.manual).
 const MAC_REASONS = Object.freeze({
@@ -85,7 +89,10 @@ function parseLatestRelease(json) {
   const v = parseVersion(json.tag_name);
   if (!v) return null;
   const url = typeof json.html_url === 'string' && json.html_url.startsWith('https://github.com/') ? json.html_url : RELEASES_URL;
-  return { version: String(json.tag_name).replace(/^v/, ''), url };
+  const out = { version: String(json.tag_name).replace(/^v/, ''), url };
+  const published = Date.parse(json.published_at);
+  if (Number.isFinite(published)) out.published = published; // ms; the Mac engine uses it
+  return out;
 }
 
 // Engine for the Mac: asks GitHub for the latest release. fetchFn: Electron's
@@ -100,7 +107,9 @@ function releasePageEngine({ fetchFn, currentVersion, openUrl }) {
       if (!res.ok) throw new Error(`GitHub answered ${res.status}${res.status === 403 || res.status === 429 ? ' (rate limited)' : ''}`);
       const latest = parseLatestRelease(await res.json());
       if (!latest) throw new Error('no usable release on GitHub');
-      return { available: isNewer(latest.version, currentVersion), version: latest.version, url: latest.url };
+      const out = { available: isNewer(latest.version, currentVersion), version: latest.version, url: latest.url };
+      if (latest.published !== undefined) out.published = latest.published;
+      return out;
     },
     openPage(url) {
       return openUrl(url || RELEASES_URL);
@@ -298,7 +307,7 @@ function manualError(code, message) {
 //   go (~/Library/Caches/...). run(cmd, args): execRun. spawn(cmd, args):
 //   spawnDetached. quit(): app.quit. pid: this process. shPath: how the script
 //   names a path (the tests' Windows runs pass Git's /c/... form).
-function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workDir, run = execRun, spawn = spawnDetached, quit, pid = process.pid, shPath = (p) => p, log = () => {} }) {
+function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workDir, run = execRun, spawn = spawnDetached, quit, pid = process.pid, shPath = (p) => p, now = Date.now, log = () => {} }) {
   const releases = releasePageEngine({ fetchFn, currentVersion, openUrl });
   const headers = { Accept: 'application/octet-stream', 'User-Agent': 'Afterglow-updater' };
   let pending = null; // { version, file } found by the last check
@@ -378,7 +387,7 @@ function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workD
     },
 
     async check() {
-      const r = await releases.check();
+      const { published, ...r } = await releases.check();
       if (!r.available) {
         pending = null;
         return r;
@@ -386,7 +395,9 @@ function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workD
       const failed = readFailed();
       if (failed && failed.version === r.version) return { ...r, manual: ['blocked', 'signature', 'noFiles'].includes(failed.code) ? failed.code : 'failed' };
       const res = await fetchFn(releaseAssetUrl(r.version, MAC_MANIFEST), { headers, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
-      if (res.status === 404) return { ...r, manual: 'noFiles' }; // a release from before this updater
+      // Every release has one (it is published with the release); missing means
+      // it is being replaced this moment (attach-intel): a quiet retry later.
+      if (res.status === 404) throw new Error(`${MAC_MANIFEST} is not in release ${r.version} (yet)`);
       if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${MAC_MANIFEST}`);
       const m = parseMacManifest(await res.json(), r.version);
       if (!m) {
@@ -394,7 +405,16 @@ function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workD
         return { ...r, manual: 'noFiles' };
       }
       const file = m.files.find((f) => f.arch === arch);
-      if (!file) return { ...r, manual: 'noFiles' }; // e.g. the Intel build failed for this release
+      if (!file) {
+        // The Intel build is added after publishing (or failed): wait a while
+        // for it, then offer the download page.
+        if (arch === 'x64' && Number.isFinite(published) && now() - published < INTEL_GRACE_MS) {
+          log(`updates: version ${r.version} has no Intel update yet; checking again later`);
+          pending = null;
+          return { available: false, version: r.version, url: r.url };
+        }
+        return { ...r, manual: 'noFiles' };
+      }
       pending = { version: r.version, file };
       return r;
     },
@@ -758,7 +778,7 @@ function updateText(state) {
 
 module.exports = {
   REPO, RELEASES_URL, LATEST_API_URL, FIRST_CHECK_MS, CHECK_EVERY_MS, CHECK_TIMEOUT_MS,
-  MAC_MANIFEST, MAC_ZIPS, MAC_REASONS, MAX_UPDATE_BYTES, MAC_TOOLS,
+  MAC_MANIFEST, MAC_ZIPS, MAC_REASONS, MAX_UPDATE_BYTES, MAC_TOOLS, INTEL_GRACE_MS,
   updateMode, parseVersion, isNewer, parseLatestRelease, releasePageEngine, electronUpdaterEngine,
   releaseAssetUrl, parseMacManifest, macBundlePath, macInstallBlocker, shQuote, macSwapScript,
   parseDesignatedRequirement, isStableRequirement, macUpdateEngine, execRun, spawnDetached,
