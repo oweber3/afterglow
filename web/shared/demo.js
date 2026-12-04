@@ -17,6 +17,7 @@ import { AfterglowClient } from "./client.js";
 import { DEMO_TRACK, DEMO_DURATION_MS, demoLyrics } from "./demosong.js";
 
 export const DEMO_MESSAGE = "afterglow-demo";
+export const START_AT_MS = 900;
 export const BEAT_MS = 535; // about 112 beats a minute
 const AUDIO_MS = 66; // 15 audio frames a second: plenty for a preview
 const MAX_KEYS = 64;
@@ -158,7 +159,8 @@ export class DemoClient extends AfterglowClient {
       v: 1, type: "status", source_app: DEMO_TRACK.source_app, track_title: DEMO_TRACK.title,
       track_artist: DEMO_TRACK.artist, lyrics_status: "synced", lyrics_source: "demo",
     });
-    this._startedAt = this._now();
+    // start just before the first line, so a preview shows words at once (no silent intro)
+    this._startedAt = this._now() - START_AT_MS;
     if (this._holdAt !== null) {
       this._pausedAt = this._holdAt; // a still: no clock, no beat
       this._sendPlayback("");

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { isDemo, createClient, cleanSettings, demoPosition, demoAudio, DemoClient, BEAT_MS, pauseParam } from "../web/shared/demo.js";
+import { isDemo, createClient, cleanSettings, demoPosition, demoAudio, DemoClient, BEAT_MS, pauseParam, START_AT_MS } from "../web/shared/demo.js";
 import { DEMO_LINES, DEMO_DURATION_MS, DEMO_TRACK, demoLyrics, wordTimes } from "../web/shared/demosong.js";
 import { AfterglowClient } from "../web/shared/client.js";
 import { currentLine, wordTimings } from "../web/shared/timing.js";
@@ -92,7 +92,9 @@ test("DemoClient: plays the demo song like the backend would, sends nothing, loo
   assert.equal(c.settings.lyrics_font, "serif");
   assert.equal(c.settings.monitors, undefined);
   assert.equal(c.syncedLines.length, DEMO_LINES.length);
-  now += 15000;
+  assert.equal(c.positionMs(now), START_AT_MS, "starts just before the first line, no silent intro");
+  assert.ok(START_AT_MS < DEMO_LINES[0][0]);
+  now += 15000 - START_AT_MS;
   assert.equal(c.positionMs(now), 15000);
   assert.equal(currentLine(c.syncedLines, c.livePositionMs(now)).index, 3);
   assert.equal(c.setSettings({ glow_enabled: false }), false, "never sent anywhere");
@@ -117,9 +119,9 @@ test("DemoClient: at the end of the song it goes back to the start as a seek", a
   let now = 0;
   const c = new DemoClient({ now: () => now, autoStart: false, listen: false });
   c.start();
-  now = DEMO_DURATION_MS - 20;
+  now = DEMO_DURATION_MS - 20 - START_AT_MS;
   c._scheduleLoop();
-  now = DEMO_DURATION_MS + 60;
+  now = DEMO_DURATION_MS + 60 - START_AT_MS;
   await new Promise((r) => setTimeout(r, 120));
   assert.equal(c.playback.reason, "seek");
   assert.equal(c.playback.position_ms, 0);
