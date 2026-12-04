@@ -122,9 +122,10 @@ SPREAD_MIN_FRACTION = 0.15
 SPREAD_MAX_SPAN_MS = 30_000
 # 2: word sync and source. 3: the AMLL provider joined the chain. 4: completeness
 # filtering. 5: timing agreement. 6: single-file timing checks, copies of
-# one upload count once for completeness. Entries written by older versions are looked
-# up again once (and kept if that lookup fails).
-CACHE_VERSION = 6
+# one upload count once for completeness. 7: clean/explicit preference.
+# Entries written by older versions are looked up again once (and kept if that
+# lookup fails).
+CACHE_VERSION = 7
 
 
 # --------------------------------------------------------------------------
@@ -896,6 +897,28 @@ def _timing_outliers(results: list[LyricsResult]) -> set[int]:
     }
 
 
+# Masked words ("f***", "s**t", "n****", "****") and bracketed bleeps.
+_MASKED_WORD = re.compile(
+    r"[^\W\d_]\*+|\*{3,}|[\(\[]\s*(?:censored|bleep(?:ed)?|beep)\s*[\)\]]", re.IGNORECASE)
+_CLEAN_MARK = re.compile(r"(?<!un)\bclean\b", re.IGNORECASE)
+
+
+def is_censored_text(text: str) -> bool:
+    """True when lyrics text has masked words, as clean-edit transcriptions do."""
+    return bool(_MASKED_WORD.search(text or ""))
+
+
+def _result_text(result: LyricsResult) -> str:
+    if result.status == STATUS_PLAIN:
+        return result.plain or ""
+    return "\n".join(str(line.get("text") or "") for line in result.lines)
+
+
+def wants_clean(wanted: TrackQuery) -> bool:
+    """The playing track is marked as the clean edit (title or album)."""
+    return bool(_CLEAN_MARK.search(wanted.title or "") or _CLEAN_MARK.search(wanted.album or ""))
+
+
 def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult | None, int]:
     """Best record as ``(result, kind)`` among those scoring >= MATCH_THRESHOLD.
 
@@ -921,6 +944,14 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
 
     if not candidates:
         return None, 0
+
+    # Clean and explicit edits get their own lyrics files. Prefer the files
+    # that fit the playing edition; if none does, keep what exists.
+    censored = [is_censored_text(_result_text(c[4])) for c in candidates]
+    want_clean = wants_clean(wanted)
+    fitting = [c for c, cen in zip(candidates, censored) if cen == want_clean]
+    if fitting and len(fitting) < len(candidates):
+        candidates = fitting
 
     synced = [c for c in candidates if c[4].status == STATUS_SYNCED]
     if len(synced) <= 1:
