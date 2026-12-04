@@ -1,7 +1,9 @@
 /* Settings window (home/renderer/look.css first: the same warm near-black, rounded controls and
-   accent as the home window and the tray flyout). The accent here is Afterglow's amber; the
-   "Accent colour" setting colours the lyric looks only. */
+   shapes as the home window and the tray flyout). The accent here is a soft white, so nothing
+   competes with the album colours; the "Accent colour" setting colours the lyric looks only. */
 :root {
+  --accent: #ece6ee;          /* selection, switches, focus */
+  --on-accent: #141015;       /* text on it */
   --side: #110d12;            /* side menu, title bar, status line */
   --group: rgba(255, 255, 255, 0.035);
   --chip: rgba(255, 255, 255, 0.06);
