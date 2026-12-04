@@ -57,6 +57,19 @@ Scrubs (whole-second stale players). A report under BURST_GAP_MS after the
 previous one and far off the estimate (or the third such report in a row) is a drag of the progress bar: the line is
 held as it is until the burst ends, then stepped once to the burst's last
 report, read as fresh (minus SCRUB_RESTART_MS while the audio restarts).
+
+Joins. A mid-track join (whole-second stale player) is read as a timer
+report, one report stale. If the next report, a timer period later, carries
+the same whole second, the join report was an event's (fresh) and the clock
+starts over from it ("seek": it was ~1 s early).
+
+Time. All times are the PC's wall clock in ms. WallClockWatch (used by the
+engine every poll) notices the wall clock jumping against the monotonic clock
+(time sync, a manual change) and the clock is moved onto the new time
+(shift_time), so a jump never moves the shown position. No update for
+SLEEP_GAP_MS or more while playing means the machine slept: the line is held
+where it was, and the next report places it again (within that report's
+reading, nearest the held line). mock/drift.py replays all of this.
 """
 
 from __future__ import annotations
@@ -170,6 +183,15 @@ SCRUB_RUN_AFTER_START_MS = 5000
 SCRUB_RESTART_MS = 200
 # Player ids known to report stale positions.
 STALE_PLAYERS = ("applemusic",)
+# A gap this long between two updates while playing means the machine slept
+# (or hung): the audio may not have moved meanwhile, so the line is held where
+# it was and the next reports place it again (see _after_gap). Shorter gaps
+# (a busy machine) are bridged: the audio kept playing.
+SLEEP_GAP_MS = 30_000
+# The PC's wall clock (time.time(), Date.now(), the players' timestamps) moved
+# this much against the monotonic clock between two polls: a jump (time sync,
+# a manual change), handled by WallClockWatch and PositionClock.shift_time.
+WALL_JUMP_MS = 100
 
 
 @dataclass
@@ -237,6 +259,13 @@ class PositionClock:
         # Slack of the unsure track-start report the line runs from, until a
         # prompt report re-anchors it (0: not provisional).
         self._provisional = 0
+        # A mid-track join read as one report stale: (pos, at) of that report,
+        # until the next report shows whether it was (see _join_was_fresh).
+        self._join: tuple[int, int] | None = None
+        self._updated_at: int | None = None  # `now` of the last update() (for SLEEP_GAP_MS)
+        self._after_sleep = False  # held over a long gap; the next report places the line
+        self._gap_from = 0  # `now` of the last update before that gap
+        self._gap_seek = False  # the next playback message after a long gap is a "seek"
 
     # -- model -------------------------------------------------------------
     def quantum(self, pos_ms: int) -> int:
@@ -432,6 +461,10 @@ class PositionClock:
         self._burst_run = 0
         self.last_reason = ""
         self._provisional = 0
+        self._join = None
+        self._after_sleep = False
+        self._gap_seek = False
+        self._updated_at = now_ms
         if stale_title:
             # The title changed a moment before the position did: this is
             # still the old track's report, and the new track is starting
@@ -456,6 +489,8 @@ class PositionClock:
             self._prev_at = at_ms
             self._prev_gap = None
             self._event = (pos_ms, at_ms)
+            if q and pos_ms and self.stale_reports:
+                self._join = (pos_ms, at_ms)
             if q and pos_ms == 0:
                 self._late_watch = at_ms
             # Too unsure to trust (see UNTRUSTED_SLACK_MS): the middle of
@@ -469,9 +504,28 @@ class PositionClock:
                slack_ms: int | None = None) -> ClockUpdate:
         """Fold in one report. `slack_ms`: how unsure the report's time is
         (see UNTRUSTED_SLACK_MS); None for readers with a real timestamp."""
+        u = self._update(pos_ms, at_ms, playing, now_ms, slack_ms)
+        if self._gap_seek and self.playing:
+            # Views extrapolated right through the gap: whatever the line
+            # does now, they must follow it at once (client.js holds on a
+            # backward move that isn't a "seek").
+            self._gap_seek = False
+            if u.reason in ("", "adjust"):
+                u.changed, u.reason = True, "seek"
+                self.last_reason = "seek"
+        return u
+
+    def _update(self, pos_ms: int, at_ms: int, playing: bool, now_ms: int,
+                slack_ms: int | None = None) -> ClockUpdate:
+        """Fold in one report. `slack_ms`: how unsure the report's time is
+        (see UNTRUSTED_SLACK_MS); None for readers with a real timestamp."""
         sample = (pos_ms, at_ms)
         new_sample = sample != self._last_sample
         self._slack = max(EXACT_SLACK_MS, slack_ms or 0)
+        last, self._updated_at = self._updated_at, now_ms
+        if (last is not None and now_ms - last >= SLEEP_GAP_MS and self.playing
+                and not self._need_start):
+            self._hold_over_gap(last, now_ms)
         if self._need_start:
             if not new_sample:
                 return ClockUpdate(False, "", False, 0, 0, 0, self.rate())
@@ -519,8 +573,22 @@ class PositionClock:
                                int(round(self._raw_position(now_ms))), 0, self.rate())
         if not playing or not self.playing:
             self._provisional = 0  # a pause or resume restarts the line anyway
+            self._join = None
+            self._after_sleep = False
         elif new_sample and not untrusted and self._provisional and self._scrub is None:
             return self._reanchor(pos_ms, at_ms, now_ms)
+        elif new_sample and self._after_sleep and self._scrub is None:
+            if at_ms <= self._gap_from + CADENCE_MS[1]:
+                # Made before the gap (just after the last poll): it says
+                # nothing about where the audio is now. Keep holding.
+                steered = self._steer(now_ms)
+                here = int(round(self._raw_position(now_ms)))
+                return ClockUpdate(steered, "adjust" if steered else "", True, here, here, 0, self.rate())
+            return self._place_after_gap(pos_ms, at_ms, now_ms)
+        elif new_sample and self._join is not None and self._scrub is None:
+            join, self._join = self._join, None
+            if pos_ms == join[0] and CADENCE_MS[0] <= at_ms - join[1] <= CADENCE_MS[1]:
+                return self._join_was_fresh(join, at_ms, now_ms)
         q = self.quantum(pos_ms)
 
         predicted = self._raw_position(now_ms)
@@ -808,6 +876,107 @@ class PositionClock:
         return ClockUpdate(True, reason, True, int(round(after)), int(round(before)),
                            int(round(drift)), self.rate())
 
+    def _join_was_fresh(self, join: tuple[int, int], at_ms: int, now_ms: int) -> ClockUpdate:
+        """A mid-track join is read as one report stale (a timer report). If
+        the next timer report, a period later, still carries the same whole
+        second, the join report was an event's (a resume, a seek: fresh, at
+        its own time), as a timer report a period earlier would be a second
+        behind. Start over from it read fresh: the line was ~1 s early."""
+        pos, at = join
+        before = self._raw_position(now_ms)
+        lo = pos - at
+        self._restart_playing(lo, lo + self.quantum(pos), now_ms)
+        self._prev_at, self._prev_gap = at_ms, at_ms - at
+        self._event = (pos, at)
+        return self._replaced(before, now_ms, lo + now_ms, lo + now_ms + 1000)
+
+    def _hold_over_gap(self, last_ms: int, now_ms: int) -> None:
+        """No update for SLEEP_GAP_MS or more while playing: the machine slept
+        (or hung). The audio may well have stopped meanwhile, so hold the line
+        where it was and let the next report place it (_place_after_gap)."""
+        pos = self._raw_position(last_ms)
+        self._set_line(pos, now_ms, 1.0)
+        self._target = pos - now_ms
+        self._windows.clear()
+        self._alt.clear()
+        self._pending.clear()
+        self._event_window = None
+        self._prior = None
+        self._prev_at = self._prev_gap = None
+        self._scrub = None
+        self._burst_run = 0
+        self._late_watch = None
+        self._join = None
+        self._resumed_at = None
+        self._seeked_at = None
+        self._resume_pending = False
+        self._after_sleep = True
+        self._gap_from = last_ms
+        self._gap_seek = True
+
+    def _place_after_gap(self, pos_ms: int, at_ms: int, now_ms: int) -> ClockUpdate:
+        """The first report after a long gap: fresh (an event's) or one report
+        stale, so the truth is anywhere from its own reading to about a report
+        later. Within that, stay nearest the held line (the audio carried on
+        from where it was)."""
+        self._after_sleep = False
+        q = self.quantum(pos_ms)
+        before = self._raw_position(now_ms)
+        lo = pos_ms - at_ms - (self._slack if not q else 0)
+        hi = pos_ms - at_ms + q + (CADENCE_MS[1] if q and self.stale_reports else self._slack)
+        self._restart_playing(lo, hi, now_ms, prior=self._target)
+        self._event_window = None
+        self._prev_at, self._prev_gap = at_ms, None
+        self._event = None
+        return self._replaced(before, now_ms, pos_ms - at_ms + now_ms, pos_ms - at_ms + q + now_ms)
+
+    def _replaced(self, before: float, now_ms: int, live_lo: float, live_hi: float) -> ClockUpdate:
+        """Result of a restart of the estimate: "seek" when the line moved
+        more than seek_report_ms (views follow at once), else "adjust"."""
+        after = self._raw_position(now_ms)
+        reason = "seek" if abs(after - before) > self.seek_report_ms else "adjust"
+        if reason == "seek":
+            self._seeked_at = now_ms
+        self.last_reason = reason
+        drift = self._signed_outside(before, live_lo, live_hi)
+        return ClockUpdate(True, reason, True, int((live_lo + live_hi) / 2), int(round(before)),
+                           int(round(drift)), self.rate())
+
+    def shift_time(self, delta_ms: int) -> None:
+        """The PC's wall clock just jumped by delta_ms (WallClockWatch): move
+        every time and offset the clock holds onto the new clock, so the
+        shown position doesn't jump with it."""
+        d = delta_ms
+
+        def win(w: tuple[float, float]) -> tuple[float, float]:
+            return (w[0] - d, w[1] - d)
+
+        self._line_at += d
+        self._target -= d
+        if self._prior is not None:
+            self._prior -= d
+        self._windows = deque((win(w) for w in self._windows), maxlen=self._windows.maxlen)
+        self._alt = deque((win(w) for w in self._alt), maxlen=self._alt.maxlen)
+        self._pending = [win(w) for w in self._pending]
+        if self._event_window is not None:
+            self._event_window = win(self._event_window)
+        if self._last_sample is not None:
+            self._last_sample = (self._last_sample[0], self._last_sample[1] + d)
+        if self._event is not None:
+            self._event = (self._event[0], self._event[1] + d)
+        if self._scrub is not None:
+            self._scrub = (self._scrub[0], self._scrub[1] + d)
+        if self._join is not None:
+            self._join = (self._join[0], self._join[1] + d)
+        if self._old_timeline is not None and self._old_timeline[0]:
+            self._old_timeline = (True, self._old_timeline[1] - d)
+        self._gap_from += d
+        for name in ("_prev_at", "_resumed_at", "_started_at", "_seeked_at", "_late_watch", "_updated_at"):
+            v = getattr(self, name)
+            if v is not None:
+                setattr(self, name, v + d)
+        self._noticed_at += d
+
     def _end_scrub(self, now_ms: int) -> None:
         """The drag ended: its last report is the release position at its own
         time; the audio restarts from it SCRUB_RESTART_MS later. Step there."""
@@ -871,3 +1040,79 @@ class PositionClock:
         if value > hi:
             return hi - value
         return 0.0
+
+
+class WallClockWatch:
+    """Notices jumps of the PC's wall clock (time sync, a manual change, a
+    wake from sleep on a system whose monotonic clock stops while asleep).
+
+    Players stamp their reports with the wall clock and views extrapolate
+    with Date.now(), so the backend keeps its time in wall-clock ms too. A
+    jump would shift everything the clock holds by its size at once; so each
+    poll calls check(), and on a jump the engine moves the clock onto the new
+    wall clock (PositionClock.shift_time) and pushes a fresh playback
+    message. stamp() puts a report's timestamp on the current wall clock: a
+    report made before the jump (the one last seen, or one made just before
+    it and first seen after it) is shifted by the jump.
+
+    `wall` and `mono` give ms; by default time.time() and time.monotonic().
+    """
+
+    def __init__(self, wall=None, mono=None, jump_ms: int = WALL_JUMP_MS) -> None:
+        import time
+
+        self._wall = wall or (lambda: time.time() * 1000)
+        self._mono = mono or (lambda: time.monotonic() * 1000)
+        self.jump_ms = jump_ms
+        self._d: float | None = None  # wall - mono at the last check
+        self._last_wall = 0.0
+        self._last_raw: tuple[int, int] | None = None  # last (pos, at) passed to stamp()
+        self._raw_shift = 0  # what to add to that sample's stamp
+        # The last jump, until the next stamp(): (wall at the check before it,
+        # real time between those checks, jump, monotonic time it was seen).
+        self._fresh: tuple[float, float, int, float] | None = None
+        self.jumps = 0
+
+    def check(self) -> int:
+        """ms the wall clock jumped since the last check (0: none)."""
+        w, m = self._wall(), self._mono()
+        d = w - m
+        prev, prev_wall, self._d, self._last_wall = self._d, self._last_wall, d, w
+        if self._fresh is not None and m - self._fresh[3] > min(abs(self._fresh[2]), 2000):
+            # No report was read since the jump (the session gave none): too
+            # late now to tell old reports from new ones by their stamps.
+            self._fresh = None
+        if prev is None or abs(d - prev) < self.jump_ms:
+            return 0
+        jump = int(round(d - prev))
+        mono_gap = (w - jump) - prev_wall  # real time between the two checks
+        self._fresh = (prev_wall, mono_gap, jump, m)
+        self._raw_shift += jump
+        self.jumps += 1
+        return jump
+
+    def stamp(self, pos_ms: int, at_ms: int) -> int:
+        """A report's timestamp on the current wall clock."""
+        raw = (pos_ms, at_ms)
+        if raw == self._last_raw:
+            return at_ms + self._raw_shift
+        shift = 0
+        if self._fresh is not None:
+            before, gap, jump, _ = self._fresh
+            # Made before the jump (first seen now)? Forward: stamps up to the
+            # jump are at most `gap` after the last check; later ones are
+            # `jump` beyond that. Backward: the new clock is still behind the
+            # last check, so a stamp after it was made before the jump.
+            # When the jump is smaller than the gap between the checks, the
+            # two ranges overlap: the cutoff never takes a new report for an
+            # old one (shifting it twice would be a false seek); an old one
+            # taken for new is off by less than that gap.
+            if jump > 0:
+                old = at_ms <= before + gap if jump > gap else at_ms < before + jump
+            else:
+                old = at_ms > before + max(0.0, gap + jump)
+            if old:
+                shift = jump
+        self._fresh = None
+        self._last_raw, self._raw_shift = raw, shift
+        return at_ms + shift
