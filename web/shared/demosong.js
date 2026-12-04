@@ -6,26 +6,27 @@
 // text (weighted by word length), so the lyrics message carries real `words` like a word-synced song.
 // The lyrics touch a few things the views react to: a named place (Bubbles' place card), leaving,
 // roads and the sea (Bubbles' journey maps), a long line and a short one.
+// Line "" would be an instrumental gap; the demo has none (see DEMO_LINES).
 
 export const DEMO_TRACK_ID = "demo00000001";
 
+// No instrumental gaps and no ending: a preview always shows words (Lens, for one, shows the
+// song's title card in a gap, which in a preview looks like a flash).
 export const DEMO_LINES = Object.freeze([
   [1200, "Streetlights hum along the harbour wall"],
   [5600, "You count the boats that never sail"],
   [9800, "We said we'd leave this town by spring"],
   [14200, "Take the coast road down to Lisbon"],
   [18600, "Windows open, salt on the radio"],
-  [23000, ""],
-  [26400, "Paper lanterns drifting on the water"],
-  [30800, "Every light a promise that we keep"],
-  [35200, "Hold on, the night is nearly over"],
-  [39400, "Sing it low"],
-  [41800, "Sing it slow"],
-  [44200, "We'll find our way back home again"],
-  [49000, ""],
+  [23000, "Paper lanterns drifting on the water"],
+  [27400, "Every light a promise that we keep"],
+  [31800, "Hold on, the night is nearly over"],
+  [36000, "Sing it low"],
+  [38400, "Sing it slow"],
+  [40800, "We'll find our way back home again"],
 ]);
 
-export const DEMO_DURATION_MS = 54000;
+export const DEMO_DURATION_MS = 45600;
 
 // The song's look: a calm sunset cover (an SVG drawn for Afterglow) and its colours.
 export const DEMO_TRACK = Object.freeze({
