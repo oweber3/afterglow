@@ -151,7 +151,8 @@ Created on first run: at the repo root for a development copy (it is not committ
   "glow_border_px": 6,
   "glow_brightness": 1.0,
   "glow_beat_sensitivity": 0.7,
-  "motion_artwork": false,
+  "motion_artwork": true,
+  "motion_backgrounds": true,
   "bubbles_header": "song",
   "bubbles_background": "black",
   "bubbles_place_card": true,
@@ -205,7 +206,8 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
 | `glow_brightness` | 0 to 1. Default `1`. |
 | `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
-| `motion_artwork` | `true` turns on the **unofficial** Apple Music motion artwork lookup (see [Motion artwork (unofficial)](#motion-artwork-unofficial)). Default `false`; only a real `true` turns it on. |
+| `motion_artwork` | `true` (the default) turns on the **unofficial** Apple Music motion artwork lookup (see [Motion artwork (unofficial)](#motion-artwork-unofficial)). Only a real `true` turns it on when the key is there; leave the key out and it is on, save `false` and it stays off. |
+| `motion_backgrounds` | `true` (the default) plays that live album art behind the views too (the "Album art" background of every view); `false` keeps the still cover there. The Album view's own cover follows `motion_artwork` alone. Does nothing while `motion_artwork` is off. A value that is not `true` or `false` means `true`. |
 | `bubbles_header` | What the Bubbles view shows at the top: `song`, `clock`, `both` (song + clock) or `none`. Default `song`. Clicking the top of the Bubbles view steps song, clock, both, none (and saves it). |
 | `bubbles_background` | The Bubbles view's background: `black`, `art` (the album art, blurred), `color` (soft album colours, as in the other views) or `cover` (the album art itself, sharp, as in the other views). Default `black`. |
 | `bubbles_place_card` | `true` shows the Bubbles view's place card when a lyric names a place; `false` hides it. Default `true`. Used by the Bubbles view. |
@@ -332,9 +334,13 @@ Album art is cached in `%LOCALAPPDATA%\Afterglow\cache\art` and lyrics in `%LOCA
 
 ### Motion artwork (unofficial)
 
-Some Apple Music albums have "motion artwork": a short, silent, looping video in place of the still cover. With this switch on, the Album view's expanded cover (click the cover) plays it when the album has one; the normal cover stays a still image with a small wave badge when a moving version exists.
+Some Apple Music albums have "motion artwork": a short, silent, looping video in place of the still cover. With this switch on, live album art plays wherever the album art shows, when the album has one:
 
-- **Off by default.** Turn it on in the desktop app's settings (General → "Motion artwork (unofficial)"), or set `"motion_artwork": true` in `config.json`. Turning it off stops lookups at once and the views go back to the still cover.
+- **Album view:** the normal cover and the expanded cover (click the cover). The still image stays under the video until it can play, the video fades in, loops, and any error leaves the still. (The expanded cover plays its own copy, so the small cover pauses meanwhile.)
+- **Backgrounds:** in the "Album art" (sharp cover) background of every view the video plays instead of the still, filling the screen, with the same crop, dragging and scrim as the still (the tall 3:4 rendition on a portrait screen when the track has one). "Play live album art in backgrounds" (`motion_backgrounds`) turns this part off. The blurred "Blurred album art" background keeps its blurred still: a blurred video decodes exactly as much video as the sharp one (measured: no cheaper), and the Album view would decode a second copy beside its cover, so it was not worth the extra graphics power.
+- Playback pauses while the window or tab is hidden and while the song is paused, and never starts under reduced motion, `?still=1` or a frame cap under 24 fps (`?fps=`). Nothing extra is downloaded: views only play `track.motion`.
+
+- **On by default.** Turn it off in the desktop app's settings (Screens → Album → "Motion artwork (unofficial)"; right under it, "Play live album art in backgrounds", greys out while it is off), or set `"motion_artwork": false` in `config.json`. A config file from before `motion_backgrounds` existed is switched on once when Afterglow starts (its saved `false` was only the old default) and both keys are written out; after that a saved `false` stays `false`. Turning it off stops lookups at once and the views go back to the still cover.
 - **Unofficial.** Windows only reports title, artist, album and duration, so the video is looked up in Apple's catalog using the developer token that Apple's public Apple Music website embeds in its JavaScript (the same one every visitor gets). No Apple account, login, cookie or personal token is used or asked for. This is not sanctioned by Apple and can stop working at any time; when it does, Afterglow just shows the still cover.
 - What it sends: the song's title and artist (as a catalog search) and album ids to Apple, at most 2 requests a second, one lookup at a time, in the background (lyrics and playback never wait for it). Any error pauses lookups for 10 minutes.
 - Which album: the matching song's edition whose name best matches the player's album text. Another edition's video is used only when the names are the same apart from edition words such as "Deluxe" or "Explicit", so the video matches the cover. Many albums have none; singles never do.
@@ -492,8 +498,8 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 ```json
 { "v": 1, "type": "settings", "lyrics_offset_ms": 0, "reduced_motion": false,
   "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
-  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7, "motion_artwork": false,
-  "bubbles_header": "song", "bubbles_background": "black", "bubbles_place_card": true,
+  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7, "motion_artwork": true,
+  "motion_backgrounds": true, "bubbles_header": "song", "bubbles_background": "black", "bubbles_place_card": true,
   "lyrics_text_scale": 1.0, "accent_color": "album",
   "bubbles_clock_font": "rounded", "bubbles_song_font": "system",
   "kinetic_background": "black", "constellation_background": "black", "ribbon_background": "black",
@@ -522,7 +528,8 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `lyrics_extra` (added, `off` | `translation` | `roman`, default `off`): whether lyric views show a translation or romanisation under each line, same meaning as in `config.json`. A missing or unknown value means `off`.
 - `controlbar_hide` (added, `fast` | `normal` | `slow` | `never`, default `normal`), `controlbar_position` (added, `bottom` | `top`, default `bottom`) and `controlbar_size` (added, `normal` | `compact`, default `normal`): the hover player bar's hide delay, place and size, same meaning as in `config.json`. A missing or unknown value means the default. Sent after `glass_background`, before the views' own look options.
 - Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `glass_tilt`, 88 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
-- `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on. A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
+- `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on (the default). A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
+- `motion_backgrounds` (added, default `true`): `true` when a view may play `track.motion` behind its lyrics (the "Album art" background); only a real `false` turns it off, and a missing one means `true`. Has no effect while `motion_artwork` is `false`.
 - The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue` in the config file and keeps it out of the WebSocket settings.
 
 ### `status` (server → client)
@@ -634,7 +641,7 @@ Opt-in streams. Each subscription replaces the previous topics for that client. 
   "settings": { "glow_style": "pulse", "glow_border_px": 5,
                 "monitors": { "AUS2489-401af5": { "view": "neon", "enabled": true } } } }
 ```
-(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `bubbles_map_moments` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `album_background`, `lyrics_font`, `lyrics_align`, `lyrics_extra`, `controlbar_hide`, `controlbar_position`, `controlbar_size`, each view's look options (see [Each view's look options](#each-views-look-options); a colour option takes a lower-case `"#rrggbb"`), `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
+(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `motion_backgrounds`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `bubbles_map_moments` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `album_background`, `lyrics_font`, `lyrics_align`, `lyrics_extra`, `controlbar_hide`, `controlbar_position`, `controlbar_size`, each view's look options (see [Each view's look options](#each-views-look-options); a colour option takes a lower-case `"#rrggbb"`), `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
 
 The seven `lights_*` settings can also be changed with `set_settings`. Use `lights_action` to manage the backend-owned pairing.
 
@@ -747,7 +754,7 @@ afterglow/            Python backend
   engine.py           polling, state, lyrics lookups, and pushing messages
   lyrics.py           provider chain, LRCLIB lookup, LRC parser, lyrics cache
   lyrics_amll.py      AMLL TTML DB provider (index lookup, TTML parser)
-  motion_art.py       unofficial Apple Music motion artwork lookup and cache (off by default)
+  motion_art.py       unofficial Apple Music motion artwork lookup and cache (on by default)
   audio.py            system audio level and beat detection (WASAPI loopback)
   audiofeed.py        the macOS audio source: samples the desktop app sends to /audio-in
   trackinfo.py        track id, "Artist — Album" split

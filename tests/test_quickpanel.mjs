@@ -49,7 +49,11 @@ test("currentValue: setting when valid, else the default", () => {
   assert.equal(currentValue(bg, { album_background: "zebra" }), "color");
   assert.equal(currentValue(OPTIONS.bubbles_place_card, {}), true);
   assert.equal(currentValue(OPTIONS.bubbles_place_card, { bubbles_place_card: false }), false);
-  assert.equal(currentValue(OPTIONS.motion_artwork, { motion_artwork: "yes" }), false);
+  assert.equal(currentValue(OPTIONS.motion_artwork, {}), true, "on by default");
+  assert.equal(currentValue(OPTIONS.motion_artwork, { motion_artwork: false }), false, "a saved false stays false");
+  assert.equal(currentValue(OPTIONS.motion_artwork, { motion_artwork: "yes" }), true);
+  assert.equal(currentValue(OPTIONS.motion_backgrounds, {}), true);
+  assert.equal(currentValue(OPTIONS.motion_backgrounds, { motion_backgrounds: false }), false);
   assert.equal(currentValue(OPTIONS.lyrics_text_scale, { lyrics_text_scale: 9 }), 1.5);
   assert.equal(currentValue(OPTIONS.accent_color, { accent_color: "#FF8800" }), "#ff8800");
   assert.equal(currentValue(OPTIONS.accent_color, { accent_color: "red" }), "album");
@@ -168,7 +172,8 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
     "bubbles_map_moments"]);
   assert.deepEqual(keys("bubbles").slice(-4), ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
   assert.equal(viewQuickOptions("bubbles")[0].options.find((o) => o.key === "bubbles_map_moments").needs, "bubbles_place_card");
-  assert.deepEqual(keys("album").slice(0, 3), ["album_background", "motion_artwork", "album_layout"]);
+  assert.deepEqual(keys("album").slice(0, 4), ["album_background", "motion_artwork", "motion_backgrounds", "album_layout"]);
+  assert.equal(viewQuickOptions("album")[0].options.find((o) => o.key === "motion_backgrounds").needs, "motion_artwork");
   assert.deepEqual(keys("kinetic").slice(-3), ["lyrics_text_scale", "lyrics_font", "accent_color"]);
   assert.deepEqual(keys("neon").slice(-4), ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
   assert.deepEqual(viewQuickOptions("nope"), []);

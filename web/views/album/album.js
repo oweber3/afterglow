@@ -3,6 +3,7 @@ import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the 
 import { spring, breath, smoothStep } from "./motion.js";
 import { splitTitle } from "./title.js";
 import { chooseArt, coverGeometry, cropPosition, normMode, ASPECT } from "./motionart.js";
+import { createCoverLive } from "./coverlive.js";
 import { frameGate } from "../../shared/framecap.js";
 import {
   expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM,
@@ -627,6 +628,7 @@ function closeOverlay() {
   expandEl.setAttribute("aria-hidden", "true");
   dropMotion();
   if (fading) { freeVideo(fading.video); fading = null; }
+  syncCoverLive();
 }
 
 // Expand (true) or collapse (false); from wherever the motion is, so calling it
@@ -730,7 +732,7 @@ $("cover").addEventListener("click", () => setExpanded(true));
 // fades with the cover and is released once the cover is back in its slot;
 // removed on track change, error, or when the setting turns off. Reduced
 // motion: never played (and no badge).
-const bigMotion = $("bigMotion"), motionBadge = $("motionBadge"), bgMotion = $("bigBgMotion");
+const bigMotion = $("bigMotion"), bgMotion = $("bigBgMotion");
 const VIDEO_FADE_IN_MS = 600, VIDEO_FADE_OUT_MS = 250;
 let mv = null;                   // { url, trackId, variant, aspect, video, ready, shown, shownAt, op }
 let fading = null;               // { video, from, at, covers } a replaced video fading out
@@ -775,8 +777,8 @@ function dropMotion() {
   gVid = null;
 }
 function syncMotion() {
+  syncCoverLive();
   const want = wantedMotion();
-  motionBadge.hidden = !want;
   if (!want) { dropMotion(); return; }
   // same song, same video: keep playing (also while it shrinks back on close)
   if (mv && mv.url === want.url && mv.trackId === ag.track.id) {
@@ -799,7 +801,6 @@ function syncMotion() {
     if (mv !== cur) return;
     motionFailed.add(cur.url);
     dropMotion();
-    motionBadge.hidden = true;
   });
   bigMotion.appendChild(video);
   video.src = want.url;
@@ -807,7 +808,17 @@ function syncMotion() {
   motionPlayState();
 }
 const motionRunning = () => !document.hidden && !!(ag.playback && ag.playback.playing);
+// The normal cover plays the video too (coverlive.js), except while the expanded cover is up
+// (it plays its own copy): the still shows then, hidden anyway.
+const coverLive = createCoverLive({ host: $("cover") });
+function syncCoverLive() {
+  coverLive.sync({
+    track: ag.track, trackId: ag.track && ag.track.id, settings: ag.settings, reduced, still,
+    width: innerWidth, height: innerHeight, running: motionRunning() && !overlayOn,
+  });
+}
 function motionPlayState() {
+  syncCoverLive();
   const run = motionRunning();
   for (const v of [mv && mv.ready && mv.video, bgv && bgv.ready && bgv.video]) {
     if (!v) continue;
@@ -873,6 +884,7 @@ document.addEventListener("visibilitychange", motionPlayState);
 addEventListener("resize", () => {
   if (overlayOn) layoutExpanded();
   if (mv || expTarget === 1) syncMotion();
+  else syncCoverLive();
 });
 expandEl.addEventListener("pointerdown", (e) => {
   suppressClick = false;
@@ -1112,7 +1124,8 @@ const backLayer = createBackdrop({ still: bdStill });
 function syncBackLayer() {
   const t = ag.track, theme = themePalette(opts.colors);
   const track = t && theme ? { ...t, color: theme[0], palette: theme } : t;
-  backLayer.update({ mode: bdUrlMode || backgroundMode(ag.settings, "album"), track, reduced: reducedNow() });
+  backLayer.update({ mode: bdUrlMode || backgroundMode(ag.settings, "album"), track, reduced: reducedNow(),
+    settings: ag.settings, playing: !(ag.playback && ag.playback.playing === false) });
 }
 ag.on("settings", syncBackLayer);
 ag.on("track", syncBackLayer);

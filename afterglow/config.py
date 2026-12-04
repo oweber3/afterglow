@@ -75,8 +75,10 @@ DEFAULTS: dict[str, Any] = {
     "glow_border_px": 6,
     "glow_brightness": 1.0,
     "glow_beat_sensitivity": 0.7,
-    # Unofficial Apple Music motion artwork lookup (afterglow/motion_art.py). Off by default.
-    "motion_artwork": False,
+    # Unofficial Apple Music motion artwork lookup (afterglow/motion_art.py). On by default;
+    # a saved `false` stays false. motion_backgrounds: play it behind the views too.
+    "motion_artwork": True,
+    "motion_backgrounds": True,
     # Bubbles view options (set in the settings window).
     "bubbles_header": "song",
     "bubbles_background": "black",
@@ -131,6 +133,7 @@ _HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 # Settings sent on the `settings` message, in message order.
 SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_enabled", "glow_style",
                  "glow_border_px", "glow_brightness", "glow_beat_sensitivity", "motion_artwork",
+                 "motion_backgrounds",
                  "bubbles_header", "bubbles_background",
                  "bubbles_place_card", "lyrics_text_scale", "accent_color",
                  "bubbles_clock_font", "bubbles_song_font") + (
@@ -142,7 +145,7 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + tuple(LIGHTS_DEFAULTS) + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
-              "bubbles_place_card", "bubbles_map_moments", "lights_enabled", "lights_dim_on_pause")
+              "motion_backgrounds", "bubbles_place_card", "bubbles_map_moments", "lights_enabled", "lights_dim_on_pause")
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Font styles for bubbles_clock_font / bubbles_song_font: "system" is the OS font (SF Pro on a Mac, Segoe
 # on Windows); the others are fonts bundled with the views (web/shared/fonts).
@@ -316,8 +319,11 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     }) if isinstance(stored, dict) else {}
     for key in ("all_monitors_enabled", "reduced_motion", "audio_enabled", "glow_enabled"):
         out[key] = bool(out[key])
-    # Unofficial feature: only a real `true` turns it on (not "false", 1, ...).
+    # Unofficial feature: a missing key means the default (on), but a hand-edited oddity ("false",
+    # 0, ...) is not a real `true`, so it stays off. motion_backgrounds: an oddity means the default.
     out["motion_artwork"] = out["motion_artwork"] is True
+    if not isinstance(out["motion_backgrounds"], bool):
+        out["motion_backgrounds"] = DEFAULTS["motion_backgrounds"]
     for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:
         out[key] = _lenient_glow(key, out[key])
     for key in ("bubbles_header", "bubbles_background", "bubbles_clock_font", "bubbles_song_font",
@@ -347,15 +353,40 @@ class Config:
     def __init__(self, path: Path = DEFAULT_PATH) -> None:
         self.path = path
         self._lock = threading.Lock()
+        existed = self.path.exists()
         self.data = self._read()
-        if not self.path.exists():
+        if not existed:
             self._write(self.data)
+        elif self._migrate_motion_default():
+            try:
+                self._write(self.data)
+            except OSError:
+                log.exception("could not save the live album art default")
+
+    def _migrate_motion_default(self) -> bool:
+        """Once: a file from before `motion_backgrounds` existed has `motion_artwork: false` only
+        because that was the old default, so live album art is switched on and both keys are
+        written out. After that (the key is there) a saved false stays false."""
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(raw, dict) or "motion_backgrounds" in raw:
+            return False
+        self.data["motion_artwork"] = True
+        self.data["motion_backgrounds"] = True
+        return True
 
     def _read_file(self) -> dict[str, Any]:
         """Parse the file as it is on disk. Raises OSError or ValueError."""
         raw = json.loads(self.path.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             raise ValueError("top level must be an object")
+        if "motion_backgrounds" not in raw:
+            # A file from before motion_backgrounds: its motion_artwork false was only the old
+            # default (see _migrate_motion_default). Applied on every read, so a later write
+            # carries the switch-on even if the startup write failed.
+            raw = {**raw, "motion_artwork": True}
         return _normalize(raw)
 
     def _read(self) -> dict[str, Any]:
@@ -438,6 +469,10 @@ class Config:
     @property
     def motion_artwork(self) -> bool:
         return self.data["motion_artwork"]
+
+    @property
+    def motion_backgrounds(self) -> bool:
+        return self.data["motion_backgrounds"]
 
     @property
     def settings(self) -> dict[str, Any]:

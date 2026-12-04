@@ -19,6 +19,15 @@
 // transparent; a view whose own elements paint an opaque base adds `html.ag-bd` rules to make
 // that base transparent, so its own effects (vignettes, glows) stay on top of the backdrop.
 //
+// Live album art (Apple Music motion artwork, unofficial; README "Motion artwork"): in "cover" mode
+// the track's muted looping /motion/<file>.mp4 plays over the still cover, with the same crop math,
+// scrim and dragging (the still stays under it until the video can show, and stays on any error).
+// The tall 3:4 rendition is used on a portrait screen when the track has one. It needs
+// settings.motion_artwork and settings.motion_backgrounds (both on unless set false), and never
+// plays under reduced motion, ?still=1, a frame cap under 24 fps, or while the page is hidden
+// (paused then) or the song is paused. Nothing extra is downloaded: only track.motion is played.
+// "art" (blurred) keeps the blurred still: see README.
+//
 // URL overrides for testing: ?bg=black|art|color|cover, ?still=1.
 
 import { backgroundMode, backgroundsFor, BACKGROUNDS } from "./prefs.js";
@@ -134,6 +143,31 @@ export function coverDim(lum) {
   return Math.max(COVER_DIM_MIN, Math.min(COVER_DIM_MAX, d));
 }
 
+// ---- live album art: which video (if any) a backdrop plays -----------------------------
+export const VIDEO_MODES = ["cover"];     // the backgrounds that play the video ("art" keeps its still)
+export const VIDEO_MIN_FPS = 24;          // under a frame cap this low the still is shown instead
+const MOTION_URL = /^\/motion\/[\w.-]+\.mp4$/;
+const motionUrl = (u) => (typeof u === "string" && MOTION_URL.test(u) ? u : null);
+
+// The rendition for a W x H screen: tall (3:4) on a portrait screen when the track has one, else
+// square, else whatever there is. Only plain /motion/<file>.mp4 paths. null: none.
+export function motionSource(motion, W, H) {
+  if (!motion || typeof motion !== "object") return null;
+  const sq = motionUrl(motion.square), tall = motionUrl(motion.tall);
+  return (H > W ? tall || sq : sq || tall) || null;
+}
+
+// The video URL a backdrop plays, or null (the still shows). o: { mode, track, settings, width,
+// height, reduced, still, fps, failed (a Set of URLs that errored) }.
+export function backdropVideo(o) {
+  if (!o || !VIDEO_MODES.includes(o.mode) || !o.track || o.reduced || o.still) return null;
+  const st = o.settings || {};
+  if (st.motion_artwork === false || st.motion_backgrounds === false) return null;
+  if (typeof o.fps === "number" && o.fps < VIDEO_MIN_FPS) return null;
+  const url = motionSource(o.track.motion, o.width, o.height);
+  return url && !(o.failed && o.failed.has(url)) ? url : null;
+}
+
 // What a scene shows; a new key means a new scene (cross-fade). Black, or nothing playing,
 // is the empty key "".
 export function sceneKey(mode, track) {
@@ -171,6 +205,9 @@ html.ag-bd body { background: transparent !important; }
 .ag-bd-field { position: absolute; left: 50%; top: 50%; width: 120vmax; height: 120vmax;
   margin: -60vmax 0 0 -60vmax; will-change: transform; }
 .ag-bd-cover { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; }
+.ag-bd-video { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; opacity: 0;
+  transition: opacity 700ms ease; pointer-events: none; user-select: none; }
+.ag-bd-video.on { opacity: 1; }
 .ag-bd-scrim { position: absolute; inset: 0;
   background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 45%, rgba(0,0,0,.38) 100%), rgba(0,0,0,var(--ag-bd-dim, .4)); }
 html.ag-bd-panning, html.ag-bd-panning * { cursor: grabbing !important; user-select: none !important; }
@@ -271,7 +308,8 @@ export function createBackdrop({ still = false } = {}) {
   root.setAttribute("aria-hidden", "true");
   document.body.prepend(root);
 
-  let mode = "black", track = null, reduced = false;
+  let mode = "black", track = null, reduced = false, settings = {}, playing = true;
+  const failed = new Set();  // video URLs that errored (not retried by this page)
   let key = null;            // what the newest scene shows (null: nothing applied yet)
   let scenes = [];           // [{el, key, fields: [canvas]}], oldest first
   let raf = 0, gate = null, t0 = performance.now();
@@ -355,7 +393,7 @@ export function createBackdrop({ still = false } = {}) {
     scrim.className = "ag-bd-scrim";
     const key = albumKey(t);
     const saved = key ? readPans(store.get(PAN_KEY))[key] : null;
-    s.cover = { img, aspect: 1, key, pos: saved ? { x: saved[0], y: saved[1] } : null, rect: null };
+    s.cover = { img, aspect: 1, key, pos: saved ? { x: saved[0], y: saved[1] } : null, rect: null, vid: null };
     s.el.append(img, scrim);
     s.ready = new Promise((resolve) => {   // fade in once the picture is ready
       img.onload = () => {
@@ -365,6 +403,7 @@ export function createBackdrop({ still = false } = {}) {
         resolve();
       };
       img.onerror = () => {                // no picture after all: the blurred mode's fallback
+        dropVideo(s);
         img.remove(); scrim.remove(); s.cover = null;
         const canvas = document.createElement("canvas");
         canvas.width = 200; canvas.height = 120;
@@ -382,11 +421,94 @@ export function createBackdrop({ still = false } = {}) {
     const c = s && s.cover;
     if (!c) return;
     const W = innerWidth || 1, H = innerHeight || 1;
-    const r = coverRect(c.aspect, W, H, coverPos(c));
+    const pos = coverPos(c);
+    const place = (el, r) => {
+      el.style.width = r.w.toFixed(1) + "px";
+      el.style.height = r.h.toFixed(1) + "px";
+      el.style.transform = `translate3d(${r.x.toFixed(1)}px,${r.y.toFixed(1)}px,0)`;
+    };
+    let r = coverRect(c.aspect, W, H, pos);
+    place(c.img, r);
+    if (c.vid) {   // the video has its own shape (tall is 3:4) but the same crop position
+      const vr = coverRect(c.vid.aspect, W, H, pos);
+      place(c.vid.video, vr);
+      if (c.vid.shown) r = vr;   // what is dragged is what is seen
+    }
     c.rect = r;
-    c.img.style.width = r.w.toFixed(1) + "px";
-    c.img.style.height = r.h.toFixed(1) + "px";
-    c.img.style.transform = `translate3d(${r.x.toFixed(1)}px,${r.y.toFixed(1)}px,0)`;
+  }
+
+  // ---- live album art: the video over the cover's still ------------------------------------
+  const videoWanted = () => backdropVideo({
+    mode, track, settings, reduced, still, fps: frameCap(), failed, width: innerWidth || 1, height: innerHeight || 1,
+  });
+  function freeVideo(video) {
+    try { video.pause(); } catch { /* ignore */ }
+    video.removeAttribute("src");
+    try { video.load(); } catch { /* ignore */ }  // frees the decoder
+    video.remove();
+  }
+  function dropVideo(s) {
+    const v = s && s.cover && s.cover.vid;
+    if (!v) return;
+    s.cover.vid = null;
+    freeVideo(v.video);
+    layoutCover(s);
+  }
+  const videoRunning = () => !document.hidden && playing && !reduced && !still;
+  function videoPlayState() {
+    const run = videoRunning();
+    for (const s of scenes) {
+      const v = s.cover && s.cover.vid;
+      if (!v || !v.ready) continue;
+      if (run) { const p = v.video.play(); if (p && p.catch) p.catch(() => {}); }
+      else v.video.pause();
+    }
+  }
+  function makeVideo(s, url) {
+    const c = s.cover;
+    const video = document.createElement("video");
+    video.className = "ag-bd-video";
+    video.muted = true; video.loop = true; video.playsInline = true; video.preload = "auto";
+    video.setAttribute("muted", ""); video.setAttribute("playsinline", "");
+    video.disablePictureInPicture = true;
+    video.draggable = false;
+    const v = { video, url, aspect: 1, ready: false, shown: false };
+    c.vid = v;
+    video.addEventListener("loadedmetadata", () => {
+      if (c.vid !== v) return;
+      if (video.videoWidth && video.videoHeight) v.aspect = video.videoWidth / video.videoHeight;
+      layoutCover(s);
+    });
+    video.addEventListener("loadeddata", () => {   // a frame to show: fade in over the still
+      if (c.vid !== v || v.ready) return;
+      v.ready = true;
+      v.shown = true;
+      layoutCover(s);
+      void video.offsetWidth;
+      video.classList.add("on");
+      videoPlayState();
+    });
+    video.addEventListener("error", () => {         // back to the still, for good on this page
+      failed.add(url);
+      if (c.vid === v) dropVideo(s);
+    });
+    s.el.insertBefore(video, s.el.querySelector(".ag-bd-scrim"));
+    video.src = url;
+  }
+  // The newest scene plays the video wanted now (none: it goes); other scenes are left alone
+  // (an older one is fading out).
+  function syncVideo() {
+    const s = scenes[scenes.length - 1];
+    if (!s || !s.cover) return;
+    const want = videoWanted();
+    const cur = s.cover.vid;
+    if (cur && cur.url === want) { videoPlayState(); return; }
+    if (cur) dropVideo(s);
+    if (want) makeVideo(s, want);
+  }
+  function disposeScene(s) {
+    if (s.cover && s.cover.vid) { freeVideo(s.cover.vid.video); s.cover.vid = null; }
+    s.el.remove();
   }
   // the newest scene, when it is a cover that can move on this screen
   function pannable() {
@@ -414,6 +536,7 @@ export function createBackdrop({ still = false } = {}) {
     const d = drag;
     if (!d || d.id !== e.pointerId) return;
     const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+    if (d.s.cover && d.s.cover.rect) d.g = d.s.cover.rect;
     if (!d.moved) {
       if (Math.hypot(dx, dy) <= PAN_CLICK_PX) return;   // still a click
       d.moved = true;
@@ -483,6 +606,8 @@ export function createBackdrop({ still = false } = {}) {
     if (!want) { if (drag) endDrag(null); anim = null; swallowClick = false; }
   }
 
+  document.addEventListener("visibilitychange", videoPlayState);
+
   function apply() {
     const k = sceneKey(mode, track);
     if (k === key) return;
@@ -504,9 +629,9 @@ export function createBackdrop({ still = false } = {}) {
       // fully covered: drop the older scenes; a finished fade to black removes everything
       const i = scenes.indexOf(s);
       if (i < 0) return;
-      for (const old of scenes.slice(0, i)) old.el.remove();
+      for (const old of scenes.slice(0, i)) disposeScene(old);
       scenes = scenes.slice(i);
-      if (s.key === "") { s.el.remove(); scenes = []; }
+      if (s.key === "") { disposeScene(s); scenes = []; }
       setHtmlClass();
       syncListeners();
       syncLoop();
@@ -518,7 +643,7 @@ export function createBackdrop({ still = false } = {}) {
       s.el.classList.add("on");
       setTimeout(done, ms + 60);
     };
-    if (s.ready) s.ready.then(show); else show();
+    if (s.ready) s.ready.then(() => { show(); syncVideo(); }); else show();
     syncLoop();
   }
 
@@ -528,7 +653,10 @@ export function createBackdrop({ still = false } = {}) {
       if ("mode" in o) mode = BACKGROUNDS.includes(o.mode) ? o.mode : "black";
       if ("track" in o) track = o.track || null;
       if ("reduced" in o) reduced = !!o.reduced;
+      if ("settings" in o) settings = o.settings && typeof o.settings === "object" ? o.settings : {};
+      if ("playing" in o) playing = o.playing !== false;
       apply();
+      syncVideo();
       syncLoop();
     },
     get mode() { return mode; },
@@ -536,6 +664,8 @@ export function createBackdrop({ still = false } = {}) {
     destroy() {
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
+      document.removeEventListener("visibilitychange", videoPlayState);
+      for (const s of scenes) disposeScene(s);
       root.remove();
       scenes = [];
       syncListeners();
@@ -554,9 +684,13 @@ export function mountBackdrop(ag, view, { reduced = () => false, modeFor = null 
   const urlMode = backgroundsFor(view).includes(qs.get("bg")) ? qs.get("bg") : null;
   const bd = createBackdrop({ still });
   const pick = () => (modeFor ? modeFor(ag.settings) : urlMode || backgroundMode(ag.settings, view));
-  const sync = () => bd.update({ mode: pick(), track: ag.track, reduced: reduced() });
+  const sync = () => bd.update({
+    mode: pick(), track: ag.track, reduced: reduced(), settings: ag.settings,
+    playing: !(ag.playback && ag.playback.playing === false),
+  });
   ag.on("settings", sync);
   ag.on("track", sync);
+  ag.on("playback", sync);
   try { matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", sync); } catch { /* old engine */ }
   sync();
   return bd;
