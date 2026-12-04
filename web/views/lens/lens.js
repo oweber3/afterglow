@@ -438,12 +438,15 @@ startLoop((now) => {
     const { center: aimed, preview } = wordPose(words, wordIndex, position);
     // The wheel eases toward the word being sung instead of jumping there. It aims a moment
     // ahead (the spring's own lag), so a lit word is on the wheel's front, not still arriving.
-    const ahead = reduced ? aimed : wordPose(words, wordIndex, position + ROLL_LEAD_MS).center;
+    const lead = reduced ? null : wordPose(words, wordIndex, position + ROLL_LEAD_MS);
+    const ahead = lead ? lead.center : aimed;
     const center = reduced ? aimed : smoothCenter(scene, ahead, now);
+    // The next word shows as soon as the wheel starts turning toward it (a very short first word).
+    const shown = lead ? Math.max(preview, lead.preview) : preview;
     const beatAge = Math.max(0, now - lastBeat);
     const pulse = !reduced && !Number.isInteger(center) && ag.playback?.playing && beatAge < 240
       ? 0.016 * (1 - beatAge / 240) ** 2 : 0;
-    renderWords(scene, words, center + offset, preview, pulse, position >= words[wordIndex].start_ms);
+    renderWords(scene, words, center + offset, shown, pulse, position >= words[wordIndex].start_ms);
   }
   seeked = false;
 });
