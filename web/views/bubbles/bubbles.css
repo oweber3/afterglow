@@ -85,8 +85,11 @@ html, body {
 
 .avatar {
   width: calc(var(--u) * 9); height: calc(var(--u) * 9); border-radius: 50%;
-  background: #333 center / cover no-repeat; flex: none;
+  background: #333; flex: none; position: relative; overflow: hidden;
+  transition: background-color .3s;
 }
+.avatar-img { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transition: opacity .35s; }
+.avatar-img.on { opacity: 1; }
 .who { min-width: 0; max-width: 70vw; }
 .title { font-size: calc(var(--u) * 3.4); font-weight: var(--sf-title-w, 650); letter-spacing: var(--sf-track, normal); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .artist { font-size: calc(var(--u) * 2.5); color: #8e8e93; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
