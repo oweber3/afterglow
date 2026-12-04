@@ -286,6 +286,21 @@ test('closing mid-drag keeps the place it got to; a retried load still shows the
   assert.equal(prefs.get().floating_lyrics.positions[fl.displayKey(PRIMARY)].x, win.getBounds().x);
 });
 
+test('a move just before Windows closes the window (not our close) is still saved', async () => {
+  const { w, prefs, cursor, fromPage } = setup();
+  w.open();
+  const win = FakeWin.all[0];
+  fromPage(CHANNELS.action, { action: 'dragStart' });
+  cursor.x += 120;
+  await new Promise((r) => setTimeout(r, 60));
+  fromPage(CHANNELS.action, { action: 'dragEnd' }); // the save waits a moment
+  const moved = win.getBounds();
+  win.emit('close');  // e.g. Alt+F4 or Windows shutting down: 'close', then the window is gone
+  win.destroy();
+  assert.equal(w.isOpen(), false);
+  assert.deepEqual(prefs.get().floating_lyrics.positions[fl.displayKey(PRIMARY)], moved);
+});
+
 test('resize from the grip; not while click-through', async () => {
   const { w, cursor, fromPage } = setup();
   w.open();
