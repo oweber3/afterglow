@@ -1480,8 +1480,9 @@ def test_censored_plain_loses_to_uncensored_plain_even_if_better_kind():
 
 
 def test_is_censored_text():
-    for t in ("f***", "s**t", "n****", "what the ****", "a [censored] word", "(beep) off"):
+    for t in ("f***", "s**t", "sh*t", "n****", "what the ****", "a [censored] word", "(beep) off"):
         assert lyrics.is_censored_text(t), t
-    for t in ("plain words", "2 * 3 = 6", "unclean hands"):
+    for t in ("plain words", "2 * 3 = 6", "unclean hands", "*sigh*", "oh *laughs* yeah",
+              "*laughs*"):
         assert not lyrics.is_censored_text(t), t
     assert not lyrics.wants_clean(lyrics.TrackQuery("Unclean Heart", "x"))
