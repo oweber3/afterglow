@@ -1,5 +1,4 @@
 // The view picker, the singing headline and the phone menu. The page reads fine without this file.
-// The opening: draw the logo's arc segment by segment (same geometry and colours as the app's setup).
 (function () {
   var host = document.getElementById("opening-mark");
   if (!host || !document.createElementNS) return;

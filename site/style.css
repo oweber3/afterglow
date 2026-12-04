@@ -65,7 +65,7 @@ h4 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
 .dark .sub { color: #a1a1a6; }
 .small { color: var(--dim); font-size: .82rem; }
 
-/* ---------- Opening (same look as the app's first-time setup) ---------- */
+/* ---------- Opening: the Eclipse logo and name, like the app's first-time setup ---------- */
 .opening { position: relative; overflow: hidden; padding: 72px 0 64px; }
 .opening .bloom {
   position: absolute; left: 50%; top: 50%; width: 900px; height: 900px; margin: -500px 0 0 -450px; border-radius: 50%; pointer-events: none;
@@ -74,17 +74,16 @@ h4 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
 }
 @keyframes bloom { from { opacity: 0; transform: scale(.4); } }
 .opening-mark { --s: 240px; position: relative; width: var(--s); height: var(--s); margin: 0 auto; }
-.opening-mark img, .opening-mark svg { position: relative; display: block; width: var(--s); height: var(--s); border-radius: 22.5%; }
-/* A halo that follows the arc's colours (orange, pink, violet) and swells in as the arc draws */
+.opening-mark img { position: relative; display: block; width: var(--s); height: var(--s); border-radius: 22.5%; animation: mark-in 1.4s cubic-bezier(.2, .7, .2, 1) 200ms both; }
+@keyframes mark-in { from { opacity: 0; transform: scale(.82); filter: blur(10px); } }
+/* A halo in the Eclipse's colours (violet, pink, amber, brightest bottom-right) that swells in */
 .opening-mark::before {
   content: ""; position: absolute; inset: -18%; border-radius: 50%; pointer-events: none;
-  background: conic-gradient(from -40deg, rgba(255, 176, 56, 0) 0deg, #ff9f1c 60deg, #ff5c8a 135deg, #9e58ff 210deg, #8a4fff 250deg, rgba(138, 79, 255, 0) 280deg, transparent 320deg);
+  background: conic-gradient(from 0deg, #8a4fff 0deg, #ff5c8a 75deg, #ff9f1c 135deg, #ff5c8a 195deg, #8a4fff 270deg, #8a4fff 360deg);
   -webkit-mask: radial-gradient(closest-side, transparent 62%, #000 74%, transparent 100%); mask: radial-gradient(closest-side, transparent 62%, #000 74%, transparent 100%);
   filter: blur(26px); opacity: .85; animation: halo 2.2s ease-out 300ms both;
 }
 @keyframes halo { from { opacity: 0; transform: rotate(-60deg) scale(.7); } }
-.opening-mark path { opacity: 0; animation: arc .26s ease-out calc(250ms + var(--t) * 1300ms) forwards; }
-@keyframes arc { to { opacity: var(--o); } }
 .opening-word {
   position: relative; margin: 44px 0 0; font-size: 30px; font-weight: 600; letter-spacing: .42em; text-indent: .42em; color: #fff;
   text-shadow: 0 0 32px rgba(255, 130, 110, .45);
@@ -289,7 +288,6 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .monitor::before, .glow-demo::before { animation: none; }
-  .opening .bloom, .opening-word, .opening-mark path, .opening-mark::before { animation: none; }
-  .opening-mark path { opacity: var(--o); }
+  .opening .bloom, .opening-word, .opening-mark img, .opening-mark::before { animation: none; }
   * { transition: none !important; }
 }
