@@ -198,7 +198,7 @@ function makeToken(text, tokIndex, totalTokens) {
   base.className = "tok-base";
   base.textContent = text;
   const glow = document.createElement("span");
-  glow.className = "tok-glow";
+  glow.className = "tok-glow off";
   glow.textContent = text;
   const lit = document.createElement("span");
   lit.className = "tok-lit";
@@ -207,7 +207,7 @@ function makeToken(text, tokIndex, totalTokens) {
   el.append(base, glow, lit);
 
   const ripple = document.createElement("div");
-  ripple.className = tokIndex === totalTokens - 1 ? "u-ripple last" : "u-ripple";
+  ripple.className = tokIndex === totalTokens - 1 ? "u-ripple last off" : "u-ripple off";
 
   return {
     el,
@@ -298,10 +298,10 @@ function ensureLineLayout(trackId, idx, line) {
     const uTrace = document.createElement("div");
     uTrace.className = "u-trace";
     const uShimmer = document.createElement("div");
-    uShimmer.className = "u-shimmer";
+    uShimmer.className = "u-shimmer off";
     uClip.append(uTrace, uShimmer);
     const uHead = document.createElement("div");
-    uHead.className = "u-head";
+    uHead.className = "u-head off";
     uWrap.append(uClip, uHead);
     for (const tok of rowTokens) uWrap.appendChild(tok.ripple);
     rowEl.appendChild(uWrap);
@@ -386,6 +386,17 @@ function setStyle(obj, prop, el, cssProp, val) {
   if (obj[prop] !== val) {
     obj[prop] = val;
     el.style[cssProp] = val;
+  }
+}
+
+// The glow, the ripples and the underline's head and shimmer are invisible (opacity 0) most of
+// the time. While they are, they leave the page (.off, display: none): each one otherwise keeps a
+// composited layer that costs on every frame although it draws nothing. Same pixels either way.
+function setFade(obj, prop, el, val) {
+  if (obj[prop] !== val) {
+    obj[prop] = val;
+    el.style.opacity = val;
+    el.classList.toggle("off", val === "0");
   }
 }
 
@@ -488,7 +499,7 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
     const headOp = isActive && frac > 0.002 ? headFadeIn * headFadeOut * headBright : 0;
     const headTf = `translate3d(${headX.toFixed(1)}px,0,0)`;
     setStyle(r, "hTf", r.uHead, "transform", headTf);
-    setStyle(r, "hOp", r.uHead, "opacity", headOp <= 0.002 ? "0" : headOp.toFixed(3));
+    setFade(r, "hOp", r.uHead, headOp <= 0.002 ? "0" : headOp.toFixed(3));
 
     const shimmerEl = pos - r.endMs;
     if (!red && isActive && shimmerEl > 0 && shimmerEl < SHIMMER_MS) {
@@ -496,9 +507,9 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
       const sx = lerp(-0.32 * r.width, r.width, su);
       const sOp = clamp01(su / 0.16) * (1 - clamp01((su - 0.62) / 0.38));
       setStyle(r, "sTf", r.uShimmer, "transform", `translate3d(${sx.toFixed(1)}px,0,0)`);
-      setStyle(r, "sOp", r.uShimmer, "opacity", sOp.toFixed(3));
+      setFade(r, "sOp", r.uShimmer, sOp.toFixed(3));
     } else {
-      setStyle(r, "sOp", r.uShimmer, "opacity", "0");
+      setFade(r, "sOp", r.uShimmer, "0");
     }
     }
 
@@ -509,16 +520,16 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
       const st = wordEntryState(e, red);
       if (!st.visible) {
         setStyle(tok, "op", tok.el, "opacity", "0");
-        setStyle(tok, "rOp", tok.ripple, "opacity", "0");
+        setFade(tok, "rOp", tok.ripple, "0");
         continue;
       }
 
       const rip = wordRippleState(pos, t.start_ms, tok.isLast, red);
       if (rip.active && isActive && showUnderline) {
         setStyle(tok, "rTf", tok.ripple, "transform", `scale(${rip.scaleX.toFixed(3)},${rip.scaleY.toFixed(3)})`);
-        setStyle(tok, "rOp", tok.ripple, "opacity", rip.opacity.toFixed(3));
+        setFade(tok, "rOp", tok.ripple, rip.opacity.toFixed(3));
       } else {
-        setStyle(tok, "rOp", tok.ripple, "opacity", "0");
+        setFade(tok, "rOp", tok.ripple, "0");
       }
 
       const rowLeaving = spClamped > 0.01;
@@ -557,7 +568,7 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
       setStyle(tok, "fl", tok.el, "filter", wFl);
       setStyle(tok, "bOp", tok.base, "opacity", bOp >= 0.999 ? "1" : bOp <= 0.001 ? "0" : bOp.toFixed(3));
       setStyle(tok, "lOp", tok.lit, "opacity", lOp >= 0.999 ? "1" : lOp <= 0.001 ? "0" : lOp.toFixed(3));
-      setStyle(tok, "gOp", tok.glow, "opacity", gOp <= 0.002 ? "0" : gOp.toFixed(3));
+      setFade(tok, "gOp", tok.glow, gOp <= 0.002 ? "0" : gOp.toFixed(3));
     }
   }
 

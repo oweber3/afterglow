@@ -259,6 +259,10 @@ html, body {
   );
 }
 
+/* Invisible for now (cascade.js setFade): out of the page, so it keeps no layer. All four are
+   absolutely placed, so nothing else moves. */
+.tok-glow.off, .u-shimmer.off, .u-head.off, .u-ripple.off { display: none; }
+
 /* Faint breathing horizontal line for gaps and before the first lyric line. */
 #idle-line {
   position: fixed;
