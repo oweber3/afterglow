@@ -11,8 +11,8 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var timer = null;
 
-  // Preload so switching is instant.
-  tabs.forEach(function (t) { new Image().src = "img/views/" + t.dataset.view + ".jpg"; });
+  function src(view) { return "img/views/" + view + ".webp"; }
+  function srcset(view) { return "img/views/" + view + "-800.webp 800w, " + src(view) + " 1600w"; }
 
   // A short silent clip of each view plays over its still (not with reduced motion).
   // While the picker steps through the views on its own it moves on when a clip ends;
@@ -64,7 +64,8 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     document.documentElement.style.setProperty("--accent", t.dataset.color);
     img.classList.add("swap");
     setTimeout(function () {
-      img.src = "img/views/" + t.dataset.view + ".jpg";
+      img.srcset = srcset(t.dataset.view);
+      img.src = src(t.dataset.view);
       img.alt = t.dataset.alt;
       if (what) what.textContent = t.dataset.what;
       img.classList.remove("swap");
@@ -86,7 +87,7 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
 
   tabs.forEach(function (t, i) {
     t.tabIndex = i === 0 ? 0 : -1;
-    t.addEventListener("click", function () { stop(); show(i); });
+    t.addEventListener("click", function () { picked = true; stop(); show(i); });
     t.addEventListener("keydown", function (e) {
       var n = tabs.length, j = null;
       if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % n;
@@ -97,15 +98,31 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     });
   });
 
-  // Step through the views on its own until someone picks one.
-  if (!still && tabs.length) {
+  // Once the views are close to the screen: fetch the other stills so switching is instant,
+  // and step through the views on its own until someone picks one. Nothing loads before then.
+  var started = false;
+  function start() {
+    if (started) return;
+    started = true;
+    var wide = img.currentSrc && !/-800\./.test(img.currentSrc);
+    tabs.forEach(function (t) { var p = new Image(); p.src = wide ? src(t.dataset.view) : "img/views/" + t.dataset.view + "-800.webp"; });
+    if (still || picked) return;
     if (video) {
       auto = true;
       playClip(tabs[current()].dataset.view);
     } else {
       timer = setInterval(function () { show((current() + 1) % tabs.length); }, 4500);
     }
-    document.querySelector(".picker").addEventListener("focusin", stop);
+  }
+  var picked = false;
+  if (tabs.length) {
+    document.querySelector(".picker").addEventListener("focusin", function () { picked = true; stop(); });
+    if ("IntersectionObserver" in window) {
+      var io = new IntersectionObserver(function (entries) {
+        if (entries.some(function (e) { return e.isIntersecting; })) { io.disconnect(); start(); }
+      }, { rootMargin: "100px 0px" });
+      io.observe(stage);
+    } else start();
   }
 
   // The headline sings: each word lights up in turn, then it starts again.
@@ -113,8 +130,7 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   if (line && !still) {
     var words = Array.prototype.slice.call(line.querySelectorAll("span"));
     var w = 0;
-    line.classList.add("live");
-    (function step() {
+    function step() {
       words.forEach(function (s, k) {
         s.classList.toggle("sung", k < w);
         s.classList.toggle("now", k === w);
@@ -122,7 +138,10 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
       w++;
       if (w > words.length) { w = 0; setTimeout(step, 2600); }
       else setTimeout(step, w === words.length ? 900 : 420);
-    })();
+    }
+    // On the first visit, start once the opening has settled.
+    var first = !/seen/.test(document.documentElement.className);
+    setTimeout(function () { line.classList.add("live"); step(); }, first ? 1500 : 0);
   }
 
   // The menu button on narrow screens.
