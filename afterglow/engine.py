@@ -880,8 +880,17 @@ def _to_lyrics(tid: str, result: Any) -> P.Lyrics:
     if status == "synced":
         lines = [_to_line(ln) for ln in result.lines]
         word_synced = bool(getattr(result, "word_synced", False)) and any(ln.words for ln in lines)
-        return P.Lyrics(track_id=tid, status="synced", lines=lines, word_synced=word_synced,
-                        source=source)
+        tlang = getattr(result, "translation_lang", None)
+        rlang = getattr(result, "roman_lang", None)
+        return P.Lyrics(
+            track_id=tid,
+            status="synced",
+            lines=lines,
+            word_synced=word_synced,
+            source=source,
+            translation_lang=tlang if isinstance(tlang, str) and tlang else None,
+            roman_lang=rlang if isinstance(rlang, str) and rlang else None,
+        )
     if status == "plain" and isinstance(result.plain, str):
         return P.Lyrics(track_id=tid, status="plain", plain=result.plain, source=source)
     if status == "instrumental":
@@ -890,11 +899,27 @@ def _to_lyrics(tid: str, result: Any) -> P.Lyrics:
 
 
 def _to_line(ln: dict[str, Any]) -> P.LyricLine:
-    """One fetcher line; `words` / `sung_end_ms` are passed through when present."""
+    """One fetcher line; `words`, `sung_end_ms`, `translation`, `roman` are passed through when present."""
     words = None
     if ln.get("words"):
-        words = [P.LyricWord(str(w["text"]), int(w["start_ms"]), int(w["end_ms"]))
-                 for w in ln["words"]]
+        words = [
+            P.LyricWord(
+                str(w["text"]),
+                int(w["start_ms"]),
+                int(w["end_ms"]),
+                roman=str(w["roman"]) if isinstance(w.get("roman"), str) and w["roman"] else None,
+            )
+            for w in ln["words"]
+        ]
     sung = ln.get("sung_end_ms")
-    return P.LyricLine(int(ln["start_ms"]), int(ln["end_ms"]), str(ln["text"]),
-                       words=words, sung_end_ms=None if sung is None else int(sung))
+    tr = ln.get("translation")
+    ro = ln.get("roman")
+    return P.LyricLine(
+        int(ln["start_ms"]),
+        int(ln["end_ms"]),
+        str(ln["text"]),
+        words=words,
+        sung_end_ms=None if sung is None else int(sung),
+        translation=str(tr) if isinstance(tr, str) and tr else None,
+        roman=str(ro) if isinstance(ro, str) and ro else None,
+    )

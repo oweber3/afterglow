@@ -76,10 +76,11 @@ VIEW_BACKGROUND_DEFAULTS = {"kinetic_background": "black", "constellation_backgr
                             "ribbon_background": "black", "neon_background": "black",
                             "cascade_background": "black", "album_background": "color",
                             "lens_background": "black", "glass_background": "black"}
-# (And the lyric font and alignment of every lyric view: "view" = each view's own.)
+# (And the lyric font, alignment and extra layer of every lyric view: "view" = each view's own.)
 LYRICS_FONTS = ("view",) + FONT_STYLES
 LYRICS_ALIGNS = ("view", "left", "center")
-LYRIC_STYLE_DEFAULTS = {"lyrics_font": "view", "lyrics_align": "view"}
+LYRICS_EXTRAS = ("off", "translation", "roman")
+LYRIC_STYLE_DEFAULTS = {"lyrics_font": "view", "lyrics_align": "view", "lyrics_extra": "off"}
 BUBBLES_DEFAULTS = {"bubbles_header": "song", "bubbles_background": "black",
                     "bubbles_clock_font": "rounded", "bubbles_song_font": "system",
                     **VIEW_BACKGROUND_DEFAULTS, **LYRIC_STYLE_DEFAULTS}
@@ -88,7 +89,8 @@ BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
                    "bubbles_clock_font": FONT_STYLES, "bubbles_song_font": FONT_STYLES,
                    **{key: BACKGROUNDS for key in VIEW_BACKGROUND_DEFAULTS},
                    "album_background": ALBUM_BACKGROUNDS,
-                   "lyrics_font": LYRICS_FONTS, "lyrics_align": LYRICS_ALIGNS}
+                   "lyrics_font": LYRICS_FONTS, "lyrics_align": LYRICS_ALIGNS,
+                   "lyrics_extra": LYRICS_EXTRAS}
 # Look options (settings window); the views use them, the mock just carries them.
 # Each view's own look options (album_layout, lens_tilt, ...) too: the same list and rules as the
 # backend (web/shared/data/viewoptions.json, read by afterglow/viewoptions.py).
@@ -215,6 +217,89 @@ TRACKS: list[dict[str, Any]] = [
             58.0: ([58.00, 58.80], 61.50),
         },
     },
+    {
+        "id": "a1c0de000004", "title": "夜の駅", "artist": "Mina Kuroda",
+        "album": "Midnight Timetable", "duration_ms": 66000, "color": "#e05a9a",
+        "palette": ["#e05a9a", "#7b2654", "#ffd1e6"],
+        "translation_lang": "en",
+        "roman_lang": "ja-Latn",
+        "lines": [
+            (7.0, "白い 息が 空へ 消える"),
+            (12.0, "遠い 時計 静かに 鳴る"),
+            (17.0, "誰も いない ホームの 端"),
+            (22.0, ""),
+            (25.0, "京都 発の 最終 列車"),
+            (30.0, "窓の 灯り 近づく 音"),
+            (35.0, "急げ 急げ 風が 吹く"),
+            (36.4, "走れ 走れ 星の 下"),
+            (37.7, "光 揺れて ベルが 響く"),
+            (39.0, "ドアが 開く 今 乗ろう"),
+            (40.3, "街の 灯が 流れて ゆく"),
+            (44.0, "新しい 朝を 乗せて"),
+            (51.0, "夜の 駅は 遠くなる"),
+            (57.0, "静かな 風の 中へ"),
+        ],
+        "word_times": {
+            7.0: ([7.00, 7.70, 8.40, 9.20], 10.40),
+            12.0: ([12.00, 12.70, 13.50, 14.40], 15.60),
+            17.0: ([17.00, 17.70, 18.40, 19.30], 20.50),
+            25.0: ([25.00, 25.80, 26.60, 27.50], 28.80),
+            30.0: ([30.00, 30.80, 31.60, 32.50], 33.70),
+            35.0: ([35.00, 35.35, 35.70, 36.05], 36.35),
+            36.4: ([36.40, 36.72, 37.04, 37.36], 37.65),
+            37.7: ([37.70, 38.02, 38.34, 38.66], 38.95),
+            39.0: ([39.00, 39.32, 39.64, 39.96], 40.25),
+            40.3: ([40.30, 40.65, 41.00, 41.38], 41.75),
+            44.0: ([44.00, 45.20, 46.50], 48.20),
+            51.0: ([51.00, 52.10, 53.30], 55.20),
+            57.0: ([57.00, 58.30, 59.80], 62.50),
+        },
+        "translations": {
+            7.0: "White breath fades into the sky",
+            12.0: "A distant clock rings quietly",
+            17.0: "At the edge of an empty platform",
+            25.0: "The last train out of Kyoto",
+            30.0: "Window lights and the approaching sound",
+            35.0: "Hurry hurry the wind blows",
+            36.4: "Run run beneath the stars",
+            37.7: "Lights shimmer and the bell rings out",
+            39.0: "The doors open let us board now",
+            40.3: "The city lights drift past",
+            44.0: "Carrying a brand new morning",
+            51.0: "The night station grows far behind",
+            57.0: "Into the quiet wind",
+        },
+        "romans": {
+            7.0: "shiroi iki ga sora e kieru",
+            12.0: "tooi tokei shizuka ni naru",
+            17.0: "dare mo inai hoomu no hashi",
+            25.0: "Kyouto hatsu no saishuu ressha",
+            30.0: "mado no akari chikazuku oto",
+            35.0: "isoge isoge kaze ga fuku",
+            36.4: "hashire hashire hoshi no shita",
+            37.7: "hikari yurete beru ga hibiku",
+            39.0: "doa ga hiraku ima norou",
+            40.3: "machi no hi ga nagarete yuku",
+            44.0: "atarashii asa o nosete",
+            51.0: "yoru no eki wa tooku naru",
+            57.0: "shizuka na kaze no naka e",
+        },
+        "word_romans": {
+            7.0: ["shiroi", "iki ga", "sora e", "kieru"],
+            12.0: ["tooi", "tokei", "shizuka ni", "naru"],
+            17.0: ["dare mo", "inai", "hoomu no", "hashi"],
+            25.0: ["Kyouto", "hatsu no", "saishuu", "ressha"],
+            30.0: ["mado no", "akari", "chikazuku", "oto"],
+            35.0: ["isoge", "isoge", "kaze ga", "fuku"],
+            36.4: ["hashire", "hashire", "hoshi no", "shita"],
+            37.7: ["hikari", "yurete", "beru ga", "hibiku"],
+            39.0: ["doa ga", "hiraku", "ima", "norou"],
+            40.3: ["machi no", "hi ga", "nagarete", "yuku"],
+            44.0: ["atarashii", "asa o", "nosete"],
+            51.0: ["yoru no", "eki wa", "tooku naru"],
+            57.0: ["shizuka na", "kaze no", "naka e"],
+        },
+    },
 ]
 
 MONITORS = [
@@ -236,9 +321,13 @@ def _ms(seconds: float) -> int:
 
 def build_lines(spec: dict[str, Any]) -> list[dict[str, Any]]:
     """Lines as in the `lyrics` message. Word-synced tracks also get, per sung
-    line, `words` ([{text, start_ms, end_ms}]) and `sung_end_ms`."""
+    line, `words` ([{text, start_ms, end_ms, roman?}]) and `sung_end_ms`.
+    Tracks with translations or romanisations also carry `translation` and `roman`."""
     rows = [(_ms(s), text) for s, text in spec["lines"]]
     times = spec.get("word_times", {})
+    translations = spec.get("translations", {})
+    romans = spec.get("romans", {})
+    word_romans = spec.get("word_romans", {})
     out = []
     for i, ((start, text), (start_s, _)) in enumerate(zip(rows, spec["lines"])):
         end = rows[i + 1][0] if i + 1 < len(rows) else spec["duration_ms"]
@@ -249,8 +338,23 @@ def build_lines(spec: dict[str, Any]) -> list[dict[str, Any]]:
             assert len(words) == len(starts), f"word_times for {text!r}"
             ends = [_ms(s) for s in starts[1:]] + [_ms(sung_end)]
             line["sung_end_ms"] = _ms(sung_end)
-            line["words"] = [{"text": w, "start_ms": _ms(s), "end_ms": e}
-                             for w, s, e in zip(words, starts, ends)]
+            w_romans = word_romans.get(start_s)
+            if w_romans is not None:
+                assert len(w_romans) == len(words), f"word_romans for {text!r}"
+            line["words"] = [
+                {
+                    "text": w,
+                    "start_ms": _ms(s),
+                    "end_ms": e,
+                    **({"roman": r} if r else {}),
+                }
+                for w, s, e, r in zip(words, starts, ends, w_romans or [None] * len(words))
+            ]
+        if text:
+            if start_s in translations and translations[start_s]:
+                line["translation"] = translations[start_s]
+            if start_s in romans and romans[start_s]:
+                line["roman"] = romans[start_s]
         out.append(line)
     return out
 
@@ -544,8 +648,12 @@ class State:
         status = self.effective_status()
         lines = build_lines(s) if s and status == "synced" else []
         plain = plain_text(s) if s and status == "plain" else None
-        msg = {"v": 1, "type": "lyrics", "track_id": s["id"] if s else None,
-               "status": status, "lines": lines, "plain": plain}
+        msg = {
+            "v": 1, "type": "lyrics", "track_id": s["id"] if s else None,
+            "status": status, "lines": lines, "plain": plain,
+            "translation_lang": s.get("translation_lang") if s and status == "synced" else None,
+            "roman_lang": s.get("roman_lang") if s and status == "synced" else None,
+        }
         if s and status == "synced":
             msg["word_synced"] = word_synced(s)
         if s and status in ("synced", "plain", "instrumental"):

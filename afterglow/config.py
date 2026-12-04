@@ -101,10 +101,12 @@ DEFAULTS: dict[str, Any] = {
     "album_background": "color",
     "lens_background": "black",
     "glass_background": "black",
-    # Lyric font and alignment for every lyric view: "view" keeps each view's own font and
-    # layout; otherwise a FONT_STYLES font, and "left" or "center" lines.
+    # Lyric font, alignment, and extra layer (translation/romanisation) for lyric views:
+    # "view" keeps each view's own font and layout; otherwise a FONT_STYLES font, and
+    # "left" or "center" lines. lyrics_extra: "off" | "translation" | "roman".
     "lyrics_font": "view",
     "lyrics_align": "view",
+    "lyrics_extra": "off",
     # Each lyric view's own look options (album_layout, lens_tilt, ...): listed once, with their
     # values and defaults, in web/shared/data/viewoptions.json (afterglow/viewoptions.py).
     **VIEW_OPTION_DEFAULTS,
@@ -129,7 +131,7 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
                  "kinetic_background", "constellation_background", "ribbon_background",
                  "neon_background", "cascade_background", "album_background") + (
                  "lyrics_font", "lyrics_align", "lens_background") + (
-                 "bubbles_map_moments", "glass_background") + tuple(VIEW_OPTIONS)
+                 "bubbles_map_moments", "glass_background", "lyrics_extra") + tuple(VIEW_OPTIONS)
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
@@ -157,6 +159,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "album_background": ALBUM_BACKGROUNDS,
     "lyrics_font": ("view",) + FONT_STYLES,
     "lyrics_align": ("view", "left", "center"),
+    "lyrics_extra": ("off", "translation", "roman"),
 }
 
 
@@ -296,7 +299,7 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:
         out[key] = _lenient_glow(key, out[key])
     for key in ("bubbles_header", "bubbles_background", "bubbles_clock_font", "bubbles_song_font",
-                *VIEW_BACKGROUND_KEYS, "lyrics_font", "lyrics_align"):  # anything else: the default
+                *VIEW_BACKGROUND_KEYS, "lyrics_font", "lyrics_align", "lyrics_extra"):  # anything else: the default
         if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
             out[key] = DEFAULTS[key]
     for key in ("bubbles_place_card", "bubbles_map_moments"):

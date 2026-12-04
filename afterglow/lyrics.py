@@ -123,9 +123,10 @@ SPREAD_MAX_SPAN_MS = 30_000
 # 2: word sync and source. 3: the AMLL provider joined the chain. 4: completeness
 # filtering. 5: timing agreement. 6: single-file timing checks, copies of
 # one upload count once for completeness. 7: clean/explicit preference.
+# 8: translated and romanised lyrics (translation, roman, translation_lang, roman_lang).
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
-CACHE_VERSION = 7
+CACHE_VERSION = 8
 
 
 # --------------------------------------------------------------------------
@@ -139,14 +140,15 @@ class TrackQuery:
     artist: str
     album: str = ""
     duration_ms: int | None = None
+    lang: str | None = None
 
 
 @dataclass
 class LyricsResult:
     """A provider's (or the chain's) answer.
 
-    ``lines``: ``[{start_ms, end_ms, text, sung_end_ms?, words?}]`` with
-    ``words`` = ``[{text, start_ms, end_ms}]`` (only for synced).
+    ``lines``: ``[{start_ms, end_ms, text, sung_end_ms?, words?, translation?, roman?}]`` with
+    ``words`` = ``[{text, start_ms, end_ms, roman?}]`` (only for synced).
     ``score``: the match score of the candidate it came from (0..1).
     ``complete``: False when the provider could not finish checking for a
     better version (a request failed): used, but not cached.
@@ -157,11 +159,21 @@ class LyricsResult:
     word_synced: bool = False
     source: str | None = None
     score: float = 0.0
+    translation_lang: str | None = None
+    roman_lang: str | None = None
     complete: bool = field(default=True, compare=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"status": self.status, "lines": self.lines, "plain": self.plain,
-                "word_synced": self.word_synced, "source": self.source, "score": self.score}
+        return {
+            "status": self.status,
+            "lines": self.lines,
+            "plain": self.plain,
+            "word_synced": self.word_synced,
+            "source": self.source,
+            "score": self.score,
+            "translation_lang": self.translation_lang,
+            "roman_lang": self.roman_lang,
+        }
 
     def to_message(self, track_id: str) -> dict[str, Any]:
         """The ``lyrics`` message of Message format v1. ``word_synced`` is
@@ -173,6 +185,8 @@ class LyricsResult:
             "status": self.status,
             "lines": self.lines if self.status == STATUS_SYNCED else [],
             "plain": self.plain if self.status == STATUS_PLAIN else None,
+            "translation_lang": self.translation_lang if self.status == STATUS_SYNCED else None,
+            "roman_lang": self.roman_lang if self.status == STATUS_SYNCED else None,
         }
         if self.status == STATUS_SYNCED:
             msg["word_synced"] = self.word_synced
@@ -514,38 +528,44 @@ def parse_lyricsfile(lyricsfile: Any, duration_ms: int | None = None) -> list[di
 
 def assemble_word_lines(rows: list[tuple[int, str, int | None, Any]],
                         duration_ms: int | None = None, *,
-                        require_words: bool = True) -> list[dict[str, Any]] | None:
+                        require_words: bool = True,
+                        extras: list[dict[str, Any] | None] | None = None) -> list[dict[str, Any]] | None:
     """Common last step of every word-timed parser (lyricsfile, TTML).
 
     ``rows``: ``(start_ms, text, sung_end_ms or None, raw_words)`` per sung
     line, ``raw_words`` being ``[{text, start_ms}]`` (see ``_words_for_line``)
     or None. Sorts them by start (stable), adds gap lines (text "") for long
     silences, gives each line ``end_ms`` = the next line's start (the song's end
-    for the last), ``sung_end_ms`` and, when valid, ``words``. A line whose
-    words fail validation keeps its timing but loses its words. None when
-    there are no rows, or no line has words and ``require_words``.
+    for the last), ``sung_end_ms`` and, when valid, ``words``. Optional
+    ``extras`` (parallel to ``rows``) carries ``translation``, ``roman``, and
+    optional ``word_romans`` (``[(text, start_ms), ...]``). A line whose words
+    fail validation keeps its timing but loses its words. None when there are
+    no rows, or no line has words and ``require_words``.
     """
     if not rows:
         return None
-    rows = sorted(rows, key=lambda r: r[0])  # stable
+    if extras is not None and len(extras) != len(rows):
+        raise ValueError("extras must match rows length")
+    paired = list(zip(rows, extras)) if extras is not None else [(r, None) for r in rows]
+    paired.sort(key=lambda item: item[0][0])  # stable
 
     # Gap lines for long silences (and for a long outro, when the length is known).
-    laid: list[tuple[int, str, int | None, Any]] = []
-    for i, row in enumerate(rows):
-        laid.append(row)
+    laid: list[tuple[tuple[int, str, int | None, Any], dict[str, Any] | None]] = []
+    for i, (row, extra) in enumerate(paired):
+        laid.append((row, extra))
         _, text, sung_end, _ = row
         if not text or sung_end is None:
             continue
-        if i + 1 < len(rows):
-            nxt_start, nxt_text = rows[i + 1][0], rows[i + 1][1]
+        if i + 1 < len(paired):
+            nxt_start, nxt_text = paired[i + 1][0][0], paired[i + 1][0][1]
             if nxt_text and nxt_start - sung_end >= GAP_MIN_SILENCE_MS:
-                laid.append((sung_end + GAP_HOLD_MS, "", None, None))
+                laid.append(((sung_end + GAP_HOLD_MS, "", None, None), None))
         elif duration_ms and duration_ms - sung_end >= GAP_MIN_SILENCE_MS:
-            laid.append((sung_end + GAP_HOLD_MS, "", None, None))
+            laid.append(((sung_end + GAP_HOLD_MS, "", None, None), None))
 
-    ends = _line_ends([r[0] for r in laid], duration_ms, laid[-1][2])
+    ends = _line_ends([r[0] for r, _ in laid], duration_ms, laid[-1][0][2])
     lines: list[dict[str, Any]] = []
-    for (start, text, sung_end, raw_words), end in zip(laid, ends):
+    for ((start, text, sung_end, raw_words), extra), end in zip(laid, ends):
         line: dict[str, Any] = {"start_ms": start, "end_ms": end, "text": text}
         if text and sung_end is not None:
             sung = min(sung_end, end)
@@ -553,6 +573,20 @@ def assemble_word_lines(rows: list[tuple[int, str, int | None, Any]],
             words = _words_for_line(raw_words, text, start, sung)
             if words:
                 line["words"] = words
+        if text and extra:
+            tr = extra.get("translation")
+            ro = extra.get("roman")
+            if isinstance(tr, str) and tr:
+                line["translation"] = tr
+            if isinstance(ro, str) and ro:
+                line["roman"] = ro
+            wro = extra.get("word_romans")
+            if ("words" in line and isinstance(wro, list) and len(wro) == len(line["words"])
+                    and all(isinstance(item, tuple) and len(item) == 2 and item[0]
+                            and abs(item[1] - w["start_ms"]) <= 100
+                            for item, w in zip(wro, line["words"]))):
+                for w, (r_text, _) in zip(line["words"], wro):
+                    w["roman"] = r_text
         lines.append(line)
     if require_words and not any("words" in line for line in lines):
         return None
@@ -600,12 +634,16 @@ def _cache_read(cache_dir: Path, key: str, now: float,
         if not isinstance(lines, list) or not (plain is None or isinstance(plain, str)):
             return None, False
         score = data.get("score")
+        tlang = data.get("translation_lang")
+        rlang = data.get("roman_lang")
         return LyricsResult(
             status, lines, plain,
             word_synced=data.get("word_synced") is True,
             # v1 entries predate providers: everything came from LRCLIB then.
             source=source if isinstance(source, str) else SOURCE_LRCLIB,
             score=float(score) if isinstance(score, (int, float)) else 0.0,
+            translation_lang=tlang if isinstance(tlang, str) and tlang else None,
+            roman_lang=rlang if isinstance(rlang, str) and rlang else None,
         ), current
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None, False
@@ -1159,7 +1197,8 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                        cache_dir: Path | str | None = None,
                        client: httpx.AsyncClient | None = None,
                        refresh: bool = False,
-                       providers: Iterable[LyricsProvider] | None = None) -> LyricsResult:
+                       providers: Iterable[LyricsProvider] | None = None,
+                       lang: str | None = None) -> LyricsResult:
     """Look up lyrics for a song. Never raises for network or data problems.
 
     ``cache_dir`` overrides the cache location (default
@@ -1189,7 +1228,7 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
         return cached
     stale = cached  # an older version's find: replaced by this lookup
 
-    query = TrackQuery(title, artist, album, duration_ms)
+    query = TrackQuery(title, artist, album, duration_ms, lang=lang)
     chain = default_providers() if providers is None else tuple(providers)
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S))
