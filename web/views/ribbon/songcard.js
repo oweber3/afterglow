@@ -50,11 +50,13 @@ export function mountSongCard(root, doc = document) {
   artist.className = "rc-artist";
   card.append(title, artist);
   root.append(card);
-  let key = "", place = "", op = "", rect = null, measuredW = -1, measuredH = -1;
+  let key = "", place = "", font = "", op = "", rect = null, measuredW = -1, measuredH = -1;
   const remeasure = () => { rect = null; };
   if (doc.fonts && doc.fonts.addEventListener) doc.fonts.addEventListener("loadingdone", remeasure);
   function update(t, o) {
     if (o.place !== place) { place = o.place; card.dataset.place = place; rect = null; }
+    // the lyrics font changed (it may already be loaded, so no fonts "loadingdone" comes)
+    if ((o.font || "") !== font) { font = o.font || ""; rect = null; }
     if (t) {
       const k = t.title + "\n" + t.artist;
       if (k !== key) {

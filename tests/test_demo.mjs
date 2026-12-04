@@ -212,3 +212,10 @@ test("DemoClient held (a still): playing at rate 0, position fixed, no clock or 
   assert.equal(c._loopTimer, null);
   c.close();
 });
+
+test("cleanSettings keeps every setting the settings window's previews send", async () => {
+  const { previewSettings, DEFAULTS } = await import("../electron/settings/renderer/model.mjs");
+  const sent = previewSettings({ ...DEFAULTS });
+  assert.ok(Object.keys(sent).length > 64, "more settings than the old cap");
+  assert.deepEqual(cleanSettings(sent), sent, "every view option reaches the preview");
+});
