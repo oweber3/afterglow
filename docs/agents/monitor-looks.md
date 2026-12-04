@@ -2,7 +2,7 @@
 
 Branch: `feat/monitor-looks`. Port 8925.
 
-Owns: afterglow/config.py, afterglow/server.py and afterglow/engine.py (only if the `monitors`/`settings` messages need it), mock/feed.py, README.md, tests/test_config.py, tests/test_server.py, tests/test_mock.py, web/shared/prefs.js, web/shared/client.js (additions only), tests/test_prefs.mjs, tests/test_client.mjs, every view's settings-reading code (only to read look settings through the new helper), electron/ (only what a view window needs to know its monitor ID, and the settings window), electron tests. Nothing else.
+Owns: afterglow/config.py, afterglow/protocol.py, tests/test_core.py, tests/test_engine.py, afterglow/server.py and afterglow/engine.py (only if the `monitors`/`settings` messages need it), mock/feed.py, README.md, tests/test_config.py, tests/test_server.py, tests/test_mock.py, web/shared/prefs.js, web/shared/client.js (additions only), tests/test_prefs.mjs, tests/test_client.mjs, every view's settings-reading code (only to read look settings through the new helper), electron/ (only what a view window needs to know its monitor ID, and the settings window), electron tests. Nothing else. (A new setting key also has to be added to `settings_msg` in afterglow/protocol.py, since the engine passes every config key to it, and to the pinned settings dicts in tests/test_core.py and tests/test_engine.py; those files are yours for that.)
 
 Read first: docs/agents/custom-common.md, docs/agents/overnight-common.md, README.md (`monitors`, `settings`, `set_settings` with per-monitor `view`/`enabled`), afterglow/config.py, web/shared/prefs.js, electron/main.js and electron/settings/renderer/.
 
