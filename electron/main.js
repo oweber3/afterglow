@@ -515,7 +515,7 @@ const actions = {
   setViewFromHome: (arg) => {
     const a = arg && typeof arg === 'object' ? arg : {};
     if (!Number.isInteger(a.number) || !VIEWS.includes(a.view)) return undefined;
-    return actions.setView(a.number, a.view);
+    return controller && controller.showView(a.number, a.view);
   },
   // The setup's last step (or "Skip setup"): { fullScreen } starts full screen.
   finishSetup: (arg) => {

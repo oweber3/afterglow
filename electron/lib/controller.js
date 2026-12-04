@@ -113,6 +113,27 @@ class Controller extends EventEmitter {
     await this.apply({ id: entry.id, view }, (data) => setMonitorView(data, entry.id, view, entry.name));
   }
 
+  // A look picked for a screen in the home window or the tray panel. Picking a look
+  // means "show it": that screen and, if they were switched off, all monitors are
+  // switched on too, or the screen would stay "Off" with nothing on the page to undo it.
+  // Picking "off" only sets the view.
+  async showView(number, view) {
+    const entry = this.layout.entries.find((e) => e.number === number);
+    if (!entry || !VIEWS.includes(view)) return;
+    const on = view !== 'off';
+    await this.apply({ id: entry.id, view }, (data) => {
+      setMonitorView(data, entry.id, view, entry.name);
+      if (on) {
+        data.monitors[entry.id].enabled = true;
+        setAllEnabled(data, true);
+      }
+      return data;
+    });
+    if (on && !this.layout.allEnabled) {
+      await this.apply({ allEnabled: true }, (data) => setAllEnabled(data, true));
+    }
+  }
+
   // The settings window sent a `set_settings` to the backend. Show the change
   // at once (it replaces an earlier hotkey change for the same thing, which in
   // mock mode would otherwise stick forever) until the backend's `monitors`
