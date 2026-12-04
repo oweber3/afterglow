@@ -642,7 +642,8 @@ def test_view_backgrounds_logic_without_server():
     m = st.settings_msg()
     assert {k: m[k] for k in feed.VIEW_BACKGROUND_DEFAULTS} == {
         "kinetic_background": "black", "constellation_background": "black", "ribbon_background": "black",
-        "neon_background": "black", "cascade_background": "black", "album_background": "color"}
+        "neon_background": "black", "cascade_background": "black", "album_background": "color",
+        "lens_background": "black"}
     assert st.set_settings({"neon_background": "art", "bubbles_background": "color",
                             "album_background": "white"}) == ["album_background"]
     m = st.settings_msg()

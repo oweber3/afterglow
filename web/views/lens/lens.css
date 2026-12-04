@@ -1,0 +1,125 @@
+:root {
+  --accent: #fff;
+  --highlight: #fff;
+  --text-scale: 1;
+  color-scheme: dark;
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  color: #fff;
+  background: #000;
+}
+
+* { box-sizing: border-box; }
+
+body { margin: 0; }
+
+#lens,
+#layers,
+.layer {
+  position: fixed;
+  inset: 0;
+}
+
+#lens { overflow: hidden; }
+
+#lens::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 33%, rgb(0 0 0 / 58%) 100%);
+}
+
+.word-face {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max-content;
+  transform: translate(-50%, -50%);
+  font-size: min(calc(22vmin * var(--text-scale) * var(--word-size)), var(--word-width-limit));
+  font-family: var(--lyrics-font, "Afterglow Clean", "Helvetica Neue", Arial, sans-serif);
+  font-weight: var(--lyrics-wb, 650);
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  text-align: center;
+}
+
+.word-content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12em;
+  scale: calc(var(--word-fit, 1) * var(--word-scale, 1));
+}
+
+.word-icon {
+  flex: 0 0 0.56em;
+  height: 0.56em;
+  background: var(--accent);
+  mask: var(--icon) center / contain no-repeat;
+}
+
+.word-text {
+  white-space: nowrap;
+  padding: 0.045em 0.11em 0.1em;
+  color: color-mix(in srgb, white 90%, var(--accent));
+}
+
+.current .word-text {
+  color: color-mix(in srgb, white 73%, var(--accent));
+}
+
+.accented .word-text {
+  background: var(--highlight);
+  color: #000;
+}
+
+.drum { perspective: var(--wheel-perspective); }
+
+.wheel {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: translateZ(calc(-1 * var(--wheel-radius))) rotateX(var(--wheel-angle, 0rad));
+  will-change: transform;
+}
+
+.wheel .word-face {
+  transform: translate(-50%, -50%) rotateX(var(--face-angle)) translateZ(var(--wheel-radius));
+  backface-visibility: hidden;
+  will-change: opacity;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.6vmin;
+  padding: 7vmin;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.card-title {
+  font-size: calc(7vmin * var(--text-scale));
+  font-weight: 700;
+  line-height: 1.12;
+}
+
+.card-artist {
+  color: #bdbdbd;
+  font-size: calc(3.2vmin * var(--text-scale));
+}
+
+.card-status {
+  color: #a3a3a3;
+  font-size: calc(2.6vmin * var(--text-scale));
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

@@ -89,7 +89,7 @@ test("lyric font: loads the bundled face first, never rejects", async () => {
 });
 
 test("every lyric view follows the lyric font", () => {
-  for (const v of ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade"]) {
+  for (const v of ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens"]) {
     const js = readFileSync(new URL(`../web/views/${v}/${v}.js`, import.meta.url), "utf8");
     assert.ok(js.includes("lyricsFont(ag.settings)") && js.includes("loadLyricsFont("), v);
   }
