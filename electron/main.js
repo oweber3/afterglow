@@ -24,7 +24,7 @@ const displaysApi = require('./displays');
 const overlay = require('./overlay');
 const audioCapture = require('./audio');
 const { SettingsWindow } = require('./settings');
-const { HomeWindow } = require('./home');
+const { HomeWindow, setupPrefChange, setupPrefsState } = require('./home');
 const { FlyoutWindow } = require('./flyout');
 const audioHelper = require('./lib/audiohelper');
 const updates = require('./lib/updates');
@@ -177,6 +177,7 @@ async function start() {
       if (action === 'setView') return actions.setViewFromHome(arg);
       if (action === 'finishSetup') return actions.finishSetup(arg);
       if (action === 'runSetup') return actions.runSetup();
+      if (action === 'setupPref') return actions.setupPref(arg);
       if (action === 'update') return actions.update();
       if (action === 'control') return actions.control(arg);
       return undefined;
@@ -420,6 +421,8 @@ function pushApp() {
     hotkeys: appstate.hotkeyRows(failedHotkeys),
     introOpen,
     setup: setupOpen,
+    // the setup's preferences step (only while it runs: reading the login item isn't free)
+    setupPrefs: setupOpen && settings ? setupPrefsState(settings.loginItemState(), prefs.get()) : undefined,
     closeQuits: prefs.get().close_quits,
     mock: MOCK,
     port: PORT,
@@ -544,6 +547,19 @@ const actions = {
     log(`first-time setup finished${start ? '; starting full screen' : ''}`);
     pushApp();
     if (start) setFullScreen('start');
+  },
+  // The setup's preferences step: { key, on }, checked by setupPrefChange (it comes from a
+  // page). The same calls as the settings window's switches.
+  setupPref: async (arg) => {
+    const change = setupPrefChange(arg);
+    if (!change || shuttingDown) return;
+    if (change.login !== undefined) {
+      if (settings) settings.setLoginItem(change.login);
+    } else {
+      await prefs.set(change.prefs);
+      updater.setAutoInstall(prefs.get().auto_update);
+    }
+    pushApp();
   },
   // "Run setup again" in "How it works".
   runSetup: () => {

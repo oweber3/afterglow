@@ -7,7 +7,7 @@ import {
   uiAccent, livePosition, formatTime, tileSize,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
-  SETUP_STEPS, setupStep, setupMusicCopy, setupScreensLead, setupTips,
+  setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips,
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
@@ -17,7 +17,8 @@ const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
 
 const state = { app: {}, status: null, track: null, playback: null, settings: null, connected: false };
-let step = 1; // first-time setup: the step showing
+let step = 1; // first-time setup: the step showing (1-based)
+let stepName = "welcome"; // ... and its name, so it stays put if the list of steps changes
 let setupShown = false;
 let introApplied = false;
 let trackId = null;
@@ -118,7 +119,7 @@ function render() {
   $("mock-note").textContent = app.mock ? `Mock feed :${app.port}` : dev ? "Dev build" : "";
   $("app-name").textContent = dev ? "Afterglow Dev" : "Afterglow";
 
-  renderSetup(v, art);
+  renderSetup(art);
 
   // screens and the big button
   const screens = app.screens || [];
@@ -339,39 +340,194 @@ function renderTiles(box, screens, art) {
 
 // -- first-time setup ---------------------------------------------------------------
 
-function renderSetup(v, art) {
-  const { app, status, track } = state;
+function renderSetup(art) {
+  const { app } = state;
   const on = app.setup === true;
-  if (on && !setupShown) step = 1; // (again) from the start
+  if (on && !setupShown) {
+    // (again) from the start; the opening animation plays once each time the setup opens
+    step = 1;
+    stepName = "welcome";
+    const box = $("setup");
+    box.classList.remove("intro");
+    void box.offsetWidth; // restart the animations
+    box.classList.add("intro");
+    clearTimeout(introTimer);
+    introTimer = setTimeout(() => {
+      box.classList.remove("intro");
+      focusSetupMain();
+    }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 3700);
+  }
   setupShown = on;
   document.body.classList.toggle("in-setup", on);
   $("setup").hidden = !on;
   if (!on) return;
 
-  document.querySelectorAll("#setup .step").forEach((el) => { el.hidden = Number(el.dataset.step) !== step; });
-  document.querySelectorAll(".setup-progress span").forEach((el, i) => el.classList.toggle("done", i < step));
-  $("setup-count").textContent = `Step ${step} of ${SETUP_STEPS}`;
+  const steps = setupSteps(app.setupPrefs);
+  const at = steps.indexOf(stepName);
+  step = at >= 0 ? at + 1 : setupStep(step, 0, steps.length);
+  const current = steps[step - 1];
+  stepName = current;
+  document.querySelectorAll("#setup .step").forEach((el) => { el.hidden = el.dataset.step !== current; });
+  renderSetupBar(steps.length);
 
-  // 2: Apple Music, live
-  const music = setupMusicCopy(v.kind);
-  $("setup-music-lead").textContent = music.lead;
-  $("setup-music-next").textContent = music.next;
-  $("setup-dot").className = `dot ${v.tone}`;
-  $("setup-state").textContent = v.title;
-  $("setup-detail").textContent = v.detail;
-  const { title, artist } = trackLine(status, track);
-  $("setup-track").hidden = !(v.showTrack && title);
-  $("setup-track-title").textContent = title;
-  $("setup-track-artist").textContent = artist ? `· ${artist}` : "";
-  showArt($("setup-art"), art);
-
-  // 3: a look per screen
+  renderMusicStep(app.platform);
   const screens = app.screens || [];
   $("setup-screens-lead").textContent = setupScreensLead(screens);
-  renderTiles($("setup-tiles"), screens, art);
-
-  // 4: getting around
+  renderDesk(screens, art);
+  renderPrefs(app.setupPrefs, app.platform);
   renderTips(app.platform);
+}
+let introTimer = null;
+
+let barSig = "";
+function renderSetupBar(count) {
+  const bar = setupBar(step, count);
+  const sig = JSON.stringify([step, count]);
+  if (sig === barSig) return;
+  barSig = sig;
+  const left = $("setup-left");
+  left.textContent = bar.left.label;
+  left.dataset.setup = bar.left.action;
+  const right = $("setup-right");
+  right.replaceChildren();
+  for (const r of bar.right) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = r.main ? "btn main" : "btn";
+    b.dataset.setup = r.action;
+    b.textContent = r.label;
+    right.append(b);
+  }
+  const segs = $("setup-segs");
+  segs.replaceChildren();
+  for (let i = 1; i <= count; i++) {
+    const s = document.createElement("i");
+    if (i === step) s.className = "on";
+    else if (i < step) s.className = "done";
+    segs.append(s);
+  }
+  $("setup-left").closest("nav").setAttribute("aria-label", `Setup, step ${step} of ${count}`);
+}
+
+const ICONS = {
+  play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/>',
+  follow: '<path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>',
+  lyrics: '<path d="M5 7h14M5 12h10M5 17h7"/>',
+};
+
+let musicSig = "";
+function renderMusicStep(platform) {
+  if (musicSig === String(platform)) return;
+  musicSig = String(platform);
+  const copy = setupMusicCopy(platform);
+  $("setup-music-lead").textContent = copy.lead;
+  const box = $("setup-music-rows");
+  box.replaceChildren();
+  for (const r of copy.rows) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[r.icon] || ""}</svg>`);
+    const text = document.createElement("div");
+    const b = document.createElement("b");
+    b.textContent = r.title;
+    const span = document.createElement("span");
+    span.textContent = r.text;
+    text.append(b, span);
+    row.append(text);
+    box.append(row);
+  }
+  const note = $("setup-music-note");
+  note.textContent = copy.note;
+  note.hidden = !copy.note;
+}
+
+// The screens step: each monitor drawn to scale with its look; click one, then pick its look.
+let deskPick = null; // the monitor number being changed
+let deskSig = "";
+function renderDesk(screens, art) {
+  const sorted = sortMonitors(screens);
+  if (!sorted.some((s) => s.number === deskPick)) deskPick = sorted.length ? sorted[0].number : null;
+  const sig = JSON.stringify([sorted.map((s) => [s.number, s.name, s.view, s.active, s.width, s.height]), art, deskPick]);
+  if (sig === deskSig) return;
+  deskSig = sig;
+  const desk = $("setup-desk");
+  const focused = desk.contains(document.activeElement) ? document.activeElement.dataset.number
+    : $("setup-looks").contains(document.activeElement) ? document.activeElement.dataset.view : null;
+  desk.replaceChildren();
+  const looks = $("setup-looks");
+  looks.replaceChildren();
+  if (!sorted.length) return;
+  const height = sorted.length > 2 ? 96 : 140;
+  for (const s of sorted) {
+    const view = s.active ? s.view : "off";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `mon${s.number === deskPick ? " on" : ""}`;
+    b.dataset.number = String(s.number);
+    b.setAttribute("aria-pressed", String(s.number === deskPick));
+    b.setAttribute("aria-label", `Screen ${s.number}${s.name ? `, ${s.name}` : ""}: ${s.active ? viewLabel(s.view) : "off"}`);
+    const pv = previewEl(view, { art });
+    const size = tileSize(s, height);
+    pv.style.width = `${size.width}px`;
+    pv.style.height = `${size.height}px`;
+    const label = document.createElement("span");
+    label.className = "lbl";
+    label.textContent = sorted.length > 1 ? `${s.number} · ${s.active ? viewLabel(s.view) : "Off"}` : (s.active ? viewLabel(s.view) : "Off");
+    b.append(pv, label);
+    b.addEventListener("click", () => { deskPick = s.number; deskSig = ""; render(); });
+    desk.append(b);
+  }
+  const picked = sorted.find((s) => s.number === deskPick);
+  const current = picked && picked.active ? picked.view : "off";
+  looks.setAttribute("aria-label", `Look for screen ${deskPick}`);
+  for (const o of setupViewOptions()) {
+    const c = document.createElement("button");
+    c.type = "button";
+    c.className = "chip";
+    c.dataset.view = o.value;
+    c.setAttribute("aria-pressed", String(o.value === current));
+    c.textContent = o.label;
+    c.addEventListener("click", () => bridge.action("setView", { number: deskPick, view: o.value }));
+    looks.append(c);
+  }
+  if (focused) {
+    const again = desk.querySelector(`[data-number="${focused}"]`) || looks.querySelector(`[data-view="${focused}"]`);
+    if (again) again.focus();
+  }
+}
+
+let prefsSig = "";
+function renderPrefs(setupPrefs, platform) {
+  const rows = setupPrefRows(setupPrefs, platform);
+  const sig = JSON.stringify([rows, platform]);
+  if (sig === prefsSig) return;
+  prefsSig = sig;
+  const box = $("setup-prefs");
+  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  box.replaceChildren();
+  for (const r of rows) {
+    const row = document.createElement("label");
+    row.className = "row";
+    const text = document.createElement("div");
+    const b = document.createElement("b");
+    b.textContent = r.title;
+    const span = document.createElement("span");
+    span.textContent = r.text;
+    text.append(b, span);
+    const sw = document.createElement("input");
+    sw.type = "checkbox";
+    sw.className = "switch";
+    sw.setAttribute("role", "switch");
+    sw.dataset.key = r.key;
+    sw.checked = r.on;
+    sw.addEventListener("change", () => bridge.action("setupPref", { key: r.key, on: sw.checked }));
+    row.append(text, sw);
+    box.append(row);
+  }
+  if (focused) {
+    const again = box.querySelector(`[data-key="${focused}"]`);
+    if (again) again.focus();
+  }
 }
 
 let tipsSig = "";
@@ -382,30 +538,44 @@ function renderTips(platform) {
   list.replaceChildren();
   for (const t of setupTips(platform)) {
     const li = document.createElement("li");
-    const k = document.createElement("b");
-    k.textContent = t.keys;
+    const keys = document.createElement("span");
+    keys.className = "keys";
+    t.keys.split(" / ").forEach((k, i) => {
+      if (i) keys.append(" ");
+      const kbd = document.createElement(t.key === false ? "b" : "kbd");
+      kbd.textContent = k;
+      keys.append(kbd);
+    });
     const d = document.createElement("span");
     d.textContent = t.text;
-    li.append(k, d);
+    li.append(keys, d);
     list.append(li);
   }
 }
 
 function go(delta) {
   closePicker();
-  step = setupStep(step, delta);
+  const steps = setupSteps(state.app.setupPrefs);
+  step = setupStep(step, delta, steps.length);
+  stepName = steps[step - 1];
   render();
-  const next = document.querySelector(`#setup .step[data-step="${step}"] .next`);
-  if (next) next.focus();
+  focusSetupMain();
 }
 
-document.querySelectorAll("#setup [data-setup]").forEach((b) => b.addEventListener("click", () => {
+function focusSetupMain() {
+  const main = document.querySelector("#setup-right .btn.main");
+  if (main && !$("setup").hidden) main.focus();
+}
+
+$("setup").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-setup]");
+  if (!b) return;
   const what = b.dataset.setup;
   if (what === "next") go(1);
   else if (what === "back") go(-1);
   else if (what === "skip" || what === "done") bridge.action("finishSetup", { fullScreen: false });
   else if (what === "start") bridge.action("finishSetup", { fullScreen: true });
-}));
+});
 
 let keysSig = "";
 function renderKeys(rows, platform) {
