@@ -1489,6 +1489,23 @@ def test_is_censored_text():
     assert not lyrics.wants_clean(lyrics.TrackQuery("Unclean Heart", "x"))
 
 
+def test_dash_masked_words_count_as_censored():
+    for t in ("call me a b- and a d-", "you b—\nmade-up n– line", "S- that, F-!"):
+        assert lyrics.is_censored_text(t), t
+    for t in ("I- I don't know", "a- a- and then", "made-up b- line only once",
+              "well-made up-front lines", "made-up line - with a dash", "x-ray and t-shirt",
+              "o- oh no", "re-run the made-up song"):
+        assert not lyrics.is_censored_text(t), t
+
+
+def test_explicit_track_skips_dash_masked_file():
+    cleaned = _lrc("made-up b- line one", "made-up s- line two", "made-up line three")
+    for recs in ([record(id=1, syncedLyrics=cleaned, plainLyrics=None),
+                  record(id=2, syncedLyrics=_EXPLICIT, plainLyrics=None)],):
+        for order in (recs, recs[::-1]):
+            assert "b-" not in _pick(order).lines[0]["text"]
+
+
 def test_censorship_detection_ignores_translation_and_roman():
     res = lyrics.LyricsResult(
         STATUS_SYNCED,
@@ -1576,3 +1593,19 @@ def test_http_clients_share_one_tls_context(monkeypatch, tmp_path):
 
     asyncio.run(go())
     assert seen and all(v is ctx for v in seen)
+
+
+def test_censored_word_file_gives_way_to_uncensored_lrc_text():
+    # LRCLIB can serve a word-synced clean edit with an uncensored LRC text (made-up lyrics).
+    masked = [wline("Lanterns b- on silver water", 12000, 14500, [12030, 12600, 13100, 13300, 13900]),
+              wline("Hold the d- flame", 15000, 16200, [15000, 15400, 15700, 15900]),
+              wline("Morning finds us", 24000, 26000, [24000, 24500, 25100])]
+    lrc = _lrc("Lanterns drift on silver water", "Hold the dang flame", "Morning finds us")
+    rec = word_record(masked, syncedLyrics=lrc)
+    best = _pick([rec])
+    assert "b-" not in lyrics._result_text(best) and "dang" in lyrics._result_text(best)
+    clean = _pick([rec], title="Paper Lanterns (Clean)")
+    assert "b-" in lyrics._result_text(clean)
+    # Both censored: the word file is still used.
+    both = word_record(masked, syncedLyrics=_lrc("Lanterns b- on water", "Hold the d- flame", "x"))
+    assert lyrics._result_text(_pick([both])).startswith("Lanterns b-")

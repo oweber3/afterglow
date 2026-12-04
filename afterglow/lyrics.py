@@ -140,9 +140,10 @@ SPREAD_MAX_SPAN_MS = 30_000
 # one upload count once for completeness. 7: clean/explicit preference.
 # 8: translated and romanised lyrics (translation, roman, translation_lang, roman_lang).
 # 9: TTML singer roles and timed backing vocals.
+# 10: words masked with a dash ("b-") count as censored.
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
-CACHE_VERSION = 9
+CACHE_VERSION = 10
 
 
 # --------------------------------------------------------------------------
@@ -751,10 +752,16 @@ def _optimistic_kind(record: dict[str, Any]) -> int:
     return 0
 
 
-def _record_to_result(record: Any, duration_ms: int | None) -> tuple[LyricsResult | None, int]:
+_LRC_TAG = re.compile(r"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]|<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
+
+
+def _record_to_result(record: Any, duration_ms: int | None,
+                      want_clean: bool = False) -> tuple[LyricsResult | None, int]:
     """One LRCLIB record as ``(result, kind)``, or ``(None, 0)`` if it holds no lyrics.
 
-    Word-synced lyricsfile, else enhanced LRC, else line-synced, else plain.
+    Word-synced lyricsfile, else enhanced LRC, else line-synced, else plain. A record's
+    word-synced file can be a clean edit while its LRC text is not; unless the clean
+    edit is wanted, such a file is passed over for the uncensored text.
     """
     if not isinstance(record, dict):
         return None, 0
@@ -772,9 +779,20 @@ def _record_to_result(record: Any, duration_ms: int | None) -> tuple[LyricsResul
             return False
         return True
 
+    def censored_only_here(lines: list[dict[str, Any]]) -> bool:
+        text = "\n".join(str(ln.get("text") or "") for ln in lines)
+        if want_clean or not is_censored_text(text):
+            return False
+        other = record.get("syncedLyrics") if _has_synced(record) else record.get("plainLyrics")
+        other = _LRC_TAG.sub("", other) if isinstance(other, str) else ""
+        return bool(other.strip()) and not is_censored_text(other)
+
     if record.get("hasWordSync") is True:
         lines = parse_lyricsfile(record.get("lyricsfile"), duration_ms)
-        if usable(lines):
+        if usable(lines) and censored_only_here(lines):
+            log.info("lyrics: LRCLIB record %s word file is a clean edit; using its LRC text",
+                     record.get("id"))
+        elif usable(lines):
             return LyricsResult(STATUS_SYNCED, lines, None, True, SOURCE_LRCLIB), _KIND_WORD_FILE
     if _has_synced(record):
         synced = record["syncedLyrics"]
@@ -964,9 +982,19 @@ _MASKED_WORD = re.compile(
 _CLEAN_MARK = re.compile(r"(?<!un)\bclean\b", re.IGNORECASE)
 
 
+# A word cut to its first letter and a dash ("b-", "n—"), another way clean transcriptions mask
+# words. One could be a singer breaking off, so it takes two; "I-", "a-" and "o-" never count.
+_DASH_MASK = re.compile(r"(?<![\w'*\-‐‑–—])([^\W\d_])[\-‐‑–—]+(?=\s|[,.!?;:)\]\"']|$)", re.MULTILINE)
+_DASH_MASK_MIN = 2
+
+
 def is_censored_text(text: str) -> bool:
     """True when lyrics text has masked words, as clean-edit transcriptions do."""
-    return bool(_MASKED_WORD.search(text or ""))
+    text = text or ""
+    if _MASKED_WORD.search(text):
+        return True
+    dashed = [m.group(1) for m in _DASH_MASK.finditer(text) if m.group(1).lower() not in "iao"]
+    return len(dashed) >= _DASH_MASK_MIN
 
 
 def _result_text(result: LyricsResult) -> str:
@@ -997,7 +1025,7 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
         score = score_candidate(wanted, _record_candidate(rec))
         if score < MATCH_THRESHOLD:
             continue
-        result, kind = _record_to_result(rec, wanted.duration_ms)
+        result, kind = _record_to_result(rec, wanted.duration_ms, wants_clean(wanted))
         if result is None:
             continue
         result.score = score
