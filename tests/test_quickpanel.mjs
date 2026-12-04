@@ -172,7 +172,7 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
 test("each view's look options: untitled first, then one titled group each, then the lyric options", () => {
   const titles = (v) => viewQuickOptions(v).map((g) => g.title);
   assert.deepEqual(titles("album"), ["", "Layout", "Colour", "Song details", "Lyrics"]);
-  assert.deepEqual(titles("lens"), ["", "Song card", "Lyric card", "Lyrics on all screens"]);
+  assert.deepEqual(titles("lens"), ["", "Song card", "Wheel", "Lyrics on all screens"]);
   assert.deepEqual(titles("glass"), ["", "Song card", "Lyric card", "Lyrics on all screens"]);
   assert.deepEqual(titles("aura"), ["Song card", "Colours", "Lyrics on all screens"]);
   assert.deepEqual(titles("kinetic"), ["", "Song card", "Words", "Look", "Lyrics on all screens"]);

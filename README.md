@@ -182,7 +182,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `album_background` | What each view shows behind its lyrics: `black`, `art` (the album art, enlarged, blurred and darkened) or `color` (a soft, slowly drifting gradient of the album's colours, kept dark so lyrics stay readable). Default `black`, except `album_background`: `color`. The view's own effects stay on top. |
 | `lyrics_font` | Font of the lyrics in every lyric view (Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade, Lens, Aura, Glass): `view` (each view's own font) or one of the font styles of `bubbles_clock_font`. Default `view`. |
 | `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Bubbles, Ribbon, Neon, Cascade): `view` (each view's own layout), `left` or `center`. Kinetic, Constellation, Lens and Glass keep their own layout. Default `view`. |
-| `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (92 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
+| `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (88 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
 | `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `lens`, `aura`, `glass`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
 
@@ -272,11 +272,7 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `ribbon_lift` | Ribbon | `true`, `false` | `true` | Lift the sung word: the word being sung rises a little off the curve |
 | `ribbon_sung` | Ribbon | `white`, `accent`, `dim` | `white` | Sung words: the colour of words already sung |
 | `lens_song_card` | Lens | `true`, `false` | `true` | Song card: the song and artist on top |
-| `lens_surface` | Lens | `glass`, `clear` | `glass` | Card surface: the card behind the words |
-| `lens_highlight` | Lens | `accent`, `white`, or a colour `"#rrggbb"` | `accent` | Sung words: the colour of the words being sung |
-| `lens_rotation` | Lens | `off`, `subtle`, `gentle`, `strong` | `gentle` | Sway: how far the card sways |
-| `lens_speed` | Lens | `slow`, `medium`, `fast` | `slow` | Sway speed: how quickly the card sways |
-| `lens_tilt` | Lens | `flat`, `slight`, `medium`, `steep` | `slight` | Tilt: how far the card leans back |
+| `lens_highlight` | Lens | `accent`, `white`, or a colour `"#rrggbb"` | `accent` | Sung words: the colour a word lights up in as it is sung, and keeps |
 | `aura_card` | Aura | `true`, `false` | `true` | Song card: the song and artist at the top |
 | `aura_intensity` | Aura | `soft`, `rich`, `vivid` | `rich` | Colour strength: how bright and saturated the colours are |
 | `aura_softness` | Aura | `defined`, `soft`, `dreamy` | `soft` | Edges: how blurred the colours' edges are |
@@ -472,7 +468,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `bubbles_clock_font`, `bubbles_song_font` (added, `system` | `rounded` | `clean` | `thin` | `serif` | `condensed`, defaults `rounded` and `system`): font style of the Bubbles view's clock and of its song header, same meaning as in `config.json`. A missing or unknown value means the default.
 - `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `album_background` (added, `black` | `art` | `color`, defaults `black` and, for `album_background`, `color`): what each view shows behind its lyrics, same meaning as in `config.json`. A missing or unknown value means the default.
 - `lyrics_font` (added, `view` | `system` | `rounded` | `clean` | `thin` | `serif` | `condensed`, default `view`) and `lyrics_align` (added, `view` | `left` | `center`, default `view`): the lyric font and line alignment of every lyric view, same meaning as in `config.json`. A missing or unknown value means `view`.
-- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `glass_tilt`, 92 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
+- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `glass_tilt`, 88 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on. A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 
 ### `status` (server → client)

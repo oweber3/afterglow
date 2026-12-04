@@ -29,7 +29,7 @@ export const VIEW_INFO = [
   { value: "kinetic", folder: "kinetic", label: "Kinetic", family: "words",
     description: "One big word at a time springs in. The words before it shrink and drift up; some get a small icon." },
   { value: "lens", folder: "lens", label: "Lens", family: "words",
-    description: "The line's words sit on a turning 3D wheel that rolls to each word as it's sung." },
+    description: "The line's words sit on a turning 3D wheel that rolls to each word as it's sung; each word lights up and stays lit." },
   { value: "cascade", folder: "cascade", label: "Cascade", family: "words",
     description: "Big bold words drop into stacked rows and settle as they're sung." },
   { value: "neon", folder: "neon", label: "Neon", family: "lines",

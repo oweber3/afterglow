@@ -33,6 +33,7 @@ test("views that declare OPTIONS: same keys, kinds, values and defaults", async 
 test("Lens: same keys, values and defaults", async () => {
   const { SETTING_KEYS, DEFAULTS, HIGHLIGHTS, readOptions } = await view("lens");
   assert.deepEqual(Object.values(SETTING_KEYS).sort(), keysOf("lens").sort());
+  assert.deepEqual(keysOf("lens").sort(), ["lens_highlight", "lens_song_card"]);
   assert.deepEqual(valuesOf("lens_highlight"), [...HIGHLIGHTS].sort());
   assert.equal(LIST.options.lens_highlight.kind, "color");
   for (const [name, key] of Object.entries(SETTING_KEYS)) assert.equal(LIST.options[key].default, DEFAULTS[name], key);
@@ -79,7 +80,7 @@ test("the URL still wins over the setting", async () => {
   const { readOptions } = await view("cascade");
   assert.equal(readOptions({ cascade_card: "glass" }, new URLSearchParams("card=minimal")).card, "minimal");
   const lens = await view("lens");
-  assert.equal(lens.readOptions({ lens_tilt: "steep" }, "?tilt=flat").tilt, "flat");
+  assert.equal(lens.readOptions({ lens_song_card: true }, "?songcard=0").songCard, false);
   const glass = await view("glass");
   assert.equal(glass.readOptions({ glass_tilt: "steep" }, "?tilt=flat").tilt, "flat");
   const aura = await view("aura");
