@@ -72,11 +72,13 @@ See [electron/README.md](electron/README.md) for hotkeys, the tray, the settings
 
 `mock/feed.py` speaks the same message format with made-up songs, so views can be developed without Apple Music. See [mock/README.md](mock/README.md).
 
-## Lights (Philips Hue)
+## Lights (Philips Hue and Govee)
 
 Afterglow can fade Philips Hue colour lights to the song's album colours, the app's accent colour, or a fixed colour. Sync starts off. In **Settings → Lights**, search for your Hue Bridge or enter its LAN address, then press the round button on the bridge when prompted. Select the rooms, zones or lights you want to sync, use **Identify** to see which lights a target controls, then turn **Sync lights** on.
 
 Pairing and light control run on your home network. Search checks the LAN first and queries Philips Hue's public discovery directory only if it finds no local bridge. There is no Hue account to sign in to.
+
+Govee lights use Govee's official LAN API, with no account or key. In the Govee Home app, open the light's settings and switch on **LAN Control**. Then press **Scan** under **Govee** in **Settings → Lights** and switch on **Follow the music** for each light. A Govee light shows one colour, the main colour Hue would use, and changes at most about twice a second; the fade speed applies to Hue only. Afterglow remembers the lights it found and looks for a light again if its address changes. Real-lamp checks: [docs/GOVEE_TESTING.md](docs/GOVEE_TESTING.md).
 
 Pause can dim the lights to 30% of their selected brightness. With no track loaded the lights keep their last colour. Turning sync off, forgetting the bridge, or closing Afterglow restores each light's previous state. Afterglow also tries to restore that state when it starts after a crash.
 
@@ -194,13 +196,13 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `all_monitors_enabled` | Master on/off for every monitor. |
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
-| `lights_enabled` | Turns Philips Hue sync on. Default `false`. |
+| `lights_enabled` | Turns light sync (Hue and Govee) on. Default `false`. |
 | `lights_source` | `album` spreads the album accent and palette across the selected lights. `accent` uses `accent_color` or the album accent. `fixed` uses `lights_color`. Default `album`. |
 | `lights_color` | Lower-case `#rrggbb` used by the fixed source. Default `#ff8a3d`. |
 | `lights_brightness` | Brightness from `0.1` to `1.0`. Default `0.7`. |
 | `lights_speed` | `slow` fades in about 4 s, `medium` in 2 s, and `fast` in 0.8 s. Default `medium`. |
 | `lights_dim_on_pause` | Dims to 30% of the selected brightness when playback pauses. Default `true`. |
-| `lights_targets` | Up to 50 target IDs from the `lights` message. Default `[]`. |
+| `lights_targets` | Up to 50 target IDs from the `lights` message: Hue targets and Govee lights (`govee:<device>`). Default `[]`. |
 | `glow_enabled` | Glow overlay on/off. Default `true`. |
 | `glow_style` | `orbit` (light travelling round the border), `pulse`, or `drift` (an uneven line of light gliding round the edge). Default `orbit`. |
 | `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
@@ -532,7 +534,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `lens_text` / `lens_accent_words`, 90 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on (the default). A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 - `motion_backgrounds` (added, default `true`): `true` when a view may play `track.motion` behind its lyrics (the "Album art" background); only a real `false` turns it off, and a missing one means `true`. Has no effect while `motion_artwork` is `false`.
-- The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue` in the config file and keeps it out of the WebSocket settings.
+- The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue`, and the Govee lights it found under `govee` (`{"devices": [{"id", "ip", "sku"}]}`), in the config file and keeps them out of the WebSocket settings.
 
 ### `status` (server → client)
 
@@ -597,10 +599,15 @@ Raw timing data for the test page, sent on each new position report from the pla
   "bridge": { "id": "001788fffe123456", "name": "Hue Bridge" },
   "targets": [{ "id": "room:abc", "name": "Living room", "kind": "room", "lights": 4 },
               { "id": "light:def", "name": "Desk lamp", "kind": "light", "lights": 1 }],
-  "error": null }
+  "error": null,
+  "govee": { "state": "idle", "error": null,
+             "devices": [{ "id": "govee:1F:80:C5:32:32:36:72:4E", "name": "Govee Floor Lamp",
+                           "sku": "H6076", "ip": "192.168.1.23", "online": true }] } }
 ```
 
 Clients subscribed to `lights` get the current state on subscribe and subsequent changes. States are `off`, `searching`, `not_paired`, `press_button`, `connecting`, `connected`, `unreachable`, and `error`. An unreachable saved bridge is retried automatically. Revoked pairing moves to `not_paired` with `unauthorized`.
+
+`govee` (added) is always present and reports the Govee lights independently of the Hue `state`. Its `state` is `idle` or `searching`; `error` is null or one of `not_found` (a scan found nothing: LAN Control is probably off), `port_busy` (another program holds UDP port 4002), or `failed`. Each device's `id` is the target ID to put in `lights_targets` to make it follow the music; `online` is `true`, `false` (not answering; retried automatically) or `null` (not checked yet).
 
 `bridges` and `targets` are always arrays. Targets are available while connected and sorted by kind (room, zone, single colour light), then by name. `bridge` is null when unpaired. `error` is null or one of `button_timeout`, `not_found`, `unauthorized`, `bad_host`, or `failed`.
 
@@ -623,9 +630,10 @@ Opt-in streams. Each subscription replaces the previous topics for that client. 
 { "v": 1, "type": "lights_action", "action": "cancel" }
 { "v": 1, "type": "lights_action", "action": "identify", "target": "room:abc" }
 { "v": 1, "type": "lights_action", "action": "forget" }
+{ "v": 1, "type": "lights_action", "action": "govee_scan" }
 ```
 
-`discover` searches for bridges. Pair a discovered ID or provide a private LAN IP (RFC 1918 or link-local) or a `.local` name. Press the bridge button within 30 seconds. `cancel` (added) stops a pairing wait (`press_button`) without changing an existing pairing; it does nothing in other states. `identify` blinks the lights in the target, and `forget` restores synced lights before removing the pairing. The state is reported through `lights`.
+`discover` searches for bridges. Pair a discovered ID or provide a private LAN IP (RFC 1918 or link-local) or a `.local` name. Press the bridge button within 30 seconds. `cancel` (added) stops a pairing wait (`press_button`) without changing an existing pairing; it does nothing in other states. `identify` blinks the lights in the target, and `forget` restores synced lights before removing the pairing. `govee_scan` (added) looks for Govee lights for about two seconds; the result is in `lights.govee`. The state is reported through `lights`.
 
 ```json
 { "v": 1, "type": "control", "action": "seek", "position_ms": 61000 }
