@@ -54,6 +54,10 @@ body { margin: 0; }
   justify-content: center;
   gap: 0.12em;
   scale: calc(var(--word-fit, 1) * var(--word-scale, 1)); /* a long word shrinks to fit (lens.js) */
+  /* lens.js changes the scale every frame while the wheel turns. On its own layer the word is
+     drawn once and the compositor scales it; otherwise its glow was painted again every frame
+     (most of this view's GPU cost). The words look the same either way. */
+  will-change: transform;
 }
 
 .word-icon {
