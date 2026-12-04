@@ -67,19 +67,19 @@ h4 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
 
 /* ---------- Opening: the Eclipse logo and name, like the app's first-time setup ---------- */
 .band.dark.opening { background: #0b0b0f; }
-.opening { position: relative; overflow: hidden; padding: 56px 0; display: flex; align-items: center; justify-content: center; gap: 56px; }
+.opening { position: relative; overflow: hidden; padding: 40px 22px; min-height: calc(100vh - 48px); min-height: calc(100svh - 48px); display: flex; align-items: center; justify-content: center; gap: 56px; }
 .opening .bloom {
-  position: absolute; z-index: 2; mix-blend-mode: screen; left: 50%; top: 50%; width: 1100px; height: 700px; margin: -350px 0 0 -550px; border-radius: 50%; pointer-events: none;
+  position: absolute; z-index: 2; mix-blend-mode: screen; left: 50%; top: 50%; width: 160vmax; height: 100vmax; margin: -50vmax 0 0 -80vmax; border-radius: 50%; pointer-events: none;
   background: radial-gradient(closest-side, rgba(255, 110, 100, .22), rgba(255, 92, 138, .1) 45%, rgba(138, 79, 255, .06) 65%, transparent 80%);
   animation: bloom 2.4s cubic-bezier(.2, .7, .2, 1) 600ms both;
 }
 @keyframes bloom { from { opacity: 0; transform: scale(.5); } }
 /* The logo's own tile is the same near-black as the band, so only the Eclipse shows */
-.opening-mark { --s: 240px; position: relative; width: var(--s); height: var(--s); }
+.opening-mark { --s: min(70vh, 40vw, 640px); flex: none; position: relative; width: var(--s); height: var(--s); }
 .opening-mark img { position: relative; display: block; width: var(--s); height: var(--s); animation: mark-in 1.2s ease-out 200ms both; }
 @keyframes mark-in { from { opacity: 0; transform: scale(.9); } }
 .opening-word {
-  position: relative; margin: 0; font-size: 40px; font-weight: 600; letter-spacing: .42em; color: #fff;
+  position: relative; margin: 0; font-size: clamp(28px, 4vw, 64px); font-weight: 600; letter-spacing: .42em; color: #fff;
   text-shadow: 0 0 32px rgba(255, 130, 110, .45);
   animation: rise .9s ease-out 1300ms both;
 }
@@ -263,9 +263,9 @@ kbd {
 
   .band { padding: 72px 0; }
   .hero { padding: 56px 0 64px; }
-  .opening { flex-direction: column; gap: 14px; padding: 40px 0 36px; }
-  .opening-mark { --s: 170px; }
-  .opening-word { font-size: 22px; text-indent: .42em; }
+  .opening { flex-direction: column; gap: 22px; padding: 32px 22px; }
+  .opening-mark { --s: min(80vw, 44vh); }
+  .opening-word { font-size: 26px; text-indent: .42em; }
   @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
   .hero-grid { grid-template-columns: 1fr; gap: 40px; }
   .hero-art { width: 92%; margin: 0 auto; }
