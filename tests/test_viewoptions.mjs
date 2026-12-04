@@ -33,7 +33,7 @@ test("views that declare OPTIONS: same keys, kinds, values and defaults", async 
 test("Lens: same keys, values and defaults", async () => {
   const { SETTING_KEYS, DEFAULTS, HIGHLIGHTS, readOptions } = await view("lens");
   assert.deepEqual(Object.values(SETTING_KEYS).sort(), keysOf("lens").sort());
-  assert.deepEqual(keysOf("lens").sort(), ["lens_highlight", "lens_song_card", "lens_text"]);
+  assert.deepEqual(keysOf("lens").sort(), ["lens_accent_words", "lens_highlight", "lens_song_card", "lens_text"]);
   assert.deepEqual(valuesOf("lens_text"), ["glow", "plain"]);
   assert.deepEqual(valuesOf("lens_highlight"), [...HIGHLIGHTS].sort());
   assert.equal(LIST.options.lens_highlight.kind, "color");

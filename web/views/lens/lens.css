@@ -92,6 +92,14 @@ body { margin: 0; }
   letter-spacing: -0.02em;
 }
 
+/* A random few words (lens_accent_words): a solid colour box with dark text, behind the text; the
+ * word-text padding already holds the box, so nothing moves or clips. Plain mode keeps it. */
+.accented .word-text {
+  background: var(--hl);
+  color: var(--ag-black);
+  border-radius: 0.14em;
+}
+
 .phrase .word-text {
   white-space: normal;
   overflow-wrap: anywhere;
