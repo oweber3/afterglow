@@ -26,7 +26,44 @@ from afterglow.engine import Engine
 from afterglow.server import Hub, create_app
 from afterglow.smtc import MediaReader, Status
 
+import afterglow.platform.windows.media as media_mod  # noqa: E402
+
 ALL = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
+
+
+class FakeSeeker:
+    """Stands in for scrubber.AppleMusicSeeker (Apple Music's progress slider).
+    No test may reach the real one: it would move the real Apple Music."""
+
+    def __init__(self, found=False, accepts=True):
+        self.found = found
+        self.accepts = accepts
+        self.seeks = []
+        self.closed = False
+
+    def available(self):
+        return self.found
+
+    async def seek(self, position_ms):
+        self.seeks.append(position_ms)
+        return self.found and self.accepts
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture(autouse=True)
+def no_real_slider(monkeypatch):
+    """Every reader in this file gets a FakeSeeker (slider not found unless a
+    test says so), never the real UI Automation one."""
+    seekers = []
+
+    def make():
+        seekers.append(FakeSeeker())
+        return seekers[-1]
+
+    monkeypatch.setattr(media_mod, "make_seeker", make)
+    return seekers
 DURATION_MS = 215_000
 
 
@@ -612,3 +649,167 @@ def test_reader_reports_whether_apple_music_has_a_session():
         assert reader.apple_music_open is False
 
     run(go())
+
+
+# -- Apple Music's own slider (UI Automation) ----------------------------------------
+def _with_slider(monkeypatch, found=True, accepts=True):
+    seeker = FakeSeeker(found=found, accepts=accepts)
+    monkeypatch.setattr(media_mod, "make_seeker", lambda: seeker)
+    return seeker
+
+
+def test_apple_music_reports_seek_when_its_slider_is_found(tmp_path, monkeypatch):
+    _with_slider(monkeypatch, found=True)
+
+    async def go():
+        engine, sent = make(tmp_path, FakeSession(supported=("play_pause", "next", "previous")))
+        await engine.poll_media()
+        assert playbacks(sent)[-1]["controls"]["seek"] is True
+
+    run(go())
+
+
+def test_apple_music_reports_no_seek_without_its_slider(tmp_path, monkeypatch):
+    _with_slider(monkeypatch, found=False)
+
+    async def go():
+        engine, sent = make(tmp_path, FakeSession(supported=("play_pause", "next", "previous")))
+        await engine.poll_media()
+        assert playbacks(sent)[-1]["controls"]["seek"] is False
+
+    run(go())
+
+
+def test_other_players_never_use_the_slider(tmp_path, monkeypatch):
+    seeker = _with_slider(monkeypatch, found=True)
+
+    async def go():
+        session = FakeSession(supported=("play_pause",))
+        session.source_app_user_model_id = "SomeOtherPlayer.madeup"
+        engine, sent = make(tmp_path, session)
+        await engine.poll_media()
+        assert playbacks(sent)[-1]["controls"]["seek"] is False
+        session.supported.add("seek")
+        await engine.request_control("seek", 42_000)
+        assert seeker.seeks == []
+        assert session.calls == [("seek", 42_000 * 10_000)]
+
+    run(go())
+
+
+def test_apple_music_seek_goes_to_the_slider_clamped(tmp_path, monkeypatch):
+    seeker = _with_slider(monkeypatch, found=True)
+
+    async def go():
+        session = FakeSession(supported=("play_pause",))
+        engine, _ = make(tmp_path, session)
+        await engine.poll_media()
+        await engine.request_control("seek", 61_234)
+        await engine.request_control("seek", 10_000_000)
+        await engine.request_control("seek", -5)
+        assert seeker.seeks == [61_234, DURATION_MS, 0]
+        assert session.calls == []  # SMTC isn't asked: Apple Music ignores it
+        assert engine._fast_poll_until > 0  # accepted: fresh playback pushed promptly
+
+    run(go())
+
+
+def test_apple_music_seek_falls_back_to_smtc_without_the_slider(tmp_path, monkeypatch):
+    seeker = _with_slider(monkeypatch, found=False)
+
+    async def go():
+        session = FakeSession()
+        engine, _ = make(tmp_path, session)
+        await engine.poll_media()
+        await engine.request_control("seek", 5_000)
+        assert seeker.seeks == [5_000]
+        assert session.calls == [("seek", 5_000 * 10_000)]
+
+    run(go())
+
+
+def test_a_broken_seek_helper_never_breaks_reading_or_controls(tmp_path, monkeypatch):
+    def boom():
+        raise OSError("no UI Automation here")
+
+    monkeypatch.setattr(media_mod, "make_seeker", boom)
+
+    async def go():
+        session = FakeSession(supported=("play_pause",))
+        engine, sent = make(tmp_path, session)
+        await engine.poll_media()
+        assert playbacks(sent)[-1]["controls"]["seek"] is False
+        await engine.request_control("seek", 5_000)
+        assert session.calls == [("seek", 5_000 * 10_000)]  # refused by the fake, but tried
+
+    run(go())
+
+
+def test_reader_close_closes_the_seek_helper(no_real_slider):
+    async def go():
+        reader = MediaReader()
+        reader._mgr = FakeManager(FakeSession(supported=()))
+        await reader.read()
+        reader.close()
+
+    run(go())
+    assert no_real_slider and no_real_slider[0].closed is True
+
+
+# -- the probe's UI Automation options (fake slider; never the real one) --------------
+class ProbeSlider:
+    automation_id = "LCDScrubber"
+
+    def __init__(self, session):
+        self.session = session
+        self.sets = []
+
+    def value(self):
+        return self.session.position_ms / 1000
+
+    def maximum(self):
+        return DURATION_MS / 1000
+
+    def read_only(self):
+        return False
+
+    def set_value(self, seconds):
+        self.sets.append(seconds)
+        self.session.position_ms = int(seconds * 1000)
+
+
+def _probe_uia_seek(monkeypatch, session, capsys, slider):
+    from tools import probe_controls as probe
+
+    monkeypatch.setattr(probe, "SETTLE_S", 0)
+    auto = SimpleNamespace(find_slider=lambda: slider)
+    asyncio.run(probe.try_uia_seek(session, as_json=True, automation=auto))
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+def test_probe_uia_reports_the_slider_read_only(capsys):
+    from tools import probe_controls as probe
+
+    session = FakeSession()
+    slider = ProbeSlider(session)
+    probe.probe_uia(True, SimpleNamespace(find_slider=lambda: slider), windows=lambda: [])
+    line = json.loads(capsys.readouterr().out)
+    assert line["found"] is True and line["slider"] == "LCDScrubber"
+    assert line["value_s"] == 30.0 and line["max_s"] == DURATION_MS / 1000
+    assert slider.sets == [] and session.calls == []
+
+
+def test_probe_try_uia_seek_never_touches_a_playing_session(monkeypatch, capsys):
+    session = FakeSession(playing=True)
+    slider = ProbeSlider(session)
+    lines = _probe_uia_seek(monkeypatch, session, capsys, slider)
+    assert slider.sets == [] and lines[-1]["skipped"] is True
+
+
+def test_probe_try_uia_seek_goes_away_and_back_while_paused(monkeypatch, capsys):
+    session = FakeSession(playing=False)
+    slider = ProbeSlider(session)
+    lines = _probe_uia_seek(monkeypatch, session, capsys, slider)
+    assert slider.sets == [35.0, 30.0]
+    assert session.calls == []  # nothing through SMTC, no play/pause/skip
+    assert lines[-1]["step"] == "seek_back" and lines[-1]["position_ms"] == 30_000
