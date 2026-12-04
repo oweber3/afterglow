@@ -334,6 +334,10 @@ Monitors are detected automatically every 3 seconds. A monitor seen for the firs
 
 Album art is cached in `%LOCALAPPDATA%\Afterglow\cache\art` and lyrics in `%LOCALAPPDATA%\Afterglow\cache\lyrics` (outside the repo). A "not found" answer is remembered for 24 hours; a failed lookup (no network) is not remembered. Lyrics cached before word timing, the AMLL source, or completeness filtering was added are looked up once more (the old copy is kept if that fails). The AMLL index is cached in `%LOCALAPPDATA%\Afterglow\cache\amll` and refreshed at most weekly.
 
+When the player has no cover for a song (Apple Music on a Mac often has none for streamed songs whose cover isn't in its own cache), the cover is looked up on Apple's public iTunes Search API by the song's title, artist and album (nothing else is sent) and the best match is used at 600x600 (`afterglow/coverlookup.py`). On a Mac this happens at once; on Windows only after the song has played 2 s without a thumbnail. The player's own cover always wins: it replaces the looked-up one as soon as the player has it. A "no match" or a failed lookup is asked again after 2 minutes (30 s after a network error).
+
+The installed app writes the backend's log to `~/Library/Logs/Afterglow/backend.log` on a Mac and `%LOCALAPPDATA%\Afterglow\logs\backend.log` on Windows (`Afterglow Dev` instead of `Afterglow` for the Dev build), kept under 1 MB with two older files (`backend.log.1`, `backend.log.2`).
+
 ### Motion artwork (unofficial)
 
 Some Apple Music albums have "motion artwork": a short, silent, looping video in place of the still cover. With this switch on, live album art plays wherever the album art shows, when the album has one:

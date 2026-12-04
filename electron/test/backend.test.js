@@ -223,3 +223,17 @@ test('installed app: a missing bundled backend and the mock give clear errors', 
   const mock = new Backend({ root: process.cwd(), port, mock: true, packaged: true, resourcesPath: process.cwd(), log: () => {} });
   await assert.rejects(mock.start(), /mock feed is not part of the installed app/);
 });
+
+test('the installed app logs the backend to a per-channel file', () => {
+  const { backendLogPath } = require('../lib/backend');
+  assert.equal(backendLogPath({ appDir: 'Afterglow Dev', platform: 'darwin', home: '/Users/someone' }),
+    '/Users/someone/Library/Logs/Afterglow Dev/backend.log');
+  assert.equal(backendLogPath({ appDir: 'Afterglow', platform: 'darwin', home: '/Users/someone' }),
+    '/Users/someone/Library/Logs/Afterglow/backend.log');
+  assert.equal(backendLogPath({ appDir: 'Afterglow', platform: 'win32', home: 'C:\\Users\\someone', localAppData: 'C:\\Users\\someone\\AppData\\Local' }),
+    'C:\\Users\\someone\\AppData\\Local\\Afterglow\\logs\\backend.log');
+  const withFile = new Backend({ root: os.tmpdir(), port: 8901, packaged: false, logFile: '/tmp/x/backend.log' });
+  assert.equal(withFile.spawnEnv({ A: '1' }).AFTERGLOW_LOG_FILE, '/tmp/x/backend.log');
+  const without = new Backend({ root: os.tmpdir(), port: 8902, packaged: false });
+  assert.equal('AFTERGLOW_LOG_FILE' in without.spawnEnv({ A: '1' }), false);
+});

@@ -7,7 +7,10 @@ import asyncio
 import contextlib
 import ipaddress
 import logging
+import logging.handlers
+import os
 import sys
+from pathlib import Path
 import webbrowser
 
 import uvicorn
@@ -18,6 +21,30 @@ from .engine import Engine
 from .server import Hub, create_app, ws_protocol
 
 log = logging.getLogger("afterglow")
+
+LOG_FORMAT = "%(asctime)s %(levelname)-5s %(name)s: %(message)s"
+# The installed app sets AFTERGLOW_LOG_FILE (electron/lib/backend.js backendLogPath):
+# its output otherwise goes nowhere when the app is opened from Finder or Start.
+LOG_FILE_ENV = "AFTERGLOW_LOG_FILE"
+LOG_FILE_MAX_BYTES = 1_000_000
+LOG_FILE_BACKUPS = 2  # backend.log.1, backend.log.2
+
+
+def add_log_file(path: str | os.PathLike[str] | None) -> logging.Handler | None:
+    """Also write the log to `path`, rotated at LOG_FILE_MAX_BYTES. Nothing
+    for an empty path; a file that can't be opened is reported and skipped."""
+    if not path:
+        return None
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(
+            path, maxBytes=LOG_FILE_MAX_BYTES, backupCount=LOG_FILE_BACKUPS, encoding="utf-8")
+    except OSError as e:
+        log.warning("cannot write the log file %s (%s)", path, e)
+        return None
+    handler.setFormatter(logging.Formatter(LOG_FORMAT, datefmt="%Y-%m-%d %H:%M:%S"))
+    logging.getLogger().addHandler(handler)
+    return handler
 
 
 def _is_loopback(host: str) -> bool:
@@ -82,9 +109,11 @@ def run() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s %(levelname)-5s %(name)s: %(message)s",
+        format=LOG_FORMAT,
         datefmt="%H:%M:%S",
     )
+    if add_log_file(os.environ.get(LOG_FILE_ENV)):
+        log.info("backend starting (log file %s)", os.environ[LOG_FILE_ENV])
     for noisy in ("asyncio", "PIL"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     plat.enable_dpi_awareness()
