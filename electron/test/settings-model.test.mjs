@@ -74,9 +74,24 @@ test("every settings key in the README is handled", () => {
     "lyrics_text_scale", "motion_artwork", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
     "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lens_background", "glass_background",
+    "controlbar_hide", "controlbar_position", "controlbar_size",
     "lights_enabled", "lights_source", "lights_color", "lights_brightness", "lights_speed", "lights_dim_on_pause", "lights_targets",
     ...Object.keys(VIEW_OPTION_SPECS),
   ].sort());
+});
+
+test("player bar options: the values, the defaults and the rules", async () => {
+  const { CONTROLBAR_HIDES, CONTROLBAR_POSITIONS, CONTROLBAR_SIZES } = await import("../settings/renderer/model.mjs");
+  assert.deepEqual(CONTROLBAR_HIDES, ["fast", "normal", "slow", "never"]);
+  assert.deepEqual(CONTROLBAR_POSITIONS, ["bottom", "top"]);
+  assert.deepEqual(CONTROLBAR_SIZES, ["normal", "compact"]);
+  assert.deepEqual([DEFAULTS.controlbar_hide, DEFAULTS.controlbar_position, DEFAULTS.controlbar_size], ["normal", "bottom", "normal"]);
+  for (const [key, values] of [["controlbar_hide", CONTROLBAR_HIDES], ["controlbar_position", CONTROLBAR_POSITIONS], ["controlbar_size", CONTROLBAR_SIZES]]) {
+    for (const v of values) assert.deepEqual(sanitizePatch({ [key]: v }).settings, { [key]: v });
+    for (const bad of ["Fast", "huge", "", null, 1, true, ["top"]]) assert.deepEqual(sanitizePatch({ [key]: bad }).rejected, [key]);
+  }
+  const flat = flattenState({ controlbar_size: "compact", controlbar_hide: "never" }, null);
+  assert.deepEqual(flat, { controlbar_size: "compact", controlbar_hide: "never" });
 });
 
 test("lyric font and alignment: the values, the defaults, and the Alignment row", async () => {
@@ -559,6 +574,21 @@ test("settings page: Screens, Appearance, Glow, Lights, General; the lyric optio
   // each view's options are built from the shared list, never written out a second time
   for (const key of ["kinetic_background", "bubbles_header", "motion_artwork", "motion-artwork", "bubbles-place-card"]) assert.ok(!html.includes(`id="${key}"`), key);
   assert.ok(!html.includes("look.css"), "its own stylesheet (the home window's restyle is separate)");
+});
+
+test("the Appearance page has the player bar's options, wired to the model's values", async () => {
+  const { CONTROLBAR_HIDES, CONTROLBAR_POSITIONS, CONTROLBAR_SIZES } = await import("../settings/renderer/model.mjs");
+  const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  const start = html.indexOf('data-page="appearance" aria-labelledby');
+  const appearance = html.slice(start, html.indexOf("</section>", start));
+  for (const [name, values] of [["hide", CONTROLBAR_HIDES], ["position", CONTROLBAR_POSITIONS], ["size", CONTROLBAR_SIZES]]) {
+    assert.ok(appearance.includes(`id="controlbar-${name}"`), `controlbar-${name}`);
+    const radios = [...appearance.matchAll(new RegExp(`name="controlbar-${name}" value="([a-z]+)"`, "g"))].map((m) => m[1]);
+    assert.deepEqual(radios, values, `${name}: one choice per allowed value, in order`);
+  }
+  assert.ok(js.includes('send({ [`controlbar_${name}`]: e.target.value })'), "a click sends the setting");
+  assert.ok(js.includes("eff[`controlbar_${name}`]"), "the page shows the effective value");
 });
 
 test("Alignment row: greyed when the screens show only views that ignore it (Album too)", async () => {

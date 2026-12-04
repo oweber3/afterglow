@@ -19,7 +19,7 @@ autoHideCursor();
 const ag = createClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("aura"); // web/shared/data/viewoptions.json
-mountQuickPanel(ag, { title: "Aura", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
+mountQuickPanel(ag, { title: "Aura", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#card"] }) });
 
 const params = new URLSearchParams(location.search);
 const STILL = params.get("still") === "1";

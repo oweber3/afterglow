@@ -38,7 +38,7 @@ const root = document.documentElement;
 const ag = createClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("lens"); // web/shared/data/viewoptions.json
-mountQuickPanel(ag, { title: "Lens", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
+mountQuickPanel(ag, { title: "Lens", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#song"] }) });
 const params = new URLSearchParams(location.search);
 const STILL = params.get("still") === "1";
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
