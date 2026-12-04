@@ -39,7 +39,7 @@ a:hover { text-decoration: underline; }
   border-bottom: 1px solid rgba(0, 0, 0, .08);
 }
 .bar-inner { max-width: var(--wrap); margin: 0 auto; padding: 0 22px; height: 48px; display: flex; align-items: center; justify-content: space-between; }
-.wordmark { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 600; font-size: .85rem; letter-spacing: .42em; }
+.wordmark { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 700; font-size: .85rem; letter-spacing: .42em; }
 .wordmark:hover { text-decoration: none; }
 .wordmark img { display: block; border-radius: 6px; }
 .menu ul { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 30px; }
