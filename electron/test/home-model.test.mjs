@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   connectionView, playerName, screensHint, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
-  SETUP_STEPS, setupStep, setupMusicCopy, setupScreensLead, setupViewOptions, setupTips,
+  setupSteps, setupStep, setupBar, setupMusicCopy, setupPrefRows, setupScreensLead, setupViewOptions, setupTips,
   uiAccent, onColour, BRAND_ACCENT, livePosition, formatTime, tileSize,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs,
   shouldClearPendingSeek, keyboardSeekMs, isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
@@ -148,21 +148,59 @@ test("Mac wording: menu bar instead of the tray, no Windows or Microsoft Store",
 
 // -- first-time setup ------------------------------------------------------------------
 
-test("setup: steps stay within 1..4", () => {
-  assert.equal(SETUP_STEPS, 4);
-  assert.equal(setupStep(1, 1), 2);
-  assert.equal(setupStep(4, 1), 4);
-  assert.equal(setupStep(1, -1), 1);
-  assert.equal(setupStep(3, -1), 2);
-  assert.equal(setupStep(undefined), 1);
+test("setup: five steps with preferences, four without", () => {
+  assert.deepEqual(setupSteps({ startFullScreen: false }), ["welcome", "music", "screens", "prefs", "around"]);
+  assert.deepEqual(setupSteps(undefined), ["welcome", "music", "screens", "around"]);
+  assert.deepEqual(setupSteps(null), ["welcome", "music", "screens", "around"]);
+  assert.deepEqual(setupSteps(true), ["welcome", "music", "screens", "around"], "only an object counts");
+  assert.deepEqual(setupSteps("x"), ["welcome", "music", "screens", "around"]);
 });
 
-test("setup: the music step's button says whether a song was found", () => {
-  assert.equal(setupMusicCopy("playing").next, "Next");
-  assert.equal(setupMusicCopy("paused").next, "Next");
-  assert.equal(setupMusicCopy("nothing").next, "I'll do this later");
-  assert.equal(setupMusicCopy("starting").next, "I'll do this later");
-  assert.match(setupMusicCopy("idle").lead, /Apple Music/);
+test("setup: steps stay within 1..count", () => {
+  assert.equal(setupStep(1, 1, 5), 2);
+  assert.equal(setupStep(5, 1, 5), 5);
+  assert.equal(setupStep(5, 0, 4), 4, "a step past the end (fewer steps now) is clamped");
+  assert.equal(setupStep(1, -1, 5), 1);
+  assert.equal(setupStep(3, -1, 5), 2);
+  assert.equal(setupStep(undefined, 0, 5), 1);
+});
+
+test("setup: the bar offers Skip first, Back after, and both finishes at the end", () => {
+  const first = setupBar(1, 5);
+  assert.equal(first.left.action, "skip");
+  assert.deepEqual(first.right.map((r) => r.action), ["next"]);
+  assert.equal(first.right[0].label, "Get started");
+  const mid = setupBar(3, 5);
+  assert.equal(mid.left.action, "back");
+  assert.deepEqual(mid.right.map((r) => r.action), ["next"]);
+  const last = setupBar(5, 5);
+  assert.equal(last.left.action, "back");
+  assert.deepEqual(last.right.map((r) => r.action), ["done", "start"]);
+  assert.equal(last.right.filter((r) => r.main).length, 1, "one main button");
+  assert.deepEqual(setupBar(4, 4).right.map((r) => r.action), ["done", "start"], "four steps: the 4th is the last");
+  assert.deepEqual(setupBar(4, 5).right.map((r) => r.action), ["next"], "five steps: the 4th is not");
+});
+
+test("setup: the music step explains, with no live status, and a permissions note on a Mac", () => {
+  const win = setupMusicCopy("win32");
+  assert.match(win.lead, /Apple Music/);
+  assert.equal(win.rows.length, 3);
+  assert.equal(win.note, "");
+  assert.match(setupMusicCopy("darwin").note, /control Music/);
+  assert.match(setupMusicCopy("darwin").note, /system audio/);
+});
+
+test("setup: preference rows follow what the app can change", () => {
+  const all = setupPrefRows({ openAtLogin: { supported: true, on: false }, startFullScreen: true, closeQuits: false, autoUpdate: true });
+  assert.deepEqual(all.map((r) => r.key), ["openAtLogin", "startFullScreen", "keepRunning", "autoUpdate"]);
+  assert.deepEqual(all.map((r) => r.on), [false, true, true, true], "keep running is the opposite of close_quits");
+  const noLogin = setupPrefRows({ openAtLogin: { supported: false, on: false }, startFullScreen: false, closeQuits: true, autoUpdate: false });
+  assert.deepEqual(noLogin.map((r) => r.key), ["startFullScreen", "keepRunning", "autoUpdate"]);
+  assert.equal(noLogin.find((r) => r.key === "keepRunning").on, false);
+  assert.deepEqual(setupPrefRows(undefined), []);
+  assert.deepEqual(setupPrefRows({ openAtLogin: { on: true } }), [], "login row only when supported");
+  assert.match(setupPrefRows({ closeQuits: false }, "darwin")[0].text, /menu bar/);
+  assert.match(setupPrefRows({ closeQuits: false }, "win32")[0].text, /tray/);
 });
 
 test("setup: screens step wording and choices", () => {
@@ -183,6 +221,10 @@ test("setup: tips use the platform's keys and names", () => {
   assert.ok(mac.some((t) => t.keys === "Menu bar"));
   assert.ok(win.some((t) => /Settings/.test(t.text)), "mentions the Settings button");
   assert.ok(win.some((t) => t.keys === "Bubbles"), "mentions the clickable bubbles header");
+  for (const t of [...win, ...mac]) {
+    const real = !["Move the mouse", "Bubbles", "Tray", "Menu bar"].includes(t.keys);
+    assert.equal(t.key !== false, real, `${t.keys}: shown as a key only if it is one`);
+  }
 });
 
 // -- colour, progress, screen pictures ---------------------------------------------------
