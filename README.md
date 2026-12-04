@@ -207,6 +207,8 @@ Lyrics come from two providers, tried in this order: the [AMLL TTML DB](https://
 - AMLL files are keyed by NetEase, QQ, Spotify and Apple Music ids, which Windows does not give us, so Afterglow looks songs up by title and artist in the database's index (about 1.7 MB, downloaded once in the background; the first song after a fresh install skips AMLL), then fetches only the chosen file and checks its stated length against the player's (within 2 s). It uses open GitHub file URLs only: no Apple, NetEase, QQ, Spotify or Musixmatch API and no token. The database holds about 3,500 files, mostly Chinese, Japanese and mainstream pop, so expect little for hip-hop; LRCLIB covers most of the rest.
 - `AFTERGLOW_LYRICS_SOURCES` (environment variable) picks the providers and their order, e.g. `lrclib` to turn AMLL off, or `lrclib,amll`. Unknown names are ignored.
 
+LRCLIB also checks for timing drift and large fixed offsets across matching synced records of comparable duration. It aligns lyric lines by normalized text and sets aside a record if two peers agree within 1 s and each differs from it by more than 2.5 s at the 80th percentile of absolute line offsets. The comparison must match at least 60% of the record's lyric lines. Previously cached lyrics are checked again on the next lookup, with the old entry available if the refresh fails.
+
 To measure how often word timing is found, by genre (rap on its own line):
 
 ```powershell
