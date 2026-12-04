@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createGate, parseFps, frameCap, quietCap, DEFAULT_FPS, QUIET_FPS } from "../web/shared/framecap.js";
+import { createGate, parseFps, frameCap, quietCap, hasFpsOverride, frameCapExplicit, DEFAULT_FPS, QUIET_FPS } from "../web/shared/framecap.js";
 
 // Simulate `seconds` of a display at `hz`; returns rendered timestamps.
 function run(hz, seconds, { jitter = 0, fps = 60, start = 1000, skip = null, seed = 1 } = {}) {
@@ -152,4 +152,19 @@ test("quietCap: 30 while paused, the page cap while playing, never above a lower
   assert.equal(quietCap(false, 24), 24);
   assert.equal(quietCap(false, Infinity), QUIET_FPS);
   assert.equal(quietCap(true, Infinity), Infinity);
+});
+test("an explicit ?fps= override holds while paused (?fps=0 / max stay uncapped)", () => {
+  assert.equal(quietCap(false, parseFps("?fps=0"), hasFpsOverride("?fps=0")), Infinity);
+  assert.equal(quietCap(false, parseFps("?fps=max"), hasFpsOverride("?fps=max")), Infinity);
+  assert.equal(quietCap(false, parseFps("?fps=120"), hasFpsOverride("?fps=120")), 120);
+  assert.equal(quietCap(false, parseFps("?fps=24"), hasFpsOverride("?fps=24")), 24);
+  assert.equal(quietCap(true, parseFps("?fps=0"), hasFpsOverride("?fps=0")), Infinity);
+  // No (valid) override: the automatic paused cap applies.
+  assert.equal(quietCap(false, parseFps(""), hasFpsOverride("")), QUIET_FPS);
+  assert.equal(quietCap(false, parseFps("?fps=abc"), hasFpsOverride("?fps=abc")), QUIET_FPS);
+});
+test("hasFpsOverride: only a value parseFps accepts counts", () => {
+  for (const q of ["?fps=0", "?fps=max", "?fps=MAX", "?fps=30", "?fps=144.5", "?a=1&fps=90"]) assert.equal(hasFpsOverride(q), true, q);
+  for (const q of ["", "?", "?fps=", "?fps=abc", "?fps=-5", "?fps=0.0", "?x=0"]) assert.equal(hasFpsOverride(q), false, q);
+  assert.equal(frameCapExplicit(), false); // no location in node
 });

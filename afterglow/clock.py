@@ -94,7 +94,12 @@ EXACT_SLACK_MS = 50
 UNTRUSTED_SLACK_MS = 150
 # ...but never more than this many in a row: if Music stays that slow, the
 # next report is used (widened by its slack), so a seek made meanwhile is
-# still followed within about a second or two.
+# still followed within about a second or two. And never one whose whole
+# window (widened by its slack) is JUMP_MS or more from the shown position:
+# however unsure its time, the position moved (a seek), so it is followed at
+# once. A track that starts on an unsure report runs from the middle of its
+# window provisionally, and is re-anchored (even backward) on the first
+# prompt report.
 UNTRUSTED_MAX_RUN = 3
 # A shift shown by two agreeing reports (not a lone far-off one) is slewed
 # unless it is at least this big.
@@ -229,6 +234,9 @@ class PositionClock:
         self._slack = EXACT_SLACK_MS  # timing slack of the report being handled (exact players)
         self.untrusted_reports = 0  # playing reports skipped as too unsure (UNTRUSTED_SLACK_MS)
         self._untrusted_run = 0  # ...in a row
+        # Slack of the unsure track-start report the line runs from, until a
+        # prompt report re-anchors it (0: not provisional).
+        self._provisional = 0
 
     # -- model -------------------------------------------------------------
     def quantum(self, pos_ms: int) -> int:
@@ -423,6 +431,7 @@ class PositionClock:
         self._scrub = None
         self._burst_run = 0
         self.last_reason = ""
+        self._provisional = 0
         if stale_title:
             # The title changed a moment before the position did: this is
             # still the old track's report, and the new track is starting
@@ -449,6 +458,10 @@ class PositionClock:
             self._event = (pos_ms, at_ms)
             if q and pos_ms == 0:
                 self._late_watch = at_ms
+            # Too unsure to trust (see UNTRUSTED_SLACK_MS): the middle of
+            # its window may be ~half a second off either way.
+            if slack_ms is not None and slack_ms > UNTRUSTED_SLACK_MS:
+                self._provisional = self._slack
         else:
             self._paused_pos = pos_ms + q / 2
 
@@ -481,7 +494,8 @@ class PositionClock:
         if new_sample and not untrusted:
             self._untrusted_run = 0
         if (new_sample and untrusted and self._untrusted_run < UNTRUSTED_MAX_RUN
-                and playing and self.playing and self._scrub is None):
+                and playing and self.playing and self._scrub is None
+                and not self._moved_beyond_doubt(pos_ms, at_ms, now_ms)):
             # Still playing, but too unsure when this position was read to
             # move the clock (a late reply would look like a jump ahead).
             # Keep the line; the next prompt reply corrects it if needed.
@@ -503,6 +517,10 @@ class PositionClock:
                 self.last_reason = "adjust"
             return ClockUpdate(steered, "adjust" if steered else "", True, pos_ms,
                                int(round(self._raw_position(now_ms))), 0, self.rate())
+        if not playing or not self.playing:
+            self._provisional = 0  # a pause or resume restarts the line anyway
+        elif new_sample and not untrusted and self._provisional and self._scrub is None:
+            return self._reanchor(pos_ms, at_ms, now_ms)
         q = self.quantum(pos_ms)
 
         predicted = self._raw_position(now_ms)
@@ -755,6 +773,40 @@ class PositionClock:
         if lone_jump or abs(self._target - shown) >= step_at:
             self._jump_to(self._target, now_ms)
             self._seeked_at = now_ms
+
+    def _moved_beyond_doubt(self, pos_ms: int, at_ms: int, now_ms: int) -> bool:
+        """An unsure report whose whole window, widened by its slack, is
+        JUMP_MS or more from the shown position: whenever in the reply it was
+        read, the position moved (a seek). Changes nothing (the report may
+        still be skipped)."""
+        q = 0 if (self._seen_fine or pos_ms % 1000) else 1000
+        lo = pos_ms - at_ms + now_ms - self._slack
+        hi = pos_ms - at_ms + now_ms + q + self._slack
+        return abs(self._signed_outside(self._raw_position(now_ms), lo, hi)) >= JUMP_MS
+
+    def _reanchor(self, pos_ms: int, at_ms: int, now_ms: int) -> ClockUpdate:
+        """The first prompt report after a track started on an unsure one:
+        start over from it (a step back too: the start was only a guess).
+        Labelled "adjust" when within the guess's slack (views hold rather
+        than replay words), "seek" when farther (the user moved meanwhile)."""
+        slack = self._provisional
+        self._provisional = 0
+        q = self.quantum(pos_ms)
+        before = self._raw_position(now_ms)
+        lo = pos_ms - at_ms
+        self._restart_playing(lo - self._slack, lo + q + self._slack, now_ms)
+        self._prev_at, self._prev_gap = at_ms, None
+        self._event = (pos_ms, at_ms)
+        after = self._raw_position(now_ms)
+        far = abs(after - before) > max(self.seek_report_ms, slack + JUMP_MS)
+        reason = "seek" if far else "adjust"
+        if far:
+            self._seeked_at = now_ms
+            self._resumed_at = None
+        self.last_reason = reason
+        drift = self._signed_outside(before, lo + now_ms, lo + q + now_ms)
+        return ClockUpdate(True, reason, True, int(round(after)), int(round(before)),
+                           int(round(drift)), self.rate())
 
     def _end_scrub(self, now_ms: int) -> None:
         """The drag ended: its last report is the release position at its own
