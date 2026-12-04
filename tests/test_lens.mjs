@@ -232,3 +232,11 @@ test("the drift runs on the compositor, not in the per-frame script", () => {
   const loop = js.slice(js.indexOf("startLoop("));
   assert.doesNotMatch(loop, /rotate[XYZ]\(/, "no rotation is written each frame");
 });
+
+test("lens.css: a word longer than the card breaks inside itself instead of running off the card", () => {
+  const css = readFileSync(new URL("../web/views/lens/lens.css", import.meta.url), "utf8");
+  const rule = css.match(/\n\.w \{([^}]*)\}/);
+  assert.ok(rule, ".w rule");
+  assert.match(rule[1], /max-width:\s*100%/, "a word is never wider than its line");
+  assert.match(rule[1], /overflow-wrap:\s*anywhere/, "and may break anywhere when it must");
+});
