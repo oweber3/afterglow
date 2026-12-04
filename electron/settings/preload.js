@@ -18,6 +18,12 @@ contextBridge.exposeInMainWorld('afterglowSettings', {
   setSettings(patch) {
     ipcRenderer.send('settings:set', patch);
   },
+  previewSnapshot(request) {
+    return ipcRenderer.invoke('settings:preview-snapshot', request);
+  },
+  stopSnapshots() {
+    ipcRenderer.send('settings:stop-snapshots');
+  },
   setLaunchAtStartup(on) {
     return ipcRenderer.invoke('settings:login-item', { openAtLogin: Boolean(on) });
   },

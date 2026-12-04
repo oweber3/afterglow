@@ -246,3 +246,22 @@ test('settings window draws its own title bar with the logo', () => {
   assert.match(html, /id="logo"/);
   assert.doesNotMatch(html, /class="sun"/);
 });
+
+test('preview snapshots: odd sizes or no URL are refused before any window is made', async () => {
+  const { PreviewSnapshot } = require('../settings/snapshot');
+  const snaps = new PreviewSnapshot();
+  const url = 'http://127.0.0.1:8962/views/kinetic/?demo=1&still=1';
+  for (const [u, width, height] of [[null, 320, 180], [url, 0, 180], [url, 320.5, 180], [url, 5000, 100], [url, 2000, 1500], [url, -1, -1]]) {
+    assert.equal(await snaps.capture(u, { width, height, settings: {}, clear: false }), null);
+  }
+  assert.equal(snaps.win, null);
+  snaps.stop();
+});
+
+test('settings window: previews pause when the window is hidden, minimised or not focused', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'settings', 'index.js'), 'utf8');
+  for (const ev of ['show', 'hide', 'focus', 'blur', 'minimize', 'restore']) assert.ok(src.includes(`'${ev}'`), ev);
+  const page = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'settings.mjs'), 'utf8');
+  assert.match(page, /PREVIEW_FPS = 30\b/, 'the live preview is capped at 30 fps');
+  assert.match(page, /liveSlot\?\.unload\(\)/, 'one live preview at a time');
+});

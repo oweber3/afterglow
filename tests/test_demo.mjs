@@ -129,6 +129,58 @@ test("DemoClient: at the end of the song it goes back to the start as a seek", a
   c.close();
 });
 
+test("embedded demo suspension stops frames and the clock, then resumes both", () => {
+  let now = 5000;
+  const c = new DemoClient({ now: () => now, autoStart: false, listen: false });
+  c.start();
+  const parent = {};
+  const nativeFrames = new Map();
+  let nextFrame = 0;
+  const classes = new Set();
+  globalThis.window = {
+    parent,
+    requestAnimationFrame(callback) {
+      nativeFrames.set(++nextFrame, callback);
+      return nextFrame;
+    },
+    cancelAnimationFrame(id) { nativeFrames.delete(id); },
+  };
+  globalThis.document = {
+    documentElement: { classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name) } },
+  };
+  const setSuspended = (suspended, source = parent) => c.handleParentMessage({ type: "afterglow-demo", suspended }, source);
+  try {
+    setSuspended(true, {});
+    assert.equal(c.paused, false);
+    setSuspended(true);
+    const position = c.demoPositionMs();
+    now += 1000;
+    assert.equal(c.demoPositionMs(), position);
+    assert.equal(c._audioTimer, null);
+    assert.ok(classes.has("ag-suspended"));
+
+    const drawn = [];
+    window.requestAnimationFrame((t) => drawn.push(t));
+    const cancelled = window.requestAnimationFrame(() => assert.fail("cancelled frame ran"));
+    assert.equal(nativeFrames.size, 0);
+    setSuspended(false);
+    window.cancelAnimationFrame(cancelled);
+    assert.equal(nativeFrames.size, 1);
+    setSuspended(true);
+    assert.equal(nativeFrames.size, 0);
+    setSuspended(false);
+    for (const callback of nativeFrames.values()) callback(20);
+    assert.deepEqual(drawn, [20]);
+    assert.equal(c.paused, false);
+    assert.ok(!classes.has("ag-suspended"));
+    assert.equal(c.demoPositionMs(), position);
+  } finally {
+    c.close();
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
 test("every view gets its client from demo.js (one line), so ?demo=1 works in all of them", () => {
   for (const v of readdirSync(new URL("web/views/", root))) {
     const src = readFileSync(new URL(`web/views/${v}/${v}.js`, root), "utf8");

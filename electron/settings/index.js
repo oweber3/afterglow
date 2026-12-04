@@ -63,12 +63,17 @@ class SettingsWindow {
     this.last = { settings: null, monitors: null, status: null, track: null };
     this.offs = [];
     this.sanitize = null;
+    this.previewUrl = null;
+    this.snapshots = null;
   }
 
   start() {
     const { ipcMain, app } = require('electron');
     this.app = app;
-    import(MODEL_URL).then((m) => (this.sanitize = m.sanitizePatch))
+    import(MODEL_URL).then((m) => {
+      this.sanitize = m.sanitizePatch;
+      this.previewUrl = m.previewUrl;
+    })
       .catch((err) => this.log(`settings: could not load model.mjs: ${err.message}`));
 
     const onMessage = (msg) => {
@@ -121,7 +126,25 @@ class SettingsWindow {
         appPrefs: this.prefs ? this.prefs.get() : null,
         updates: updatesMessage(this.updater, updateText),
         previewOrigin: this.httpOrigin,
-      }), logo: logoUrl(), platform: process.platform });
+      }), logo: logoUrl(), platform: process.platform, previewActive: this.previewActive(), previewVisible: this.previewVisible() });
+    });
+    ipcMain.handle('settings:preview-snapshot', async (ev, request) => {
+      if (!fromPage(ev) || ev.senderFrame !== ev.sender.mainFrame || !this.previewVisible()
+        || !this.feed.connected || !this.previewUrl || !request) return null;
+      const { view, width, height, settings, clear } = request;
+      const url = this.previewUrl(this.httpOrigin, view, { still: true, clear: clear === true });
+      if (!url) return null;
+      this.snapshots ??= new (require('./snapshot').PreviewSnapshot)();
+      try {
+        return await this.snapshots.capture(url, { width, height, settings: this.sanitize(settings).settings, clear: clear === true });
+      } catch (err) {
+        if (this.previewVisible()) this.log(`settings preview capture failed: ${err.message}`);
+        return null;
+      }
+    });
+    this.offs.push(() => ipcMain.removeHandler('settings:preview-snapshot'));
+    on('settings:stop-snapshots', (ev) => {
+      if (fromPage(ev) && ev.senderFrame === ev.sender.mainFrame) this.snapshots?.stop();
     });
     ipcMain.handle(CHANNELS.appPrefs, async (ev, patch) => {
       if (!this.prefs) return null;
@@ -210,7 +233,10 @@ class SettingsWindow {
     wc.on('will-navigate', (ev) => ev.preventDefault());
     // A reload of the page itself, not a preview iframe loading (those start loads too).
     wc.on('did-start-navigation', (ev, _url, isInPlace, isMainFrame) => {
-      if (mainFrameReload(ev, isInPlace, isMainFrame)) this.pageReady = false;
+      if (mainFrameReload(ev, isInPlace, isMainFrame)) {
+        this.pageReady = false;
+        this.snapshots?.stop();
+      }
     });
     wc.on('before-input-event', (ev, input) => {
       if (input.type === 'keyDown' && input.key === 'Escape' && !input.alt && !input.control && !input.shift && !input.meta) {
@@ -225,6 +251,12 @@ class SettingsWindow {
       this.log(`settings page crashed (${details.reason}); reloading`);
       if (!win.isDestroyed()) win.loadFile(PAGE).catch(() => {});
     });
+    const previewActivity = () => {
+      const active = this.previewActive();
+      if (!this.previewVisible()) this.snapshots?.stop();
+      this.send({ type: 'preview_activity', active, visible: this.previewVisible() });
+    };
+    for (const event of ['show', 'hide', 'focus', 'blur', 'minimize', 'restore']) win.on(event, previewActivity);
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       win.setBounds(bounds); // again: across displays with different scaling the first try can be off
@@ -233,6 +265,7 @@ class SettingsWindow {
     });
     win.on('closed', () => {
       if (this.win === win) {
+        this.snapshots?.stop();
         this.win = null;
         this.pageReady = false;
       }
@@ -240,6 +273,15 @@ class SettingsWindow {
     win.loadFile(PAGE).catch((err) => this.log(`settings page failed to load: ${err.message}`));
     this.log('settings window opened');
     return win;
+  }
+
+  previewActive() {
+    return this.previewVisible() && this.win.isFocused();
+  }
+
+  previewVisible() {
+    const win = this.win;
+    return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
   }
 
   // Back in front of the view windows (one just opened full screen), without
@@ -335,6 +377,7 @@ class SettingsWindow {
         // ignore
       }
     }
+    this.snapshots?.stop();
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
     this.win = null;
   }

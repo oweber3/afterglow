@@ -7,7 +7,6 @@ html, body { margin: 0; height: 100%; }
 body {
   background: var(--ag-canvas); color: var(--ag-text); overflow: hidden;
   font: var(--ag-text-14)/1.45 var(--ag-font-settings); user-select: none; -webkit-font-smoothing: antialiased;
-  transition: --ag-ambient-accent .8s;
 }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 button:disabled { cursor: default; }
@@ -64,7 +63,7 @@ h2 { font-size: var(--ag-text-22); font-weight: 600; margin: var(--ag-space-22) 
 /* buttons */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--ag-space-8); height: 40px; padding: 0 var(--ag-space-20); border-radius: var(--ag-radius-12);
-  background: var(--ag-glass); border: 1px solid var(--ag-line); backdrop-filter: var(--ag-shortcut-backdrop); transition: background .2s, opacity .2s; white-space: nowrap;
+  background: var(--ag-glass); border: 1px solid var(--ag-line); transition: background .2s, opacity .2s; white-space: nowrap;
 }
 .btn:hover:not(:disabled) { background: var(--ag-glass-hover); }
 .btn.primary { background: var(--ag-white); color: var(--ag-on-white); border-color: var(--ag-white); font-weight: 600; }
@@ -75,12 +74,14 @@ h2 { font-size: var(--ag-text-22); font-weight: 600; margin: var(--ag-space-22) 
 .lnk { font-size: var(--ag-text-13); color: var(--ui); padding: var(--ag-space-2) 0; }
 .lnk:hover { text-decoration: underline; }
 
-/* the frame a live preview plays in (settings.mjs mounts an iframe inside) */
+/* the frame for both live previews and still pictures */
 .screen-frame {
   position: relative; overflow: hidden; background: var(--ag-black); border-radius: var(--ag-radius-10); isolation: isolate;
   box-shadow: var(--ag-preview-shadow);
 }
-.screen-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; opacity: 0; transition: opacity .15s; }
+.screen-frame > :is(iframe, img) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+.screen-frame > img:not([src]) { display: none; }
+.screen-frame iframe { opacity: 0; transition: opacity .15s; }
 .screen-frame iframe.ready { opacity: 1; }
 .screen-frame .ph {
   position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: var(--ag-space-8);
@@ -146,7 +147,7 @@ h2 { font-size: var(--ag-text-22); font-weight: 600; margin: var(--ag-space-22) 
 .cap b { display: block; font-weight: 600; font-size: var(--ag-text-13-5); }
 .cap span { font-size: var(--ag-text-12); color: var(--ag-muted); }
 
-/* all views: a row of live cards */
+/* all views: a row of cards with still previews */
 .rail-head { margin-top: var(--ag-space-26); }
 .rail-head h2 { margin-bottom: 0; }
 .rail { display: flex; gap: var(--ag-space-14); overflow-x: auto; scroll-snap-type: x proximity; padding: var(--ag-space-14) var(--ag-space-4) var(--ag-space-14); margin: 0 calc(-1 * var(--ag-space-4)); scrollbar-width: thin; scrollbar-color: var(--ag-line-strong) transparent; }
@@ -174,7 +175,7 @@ h2 { font-size: var(--ag-text-22); font-weight: 600; margin: var(--ag-space-22) 
 
 /* groups of rows */
 .group-title { margin: var(--ag-space-26) 0 var(--ag-space-10); font-size: var(--ag-text-12); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--ag-muted); }
-.group { border-radius: var(--ag-radius-14); background: var(--ag-glass); border: 1px solid var(--ag-line); backdrop-filter: var(--ag-glass-backdrop); }
+.group { border-radius: var(--ag-radius-14); background: var(--ag-glass); border: 1px solid var(--ag-line); }
 .group.dim .setting:not(:first-child) { opacity: .55; }
 .setting {
   display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 1.5fr); align-items: center; gap: var(--ag-space-10) var(--ag-space-24);
@@ -262,25 +263,31 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: var(--ag-r
 .pvscreen { width: 100%; max-height: 62vh; margin: 0 auto; border-radius: var(--ag-radius-16); border: 6px solid var(--ag-monitor-frame); }
 .pvscreen .ring {
   position: absolute; inset: 0; z-index: 3; border-radius: var(--ag-radius-10); padding: var(--th, var(--ag-space-5)); pointer-events: none; opacity: var(--br, .8);
-  background: conic-gradient(from var(--ang), transparent 0, var(--glow, var(--ag-white)) 14%, transparent 34%);
+  container-type: size;
   -webkit-mask: linear-gradient(var(--ag-black) 0 0) content-box, linear-gradient(var(--ag-black) 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
-  filter: drop-shadow(0 0 6px var(--glow, var(--ag-white))); animation: orbit 4s linear infinite;
 }
-.pvscreen .ring.pulse { background: var(--glow, var(--ag-white)); animation: pulse calc(var(--beat, 535) * 1ms) ease-in-out infinite; }
-.pvscreen .ring.drift {
-  inset: 3px; border-radius: 8px;
-  background: conic-gradient(from var(--ang),
+/* Rotate a fixed gradient behind the border mask. The square covers the frame
+   at every angle, so portrait and landscape previews use the same ring. */
+.pvscreen .ring:not(.pulse)::before {
+  content: ""; position: absolute; top: 50%; left: 50%; translate: -50% -50%;
+  width: calc(142 * max(1cqw, 1cqh) + 3 * var(--th, var(--ag-space-5))); aspect-ratio: 1;
+  background: conic-gradient(transparent 0, var(--glow, var(--ag-white)) 14%, transparent 34%);
+  animation: orbit 4s linear infinite paused;
+}
+.pvscreen .ring.pulse { background: var(--glow, var(--ag-white)); animation: pulse calc(var(--beat, 535) * 1ms) ease-in-out infinite paused; }
+.pvscreen .ring.drift { inset: 3px; border-radius: var(--ag-radius-8); }
+.pvscreen .ring.drift::before {
+  background: conic-gradient(
     var(--glow, var(--ag-white)) 0%, transparent 11%,
     color-mix(in srgb, var(--glow, var(--ag-white)) 45%, transparent) 24%, var(--glow, var(--ag-white)) 38%,
     color-mix(in srgb, var(--glow, var(--ag-white)) 25%, transparent) 54%, transparent 66%,
     var(--glow, var(--ag-white)) 82%, color-mix(in srgb, var(--glow, var(--ag-white)) 60%, transparent) 92%, var(--glow, var(--ag-white)) 100%);
-  animation: drift calc(7.5s - var(--amp, .5) * 3.5s) cubic-bezier(.65, .05, .36, 1) infinite;
+  animation: drift calc(7.5s - var(--amp, .5) * 3.5s) cubic-bezier(.65, .05, .36, 1) infinite paused;
 }
 .pvscreen .ring.off { display: none; }
-@property --ang { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
-@keyframes orbit { to { --ang: 360deg; } }
+@keyframes orbit { to { rotate: 360deg; } }
 @keyframes pulse { 50% { opacity: calc(var(--br, .8) * (1 - var(--amp, .4))); } }
-@keyframes drift { 0% { --ang: 0deg; } 38% { --ang: 205deg; } 65% { --ang: 235deg; } 100% { --ang: 360deg; } }
+@keyframes drift { 0% { rotate: 0deg; } 38% { rotate: 205deg; } 65% { rotate: 235deg; } 100% { rotate: 360deg; } }
 
 /* General: one narrow column */
 .plain .content { max-width: 760px; }
@@ -301,7 +308,7 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: var(--ag-r
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
-  .pvscreen .ring { animation: none; }
+  .pvscreen .ring, .pvscreen .ring::before { animation: none !important; }
 }
 
 /* narrow windows (down to about 800 x 600) */
@@ -333,4 +340,5 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: var(--ag-r
   .hero-desc { font-size: var(--ag-text-13-5); }
 }
 .hero-screen iframe { color-scheme: normal; } /* same scheme as the view page, so Chromium keeps the iframe see-through */
-.screen-frame:has(iframe.ready) .ph { display: none; }
+.screen-frame:has(> iframe.ready, > img[src]) .ph { display: none; }
+.screen-frame:has(> iframe.ready) > img { display: none; }
