@@ -102,9 +102,24 @@ test("animations only move transform and opacity, so they stay off the main thre
   }
 });
 
-test("the opening plays once and not at all with reduced motion", () => {
+const js = readFileSync(join(root, "site.js"), "utf8");
+
+test("the opening plays on every load, and not at all with reduced motion", () => {
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.hero \*[^}]*animation: none/);
-  assert.match(css, /\.seen \.hero \*[^{]*\{\s*animation: none/);
+  // Nothing remembers that it already played: no "seen" flag, no storage.
+  for (const [name, text] of [["style.css", css], ["index.html", index], ["site.js", js]]) {
+    assert.doesNotMatch(text, /sessionStorage|localStorage|\.seen\b|"seen"/, name);
+  }
+});
+
+test("a reload lands at the top, but a link to a section is honoured", () => {
+  const head = index.slice(0, index.indexOf("</head>"));
+  // In <head>, before the page is laid out: the browser must not put back the old scroll position,
+  // and a reload drops a leftover #section so it starts at the top.
+  assert.match(head, /<script>[^<]*history\.scrollRestoration = "manual"/);
+  assert.match(head, /<script>[^<]*type === "reload"[^<]*replaceState/);
+  assert.match(js, /scrollRestoration = "manual"/);
+  assert.match(js, /if \(!location\.hash[^)]*\) window\.scrollTo\(\{ top: 0/);
 });
 
 test("the headline and Download button are in the first section, outside the decorative opening", () => {
