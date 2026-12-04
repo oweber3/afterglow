@@ -30,7 +30,7 @@ body {
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 button:disabled { cursor: default; }
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--ui); outline-offset: 2px; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 [hidden] { display: none !important; }
 svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -149,7 +149,7 @@ h2 { font-size: 22px; font-weight: 600; margin: 22px 0 14px; color: #fff; letter
 .mt .scr:hover { transform: translateY(-2px); }
 .mt .scr .screen-frame { position: absolute; inset: 0; border-radius: 4px; box-shadow: none; }
 .mt .scr .n { position: absolute; top: 6px; left: 9px; z-index: 3; font-size: 11px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px #000; }
-.mt.sel .scr { box-shadow: 0 0 0 2px #fff, 0 0 26px -6px var(--tint); }
+.mt.sel .scr { box-shadow: 0 0 0 2px #fff; }
 .mt.off .scr { border-style: dashed; border-color: #2c2b3a; background: #0d0c14; }
 .mt.off .scr .screen-frame { display: none; }
 .mt .off-label { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 12.5px; }
@@ -243,7 +243,7 @@ input.switch:disabled, input[role="switch"]:disabled { opacity: .4; cursor: defa
 .chips span { padding: 5px 13px; border-radius: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; transition: background .15s, color .15s; }
 .chips label:hover span { color: var(--text); }
 .chips input:checked + span { background: rgba(255, 255, 255, .92); color: #1c1c1e; font-weight: 600; }
-.chips input:focus-visible + span { outline: 2px solid var(--ui); outline-offset: 1px; }
+.chips input:focus-visible + span { outline: 2px solid #fff; outline-offset: 1px; }
 .chips input:disabled + span { opacity: .45; cursor: default; }
 .setting.disabled .chips label { cursor: default; }
 .control:has(> .chips) { align-items: flex-end; }
@@ -298,13 +298,16 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
 
 /* bottom tab bar */
 .tabs {
+  /* the same glass as the views' player bar (web/shared/controlbar.js) */
   position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40; display: flex; gap: 4px; padding: 6px;
-  border-radius: 22px; background: rgba(18, 16, 30, .78); border: 1px solid var(--line); backdrop-filter: blur(22px); box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
+  border-radius: 9999px; background: rgba(30, 30, 38, 0.34); border: 0;
+  backdrop-filter: blur(22px) saturate(1.5) brightness(0.5);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 8px 30px rgba(0, 0, 0, 0.28);
 }
-.tabs button { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 82px; padding: 8px 14px 7px; border-radius: 16px; font-size: 12px; color: var(--muted); transition: background .2s, color .2s; }
+.tabs button { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 82px; padding: 8px 14px 7px; border-radius: 9999px; font-size: 12px; color: var(--muted); transition: background .2s, color .2s; }
 .tabs button svg { width: 19px; height: 19px; stroke-width: 1.7; }
 .tabs button:hover { background: var(--glass); color: var(--text); }
-.tabs button[aria-selected="true"] { background: linear-gradient(var(--glass-hi), var(--glass)); color: #fff; box-shadow: inset 0 0 0 1px var(--line), 0 0 22px -6px var(--ui); }
+.tabs button[aria-selected="true"] { background: rgba(255, 255, 255, 0.16); color: #fff; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
