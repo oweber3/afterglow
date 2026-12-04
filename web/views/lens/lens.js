@@ -353,6 +353,15 @@ function renderWords(target, words, center, preview, pulse, started) {
     }
     if (target.reduced) continue;
 
+    // A word's first frame is drawn at full size, unseen: its layer (lens.css) keeps the scale it
+    // was first drawn at, so a word that enters small and grows into the centre stays sharp.
+    if (row.fresh === undefined) {
+      row.fresh = true;
+      row.element.style.setProperty("--word-scale", "1");
+      row.element.style.opacity = "0";
+      row.size = "1"; row.opacity = "0";
+      continue;
+    }
     const { scale, opacity } = projectWord(index - center);
     const size = (scale * (1 + pulse * opacity ** 4)).toFixed(5);
     const alpha = (wordIndex === 0 && index === 1 ? opacity * preview : opacity).toFixed(4);
