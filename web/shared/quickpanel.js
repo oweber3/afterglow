@@ -44,9 +44,9 @@ export function backgroundOption(view) {
 // lyric options shared by every screen. Unknown keys are left out.
 export function quickOptions(view, own = [], lyrics = []) {
   const pick = (k) => (k === "background" ? backgroundOption(view) : OPTIONS[k] || null);
-  const groups = [{ title: "This view", options: own.map(pick).filter(Boolean) }];
+  const groups = [{ title: "", options: own.map(pick).filter(Boolean) }]; // titled by the panel itself
   const shared = lyrics.filter((k) => k.startsWith("lyrics_") || k === "accent_color").map(pick).filter(Boolean);
-  if (shared.length) groups.push({ title: "Lyrics — all screens", options: shared });
+  if (shared.length) groups.push({ title: "Lyrics on all screens", options: shared });
   return groups.filter((g) => g.options.length);
 }
 
@@ -127,84 +127,105 @@ export const VALID = { BACKGROUNDS, LYRICS_FONTS, LYRICS_ALIGNS };
 const GEAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M10.3 2.6c.2-.9 1-1.4 1.7-1.4s1.5.5 1.7 1.4l.3 1.3c.5.2 1 .4 1.5.7l1.2-.7c.8-.5 1.8-.3 2.3.3.6.6.8 1.5.3 2.3l-.7 1.2c.3.5.5 1 .7 1.5l1.3.3c.9.2 1.4 1 1.4 1.7s-.5 1.5-1.4 1.7l-1.3.3c-.2.5-.4 1-.7 1.5l.7 1.2c.5.8.3 1.8-.3 2.3-.6.6-1.5.8-2.3.3l-1.2-.7c-.5.3-1 .5-1.5.7l-.3 1.3c-.2.9-1 1.4-1.7 1.4s-1.5-.5-1.7-1.4l-.3-1.3c-.5-.2-1-.4-1.5-.7l-1.2.7c-.8.5-1.8.3-2.3-.3-.6-.6-.8-1.5-.3-2.3l.7-1.2c-.3-.5-.5-1-.7-1.5l-1.3-.3C2.7 13.5 2.2 12.7 2.2 12s.5-1.5 1.4-1.7l1.3-.3c.2-.5.4-1 .7-1.5l-.7-1.2c-.5-.8-.3-1.8.3-2.3.6-.6 1.5-.8 2.3-.3l1.2.7c.5-.3 1-.5 1.5-.7l.3-1.3ZM12 15.4a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8Z"/></svg>';
 
 const CSS = `
-.ag-qp { --ag-qp-accent: #ffffff;
+.ag-qp { --ag-qp-accent: #0a84ff; --ag-qp-fill: rgba(118, 118, 128, 0.24); --ag-qp-line: rgba(255, 255, 255, 0.08);
   position: fixed; z-index: 1001; box-sizing: border-box;
-  width: min(calc(100vw - 24px), 24em);
+  width: min(calc(100vw - 24px), 26em);
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #ffffff33 transparent;
-  padding: clamp(12px, 1.7vmin, 24px) clamp(12px, 1.7vmin, 24px) clamp(10px, 1.3vmin, 18px);
-  border-radius: clamp(16px, 2.4vmin, 32px);
-  background: rgba(22, 22, 28, 0.6);
-  -webkit-backdrop-filter: blur(60px) saturate(1.6) brightness(.8); backdrop-filter: blur(60px) saturate(1.6) brightness(.8);
-  box-shadow: inset 0 0 0 1px #ffffff1f, 0 1.4vmin 5vmin #00000066;
+  padding: .75em;
+  border-radius: 1.25em;
+  background: rgba(30, 30, 32, 0.9);
+  -webkit-backdrop-filter: blur(50px) saturate(1.1); backdrop-filter: blur(50px) saturate(1.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 1.5em 4em rgba(0, 0, 0, 0.45);
   color: #fff; text-align: left;
-  font: 500 clamp(12px, 1.5vmin, 22px)/1.3 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
-  opacity: 0; transform: translateY(1vmin) scale(.98); transform-origin: 50% 100%;
+  font: 400 clamp(13px, 1.55vmin, 24px)/1.25 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  opacity: 0; transform: translateY(.5em) scale(.98); transform-origin: 50% 100%;
   transition: opacity .18s ease, transform .22s cubic-bezier(.2,.8,.2,1); }
+.ag-qp * { box-sizing: border-box; }
+.ag-qp input, .ag-qp button, .ag-qp select { font: inherit; }
 .ag-qp.open { opacity: 1; transform: none; }
 .ag-qp[hidden] { display: none; }
 .ag-qp:focus { outline: none; }
 .ag-qp.reduced, .ag-qp.reduced * { transition: none !important; }
-.ag-qp h2 { margin: 0 0 .9em; font-size: 1.1em; font-weight: 650; letter-spacing: .01em; }
-.ag-qp section + section { margin-top: 1.1em; padding-top: 1em; border-top: 1px solid #ffffff1a; }
-.ag-qp h3 { margin: 0 0 .7em; font-size: .78em; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #ffffff8c; }
-.ag-qp fieldset { margin: 0 0 .85em; padding: 0; border: 0; min-width: 0; }
-.ag-qp legend, .ag-qp .ag-qp-label { padding: 0; margin-bottom: .45em; color: #ffffffd9; font-size: .92em; }
-.ag-qp .ag-qp-chips { display: flex; flex-wrap: wrap; gap: .4em; }
-.ag-qp .ag-qp-chips label { position: relative; display: inline-flex; }
+.ag-qp .ag-qp-title { margin: .25em .25em .75em; font-size: 1.25em; font-weight: 600; letter-spacing: -.01em; }
+.ag-qp .ag-qp-heading { margin: 1em .75em .5em; font-size: .875em; font-weight: 500; color: rgba(235, 235, 245, 0.6); }
+.ag-qp .ag-qp-card { border-radius: .75em; background: rgba(255, 255, 255, 0.06); }
+.ag-qp .ag-qp-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 1em;
+  height: 2.75em; padding: 0 .75em; }
+.ag-qp .ag-qp-row + .ag-qp-row::before { content: ""; position: absolute; top: 0; left: .75em; right: 0; height: 1px; background: var(--ag-qp-line); }
+.ag-qp .ag-qp-label { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* segmented control: one recessed track, the chosen segment raised and light */
+.ag-qp .ag-qp-seg { flex: none; display: inline-flex; height: 1.75em; padding: 2px; border-radius: .5em; background: var(--ag-qp-fill); }
+.ag-qp .ag-qp-seg label { position: relative; display: flex; }
+.ag-qp .ag-qp-seg span { display: flex; align-items: center; padding: 0 .75em; border-radius: calc(.5em - 2px);
+  font-size: .875em; font-weight: 500; white-space: nowrap; color: #fff; pointer-events: none;
+  transition: background-color .15s ease, color .15s ease, box-shadow .15s ease; }
+.ag-qp .ag-qp-seg label:hover span { background: rgba(255, 255, 255, 0.08); }
+.ag-qp .ag-qp-seg input:checked + span { background: rgba(255, 255, 255, 0.92); color: #1c1c1e;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 0 0 .5px rgba(0, 0, 0, 0.06); }
+.ag-qp .ag-qp-seg label:active span { transform: scale(.97); }
 .ag-qp input.ag-qp-vh { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.ag-qp .ag-qp-chip { display: inline-flex; align-items: center; gap: .45em; padding: .42em .85em; border-radius: 999px;
-  background: #ffffff14; box-shadow: inset 0 0 0 1px #ffffff1f; color: #ffffffe6; font-size: .9em; white-space: nowrap;
-  transition: background .2s ease, color .2s ease, transform .15s ease, box-shadow .25s ease; pointer-events: none; }
-.ag-qp label:hover .ag-qp-chip { background: #ffffff2b; color: #fff; }
-.ag-qp label:active .ag-qp-chip { transform: scale(.92); }
-.ag-qp input:checked + .ag-qp-chip { color: var(--ag-qp-accent);
-  background: color-mix(in srgb, var(--ag-qp-accent) 22%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ag-qp-accent) 55%, transparent), 0 0 1.6vmin color-mix(in srgb, var(--ag-qp-accent) 30%, transparent); }
-.ag-qp input:focus-visible + .ag-qp-chip, .ag-qp input:focus-visible + .ag-qp-swatch { outline: 2px solid #fff; outline-offset: 2px; }
-.ag-qp .ag-qp-swatch { display: block; width: 1.75em; height: 1.75em; border-radius: 50%; background: var(--sw);
-  box-shadow: inset 0 0 0 1px #ffffff40; pointer-events: none; transition: transform .15s ease, box-shadow .2s ease; }
-.ag-qp label:hover .ag-qp-swatch { transform: scale(1.1); }
-.ag-qp label:active .ag-qp-swatch { transform: scale(.92); }
-.ag-qp input:checked + .ag-qp-swatch { box-shadow: 0 0 0 2px #000a, 0 0 0 4px #fff; }
-.ag-qp .ag-qp-row { display: flex; align-items: center; justify-content: space-between; gap: 1em; margin: 0 0 .85em; }
-.ag-qp .ag-qp-row .ag-qp-label { margin: 0; }
-.ag-qp input[role="switch"] { appearance: none; -webkit-appearance: none; position: relative; flex: none; margin: 0; cursor: pointer;
-  width: 2.6em; height: 1.5em; border-radius: 999px; background: #ffffff24; box-shadow: inset 0 0 0 1px #ffffff1f; transition: background .2s ease; }
-.ag-qp input[role="switch"]::after { content: ""; position: absolute; top: .18em; left: .18em; width: 1.14em; height: 1.14em; border-radius: 50%;
-  background: #fff; box-shadow: 0 1px 3px #0006; transition: transform .2s cubic-bezier(.2,.8,.2,1); }
-.ag-qp input[role="switch"]:checked { background: var(--ag-qp-accent); }
-.ag-qp input[role="switch"]:checked::after { transform: translateX(1.1em); }
-.ag-qp input[role="switch"]:active::after { width: 1.35em; }
-.ag-qp input[role="switch"]:focus-visible, .ag-qp input[type="range"]:focus-visible, .ag-qp .ag-qp-link:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
-.ag-qp .ag-qp-range { display: flex; margin-top: .2em; align-items: center; gap: .8em; }
-.ag-qp input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: var(--ag-qp-accent); cursor: pointer; }
-.ag-qp output { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; color: #ffffffcc; font-size: .9em; }
-.ag-qp .ag-qp-foot { margin-top: .6em; text-align: right; }
-.ag-qp .ag-qp-foot[hidden] { display: none; }
-.ag-qp .ag-qp-link { appearance: none; border: 0; background: none; padding: .3em .2em; color: #ffffff99; font: inherit; font-size: .85em; cursor: pointer; border-radius: 6px; }
-.ag-qp .ag-qp-link:hover { color: #fff; text-decoration: underline; }
-.ag-qp select.ag-qp-select { flex: none; min-width: 9em; margin: 0; padding: .4em 2em .4em .9em; border: 0; border-radius: 999px;
-  font: inherit; font-size: .9em; color: #fff; cursor: pointer;
-  background: #ffffff14 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23ffffffb3' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right .7em center / .8em;
-  box-shadow: inset 0 0 0 1px #ffffff1f; appearance: none; -webkit-appearance: none;
-  transition: background-color .2s ease, transform .15s ease; }
-.ag-qp select.ag-qp-select:hover { background-color: #ffffff2b; }
-.ag-qp select.ag-qp-select:active { transform: scale(.96); }
-.ag-qp select.ag-qp-select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.ag-qp select.ag-qp-select option { background: #1c1c22; color: #fff; }
+.ag-qp .ag-qp-seg input:focus-visible + span { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85); }
+
+/* dropdown: the same height and track as a segmented control */
+.ag-qp select.ag-qp-select { flex: none; min-width: 8.5em; height: 1.75em; margin: 0; padding: 0 2em 0 .75em; border: 0; border-radius: .5em;
+  font: inherit; font-size: .875em; font-weight: 500; color: #fff; text-align: left; cursor: pointer;
+  background: var(--ag-qp-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 16'%3E%3Cpath d='M4 6.5 7 3.5l3 3M4 9.5l3 3 3-3' fill='none' stroke='%23fff' stroke-opacity='.75' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right .6em center / .75em;
+  appearance: none; -webkit-appearance: none; transition: background-color .15s ease; }
+.ag-qp select.ag-qp-select:hover { background-color: rgba(118, 118, 128, 0.36); }
+.ag-qp select.ag-qp-select:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.85); outline-offset: 2px; }
+.ag-qp select.ag-qp-select option { background: #2c2c2e; color: #fff; }
 @supports (appearance: base-select) {
   .ag-qp select.ag-qp-select, .ag-qp select.ag-qp-select::picker(select) { appearance: base-select; }
-  .ag-qp select.ag-qp-select { background-image: none; padding-right: .9em; }
-  .ag-qp select.ag-qp-select::picker-icon { color: #ffffffb3; }
-  .ag-qp select.ag-qp-select::picker(select) { margin-top: .4em; padding: .35em; border: 0; border-radius: 1em;
-    background: rgba(22, 22, 28, 0.72); -webkit-backdrop-filter: blur(40px) saturate(1.6); backdrop-filter: blur(40px) saturate(1.6);
-    box-shadow: inset 0 0 0 1px #ffffff1f, 0 1vmin 3vmin #0008; color: #fff; }
-  .ag-qp select.ag-qp-select option { background: transparent; padding: .4em .8em; border-radius: .7em; font-size: .9em; }
-  .ag-qp select.ag-qp-select option:hover, .ag-qp select.ag-qp-select option:focus-visible { background: #ffffff2b; outline: none; }
-  .ag-qp select.ag-qp-select option:checked { color: var(--ag-qp-accent); }
-  .ag-qp select.ag-qp-select option::checkmark { display: none; }
+  .ag-qp select.ag-qp-select { display: flex; align-items: center; }
+  .ag-qp select.ag-qp-select::picker-icon { display: none; }
+  .ag-qp select.ag-qp-select::picker(select) { margin-top: .25em; padding: .25em; border: 0; border-radius: .625em;
+    background: rgba(44, 44, 46, 0.92); -webkit-backdrop-filter: blur(40px); backdrop-filter: blur(40px);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 .75em 2em rgba(0, 0, 0, 0.45); color: #fff; }
+  .ag-qp select.ag-qp-select option { display: flex; align-items: center; min-height: 2em; padding: 0 .75em; border-radius: .375em; background: transparent; }
+  .ag-qp select.ag-qp-select option:hover, .ag-qp select.ag-qp-select option:focus-visible { background: rgba(255, 255, 255, 0.12); outline: none; }
+  .ag-qp select.ag-qp-select option { gap: .5em; font-weight: 400; }
+  .ag-qp select.ag-qp-select option::checkmark { content: "✓"; width: 1em; color: #fff; }
 }
-@media (orientation: portrait) { .ag-qp { font-size: clamp(12px, 2vmin, 26px); } }
+
+/* switch: the only place (with the slider fill) that uses the accent */
+.ag-qp input.ag-qp-switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; margin: 0; cursor: pointer;
+  width: 2.5em; height: 1.5em; border-radius: 999px; background: rgba(120, 120, 128, 0.32); transition: background-color .2s ease; }
+.ag-qp input.ag-qp-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: calc(1.5em - 4px); height: calc(1.5em - 4px); border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25); transition: transform .2s cubic-bezier(.2,.8,.2,1); }
+.ag-qp input.ag-qp-switch:checked { background: var(--ag-qp-accent); }
+.ag-qp input.ag-qp-switch:checked::after { transform: translateX(1em); }
+.ag-qp input.ag-qp-switch:focus-visible, .ag-qp .ag-qp-link:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.85); outline-offset: 2px; }
+
+/* slider */
+.ag-qp .ag-qp-range { flex: none; display: flex; align-items: center; gap: .75em; }
+.ag-qp input[type="range"] { --fill: 33%; appearance: none; -webkit-appearance: none; width: 9em; height: 1.5em; margin: 0; background: transparent; cursor: pointer; }
+.ag-qp input[type="range"]::-webkit-slider-runnable-track { height: .25em; border-radius: 999px;
+  background: linear-gradient(to right, var(--ag-qp-accent) var(--fill), rgba(255, 255, 255, 0.2) var(--fill)); }
+.ag-qp input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 1.25em; height: 1.25em; margin-top: -.5em; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); transition: transform .15s ease; }
+.ag-qp input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.08); }
+.ag-qp input[type="range"]:focus-visible { outline: none; }
+.ag-qp input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 1px 4px rgba(0, 0, 0, 0.35); }
+.ag-qp output { min-width: 2.75em; text-align: right; font-size: .875em; font-variant-numeric: tabular-nums; color: rgba(235, 235, 245, 0.6); }
+
+/* accent colour: one row of swatches, Auto first */
+.ag-qp .ag-qp-swatches { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: .3em; }
+.ag-qp .ag-qp-swatches label { position: relative; display: flex; padding: .125em; }
+.ag-qp .ag-qp-swatch { display: block; width: 1.25em; height: 1.25em; border-radius: 50%; background: var(--sw);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15); pointer-events: none; transition: transform .15s ease, box-shadow .15s ease; }
+.ag-qp .ag-qp-auto { background: conic-gradient(var(--ag-qp-auto1, #8e8e93) 0 33.4%, var(--ag-qp-auto2, var(--ag-qp-auto1, #636366)) 0 66.7%, var(--ag-qp-auto3, var(--ag-qp-auto1, #aeaeb2)) 0); }
+.ag-qp .ag-qp-swatches label:hover .ag-qp-swatch { transform: scale(1.1); }
+.ag-qp .ag-qp-swatches label:active .ag-qp-swatch { transform: scale(.92); }
+.ag-qp .ag-qp-swatches input:checked + .ag-qp-swatch { box-shadow: 0 0 0 2px rgb(40, 40, 42), 0 0 0 3.5px #fff; }
+.ag-qp .ag-qp-swatches input:focus-visible + .ag-qp-swatch { box-shadow: 0 0 0 2px rgb(38, 38, 40), 0 0 0 3.5px rgba(255, 255, 255, 0.6); }
+
+.ag-qp .ag-qp-foot { display: flex; justify-content: flex-end; margin-top: .5em; }
+.ag-qp .ag-qp-foot[hidden] { display: none; }
+.ag-qp .ag-qp-link { appearance: none; border: 0; background: none; padding: .25em .75em; color: rgba(235, 235, 245, 0.6); font: inherit; font-size: .875em; cursor: pointer; border-radius: .375em; }
+.ag-qp .ag-qp-link:hover { color: #fff; }
+@media (orientation: portrait) { .ag-qp { font-size: clamp(13px, 2vmin, 26px); } }
 @media (prefers-reduced-motion: reduce) { .ag-qp, .ag-qp * { transition: none !important; } }
 `;
 
@@ -242,7 +263,7 @@ export function mountQuickPanel(ag, options = {}) {
   panel.tabIndex = -1;
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", title);
-  panel.append(el("h2", null, title));
+  panel.append(el("h2", "ag-qp-title", options.title || "Settings"));
 
   const controls = []; // {option, sync(value)}
   let rangeTimer = null;
@@ -252,25 +273,36 @@ export function mountQuickPanel(ag, options = {}) {
     if (patch) ag.setSettings(patch);
   };
 
+  // Every option is one row: its label on the left, its control on the right.
+  const makeRow = (option, labelFor) => {
+    const row = el("div", "ag-qp-row");
+    const label = el(labelFor ? "label" : "span", "ag-qp-label", option.label);
+    label.id = `${id}-${option.key}-label`;
+    if (labelFor) label.htmlFor = labelFor;
+    row.append(label);
+    return row;
+  };
+
   for (const group of groups) {
-    const section = el("section");
-    section.append(el("h3", null, group.title));
+    const section = el("section", "ag-qp-group");
+    if (group.title) section.append(el("h3", "ag-qp-heading", group.title));
+    const card = el("div", "ag-qp-card");
+    section.append(card);
     for (const option of group.options) {
       const name = `${id}-${option.key}`;
       if (option.kind === "toggle") {
-        const row = el("label", "ag-qp-row");
-        const input = el("input");
+        const row = makeRow(option, name);
+        const input = el("input", "ag-qp-switch");
         input.type = "checkbox";
+        input.id = name;
         input.setAttribute("role", "switch");
         input.addEventListener("change", () => send(option, input.checked));
-        row.append(el("span", "ag-qp-label", option.label), input);
-        section.append(row);
+        row.append(input);
+        card.append(row);
         controls.push({ option, sync: (v) => { input.checked = v; } });
       } else if (option.kind === "range") {
-        const wrap = el("div");
-        const label = el("label", "ag-qp-label", option.label);
-        label.htmlFor = name;
-        const row = el("div", "ag-qp-range");
+        const row = makeRow(option, name);
+        const box = el("div", "ag-qp-range");
         const input = el("input");
         Object.assign(input, { type: "range", id: name, min: option.min, max: option.max, step: option.step });
         const out = el("output");
@@ -289,7 +321,12 @@ export function mountQuickPanel(ag, options = {}) {
           for (const t of DRAG_END) win.addEventListener(t, endDrag, true);
         });
         input.addEventListener("lostpointercapture", endDrag);
-        const showValue = (v) => { const s = formatScale(v); out.textContent = s; input.setAttribute("aria-valuetext", s); };
+        const showValue = (v) => {
+          const s = formatScale(v);
+          out.textContent = s;
+          input.setAttribute("aria-valuetext", s);
+          input.style.setProperty("--fill", `${((v - option.min) / (option.max - option.min)) * 100}%`);
+        };
         input.addEventListener("input", () => {
           lastInput = Date.now();
           showValue(Number(input.value));
@@ -304,15 +341,12 @@ export function mountQuickPanel(ag, options = {}) {
           }
         });
         input.addEventListener("change", () => { dragging = false; lastInput = Date.now(); send(option, input.value); });
-        row.append(input, out);
-        wrap.append(label, row);
-        section.append(wrap);
+        box.append(input, out);
+        row.append(box);
+        card.append(row);
         controls.push({ option, sync: (v) => { if (busy()) return; input.value = String(v); showValue(v); } });
-        wrap.style.marginBottom = ".85em";
       } else if (option.display === "select") {
-        const row = el("div", "ag-qp-row");
-        const label = el("label", "ag-qp-label", option.label);
-        label.htmlFor = name;
+        const row = makeRow(option, name);
         const select = el("select", "ag-qp-select");
         select.id = name;
         for (const v of option.values) {
@@ -321,47 +355,48 @@ export function mountQuickPanel(ag, options = {}) {
           select.append(o);
         }
         select.addEventListener("change", () => send(option, select.value));
-        row.append(label, select);
-        section.append(row);
+        row.append(select);
+        card.append(row);
         controls.push({ option, sync: (v) => { select.value = v; } });
       } else {
-        const fs = el("fieldset");
-        fs.append(el("legend", null, option.label));
-        const chips = el("div", "ag-qp-chips");
+        // a segmented control, or for the accent colour a row of swatches
+        const isAccent = option.kind === "accent";
+        const row = makeRow(option, null);
+        const group = el("div", isAccent ? "ag-qp-swatches" : "ag-qp-seg");
+        group.setAttribute("role", "radiogroup");
+        group.setAttribute("aria-labelledby", `${id}-${option.key}-label`);
         const inputs = [];
         let custom = null; // a fixed accent colour that is not one of the swatches
-        const addChoice = (value, text, isSwatch) => {
+        const addChoice = (value, text) => {
           const label = el("label");
           const input = el("input", "ag-qp-vh");
           Object.assign(input, { type: "radio", name, value });
-          if (isSwatch) {
+          if (isAccent) {
             input.setAttribute("aria-label", text);
             label.title = text;
-            const sw = el("span", "ag-qp-swatch");
-            sw.style.setProperty("--sw", value);
+            const sw = el("span", value === "album" ? "ag-qp-swatch ag-qp-auto" : "ag-qp-swatch");
+            if (value !== "album") sw.style.setProperty("--sw", value);
             label.append(input, sw);
           } else {
-            label.append(input, el("span", "ag-qp-chip", text));
+            label.append(input, el("span", null, text));
           }
           input.addEventListener("change", () => { if (input.checked) send(option, value); });
-          chips.append(label);
+          group.append(label);
           inputs.push(input);
           return label;
         };
-        for (const v of option.values) {
-          addChoice(v.value, v.label, option.kind === "accent" && v.value !== "album");
-        }
-        fs.append(chips);
-        section.append(fs);
+        for (const v of option.values) addChoice(v.value, v.value === "album" ? "Auto: follow the album" : v.label);
+        row.append(group);
+        card.append(row);
         controls.push({
           option,
           sync: (value) => {
-            if (option.kind === "accent" && value !== "album" && !inputs.some((i) => i.value === value)) {
+            if (isAccent && value !== "album" && !inputs.some((i) => i.value === value)) {
               if (custom) {
                 custom.remove();
                 inputs.splice(inputs.indexOf(custom.querySelector("input")), 1);
               }
-              custom = addChoice(value, "Your colour", true);
+              custom = addChoice(value, "Your colour");
             }
             for (const i of inputs) i.checked = i.value === value;
           },
@@ -395,6 +430,8 @@ export function mountQuickPanel(ag, options = {}) {
   function syncAll() {
     for (const c of controls) c.sync(currentValue(c.option, ag.settings));
     panel.style.setProperty("--ag-qp-accent", accentFor(ag.track, ag.settings).color || "#ffffff");
+    const pal = (ag.track && Array.isArray(ag.track.palette) && ag.track.palette.length ? ag.track.palette : ["#8e8e93", "#636366", "#aeaeb2"]);
+    pal.slice(0, 3).forEach((c, i) => panel.style.setProperty(`--ag-qp-auto${i + 1}`, c));
     const reduced = ag.settings?.reduced_motion === true;
     panel.classList.toggle("reduced", reduced);
   }
