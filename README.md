@@ -245,8 +245,8 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `album_glow` | Album | `off`, `soft`, `normal`, `strong` | `normal` | Glow: the coloured light behind the cover |
 | `album_align` | Album | `center`, `left` | `center` | Song details: title, artist and album under the cover, centred or on the left |
 | `album_show_album` | Album | `true`, `false` | `false` | Album name: show the album under the artist |
-| `album_progress` | Album | `true`, `false` | `true` | Progress bar: show the time bar |
-| `album_controls` | Album | `true`, `false` | `true` | Player buttons: show play, pause, skip, shuffle and repeat |
+| `album_progress` | Album | `true`, `false` | `true` | Retired: still sent and accepted, but ignored since the Album screen uses the player bar (which has the time bar) |
+| `album_controls` | Album | `true`, `false` | `true` | Retired: still sent and accepted, but ignored since the Album screen uses the player bar (which has the buttons) |
 | `album_idle_text` | Album | `true`, `false` | `true` | Nothing playing note: show a note while nothing is playing |
 | `album_lyrics_size` | Album | `small`, `medium`, `large` | `medium` | Lyrics size: text size of the lyrics |
 | `album_lyrics_dim` | Album | `faint`, `normal`, `bright` | `normal` | Other lines: how bright the lyric lines around the sung one are |

@@ -15,7 +15,7 @@ import { createArtSwap } from "./artswap.js";
 import { canvasBlurWorks, glowBaker } from "./glowbake.js";
 import { hasLyricText } from "../../shared/timing.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
-import { mountControlBar } from "../../shared/controlbar.js";
+import { mountControlBar, isEditableOrControlTarget } from "../../shared/controlbar.js";
 import { createBackdrop } from "../../shared/backdrop.js";
 import { backgroundMode, ALBUM_BACKGROUNDS } from "../../shared/prefs.js";
 import { readOptions, lookOf, themePalette, cornerRadiusPx } from "./options.js";
@@ -133,7 +133,6 @@ function showTrack(t) {
     body.dataset.seen = "1";
     shownId = t.id;
     springStart = performance.now();
-    pendingSeek = null;
     applyColors(t);
     setArt(t.art_url || null);
     clearTimeout(swapTimer);
@@ -177,21 +176,10 @@ function renderControls() {
   els.lyr.classList.toggle("seekable", canDo("seek"));
 }
 
-// a seek this page asked for (the arrow keys, a lyric line): until the player reports it,
-// further arrow presses count from there
-let pendingSeek = null;
-function requestSeek(ms) {
-  if (ag.control("seek", ms)) pendingSeek = { ms, at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
-}
-function seekBaseMs(now) {
-  if (pendingSeek) {
-    const live = ag.positionMs();
-    // the player has reported the new position (or we gave up waiting)
-    if (Math.abs(live - pendingSeek.ms) < 1500 && now - pendingSeek.at > 80 || now - pendingSeek.at > 1500) pendingSeek = null;
-    else return pendingSeek.ms + (pendingSeek.playing ? now - pendingSeek.at : 0);
-  }
-  return ag.positionMs();
-}
+// Seeks from this page (the arrow keys, a lyric line) go through the bar, which holds the
+// position until the player reports it: one pending seek for the bar's drag and these, so an
+// arrow press after a drag counts on from the drag.
+const requestSeek = (ms) => bar.seek(ms);
 
 // ---- lyrics panel ----
 const monitorKey = () => {
@@ -227,6 +215,7 @@ function applyLyricsOpen() {
   }
   if (shown === lyrShownWas) return;
   lyrShownWas = shown;
+  relayoutOverlay();
   lyrKey = "";
   updateLyrics(true);
 }
@@ -531,12 +520,18 @@ function closeOverlay() {
 
 // Expand (true) or collapse (false); from wherever the motion is, so calling it
 // mid-way reverses smoothly. Returns true when it changed the direction.
+// The collapsed cover moved under the open overlay (the lyrics opened or closed, the bar moved):
+// the closing motion must land where it is now, not where it was.
+function relayoutOverlay() {
+  if (overlayOn) layoutExpanded();
+}
 function setExpanded(on) {
   if (on && !ag.track) return false;
   const v = on ? 1 : 0;
   clearTimeout(clickTimer);
   if (v === expTarget) return false;
   expTarget = v;
+  if (!on && overlayOn) measureCover();   // close onto the cover's place now
   if (on) {
     if (!overlayOn) openOverlay();
     expandEl.setAttribute("aria-hidden", "false");
@@ -838,7 +833,9 @@ mountQuickPanel(ag, { title: "Album", groups: QUICK_SETTINGS, bar });
 // the bar at the top of the screen: the cover and its details make room for it underneath
 function syncBarPlace() {
   const top = ag.settings.controlbar_position === "top" ? "top" : "bottom";
-  if (body.dataset.bar !== top) body.dataset.bar = top;
+  if (body.dataset.bar === top) return;
+  body.dataset.bar = top;
+  relayoutOverlay();
 }
 
 // ---- look options (options.js, card.js) ----
@@ -945,7 +942,10 @@ ag.on("lyrics", () => updateLyrics(false));
 addEventListener("afterglow:idle", (e) => body.classList.toggle("ui-idle", !!(e.detail && e.detail.idle)));
 
 addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+  // a key on the bar's slider, a button, a menu or the settings panel is that control's (Esc
+  // still closes the expanded cover: the panel and the menus take their own Esc first)
+  if (e.key !== "Escape" && isEditableOrControlTarget(e.target)) return;
   if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
   else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
   // Esc = a click on the expanded cover (collapse, or reverse a collapse still moving);
@@ -956,7 +956,7 @@ addEventListener("keydown", (e) => {
   else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && canDo("seek") && ag.track) {
     e.preventDefault();
     const dur = ag.track.duration_ms || Infinity;
-    requestSeek(Math.round(clamp(seekBaseMs(performance.now()) + (e.key === "ArrowRight" ? 5000 : -5000), 0, dur)));
+    requestSeek(Math.round(clamp(bar.positionMs() + (e.key === "ArrowRight" ? 5000 : -5000), 0, dur)));
   }
 });
 
