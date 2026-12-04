@@ -80,7 +80,8 @@ h2 { font-size: var(--ag-text-22); font-weight: 600; margin: var(--ag-space-22) 
   box-shadow: var(--ag-preview-shadow);
 }
 .screen-frame > :is(iframe, img) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
-.screen-frame > img:not([src]) { display: none; }
+.screen-frame > img { opacity: 0; transition: opacity .26s ease; } /* a new still fades in over the drawing or the old one */
+.screen-frame > img.on { opacity: 1; }
 .screen-frame iframe { opacity: 0; transition: opacity .15s; }
 .screen-frame iframe.ready { opacity: 1; }
 .screen-frame .ph {
@@ -88,6 +89,8 @@ h2 { font-size: var(--ag-text-22); font-weight: 600; margin: var(--ag-space-22) 
   color: var(--ag-white-50); font-size: var(--ag-text-12); letter-spacing: .04em;
   background: radial-gradient(circle at 30% 30%, color-mix(in srgb, var(--ag-ambient-accent) 28%, var(--ag-black)), var(--ag-preview-canvas) 70%);
 }
+/* a still's stand-in until its picture exists: the home window's drawing of the view (look.css .pv-*, in a shadow tree) */
+.screen-frame .ph.drawn { --ag-home-accent: var(--ag-ambient-accent); }
 
 /* hero carousel: the view plays open on the page (no frame), fading out at its edges, with
    its name over the bottom, as in the mockup */
@@ -343,5 +346,5 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: var(--ag-r
   .hero-desc { font-size: var(--ag-text-13-5); }
 }
 .hero-screen iframe { color-scheme: normal; } /* same scheme as the view page, so Chromium keeps the iframe see-through */
-.screen-frame:has(> iframe.ready, > img[src]) .ph { display: none; }
+.screen-frame:has(> iframe.ready, > img.done) .ph { display: none; }
 .screen-frame:has(> iframe.ready) > img { display: none; }

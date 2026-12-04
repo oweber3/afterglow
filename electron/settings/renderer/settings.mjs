@@ -3,7 +3,9 @@
 // as a `set_settings` patch. Nothing is saved here: the backend saves and
 // echoes the result, which turns the "Saving…" note into "Saved".
 //
-// The visible tab can play one demo view. Monitor pictures and cards use cached stills.
+// The visible tab can play one demo view. Monitor pictures and cards use cached stills:
+// the last ones made are kept on disk (settings/previewcache.js) and shown the moment the
+// page opens; until a view has one, its small drawing from the home window stands in.
 
 import {
   OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
@@ -11,7 +13,9 @@ import {
   TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, familyLabel, previewUrl, previewSettings,
   displayName, monitorRow, viewGroupsFrom, followsLabel, rowControl, rowSections,
+  previewCacheName, previewCacheKey, pickCachedPreview,
 } from "./model.mjs";
+import { previewEl, PREVIEW_VIEWS } from "../../home/renderer/previews.mjs";
 
 const bridge = window.afterglowSettings;
 const $ = (id) => document.getElementById(id);
@@ -111,6 +115,12 @@ bridge.onMessage((msg) => {
       });
       previewActive = msg.previewActive === true;
       previewVisible = msg.previewVisible === true;
+      diskCache.clear();
+      for (const e of Array.isArray(msg.previews) ? msg.previews : []) {
+        if (e && typeof e.name === "string" && typeof e.src === "string" && e.src.startsWith("data:image/")) {
+          diskCache.set(e.name, { key: typeof e.key === "string" ? e.key : null, src: e.src });
+        }
+      }
       if (msg.platform === "darwin") document.body.classList.add("mac");
       if (typeof msg.logo === "string" && msg.logo.startsWith("data:image/")) {
         const logo = $("logo");
@@ -176,6 +186,9 @@ const slots = new Map();
 const PREVIEW_FPS = 30;
 const MAX_SNAPSHOTS = 64;
 const snapshots = new Map();
+const diskCache = new Map(); // name -> { key, src }: the pictures kept from earlier visits (see previewCacheName)
+const DRAWING_CSS = new URL("../../home/renderer/look.css", import.meta.url).href;
+const FADE_MS = 260;
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 let previewActive = false;
 let previewVisible = false;
@@ -198,13 +211,19 @@ class PreviewSlot {
     this.inView = false;
     this.suspended = false;
     this.failedKey = null;
+    this.src = null;
     this.ph = document.createElement("div");
     this.ph.className = "ph";
     host.prepend(this.ph);
-    this.img = document.createElement("img");
-    this.img.alt = "";
-    this.img.decoding = "async";
-    host.append(this.img);
+    if (still) {
+      // The home window's drawing of the view, in its own shadow tree so look.css styles it
+      // and nothing else on this page.
+      this.ph.classList.add("drawn");
+      this.drawing = this.ph.attachShadow({ mode: "open" });
+      this.drawingCss = document.createElement("link");
+      this.drawingCss.rel = "stylesheet";
+      this.drawingCss.href = DRAWING_CSS;
+    }
     slots.set(host, this);
     observer.observe(host);
   }
@@ -214,9 +233,23 @@ class PreviewSlot {
     this.view = view;
     const info = viewInfo(view);
     this.ph.textContent = info ? info.label : "";
+    if (this.drawing) {
+      // A view without a drawing yet shows its name (the page's own text, through the slot).
+      let pv = document.createElement("slot");
+      if (info && PREVIEW_VIEWS.includes(view)) {
+        pv = previewEl(view);
+        Object.assign(pv.style, { position: "absolute", inset: "0", borderRadius: "0", boxShadow: "none" });
+      }
+      this.drawing.replaceChildren(this.drawingCss, pv);
+    }
     this.unload();
-    this.img.removeAttribute("src");
+    this.clearPictures();
     this.failedKey = null;
+    // The picture kept from an earlier visit, at once (made again below if it is out of date).
+    if (this.still || reducedMotion) {
+      const kept = pickCachedPreview(diskCache, view, this.clear, this.captureSize());
+      if (kept) this.showSnapshot(kept.src, { instant: true });
+    }
     this.update();
   }
 
@@ -243,19 +276,56 @@ class PreviewSlot {
     }
   }
 
-  snapshotRequest() {
-    if (!(this.still || reducedMotion) || !this.wanted()) return null;
+  // The viewport size a still of this slot is made at, or null before layout.
+  captureSize() {
     const { clientWidth, clientHeight } = this.host;
     if (!clientWidth || !clientHeight) return null;
     const scale = Math.min(1, 1400 / Math.max(clientWidth, clientHeight));
-    const width = Math.max(1, Math.round(clientWidth * scale));
-    const height = Math.max(1, Math.round(clientHeight * scale));
-    const key = JSON.stringify([server.previewOrigin, this.view, width, height, this.clear, previewJson]);
-    return { key, request: { view: this.view, width, height, clear: this.clear, settings: previewPatch } };
+    return { width: Math.max(1, Math.round(clientWidth * scale)), height: Math.max(1, Math.round(clientHeight * scale)) };
   }
 
-  showSnapshot(src) {
-    if (this.img.getAttribute("src") !== src) this.img.src = src;
+  snapshotRequest() {
+    if (!(this.still || reducedMotion) || !this.wanted()) return null;
+    const size = this.captureSize();
+    if (!size) return null;
+    const { width, height } = size;
+    const key = JSON.stringify([server.previewOrigin, this.view, width, height, this.clear, previewJson]);
+    const cacheKey = previewCacheKey(this.view, width, height, this.clear, previewJson);
+    return {
+      key, cacheKey, name: previewCacheName(this.view, width, height, this.clear),
+      request: { view: this.view, width, height, clear: this.clear, settings: previewPatch, cacheKey },
+    };
+  }
+
+  // Show a still. A new picture fades in over the drawing or the old picture (instant: no fade,
+  // for the picture shown as the page opens).
+  showSnapshot(src, { instant = false } = {}) {
+    if (this.src === src) return;
+    this.src = src;
+    const img = document.createElement("img");
+    img.alt = "";
+    img.decoding = "async";
+    img.src = src;
+    const before = [...this.host.querySelectorAll(":scope > img")];
+    const done = () => {
+      img.classList.add("on", "done");
+      for (const old of before) old.remove();
+    };
+    this.host.append(img);
+    if (instant || reducedMotion) {
+      done();
+      return;
+    }
+    img.decode().catch(() => {}).then(() => {
+      if (this.src !== src || !img.isConnected) return;
+      img.classList.add("on");
+      setTimeout(() => { if (img.isConnected) done(); }, FADE_MS);
+    });
+  }
+
+  clearPictures() {
+    this.src = null;
+    for (const old of this.host.querySelectorAll(":scope > img")) old.remove();
   }
 
   load() {
@@ -346,6 +416,11 @@ function snapshotFailed(slot, key) {
   }, slot.failures * 2000);
 }
 
+function rememberSnapshot(key, src) {
+  snapshots.set(key, src);
+  if (snapshots.size > MAX_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value);
+}
+
 async function captureNextSnapshot() {
   snapshotTimer = null;
   if (!previewVisible) return;
@@ -357,14 +432,21 @@ async function captureNextSnapshot() {
       slot.showSnapshot(snapshots.get(key));
       continue;
     }
+    // Kept from an earlier visit and still up to date: no need to make it again.
+    const kept = diskCache.get(next.name);
+    if (kept && kept.key === next.cacheKey) {
+      rememberSnapshot(key, kept.src);
+      slot.showSnapshot(kept.src);
+      continue;
+    }
     const generation = snapshotGeneration;
     snapshotInFlight = true;
     try {
       const src = await bridge.previewSnapshot(request);
       if (generation === snapshotGeneration) {
         if (src) {
-          snapshots.set(key, src);
-          if (snapshots.size > MAX_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value);
+          rememberSnapshot(key, src);
+          diskCache.set(next.name, { key: next.cacheKey, src }); // the main process saved it to disk
           slot.failures = 0;
         } else if (slot.wanted()) snapshotFailed(slot, key);
       }
@@ -799,6 +881,7 @@ function buildRail() {
     box.className = "family";
     box.setAttribute("role", "group");
     box.setAttribute("aria-label", fam.label);
+    $("rail").append(box); // first, so each card can be measured for its kept picture
     const label = document.createElement("small");
     label.textContent = fam.label;
     label.setAttribute("aria-hidden", "true");
@@ -824,7 +907,6 @@ function buildRail() {
       new PreviewSlot(frame, { page: "screens", still: true }).setView(info.value);
       cards.set(info.value, { el: b, tag });
     }
-    $("rail").append(box);
   }
 }
 
