@@ -166,7 +166,7 @@ test("the Album screen uses it through the player bar: no view button of its own
   const html = readFileSync(new URL("../web/views/album/index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../web/views/album/album.js", import.meta.url), "utf8");
   assert.doesNotMatch(html, /id="tView"|id="toolbar"/);
-  assert.match(js, /import \{ mountControlBar \} from "\.\.\/\.\.\/shared\/controlbar\.js"/);
+  assert.match(js, /import \{ mountControlBar[,}][^}]*\}? from "\.\.\/\.\.\/shared\/controlbar\.js"/);
   assert.doesNotMatch(js, /mountViewSwitch/);
   assert.doesNotMatch(js, /cycleView/, "no second, desktop-only view button");
 });

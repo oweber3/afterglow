@@ -21,10 +21,11 @@ body[data-layout="card"] .glow {
 
 body[data-layout="card"] #main {
   flex-direction: column; justify-content: flex-start; align-items: center; gap: 2.4vmin;
-  padding: 4vmin 4vmin 8vmin;
+  padding: 4vmin 4vmin max(4vmin, calc(var(--ag-cb-space-bottom, 8vmin) + 1.5vmin));
 }
-/* the player bar at the top sits under the card (album.js avoidTop): the lyrics end lower */
-body[data-layout="card"][data-bar="top"] #main { padding: 4vmin; }
+/* the player bar at the top sits under the card (album.js avoidTop), so the card stays at the
+   top and the lyrics start under the bar (its height: --ag-cb-h) */
+body[data-layout="card"][data-bar="top"].lyr-open #lyr { margin-top: calc(var(--ag-cb-h, 8vmin) + 1vmin); }
 
 /* the card: the cover and the song details (the player bar has the controls) */
 body[data-layout="card"] #left {
@@ -62,8 +63,7 @@ body[data-layout="card"][data-align="left"] #lyrScroll { text-align: left; }
   body[data-layout="card"] { --cover: 21vmin; --card-w: 100%; }
   body[data-layout="card"][data-cover="small"] { --cover: 16vmin; }
   body[data-layout="card"][data-cover="large"] { --cover: 27vmin; }
-  body[data-layout="card"] #main { padding: 4vmin 4vmin 10vmin; gap: 3vmin; }
-  body[data-layout="card"][data-bar="top"] #main { padding: 4vmin; }
+  body[data-layout="card"] #main { gap: 3vmin; }
   body[data-layout="card"].lyr-open #main { padding-top: 4vmin; }
   body[data-layout="card"] #title { font-size: 4.6vmin; }
   body[data-layout="card"] #artist { font-size: 3.2vmin; }

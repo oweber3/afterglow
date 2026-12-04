@@ -45,10 +45,10 @@ body.idle #content { opacity: 0; pointer-events: none; }
 #idle { position: absolute; font-size: 3vmin; letter-spacing: .08em; color: #fff8; opacity: 0; transition: opacity .5s; }
 body.idle #idle { opacity: 1; }
 
-/* the padding keeps the song details clear of the player bar (bottom, or top: data-bar) */
+/* the padding keeps the song details clear of the player bar: the bar publishes the room it
+   takes at the bottom or the top of the window (--ag-cb-space-*, web/shared/controlbar.js) */
 #main { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6vmin;
-  width: 100%; height: 100%; padding: 4vmin 4vmin 12vmin; }
-body[data-bar="top"] #main { padding: 12vmin 4vmin 4vmin; }
+  width: 100%; height: 100%; padding: max(4vmin, calc(var(--ag-cb-space-top, 0px) + 1.5vmin)) 4vmin max(4vmin, calc(var(--ag-cb-space-bottom, 12vmin) + 1.5vmin)); }
 body.lyr-open { --cover: min(62vmin, 40vw); }
 #left { display: flex; flex-direction: column; align-items: center; width: var(--cover); flex: none; }
 #coverWrap { position: relative; width: var(--cover); height: var(--cover); }
@@ -138,7 +138,7 @@ body.cover-out #pause { opacity: 0; }
 #bigArtImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
 #bigArt.has #bigArtImg { display: block; }
 /* bottom padding: the player bar shows under the title, not over it */
-#bigInfo { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 14vmin 6vmin 13vmin; text-align: center; opacity: 0;
+#bigInfo { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 14vmin 6vmin max(5vmin, calc(var(--ag-cb-space-bottom, 13vmin) + 1.5vmin)); text-align: center; opacity: 0;
   background: linear-gradient(transparent, #000b 70%); }
 #bigChrome { opacity: 0; }
 #bigTitle { font-weight: 700; font-size: 5vmin; line-height: 1.2; text-shadow: 0 .2vmin 2vmin #000a; }
@@ -160,7 +160,6 @@ body.cover-out #pause { opacity: 0; }
 #bigBgMotion.on { opacity: 1; }
 #bigBgMotion video { width: 100%; height: 100%; object-fit: cover; display: block;
   filter: blur(.6vmin) brightness(.55) saturate(1.3); }
-body[data-bar="top"] #bigInfo { padding-bottom: 5vmin; }
 /* Fill / Show whole cover: a round glass button like the player bar's */
 #modeBtn { position: absolute; top: 3vmin; right: 3vmin; z-index: 2; display: grid; place-items: center;
   width: clamp(36px, 5vmin, 72px); height: clamp(36px, 5vmin, 72px); border-radius: 50%;
@@ -182,10 +181,8 @@ body[data-bar="top"] #modeBtn { top: auto; bottom: 3vmin; }
 @media (orientation: portrait) {
   :root { --cover: min(86vw, 50vh); }
   body.lyr-open { --cover: min(64vw, 32vh); }
-  #main { flex-direction: column; gap: 3vmin; padding: 4vmin 4vmin 14vmin; }
-  body[data-bar="top"] #main { padding: 14vmin 4vmin 4vmin; }
-  body.lyr-open #main { justify-content: flex-start; padding-top: 5vh; }
-  body[data-bar="top"].lyr-open #main { padding-top: 14vmin; }
+  #main { flex-direction: column; gap: 3vmin; }
+  body.lyr-open #main { justify-content: flex-start; padding-top: max(5vh, calc(var(--ag-cb-space-top, 0px) + 1.5vmin)); }
   body.lyr-open #lyr { width: 100%; max-width: 86vmin; height: auto; flex: 1 1 0; min-height: 0; }
   #lyrScroll { text-align: center; }
   #title { font-size: 5.2vmin; } #artist { font-size: 3.6vmin; }

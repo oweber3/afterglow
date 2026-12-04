@@ -453,9 +453,11 @@ export function playPauseMeta(playing) {
 
 // Whether the bar should currently be visible on screen. `hide` is controlbar_hide: "never" keeps it
 // up; "normal" follows the cursor's idle timer; "fast" and "slow" follow `awake` (the bar's own
-// timer, see CONTROLBAR_HIDE_MS) instead. `holding`: a panel or pop-up is open.
-export function isBarShown({ idle, hovering, dragging, hasControls, hasTrack, hide = "normal", awake = null, holding = false }) {
-  if (!hasControls || !hasTrack) return false;
+// timer, see CONTROLBAR_HIDE_MS) instead. `holding`: a panel or pop-up is open. `hasExtras`: the bar
+// has a button of its own that works without a song (settings, the view switch): with nothing
+// playing, or a player without controls, the bar still shows for those (the transport hidden).
+export function isBarShown({ idle, hovering, dragging, hasControls, hasTrack, hide = "normal", awake = null, holding = false, hasExtras = false }) {
+  if ((!hasControls || !hasTrack) && !hasExtras) return false;
   if (hide === "never") return true;
   const active = (hide === "fast" || hide === "slow") && awake !== null ? !!awake : !idle;
   return active || !!hovering || !!dragging || !!holding;
@@ -576,11 +578,16 @@ export function barPositionMs(liveMs, durationMs, dragFraction = null, pendingSe
   return clampPos(live);
 }
 
-function isEditableOrControlTarget(target) {
+// A key pressed on a control (a field, slider, button, menu, or inside the player bar, its pop-ups or
+// a settings panel) belongs to that control, not to the view's own shortcuts.
+export function isEditableOrControlTarget(target) {
   if (!target || typeof target !== "object") return false;
   const tag = String(target.tagName || "").toUpperCase();
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") return true;
   if (target.isContentEditable) return true;
+  const role = typeof target.getAttribute === "function" ? target.getAttribute("role") : null;
+  if (role && /^(slider|menu|menuitem|menuitemradio|menuitemcheckbox|button|switch|dialog|textbox|spinbutton)$/.test(role)) return true;
+  if (typeof target.closest === "function" && target.closest(".ag-cb, .ag-cb-pop, .ag-qp")) return true;
   return false;
 }
 
@@ -860,7 +867,7 @@ export function mountControlBar(ag, options = {}) {
   const win = options.window || doc?.defaultView || globalThis.window;
   const host = options.target || doc?.body || doc?.documentElement;
   if (!doc || !win || !host) {
-    return { addButton: () => null, destroy: () => {} };
+    return { addButton: () => null, seek: () => false, positionMs: () => 0, destroy: () => {} };
   }
 
   injectStyle(doc);
@@ -995,8 +1002,12 @@ export function mountControlBar(ag, options = {}) {
   let resizeObs = null;
   const RO = win.ResizeObserver || globalThis.ResizeObserver;
   if (typeof RO === "function") {
-    resizeObs = new RO(measureBar);
+    resizeObs = new RO((entries) => {
+      measureBar();
+      if (entries && entries.some((en) => en.target === root)) measureSpace();
+    });
     resizeObs.observe(trackEl);
+    resizeObs.observe(root);
   }
 
   function syncReduced() {
@@ -1019,18 +1030,33 @@ export function mountControlBar(ag, options = {}) {
     progressWrap.classList.remove("ag-cb-dragging");
   }
 
-  function renderProgress(now = Date.now()) {
-    const t = ag.track;
-    const dur = t && typeof t.duration_ms === "number" && t.duration_ms > 0 ? t.duration_ms : 0;
-    // the song position itself, not livePositionMs() (that one runs ahead for lyric timing)
-    const liveMs = typeof ag.positionMs === "function" ? ag.positionMs() : typeof ag.livePositionMs === "function" ? ag.livePositionMs() : 0;
-    if (pendingSeek && !drag.active) {
-      const rawPos = typeof ag.positionMs === "function" ? ag.positionMs() : liveMs;
-      const age = now - pendingSeek.at;
-      if ((Math.abs(rawPos - pendingSeek.ms) < PENDING_SEEK_MATCH_MS && age > PENDING_SEEK_SETTLE_MS) || age > PENDING_SEEK_MS) {
-        pendingSeek = null;
-      }
+  // the song position itself, not livePositionMs() (that one runs ahead for lyric timing)
+  const liveNow = () => (typeof ag.positionMs === "function" ? ag.positionMs() : typeof ag.livePositionMs === "function" ? ag.livePositionMs() : 0);
+  // a requested seek holds until the player reports it (or a while passes)
+  function settlePending(now) {
+    if (!pendingSeek) return;
+    const age = now - pendingSeek.at;
+    if ((Math.abs(liveNow() - pendingSeek.ms) < PENDING_SEEK_MATCH_MS && age > PENDING_SEEK_SETTLE_MS) || age > PENDING_SEEK_MS) {
+      pendingSeek = null;
     }
+  }
+  const trackDur = () => (ag.track && typeof ag.track.duration_ms === "number" && ag.track.duration_ms > 0 ? ag.track.duration_ms : 0);
+  // Seek and hold the new position: the bar's drag, and the view's own seeks (keys, lyric lines)
+  // through the returned api, so the two never count from different places.
+  function requestSeek(ms) {
+    if (typeof ms !== "number" || !Number.isFinite(ms)) return false;
+    const dur = trackDur();
+    const to = Math.round(dur ? Math.min(Math.max(ms, 0), dur) : Math.max(ms, 0));
+    if (!ag.control("seek", to)) return false;
+    pendingSeek = { ms: to, at: Date.now(), playing: !!(ag.playback && ag.playback.playing) };
+    if (visible) renderProgress(Date.now());
+    return true;
+  }
+
+  function renderProgress(now = Date.now()) {
+    const dur = trackDur();
+    const liveMs = liveNow();
+    if (!drag.active) settlePending(now);
     const pos = barPositionMs(liveMs, dur, drag.active ? drag.frac : null, pendingSeek, now);
     const elStr = formatTime(pos);
     if (elStr !== lastElapsed) {
@@ -1079,9 +1105,11 @@ export function mountControlBar(ag, options = {}) {
     if (typeof rAF === "function") rafId = rAF(tick);
   }
 
+  const hasExtrasNow = () => !!extrasEl.children && Array.from(extrasEl.children).some((c) => !c.hidden);
   function syncVisibility() {
     const f = flagsNow();
-    if (!f.bar) hovering = false;
+    const extras = hasExtrasNow();
+    if (!f.bar && !extras) hovering = false;
     const show = isBarShown({
       idle: cursorIdle,
       hovering,
@@ -1091,6 +1119,7 @@ export function mountControlBar(ag, options = {}) {
       hide: prefs.hide,
       awake,
       holding: holds > 0 || openPop !== null || viewSwitch.isOpen(),
+      hasExtras: extras,
     });
     if (show === visible) return;
     visible = show;
@@ -1113,6 +1142,7 @@ export function mountControlBar(ag, options = {}) {
     shuffleBtn.hidden = !f.shuffle;
     repeatBtn.hidden = !f.repeat;
     btnGroup.hidden = !f.previous && !f.play_pause && !f.next && !f.shuffle && !f.repeat;
+    progressWrap.hidden = !f.bar;
 
     const playing = !!(ag.playback && ag.playback.playing);
     if (playing !== lastPlaying) {
@@ -1156,9 +1186,35 @@ export function mountControlBar(ag, options = {}) {
   }
 
   function syncExtras() {
-    const hasExtra = !!extrasEl.children && Array.from(extrasEl.children).some((c) => !c.hidden);
-    sepEl.hidden = !hasExtra;
+    const hasExtra = hasExtrasNow();
+    sepEl.hidden = !hasExtra || progressWrap.hidden;
     extrasEl.hidden = !hasExtra;
+    measureSpace();
+  }
+
+  // ---- the room the bar takes (4) ----
+  // On <html>: --ag-cb-h (its height) and --ag-cb-space-bottom / --ag-cb-space-top (from that edge
+  // of the window to just past the bar, 0px on the other edge), so a view can keep its content
+  // clear of the bar. Measured whether or not the bar shows, so nothing moves when it appears.
+  const docStyle = doc.documentElement && doc.documentElement.style;
+  let lastSpace = "";
+  function measureSpace() {
+    if (!docStyle || typeof root.getBoundingClientRect !== "function") return;
+    const r = root.getBoundingClientRect();
+    const h = r && r.height ? r.height : 0;
+    const vh = win.innerHeight || 0;
+    const gap = Math.max(6, Math.round(Math.min(win.innerWidth || 0, vh) * 0.012));
+    let top = 0, bottom = 0;
+    if (h) {
+      if (prefs.position === "top") top = Math.round((parseFloat(lastTop) || vh * 0.04) + h + gap);
+      else bottom = Math.round(vh * 0.04 + h + gap);
+    }
+    const key = `${Math.round(h)}|${top}|${bottom}`;
+    if (key === lastSpace) return;
+    lastSpace = key;
+    docStyle.setProperty("--ag-cb-h", `${Math.round(h)}px`);
+    docStyle.setProperty("--ag-cb-space-top", `${top}px`);
+    docStyle.setProperty("--ag-cb-space-bottom", `${bottom}px`);
   }
 
   // ---- the bar's options ----
@@ -1207,6 +1263,7 @@ export function mountControlBar(ag, options = {}) {
     lastTop = value;
     if (value) root.style.setProperty("--ag-cb-top", value);
     else root.style.removeProperty("--ag-cb-top");
+    measureSpace();
   }
   function syncPrefs() {
     const next = controlBarPrefs(ag.settings);
@@ -1215,6 +1272,7 @@ export function mountControlBar(ag, options = {}) {
     root.classList.toggle("ag-cb-top", prefs.position === "top");
     root.classList.toggle("ag-cb-compact", prefs.size === "compact");
     placeTop();
+    measureSpace();
     if (hideChanged) {
       clearAwake();
       if (hideDelay() !== null) wake(true);
@@ -1411,9 +1469,7 @@ export function mountControlBar(ag, options = {}) {
     const t = ag.track;
     if (commit && t && t.id === startTrackId && canSeekNow()) {
       const ms = seekMsFromFraction(frac, t.duration_ms);
-      if (ms !== null && ag.control("seek", ms)) {
-        pendingSeek = { ms, at: Date.now(), playing: !!(ag.playback && ag.playback.playing) };
-      }
+      if (ms !== null) requestSeek(ms);
     }
     if (visible) renderProgress(Date.now());
     syncVisibility();
@@ -1502,6 +1558,7 @@ export function mountControlBar(ag, options = {}) {
   win.addEventListener("keyup", onKeyUp);
   win.addEventListener("resize", measureBar);
   win.addEventListener("resize", placeTop);
+  win.addEventListener("resize", measureSpace);
   if (mq && mq.addEventListener) mq.addEventListener("change", onMediaChange);
 
   // ---- Afterglow client subscriptions ----
@@ -1525,6 +1582,8 @@ export function mountControlBar(ag, options = {}) {
       if (msg && msg.reason === "seek") pendingSeek = null;
       renderControls();
     }),
+    // the view button shows once this window's monitor is known: the bar may show for it alone
+    ag.on("monitors", () => { syncExtras(); syncVisibility(); }),
     ag.on("settings", () => {
       syncAccent();
       syncReduced();
@@ -1540,6 +1599,15 @@ export function mountControlBar(ag, options = {}) {
   syncExtras();
 
   return {
+    // Seek the song to `ms` (clamped to it) and hold that position until the player reports it,
+    // shared with the bar's own drag. false when the player cannot seek now.
+    seek(ms) { return canSeekNow() && requestSeek(ms); },
+    // The position the bar shows: a seek just asked for (moving on while playing), else the live one.
+    positionMs(now = Date.now()) {
+      if (drag.active) return seekMsFromFraction(drag.frac, trackDur()) ?? liveNow();
+      settlePending(now);
+      return barPositionMs(liveNow(), trackDur(), null, pendingSeek, now);
+    },
     // Add an extra round button at the right end of the bar (returns the button element).
     // `pressed` (true/false) makes it a toggle: it is lit while its aria-pressed is "true".
     addButton({ id, label, icon, onClick, pressed } = {}) {
@@ -1559,6 +1627,7 @@ export function mountControlBar(ag, options = {}) {
       }
       extrasEl.appendChild(btn);
       syncExtras();
+      syncVisibility();
       return btn;
     },
 
@@ -1594,6 +1663,7 @@ export function mountControlBar(ag, options = {}) {
       win.removeEventListener("keyup", onKeyUp);
       win.removeEventListener("resize", measureBar);
       win.removeEventListener("resize", placeTop);
+      win.removeEventListener("resize", measureSpace);
       if (mq && mq.removeEventListener) mq.removeEventListener("change", onMediaChange);
       root.remove();
     },

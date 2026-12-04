@@ -7,6 +7,7 @@ import {
   progressFraction,
   playPauseMeta,
   isBarShown,
+  isEditableOrControlTarget,
   barPositionMs,
   mountControlBar,
 } from "../web/shared/controlbar.js";
@@ -507,8 +508,11 @@ test("reduced motion, addButton, and destroy behave cleanly", () => {
     icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg>',
     onClick: () => { clicks++; },
   });
-  assert.equal(sep.hidden, false);
+  assert.equal(sep.hidden, true, "nothing playing: no progress, so nothing to separate");
   assert.equal(extras.hidden, false);
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 120000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: { play_pause: true, seek: true } });
+  assert.equal(sep.hidden, false);
   assert.equal(btn.dataset.cbId, "settings");
   assert.equal(btn.title, "Quick settings");
   assert.equal(btn.getAttribute("aria-label"), "Quick settings");
@@ -524,6 +528,88 @@ test("reduced motion, addButton, and destroy behave cleanly", () => {
   barApi.destroy();
   assert.equal(s.doc.body.children.length, 0);
   assert.equal(s.win.totalListeners(), 0);
+});
+
+test("nothing playing: the bar still shows its settings and view buttons, without the transport", () => {
+  assert.equal(isBarShown({ idle: false, hovering: false, dragging: false, hasControls: false, hasTrack: false }), false);
+  assert.equal(isBarShown({ idle: false, hovering: false, dragging: false, hasControls: false, hasTrack: false, hasExtras: true }), true);
+  assert.equal(isBarShown({ idle: true, hovering: false, dragging: false, hasControls: false, hasTrack: false, hasExtras: true }), false, "it still hides when idle");
+  assert.equal(isBarShown({ idle: true, hasControls: false, hasTrack: false, hasExtras: true, hide: "never" }), true);
+
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  assert.equal(root.classList.contains("ag-cb-visible"), false, "nothing to show yet");
+  barApi.addButton({ id: "settings", label: "Settings", icon: "S" });
+  assert.equal(root.classList.contains("ag-cb-visible"), true, "the gear is reachable with nothing playing");
+  assert.equal(findByClass(root, "ag-cb-buttons").hidden, true);
+  assert.equal(findByClass(root, "ag-cb-progress").hidden, true);
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(root.classList.contains("ag-cb-visible"), false, "hides with the cursor as usual");
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 120000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: { play_pause: true, seek: true } });
+  assert.equal(findByClass(root, "ag-cb-progress").hidden, false);
+  assert.equal(findByClass(root, "ag-cb-buttons").hidden, false);
+  barApi.destroy();
+});
+
+test("the view's own seeks and the bar's share one pending position", () => {
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  assert.equal(barApi.seek(1000), false, "nothing playing: no seek");
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 200000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: { play_pause: true, seek: true } });
+  s.ag.setLivePos(20000);
+  assert.equal(barApi.positionMs(), 20000);
+  assert.equal(barApi.seek(30000), true);
+  assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 30000 });
+  assert.equal(barApi.positionMs(), 30000, "a key press counts on from the seek just asked for");
+  // the bar's drag to 2:00 replaces it: a key press then counts from there, not from 0:30
+  const hit = findByClass(s.doc.body.children[0], "ag-cb-hit");
+  hit.setRect({ left: 0, width: 200, top: 0, height: 10 });
+  hit.dispatchEvent({ type: "pointerdown", pointerId: 1, button: 0, clientX: 120, preventDefault() {} });
+  hit.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: 120 });
+  assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 120000 });
+  assert.equal(barApi.positionMs(), 120000);
+  assert.equal(barApi.seek(barApi.positionMs() + 5000), true);
+  assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 125000 });
+  assert.equal(barApi.seek(999999), true);
+  assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 200000 }, "clamped to the song");
+  // the player reports the seek: the live position again
+  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", controls: { play_pause: true, seek: true } });
+  assert.equal(barApi.positionMs(), 20000);
+  barApi.destroy();
+});
+
+test("the bar publishes the room it takes, at the bottom or the top", () => {
+  const s = setupEnv();
+  s.win.innerWidth = 1000;
+  s.win.innerHeight = 1000;
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  root.setRect({ left: 300, width: 400, top: 900, height: 60 });
+  barApi.addButton({ id: "settings", label: "Settings", icon: "S" });
+  const v = (k) => s.doc.documentElement.style.getPropertyValue(k);
+  assert.equal(v("--ag-cb-h"), "60px");
+  assert.equal(v("--ag-cb-space-bottom"), "112px", "4% of the window + the bar + a gap");
+  assert.equal(v("--ag-cb-space-top"), "0px");
+  s.ag.emit("settings", { controlbar_position: "top" });
+  assert.equal(v("--ag-cb-space-bottom"), "0px");
+  assert.equal(v("--ag-cb-space-top"), "112px");
+  barApi.destroy();
+});
+
+test("keys on a control belong to it, not to the view's shortcuts", () => {
+  const t = (tag, { role = null, inBar = false } = {}) => ({
+    tagName: tag, getAttribute: (k) => (k === "role" ? role : null), closest: () => (inBar ? {} : null),
+  });
+  assert.equal(isEditableOrControlTarget(t("input")), true, "the volume slider");
+  assert.equal(isEditableOrControlTarget(t("button")), true);
+  assert.equal(isEditableOrControlTarget(t("div", { role: "slider" })), true, "the seek bar");
+  assert.equal(isEditableOrControlTarget(t("div", { role: "menuitemradio" })), true);
+  assert.equal(isEditableOrControlTarget(t("div", { inBar: true })), true, "anything in the bar or a pop-up");
+  assert.equal(isEditableOrControlTarget(t("body")), false);
+  assert.equal(isEditableOrControlTarget(null), false);
 });
 
 test("glass look: blurred translucent container, white play disc with accent glow", async () => {
