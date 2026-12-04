@@ -20,7 +20,7 @@ const FORWARD = ['track', 'playback', 'settings', 'audio'];
 let current = null;
 
 // options: borderPx (4-8, default 6 or AFTERGLOW_GLOW_BORDER_PX),
-//          style ("orbit" | "pulse", or AFTERGLOW_GLOW_STYLE; default orbit),
+//          style ("orbit" | "pulse" | "drift", or AFTERGLOW_GLOW_STYLE; default orbit),
 //          reducedMotion (or AFTERGLOW_GLOW_MOTION=reduced), wsUrl, log.
 // The settings message (glow_style, glow_border_px, ...) overrides these.
 function start(options = {}) {
