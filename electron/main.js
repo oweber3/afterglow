@@ -575,11 +575,17 @@ const HOTKEY_ACTIONS = {
   toggleAll: actions.toggleAll,
   openSettings: actions.openSettings,
   quit: actions.quit,
+  lyricsEarlier: () => home?.nudgeSongTiming('earlier'),
+  lyricsLater: () => home?.nudgeSongTiming('later'),
 };
 
 function registerHotkeys() {
   failedHotkeys = [];
-  for (const { accel, action } of appstate.HOTKEYS) {
+  const hotkeys = [...appstate.HOTKEYS,
+    { accel: 'Ctrl+Alt+[', action: 'lyricsEarlier' },
+    { accel: 'Ctrl+Alt+]', action: 'lyricsLater' },
+  ];
+  for (const { accel, action } of hotkeys) {
     const fn = HOTKEY_ACTIONS[action];
     const ok = globalShortcut.register(accel, () => {
       log(`hotkey ${accel}`);
@@ -587,7 +593,7 @@ function registerHotkeys() {
     });
     if (!ok) {
       failedHotkeys.push(accel);
-      log(`could not register ${accel} (another app is using it); use the tray menu instead`);
+      log(`could not register ${accel} (another app is using it)`);
     }
   }
 }

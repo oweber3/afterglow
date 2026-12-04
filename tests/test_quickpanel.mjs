@@ -6,6 +6,7 @@ import {
   formatScale, mountQuickPanel, viewQuickOptions, VIEW_OPTIONS,
 } from "../web/shared/quickpanel.js";
 import { FONT_STYLES } from "../web/shared/fonts.js";
+import { AfterglowClient } from "../web/shared/client.js";
 
 const root = new URL("../", import.meta.url);
 const config = readFileSync(new URL("afterglow/config.py", root), "utf8");
@@ -105,6 +106,32 @@ test("mountQuickPanel without a DOM is a harmless no-op", () => {
   const p = mountQuickPanel({ on: () => () => {} }, { document: null, window: null });
   assert.equal(p.isOpen(), false);
   p.open(); p.toggle(); p.close(); p.destroy();
+});
+
+test("the first quick panel section appears only when there is a song", () => {
+  class Element {
+    children = [];
+    dataset = {};
+    style = { setProperty() {} };
+    classList = { toggle() {} };
+    append(...nodes) { this.children.push(...nodes); }
+    setAttribute() {}
+    addEventListener() {}
+    focus() {}
+  }
+  const doc = { body: new Element(), getElementById: () => ({}), createElement: () => new Element() };
+  const win = { addEventListener() {}, requestAnimationFrame() {}, setTimeout() {} };
+  const ag = new AfterglowClient({ autoConnect: false });
+  ag.connected = true;
+  const panel = mountQuickPanel(ag, { document: doc, window: win });
+  panel.open();
+  const section = panel.panel.children[1];
+  assert.equal(section.children[0].textContent, "This song");
+  assert.equal(section.hidden, true);
+  ag._handle({ type: "track", track: { song_key: "paper band\nfolded sky" } });
+  assert.equal(section.hidden, false);
+  ag._handle({ type: "track", track: null });
+  assert.equal(section.hidden, true);
 });
 
 test("every view mounts the panel with its own background", () => {

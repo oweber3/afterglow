@@ -105,6 +105,12 @@
         <button type="button" class="ctrl-btn" id="ctrl-next" data-control="next" title="Next" aria-label="Next" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6.4v11.2c0 .7.8 1.1 1.4.7l8-5.6c.5-.4.5-1.1 0-1.5l-8-5.6C6.8 5.3 6 5.7 6 6.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><rect x="17" y="5.5" width="2.4" height="13" rx="1.2" fill="currentColor"/></svg>
         </button>
+        <div class="song-timing" id="song-timing" role="group" aria-label="Lyrics timing for this song" hidden>
+          <button type="button" class="ctrl-btn" id="timing-earlier">Earlier</button>
+          <output id="timing-value">0.0 s</output>
+          <button type="button" class="ctrl-btn" id="timing-later">Later</button>
+          <button type="button" class="ctrl-btn" id="timing-reset" hidden>Reset</button>
+        </div>
       </div>
       <p class="detail" id="state-detail"></p>
     </div>

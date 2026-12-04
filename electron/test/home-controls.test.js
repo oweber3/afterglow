@@ -4,6 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
 
 const { controlMessage, CONTROL_COMMANDS } = require('../lib/settingsbridge');
 const { ACTIONS } = require('../home');
@@ -44,4 +46,69 @@ test('home page removes the hero state line and exposes playback control element
   for (const id of ['ctrl-prev', 'ctrl-play', 'ctrl-next', 'controls', 'progress-hit', 'progress-bar', 'bar-fill', 'progress-thumb']) {
     assert.ok(html.includes(`id="${id}"`), `home HTML has #${id}`);
   }
+});
+
+test('home timing buttons send a partial update for the displayed song', () => {
+  const ipcMain = new EventEmitter();
+  const homePath = require.resolve('../home');
+  const unit = { exports: {} };
+  const localRequire = require('node:module').createRequire(homePath);
+  vm.runInNewContext(fs.readFileSync(homePath, 'utf8'), {
+    require: (name) => name === 'electron' ? { ipcMain } : localRequire(name),
+    module: unit, __dirname: path.dirname(homePath),
+  });
+  const feed = Object.assign(new EventEmitter(), { connected: true });
+  const sent = [];
+  feed.send = (msg) => { sent.push(JSON.parse(JSON.stringify(msg))); return true; };
+  const home = new unit.exports.HomeWindow({ feed });
+  home.start();
+  const sender = {};
+  home.win = { isDestroyed: () => false, webContents: sender };
+  const key = 'paper band\nfolded sky';
+  const track = { id: 'example', song_key: key };
+  feed.emit('message', { type: 'track', track });
+  feed.emit('message', { type: 'settings', song_offsets_ms: { [key]: 400, 'other song': 600 } });
+  const clicks = {};
+  const renderer = fs.readFileSync(path.join(ROOT, 'home/renderer/home.mjs'), 'utf8');
+  const start = renderer.indexOf('for (const direction of ["earlier", "later", "reset"])');
+  const end = renderer.indexOf('$("primary").addEventListener', start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInNewContext(renderer.slice(start, end), {
+    $: (id) => ({ addEventListener: (_event, fn) => { clicks[id] = fn; } }),
+    state: { track },
+    bridge: { action: (action, arg) => ipcMain.emit('home:action', { sender }, { action, arg }) },
+  });
+  clicks['timing-earlier']();
+  clicks['timing-later']();
+  clicks['timing-reset']();
+  assert.deepEqual(sent, [500, 400, 0].map((ms) => ({
+    v: 1, type: 'set_settings', settings: { song_offsets_ms: { [key]: ms } },
+  })));
+  feed.emit('message', { type: 'track', track: { song_key: 'paper band\nwindow lights' } });
+  clicks['timing-earlier']();
+  assert.equal(sent.length, 3, 'a stale click cannot nudge the next song');
+});
+
+test('global timing shortcuts register alongside existing shortcuts and call the home timing action', () => {
+  const appstate = require('../lib/appstate');
+  const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  const registered = new Map();
+  const nudges = [];
+  vm.runInNewContext(
+    main.slice(main.indexOf('const HOTKEY_ACTIONS ='), main.indexOf('function createTray()')) + '\nregisterHotkeys();',
+    {
+      appstate, actions: {}, failedHotkeys: [], log() {},
+      home: { nudgeSongTiming: (direction) => nudges.push(direction) },
+      globalShortcut: { register(accel, fn) {
+        assert.ok(!registered.has(accel), `duplicate shortcut ${accel}`);
+        registered.set(accel, fn);
+        return true;
+      } },
+    },
+  );
+  assert.equal(registered.size, appstate.HOTKEYS.length + 2);
+  registered.get('Ctrl+Alt+[')();
+  registered.get('Ctrl+Alt+]')();
+  assert.deepEqual(nudges, ['earlier', 'later']);
+  assert.match(main, /globalShortcut\.unregisterAll\(\)/);
 });

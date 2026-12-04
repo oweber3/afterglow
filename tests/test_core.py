@@ -24,6 +24,27 @@ def test_hyphenated_artist_untouched():
     assert split_artist_album("Simon - Garfunkel", "") == ("Simon - Garfunkel", "")
 
 
+def test_song_offsets_merge_validate_remove_and_bound(tmp_path):
+    from afterglow.config import Config
+
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    first = "paper band\nwindow lights"
+    second = "paper band\nfolded sky"
+    cfg.apply_settings({"song_offsets_ms": {first: 549}})
+    assert cfg.apply_settings({"song_offsets_ms": {second: -9000}}) == []
+    assert Config(path).settings["song_offsets_ms"] == {first: 500, second: -5000}
+    for bad in ([], {first: True}, {first: "100"}, {first: float("inf")}):
+        assert cfg.apply_settings({"song_offsets_ms": bad}) == ["song_offsets_ms"]
+    assert cfg.settings["song_offsets_ms"][first] == 500
+    cfg.apply_settings({"song_offsets_ms": {first: None, second: 0}})
+    assert cfg.settings["song_offsets_ms"] == {}
+    keys = [f"paper band\nfolded sky {i}" for i in range(2001)]
+    cfg.apply_settings({"song_offsets_ms": dict.fromkeys(keys[:2000], 100)})
+    cfg.apply_settings({"song_offsets_ms": {keys[-1]: 100}})
+    assert list(Config(path).settings["song_offsets_ms"]) == keys[1:]
+
+
 def test_track_id_ignores_case_and_whitespace_not_duration():
     a = track_id("Song", "Artist", "Album")
     assert a == track_id(" song ", "ARTIST", "album ")
@@ -219,6 +240,7 @@ def test_corrupt_config_is_backed_up(tmp_path):
 def test_message_shapes():
     t = P.Track("abc", "T", "A", "Al", 1000, "/art/x.jpg", "#ffffff", ["#ffffff"] * 3, "app")
     assert P.track_msg(t) == {"v": 1, "type": "track", "track": t.to_dict()}
+    assert P.track_msg(t)["track"]["song_key"] == "a\nt"
     assert P.track_msg(None)["track"] is None
     pb = P.playback_msg("abc", True, 1234.6, 99)
     no_controls = {"play_pause": False, "next": False, "previous": False, "seek": False,
@@ -235,7 +257,7 @@ def test_message_shapes():
     assert P.playback_msg("abc", True, 0, 99, repeat="sometimes")["repeat"] is None
     ly = P.lyrics_msg(P.Lyrics("abc", "synced", [P.LyricLine(0, 500, "hi")]))
     assert ly["lines"] == [{"start_ms": 0, "end_ms": 500, "text": "hi"}] and ly["plain"] is None
-    assert P.settings_msg(5) == {"v": 1, "type": "settings", "lyrics_offset_ms": 5,
+    assert P.settings_msg(5) == {"v": 1, "type": "settings", "lyrics_offset_ms": 5, "song_offsets_ms": {},
                                  "reduced_motion": False, "glow_enabled": True,
                                  "glow_style": "orbit", "glow_border_px": 6,
                                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7,
@@ -278,7 +300,7 @@ def test_reduced_motion_and_audio_enabled_defaults(tmp_path):
 def test_glow_defaults_and_hand_edits(tmp_path):
     path = tmp_path / "config.json"
     cfg = Config(path)
-    assert cfg.settings == {"lyrics_offset_ms": 0, "reduced_motion": False, "glow_enabled": True,
+    assert cfg.settings == {"lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False, "glow_enabled": True,
                             "glow_style": "orbit", "glow_border_px": 6, "glow_brightness": 1.0,
                             "glow_beat_sensitivity": 0.7, "motion_artwork": False,
                             "bubbles_header": "song", "bubbles_background": "black",

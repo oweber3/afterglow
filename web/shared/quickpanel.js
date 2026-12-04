@@ -242,6 +242,10 @@ const CSS = `
 .ag-qp .ag-qp-foot[hidden] { display: none; }
 .ag-qp .ag-qp-link { appearance: none; border: 0; background: none; padding: .25em .75em; color: rgba(235, 235, 245, 0.6); font: inherit; font-size: .875em; cursor: pointer; border-radius: .375em; }
 .ag-qp .ag-qp-link:hover { color: #fff; }
+.ag-qp .ag-qp-timing { display: flex; align-items: center; gap: .35em; white-space: nowrap; }
+.ag-qp .ag-qp-timing output { min-width: 5ch; text-align: center; font-variant-numeric: tabular-nums; }
+.ag-qp .ag-qp-timing button { background: var(--ag-qp-fill); }
+.ag-qp .ag-qp-timing button:disabled { opacity: .45; cursor: default; }
 @media (orientation: portrait) { .ag-qp { font-size: clamp(13px, 2vmin, 26px); } }
 @media (prefers-reduced-motion: reduce) { .ag-qp, .ag-qp * { transition: none !important; } }
 `;
@@ -299,6 +303,30 @@ export function mountQuickPanel(ag, options = {}) {
     row.append(label);
     return row;
   };
+
+  const song = el("section", "ag-qp-group");
+  song.hidden = true;
+  song.append(el("h3", "ag-qp-heading", "This song"));
+  const songCard = el("div", "ag-qp-card");
+  const songRow = makeRow({ key: "song-timing", label: "Lyrics timing" });
+  const timing = el("div", "ag-qp-timing");
+  timing.setAttribute("role", "group");
+  timing.setAttribute("aria-labelledby", `${id}-song-timing-label`);
+  const timingButton = (label, delta) => {
+    const button = el("button", "ag-qp-link", label);
+    button.type = "button";
+    button.addEventListener("click", () => ag.nudgeSongTiming(delta));
+    return button;
+  };
+  const earlier = timingButton("Earlier", 100);
+  const later = timingButton("Later", -100);
+  const reset = timingButton("Reset", null);
+  const songValue = el("output");
+  timing.append(earlier, songValue, later, reset);
+  songRow.append(timing);
+  songCard.append(songRow);
+  song.append(songCard);
+  panel.append(song);
 
   for (const group of groups) {
     const section = el("section", "ag-qp-group");
@@ -445,6 +473,12 @@ export function mountQuickPanel(ag, options = {}) {
   }
 
   function syncAll() {
+    song.hidden = !ag.track?.song_key || ag.connected === false;
+    const ms = ag.songOffsetMs || 0;
+    songValue.textContent = `${ms > 0 ? "+" : ""}${(ms / 1000).toFixed(1)} s`;
+    earlier.disabled = ms >= 5000;
+    later.disabled = ms <= -5000;
+    reset.disabled = ms === 0;
     for (const c of controls) c.sync(currentValue(c.option, ag.settings));
     panel.style.setProperty("--ag-qp-accent", accentFor(ag.track, ag.settings).color || "#ffffff");
     const pal = (ag.track && Array.isArray(ag.track.palette) && ag.track.palette.length ? ag.track.palette : ["#8e8e93", "#636366", "#aeaeb2"]);
@@ -589,7 +623,12 @@ export function mountQuickPanel(ag, options = {}) {
     options.anchor.addEventListener("click", onAnchorClick);
   }
 
-  const unsubs = [ag.on("settings", () => { if (openNow) syncAll(); }), ag.on("track", () => { if (openNow) syncAll(); })];
+  const unsubs = ["settings", "track", "status"].map((event) => ag.on(event, () => {
+    if (openNow) {
+      syncAll();
+      place();
+    }
+  }));
 
   return {
     open, close, toggle, button, panel,

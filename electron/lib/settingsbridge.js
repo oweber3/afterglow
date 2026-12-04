@@ -79,6 +79,17 @@ function setSettingsMessage(patch, sanitize) {
 
 const CONTROL_COMMANDS = ['play_pause', 'previous', 'next', 'seek'];
 
+function songTimingMessage(track, settings, direction) {
+  const key = track?.song_key;
+  if (typeof key !== 'string' || !key || !settings) return null;
+  const current = settings.song_offsets_ms?.[key] || 0;
+  const step = { earlier: 100, later: -100 };
+  if (direction !== 'reset' && !Object.hasOwn(step, direction)) return null;
+  const ms = direction === 'reset' ? 0 : Math.max(-5000, Math.min(5000, current + step[direction]));
+  if (ms === current) return null;
+  return { v: 1, type: 'set_settings', settings: { song_offsets_ms: { [key]: ms } } };
+}
+
 // The `control` message for the feed from a home-page `{ command, ms? }` action,
 // or null if invalid.
 function controlMessage(arg) {
@@ -184,6 +195,7 @@ module.exports = {
   connectionMessage,
   setSettingsMessage,
   controlMessage,
+  songTimingMessage,
   CONTROL_COMMANDS,
   layoutChanges,
   monitorsForWindow,

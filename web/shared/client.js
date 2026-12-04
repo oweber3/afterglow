@@ -253,6 +253,21 @@ export class AfterglowClient {
 
   get lyricsOffsetMs() { return this.settings.lyrics_offset_ms || 0; }
 
+  get songOffsetMs() {
+    return this.track?.song_key ? this.settings.song_offsets_ms?.[this.track.song_key] || 0 : 0;
+  }
+
+  nudgeSongTiming(delta) {
+    const key = this.track?.song_key;
+    if (!key) return;
+    const ms = delta === null ? 0 : Math.max(-5000, Math.min(5000, this.songOffsetMs + delta));
+    if (ms === this.songOffsetMs || !this.setSettings({ song_offsets_ms: { [key]: ms } })) return;
+    const offsets = { ...this.settings.song_offsets_ms, [key]: ms };
+    if (!ms) delete offsets[key];
+    this.settings = { ...this.settings, song_offsets_ms: offsets };
+    this._emit("settings", this.settings);
+  }
+
   // Built-in lead for the lyrics now shown (LYRICS_LEAD_MS for synced lyrics
   // of the current track, else 0).
   get builtInLeadMs() {
@@ -260,8 +275,8 @@ export class AfterglowClient {
   }
 
   // Everything added to the song position for lyric timing: the built-in
-  // lead plus the user's lyrics_offset_ms. Positive shows lyrics earlier.
-  get lyricsShiftMs() { return this.builtInLeadMs + this.lyricsOffsetMs; }
+  // lead plus the global and per-song offsets. Positive shows lyrics earlier.
+  get lyricsShiftMs() { return this.builtInLeadMs + this.lyricsOffsetMs + this.songOffsetMs; }
 
   // Live playback position in ms: interpolated while playing (at the
   // message's `rate`, 1 when absent), clamped to [0, duration] when the
@@ -286,8 +301,8 @@ export class AfterglowClient {
   }
 
   // Position to look lyrics up with: positionMs() + lyricsShiftMs (the
-  // built-in lead plus lyrics_offset_ms). Never moves backward without a real
-  // seek or track change (see guardPosition).
+  // built-in lead and both offsets). The guard resets on a seek, track change,
+  // or timing adjustment.
   livePositionMs(now = Date.now()) {
     const offset = this.lyricsShiftMs;
     const raw = this.positionMs(now) + offset;
