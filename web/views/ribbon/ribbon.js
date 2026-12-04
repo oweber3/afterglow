@@ -7,15 +7,26 @@ import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/pref
 import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
+import { OPTIONS, panelGroups, waveAmplitude, TRAIL, HEAD, springFor } from "./options.js";
+import { createOptionStore } from "./optionstore.js";
+import { mountSongCard, cardShown, songProgress, stepFade, cardWave } from "./songcard.js";
 
 autoHideCursor();
 
 const ag = createClient();
-// ---- the Settings button on the player bar: a small panel with this view's look ----
-export const QUICK_SETTINGS = viewQuickOptions("ribbon"); // web/shared/data/viewoptions.json
-mountQuickPanel(ag, { title: "Ribbon", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
-
 const params = new URLSearchParams(location.search);
+// ---- this view's own options (options.js): song card, ribbon, words ----
+let storage = null;
+try { storage = window.localStorage; } catch { /* unavailable */ }
+const opts = createOptionStore(ag, OPTIONS, { view: "ribbon", params, storage });
+// ---- the Settings button on the player bar: a small panel with this view's look ----
+// The shared options (web/shared/data/viewoptions.json), with this view's own added.
+export const QUICK_SETTINGS = panelGroups(viewQuickOptions("ribbon"));
+const bar = mountControlBar(ag);
+{
+  const ag = opts.panelClient;   // the client as the panel sees it: with this view's own options too
+  mountQuickPanel(ag, { title: "Ribbon", groups: QUICK_SETTINGS, bar });
+}
 const STILL = params.get("still") === "1";
 const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 const reduced = () =>
@@ -25,6 +36,7 @@ const rootEl = document.getElementById("root");
 const linesEl = document.getElementById("lines");
 const canvas = document.getElementById("trail");
 const ctx = canvas.getContext("2d");
+const songCard = mountSongCard(rootEl);
 
 const FONT = '"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif';
 const SLIDE_STIFFNESS = 450;  // line slide: a little quicker than the default spring
@@ -44,13 +56,27 @@ const CHUNK = 8;              // trail samples per stroke
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const lerp = (a, b, t) => a + (b - a) * t;
 
+// ---------- options ----------
+// Option values (opts.values) as they stand; see applyOptions.
+let O = opts.values;
+let slide = springFor("normal", SLIDE_STIFFNESS, SLIDE_DAMPING), slideMs = SLIDE_MS;
+let reserve = 0;   // px kept free at the top for the song card
+function applyOptions(v) {
+  const waveChanged = !O || v.ribbon_wave !== O.ribbon_wave;
+  O = v;
+  slide = springFor(v.ribbon_speed, SLIDE_STIFFNESS, SLIDE_DAMPING);
+  slideMs = SLIDE_MS * Math.sqrt(SLIDE_STIFFNESS / slide.stiffness);   // settles later when calmer
+  document.documentElement.dataset.sung = v.ribbon_sung;
+  if (waveChanged && W) resize();   // the curves are built again
+}
+
 // ---------- geometry ----------
 let W = 0, H = 0, MN = 1, portrait = false, A = 0, baseL = 1;
 
 function resize() {
   W = window.innerWidth; H = window.innerHeight; MN = Math.min(W, H);
   portrait = H > W;
-  A = (portrait ? 0.02 : 0.05) * H;
+  A = waveAmplitude(O.ribbon_wave, H, portrait);
   canvas.width = W; canvas.height = H;
   baseL = buildCurve(H / 2, 1).L;
   for (const l of layouts.values()) l.el.remove();
@@ -140,7 +166,7 @@ function planLine(texts) {
     let maxW = 0;
     for (const r of rows) maxW = Math.max(maxW, r.reduce((a, i) => a + ww[i], 0) + SPACE * (r.length - 1));
     const fsW = (100 * baseL * 0.94) / maxW;
-    const fsH = (0.86 * H - 2 * A) / ((cnt - 1) * 1.5 + 1.25);
+    const fsH = (0.86 * (H - reserve) - 2 * A) / ((cnt - 1) * 1.5 + 1.25);
     const fs = ts < 1 ? Math.min(fsW, fsH, fsMax) * ts : Math.min(fsW, fsH, fsMax * ts);
     const score = fs * (1 - 0.12 * (cnt - 1));
     if (!best || score > best.score + 1e-6) best = { rows, fs, score };
@@ -249,20 +275,20 @@ function placeLetters(L, off) {
 function rowGap(n, fs) {
   if (n < 2) return fs * 1.5;
   if (!portrait) return fs * 1.5;
-  const target = Math.min(0.78, 0.2 + 0.13 * n) * H;
+  const target = Math.min(0.78, 0.2 + 0.13 * n) * (H - reserve);
   const g = (target - 2 * A - 1.25 * fs) / (n - 1);
   return Math.max(1.5 * fs, Math.min(3.2 * fs, g));
 }
 
 function lineLayout(trackId, idx, line) {
-  const key = `${trackId}|${idx}|${W}x${H}`;
+  const key = `${trackId}|${idx}|${W}x${H}|${reserve}`;
   let L = layouts.get(key);
   if (L) return L;
   const timings = wordTimings(line);
   const plan = planLine(timings.map((w) => w.text));
   const n = plan.rows.length;
   const gap = rowGap(n, plan.fs);
-  const mid = portrait ? 0.48 * H : 0.5 * H;
+  const mid = reserve + (portrait ? 0.48 : 0.5) * (H - reserve);   // below the song card
   const rowsSpec = plan.rows.map((ids, r) => ({
     words: ids.map((i) => timings[i].text),
     fs: plan.fs,
@@ -322,7 +348,7 @@ function updateWords(L, pos, red) {
       }
     }
     let lf = 0;
-    if (!red) {
+    if (!red && O.ribbon_lift) {
       lf = spring(pos - T.start_ms) * (1 - spring(pos - T.end_ms));
       lf = lf < 0 ? 0 : lf > 1.4 ? 1.4 : lf;
     }
@@ -390,25 +416,61 @@ function glow(x, y, r, a) {
 }
 
 // litTo(row index) -> arc position the bright part reaches (<= row.sA means none)
+// u: line width unit (the Trail option scales it; 0 draws no trail).
 function drawLineTrail(L, litTo, mul, u, headRow, headS) {
-  for (const row of L.rows) {
-    const c = row.curve, drop = TRAIL_DROP * row.fs, pad = 0.35 * row.fs;
-    strokeRange(c, drop, 0, c.L, 2.4 * u, 0.1, 0.1, mul);
-    strokeRange(c, drop, row.sA - pad, row.sB + pad, 2.6 * u, 0.2, 0.2, mul);
-    const end = litTo(row);
-    if (end > row.sA - pad) {
-      strokeRange(c, drop, row.sA - pad, end, 11 * u, 0.05, 0.22, mul);
-      strokeRange(c, drop, row.sA - pad, end, 3.4 * u, 0.3, 1, mul);
+  if (u > 0) {
+    for (const row of L.rows) {
+      const c = row.curve, drop = TRAIL_DROP * row.fs, pad = 0.35 * row.fs;
+      strokeRange(c, drop, 0, c.L, 2.4 * u, 0.1, 0.1, mul);
+      strokeRange(c, drop, row.sA - pad, row.sB + pad, 2.6 * u, 0.2, 0.2, mul);
+      const end = litTo(row);
+      if (end > row.sA - pad) {
+        strokeRange(c, drop, row.sA - pad, end, 11 * u, 0.05, 0.22, mul);
+        strokeRange(c, drop, row.sA - pad, end, 3.4 * u, 0.3, 1, mul);
+      }
     }
   }
-  if (headRow) {
+  const head = HEAD[O.ribbon_head];   // Light at the tip option
+  if (headRow && head) {
     const c = headRow.curve;
     pointAt(c, headS, Q);
     const drop = TRAIL_DROP * headRow.fs;
     const x = Q.x - Math.sin(Q.a) * drop, y = Q.y + Math.cos(Q.a) * drop;
-    glow(x, y, 0.8 * headRow.fs, 0.85 * mul);
-    glow(x, y - 0.55 * headRow.fs, 1.9 * headRow.fs, 0.22 * mul);
+    glow(x, y, head[0] * headRow.fs, head[1] * mul);
+    glow(x, y - 0.4 * headRow.fs, head[2] * headRow.fs, head[3] * mul);
   }
+}
+
+// The song card's own ribbon under its text: faint end to end, lit up to the song's progress
+// (Song progress option) with a small glow there.
+function strokePts(pts, from, to, width, al, n) {
+  ctx.lineWidth = width;
+  for (let i = from; i < to; i += 4) {
+    const e = Math.min(to, i + 4);
+    ctx.beginPath();
+    ctx.moveTo(pts[2 * i], pts[2 * i + 1]);
+    for (let j = i + 1; j <= e; j++) ctx.lineTo(pts[2 * j], pts[2 * j + 1]);
+    const col = palAt((i + e) / 2 / n);
+    ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${al.toFixed(3)})`;
+    ctx.stroke();
+  }
+}
+function drawCardRibbon(rect, alpha, prog, phase, u) {
+  const vm = MN / 100;
+  const len = Math.max(rect.right - rect.left, 24 * vm);
+  const x0 = O.ribbon_card_place === "center" ? (rect.left + rect.right - len) / 2 : rect.left;
+  const n = 40;
+  const pts = cardWave(x0, x0 + len, rect.bottom + 1.5 * vm, 0.5 * vm, phase, n);
+  strokePts(pts, 0, n, 2 * u, 0.2 * alpha, n);
+  if (prog === null) return;
+  const lit = Math.round(prog * n);
+  if (lit > 0) {
+    strokePts(pts, 0, lit, 7 * u, 0.12 * alpha, n);
+    strokePts(pts, 0, lit, 2.8 * u, 0.95 * alpha, n);
+  }
+  const f = prog * n, k = Math.min(n - 1, Math.floor(f)), t = f - k;
+  const x = pts[2 * k] + (pts[2 * k + 2] - pts[2 * k]) * t, y = pts[2 * k + 1] + (pts[2 * k + 3] - pts[2 * k + 1]) * t;
+  glow(x, y, 1.3 * vm, 0.75 * alpha);
 }
 
 // A single faint ribbon that slowly undulates (gaps, intro, between lines).
@@ -443,8 +505,8 @@ let stage = "";
 function slideOffset(e, x, D) {
   // e: ms since the line started (enter), x: ms since it ended (exit)
   let off = 0;
-  if (e < SLIDE_MS) off += (1 - spring(e, SLIDE_STIFFNESS, SLIDE_DAMPING)) * D;
-  if (x > 0) off -= (x < SLIDE_MS ? spring(x, SLIDE_STIFFNESS, SLIDE_DAMPING) : 1) * D;
+  if (e < slideMs) off += (1 - spring(e, slide.stiffness, slide.damping)) * D;
+  if (x > 0) off -= (x < slideMs ? spring(x, slide.stiffness, slide.damping) : 1) * D;
   return off;
 }
 
@@ -455,6 +517,9 @@ function frame(now) {
   gate.setFps(quietCap(!!(ag.playback && ag.playback.playing)));
   if (!gate(now)) return;
   if (window.innerWidth !== W || window.innerHeight !== H) resize();
+  // Room for the song card whenever it is not off, so the lyrics never jump when it hides.
+  const want0 = O.ribbon_card === "off" ? 0 : Math.round(MN * 0.16);
+  if (want0 !== reserve) { reserve = want0; relayout(); }
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, W, H);
 
@@ -463,6 +528,7 @@ function frame(now) {
     if (rootOp !== "0") { rootEl.style.opacity = "0"; rootOp = "0"; }
     curTrackId = null;
     for (const [k, l] of layouts) { l.el.remove(); layouts.delete(k); }
+    cardAlpha = 0; cardLast = 0;   // the next song's card fades in from nothing
     return;
   }
   if (track.id !== curTrackId) { curTrackId = track.id; trackT0 = now; wAdvCache.clear(); }
@@ -473,6 +539,7 @@ function frame(now) {
 
   const red = reduced();
   const u = MN / 1440;
+  const tu = u * (TRAIL[O.ribbon_trail] ?? 1);   // Trail option: line widths (0 = no trail)
   const needed = new Set();
   const lyr = ag.lyrics;
   const synced = !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
@@ -527,11 +594,11 @@ function frame(now) {
       const NL = lineLayout(track.id, t.lineIndex + 1, nx);
       needed.add(NL.key);
     }
-    for (const [L, litTo, op, hr, hs] of drawn) drawLineTrail(L, litTo, op, u, hr, hs);
+    for (const [L, litTo, op, hr, hs] of drawn) drawLineTrail(L, litTo, op, tu, hr, hs);
     for (const L of layouts.values()) {
       if (needed.has(L.key) && !drawn.some((d) => d[0] === L) && L.op !== "0.000") { L.el.style.opacity = "0"; L.op = "0.000"; }
     }
-    drawIdle(1 - maxVis, idlePhase, u);
+    drawIdle(O.ribbon_idle ? 1 - maxVis : 0, idlePhase, tu || u);
   } else {
     stage = "static";
     const L = staticLayout(track);
@@ -540,23 +607,41 @@ function frame(now) {
       placeLetters(L, 0);
       const row0 = L.rows[0];
       const pulse = STILL ? 0.35 : (now / 7000) % 1;
-      drawLineTrail(L, () => -1, 0.8, u, null, 0);
-      const c = row0.curve;
-      pointAt(c, pulse * c.L, Q);
-      const drop = TRAIL_DROP * row0.fs;
-      glow(Q.x - Math.sin(Q.a) * drop, Q.y + Math.cos(Q.a) * drop, 0.9 * row0.fs, 0.35);
+      drawLineTrail(L, () => -1, 0.8, tu, null, 0);
+      if (HEAD[O.ribbon_head]) {
+        const c = row0.curve;
+        pointAt(c, pulse * c.L, Q);
+        const drop = TRAIL_DROP * row0.fs;
+        glow(Q.x - Math.sin(Q.a) * drop, Q.y + Math.cos(Q.a) * drop, 0.9 * row0.fs, 0.35);
+      }
     }
   }
   for (const [k, l] of layouts) {
     if (!needed.has(k)) { l.el.remove(); layouts.delete(k); }
   }
+
+  // The song card at the top (Song card options), timed from when this song appeared.
+  // "At start" counts from when timed lyrics first show for this song (they may come late).
+  if (synced && track.id !== cardTrackId) { cardTrackId = track.id; cardSince = now; }
+  const want = cardShown(O.ribbon_card, STILL ? 0 : now - cardSince, synced, true) ? 1 : 0;
+  cardAlpha = STILL || red ? want : stepFade(cardAlpha, want, cardLast ? now - cardLast : 0);
+  cardLast = now;
+  const rect = songCard.update(track, { alpha: cardAlpha, place: O.ribbon_card_place });
+  if (rect && cardAlpha > 0.003) {
+    ctx.globalCompositeOperation = "lighter";
+    const prog = O.ribbon_card_progress ? songProgress(ag.positionMs(), track.duration_ms) : null;
+    drawCardRibbon(rect, cardAlpha, prog, STILL || red ? 0.6 : now / 2600, u);
+  }
 }
+let cardTrackId = null, cardSince = 0, cardAlpha = 0, cardLast = 0;
 requestAnimationFrame(frame);
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
   else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
 });
+opts.on(applyOptions);
+applyOptions(opts.values);
 resize();
 
 // ---- background behind the view (settings.ribbon_background: black, art or color) ----

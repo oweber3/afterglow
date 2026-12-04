@@ -1,4 +1,5 @@
 @import url("../../shared/fonts.css");   /* the bundled lyric fonts (lyrics_font) */
+@import url("../../shared/tokens.css");  /* shared colours and corners (docs/design.md) */
 :root { --accent: #ffffff; --ts: 1; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
@@ -12,9 +13,16 @@ html, body {
   position: absolute; left: 50%; top: 50%; width: max-content;
   display: flex; align-items: center; justify-content: center; gap: 0.18em;
   white-space: nowrap; transform-origin: 50% 50%;
-  font-weight: var(--lyrics-wb, 900); font-size: calc(24vmin * var(--ts)); line-height: 1.05; letter-spacing: -0.02em; color: var(--accent);
-  text-shadow: 0 0 0.25em color-mix(in srgb, var(--accent) 45%, transparent);
+  font-weight: var(--lyrics-wb, 900); font-size: calc(24vmin * var(--ts)); line-height: 1.05; letter-spacing: -0.02em;
+  --wc: var(--accent);   /* the word's colour: kinetic.js sets it per word (Word colour option) */
+  color: var(--wc);
+  text-shadow: 0 0 0.25em color-mix(in srgb, var(--wc) 45%, transparent);
   will-change: transform, opacity;
+}
+/* Glow option: off, soft (above), strong */
+html[data-glow="off"] .row { text-shadow: none; }
+html[data-glow="strong"] .row {
+  text-shadow: 0 0 0.12em color-mix(in srgb, var(--wc) 70%, transparent), 0 0 0.45em color-mix(in srgb, var(--wc) 45%, transparent);
 }
 .wrap { position: relative; display: inline-block; }
 .tint { position: absolute; left: 0; top: 0; color: #fff; text-shadow: none; pointer-events: none; white-space: nowrap; }
@@ -33,3 +41,45 @@ html, body {
 .still #card { transition: none; }
 #card-title { font-size: 8vmin; font-weight: 800; max-width: 90vw; overflow-wrap: anywhere; }
 #card-artist { font-size: 4.6vmin; font-weight: 500; max-width: 90vw; overflow-wrap: anywhere; }
+
+/* ---- song card at the top (songcard.js; Song card options) ---- */
+.kc {
+  position: fixed; top: 4.5vmin; left: 5vmin; right: 5vmin; z-index: 1;
+  display: flex; align-items: center; gap: 2.2vmin;
+  opacity: 0; transform: translateY(-1.4vmin); pointer-events: none;
+  transition: opacity 0.45s ease-out, transform 0.7s cubic-bezier(0.22, 1.35, 0.42, 1);
+}
+.kc.on { opacity: 1; transform: none; }
+.kc[data-place="center"] { justify-content: center; text-align: center; }
+.kc-art {
+  position: relative; flex: none; width: 7.5vmin; height: 7.5vmin; overflow: hidden;
+  font-size: 2vmin; border-radius: var(--ag-radius-0-5em);
+  background: var(--ag-white-08); box-shadow: var(--ag-flyout-art-shadow);
+}
+.kc.noart .kc-art { display: none; }
+.kc-img {
+  position: absolute; inset: 0; background: center / cover no-repeat;
+  opacity: 0; transition: opacity 0.4s ease-out;
+}
+.kc-img.on { opacity: 1; }
+.kc-text { min-width: 0; max-width: 62vw; }
+.kc-title, .kc-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kc-title {
+  font-size: 3.6vmin; font-weight: var(--lyrics-wb, 900); line-height: 1.12; letter-spacing: -0.02em;
+  color: var(--ag-white);
+}
+.kc-w { display: inline-block; }
+/* the title's words spring up one after another when the card comes in or the song changes */
+.kc.on .kc-w { animation: kc-rise 0.75s cubic-bezier(0.22, 1.45, 0.42, 1) both; animation-delay: calc(var(--i) * 55ms + 120ms); }
+@keyframes kc-rise {
+  from { opacity: 0; transform: translateY(0.55em) scale(0.7); }
+  40% { opacity: 1; }
+  to { opacity: 1; transform: none; }
+}
+.kc-artist {
+  margin-top: 0.8vmin; font-size: 1.7vmin; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--kc-accent, var(--ag-white)); opacity: 0.9;
+}
+.still .kc, html.reduced .kc { transform: none; transition: opacity 0.3s linear; }
+.still .kc, .still .kc-img { transition: none; }
+.still .kc-w, html.reduced .kc-w { animation: none !important; }
