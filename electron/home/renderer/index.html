@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src http://127.0.0.1:* data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' http://127.0.0.1:* data:">
 <title>Afterglow</title>
 <link rel="stylesheet" href="look.css">
 <link rel="stylesheet" href="home.css">
@@ -11,7 +11,7 @@
 <div class="glow" aria-hidden="true"></div>
 
 <header class="titlebar">
-  <img class="logo" data-logo alt="" width="16" height="16">
+  <img class="logo" src="../../../web/shared/logo/logo-32.png" srcset="../../../web/shared/logo/logo-16.png 1x, ../../../web/shared/logo/logo-32.png 2x" alt="" width="16" height="16">
   <span class="app-name" id="app-name">Afterglow</span>
   <span id="mock-note" class="pill" hidden></span>
   <span class="spacer"></span>
