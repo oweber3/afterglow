@@ -1,4 +1,4 @@
-// Afterglow performance measurements. Usage: node run.mjs <views|soak|app|backend> [options]
+// Afterglow performance measurements. Usage: node run.mjs <views|soak|app|backend|multi> [options]
 // See README.md.
 import { parseArgs } from "./lib/common.mjs";
 
@@ -9,9 +9,10 @@ const modes = {
   soak: () => import("./modes/soak.mjs"),
   app: () => import("./modes/app.mjs"),
   backend: () => import("./modes/backend.mjs"),
+  multi: () => import("./modes/multi.mjs"),
 };
 if (!modes[mode]) {
-  console.error("usage: node run.mjs <views|soak|app|backend> [--out FILE] [--views a,b] [--fps-cap fps=0] [--minutes N] [--seconds N]");
+  console.error("usage: node run.mjs <views|soak|app|backend|multi> [--out FILE] [--views a,b] [--fps-cap fps=0] [--minutes N] [--seconds N]");
   process.exit(2);
 }
 try {
