@@ -160,7 +160,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
 | `glow_enabled` | Glow overlay on/off. Default `true`. |
-| `glow_style` | `orbit` (light travelling round the border) or `pulse`. Default `orbit`. |
+| `glow_style` | `orbit` (light travelling round the border), `pulse`, or `drift` (an uneven line of light gliding round the edge). Default `orbit`. |
 | `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
 | `glow_brightness` | 0 to 1. Default `1`. |
 | `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
@@ -350,7 +350,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
 - `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
-- `glow_enabled`, `glow_style` (`orbit` | `pulse`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
+- `glow_enabled`, `glow_style` (`orbit` | `pulse` | `drift`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
 - `bubbles_header` (`song` | `clock` | `both` | `none`), `bubbles_background` (`black` | `art` | `color`) (added): the Bubbles view's options, same meaning as in `config.json`; set from the settings window.
 - `bubbles_place_card` (added, `true` | `false`, default `true`): show the Bubbles view's place card when a lyric names a place. Used by the Bubbles view.
 - `bubbles_map_moments` (added, `true` | `false`, default `true`): with the place card on, also show journey and mood maps for a few lines about leaving, towns, cities, roads, the sea or home, same meaning as in `config.json`. A missing value means `true`. Used by the Bubbles view.

@@ -393,6 +393,7 @@ def test_mock_control_logic_without_server():
     import feed
 
     st = feed.State(track=0, playing=True, position_ms=1000)
+    assert feed.validate_setting("glow_style", "drift") == (True, "drift")
     assert st.control("play_pause") and not st.playing
     assert st.control("seek", -50) and st.position() == 0
     assert not st.control("seek", "x") and not st.control("dance")

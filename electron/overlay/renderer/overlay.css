@@ -49,14 +49,13 @@ html, body {
 .slot.empty { display: none; }
 
 .grp { position: absolute; inset: 0; will-change: opacity; }
+.grp.idle { visibility: hidden; }
 .grp.core  { --w: var(--bw); opacity: .85; }
 .grp.halo  { opacity: .6; }
 .grp.bloom { opacity: .25; }
 .grp.flare { opacity: 0; }
-.grp.flare.idle { visibility: hidden; }
 .grp.ccore { --w: var(--bw); opacity: 0; }
 .grp.cglow { opacity: 0; }
-.grp.comet.idle { visibility: hidden; }
 
 .e, .k {
   position: absolute;
@@ -114,3 +113,8 @@ html, body {
 .kc.tr { right: 0; top: 0; }
 .kc.bl { left: 0;  bottom: 0; }
 .kc.br { right: 0; bottom: 0; }
+
+/* Drift style: four edge canvas strips along the perimeter (middle of screen untouched). */
+.drift { position: absolute; inset: 0; opacity: 0; will-change: opacity; }
+.drift.idle { visibility: hidden; }
+.de { position: absolute; display: block; }

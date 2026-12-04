@@ -30,7 +30,7 @@ export const DEFAULTS = Object.freeze({
   fadeOutMs: 1500,
   fadeInMs: 600,
   maxStepMs: 250,           // longer frame gaps (sleep, hidden) are clamped
-  // Styles ("orbit" | "pulse") and settings
+  // Styles ("orbit" | "pulse" | "drift") and settings
   style: "orbit",
   styleFadeMs: 700,         // switching style cross-fades over this long
   beatSensitivity: 0.7,     // default; gain = sensitivity / 0.7 (1 = the pulse flare as designed)
@@ -40,15 +40,72 @@ export const DEFAULTS = Object.freeze({
   pushHoldMs: 90,
   pushAmount: 1.2,          // speed multiplier added at a full-strength beat (before the spring overshoot)
   minSpeed: 0.3,            // the push spring may undershoot; never slower than this, never backwards
+  // Drift
+  driftSurgePeriodMs: 2600, // surge rhythm period (2-3 s)
+  driftSurgePower: 2.5,     // sharpens the ~1 s surge inside each period
+  driftBaseSpeed: 0.032,    // laps per second at slow glide (at default sensitivity 0.7)
+  driftSurgeAmp: 0.25,      // extra laps per second at surge peak (at default sensitivity 0.7)
+  seed: 0,                  // deterministic starting phases (0 = reference prototype phases)
 });
 
-export const STYLES = Object.freeze(["orbit", "pulse"]);
+export const STYLES = Object.freeze(["orbit", "pulse", "drift"]);
 
-// "orbit" | "pulse", or null for anything else.
+// "orbit" | "pulse" | "drift", or null for anything else.
 export function normStyle(s) {
   if (typeof s !== "string") return null;
   const v = s.trim().toLowerCase();
   return STYLES.includes(v) ? v : null;
+}
+
+const TAU = Math.PI * 2;
+const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
+
+export const DRIFT_WAVES = Object.freeze([
+  Object.freeze({ freq: 2, amp: 0.38, drift: 0.17, phase: 0.4 }),
+  Object.freeze({ freq: 3, amp: 0.30, drift: -0.23, phase: 1.9 }),
+  Object.freeze({ freq: 5, amp: 0.20, drift: 0.31, phase: 3.7 }),
+  Object.freeze({ freq: 7, amp: 0.12, drift: -0.13, phase: 5.1 }),
+]);
+
+// Deterministic starting phases for Drift's summed waves. Seed 0 / unset gives
+// the prototype's reference phases; any integer seed gives reproducible phases.
+export function driftPhases(seed = 0) {
+  const s = seed == null ? 0 : (Number(seed) | 0);
+  if (s === 0) return DRIFT_WAVES.map((w) => w.phase);
+  let a = (s ^ 0x9e3779b9) >>> 0;
+  const next = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return DRIFT_WAVES.map(() => next() * TAU);
+}
+
+// Drift travel speed (laps per second) at active time `tMs` and `sensitivity` (0..1).
+// Calm (0.3) -> slower & gentler surges; Normal (0.7) -> prototype; Lively (1) -> faster & punchier.
+export function driftSpeedAt(tMs, sensitivity = DEFAULTS.beatSensitivity, o = DEFAULTS) {
+  const s = clamp(Number.isFinite(Number(sensitivity)) ? Number(sensitivity) : DEFAULTS.beatSensitivity, 0, 1);
+  const base = o.driftBaseSpeed * (0.5625 + 0.625 * s);
+  const amp = o.driftSurgeAmp * (s / DEFAULTS.beatSensitivity);
+  const pulse = Math.pow(0.5 + 0.5 * Math.sin((tMs / o.driftSurgePeriodMs) * TAU), o.driftSurgePower);
+  return base + amp * pulse;
+}
+
+// Drift opacity and half-width at perimeter fraction `u` (0..1).
+export function driftSample(u, pos, tMs, phases = DRIFT_WAVES.map((w) => w.phase)) {
+  const tSec = tMs * 0.001;
+  let wave = 0;
+  for (let k = 0; k < DRIFT_WAVES.length; k++) {
+    const wv = DRIFT_WAVES[k];
+    wave += wv.amp * Math.sin(TAU * wv.freq * (u - pos) + phases[k] + tSec * wv.drift);
+  }
+  const level = clamp((wave + 0.62) / 1.32, 0, 1);
+  return {
+    level,
+    alpha: 0.015 + 0.985 * Math.pow(level, 1.5),
+    halfWidth: 0.35 + 2.85 * Math.pow(level, 1.15),
+  };
 }
 
 const mod = (a, n) => ((a % n) + n) % n;
@@ -100,8 +157,6 @@ export class Ramp {
     return this.v === this.target;
   }
 }
-
-const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
 
 // Smoothstep ease-in-out, 0..1 -> 0..1.
 export function easeInOut(t) {
@@ -342,6 +397,11 @@ export class GlowModel {
     this.orbit = new Ramp(this.o.styleFadeMs, this.style === "orbit" ? 1 : 0);
     this.phase = 0;
     this.push = { x: 0, v: 0 };
+    // drift
+    this.drift = new Ramp(this.o.styleFadeMs, this.style === "drift" ? 1 : 0);
+    this.driftPos = 0;
+    this.driftTimeMs = 0;
+    this.driftPhases = driftPhases(this.o.seed);
   }
 
   // -- settings ---------------------------------------------------------------
@@ -353,8 +413,9 @@ export class GlowModel {
 
   // Nothing on screen yet (startup, faded out): switch looks without a fade.
   _snapIfHidden() {
-    if (this.vis > 0 || !this.orbit) return;
-    this.orbit.v = this.orbit.target = this.orbitTarget();
+    if (this.vis > 0) return;
+    if (this.orbit) this.orbit.v = this.orbit.target = this.orbitTarget();
+    if (this.drift) this.drift.v = this.drift.target = this.driftTarget();
   }
 
   setEnabled(enabled) {
@@ -367,16 +428,21 @@ export class GlowModel {
     this.brightnessScale = Number.isFinite(n) ? clamp(n, 0, 1) : 1;
   }
 
-  // 0..1: how strongly beats flare (pulse) or push (orbit). The default (0.7)
-  // gives gain 1; 0 turns beats off.
+  // 0..1: how strongly beats flare (pulse) or push (orbit), and travel/surge energy in drift.
+  // The default (0.7) gives gain 1; 0 turns beats/surges off.
   setBeatSensitivity(x) {
     const n = Number(x);
     const s = Number.isFinite(n) ? clamp(n, 0, 1) : DEFAULTS.beatSensitivity;
+    this.sensitivity = s;
     this.beatGain = s / DEFAULTS.beatSensitivity;
   }
 
   orbitTarget() {
     return this.style === "orbit" && !this.reduced ? 1 : 0;
+  }
+
+  driftTarget() {
+    return this.style === "drift" && !this.reduced ? 1 : 0;
   }
 
   // -- inputs -----------------------------------------------------------------
@@ -497,9 +563,17 @@ export class GlowModel {
 
     this.fade.advance(nowMs);
     const orbitW = this.orbit.advance(nowMs, this.orbitTarget());
+    const driftW = this.drift.advance(nowMs, this.driftTarget());
     const hidden = !show && this.vis <= 0;
     const speed = Math.max(o.minSpeed, 1 + this.push.x);
     if (orbitW > 0 && !hidden) this.phase = mod(this.phase + (dt / o.lapMs) * speed, 1);
+
+    let driftSpeed = 0;
+    if (driftW > 0 && !hidden && !this.reduced) {
+      this.driftTimeMs += dt;
+      driftSpeed = driftSpeedAt(this.driftTimeMs, this.sensitivity, o);
+      this.driftPos = mod(this.driftPos + (dt * 0.001) * driftSpeed, 1);
+    }
 
     const settled = hidden || (
       Math.abs(this.bright.x - bt) < 1e-3 && Math.abs(this.bright.v) < 1e-3 &&
@@ -508,6 +582,7 @@ export class GlowModel {
       nowMs - this.lastBeatMs >= Math.max(o.flareHoldMs, o.pushHoldMs, o.waveDelayMs + o.waveHoldMs) &&
       this.fade.done && this.vis >= 1 &&
       orbitW <= 0 && this.orbit.done &&   // comets always move
+      driftW <= 0 && this.drift.done &&   // drift always moves unless reduced/hidden
       (this.reduced || !this.audioLive(nowMs) || Math.abs(this.level - this.rawLevel) < 1e-3));
 
     return {
@@ -518,9 +593,14 @@ export class GlowModel {
       wave: this.wave.x,           // the slower beat wave (pulse's wide layers), peaks ~0.95 * beatGain
       weights: this.fade.weights(),
       palettes: this.fade.palettes.slice(),
-      orbit: orbitW,               // 0 = pulse look, 1 = orbit look (cross-fades)
+      orbit: orbitW,               // 0..1 orbit style weight (cross-fades)
+      drift: driftW,               // 0..1 drift style weight (cross-fades)
       phase: this.phase,           // comet head position, 0..1 around the perimeter
       speed,                       // current lap speed multiplier (1 = base)
+      driftPos: this.driftPos,     // drift pattern position, 0..1 around the perimeter
+      driftSpeed,                  // current drift speed in laps/sec (0 when reduced/hidden)
+      driftTimeMs: this.driftTimeMs,
+      driftPhases: this.driftPhases,
       reduced: this.reduced,
       shown: show,
       // Nothing will change until the next input or `wakeAtMs` (the pause

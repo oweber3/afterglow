@@ -54,7 +54,7 @@ MAX_DISCONNECT_MS = 120_000  # /mock/control disconnect_ms upper bound
 VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "album_art", "off")
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat control's cycle
-GLOW_STYLES = ("orbit", "pulse")
+GLOW_STYLES = ("orbit", "pulse", "drift")
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 # The bubbles view's options (settings window), with their allowed values.
