@@ -18,7 +18,6 @@
     <symbol id="i-shuffle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.500h2.800c2.200 0 3.600 1 4.800 2.800M3 16.500h2.800c2.200 0 3.600-1 4.800-2.800l1.800-3.400c1.200-1.800 2.600-2.800 4.800-2.800H21M13.700 14c1.200 1.700 2.600 2.500 4.600 2.500H21"/><path d="m18.600 4.800 2.400 2.700-2.400 2.700M18.600 13.800l2.400 2.700-2.400 2.700"/></g></symbol>
     <symbol id="i-repeat" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11V9.500A3.500 3.500 0 0 1 7.500 6H20M20 13v1.500a3.500 3.500 0 0 1-3.500 3.500H4"/><path d="m17.300 3 2.800 3-2.800 3M6.700 15 3.900 18l2.800 3"/></g></symbol>
     <symbol id="i-lyrics" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h10.500M4 17h13"/></g></symbol>
-    <symbol id="i-view" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="4" y="4" width="6.500" height="6.500" rx="1.600"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.600"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.600"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.600"/></g></symbol>
     <symbol id="i-glow" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.600"/><path d="M12 3.500v2.200M12 18.300v2.200M3.500 12h2.200M18.300 12h2.200M6 6l1.500 1.500M16.500 16.500 18 18M18 6l-1.500 1.500M7.500 16.500 6 18"/></g></symbol>
     <symbol id="i-motion" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c1.700-4.500 3.300-4.500 4.500 0s2.800 4.500 4.500 0 3.300-4.500 4.500 0 2.800 4.500 4.500 0"/></g></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.300"/><circle cx="9" cy="17" r="2.300"/></g></symbol>
@@ -68,7 +67,7 @@
   </div>
   <div id="idle">Nothing playing</div>
   <div id="toolbar" class="ui" role="toolbar" aria-label="Screen controls">
-    <button type="button" class="tb app" id="tView" title="Switch this screen's view" aria-label="Switch this screen's view"><svg aria-hidden="true"><use href="#i-view"/></svg></button>
+    <div class="ag-cb-wrap" id="tViewWrap" hidden><button type="button" class="tb" id="tView" title="Next view" aria-label="Next view"></button></div>
     <button type="button" class="tb" id="tGlow" title="Glow" aria-label="Glow" aria-pressed="true"><svg aria-hidden="true"><use href="#i-glow"/></svg></button>
     <button type="button" class="pill" id="tSettings" title="Settings for this view" aria-label="Settings for this view"><svg aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
     <button type="button" class="tb" id="tMotion" title="Reduced motion" aria-label="Reduced motion" aria-pressed="false"><svg aria-hidden="true"><use href="#i-motion"/></svg></button>
