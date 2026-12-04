@@ -420,7 +420,7 @@ function renderMonitors(eff, live) {
   const width = box.clientWidth || 900;
   const maxH = window.innerHeight < 720 ? 104 : 150;
   const sizes = monitorRow(mons, width, maxH, { gap: 24 });
-  const key = JSON.stringify([sizes, mons.map((m) => [m.id, m.name])]);
+  const key = JSON.stringify(sizes.map((sz) => sz.id).concat(mons.map((m) => m.name)));
   if (key !== monKey) {
     monKey = key;
     const focused = document.activeElement && document.activeElement.closest(".mt") ? document.activeElement : null;
@@ -461,6 +461,12 @@ function renderMonitors(eff, live) {
       return root;
     }));
     if (focusId && monEls.has(focusId)) (focusPwr ? monEls.get(focusId).pwr : monEls.get(focusId).scr).focus();
+  }
+  for (const sz of sizes) {
+    const e = monEls.get(sz.id);
+    if (!e) continue;
+    e.scr.style.width = `${sz.width}px`; // a resize: same elements, same previews
+    e.scr.style.height = `${sz.height}px`;
   }
   mons.forEach((m, i) => {
     const e = monEls.get(m.id);
@@ -526,7 +532,15 @@ function pickView(view, { scroll = false } = {}) {
   heroView = view;
   heroViewChosen = true;
   render();
-  if (scroll) cards.get(view)?.el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  if (scroll) {
+    // bring its card into the rail's view, without scrolling the page away from the carousel
+    const card = cards.get(view)?.el;
+    const rail = $("rail");
+    if (card) {
+      const r = card.getBoundingClientRect(), rr = rail.getBoundingClientRect();
+      if (r.left < rr.left || r.right > rr.right) rail.scrollBy({ left: r.left - rr.left - (rr.width - r.width) / 2, behavior: "smooth" });
+    }
+  }
 }
 function stepView(d) {
   const i = VIEW_INFO.findIndex((v) => v.value === heroView);

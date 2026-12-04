@@ -61,6 +61,7 @@ test("cleanSettings: plain values with snake_case keys only, no monitors", () =>
   assert.deepEqual(cleanSettings({ lyrics_font: "serif", lyrics_text_scale: 1.2, reduced_motion: true }),
     { lyrics_font: "serif", lyrics_text_scale: 1.2, reduced_motion: true });
   assert.deepEqual(cleanSettings({ monitors: { a: 1 }, "Bad-Key": 1, x: {}, y: NaN, z: "a".repeat(65), ok: "a" }), { ok: "a" });
+  assert.deepEqual(cleanSettings({ type: "audio", v: 2, lyrics_font: "serif" }), { lyrics_font: "serif" }, "cannot turn into another message");
   assert.equal(cleanSettings(null), null);
   assert.equal(cleanSettings([1]), null);
   assert.equal(cleanSettings({ __proto__: 1 }), null);
