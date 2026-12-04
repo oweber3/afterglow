@@ -11,10 +11,12 @@ Imported only by platform.create_audio_source(), i.e. after afterglow.audio
 
 from __future__ import annotations
 
+import atexit
 import collections
 import logging
 import threading
 import time
+import weakref
 from typing import Any
 
 import numpy as np
@@ -22,6 +24,14 @@ import numpy as np
 from ... import audio as _audio
 
 log = _audio.log
+
+_live: weakref.WeakSet[LoopbackCapture] = weakref.WeakSet()
+
+
+@atexit.register
+def _close_all() -> None:
+    for capture in list(_live):
+        capture.close()
 
 
 class LoopbackCapture:
@@ -42,12 +52,24 @@ class LoopbackCapture:
         if self._thread and self._thread.is_alive():
             return
         self._thread = threading.Thread(target=self._run, name="afterglow-audio", daemon=True)
+        _live.add(self)
         self._thread.start()
 
     def stop(self) -> None:
         # Signal only: this runs on the event loop. The thread is a daemon and
         # exits by itself; start() restarts it if it is still alive.
         self._stop.set()
+
+    def close(self, timeout_s: float = 1.0) -> None:
+        """Stop and wait (briefly) for the capture thread to release WASAPI.
+
+        Run at interpreter exit (atexit, which runs while daemon threads are
+        still alive), so the recorder's COM objects are released on their own
+        thread instead of being frozen mid-call during finalization."""
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout_s)
 
     def read(self) -> np.ndarray | None:
         with self._lock:

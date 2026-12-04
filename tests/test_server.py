@@ -195,20 +195,30 @@ def test_audio_module_is_loaded_off_the_event_loop(monkeypatch):
     asyncio.run(go())
 
 
+# The reader uses os.read, not sys.stdin: a daemon thread still blocked inside
+# sys.stdin.buffer.read() holds the BufferedReader's lock, and closing stdin at
+# interpreter shutdown then dies with "Fatal Python error: _enter_buffered_busy"
+# (a python.exe Application Error dialog, exit code 0xC0000005). The child also
+# waits for its reader (and the probe) to see EOF before it exits.
 PROBE_CHILD = r"""
-import sys, threading, time
+import os, sys, threading, time
 from afterglow.server import stdin_read_pending
+reader = None
 if sys.argv[1] == "reader":
     def read():
         try:
-            while sys.stdin.buffer.read(4096):
+            while os.read(0, 4096):
                 pass
-        except Exception:
+        except OSError:
             pass
-    # Keep Python alive until the parent closes the pipe and releases the stdin buffer.
-    threading.Thread(target=read).start()
+    # Non-daemon: Python waits for it at exit; os.read returns EOF when the parent closes the pipe.
+    reader = threading.Thread(target=read)
+    reader.start()
     time.sleep(0.3)
 print(stdin_read_pending(0.5), flush=True)
+if reader is not None:
+    reader.join(10)  # the parent closes our stdin after reading the line above
+    time.sleep(0.1)  # and the probe's PeekNamedPipe returns with it
 """
 
 
@@ -224,13 +234,20 @@ def test_stdin_probe_detects_a_blocked_reader_on_a_stdin_pipe():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     results = {}
     for mode in ("reader", "none"):
-        p = subprocess.Popen([sys.executable, "-c", PROBE_CHILD, mode], cwd=root,
+        p = subprocess.Popen([sys.executable, "-X", "faulthandler", "-c", PROBE_CHILD, mode], cwd=root,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         line = p.stdout.readline().decode().strip()  # stdin stays open meanwhile
         p.stdin.close()
-        assert p.wait(10) == 0
+        try:
+            code = p.wait(20)
+        finally:
+            if p.poll() is None:
+                p.kill()
+        err = p.stderr.read().decode(errors="replace")
         p.stdout.close()
         p.stderr.close()
+        # A clean exit, not a crash at shutdown (0xC0000005 / Fatal Python error)
+        assert code == 0 and "Fatal Python error" not in err, (mode, code, err)
         results[mode] = line
     assert results == {"reader": "True", "none": "False"}
 

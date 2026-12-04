@@ -300,6 +300,31 @@ def test_capture_follows_default_device_and_survives_it_vanishing(monkeypatch):
     assert wait_for(cap, lambda b: b is None)  # the thread ends on its own
 
 
+def test_loopback_capture_is_stopped_and_joined_at_exit(monkeypatch):
+    # The capture thread must not still be inside WASAPI/COM when the
+    # interpreter finalizes: an atexit hook stops and joins every capture.
+    import os
+    import sys
+
+    import pytest
+
+    if os.name != "nt":
+        pytest.skip("Windows loopback capture")
+    from afterglow.platform.windows import audio as win_audio
+
+    monkeypatch.setitem(sys.modules, "soundcard", FakeSoundcard())
+    cap = win_audio.LoopbackCapture()
+    cap.start()
+    try:
+        assert wait_for(cap, lambda b: b is not None and b.size > 0)
+        assert cap in set(win_audio._live)
+        win_audio._close_all()  # what atexit runs
+        assert not cap._thread.is_alive()
+        assert cap.read() is None
+    finally:
+        cap.stop()
+
+
 def test_module_import_needs_no_audio_device():
     # soundcard must only be imported by the capture thread.
     assert "soundcard" not in vars(audio)
