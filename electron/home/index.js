@@ -122,7 +122,7 @@ class HomeWindow {
       titleBarStyle: 'hidden',
       ...(process.platform === 'darwin'
         ? { titleBarOverlay: true, trafficLightPosition: { x: 14, y: 13 } }
-        : { titleBarOverlay: { color: BG, symbolColor: '#cfc8d2', height: 40 } }),
+        : { titleBarOverlay: { color: '#00000000', symbolColor: '#cfc8d2', height: 40 } }),
       ...(this.icon ? { icon: this.icon } : {}),
       webPreferences: {
         preload: PRELOAD,

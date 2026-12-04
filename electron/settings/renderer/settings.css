@@ -52,7 +52,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   height: 52px; padding: 0 146px 0 28px; background: rgba(7, 9, 13, .72); backdrop-filter: blur(18px);
   /* The window has no title bar of its own: this is it (drag it, double-click to maximise). Windows'
      three 46 px buttons sit on the right (settings/index.js titleBarOverlay), the Mac's traffic
-     lights on the left. The pill stays clear of both. */
+     lights on the left. The header content stays clear of both. */
   -webkit-app-region: drag; app-region: drag;
 }
 body.mac .titlebar { padding: 0 28px 0 84px; }
@@ -61,16 +61,7 @@ body.mac .titlebar { padding: 0 28px 0 84px; }
 .brand span { color: var(--muted); font-weight: 400; letter-spacing: .12em; }
 .logo { flex: none; width: 22px; height: 22px; }
 .right { display: flex; gap: 12px; justify-content: flex-end; align-items: center; min-width: 0; }
-.pill {
-  display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 520px; padding: 6px 12px; border-radius: 999px;
-  background: rgba(20, 24, 32, .55); border: 1px solid var(--line); backdrop-filter: blur(18px); font-size: 12.5px; color: var(--muted);
-}
-.pill > span:not(.track) { white-space: nowrap; }
-.pill .track { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
-.pill .track:not(:empty)::before { content: "·"; margin-right: 8px; }
-.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
-.dot.ok { background: #4ec27a; box-shadow: 0 0 8px #4ec27a; }
-.dot.wait { background: var(--warn); }
+.conn-warn { font-size: 12.5px; color: var(--warn); white-space: nowrap; }
 .saved { font-size: 12px; color: var(--muted); white-space: nowrap; transition: opacity .4s; }
 .saved.ok { color: var(--ok); }
 .saved.err { color: var(--bad); }
@@ -342,7 +333,6 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
   .accent-pick { justify-content: flex-start; }
   .control:has(> .chips) { align-items: flex-start; }
   label.setting { grid-template-columns: 1fr auto; }
-  .pill { max-width: 300px; }
   .vp-head { flex-direction: column; align-items: flex-start; }
 }
 @media (max-height: 700px) {
