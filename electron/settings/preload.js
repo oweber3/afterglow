@@ -31,6 +31,14 @@ contextBridge.exposeInMainWorld('afterglowSettings', {
   setAppPrefs(patch) {
     return ipcRenderer.invoke('settings:app-prefs', patch);
   },
+  // Lights page (settings/lights.js): true while it is open turns the feed's `lights` topic on;
+  // `lights` messages then arrive through onMessage. An action is {action: 'discover' | 'pair' | 'forget' | 'identify', ...}.
+  lightsSubscribe(on) {
+    ipcRenderer.send('settings:lights-subscribe', Boolean(on));
+  },
+  lightsAction(action) {
+    ipcRenderer.send('settings:lights-action', action);
+  },
   // 'check' (Check for updates) or 'act' (Restart now / Download update / Open download page).
   updates(action) {
     return ipcRenderer.invoke('settings:updates', { action: String(action) });
