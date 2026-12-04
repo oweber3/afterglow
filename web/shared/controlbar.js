@@ -481,14 +481,21 @@ export function barTopPx(viewportH, bar, rects, gap = 8, capped = true) {
   return Math.round(Math.min(top, Math.max(base, max)));
 }
 
-// Whether a `playback` message with reason "seek" reports the newest seek asked for: the position
-// it carries is near the target (moved on by the time since, while playing). An older seek's
-// report (a drag the keys have since replaced) does not count.
-export function confirmsSeek(pending, msg, now = Date.now(), tolerance = 1500) {
-  if (!pending || !msg || typeof msg.position_ms !== "number" || !Number.isFinite(msg.position_ms)) return false;
+// How far a `playback` report's position is from a seek target (moved on by the time since it was
+// asked for, while playing); Infinity when the report carries no position.
+export function seekReportDistance(target, msg, now = Date.now()) {
+  if (!target || !msg || typeof msg.position_ms !== "number" || !Number.isFinite(msg.position_ms)) return Infinity;
   const at = typeof msg.sampled_at_ms === "number" && Number.isFinite(msg.sampled_at_ms) ? Math.min(msg.sampled_at_ms, now) : now;
-  const expect = pending.ms + (pending.playing ? Math.max(0, at - pending.at) : 0);
-  return Math.abs(msg.position_ms - expect) <= tolerance;
+  return Math.abs(msg.position_ms - (target.ms + (target.playing ? Math.max(0, at - target.at) : 0)));
+}
+
+// Whether a `playback` message with reason "seek" reports the newest seek asked for: its position
+// is near that target, and no nearer to an older seek not yet reported (`older`, e.g. a drag the
+// keys have since replaced: its late report must not clear the newer seek, even close to it).
+export function confirmsSeek(pending, msg, now = Date.now(), tolerance = 1500, older = []) {
+  const d = seekReportDistance(pending, msg, now);
+  if (!(d <= tolerance)) return false;
+  return (older || []).every((t) => !t || d <= seekReportDistance(t, msg, now));
 }
 
 // The hotkey cycle (VIEWS in afterglow/protocol.py without "off"); tests/test_controlbar.mjs keeps it equal.
@@ -987,6 +994,10 @@ export function mountControlBar(ag, options = {}) {
   // Seek drag state: bound to the track id on which pointerdown occurred.
   const drag = { active: false, pointerId: -1, frac: 0, trackId: null };
   let pendingSeek = null;
+  // seeks asked for before the pending one and not reported yet (their reports come in late)
+  let olderSeeks = [];
+  // a one-shot redraw when the pending seek runs out (paused, no frame loop to notice)
+  let expiryTimer = null;
 
   // Cached last rendered values so steady paused states do zero DOM writes.
   let lastAccent = "";
@@ -1014,12 +1025,17 @@ export function mountControlBar(ag, options = {}) {
     barW = trackEl.clientWidth || 0;
     lastThumb = "";
   }
+  // a new track width: the thumb moves to its new pixel offset now (paused, no loop would)
+  function remeasure() {
+    measureBar();
+    if (visible && !progressWrap.hidden && !rafId) renderProgress(Date.now());
+  }
 
   let resizeObs = null;
   const RO = win.ResizeObserver || globalThis.ResizeObserver;
   if (typeof RO === "function") {
     resizeObs = new RO((entries) => {
-      measureBar();
+      remeasure();
       if (entries && entries.some((en) => en.target === root)) measureSpace();
     });
     resizeObs.observe(trackEl);
@@ -1048,13 +1064,33 @@ export function mountControlBar(ag, options = {}) {
 
   // the song position itself, not livePositionMs() (that one runs ahead for lyric timing)
   const liveNow = () => (typeof ag.positionMs === "function" ? ag.positionMs() : typeof ag.livePositionMs === "function" ? ag.livePositionMs() : 0);
+  function clearPending() {
+    pendingSeek = null;
+    olderSeeks = [];
+    if (expiryTimer !== null) { clearT(expiryTimer); expiryTimer = null; }
+  }
   // a requested seek holds until the player reports it (or a while passes)
   function settlePending(now) {
     if (!pendingSeek) return;
     const age = now - pendingSeek.at;
     if ((Math.abs(liveNow() - pendingSeek.ms) < PENDING_SEEK_MATCH_MS && age > PENDING_SEEK_SETTLE_MS) || age > PENDING_SEEK_MS) {
-      pendingSeek = null;
+      clearPending();
     }
+  }
+  // a seek report: the newest seek's clears it; an older seek's only takes that one off the list
+  function onSeekReport(msg) {
+    if (!pendingSeek) return;
+    const now = Date.now();
+    if (confirmsSeek(pendingSeek, msg, now, PENDING_SEEK_MATCH_MS, olderSeeks)) {
+      clearPending();
+      return;
+    }
+    let best = -1, bestD = Infinity;
+    olderSeeks.forEach((t, i) => {
+      const d = seekReportDistance(t, msg, now);
+      if (d <= PENDING_SEEK_MATCH_MS && d < bestD) { best = i; bestD = d; }
+    });
+    if (best >= 0) olderSeeks.splice(best, 1);
   }
   const trackDur = () => (ag.track && typeof ag.track.duration_ms === "number" && ag.track.duration_ms > 0 ? ag.track.duration_ms : 0);
   // Seek and hold the new position: the bar's drag, and the view's own seeks (keys, lyric lines)
@@ -1064,7 +1100,14 @@ export function mountControlBar(ag, options = {}) {
     const dur = trackDur();
     const to = Math.round(dur ? Math.min(Math.max(ms, 0), dur) : Math.max(ms, 0));
     if (!ag.control("seek", to)) return false;
+    if (pendingSeek) olderSeeks = [...olderSeeks, pendingSeek].slice(-8);
     pendingSeek = { ms: to, at: Date.now(), playing: !!(ag.playback && ag.playback.playing) };
+    if (expiryTimer !== null) clearT(expiryTimer);
+    expiryTimer = setT(() => {
+      expiryTimer = null;
+      settlePending(Date.now());
+      if (visible && !progressWrap.hidden) renderProgress(Date.now());
+    }, PENDING_SEEK_MS + 50);
     if (visible) renderProgress(Date.now());
     return true;
   }
@@ -1576,7 +1619,7 @@ export function mountControlBar(ag, options = {}) {
   for (const t of ACTIVITY_EVENTS) win.addEventListener(t, onActivity, { passive: true });
   win.addEventListener("keydown", onKeyDown);
   win.addEventListener("keyup", onKeyUp);
-  win.addEventListener("resize", measureBar);
+  win.addEventListener("resize", remeasure);
   win.addEventListener("resize", placeTop);
   win.addEventListener("resize", measureSpace);
   if (mq && mq.addEventListener) mq.addEventListener("change", onMediaChange);
@@ -1588,7 +1631,7 @@ export function mountControlBar(ag, options = {}) {
       if (nextId !== trackId) {
         trackId = nextId;
         cancelDrag();
-        pendingSeek = null;
+        clearPending();
         lastElapsed = "";
         lastTotal = "";
         lastFill = "";
@@ -1599,7 +1642,7 @@ export function mountControlBar(ag, options = {}) {
       renderControls();
     }),
     ag.on("playback", (msg) => {
-      if (msg && msg.reason === "seek" && confirmsSeek(pendingSeek, msg)) pendingSeek = null;
+      if (msg && msg.reason === "seek") onSeekReport(msg);
       renderControls();
     }),
     // the view button shows once this window's monitor is known: the bar may show for it alone
@@ -1663,6 +1706,7 @@ export function mountControlBar(ag, options = {}) {
       visible = false;
       stopLoop();
       cancelDrag();
+      clearPending();
       closePop(false);
       viewSwitch.destroy();
       endVolDrag();
@@ -1689,7 +1733,7 @@ export function mountControlBar(ag, options = {}) {
       win.removeEventListener("afterglow:idle", onIdle);
       win.removeEventListener("keydown", onKeyDown);
       win.removeEventListener("keyup", onKeyUp);
-      win.removeEventListener("resize", measureBar);
+      win.removeEventListener("resize", remeasure);
       win.removeEventListener("resize", placeTop);
       win.removeEventListener("resize", measureSpace);
       if (mq && mq.removeEventListener) mq.removeEventListener("change", onMediaChange);
