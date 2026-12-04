@@ -1,7 +1,10 @@
 """Read now-playing info from Windows' media controls (SMTC).
 
-(Moved here from afterglow/smtc.py, which is now a shim; logic unchanged. The
-platform-neutral MediaSnapshot and no_controls live in platform/base.py.)
+(Moved here from afterglow/smtc.py, which is now a shim. The platform-neutral
+MediaSnapshot and no_controls live in platform/base.py.) Apple Music ignores
+seeks sent through SMTC, so for Apple Music a seek goes through its own
+progress slider instead (scrubber.py), and `controls.seek` says whether that
+slider was found.
 """
 
 from __future__ import annotations
@@ -22,6 +25,14 @@ from ...protocol import CONTROL_ACTIONS
 from ..base import MediaSnapshot, no_controls  # noqa: F401  (re-exported: afterglow.smtc is a shim)
 
 log = logging.getLogger(__name__)
+
+
+def make_seeker() -> Any:
+    """Apple Music's own seek path (its progress slider, through UI Automation:
+    afterglow/platform/windows/scrubber.py). Tests replace this function."""
+    from .scrubber import AppleMusicSeeker
+
+    return AppleMusicSeeker()
 
 APPLE_MUSIC_MARKER = "applemusic"
 # Apple Music for Windows is a Store app; Windows keeps a per-user data folder
@@ -137,6 +148,22 @@ class MediaReader:
         # the first read. (Apple Music registers one while it is open with a
         # song loaded, playing or paused.)
         self.apple_music_open: bool | None = None
+        # Seeks Apple Music through its progress slider; made on first need.
+        self._seeker: Any = None
+
+    def _apple_seeker(self) -> Any:
+        if self._seeker is None:
+            try:
+                self._seeker = make_seeker()
+            except Exception as e:  # ctypes/COM unavailable: Apple Music just can't seek
+                log.warning("Apple Music seek helper unavailable: %r", e)
+                self._seeker = False
+        return self._seeker or None
+
+    def close(self) -> None:
+        if self._seeker:
+            self._seeker.close()
+        self._seeker = None
 
     async def start(self) -> None:
         self._mgr = await SessionManager.request_async()
@@ -161,6 +188,11 @@ class MediaReader:
         if props is None or timeline is None or not (props.title or "").strip():
             return None
         controls, shuffle, repeat = read_controls(info)
+        if self.apple_music_open and not controls["seek"]:
+            # Apple Music says "no seek" to Windows' media controls but seeks
+            # through its own slider (answered from the last check, never blocks).
+            seeker = self._apple_seeker()
+            controls["seek"] = bool(seeker is not None and seeker.available())
         duration = _ms(timeline.end_time) - _ms(timeline.start_time)
         position = max(0, _ms(timeline.position))
         app = session.source_app_user_model_id or ""
@@ -207,6 +239,9 @@ class MediaReader:
             op = session.try_skip_previous_async()
         elif action == "seek":
             assert position_ms is not None
+            seeker = self._apple_seeker() if is_apple_music(session.source_app_user_model_id) else None
+            if seeker is not None and await seeker.seek(max(0, int(position_ms))):
+                return True
             op = session.try_change_playback_position_async(max(0, int(position_ms)) * TICKS_PER_MS)
         elif action == "shuffle":
             info = session.get_playback_info()
