@@ -373,7 +373,9 @@ def test_album_assigns_palette_in_stable_order_and_keeps_dark_colours_lit():
 def test_tls_trusts_signify_roots_and_checks_the_bridge_common_name():
     context = hue._context()
     assert context.verify_mode == ssl.CERT_REQUIRED
-    assert context.cert_store_stats()["x509_ca"] == 2
+    # A Python distribution may already populate a fresh store with rejected roots.
+    baseline = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).cert_store_stats()["x509_ca"]
+    assert context.cert_store_stats()["x509_ca"] == baseline + 2
     cert = {"subject": ((("commonName", BRIDGE_ID.upper()),),)}
     assert hue._bridge_cn(cert, BRIDGE_ID) == BRIDGE_ID
     assert hue._bridge_cn(cert, "") == BRIDGE_ID
