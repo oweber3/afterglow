@@ -7,8 +7,8 @@ import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/pref
 import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
-import { OPTIONS, panelGroups, waveAmplitude, TRAIL, HEAD, springFor } from "./options.js";
-import { createOptionStore } from "./optionstore.js";
+import { OPTIONS, waveAmplitude, TRAIL, HEAD, springFor } from "./options.js";
+import { createOptionStore } from "../../shared/optionstore.js";
 import { mountSongCard, cardShown, songProgress, stepFade, cardWave } from "./songcard.js";
 
 autoHideCursor();
@@ -20,8 +20,8 @@ let storage = null;
 try { storage = window.localStorage; } catch { /* unavailable */ }
 const opts = createOptionStore(ag, OPTIONS, { view: "ribbon", params, storage });
 // ---- the Settings button on the player bar: a small panel with this view's look ----
-// The shared options (web/shared/data/viewoptions.json), with this view's own added.
-export const QUICK_SETTINGS = panelGroups(viewQuickOptions("ribbon"));
+// The view's options and the lyric options it follows: web/shared/data/viewoptions.json.
+export const QUICK_SETTINGS = viewQuickOptions("ribbon");
 const bar = mountControlBar(ag);
 {
   const ag = opts.panelClient;   // the client as the panel sees it: with this view's own options too

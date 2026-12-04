@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   OPTIONS, VALID, quickOptions, backgroundOption, currentValue, settingsPatch, panelPlacement,
-  formatScale, mountQuickPanel, viewQuickOptions, VIEW_OPTIONS,
+  formatScale, mountQuickPanel, viewQuickOptions, VIEW_OPTIONS, specOption,
 } from "../web/shared/quickpanel.js";
 import { FONT_STYLES } from "../web/shared/fonts.js";
 import { AfterglowClient } from "../web/shared/client.js";
@@ -142,22 +142,72 @@ test("every view mounts the panel with its own background", () => {
     const src = readFileSync(new URL(`web/views/${v}/${v}.js`, root), "utf8");
     assert.match(src, /mountQuickPanel\(ag,/, v);
     assert.match(src, new RegExp(`viewQuickOptions\\("${v}"\\)`), v);
+    // Aura's colour fields are its background: it has no background option
+    if (v === "aura") continue;
     assert.equal(viewQuickOptions(v)[0].options[0].key, `${v}_background`, `${v}: its background first`);
   }
 });
 
-test("the shared list (data/viewoptions.json): every view, known keys only, the same lists as before", () => {
+test("the shared list (data/viewoptions.json): every view, known keys only", () => {
   assert.deepEqual(Object.keys(VIEW_OPTIONS.views).sort(), readdirSync(new URL("web/views/", root)).filter((v) => v !== "floating").sort());
   const keys = (v) => viewQuickOptions(v).flatMap((g) => g.options.map((o) => o.key));
   for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {
     assert.equal(keys(v).length, d.own.length + d.lyrics.length, `${v}: no unknown key`);
     for (const o of d.own) assert.ok(!o.help || !/\.$/.test(o.help), `${v} ${o.key}: help without a full stop`);
   }
-  assert.deepEqual(keys("bubbles"), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card",
-    "bubbles_map_moments", "lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+  for (const [k, s] of Object.entries(VIEW_OPTIONS.options)) assert.ok(s.help && !/\.$/.test(s.help), `${k}: one line of help, no full stop`);
+  const listed = Object.values(VIEW_OPTIONS.views).flatMap((d) => d.own.map((o) => o.key)).filter((k) => k in VIEW_OPTIONS.options);
+  assert.deepEqual(listed.sort(), Object.keys(VIEW_OPTIONS.options).sort(), "every look option sits in exactly one view");
+  assert.deepEqual(keys("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card",
+    "bubbles_map_moments"]);
+  assert.deepEqual(keys("bubbles").slice(-4), ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
   assert.equal(viewQuickOptions("bubbles")[0].options.find((o) => o.key === "bubbles_map_moments").needs, "bubbles_place_card");
-  assert.deepEqual(keys("album"), ["album_background", "motion_artwork"]);
-  assert.deepEqual(keys("kinetic"), ["kinetic_background", "lyrics_text_scale", "lyrics_font", "accent_color"]);
-  assert.deepEqual(keys("neon"), ["neon_background", "lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+  assert.deepEqual(keys("album").slice(0, 3), ["album_background", "motion_artwork", "album_layout"]);
+  assert.deepEqual(keys("kinetic").slice(-3), ["lyrics_text_scale", "lyrics_font", "accent_color"]);
+  assert.deepEqual(keys("neon").slice(-4), ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
   assert.deepEqual(viewQuickOptions("nope"), []);
+  assert.deepEqual(viewQuickOptions("constructor"), []);
+});
+
+test("each view's look options: untitled first, then one titled group each, then the lyric options", () => {
+  const titles = (v) => viewQuickOptions(v).map((g) => g.title);
+  assert.deepEqual(titles("album"), ["", "Layout", "Colour", "Song details", "Lyrics"]);
+  assert.deepEqual(titles("lens"), ["", "Song card", "Lyric card", "Lyrics on all screens"]);
+  assert.deepEqual(titles("aura"), ["Song card", "Colours", "Lyrics on all screens"]);
+  assert.deepEqual(titles("kinetic"), ["", "Song card", "Words", "Look", "Lyrics on all screens"]);
+  for (const v of Object.keys(VIEW_OPTIONS.views)) {
+    const t = titles(v).filter(Boolean);
+    assert.equal(new Set(t).size, t.length, `${v}: each group once`);
+  }
+});
+
+test("specOption: switches, segments, a menu when the labels would not fit, colours as swatches", () => {
+  assert.equal(specOption("nope"), null);
+  assert.equal(specOption("toString"), null);
+  assert.deepEqual(specOption("neon_wash"), { key: "neon_wash", label: "Light on the wall", kind: "toggle", default: true });
+  const glow = specOption("kinetic_glow");
+  assert.equal(glow.kind, "choice");
+  assert.equal(glow.display, undefined, "three short values: a segmented control");
+  assert.equal(specOption("ribbon_trail").display, "select", "four values");
+  assert.equal(specOption("album_layout").display, "select", "long labels");
+  const hl = specOption("lens_highlight");
+  assert.equal(hl.kind, "color");
+  assert.deepEqual(hl.named, ["accent", "white"]);
+  assert.deepEqual(values(hl).slice(0, 2), ["accent", "white"]);
+  assert.ok(!values(hl).includes("#ffffff"), "white once");
+  assert.equal(values(hl).length, 9);
+  assert.equal(currentValue(hl, {}), "accent");
+  assert.equal(currentValue(hl, { lens_highlight: "white" }), "white");
+  assert.equal(currentValue(hl, { lens_highlight: "#FF9F1C" }), "#ff9f1c");
+  assert.equal(currentValue(hl, { lens_highlight: "pink" }), "accent");
+  assert.deepEqual(settingsPatch(hl, "white"), { lens_highlight: "white" });
+  assert.deepEqual(settingsPatch(hl, "#22D3EE"), { lens_highlight: "#22d3ee" });
+  assert.equal(settingsPatch(hl, "album"), null);
+  assert.equal(settingsPatch(hl, "#fff"), null);
+  for (const k of Object.keys(VIEW_OPTIONS.options)) {
+    const o = specOption(k);
+    assert.equal(currentValue(o, {}), VIEW_OPTIONS.options[k].default, k);
+    if (o.kind === "toggle") assert.deepEqual(settingsPatch(o, !o.default), { [k]: !o.default }, k);
+    else for (const v of o.values) assert.deepEqual(settingsPatch(o, v.value), { [k]: v.value.toLowerCase() }, k);
+  }
 });

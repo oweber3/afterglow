@@ -3,7 +3,9 @@
   HOW TO ADD A SETTING
 
   An option of one view (its background, fonts, ...): add it to that view in web/shared/data/viewoptions.json
-  (the in-screen quick panel reads the same list) and, if the key is new, its row to OPTION_ROWS in model.mjs.
+  (the in-screen quick panel reads the same list). A new look option also goes in that file's "options" (its
+  values, label and default; then run `node electron/settings/renderer/viewoptions.mjs --write`); its "group"
+  puts it under a heading. Other new keys need their row in OPTION_ROWS in model.mjs.
   The page builds the view's panel under "All views" from that; nothing here.
 
   Anything else: paste ONE row into its group below (a .group holds rows; one .setting is one row:
@@ -92,7 +94,7 @@
             <button type="button" class="btn" id="vp-use">Use on Display 1</button>
           </div>
         </div>
-        <div class="group" id="vp-rows"></div>
+        <div class="vp-rows" id="vp-rows"></div>
         <p class="hint" id="vp-wait" hidden>The options appear once the backend is connected.</p>
       </div>
     </div>

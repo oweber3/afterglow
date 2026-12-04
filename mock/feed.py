@@ -46,6 +46,7 @@ if __name__ == "__main__" and not __package__:
 
 from afterglow.config import merge_song_offsets, validate_setting as validate_backend_setting
 from afterglow.lyrics import cache_key
+from afterglow.viewoptions import VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
 
 WEB_DIR = ROOT / "web"
 ART_NAME = re.compile(r"^[0-9a-f]{12}\.jpg$")
@@ -58,7 +59,7 @@ STATUS_MIN_INTERVAL_MS = 1000
 VERSION = "mock"
 MOCK_SOURCE_APP = "Mock Feed"  # status/track source_app until /mock/control sets another
 MAX_DISCONNECT_MS = 120_000  # /mock/control disconnect_ms upper bound
-VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "album_art", "off")
+VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "album_art", "off")
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat control's cycle
 GLOW_STYLES = ("orbit", "pulse", "drift")
@@ -86,8 +87,10 @@ BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
                    **{key: BACKGROUNDS for key in VIEW_BACKGROUND_DEFAULTS},
                    "lyrics_font": LYRICS_FONTS, "lyrics_align": LYRICS_ALIGNS}
 # Look options (settings window); the views use them, the mock just carries them.
+# Each view's own look options (album_layout, lens_tilt, ...) too: the same list and rules as the
+# backend (web/shared/data/viewoptions.json, read by afterglow/viewoptions.py).
 LOOK_DEFAULTS = {"bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
-                 "bubbles_map_moments": True}
+                 "bubbles_map_moments": True, **VIEW_OPTION_DEFAULTS}
 TEXT_SCALE_RANGE = (0.75, 1.5)
 HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 # Made-up "motion artwork" (the real backend's optional, unofficial feature):
@@ -328,6 +331,8 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
         return (True, n) if n is not None and TEXT_SCALE_RANGE[0] <= n <= TEXT_SCALE_RANGE[1] else (False, None)
     if key == "accent_color":
         return isinstance(value, str) and (value == "album" or bool(HEX_COLOR.match(value))), value
+    if key in VIEW_OPTIONS:
+        return validate_backend_setting(key, value)
     return False, None
 
 

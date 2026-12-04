@@ -1,6 +1,6 @@
 // The Kinetic view's own options, in the order the quick panel shows them. Each is a choice or
 // a switch, so the quick panel (web/shared/quickpanel.js) can show it as it is. Pure, no DOM.
-// optionstore.js works out each value (URL parameter, backend setting, local choice, default).
+// web/shared/optionstore.js works out each value (URL parameter, backend setting, local choice, default).
 
 const choice = (key, label, values, def, extra = {}) =>
   ({ key, label, kind: "choice", values: values.map(([value, text]) => ({ value, label: text })), default: def, ...extra });
@@ -29,18 +29,6 @@ export const OPTIONS = Object.freeze([
     { group: "Look", help: "The light around the words" }),
   toggle("kinetic_blur", "Motion blur", true, { group: "Look", help: "Soft blur while words move. Off uses less graphics power" }),
 ]);
-
-// Groups for the quick panel: the view's background (the first shared group) stays first.
-export function panelGroups(shared, options = OPTIONS) {
-  const own = [];
-  for (const o of options) {
-    let g = own.find((x) => x.title === o.group);
-    if (!g) { g = { title: o.group, options: [] }; own.push(g); }
-    g.options.push({ ...o, display: o.values && o.values.length > 3 ? "select" : undefined });
-  }
-  const [first, ...rest] = shared;
-  return first && first.title === "" ? [first, ...own, ...rest] : [...own, ...shared];
-}
 
 // ---- what the options mean (used by kinetic.js) --------------------------------
 

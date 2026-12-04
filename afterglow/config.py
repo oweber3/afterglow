@@ -22,7 +22,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from . import viewoptions
 from .protocol import GLOW_STYLES, VIEWS
+from .viewoptions import VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
 
 log = logging.getLogger(__name__)
 
@@ -102,6 +104,9 @@ DEFAULTS: dict[str, Any] = {
     # layout; otherwise a FONT_STYLES font, and "left" or "center" lines.
     "lyrics_font": "view",
     "lyrics_align": "view",
+    # Each lyric view's own look options (album_layout, lens_tilt, ...): listed once, with their
+    # values and defaults, in web/shared/data/viewoptions.json (afterglow/viewoptions.py).
+    **VIEW_OPTION_DEFAULTS,
     "monitors": {},
 }
 
@@ -123,7 +128,7 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
                  "kinetic_background", "constellation_background", "ribbon_background",
                  "neon_background", "cascade_background", "album_background") + (
                  "lyrics_font", "lyrics_align", "lens_background") + (
-                 "bubbles_map_moments",)
+                 "bubbles_map_moments",) + tuple(VIEW_OPTIONS)
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
@@ -225,6 +230,8 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
     if key == "accent_color":
         ok = isinstance(value, str) and (value == ACCENT_ALBUM or bool(_HEX_COLOR.match(value)))
         return ok, value
+    if key in VIEW_OPTIONS:
+        return viewoptions.validate(key, value)
     return False, None
 
 
@@ -297,6 +304,8 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(accent, str) and accent.lower() != accent and _HEX_COLOR.match(accent.lower()):
         accent = accent.lower()  # a hand-typed "#FFAA00" is fine
     out["accent_color"] = accent if validate_setting("accent_color", accent)[0] else DEFAULTS["accent_color"]
+    for key in VIEW_OPTIONS:  # anything invalid: the default
+        out[key] = viewoptions.lenient(key, out[key])
     return out
 
 

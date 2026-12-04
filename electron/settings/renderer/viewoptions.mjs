@@ -1,0 +1,113 @@
+// Every lyric view's own look options: a copy of "options" in web/shared/data/viewoptions.json
+// (the one list; see its "about"). The settings window needs them before the backend is up and the
+// main process checks what the page sends with them (model.mjs RULES), and the installed app does
+// not ship web/, hence the copy. electron/test/settings-model.test.mjs fails when the two differ;
+// to update this file, run from the repo root:
+//   node electron/settings/renderer/viewoptions.mjs --write
+export const VIEW_OPTION_SPECS = Object.freeze({
+  "album_layout": {"kind":"choice","label":"Layout","help":"A big cover, or a song card at the top with the lyrics filling the screen","values":[["cover","Big cover"],["card","Card and lyrics"]],"default":"cover"},
+  "album_card_style": {"kind":"choice","label":"Card style","help":"The song card's surface in the card layout","values":[["glass","Glass"],["tint","Album tint"],["clear","Clear"]],"default":"glass"},
+  "album_cover_size": {"kind":"choice","label":"Cover size","help":"How big the cover is","values":[["small","Small"],["medium","Medium"],["large","Large"]],"default":"medium"},
+  "album_corners": {"kind":"choice","label":"Cover corners","help":"The shape of the cover","values":[["square","Square"],["soft","Soft"],["round","Round"],["circle","Circle"]],"default":"soft"},
+  "album_colors": {"kind":"choice","label":"Colours","help":"Follow the album, or one fixed colour theme","values":[["album","Follow the album"],["mono","Mono"],["ember","Ember"],["ocean","Ocean"],["violet","Violet"],["forest","Forest"]],"default":"album"},
+  "album_glow": {"kind":"choice","label":"Glow","help":"The coloured light behind the cover","values":[["off","Off"],["soft","Soft"],["normal","Normal"],["strong","Strong"]],"default":"normal"},
+  "album_align": {"kind":"choice","label":"Song details","help":"Title, artist and album under the cover, centred or on the left","values":[["center","Centred"],["left","Left"]],"default":"center"},
+  "album_show_album": {"kind":"toggle","label":"Album name","help":"Show the album under the artist","default":false},
+  "album_progress": {"kind":"toggle","label":"Progress bar","help":"Show the time bar","default":true},
+  "album_controls": {"kind":"toggle","label":"Player buttons","help":"Show play, pause, skip, shuffle and repeat","default":true},
+  "album_idle_text": {"kind":"toggle","label":"Nothing playing note","help":"Show a note while nothing is playing","default":true},
+  "album_lyrics_size": {"kind":"choice","label":"Lyrics size","help":"Text size of the lyrics","values":[["small","Small"],["medium","Medium"],["large","Large"]],"default":"medium"},
+  "album_lyrics_dim": {"kind":"choice","label":"Other lines","help":"How bright the lyric lines around the sung one are","values":[["faint","Faint"],["normal","Normal"],["bright","Bright"]],"default":"normal"},
+  "bubbles_card_style": {"kind":"choice","label":"Song card","help":"How the song looks at the top of the chat","values":[["row","Side by side"],["stack","Contact"],["compact","Compact"]],"default":"row"},
+  "bubbles_card_album": {"kind":"toggle","label":"Album name","help":"Show the album under the artist in the song card","default":false},
+  "bubbles_theme": {"kind":"choice","label":"Bubble colour","help":"The colour of the sung side's bubbles","values":[["classic","Blue"],["album","Album colour"],["gradient","Album gradient"],["green","Green"],["mono","Grey"]],"default":"classic"},
+  "bubbles_shape": {"kind":"choice","label":"Bubble shape","help":"How round the bubbles are","values":[["round","Round"],["pill","Pill"],["square","Square"]],"default":"round"},
+  "bubbles_tail": {"kind":"choice","label":"Tails","help":"The little tail at the bottom corner of each bubble","values":[["corner","Corner"],["curl","Curl"],["none","None"]],"default":"corner"},
+  "bubbles_column": {"kind":"choice","label":"Chat width","help":"How wide the chat is on the screen","values":[["narrow","Narrow"],["normal","Normal"],["wide","Wide"]],"default":"normal"},
+  "bubbles_history": {"kind":"choice","label":"Earlier lines","help":"How many earlier lines stay in the chat","values":[["few","Few"],["normal","Some"],["many","Many"]],"default":"normal"},
+  "bubbles_bounce": {"kind":"choice","label":"Bounce","help":"How much the words and bubbles bounce as they're sung","values":[["calm","Calm"],["normal","Normal"],["lively","Lively"]],"default":"normal"},
+  "bubbles_ripples": {"kind":"toggle","label":"Ripples","help":"Rings that ripple off a bubble on strong beats","default":true},
+  "bubbles_typing": {"kind":"toggle","label":"Typing dots","help":"Dots before a line arrives, in the intro and in gaps","default":true},
+  "cascade_card": {"kind":"choice","label":"Song card","help":"The cover, title and artist of the song playing","values":[["off","Off"],["glass","Glass"],["minimal","Minimal"]],"default":"off"},
+  "cascade_card_position": {"kind":"choice","label":"Card position","help":"Where the song card sits; bottom shares the player bar's strip on wide screens","values":[["top-left","Top left"],["top","Top"],["top-right","Top right"],["bottom-left","Bottom left"]],"default":"top-left"},
+  "cascade_size": {"kind":"choice","label":"Current line size","help":"How big the line being sung is drawn","values":[["small","Small"],["medium","Medium"],["large","Large"]],"default":"medium"},
+  "cascade_echo": {"kind":"choice","label":"Previous line","help":"How clearly the line just sung stays below the current one","values":[["off","Hidden"],["faint","Faint"],["clear","Clear"]],"default":"faint"},
+  "cascade_spacing": {"kind":"choice","label":"Line spacing","help":"Space between the stepped rows of a line","values":[["tight","Tight"],["normal","Normal"],["airy","Airy"]],"default":"normal"},
+  "cascade_case": {"kind":"choice","label":"Letter case","help":"Show lyrics as written, in capitals or in small letters","values":[["as-is","As written"],["upper","CAPITALS"],["lower","small"]],"default":"as-is"},
+  "cascade_theme": {"kind":"choice","label":"Colours","help":"Follow the album colours or use a fixed colour theme","values":[["album","Album"],["warm","Warm"],["cool","Cool"],["mono","Mono"]],"default":"album"},
+  "cascade_highlight": {"kind":"choice","label":"Word highlight","help":"How the word being sung stands out","values":[["glow","Glow"],["color","Colour"],["none","None"]],"default":"glow"},
+  "cascade_underline": {"kind":"choice","label":"Underline","help":"The line that sweeps under the words as they are sung","values":[["sweep","Glowing sweep"],["line","Simple line"],["off","Off"]],"default":"sweep"},
+  "cascade_glow": {"kind":"choice","label":"Glow strength","help":"Brightness of the glow around words and behind the lyrics","values":[["off","Off"],["soft","Soft"],["normal","Normal"],["strong","Strong"]],"default":"normal"},
+  "cascade_movement": {"kind":"choice","label":"Movement","help":"How much words bounce and lines tilt as they arrive and leave","values":[["calm","Calm"],["normal","Normal"],["lively","Lively"]],"default":"normal"},
+  "constellation_card": {"kind":"choice","label":"Song card","help":"The star-chart plate with the cover, title and artist at the top","values":[["off","Off"],["plate","Plate"],["minimal","Minimal"]],"default":"off"},
+  "constellation_card_position": {"kind":"choice","label":"Card position","help":"Where the song card sits along the top","values":[["left","Left"],["center","Centre"],["right","Right"]],"default":"center"},
+  "constellation_colors": {"kind":"choice","label":"Colours","help":"The glow of the newest star and the tint of links and words","values":[["album","Album"],["ice","Ice"],["gold","Gold"],["rose","Rose"],["mono","Mono"]],"default":"album"},
+  "constellation_star_shape": {"kind":"choice","label":"Star shape","help":"How each word's star is drawn","values":[["four","4-point"],["six","6-point"],["dot","Dot"]],"default":"four"},
+  "constellation_star_size": {"kind":"choice","label":"Star size","help":"The size of the stars","values":[["small","Small"],["medium","Medium"],["large","Large"]],"default":"medium"},
+  "constellation_label_size": {"kind":"choice","label":"Word size","help":"The size of the words under the stars","values":[["small","Small"],["medium","Medium"],["large","Large"]],"default":"medium"},
+  "constellation_links": {"kind":"choice","label":"Links","help":"The lines joining one word's star to the next","values":[["solid","Solid"],["dashed","Dashed"],["none","None"]],"default":"solid"},
+  "constellation_link_brightness": {"kind":"choice","label":"Link brightness","help":"How bright the links between the stars are","values":[["faint","Faint"],["normal","Normal"],["bright","Bright"]],"default":"normal"},
+  "constellation_sky": {"kind":"choice","label":"Sky stars","help":"How many small stars fill the sky behind the lyrics","values":[["none","None"],["sparse","Sparse"],["normal","Normal"],["dense","Dense"]],"default":"normal"},
+  "constellation_drift": {"kind":"toggle","label":"Sky motion","help":"The sky drifts slowly and its stars twinkle","default":true},
+  "constellation_linger": {"kind":"choice","label":"Line stays","help":"How long a finished line stays before it fades","values":[["short","Short"],["normal","Normal"],["long","Long"]],"default":"normal"},
+  "constellation_ghost": {"kind":"toggle","label":"Keep last line","help":"The previous line stays as a faint constellation behind the current one","default":false},
+  "kinetic_card": {"kind":"choice","label":"Song card","help":"The song and artist at the top: always, or for the first few seconds of each song","values":[["always","Always"],["start","At start"],["off","Off"]],"default":"off"},
+  "kinetic_card_place": {"kind":"choice","label":"Card position","help":"Where the song card sits along the top","values":[["left","Left"],["center","Centre"]],"default":"left"},
+  "kinetic_card_art": {"kind":"toggle","label":"Cover in card","help":"The album cover beside the song name","default":true},
+  "kinetic_entrance": {"kind":"choice","label":"Entrance","help":"How each new word comes in","values":[["rise","Rise"],["zoom","Zoom"],["slide","Slide"]],"default":"rise"},
+  "kinetic_speed": {"kind":"choice","label":"Speed","help":"How quickly words spring into place","values":[["calm","Calm"],["normal","Normal"],["snappy","Snappy"]],"default":"normal"},
+  "kinetic_history": {"kind":"choice","label":"Earlier words","help":"How many of the line's earlier words stay above the current one","values":[["0","None"],["1","One"],["3","Three"]],"default":"3"},
+  "kinetic_position": {"kind":"choice","label":"Word position","help":"Where the current word sits on screen","values":[["middle","Middle"],["lower","Lower"]],"default":"middle"},
+  "kinetic_colour": {"kind":"choice","label":"Word colour","help":"Accent: the song's colour. Palette: each word takes the next album colour","values":[["accent","Accent"],["palette","Palette"],["white","White"]],"default":"accent"},
+  "kinetic_glow": {"kind":"choice","label":"Glow","help":"The light around the words","values":[["off","Off"],["soft","Soft"],["strong","Strong"]],"default":"soft"},
+  "kinetic_blur": {"kind":"toggle","label":"Motion blur","help":"Soft blur while words move. Off uses less graphics power","default":true},
+  "neon_card": {"kind":"choice","label":"Song card","help":"A small neon sign with the song and artist at the top: always, or for the first few seconds of each song","values":[["always","Always"],["start","At start"],["off","Off"]],"default":"always"},
+  "neon_card_frame": {"kind":"choice","label":"Card frame","help":"The glowing tube around the song card","values":[["tube","Tube"],["pill","Pill"],["none","None"]],"default":"tube"},
+  "neon_card_place": {"kind":"choice","label":"Card position","help":"Where the song card hangs along the top","values":[["center","Centre"],["left","Left"]],"default":"center"},
+  "neon_colours": {"kind":"choice","label":"Tube colours","help":"Album: the cover's colours. Classic: pink, cyan and amber. One colour: the accent only","values":[["album","Album"],["classic","Classic"],["mono","One colour"]],"default":"album"},
+  "neon_glow": {"kind":"choice","label":"Glow","help":"How far the light spreads. Soft uses the least graphics power","values":[["soft","Soft"],["normal","Normal"],["intense","Intense"]],"default":"normal"},
+  "neon_flicker": {"kind":"choice","label":"Flicker","help":"Off: words fade on. Subtle: a quick strike as each word lights. Lively: lit words buzz now and then too","values":[["off","Off"],["subtle","Subtle"],["lively","Lively"]],"default":"subtle"},
+  "neon_outline": {"kind":"toggle","label":"Unlit tubes","help":"Show the glass outline of words not sung yet","default":true},
+  "neon_wall": {"kind":"choice","label":"Wall","help":"The wall the sign hangs on","values":[["brick","Brick"],["plain","Plain"]],"default":"brick"},
+  "neon_wash": {"kind":"toggle","label":"Light on the wall","help":"The coloured glow the lit tubes throw on the wall","default":true},
+  "ribbon_card": {"kind":"choice","label":"Song card","help":"The song and artist at the top on a small ribbon of their own: always, or for the first few seconds of each song","values":[["always","Always"],["start","At start"],["off","Off"]],"default":"always"},
+  "ribbon_card_place": {"kind":"choice","label":"Card position","help":"Where the song card sits along the top","values":[["left","Left"],["center","Centre"]],"default":"left"},
+  "ribbon_card_progress": {"kind":"toggle","label":"Song progress","help":"The card's ribbon lights up as the song plays","default":true},
+  "ribbon_wave": {"kind":"choice","label":"Wave","help":"How far the lines curve","values":[["flat","Flat"],["gentle","Gentle"],["deep","Deep"]],"default":"gentle"},
+  "ribbon_trail": {"kind":"choice","label":"Trail","help":"The coloured trail under the words","values":[["off","Off"],["thin","Thin"],["normal","Normal"],["bold","Bold"]],"default":"normal"},
+  "ribbon_head": {"kind":"choice","label":"Light at the tip","help":"The glow where the trail reaches the word being sung","values":[["off","Off"],["soft","Soft"],["bright","Bright"]],"default":"soft"},
+  "ribbon_idle": {"kind":"toggle","label":"Ribbon between lines","help":"A faint ribbon keeps moving in the gaps between lines","default":true},
+  "ribbon_speed": {"kind":"choice","label":"Speed","help":"How quickly lines slide in and out","values":[["calm","Calm"],["normal","Normal"],["snappy","Snappy"]],"default":"normal"},
+  "ribbon_lift": {"kind":"toggle","label":"Lift the sung word","help":"The word being sung rises a little off the curve","default":true},
+  "ribbon_sung": {"kind":"choice","label":"Sung words","help":"The colour of words already sung","values":[["white","White"],["accent","Accent"],["dim","Dimmed"]],"default":"white"},
+  "lens_song_card": {"kind":"toggle","label":"Song card","help":"The song and artist on top","default":true},
+  "lens_surface": {"kind":"choice","label":"Card surface","help":"The card behind the words","values":[["glass","Glass"],["clear","Clear"]],"default":"glass"},
+  "lens_highlight": {"kind":"color","label":"Sung words","help":"The colour of the words being sung","values":[["accent","Accent"],["white","White"]],"default":"accent"},
+  "lens_rotation": {"kind":"choice","label":"Sway","help":"How far the card sways","values":[["off","Off"],["subtle","Subtle"],["gentle","Gentle"],["strong","Strong"]],"default":"gentle"},
+  "lens_speed": {"kind":"choice","label":"Sway speed","help":"How quickly the card sways","values":[["slow","Slow"],["medium","Medium"],["fast","Fast"]],"default":"slow"},
+  "lens_tilt": {"kind":"choice","label":"Tilt","help":"How far the card leans back","values":[["flat","Flat"],["slight","Slight"],["medium","Medium"],["steep","Steep"]],"default":"slight"},
+  "aura_card": {"kind":"toggle","label":"Song card","help":"The song and artist at the top","default":true},
+  "aura_intensity": {"kind":"choice","label":"Colour strength","help":"How bright and saturated the colours are","values":[["soft","Soft"],["rich","Rich"],["vivid","Vivid"]],"default":"rich"},
+  "aura_softness": {"kind":"choice","label":"Edges","help":"How blurred the colours' edges are","values":[["defined","Defined"],["soft","Soft"],["dreamy","Dreamy"]],"default":"soft"},
+  "aura_drift": {"kind":"choice","label":"Drift","help":"How quickly the colours wander","values":[["slow","Slow"],["medium","Medium"],["fast","Fast"]],"default":"medium"},
+  "aura_pulse": {"kind":"toggle","label":"Pulse","help":"The colours breathe with the music","default":true},
+});
+
+// `node electron/settings/renderer/viewoptions.mjs --write`: copy the list again (Node only;
+// the settings page and the main process never take this branch).
+if (typeof process !== "undefined" && Array.isArray(process.argv) && process.argv.includes("--write")) {
+  const { fileURLToPath } = await import("node:url");
+  const path = await import("node:path");
+  const fs = await import("node:fs");
+  const self = fileURLToPath(import.meta.url);
+  if (path.resolve(process.argv[1] || "") === self) {
+    const list = path.resolve(path.dirname(self), "..", "..", "..", "web", "shared", "data", "viewoptions.json");
+    const data = JSON.parse(fs.readFileSync(list, "utf8"));
+    const text = fs.readFileSync(self, "utf8");
+    const start = text.indexOf("export const VIEW_OPTION_SPECS");
+    const end = text.indexOf("});\n", start) + 4;
+    const body = Object.entries(data.options).map(([k, s]) => `  ${JSON.stringify(k)}: ${JSON.stringify(s)},`).join("\n");
+    fs.writeFileSync(self, `${text.slice(0, start)}export const VIEW_OPTION_SPECS = Object.freeze({\n${body}\n});\n${text.slice(end)}`);
+    console.log(`viewoptions.mjs: ${Object.keys(data.options).length} options copied`);
+  }
+}

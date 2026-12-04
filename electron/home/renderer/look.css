@@ -105,6 +105,11 @@ img[data-logo]:not([src]) { visibility: hidden; }
 .pv-lens .in { gap: 4cqmin; }
 .pv-lens .l { width: 30%; opacity: .35; }
 .pv-lens .w { width: 56%; height: max(5px, 14cqmin); border-radius: var(--ag-radius-99); background: var(--ag-white); }
+/* aura: two soft colour fields behind one calm line */
+.pv-aura .glow { position: absolute; width: 70cqmin; height: 70cqmin; border-radius: var(--ag-radius-circle); background: var(--ag-home-accent); opacity: .45; filter: blur(9cqmin); }
+.pv-aura .glow:nth-child(1) { left: 4%; top: -18%; }
+.pv-aura .glow:nth-child(2) { right: 2%; bottom: -26%; opacity: .3; }
+.pv-aura .l.hi { position: relative; width: 62%; }
 /* constellation: stars around a line */
 .pv-constellation .d { position: absolute; width: max(2px, 3.5cqmin); height: max(2px, 3.5cqmin); border-radius: var(--ag-radius-circle); background: var(--ag-white); }
 .pv-constellation .d:nth-child(1) { left: 18%; top: 24%; }
