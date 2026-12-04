@@ -10,12 +10,12 @@
   --text: #e9ecf1;
   --muted: #9aa3b2;
   --faint: #7c8494;
-  --ui: #9db4ff;
+  --ui: #0a84ff; /* the same accent as the views' player bar and its settings panel (web/shared/quickpanel.js) */
   --ok: #7fd9a0;
   --warn: #e8b04a;
   --bad: #ff7a7a;
   --tint: #f08a5d;
-  --font: "Afterglow Clean", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font: "Segoe UI Variable Text", "Segoe UI", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
 }
 @property --tint { syntax: "<color>"; inherits: true; initial-value: #f08a5d; }
@@ -91,7 +91,7 @@ h2 { font-size: 22px; font-weight: 600; margin: 22px 0 14px; color: #fff; letter
 .btn.primary:hover:not(:disabled) { background: #e8ebf2; }
 .btn:disabled { opacity: .45; }
 .btn.small { height: 30px; padding: 0 12px; border-radius: 9px; font-size: 12.5px; }
-.btn.accent { background: var(--ui); color: #0b0f18; border-color: var(--ui); font-weight: 600; }
+.btn.accent { background: var(--ui); color: #fff; border-color: var(--ui); font-weight: 600; }
 .lnk { font-size: 13px; color: var(--ui); padding: 2px 0; }
 .lnk:hover { text-decoration: underline; }
 
@@ -241,7 +241,7 @@ input.switch:disabled, input[role="switch"]:disabled { opacity: .4; cursor: defa
 .chips input { position: absolute; opacity: 0; pointer-events: none; }
 .chips span { padding: 5px 14px; border-radius: 999px; font-size: 13px; color: var(--muted); white-space: nowrap; transition: background .15s, color .15s; }
 .chips label:hover span { color: var(--text); }
-.chips input:checked + span { background: var(--glass-hi); color: #fff; box-shadow: inset 0 0 0 1px var(--line); }
+.chips input:checked + span { background: rgba(255, 255, 255, .92); color: #1c1c1e; font-weight: 600; }
 .chips input:focus-visible + span { outline: 2px solid var(--ui); outline-offset: 1px; }
 .chips input:disabled + span { opacity: .45; cursor: default; }
 .setting.disabled .chips label { cursor: default; }
@@ -275,7 +275,7 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
 .pvlbl { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
 .seg { display: inline-flex; flex-wrap: wrap; padding: 3px; border-radius: 999px; background: rgba(0, 0, 0, .28); border: 1px solid var(--line); }
 .seg button { padding: 6px 14px; border-radius: 999px; font-size: 13px; color: var(--muted); white-space: nowrap; }
-.seg button[aria-pressed="true"] { background: var(--glass-hi); color: #fff; box-shadow: inset 0 0 0 1px var(--line); }
+.seg button[aria-pressed="true"] { background: rgba(255, 255, 255, .92); color: #1c1c1e; font-weight: 600; }
 .seg button.dim { opacity: .6; }
 .pvcap { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); margin: 12px 0 10px; }
 .pvscreen { width: 100%; max-height: 62vh; margin: 0 auto; border-radius: 16px; border: 6px solid #1b1a26; }
