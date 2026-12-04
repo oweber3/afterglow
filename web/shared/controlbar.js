@@ -639,6 +639,13 @@ export function mountControlBar(ag, options = {}) {
     syncVisibility();
   }
 
+  // The pointer left the window from over the bar (another monitor, a fast flick): the bar's own
+  // mouseleave may not arrive, so the hover must not stay stuck on.
+  function onDocLeave(e) {
+    if (e && e.type === "mouseout" && e.relatedTarget != null) return;
+    onMouseLeave();
+  }
+
   function onIdle(e) {
     cursorIdle = !!(e.detail && e.detail.idle);
     syncVisibility();
@@ -669,6 +676,8 @@ export function mountControlBar(ag, options = {}) {
   hitEl.addEventListener("lostpointercapture", onLostCapture);
   root.addEventListener("mouseenter", onMouseEnter);
   root.addEventListener("mouseleave", onMouseLeave);
+  doc.addEventListener("mouseleave", onDocLeave);
+  doc.addEventListener("mouseout", onDocLeave);
   win.addEventListener("afterglow:idle", onIdle);
   win.addEventListener("keydown", onKeyDown);
   win.addEventListener("keyup", onKeyUp);
@@ -745,6 +754,8 @@ export function mountControlBar(ag, options = {}) {
       hitEl.removeEventListener("lostpointercapture", onLostCapture);
       root.removeEventListener("mouseenter", onMouseEnter);
       root.removeEventListener("mouseleave", onMouseLeave);
+      doc.removeEventListener("mouseleave", onDocLeave);
+      doc.removeEventListener("mouseout", onDocLeave);
       win.removeEventListener("afterglow:idle", onIdle);
       win.removeEventListener("keydown", onKeyDown);
       win.removeEventListener("keyup", onKeyUp);

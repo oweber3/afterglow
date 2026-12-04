@@ -373,6 +373,27 @@ test("afterglow:idle hides/shows, stops/starts rAF, and hover/drag keep bar visi
   barApi.destroy();
 });
 
+test("the pointer leaving the window from over the bar does not leave the bar stuck on", () => {
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  s.ag.emit("track", { track: { id: "t1", duration_ms: 100000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: { previous: true, play_pause: true, next: true, seek: true } });
+  const root = s.doc.body.children[0];
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  root.dispatchEvent({ type: "mouseenter" });
+  // no mouseleave on the bar itself; the window reports the pointer gone, then cursor.js goes idle
+  s.doc.dispatchEvent({ type: "mouseleave" });
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(root.classList.contains("ag-cb-visible"), false);
+  // a mouseout into another element is not leaving
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  root.dispatchEvent({ type: "mouseenter" });
+  s.doc.dispatchEvent({ type: "mouseout", relatedTarget: {} });
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(root.classList.contains("ag-cb-visible"), true);
+  barApi.destroy();
+});
+
 test("seek drag previews during move, sends seek once on release, and cancels on track change", () => {
   const s = setupEnv();
   const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
