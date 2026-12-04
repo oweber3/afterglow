@@ -172,3 +172,112 @@
     });
   }
 })();
+
+// "With your music": one real recording at a time. One video per clip, stacked; the shown one fades in
+// over the others. All of them load once the section first scrolls near, so a tab switches at once
+// (a quick fade on a click, a slow one when a clip ends and the next comes on). Each tab's bar fills
+// as its clip plays, drawn every frame. Paused off screen. With reduced motion the stills stay and
+// the tabs switch the still.
+(function () {
+  var sec = document.getElementById("real");
+  if (!sec) return;
+  var wrap = sec.querySelector(".reel-wrap"), screen = sec.querySelector(".reel-screen"), poster = sec.querySelector(".reel-poster");
+  var tabs = Array.prototype.slice.call(sec.querySelectorAll(".reel-tab"));
+  var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // VP9 WebM only where the browser is sure of it (Safari can say "maybe" and then fail); MP4 otherwise
+  var probe = document.createElement("video");
+  var ext = probe.canPlayType('video/webm; codecs="vp9"') === "probably" ? ".webm" : probe.canPlayType("video/mp4") ? ".mp4" : "";
+  var motion = !still && !!ext && "IntersectionObserver" in window;
+  var i = 0, seen = false, raf = 0, vids = [], cleanup = null;
+
+  function bar(k) { return tabs[k].querySelector(".reel-bar"); }
+  function mark(k) {
+    tabs.forEach(function (b, j) {
+      b.setAttribute("aria-selected", j === k ? "true" : "false");
+      b.tabIndex = j === k ? 0 : -1;
+      bar(j).style.setProperty("--p", j < k ? 1 : 0);
+    });
+    wrap.style.setProperty("--glow", tabs[k].getAttribute("data-color"));
+    screen.setAttribute("aria-labelledby", tabs[k].id);
+    poster.alt = tabs[k].getAttribute("data-alt");
+  }
+
+  function tick() {
+    raf = 0;
+    var v = vids[i];
+    if (!v || v.paused) return;
+    if (v.duration) bar(i).style.setProperty("--p", Math.min(1, v.currentTime / v.duration));
+    raf = requestAnimationFrame(tick);
+  }
+  function run() { if (!raf) raf = requestAnimationFrame(tick); }
+  function play(v) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+
+  function show(k, quick) {
+    var was = i;
+    i = k;
+    mark(k);
+    // the still under the videos always matches, so a clip still loading shows its own picture
+    poster.src = "video/real/" + tabs[k].getAttribute("data-clip") + ".webp";
+    if (!motion) return;
+    var v = vids[k];
+    clearTimeout(cleanup);
+    v.style.transitionDuration = quick ? ".25s" : "";
+    v.style.zIndex = 2;
+    vids.forEach(function (o, j) { if (j !== k) o.style.zIndex = j === was ? 1 : 0; });
+    try { v.currentTime = 0; } catch (e) { /* not loaded yet */ }
+    play(v);
+    v.classList.add("on");
+    // the one it covers goes once the fade is over
+    cleanup = setTimeout(function () {
+      vids.forEach(function (o, j) { if (j !== i) { o.classList.remove("on"); o.pause(); } });
+    }, quick ? 260 : 720);
+    run();
+  }
+
+  if (motion) {
+    vids = tabs.map(function (b, k) {
+      var v = document.createElement("video");
+      v.muted = true; v.defaultMuted = true; v.playsInline = true; v.preload = "none";
+      v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); v.setAttribute("aria-hidden", "true");
+      v.setAttribute("data-src", "video/real/" + b.getAttribute("data-clip") + ext);
+      v.addEventListener("ended", function () { if (k === i) { bar(k).style.setProperty("--p", 1); show((i + 1) % tabs.length, false); } });
+      v.addEventListener("playing", run);
+      screen.appendChild(v);
+      return v;
+    });
+  }
+  function loadAll() {
+    vids.forEach(function (v, k) {
+      v.preload = "auto";
+      v.src = v.getAttribute("data-src");
+      if (k !== i) v.load();
+    });
+  }
+
+  tabs.forEach(function (b, k) {
+    b.addEventListener("click", function () {
+      if (motion && !seen) { seen = true; loadAll(); }
+      else if (k === i) return; // already showing
+      show(k, true);
+    });
+    b.addEventListener("keydown", function (e) {
+      var n = tabs.length;
+      var to = e.key === "ArrowRight" ? (k + 1) % n : e.key === "ArrowLeft" ? (k - 1 + n) % n
+        : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+      if (to < 0) return;
+      e.preventDefault();
+      tabs[to].focus(); tabs[to].click();
+    });
+  });
+
+  if (motion) {
+    new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (e.isIntersecting) {
+          if (!seen) { seen = true; loadAll(); show(i, false); }
+          else play(vids[i]);
+        } else if (seen) vids[i].pause();
+      });
+    }, { rootMargin: "200px 0px", threshold: 0.25 }).observe(screen);
+  }
+})();

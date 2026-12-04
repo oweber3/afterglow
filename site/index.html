@@ -15,11 +15,11 @@
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://oweber3.github.io/afterglow/img/share.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=8">
   <!-- Every load starts at the top, so the opening plays. A link to a section (#faq) is honoured,
        but a reload always goes back to the top, even when the address still ends in #section. -->
   <script>try { history.scrollRestoration = "manual"; var n = performance.getEntriesByType("navigation")[0]; if (n && n.type === "reload" && location.hash) history.replaceState(null, "", location.pathname + location.search); } catch (e) {}</script>
-  <script src="site.js?v=5" defer></script>
+  <script src="site.js?v=7" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -112,6 +112,48 @@
         </div>
         <p class="what" id="view-what" aria-live="off">One word at a time, big, with the line stacking up above it.</p>
         <p class="note">Real screenshots, using the app's made-up test songs.</p>
+      </div>
+    </section>
+
+    <!-- With your music: screen recordings of the app with real songs playing (album covers, live where Apple Music
+         has them; no sound). A deliberate exception to the made-up-songs rule, approved by the owner (see CLAUDE.md).
+         One clip at a time crossfades into the next; the tabs under it show progress and switch clips. -->
+    <section class="band dark reel" id="real" aria-labelledby="real-title">
+      <div class="wrap">
+        <h2 id="real-title">With your music.</h2>
+        <p class="sub">Your albums set the colours, and live covers move when Apple Music has them.</p>
+      </div>
+      <div class="reel-wrap" style="--glow: #c08a55">
+        <div class="reel-screen" id="reel-screen" role="tabpanel" aria-labelledby="reel-tab-0">
+          <img class="reel-poster" src="video/real/drake-fullscreen-cover.webp" width="800" height="450" loading="lazy" decoding="async"
+               alt="Album view filling the screen with Drake’s Take Care cover, moving, with the song title over it.">
+        </div>
+        <div class="reel-tabs" role="tablist" aria-label="Songs">
+          <button type="button" class="reel-tab" role="tab" id="reel-tab-0" aria-selected="true" tabindex="0" aria-controls="reel-screen"
+                  data-clip="drake-fullscreen-cover" data-color="#c08a55" data-alt="Album view filling the screen with Drake’s Take Care cover, moving, with the song title over it.">
+            <img src="video/real/drake-fullscreen-cover.webp" width="800" height="450" alt="" loading="lazy" decoding="async">
+            <span class="reel-label"><strong>Album</strong> Drake</span>
+            <i class="reel-bar" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="reel-tab" role="tab" id="reel-tab-1" aria-selected="false" tabindex="-1" aria-controls="reel-screen"
+                  data-clip="homecoming-bubbles" data-color="#b05cff" data-alt="Bubbles view over Kanye West’s Graduation cover art: lyric chat bubbles and a map card for Chicago.">
+            <img src="video/real/homecoming-bubbles.webp" width="800" height="450" alt="" loading="lazy" decoding="async">
+            <span class="reel-label"><strong>Bubbles</strong> Kanye West</span>
+            <i class="reel-bar" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="reel-tab" role="tab" id="reel-tab-2" aria-selected="false" tabindex="-1" aria-controls="reel-screen"
+                  data-clip="trance-glass" data-color="#d9b37a" data-alt="Glass view: a tilted glass card with the lyrics, the word being sung on a bright tile.">
+            <img src="video/real/trance-glass.webp" width="800" height="450" alt="" loading="lazy" decoding="async">
+            <span class="reel-label"><strong>Glass</strong> Metro Boomin</span>
+            <i class="reel-bar" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="reel-tab" role="tab" id="reel-tab-3" aria-selected="false" tabindex="-1" aria-controls="reel-screen"
+                  data-clip="astroworld-kinetic" data-color="#4f8fd6" data-alt="Kinetic view: one big word at a time over the colours of the ASTROWORLD cover.">
+            <img src="video/real/astroworld-kinetic.webp" width="800" height="450" alt="" loading="lazy" decoding="async">
+            <span class="reel-label"><strong>Kinetic</strong> Travis Scott</span>
+            <i class="reel-bar" aria-hidden="true"></i>
+          </button>
+        </div>
       </div>
     </section>
 
