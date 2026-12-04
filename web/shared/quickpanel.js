@@ -7,6 +7,8 @@ import {
   BACKGROUNDS, LYRICS_FONTS, LYRICS_ALIGNS, TEXT_SCALE_MIN, TEXT_SCALE_MAX,
   backgroundMode, textScale, fixedAccent, accentFor,
 } from "./prefs.js";
+// Which options each view has, in order: the same list the settings window shows.
+import VIEW_OPTIONS from "./data/viewoptions.json" with { type: "json" };
 
 const STYLE_ID = "afterglow-quickpanel-style";
 export const IDLE_CLOSE_MS = 4000;
@@ -27,6 +29,7 @@ export const OPTIONS = Object.freeze({
   motion_artwork: { key: "motion_artwork", label: "Motion artwork", kind: "toggle", default: false },
   bubbles_header: choice("bubbles_header", "Header", [["song", "Song"], ["clock", "Clock"], ["both", "Both"], ["none", "None"]], "song"),
   bubbles_place_card: { key: "bubbles_place_card", label: "Place card", kind: "toggle", default: true },
+  bubbles_map_moments: { key: "bubbles_map_moments", label: "Journey and mood maps", kind: "toggle", default: true },
   bubbles_clock_font: { ...choice("bubbles_clock_font", "Clock font", FONT_VALUES, "rounded"), display: "select" },
   bubbles_song_font: { ...choice("bubbles_song_font", "Song font", FONT_VALUES, "system"), display: "select" },
   lyrics_text_scale: { key: "lyrics_text_scale", label: "Text size", kind: "range", min: TEXT_SCALE_MIN, max: TEXT_SCALE_MAX, step: 0.05, default: 1 },
@@ -48,6 +51,18 @@ export function quickOptions(view, own = [], lyrics = []) {
   const shared = lyrics.filter((k) => k.startsWith("lyrics_") || k === "accent_color").map(pick).filter(Boolean);
   if (shared.length) groups.push({ title: "Lyrics on all screens", options: shared });
   return groups.filter((g) => g.options.length);
+}
+
+// A view's groups from the shared list (data/viewoptions.json): its own options, then the
+// lyric options it follows. An option with `needs` keeps it (the view greys it out).
+export { VIEW_OPTIONS };
+export function viewQuickOptions(view) {
+  const v = VIEW_OPTIONS.views[view];
+  if (!v) return [];
+  const groups = quickOptions(view, v.own.map((o) => o.key), v.lyrics);
+  const needs = Object.fromEntries(v.own.filter((o) => o.needs).map((o) => [o.key, o.needs]));
+  for (const g of groups) g.options = g.options.map((o) => (needs[o.key] ? { ...o, needs: needs[o.key] } : o));
+  return groups;
 }
 
 // The value the panel shows for an option: the setting when valid, else the default.

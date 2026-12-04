@@ -1,13 +1,13 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 // Constellation view: each word of the current line becomes a 4-point star.
-import { AfterglowClient } from "../../shared/client.js";
+import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { currentLine, currentWord, hasLyricText } from "../../shared/timing.js";
 import { spring, bloom } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
 import { loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
-import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
+import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor();
 
@@ -21,9 +21,9 @@ const reducedMotion = () =>
   !!(ag.settings && ag.settings.reduced_motion) || !!(mq && mq.matches) || params.get("motion") === "reduced";
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
-const ag = new AfterglowClient();
+const ag = createClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
-export const QUICK_SETTINGS = quickOptions("constellation", ["background"], ["lyrics_text_scale", "lyrics_font", "accent_color"]);
+export const QUICK_SETTINGS = viewQuickOptions("constellation"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Constellation", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
 
 let W = 1, H = 1, VMIN = 1, dpr = 1;
