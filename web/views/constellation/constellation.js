@@ -8,13 +8,17 @@ import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
 import { loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
+import { readOptions, themeColors, STAR_SIZE, LABEL_SIZE, LINK_ALPHA, SKY_COUNT, SKY_MAX, LINGER_MS, STAR_POINTS } from "./options.js";
+import { mountCard, cardReserve } from "./card.js";
 
 autoHideCursor();
 
 const FADE_MS = 400;        // an old line fading out (lyric time)
 const LINE_DRAW_MS = 200;   // a link drawing itself from the previous node
-const TAIL_MS = 2100;       // how long a line lingers after its last word, before fading
+const GHOST_A = 0.16;       // constellation_ghost: the previous line's stars and links, faint
 const params = new URLSearchParams(location.search);
+// Look options (options.js): read at start and on every settings message, applied live.
+let opt = readOptions(null, params);
 const STILL = params.get("still") === "1";
 const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 const reducedMotion = () =>
@@ -64,23 +68,33 @@ function rgba(hex, a) {
   const n = m ? parseInt(m[1], 16) : 0xffd9a0;
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
 }
+// a + (b - a) * t for two "#rrggbb" colours
+function mixHex(a, b, t) {
+  const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+  const ch = (s) => Math.round(((x >> s) & 255) + (((y >> s) & 255) - ((x >> s) & 255)) * t);
+  return "#" + ((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, "0");
+}
 const FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
 let fontStyle = "view";   // lyrics_font in use
 const font = (weight, px) => lyricsCanvasFont(fontStyle, weight, px, FONT);
 
 // ---------- background stars (normalized, seeded: stable) ----------
+// SKY_MAX are made; the sky option draws the first few (the same stars stay put).
 const bgStars = (() => {
   const r = rng(90210), out = [];
-  for (let i = 0; i < 170; i++) {
+  for (let i = 0; i < SKY_MAX; i++) {
     out.push({ x: r(), y: r(), s: 0.4 + r() * r() * 1.8, ph: r() * 6.283, sp: 0.3 + r() * 0.9, a: 0.15 + r() * 0.4 });
   }
   return out;
 })();
-// idleT: wall-clock ms (a fixed phase under ?still=1). No twinkle in reduced motion.
-function drawBackground(idleT, reduced) {
+// idleT: wall-clock ms (a fixed phase under ?still=1). No twinkle in reduced motion or
+// with the sky motion off.
+function drawBackground(idleT, still) {
   ctx.fillStyle = "#cfd8ff";
-  for (const s of bgStars) {
-    const tw = reduced ? 0.8 : 0.6 + 0.4 * Math.sin(idleT * 0.001 * s.sp + s.ph);
+  const n = SKY_COUNT[opt.sky] ?? 0;
+  for (let i = 0; i < n; i++) {
+    const s = bgStars[i];
+    const tw = still ? 0.8 : 0.6 + 0.4 * Math.sin(idleT * 0.001 * s.sp + s.ph);
     ctx.globalAlpha = s.a * tw;
     ctx.beginPath();
     ctx.arc(s.x * W, s.y * H, s.s * VMIN / 1000 * 1.4 + 0.3, 0, 6.2832);
@@ -90,9 +104,12 @@ function drawBackground(idleT, reduced) {
 }
 
 // ---------- layout: seeded random walk, crossing-averse ----------
-const baseR = () => VMIN * 0.04;
+const baseR = () => VMIN * 0.04 * (STAR_SIZE[opt.starsize] || 1);
 let ts = 1;   // lyrics_text_scale, read when the settings change
-const baseFont = () => VMIN * 0.052 * ts;
+const baseFont = () => VMIN * 0.052 * ts * (LABEL_SIZE[opt.labelsize] || 1);
+// Top edge of the sky the stars may use: below the song card (when it shows), at least 10%.
+let cardTop = 0;   // px the card keeps free, set by applyLook()
+const padTop = () => Math.min(H * 0.4, Math.max(H * 0.1, cardTop));
 
 // proper intersection of segments ab and cd (shared endpoints do not count)
 function segCross(a, b, c, d) {
@@ -150,12 +167,14 @@ function walkOnce(seedStr, words) {
     return { text: w.text, hw: Math.max(tw / 2, R * 1.3) };
   });
   const labelH = fs * 1.5;
-  const padX = W * 0.1, padY = H * 0.1;
+  // room under a star for the current word's label (its star is 1.75 R, the label 1.25 fs)
+  const below = R * 2.3 + VMIN * 0.01 + fs * 1.45;
+  const padX = W * 0.1, padY = H * 0.1, padT = padTop();
   const placed = [];
   let ang = r() * Math.PI * 2, px = 0, py = 0;
   const bounds = (it) => ({
     x0: padX + it.hw, x1: Math.max(padX + it.hw, W - padX - it.hw),
-    y0: padY + R * 1.4, y1: Math.max(padY + R * 1.4, H - padY - R * 1.4 - labelH),
+    y0: padT + R * 1.4, y1: Math.max(padT + R * 1.4, H - padY - below),
   });
   const overlaps = (x, y, it) => {
     const g = VMIN * 0.015;
@@ -220,7 +239,7 @@ function walkOnce(seedStr, words) {
     }
   };
   fit("x", W * 0.1 + maxHw, W * 0.9 - maxHw);
-  fit("y", H * 0.1 + R * 1.4, H * 0.9 - R * 1.4 - labelH);
+  fit("y", padT + R * 1.4, H * 0.9 - below);
   return { items, cost: layoutCost(items, R, labelH) };
 }
 
@@ -237,11 +256,14 @@ function layoutLine(seedStr, words) {
 }
 
 // ---------- drawing ----------
-function starPath(x, y, R, rot) {
-  const pinch = R * 0.16;
+// A star with `points` spikes (4 or 6), or a round dot (0).
+function starPath(x, y, R, rot, points) {
   ctx.beginPath();
-  for (let i = 0; i < 4; i++) {
-    const a0 = rot + i * Math.PI / 2, a1 = a0 + Math.PI / 4, a2 = a0 + Math.PI / 2;
+  if (!points) { ctx.arc(x, y, R * 0.42, 0, 6.2832); return; }
+  const pinch = R * (points === 6 ? 0.24 : 0.16);
+  const step = (Math.PI * 2) / points;
+  for (let i = 0; i < points; i++) {
+    const a0 = rot + i * step, a1 = a0 + step / 2, a2 = a0 + step;
     if (i === 0) ctx.moveTo(x + Math.cos(a0) * R, y + Math.sin(a0) * R);
     ctx.quadraticCurveTo(x + Math.cos(a1) * pinch, y + Math.sin(a1) * pinch,
       x + Math.cos(a2) * R, y + Math.sin(a2) * R);
@@ -249,87 +271,111 @@ function starPath(x, y, R, rot) {
   ctx.closePath();
 }
 
-// cur 0..1: how "current" the star is; scale: bloom multiplier; flash 0..1: glow flash in the track colour
-function drawStar(x, y, size, alpha, accent, cur, scale, flash, idleT, idx) {
-  const R = baseR() * (0.5 + size * 0.9) * (1 + 0.25 * cur) * scale;
-  const r = R * (1 + 0.06 * Math.sin(idleT * 0.003 + idx));
+// The star's radius (before the bloom), for its relative size 0..1 and how current it is.
+const starRadius = (size, cur) => baseR() * (0.5 + size * 0.9) * (1 + 0.25 * cur);
+
+// cur 0..1: how "current" the star is; scale: bloom multiplier; flash 0..1: glow flash in
+// the accent colour; pulse: the slow shimmer (off in reduced motion / sky motion off).
+function drawStar(x, y, size, alpha, col, cur, scale, flash, idleT, idx, pulse) {
+  const R = starRadius(size, cur) * scale;
+  const r = pulse ? R * (1 + 0.06 * Math.sin(idleT * 0.003 + idx)) : R;
   if (r <= 0.01) return;
   ctx.save();
   ctx.globalAlpha = alpha;
-  const g = ctx.createRadialGradient(x, y, 0, x, y, r * 3);
-  g.addColorStop(0, rgba(accent, 0.28 + 0.27 * cur));
-  g.addColorStop(1, rgba(accent, 0));
+  // halo: cool and small for earlier stars, the accent for the current one
+  const hr = r * (2.4 + 0.8 * cur);
+  const hc = cur <= 0 ? col.halo : cur >= 1 ? col.accent : mixHex(col.halo, col.accent, cur);
+  const g = ctx.createRadialGradient(x, y, 0, x, y, hr);
+  g.addColorStop(0, rgba(hc, 0.2 + 0.32 * cur));
+  g.addColorStop(1, rgba(hc, 0));
   ctx.fillStyle = g;
-  ctx.fillRect(x - r * 3, y - r * 3, r * 6, r * 6);
+  ctx.fillRect(x - hr, y - hr, hr * 2, hr * 2);
   if (flash > 0.004) {
     const fr = baseR() * 4.2;
     const fg = ctx.createRadialGradient(x, y, 0, x, y, fr);
-    fg.addColorStop(0, rgba(accent, 0.85 * flash));
-    fg.addColorStop(0.4, rgba(accent, 0.3 * flash));
-    fg.addColorStop(1, rgba(accent, 0));
+    fg.addColorStop(0, rgba(col.accent, 0.85 * flash));
+    fg.addColorStop(0.4, rgba(col.accent, 0.3 * flash));
+    fg.addColorStop(1, rgba(col.accent, 0));
     ctx.fillStyle = fg;
     ctx.fillRect(x - fr, y - fr, fr * 2, fr * 2);
   }
-  starPath(x, y, r, -Math.PI / 2);
-  ctx.fillStyle = cur > 0.5 ? "#ffffff" : "#e7ecff";
+  const points = STAR_POINTS[opt.stars] ?? 4;
+  starPath(x, y, r, -Math.PI / 2, points);
+  ctx.fillStyle = cur > 0.5 ? "#ffffff" : "#f0f3ff";
   ctx.fill();
   if (cur > 0.5) {
-    ctx.beginPath(); ctx.arc(x, y, r * 0.2, 0, 6.2832);
-    ctx.fillStyle = accent; ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, r * (points ? 0.2 : 0.22), 0, 6.2832);
+    ctx.fillStyle = col.core; ctx.fill();
   }
   ctx.restore();
 }
 
 // A pure function of lyric time: age = pos - start_ms of word `wordIndex`.
 // Earlier words step down on a spring; the newest node blooms, its link draws
-// itself; its label fades in with the star (about 60 ms).
-function drawConstellation(items, wordIndex, age, accent, alphaMul, idleT, reduced) {
+// itself; its label fades in with the star (about 60 ms). alphaMul: the stars and links;
+// labelMul (0..1, on top of alphaMul): the words (a ghost line keeps its stars, not its words).
+function drawConstellation(items, wordIndex, age, col, alphaMul, labelMul, idleT, reduced, pulse) {
   const n = Math.min(wordIndex, items.length - 1);
   if (n < 0) return;
   const fadeT = clamp01(age / 120);
   const trans = reduced ? 1 : spring(age);
   const dist = (i) => (i === n ? 0 : (n - i) - 1 + trans);
-  const sizeOf = (d) => Math.max(0.3, 1 - 0.28 * d);
-  const alphaOf = (d) => Math.max(0.4, 1 - 0.25 * d);
+  const sizeOf = (d) => Math.max(0.42, 1 - 0.22 * d);
+  const alphaOf = (d) => Math.max(0.55, 1 - 0.2 * d);
   const drawP = reduced ? 1 : easeOut(clamp01(age / LINE_DRAW_MS));
   const labelT = reduced ? fadeT : clamp01(age / 60); // the label arrives with the star, not after the link has drawn
 
-  ctx.lineWidth = Math.max(1, VMIN * 0.0014);
-  for (let i = 1; i <= n; i++) {
-    const a = items[i - 1], b = items[i];
-    let al = Math.min(alphaOf(dist(i - 1)), alphaOf(dist(i))) * 0.55 * alphaMul;
-    let bx = b.x, by = b.y;
-    if (i === n) {
-      bx = a.x + (b.x - a.x) * drawP; by = a.y + (b.y - a.y) * drawP;
-      if (reduced) al *= fadeT;
+  if (opt.links !== "none") {
+    const lw = Math.max(1, VMIN * 0.0016);
+    const gap = baseR() * 0.75;   // links stop short of the stars, as on a star chart
+    const bright = LINK_ALPHA[opt.linkglow] || 1;
+    ctx.save();
+    ctx.lineCap = "round";
+    if (opt.links === "dashed") ctx.setLineDash([VMIN * 0.009, VMIN * 0.011]);
+    for (let i = 1; i <= n; i++) {
+      const a = items[i - 1], b = items[i];
+      let al = Math.min(alphaOf(dist(i - 1)), alphaOf(dist(i))) * 0.62 * bright * alphaMul;
+      if (i === n && reduced) al *= fadeT;
+      const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+      if (len < gap * 2.5 || al <= 0.003) continue;
+      const ux = dx / len, uy = dy / len;
+      const ax = a.x + ux * gap, ay = a.y + uy * gap;
+      let bx = b.x - ux * gap, by = b.y - uy * gap;
+      if (i === n) { bx = ax + (bx - ax) * drawP; by = ay + (by - ay) * drawP; }
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+      ctx.strokeStyle = rgba(col.link, Math.min(1, al * 0.22));   // soft halo (a wide faint stroke, no blur)
+      ctx.lineWidth = lw * 4;
+      ctx.stroke();
+      ctx.strokeStyle = rgba(col.link, Math.min(1, al));
+      ctx.lineWidth = lw;
+      ctx.stroke();
     }
-    ctx.strokeStyle = rgba("#aab8ff", al);
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(bx, by); ctx.stroke();
+    ctx.restore();
   }
   for (let i = 0; i <= n; i++) {
     const it = items[i], d = dist(i), isNew = i === n;
     const cur = isNew ? 1 : i === n - 1 && !reduced ? clamp01(1 - trans) : 0;
     const size = sizeOf(d);
-    let al = alphaOf(d), scale = 1, flash = 0, labelA = 1;
+    let al = alphaOf(d), scale = 1, flash = 0, labelA = labelMul;
     if (isNew) {
-      labelA = labelT;
+      labelA *= labelT;
       if (reduced) al *= fadeT;
       else { scale = bloom(age); al *= clamp01(age / 60); flash = Math.pow(1 - clamp01(age / 450), 2); }
     }
     al *= alphaMul;
     if (al <= 0.003) continue;
-    drawStar(it.x, it.y, size, al, accent, cur, scale, flash, idleT, i);
+    drawStar(it.x, it.y, size, al, col, cur, scale, flash * labelMul, idleT, i, pulse);
     if (labelA <= 0.003) continue;
-    const mid = 0.5 + 0.5 * size;
+    const mid = 0.55 + 0.45 * size;
     const fs = baseFont() * (cur * 1.25 + (1 - cur) * mid);
-    const starR = baseR() * (0.5 + size * 0.9) * (1 + 0.25 * cur);
+    const starR = starRadius(size, cur);
     ctx.save();
-    ctx.globalAlpha = al * (cur > 0.5 ? 1 : 0.9) * labelA;
-    ctx.font = font(cur > 0.5 ? 700 : 500, fs);
+    ctx.globalAlpha = al * (cur > 0.5 ? 1 : 0.92) * labelA;
+    ctx.font = font(cur > 0.5 ? 700 : 600, fs);
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    ctx.fillStyle = cur > 0.5 ? "#ffffff" : "#d5dcff";
-    if (cur > 0.5) { ctx.shadowColor = rgba(accent, 0.8); ctx.shadowBlur = fs * 0.5; }
-    ctx.fillText(it.text, it.x, it.y + starR * 1.25 + VMIN * 0.006);
+    ctx.fillStyle = cur > 0.5 ? "#ffffff" : col.label;
+    if (cur > 0.5) { ctx.shadowColor = rgba(col.accent, 0.8); ctx.shadowBlur = fs * 0.5; }
+    ctx.fillText(it.text, it.x, it.y + starR * 1.3 + VMIN * 0.01);
     ctx.restore();
   }
 }
@@ -382,9 +428,29 @@ function layoutFor(lineKey, words) {
   return items;
 }
 
+// ---------- look options and the song card ----------
+const card = mountCard(document);
+let colors = themeColors(opt.colors, null);
+let layoutSig = "";
+// Re-read the options (settings, then URL overrides) and apply them: the card, the colours,
+// and a fresh layout when anything that shapes the star walk changed.
+function applyLook() {
+  opt = readOptions(ag.settings, params);
+  colors = themeColors(opt.colors, accentFor(ag.track, ag.settings).color);
+  cardTop = ag.track ? cardReserve(opt.card, VMIN / 100) : 0;
+  const sig = [opt.starsize, opt.labelsize, cardTop].join("|");
+  if (sig !== layoutSig) { layoutSig = sig; layouts.clear(); }
+  card.update(ag.track, { mode: opt.card, position: opt.cardpos, accent: colors.accent, reduced: reducedMotion() });
+}
+ag.on("settings", applyLook);
+ag.on("track", applyLook);
+window.addEventListener("resize", applyLook);
+if (mq && mq.addEventListener) mq.addEventListener("change", applyLook);
+applyLook();
+
 // Camera drift: a few percent of the screen over tens of seconds (wall clock, idle).
-function camera(idleT, reduced) {
-  if (reduced || STILL) return { dx: 0, dy: 0, z: 1 };
+function camera(idleT, still) {
+  if (still) return { dx: 0, dy: 0, z: 1 };
   const T = Math.PI * 2;
   return {
     dx: Math.sin(idleT * T / 47000) * W * 0.018,
@@ -400,47 +466,54 @@ function frame(now) {
   gate.setFps(quietCap(!!(ag.playback && ag.playback.playing)));
   if (!gate(now)) return;
   const reduced = reducedMotion();
+  const still = reduced || !opt.drift;   // no drift, twinkle or shimmer
   const idleT = STILL ? 20000 : now;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
 
-  const cam = camera(idleT, reduced);
+  const cam = camera(idleT, still || STILL);
   ctx.save();
   ctx.translate(W / 2 + cam.dx * 0.4, H / 2 + cam.dy * 0.4); // background drifts less: parallax
   ctx.scale(1 + (cam.z - 1) * 0.4, 1 + (cam.z - 1) * 0.4);
   ctx.translate(-W / 2, -H / 2);
-  drawBackground(idleT, reduced);
+  drawBackground(idleT, still);
   ctx.restore();
 
   const track = ag.track, lyr = ag.lyrics;
-  const accent = accentFor(track, ag.settings).color || "#ffd9a0";
+  // the song card shows the title: then the message is only the status
+  const titled = (sub) => (opt.card !== "off" ? [sub, null] : [track.title, sub]);
   let message = null;
 
   if (!track) message = ["Nothing playing", null];
-  else if (!lyr || lyr.track_id !== track.id || lyr.status === "loading") message = [track.title, "Loading lyrics"];
-  else if (lyr.status === "instrumental") message = [track.title, "Instrumental"];
-  else if (lyr.status === "not_found") message = [track.title, "No lyrics found"];
-  else if (lyr.status === "plain") message = [track.title, "Lyrics aren't synced for this song"];
-  else if (lyr.status === "synced" && !hasLyricText(ag.syncedLines)) message = [track.title, "No lyrics found"];
+  else if (!lyr || lyr.track_id !== track.id || lyr.status === "loading") message = titled("Loading lyrics");
+  else if (lyr.status === "instrumental") message = titled("Instrumental");
+  else if (lyr.status === "not_found") message = titled("No lyrics found");
+  else if (lyr.status === "plain") message = titled("Lyrics aren't synced for this song");
+  else if (lyr.status === "synced" && !hasLyricText(ag.syncedLines)) message = titled("No lyrics found");
   else if (lyr.status === "synced") {
     // Everything below is a pure function of the lyric position (seek-safe).
     const pos = ag.livePositionMs();
     const lines = ag.syncedLines;
     const ci = currentLine(lines, pos).index;
+    const tail = LINGER_MS[opt.linger] ?? LINGER_MS.normal;
     ctx.save();
     ctx.translate(W / 2 + cam.dx, H / 2 + cam.dy);
     ctx.scale(cam.z, cam.z);
     ctx.translate(-W / 2, -H / 2);
-    for (let li = Math.max(0, ci - 1); li <= ci && li >= 0; li++) { // previous line (fading out) first, then current
-      const line = lines[li], next = lines[li + 1];
-      const fadeStart = Math.min(line.end_ms + TAIL_MS, next ? next.start_ms : Infinity);
+    // older lines first (fading out, or faint ghosts), then the current one
+    for (let li = Math.max(0, ci - (opt.ghost ? 2 : 1)); li <= ci && li >= 0; li++) {
+      const line = lines[li], next = lines[li + 1], after = lines[li + 2];
+      const fadeStart = Math.min(line.end_ms + tail, next ? next.start_ms : Infinity);
       const lineAlpha = 1 - clamp01((pos - fadeStart) / FADE_MS);
-      if (lineAlpha <= 0.003) continue;
+      // constellation_ghost: a finished line stays faint until the line after the next begins
+      const ghostA = opt.ghost ? GHOST_A * (after ? 1 - clamp01((pos - after.start_ms) / FADE_MS) : 1) : 0;
+      const starA = Math.max(lineAlpha, ghostA);
+      if (starA <= 0.003) continue;
       const cw = currentWord(line, pos);
       if (cw.index < 0) continue;
       const lineKey = `${track.id}|${line.start_ms}|${line.text}`;
       const items = layoutFor(lineKey, cw.words);
-      drawConstellation(items, cw.index, pos - cw.word.start_ms, accent, lineAlpha, idleT, reduced);
+      drawConstellation(items, cw.index, pos - cw.word.start_ms, colors, starA, lineAlpha / starA, idleT, reduced, !still && !STILL);
     }
     ctx.restore();
   }
