@@ -489,6 +489,16 @@ class Config:
 
         self.update(change)
 
+    def save_govee_devices(self, devices: list[dict[str, str]]) -> None:
+        """Only the backend's Govee scan sets the remembered Govee lights."""
+        def change(data: dict[str, Any]) -> None:
+            if devices:
+                data["govee"] = {"devices": devices}
+            else:
+                data.pop("govee", None)
+
+        self.update(change)
+
     def apply_settings(self, changes: dict[str, Any]) -> list[str]:
         """Apply a client's set_settings: any subset of SETTABLE_KEYS plus
         `monitors: {id: {"view", "enabled"}}`, each validated on its own.

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   normalizeLights, lightsScreen, lightsErrorText, ERROR_TEXT, bridgeStatus, cancelStillApplies, buttonSecondsLeft, countdownText,
   groupTargets, targetDetail, toggleTarget, selectedCount, targetsHint, parseBridgeAddress, lightsActions, LIGHTS_DEFAULTS, BUTTON_SECONDS,
+  normalizeGovee, goveeErrorText, GOVEE_ERROR_TEXT, GOVEE_LAN_HINT, goveeDetail, showSyncOptions,
 } from "../settings/renderer/lights.mjs";
 import { sanitizePatch, flattenState, PendingEdits, DEFAULTS, SETTING_KEYS } from "../settings/renderer/model.mjs";
 
@@ -203,4 +204,38 @@ test("a list setting is confirmed by the backend's echo (pending edits compare l
   assert.deepEqual(p.reconcile(echo(["a", "b"]), 200), { confirmed: ["lights_targets"], failed: [] });
   p.add({ lights_targets: ["a"] }, 0);
   assert.deepEqual(p.reconcile(echo(["x"]), 3000), { confirmed: [], failed: ["lights_targets"] });
+});
+
+// -- Govee ---------------------------------------------------------------------------
+const lamp = { id: "govee:1F:80:C5:32:32:36:72:4E", name: "Govee Floor Lamp", sku: "H6076", ip: "192.168.1.23", online: true };
+
+test("govee: the added part of the message, made safe; an older backend sends none", () => {
+  const n = normalizeLights(msg({ govee: { state: "searching", error: null, devices: [lamp] } }));
+  assert.deepEqual(n.govee, { state: "searching", error: null, devices: [lamp] });
+  assert.deepEqual(normalizeLights(msg()).govee, { state: "idle", error: null, devices: [] });
+  const odd = normalizeGovee({ state: "weird", error: "", devices: [null, { id: "light:x" }, { id: "govee:zz" }, { ...lamp, name: "", online: "yes" }] });
+  assert.deepEqual(odd, { state: "idle", error: null, devices: [{ ...lamp, name: "Govee light", online: null }] });
+});
+
+test("govee: the LAN Control hint and the errors", () => {
+  assert.match(GOVEE_LAN_HINT, /LAN Control/);
+  assert.match(GOVEE_LAN_HINT, /Govee Home app/);
+  assert.match(goveeErrorText("not_found"), /LAN Control/);
+  assert.match(goveeErrorText("port_busy"), /Another app/);
+  assert.equal(goveeErrorText("something_new"), GOVEE_ERROR_TEXT.failed);
+  assert.equal(goveeErrorText(null), "");
+});
+
+test("govee: the line under a light, and when the Sync options show", () => {
+  assert.equal(goveeDetail(lamp), "H6076 · 192.168.1.23");
+  assert.match(goveeDetail({ ...lamp, online: false }), /Not answering/);
+  const withLamp = normalizeLights(msg({ govee: { devices: [lamp] } }));
+  const without = normalizeLights(msg());
+  assert.equal(showSyncOptions("setup", withLamp), true, "Govee only: no Hue Bridge needed");
+  assert.equal(showSyncOptions("setup", without), false);
+  assert.equal(showSyncOptions("paired", without), true);
+  assert.equal(showSyncOptions("pairing", withLamp), false);
+  assert.deepEqual(lightsActions.goveeScan(), { action: "govee_scan" });
+  // Following a Govee light is a target like any other.
+  assert.deepEqual(toggleTarget(["room:abc"], lamp.id, true), ["room:abc", lamp.id]);
 });
