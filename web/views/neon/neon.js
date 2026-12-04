@@ -7,8 +7,8 @@ import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { cardFontSize, splitLongWord, MIN_SCALE } from "./cardfit.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
-import { OPTIONS, panelGroups, tubeColours, strikeLevel, buzzLevel } from "./options.js";
-import { createOptionStore } from "./optionstore.js";
+import { OPTIONS, tubeColours, strikeLevel, buzzLevel } from "./options.js";
+import { createOptionStore } from "../../shared/optionstore.js";
 import { mountSongCard, cardShown } from "./songcard.js";
 
 autoHideCursor();
@@ -20,8 +20,8 @@ let storage = null;
 try { storage = window.localStorage; } catch { /* unavailable */ }
 const opts = createOptionStore(ag, OPTIONS, { view: "neon", params, storage });
 // ---- the Settings button on the player bar: a small panel with this view's look ----
-// The shared options (web/shared/data/viewoptions.json), with this view's own added.
-export const QUICK_SETTINGS = panelGroups(viewQuickOptions("neon"));
+// The view's options and the lyric options it follows: web/shared/data/viewoptions.json.
+export const QUICK_SETTINGS = viewQuickOptions("neon");
 const bar = mountControlBar(ag);
 {
   const ag = opts.panelClient;   // the client as the panel sees it: with this view's own options too

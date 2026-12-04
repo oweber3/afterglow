@@ -1,11 +1,11 @@
 // Run: node --test tests/test_view_optionstore.mjs
-// The option store shared (as copies) by the Kinetic, Neon and Ribbon views: where each option's
+// The option store shared by the Kinetic, Neon and Ribbon views (web/shared/optionstore.js): where each option's
 // value comes from, and the local bridge until the backend knows the keys.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { AfterglowClient } from "../web/shared/client.js";
-import { validValue, resolveOptions, splitPatch, createOptionStore } from "../web/views/kinetic/optionstore.js";
+import { validValue, resolveOptions, splitPatch, createOptionStore } from "../web/shared/optionstore.js";
 
 const SPECS = [
   { key: "demo_card", label: "Card", kind: "choice", values: [{ value: "always" }, { value: "start" }, { value: "off" }], default: "always" },
@@ -29,12 +29,11 @@ function client() {
 }
 const settingsMsg = (fields) => ({ v: 1, type: "settings", lyrics_offset_ms: 0, ...fields });
 
-test("the copies in kinetic, neon and ribbon are the same file", () => {
-  const read = (v) => readFileSync(new URL(`../web/views/${v}/optionstore.js`, import.meta.url), "utf8");
-  const base = read("kinetic");
-  for (const v of ["neon", "ribbon"]) {
-    if (!existsSync(new URL(`../web/views/${v}/optionstore.js`, import.meta.url))) continue;
-    assert.equal(read(v), base, `${v}/optionstore.js differs from kinetic's`);
+test("one shared module: no view keeps a copy of its own", () => {
+  for (const v of ["kinetic", "neon", "ribbon"]) {
+    assert.equal(existsSync(new URL(`../web/views/${v}/optionstore.js`, import.meta.url)), false, `${v}/optionstore.js`);
+    const src = readFileSync(new URL(`../web/views/${v}/${v}.js`, import.meta.url), "utf8");
+    assert.match(src, /from "\.\.\/\.\.\/shared\/optionstore\.js"/, v);
   }
 });
 

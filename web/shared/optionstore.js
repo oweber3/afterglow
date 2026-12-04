@@ -1,12 +1,11 @@
-// This view's own options (the list is in options.js) and where their values come from.
-// The same file sits in kinetic/, neon/ and ribbon/ (tests/test_view_optionstore.mjs checks
-// the copies match).
+// A view's own options (the list is in the view's options.js) and where their values come from.
+// Used by the Kinetic, Neon and Ribbon views.
 //
 // A value comes from, in order: a URL parameter named like the setting (?kinetic_card=off, for
 // testing), the backend's `settings` message once the backend knows the key, a choice saved in
 // this browser (localStorage) while it does not, then the option's default.
-// The local store is a bridge: the backend ignores set_settings keys it does not know, so until
-// the keys are added there (afterglow/config.py) a change made in the quick panel is kept here.
+// The local store is a bridge for a backend older than the view (it ignores set_settings keys it
+// does not know, see afterglow/viewoptions.py): a change made in the quick panel is kept here.
 // As soon as a `settings` message carries a key, the backend owns it and the local copy goes.
 //
 // Option spec: { key, label, kind: "choice" | "toggle", values: [{value, label}], default }.

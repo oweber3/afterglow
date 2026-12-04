@@ -12,10 +12,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .viewoptions import VIEW_OPTION_DEFAULTS
+
 PROTOCOL_VERSION = 1
 
 LyricsStatus = Literal["loading", "synced", "plain", "instrumental", "not_found"]
-VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "album_art", "off")
+VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "album_art", "off")
 # Client -> server "control" actions; also the keys of playback.controls.
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_MODES = ("none", "track", "list")
@@ -159,9 +161,15 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  lyrics_font: str = "view", lyrics_align: str = "view",
                  lens_background: str = "black",
                  bubbles_map_moments: bool = True,
-                 song_offsets_ms: dict[str, int] | None = None) -> dict[str, Any]:
+                 song_offsets_ms: dict[str, int] | None = None,
+                 **view_options: Any) -> dict[str, Any]:
     """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
-    that); the order here is the order on the wire."""
+    that); the order here is the order on the wire. view_options: each view's own look
+    options (afterglow/viewoptions.py), sent after the others in the list's order; one not
+    passed is sent with its default."""
+    unknown = set(view_options) - set(VIEW_OPTION_DEFAULTS)
+    if unknown:
+        raise TypeError(f"settings_msg: unknown fields {sorted(unknown)}")
     return _msg(
         "settings",
         lyrics_offset_ms=int(lyrics_offset_ms),
@@ -190,6 +198,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         lyrics_align=lyrics_align,
         lens_background=lens_background,
         bubbles_map_moments=bool(bubbles_map_moments),
+        **{key: view_options.get(key, default) for key, default in VIEW_OPTION_DEFAULTS.items()},
     )
 
 
