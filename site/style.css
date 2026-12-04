@@ -74,16 +74,8 @@ h4 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
 }
 @keyframes bloom { from { opacity: 0; transform: scale(.4); } }
 .opening-mark { --s: 240px; position: relative; width: var(--s); height: var(--s); margin: 0 auto; }
-.opening-mark img { position: relative; display: block; width: var(--s); height: var(--s); border-radius: 22.5%; animation: mark-in 1.4s cubic-bezier(.2, .7, .2, 1) 200ms both; }
-@keyframes mark-in { from { opacity: 0; transform: scale(.82); filter: blur(10px); } }
-/* A halo in the Eclipse's colours (violet, pink, amber, brightest bottom-right) that swells in */
-.opening-mark::before {
-  content: ""; position: absolute; inset: -18%; border-radius: 50%; pointer-events: none;
-  background: conic-gradient(from 0deg, #8a4fff 0deg, #ff5c8a 75deg, #ff9f1c 135deg, #ff5c8a 195deg, #8a4fff 270deg, #8a4fff 360deg);
-  -webkit-mask: radial-gradient(closest-side, transparent 62%, #000 74%, transparent 100%); mask: radial-gradient(closest-side, transparent 62%, #000 74%, transparent 100%);
-  filter: blur(26px); opacity: .85; animation: halo 2.2s ease-out 300ms both;
-}
-@keyframes halo { from { opacity: 0; transform: rotate(-60deg) scale(.7); } }
+.opening-mark img { position: relative; display: block; width: var(--s); height: var(--s); border-radius: 22.5%; box-shadow: 0 0 90px -8px rgba(255, 92, 138, .55), 0 0 160px -20px rgba(138, 79, 255, .5); animation: mark-in 1.2s ease-out 200ms both; }
+@keyframes mark-in { from { opacity: 0; transform: scale(.9); } }
 .opening-word {
   position: relative; margin: 44px 0 0; font-size: 30px; font-weight: 600; letter-spacing: .42em; text-indent: .42em; color: #fff;
   text-shadow: 0 0 32px rgba(255, 130, 110, .45);
@@ -288,6 +280,6 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .monitor::before, .glow-demo::before { animation: none; }
-  .opening .bloom, .opening-word, .opening-mark img, .opening-mark::before { animation: none; }
+  .opening .bloom, .opening-word, .opening-mark img { animation: none; }
   * { transition: none !important; }
 }
