@@ -231,3 +231,18 @@ test('settings page: the previews may load from the backend on this computer onl
   assert.match(js, /setAttribute\("sandbox", "allow-scripts allow-same-origin"\)/, 'previews cannot open windows or navigate the page');
   assert.match(js, /e\.origin !== server\.previewOrigin/, 'messages from previews are checked');
 });
+
+// One top bar: the window has no native title bar; the page's header is it (drag region, room for the
+// system buttons), with the real logo instead of the old CSS ball.
+test('settings window draws its own title bar with the logo', () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'settings', f), 'utf8');
+  const js = read('index.js');
+  assert.match(js, /titleBarStyle: 'hidden'/);
+  assert.match(js, /titleBarOverlay/);
+  const css = read('renderer/settings.css');
+  assert.match(css, /\.titlebar \{[^}]*app-region: drag/s);
+  assert.match(css, /@media \(max-width: 900px\) \{\s*\.titlebar \{ padding: 0 146px/);
+  const html = read('renderer/index.html');
+  assert.match(html, /id="logo"/);
+  assert.doesNotMatch(html, /class="sun"/);
+});

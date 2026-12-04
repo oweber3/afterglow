@@ -15,6 +15,17 @@ const {
 } = require('../lib/settingsbridge');
 const { updateText } = require('../lib/updates');
 
+// The real Afterglow logo (lib/logo.js, as in the tray) as a PNG data URL, for the page's title bar.
+let logoCache = null;
+function logoUrl() {
+  if (!logoCache) {
+    const { nativeImage } = require('electron');
+    const { ringPixels } = require('../lib/trayicon');
+    logoCache = nativeImage.createFromBitmap(ringPixels(64), { width: 64, height: 64 }).toDataURL();
+  }
+  return logoCache;
+}
+
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).href;
@@ -101,7 +112,7 @@ class SettingsWindow {
     on(CHANNELS.ready, (ev) => {
       if (!fromPage(ev)) return;
       this.pageReady = true;
-      this.send(snapshotMessage({
+      this.send({ ...snapshotMessage({
         ...this.last,
         monitors: this.monitorsForPage(),
         connected: this.feed.connected,
@@ -110,7 +121,7 @@ class SettingsWindow {
         appPrefs: this.prefs ? this.prefs.get() : null,
         updates: updatesMessage(this.updater, updateText),
         previewOrigin: this.httpOrigin,
-      }));
+      }), logo: logoUrl(), platform: process.platform });
     });
     ipcMain.handle(CHANNELS.appPrefs, async (ev, patch) => {
       if (!this.prefs) return null;
@@ -177,6 +188,11 @@ class SettingsWindow {
       title: 'Afterglow settings',
       backgroundColor: '#07090d', // settings.css --bg
       autoHideMenuBar: true,
+      // The page draws the title bar; the system's own buttons stay, on top of it (as in the home window).
+      titleBarStyle: 'hidden',
+      ...(process.platform === 'darwin'
+        ? { titleBarOverlay: true, trafficLightPosition: { x: 14, y: 19 } }
+        : { titleBarOverlay: { color: '#0a0b12', symbolColor: '#cfc8d2', height: 52 } }),
       ...(this.icon ? { icon: this.icon } : {}),
       webPreferences: {
         preload: PRELOAD,

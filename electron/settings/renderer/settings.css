@@ -49,11 +49,17 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 /* title bar */
 .titlebar {
   position: sticky; top: 0; z-index: 20; display: flex; justify-content: space-between; align-items: center; gap: 16px;
-  padding: 14px 28px; background: rgba(7, 9, 13, .72); backdrop-filter: blur(18px);
+  height: 52px; padding: 0 146px 0 28px; background: rgba(7, 9, 13, .72); backdrop-filter: blur(18px);
+  /* The window has no title bar of its own: this is it (drag it, double-click to maximise). Windows'
+     three 46 px buttons sit on the right (settings/index.js titleBarOverlay), the Mac's traffic
+     lights on the left. The pill stays clear of both. */
+  -webkit-app-region: drag; app-region: drag;
 }
+body.mac .titlebar { padding: 0 28px 0 84px; }
+.titlebar .right > *, .titlebar button { -webkit-app-region: no-drag; app-region: no-drag; }
 .brand { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; color: #fff; white-space: nowrap; }
 .brand span { color: var(--muted); font-weight: 400; letter-spacing: .12em; }
-.sun { width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle at 50% 70%, #fff, var(--tint) 45%, transparent 72%); box-shadow: 0 0 18px var(--tint); }
+.logo { flex: none; width: 22px; height: 22px; }
 .right { display: flex; gap: 12px; justify-content: flex-end; align-items: center; min-width: 0; }
 .pill {
   display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 520px; padding: 6px 12px; border-radius: 999px;
@@ -322,7 +328,8 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
   .pvscreen { max-height: 34vh; width: auto; }
 }
 @media (max-width: 900px) {
-  .titlebar { padding: 12px 18px; }
+  .titlebar { padding: 0 146px 0 18px; }
+  body.mac .titlebar { padding: 0 18px 0 84px; }
   .content { padding: 6px 20px 110px; }
   .hero { padding: 0 24px 4px; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto auto; grid-template-areas: "." "text" "actions"; gap: 10px; }
   .hero-screen.screen-frame { bottom: 150px; }

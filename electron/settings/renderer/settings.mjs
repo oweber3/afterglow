@@ -101,6 +101,12 @@ bridge.onMessage((msg) => {
         track: msg.track, connected: msg.connected, loginItem: msg.loginItem,
         appPrefs: msg.appPrefs || null, updates: msg.updates || null, previewOrigin: msg.previewOrigin || null,
       });
+      if (msg.platform === "darwin") document.body.classList.add("mac");
+      if (typeof msg.logo === "string" && msg.logo.startsWith("data:image/")) {
+        const logo = $("logo");
+        logo.src = msg.logo;
+        logo.hidden = false;
+      }
       break;
     case "settings": server.settings = msg; break;
     case "monitors": server.monitors = msg; break;
