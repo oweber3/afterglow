@@ -7,15 +7,26 @@ import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { cardFontSize, splitLongWord, MIN_SCALE } from "./cardfit.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
+import { OPTIONS, panelGroups, tubeColours, strikeLevel, buzzLevel } from "./options.js";
+import { createOptionStore } from "./optionstore.js";
+import { mountSongCard, cardShown } from "./songcard.js";
 
 autoHideCursor();
 
 const ag = createClient();
-// ---- the Settings button on the player bar: a small panel with this view's look ----
-export const QUICK_SETTINGS = viewQuickOptions("neon"); // web/shared/data/viewoptions.json
-mountQuickPanel(ag, { title: "Neon", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
-
 const params = new URLSearchParams(location.search);
+// ---- this view's own options (options.js): song card, tubes, wall ----
+let storage = null;
+try { storage = window.localStorage; } catch { /* unavailable */ }
+const opts = createOptionStore(ag, OPTIONS, { view: "neon", params, storage });
+// ---- the Settings button on the player bar: a small panel with this view's look ----
+// The shared options (web/shared/data/viewoptions.json), with this view's own added.
+export const QUICK_SETTINGS = panelGroups(viewQuickOptions("neon"));
+const bar = mountControlBar(ag);
+{
+  const ag = opts.panelClient;   // the client as the panel sees it: with this view's own options too
+  mountQuickPanel(ag, { title: "Neon", groups: QUICK_SETTINGS, bar });
+}
 const STILL = params.get("still") === "1";
 const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 if (STILL) document.documentElement.classList.add("still");
@@ -25,6 +36,7 @@ const reduced = () =>
 const stageEl = document.getElementById("stage");
 const washEl = document.getElementById("wash");
 const cardEl = document.getElementById("card");
+const songCard = mountSongCard(document.body);
 
 const IN_LEAD_MS = 120;     // new outline starts fading in this long before its line starts
 const IN_MS = 180;
@@ -36,19 +48,7 @@ const MAX_ROWS = 3;
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
-// Strike: a 2-step flicker over 120 ms, then steady. Fixed pattern, a pure function of e.
-const STRIKE = [
-  [25, 0.85],
-  [50, 0.12],
-  [80, 1],
-  [100, 0.45],
-  [120, 1],
-];
-function strike(e) {
-  if (e < 0) return 0;
-  for (const [t, v] of STRIKE) if (e < t) return v;
-  return 1;
-}
+// The strike as a word lights and the "lively" buzz are in options.js (strikeLevel, buzzLevel).
 
 // Switching off: one flicker, then decay. f = ms since the sign started going out.
 function offEnv(f) {
@@ -74,16 +74,17 @@ function applyColors(track) {
   const acc = accentFor(track, ag.settings);
   const color = acc.color || "#ffffff";
   const pal = (Array.isArray(acc.palette) && acc.palette.length) ? acc.palette : [color, color, color];
-  const key = color + "|" + pal.join(",");
+  const key = color + "|" + pal.join(",") + "|" + O.neon_colours;
   if (key === lastColorKey) return;
   lastColorKey = key;
   // Row colours: the main colour, the light palette entry, then the dark one lifted so it still glows.
   const c2 = pal[2] || pal[1] || color;
   const c3 = mixWhite(pal[1] || color, 0.3);
+  const [k1, k2, k3] = tubeColours(O.neon_colours, [color, c2, c3]);   // Tube colours option
   const root = document.documentElement.style;
-  root.setProperty("--c1", color);
-  root.setProperty("--c2", c2);
-  root.setProperty("--c3", c3);
+  root.setProperty("--c1", k1);
+  root.setProperty("--c2", k2);
+  root.setProperty("--c3", k3);
 }
 
 // ---------- word / line DOM ----------
@@ -106,6 +107,21 @@ function makeWord(text, cls) {
 }
 
 const lines = new Map(); // key -> line
+// Option values (opts.values) as they stand; see applyOptions.
+let O = opts.values;
+let reserve = 0;   // px kept free at the top for the song card
+function applyOptions(v) {
+  O = v;
+  const root = document.documentElement;
+  root.dataset.glow = v.neon_glow;
+  root.dataset.flicker = v.neon_flicker;
+  root.dataset.outline = v.neon_outline ? "on" : "off";
+  root.dataset.wall = v.neon_wall;
+  lastColorKey = "";
+  for (const l of lines.values()) l.layoutW = 0;   // the room left for the lyrics may have changed
+}
+opts.on(applyOptions);
+applyOptions(opts.values);
 let ts = 1;   // lyrics_text_scale, read when the settings change
 ag.on("settings", () => {
   const v = textScale(ag.settings);
@@ -116,7 +132,7 @@ ag.on("settings", () => {
 // lyrics_font: loaded first, then switched and every sign measured again at once (no jump).
 // lyrics_align: neon.css lines the rows up from <html data-lyrics-align>; "view" = centred.
 let fontWanted = "view";
-const relayout = () => { for (const l of lines.values()) l.layoutW = 0; cardW = 0; };
+const relayout = () => { for (const l of lines.values()) l.layoutW = 0; cardW = 0; songCard.refit(); };
 ag.on("settings", () => {
   document.documentElement.dataset.lyricsAlign = lyricsAlign(ag.settings);
   const f = lyricsFont(ag.settings);
@@ -130,20 +146,23 @@ ag.on("settings", () => {
 });
 if (document.fonts) document.fonts.addEventListener("loadingdone", relayout);
 
-function makeLine(key, wordTexts) {
+function makeLine(key, wordTexts, index) {
   const el = document.createElement("div");
   el.className = "sign";
   const words = wordTexts.map((t) => makeWord(t));
   stageEl.appendChild(el);
-  const ln = { key, el, words, op: "", fs: 0, layoutW: 0, layoutH: 0, used: true };
+  const ln = { key, el, words, index, op: "", fs: 0, layoutW: 0, layoutH: 0, reserve: 0, used: true };
   layoutLine(ln);
   return ln;
 }
 
 // Choose the largest type size that fits the line in at most MAX_ROWS centred rows, and rebuild the rows.
 function layoutLine(ln) {
-  const W = window.innerWidth, H = window.innerHeight;
-  const minDim = Math.min(W, H);
+  const W = window.innerWidth, H0 = window.innerHeight;
+  const H = H0 - reserve;   // the song card keeps the top free
+  const minDim = Math.min(W, H0);
+  ln.reserve = reserve;
+  ln.el.style.setProperty("--reserve", reserve.toFixed(1) + "px");
   // Measure every word at a 100 px reference size in one flat, hidden row.
   ln.el.textContent = "";
   const probe = document.createElement("div");
@@ -192,7 +211,7 @@ function layoutLine(ln) {
     ln.el.appendChild(rowEl);
   });
   ln.layoutW = W;
-  ln.layoutH = H;
+  ln.layoutH = H0;
 }
 
 function setOpacity(obj, key, v) {
@@ -206,7 +225,7 @@ function setOpacity(obj, key, v) {
 
 // Draw one line at pos. Returns the average lit level (0..1), weighted by its envelope, for the wall wash.
 function drawLine(ln, timings, pos, env, red) {
-  if (ln.layoutW !== window.innerWidth || ln.layoutH !== window.innerHeight) layoutLine(ln);
+  if (ln.layoutW !== window.innerWidth || ln.layoutH !== window.innerHeight || ln.reserve !== reserve) layoutLine(ln);
   if (setOpacity(ln, "op", env)) ln.el.style.opacity = ln.op;
   let sum = 0;
   for (let i = 0; i < timings.length; i++) {
@@ -214,7 +233,9 @@ function drawLine(ln, timings, pos, env, red) {
     const e = pos - t.start_ms;
     const settle = smooth((pos - t.end_ms) / SETTLE_MS);
     const base = 1 - (1 - SETTLED) * settle;
-    const level = (red ? clamp01(e / FADE_MS) : strike(e)) * base;
+    let level = (red ? clamp01(e / FADE_MS) : strikeLevel(e, O.neon_flicker)) * base;
+    // "Lively": a lit, settled word buzzes now and then
+    if (!red && !STILL && O.neon_flicker === "lively" && pos > t.end_ms) level *= buzzLevel(pos, ln.index * 31 + i);
     const w = ln.words[i];
     if (setOpacity(w, "op", level)) w.lit.style.opacity = w.op;
     sum += level;
@@ -274,7 +295,7 @@ function fitCard() {
     }
   }
 }
-window.addEventListener("resize", () => { cardW = 0; });
+window.addEventListener("resize", () => { cardW = 0; songCard.refit(); });
 
 function showCard(track, on) {
   if (on && track) {
@@ -298,6 +319,8 @@ function showCard(track, on) {
 
 // ---------- frame loop ----------
 const washState = { op: "" };
+let washV = 0, lastNow = 0;
+let cardTrackId = null, cardSince = 0, redShown = null;
 
 const gate = frameGate();
 function frame(now) {
@@ -305,6 +328,11 @@ function frame(now) {
   if (!gate(now)) return;
   const track = ag.track;
   applyColors(track);
+  const red0 = reduced();
+  if (red0 !== redShown) { redShown = red0; document.documentElement.classList.toggle("reduced", red0); }
+  // Room for the song card whenever it is not off, so the lyrics never jump when it hides.
+  const want = O.neon_card === "off" ? 0 : Math.round(Math.min(window.innerWidth, window.innerHeight) * 0.15);
+  if (want !== reserve) reserve = want;
 
   const lyr = ag.lyrics;
   const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
@@ -342,7 +370,7 @@ function frame(now) {
       const key = track.id + "|" + k;
       let ln = lines.get(key);
       if (!ln) {
-        ln = makeLine(key, wordTimings(line).map((w) => w.text));
+        ln = makeLine(key, wordTimings(line).map((w) => w.text), k);
         ln.timings = wordTimings(line);
         lines.set(key, ln);
       }
@@ -355,11 +383,25 @@ function frame(now) {
   }
 
   // Wall wash: strength follows how many tubes are lit, with a very slow hum when not frozen.
+  // It eases toward that level (about 90 ms), so the wall never snaps dark when a sign goes out.
   const hum = STILL ? 0 : 0.04 * Math.sin(performance.now() / 1900);
-  const wash = lit > 0 ? 0.12 + 0.5 * lit + hum * lit : 0;
-  if (setOpacity(washState, "op", Math.min(1, wash))) washEl.style.opacity = washState.op;
+  const target = O.neon_wash && lit > 0 ? 0.12 + 0.5 * lit + hum * lit : 0;
+  const dt = lastNow ? Math.min(200, now - lastNow) : 1000;
+  lastNow = now;
+  washV = STILL ? target : washV + (target - washV) * (1 - Math.exp(-dt / 90));
+  if (washV < 0.002) washV = 0;
+  if (setOpacity(washState, "op", Math.min(1, washV))) washEl.style.opacity = washState.op;
 
   showCard(track, !!track && !synced);
+
+  // The song card at the top (Song card options), timed from when this song appeared.
+  // "At start" counts from when timed lyrics first show for this song (they may come late).
+  const tid = track && synced ? track.id : null;
+  if (tid && tid !== cardTrackId) { cardTrackId = tid; cardSince = now; }
+  songCard.update(track, {
+    shown: cardShown(O.neon_card, STILL ? 0 : now - cardSince, synced, !!track),
+    frame: O.neon_card_frame, place: O.neon_card_place,
+  });
 }
 requestAnimationFrame(frame);
 

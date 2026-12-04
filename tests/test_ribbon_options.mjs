@@ -1,0 +1,101 @@
+// Run: node --test tests/test_ribbon_options.mjs
+// Ribbon's own options and its song card (the pure parts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { OPTIONS, panelGroups, waveAmplitude, WAVE, TRAIL, HEAD, springFor } from "../web/views/ribbon/options.js";
+import { cardShown, songProgress, stepFade, cardWave, FADE_MS, START_SHOW_MS } from "../web/views/ribbon/songcard.js";
+import { viewQuickOptions, currentValue, settingsPatch } from "../web/shared/quickpanel.js";
+
+test("every option is a well-formed choice or switch the quick panel can show", () => {
+  const keys = OPTIONS.map((o) => o.key);
+  assert.equal(new Set(keys).size, keys.length, "keys are unique");
+  for (const o of OPTIONS) {
+    assert.match(o.key, /^ribbon_[a-z_]+$/);
+    assert.ok(o.label && o.group, o.key);
+    assert.ok(o.help && !/\.$/.test(o.help), `${o.key}: one line of help, no full stop`);
+    if (o.kind === "toggle") {
+      assert.equal(typeof o.default, "boolean");
+      assert.deepEqual(settingsPatch(o, !o.default), { [o.key]: !o.default });
+    } else {
+      assert.equal(o.kind, "choice");
+      assert.ok(o.values.some((v) => v.value === o.default), `${o.key}: default is a value`);
+      for (const v of o.values) assert.deepEqual(settingsPatch(o, v.value), { [o.key]: v.value });
+      assert.equal(currentValue(o, {}), o.default);
+    }
+  }
+});
+
+test("the quick panel: background first, then the view's groups, then the lyric options; four values use a menu", () => {
+  const groups = panelGroups(viewQuickOptions("ribbon"));
+  assert.equal(groups[0].options[0].key, "ribbon_background");
+  assert.deepEqual(groups.slice(1, -1).map((g) => g.title), ["Song card", "Ribbon", "Words"]);
+  assert.equal(groups.at(-1).title, "Lyrics on all screens");
+  const trail = groups.flatMap((g) => g.options).find((o) => o.key === "ribbon_trail");
+  assert.equal(trail.display, "select");
+});
+
+test("wave: the gentle wave is the earlier curve; flat is flatter and deep deeper", () => {
+  assert.equal(waveAmplitude("gentle", 1000, false), 50);
+  assert.equal(waveAmplitude("gentle", 1000, true), 20);
+  assert.ok(waveAmplitude("flat", 1000, false) < 50 && waveAmplitude("deep", 1000, false) > 50);
+  assert.equal(waveAmplitude("bogus", 1000, false), 50);
+  for (const [l, p] of Object.values(WAVE)) assert.ok(p < l, "portrait curves are flatter");
+});
+
+test("trail and tip: off draws nothing; bright is the earlier look", () => {
+  assert.equal(TRAIL.off, 0);
+  assert.equal(TRAIL.normal, 1);
+  assert.ok(TRAIL.thin < 1 && TRAIL.bold > 1);
+  assert.equal(HEAD.off, null);
+  assert.deepEqual(HEAD.bright, [0.8, 0.85, 1.9, 0.22]);
+  assert.ok(HEAD.soft[2] < HEAD.bright[2], "the soft halo is smaller");
+});
+
+test("speed scales the slide spring but keeps its bounce", () => {
+  const ratio = (x) => x.damping / (2 * Math.sqrt(x.stiffness));
+  const n = springFor("normal", 450, 26);
+  assert.deepEqual(n, { stiffness: 450, damping: 26 });
+  for (const s of ["calm", "snappy"]) assert.ok(Math.abs(ratio(springFor(s, 450, 26)) - ratio(n)) < 1e-9);
+});
+
+test("song card: shown always, at the start, or never", () => {
+  assert.equal(cardShown("always", 1e6, true, true), true);
+  assert.equal(cardShown("start", START_SHOW_MS - 1, true, true), true);
+  assert.equal(cardShown("start", START_SHOW_MS, true, true), false);
+  assert.equal(cardShown("off", 0, true, true), false);
+  assert.equal(cardShown("always", 0, false, true), false);
+});
+
+test("song progress is clamped and unknown without a length", () => {
+  assert.equal(songProgress(30000, 60000), 0.5);
+  assert.equal(songProgress(-5, 60000), 0);
+  assert.equal(songProgress(90000, 60000), 1);
+  assert.equal(songProgress(1000, 0), null);
+  assert.equal(songProgress(NaN, 60000), null);
+});
+
+test("card fade: linear over FADE_MS either way, never past the target", () => {
+  assert.equal(stepFade(0, 1, FADE_MS / 2), 0.5);
+  assert.equal(stepFade(0.5, 1, FADE_MS), 1);
+  assert.equal(stepFade(1, 0, FADE_MS / 4), 0.75);
+  assert.equal(stepFade(0.1, 0, FADE_MS), 0);
+  assert.equal(stepFade(0.3, 0.3, 16), 0.3);
+  assert.equal(stepFade(0.3, 1, -50), 0.3, "a clock going back does nothing");
+});
+
+test("card ribbon: spans its ends around the line", () => {
+  const p = cardWave(10, 110, 50, 4, 0, 10);
+  assert.equal(p.length, 22);
+  assert.equal(p[0], 10);
+  assert.equal(p[20], 110);
+  for (let i = 1; i < p.length; i += 2) assert.ok(Math.abs(p[i] - 50) <= 4 + 1e-9);
+});
+
+test("styles: the card and the sung-word colours", () => {
+  const css = readFileSync(new URL("../web/views/ribbon/ribbon.css", import.meta.url), "utf8");
+  assert.match(css, /shared\/tokens\.css/);
+  assert.match(css, /\.rc\[data-place="center"\]/);
+  assert.match(css, /data-sung="accent"/);
+  assert.match(css, /data-sung="dim"/);
+});
