@@ -1,5 +1,5 @@
 {
-  "about": "Each view's own options, in order: read by the in-screen quick panel (web/shared/quickpanel.js) and by the settings window (fetched from the backend). `own`: the view's options (\"background\" = its <view>_background); `lyrics`: the lyric options for all screens the view follows. Optional per option, used by the settings window: label (the quick panel keeps its shorter one), help (one line, no full stop), needs (greyed out while that switch is off; the quick panel too), group (a heading the option sits under, after the ungrouped ones). `options`: every view's own look option, the one list of its kind (\"choice\": one of `values`, [value, label] pairs; \"toggle\": true or false; \"color\": one of `values` or a \"#rrggbb\"), label, help and default (always the view's look from before the option existed). The backend (afterglow/viewoptions.py: config.json and the settings message), the mock feed, the quick panel and the settings window all read it; the settings window's own copy is electron/settings/renderer/viewoptions.mjs (kept equal by a test). The views keep their own copy in web/views/<view>/options.js (tests/test_viewoptions.mjs checks they match).",
+  "about": "Each view's own options, in order: read by the in-screen quick panel (web/shared/quickpanel.js) and by the settings window (fetched from the backend). `own`: the view's options (\"background\" = its <view>_background); `lyrics`: the lyric options for all screens the view follows. Optional per option, used by the settings window: label (the quick panel keeps its shorter one), help (one line, no full stop), needs (greyed out while that switch is off; the quick panel too), group (a heading the option sits under, after the ungrouped ones). `options`: every view's own look option, the one list of its kind (\"choice\": one of `values`, [value, label] pairs; \"toggle\": true or false; \"color\": one of `values` or a \"#rrggbb\"), label, help and default (always the view's look from before the option existed); `retired: true` marks an option no view reads any more: it stays on the wire (message format v1 never removes a field) but sits in no view's `own`. The backend (afterglow/viewoptions.py: config.json and the settings message), the mock feed, the quick panel and the settings window all read it; the settings window's own copy is electron/settings/renderer/viewoptions.mjs (kept equal by a test). The views keep their own copy in web/views/<view>/options.js (tests/test_viewoptions.mjs checks they match).",
   "views": {
     "album": {
       "label": "Album",
@@ -15,8 +15,6 @@
         { "key": "album_glow", "group": "Colour" },
         { "key": "album_align", "group": "Song details" },
         { "key": "album_show_album", "group": "Song details" },
-        { "key": "album_progress", "group": "Song details" },
-        { "key": "album_controls", "group": "Song details" },
         { "key": "album_idle_text", "group": "Song details" },
         { "key": "album_lyrics_size", "group": "Lyrics" },
         { "key": "album_lyrics_dim", "group": "Lyrics" }
@@ -177,8 +175,8 @@
     "album_glow": {"kind": "choice", "label": "Glow", "help": "The coloured light behind the cover", "values": [["off", "Off"], ["soft", "Soft"], ["normal", "Normal"], ["strong", "Strong"]], "default": "normal"},
     "album_align": {"kind": "choice", "label": "Song details", "help": "Title, artist and album under the cover, centred or on the left", "values": [["center", "Centred"], ["left", "Left"]], "default": "center"},
     "album_show_album": {"kind": "toggle", "label": "Album name", "help": "Show the album under the artist", "default": false},
-    "album_progress": {"kind": "toggle", "label": "Progress bar", "help": "Show the time bar", "default": true},
-    "album_controls": {"kind": "toggle", "label": "Player buttons", "help": "Show play, pause, skip, shuffle and repeat", "default": true},
+    "album_progress": {"kind": "toggle", "label": "Progress bar", "help": "Retired: the player bar has the time bar", "default": true, "retired": true},
+    "album_controls": {"kind": "toggle", "label": "Player buttons", "help": "Retired: the player bar has the buttons", "default": true, "retired": true},
     "album_idle_text": {"kind": "toggle", "label": "Nothing playing note", "help": "Show a note while nothing is playing", "default": true},
     "album_lyrics_size": {"kind": "choice", "label": "Lyrics size", "help": "Text size of the lyrics", "values": [["small", "Small"], ["medium", "Medium"], ["large", "Large"]], "default": "medium"},
     "album_lyrics_dim": {"kind": "choice", "label": "Other lines", "help": "How bright the lyric lines around the sung one are", "values": [["faint", "Faint"], ["normal", "Normal"], ["bright", "Bright"]], "default": "normal"},
