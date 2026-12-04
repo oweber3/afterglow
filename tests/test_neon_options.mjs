@@ -1,0 +1,98 @@
+// Run: node --test tests/test_neon_options.mjs
+// Neon's own options and its song card (the pure parts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { OPTIONS, panelGroups, tubeColours, CLASSIC, strikeLevel, buzzLevel, BUZZ_PERIOD_MS } from "../web/views/neon/options.js";
+import { cardShown, fitScale, MIN_FIT, START_SHOW_MS } from "../web/views/neon/songcard.js";
+import { viewQuickOptions, currentValue, settingsPatch } from "../web/shared/quickpanel.js";
+
+test("every option is a well-formed choice or switch the quick panel can show", () => {
+  const keys = OPTIONS.map((o) => o.key);
+  assert.equal(new Set(keys).size, keys.length, "keys are unique");
+  for (const o of OPTIONS) {
+    assert.match(o.key, /^neon_[a-z_]+$/);
+    assert.ok(o.label && o.group, o.key);
+    assert.ok(o.help && !/\.$/.test(o.help), `${o.key}: one line of help, no full stop`);
+    if (o.kind === "toggle") {
+      assert.equal(typeof o.default, "boolean");
+      assert.deepEqual(settingsPatch(o, !o.default), { [o.key]: !o.default });
+    } else {
+      assert.equal(o.kind, "choice");
+      assert.ok(o.values.some((v) => v.value === o.default), `${o.key}: default is a value`);
+      for (const v of o.values) assert.deepEqual(settingsPatch(o, v.value), { [o.key]: v.value });
+      assert.equal(currentValue(o, {}), o.default);
+    }
+  }
+});
+
+test("the quick panel: background first, then the view's groups, then the lyric options", () => {
+  const groups = panelGroups(viewQuickOptions("neon"));
+  assert.equal(groups[0].options[0].key, "neon_background");
+  assert.deepEqual(groups.slice(1, -1).map((g) => g.title), ["Song card", "Tubes", "Wall"]);
+  assert.equal(groups.at(-1).title, "Lyrics on all screens");
+});
+
+test("tube colours: the album's, the classic sign colours, or one colour", () => {
+  const album = ["#ff9f1c", "#ffe0a3", "#d88a5c"];
+  assert.deepEqual(tubeColours("album", album), album);
+  assert.deepEqual(tubeColours("classic", album), CLASSIC);
+  assert.deepEqual(tubeColours("mono", album), ["#ff9f1c", "#ff9f1c", "#ff9f1c"]);
+  for (const c of CLASSIC) assert.match(c, /^#[0-9a-f]{6}$/);
+});
+
+test("strike: the flicker pattern, or a plain fade with flicker off", () => {
+  assert.equal(strikeLevel(-1, "subtle"), 0);
+  assert.equal(strikeLevel(30, "subtle"), 0.12, "the dip of the strike");
+  assert.equal(strikeLevel(500, "subtle"), 1);
+  assert.equal(strikeLevel(30, "lively"), 0.12);
+  assert.equal(strikeLevel(60, "off"), 0.5);
+  assert.equal(strikeLevel(120, "off"), 1);
+  // with flicker off the level only ever rises
+  let prev = 0;
+  for (let e = 0; e <= 150; e += 5) { const v = strikeLevel(e, "off"); assert.ok(v >= prev); prev = v; }
+});
+
+test("lively buzz: rare, brief, deterministic, never brighter than lit", () => {
+  let dips = 0, samples = 0;
+  for (let seed = 0; seed < 20; seed++) {
+    for (let ms = 0; ms < 60000; ms += 10) {
+      const v = buzzLevel(ms, seed);
+      assert.ok(v > 0 && v <= 1);
+      assert.equal(v, buzzLevel(ms, seed), "same time, same word: same level");
+      if (v < 1) dips++;
+      samples++;
+    }
+  }
+  const share = dips / samples;
+  assert.ok(share > 0 && share < 0.03, `a word buzzes now and then (${(share * 100).toFixed(2)}% of the time)`);
+  assert.equal(buzzLevel(-5, 1), 1);
+  assert.ok(BUZZ_PERIOD_MS > 1000);
+});
+
+test("song card: shown always, at the start, or never; never over the centre sign", () => {
+  assert.equal(cardShown("always", 60000, true, true), true);
+  assert.equal(cardShown("start", 0, true, true), true);
+  assert.equal(cardShown("start", START_SHOW_MS + 1, true, true), false);
+  assert.equal(cardShown("off", 0, true, true), false);
+  assert.equal(cardShown("always", 0, false, true), false);
+  assert.equal(cardShown("always", 0, true, false), false);
+});
+
+test("song card fit: a title that fits keeps its size; a long one shrinks, but not too far", () => {
+  assert.equal(fitScale(300, 500), 1);
+  assert.equal(fitScale(1000, 500), 0.5 < MIN_FIT ? MIN_FIT : 0.5);
+  assert.equal(fitScale(600, 500), 500 / 600);
+  assert.equal(fitScale(0, 500), 1);
+  assert.equal(fitScale(100000, 500), MIN_FIT);
+});
+
+test("styles: the card strikes on, rests with reduced motion, and the options have CSS", () => {
+  const css = readFileSync(new URL("../web/views/neon/neon.css", import.meta.url), "utf8");
+  assert.match(css, /shared\/tokens\.css/);
+  assert.match(css, /@keyframes nc-strike/);
+  assert.match(css, /html\.reduced \.nc\.on \.nc-lit/);
+  for (const sel of ['data-glow="soft"', 'data-glow="intense"', 'data-outline="off"', 'data-wall="plain"', 'data-frame="pill"', 'data-frame="none"', 'data-place="left"']) {
+    assert.ok(css.includes(sel), sel);
+  }
+});
