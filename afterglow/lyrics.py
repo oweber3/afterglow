@@ -899,7 +899,7 @@ def _timing_outliers(results: list[LyricsResult]) -> set[int]:
 
 # Masked words ("f***", "s**t", "n****", "****") and bracketed bleeps.
 _MASKED_WORD = re.compile(
-    r"\b[^\W\d_]{1,2}\*+[^\W\d_]*|\*{3,}|[\(\[]\s*(?:censored|bleep(?:ed)?|beep)\s*[\)\]]", re.IGNORECASE)
+    r"(?<!\*)\b[^\W\d_]{1,2}\*+[^\W\d_]*|\*{3,}|[\(\[]\s*(?:censored|bleep(?:ed)?|beep)\s*[\)\]]", re.IGNORECASE)
 _CLEAN_MARK = re.compile(r"(?<!un)\bclean\b", re.IGNORECASE)
 
 
