@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
-const files = ['main.js', 'displays.js', 'viewpreload.js', 'settings/index.js', 'settings/preload.js',
+const files = ['main.js', 'displays.js', 'viewpreload.js', 'floating/index.js', 'floating/preload.js', 'settings/index.js', 'settings/preload.js',
   'home/index.js', 'home/preload.js', 'flyout/index.js', 'flyout/preload.js', 'audio/index.js', 'audio/preload.js', 'audio/helper.js',
   'audio/renderer/worklet.js',
   ...fs.readdirSync(path.join(ROOT, 'lib')).map((f) => path.join('lib', f))]

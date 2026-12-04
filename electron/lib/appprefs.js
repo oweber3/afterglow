@@ -8,7 +8,8 @@
 //     "intro_seen": true,           // "How it works" was shown once (open on the first run only)
 //     "setup_done": true,           // the first-time setup was finished (or skipped)
 //     "close_notice_shown": true,   // the one-time "still running in the tray" notice was shown
-//     "auto_update": true           // "Install updates automatically" (Windows and Mac; default on, lib/updates.js)
+//     "auto_update": true,          // "Install updates automatically" (Windows and Mac; default on, lib/updates.js)
+//     "floating_lyrics": { ... }    // the floating lyrics window (lib/floating.js lists its fields)
 //   }
 //
 // The backend keeps keys it doesn't know when it saves config.json, and the
@@ -21,9 +22,12 @@
 
 const fs = require('node:fs');
 const { parseConfigText, editConfigFile } = require('./config');
+const { sanitizeFloating } = require('./floating');
 
 const SECTION = 'desktop_app';
 const KEYS = ['start_full_screen', 'close_quits', 'intro_seen', 'close_notice_shown', 'setup_done', 'auto_update'];
+// Keys holding an object, each with the function that makes any value a full, valid one.
+const OBJECT_KEYS = { floating_lyrics: sanitizeFloating };
 
 // startFullScreenDefault: what "Start in full screen" is when it was never
 // set. A fresh install: false (the home window first). A development copy
@@ -31,7 +35,10 @@ const KEYS = ['start_full_screen', 'close_quits', 'intro_seen', 'close_notice_sh
 // workflow is unchanged (straight to the lyric screens) until the switch is
 // changed once in Settings.
 function defaultPrefs({ startFullScreenDefault = false } = {}) {
-  return { start_full_screen: Boolean(startFullScreenDefault), close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true };
+  return {
+    start_full_screen: Boolean(startFullScreenDefault), close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true,
+    floating_lyrics: sanitizeFloating(null),
+  };
 }
 
 // The preferences from a parsed config object (bad values: the default).
@@ -41,14 +48,18 @@ function readPrefs(data, defaults = defaultPrefs()) {
     : {};
   const out = { ...defaults };
   for (const k of KEYS) if (typeof sec[k] === 'boolean') out[k] = sec[k];
+  for (const [k, clean] of Object.entries(OBJECT_KEYS)) out[k] = clean(k in sec ? sec[k] : out[k]);
   return out;
 }
 
-// Only known keys with boolean values; null if nothing is left.
+// Only known keys with boolean values (object keys: made valid, whole); null if nothing is left.
 function sanitizePrefsPatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
   const out = {};
   for (const k of KEYS) if (typeof patch[k] === 'boolean') out[k] = patch[k];
+  for (const [k, clean] of Object.entries(OBJECT_KEYS)) {
+    if (patch[k] && typeof patch[k] === 'object' && !Array.isArray(patch[k])) out[k] = clean(patch[k]);
+  }
   return Object.keys(out).length ? out : null;
 }
 
@@ -100,4 +111,4 @@ class PrefsStore {
   }
 }
 
-module.exports = { SECTION, KEYS, defaultPrefs, readPrefs, sanitizePrefsPatch, applyPrefsPatch, PrefsStore };
+module.exports = { SECTION, KEYS, OBJECT_KEYS, defaultPrefs, readPrefs, sanitizePrefsPatch, applyPrefsPatch, PrefsStore };

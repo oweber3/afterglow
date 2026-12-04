@@ -26,6 +26,8 @@ const audioCapture = require('./audio');
 const { SettingsWindow } = require('./settings');
 const { HomeWindow, setupPrefChange, setupPrefsState } = require('./home');
 const { FlyoutWindow } = require('./flyout');
+const { FloatingWindow } = require('./floating');
+const floatingRules = require('./lib/floating');
 const audioHelper = require('./lib/audiohelper');
 const updates = require('./lib/updates');
 const feedback = require('./lib/feedback');
@@ -68,6 +70,7 @@ let tray = null;
 let settings = null;
 let home = null;
 let flyout = null; // the tray icon's panel (Windows; the Mac menu bar icon opens the menu)
+let floating = null; // the floating lyrics window (floating/index.js)
 let prefs = null;
 let updater = null; // lib/updates.js
 let shuttingDown = false;
@@ -180,6 +183,7 @@ async function start() {
       if (action === 'setupPref') return actions.setupPref(arg);
       if (action === 'update') return actions.update();
       if (action === 'control') return actions.control(arg);
+      if (action === 'toggleFloating') return actions.toggleFloating();
       return undefined;
     },
     onClose: onHomeClose,
@@ -192,6 +196,7 @@ async function start() {
       log,
       onAction: (action, arg) => {
         if (action === 'setView') return actions.setViewFromHome(arg);
+        if (action === 'toggleFloating') return actions.toggleFloating();
         flyout.hide();
         if (action === 'toggleFullScreen') return actions.toggleFullScreen();
         if (action === 'openHome') return actions.showHome();
@@ -216,6 +221,20 @@ async function start() {
       pushApp();
     },
   });
+
+  floating = new FloatingWindow({
+    url: `${HTTP_URL}/views/floating/`,
+    prefs,
+    screen,
+    hotkeys: { toggle: appstate.keyLabel(appstate.FLOATING_KEYS.toggle), clickThrough: appstate.keyLabel(appstate.FLOATING_KEYS.clickThrough) },
+    log,
+    onChange: () => {
+      if (shuttingDown) return;
+      if (controller) updateTray(controller.getLayout());
+      pushApp();
+    },
+  });
+  floating.start();
 
   controller.on('change', (layout) => {
     if (shuttingDown) return;
@@ -249,7 +268,10 @@ async function start() {
   let pending = null;
   const onDisplays = () => {
     clearTimeout(pending);
-    pending = setTimeout(refreshDisplays, 300);
+    pending = setTimeout(() => {
+      refreshDisplays();
+      if (floating) floating.onDisplaysChanged();
+    }, 300);
   };
   screen.on('display-added', onDisplays);
   screen.on('display-removed', onDisplays);
@@ -274,6 +296,9 @@ async function start() {
   });
   feed.start();
   overlay.start();
+  // The floating lyrics window, if it was set to open when Afterglow starts (its page
+  // comes from the backend, which is up by now). Not during the first-time setup.
+  if (!setupOpen && floatingRules.sanitizeFloating(prefs.get().floating_lyrics).open_on_start) floating.open();
   if (IS_MAC && !MOCK) startAudioCapture();
 
   const quitAfter = Number(process.env.AFTERGLOW_QUIT_AFTER_MS);
@@ -431,6 +456,7 @@ function pushApp() {
     channel: CHANNEL.id,
     logo: logoUrl(),
     update: homeUpdate(),
+    floating: floating ? floating.state() : null,
   };
   home.setApp(state);
   if (flyout) flyout.setApp(state);
@@ -577,6 +603,10 @@ const actions = {
     if (msg && feed) return feed.send(msg);
     return false;
   },
+  // Floating lyrics: open or close it, and click-through on or off (the way out of
+  // click-through when the window can't be clicked: this hotkey and the tray).
+  toggleFloating: () => floating && !shuttingDown && floating.toggle(),
+  toggleFloatingClickThrough: () => floating && !shuttingDown && floating.toggleClickThrough(),
   checkForUpdates: () => checkForUpdatesFromMenu(),
   // "Report a problem…" / "Suggest an idea…": the GitHub issue form in the browser.
   feedback: (kind) => shell.openExternal(feedback.issueUrl(kind, { version: app.getVersion(), platform: process.platform })),
@@ -593,6 +623,8 @@ const HOTKEY_ACTIONS = {
   quit: actions.quit,
   lyricsEarlier: () => home?.nudgeSongTiming('earlier'),
   lyricsLater: () => home?.nudgeSongTiming('later'),
+  toggleFloating: () => actions.toggleFloating(),
+  floatingClickThrough: () => actions.toggleFloatingClickThrough(),
 };
 
 function registerHotkeys() {
@@ -635,6 +667,7 @@ function updateTray(layout) {
       registerAccelerator: false,
       click: () => actions.toggleFullScreen(),
     },
+    floatingMenu(),
     { type: 'separator' },
     {
       label: 'All monitors on',
@@ -679,6 +712,30 @@ function updateTray(layout) {
   tray.setContextMenu(Menu.buildFromTemplate(template));
 }
 
+// The tray's "Floating lyrics" submenu: open it, click-through, and its settings.
+function floatingMenu() {
+  const st = floating ? floating.state() : { open: false, clickThrough: false, fontSize: 28, opacity: 0.6, openOnStart: false };
+  const keys = appstate.FLOATING_KEYS;
+  return {
+    label: 'Floating lyrics',
+    submenu: [
+      { label: st.open ? 'Close floating lyrics' : 'Open floating lyrics', accelerator: keys.toggle, registerAccelerator: false, click: () => actions.toggleFloating() },
+      { label: 'Click-through (clicks go to the window underneath)', type: 'checkbox', checked: st.clickThrough, accelerator: keys.clickThrough, registerAccelerator: false, click: () => actions.toggleFloatingClickThrough() },
+      { type: 'separator' },
+      {
+        label: 'Text size',
+        submenu: floatingRules.FONT_SIZES.map((f) => ({ label: f.label, type: 'radio', checked: st.fontSize === f.px, click: () => floating && floating.setFontSize(f.px) })),
+      },
+      {
+        label: 'Background',
+        submenu: floatingRules.OPACITIES.map((o) => ({ label: o.label, type: 'radio', checked: st.opacity === o.value, click: () => floating && floating.setOpacity(o.value) })),
+      },
+      { label: 'Open when Afterglow starts', type: 'checkbox', checked: st.openOnStart, click: () => floating && floating.setOpenOnStart(!st.openOnStart) },
+      { label: 'Move back to the main screen', click: () => floating && floating.resetPosition() },
+    ],
+  };
+}
+
 // macOS application menu (the menu bar while an Afterglow window is in front).
 function buildMacMenu() {
   return Menu.buildFromTemplate([
@@ -703,6 +760,8 @@ function buildMacMenu() {
       submenu: [
         { label: 'Open Afterglow', click: () => actions.showHome() },
         { label: 'Start or Stop Full Screen', accelerator: 'Ctrl+Alt+F', registerAccelerator: false, click: () => actions.toggleFullScreen() },
+        { label: 'Open or Close Floating Lyrics', accelerator: appstate.FLOATING_KEYS.toggle, registerAccelerator: false, click: () => actions.toggleFloating() },
+        { label: 'Floating Lyrics Click-Through', accelerator: appstate.FLOATING_KEYS.clickThrough, registerAccelerator: false, click: () => actions.toggleFloatingClickThrough() },
       ],
     },
     { role: 'windowMenu' },
@@ -739,6 +798,7 @@ async function shutdown() {
   if (settings) settings.stop();
   if (home) home.stop();
   if (flyout) flyout.stop();
+  if (floating) floating.stop();
   if (feed) feed.stop();
   audioCapture.stop();
   if (audioHelperRun) audioHelperRun.stop();

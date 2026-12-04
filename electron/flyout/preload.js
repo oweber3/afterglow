@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('afterglowFlyout', {
   ready() {
     ipcRenderer.send('flyout:ready');
   },
-  // 'toggleFullScreen' | 'setView' ({number, view}) | 'openHome' | 'openSettings' | 'quit' | 'close'
+  // 'toggleFullScreen' | 'setView' ({number, view}) | 'openHome' | 'openSettings' | 'quit' | 'close' | 'toggleFloating'
   action(action, arg) {
     ipcRenderer.send('flyout:action', { action: String(action), arg: arg === undefined ? null : arg });
   },
