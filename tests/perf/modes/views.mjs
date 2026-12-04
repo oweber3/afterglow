@@ -85,14 +85,14 @@ export async function run(args) {
     const one = async (name, url, hide) => {
       await mock.reposition();
       if (paused) await mock.control({ playing: false });
-      const browser = await launchBrowser(args.channel && args.channel !== true ? String(args.channel) : undefined);
+      const browser = await launchBrowser(args.channel && args.channel !== true ? String(args.channel) : undefined, Number(args.dpr) || 1);
       try { rows.push(await measureOne({ browser, name, url, seconds, settle, frameSeconds, hide })); }
       catch (err) { log(`${name} failed: ${err.message}`); rows.push({ name: `${name} (FAILED)` }); }
       finally { await browser.close().catch(() => {}); }
     };
     if (!args["no-baseline"] && !args.views) {
       await mock.reposition();
-      const browser = await launchBrowser(args.channel && args.channel !== true ? String(args.channel) : undefined);
+      const browser = await launchBrowser(args.channel && args.channel !== true ? String(args.channel) : undefined, Number(args.dpr) || 1);
       try { rows.push(await measureOne({ browser, name: "(blank page)", url: "about:blank", seconds, settle: 1, frameSeconds: 4 })); }
       finally { await browser.close().catch(() => {}); }
     }
@@ -104,8 +104,8 @@ export async function run(args) {
   } finally {
     await mock.stop();
   }
-  const title = `Views, headed Chromium full screen, ${paused ? "paused" : "playing"}${args.motion ? ", motion artwork" : ""}, ${seconds}s counters + ${frameSeconds}s frames${query ? `, URL ${query}` : ""}`;
+  const title = `Views, headed Chromium full screen, ${paused ? "paused" : "playing"}${args.motion ? ", motion artwork" : ""}, ${seconds}s counters + ${frameSeconds}s frames, dpr ${Number(args.dpr) || 1}${query ? `, URL ${query}` : ""}`;
   printTable(`${title}\nCPU: % of ONE core per second (main busy = time the page's main thread ran tasks)`, VIEW_COLUMNS, rows);
   printTable("Frames and memory (painted = compositor frames the page submitted to the GPU)", FRAME_COLUMNS, rows);
-  saveJson(outPath(args, "views"), { mode: "views", date: new Date().toISOString(), env: envInfo(), options: { views, seconds, settle, frameSeconds, query }, rows });
+  saveJson(outPath(args, "views"), { mode: "views", date: new Date().toISOString(), env: envInfo(), options: { views, seconds, settle, frameSeconds, query, dpr: Number(args.dpr) || 1 }, rows });
 }

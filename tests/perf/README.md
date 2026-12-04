@@ -29,6 +29,7 @@ The repo's Python venv (`.venv` at the repo root) must exist. Close other heavy 
 | `--no-hidden`, `--no-baseline` | views | skip the hidden-kinetic rows / the blank-page row |
 | `--settings-seconds N`, `--no-settings` | app | length of the settings-window measurement (20) / skip it |
 | `--channel msedge` | views, soak, multi, backend | use the installed Edge instead of Playwright's Chromium (when that one can't run, e.g. blocked by a security policy) |
+| `--dpr N` | views | device pixel ratio (default 1; 2 = a Retina Mac screen, four times the pixels) |
 | `--bg X` | views | the background query for every view (`art`, `cover`, `color`, `black`) |
 | `--motion` | views | turn on the mock's moving album art (needs `ffmpeg` on PATH) |
 | `--paused` | views | measure with the mock paused (each view's paused look) |
@@ -36,6 +37,10 @@ The repo's Python venv (`.venv` at the repo root) must exist. Close other heavy 
 | `--client-seconds N` | backend | length of the one-client state (default: `--seconds`), for a long memory soak |
 
 Ports used: mock 8900 (views, soak, backend reference), 8950 (multi), Electron's mock 8902, real backend 8903 (backend) and 8904 (startup `--real`), DevTools 9300 and Node inspector 9301. Nothing touches 8765.
+
+## On a Mac
+
+`views` and `multi` run on macOS too (run them with `AFTERGLOW_PYTHON` pointing at a venv Python if `.venv` is elsewhere). CPU figures come from Chromium itself and mean the same as on Windows. Two columns are measured differently: "GPU 3D%" is IOAccelerator's "Device Utilization %" from `ioreg` (the whole GPU, all programs), and "rend. private MB" is the resident size from `ps` (macOS gives no private-bytes figure without root), so compare Mac runs only with Mac runs. Use `--dpr 2` to measure what a Retina screen really draws. `app`, `startup` and `backend` are still Windows-only.
 
 ## What each mode does
 

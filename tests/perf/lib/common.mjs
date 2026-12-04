@@ -209,6 +209,7 @@ function psArgs(pids, intervalMs, count) {
 // One snapshot: [{ pid, cpu (seconds), priv (bytes), ws (bytes) }]
 export function procSnapshot(pids) {
   if (!pids.length) return [];
+  if (process.platform === "darwin") return macProcSnapshot(pids);
   const r = spawnSync("powershell", psArgs(pids, 0, 1), { encoding: "utf8" });
   const line = (r.stdout || "").trim().split(/\r?\n/).filter(Boolean).pop();
   if (!line) return [];
@@ -217,6 +218,10 @@ export function procSnapshot(pids) {
 
 // Long-running sampler: calls onSample({ t, procs }) every intervalMs until stop().
 export function startSampler(pids, intervalMs, onSample) {
+  if (process.platform === "darwin") {
+    const timer = setInterval(() => onSample({ t: Date.now(), procs: macProcSnapshot(pids) }), intervalMs);
+    return { stop: () => clearInterval(timer) };
+  }
   const child = spawn("powershell", psArgs(pids, intervalMs, 0), { stdio: ["ignore", "pipe", "ignore"] });
   let buf = "";
   child.stdout.on("data", (d) => {
@@ -233,11 +238,13 @@ export function startSampler(pids, intervalMs, onSample) {
 
 // Process ids of `root` and all its descendants.
 export function descendants(root) {
-  const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command",
+  const r = process.platform === "darwin"
+    ? spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
+    : spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command",
     "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"], { encoding: "utf8" });
   const parent = new Map();
   for (const l of (r.stdout || "").split(/\r?\n/)) {
-    const [p, pp] = l.trim().split(" ").map(Number);
+    const [p, pp] = l.trim().split(/\s+/).map(Number);
     if (p) parent.set(p, pp);
   }
   const out = [root];
@@ -256,6 +263,7 @@ export const MB = (bytes) => bytes / 2 ** 20;
 
 // Whole-machine 3D engine use (% of the GPU, Windows performance counters), one value a second.
 export function gpuMeter() {
+  if (process.platform === "darwin") return macGpuMeter();
   const ps = "while ($true) { $s = (Get-Counter '\\GPU Engine(*engtype_3D)\\Utilization Percentage' -ErrorAction SilentlyContinue).CounterSamples;" +
     " [Console]::Out.WriteLine((($s | Measure-Object CookedValue -Sum).Sum)); [Console]::Out.Flush() }";
   const child = spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: ["ignore", "pipe", "ignore"] });
@@ -271,5 +279,36 @@ export function gpuMeter() {
   return {
     reset: () => { vals.length = 0; },
     stop: () => { if (on) { on = false; killTree(child.pid); } return vals.slice(); },
+  };
+}
+
+// ---------- macOS equivalents ----------
+// `ps` CPU time ("[[dd-]hh:]mm:ss.cc") in seconds.
+function psSeconds(t) {
+  const [d, rest] = t.includes("-") ? t.split("-") : ["0", t];
+  return rest.split(":").map(Number).reduce((s, x) => s * 60 + x, 0) + Number(d) * 86400;
+}
+// One snapshot from `ps`. macOS has no per-process private-bytes figure without
+// root, so `priv` and `ws` are both the resident size (RSS): compare runs made on a
+// Mac with each other, not with Windows numbers.
+function macProcSnapshot(pids) {
+  const r = spawnSync("ps", ["-o", "pid=,time=,rss=", "-p", pids.join(",")], { encoding: "utf8" });
+  return (r.stdout || "").split("\n").map((l) => l.trim().split(/\s+/)).filter((f) => f.length === 3)
+    .map(([pid, time, rss]) => ({ pid: Number(pid), cpu: psSeconds(time), priv: Number(rss) * 1024, ws: Number(rss) * 1024 }));
+}
+// Whole-machine GPU use on a Mac: IOAccelerator's "Device Utilization %" (no root
+// needed), one value a second. Same role as Windows' GPU Engine 3D counter.
+function macGpuMeter() {
+  const vals = [];
+  const read = () => {
+    const r = spawnSync("ioreg", ["-r", "-d", "1", "-c", "IOAccelerator"], { encoding: "utf8" });
+    const m = /"Device Utilization %"=(\d+)/.exec(r.stdout || "");
+    if (m) vals.push(Number(m[1]));
+  };
+  const timer = setInterval(read, 1000);
+  let on = true;
+  return {
+    reset: () => { vals.length = 0; },
+    stop: () => { if (on) { on = false; clearInterval(timer); } return vals.slice(); },
   };
 }
