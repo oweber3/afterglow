@@ -37,6 +37,8 @@ PINNED = {
     "ribbon_sung": "white", "lens_song_card": True, "lens_surface": "glass", "lens_highlight": "accent",
     "lens_rotation": "gentle", "lens_speed": "slow", "lens_tilt": "slight", "aura_card": True,
     "aura_intensity": "rich", "aura_softness": "soft", "aura_drift": "medium", "aura_pulse": True,
+    "glass_song_card": True, "glass_surface": "glass", "glass_highlight": "accent", "glass_rotation": "gentle",
+    "glass_speed": "slow", "glass_tilt": "slight",
 }
 
 
@@ -47,7 +49,7 @@ def test_the_list_is_pinned():
     for key in PINNED:
         per_view[key.split("_")[0]] = per_view.get(key.split("_")[0], 0) + 1
     assert per_view == {"album": 13, "bubbles": 10, "cascade": 11, "constellation": 12, "kinetic": 10,
-                        "neon": 9, "ribbon": 10, "lens": 6, "aura": 5}
+                        "neon": 9, "ribbon": 10, "lens": 6, "aura": 5, "glass": 6}
 
 
 def test_every_option_is_sent_settable_and_saved():
