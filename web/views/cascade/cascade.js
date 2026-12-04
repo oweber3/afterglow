@@ -17,9 +17,11 @@ import {
   wordSettle,
 } from "./spring.js";
 import {
+  bandScale,
   computeCascadeState,
   computeVerticalPositions,
   ECHO_SCALE,
+  lyricsBand,
   nextSungFrom,
   pickColors,
   planCascadeRows,
@@ -30,6 +32,17 @@ import {
   viewportMetrics,
   wordGroups,
 } from "./layout.js";
+import {
+  cardPlacement,
+  ECHO_GAIN,
+  GLOW_GAIN,
+  MOVEMENT_GAIN,
+  readOptions,
+  ROW_PITCH,
+  SIZE_SCALE,
+  themeColors,
+} from "./options.js";
+import { mountSongCard, songProgress } from "./card.js";
 
 autoHideCursor();
 
@@ -51,14 +64,16 @@ const reduced = () =>
 const bgGlowEl = document.getElementById("bg-glow");
 const linesEl = document.getElementById("lines");
 const idleEl = document.getElementById("idle-line");
-const cardEl = document.getElementById("card");
+const cardEl = document.getElementById("title-card");
+const song = mountSongCard(document.getElementById("song"));
 const toastEl = document.getElementById("toast");
 
 // Offscreen probe for measuring word widths at 100 px reference size (never called inside frame()).
 const probeEl = document.createElement("span");
 probeEl.style.cssText =
   "position:fixed;left:-9999px;top:-9999px;visibility:hidden;white-space:nowrap;" +
-  "font-size:100px;font-weight:var(--lyrics-wb,800);line-height:1.08;letter-spacing:-0.02em;pointer-events:none;";
+  "font-size:100px;font-weight:var(--lyrics-wb,800);line-height:1.08;letter-spacing:-0.02em;pointer-events:none;" +
+  "text-transform:var(--cascade-case,none);";
 document.body.appendChild(probeEl);
 
 const widthCache = new Map();
@@ -92,10 +107,46 @@ ag.on("settings", () => {
   invalidateMeasurements();   // every line is laid out again at the new size
 });
 
+// ---------- look options (options.js): URL parameter, then settings, then default ----------
+let opt = readOptions(ag.settings, params);
+let band = lyricsBand(W, H, 0);   // where lyrics may go: below a top card, above the player bar
+let echoGain = 1, glowGain = 1, moveGain = 1, pitchEm = ROW_PITCH.normal, sizeScale = 1;
+
+// The card's style and place, then the band the lyrics keep to (measured only on a change).
+function placeCard() {
+  const place = cardPlacement(opt.cardpos, W, H);
+  song.setStyle(opt.card, place);
+  const top = opt.card !== "off" && place !== "bottom-left";
+  band = lyricsBand(W, H, top ? song.reservedBottom() : 0);
+}
+
+function applyOptions(first) {
+  const prev = first ? {} : appliedOpt;
+  appliedOpt = opt;
+  const root = document.documentElement;
+  echoGain = ECHO_GAIN[opt.echo];
+  glowGain = GLOW_GAIN[opt.glow];
+  moveGain = MOVEMENT_GAIN[opt.movement];
+  pitchEm = ROW_PITCH[opt.spacing];
+  sizeScale = SIZE_SCALE[opt.size];
+  root.classList.remove("u-sweep", "u-line", "u-off", "hl-glow", "hl-color", "hl-none");
+  root.classList.add("u-" + opt.underline, "hl-" + opt.highlight);
+  root.style.setProperty("--cascade-case", opt.case === "upper" ? "uppercase" : opt.case === "lower" ? "lowercase" : "none");
+  if (prev.theme !== opt.theme) lastColorKey = "";
+  if (prev.card !== opt.card || prev.cardpos !== opt.cardpos) placeCard();
+  if (["card", "cardpos", "size", "spacing", "case"].some((k) => prev[k] !== opt[k])) invalidateMeasurements();
+}
+let appliedOpt = opt;   // applyOptions(true) runs just before the first frame
+ag.on("settings", () => {
+  opt = readOptions(ag.settings, params);
+  applyOptions(false);
+});
+
 window.addEventListener("resize", () => {
   W = window.innerWidth;
   H = window.innerHeight;
   minDim = Math.min(W, H);
+  placeCard();
   invalidateMeasurements();
 });
 
@@ -126,8 +177,7 @@ if (document.fonts) document.fonts.addEventListener("loadingdone", () => invalid
 // ---------- colours ----------
 let lastColorKey = "";
 function applyColors(track) {
-  const acc = accentFor(track, ag.settings);
-  const c = pickColors(track ? { ...track, color: acc.color, palette: acc.palette } : track);
+  const c = pickColors(themeColors(opt.theme, track, accentFor(track, ag.settings)));
   const key = `${c.accent}|${c.accentLight}|${c.pal1}|${c.pal2}`;
   if (key === lastColorKey) return;
   lastColorKey = key;
@@ -191,17 +241,24 @@ function ensureLineLayout(trackId, idx, line) {
   const groups = wordGroups(line.text, timings);
   const groupTexts = groups.map((g) => g.map((e) => e.text).join(""));
   const groupWidths100 = groupTexts.map((t) => measureAt100(t));
-  const flat = align === "view" ? {} : { indentEm: 0 };   // lyrics_align: no stair steps
+  const m = viewportMetrics(W, H);
+  // lyrics_align: no stair steps; cascade_spacing: row pitch; the band (card, player bar)
+  // shrinks the height limit so the line and the echo below it still fit
+  const flat = {
+    ...(align === "view" ? {} : { indentEm: 0 }),
+    rowPitchEm: pitchEm,
+    maxBlockH: m.maxBlockH * bandScale(band, H),
+  };
+  const scale = ts * sizeScale;   // lyrics_text_scale x cascade_size
   let plan = planCascadeRows(groupWidths100, W, H, flat);
-  let maxBlockW = viewportMetrics(W, H).maxBlockW;
-  if (ts < 1) {
+  let maxBlockW = m.maxBlockW;
+  if (scale < 1) {
     // smaller: plan again with the size the line had, times the factor, as the cap
-    plan = planCascadeRows(groupWidths100, W, H, { ...flat, maxFs: plan.fs * ts });
-  } else if (ts > 1) {
+    plan = planCascadeRows(groupWidths100, W, H, { ...flat, maxFs: plan.fs * scale });
+  } else if (scale > 1) {
     // bigger: a higher size cap and a little more width; the height limit keeps the block clear of the echo below
-    const m = viewportMetrics(W, H);
-    maxBlockW = Math.min(m.maxBlockW * (1 + (ts - 1) * 0.5), W * 0.9);
-    plan = planCascadeRows(groupWidths100, W, H, { ...flat, maxFs: m.maxFs * ts, maxBlockW });
+    maxBlockW = Math.min(m.maxBlockW * (1 + (scale - 1) * 0.5), W * 0.9);
+    plan = planCascadeRows(groupWidths100, W, H, { ...flat, maxFs: m.maxFs * scale, maxBlockW });
   }
 
   const el = document.createElement("div");
@@ -297,7 +354,7 @@ function ensureLineLayout(trackId, idx, line) {
     });
   }
 
-  const posBox = computeVerticalPositions(plan.blockH, 0, H, minDim);
+  const posBox = computeVerticalPositions(plan.blockH, 0, H, minDim, band);
   ln = {
     key,
     idx,
@@ -346,14 +403,18 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
   let targetEchoCenter = ln.activeCenter;
   if (item.aboveIndex >= 0 && lines[item.aboveIndex]) {
     const aboveLn = ensureLineLayout(trackId, item.aboveIndex, lines[item.aboveIndex]);
-    const vp = computeVerticalPositions(aboveLn.blockH, ln.blockH, H, minDim);
-    targetEchoCenter = vp.echoCenter + item.extraSinkFrac * H * 0.045;
+    const vp = computeVerticalPositions(aboveLn.blockH, ln.blockH, H, minDim, band);
+    targetEchoCenter = vp.echoCenter + item.extraSinkFrac * H * 0.045 * bandScale(band, H);
   } else if (item.role === "gap-exit") {
     targetEchoCenter = ln.activeCenter + item.extraSinkFrac * H * 0.08;
   }
 
   const dyBlock = targetEchoCenter - ln.activeCenter;
   const isActive = item.role === "active";
+  const isEcho = item.role === "echo" || item.role === "echo-exit";
+  // cascade_echo: the line just sung settles at this opacity (0 = it fades out as it sinks)
+  const itemOp = isEcho ? Math.min(0.6, item.opacity * echoGain) : item.opacity;
+  const showUnderline = opt.underline !== "off";
 
   // Find latest started word index in this line so sung words step brightness subtly by age.
   let latestWordIdx = -1;
@@ -382,7 +443,7 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
     let rY = r.ry0;
     let rSc = 1;
     let rRotX = 0;
-    let rOp = item.role === "active" || item.role === "gap-exit" ? item.opacity : 1;
+    let rOp = item.role === "active" || item.role === "gap-exit" ? itemOp : 1;
     let rBlur = 0;
 
     if (item.role === "echo" || item.role === "echo-exit") {
@@ -390,15 +451,15 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
       rX = lerp(r.rx0, echoRx, sp);
       rY = lerp(r.ry0, echoRy, sp);
       rSc = lerp(1, ECHO_SCALE, scaleT);
-      rRotX = red ? 0 : -15 * Math.sin(Math.PI * spClamped);
+      rRotX = red ? 0 : -15 * moveGain * Math.sin(Math.PI * spClamped);
       // Row stays at full brightness until its own staggered departure begins.
-      rOp = spClamped <= 0.001 ? 1 : lerp(1, item.opacity, spClamped);
+      rOp = spClamped <= 0.001 ? 1 : lerp(1, itemOp, spClamped);
       rBlur = red ? 0 : ln.echoBlurPx * spClamped;
     } else if (item.role === "gap-exit") {
       rY = r.ry0 + dyBlock * spClamped;
       rSc = lerp(1, 0.85, item.extraSinkFrac);
-      rRotX = red ? 0 : -10 * Math.sin(Math.PI * spClamped * 0.5);
-      rOp = item.opacity;
+      rRotX = red ? 0 : -10 * moveGain * Math.sin(Math.PI * spClamped * 0.5);
+      rOp = itemOp;
     }
 
     const rTf =
@@ -413,6 +474,7 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
     setStyle(r, "rFl", r.el, "filter", rFlStr);
 
     // Underline trace, bright head, completion shimmer, and landing ripples.
+    if (showUnderline) {
     const frac = underlineProgressForRow(r.rowWords, r.width, pos);
     const uTf = `scaleX(${frac.toFixed(4)})`;
     const traceOp = isActive ? (spClamped > 0.01 ? 0.45 : 0.48) : 0.42;
@@ -438,6 +500,7 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
     } else {
       setStyle(r, "sOp", r.uShimmer, "opacity", "0");
     }
+    }
 
     // Tokens in this row.
     for (const tok of r.tokens) {
@@ -451,7 +514,7 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
       }
 
       const rip = wordRippleState(pos, t.start_ms, tok.isLast, red);
-      if (rip.active && isActive) {
+      if (rip.active && isActive && showUnderline) {
         setStyle(tok, "rTf", tok.ripple, "transform", `scale(${rip.scaleX.toFixed(3)},${rip.scaleY.toFixed(3)})`);
         setStyle(tok, "rOp", tok.ripple, "opacity", rip.opacity.toFixed(3));
       } else {
@@ -460,25 +523,27 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
 
       const rowLeaving = spClamped > 0.01;
       const settle = Math.max(wordSettle(pos, t.end_ms, red), rowLeaving ? clamp01(spClamped * 1.4) : 0);
-      const emph = isActive && !rowLeaving ? (1 - smoothstep(settle)) * clamp01(e / 85) : 0;
+      const emph = isActive && !rowLeaving ? (1 - smoothstep(settle)) * clamp01(e / 85) * moveGain : 0;
 
       // Sung words step brightness subtly by word age so the eye is led forward.
       const stepsAgo = Math.max(0, latestWordIdx - tok.ti);
       const rawAgeBright = Math.max(0.76, 1 - 0.045 * stepsAgo);
       const ageBright = rowLeaving ? lerp(rawAgeBright, 1, spClamped) : rawAgeBright;
-      const bOp = Math.min(1, settle * 1.5) * ageBright;
+      // cascade_highlight "none": the word is drawn in the plain lyric colour all along
+      const bOp = (opt.highlight === "none" ? 1 : Math.min(1, settle * 1.5)) * ageBright;
       const lOp = 1 - settle;
 
       // On audio.beat the current word's glow flares brightly (never shaking the text).
       const baseGlow = !rowLeaving ? 0.52 * (1 - settle) : 0.52 * (1 - settle) * (1 - spClamped);
       const beatGlow = isActive && !rowLeaving && pos < t.end_ms && !red ? 0.48 * beatPulse : 0;
-      const gOp = clamp01(baseGlow + beatGlow);
+      const gOp = clamp01((baseGlow + beatGlow) * glowGain);
 
       const emphSc = red ? 1 : 1 + 0.04 * emph;
       const emphLift = red ? 0 : -0.055 * ln.fs * emph;
-      const sx = st.sx * emphSc;
-      const sy = st.sy * emphSc;
-      const dyPx = st.yEm * ln.fs + emphLift;
+      // cascade_movement scales the drop, squash and rebound
+      const sx = (1 + (st.sx - 1) * moveGain) * emphSc;
+      const sy = (1 + (st.sy - 1) * moveGain) * emphSc;
+      const dyPx = st.yEm * moveGain * ln.fs + emphLift;
 
       let wTf = "";
       if (Math.abs(dyPx) > 0.05 || Math.abs(sx - 1) > 0.0005 || Math.abs(sy - 1) > 0.0005) {
@@ -499,8 +564,8 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
   // Block-level 3D tilt (echo tilts further back than the active block).
   const avgSp = rowSpSum / numRows;
   const tlt = blockTilt(now, red);
-  const rx = red ? 0 : lerp(tlt.rx, tlt.rx + 7.0, avgSp);
-  const ry = red ? 0 : lerp(tlt.ry, tlt.ry * 1.15, avgSp);
+  const rx = red ? 0 : lerp(tlt.rx, tlt.rx + 7.0, avgSp) * moveGain;
+  const ry = red ? 0 : lerp(tlt.ry, tlt.ry * 1.15, avgSp) * moveGain;
   const blockTf = red
     ? `translate3d(${ln.x0.toFixed(1)}px,${ln.activeTop.toFixed(1)}px,0)`
     : `translate3d(${ln.x0.toFixed(1)}px,${ln.activeTop.toFixed(1)}px,0) perspective(120vmin) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
@@ -524,7 +589,7 @@ function drawIdleLine(idleState, lines, trackId, now, red) {
   }
 
   let x = (W - minDim * 0.22) / 2;
-  let y = H * 0.44;
+  let y = band.top + (band.bottom - band.top) * 0.42;
   let barW = minDim * 0.22;
 
   if (idleState.targetLineIndex >= 0 && lines[idleState.targetLineIndex]) {
@@ -574,7 +639,7 @@ function drawBackground(track, now, red, audioLevel, beatPulse, hasAudio) {
     op = 0.44 + 0.36 * audioLevel + 0.20 * beatPulse;
     sc = 0.96 + 0.07 * audioLevel + 0.045 * beatPulse;
   }
-  const opStr = clamp01(op).toFixed(3);
+  const opStr = clamp01(op * glowGain).toFixed(3);
   const tfStr = `scale(${sc.toFixed(4)})`;
   if (opStr !== lastBgOp) {
     bgGlowEl.style.opacity = opStr;
@@ -605,7 +670,7 @@ function drawCard(track, on, red) {
       const titlePlan = planCascadeRows(widths100, W, H, {
         maxRows: 3,
         maxFs: m.minDim * (m.portrait ? 0.105 : 0.115),
-        maxBlockH: H * 0.42,
+        maxBlockH: Math.min(H * 0.42, (band.bottom - band.top) * 0.8),
       });
 
       const titleFs = titlePlan.fs;
@@ -628,7 +693,7 @@ function drawCard(track, on, red) {
       blockEl.style.width = blockW.toFixed(1) + "px";
       blockEl.style.height = totalH.toFixed(1) + "px";
       const bx = (W - blockW) / 2;
-      const by = H * 0.45 - totalH / 2;
+      const by = band.top + (band.bottom - band.top) * 0.45 - totalH / 2;
       blockEl.style.transform = red
         ? `translate3d(${bx.toFixed(1)}px,${by.toFixed(1)}px,0)`
         : `translate3d(${bx.toFixed(1)}px,${by.toFixed(1)}px,0) perspective(120vmin) rotateX(2deg) rotateY(-3deg)`;
@@ -788,8 +853,18 @@ function frame(now) {
   }
 
   drawCard(track, !!track && !synced, red);
-}
 
+  // song card: a new face on a new song, hidden while the big title card shows the song
+  if (track !== cardTrack) {
+    cardTrack = track;
+    song.update(track);
+  }
+  song.setSuppressed(!!track && !synced);
+  if (track) song.setProgress(songProgress(ag.positionMs(), track.duration_ms));
+}
+let cardTrack;
+
+applyOptions(true);
 requestAnimationFrame(frame);
 
 // ---------- [ and ] offset keys ----------
