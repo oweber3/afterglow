@@ -1,13 +1,12 @@
 // The song card: the Album view's "Card and lyrics" layout (album_layout = "card").
 //
-// The big now-playing column (#left: cover, title, artist, album, progress, buttons) folds
-// into a compact card at the top of the screen (card.css), and the lyrics take the rest.
-// It is the same elements, not a copy, so there is only ever one title on screen, the small
-// cover still opens the expanded cover, and the progress bar and buttons keep working (and
-// still move into the expanded view while it is open). The cover cross-fades (artswap.js)
-// and the text fades out and back in on a track change (#info.swap); with reduced motion
-// those are short fades only (the cover's spring is off). Nothing playing hides it with the
-// rest of the view (body.idle).
+// The big now-playing column (#left: cover, title, artist, album) folds into a compact card at
+// the top of the screen (card.css), and the lyrics take the rest. It is the same elements, not
+// a copy, so there is only ever one title on screen and the small cover still opens the
+// expanded cover. The controls are the player bar's, as in the cover layout. The cover
+// cross-fades (artswap.js) and the text fades out and back in on a track change (#info.swap);
+// with reduced motion those are short fades only (the cover's spring is off). Nothing playing
+// hides it with the rest of the view (body.idle).
 //
 // Also the album line: the album's name under the artist, in both layouts.
 

@@ -13,10 +13,9 @@ import {
 } from "../../shared/pan.js";
 import { createArtSwap } from "./artswap.js";
 import { canvasBlurWorks, glowBaker } from "./glowbake.js";
-import { createSeekDrag } from "./seekdrag.js";
 import { hasLyricText } from "../../shared/timing.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
-import { mountViewSwitch } from "../../shared/controlbar.js";
+import { mountControlBar } from "../../shared/controlbar.js";
 import { createBackdrop } from "../../shared/backdrop.js";
 import { backgroundMode, ALBUM_BACKGROUNDS } from "../../shared/prefs.js";
 import { readOptions, lookOf, themePalette, cornerRadiusPx } from "./options.js";
@@ -46,9 +45,8 @@ let optsKey = "";
 const ag = createClient();
 const els = {
   artA: $("artA"), artB: $("artB"), artPh: $("artPh"),
-  title: $("title"), artist: $("artist"), album: $("album"), info: $("info"), fill: $("fill"),
-  elapsed: $("elapsed"), total: $("total"), lyr: $("lyr"), scroll: $("lyrScroll"), note: $("lyrNote"),
-  progress: $("progress"), barHit: $("barHit"), bar: $("bar"), thumb: $("thumb"), tip: $("tip"),
+  title: $("title"), artist: $("artist"), album: $("album"), info: $("info"),
+  lyr: $("lyr"), scroll: $("lyrScroll"), note: $("lyrNote"),
 };
 
 const HEX = /^#[0-9a-f]{3,8}$/i;
@@ -70,12 +68,6 @@ let glowFront = $("glowA"), glowBack = $("glowB");
 // pre-blurred glows (glowbake.js); where a canvas can't blur, the CSS blur stays
 const bakers = canvasBlurWorks() ? new Map([glowFront, glowBack].map((g) => [g, glowBaker(g)])) : null;
 let swapTimer = 0;
-let lastSec = -1, lastTotal = "", lastFill = -1;
-
-const fmt = (ms) => {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-};
 const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -141,8 +133,6 @@ function showTrack(t) {
     body.dataset.seen = "1";
     shownId = t.id;
     springStart = performance.now();
-    lastSec = -1; lastTotal = ""; lastFill = -1;
-    endDrag(false);   // a drag on the old song's bar must not seek the new one
     pendingSeek = null;
     applyColors(t);
     setArt(t.art_url || null);
@@ -171,10 +161,10 @@ function updatePaused() {
 }
 
 // ---- player controls ----
-const ctl = {
-  shuffle: $("bShuffle"), previous: $("bPrev"), play_pause: $("bPlay"), next: $("bNext"), repeat: $("bRepeat"),
-};
-const PLAY_ICON = "#i-play", PAUSE_ICON = "#i-pause";
+// The hover player bar every view has (web/shared/controlbar.js): shuffle, previous, play/pause,
+// next, repeat, the seek bar, volume, the view switch and (mountQuickPanel, below) settings. In
+// the card layout it sits under the song card when it is at the top of the screen.
+const bar = mountControlBar(ag, { avoidTop: ['body[data-layout="card"] #left'] });
 
 function controlFlags() {
   const p = ag.playback;
@@ -182,97 +172,23 @@ function controlFlags() {
 }
 const canDo = (action) => { const c = controlFlags(); return !!(c && c[action] === true); };
 
+// what the bar does not show: lyric lines are clickable while the player can seek
 function renderControls() {
-  const c = controlFlags();
-  const p = ag.playback;
-  const row = $("controls");
-  let shown = 0;
-  for (const [action, btn] of Object.entries(ctl)) {
-    const ok = !!(c && c[action] === true);
-    btn.hidden = !ok;
-    if (ok) shown++;
-  }
-  row.hidden = !c || !shown || !ag.track || !opts.controls;
-  if (c) {
-    const playing = !!(p && p.playing);
-    const use = ctl.play_pause.querySelector("use");
-    use.setAttribute("href", playing ? PAUSE_ICON : PLAY_ICON);
-    const label = playing ? "Pause" : "Play";
-    ctl.play_pause.title = label;
-    ctl.play_pause.setAttribute("aria-label", label);
-    const sh = p && p.shuffle === true;
-    ctl.shuffle.classList.toggle("on", sh);
-    ctl.shuffle.setAttribute("aria-pressed", String(sh));
-    ctl.shuffle.title = sh ? "Shuffle: on" : "Shuffle: off";
-    const rp = p ? p.repeat : null;
-    const on = rp === "list" || rp === "track";
-    ctl.repeat.classList.toggle("on", on);
-    ctl.repeat.classList.toggle("track", rp === "track");
-    ctl.repeat.setAttribute("aria-pressed", String(on));
-    ctl.repeat.title = rp === "track" ? "Repeat: this song" : on ? "Repeat: all" : "Repeat: off";
-  }
-  const seekable = canDo("seek") && !!(ag.track && ag.track.duration_ms);
-  els.progress.classList.toggle("seekable", seekable);
   els.lyr.classList.toggle("seekable", canDo("seek"));
-  if (!seekable && drag.active) endDrag(false);
 }
 
-$("controls").addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-act]");
-  if (!btn || btn.hidden) return;
-  ag.control(btn.dataset.act);
-  btn.blur();
-});
-
-// ---- seeking on the progress bar ----
-const drag = createSeekDrag();
+// a seek this page asked for (the arrow keys, a lyric line): until the player reports it,
+// further arrow presses count from there
 let pendingSeek = null;
-let barW = 0;
-const measureBar = () => { barW = els.bar.clientWidth; lastFill = -1; };
-if (typeof ResizeObserver === "function") new ResizeObserver(measureBar).observe(els.bar);
-addEventListener("resize", measureBar);
-
-function fracFromEvent(e) {
-  const r = els.bar.getBoundingClientRect();
-  return r.width ? clamp((e.clientX - r.left) / r.width, 0, 1) : 0;
+function requestSeek(ms) {
+  if (ag.control("seek", ms)) pendingSeek = { ms, at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
 }
-function endDrag(commit) {
-  if (!drag.active) return;
-  const frac = drag.end(commit, ag.track ? ag.track.id : null);
-  els.progress.classList.remove("dragging");
-  const dur = ag.track && ag.track.duration_ms;
-  if (frac !== null && dur && canDo("seek")) {
-    const ms = Math.round(frac * dur);
-    if (ag.control("seek", ms)) pendingSeek = { ms, at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
-  }
-  lastSec = -1;
-}
-els.barHit.addEventListener("pointerdown", (e) => {
-  if (e.button !== 0 || !els.progress.classList.contains("seekable")) return;
-  drag.start(e.pointerId, fracFromEvent(e), ag.track ? ag.track.id : null);
-  measureBar();
-  els.progress.classList.add("dragging");
-  try { els.barHit.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-  e.preventDefault();
-});
-els.barHit.addEventListener("pointermove", (e) => { if (drag.owns(e.pointerId)) drag.move(e.pointerId, fracFromEvent(e)); });
-els.barHit.addEventListener("pointerup", (e) => {
-  if (!drag.owns(e.pointerId)) return;
-  drag.move(e.pointerId, fracFromEvent(e));
-  endDrag(true);
-});
-els.barHit.addEventListener("pointercancel", () => endDrag(false));
-els.barHit.addEventListener("lostpointercapture", () => { if (drag.active) endDrag(false); });
-
-// position shown on the bar: the drag, a just-requested seek, or the live position
-function shownPositionMs(now) {
-  const dur = ag.track && ag.track.duration_ms;
-  if (drag.active) return drag.frac * (dur || 0);
+function seekBaseMs(now) {
   if (pendingSeek) {
     const live = ag.positionMs();
     // the player has reported the new position (or we gave up waiting)
     if (Math.abs(live - pendingSeek.ms) < 1500 && now - pendingSeek.at > 80 || now - pendingSeek.at > 1500) pendingSeek = null;
-    else return clamp(pendingSeek.ms + (pendingSeek.playing ? now - pendingSeek.at : 0), 0, dur || Infinity);
+    else return pendingSeek.ms + (pendingSeek.playing ? now - pendingSeek.at : 0);
   }
   return ag.positionMs();
 }
@@ -285,28 +201,35 @@ const monitorKey = () => {
   return `${s.availLeft ?? 0},${s.availTop ?? 0},${s.width}x${s.height}`;
 };
 const LYR_KEY = "afterglow.album.lyrics." + monitorKey();
-let lyricsOpen = lyricsParam || store.get(LYR_KEY) === "1";   // the Lyrics pill (cover layout)
-// the card layout always shows the lyrics (its pill is hidden)
+let lyricsOpen = lyricsParam || store.get(LYR_KEY) === "1";   // the bar's lyrics button (cover layout)
+// the card layout always shows the lyrics (its button is hidden)
 const lyricsShown = () => lyricsOpen || isCardLayout(opts);
 let lyrShownWas = null;
+// on the player bar, before the settings gear, lit while the lyrics are open
+const LYRICS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h10.5M4 17h13"/></g></svg>';
+const lyrBtn = bar.addButton({
+  id: "lyrics", label: "Show lyrics", icon: LYRICS_ICON, pressed: false,
+  onClick: () => {
+    lyricsOpen = !lyricsOpen;
+    store.set(LYR_KEY, lyricsOpen ? "1" : "0");
+    applyLyricsOpen();
+  },
+});
 function applyLyricsOpen() {
   const shown = lyricsShown();
   body.classList.toggle("lyr-open", shown);
-  const pill = $("lyrPill");
-  pill.classList.toggle("on", lyricsOpen);
-  pill.setAttribute("aria-pressed", String(lyricsOpen));
-  pill.title = lyricsOpen ? "Hide lyrics" : "Show lyrics";
+  if (lyrBtn) {
+    const label = lyricsOpen ? "Hide lyrics" : "Show lyrics";
+    lyrBtn.hidden = isCardLayout(opts);
+    lyrBtn.setAttribute("aria-pressed", String(lyricsOpen));
+    lyrBtn.title = label;
+    lyrBtn.setAttribute("aria-label", label);
+  }
   if (shown === lyrShownWas) return;
   lyrShownWas = shown;
   lyrKey = "";
   updateLyrics(true);
 }
-$("lyrPill").addEventListener("click", (e) => {
-  lyricsOpen = !lyricsOpen;
-  store.set(LYR_KEY, lyricsOpen ? "1" : "0");
-  applyLyricsOpen();
-  e.currentTarget.blur();
-});
 
 let lyrMode = "";          // "synced" | "plain" | "note" | ""
 let lyrText = "", lyrKey = "";
@@ -365,8 +288,7 @@ els.scroll.addEventListener("click", (e) => {
   if (!d || !canDo("seek")) return;
   const ln = lines[Number(d.dataset.i)];
   if (!ln) return;
-  const ms = Math.max(0, ln.start_ms - ag.lyricsShiftMs);
-  if (ag.control("seek", ms)) pendingSeek = { ms, at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
+  requestSeek(Math.max(0, ln.start_ms - ag.lyricsShiftMs));
 });
 
 let plainH = 0;
@@ -446,7 +368,7 @@ function lyricsFrame(pos, dt) {
 let expTarget = 0, expP = 0, expV = 0, coverRect = null;
 let overlayOn = false;                            // #expand is up (open, opening or closing)
 let modeTarget = 0, modeP = 0, modeV = 0;        // 0 = fit, 1 = fill
-const expandEl = $("expand"), bigArt = $("bigArt"), modeBtn = $("modeBtn"), bigCtl = $("bigCtl");
+const expandEl = $("expand"), bigArt = $("bigArt"), modeBtn = $("modeBtn");
 const bigClip = $("bigArtClip"), shadowSlot = $("bigShadowSlot"), shadowBig = $("bigShadowBig");
 const bigBgEl = $("bigBg"), bigInfo = $("bigInfo"), bigChrome = $("bigChrome");
 const MODE_KEY = "afterglow.album.cover." + monitorKey();
@@ -563,30 +485,6 @@ function syncBigArt() {
   }
 }
 
-// the progress bar and player controls move into the expanded view while it is
-// open; expand.js picks the moment (when neither place can be seen)
-let ctlHolder = null;
-function moveControls(intoExpanded) {
-  const prog = els.progress, row = $("controls");
-  if (intoExpanded && !ctlHolder) {
-    // from the line above (the album or the artist: the nearest one that is laid out)
-    // to the pill row's margin: measured on the neighbours, because #progress's margin
-    // collapses with #barHit's negative one
-    let above = prog.previousElementSibling;
-    while (above.previousElementSibling && !above.offsetParent) above = above.previousElementSibling;
-    const top = above.offsetTop + above.offsetHeight;
-    const pr = $("pillRow");
-    const bottom = pr.offsetTop - parseFloat(getComputedStyle(pr).marginTop || "0");
-    ctlHolder = document.createElement("div");
-    ctlHolder.style.height = `${Math.max(0, bottom - top)}px`;  // the collapsed layout stays put
-    prog.before(ctlHolder);
-    bigCtl.append(prog, row);
-  } else if (!intoExpanded && ctlHolder) {
-    ctlHolder.replaceWith(prog, row);
-    ctlHolder = null;
-  }
-}
-
 function renderModeBtn() {
   const fill = coverMode === "fill";
   const label = fill ? "Show whole cover" : "Fill screen";
@@ -623,7 +521,6 @@ function closeOverlay() {
   expP = 0; expV = 0;
   if (panAnim) { panAnim = null; panPos = null; applyPan(); }   // a reset still moving lands now
   endPanDrag(true);
-  moveControls(false);
   expandEl.classList.remove("open");
   body.classList.remove("cover-out");
   expandEl.setAttribute("aria-hidden", "true");
@@ -690,7 +587,6 @@ function expandFrame(dt) {
     p: expP, m: modeP, W, H, cover: coverRect, still: gStill, vid: mv && gVid ? gVid : null,
     radius: cornerRadiusPx(opts.corners, coverRect.w, Math.min(W, H)), dim: body.classList.contains("paused") ? 0.55 : 1, reduced,
   });
-  if (look.controlsInside !== !!ctlHolder) moveControls(look.controlsInside);
   if (body.classList.contains("cover-out") !== look.hideSlot) body.classList.toggle("cover-out", look.hideSlot);
 
   // motion video: fades in once it can play and the cover has landed; fades out
@@ -890,7 +786,7 @@ addEventListener("resize", () => {
 expandEl.addEventListener("pointerdown", (e) => {
   suppressClick = false;
   pressAt = { x: e.clientX, y: e.clientY };
-  if (e.button !== 0 || panDrag || e.target.closest("#modeBtn, #bigCtl") || !panning()) return;
+  if (e.button !== 0 || panDrag || e.target.closest("#modeBtn") || !panning()) return;
   panAnim = null;   // grabbing it mid-reset keeps it where it is
   panDrag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, start: curPan(), g: panGeom(), moved: false };
   try { expandEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -916,7 +812,7 @@ expandEl.addEventListener("pointercancel", () => endPanDrag(true));
 expandEl.addEventListener("lostpointercapture", () => endPanDrag(true));
 expandEl.addEventListener("dragstart", (e) => e.preventDefault());
 expandEl.addEventListener("click", (e) => {
-  if (e.target.closest("#modeBtn, #bigCtl")) return;
+  if (e.target.closest("#modeBtn")) return;
   // the end of a drag (in Fill, or a press that wandered off in Fit), not a click
   const wandered = pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > PAN_CLICK_PX;
   pressAt = null;
@@ -933,31 +829,16 @@ expandEl.addEventListener("click", (e) => {
 });
 renderModeBtn();
 
-// ---- toolbar ----
-// The view button is the player bar's (web/shared/controlbar.js): a click goes to the next view, a right-click,
-// long press or Up/Down lists them all. It shows once this window knows its monitor.
-mountViewSwitch(ag, $("tView"), { icon: true });
-// Settings opens a small panel with this view's look (its "All settings…" link opens the window).
+// ---- settings ----
+// The gear on the player bar opens a small panel with this view's look and the bar's own options
+// (its "All settings…" link opens the window, which has the rest: glow, reduced motion, monitors).
 export const QUICK_SETTINGS = viewQuickOptions("album"); // web/shared/data/viewoptions.json
-mountQuickPanel(ag, { title: "Album", groups: QUICK_SETTINGS, anchor: $("tSettings"), row: $("toolbar"), avoid: [$("controls"), $("pillRow")] });
-$("tGlow").addEventListener("click", (e) => { ag.setSettings({ glow_enabled: ag.settings.glow_enabled === false }); e.currentTarget.blur(); });
-$("tMotion").addEventListener("click", (e) => { ag.setSettings({ reduced_motion: ag.settings.reduced_motion !== true }); e.currentTarget.blur(); });
-$("tAll").addEventListener("click", (e) => {
-  const on = !(ag.monitors && ag.monitors.all_enabled === false);
-  ag.setSettings({ all_monitors_enabled: !on });
-  e.currentTarget.blur();
-});
-function setToggle(btn, on, label) {
-  btn.classList.toggle("on", on);
-  btn.setAttribute("aria-pressed", String(on));
-  btn.title = label;
-  btn.setAttribute("aria-label", label);
-}
-function renderToolbar() {
-  setToggle($("tGlow"), ag.settings.glow_enabled !== false, ag.settings.glow_enabled !== false ? "Glow: on (click to turn off)" : "Glow: off (click to turn on)");
-  setToggle($("tMotion"), ag.settings.reduced_motion === true, ag.settings.reduced_motion === true ? "Reduced motion: on (click to turn off)" : "Reduced motion: off (click to turn on)");
-  const all = !(ag.monitors && ag.monitors.all_enabled === false);
-  setToggle($("tAll"), all, all ? "All monitors: on (click to turn all off)" : "All monitors: off (click to turn all on)");
+mountQuickPanel(ag, { title: "Album", groups: QUICK_SETTINGS, bar });
+
+// the bar at the top of the screen: the cover and its details make room for it underneath
+function syncBarPlace() {
+  const top = ag.settings.controlbar_position === "top" ? "top" : "bottom";
+  if (body.dataset.bar !== top) body.dataset.bar = top;
 }
 
 // ---- look options (options.js, card.js) ----
@@ -981,9 +862,7 @@ function applyOptions() {
     setAlbumText(els.album, ag.track, opts.album);
     setAlbumText($("bigAlbum"), ag.track, opts.album);
   }
-  renderControls();
   applyLyricsOpen();
-  measureBar();
   needMeasure = true;
   // the cover may have moved or changed size under an open expanded view
   if (overlayOn) layoutExpanded();
@@ -1000,7 +879,7 @@ function syncReduced() {
   reduced = r;
   body.classList.toggle("reduced", r);
 }
-ag.on("settings", () => { syncReduced(); applyOptions(); renderToolbar(); syncMotion(); });
+ag.on("settings", () => { syncReduced(); applyOptions(); syncBarPlace(); syncMotion(); });
 mq.addEventListener && mq.addEventListener("change", () => { syncReduced(); syncMotion(); });
 syncReduced();
 
@@ -1051,26 +930,7 @@ function frame(now) {
   lastT = now;
   motionFrame(now, dt);
   expandFrame(dt, now);
-  const t = ag.track;
-  if (t) {
-    const pos = shownPositionMs(now);
-    const sec = Math.floor(pos / 1000);
-    if (sec !== lastSec) { lastSec = sec; els.elapsed.textContent = fmt(pos); }
-    const tot = t.duration_ms ? fmt(t.duration_ms) : "--:--";
-    if (tot !== lastTotal) { lastTotal = tot; els.total.textContent = tot; }
-    const f = t.duration_ms ? Math.min(pos / t.duration_ms, 1) : 0;
-    if (!barW && typeof ResizeObserver !== "function") measureBar();
-    // redraw the bar only when it moves by a visible amount (a quarter pixel)
-    if (Math.abs(f - lastFill) * (barW || 1000) > 0.25 || (drag.active && f !== lastFill)) {
-      lastFill = f;
-      setStyle(els.fill, "transform", `scaleX(${f.toFixed(5)})`);
-      const x = f * barW;
-      setStyle(els.thumb, "transform", `translate3d(${x.toFixed(1)}px,0,0)`);
-      setStyle(els.tip, "transform", `translate3d(${x.toFixed(1)}px,0,0)`);
-    }
-    if (drag.active) { const tip = fmt(pos); if (els.tip.textContent !== tip) els.tip.textContent = tip; }
-    lyricsFrame(ag.positionMs(), dt);
-  }
+  if (ag.track) lyricsFrame(ag.positionMs(), dt);
 }
 
 ag.on("track", () => { showTrack(ag.track); updatePaused(); });
@@ -1078,12 +938,10 @@ ag.on("playback", () => {
   updatePaused();
   renderControls();
   motionPlayState();
-  // a playback message that confirms a requested seek lets the bar follow the player again
 });
 ag.on("lyrics", () => updateLyrics(false));
-ag.on("monitors", renderToolbar);
 
-// idle: controls, pills and toolbar fade out together with the cursor
+// idle: the expanded cover's corner button fades out with the cursor (the bar hides itself)
 addEventListener("afterglow:idle", (e) => body.classList.toggle("ui-idle", !!(e.detail && e.detail.idle)));
 
 addEventListener("keydown", (e) => {
@@ -1094,24 +952,19 @@ addEventListener("keydown", (e) => {
   // handled only while the overlay is up, so the desktop app can use Esc otherwise
   else if (e.key === "Escape") { if (toggleExpanded()) e.preventDefault(); }
   else if ((e.key === "f" || e.key === "F") && expTarget === 1 && !e.repeat) setCoverMode(coverMode === "fill" ? "fit" : "fill");
-  else if (e.key === " " || e.code === "Space") {
-    e.preventDefault();
-    if (!e.repeat && canDo("play_pause")) ag.control("play_pause");
-  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && canDo("seek") && ag.track) {
+  // Space (play/pause) is the player bar's
+  else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && canDo("seek") && ag.track) {
     e.preventDefault();
     const dur = ag.track.duration_ms || Infinity;
-    const to = clamp((pendingSeek ? shownPositionMs(performance.now()) : ag.positionMs()) + (e.key === "ArrowRight" ? 5000 : -5000), 0, dur);
-    if (ag.control("seek", to)) pendingSeek = { ms: Math.round(to), at: performance.now(), playing: !!(ag.playback && ag.playback.playing) };
+    requestSeek(Math.round(clamp(seekBaseMs(performance.now()) + (e.key === "ArrowRight" ? 5000 : -5000), 0, dur)));
   }
 });
-addEventListener("keyup", (e) => { if (e.key === " " || e.code === "Space") e.preventDefault(); });
 
 applyOptions();
 applyColors({});
 applyLyricsOpen();
-renderToolbar();
+syncBarPlace();
 renderControls();
-measureBar();
 requestAnimationFrame(frame);
 
 // ---- background behind the view (settings.album_background: black, art or color) ----

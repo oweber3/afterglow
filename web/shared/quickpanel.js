@@ -40,8 +40,8 @@ export const OPTIONS = Object.freeze({
   accent_color: { key: "accent_color", label: "Accent colour", kind: "accent", values: [{ value: "album", label: "Follow the album" }, ...ACCENT_SWATCHES.map(([value, label]) => ({ value, label }))], default: "album" },
 });
 
-// The hover player bar's own look, in every view's panel that opens from the bar (the Album view's
-// panel opens from its own toolbar and has none): how long the bar stays, where it sits, its size.
+// The hover player bar's own look, in every view's panel that opens from the bar (a panel opened
+// from another button has none): how long the bar stays, where it sits, its size.
 export const CONTROLBAR_OPTIONS = Object.freeze([
   choice("controlbar_hide", "Hide after", [["fast", "Fast"], ["normal", "Normal"], ["slow", "Slow"], ["never", "Never"]], "normal"),
   choice("controlbar_position", "Position", [["bottom", "Bottom"], ["top", "Top"]], "bottom"),
