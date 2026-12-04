@@ -8,16 +8,28 @@ import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
+import { OPTIONS, panelGroups, springFor, historyFade, POSITION_Y, entranceAt, wordColour } from "./options.js";
+import { createOptionStore } from "./optionstore.js";
+import { mountSongCard, cardShown } from "./songcard.js";
 
 autoHideCursor();
 
 const ag = createClient();
+const params = new URLSearchParams(location.search);
+// ---- this view's own options (options.js): song card, words, look ----
+let storage = null;
+try { storage = window.localStorage; } catch { /* unavailable */ }
+const opts = createOptionStore(ag, OPTIONS, { view: "kinetic", params, storage });
 // ---- the Settings button on the player bar: a small panel with this view's look ----
-export const QUICK_SETTINGS = viewQuickOptions("kinetic"); // web/shared/data/viewoptions.json
-mountQuickPanel(ag, { title: "Kinetic", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
+// The shared options (web/shared/data/viewoptions.json), with this view's own added.
+export const QUICK_SETTINGS = panelGroups(viewQuickOptions("kinetic"));
+const bar = mountControlBar(ag);
+{
+  const ag = opts.panelClient;   // the client as the panel sees it: with this view's own options too
+  mountQuickPanel(ag, { title: "Kinetic", groups: QUICK_SETTINGS, bar });
+}
 loadIconData().catch(() => {}); // icons are optional
 
-const params = new URLSearchParams(location.search);
 const STILL = params.get("still") === "1";
 const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 if (STILL) document.documentElement.classList.add("still");
@@ -28,6 +40,7 @@ const wordsEl = document.getElementById("words");
 const card = document.getElementById("card");
 const cardTitle = document.getElementById("card-title");
 const cardArtist = document.getElementById("card-artist");
+const songCard = mountSongCard(document.body);
 
 const ENTER_DAMPING = 16;     // a bit springier than the default: peak scale about 1.08
 const ICON_DAMPING = 14;
@@ -41,7 +54,7 @@ const SLOT_DAMPING = 26;
 const FADE_MS = 120;          // reduced motion
 const SETTLED = 1e6;
 // Slot 0 = current word, 1..3 = earlier words. y in vmin, scale relative to the 24vmin current word.
-const BASE_Y = 6;
+let BASE_Y = POSITION_Y.middle;
 const SLOTS = [
   { y: 0, s: 1, o: 1 },
   { y: -18, s: 7 / 24, o: 0.62 },
@@ -57,6 +70,24 @@ let lastColor = "";
 let vmin = 1;
 let driftPx = 20;
 let blurPx = 8;
+// Option values as they stand this frame (see applyOptions).
+let O = opts.values;
+let enterSpring = springFor("normal", 300, ENTER_DAMPING);
+let iconSpring = springFor("normal", 300, ICON_DAMPING);
+let slotSpring = springFor("normal", SLOT_STIFFNESS, SLOT_DAMPING);
+let palette = [];
+function applyOptions(v) {
+  O = v;
+  enterSpring = springFor(v.kinetic_speed, 300, ENTER_DAMPING);
+  iconSpring = springFor(v.kinetic_speed, 300, ICON_DAMPING);
+  slotSpring = springFor(v.kinetic_speed, SLOT_STIFFNESS, SLOT_DAMPING);
+  BASE_Y = POSITION_Y[v.kinetic_position] || POSITION_Y.middle;
+  const root = document.documentElement;
+  root.dataset.glow = v.kinetic_glow;
+  for (const r of rows.values()) r.wc = "";   // colours are set again on the next frame
+}
+opts.on(applyOptions);
+applyOptions(opts.values);
 let ts = 1;   // lyrics_text_scale, read when the settings change
 ag.on("settings", () => {
   const v = textScale(ag.settings);
@@ -107,7 +138,8 @@ function makeRow(key, text) {
   el.className = "row";
   const row = {
     key, el, icon: null, letters: null, natural: 0, nw: 0, used: true,
-    st: "", op: "", fl: "", ist: "", iop: "", long: countLetters(text) >= LONG_WORD,
+    st: "", op: "", fl: "", ist: "", iop: "", wc: "", long: countLetters(text) >= LONG_WORD,
+    index: Number(String(key).split("|").pop()) || 0,
   };
   const src = iconFor(text);
   if (src) {
@@ -158,12 +190,14 @@ function naturalWidth(row) {
   return row.natural;
 }
 
-// Enter animation e ms after start: scale, y (1 = full drift, downwards), opacity, blur (1 = full).
+// Enter animation e ms after start: scale, x and y (1 = full drift; y downwards), opacity,
+// blur (1 = full). The style is the Entrance option (rise, zoom or slide).
 function enterProps(e, red) {
-  if (red) return { sc: 1, y: 0, op: clamp01(e / FADE_MS), blur: 0 };
-  if (e <= 0) return { sc: 0.6, y: 1, op: 0, blur: 1 };
-  const sp = spring(e, 300, ENTER_DAMPING);
-  return { sc: 0.6 + 0.4 * sp, y: 1 - sp, op: clamp01(e / 110), blur: clamp01(1 - e / 200) };
+  if (red) return { sc: 1, x: 0, y: 0, op: clamp01(e / FADE_MS), blur: 0 };
+  const sp = e <= 0 ? 0 : spring(e, enterSpring.stiffness, enterSpring.damping);
+  const en = entranceAt(O.kinetic_entrance, sp);
+  if (e <= 0) return { ...en, op: 0, blur: 1 };
+  return { ...en, op: clamp01(e / 110), blur: clamp01(1 - e / 200) };
 }
 
 // Draw one word row.
@@ -176,8 +210,9 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
   const ff = 1 + (fit - 1) * clamp01(1 - slot);
 
   let sc = p.s * ff;
+  let x = 0;
   let y = (BASE_Y + p.y) * vmin * ts;
-  let op = p.o;
+  let op = p.o * historyFade(slot, O.kinetic_history);
   let blur = moveBlur * blurPx;
 
   if (row.letters) {
@@ -185,7 +220,8 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
     for (let j = 0; j < row.letters.length; j++) {
       const L = row.letters[j];
       const en = enterProps(red ? e : e - j * LETTER_STAGGER_MS, red);
-      const st = en.sc === 1 && en.y === 0 ? "" : `translateY(${(en.y * driftPx).toFixed(2)}px) scale(${en.sc.toFixed(4)})`;
+      const st = en.sc === 1 && en.y === 0 && en.x === 0 ? ""
+        : `translate(${(en.x * driftPx).toFixed(2)}px,${(en.y * driftPx).toFixed(2)}px) scale(${en.sc.toFixed(4)})`;
       const o = en.op >= 1 ? "" : en.op.toFixed(3);
       const f = en.blur > 0.01 ? `blur(${(en.blur * blurPx).toFixed(2)}px)` : "";
       if (st !== L.st) { L.el.style.transform = st; L.st = st; }
@@ -195,6 +231,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
   } else {
     const en = enterProps(e, red);
     sc *= en.sc;
+    x += en.x * driftPx;
     y += en.y * driftPx;
     op *= en.op;
     blur += en.blur * blurPx;
@@ -212,7 +249,10 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
   const tn = (0.5 * clamp01(slot)).toFixed(3);
   if (tn !== row.tn) { row.tint.style.opacity = tn; row.tn = tn; }
 
-  const st = `translate(-50%,-50%) translate(0,${y.toFixed(2)}px) scale(${sc.toFixed(4)})`;
+  const wc = wordColour(O.kinetic_colour, row.index, lastColor || "#ffffff", palette);
+  if (wc !== row.wc) { row.el.style.setProperty("--wc", wc); row.wc = wc; }
+
+  const st = `translate(-50%,-50%) translate(${x.toFixed(2)}px,${y.toFixed(2)}px) scale(${sc.toFixed(4)})`;
   const o = op.toFixed(3);
   const f = blur > 0.01 ? `blur(${blur.toFixed(2)}px)` : "";
   if (st !== row.st) { row.el.style.transform = st; row.st = st; }
@@ -230,7 +270,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
         ist = "scale(0.4) rotate(-12deg)";
         io = 0;
       } else {
-        const sp = spring(ie, 300, ICON_DAMPING);
+        const sp = spring(ie, iconSpring.stiffness, iconSpring.damping);
         ist = `scale(${(0.4 + 0.6 * sp).toFixed(4)}) rotate(${(-12 * (1 - sp)).toFixed(3)}deg)`;
         io = clamp01(ie / 80);
       }
@@ -252,7 +292,7 @@ function getRow(key, text) {
 // Draw word w of a line plus up to three earlier words. settled: the line is
 // over (all words at rest in their final slots), only falling away.
 function drawLine(trackId, lineIdx, words, w, pos, red, fall, settled) {
-  const sp = red || settled ? 1 : spring(pos - words[w].start_ms, SLOT_STIFFNESS, SLOT_DAMPING);
+  const sp = red || settled ? 1 : spring(pos - words[w].start_ms, slotSpring.stiffness, slotSpring.damping);
   const mb = red || settled || sp >= 1 ? 0 : 0.5 * 4 * sp * (1 - sp); // motion blur while moving
   for (let i = Math.max(0, w - 3); i <= w; i++) {
     const row = getRow(`${trackId}|${lineIdx}|${i}`, words[i].text);
@@ -280,15 +320,19 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (!gate(now)) return;
   const track = ag.track;
-  const color = accentFor(track, ag.settings).color || "#ffffff";
-  if (color !== lastColor) {
+  const acc = accentFor(track, ag.settings);
+  const color = acc.color || "#ffffff";
+  const pal = Array.isArray(acc.palette) && acc.palette.length ? acc.palette : [color];
+  if (color !== lastColor || pal.join() !== palette.join()) {
     lastColor = color;
+    palette = pal;
     document.documentElement.style.setProperty("--accent", color);
+    for (const r of rows.values()) r.wc = "";
   }
   const minDim = Math.min(window.innerWidth, window.innerHeight);
   vmin = minDim / 100;
   driftPx = minDim * (20 / 1440); // about 20 px at 1440p
-  blurPx = minDim * (8 / 1440);
+  blurPx = O.kinetic_blur ? minDim * (8 / 1440) : 0;   // Motion blur off: no blur filters at all
 
   const lyr = ag.lyrics;
   const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
@@ -331,7 +375,19 @@ function frame(now) {
   // Anything without timed words (loading, plain, instrumental, not_found)
   // shows a dim title card instead.
   showCard(track, !!track && !synced);
+
+  // The song card at the top (Song card option), timed from when this song appeared.
+  // "At start" counts from when timed lyrics first show for this song (they may come late).
+  const tid = track && synced ? track.id : null;
+  if (tid && tid !== cardTrackId) { cardTrackId = tid; cardSince = now; }
+  const red = reduced();
+  if (red !== redShown) { redShown = red; document.documentElement.classList.toggle("reduced", red); }
+  songCard.update(track, {
+    shown: cardShown(O.kinetic_card, STILL ? 0 : now - cardSince, synced, !!track),
+    place: O.kinetic_card_place, art: O.kinetic_card_art, accent: color,
+  });
 }
+let cardTrackId = null, cardSince = 0, redShown = null;
 requestAnimationFrame(frame);
 
 window.addEventListener("resize", () => { for (const r of rows.values()) r.natural = 0; });
