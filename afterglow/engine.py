@@ -8,6 +8,8 @@ import hashlib
 import io
 import logging
 import os
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -148,6 +150,7 @@ class Engine:
         self._cover_finder: Any = None  # coverlookup.CoverFinder, made on first use
         self._fetch_cover: CoverFetcher = cover_fetcher or self._default_cover_fetch
         self._cover_task: asyncio.Task[None] | None = None
+        self._art_lock = threading.Lock()  # _prune_art, on worker threads
         self._config_listeners.append(self._motion_setting_changed)
         self.reader = plat.create_media_reader()
         self.clock = PositionClock(SEEK_THRESHOLD_MS, SEEK_REPORT_MS)
@@ -169,6 +172,7 @@ class Engine:
         self._art_held = False
         # Where the shown cover came from: "player", "online" or None (none yet).
         self._art_source: str | None = None
+        self._player_art_hash: str | None = None  # the current track's cover from the player
         self._art_none_logged = False  # "the player has no cover" logged for this track
         self._track_announced = False  # the current track's `track` message is out
         self._track_started_ms = 0
@@ -551,6 +555,7 @@ class Engine:
             meta_changed = True
             if not self._lyrics_waiting:
                 self._lyrics_duration_changed()
+            self._cover_duration_changed()
         if accepted and self._lyrics_waiting:
             self._lyrics_waiting = False
             if self._lyrics_task is None:
@@ -834,14 +839,16 @@ class Engine:
         self._art_task = asyncio.get_running_loop().create_task(self._art_job(snap, self.track.id))
 
     def _note_stale_art(self, album: str) -> None:
-        """At a track change to `album`: remember the covers that may still be
-        showing (the previous song's, or, if it never got its own and was
-        still within its hold, the ones it was holding back), except those of
-        the same album."""
+        """At a track change to `album`: remember the player's covers that may
+        still be showing in its media controls (the previous song's, or, if
+        the player never gave it one and it was still within its hold, the
+        ones it was holding back), except those of the same album. An online
+        cover (coverlookup.py) never comes from the player, so it is not one
+        of them and doesn't push out the covers held back before it."""
         prev = self.track
         stale: dict[str, str] = {}
-        if prev is not None and self._art_hash is not None:
-            stale = {self._art_hash: prev.album}
+        if prev is not None and self._player_art_hash is not None:
+            stale = {self._player_art_hash: prev.album}
         elif prev is not None and time.monotonic() < self._stale_art_until:
             stale = dict(self._stale_art)
         key = album.strip().casefold()
@@ -891,6 +898,7 @@ class Engine:
             self._cover_task.cancel()
             self._cover_task = None
         self._art_source = None
+        self._player_art_hash = None
         self._art_none_logged = False
 
     async def _art_job(self, snap: MediaSnapshot, tid: str) -> None:
@@ -946,7 +954,7 @@ class Engine:
             self._cover_task.cancel()
             self._cover_task = None
         self._art_source = "player"
-        self._art_hash = digest
+        self._art_hash = self._player_art_hash = digest
         self.track.art_url = f"/art/{digest}.jpg" if stored else None
         self.track.color = color
         self.track.palette = palette
@@ -980,19 +988,36 @@ class Engine:
             wait = ART_FALLBACK_WAIT_MS
         if now_ms() - self._track_started_ms < wait:
             return
+        if self._lyrics_waiting:
+            # The reported duration is still the previous song's (held): a lookup
+            # now could match the wrong recording. Asked once it is settled.
+            return
         self._cover_task = asyncio.get_running_loop().create_task(
             self._cover_job(tid, t.title, t.artist, t.album, t.duration_ms))
+
+    def _cover_duration_changed(self) -> None:
+        """The current track's duration changed: an online cover (or a running
+        lookup) was matched on the old one, so look it up again (cached by
+        track and duration). The cover on show stays until a new one is found."""
+        if self._cover_task is not None:
+            self._cover_task.cancel()
+            self._cover_task = None
+        if self._art_source == "online":
+            self._art_source = None
 
     async def _cover_job(self, tid: str, title: str, artist: str, album: str,
                          duration_ms: int | None) -> None:
         try:
-            data = await self._fetch_cover(tid, title, artist, album, duration_ms)
+            data = await self._fetch_cover(f"{tid}|{duration_ms}", title, artist, album, duration_ms)
             if not self._online_cover_wanted(tid):
                 return
             if not data:
                 log.info("album art: no cover online either for %s — %s (asked again later)", title, artist)
                 return
             digest = hashlib.sha1(data).hexdigest()[:12]
+            if digest == self._art_hash:  # looked up again (new duration): the same picture
+                self._art_source = "online"
+                return
             if digest in self._stale_art and time.monotonic() < self._stale_art_until:
                 log.info("album art: the online cover for %s looks like the previous song's; not used", title)
                 return
@@ -1036,10 +1061,26 @@ class Engine:
             img = Image.open(io.BytesIO(data)).convert("RGB")
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=92)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(buf.getvalue())
-            os.replace(tmp, path)
-            self._prune_art()
+            # The player's and the online cover jobs may store at once, and a
+            # cancelled job's worker thread runs on: each write goes to its own
+            # temporary file and lands whole (os.replace), so a late or second
+            # write of the same picture is harmless. Pruning runs one at a time.
+            fd, tmp_name = tempfile.mkstemp(prefix=f"{digest}.", suffix=".tmp", dir=self.art_dir)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(buf.getvalue())
+                try:
+                    os.replace(tmp_name, path)
+                except PermissionError:
+                    # Windows: the other job's identical file is there and open
+                    # (being served); it is the same picture, so use that one.
+                    if not path.is_file():
+                        raise
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_name)
+            with self._art_lock:
+                self._prune_art()
         return (True, *extract_colors(data))
 
     def _prune_art(self) -> None:
