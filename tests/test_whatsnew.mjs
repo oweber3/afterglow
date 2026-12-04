@@ -8,7 +8,10 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseSubject, noteText, groupSubjects, compareVersions, collect, releaseTags } from "../packaging/whatsnew.mjs";
+import {
+  parseSubject, noteText, groupSubjects, compareVersions, collect, releaseTags,
+  summarize, curatedFor, parseHighlights, loadHighlights, nextVersion, MAX_FEATS,
+} from "../packaging/whatsnew.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(join(ROOT, p), "utf8");
@@ -105,13 +108,20 @@ test("collect: every release in the history, newest first, plus the version bein
   try {
     assert.deepEqual(releaseTags(repo.dir), ["v0.1.0", "v0.2.0"]);
     const notes = collect({ cwd: repo.dir, version: "0.2.1", today: new Date("2026-11-08T10:00:00Z") });
+    // no curated lines: the features, or the one headline fix; the rest counted
     assert.deepEqual(notes, {
       versions: [
-        { version: "0.2.1", date: "2026-11-08", new: [], fixed: ["Lyrics stay in time after sleep"], faster: [] },
-        { version: "0.2.0", date: "2026-11-05", new: ["New Glass view"], fixed: [], faster: ["Settings opens faster"] },
-        { version: "0.1.0", date: "2026-11-02", new: ["Lyrics on every screen"], fixed: ["The window opens centred"], faster: [] },
+        { version: "0.2.1", date: "2026-11-08", highlights: ["Lyrics stay in time after sleep"], more: 0 },
+        { version: "0.2.0", date: "2026-11-05", highlights: ["New Glass view"], more: 1 },
+        { version: "0.1.0", date: "2026-11-02", highlights: ["Lyrics on every screen"], more: 1 },
       ],
+      uncurated: null,
     });
+    // curated lines win, for released versions and the one being built
+    const cur = collect({ cwd: repo.dir, version: "0.2.1", highlights: { "0.2.0": ["Glass!", "Faster settings"], "0.2.1": ["In time"] } });
+    assert.deepEqual(cur.versions.map((v) => [v.version, v.highlights, v.more]), [
+      ["0.2.1", ["In time"], 0], ["0.2.0", ["Glass!", "Faster settings"], 0], ["0.1.0", ["Lyrics on every screen"], 1],
+    ]);
   } finally {
     repo.done();
   }
@@ -156,7 +166,8 @@ test("collect: no tags (a shallow checkout) fails unless allowed", () => {
     execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "feat: first"], { cwd: dir, env });
     assert.throws(() => collect({ cwd: dir, version: "0.1.0" }), /fetch-depth/);
     const notes = collect({ cwd: dir, version: "0.1.0", allowNoTags: true, today: new Date("2026-11-08T00:00:00Z") });
-    assert.deepEqual(notes.versions, [{ version: "0.1.0", date: "2026-11-08", new: ["First"], fixed: [], faster: [] }]);
+    assert.deepEqual(notes.versions, [{ version: "0.1.0", date: "2026-11-08", highlights: ["First"], more: 0 }]);
+    assert.equal(notes.uncurated, "0.1.0"); // features but no curated lines: the build warns
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -173,7 +184,8 @@ test("the command line writes the file", () => {
     for (const v of notes.versions) {
       assert.match(v.version, /^\d+\.\d+\.\d+$/);
       assert.match(v.date, /^\d{4}-\d{2}-\d{2}$/);
-      assert.ok(v.new.length + v.fixed.length + v.faster.length > 0);
+      assert.ok(v.highlights.length > 0 && v.highlights.length <= 6);
+      assert.ok(Number.isInteger(v.more) && v.more >= 0);
     }
     const bad = (() => {
       try {
@@ -210,4 +222,78 @@ test("the builds write the notes first, from the full history, and never commit 
   const pkg = JSON.parse(read("electron/package.json"));
   assert.ok(pkg.build.files.includes("**/*"));
   assert.ok(!pkg.build.files.some((f) => f.startsWith("!") && /whatsnew|\*\.json/.test(f)));
+});
+
+test("summary: at most 4 features, else one headline fix; curated lines always win", () => {
+  const feats = Array.from({ length: 7 }, (_, i) => `feat: feature ${i + 1}`);
+  const s = summarize([...feats, "fix: a fix", "fix: another", "perf: quicker", "docs: x"]);
+  assert.equal(MAX_FEATS, 4);
+  assert.deepEqual(s.highlights, ["Feature 1", "Feature 2", "Feature 3", "Feature 4"]);
+  assert.equal(s.more, 6); // 3 features + 2 fixes + 1 speed-up not listed
+  assert.deepEqual(summarize(["fix: first fix", "fix: second", "perf: faster"]).highlights, ["First fix"]);
+  assert.equal(summarize(["fix: first fix", "fix: second", "perf: faster"]).more, 2);
+  assert.deepEqual(summarize(["perf: faster"]).highlights, ["Faster"]);
+  assert.deepEqual(summarize(["docs: only docs"]).highlights, []);
+  const c = summarize([...feats, "fix: a"], [" One ", "Two"]);
+  assert.deepEqual(c.highlights, ["One", "Two"]);
+  assert.equal(c.more, 6);
+});
+
+test("highlights.json: a version's own lines, or its release's for a dev build", () => {
+  const h = { "0.5.0": ["a"], "0.5.1": ["b"] };
+  assert.deepEqual(curatedFor(h, "0.5.0"), ["a"]);
+  assert.deepEqual(curatedFor(h, "0.5.1-dev.3"), ["b"]);
+  assert.equal(curatedFor(h, "0.6.0"), null);
+  assert.equal(curatedFor(h, "constructor"), null);
+  for (const bad of ["[]", "null", '{"v0.5.0": ["a"]}', '{"0.5.0": []}', '{"0.5.0": "a"}', '{"0.5.0": ["", "b"]}', '{"0.5.0": [1]}', "{oops"]) {
+    assert.throws(() => parseHighlights(bad), undefined, bad);
+  }
+});
+
+test("the committed highlights.json is valid and short: 1-6 lines a version, each one sentence", () => {
+  const h = loadHighlights();
+  assert.ok(Object.keys(h).length > 0);
+  for (const [v, lines] of Object.entries(h)) {
+    assert.ok(lines.length >= 1 && lines.length <= 6, `${v}: ${lines.length} lines`);
+    for (const l of lines) {
+      assert.ok(l.length <= 140, `${v}: too long: ${l}`);
+      assert.doesNotMatch(l, /^(feat|fix|perf)\b/i, `${v}: written for users, not a commit subject`);
+      assert.doesNotMatch(l, /[<>]/, `${v}: plain text`);
+    }
+  }
+  assert.equal(h["0.5.0"].length, 6); // the upcoming release, as the owner worded it
+});
+
+test("next version, as semantic-release picks it", () => {
+  assert.equal(nextVersion("v0.4.0", ["feat: x", "fix: y"]), "0.5.0");
+  assert.equal(nextVersion("0.4.0", ["fix: y", "docs: z"]), "0.4.1");
+  assert.equal(nextVersion("0.4.0", ["perf: y"]), "0.4.1");
+  assert.equal(nextVersion("0.4.0", ['Revert "feat: x"']), "0.4.1");
+  assert.equal(nextVersion("0.4.0", ["feat!: x"]), "0.5.0"); // breaking marks don't make it MAJOR here (docs/VERSIONING.md)
+  assert.equal(nextVersion("0.4.0", ["docs: z", "chore: y"]), null);
+  assert.equal(nextVersion("nope", ["feat: x"]), null);
+});
+
+// A reminder, never a failure (it must not block a release): the next release's
+// highlights should be written before releasing (docs/VERSIONING.md).
+test("reminder: the next release has its highlights", (t) => {
+  let tags;
+  try {
+    tags = releaseTags(ROOT);
+  } catch {
+    t.skip("not a git checkout");
+    return;
+  }
+  if (!tags.length) {
+    t.skip("no v* tags (shallow clone)");
+    return;
+  }
+  const last = tags[tags.length - 1];
+  const subjects = execFileSync("git", ["log", "--no-merges", "--format=%s", `${last}..HEAD`], { cwd: ROOT, encoding: "utf8" })
+    .split(/\r?\n/).filter(Boolean);
+  const next = nextVersion(last, subjects);
+  const feats = subjects.filter((s) => parseSubject(s)?.type === "feat").length;
+  if (next && feats && !curatedFor(loadHighlights(), next)) {
+    t.diagnostic(`WARNING: ${next} has ${feats} new features but no lines in packaging/highlights.json; add 3-6 before releasing.`);
+  }
 });

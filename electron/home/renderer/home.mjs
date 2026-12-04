@@ -759,7 +759,11 @@ $("whatsnew").addEventListener("click", (ev) => { // a click on the backdrop clo
   const outside = ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
   if (ev.target === $("whatsnew") && outside) $("whatsnew").close();
 });
-$("whatsnew").addEventListener("close", () => bridge.action("whatsNewSeen", { id: whatsNewShownId }));
+$("whatsnew-body").addEventListener("click", (ev) => { // "See everything that changed"
+  const b = ev.target?.closest?.("button[data-release]");
+  if (b) bridge.action("openRelease", { version: b.dataset.release });
+});
+$("whatsnew").addEventListener("close",() => bridge.action("whatsNewSeen", { id: whatsNewShownId }));
 $("quit").addEventListener("click", () => bridge.action("quit"));
 $("run-setup").addEventListener("click", () => { $("help").close(); bridge.action("runSetup"); });
 $("update-button").addEventListener("click", () => bridge.action("update"));

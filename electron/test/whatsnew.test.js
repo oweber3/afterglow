@@ -10,7 +10,7 @@ const path = require('node:path');
 const wn = require('../lib/whatsnew');
 const { readPrefs, sanitizePrefsPatch, defaultPrefs, PrefsStore } = require('../lib/appprefs');
 
-const v = (version, extra = {}) => ({ version, date: '2026-12-03', new: [`New in ${version}`], fixed: [], faster: [], ...extra });
+const v = (version, extra = {}) => ({ version, date: '2026-12-03', highlights: [`New in ${version}`], more: 3, ...extra });
 const NOTES = [v('0.6.0'), v('0.5.1'), v('0.5.0'), v('0.4.0'), v('0.3.1')];
 const versions = (d) => d.versions.map((x) => x.version);
 
@@ -18,21 +18,41 @@ test('notes: parsed, cleaned and sorted newest first', () => {
   const text = JSON.stringify({
     versions: [
       v('0.3.0'),
-      v('0.10.0'),
-      v('0.4.0', { date: 'yesterday', new: ['  Trimmed  ', 42, '', null], fixed: 'not a list', faster: ['x'.repeat(1000)] }),
-      { version: 'nope', new: ['bad'] },
-      { version: '0.5.0', new: [], fixed: [], faster: [] }, // nothing to say
+      v('0.10.0', { more: -4 }),
+      v('0.4.0', { date: 'yesterday', highlights: ['  Trimmed  ', 42, '', null, 'x'.repeat(1000)], more: '30' }),
+      { version: 'nope', highlights: ['bad'] },
+      { version: '0.5.0', highlights: [], more: 9 }, // nothing to say
+      { version: '0.6.0', new: ['the old format'] },
       v('0.3.0'), // twice
       null,
     ],
   });
   const notes = wn.parseNotes(text);
   assert.deepEqual(notes.map((n) => n.version), ['0.10.0', '0.4.0', '0.3.0']);
+  assert.equal(notes[0].more, 0);
   const four = notes[1];
   assert.equal(four.date, null);
-  assert.deepEqual(four.new, ['Trimmed']);
-  assert.deepEqual(four.fixed, []);
-  assert.equal(four.faster[0].length, 300);
+  assert.deepEqual(four.highlights.slice(0, 1), ['Trimmed']);
+  assert.equal(four.highlights.length, 2);
+  assert.equal(four.highlights[1].length, 300);
+  assert.equal(four.more, 0);
+  assert.deepEqual(notes[2], v('0.3.0'));
+  // a long list is cut short
+  assert.equal(wn.parseNotes(JSON.stringify({ versions: [v('1.0.0', { highlights: Array(50).fill('a') })] }))[0].highlights.length, 12);
+});
+
+test('release page: only for a plain X.Y.Z, built from the version alone', () => {
+  assert.equal(wn.releaseUrl('0.5.0'), 'https://github.com/oweber3/afterglow/releases/tag/v0.5.0');
+  for (const bad of ['0.5.1-dev.3', 'v0.5.0', '0.5', '0.5.0/../../evil', '0.5.0?x=1', ' 0.5.0', '1.2.3\n', '', null, undefined, 5, { version: '0.5.0' }, '1234567.0.0']) {
+    assert.equal(wn.releaseUrl(bad), null, String(bad));
+  }
+  const { ACTIONS } = require('../home');
+  assert.ok(ACTIONS.includes('openRelease'));
+  // main.js opens it only through releaseUrl
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const fn = main.slice(main.indexOf('openRelease: (arg)'), main.indexOf('openRelease: (arg)') + 300);
+  assert.match(fn, /whatsnew\.releaseUrl\(/);
+  assert.match(fn, /if \(url\) return shell\.openExternal\(url\)/);
 });
 
 test('notes: a missing, empty or corrupt file means no notes', () => {
