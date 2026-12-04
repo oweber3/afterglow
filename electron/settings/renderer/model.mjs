@@ -1,6 +1,7 @@
 // Settings window: pure logic (no DOM, no Electron). Used by the page
 // (settings.mjs), by the main process (to check what the page sends) and by
 // the unit tests.
+import { VIEW_OPTION_SPECS } from "./viewoptions.mjs";
 
 export const VIEW_CHOICES = [
   { value: "kinetic", label: "Kinetic" },
@@ -11,6 +12,7 @@ export const VIEW_CHOICES = [
   { value: "neon", label: "Neon" },
   { value: "cascade", label: "Cascade" },
   { value: "lens", label: "Lens" },
+  { value: "aura", label: "Aura" },
 ];
 // Every view the backend accepts (the picker offers all but "off").
 export const VIEWS = [...VIEW_CHOICES.map((v) => v.value), "off"];
@@ -35,6 +37,8 @@ export const VIEW_INFO = [
     description: "The letters ride a curving ribbon. Each word fills in and glows as it's sung." },
   { value: "constellation", folder: "constellation", label: "Constellation", family: "lines",
     description: "Each sung word becomes a star, joined to the last one until the line is a constellation." },
+  { value: "aura", folder: "aura", label: "Aura", family: "lines",
+    description: "Soft colour fields from the album art drift and breathe behind calm lyrics; the sung word glows." },
   { value: "bubbles", folder: "bubbles", label: "Bubbles", family: "song",
     description: "Lines arrive as chat bubbles under a song or clock header, with a map card when a lyric names a place." },
   { value: "album_art", folder: "album", label: "Album", family: "song",
@@ -129,6 +133,8 @@ export const DEFAULTS = Object.freeze({
   lyrics_font: "view", // each lyric view's own font
   lyrics_align: "view", // each lyric view's own layout
   accent_color: "album", // "album" follows the album; or a fixed "#rrggbb"
+  // each lyric view's own look options (album_layout, lens_tilt, ...): viewoptions.mjs
+  ...Object.fromEntries(Object.entries(VIEW_OPTION_SPECS).map(([key, spec]) => [key, spec.default])),
 });
 
 // Lyric text size: a factor (the slider shows it as a percentage).
@@ -208,7 +214,17 @@ export const OPTION_ROWS = Object.freeze({
   bubbles_song_font: { type: "choice", font: true, label: "Song font", options: FONT_OPTIONS },
   bubbles_place_card: { type: "switch", label: "Place card" },
   bubbles_map_moments: { type: "switch", label: "Journey and mood maps" },
+  ...Object.fromEntries(Object.entries(VIEW_OPTION_SPECS).map(([key, spec]) => [key, specRow(spec)])),
 });
+
+// A view's own look option (viewoptions.mjs) as a row: a switch, a choice, or a colour (its
+// named values, e.g. "Accent", then the accent colour's picker and swatches).
+function specRow(spec) {
+  const row = { type: spec.kind === "toggle" ? "switch" : spec.kind, label: spec.label };
+  if (spec.help) row.help = spec.help;
+  if (spec.kind !== "toggle") row.options = spec.values.map(([value, label]) => [value, label]);
+  return row;
+}
 // The lyric options for all screens a view can follow (Appearance), as the page names them.
 export const LYRIC_OPTION_NAMES = { lyrics_text_scale: "text size", lyrics_font: "font", lyrics_align: "alignment", accent_color: "accent colour" };
 
@@ -229,7 +245,9 @@ export function viewGroupsFrom(data) {
       const key = o.key === "background" ? `${info.folder}_background` : o.key;
       const base = Object.hasOwn(OPTION_ROWS, key) ? OPTION_ROWS[key] : null;
       if (!base || rows.some((r) => r.key === key)) continue;
-      const row = { key, ...base, label: cleanText(o.label, 60) || base.label, help: cleanText(o.help) };
+      const row = { key, ...base, label: cleanText(o.label, 60) || base.label, help: cleanText(o.help) || base.help || "" };
+      const group = cleanText(o.group, 40);
+      if (group) row.group = group;
       if (typeof o.needs === "string" && OPTION_ROWS[o.needs] && OPTION_ROWS[o.needs].type === "switch") row.needs = o.needs;
       rows.push(row);
     }
@@ -237,6 +255,32 @@ export function viewGroupsFrom(data) {
     out.push({ view: info.value, folder: info.folder, label: info.label, rows, follows });
   }
   return out;
+}
+
+// How a view panel row is drawn: "switch", "color" (named choices, then the accent colour's
+// picker and swatches), "chips" (a segmented pill: up to four short options, so it never runs
+// past the window) or "select" (fonts, and anything longer).
+export const CHIPS_MAX = 4;
+export const CHIPS_MAX_CHARS = 36;
+export function rowControl(row) {
+  if (!row) return "select";
+  if (row.type === "switch" || row.type === "color") return row.type;
+  const opts = Array.isArray(row.options) ? row.options : [];
+  const chars = opts.reduce((n, [, label]) => n + String(label).length, 0);
+  return row.font || opts.length > CHIPS_MAX || chars > CHIPS_MAX_CHARS ? "select" : "chips";
+}
+
+// The rows of a view panel in sections: the rows without a group first (untitled), then one
+// section per group, in the order the groups first appear. [{ title, rows }]
+export function rowSections(rows) {
+  const out = [{ title: "", rows: [] }];
+  for (const row of rows || []) {
+    const title = row.group || "";
+    let s = out.find((x) => x.title === title);
+    if (!s) out.push((s = { title, rows: [] }));
+    s.rows.push(row);
+  }
+  return out.filter((s) => s.rows.length);
 }
 
 // "Also follows Appearance: text size, font and accent colour" ("" for none).
@@ -252,7 +296,7 @@ export function groupSummary(group, eff) {
   const parts = [];
   for (const row of group.rows) {
     const v = (eff || {})[row.key];
-    if (row.needs) continue;
+    if (row.needs || row.group) continue; // the summary names the main choices only
     if (row.type === "switch") {
       if (v === true) parts.push(row.label.replace(/ \(.*\)$/, "") + " on");
     } else if (row.key.endsWith("_background")) {
@@ -310,7 +354,15 @@ const RULES = {
   lyrics_align: (v) => (LYRICS_ALIGNS.includes(v) ? { ok: true, value: v } : BAD),
   lyrics_text_scale: (v) => (isNum(v) && v >= TEXT_SCALE.min && v <= TEXT_SCALE.max ? { ok: true, value: v } : BAD),
   accent_color: (v) => (v === ACCENT_ALBUM || isHexColor(v) ? { ok: true, value: v } : BAD),
+  ...Object.fromEntries(Object.entries(VIEW_OPTION_SPECS).map(([key, spec]) => [key, specRule(spec)])),
 };
+// Same rules as the backend (afterglow/viewoptions.py): a choice one of its values, a switch
+// true/false, a colour one of its values or a lowercase "#rrggbb".
+function specRule(spec) {
+  if (spec.kind === "toggle") return bool;
+  const allowed = spec.values.map(([value]) => value);
+  return (v) => (allowed.includes(v) || (spec.kind === "color" && isHexColor(v)) ? { ok: true, value: v } : BAD);
+}
 const BAD = { ok: false };
 function bool(v) {
   return typeof v === "boolean" ? { ok: true, value: v } : BAD;

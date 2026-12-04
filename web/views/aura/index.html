@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Afterglow - Aura</title>
+<link rel="stylesheet" href="../../shared/tokens.css">
+<link rel="stylesheet" href="aura.css">
+</head>
+<body>
+<div id="aura" aria-hidden="true">
+  <canvas id="field"></canvas>
+  <div id="scrim"></div>
+  <div id="grain"></div>
+</div>
+<header id="card" aria-live="polite">
+  <div id="card-disc"><img id="card-art" alt=""></div>
+  <div id="card-text">
+    <div id="card-title"></div>
+    <div id="card-artist"></div>
+  </div>
+  <div id="card-progress"><div id="card-progress-fill"></div></div>
+</header>
+<main id="stack"></main>
+<div id="rest" aria-hidden="true"><span></span><span></span><span></span></div>
+<div id="poster">
+  <div id="poster-title"></div>
+  <div id="poster-artist"></div>
+</div>
+<script type="module" src="aura.js"></script>
+</body>
+</html>

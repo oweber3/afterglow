@@ -8,6 +8,7 @@ from afterglow.clock import PositionClock
 from afterglow.color import extract_colors
 from afterglow.config import Config, default_view
 from afterglow.trackinfo import split_artist_album, track_id
+from afterglow.viewoptions import VIEW_OPTION_DEFAULTS
 
 
 # -- metadata ----------------------------------------------------------------
@@ -267,7 +268,7 @@ def test_message_shapes():
                                  "ribbon_background": "black", "neon_background": "black",
                                  "cascade_background": "black", "album_background": "color",
                                  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
-                                 "bubbles_map_moments": True}
+                                 "bubbles_map_moments": True, **VIEW_OPTION_DEFAULTS}
     assert P.settings_msg(5, True)["reduced_motion"] is True
     st = P.status_msg("app", "T", "A", "synced", "on", "0.1.0")
     assert st == {"v": 1, "type": "status", "source_app": "app", "track_title": "T",
@@ -277,7 +278,8 @@ def test_message_shapes():
 
 
 def test_views_in_cycle_order():
-    assert P.VIEWS == ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "album_art", "off")
+    assert P.VIEWS == ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura",
+                       "album_art", "off")
 
 
 def test_new_views_survive_config_normalize(tmp_path):
@@ -309,7 +311,7 @@ def test_glow_defaults_and_hand_edits(tmp_path):
                                  "ribbon_background": "black", "neon_background": "black",
                                  "cascade_background": "black", "album_background": "color",
                                  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
-                                 "bubbles_map_moments": True}
+                                 "bubbles_map_moments": True, **VIEW_OPTION_DEFAULTS}
     saved = json.loads(path.read_text())
     assert saved["glow_style"] == "orbit" and saved["glow_border_px"] == 6
     # Hand edits: numbers out of range are clamped, nonsense falls back to the default.

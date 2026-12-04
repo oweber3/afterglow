@@ -2,7 +2,7 @@
 
 A free Windows 11 app that shows the song playing in Apple Music as animated synced lyrics, a full-screen album art view, and a glowing border around your screens.
 
-**Status:** working on Windows 11. The backend sends live synced lyrics (AMLL TTML DB and LRCLIB) and system audio levels. Eight views (kinetic, bubbles, constellation, ribbon, neon, cascade, lens, album art) run in the desktop app, one full-screen window per monitor, with the glow border (orbit or pulse) around each screen. The app opens a home window first, has a settings window (views per monitor, text size, accent colour, glow presets and more), and can be built into a per-user Windows installer. The Mac is not supported yet (see [Mac](#mac)).
+**Status:** working on Windows 11. The backend sends live synced lyrics (AMLL TTML DB and LRCLIB) and system audio levels. Nine views (kinetic, bubbles, constellation, ribbon, neon, cascade, lens, aura, album art) run in the desktop app, one full-screen window per monitor, with the glow border (orbit or pulse) around each screen. The app opens a home window first, has a settings window (views per monitor, text size, accent colour, glow presets and more), and can be built into a per-user Windows installer. The Mac is not supported yet (see [Mac](#mac)).
 
 ## Requirements
 
@@ -145,6 +145,9 @@ Created on first run: at the repo root for a development copy (it is not committ
   "lyrics_font": "view",
   "lyrics_align": "view",
   "lens_background": "black",
+  "album_layout": "cover",
+  "kinetic_card": "off",
+  "lens_highlight": "accent",
   "monitors": {
     "ACR1202-2e552a": { "name": "XV275U F5",    "view": "kinetic",   "enabled": true },
     "GSM5CE4-863495": { "name": "LG ULTRAGEAR", "view": "album_art", "enabled": true },
@@ -178,12 +181,106 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background` | What each view shows behind its lyrics: `black`, `art` (the album art, enlarged, blurred and darkened) or `color` (a soft, slowly drifting gradient of the album's colours, kept dark so lyrics stay readable). Default `black`, except `album_background`: `color`. The view's own effects stay on top. |
 | `lyrics_font` | Font of the lyrics in every lyric view (Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade, Lens): `view` (each view's own font) or one of the font styles of `bubbles_clock_font`. Default `view`. |
 | `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Bubbles, Ribbon, Neon, Cascade): `view` (each view's own layout), `left` or `center`. Kinetic, Constellation and Lens keep their own layout. Default `view`. |
-| `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `lens`, `album_art`, or `off` (the hotkey cycle uses this order) |
+| `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (86 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
+| `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `lens`, `aura`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
 
 The desktop app also keeps its own preferences in this file under a `"desktop_app"` key (`start_full_screen`, `close_quits`, and two "shown once" flags, plus `floating_lyrics`: the floating lyrics window's `open_on_start`, `click_through`, `font_size` (14 to 72), `opacity` of its backing (0 to 1), and its place per monitor; see electron/README.md). Only the app writes it; the backend keeps it untouched and does not send it in `settings`. Don't hand-edit it while the app runs.
 
-A hand-edited `bubbles_header` / `bubbles_background` / `bubbles_clock_font` / `bubbles_song_font` / `<view>_background` / `lyrics_font` / `lyrics_align` that isn't one of its values falls back to the default. A hand-edited `lyrics_text_scale` outside 0.75 to 1.5 is clamped; one of the wrong type falls back to `1.0`. A hand-edited `accent_color` that is not `"album"` or a `#rrggbb` colour (upper-case digits are lower-cased) falls back to `"album"`; a `bubbles_place_card` that is not `true` or `false` falls back to `true`. A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
+A hand-edited `bubbles_header` / `bubbles_background` / `bubbles_clock_font` / `bubbles_song_font` / `<view>_background` / `lyrics_font` / `lyrics_align` that isn't one of its values falls back to the default. A hand-edited `lyrics_text_scale` outside 0.75 to 1.5 is clamped; one of the wrong type falls back to `1.0`. A hand-edited `accent_color` that is not `"album"` or a `#rrggbb` colour (upper-case digits are lower-cased) falls back to `"album"`; a `bubbles_place_card` that is not `true` or `false` falls back to `true`. A view look option that isn't one of its values falls back to its default (a colour option's upper-case `#RRGGBB` is lower-cased). A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
+
+#### Each view's look options
+
+Every lyric view has its own look options. They are listed once, in `web/shared/data/viewoptions.json` (`"options"`), which the backend (`afterglow/viewoptions.py`), the mock feed, the views' quick panels and the settings window all read; a new option is added there. Each default is the view's look from before the option existed, so a `config.json` without them looks the same. A view also takes each option as a URL parameter, which wins over the setting (for testing: Kinetic, Neon and Ribbon use the key, e.g. `?kinetic_card=always`; the others a short name, e.g. `?layout=card`, see the view's `options.js`).
+
+| Key | View | Values | Default | What it does |
+|---|---|---|---|---|
+| `album_layout` | Album | `cover`, `card` | `cover` | Layout: a big cover, or a song card at the top with the lyrics filling the screen |
+| `album_card_style` | Album | `glass`, `tint`, `clear` | `glass` | Card style: the song card's surface in the card layout |
+| `album_cover_size` | Album | `small`, `medium`, `large` | `medium` | Cover size: how big the cover is |
+| `album_corners` | Album | `square`, `soft`, `round`, `circle` | `soft` | Cover corners: the shape of the cover |
+| `album_colors` | Album | `album`, `mono`, `ember`, `ocean`, `violet`, `forest` | `album` | Colours: follow the album, or one fixed colour theme |
+| `album_glow` | Album | `off`, `soft`, `normal`, `strong` | `normal` | Glow: the coloured light behind the cover |
+| `album_align` | Album | `center`, `left` | `center` | Song details: title, artist and album under the cover, centred or on the left |
+| `album_show_album` | Album | `true`, `false` | `false` | Album name: show the album under the artist |
+| `album_progress` | Album | `true`, `false` | `true` | Progress bar: show the time bar |
+| `album_controls` | Album | `true`, `false` | `true` | Player buttons: show play, pause, skip, shuffle and repeat |
+| `album_idle_text` | Album | `true`, `false` | `true` | Nothing playing note: show a note while nothing is playing |
+| `album_lyrics_size` | Album | `small`, `medium`, `large` | `medium` | Lyrics size: text size of the lyrics |
+| `album_lyrics_dim` | Album | `faint`, `normal`, `bright` | `normal` | Other lines: how bright the lyric lines around the sung one are |
+| `bubbles_card_style` | Bubbles | `row`, `stack`, `compact` | `row` | Song card: how the song looks at the top of the chat |
+| `bubbles_card_album` | Bubbles | `true`, `false` | `false` | Album name: show the album under the artist in the song card |
+| `bubbles_theme` | Bubbles | `classic`, `album`, `gradient`, `green`, `mono` | `classic` | Bubble colour: the colour of the sung side's bubbles |
+| `bubbles_shape` | Bubbles | `round`, `pill`, `square` | `round` | Bubble shape: how round the bubbles are |
+| `bubbles_tail` | Bubbles | `corner`, `curl`, `none` | `corner` | Tails: the little tail at the bottom corner of each bubble |
+| `bubbles_column` | Bubbles | `narrow`, `normal`, `wide` | `normal` | Chat width: how wide the chat is on the screen |
+| `bubbles_history` | Bubbles | `few`, `normal`, `many` | `normal` | Earlier lines: how many earlier lines stay in the chat |
+| `bubbles_bounce` | Bubbles | `calm`, `normal`, `lively` | `normal` | Bounce: how much the words and bubbles bounce as they're sung |
+| `bubbles_ripples` | Bubbles | `true`, `false` | `true` | Ripples: rings that ripple off a bubble on strong beats |
+| `bubbles_typing` | Bubbles | `true`, `false` | `true` | Typing dots: dots before a line arrives, in the intro and in gaps |
+| `cascade_card` | Cascade | `off`, `glass`, `minimal` | `off` | Song card: the cover, title and artist of the song playing |
+| `cascade_card_position` | Cascade | `top-left`, `top`, `top-right`, `bottom-left` | `top-left` | Card position: where the song card sits; bottom shares the player bar's strip on wide screens |
+| `cascade_size` | Cascade | `small`, `medium`, `large` | `medium` | Current line size: how big the line being sung is drawn |
+| `cascade_echo` | Cascade | `off`, `faint`, `clear` | `faint` | Previous line: how clearly the line just sung stays below the current one |
+| `cascade_spacing` | Cascade | `tight`, `normal`, `airy` | `normal` | Line spacing: space between the stepped rows of a line |
+| `cascade_case` | Cascade | `as-is`, `upper`, `lower` | `as-is` | Letter case: show lyrics as written, in capitals or in small letters |
+| `cascade_theme` | Cascade | `album`, `warm`, `cool`, `mono` | `album` | Colours: follow the album colours or use a fixed colour theme |
+| `cascade_highlight` | Cascade | `glow`, `color`, `none` | `glow` | Word highlight: how the word being sung stands out |
+| `cascade_underline` | Cascade | `sweep`, `line`, `off` | `sweep` | Underline: the line that sweeps under the words as they are sung |
+| `cascade_glow` | Cascade | `off`, `soft`, `normal`, `strong` | `normal` | Glow strength: brightness of the glow around words and behind the lyrics |
+| `cascade_movement` | Cascade | `calm`, `normal`, `lively` | `normal` | Movement: how much words bounce and lines tilt as they arrive and leave |
+| `constellation_card` | Constellation | `off`, `plate`, `minimal` | `off` | Song card: the star-chart plate with the cover, title and artist at the top |
+| `constellation_card_position` | Constellation | `left`, `center`, `right` | `center` | Card position: where the song card sits along the top |
+| `constellation_colors` | Constellation | `album`, `ice`, `gold`, `rose`, `mono` | `album` | Colours: the glow of the newest star and the tint of links and words |
+| `constellation_star_shape` | Constellation | `four`, `six`, `dot` | `four` | Star shape: how each word's star is drawn |
+| `constellation_star_size` | Constellation | `small`, `medium`, `large` | `medium` | Star size: the size of the stars |
+| `constellation_label_size` | Constellation | `small`, `medium`, `large` | `medium` | Word size: the size of the words under the stars |
+| `constellation_links` | Constellation | `solid`, `dashed`, `none` | `solid` | Links: the lines joining one word's star to the next |
+| `constellation_link_brightness` | Constellation | `faint`, `normal`, `bright` | `normal` | Link brightness: how bright the links between the stars are |
+| `constellation_sky` | Constellation | `none`, `sparse`, `normal`, `dense` | `normal` | Sky stars: how many small stars fill the sky behind the lyrics |
+| `constellation_drift` | Constellation | `true`, `false` | `true` | Sky motion: the sky drifts slowly and its stars twinkle |
+| `constellation_linger` | Constellation | `short`, `normal`, `long` | `normal` | Line stays: how long a finished line stays before it fades |
+| `constellation_ghost` | Constellation | `true`, `false` | `false` | Keep last line: the previous line stays as a faint constellation behind the current one |
+| `kinetic_card` | Kinetic | `always`, `start`, `off` | `off` | Song card: the song and artist at the top: always, or for the first few seconds of each song |
+| `kinetic_card_place` | Kinetic | `left`, `center` | `left` | Card position: where the song card sits along the top |
+| `kinetic_card_art` | Kinetic | `true`, `false` | `true` | Cover in card: the album cover beside the song name |
+| `kinetic_entrance` | Kinetic | `rise`, `zoom`, `slide` | `rise` | Entrance: how each new word comes in |
+| `kinetic_speed` | Kinetic | `calm`, `normal`, `snappy` | `normal` | Speed: how quickly words spring into place |
+| `kinetic_history` | Kinetic | `0`, `1`, `3` | `3` | Earlier words: how many of the line's earlier words stay above the current one |
+| `kinetic_position` | Kinetic | `middle`, `lower` | `middle` | Word position: where the current word sits on screen |
+| `kinetic_colour` | Kinetic | `accent`, `palette`, `white` | `accent` | Word colour: accent: the song's colour. Palette: each word takes the next album colour |
+| `kinetic_glow` | Kinetic | `off`, `soft`, `strong` | `soft` | Glow: the light around the words |
+| `kinetic_blur` | Kinetic | `true`, `false` | `true` | Motion blur: soft blur while words move. Off uses less graphics power |
+| `neon_card` | Neon | `always`, `start`, `off` | `always` | Song card: a small neon sign with the song and artist at the top: always, or for the first few seconds of each song |
+| `neon_card_frame` | Neon | `tube`, `pill`, `none` | `tube` | Card frame: the glowing tube around the song card |
+| `neon_card_place` | Neon | `center`, `left` | `center` | Card position: where the song card hangs along the top |
+| `neon_colours` | Neon | `album`, `classic`, `mono` | `album` | Tube colours: album: the cover's colours. Classic: pink, cyan and amber. One colour: the accent only |
+| `neon_glow` | Neon | `soft`, `normal`, `intense` | `normal` | Glow: how far the light spreads. Soft uses the least graphics power |
+| `neon_flicker` | Neon | `off`, `subtle`, `lively` | `subtle` | Flicker: off: words fade on. Subtle: a quick strike as each word lights. Lively: lit words buzz now and then too |
+| `neon_outline` | Neon | `true`, `false` | `true` | Unlit tubes: show the glass outline of words not sung yet |
+| `neon_wall` | Neon | `brick`, `plain` | `brick` | Wall: the wall the sign hangs on |
+| `neon_wash` | Neon | `true`, `false` | `true` | Light on the wall: the coloured glow the lit tubes throw on the wall |
+| `ribbon_card` | Ribbon | `always`, `start`, `off` | `always` | Song card: the song and artist at the top on a small ribbon of their own: always, or for the first few seconds of each song |
+| `ribbon_card_place` | Ribbon | `left`, `center` | `left` | Card position: where the song card sits along the top |
+| `ribbon_card_progress` | Ribbon | `true`, `false` | `true` | Song progress: the card's ribbon lights up as the song plays |
+| `ribbon_wave` | Ribbon | `flat`, `gentle`, `deep` | `gentle` | Wave: how far the lines curve |
+| `ribbon_trail` | Ribbon | `off`, `thin`, `normal`, `bold` | `normal` | Trail: the coloured trail under the words |
+| `ribbon_head` | Ribbon | `off`, `soft`, `bright` | `soft` | Light at the tip: the glow where the trail reaches the word being sung |
+| `ribbon_idle` | Ribbon | `true`, `false` | `true` | Ribbon between lines: a faint ribbon keeps moving in the gaps between lines |
+| `ribbon_speed` | Ribbon | `calm`, `normal`, `snappy` | `normal` | Speed: how quickly lines slide in and out |
+| `ribbon_lift` | Ribbon | `true`, `false` | `true` | Lift the sung word: the word being sung rises a little off the curve |
+| `ribbon_sung` | Ribbon | `white`, `accent`, `dim` | `white` | Sung words: the colour of words already sung |
+| `lens_song_card` | Lens | `true`, `false` | `true` | Song card: the song and artist on top |
+| `lens_surface` | Lens | `glass`, `clear` | `glass` | Card surface: the card behind the words |
+| `lens_highlight` | Lens | `accent`, `white`, or a colour `"#rrggbb"` | `accent` | Sung words: the colour of the words being sung |
+| `lens_rotation` | Lens | `off`, `subtle`, `gentle`, `strong` | `gentle` | Sway: how far the card sways |
+| `lens_speed` | Lens | `slow`, `medium`, `fast` | `slow` | Sway speed: how quickly the card sways |
+| `lens_tilt` | Lens | `flat`, `slight`, `medium`, `steep` | `slight` | Tilt: how far the card leans back |
+| `aura_card` | Aura | `true`, `false` | `true` | Song card: the song and artist at the top |
+| `aura_intensity` | Aura | `soft`, `rich`, `vivid` | `rich` | Colour strength: how bright and saturated the colours are |
+| `aura_softness` | Aura | `defined`, `soft`, `dreamy` | `soft` | Edges: how blurred the colours' edges are |
+| `aura_drift` | Aura | `slow`, `medium`, `fast` | `medium` | Drift: how quickly the colours wander |
+| `aura_pulse` | Aura | `true`, `false` | `true` | Pulse: the colours breathe with the music |
 
 A monitor shows Afterglow only when `all_monitors_enabled` is true, its `enabled` is true, and its `view` is not `off`.
 
@@ -350,7 +447,8 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "kinetic_background": "black", "constellation_background": "black", "ribbon_background": "black",
   "neon_background": "black", "cascade_background": "black", "album_background": "color",
   "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
-  "bubbles_map_moments": true }
+  "bubbles_map_moments": true,
+  "album_layout": "cover", "album_card_style": "glass", "...": "every view look option" }
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
@@ -365,6 +463,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `bubbles_clock_font`, `bubbles_song_font` (added, `system` | `rounded` | `clean` | `thin` | `serif` | `condensed`, defaults `rounded` and `system`): font style of the Bubbles view's clock and of its song header, same meaning as in `config.json`. A missing or unknown value means the default.
 - `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background` (added, `black` | `art` | `color`, defaults `black` and, for `album_background`, `color`): what each view shows behind its lyrics, same meaning as in `config.json`. A missing or unknown value means the default.
 - `lyrics_font` (added, `view` | `system` | `rounded` | `clean` | `thin` | `serif` | `condensed`, default `view`) and `lyrics_align` (added, `view` | `left` | `center`, default `view`): the lyric font and line alignment of every lyric view, same meaning as in `config.json`. A missing or unknown value means `view`.
+- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `aura_pulse`, 86 keys), after `bubbles_map_moments` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on. A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 
 ### `status` (server → client)
@@ -444,7 +543,7 @@ Opt-in streams. The only topic is `debug`.
   "settings": { "glow_style": "pulse", "glow_border_px": 5,
                 "monitors": { "AUS2489-401af5": { "view": "neon", "enabled": true } } } }
 ```
-(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `bubbles_map_moments` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background`, `lyrics_font`, `lyrics_align`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
+(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `bubbles_map_moments` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background`, `lyrics_font`, `lyrics_align`, each view's look options (see [Each view's look options](#each-views-look-options); a colour option takes a lower-case `"#rrggbb"`), `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
 
 Send a `song_offsets_ms` object in `set_settings` to update individual songs. For example, this shows the made-up song “Folded Sky” 0.5 s earlier on every lyric view.
 
@@ -557,7 +656,7 @@ afterglow/            Python backend
   server.py           FastAPI HTTP + WebSocket server, audio broadcast
   platform/           the only code that talks to the operating system: windows/ (media session, monitors, audio, process), macos/ (Apple Music, monitors, the app-fed audio; see docs/mac-port.md)
   smtc.py, monitors.py  one-line shims for the old import paths
-web/views/<name>/     the views: kinetic, bubbles, constellation, ribbon, neon, cascade, lens, album
+web/views/<name>/     the views: kinetic, bubbles, constellation, ribbon, neon, cascade, lens, aura, album
 web/shared/           browser modules shared by views (feed client, lyric timing, icons, places, framecap.js = 60 fps cap, prefs.js = text size / accent colour settings, cursor)
 web/test/             test page
 electron/             desktop app (see electron/README.md)

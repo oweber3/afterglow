@@ -10,7 +10,7 @@ import {
   viewLabel, formatOffset, percent, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
   TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, familyLabel, previewUrl, previewSettings,
-  displayName, monitorRow, viewGroupsFrom, followsLabel,
+  displayName, monitorRow, viewGroupsFrom, followsLabel, rowControl, rowSections,
 } from "./model.mjs";
 
 const bridge = window.afterglowSettings;
@@ -853,12 +853,97 @@ function textCell(tag, row) {
   if (row.help) t.append(el("small", "", row.help));
   return t;
 }
+// A colour row: its named choices and "Fixed colour" as chips, then (when fixed) the accent
+// colour's picker and swatches. lastFixedOf: the last fixed colour of each such key.
+const lastFixedOf = new Map();
+function buildColorRow(box, row, id) {
+  const fs = el("fieldset", "setting");
+  fs.id = id;
+  fs.dataset.key = row.key;
+  const ctl = el("div", "control");
+  const chips = el("div", "chips");
+  for (const [value, label] of [...row.options, ["fixed", "Fixed colour"]]) {
+    const lab = el("label");
+    const input = el("input");
+    Object.assign(input, { type: "radio", name: row.key, value });
+    lab.append(input, el("span", "", label));
+    chips.append(lab);
+  }
+  const pick = el("div", "accent-pick");
+  pick.id = `${id}-pick`;
+  const picker = el("input");
+  Object.assign(picker, { type: "color", id: `${id}-color` });
+  picker.setAttribute("aria-label", `${row.label}: pick a colour`);
+  picker.addEventListener("input", () => sendThrottled(row.key, { [row.key]: picker.value }));
+  picker.addEventListener("change", () => sendThrottled(row.key, { [row.key]: picker.value }, true));
+  const swatches = el("div", "swatches");
+  swatches.id = `${id}-swatches`;
+  swatches.setAttribute("role", "group");
+  swatches.setAttribute("aria-label", "Preset colours");
+  for (const sw of ACCENT_SWATCHES) {
+    const b = el("button");
+    b.type = "button";
+    b.dataset.color = sw.value;
+    b.title = sw.label;
+    b.setAttribute("aria-label", sw.label);
+    b.style.background = sw.value;
+    b.addEventListener("click", () => send({ [row.key]: sw.value }));
+    swatches.append(b);
+  }
+  pick.append(picker, swatches);
+  ctl.append(chips, pick);
+  fs.addEventListener("change", (e) => {
+    if (e.target.name !== row.key) return;
+    if (e.target.value !== "fixed") return send({ [row.key]: e.target.value });
+    const accent = effective().accent_color;
+    send({ [row.key]: lastFixedOf.get(row.key) || (isHexColor(accent) ? accent : accentColor(server.track).toLowerCase()) });
+  });
+  fs.append(textCell("legend", row), ctl);
+  box.append(fs);
+}
+function syncColorRow(row, value, live) {
+  const id = `vp-${row.key}`;
+  const fixed = isHexColor(value);
+  if (fixed) lastFixedOf.set(row.key, value);
+  for (const r of document.querySelectorAll(`#vp-rows input[name="${row.key}"]`)) {
+    r.checked = r.value === (fixed ? "fixed" : value);
+    r.disabled = !live;
+  }
+  const picker = $(`${id}-color`);
+  const shown = fixed ? value : lastFixedOf.get(row.key) || accentColor(server.track).toLowerCase();
+  if (picker.value !== shown) picker.value = shown;
+  picker.disabled = !live || !fixed;
+  $(`${id}-pick`).hidden = !fixed;
+  for (const b of $(`${id}-swatches`).children) {
+    b.disabled = !live || !fixed;
+    b.setAttribute("aria-pressed", String(fixed && value === b.dataset.color));
+  }
+}
 function buildViewRows(group) {
-  const box = $("vp-rows");
-  box.replaceChildren();
-  for (const row of group.rows) {
+  const panel = $("vp-rows");
+  panel.replaceChildren();
+  for (const section of rowSections(group.rows)) {
+    const box = el("div", "group");
+    box.setAttribute("role", "group");
+    if (section.title) {
+      const h = el("h4", "group-title vp-group-title", section.title);
+      h.id = `vp-h-${panel.children.length}`;
+      box.setAttribute("aria-labelledby", h.id);
+      panel.append(h);
+    } else {
+      box.setAttribute("aria-label", `${group.label} settings`);
+    }
+    panel.append(box);
+    buildRows(box, section.rows);
+  }
+}
+function buildRows(box, rows) {
+  for (const row of rows) {
     const id = `vp-${row.key}`;
-    if (row.type === "switch") {
+    const control = rowControl(row);
+    if (control === "color") {
+      buildColorRow(box, row, id);
+    } else if (control === "switch") {
       const lab = el("label", "setting");
       lab.dataset.key = row.key;
       const input = el("input", "switch");
@@ -869,7 +954,7 @@ function buildViewRows(group) {
       ctl.append(input);
       lab.append(textCell("span", row), ctl);
       box.append(lab);
-    } else if (row.font || row.options.length > 4) {
+    } else if (control === "select") {
       const wrap = el("div", "setting");
       wrap.dataset.key = row.key;
       const lab = textCell("label", row);
@@ -925,7 +1010,9 @@ function renderViewPanel(eff, live) {
   $("vp-on").textContent = otherScreens(eff, info.value, "Also on display");
   if (!group) return;
   for (const row of group.rows) {
-    if (row.type === "switch") {
+    if (row.type === "color") {
+      syncColorRow(row, eff[row.key] == null ? DEFAULTS[row.key] : eff[row.key], live);
+    } else if (row.type === "switch") {
       // a dependent switch is greyed out while the switch it needs is off
       const parentOff = row.needs ? (eff[row.needs] == null ? DEFAULTS[row.needs] !== true : eff[row.needs] !== true) : false;
       const input = $(`vp-${row.key}`);

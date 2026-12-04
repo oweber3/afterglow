@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { OPTIONS, panelGroups, waveAmplitude, WAVE, TRAIL, HEAD, springFor } from "../web/views/ribbon/options.js";
+import { OPTIONS, waveAmplitude, WAVE, TRAIL, HEAD, springFor } from "../web/views/ribbon/options.js";
 import { cardShown, songProgress, stepFade, cardWave, FADE_MS, START_SHOW_MS } from "../web/views/ribbon/songcard.js";
 import { viewQuickOptions, currentValue, settingsPatch } from "../web/shared/quickpanel.js";
 
@@ -27,7 +27,7 @@ test("every option is a well-formed choice or switch the quick panel can show", 
 });
 
 test("the quick panel: background first, then the view's groups, then the lyric options; four values use a menu", () => {
-  const groups = panelGroups(viewQuickOptions("ribbon"));
+  const groups = viewQuickOptions("ribbon");
   assert.equal(groups[0].options[0].key, "ribbon_background");
   assert.deepEqual(groups.slice(1, -1).map((g) => g.title), ["Song card", "Ribbon", "Words"]);
   assert.equal(groups.at(-1).title, "Lyrics on all screens");

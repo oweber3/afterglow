@@ -44,26 +44,63 @@ export function backgroundOption(view) {
   return { ...choice(view + "_background", "Background", BACKGROUND_VALUES, def), view };
 }
 
-// The panel's groups for a view: its own options (keys of OPTIONS, or "background"), then the
-// lyric options shared by every screen. Unknown keys are left out.
+// A colour option's named values that are a colour of their own (the rest, "accent", show as
+// the "follow the song" swatch).
+const NAMED_COLORS = { white: "#ffffff", black: "#000000" };
+const HEX = /^#[0-9a-f]{6}$/i;
+
+// A view's own look option from the shared list (data/viewoptions.json "options"), as the panel
+// shows it: a switch, a segmented control (a dropdown when the labels would not fit) or, for a
+// colour, the accent colour's row of swatches. null for an unknown key.
+export function specOption(key) {
+  const s = Object.hasOwn(VIEW_OPTIONS.options || {}, key) ? VIEW_OPTIONS.options[key] : null;
+  if (!s) return null;
+  if (s.kind === "toggle") return { key, label: s.label, kind: "toggle", default: s.default };
+  const named = s.values.map(([value, label]) => ({ value, label }));
+  if (s.kind === "color") {
+    const taken = new Set(named.map((v) => NAMED_COLORS[v.value]).filter(Boolean));
+    const swatches = ACCENT_SWATCHES.filter(([hex]) => !taken.has(hex)).map(([value, label]) => ({ value, label }));
+    return { key, label: s.label, kind: "color", named: named.map((v) => v.value), values: [...named, ...swatches], default: s.default };
+  }
+  const o = { key, label: s.label, kind: "choice", values: named, default: s.default };
+  if (named.length > 3 || named.reduce((n, v) => n + v.label.length, 0) > 20) o.display = "select";
+  return o;
+}
+
+// One option by key: a shared one (OPTIONS), the view's background, or a view's own look option.
+function optionFor(view, key) {
+  if (key === "background") return backgroundOption(view);
+  return OPTIONS[key] || specOption(key);
+}
+
+// The panel's groups for a view: its own options (keys of OPTIONS, "background" or keys of
+// the shared list's options), then the lyric options shared by every screen. Unknown keys are
+// left out.
 export function quickOptions(view, own = [], lyrics = []) {
-  const pick = (k) => (k === "background" ? backgroundOption(view) : OPTIONS[k] || null);
-  const groups = [{ title: "", options: own.map(pick).filter(Boolean) }]; // titled by the panel itself
-  const shared = lyrics.filter((k) => k.startsWith("lyrics_") || k === "accent_color").map(pick).filter(Boolean);
+  const groups = [{ title: "", options: own.map((k) => optionFor(view, k)).filter(Boolean) }]; // titled by the panel itself
+  const shared = lyrics.filter((k) => k.startsWith("lyrics_") || k === "accent_color").map((k) => optionFor(view, k)).filter(Boolean);
   if (shared.length) groups.push({ title: "Lyrics on all screens", options: shared });
   return groups.filter((g) => g.options.length);
 }
 
-// A view's groups from the shared list (data/viewoptions.json): its own options, then the
-// lyric options it follows. An option with `needs` keeps it (the view greys it out).
+// A view's groups from the shared list (data/viewoptions.json): its own options without a
+// group first (untitled), then one titled group per `group` in the list's order, then the lyric
+// options it follows. An option with `needs` keeps it (the view greys it out).
 export { VIEW_OPTIONS };
 export function viewQuickOptions(view) {
-  const v = VIEW_OPTIONS.views[view];
+  const v = Object.hasOwn(VIEW_OPTIONS.views, view) ? VIEW_OPTIONS.views[view] : null;
   if (!v) return [];
-  const groups = quickOptions(view, v.own.map((o) => o.key), v.lyrics);
-  const needs = Object.fromEntries(v.own.filter((o) => o.needs).map((o) => [o.key, o.needs]));
-  for (const g of groups) g.options = g.options.map((o) => (needs[o.key] ? { ...o, needs: needs[o.key] } : o));
-  return groups;
+  const groups = [{ title: "", options: [] }];
+  for (const o of v.own) {
+    const option = optionFor(view, o.key);
+    if (!option) continue;
+    const title = o.group || "";
+    let g = groups.find((x) => x.title === title);
+    if (!g) groups.push((g = { title, options: [] }));
+    g.options.push(o.needs ? { ...option, needs: o.needs } : option);
+  }
+  const lyrics = quickOptions(view, [], v.lyrics);
+  return [...groups, ...lyrics].filter((g) => g.options.length);
 }
 
 // The value the panel shows for an option: the setting when valid, else the default.
@@ -76,6 +113,11 @@ export function currentValue(option, settings) {
       return textScale(s);
     case "accent":
       return fixedAccent(s) || "album";
+    case "color": {
+      const v = s[option.key];
+      if (option.named.includes(v)) return v;
+      return typeof v === "string" && HEX.test(v) ? v.toLowerCase() : option.default;
+    }
     default:
       if (option.view) return backgroundMode(s, option.view);
       return option.values.some((v) => v.value === s[option.key]) ? s[option.key] : option.default;
@@ -96,6 +138,9 @@ export function settingsPatch(option, value) {
     case "accent":
       return value === "album" || (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value))
         ? { [option.key]: value.toLowerCase() } : null;
+    case "color":
+      if (option.named.includes(value)) return { [option.key]: value };
+      return typeof value === "string" && HEX.test(value) ? { [option.key]: value.toLowerCase() } : null;
     default:
       return option.values.some((v) => v.value === value) ? { [option.key]: value } : null;
   }
@@ -406,8 +451,10 @@ export function mountQuickPanel(ag, options = {}) {
         card.append(row);
         controls.push({ option, sync: (v) => { select.value = v; } });
       } else {
-        // a segmented control, or for the accent colour a row of swatches
-        const isAccent = option.kind === "accent";
+        // a segmented control, or for the accent colour (and a view's colour option) a row of swatches
+        const isAccent = option.kind === "accent" || option.kind === "color";
+        // the swatch that follows the song: "album" for the accent, a colour option's named value without a colour of its own
+        const follows = (value) => value === "album" || (option.kind === "color" && option.named.includes(value) && !NAMED_COLORS[value]);
         const row = makeRow(option, null);
         const group = el("div", isAccent ? "ag-qp-swatches" : "ag-qp-seg");
         group.setAttribute("role", "radiogroup");
@@ -421,8 +468,8 @@ export function mountQuickPanel(ag, options = {}) {
           if (isAccent) {
             input.setAttribute("aria-label", text);
             label.title = text;
-            const sw = el("span", value === "album" ? "ag-qp-swatch ag-qp-auto" : "ag-qp-swatch");
-            if (value !== "album") sw.style.setProperty("--sw", value);
+            const sw = el("span", follows(value) ? "ag-qp-swatch ag-qp-auto" : "ag-qp-swatch");
+            if (!follows(value)) sw.style.setProperty("--sw", NAMED_COLORS[value] || value);
             label.append(input, sw);
           } else {
             label.append(input, el("span", null, text));
@@ -432,13 +479,15 @@ export function mountQuickPanel(ag, options = {}) {
           inputs.push(input);
           return label;
         };
-        for (const v of option.values) addChoice(v.value, v.value === "album" ? "Auto: follow the album" : v.label);
+        for (const v of option.values) {
+          addChoice(v.value, v.value === "album" ? "Auto: follow the album" : follows(v.value) ? `${v.label}: follow the song` : v.label);
+        }
         row.append(group);
         card.append(row);
         controls.push({
           option,
           sync: (value) => {
-            if (isAccent && value !== "album" && !inputs.some((i) => i.value === value)) {
+            if (isAccent && !follows(value) && !inputs.some((i) => i.value === value)) {
               if (custom) {
                 custom.remove();
                 inputs.splice(inputs.indexOf(custom.querySelector("input")), 1);

@@ -171,6 +171,9 @@ h2 { font-size: var(--ag-text-22); font-weight: 600; margin: var(--ag-space-22) 
 .vp-head h3 { margin: 0; font-size: var(--ag-text-17); font-weight: 600; }
 .vp-head small { color: var(--ag-muted); font-size: var(--ag-text-12-5); }
 .vp-actions { display: flex; align-items: center; gap: var(--ag-space-12); }
+/* the view's rows: ungrouped first, then one titled box per group (Song card, Look, ...) */
+.vp-rows > .vp-group-title { margin: var(--ag-space-22) 0 var(--ag-space-8); }
+.vp-rows > .vp-group-title:first-child { margin-top: 0; }
 .on-screens { font-size: var(--ag-text-12); color: var(--ag-success); white-space: nowrap; }
 
 /* groups of rows */
