@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { expandLook, stepSpring, SWAP, BG_END, CLOSE_DAMPING, OPEN_DAMPING, CLOSE_AIM } from "../web/views/album/expand.js";
+import { expandLook, stepSpring, CLOSE_DAMPING, OPEN_DAMPING, CLOSE_AIM } from "../web/views/album/expand.js";
 import { coverGeometry } from "../web/views/album/motionart.js";
 
 const near = (a, b, eps = 1e-9, msg = "") => assert.ok(Math.abs(a - b) <= eps, `${msg} ${a} != ${b}`);
@@ -32,8 +32,8 @@ test("p = 0: the moving cover sits exactly on the collapsed cover, corners and d
     near(l.art.op, dim);
     assert.equal(l.bg, 0); assert.equal(l.info, 0); assert.equal(l.chrome, 0); assert.equal(l.video, 0);
     assert.equal(l.shadowSlot, 1); assert.equal(l.shadowBig, 0);
-    assert.equal(l.controlsInside, false);
     assert.equal(l.hideSlot, true);
+    assert.ok(!("controlsInside" in l), "the controls are the player bar's: nothing moves into the overlay");
   }
 });
 
@@ -53,7 +53,6 @@ test("p = 1: exactly the Fit and Fill places", () => {
     for (const k of ["bg", "info", "chrome", "video", "shadowBig"]) assert.equal(l[k], 1, k);
     assert.equal(l.shadowSlot, 0);
     assert.equal(l.art.op, 1);
-    assert.equal(l.controlsInside, true);
     // the video at its own Fit / Fill place
     const vEnd = o.vid.fitScale + (1 - o.vid.fitScale) * 1;
     near(l.vid.s, vEnd, 1e-12); near(l.vid.x, o.vid.offX, 1e-9); near(l.vid.y, o.vid.offY, 1e-9);
@@ -96,16 +95,6 @@ test("reversal from any point: the frame is the same whichever way p got there",
   const [p2] = stepSpring(p, v, 0, 16, CLOSE_DAMPING);
   assert.ok(p2 > before - 0.1 && p2 < before + 0.2, "one frame after reversing, still near where it was");
   assert.ok(v > 0, "it was still moving out when reversed");
-});
-
-test("the controls move only while both places are invisible", () => {
-  const o = setup(2560, 1440);
-  for (const p of [SWAP - 1e-9, SWAP]) {
-    const l = expandLook({ ...o, p });
-    near(l.bg, 1, 1e-6, "backdrop opaque: the collapsed view is hidden");
-    near(l.info, 0, 1e-6, "overlay text invisible");
-  }
-  assert.ok(SWAP >= BG_END);
 });
 
 test("opening overshoots a little and settles; closing lands without passing the slot", () => {

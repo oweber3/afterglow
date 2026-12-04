@@ -9,7 +9,8 @@ import { VIEW_OPTION_SPECS } from "../electron/settings/renderer/viewoptions.mjs
 
 const LIST = JSON.parse(readFileSync(new URL("../web/shared/data/viewoptions.json", import.meta.url), "utf8"));
 const view = (v) => import(`../web/views/${v}/options.js`);
-const keysOf = (prefix) => Object.keys(LIST.options).filter((k) => k.startsWith(prefix + "_"));
+// a view's options; `retired` ones stay on the wire but no view reads them
+const keysOf = (prefix) => Object.keys(LIST.options).filter((k) => k.startsWith(prefix + "_") && !LIST.options[k].retired);
 const valuesOf = (key) => LIST.options[key].values.map(([value]) => value).sort();
 
 test("the settings window's copy is the same list", () => {

@@ -1,7 +1,15 @@
 // The view picker, the singing headline and the phone menu. The page reads fine without this file.
-// Always open at the top, so the opening plays (unless the link points at a section).
-if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+// Always open at the top, so the opening plays (unless the link points at a section; the inline
+// script in index.html drops the #section on a reload). Again once everything has loaded, in case
+// the browser put back the old position late.
+(function () {
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+  var moved = false; // someone already scrolled: leave them where they are
+  ["wheel", "touchstart", "keydown"].forEach(function (e) { window.addEventListener(e, function () { moved = true; }, { once: true, passive: true }); });
+  function top() { if (!location.hash && !moved) window.scrollTo({ top: 0, left: 0, behavior: "instant" }); }
+  top();
+  window.addEventListener("load", top);
+})();
 
 (function () {
   var stage = document.getElementById("stage");
@@ -144,9 +152,8 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
       if (w > words.length) { w = 0; setTimeout(step, 2600); }
       else setTimeout(step, w === words.length ? 900 : 420);
     }
-    // On the first visit, start once the opening has settled.
-    var first = !/seen/.test(document.documentElement.className);
-    setTimeout(function () { line.classList.add("live"); step(); }, first ? 1500 : 0);
+    // Start once the opening has settled (it plays on every load).
+    setTimeout(function () { line.classList.add("live"); step(); }, 1500);
   }
 
   // The menu button on narrow screens.

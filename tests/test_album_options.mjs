@@ -35,7 +35,7 @@ test("no settings and no URL: today's look", () => {
   assert.deepEqual(o, readOptions(undefined, undefined));
   assert.deepEqual(o, {
     layout: "cover", cover: "medium", corners: "soft", glow: "normal", colors: "album", align: "center",
-    album: false, progress: true, controls: true, lyricsize: "medium", lyricdim: "normal", card: "glass", idle: true,
+    album: false, lyricsize: "medium", lyricdim: "normal", card: "glass", idle: true,
   });
   const look = lookOf(o);
   // the values album.css had before the options: glow 1.9 x the cover at .75, 3vmin corners
@@ -44,34 +44,33 @@ test("no settings and no URL: today's look", () => {
   assert.equal(cornerRadiusPx("soft", 400, 1000), 0.03 * 1000);
   assert.equal(themePalette(o.colors), null, "follows the album");
   assert.equal(isCardLayout(o), false);
-  assert.equal(look.data.progress, "on");
   assert.equal(look.data.idletext, "on");
 });
 
 test("the URL wins over settings, settings over the default; invalid values fall through", () => {
-  const s = { album_glow: "strong", album_layout: "card", album_controls: false, album_colors: "nope" };
+  const s = { album_glow: "strong", album_layout: "card", album_idle_text: false, album_colors: "nope" };
   assert.equal(readOptions(s, null).glow, "strong");
   assert.equal(readOptions(s, null).layout, "card");
-  assert.equal(readOptions(s, null).controls, false);
+  assert.equal(readOptions(s, null).idle, false);
   assert.equal(readOptions(s, null).colors, "album", "an unknown theme is ignored");
-  const q = new URLSearchParams("glow=off&layout=bogus&controls=on");
+  const q = new URLSearchParams("glow=off&layout=bogus&idle=on");
   const o = readOptions(s, q);
   assert.equal(o.glow, "off", "URL wins");
   assert.equal(o.layout, "card", "a bad URL value falls back to the setting");
-  assert.equal(o.controls, true);
+  assert.equal(o.idle, true);
   // plain objects work as params too
   assert.equal(readOptions({}, { corners: "circle" }).corners, "circle");
 });
 
 test("toggles: booleans from settings, 1/0 on/off true/false from the URL", () => {
-  const t = byParam.progress;
+  const t = byParam.idle;
   for (const v of ["1", "on", "true", "ON", " yes "]) assert.equal(parseValue(t, v, true), true, v);
   for (const v of ["0", "off", "false", "No"]) assert.equal(parseValue(t, v, true), false, v);
   assert.equal(parseValue(t, "maybe", true), undefined);
   assert.equal(parseValue(t, "1"), undefined, "settings must hold a real boolean");
   assert.equal(parseValue(t, 0), undefined);
-  assert.equal(readOptions({ album_progress: "off" }, null).progress, true);
-  assert.equal(readOptions({ album_progress: false }, null).progress, false);
+  assert.equal(readOptions({ album_idle_text: "off" }, null).idle, true);
+  assert.equal(readOptions({ album_idle_text: false }, null).idle, false);
   assert.equal(readOptions({ album_show_album: true }, new URLSearchParams("album=0")).album, false);
 });
 
@@ -101,10 +100,10 @@ test("glow levels grow from off to strong; corners", () => {
 });
 
 test("lookOf maps every option to a data attribute or variable", () => {
-  const o = readOptions({}, new URLSearchParams("layout=card&cover=large&corners=circle&glow=off&align=left&lyricsize=small&lyricdim=bright&card=tint&progress=0&idle=0"));
+  const o = readOptions({}, new URLSearchParams("layout=card&cover=large&corners=circle&glow=off&align=left&lyricsize=small&lyricdim=bright&card=tint&idle=0"));
   assert.deepEqual(lookOf(o).data, {
     layout: "card", cover: "large", corners: "circle", glow: "off", align: "left",
-    lyrsize: "small", lyrdim: "bright", card: "tint", progress: "off", idletext: "off",
+    lyrsize: "small", lyrdim: "bright", card: "tint", idletext: "off",
   });
   assert.equal(lookOf(o).vars["--glow-on"], "0");
   for (const v of Object.values(lookOf(o).data)) assert.equal(typeof v, "string");

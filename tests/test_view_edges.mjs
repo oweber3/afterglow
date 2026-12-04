@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hasLyricText } from "../web/shared/timing.js";
-import { createSeekDrag } from "../web/views/album/seekdrag.js";
 import { createArtSwap, RETRY_MS } from "../web/views/album/artswap.js";
 import { cardFontSize, splitLongWord, FIT_SAFETY, MIN_SCALE } from "../web/views/neon/cardfit.js";
 
@@ -15,36 +14,6 @@ test("hasLyricText: only lines with non-blank text count", () => {
   assert.equal(hasLyricText([{ start_ms: 0, text: "   " }, { start_ms: 5, text: "\t\n" }, null, {}]), false);
   assert.equal(hasLyricText([{ start_ms: 0, text: "" }, { start_ms: 4000, text: "Paper boats at noon" }]), true);
   assert.equal(hasLyricText([{ start_ms: 0, text: "灯りの下で" }]), true);
-});
-
-// --- album: seek-bar drag across a song change --------------------------------
-
-test("seek drag: releasing seeks the song the drag started on", () => {
-  const d = createSeekDrag();
-  assert.equal(d.active, false);
-  assert.equal(d.end(true, "a"), null, "no drag, no seek");
-  d.start(7, 0.2, "a");
-  assert.equal(d.active, true);
-  d.move(8, 0.9);                       // another pointer is ignored
-  assert.equal(d.frac, 0.2);
-  assert.equal(d.owns(8), false);
-  d.move(7, 0.6);
-  assert.equal(d.owns(7), true);
-  assert.equal(d.end(true, "a"), 0.6);
-  assert.equal(d.active, false);
-  assert.equal(d.end(true, "a"), null, "ends once");
-});
-
-test("seek drag: cancelled or song changed means no seek", () => {
-  const d = createSeekDrag();
-  d.start(1, 0.5, "a");
-  assert.equal(d.end(false, "a"), null);
-  assert.equal(d.active, false);
-  // the song changed while dragging: even a commit does not seek the new song
-  d.start(1, 0.5, "a");
-  assert.equal(d.end(true, "b"), null);
-  d.start(1, 0.5, "a");
-  assert.equal(d.end(true, null), null, "nothing playing");
 });
 
 // --- album: cover that fails to load ------------------------------------------
