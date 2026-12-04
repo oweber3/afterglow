@@ -29,7 +29,7 @@ test("demo song: original made-up lines, in order, inside the song, a gap and a 
     assert.equal(typeof text, "string");
     last = start;
   }
-  assert.ok(DEMO_LINES.some(([, t]) => t === ""), "an instrumental gap (Bubbles' typing dots)");
+  assert.ok(!DEMO_LINES.some(([, t]) => t === ""), "no gap: Lens would show its title card");
   assert.ok(DEMO_LINES.some(([, t]) => /Lisbon/.test(t)), "a place for Bubbles' place card");
   assert.match(DEMO_TRACK.art_url, /^\/shared\/data\/demo-art\.svg$/);
   assert.ok(readFileSync(new URL("web/shared/data/demo-art.svg", root), "utf8").startsWith("<svg"));
@@ -53,6 +53,7 @@ test("demoLyrics: a word-synced lyrics message the views' timing code reads", ()
     assert.equal(wordTimings(line).length, line.words.length, "timing.js takes the words as given");
   }
   assert.equal(currentLine(msg.lines, 15000).index, 3);
+  assert.equal(msg.lines.at(-1).end_ms, DEMO_DURATION_MS);
   assert.deepEqual(wordTimes("", 0, 100), []);
   assert.deepEqual(wordTimes("a bb", 0, 70).map((w) => [w.start_ms, w.end_ms]), [[0, 30], [30, 70]]);
 });
@@ -93,7 +94,7 @@ test("DemoClient: plays the demo song like the backend would, sends nothing, loo
   assert.equal(c.settings.monitors, undefined);
   assert.equal(c.syncedLines.length, DEMO_LINES.length);
   assert.equal(c.positionMs(now), START_AT_MS, "starts just before the first line, no silent intro");
-  assert.ok(START_AT_MS < DEMO_LINES[0][0]);
+  assert.equal(START_AT_MS, DEMO_LINES[0][0]);
   now += 15000 - START_AT_MS;
   assert.equal(c.positionMs(now), 15000);
   assert.equal(currentLine(c.syncedLines, c.livePositionMs(now)).index, 3);
@@ -124,7 +125,7 @@ test("DemoClient: at the end of the song it goes back to the start as a seek", a
   now = DEMO_DURATION_MS + 60 - START_AT_MS;
   await new Promise((r) => setTimeout(r, 120));
   assert.equal(c.playback.reason, "seek");
-  assert.equal(c.playback.position_ms, 0);
+  assert.equal(c.playback.position_ms, START_AT_MS, "back to the first line");
   c.close();
 });
 
