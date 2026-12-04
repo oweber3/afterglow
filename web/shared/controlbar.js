@@ -466,15 +466,29 @@ export function isBarShown({ idle, hovering, dragging, hasControls, hasTrack, hi
 // Where the bar's top edge goes when it sits at the top of the screen: 4% down, or just under the
 // view's own top elements (song card, header, sign) that it would otherwise cover. `rects` are the
 // elements' {left, right, top, bottom}; only those across the bar's width and in the upper part of the
-// screen count. The bar never goes lower than a third of the screen.
-export function barTopPx(viewportH, bar, rects, gap = 8) {
+// screen count. The bar never goes lower than a third of the screen, unless `capped` is false (a view
+// whose top element may be taller, like the Album screen's song card): then it goes just under it,
+// as long as the whole bar stays on screen.
+export function barTopPx(viewportH, bar, rects, gap = 8, capped = true) {
   const base = viewportH * 0.04;
   let top = base;
   for (const r of rects || []) {
     if (!r || !(r.right > bar.left) || !(r.left < bar.right) || !(r.bottom > 0) || r.top > viewportH * 0.4) continue;
     top = Math.max(top, r.bottom + gap);
   }
-  return Math.round(Math.min(top, Math.max(base, viewportH / 3)));
+  const barH = bar && bar.height > 0 ? bar.height : 0;
+  const max = capped ? viewportH / 3 : viewportH - barH - base;
+  return Math.round(Math.min(top, Math.max(base, max)));
+}
+
+// Whether a `playback` message with reason "seek" reports the newest seek asked for: the position
+// it carries is near the target (moved on by the time since, while playing). An older seek's
+// report (a drag the keys have since replaced) does not count.
+export function confirmsSeek(pending, msg, now = Date.now(), tolerance = 1500) {
+  if (!pending || !msg || typeof msg.position_ms !== "number" || !Number.isFinite(msg.position_ms)) return false;
+  const at = typeof msg.sampled_at_ms === "number" && Number.isFinite(msg.sampled_at_ms) ? Math.min(msg.sampled_at_ms, now) : now;
+  const expect = pending.ms + (pending.playing ? Math.max(0, at - pending.at) : 0);
+  return Math.abs(msg.position_ms - expect) <= tolerance;
 }
 
 // The hotkey cycle (VIEWS in afterglow/protocol.py without "off"); tests/test_controlbar.mjs keeps it equal.
@@ -867,7 +881,7 @@ export function mountControlBar(ag, options = {}) {
   const win = options.window || doc?.defaultView || globalThis.window;
   const host = options.target || doc?.body || doc?.documentElement;
   if (!doc || !win || !host) {
-    return { addButton: () => null, seek: () => false, positionMs: () => 0, destroy: () => {} };
+    return { addButton: () => null, seek: () => false, positionMs: () => 0, refresh: () => {}, destroy: () => {} };
   }
 
   injectStyle(doc);
@@ -993,6 +1007,8 @@ export function mountControlBar(ag, options = {}) {
     const f = flagsNow();
     return f.seek && !!(ag.track && typeof ag.track.duration_ms === "number" && ag.track.duration_ms > 0);
   };
+  // a seek to a given time (keys, lyric lines) needs no duration, only the player's support
+  const canSeekTo = () => flagsNow().seek && !!ag.track;
 
   function measureBar() {
     barW = trackEl.clientWidth || 0;
@@ -1089,19 +1105,23 @@ export function mountControlBar(ag, options = {}) {
     rafId = 0;
   }
 
+  // Every frame only while the progress shows and moves: the bar up, a song, and playing or a drag.
+  // Paused, or the bar up for its settings and view buttons alone, it is drawn once and left.
+  const loopWanted = () => visible && !progressWrap.hidden && (drag.active || !!(ag.playback && ag.playback.playing));
   function tick() {
-    if (!visible) {
+    if (!loopWanted()) {
       rafId = 0;
       return;
     }
     renderProgress(Date.now());
-    if (visible) rafId = rAF(tick);
+    rafId = rAF(tick);
   }
 
   function startLoop() {
-    if (rafId || !visible) return;
+    if (!visible) return;
     if (!barW) measureBar();
-    renderProgress(Date.now());
+    if (!progressWrap.hidden) renderProgress(Date.now());
+    if (rafId || !loopWanted()) return;
     if (typeof rAF === "function") rafId = rAF(tick);
   }
 
@@ -1182,7 +1202,7 @@ export function mountControlBar(ag, options = {}) {
     if (!seekable && drag.active) cancelDrag();
     syncExtras();
     syncVisibility();
-    if (visible) renderProgress(Date.now());
+    if (visible) startLoop();
   }
 
   function syncExtras() {
@@ -1257,7 +1277,7 @@ export function mountControlBar(ag, options = {}) {
       }
       const b = root.getBoundingClientRect();
       const gap = Math.max(6, Math.round(Math.min(win.innerWidth, win.innerHeight) * 0.012));
-      value = `${barTopPx(win.innerHeight, b, rects, gap)}px`;
+      value = `${barTopPx(win.innerHeight, b, rects, gap, options.avoidTopCap !== false)}px`;
     }
     if (value === lastTop) return;
     lastTop = value;
@@ -1579,7 +1599,7 @@ export function mountControlBar(ag, options = {}) {
       renderControls();
     }),
     ag.on("playback", (msg) => {
-      if (msg && msg.reason === "seek") pendingSeek = null;
+      if (msg && msg.reason === "seek" && confirmsSeek(pendingSeek, msg)) pendingSeek = null;
       renderControls();
     }),
     // the view button shows once this window's monitor is known: the bar may show for it alone
@@ -1601,12 +1621,20 @@ export function mountControlBar(ag, options = {}) {
   return {
     // Seek the song to `ms` (clamped to it) and hold that position until the player reports it,
     // shared with the bar's own drag. false when the player cannot seek now.
-    seek(ms) { return canSeekNow() && requestSeek(ms); },
+    seek(ms) { return canSeekTo() && requestSeek(ms); },
     // The position the bar shows: a seek just asked for (moving on while playing), else the live one.
     positionMs(now = Date.now()) {
       if (drag.active) return seekMsFromFraction(drag.frac, trackDur()) ?? liveNow();
       settlePending(now);
       return barPositionMs(liveNow(), trackDur(), null, pendingSeek, now);
+    },
+    // Look again after the view changed an added button's `hidden` or its own layout (the room the
+    // bar takes, where it sits under the view's top elements).
+    refresh() {
+      syncExtras();
+      placeTop();
+      measureSpace();
+      syncVisibility();
     },
     // Add an extra round button at the right end of the bar (returns the button element).
     // `pressed` (true/false) makes it a toggle: it is lit while its aria-pressed is "true".

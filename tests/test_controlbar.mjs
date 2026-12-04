@@ -9,6 +9,7 @@ import {
   isBarShown,
   isEditableOrControlTarget,
   barPositionMs,
+  confirmsSeek,
   mountControlBar,
 } from "../web/shared/controlbar.js";
 
@@ -573,11 +574,55 @@ test("the view's own seeks and the bar's share one pending position", () => {
   assert.equal(barApi.positionMs(), 120000);
   assert.equal(barApi.seek(barApi.positionMs() + 5000), true);
   assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 125000 });
+  // the drag's report arrives late, after the key press: it does not clear the newer seek, so the
+  // next press counts on from 2:05 (not 2:05 again)
+  const ctl = { play_pause: true, seek: true };
+  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", position_ms: 120000, controls: ctl });
+  assert.equal(barApi.positionMs(), 125000);
+  assert.equal(barApi.seek(barApi.positionMs() + 5000), true);
+  assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 130000 });
   assert.equal(barApi.seek(999999), true);
   assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 200000 }, "clamped to the song");
-  // the player reports the seek: the live position again
-  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", controls: { play_pause: true, seek: true } });
-  assert.equal(barApi.positionMs(), 20000);
+  // a report with no position confirms nothing
+  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", controls: ctl });
+  assert.equal(barApi.positionMs(), 200000);
+  // the player reports the newest seek: the live position again
+  s.ag.setLivePos(199000);
+  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", position_ms: 199500, controls: ctl });
+  assert.equal(barApi.positionMs(), 199000);
+  barApi.destroy();
+});
+
+test("confirmsSeek: only a report near the newest target counts", () => {
+  const paused = { ms: 125000, at: 1000, playing: false };
+  assert.equal(confirmsSeek(paused, { position_ms: 125000 }, 2000), true);
+  assert.equal(confirmsSeek(paused, { position_ms: 126400 }, 2000), true, "within the tolerance");
+  assert.equal(confirmsSeek(paused, { position_ms: 120000 }, 2000), false, "an older seek's report");
+  assert.equal(confirmsSeek(paused, {}, 2000), false, "no position: nothing confirmed");
+  assert.equal(confirmsSeek(null, { position_ms: 125000 }, 2000), false);
+  // playing: the target moves on with the time since it was asked for (to when it was sampled)
+  const playing = { ms: 125000, at: 1000, playing: true };
+  assert.equal(confirmsSeek(playing, { position_ms: 129000, sampled_at_ms: 5000 }, 6000), true);
+  assert.equal(confirmsSeek(playing, { position_ms: 125000, sampled_at_ms: 9000 }, 9000), false);
+  assert.equal(confirmsSeek(playing, { position_ms: 130000 }, 6000), true, "no sample time: now");
+});
+
+test("a player that can seek but reports no duration still takes key and lyric-line seeks", () => {
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  s.ag.emit("track", { track: { id: "t1", title: "A" } });
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: { play_pause: true, seek: true } });
+  assert.equal(barApi.seek(45000), true);
+  assert.deepEqual(s.ag.controlsSent.at(-1), { action: "seek", positionMs: 45000 });
+  // the drag still needs a duration (it is a fraction of the song)
+  const hit = findByClass(s.doc.body.children[0], "ag-cb-hit");
+  hit.setRect({ left: 0, width: 200, top: 0, height: 10 });
+  let prevented = false;
+  hit.dispatchEvent({ type: "pointerdown", pointerId: 1, button: 0, clientX: 120, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+  // without seek support, nothing
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: { play_pause: true, seek: false } });
+  assert.equal(barApi.seek(50000), false);
   barApi.destroy();
 });
 
@@ -1033,6 +1078,58 @@ test("barTopPx puts the top bar under the view's own top elements, never over th
   assert.equal(barTopPx(900, bar, [{ left: 600, right: 900, top: 0, bottom: 0 }]), 36, "nor a hidden one");
   assert.equal(barTopPx(900, bar, [header, { left: 600, right: 900, top: 100, bottom: 190 }], 8), 198, "the lowest one counts");
   assert.equal(barTopPx(900, bar, [{ left: 600, right: 900, top: 100, bottom: 700 }]), 300, "at most a third of the way down");
+  // a view that lifts the cap (the Album screen's song card, 990x1000): just under the card
+  const card = { left: 300, right: 700, top: 40, bottom: 350 };
+  const wide = { left: 255, right: 735, height: 64 };
+  assert.equal(barTopPx(1000, wide, [card], 8), 333, "capped: a third of the screen, over the card");
+  assert.equal(barTopPx(1000, wide, [card], 8, false), 358, "uncapped: under the card");
+  assert.equal(barTopPx(1000, wide, [{ ...card, bottom: 990 }], 8, false), 896, "still all on screen");
+});
+
+test("refresh: a view that hides its own button lets the bar look again", () => {
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  const btn = barApi.addButton({ id: "lyrics", label: "Lyrics", icon: "L" });
+  assert.equal(root.classList.contains("ag-cb-visible"), true);
+  btn.hidden = true;
+  barApi.refresh();
+  assert.equal(root.classList.contains("ag-cb-visible"), false, "nothing left to show");
+  assert.equal(findByClass(root, "ag-cb-extras").hidden, true);
+  btn.hidden = false;
+  barApi.refresh();
+  assert.equal(root.classList.contains("ag-cb-visible"), true);
+  barApi.destroy();
+});
+
+test("the progress loop runs only while the progress shows and the song plays", () => {
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  // nothing playing, the bar up for its settings button alone: no per-frame work
+  barApi.addButton({ id: "settings", label: "Settings", icon: "S" });
+  assert.equal(root.classList.contains("ag-cb-visible"), true);
+  assert.equal(s.rafCallbacks.size, 0, "idle bar: no loop");
+  // a paused song: drawn once, no loop
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 120000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: { play_pause: true, seek: true } });
+  assert.equal(s.rafCallbacks.size, 0, "paused: no loop");
+  // playing: the loop runs
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: { play_pause: true, seek: true } });
+  assert.equal(s.rafCallbacks.size, 1);
+  s.stepRaf();
+  assert.equal(s.rafCallbacks.size, 1);
+  // paused again: the next frame ends it
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: { play_pause: true, seek: true } });
+  s.stepRaf();
+  assert.equal(s.rafCallbacks.size, 0);
+  // the song ends while playing: the progress hides and the loop stops
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: { play_pause: true, seek: true } });
+  s.stepRaf();
+  s.ag.emit("track", { track: null });
+  s.stepRaf();
+  assert.equal(s.rafCallbacks.size, 0, "song gone, settings button still up: no loop");
+  barApi.destroy();
 });
 
 test("every view with a top card tells the bar where it is", async () => {

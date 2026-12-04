@@ -163,7 +163,8 @@ function updatePaused() {
 // The hover player bar every view has (web/shared/controlbar.js): shuffle, previous, play/pause,
 // next, repeat, the seek bar, volume, the view switch and (mountQuickPanel, below) settings. In
 // the card layout it sits under the song card when it is at the top of the screen.
-const bar = mountControlBar(ag, { avoidTop: ['body[data-layout="card"] #left'] });
+// the song card can reach below a third of the screen: the bar may go under it all the same
+const bar = mountControlBar(ag, { avoidTop: ['body[data-layout="card"] #left'], avoidTopCap: false });
 
 function controlFlags() {
   const p = ag.playback;
@@ -208,7 +209,12 @@ function applyLyricsOpen() {
   body.classList.toggle("lyr-open", shown);
   if (lyrBtn) {
     const label = lyricsOpen ? "Hide lyrics" : "Show lyrics";
-    lyrBtn.hidden = isCardLayout(opts);
+    // only in the cover layout, and only with a song (no lyrics to show without one)
+    const hide = isCardLayout(opts) || !ag.track;
+    if (lyrBtn.hidden !== hide) {
+      lyrBtn.hidden = hide;
+      bar.refresh();
+    }
     lyrBtn.setAttribute("aria-pressed", String(lyricsOpen));
     lyrBtn.title = label;
     lyrBtn.setAttribute("aria-label", label);
@@ -860,6 +866,9 @@ function applyOptions() {
     setAlbumText($("bigAlbum"), ag.track, opts.album);
   }
   applyLyricsOpen();
+  // the layout or the card's size may have changed: the bar looks again at where it sits under
+  // the song card and the room it takes, now rather than at the next pointer move
+  bar.refresh();
   needMeasure = true;
   // the cover may have moved or changed size under an open expanded view
   if (overlayOn) layoutExpanded();
@@ -930,7 +939,7 @@ function frame(now) {
   if (ag.track) lyricsFrame(ag.positionMs(), dt);
 }
 
-ag.on("track", () => { showTrack(ag.track); updatePaused(); });
+ag.on("track", () => { showTrack(ag.track); updatePaused(); applyLyricsOpen(); });
 ag.on("playback", () => {
   updatePaused();
   renderControls();
