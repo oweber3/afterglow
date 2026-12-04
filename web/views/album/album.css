@@ -1,10 +1,11 @@
 :root {
   --c1: #4a4a58; --c2: #2a2a34; --c3: #6a6a78;
   --accent: #8a8aa0;
-  --cover: 44vmin;
+  /* the cover: as big as the screen allows with the title and artist under it and room for the
+     player bar (web/shared/controlbar.js) below; beside the lyrics it gives up some width */
+  --cover: min(62vmin, 46vw);
   --fade: 600ms;
   --ui-fade: .5s;
-  --btn: 6.4vmin; --btn-big: 9vmin; --tb: 5.2vmin;
   --cover-r: 3vmin;               /* album_corners */
   --glow-size: 1.9; --glow-on: .75; /* album_glow (album.js sets them from options.js) */
   --lyr-k: 1;                     /* album_lyrics_size */
@@ -44,8 +45,11 @@ body.idle #content { opacity: 0; pointer-events: none; }
 #idle { position: absolute; font-size: 3vmin; letter-spacing: .08em; color: #fff8; opacity: 0; transition: opacity .5s; }
 body.idle #idle { opacity: 1; }
 
+/* the padding keeps the song details clear of the player bar: the bar publishes the room it
+   takes at the bottom or the top of the window (--ag-cb-space-*, web/shared/controlbar.js) */
 #main { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6vmin;
-  width: 100%; height: 100%; padding: 4vmin 4vmin 11vmin; }
+  width: 100%; height: 100%; padding: max(4vmin, calc(var(--ag-cb-space-top, 0px) + 1.5vmin)) 4vmin max(4vmin, calc(var(--ag-cb-space-bottom, 12vmin) + 1.5vmin)); }
+body.lyr-open { --cover: min(62vmin, 40vw); }
 #left { display: flex; flex-direction: column; align-items: center; width: var(--cover); flex: none; }
 #coverWrap { position: relative; width: var(--cover); height: var(--cover); }
 #cover { position: absolute; inset: 0; border-radius: var(--cover-r); overflow: hidden; background: #111;
@@ -61,13 +65,13 @@ body.idle #idle { opacity: 1; }
 #pause i { width: 3vmin; height: 10vmin; border-radius: .8vmin; background: #fff; box-shadow: 0 0 3vmin #0009; }
 body.paused #pause { opacity: .9; }
 
-#info { position: relative; z-index: 1; width: 100%; margin-top: 3.4vmin; transition: opacity .3s ease; }
+#info { position: relative; z-index: 1; width: 100%; margin-top: 3vmin; transition: opacity .3s ease; }
 #info.swap { opacity: 0; }
 /* long titles: up to two balanced lines, ellipsis on line 2 */
 #title, #bigTitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
   overflow: hidden; text-wrap: balance; overflow-wrap: anywhere; }
-#title { font-weight: 700; font-size: 4.2vmin; line-height: 1.2; text-align: center; }
-#artist { font-size: 2.8vmin; line-height: 1.3; margin-top: .6vmin; color: #fffb; text-align: center;
+#title { font-weight: 700; font-size: 4.6vmin; line-height: 1.2; text-align: center; }
+#artist { font-size: 3vmin; line-height: 1.3; margin-top: .6vmin; color: #fffb; text-align: center;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* album_show_album: the album's name, quieter than the artist */
 #album { font-size: 2.2vmin; line-height: 1.3; margin-top: .3vmin; color: #fff8; text-align: center; letter-spacing: .01em;
@@ -76,71 +80,9 @@ body.paused #album { opacity: .55; }
 #album { transition: opacity .5s ease; }
 .feat { color: #fff8; }
 
-/* progress (clickable and draggable when the player can seek) */
-#progress { margin-top: 2.2vmin; }
-#barHit { position: relative; padding: 1.6vmin 0; margin: -1.6vmin 0; touch-action: none; }
-#bar { height: .7vmin; min-height: 3px; border-radius: 1vmin; background: #fff3; overflow: hidden;
-  transform-origin: 50% 50%; transition: transform .2s ease; }
-#fill { height: 100%; width: 100%; background: linear-gradient(90deg, #fffc, #fff); border-radius: inherit; transform-origin: 0 50%;
-  transform: scaleX(0); will-change: transform; }
-#thumb { position: absolute; left: 0; top: 50%; width: 2.4vmin; height: 2.4vmin; margin: -1.2vmin 0 0 -1.2vmin;
-  border-radius: 50%; background: #fff; box-shadow: 0 0 2vmin color-mix(in srgb, var(--accent) 70%, transparent), 0 .2vmin .8vmin #0008;
-  opacity: 0; pointer-events: none; will-change: transform, opacity; transition: opacity .2s ease; }
-#tip { position: absolute; left: 0; top: 0; margin: -4.6vmin 0 0 -4vmin; width: 8vmin; text-align: center;
-  font-size: 2vmin; font-variant-numeric: tabular-nums; padding: .5vmin 0; border-radius: 1vmin;
-  background: #000e; color: #fff; opacity: 0; pointer-events: none; will-change: transform, opacity; transition: opacity .15s ease; }
-#progress.seekable #barHit { cursor: pointer; }
-#progress.seekable #barHit:hover #bar, #progress.dragging #bar { transform: scaleY(2.2); }
-#progress.seekable #barHit:hover #thumb, #progress.dragging #thumb { opacity: 1; }
-#progress.dragging #tip { opacity: 1; }
-#progress.dragging #elapsed { color: #fff; }
-#times { display: flex; justify-content: space-between; margin-top: .8vmin; font-size: 2vmin;
-  color: #fff9; font-variant-numeric: tabular-nums; }
-
-/* fading UI: controls, pills, toolbar */
+/* fading UI: the expanded cover's corner button (the player bar fades by itself) */
 .ui { transition: opacity var(--ui-fade) ease; }
 body.ui-idle .ui { opacity: 0; pointer-events: none; }
-
-/* round buttons */
-#controls { display: flex; align-items: center; justify-content: center; gap: 2vmin; margin-top: 2.2vmin; }
-.rb, .tb { position: relative; display: grid; place-items: center; border-radius: 50%;
-  background: #ffffff14; box-shadow: inset 0 0 0 .15vmin #ffffff1f; color: #ffffffe6;
-  transition: background .2s ease, color .2s ease, transform .15s ease, box-shadow .25s ease; }
-.rb { width: var(--btn); height: var(--btn); flex: none; }   /* never squeezed into an oval */
-/* play/pause: solid white disc, dark icon, soft glow in the track colour */
-.rb.big { width: var(--btn-big); height: var(--btn-big); color: #0c0c10; background: #fff;
-  box-shadow: 0 0 3.6vmin color-mix(in srgb, var(--accent) 60%, transparent), 0 .3vmin 1.2vmin #0006; }
-.rb svg { width: 52%; height: 52%; }
-.rb.big svg { width: 46%; height: 46%; }
-/* previous / next: bare icons, a little wider apart */
-#bPrev, #bNext { background: transparent; box-shadow: none; color: #ffffffd9; margin: 0 1.2vmin; }
-#bPrev svg, #bNext svg { width: 60%; height: 60%; }
-.tb { width: var(--tb); height: var(--tb); }
-.tb svg { width: 56%; height: 56%; }
-.rb:hover, .tb:hover, .pill:hover { background: #ffffff2b; color: #fff; }
-#bPrev:hover, #bNext:hover { background: #ffffff1a; color: #fff; }
-.rb.big:hover { background: #fff; color: #000; transform: scale(1.05);
-  box-shadow: 0 0 5vmin color-mix(in srgb, var(--accent) 80%, transparent), 0 .3vmin 1.2vmin #0006; }
-.rb:active, .tb:active, .pill:active, .rb.big:active { transform: scale(.92); }
-.rb.big:active { background: #e6e6ea; }
-.rb.big:focus-visible { outline-color: #fff; outline-offset: .5vmin; }
-.rb.on, .tb.on, .pill.on, #tSettings[aria-expanded="true"] { color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  box-shadow: inset 0 0 0 .15vmin color-mix(in srgb, var(--accent) 55%, transparent), 0 0 2.4vmin color-mix(in srgb, var(--accent) 35%, transparent); }
-.badge { position: absolute; right: 8%; top: 10%; min-width: 2.4vmin; height: 2.4vmin; padding: 0 .5vmin; border-radius: 1.2vmin;
-  font: 700 1.7vmin/2.4vmin "Segoe UI", system-ui, sans-serif; text-align: center; color: #000; background: var(--accent); display: none; }
-#bRepeat.track .badge { display: block; }
-
-.pill { display: inline-flex; align-items: center; justify-content: center; gap: 1vmin; height: 5vmin; padding: 0 2.4vmin 0 2vmin;
-  border-radius: 2.5vmin; background: #ffffff14; box-shadow: inset 0 0 0 .15vmin #ffffff1f; color: #ffffffe6;
-  font-size: 2vmin; letter-spacing: .02em;
-  transition: background .2s ease, color .2s ease, transform .15s ease, box-shadow .25s ease; }
-.pill svg { width: 2.6vmin; height: 2.6vmin; }
-#pillRow { display: flex; justify-content: center; margin-top: 2vmin; }
-
-#toolbar { position: fixed; left: 0; right: 0; bottom: 3vmin; display: flex; align-items: center; justify-content: center;
-  gap: 1.8vmin; z-index: 5; }
-#toolbar .pill { height: var(--tb); }
 
 /* lyrics panel */
 #lyr { display: none; }
@@ -195,7 +137,8 @@ body.cover-out #pause { opacity: 0; }
 #bigShadowBig { box-shadow: 0 2vmin 8vmin #000a; }
 #bigArtImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
 #bigArt.has #bigArtImg { display: block; }
-#bigInfo { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 14vmin 6vmin 5vmin; text-align: center; opacity: 0;
+/* bottom padding: the player bar shows under the title, not over it */
+#bigInfo { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 14vmin 6vmin max(5vmin, calc(var(--ag-cb-space-bottom, 13vmin) + 1.5vmin)); text-align: center; opacity: 0;
   background: linear-gradient(transparent, #000b 70%); }
 #bigChrome { opacity: 0; }
 #bigTitle { font-weight: 700; font-size: 5vmin; line-height: 1.2; text-shadow: 0 .2vmin 2vmin #000a; }
@@ -217,16 +160,18 @@ body.cover-out #pause { opacity: 0; }
 #bigBgMotion.on { opacity: 1; }
 #bigBgMotion video { width: 100%; height: 100%; object-fit: cover; display: block;
   filter: blur(.6vmin) brightness(.55) saturate(1.3); }
-/* progress bar and controls while expanded in Fill: fade with the idle timer like the other controls */
-#bigCtl { cursor: default; }
-/* Fit keeps the look it always had: title and artist only */
-#expand:not([data-mode="fill"]) #bigCtl { display: none; }
-#bigCtl #progress, #bigCtl #controls { width: min(90vmin, 80vw); margin-left: auto; margin-right: auto; }
-#bigCtl #progress { transition: opacity var(--ui-fade) ease; }
-body.ui-idle #bigCtl #progress { opacity: 0; pointer-events: none; }
-/* Fill / Show whole cover */
-#modeBtn { position: absolute; top: 3vmin; right: 3vmin; z-index: 2; background: #0006; backdrop-filter: none; }
-#modeBtn:hover { background: #000a; }
+/* Fill / Show whole cover: a round glass button like the player bar's */
+#modeBtn { position: absolute; top: 3vmin; right: 3vmin; z-index: 2; display: grid; place-items: center;
+  width: clamp(36px, 5vmin, 72px); height: clamp(36px, 5vmin, 72px); border-radius: 50%;
+  background: var(--ag-floating-bar-fill, #0006); box-shadow: var(--ag-floating-bar-ring, inset 0 0 0 1px #ffffff1f);
+  -webkit-backdrop-filter: var(--ag-floating-bar-backdrop, none); backdrop-filter: var(--ag-floating-bar-backdrop, none);
+  color: var(--ag-white-85, #ffffffd9); transition: opacity var(--ui-fade) ease, background .16s ease, color .16s ease, transform .14s ease; }
+#modeBtn svg { width: 52%; height: 52%; }
+#modeBtn:hover { background: var(--ag-white-17, #ffffff2b); color: #fff; }
+#modeBtn:active { transform: scale(.92); }
+body.reduced #modeBtn:active { transform: none; }
+/* the bar at the top: the corner button moves to the bottom corner */
+body[data-bar="top"] #modeBtn { top: auto; bottom: 3vmin; }
 /* the normal cover's live video (coverlive.js): over the still, fades in once it has a frame */
 #cover video.live { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
   transition: opacity .7s ease; pointer-events: none; }
@@ -234,17 +179,13 @@ body.ui-idle #bigCtl #progress { opacity: 0; pointer-events: none; }
 
 
 @media (orientation: portrait) {
-  :root { --cover: min(70vw, 36vh); --btn: 7.6vmin; --btn-big: 10.6vmin; --tb: 6vmin; }
-  body.lyr-open { --cover: min(58vw, 27vh); }
-  #main { flex-direction: column; gap: 3vmin; padding: 4vmin 4vmin 13vmin; }
-  body.lyr-open #main { justify-content: flex-start; padding-top: 5vh; }
+  :root { --cover: min(86vw, 50vh); }
+  body.lyr-open { --cover: min(64vw, 32vh); }
+  #main { flex-direction: column; gap: 3vmin; }
+  body.lyr-open #main { justify-content: flex-start; padding-top: max(5vh, calc(var(--ag-cb-space-top, 0px) + 1.5vmin)); }
   body.lyr-open #lyr { width: 100%; max-width: 86vmin; height: auto; flex: 1 1 0; min-height: 0; }
   #lyrScroll { text-align: center; }
-  #title { font-size: 4.6vmin; } #artist { font-size: 3.2vmin; }
-  #times { font-size: 2.4vmin; }
-  .pill { font-size: 2.4vmin; height: 5.6vmin; border-radius: 2.8vmin; }
-  .pill svg { width: 3vmin; height: 3vmin; }
-  #toolbar .pill { height: var(--tb); }
+  #title { font-size: 5.2vmin; } #artist { font-size: 3.6vmin; }
 }
 
 /* ---- look options (options.js; album.js mirrors them as data-* on <body>) ---- */
@@ -253,27 +194,24 @@ body[data-corners="square"] { --cover-r: .6vmin; }
 body[data-corners="round"] { --cover-r: 6vmin; }
 body[data-corners="circle"] { --cover-r: 50%; }
 /* album_cover_size ("medium" is the size set above) */
-body[data-cover="small"] { --cover: 36vmin; }
-/* landscape: the column under the cover is about 45vmin tall, so a large cover tightens its
-   spacing to keep clear of the toolbar */
-body[data-cover="large"] { --cover: 48vmin; }
+body[data-cover="small"] { --cover: min(50vmin, 40vw); }
+body[data-cover="small"].lyr-open { --cover: min(50vmin, 34vw); }
+/* landscape: under the large cover the title, artist and bar room take about 29vmin; the album
+   line takes ~3vmin more, which the cover gives back */
+body[data-cover="large"] { --cover: min(70vmin, 52vw); }
+body[data-cover="large"].lyr-open { --cover: min(70vmin, 44vw); }
 @media (orientation: landscape) {
-  body[data-cover="large"]:not([data-layout="card"]) #info { margin-top: 2.4vmin; }
-  body[data-cover="large"]:not([data-layout="card"]) #info #controls { margin-top: 1.6vmin; }
-  body[data-cover="large"]:not([data-layout="card"]) #pillRow { margin-top: 1.4vmin; }
-  /* the album line takes ~3vmin more: the large cover gives it back */
-  body[data-cover="large"]:not([data-layout="card"]):has(#album:not([hidden])) { --cover: 45vmin; }
+  body[data-cover="large"]:not([data-layout="card"]):has(#album:not([hidden])) { --cover: min(67vmin, 52vw); }
+  body[data-cover="large"].lyr-open:not([data-layout="card"]):has(#album:not([hidden])) { --cover: min(67vmin, 44vw); }
 }
 @media (orientation: portrait) {
-  body[data-cover="small"] { --cover: min(56vw, 29vh); }
-  body[data-cover="large"] { --cover: min(84vw, 43vh); }
-  body[data-cover="small"].lyr-open { --cover: min(46vw, 22vh); }
-  body[data-cover="large"].lyr-open { --cover: min(68vw, 32vh); }
+  body[data-cover="small"] { --cover: min(70vw, 40vh); }
+  body[data-cover="large"] { --cover: min(92vw, 56vh); }
+  body[data-cover="small"].lyr-open { --cover: min(52vw, 26vh); }
+  body[data-cover="large"].lyr-open { --cover: min(74vw, 37vh); }
 }
 /* album_align: song details on the left, under a centred cover */
 body[data-align="left"] #title, body[data-align="left"] #artist, body[data-align="left"] #album { text-align: left; }
-/* album_progress */
-body[data-progress="off"] #progress { display: none; }
 /* album_lyrics_size, album_lyrics_dim */
 body[data-lyrsize="small"] { --lyr-k: .8; }
 body[data-lyrsize="large"] { --lyr-k: 1.25; }

@@ -21,12 +21,13 @@ body[data-layout="card"] .glow {
 
 body[data-layout="card"] #main {
   flex-direction: column; justify-content: flex-start; align-items: center; gap: 2.4vmin;
-  padding: 4vmin 4vmin 11vmin;
+  padding: 4vmin 4vmin max(4vmin, calc(var(--ag-cb-space-bottom, 8vmin) + 1.5vmin));
 }
+/* the player bar at the top sits under the card (album.js avoidTop), so the card stays at the
+   top and the lyrics start under the bar (its height: --ag-cb-h) */
+body[data-layout="card"][data-bar="top"].lyr-open #lyr { margin-top: calc(var(--ag-cb-h, 8vmin) + 1vmin); }
 
-/* the card (the progress bar and buttons are styled here only while they sit in it: they
-   move into the expanded cover while it is open, and look as they always did there) */
-body[data-layout="card"] #left { --btn: 4.6vmin; --btn-big: 6.4vmin; }
+/* the card: the cover and the song details (the player bar has the controls) */
 body[data-layout="card"] #left {
   flex-direction: row; align-items: center; gap: 3vmin;
   width: var(--card-w); padding: 2.2vmin 2.8vmin 2.2vmin 2.2vmin; border-radius: 3.2vmin;
@@ -51,13 +52,6 @@ body[data-layout="card"] #title, body[data-layout="card"] #artist, body[data-lay
 body[data-layout="card"] #title { font-size: 3.6vmin; display: block; white-space: nowrap; text-overflow: ellipsis; }
 body[data-layout="card"] #artist { font-size: 2.5vmin; margin-top: .3vmin; }
 body[data-layout="card"] #album { font-size: 2vmin; }
-body[data-layout="card"] #left #progress { margin-top: 1.4vmin; }
-body[data-layout="card"] #left #times { font-size: 1.7vmin; margin-top: .5vmin; }
-body[data-layout="card"] #left #controls { justify-content: flex-start; gap: 1.2vmin; margin-top: 1.2vmin; }
-body[data-layout="card"] #left #bPrev, body[data-layout="card"] #left #bNext { margin: 0 .4vmin; }
-/* the lyrics are always on in this layout: no pill (kept in the flow at no height, so the
-   progress bar and buttons can still move into the expanded view and back, album.js) */
-body[data-layout="card"] #pillRow { visibility: hidden; height: 0; margin: 0; overflow: hidden; }
 
 /* the lyrics under the card */
 body[data-layout="card"].lyr-open #lyr { width: var(--card-w); height: auto; flex: 1 1 0; min-height: 0; max-width: none; }
@@ -67,13 +61,11 @@ body[data-layout="card"][data-align="left"] #lyrScroll { text-align: left; }
 
 @media (orientation: portrait) {
   body[data-layout="card"] { --cover: 21vmin; --card-w: 100%; }
-  body[data-layout="card"] #left { --btn: 6.4vmin; --btn-big: 8.6vmin; }
   body[data-layout="card"][data-cover="small"] { --cover: 16vmin; }
   body[data-layout="card"][data-cover="large"] { --cover: 27vmin; }
-  body[data-layout="card"] #main { padding: 4vmin 4vmin 13vmin; gap: 3vmin; }
+  body[data-layout="card"] #main { gap: 3vmin; }
   body[data-layout="card"].lyr-open #main { padding-top: 4vmin; }
   body[data-layout="card"] #title { font-size: 4.6vmin; }
   body[data-layout="card"] #artist { font-size: 3.2vmin; }
   body[data-layout="card"] #album { font-size: 2.6vmin; }
-  body[data-layout="card"] #left #times { font-size: 2.2vmin; }
 }
