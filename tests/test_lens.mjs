@@ -183,6 +183,10 @@ test("lens.css: a word scales on its own layer, so its glow is not painted again
   const rule = css.match(/\n\.word-content \{([^}]*)\}/)?.[1] ?? "";
   assert.match(rule, /scale: calc\(var\(--word-fit, 1\) \* var\(--word-scale, 1\)\)/);
   assert.match(rule, /will-change: transform;/);
+  // the layer keeps the scale it was first drawn at: a new word's first frame is full size and unseen,
+  // so it stays sharp as it grows into the centre
+  const js = lensFile("lens.js");
+  assert.match(js, /if \(row\.fresh === undefined\) \{[^}]*setProperty\("--word-scale", "1"\);[^}]*opacity = "0";[^}]*continue;/);
 });
 
 test("lens.css: a line without timing wraps inside the screen", () => {
