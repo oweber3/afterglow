@@ -16,8 +16,17 @@
 //
 // URL override, read once at load: ?fps=30, ?fps=120, ?fps=0 or ?fps=max (no cap). Invalid -> 60.
 // frameCap() returns the effective cap (Infinity when off).
+//
+// gate.setFps(n) changes a gate's rate on the fly (Infinity or 0 = no cap). Views whose only motion
+// while the music is paused is slow ambient drift use it to render at QUIET_FPS then:
+//   gate.setFps(quietCap(playing));   // every frame, cheap when unchanged
+// An explicit ?fps= in the URL (?fps=0 / ?fps=max included) is what was asked for: it holds while
+// paused too, and quietCap leaves it alone.
 
 export const DEFAULT_FPS = 60;
+// Paused, with nothing but slow ambient motion (stars twinkling, a drifting camera): half the work,
+// and motion that moves a fraction of a pixel per frame looks the same.
+export const QUIET_FPS = 30;
 
 // Pure: parse a location.search string. Returns fps (a positive number) or Infinity (cap off).
 export function parseFps(search) {
@@ -32,32 +41,69 @@ export function parseFps(search) {
   return Math.min(n, 1000);
 }
 
+// Pure: whether a location.search string sets a valid fps (one parseFps reads, not its default).
+export function hasFpsOverride(search) {
+  let raw = null;
+  try { raw = new URLSearchParams(search || "").get("fps"); } catch { return false; }
+  if (raw === null) return false;
+  const s = String(raw).trim().toLowerCase();
+  return s === "max" || s === "0" || (/^\d+(\.\d+)?$/.test(s) && Number(s) > 0);
+}
+
 // Pure: returns gate(now) -> boolean (true = render this frame).
 export function createGate(fps = DEFAULT_FPS) {
-  if (!(fps > 0) || !Number.isFinite(fps)) return () => true;
-  const interval = 1000 / fps;
+  let interval = 0;      // 0 = no cap
+  let cur = NaN;
   let next = null;       // next grid slot
   let last = null;       // previous timestamp seen
   let period = 0;        // smoothed refresh period estimate
-  return function gate(now) {
-    if (next === null) { last = now; next = now + interval; return true; }
+  let drawn = null;      // timestamp of the last frame rendered
+  const setFps = (n) => {
+    const v = n > 0 && Number.isFinite(n) ? n : Infinity;
+    if (v === cur) return;
+    cur = v;
+    interval = Number.isFinite(v) ? 1000 / v : 0;
+    // New rate from the last rendered frame; if that slot has already passed, render the next
+    // frame and start the new grid there (no stall, no catch-up burst).
+    if (next !== null && drawn !== null) next = drawn + interval > last ? drawn + interval : null;
+  };
+  setFps(fps);
+  function gate(now) {
+    if (!interval) { last = drawn = now; return true; }
+    if (next === null) { last = drawn = now; next = now + interval; return true; }
     const dt = now - last;
     last = now;
     if (dt > 0 && dt < 100) period = period ? period * 0.8 + dt * 0.2 : dt;
-    else if (dt >= 100) { next = now + interval; return true; } // long gap: restart the grid
+    else if (dt >= 100) { next = now + interval; drawn = now; return true; } // long gap: restart the grid
     else return false; // non-advancing timestamp
     const tol = Math.min(period * 0.5, interval * 0.5);
     if (now + tol < next) return false;
     next += interval;
     if (next < now - interval * 0.5) next = now + interval; // fell far behind: resync, no burst
+    drawn = now;
     return true;
-  };
+  }
+  gate.setFps = setFps;
+  gate.fps = () => cur;
+  return gate;
+}
+
+// The cap for a view's ambient-only moments: QUIET_FPS while paused (never above the page's own cap),
+// the page's cap while playing, or always when the URL set it explicitly.
+export function quietCap(playing, cap = frameCap(), explicit = frameCapExplicit()) {
+  return playing || explicit ? cap : Math.min(cap, QUIET_FPS);
 }
 
 let cap = null;
 export function frameCap() {
   if (cap === null) cap = parseFps(globalThis.location?.search || "");
   return cap;
+}
+
+let explicitCap = null;
+export function frameCapExplicit() {
+  if (explicitCap === null) explicitCap = hasFpsOverride(globalThis.location?.search || "");
+  return explicitCap;
 }
 
 export function frameGate() { return createGate(frameCap()); }

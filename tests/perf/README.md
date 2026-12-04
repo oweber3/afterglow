@@ -9,6 +9,7 @@ npm run views               # about 7 min
 npm run soak                # 7 views x 5 min = about 38 min (`-- --minutes 1` for a quick look)
 npm run app                 # about 2.5 min
 npm run backend             # about 3.5 min
+npm run multi               # about 1 min: several screens at once (see below)
 ```
 
 The repo's Python venv (`.venv` at the repo root) must exist. Close other heavy programs first: the tables include "sys CPU%" (whole-PC load while measuring) so you can see when something else was running. Do not touch the mouse or keyboard during a run: the browser windows are full screen on the main monitor.
@@ -27,7 +28,7 @@ The repo's Python venv (`.venv` at the repo root) must exist. Close other heavy 
 | `--no-hidden`, `--no-baseline` | views | skip the hidden-kinetic rows / the blank-page row |
 | `--settings-seconds N`, `--no-settings` | app | length of the settings-window measurement (20) / skip it |
 
-Ports used: mock 8900 (views, soak, backend reference), Electron's mock 8902, real backend 8903, DevTools 9300 and Node inspector 9301. Nothing touches 8765.
+Ports used: mock 8900 (views, soak, backend reference), 8950 (multi), Electron's mock 8902, real backend 8903, DevTools 9300 and Node inspector 9301. Nothing touches 8765.
 
 ## What each mode does
 
@@ -50,6 +51,21 @@ Starts the real Electron app from this checkout against the mock on 8902 (`AFTER
 3. a 10 s frame pass over all windows.
 
 Windows are mapped to processes with `webContents.getOSProcessId()` (Electron gives each window its own renderer process; if two shared one, the row says so). The second table lists every Electron process: Browser (main), GPU, Network Service, and one "Tab" renderer per window.
+
+### multi
+Several screens at once, like a computer with three monitors: one window per view (default `--views bubbles,kinetic,album`) plus a glow page per window (`electron/overlay/renderer`, fed from the mock by a small stand-in for Electron's preload; `--no-glow` to leave it out), all open and animating together in one headed browser. Each window is its own renderer process, as in Electron. The windows overlap on the primary monitor; Playwright's own flags keep covered windows rendering, so each still costs what a screen of its own would.
+
+| Option | Meaning |
+|---|---|
+| `--throttle N` | CPU throttling per page (CDP `Emulation.setCPUThrottlingRate`, default 4: act like a weaker machine; 1 = off). Throttled "renderers%" is inflated by the throttling itself: compare main busy% and the frame columns instead |
+| `--dpr N` | device pixel ratio (2 = a Retina screen: four times the pixels, which is what blur and compositing pay for) |
+| `--size WxH` | each window's size (default 1707x1067) |
+| `--paused` | the mock paused (the views' paused look and its cost) |
+| `--seconds N`, `--settle N` | measuring window (30) / wait after loading (4) |
+| `--channel msedge` | use the installed Edge instead of Playwright's Chromium (when that one can't run, e.g. blocked by a security policy) |
+| `--port N`, `--label TEXT` | the mock's port (default 8950) / the row's name |
+
+Per window: main busy%, script%, style+layout%, rAF/s, frames over 33 ms (a visible stutter at 60 fps; total and per minute), the longest frame interval and the 99th percentile, JS heap. For the whole browser: renderer / GPU-process / browser CPU, renderer private memory, whole-PC CPU, and **GPU 3D%**: the Windows "GPU Engine" 3D utilisation counter summed over all processes, averaged over the run (the real GPU load, which the GPU process's CPU time doesn't show).
 
 ### backend
 Python process tree (venv launcher plus the real interpreter), sampled every second for 60 s in three states: the mock with no client (reference); the real backend (`python -m afterglow --port 8903`, `LOCALAPPDATA` pointed at a temp folder that is deleted afterwards, so your caches are never used) with no client; the same with one client (the test page in headless Chromium). Apple Music is not controlled: whatever it is doing is measured, and the player state the backend reported is printed and saved (`notes` in the JSON). The backend is stopped by its PID.
@@ -83,7 +99,7 @@ Notes: the machine's screen refresh as seen by rAF is whatever the monitor and W
 
 ```
 run.mjs                  command line entry (node run.mjs <mode> ...)
-modes/views.mjs, soak.mjs, app.mjs, backend.mjs
+modes/views.mjs, soak.mjs, app.mjs, backend.mjs, multi.mjs
 lib/common.mjs           arguments, mock, statistics, tables, process sampling
 lib/measure.mjs          headed Chromium counters, recorder and trace
 lib/procsampler.ps1      per-process CPU time and memory (PowerShell)
