@@ -27,7 +27,7 @@ export async function run(args) {
   const rows = [];
   try {
     for (const v of views) {
-      const browser = await launchBrowser();
+      const browser = await launchBrowser(args.channel && args.channel !== true ? String(args.channel) : undefined);
       try {
         const { ctx, cdp } = await openPage(browser, `http://127.0.0.1:${port}/views/${v}/${query}`);
         const bcdp = await browser.newBrowserCDPSession();

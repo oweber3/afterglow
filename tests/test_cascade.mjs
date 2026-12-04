@@ -275,3 +275,19 @@ test("computeCascadeState handles pre-first-line, echo tail-fade, back-to-back l
   const redEcho = redAt0.visibleLines.find((v) => v.index === 1 && v.role === "echo");
   assert.ok(redEcho && redEcho.opacity > 0 && redEcho.opacity < ECHO_OPACITY);
 });
+
+test("cascade: the glow, ripples, head and shimmer leave the page while invisible (no idle layers)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = (name) => readFileSync(new URL(`../web/views/cascade/${name}`, import.meta.url), "utf8");
+  const js = read("cascade.js");
+  const css = read("cascade.css");
+  assert.match(css, /\.tok-glow\.off, \.u-shimmer\.off, \.u-head\.off, \.u-ripple\.off \{ display: none; \}/);
+  assert.match(js, /function setFade\(obj, prop, el, val\) \{[^}]*classList\.toggle\("off", val === "0"\)/);
+  for (const el of ["tok.glow", "tok.ripple", "r.uHead", "r.uShimmer"]) {
+    assert.doesNotMatch(js, new RegExp(`setStyle\\([^)]*${el.replace(".", "\\.")}, "opacity"`), `${el} fades with setFade`);
+  }
+  // they start out of the page: invisible until the first frame says otherwise
+  for (const cls of ["tok-glow off", "u-shimmer off", "u-head off", "u-ripple off", "u-ripple last off"]) {
+    assert.ok(js.includes(`"${cls}"`), cls);
+  }
+});

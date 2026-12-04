@@ -9,6 +9,7 @@
     "app": "node run.mjs app",
     "backend": "node run.mjs backend",
     "multi": "node run.mjs multi",
+    "startup": "node run.mjs startup",
     "setup": "playwright install chromium"
   },
   "devDependencies": {

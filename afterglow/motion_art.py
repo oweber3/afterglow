@@ -37,7 +37,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from . import platform as plat
-from .lyrics import MATCH_THRESHOLD, TrackQuery, clean_title, score_candidate
+from .lyrics import MATCH_THRESHOLD, TrackQuery, clean_title, score_candidate, shared_ssl_context
 
 log = logging.getLogger("afterglow.motion")
 
@@ -526,7 +526,7 @@ class MotionFinder:
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
             self._client = httpx.AsyncClient(
-                timeout=httpx.Timeout(REQUEST_TIMEOUT_S), follow_redirects=True,
+                timeout=httpx.Timeout(REQUEST_TIMEOUT_S), follow_redirects=True, verify=shared_ssl_context(),
                 headers={"User-Agent": BROWSER_UA})
         return self._client
 

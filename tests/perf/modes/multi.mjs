@@ -2,10 +2,10 @@
 // bubbles, kinetic, album) plus a glow page per screen, all animating together
 // in one headed Chromium (each window its own renderer process, as in Electron),
 // optionally with CPU throttling to act like a weaker machine.
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { MB, Mock, killTree, ROOT, envInfo, frameStats, log, outPath, percentile, portFree, printTable, procSnapshot, saveJson, sleep, systemCpuMeter } from "../lib/common.mjs";
+import { MB, Mock, gpuMeter, killTree, ROOT, envInfo, frameStats, log, outPath, percentile, portFree, printTable, procSnapshot, saveJson, sleep, systemCpuMeter } from "../lib/common.mjs";
 // Playwright (and measure.mjs, which loads it) are imported when run() needs them, so the
 // cleanup can be tested without a browser (tests/test_perf_multi.mjs).
 
@@ -59,26 +59,6 @@ const TOTAL_COLUMNS = [
   { h: "GPU 3D%", k: "gpu3dPct" },
   { h: "GPU 3D max%", k: "gpu3dMaxPct" },
 ];
-
-// Whole-machine 3D engine use (% of the GPU, Windows performance counters), one value a second.
-function gpuMeter() {
-  const ps = "while ($true) { $s = (Get-Counter '\\GPU Engine(*engtype_3D)\\Utilization Percentage' -ErrorAction SilentlyContinue).CounterSamples;" +
-    " [Console]::Out.WriteLine((($s | Measure-Object CookedValue -Sum).Sum)); [Console]::Out.Flush() }";
-  const child = spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: ["ignore", "pipe", "ignore"] });
-  const vals = [];
-  let buf = "";
-  child.stdout.on("data", (d) => {
-    buf += d;
-    const lines = buf.split("\n");
-    buf = lines.pop();
-    for (const l of lines) { const v = Number(l.trim().replace(",", ".")); if (l.trim() && Number.isFinite(v)) vals.push(v); }
-  });
-  let on = true;
-  return {
-    reset: () => { vals.length = 0; },
-    stop: () => { if (on) { on = false; killTree(child.pid); } return vals.slice(); },
-  };
-}
 
 // Whatever still listens on `port` (Windows): the mock's server, if killing its process tree
 // left it running.
