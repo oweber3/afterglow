@@ -273,6 +273,10 @@ class MotionFinder:
         self._token: str | None = None
         self._token_exp = 0
         self._lock = asyncio.Lock()       # at most one lookup in flight
+        # catalog_songs runs beside a lookup: the request spacing and the token
+        # (fetch, refetch, forget) each go one at a time on their own.
+        self._throttle_lock = asyncio.Lock()
+        self._token_lock = asyncio.Lock()
         self._last_catalog = -1e9          # monotonic time of the last catalog request
         self.backoff_until = 0.0           # monotonic; no network before this
         self._index: dict[str, Any] | None = None
@@ -295,11 +299,12 @@ class MotionFinder:
 
     async def catalog_songs(self, title: str, artist: str, album: str,
                             duration_ms: int | None) -> list[dict[str, Any]] | None:
-        """Catalog songs matching the song (score_candidate >= MATCH_THRESHOLD:
-        title, artist and, when known, duration), best first, each a dict with
-        "name", "artist", "album", "duration_ms", "album_id", "score" and "artwork" (the
-        catalog's artwork URL template with {w}x{h}, or None). For the cover
-        lookup (coverlookup.py) when the public search has no match.
+        """The catalog search's songs for the song, unmatched and in the
+        catalog's order (see _search_all; songs with no length or album are
+        kept): the caller, the cover lookup (coverlookup.py) when the public
+        search has no match, does its own, stricter matching. Shares the
+        motion lookup's token and request spacing, but not its lock, so it
+        never waits for a video download.
 
         None when the catalog can't be asked: backing off after a failure, no
         web player token, or the request failed (which backs off like any
@@ -308,13 +313,13 @@ class MotionFinder:
             return None
         try:
             songs = await asyncio.wait_for(
-                self._search(TrackQuery(title, artist, album, duration_ms)), 2 * REQUEST_TIMEOUT_S)
+                self._search_all(TrackQuery(title, artist, album, duration_ms)), 2 * REQUEST_TIMEOUT_S)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001  token, HTTP, parse, timeout: never raise
             self._fail(e)
             return None
-        return sorted(songs, key=lambda s: -s["score"])
+        return songs
 
     def file_path(self, name: str) -> Path | None:
         """The cached file for ``name`` if it is a plain file name listed in
@@ -416,6 +421,21 @@ class MotionFinder:
         return result
 
     async def _search(self, wanted: TrackQuery) -> list[dict[str, Any]]:
+        """The catalog's songs that match `wanted` (score_candidate) and have an album."""
+        out = []
+        for song in await self._search_all(wanted):
+            cand = TrackQuery(song["name"], song["artist"], song["album"], song["duration_ms"])
+            score = score_candidate(wanted, cand)
+            if score < MATCH_THRESHOLD or not cand.album:
+                continue
+            out.append({**song, "score": score})
+        return out
+
+    async def _search_all(self, wanted: TrackQuery) -> list[dict[str, Any]]:
+        """Every song the catalog search answers for `wanted`, unmatched, in
+        the catalog's order: dicts with "id", "name", "artist", "album",
+        "duration_ms" (or None), "album_id" (or None) and "artwork" (the
+        artwork URL template, or None)."""
         term = f"{clean_title(wanted.title)} {wanted.artist}"
         data = await self._catalog("/search", {"term": term, "types": "songs", "limit": SEARCH_LIMIT})
         try:
@@ -433,14 +453,11 @@ class MotionFinder:
             cand = TrackQuery(str(a.get("name") or ""), str(a.get("artistName") or ""),
                               str(a.get("albumName") or ""),
                               int(dur) if isinstance(dur, (int, float)) and not isinstance(dur, bool) else None)
-            score = score_candidate(wanted, cand)
-            if score < MATCH_THRESHOLD or not cand.album:
-                continue
             rel_albums = ((item.get("relationships") or {}).get("albums") or {}).get("data") or []
             album_id = next((str(x["id"]) for x in rel_albums if isinstance(x, dict) and x.get("id")), None)
             art = a.get("artwork")
             art_template = art.get("url") if isinstance(art, dict) else None
-            out.append({"id": str(item.get("id") or ""), "album": cand.album, "score": score,
+            out.append({"id": str(item.get("id") or ""), "album": cand.album,
                         "album_id": album_id or _album_id_from_url(a.get("url")),
                         "name": cand.title, "artist": cand.artist, "duration_ms": cand.duration_ms,
                         "artwork": art_template if isinstance(art_template, str) else None})
@@ -511,14 +528,16 @@ class MotionFinder:
         return self._client
 
     async def _throttle(self) -> None:
-        wait = self._last_catalog + CATALOG_MIN_INTERVAL_S - self._monotonic()
-        if wait > 0:
-            await self._sleep(wait)
-        self._last_catalog = self._monotonic()
+        async with self._throttle_lock:
+            wait = self._last_catalog + CATALOG_MIN_INTERVAL_S - self._monotonic()
+            if wait > 0:
+                await self._sleep(wait)
+            self._last_catalog = self._monotonic()
 
     async def _catalog(self, path: str, params: dict[str, Any]) -> Any:
+        refused: str | None = None
         for attempt in range(2):
-            token = await self._get_token(refresh=attempt > 0)
+            token = await self._get_token(refused=refused)
             await self._throttle()
             try:
                 resp = await self._http().get(API_URL + path, params=params, headers={
@@ -527,7 +546,10 @@ class MotionFinder:
             except httpx.HTTPError as e:
                 raise MotionError(f"catalog request failed: {type(e).__name__}") from None
             if resp.status_code in (401, 403):
-                self._forget_token()
+                refused = token
+                async with self._token_lock:
+                    if self._token in (token, None):  # not already replaced by another request
+                        self._forget_token()
                 if attempt == 0:
                     continue
                 raise AuthError(f"catalog refused the token ({resp.status_code})")
@@ -586,7 +608,17 @@ class MotionFinder:
         with contextlib.suppress(OSError):
             self._token_path().unlink()
 
-    async def _get_token(self, refresh: bool = False) -> str:
+    async def _get_token(self, refused: str | None = None) -> str:
+        """The token, fetched at most once at a time. `refused`: a token the
+        catalog just refused; a newer one (another request refetched it
+        meanwhile) is used, else a new one is fetched."""
+        async with self._token_lock:
+            if refused is not None and self._token and self._token != refused \
+                    and self._token_exp - self._clock() > TOKEN_MARGIN_S:
+                return self._token
+            return await self._get_token_locked(refresh=refused is not None)
+
+    async def _get_token_locked(self, refresh: bool = False) -> str:
         now = self._clock()
         if not refresh:
             if self._token and self._token_exp - now > TOKEN_MARGIN_S:
