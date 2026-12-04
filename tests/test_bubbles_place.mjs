@@ -187,3 +187,21 @@ test("travelling dot: pure function of lyric time, static with reduced motion", 
   assert.deepEqual(P.travelWindow([], 1000, 1200), { t0: 1000, t1: 1700 }, "at least 0.7 s of travel");
   assert.equal(P.routeD([[0, 0], [1, 0.5]]), "M0.0000 0.0000L1.0000 0.5000");
 });
+
+test("maps stay exactly as they were drawn (a fingerprint of the generated data)", async () => {
+  // The same places and moods must keep the same maps across refactors (the block grid was made
+  // faster without changing a number). Update the fingerprint only for a deliberate change of look.
+  const { createHash } = await import("node:crypto");
+  const out = [];
+  for (const k of ["city", "neighborhood", "town", "country", "landmark", "bridge"]) out.push(P.mapSpec("Lisbon", k, 2.8, "Lisbon"));
+  for (const k of ["journey", "town", "city", "road", "ocean", "home"]) out.push(P.moodSpec(k, "Paper boats at noon", 2.8));
+  assert.equal(createHash("sha256").update(JSON.stringify(out)).digest("hex"), "06c84f0e127dac8c5db2bd3c69e67cac9113c7791a8690d14904806c60e3f0e9");
+});
+
+test("a dense map is quick to make (it was a long frame when a place card appeared)", () => {
+  P.mapSpec("warm-up", "neighborhood", 2.8);
+  const t0 = performance.now();
+  for (let i = 0; i < 20; i++) P.mapSpec("Street " + i, "neighborhood", 2.8);
+  const each = (performance.now() - t0) / 20;
+  assert.ok(each < 8, `${each.toFixed(2)} ms per map`);   // about 0.5 ms; it was about 3 ms warm, 25 ms cold
+});
