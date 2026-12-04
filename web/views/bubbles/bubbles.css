@@ -217,6 +217,7 @@ html[data-tail="curl"][data-lyrics-align="center"] .bubble::before { display: no
   padding: calc(var(--u) * 0.85 * var(--k) * var(--ts)) calc(var(--u) * 1.6 * var(--k) * var(--ts));
 }
 .bubble.background-vocal.on { visibility: visible; }
+.s0 .bubble.background-vocal, .s1 .bubble.background-vocal { border-radius: calc(var(--u) * var(--br-k) * var(--k) * var(--ts)); }
 html[data-tail="curl"] .bubble.background-vocal::before { content: none; }
 .background-vocal .w { opacity: 0.52; transition: opacity 90ms; }
 .background-vocal .w.past { opacity: 0.84; }
