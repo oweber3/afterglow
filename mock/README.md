@@ -1,6 +1,6 @@
 ## Running against the mock
 
-No music app or backend needed. The mock speaks message format v1 on the same address as the real backend (`ws://127.0.0.1:8765/ws`), serves the repo's `web/` folder at `/` the same way, and has three made-up tracks with original synced lyrics. Each track has an instrumental intro, a gap line, a fast section and a line naming a real city (Lisbon, Tokyo, Chicago). Album art is a solid-color JPEG at `/art/<id>.jpg`. When a track ends, the next one starts.
+No music app or backend needed. The mock speaks message format v1 on the same address as the real backend (`ws://127.0.0.1:8765/ws`), serves the repo's `web/` folder at `/` the same way, and has made-up tracks (the last, "Metronome Heart", is a fast song for judging smooth word-by-word motion) with original synced lyrics. Each track has an instrumental intro, a gap line, a fast section and a line naming a real city (Lisbon, Tokyo, Chicago). Album art is a solid-color JPEG at `/art/<id>.jpg`. When a track ends, the next one starts.
 
 Word timing, so both paths of `web/shared/timing.js` get exercised:
 
@@ -40,7 +40,7 @@ Start the mock, then open the view in a browser. Pages are served by the mock it
 | Flag | Meaning |
 |---|---|
 | `--port N` | listen port (default 8765); `--host` (default 127.0.0.1) |
-| `--track N` | starting track 0, 1 or 2, or `none` for nothing playing |
+| `--track N` | starting track 0 to 4, or `none` for nothing playing |
 | `--position MS` | starting position (`--seek` also works) |
 | `--paused` | start paused |
 | `--lyrics-status S` | force `loading`, `synced`, `plain`, `instrumental` or `not_found` |
