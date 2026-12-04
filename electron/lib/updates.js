@@ -17,6 +17,9 @@
 //   Mac, anywhere else (the disk image, App Translocation, a folder it can't
 //     write to), or a release without the Mac update files: says so and offers
 //     the release page ("Open download page").
+//   Afterglow Dev (X.Y.Z-dev.N): the same, from the "dev-build" prerelease
+//     (Windows: dev.yml; Mac: dev-mac.json and Afterglow-Dev-Mac.zip, Apple
+//     Silicon only), never from releases.
 //   Development copies (`npm start`), the mock feed, Linux: never check.
 //
 // Errors stay quiet (logged only); just a check the user asked for says
@@ -38,6 +41,15 @@ const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 // The Mac update files every release carries (release.yml, packaging/updater-files.mjs).
 const MAC_MANIFEST = 'latest-mac.json';
 const MAC_ZIPS = Object.freeze({ arm64: 'Afterglow-Mac.zip', x64: 'Afterglow-Mac-Intel.zip' });
+// Afterglow Dev (versions X.Y.Z-dev.N, packaging/dev-config.mjs) updates from the
+// "dev-build" prerelease instead, which .github/workflows/dev-build.yml replaces
+// on every push to develop: its own file names (Apple Silicon only), so they
+// never mix with a release's.
+const DEV_TAG = 'dev-build';
+const DEV_DOWNLOAD_URL = `https://github.com/${REPO.owner}/${REPO.repo}/releases/download/${DEV_TAG}`;
+const DEV_PAGE_URL = `https://github.com/${REPO.owner}/${REPO.repo}/releases/tag/${DEV_TAG}`;
+const MAC_DEV_MANIFEST = 'dev-mac.json';
+const MAC_DEV_ZIPS = Object.freeze({ arm64: 'Afterglow-Dev-Mac.zip' });
 const MAX_UPDATE_BYTES = 2 * 1024 * 1024 * 1024;
 // The Intel build is added to a release after it is published (release.yml
 // attach-intel). Until this long after publishing, an Intel Mac that finds no
@@ -80,7 +92,27 @@ function isNewer(latest, current) {
   if (a.pre === b.pre) return false;
   if (a.pre === null) return true; // 1.2.0 after 1.2.0-beta
   if (b.pre === null) return false;
-  return a.pre > b.pre;
+  // Semver: dot-separated parts in order; numbers compare as numbers (dev.10
+  // after dev.9) and before words; more parts is newer when the rest is equal.
+  const x = a.pre.split('.');
+  const y = b.pre.split('.');
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+    if (x[i] === undefined) return false;
+    if (y[i] === undefined) return true;
+    if (x[i] === y[i]) continue;
+    const nx = /^\d+$/.test(x[i]);
+    const ny = /^\d+$/.test(y[i]);
+    if (nx && ny) return Number(x[i]) > Number(y[i]);
+    if (nx !== ny) return ny;
+    return x[i] > y[i];
+  }
+  return false;
+}
+
+// 'dev' for Afterglow Dev's versions (X.Y.Z-dev.N), else 'stable'.
+function channelOfVersion(v) {
+  const p = parseVersion(v);
+  return p && p.pre && /^dev\.\d+$/.test(p.pre) ? 'dev' : 'stable';
 }
 
 // GitHub's "latest release" (REST API) -> { version, url } or null.
@@ -95,9 +127,36 @@ function parseLatestRelease(json) {
   return out;
 }
 
-// Engine for the Mac: asks GitHub for the latest release. fetchFn: Electron's
-// net.fetch (or any fetch). openUrl(url): shell.openExternal.
-function releasePageEngine({ fetchFn, currentVersion, openUrl }) {
+// Afterglow Dev's newest build: its dev-mac.json on the dev-build prerelease ->
+// { available, version, url, manifest }. Missing (being replaced, or the Mac
+// build failed) or unusable: an error (logged; checked again later).
+async function checkDevBuild({ fetchFn, currentVersion }) {
+  const res = await fetchFn(`${DEV_DOWNLOAD_URL}/${MAC_DEV_MANIFEST}`, {
+    headers: { Accept: 'application/octet-stream', 'User-Agent': 'Afterglow-updater' },
+    signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+  });
+  if (res.status === 404) throw new Error(`${MAC_DEV_MANIFEST} is not on the ${DEV_TAG} prerelease (yet)`);
+  if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${MAC_DEV_MANIFEST}`);
+  const m = parseMacManifest(await res.json(), null, MAC_DEV_ZIPS);
+  if (!m || channelOfVersion(m.version) !== 'dev') throw new Error(`${MAC_DEV_MANIFEST} on the ${DEV_TAG} prerelease is not usable`);
+  return { available: isNewer(m.version, currentVersion), version: m.version, url: DEV_PAGE_URL, manifest: m };
+}
+
+// Engine for the Mac: asks GitHub for the latest release (Afterglow Dev: the
+// newest dev build). fetchFn: Electron's net.fetch (or any fetch). openUrl(url):
+// shell.openExternal.
+function releasePageEngine({ fetchFn, currentVersion, openUrl, channel = channelOfVersion(currentVersion) }) {
+  if (channel === 'dev') {
+    return {
+      async check() {
+        const { manifest, ...r } = await checkDevBuild({ fetchFn, currentVersion });
+        return r;
+      },
+      openPage(url) {
+        return openUrl(url || DEV_PAGE_URL);
+      },
+    };
+  }
   return {
     async check() {
       const res = await fetchFn(LATEST_API_URL, {
@@ -126,13 +185,14 @@ function releaseAssetUrl(version, name) {
 
 // latest-mac.json (packaging/updater-files.mjs writes it) -> { version, files } or null.
 //   { "version": "1.4.0", "files": [{ "arch": "arm64", "name": "Afterglow-Mac.zip", "size": 123, "sha512": "<base64>" }] }
-function parseMacManifest(json, version) {
+// zips: the names per CPU (MAC_ZIPS, or MAC_DEV_ZIPS for dev-mac.json).
+function parseMacManifest(json, version, zips = MAC_ZIPS) {
   if (!json || typeof json !== 'object' || !Array.isArray(json.files)) return null;
   if (!parseVersion(json.version) || (version && String(json.version) !== String(version))) return null;
   const files = [];
   for (const f of json.files) {
     if (!f || typeof f !== 'object') return null;
-    const ok = Object.prototype.hasOwnProperty.call(MAC_ZIPS, f.arch) && f.name === MAC_ZIPS[f.arch]
+    const ok = Object.prototype.hasOwnProperty.call(zips, f.arch) && f.name === zips[f.arch]
       && Number.isSafeInteger(f.size) && f.size > 0 && f.size <= MAX_UPDATE_BYTES
       && typeof f.sha512 === 'string' && /^[A-Za-z0-9+/]{86}==$/.test(f.sha512);
     if (!ok) return null;
@@ -306,9 +366,16 @@ function manualError(code, message) {
 //   bundle: the running Afterglow.app. workDir: where downloads and the script
 //   go (~/Library/Caches/...). run(cmd, args): execRun. spawn(cmd, args):
 //   spawnDetached. quit(): app.quit. pid: this process. shPath: how the script
-//   names a path (the tests' Windows runs pass Git's /c/... form).
-function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workDir, run = execRun, spawn = spawnDetached, quit, pid = process.pid, shPath = (p) => p, now = Date.now, log = () => {} }) {
-  const releases = releasePageEngine({ fetchFn, currentVersion, openUrl });
+//   names a path (the tests' Windows runs pass Git's /c/... form). channel:
+//   'dev' for Afterglow Dev (from its version unless given), which reads the
+//   dev-build prerelease and keeps its files in "<workDir>-dev", so the two
+//   apps never touch each other's downloads.
+function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workDir: baseWorkDir, run = execRun, spawn = spawnDetached, quit, pid = process.pid, shPath = (p) => p, now = Date.now, log = () => {}, channel = channelOfVersion(currentVersion) }) {
+  const dev = channel === 'dev';
+  const workDir = dev ? `${baseWorkDir}-dev` : baseWorkDir;
+  const releases = releasePageEngine({ fetchFn, currentVersion, openUrl, channel });
+  const manifestName = dev ? MAC_DEV_MANIFEST : MAC_MANIFEST;
+  const assetUrl = (version, name) => (dev ? `${DEV_DOWNLOAD_URL}/${encodeURIComponent(name)}` : releaseAssetUrl(version, name));
   const headers = { Accept: 'application/octet-stream', 'User-Agent': 'Afterglow-updater' };
   let pending = null; // { version, file } found by the last check
   let ready = null; // { version, newApp } downloaded, checked and unpacked
@@ -387,22 +454,26 @@ function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workD
     },
 
     async check() {
-      const { published, ...r } = await releases.check();
+      // Afterglow Dev: the manifest is what says which build is newest.
+      const { published, manifest, ...r } = dev ? await checkDevBuild({ fetchFn, currentVersion }) : await releases.check();
       if (!r.available) {
         pending = null;
         return r;
       }
       const failed = readFailed();
       if (failed && failed.version === r.version) return { ...r, manual: ['blocked', 'signature', 'noFiles'].includes(failed.code) ? failed.code : 'failed' };
-      const res = await fetchFn(releaseAssetUrl(r.version, MAC_MANIFEST), { headers, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
-      // Every release has one (it is published with the release); missing means
-      // it is being replaced this moment (attach-intel): a quiet retry later.
-      if (res.status === 404) throw new Error(`${MAC_MANIFEST} is not in release ${r.version} (yet)`);
-      if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${MAC_MANIFEST}`);
-      const m = parseMacManifest(await res.json(), r.version);
-      if (!m) {
-        log(`updates: ${MAC_MANIFEST} of ${r.version} is not usable`);
-        return { ...r, manual: 'noFiles' };
+      let m = manifest;
+      if (!dev) {
+        const res = await fetchFn(releaseAssetUrl(r.version, MAC_MANIFEST), { headers, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
+        // Every release has one (it is published with the release); missing means
+        // it is being replaced this moment (attach-intel): a quiet retry later.
+        if (res.status === 404) throw new Error(`${MAC_MANIFEST} is not in release ${r.version} (yet)`);
+        if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${MAC_MANIFEST}`);
+        m = parseMacManifest(await res.json(), r.version);
+        if (!m) {
+          log(`updates: ${MAC_MANIFEST} of ${r.version} is not usable`);
+          return { ...r, manual: 'noFiles' };
+        }
       }
       const file = m.files.find((f) => f.arch === arch);
       if (!file) {
@@ -427,7 +498,11 @@ function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workD
       await fs.promises.mkdir(dir, { recursive: true });
       try {
         const zip = path.join(dir, 'update.zip');
-        const res = await fetchFn(releaseAssetUrl(p.version, p.file.name), { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+        const res = await fetchFn(assetUrl(p.version, p.file.name), { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+        // A dev build's files are replaced in place by the next build: missing
+        // for a moment, or already a newer build (its size or SHA-512 then
+        // differs): tried again at the next check.
+        if (res.status === 404 && dev) throw new Error(`${p.file.name} is being replaced on the ${DEV_TAG} prerelease`);
         if (res.status === 404) throw manualError('noFiles', `${p.file.name} is listed but missing from the release`);
         if (!res.ok || !res.body) throw new Error(`GitHub answered ${res.status} for ${p.file.name}`);
         const hash = createHash('sha512');
@@ -441,7 +516,7 @@ function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workD
             got += value.length;
             if (got > p.file.size) {
               reader.cancel().catch(() => {});
-              throw new Error(`the download is bigger than the ${p.file.size} bytes ${MAC_MANIFEST} says`);
+              throw new Error(`the download is bigger than the ${p.file.size} bytes ${manifestName} says`);
             }
             hash.update(value);
             await out.write(value);
@@ -779,6 +854,7 @@ function updateText(state) {
 module.exports = {
   REPO, RELEASES_URL, LATEST_API_URL, FIRST_CHECK_MS, CHECK_EVERY_MS, CHECK_TIMEOUT_MS,
   MAC_MANIFEST, MAC_ZIPS, MAC_REASONS, MAX_UPDATE_BYTES, MAC_TOOLS, INTEL_GRACE_MS,
+  DEV_TAG, DEV_DOWNLOAD_URL, DEV_PAGE_URL, MAC_DEV_MANIFEST, MAC_DEV_ZIPS, channelOfVersion, checkDevBuild,
   updateMode, parseVersion, isNewer, parseLatestRelease, releasePageEngine, electronUpdaterEngine,
   releaseAssetUrl, parseMacManifest, macBundlePath, macInstallBlocker, shQuote, macSwapScript,
   parseDesignatedRequirement, isStableRequirement, macUpdateEngine, execRun, spawnDetached,

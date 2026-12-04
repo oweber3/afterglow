@@ -15,6 +15,11 @@ import { fileURLToPath } from "node:url";
 export const DEV_TAG = "dev-build";
 export const DEV_URL = `https://github.com/oweber3/afterglow/releases/download/${DEV_TAG}`;
 export const DEV_SETUP = "Afterglow-Dev-Setup.exe";
+// The Mac Dev app (Apple Silicon): electron-builder writes the disk image under
+// DEV_DMG_BUILT; the workflow publishes it as DEV_MAC_DMG, next to the update
+// zip and dev-mac.json (packaging/updater-files.mjs --mac-dev).
+export const DEV_DMG_BUILT = "Afterglow-Dev-${version}-${arch}.${ext}";
+export const DEV_MAC_DMG = "Afterglow-Dev-Mac.dmg";
 
 // The normal build config (electron/package.json "build") turned into Afterglow Dev's.
 // Every name that Windows or Electron uses to tell apps apart changes: appId (the
@@ -32,8 +37,11 @@ export function devBuildConfig(build) {
     uninstallDisplayName: "Afterglow Dev",
     artifactName: DEV_SETUP.replace(".exe", ".${ext}"),
   };
-  delete c.mac;
-  delete c.dmg;
+  // Mac: the same app settings and signing; "Afterglow Dev.app" (from
+  // productName) with its own bundle id (appId), so macOS keeps its permissions
+  // apart from Afterglow's. build.sh --channel dev; dev-build.yml publishes it.
+  c.mac = { ...build.mac };
+  c.dmg = { ...build.dmg, artifactName: DEV_DMG_BUILT, title: "Afterglow Dev ${version}" };
   return c;
 }
 
