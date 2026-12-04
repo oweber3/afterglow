@@ -66,6 +66,10 @@ ART_STALE_RETRY_S = 0.05
 # add the thumbnail a moment after the title; a reader can lower it with an
 # `art_fallback_wait_ms` attribute (the Mac reader: Music's "no artwork" lasts).
 ART_FALLBACK_WAIT_MS = 2000
+# After an online lookup found nothing, the song's cover is looked up again only
+# after this long (and so logged once per lookup, not on every art check). Not
+# less than coverlookup's MISS_TTL_S and ERROR_TTL_S, so each ask is a real lookup.
+ART_ONLINE_RETRY_MS = 120_000
 
 # A report that disagrees with recent reports by more than this means the
 # position really moved. Measured on Apple Music: reports every ~1026 ms with
@@ -174,6 +178,7 @@ class Engine:
         self._art_source: str | None = None
         self._player_art_hash: str | None = None  # the current track's cover from the player
         self._art_none_logged = False  # "the player has no cover" logged for this track
+        self._cover_retry_ms = 0  # no online lookup for the current track before this (wall ms)
         self._track_announced = False  # the current track's `track` message is out
         self._track_started_ms = 0
         self._next_art_check_ms = 0
@@ -803,8 +808,9 @@ class Engine:
     def _shift_deadlines(self, jump: int) -> None:
         """The PC's clock jumped: keep the poll loop's own timers (all on the
         wall clock) running as if it hadn't."""
-        for name in ("_track_started_ms", "_next_art_check_ms", "_last_playback_sent_ms",
-                     "_duration_hold_until", "_fast_poll_until", "_last_status_sent_ms"):
+        for name in ("_track_started_ms", "_next_art_check_ms", "_cover_retry_ms",
+                     "_last_playback_sent_ms", "_duration_hold_until", "_fast_poll_until",
+                     "_last_status_sent_ms"):
             setattr(self, name, getattr(self, name) + jump)
         if self._nothing_since is not None:
             self._nothing_since += jump
@@ -900,6 +906,7 @@ class Engine:
         self._art_source = None
         self._player_art_hash = None
         self._art_none_logged = False
+        self._cover_retry_ms = 0
 
     async def _art_job(self, snap: MediaSnapshot, tid: str) -> None:
         try:
@@ -967,8 +974,17 @@ class Engine:
                                    duration_ms: int | None) -> bytes | None:
         if self._cover_finder is None:
             from .coverlookup import CoverFinder
-            self._cover_finder = CoverFinder()
+            self._cover_finder = CoverFinder(catalog=self._catalog_songs)
         return await self._cover_finder.find(key, title, artist, album, duration_ms)
+
+    async def _catalog_songs(self, title: str, artist: str, album: str,
+                             duration_ms: int | None) -> list[dict[str, Any]] | None:
+        """The cover lookup's second source: Apple Music's catalog, through the
+        motion artwork module's web player token. Only while that (unofficial)
+        setting is on; None means "can't ask", and the lookup goes on without it."""
+        if not self.config.motion_artwork:
+            return None
+        return await self._motion().catalog_songs(title, artist, album, duration_ms)
 
     def _player_gave_no_art(self, tid: str) -> None:
         """The player has no cover for the current track `tid`: log it once,
@@ -986,7 +1002,8 @@ class Engine:
         wait = getattr(self.reader, "art_fallback_wait_ms", ART_FALLBACK_WAIT_MS)
         if not isinstance(wait, (int, float)):
             wait = ART_FALLBACK_WAIT_MS
-        if now_ms() - self._track_started_ms < wait:
+        now = now_ms()
+        if now - self._track_started_ms < wait or now < self._cover_retry_ms:
             return
         if self._lyrics_waiting:
             # The reported duration is still the previous song's (held): a lookup
@@ -1004,6 +1021,7 @@ class Engine:
             self._cover_task = None
         if self._art_source == "online":
             self._art_source = None
+        self._cover_retry_ms = 0  # a new lookup key: asked at the next art check
 
     async def _cover_job(self, tid: str, title: str, artist: str, album: str,
                          duration_ms: int | None) -> None:
@@ -1012,6 +1030,7 @@ class Engine:
             if not self._online_cover_wanted(tid):
                 return
             if not data:
+                self._cover_retry_ms = now_ms() + ART_ONLINE_RETRY_MS
                 log.info("album art: no cover online either for %s — %s (asked again later)", title, artist)
                 return
             digest = hashlib.sha1(data).hexdigest()[:12]
