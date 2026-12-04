@@ -96,3 +96,56 @@ test("styles: the card strikes on, rests with reduced motion, and the options ha
     assert.ok(css.includes(sel), sel);
   }
 });
+
+// A fake document for mountSongCard: an element is 20px a character at 40px type (its own
+// font-size when set, else 40px), so widths follow the text and the shrink.
+function signDoc(width) {
+  const make = (tag) => {
+    const e = {
+      tagName: tag, className: "", dataset: {}, style: {}, children: [], _text: "",
+      classList: { toggle() {} },
+      setAttribute() {},
+      append(...c) { e.children.push(...c); },
+      get textContent() { return e._text || e.children.map((c) => c.textContent || "").join(""); },
+      set textContent(v) { e._text = v; e.children = []; },
+      get offsetWidth() {
+        const px = parseFloat(e.style.fontSize) || 40;
+        const own = (n) => (n.className === "t" || n.className === "nc-artist nc-lit" ? [...n.textContent].length : 0);
+        const kids = e.className.startsWith("w ") ? e.children.filter((c) => c.className === "t") : [e];
+        return kids.reduce((s, c) => s + own(c), 0) * px / 2;
+      },
+    };
+    return e;
+  };
+  const doc = { createElement: make };
+  doc.defaultView = { innerWidth: width, getComputedStyle: (e) => ({ fontSize: e.style.fontSize || "40px" }) };
+  return doc;
+}
+
+test("song card: a title too long even at its smallest size is cut with an ellipsis, never off screen", async () => {
+  const { mountSongCard } = await import("../web/views/neon/songcard.js");
+  const doc = signDoc(1080);
+  const root = { append() {} };
+  const card = mountSongCard(root, doc);
+  const title = "An Extraordinarily Long Song Title That Keeps Going Well Past Any Reasonable Width (Live)";
+  card.update({ id: "a", title, artist: "Someone" }, { shown: true, frame: "tube", place: "center" });
+  const box = card.el.children.find((c) => c.className === "nc-box");
+  const tube = box.children[0];
+  assert.ok(tube.offsetWidth <= 1080 * 0.7, `title ${tube.offsetWidth}px fits the card`);
+  const shown = tube.children.find((c) => c.className === "t").textContent;
+  assert.ok(shown.endsWith("…") && title.startsWith(shown.slice(0, -1).trimEnd()), shown);
+  for (const layer of tube.children[1].children) assert.equal(layer.textContent, shown, "every light layer matches the glass");
+  // a short title is left whole
+  card.update({ id: "b", title: "Night Drive", artist: "Someone" }, { shown: true, frame: "tube", place: "center" });
+  const t2 = card.el.children.find((c) => c.className === "nc-box").children[0];
+  assert.equal(t2.children.find((c) => c.className === "t").textContent, "Night Drive");
+});
+
+test("ellipsize keeps whole characters (emoji, accents) and adds one ellipsis", async () => {
+  const { ellipsize } = await import("../web/views/neon/songcard.js");
+  assert.equal(ellipsize("Paper Lanterns", 1), "Paper Lanterns");
+  assert.equal(ellipsize("Paper Lanterns", 0.5), "Paper …".replace(" …", "…"));
+  const e = ellipsize("👩‍❤️‍👨👩‍❤️‍👨👩‍❤️‍👨👩‍❤️‍👨", 0.5);
+  assert.equal(e, "👩‍❤️‍👨…");
+  assert.equal(ellipsize("abc", 0.01), "a…");
+});

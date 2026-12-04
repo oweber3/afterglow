@@ -128,7 +128,7 @@ html[data-column="narrow"] { --col: 34vw; }
 html[data-column="wide"] { --col: 60vw; --bw: 76%; }
 @media (orientation: portrait) {
   html[data-column="narrow"] { --col: 70vw; --bw: 84%; }
-  html[data-column="wide"] { --col: 94vw; --bw: 76%; }
+  html[data-column="wide"] { --col: 88vw; --bw: 78%; }
 }
 
 /* chat area */

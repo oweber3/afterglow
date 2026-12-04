@@ -20,6 +20,29 @@ export function fitScale(naturalPx, boxPx) {
   return Math.max(MIN_FIT, boxPx / naturalPx);
 }
 
+// `text` cut to about `fraction` of its length with an ellipsis (whole characters: an emoji or an
+// accented letter is never split). The text itself when fraction >= 1.
+export function ellipsize(text, fraction) {
+  const str = String(text || "");
+  if (!(fraction < 1)) return str;
+  const parts = typeof Intl !== "undefined" && Intl.Segmenter
+    ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(str)].map((x) => x.segment)
+    : [...str];
+  const keep = Math.max(1, Math.floor(parts.length * fraction) - 1);
+  if (keep >= parts.length) return str;
+  return parts.slice(0, keep).join("").trimEnd() + "…";
+}
+
+// The text a tube or the artist shows (the glass and every light layer of a tube).
+function setText(w, text) {
+  if (w.className.startsWith("w ")) {
+    for (const c of w.children) {
+      if (c.className === "t") c.textContent = text;
+      else for (const layer of c.children) layer.textContent = text;
+    }
+  } else w.textContent = text;
+}
+
 // One tube of text: the glass outline (.t) and the lit stack (.lit: bloom, glow, core), the same
 // layers the lyrics use (neon.css .w).
 function tube(doc, text, cls) {
@@ -47,7 +70,7 @@ export function mountSongCard(root, doc = document) {
   card.setAttribute("aria-hidden", "true");   // the player bar already names the song
   root.append(card);
   let key = "", shown = null, frame = "", place = "", fitW = 0;
-  let title = null, artist = null;
+  let title = null, artist = null, titleText = "", artistText = "";
 
   function build(t) {
     card.textContent = "";
@@ -57,7 +80,9 @@ export function mountSongCard(root, doc = document) {
     lit.className = "nc-frame nc-lit";        // the frame's light
     const box = doc.createElement("div");
     box.className = "nc-box";
-    title = tube(doc, t.title || "", "nc-title");
+    titleText = t.title || "";
+    artistText = t.artist || "";
+    title = tube(doc, titleText, "nc-title");
     box.append(title);
     artist = null;
     if (t.artist) {
@@ -70,19 +95,31 @@ export function mountSongCard(root, doc = document) {
     card.append(glass, lit, box);
     fitW = 0;
   }
-  // Shrink a title or artist too wide for the card (measured at the CSS size).
+  // Shrink a title or artist too wide for the card (measured at the CSS size); one too long even
+  // at the smallest size is cut with an ellipsis, so the sign never runs off the screen.
   function refit() {
     const W = (doc.defaultView && doc.defaultView.innerWidth) || 0;
     if (!title || W === fitW) return;
     fitW = W;
     const box = W * 0.7;
-    for (const w of [title, artist]) {
+    for (const [w, text] of [[title, titleText], [artist, artistText]]) {
       if (!w) continue;
       w.style.fontSize = "";
+      setText(w, text);
       const s = fitScale(w.offsetWidth, box);
       if (s < 1) {
         const base = parseFloat(doc.defaultView.getComputedStyle(w).fontSize) || 0;
         w.style.fontSize = `${(base * s).toFixed(2)}px`;
+      }
+      // still too wide at the smallest size: cut it (a few tries, each measured)
+      let shown = text;
+      for (let i = 0; i < 6; i++) {
+        const width = w.offsetWidth;
+        if (!(width > box)) break;
+        const next = ellipsize(shown.endsWith("…") ? shown.slice(0, -1) : shown, (box / width) * 0.97);
+        if (next === shown) break;
+        shown = next;
+        setText(w, shown);
       }
     }
   }
