@@ -37,7 +37,7 @@ export function createClient(options = {}) {
 }
 
 // Settings from the embedding page, cleaned: plain values only (string, finite number, boolean),
-// snake_case keys, no `monitors` and no more than MAX_KEYS keys. The views check each value
+// snake_case keys, no `monitors`, `type` or `v`, and no more than MAX_KEYS keys. The views check each value
 // themselves (prefs.js), as they do for the backend's.
 export function cleanSettings(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -45,7 +45,7 @@ export function cleanSettings(raw) {
   let n = 0;
   for (const [k, v] of Object.entries(raw)) {
     if (n >= MAX_KEYS) break;
-    if (!/^[a-z][a-z0-9_]{0,63}$/.test(k) || k === "monitors") continue;
+    if (!/^[a-z][a-z0-9_]{0,63}$/.test(k) || k === "monitors" || k === "type" || k === "v") continue;
     const ok = typeof v === "boolean" || (typeof v === "string" && v.length <= 64) || (typeof v === "number" && Number.isFinite(v));
     if (!ok) continue;
     out[k] = v;
@@ -95,6 +95,18 @@ function hidePlayerChrome(doc) {
   style.id = "ag-demo-css";
   style.textContent = CHROME_CSS;
   (doc.head || doc.documentElement).append(style);
+}
+
+// A still has drawn itself by then: stop everything that moves (CSS animations and the view's
+// animation-frame loop), so a page of still pictures costs nothing while it is shown.
+export const FREEZE_AFTER_MS = 2500;
+function freezePage(doc, win) {
+  const style = doc.createElement("style");
+  style.textContent = "*, *::before, *::after { animation-play-state: paused !important; transition: none !important; }";
+  (doc.head || doc.documentElement).append(style);
+  try { for (const a of doc.getAnimations()) a.pause(); } catch { /* older engine */ }
+  win.requestAnimationFrame = () => 0; // the loop asks for its next frame and never gets it
+  for (const v of doc.querySelectorAll("video")) { try { v.pause(); } catch { /* ignore */ } }
 }
 
 export class DemoClient extends AfterglowClient {
@@ -150,6 +162,7 @@ export class DemoClient extends AfterglowClient {
     if (this._holdAt !== null) {
       this._pausedAt = this._holdAt; // a still: no clock, no beat
       this._sendPlayback("");
+      if (typeof document !== "undefined") this._freezeTimer = setTimeout(() => freezePage(document, window), FREEZE_AFTER_MS);
     } else {
       this._sendPlayback("");
       this._scheduleLoop();
@@ -187,6 +200,7 @@ export class DemoClient extends AfterglowClient {
   }
 
   close() {
+    clearTimeout(this._freezeTimer);
     clearTimeout(this._loopTimer);
     clearInterval(this._audioTimer);
     if (this._onWindowMessage) window.removeEventListener("message", this._onWindowMessage);
