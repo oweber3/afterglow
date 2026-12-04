@@ -12,7 +12,8 @@ afterglow-backend.exe by packaging/build.ps1; there it does the same job.
 The backend runs in this same process. A thread watches stdin, which is a pipe
 from Electron: when it closes (Electron quit normally, or crashed and Windows
 closed its handles) the backend is asked to stop like Ctrl+C, and the process
-exits at the latest 3 seconds later. Windows does not stop child processes when
+exits at the latest 8 seconds later (time for Hue lights to be put back:
+about 0.1-0.4 s per light). Windows does not stop child processes when
 their parent dies, so without this a crashed app would leave the backend
 holding the port.
 
@@ -34,7 +35,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GRACE_S = 3.0
+GRACE_S = 8.0  # lights restore on shutdown; lib/backend.js waits longer than this
 POLL_S = 0.25
 
 
