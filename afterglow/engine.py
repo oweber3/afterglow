@@ -47,6 +47,17 @@ ART_READ_TIMEOUT_S = 2.0
 # with the track itself (no flash of the fallback colors); a slower one follows
 # in a second `track` message.
 ART_INLINE_WAIT_S = 0.3
+# Right after a skip, Windows' media controls give the new title with the
+# previous song's cover for a moment (measured on Apple Music: ~50 ms, and a
+# media-properties read taken in that moment keeps returning the old picture).
+# So for this long after a change to another album, a cover identical to the
+# previous song's is held back and re-read (with fresh media properties) on
+# every poll; only if it is still the same after the hold is it accepted, as
+# two albums can share a picture. Within ART_INLINE_WAIT_S the track change
+# itself re-reads every ART_STALE_RETRY_S, so the usual case still goes out
+# with the right cover in the track message.
+ART_STALE_HOLD_MS = 3000
+ART_STALE_RETRY_S = 0.05
 
 # A report that disagrees with recent reports by more than this means the
 # position really moved. Measured on Apple Music: reports every ~1026 ms with
@@ -127,6 +138,13 @@ class Engine:
         self.monitors: list[dict[str, Any]] = []
         self._art_hash: str | None = None
         self._art_task: asyncio.Task[None] | None = None
+        # Covers that may still be showing from earlier songs (hash -> that
+        # song's album), not believed for the current track until
+        # _stale_art_until (time.monotonic(), so clock changes can't stretch
+        # it); _art_held: the last read returned one of them.
+        self._stale_art: dict[str, str] = {}
+        self._stale_art_until = 0.0
+        self._art_held = False
         self._track_announced = False  # the current track's `track` message is out
         self._track_started_ms = 0
         self._next_art_check_ms = 0
@@ -392,6 +410,7 @@ class Engine:
                 log.info("nothing playing")
                 self.track = None
                 self._art_hash = None
+                self._stale_art, self._art_held = {}, False
                 self._cancel_art()
                 self._cancel_lyrics()
                 self._cancel_motion()
@@ -433,7 +452,7 @@ class Engine:
             if self._lyrics_task is None:
                 self._start_lyrics()
             self._start_motion()
-        if now >= self._next_art_check_ms:
+        if now >= self._next_art_check_ms or self._holding_art():
             self._start_art_check(snap, now)
         if meta_changed:
             await self._broadcast(P.track_msg(self.track), None)
@@ -489,6 +508,7 @@ class Engine:
             duration = None
             log.debug("duration %s held: same as the previous track's", snap.duration_ms)
         self._lyrics_waiting = self._held_duration is not None
+        self._note_stale_art(album)
         self.track = P.Track(
             id=tid, title=snap.title.strip(), artist=artist, album=album,
             duration_ms=duration, art_url=None, color=FALLBACK_COLOR,
@@ -507,9 +527,7 @@ class Engine:
         # below; a slow one is announced on its own when it arrives.
         self._track_announced = False
         self._start_art_check(snap, now)
-        task = self._art_task
-        if task is not None:
-            await asyncio.wait({task}, timeout=ART_INLINE_WAIT_S)  # never cancels it
+        await self._inline_art_wait(tid)
         if self.track is None or self.track.id != tid:
             return
         log.info("track: %s — %s — %s [%s]", self.track.title, artist, album, snap.source_app)
@@ -671,13 +689,62 @@ class Engine:
         await self._broadcast(self._playback(now, reason), None)
 
     # -- album art -----------------------------------------------------------
-    def _start_art_check(self, snap: MediaSnapshot, now: int) -> None:
+    def _start_art_check(self, snap: MediaSnapshot, now: int, keep_schedule: bool = False) -> None:
         """Check the cover in the background (one check at a time)."""
         if self.track is None or (self._art_task is not None and not self._art_task.done()):
             return
-        fast = now - self._track_started_ms < ART_FAST_WINDOW_MS
-        self._next_art_check_ms = now + (ART_FAST_INTERVAL_MS if fast else ART_SLOW_INTERVAL_MS)
+        if not keep_schedule:
+            fast = now - self._track_started_ms < ART_FAST_WINDOW_MS
+            self._next_art_check_ms = now + (ART_FAST_INTERVAL_MS if fast else ART_SLOW_INTERVAL_MS)
         self._art_task = asyncio.get_running_loop().create_task(self._art_job(snap, self.track.id))
+
+    def _note_stale_art(self, album: str) -> None:
+        """At a track change to `album`: remember the covers that may still be
+        showing (the previous song's, or, if it never got its own and was
+        still within its hold, the ones it was holding back), except those of
+        the same album."""
+        prev = self.track
+        stale: dict[str, str] = {}
+        if prev is not None and self._art_hash is not None:
+            stale = {self._art_hash: prev.album}
+        elif prev is not None and time.monotonic() < self._stale_art_until:
+            stale = dict(self._stale_art)
+        key = album.strip().casefold()
+        self._stale_art = {h: a for h, a in stale.items()
+                           if not key or a.strip().casefold() != key}
+        self._stale_art_until = time.monotonic() + ART_STALE_HOLD_MS / 1000
+        self._art_held = False
+
+    def _holding_art(self) -> bool:
+        """A cover read was held back as stale and the hold is still on."""
+        return self._art_held and time.monotonic() < self._stale_art_until
+
+    async def _inline_art_wait(self, tid: str) -> None:
+        """Wait up to ART_INLINE_WAIT_S for the new track's cover (never
+        cancels the read). A stale read is retried with fresh media properties
+        meanwhile; a read showing another song stops the retries (the next
+        poll handles that change)."""
+        deadline = time.monotonic() + ART_INLINE_WAIT_S
+        while (task := self._art_task) is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            await asyncio.wait({task}, timeout=remaining)
+            if not task.done() or not self._holding_art():
+                return
+            await asyncio.sleep(min(ART_STALE_RETRY_S, max(0.0, deadline - time.monotonic())))
+            if time.monotonic() >= deadline:
+                return
+            try:
+                fresh = await asyncio.wait_for(self.reader.read(), deadline - time.monotonic())
+            except asyncio.TimeoutError:
+                return
+            if fresh is None or self.track is None or self.track.id != tid:
+                return
+            artist, album = split_artist_album(fresh.artist, fresh.album)
+            if track_id(fresh.title, artist, album) != tid:
+                return
+            self._start_art_check(fresh, now_ms(), keep_schedule=True)
 
     def _cancel_art(self) -> None:
         if self._art_task is not None:
@@ -706,7 +773,16 @@ class Engine:
             return False
         digest = hashlib.sha1(data).hexdigest()[:12]
         if digest == self._art_hash:
+            self._art_held = False
             return False
+        if digest in self._stale_art and time.monotonic() < self._stale_art_until:
+            # Probably still the previous song's cover: not published; the
+            # next poll (or the track change's inline wait) reads again.
+            if not self._art_held:
+                log.debug("album art %s looks like the previous song's; holding it back", digest)
+            self._art_held = True
+            return False
+        self._art_held = False
         try:
             stored, color, palette = await asyncio.to_thread(self._store_art, data, digest)
         except Exception:

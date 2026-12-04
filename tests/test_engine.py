@@ -1173,3 +1173,173 @@ def test_an_unusable_art_cache_does_not_stop_the_engine(tmp_path):
         assert engine.track.color != FALLBACK_COLOR  # colors still come from the cover
         assert sent[0]["track"]["color"] == engine.track.color
     run(go())
+
+
+# -- album art: the previous song's cover after a quick skip ---------------------
+# Measured on Apple Music: after a skip the media controls give the new title
+# with the old cover for ~50 ms, and that read's thumbnail keeps the old picture.
+RED, BLUE, GREEN = (200, 40, 40), (40, 40, 200), (40, 200, 40)
+
+
+class LaggingCoverReader(FakeReader):
+    """Each read() snapshots the player's current cover; `lag_reads` more reads
+    (or until `lag_until`, time.monotonic()) still show `old_cover`."""
+
+    def __init__(self):
+        super().__init__()
+        self.title, self.album, self.cover = "First Song", "Album One", RED
+        self.old_cover = None
+        self.lag_reads = 0
+        self.lag_until = 0.0
+        self.reads = 0
+
+    def skip(self, title, album, cover, *, lag_reads=0, lag_s=0.0):
+        self.old_cover = self.cover
+        self.title, self.album, self.cover = title, album, cover
+        self.lag_reads = lag_reads
+        self.lag_until = time.monotonic() + lag_s
+
+    async def read(self):
+        self.reads += 1
+        cover = self.cover
+        if self.lag_reads > 0:
+            self.lag_reads -= 1
+            cover = self.old_cover
+        elif time.monotonic() < self.lag_until:
+            cover = self.old_cover
+        return MediaSnapshot("app", self.title, "Made Up Band", self.album, 200_000,
+                             1000, now_ms(), True, cover)
+
+    async def read_thumbnail(self, thumbnail):
+        return _png(thumbnail) if thumbnail else None
+
+
+def _art_of(color):
+    import hashlib
+    return f"/art/{hashlib.sha1(_png(color)).hexdigest()[:12]}.jpg"
+
+
+def _tracks(sent, title):
+    return [m["track"] for m in sent if m["type"] == "track" and m["track"]["title"] == title]
+
+
+async def _start_with_red(tmp_path):
+    engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+    engine.reader = LaggingCoverReader()
+    await engine.poll_media()
+    await until(lambda: engine.track.art_url == _art_of(RED))
+    return engine, sent
+
+
+def test_a_quick_skip_does_not_give_the_new_song_the_old_cover(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine_mod, "ART_INLINE_WAIT_S", 1.5)  # margin on a busy test machine
+
+    async def go():
+        engine, sent = await _start_with_red(tmp_path)
+        engine.reader.skip("Second Song", "Album Two", BLUE, lag_reads=1)
+        await engine.poll_media()
+        await settle()
+        second = _tracks(sent, "Second Song")
+        assert len(second) == 1  # re-read within the track change: one message
+        assert second[0]["art_url"] == _art_of(BLUE)
+    run(go())
+
+
+def test_a_long_lagging_cover_is_held_back_until_the_new_one_shows(tmp_path):
+    async def go():
+        engine, sent = await _start_with_red(tmp_path)
+        engine.reader.skip("Second Song", "Album Two", BLUE, lag_s=0.5)
+        await engine.poll_media()
+        assert _tracks(sent, "Second Song")[0]["art_url"] is None  # neutral, not red
+        reads = engine.reader.reads
+        end = time.monotonic() + 2
+        while engine.track.art_url != _art_of(BLUE):
+            assert time.monotonic() < end, "new cover never published"
+            await engine.poll_media()  # every poll re-reads while holding
+            await asyncio.sleep(0.05)
+        assert engine.reader.reads - reads < 40
+        await settle()
+        arts = [t["art_url"] for t in _tracks(sent, "Second Song")]
+        assert _art_of(RED) not in arts and arts[-1] == _art_of(BLUE)
+    run(go())
+
+
+def test_the_next_song_of_the_same_album_keeps_the_shared_cover_at_once(tmp_path):
+    async def go():
+        engine, sent = await _start_with_red(tmp_path)
+        reads = engine.reader.reads
+        engine.reader.skip("Second Song", "Album One", RED)
+        await engine.poll_media()
+        await settle()
+        second = _tracks(sent, "Second Song")
+        assert len(second) == 1 and second[0]["art_url"] == _art_of(RED)
+        assert engine.reader.reads - reads == 1  # no re-reads
+    run(go())
+
+
+def test_another_album_with_the_very_same_cover_gets_it_after_the_hold(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine_mod, "ART_STALE_HOLD_MS", 600)
+
+    async def go():
+        engine, sent = await _start_with_red(tmp_path)
+        engine.reader.skip("Second Song", "Album Two", RED)  # really the same picture
+        t0 = time.monotonic()
+        await engine.poll_media()
+        assert _tracks(sent, "Second Song")[0]["art_url"] is None
+        end = time.monotonic() + 3
+        while engine.track.art_url != _art_of(RED):
+            assert time.monotonic() < end, "identical cover never accepted"
+            await engine.poll_media()
+            await asyncio.sleep(0.05)
+        assert time.monotonic() - t0 >= 0.55  # not before the hold ran out
+        await settle()
+        assert _tracks(sent, "Second Song")[-1]["art_url"] == _art_of(RED)
+    run(go())
+
+
+def test_an_unknown_album_counts_as_another_album(tmp_path):
+    async def go():
+        engine, sent = await _start_with_red(tmp_path)
+        engine.reader.skip("Second Song", "", BLUE, lag_reads=1)
+        await engine.poll_media()
+        await settle()
+        assert [t["art_url"] for t in _tracks(sent, "Second Song")] == [_art_of(BLUE)]
+    run(go())
+
+
+def test_another_skip_during_the_hold_never_publishes_a_stale_cover(tmp_path):
+    async def go():
+        engine, sent = await _start_with_red(tmp_path)
+        engine.reader.skip("Second Song", "Album Two", BLUE, lag_s=10)  # red all along
+        await engine.poll_media()
+        await engine.poll_media()
+        assert engine.track.title == "Second Song" and engine.track.art_url is None
+        # skipped again before the second song's cover showed: red still lingers
+        engine.reader.old_cover = RED
+        engine.reader.skip("Third Song", "Album Three", GREEN, lag_s=0.4)
+        engine.reader.old_cover = RED
+        await engine.poll_media()
+        end = time.monotonic() + 2
+        while engine.track.art_url != _art_of(GREEN):
+            assert time.monotonic() < end, "third cover never published"
+            await engine.poll_media()
+            await asyncio.sleep(0.05)
+        await settle()
+        assert all(t["art_url"] is None for t in _tracks(sent, "Second Song"))
+        assert _art_of(RED) not in [t["art_url"] for t in _tracks(sent, "Third Song")]
+    run(go())
+
+
+def test_covers_held_by_a_song_whose_hold_ran_out_are_not_carried_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine_mod, "ART_STALE_HOLD_MS", 200)
+
+    async def go():
+        engine, sent = await _start_with_red(tmp_path)
+        engine.reader.skip("Second Song", "Album Two", None)  # a song with no cover at all
+        await engine.poll_media()
+        await asyncio.sleep(0.3)  # its hold ran out
+        engine.reader.skip("Third Song", "Album Three", RED)  # really uses the same picture
+        await engine.poll_media()
+        await settle()
+        assert [t["art_url"] for t in _tracks(sent, "Third Song")] == [_art_of(RED)]
+    run(go())
