@@ -109,3 +109,5 @@ html.still #card-art, html.reduced #card-art { animation: none; }
 #poster.on { opacity: 1; }
 #poster-title { font-weight: var(--lyrics-wb, 650); line-height: 1.12; overflow-wrap: anywhere; text-wrap: balance; }
 #poster-artist { font-size: 0.5em; font-weight: var(--lyrics-wr, 450); color: var(--ag-white-60); margin-top: 0.6em; }
+#poster-note { font-size: 0.42em; font-weight: var(--lyrics-wr, 450); color: var(--ag-white-60); margin-top: 1.4em; }
+#poster-note:empty { display: none; }
