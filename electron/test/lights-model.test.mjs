@@ -150,6 +150,7 @@ test("the actions the page asks for", () => {
   assert.deepEqual(lightsActions.pairBridge("001788fffe123456"), { action: "pair", bridge_id: "001788fffe123456" });
   assert.deepEqual(lightsActions.pairHost("192.168.1.20"), { action: "pair", host: "192.168.1.20" });
   assert.deepEqual(lightsActions.forget(), { action: "forget" });
+  assert.deepEqual(lightsActions.cancel(), { action: "cancel" });
   assert.deepEqual(lightsActions.identify("room:abc"), { action: "identify", target: "room:abc" });
 });
 

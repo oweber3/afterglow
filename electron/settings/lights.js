@@ -36,6 +36,7 @@ function actionMessage(arg) {
   const base = { v: 1, type: 'lights_action' };
   switch (arg.action) {
     case 'discover':
+    case 'cancel':
     case 'forget':
       return { ...base, action: arg.action };
     case 'pair':

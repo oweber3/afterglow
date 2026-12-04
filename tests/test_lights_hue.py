@@ -38,6 +38,8 @@ class FakeBridge:
         self.requests = []
         self.writes = []
         self.a_name = "Desk"
+        self.refuse_off_colour = False
+        self.missing = set()
         self.client = httpx.Client(transport=httpx.MockTransport(self.handle))
         monkeypatch.setattr(hue, "_https", self.exchange)
 
@@ -60,7 +62,12 @@ class FakeBridge:
         if self.revoked or request.headers.get("hue-application-key") != self.key:
             return httpx.Response(403, json={})
         if request.method == "PUT":
-            self.writes.append((path, json.loads(request.content)))
+            body = json.loads(request.content)
+            if path.rsplit("/", 1)[-1] in self.missing:
+                return httpx.Response(404, json={"data": [], "errors": [{"description": "not found"}]})
+            if self.refuse_off_colour and body.get("on") == {"on": False} and len(body) > 1:
+                return httpx.Response(400, json={"data": [], "errors": [{"description": "device off"}]})
+            self.writes.append((path, body))
             return httpx.Response(200, json={"data": [], "errors": []})
         return httpx.Response(200, json={"data": [
             {"id": "b", "type": "light", "metadata": {"name": "Accent"},
@@ -397,3 +404,131 @@ def test_mdns_parses_hue_bridge_id_and_address():
     packet += record("bridge.local", 1, bytes((192, 168, 1, 20)))
     assert parse_mdns(packet, "192.168.1.10") == [Bridge(BRIDGE_ID, HOST)]
     assert parse_mdns(packet[:-1], "192.168.1.10") == []
+
+
+def test_cancel_stops_the_button_wait_and_keeps_an_existing_pairing(rig, bridge):
+    lights, messages, cfg = rig
+    bridge.button = True
+
+    async def run():
+        lights.start()
+        try:
+            lights.request({"action": "discover"})
+            await until(lambda: lights.message["state"] == "not_paired")
+            bridge.button = False
+            lights.request({"action": "pair", "bridge_id": BRIDGE_ID})
+            await until(lambda: lights.message["state"] == "press_button")
+            lights.request({"action": "cancel"})
+            # Back to the found bridges at once, not after the 30 s timeout.
+            await until(lambda: lights.message["state"] == "not_paired")
+            assert lights.message["bridges"] and lights.message["error"] is None
+            attempts = bridge.pair_attempts
+            await asyncio.sleep(0.1)
+            assert bridge.pair_attempts == attempts
+
+            bridge.button = True
+            lights.request({"action": "pair", "host": HOST})
+            await until(lambda: lights.message["state"] == "connected")
+            saved = dict(cfg.data["hue"])
+            bridge.button = False
+            lights.request({"action": "pair", "host": HOST})
+            await until(lambda: lights.message["state"] == "press_button")
+            lights.request({"action": "cancel"})
+            await until(lambda: lights.message["state"] in ("connecting", "connected"))
+            assert cfg.data["hue"] == saved
+            assert lights.message["bridge"]["id"] == BRIDGE_ID
+            # Outside a wait, cancel changes nothing.
+            await until(lambda: lights.message["state"] == "connected")
+            before = list(messages)
+            lights.request({"action": "cancel"})
+            await asyncio.sleep(0.1)
+            assert messages == before
+        finally:
+            await lights.stop()
+
+    asyncio.run(run())
+
+
+def test_restore_falls_back_to_power_when_the_bridge_refuses_the_old_colour(rig, bridge, tmp_path):
+    lights, _, cfg = rig
+    cfg.apply_settings({"lights_enabled": True, "lights_targets": ["light:a", "light:b"]})
+    lights.settings_changed()
+    bridge.button = True
+    snapshot = tmp_path / f"hue-snapshot-{BRIDGE_ID}.json"
+
+    async def run():
+        lights.start()
+        try:
+            lights.request({"action": "pair", "host": HOST})
+            await until(lambda: lights.message["state"] == "connected")
+            lights.set_playback(Playback("song", True, "#ff0000", ("#00ff00",)))
+            await until(lambda: len(bridge.writes) == 2)
+            bridge.refuse_off_colour = True
+            cfg.apply_settings({"lights_enabled": False})
+            lights.settings_changed()
+            await until(lambda: lights.message["state"] == "off")
+        finally:
+            await lights.stop()
+        # Light a was off: its colour is refused, so at least its power comes back.
+        assert bridge.writes[-2:] == [(BASE + "/light/a", {"on": {"on": False}}),
+                                      (BASE + "/light/b", ORIGINAL_B)]
+        assert not snapshot.exists()
+
+    asyncio.run(run())
+
+
+def test_a_corrupt_snapshot_is_set_aside(tmp_path, bridge):
+    cfg = Config(tmp_path / "config.json")
+    cfg.save_hue_pairing({"bridge_id": BRIDGE_ID, "host": HOST, "app_key": bridge.key})
+    snapshot = tmp_path / f"hue-snapshot-{BRIDGE_ID}.json"
+    snapshot.write_text("{not json", encoding="utf-8")
+    cfg.apply_settings({"lights_enabled": True})
+
+    async def publish(message):
+        pass
+
+    async def run():
+        lights = controller.LightsController(cfg, tmp_path, publish)
+        lights.start()
+        try:
+            await until(lambda: lights.message["state"] == "connected")
+            assert snapshot.with_suffix(".bad").exists()
+        finally:
+            await lights.stop()
+
+    asyncio.run(run())
+
+
+def test_a_failed_identify_keeps_the_targets(rig, bridge):
+    lights, _, _ = rig
+    bridge.button = True
+    bridge.missing.add("zonelights")
+
+    async def run():
+        lights.start()
+        try:
+            lights.request({"action": "pair", "host": HOST})
+            await until(lambda: lights.message["state"] == "connected")
+            lights.request({"action": "identify", "target": "zone:zone"})
+            await until(lambda: lights.message["error"] is not None)
+            assert lights.message["state"] == "connected"
+            assert lights.message["error"] == "not_found"
+            assert lights.message["targets"]
+        finally:
+            await lights.stop()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_busy_bridge_is_retried_like_a_dropped_one(monkeypatch, status):
+    def busy(*_args):
+        return BRIDGE_ID, status, None
+
+    monkeypatch.setattr(hue, "_https", busy)
+
+    async def run():
+        with pytest.raises(ConnectorError, match="unreachable"):
+            await hue.HueConnector().write(hue.Pairing(Bridge(BRIDGE_ID, HOST), "k" * 40), "light", "a", {})
+
+    asyncio.run(run())

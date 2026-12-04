@@ -215,6 +215,8 @@ class HueConnector:
             raise ConnectorError("unauthorized")
         if status == 404:
             raise ConnectorError("not_found")
+        if status in (429, 503):  # busy bridge: retry later like a dropped connection
+            raise ConnectorError("unreachable")
         if not 200 <= status < 300:
             raise ConnectorError("failed")
         return bridge_id, result

@@ -592,11 +592,12 @@ Opt-in streams. Each subscription replaces the previous topics for that client. 
 { "v": 1, "type": "lights_action", "action": "discover" }
 { "v": 1, "type": "lights_action", "action": "pair", "bridge_id": "001788fffe123456" }
 { "v": 1, "type": "lights_action", "action": "pair", "host": "192.168.1.20" }
+{ "v": 1, "type": "lights_action", "action": "cancel" }
 { "v": 1, "type": "lights_action", "action": "identify", "target": "room:abc" }
 { "v": 1, "type": "lights_action", "action": "forget" }
 ```
 
-`discover` searches for bridges. Pair a discovered ID or provide a private LAN IP (RFC 1918 or link-local) or a `.local` name. Press the bridge button within 30 seconds. `identify` blinks the lights in the target, and `forget` restores synced lights before removing the pairing. The state is reported through `lights`.
+`discover` searches for bridges. Pair a discovered ID or provide a private LAN IP (RFC 1918 or link-local) or a `.local` name. Press the bridge button within 30 seconds. `cancel` (added) stops a pairing wait (`press_button`) without changing an existing pairing; it does nothing in other states. `identify` blinks the lights in the target, and `forget` restores synced lights before removing the pairing. The state is reported through `lights`.
 
 ```json
 { "v": 1, "type": "control", "action": "seek", "position_ms": 61000 }

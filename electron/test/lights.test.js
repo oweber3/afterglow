@@ -19,6 +19,7 @@ test('actions: only the contract\'s, with their fields checked', () => {
   const base = { v: 1, type: 'lights_action' };
   assert.deepEqual(actionMessage({ action: 'discover' }), { ...base, action: 'discover' });
   assert.deepEqual(actionMessage({ action: 'forget' }), { ...base, action: 'forget' });
+  assert.deepEqual(actionMessage({ action: 'cancel', bridge_id: 'x' }), { ...base, action: 'cancel' });
   assert.deepEqual(actionMessage({ action: 'pair', bridge_id: '001788fffe123456' }), { ...base, action: 'pair', bridge_id: '001788fffe123456' });
   assert.deepEqual(actionMessage({ action: 'pair', host: '192.168.1.20' }), { ...base, action: 'pair', host: '192.168.1.20' });
   assert.deepEqual(actionMessage({ action: 'pair', host: 'hue.local' }), { ...base, action: 'pair', host: 'hue.local' });

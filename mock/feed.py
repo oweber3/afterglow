@@ -631,7 +631,7 @@ class MockLights:
         self.task: asyncio.Task[None] | None = None
 
     def request(self, msg: dict[str, Any]) -> None:
-        if msg.get("action") in ("discover", "pair", "forget"):
+        if msg.get("action") in ("discover", "pair", "cancel", "forget"):
             if self.task is not None:
                 self.task.cancel()
             self.task = asyncio.create_task(self.run(msg))
@@ -665,6 +665,11 @@ class MockLights:
             else:
                 self.bridge = {k: MOCK_BRIDGE[k] for k in ("id", "name")}
                 await self.set_state("connected")
+        elif action == "cancel":
+            if self.message["state"] in ("press_button", "connecting", "error"):
+                enabled = self.hub.state.lights_settings["lights_enabled"]
+                await self.set_state("connected" if self.bridge else
+                                     "not_paired" if enabled or self.bridges else "off")
         else:
             self.bridge = None
             await self.set_state("not_paired" if self.hub.state.lights_settings["lights_enabled"] else "off")
