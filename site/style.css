@@ -65,6 +65,24 @@ h4 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
 .dark .sub { color: #a1a1a6; }
 .small { color: var(--dim); font-size: .82rem; }
 
+/* ---------- Opening (same look as the app's first-time setup) ---------- */
+.opening { position: relative; overflow: hidden; padding: 44px 0 36px; }
+.opening .bloom {
+  position: absolute; left: 50%; top: 50%; width: 520px; height: 520px; margin: -280px 0 0 -260px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(255, 130, 90, .28), rgba(255, 92, 138, .12) 45%, transparent 72%);
+  animation: bloom 2.2s cubic-bezier(.2, .7, .2, 1) 700ms both;
+}
+@keyframes bloom { from { opacity: 0; transform: scale(.4); } }
+.opening-mark { position: relative; width: 120px; height: 120px; margin: 0 auto; }
+.opening-mark img, .opening-mark svg { display: block; width: 120px; height: 120px; border-radius: 27px; }
+.opening-mark path { opacity: 0; animation: arc .26s ease-out calc(250ms + var(--t) * 1300ms) forwards; }
+@keyframes arc { to { opacity: var(--o); } }
+.opening-word {
+  position: relative; margin: 20px 0 0; font-size: 15px; font-weight: 600; letter-spacing: .42em; text-indent: .42em; color: #fff;
+  animation: rise .9s ease-out 1500ms both;
+}
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+
 /* ---------- Hero ---------- */
 .hero { padding: 96px 0 104px; text-align: left; overflow: hidden; }
 .hero-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; max-width: 1180px; }
@@ -243,6 +261,7 @@ kbd {
 
   .band { padding: 72px 0; }
   .hero { padding: 56px 0 64px; }
+  .opening { padding: 32px 0 28px; }
   .hero-grid { grid-template-columns: 1fr; gap: 40px; }
   .hero-art { width: 92%; margin: 0 auto; }
   .sub { font-size: 1.12rem; }
@@ -259,5 +278,7 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .monitor::before, .glow-demo::before { animation: none; }
+  .opening .bloom, .opening-word, .opening-mark path { animation: none; }
+  .opening-mark path { opacity: var(--o); }
   * { transition: none !important; }
 }

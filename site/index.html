@@ -37,6 +37,13 @@
 
   <main id="main">
 
+    <!-- Opening: the logo draws in, then the name (same opening as the app's first-time setup) -->
+    <section class="band dark opening" aria-hidden="true">
+      <div class="bloom" aria-hidden="true"></div>
+      <div class="opening-mark" id="opening-mark" aria-hidden="true"><img src="img/logo.svg" width="120" height="120" alt=""></div>
+      <p class="opening-word" aria-hidden="true">AFTERGLOW</p>
+    </section>
+
     <!-- Hero -->
     <section class="band hero" aria-labelledby="title">
       <div class="wrap hero-grid">
@@ -77,7 +84,7 @@
                   data-what="One word at a time, big, with the line stacking up above it."
                   data-alt="Kinetic view: the word “sky” large in orange with a cloud icon, the words before it smaller above.">Kinetic</button>
           <button role="tab" aria-selected="false" aria-controls="stage" data-view="bubbles" data-color="#8a4fff"
-                  data-what="The song as a text thread. Name a city and a map drops in."
+                  data-what="The song as a text thread. Name a city and a map drops in; lines about leaving or the sea get a route or a mood map."
                   data-alt="Bubbles view: lyrics as chat bubbles, with a map card for Lisbon above the line that names it.">Bubbles</button>
           <button role="tab" aria-selected="false" aria-controls="stage" data-view="constellation" data-color="#2ec4b6"
                   data-what="Every word is a star, joined up as it's sung."
@@ -118,7 +125,7 @@
           <article class="tile dark-tile">
             <div class="glow-demo" aria-hidden="true"><span></span></div>
             <h3>A glow around the edge.</h3>
-            <p>Light runs round each monitor, or pulses with the beat.</p>
+            <p>Light runs round each monitor, pulses with the beat, or drifts: a line of light that glides round the edge, speeding up and easing off.</p>
           </article>
           <article class="tile">
             <div class="screens-demo" aria-hidden="true"><img src="img/views/kinetic.jpg" width="1600" height="900" alt=""><img src="img/views/constellation.jpg" width="1600" height="900" alt=""></div>
@@ -128,12 +135,22 @@
           <article class="tile">
             <div class="keys-demo" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F</kbd></div>
             <h3>Out of the way.</h3>
-            <p>It lives in the tray or menu bar. One shortcut starts it (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>F</kbd> on a Mac), and <kbd>Esc</kbd> gets you out. Move the mouse for play, pause and skip; it fades away when you stop.</p>
+            <p>It lives in the tray or menu bar. One shortcut starts it (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>F</kbd> on a Mac), and <kbd>Esc</kbd> gets you out. Move the mouse for a glass player bar with play, pause, skip and a progress bar you can drag to seek; it fades away when you stop.</p>
           </article>
           <article class="tile">
             <div class="swatches" aria-hidden="true"><span style="--c:#ff9f1c"></span><span style="--c:#8a4fff"></span><span style="--c:#2ec4b6"></span><span style="--c:#ff5c8a"></span></div>
             <h3>Yours to tune.</h3>
             <p>Text size, font and alignment, an accent colour that follows the album or stays put, the album art or its colours behind the lyrics, a timing offset for Bluetooth delay, and calmer motion.</p>
+          </article>
+          <article class="tile">
+            <div class="screens-demo" aria-hidden="true"><img src="img/views/lens.jpg" width="1600" height="900" alt=""><img src="img/views/neon.jpg" width="1600" height="900" alt=""></div>
+            <h3>See it before you pick it.</h3>
+            <p>Settings has a live preview of each view, so you can try a look and watch it change. The Settings button on any screen opens a small panel with just that view's options.</p>
+          </article>
+          <article class="tile">
+            <div class="keys-demo" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>,</kbd><kbd>.</kbd></div>
+            <h3>Right for each song.</h3>
+            <p>If one song's lyrics run a little early or late, nudge them 0.1&nbsp;seconds at a time. Afterglow remembers it for that song. It also skips lyrics files that can't fit the song, so the words stay in step.</p>
           </article>
         </div>
       </div>
@@ -154,7 +171,7 @@
           </article>
           <article class="tile platform">
             <h3>macOS</h3>
-            <p>Works with the Music app. For Macs with Apple silicon (M1 or later) or Intel, macOS 13 or later; the glow follows the beat on macOS 14.2 and later.</p>
+            <p>Works with the Music app, and updates itself where it can. For Macs with Apple silicon (M1 or later) or Intel, macOS 13 or later; the glow follows the beat on macOS 14.2 and later.</p>
             <div class="pills">
               <a class="pill" href="https://github.com/oweber3/afterglow/releases/latest/download/Afterglow-Mac.dmg">Download for Apple silicon</a>
               <a class="pill alt" href="https://github.com/oweber3/afterglow/releases/latest/download/Afterglow-Mac-Intel.dmg">Download for Intel Mac</a>
@@ -222,7 +239,7 @@
         </details>
         <details>
           <summary>The words are a little early or late</summary>
-          <p>Bluetooth headphones add their own delay. Change the lyrics offset in Settings, or press <kbd>[</kbd> and <kbd>]</kbd> on a lyric screen to nudge it 50&nbsp;ms at a time.</p>
+          <p>Bluetooth headphones add their own delay. Change the lyrics offset in Settings for everything. For one song, press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>,</kbd> or <kbd>.</kbd> (<kbd>Ctrl</kbd> <kbd>Option</kbd> on a Mac) to nudge it 0.1&nbsp;seconds earlier or later; Afterglow remembers it.</p>
         </details>
         <details>
           <summary>The glow doesn't move with the music</summary>
@@ -234,7 +251,11 @@
         </details>
         <details>
           <summary>How do I change a screen's view, or turn one off?</summary>
-          <p>In Settings → Screens, click a monitor and pick its view or switch it off. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>1</kbd>, <kbd>2</kbd> or <kbd>3</kbd> also steps through the views on displays 1 to 3.</p>
+          <p>In Settings → Screens, click a monitor and pick its view or switch it off; the preview shows the view live. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>1</kbd>, <kbd>2</kbd> or <kbd>3</kbd> also steps through the views on displays 1 to 3.</p>
+        </details>
+        <details>
+          <summary>Does it update itself?</summary>
+          <p>Yes, on Windows and on a Mac. (A Mac copy run from the disk image or a read-only folder points you to the download page instead.) A new version downloads in the background and installs when you quit or press Restart now. You can turn it off in Settings.</p>
         </details>
         <details>
           <summary>How do I uninstall it?</summary>
