@@ -1,0 +1,18 @@
+"""Shared pytest setup."""
+
+from __future__ import annotations
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_online_cover_lookups(monkeypatch):
+    """An engine made without a cover_fetcher would look songs up on the
+    iTunes Search API (afterglow/coverlookup.py): in tests it finds nothing,
+    offline. Tests of the lookup pass their own fetcher."""
+    from afterglow.engine import Engine
+
+    async def none(self, key, title, artist, album, duration_ms):
+        return None
+
+    monkeypatch.setattr(Engine, "_default_cover_fetch", none)

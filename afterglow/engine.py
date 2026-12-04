@@ -8,6 +8,8 @@ import hashlib
 import io
 import logging
 import os
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -59,6 +61,16 @@ ART_INLINE_WAIT_S = 0.3
 # with the right cover in the track message.
 ART_STALE_HOLD_MS = 3000
 ART_STALE_RETRY_S = 0.05
+# When the player gives no cover, it is looked up online (afterglow/coverlookup.py)
+# once the song has played this long without one. Windows' media controls often
+# add the thumbnail a moment after the title; a reader can lower it with an
+# `art_fallback_wait_ms` attribute (the Mac reader: Music's "no artwork" lasts).
+ART_FALLBACK_WAIT_MS = 2000
+# After an online lookup found nothing, that song (track id and length) is
+# looked up again only after this long, also when it comes back meanwhile (and
+# so logged once per lookup, not on every art check or revisit). Not less than
+# coverlookup's MISS_TTL_S and ERROR_TTL_S, so each ask is a real lookup.
+ART_ONLINE_RETRY_MS = 120_000
 
 # A report that disagrees with recent reports by more than this means the
 # position really moved. Measured on Apple Music: reports every ~1026 ms with
@@ -97,6 +109,9 @@ LyricsFetcher = Callable[..., Awaitable[Any]]
 # find(title, artist, album, duration_ms) -> object with .square / .tall (file
 # names in the motion cache, or None), like motion_art.MotionArt; or None.
 MotionFetcher = Callable[[str, str, str, "int | None"], Awaitable[Any]]
+# find(key, title, artist, album, duration_ms) -> cover image bytes or None, like
+# coverlookup.CoverFinder.find. Never raises (but may be cancelled).
+CoverFetcher = Callable[[str, str, str, str, "int | None"], Awaitable["bytes | None"]]
 
 
 def now_ms() -> int:
@@ -110,7 +125,8 @@ def default_cache_dir() -> Path:
 class Engine:
     def __init__(self, config: Config, broadcast: Broadcast, cache_dir: Path | None = None,
                  lyrics_fetcher: LyricsFetcher | None = None,
-                 motion_fetcher: MotionFetcher | None = None) -> None:
+                 motion_fetcher: MotionFetcher | None = None,
+                 cover_fetcher: CoverFetcher | None = None) -> None:
         self.config = config
         self._broadcast = broadcast
         base = cache_dir or default_cache_dir()
@@ -135,6 +151,11 @@ class Engine:
         self._motion_gen = 0
         self._motion_on = config.motion_artwork
         self._bg_tasks: set[asyncio.Task[Any]] = set()
+        # The online cover for songs the player has none for (coverlookup.py).
+        self._cover_finder: Any = None  # coverlookup.CoverFinder, made on first use
+        self._fetch_cover: CoverFetcher = cover_fetcher or self._default_cover_fetch
+        self._cover_task: asyncio.Task[None] | None = None
+        self._art_lock = threading.Lock()  # _prune_art, on worker threads
         self._config_listeners.append(self._motion_setting_changed)
         self.reader = plat.create_media_reader()
         self.clock = PositionClock(SEEK_THRESHOLD_MS, SEEK_REPORT_MS)
@@ -154,6 +175,14 @@ class Engine:
         self._stale_art: dict[str, str] = {}
         self._stale_art_until = 0.0
         self._art_held = False
+        # Where the shown cover came from: "player", "online" or None (none yet).
+        self._art_source: str | None = None
+        self._player_art_hash: str | None = None  # the current track's cover from the player
+        self._art_none_logged = False  # "the player has no cover" logged for this track
+        # Lookup key (track id|duration) -> time.monotonic() before which it isn't
+        # looked up again (it found nothing); survives track changes, like the
+        # finder's own memory of the miss.
+        self._cover_retry: dict[str, float] = {}
         self._track_announced = False  # the current track's `track` message is out
         self._track_started_ms = 0
         self._next_art_check_ms = 0
@@ -381,9 +410,10 @@ class Engine:
             self._cancel_art()
             for task in list(self._control_tasks) + list(self._bg_tasks):
                 task.cancel()
-            if self._motion_finder is not None:
-                with contextlib.suppress(Exception):
-                    await self._motion_finder.aclose()
+            for finder in (self._motion_finder, self._cover_finder):
+                if finder is not None:
+                    with contextlib.suppress(Exception):
+                        await finder.aclose()
 
     async def _media_loop(self) -> None:
         while True:
@@ -534,6 +564,7 @@ class Engine:
             meta_changed = True
             if not self._lyrics_waiting:
                 self._lyrics_duration_changed()
+            self._cover_duration_changed()
         if accepted and self._lyrics_waiting:
             self._lyrics_waiting = False
             if self._lyrics_task is None:
@@ -767,6 +798,11 @@ class Engine:
                 self._start_motion()
             return
         self._cancel_motion()
+        if self._cover_task is not None:
+            # It may be asking the catalog through motion artwork's token: stop
+            # it; the next art check looks the cover up without the catalog.
+            self._cover_task.cancel()
+            self._cover_task = None
         if self.track is not None and self.track.motion:
             self.track.motion = None
             task = asyncio.get_running_loop().create_task(self._broadcast(P.track_msg(self.track), None))
@@ -781,8 +817,8 @@ class Engine:
     def _shift_deadlines(self, jump: int) -> None:
         """The PC's clock jumped: keep the poll loop's own timers (all on the
         wall clock) running as if it hadn't."""
-        for name in ("_track_started_ms", "_next_art_check_ms", "_last_playback_sent_ms",
-                     "_duration_hold_until", "_fast_poll_until", "_last_status_sent_ms"):
+        for name in ("_track_started_ms", "_next_art_check_ms", "_last_playback_sent_ms", "_duration_hold_until", "_fast_poll_until",
+                     "_last_status_sent_ms"):
             setattr(self, name, getattr(self, name) + jump)
         if self._nothing_since is not None:
             self._nothing_since += jump
@@ -817,14 +853,16 @@ class Engine:
         self._art_task = asyncio.get_running_loop().create_task(self._art_job(snap, self.track.id))
 
     def _note_stale_art(self, album: str) -> None:
-        """At a track change to `album`: remember the covers that may still be
-        showing (the previous song's, or, if it never got its own and was
-        still within its hold, the ones it was holding back), except those of
-        the same album."""
+        """At a track change to `album`: remember the player's covers that may
+        still be showing in its media controls (the previous song's, or, if
+        the player never gave it one and it was still within its hold, the
+        ones it was holding back), except those of the same album. An online
+        cover (coverlookup.py) never comes from the player, so it is not one
+        of them and doesn't push out the covers held back before it."""
         prev = self.track
         stale: dict[str, str] = {}
-        if prev is not None and self._art_hash is not None:
-            stale = {self._art_hash: prev.album}
+        if prev is not None and self._player_art_hash is not None:
+            stale = {self._player_art_hash: prev.album}
         elif prev is not None and time.monotonic() < self._stale_art_until:
             stale = dict(self._stale_art)
         key = album.strip().casefold()
@@ -865,9 +903,17 @@ class Engine:
             self._start_art_check(fresh, now_ms(), keep_schedule=True)
 
     def _cancel_art(self) -> None:
+        """Stop the cover reads and lookups (at a track change, "nothing
+        playing" and shutdown); the next track starts afresh."""
         if self._art_task is not None:
             self._art_task.cancel()
             self._art_task = None
+        if self._cover_task is not None:
+            self._cover_task.cancel()
+            self._cover_task = None
+        self._art_source = None
+        self._player_art_hash = None
+        self._art_none_logged = False
 
     async def _art_job(self, snap: MediaSnapshot, tid: str) -> None:
         try:
@@ -888,7 +934,10 @@ class Engine:
         except asyncio.TimeoutError:
             log.debug("album art read timed out after %.1f s", ART_READ_TIMEOUT_S)
             return False
-        if not data or self.track is None or self.track.id != tid:
+        if self.track is None or self.track.id != tid:
+            return False
+        if not data:
+            self._player_gave_no_art(tid)
             return False
         digest = hashlib.sha1(data).hexdigest()[:12]
         if digest == self._art_hash:
@@ -910,7 +959,16 @@ class Engine:
         if self.track is None or self.track.id != tid:  # the song changed meanwhile
             return False
         first = self._art_hash is None
-        self._art_hash = digest
+        if self._art_source == "online":
+            log.info("album art: the player's own cover arrived for %s; using it", self.track.title)
+            first = True
+        elif self._art_none_logged and first:
+            log.info("album art: the player's cover arrived for %s", self.track.title)
+        if self._cover_task is not None:  # the player's cover always wins
+            self._cover_task.cancel()
+            self._cover_task = None
+        self._art_source = "player"
+        self._art_hash = self._player_art_hash = digest
         self.track.art_url = f"/art/{digest}.jpg" if stored else None
         self.track.color = color
         self.track.palette = palette
@@ -918,20 +976,148 @@ class Engine:
             log.info("album art changed; color now %s", color)
         return True
 
+    # -- the online cover, when the player has none ----------------------------
+    async def _default_cover_fetch(self, key: str, title: str, artist: str, album: str,
+                                   duration_ms: int | None) -> bytes | None:
+        if self._cover_finder is None:
+            from .coverlookup import CoverFinder
+            self._cover_finder = CoverFinder(catalog=self._catalog_songs)
+        return await self._cover_finder.find(key, title, artist, album, duration_ms)
+
+    async def _catalog_songs(self, title: str, artist: str, album: str,
+                             duration_ms: int | None) -> list[dict[str, Any]] | None:
+        """The cover lookup's second source: Apple Music's catalog, through the
+        motion artwork module's web player token. Only while that (unofficial)
+        setting is on; None means "can't ask", and the lookup goes on without it."""
+        if not self.config.motion_artwork:
+            return None
+        songs = await self._motion().catalog_songs(title, artist, album, duration_ms)
+        return songs if self.config.motion_artwork else None  # switched off meanwhile
+
+    def _player_gave_no_art(self, tid: str) -> None:
+        """The player has no cover for the current track `tid`: log it once,
+        and look one up online unless the player's own cover is showing, a
+        lookup is running, or the reader's wait since the track start isn't
+        over (the next art check tries again)."""
+        t = self.track
+        if t is None or t.id != tid or self._art_source == "player":
+            return
+        if not self._art_none_logged:
+            self._art_none_logged = True
+            log.info("album art: no artwork from the player for %s — %s", t.title, t.artist)
+        if self._art_source == "online" or (self._cover_task is not None and not self._cover_task.done()):
+            return
+        wait = getattr(self.reader, "art_fallback_wait_ms", ART_FALLBACK_WAIT_MS)
+        if not isinstance(wait, (int, float)):
+            wait = ART_FALLBACK_WAIT_MS
+        if now_ms() - self._track_started_ms < wait:
+            return
+        if time.monotonic() < self._cover_retry.get(self._cover_key(t), 0.0):
+            return
+        if self._lyrics_waiting:
+            # The reported duration is still the previous song's (held): a lookup
+            # now could match the wrong recording. Asked once it is settled.
+            return
+        self._cover_task = asyncio.get_running_loop().create_task(
+            self._cover_job(tid, t.title, t.artist, t.album, t.duration_ms))
+
+    @staticmethod
+    def _cover_key(t: P.Track) -> str:
+        return f"{t.id}|{t.duration_ms}"
+
+    def _cover_duration_changed(self) -> None:
+        """The current track's duration changed: an online cover (or a running
+        lookup) was matched on the old one, so look it up again (cached by
+        track and duration). The cover on show stays until a new one is found."""
+        if self._cover_task is not None:
+            self._cover_task.cancel()
+            self._cover_task = None
+        if self._art_source == "online":
+            self._art_source = None
+
+    async def _cover_job(self, tid: str, title: str, artist: str, album: str,
+                         duration_ms: int | None) -> None:
+        try:
+            key = f"{tid}|{duration_ms}"
+            data = await self._fetch_cover(key, title, artist, album, duration_ms)
+            if not data:
+                # The finder remembers the miss whether or not the song is still
+                # on, so the retry time is kept for this song either way.
+                now = time.monotonic()
+                self._cover_retry = {k: t for k, t in self._cover_retry.items() if t > now}
+                self._cover_retry[key] = now + ART_ONLINE_RETRY_MS / 1000
+            if not self._online_cover_wanted(tid):
+                return
+            if not data:
+                log.info("album art: no cover online either for %s — %s (asked again later)", title, artist)
+                return
+            digest = hashlib.sha1(data).hexdigest()[:12]
+            if digest == self._art_hash:  # looked up again (new duration): the same picture
+                self._art_source = "online"
+                return
+            if digest in self._stale_art and time.monotonic() < self._stale_art_until:
+                log.info("album art: the online cover for %s looks like the previous song's; not used", title)
+                return
+            stored, color, palette = await asyncio.to_thread(self._store_art, data, digest)
+            if not self._online_cover_wanted(tid):  # the song changed, or the player's cover came
+                return
+            assert self.track is not None
+            self._art_source = "online"
+            self._art_hash = digest
+            self.track.art_url = f"/art/{digest}.jpg" if stored else None
+            self.track.color = color
+            self.track.palette = palette
+            log.info("album art: using the online cover for %s — %s", title, artist)
+            if self._track_announced:
+                self._notify_lights()
+                await self._broadcast(P.track_msg(self.track), None)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # never lose the poll loop over album art
+            log.exception("online album art failed")
+
+    def _online_cover_wanted(self, tid: str) -> bool:
+        """Still the same song, and no cover from the player meanwhile."""
+        return self.track is not None and self.track.id == tid and self._art_source is None
+
     def _store_art(self, data: bytes, digest: str) -> tuple[bool, str, list[str]]:
         """(stored in the art cache, color, palette). Without a usable art
         cache the colors are still taken from the cover."""
         if not self._art_cache_ok:
             return (False, *extract_colors(data))
         path = self.art_dir / f"{digest}.jpg"
-        if not path.exists():
+        try:
+            cached = path.stat().st_size > 0
+        except OSError:
+            cached = False
+        if cached:
+            # Mark it recently used, so _prune_art never removes a cover on show.
+            with contextlib.suppress(OSError):
+                os.utime(path)
+        else:
             img = Image.open(io.BytesIO(data)).convert("RGB")
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=92)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(buf.getvalue())
-            os.replace(tmp, path)
-            self._prune_art()
+            # The player's and the online cover jobs may store at once, and a
+            # cancelled job's worker thread runs on: each write goes to its own
+            # temporary file and lands whole (os.replace), so a late or second
+            # write of the same picture is harmless. Pruning runs one at a time.
+            fd, tmp_name = tempfile.mkstemp(prefix=f"{digest}.", suffix=".tmp", dir=self.art_dir)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(buf.getvalue())
+                try:
+                    os.replace(tmp_name, path)
+                except PermissionError:
+                    # Windows: the other job's identical file is there and open
+                    # (being served); it is the same picture, so use that one.
+                    if not path.is_file():
+                        raise
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_name)
+            with self._art_lock:
+                self._prune_art()
         return (True, *extract_colors(data))
 
     def _prune_art(self) -> None:

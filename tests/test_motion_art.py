@@ -554,3 +554,124 @@ def test_file_path_rejects_traversal_and_unknown_names(tmp_path):
         assert finder.file_path("100-tall.mp4") == cache / "100-tall.mp4"
 
     run(go())
+
+
+# -- the cover lookup's catalog search (coverlookup.py's second source) -------------
+ART_TEMPLATE = "https://is1-ssl.mzstatic.com/image/thumb/Music/x/{w}x{h}bb.jpg"
+
+
+def test_catalog_songs_are_every_song_the_search_answers(tmp_path):
+    async def go():
+        finder, apple, clock = make(tmp_path)
+        apple.songs = [song("12", "Glass Rivers", "Odd Lanterns", "Glass Rivers - Single", 101, dur=260_000),
+                       song("11", "Glass Rivers", "Odd Lanterns", "Night Harbour", 100)]
+        apple.songs[1]["attributes"]["artwork"] = {"url": ART_TEMPLATE, "width": 3000, "height": 3000}
+        del apple.songs[1]["attributes"]["durationInMillis"]  # no length: kept for the cover lookup
+        songs = await finder.catalog_songs(*FIND)
+        # unmatched, in the catalog's order: coverlookup.catalog_rank decides
+        assert [(s["name"], s["album"], s["album_id"], s["artwork"], s["duration_ms"]) for s in songs] == [
+            ("Glass Rivers", "Glass Rivers - Single", "101", None, 260_000),
+            ("Glass Rivers", "Night Harbour", "100", ART_TEMPLATE, None)]
+        assert apple.count("/search") == 1 and apple.count("/albums/") == 0  # nothing downloaded
+
+        apple.fail["/search"] = 500  # a failure: None ("can't ask"), and backs off like any other
+        assert await finder.catalog_songs(*FIND) is None
+        n = len(apple.requests)
+        assert await finder.catalog_songs(*FIND) is None and len(apple.requests) == n
+
+    run(go())
+
+
+def test_motions_own_search_still_drops_songs_without_a_length(tmp_path):
+    async def go():
+        finder, apple, clock = make(tmp_path)
+        del apple.songs[0]["attributes"]["durationInMillis"]
+        assert await finder.find_motion(*FIND) is None
+        assert apple.count("/albums/") == 0
+
+    run(go())
+
+
+def test_catalog_songs_without_a_token_is_none(tmp_path):
+    async def go():
+        finder, apple, clock = make(tmp_path)
+        apple.fail["/us/browse"] = 500  # the web player page (and so its token) can't be had
+        assert await finder.catalog_songs(*FIND) is None
+        assert apple.count("amp-api") == 0
+
+    run(go())
+
+
+def test_the_token_is_fetched_once_for_requests_at_the_same_time(tmp_path):
+    async def go():
+        finder, apple, clock = make(tmp_path)
+        a, b = await asyncio.gather(finder.catalog_songs(*FIND), finder.catalog_songs(*FIND))
+        assert a and b
+        assert apple.count("/us/browse") == 1  # a cold start fetched the token once
+        assert clock.sleeps and clock.sleeps[-1] == pytest.approx(M.CATALOG_MIN_INTERVAL_S)  # spaced
+
+    run(go())
+
+
+def test_a_token_refused_for_two_requests_is_refetched_once(tmp_path):
+    """Both requests carry the old token and are refused; the first refetches,
+    the second uses that new token instead of fetching again."""
+    fresh = jwt({"iss": "AMPWebPlay", "iat": NOW, "exp": NOW + 80 * DAY, "n": 2})
+    apple = FakeApple()
+    revoked = {WEB_TOKEN}
+    plain = apple.handler
+
+    def handler(request):
+        if request.url.path.startswith("/assets/") and apple.count("/us/browse") > 1:
+            apple.requests.append(request)
+            return httpx.Response(200, text=f'const t="{fresh}";')
+        if request.url.host == "amp-api.music.apple.com" and                 request.headers["authorization"].split()[-1] in revoked:
+            apple.requests.append(request)
+            return httpx.Response(401)
+        return plain(request)
+
+    apple.handler = handler
+
+    async def go():
+        finder, _, clock = make(tmp_path, apple)
+        await finder._get_token()  # the old token, as both requests start
+        a, b = await asyncio.gather(finder.catalog_songs(*FIND), finder.catalog_songs(*FIND))
+        assert a and b
+        assert apple.count("/us/browse") == 2  # the first fetch, and one refetch
+        assert finder._token == fresh
+
+    run(go())
+
+
+def test_a_catalog_song_without_a_length_reaches_the_cover_finder(tmp_path):
+    """Through the real catalog parser: a song with no length, on the
+    player's album, gives its cover when the public search misses."""
+    import io
+
+    from PIL import Image
+
+    from afterglow import coverlookup as C
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(buf, "JPEG")
+    image = buf.getvalue()
+
+    def itunes(request):
+        if request.url.host == "itunes.apple.com":
+            return httpx.Response(200, json={"resultCount": 0, "results": []})
+        if request.url.host == "is1-ssl.mzstatic.com":
+            return httpx.Response(200, content=image)
+        return httpx.Response(404)
+
+    async def go():
+        finder, apple, clock = make(tmp_path)
+        apple.songs[0]["attributes"]["artwork"] = {"url": ART_TEMPLATE}
+        del apple.songs[0]["attributes"]["durationInMillis"]
+        covers = C.CoverFinder(transport=httpx.MockTransport(itunes), catalog=finder.catalog_songs)
+        try:
+            assert await covers.find("k", *FIND) == image
+        finally:
+            await covers.aclose()
+            await finder.aclose()
+
+    run(go())

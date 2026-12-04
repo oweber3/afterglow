@@ -10,6 +10,7 @@
 
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { configPathFor } = require('./config');
 
@@ -30,6 +31,16 @@ function isPackaged(proc = process) {
 // The bundled backend executable of the installed app.
 function bundledBackendPath(resourcesPath, platform = process.platform) {
   return path.join(resourcesPath, BACKEND_DIR, backendExeName(platform));
+}
+
+// Where the installed app's backend writes its log (rotated by the backend,
+// afterglow/__main__.py add_log_file): ~/Library/Logs/<appDir>/backend.log on a
+// Mac, %LOCALAPPDATA%\<appDir>\logs\backend.log on Windows (next to its cache).
+// appDir: "Afterglow" or "Afterglow Dev" (lib/channel.js).
+function backendLogPath({ appDir = 'Afterglow', platform = process.platform, home = os.homedir(), localAppData = process.env.LOCALAPPDATA } = {}) {
+  if (platform === 'darwin') return path.posix.join(home, 'Library', 'Logs', appDir, 'backend.log');
+  if (platform === 'win32') return path.win32.join(localAppData || path.win32.join(home, 'AppData', 'Local'), appDir, 'logs', 'backend.log');
+  return path.posix.join(home, '.cache', appDir, 'logs', 'backend.log');
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -104,7 +115,7 @@ class Backend {
   // resourcesPath (default: process.resourcesPath); configPath: see backendCommand.
   constructor({
     root, mock = false, port, command, args, log = console.log, readyTimeoutMs = 30000, onUnexpectedExit = null,
-    packaged = isPackaged(), resourcesPath = process.resourcesPath, configPath = null,
+    packaged = isPackaged(), resourcesPath = process.resourcesPath, configPath = null, logFile = null,
   }) {
     const cmd = backendCommand({ root, mock, port, packaged, resourcesPath, configPath });
     this.root = root;
@@ -122,6 +133,12 @@ class Backend {
     this.owned = false;
     this.exited = null; // promise, resolves with the exit code
     this.tail = [];
+    this.logFile = logFile; // the backend also writes its log here (AFTERGLOW_LOG_FILE), or null
+  }
+
+  // The backend's environment: this process's, plus the log file when there is one.
+  spawnEnv(base = process.env) {
+    return { ...base, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', ...(this.logFile ? { AFTERGLOW_LOG_FILE: this.logFile } : {}) };
   }
 
   // Start (or reuse a server already answering on the port) and wait until ready.
@@ -148,7 +165,7 @@ class Backend {
       cwd: this.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-      env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
+      env: this.spawnEnv(),
     });
     this.owned = true;
     this.exited = new Promise((resolve) => {
@@ -243,4 +260,4 @@ class Backend {
   }
 }
 
-module.exports = { Backend, backendCommand, pythonPath, httpAnswers, probe, portInUseError, isPackaged, bundledBackendPath, backendExeName, BACKEND_EXE };
+module.exports = { Backend, backendCommand, backendLogPath, pythonPath, httpAnswers, probe, portInUseError, isPackaged, bundledBackendPath, backendExeName, BACKEND_EXE };

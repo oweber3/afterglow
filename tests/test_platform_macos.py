@@ -232,6 +232,56 @@ def test_artwork_is_read_for_the_same_track_only():
     assert len(runner.calls) == 2
 
 
+def test_a_song_music_has_no_artwork_for_gets_the_online_cover_at_once(tmp_path):
+    """Music answers `count of artworks` = 0 (ART_SCRIPT: missing value) for many
+    streamed songs; the engine looks the cover up online without waiting."""
+    import io
+
+    from PIL import Image
+
+    from afterglow.config import Config
+    from afterglow.engine import Engine
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), (40, 40, 200)).save(buf, "PNG")
+    online = buf.getvalue()
+
+    class Runner(FakeRunner):
+        async def __call__(self, source, cache=True, timed=False):
+            if "artworks of trk" in source:
+                self.calls.append((source, cache))
+                return None  # no artwork in Music's cache
+            return await super().__call__(source, cache, timed)
+
+    asked = []
+
+    async def covers(key, title, artist, album, duration_ms):
+        asked.append((title, artist, album))
+        return online
+
+    async def go():
+        sent = []
+
+        async def broadcast(msg, topic=None):
+            sent.append(msg)
+
+        engine = Engine(Config(tmp_path / "config.json"), broadcast, cache_dir=tmp_path / "cache",
+                        lyrics_fetcher=lambda *a, **k: asyncio.sleep(0), cover_fetcher=covers)
+        runner = Runner(PLAYING, t0=__import__("time").time() * 1000)
+        engine.reader = reader(runner)
+        assert engine.reader.art_fallback_wait_ms == 0
+        await engine.poll_media()
+        for _ in range(100):
+            if engine.track.art_url:
+                break
+            await asyncio.sleep(0.01)
+        assert asked == [("Paper Lanterns", "The Made-Up Band", "Night Garden")]
+        assert engine.track.art_url and engine.track.art_url.startswith("/art/")
+        assert any(m["type"] == "track" and m["track"]["art_url"] == engine.track.art_url for m in sent)
+
+    asyncio.run(go())
+
+
 # -- monitors -----------------------------------------------------------------
 def test_edid_maker_letters():
     assert MON.edid_maker(0x0610) == "APP"
