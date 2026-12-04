@@ -9,6 +9,7 @@ import ipaddress
 import logging
 import logging.handlers
 import os
+import queue
 import sys
 from pathlib import Path
 import webbrowser
@@ -30,7 +31,26 @@ LOG_FILE_MAX_BYTES = 1_000_000
 LOG_FILE_BACKUPS = 2  # backend.log.1, backend.log.2
 
 
-def add_log_file(path: str | os.PathLike[str] | None) -> logging.Handler | None:
+class LogFile:
+    """The log file, written on a background thread: the root logger gets a
+    QueueHandler (no file I/O on the event loop) and a QueueListener thread
+    writes and rotates the file. close() flushes and stops it."""
+
+    def __init__(self, file_handler: logging.Handler) -> None:
+        self.file_handler = file_handler
+        q: queue.SimpleQueue[logging.LogRecord] = queue.SimpleQueue()
+        self.queue_handler = logging.handlers.QueueHandler(q)
+        self.listener = logging.handlers.QueueListener(q, file_handler, respect_handler_level=True)
+        self.listener.start()
+        logging.getLogger().addHandler(self.queue_handler)
+
+    def close(self) -> None:
+        logging.getLogger().removeHandler(self.queue_handler)
+        self.listener.stop()  # writes what is queued, then ends the thread
+        self.file_handler.close()
+
+
+def add_log_file(path: str | os.PathLike[str] | None) -> LogFile | None:
     """Also write the log to `path`, rotated at LOG_FILE_MAX_BYTES. Nothing
     for an empty path; a file that can't be opened is reported and skipped."""
     if not path:
@@ -43,8 +63,7 @@ def add_log_file(path: str | os.PathLike[str] | None) -> logging.Handler | None:
         log.warning("cannot write the log file %s (%s)", path, e)
         return None
     handler.setFormatter(logging.Formatter(LOG_FORMAT, datefmt="%Y-%m-%d %H:%M:%S"))
-    logging.getLogger().addHandler(handler)
-    return handler
+    return LogFile(handler)
 
 
 def _is_loopback(host: str) -> bool:
@@ -112,13 +131,18 @@ def run() -> None:
         format=LOG_FORMAT,
         datefmt="%H:%M:%S",
     )
-    if add_log_file(os.environ.get(LOG_FILE_ENV)):
+    log_file = add_log_file(os.environ.get(LOG_FILE_ENV))
+    if log_file:
         log.info("backend starting (log file %s)", os.environ[LOG_FILE_ENV])
     for noisy in ("asyncio", "PIL"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     plat.enable_dpi_awareness()
-    with contextlib.suppress(KeyboardInterrupt):
-        sys.exit(asyncio.run(main(args)))
+    try:
+        with contextlib.suppress(KeyboardInterrupt):
+            sys.exit(asyncio.run(main(args)))
+    finally:
+        if log_file:
+            log_file.close()
 
 
 if __name__ == "__main__":
