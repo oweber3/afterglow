@@ -102,10 +102,29 @@ TIMING_MIN_MATCH_FRACTION = 0.6
 # Close peers establish consensus, with room for ordinary timestamp variation.
 TIMING_AGREEMENT_MS = 1000
 TIMING_OUTLIER_MS = 2500
+# Checks on one synced file on its own (timing_problem), for when there is no
+# other file to compare it with. Any one of these makes the timing unusable:
+# a sung line starts more than TIMING_PAST_END_MS after the song ends; at
+# least CRAMMED_FRACTION of the sung lines (and CRAMMED_MIN_LINES or more) sit
+# in one bunch whose starts follow each other by under CRAMMED_GAP_MS each
+# (broken or placeholder timestamps; a translation or backing line stamped just
+# after its original only makes a bunch of two); or, in a song of at least
+# SPREAD_MIN_DURATION_MS with SPREAD_MIN_LINES distinct starts or more, every
+# line starts within SPREAD_MIN_FRACTION of the song and within
+# SPREAD_MAX_SPAN_MS (a long track with one real verse keeps its lyrics).
+TIMING_PAST_END_MS = 5000
+CRAMMED_GAP_MS = 200
+CRAMMED_FRACTION = 0.5
+CRAMMED_MIN_LINES = 4
+SPREAD_MIN_DURATION_MS = 90_000
+SPREAD_MIN_LINES = 8
+SPREAD_MIN_FRACTION = 0.15
+SPREAD_MAX_SPAN_MS = 30_000
 # 2: word sync and source. 3: the AMLL provider joined the chain. 4: completeness
-# filtering. 5: timing agreement. Entries written by older versions are looked
+# filtering. 5: timing agreement. 6: single-file timing checks, copies of
+# one upload count once for completeness. Entries written by older versions are looked
 # up again once (and kept if that lookup fails).
-CACHE_VERSION = 5
+CACHE_VERSION = 6
 
 
 # --------------------------------------------------------------------------
@@ -681,17 +700,27 @@ def _record_to_result(record: Any, duration_ms: int | None) -> tuple[LyricsResul
         return LyricsResult(STATUS_INSTRUMENTAL, source=SOURCE_LRCLIB), _KIND_PLAIN
     if not duration_ms:
         duration_ms = _record_duration_ms(record)
+
+    def usable(lines: list[dict[str, Any]] | None) -> bool:
+        if not lines:
+            return False
+        problem = timing_problem(lines, duration_ms)
+        if problem:
+            log.info("lyrics: skipping LRCLIB record %s timing: %s", record.get("id"), problem)
+            return False
+        return True
+
     if record.get("hasWordSync") is True:
         lines = parse_lyricsfile(record.get("lyricsfile"), duration_ms)
-        if lines:
+        if usable(lines):
             return LyricsResult(STATUS_SYNCED, lines, None, True, SOURCE_LRCLIB), _KIND_WORD_FILE
     if _has_synced(record):
         synced = record["syncedLyrics"]
         lines = parse_enhanced_lrc(synced, duration_ms)
-        if lines:
+        if usable(lines):
             return LyricsResult(STATUS_SYNCED, lines, None, True, SOURCE_LRCLIB), _KIND_ENHANCED
         lines = parse_lrc(synced, duration_ms)
-        if any(line["text"] for line in lines):
+        if any(line["text"] for line in lines) and usable(lines):
             return LyricsResult(STATUS_SYNCED, lines, None, False, SOURCE_LRCLIB), _KIND_LINE
     plain = record.get("plainLyrics")
     if isinstance(plain, str) and plain.strip():
@@ -756,6 +785,40 @@ def measure_completeness(lines: Iterable[dict[str, Any]]) -> SyncCompleteness:
     )
 
 
+def timing_problem(lines: Iterable[dict[str, Any]], duration_ms: int | None) -> str | None:
+    """Why one synced file's timing can't be right for the song, or None (pure).
+
+    Looks at sung line starts only (see ``_is_sung_text``) and needs no other
+    file to compare with. See TIMING_PAST_END_MS, CRAMMED_* and SPREAD_* for
+    the three checks. Checks that need the song's length are skipped without it.
+    """
+    starts: list[int] = []
+    for line in lines:
+        if not isinstance(line, dict):
+            continue
+        start = _ms(line.get("start_ms"))
+        text = line.get("text")
+        if start is not None and isinstance(text, str) and _is_sung_text(text):
+            starts.append(start)
+    if not starts:
+        return None
+    if duration_ms and max(starts) > duration_ms + TIMING_PAST_END_MS:
+        return "a line starts after the song ends"
+    starts.sort()
+    bunch = largest = 1
+    for a, b in zip(starts, starts[1:]):
+        bunch = bunch + 1 if b - a < CRAMMED_GAP_MS else 1
+        largest = max(largest, bunch)
+    if largest >= max(CRAMMED_MIN_LINES, CRAMMED_FRACTION * len(starts)):
+        return "lines are crammed together"
+    distinct = sorted(set(starts))
+    if (duration_ms and duration_ms >= SPREAD_MIN_DURATION_MS
+            and len(distinct) >= SPREAD_MIN_LINES
+            and distinct[-1] - distinct[0] < min(SPREAD_MIN_FRACTION * duration_ms, SPREAD_MAX_SPAN_MS)):
+        return "every line is squeezed into a small part of the song"
+    return None
+
+
 def _matched_offsets(a: list[tuple[str, int]], b: list[tuple[str, int]]) -> list[int]:
     """Return absolute start offsets for an in-order alignment of sung lines."""
     a_text = [text for text, _ in a]
@@ -786,6 +849,13 @@ def _matched_offsets(a: list[tuple[str, int]], b: list[tuple[str, int]]) -> list
         else:
             j += 1
     return offsets
+
+
+def _sung_key(result: LyricsResult) -> tuple[tuple[str, int], ...]:
+    """A synced result's sung lines as (normalized text, start): equal for
+    copies of the same upload."""
+    return tuple((_normalize(line["text"]), line["start_ms"]) for line in result.lines
+                 if _is_sung_text(line["text"]))
 
 
 def _timing_outliers(results: list[LyricsResult]) -> set[int]:
@@ -877,10 +947,19 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
 
     outlier_orders: set[int] = set()
     if len(pool) >= 2:
+        # Copies of the same upload (LRCLIB lists one file under many albums)
+        # are one witness: otherwise many copies of a flawed file outvote a
+        # single good one. Each item is compared with one copy per other upload.
         measured = [(*c, measure_completeness(c[4].lines)) for c in pool]
+        uploads = [_sung_key(c[4]) for c in pool]
+        witness: dict[tuple[tuple[str, int], ...], SyncCompleteness] = {}
+        for key, m in zip(uploads, measured):
+            witness.setdefault(key, m[5])
         for idx, item in enumerate(measured):
             comp = item[5]
-            others = [m[5] for j, m in enumerate(measured) if j != idx]
+            others = [w for key, w in witness.items() if key != uploads[idx]]
+            if not others:
+                continue
             gap_outlier = (
                 comp.max_gap_ms - statistics.median(o.max_gap_ms for o in others)
             ) > GAP_OUTLIER_MS

@@ -209,6 +209,8 @@ Lyrics come from two providers, tried in this order: the [AMLL TTML DB](https://
 
 LRCLIB also checks for timing drift and large fixed offsets across matching synced records of comparable duration. It aligns lyric lines by normalized text and sets aside a record if two peers agree within 1 s and each differs from it by more than 2.5 s at the 80th percentile of absolute line offsets. The comparison must match at least 60% of the record's lyric lines. Previously cached lyrics are checked again on the next lookup, with the old entry available if the refresh fails.
 
+Every synced file (LRCLIB or AMLL) is also checked on its own, so a broken file is caught even when there is nothing to compare it with. It is skipped if a lyric line starts more than 5 s after the song ends (a file timed for a longer version), if at least half its lines (4 or more) sit in one bunch less than 0.2 s apart (broken timestamps; a translation stamped just after its original is not a bunch), or if, in a song of 90 s or more, 8 or more lines all start within 15% of the song and within 30 s. A skipped file falls back to the record's line timing, the next candidate, or its plain lyrics. LRCLIB often lists one upload under many albums; in every comparison between files, copies of the same upload count once, so many copies of a flawed file cannot outvote a single good one.
+
 To measure how often word timing is found, by genre (rap on its own line):
 
 ```powershell
