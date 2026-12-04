@@ -1,5 +1,5 @@
 import { autoHideCursor } from "../../shared/cursor.js";
-import { AfterglowClient } from "../../shared/client.js";
+import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { currentLine, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate } from "../../shared/framecap.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
@@ -13,7 +13,7 @@ import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES } from "./o
 import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
-import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
+import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor();
 
@@ -28,16 +28,9 @@ const stack = $("stack");
 const caption = $("caption");
 const toast = $("toast");
 
-const ag = new AfterglowClient();
+const ag = createClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
-export const QUICK_SETTINGS = quickOptions("bubbles", ["background", "bubbles_header", "bubbles_place_card", "bubbles_clock_font", "bubbles_song_font"], ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
-// Journey and mood maps sit right under the place card; they only matter while it is on.
-const MAP_MOMENTS_OPTION = { key: "bubbles_map_moments", label: "Journey and mood maps", kind: "toggle", default: true };
-{
-  const own = QUICK_SETTINGS[0].options;
-  const at = own.findIndex((o) => o.key === "bubbles_place_card");
-  if (at >= 0) own.splice(at + 1, 0, MAP_MOMENTS_OPTION);
-}
+export const QUICK_SETTINGS = viewQuickOptions("bubbles"); // web/shared/data/viewoptions.json
 const quickPanel = mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
 // greyed out and not clickable while the place card is off (the panel itself has no such rule)
 function syncMapMomentsRow() {

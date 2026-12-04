@@ -1,5 +1,5 @@
 import { autoHideCursor } from "../../shared/cursor.js";
-import { AfterglowClient } from "../../shared/client.js";
+import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { loadIconData, iconFor } from "../../shared/icons.js";
 import { spring } from "./spring.js";
@@ -7,13 +7,13 @@ import { frameGate } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
-import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
+import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor();
 
-const ag = new AfterglowClient();
+const ag = createClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
-export const QUICK_SETTINGS = quickOptions("kinetic", ["background"], ["lyrics_text_scale", "lyrics_font", "accent_color"]);
+export const QUICK_SETTINGS = viewQuickOptions("kinetic"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Kinetic", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
 loadIconData().catch(() => {}); // icons are optional
 

@@ -1,0 +1,31 @@
+{
+  "about": "Each view's own options, in order: read by the in-screen quick panel (web/shared/quickpanel.js) and by the settings window (fetched from the backend). `own`: the view's options (\"background\" = its <view>_background); `lyrics`: the lyric options for all screens the view follows. Optional per option, used by the settings window: label (the quick panel keeps its shorter one), help (one line, no full stop), needs (greyed out while that switch is off; the quick panel too).",
+  "views": {
+    "album": {
+      "label": "Album",
+      "own": [
+        { "key": "background", "help": "Behind the cover" },
+        { "key": "motion_artwork", "label": "Motion artwork (unofficial)", "help": "Animated Apple Music covers, via an unofficial lookup. May stop working" }
+      ],
+      "lyrics": []
+    },
+    "bubbles": {
+      "label": "Bubbles",
+      "own": [
+        { "key": "background" },
+        { "key": "bubbles_header", "help": "Clicking the top of the view switches it too" },
+        { "key": "bubbles_clock_font", "help": "System: Segoe UI on Windows, SF Pro on a Mac" },
+        { "key": "bubbles_song_font", "help": "The song title and artist in the header" },
+        { "key": "bubbles_place_card", "help": "A small card when a lyric names a place" },
+        { "key": "bubbles_map_moments", "label": "Journey and mood maps", "help": "Now and then, a drawn map for lines about leaving, towns, roads, the sea or home", "needs": "bubbles_place_card" }
+      ],
+      "lyrics": ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]
+    },
+    "cascade": { "label": "Cascade", "own": [{ "key": "background" }], "lyrics": ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"] },
+    "constellation": { "label": "Constellation", "own": [{ "key": "background" }], "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"] },
+    "kinetic": { "label": "Kinetic", "own": [{ "key": "background" }], "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"] },
+    "lens": { "label": "Lens", "own": [{ "key": "background" }], "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"] },
+    "neon": { "label": "Neon", "own": [{ "key": "background" }], "lyrics": ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"] },
+    "ribbon": { "label": "Ribbon", "own": [{ "key": "background" }], "lyrics": ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"] }
+  }
+}

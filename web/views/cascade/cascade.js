@@ -1,11 +1,11 @@
 import { autoHideCursor } from "../../shared/cursor.js";
-import { AfterglowClient } from "../../shared/client.js";
+import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
-import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
+import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import {
   clamp01,
   DROP_MS,
@@ -33,9 +33,9 @@ import {
 
 autoHideCursor();
 
-const ag = new AfterglowClient();
+const ag = createClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
-export const QUICK_SETTINGS = quickOptions("cascade", ["background"], ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+export const QUICK_SETTINGS = viewQuickOptions("cascade"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Cascade", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
 
 const params = new URLSearchParams(location.search);
