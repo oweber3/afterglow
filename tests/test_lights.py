@@ -24,6 +24,9 @@ def test_lights_settings_validate_without_exposing_pairing(tmp_path):
     if not secrets.compare_digest(config.data["hue"]["app_key"], secret):
         pytest.fail("set_settings replaced stored pairing", pytrace=False)
     assert "hue" not in lights_settings_fields(config.data)
+    # Same rule as the Settings page (lights.mjs): each id 1 to 128 characters.
+    assert config.apply_settings({"lights_targets": ["x" * 129]}) == ["lights_targets"]
+    assert config.apply_settings({"lights_targets": ["x" * 128]}) == []
     config.update(lambda data: data.update(lights_speed="rapid", lights_source=[],
                                            lights_dim_on_pause=1, lights_brightness=900))
     reloaded = Config(config.path).data
