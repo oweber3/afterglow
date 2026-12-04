@@ -156,6 +156,14 @@ export function groupSummary(group, eff) {
   return parts.join(" · ");
 }
 
+// "On screen 2", "On screen 1 and 3", "On screen 1, 2 and 3"; "" for none.
+export function onScreensLabel(nums) {
+  const n = (nums || []).map(String);
+  if (!n.length) return "";
+  const list = n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+  return `On screen ${list}`;
+}
+
 // The screen numbers (1-based, as in the diagram and tray) showing `view` right now.
 export function screensShowing(view, monitors, eff) {
   const e = eff || {};

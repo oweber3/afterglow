@@ -311,8 +311,16 @@ test("glow presets: all inside the allowed ranges, normal is the default, curren
 // -- Customize: one group per look -------------------------------------------------------
 import fs from "node:fs";
 import {
-  VIEW_GROUPS, groupSummary, screensShowing, BACKGROUND_VIEWS,
+  VIEW_GROUPS, groupSummary, screensShowing, BACKGROUND_VIEWS, onScreensLabel,
 } from "../settings/renderer/model.mjs";
+
+test("onScreensLabel: one, two, three screens; none", () => {
+  assert.equal(onScreensLabel([2]), "On screen 2");
+  assert.equal(onScreensLabel([1, 3]), "On screen 1 and 3");
+  assert.equal(onScreensLabel([1, 2, 3]), "On screen 1, 2 and 3");
+  assert.equal(onScreensLabel([]), "");
+  assert.equal(onScreensLabel(null), "");
+});
 
 test("Customize: one group per look, alphabetical, each with its own options and nothing else", () => {
   assert.deepEqual(VIEW_GROUPS.map((g) => g.label), ["Album", "Bubbles", "Cascade", "Constellation", "Kinetic", "Lens", "Neon", "Ribbon"]);
