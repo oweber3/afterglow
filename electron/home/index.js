@@ -18,7 +18,7 @@ const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const SIZE = { width: 780, height: 640 };
 const FORWARD = ['status', 'track', 'playback'];
-const BG = '#141015'; // the page's background (look.css --bg)
+const BG = '#07090d'; // the page's background (look.css --bg)
 const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'finishSetup', 'runSetup', 'update', 'control'];
 
 class HomeWindow {
