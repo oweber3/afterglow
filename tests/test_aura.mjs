@@ -267,3 +267,25 @@ test("aura.css: no hard-coded colours where a token exists", () => {
   assert.match(css, /var\(--lyrics-font,/);
   assert.match(css, /var\(--ts\)/);
 });
+
+test("posterNote: why there are no timed lyrics, under the song (as the other views say it)", async () => {
+  const { posterNote } = await import("../web/views/aura/card.js");
+  const track = { id: "a" };
+  const lines = [{ start_ms: 0, text: "Paper boats at noon" }];
+  assert.equal(posterNote(track, null, null), "Loading lyrics");
+  assert.equal(posterNote(track, { track_id: "b", status: "synced" }, lines), "Loading lyrics", "lyrics of the last song");
+  assert.equal(posterNote(track, { track_id: "a", status: "loading" }, null), "Loading lyrics");
+  assert.equal(posterNote(track, { track_id: "a", status: "instrumental" }, null), "Instrumental");
+  assert.equal(posterNote(track, { track_id: "a", status: "not_found" }, null), "Lyrics unavailable");
+  assert.equal(posterNote(track, { track_id: "a", status: "plain" }, null), "Lyrics aren't synced for this song");
+  assert.equal(posterNote(track, { track_id: "a", status: "synced" }, [{ start_ms: 0, text: " " }]), "Lyrics unavailable");
+  assert.equal(posterNote(track, { track_id: "a", status: "synced" }, lines), "", "timed lyrics: no note");
+  assert.equal(posterNote(null, null, null), "");
+});
+
+test("the poster has a line for the note", () => {
+  const html = readFileSync(new URL("../web/views/aura/index.html", import.meta.url), "utf8");
+  assert.ok(html.includes('id="poster-note"'));
+  const js = readFileSync(new URL("../web/views/aura/aura.js", import.meta.url), "utf8");
+  assert.ok(js.includes("posterNote("));
+});

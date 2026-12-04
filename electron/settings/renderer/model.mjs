@@ -180,11 +180,11 @@ export const FONT_STYLES = ["system", "rounded", "clean", "thin", "serif", "cond
 export const LYRICS_FONTS = ["view", ...FONT_STYLES];
 export const LYRICS_ALIGNS = ["view", "left", "center"];
 // The lyric views that ignore lyrics_align (their layout is their design).
-export const ALIGN_FIXED_VIEWS = ["kinetic", "constellation", "lens"];
+export const ALIGN_FIXED_VIEWS = ["kinetic", "constellation", "lens", "album_art"];
 
 // The Alignment row: off (with a note) when every screen showing lyrics shows a view that keeps
 // its own layout, so the choice would change nothing anyone sees. eff: the flat state.
-export const ALIGN_NOTE = "Kinetic, Constellation and Lens always keep their own";
+export const ALIGN_NOTE = "Kinetic, Constellation, Lens and Album always keep their own";
 export function alignRow(eff) {
   const shown = [];
   for (const [k, v] of Object.entries(eff || {})) {
@@ -193,7 +193,7 @@ export function alignRow(eff) {
     shown.push(v);
   }
   if (eff && eff.all_monitors_enabled !== false && shown.length && shown.every((v) => ALIGN_FIXED_VIEWS.includes(v))) {
-    return { disabled: true, note: "Your screens show Kinetic, Constellation or Lens, which keep their own layout" };
+    return { disabled: true, note: "Your screens show Kinetic, Constellation, Lens or Album, which keep their own layout" };
   }
   return { disabled: false, note: ALIGN_NOTE };
 }

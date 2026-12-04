@@ -10,6 +10,7 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { OPTIONS, waveAmplitude, TRAIL, HEAD, springFor } from "./options.js";
 import { createOptionStore } from "../../shared/optionstore.js";
 import { mountSongCard, cardShown, songProgress, stepFade, cardWave } from "./songcard.js";
+import { createCardClock } from "../../shared/cardclock.js";
 
 autoHideCursor();
 
@@ -622,7 +623,7 @@ function frame(now) {
 
   // The song card at the top (Song card options), timed from when this song appeared.
   // "At start" counts from when timed lyrics first show for this song (they may come late).
-  if (synced && track.id !== cardTrackId) { cardTrackId = track.id; cardSince = now; }
+  if (synced) cardSince = cardClock.at(track.id, ag.positionMs(), now);  // a new song, or this one again
   const want = cardShown(O.ribbon_card, STILL ? 0 : now - cardSince, synced, true) ? 1 : 0;
   cardAlpha = STILL || red ? want : stepFade(cardAlpha, want, cardLast ? now - cardLast : 0);
   cardLast = now;
@@ -633,7 +634,8 @@ function frame(now) {
     drawCardRibbon(rect, cardAlpha, prog, STILL || red ? 0.6 : now / 2600, u);
   }
 }
-let cardTrackId = null, cardSince = 0, cardAlpha = 0, cardLast = 0;
+const cardClock = createCardClock();
+let cardSince = 0, cardAlpha = 0, cardLast = 0;
 requestAnimationFrame(frame);
 
 window.addEventListener("keydown", (e) => {

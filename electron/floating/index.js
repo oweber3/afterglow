@@ -59,6 +59,7 @@ class FloatingWindow {
     this.follow = null; // { kind: 'drag'|'resize', timer, start, cursor, until }
     this.saveTimer = null;
     this.stopped = false;
+    this.openedOnStart = false; // "Open when Afterglow starts" done this run (openOnStart)
     this.onIpc = null;
   }
 
@@ -204,6 +205,9 @@ class FloatingWindow {
     const onMoved = () => this.scheduleSave();
     win.on('moved', onMoved);
     win.on('resized', onMoved);
+    // Closed by Windows (Alt+F4, shutting down) rather than close(): save a pending move while
+    // the window can still say where it is ('closed' comes after it is gone).
+    win.on('close', () => { if (this.win === win) { this.endFollow(); this.flushSave(); } });
     win.on('closed', () => {
       if (this.win !== win) return;
       this.endFollow();
@@ -275,6 +279,15 @@ class FloatingWindow {
     this.save({ ...s, opacity });
     this.sendState();
     this.onChange();
+  }
+
+  // "Open when Afterglow starts": at start-up, or when the first-time setup ends (start-up skips
+  // it while the setup shows). Once a run, so a window closed since stays closed.
+  openOnStart() {
+    if (this.openedOnStart || this.stopped) return;
+    if (!this.settings.open_on_start) return;
+    this.openedOnStart = true;
+    this.open();
   }
 
   setOpenOnStart(on) {
