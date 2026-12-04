@@ -17,8 +17,9 @@ const GONE = ["progress", "barHit", "times", "controls", "bShuffle", "bPlay", "p
 
 test("mounts the shared player bar and its settings panel, like the other views", () => {
   assert.match(js, /import \{ mountControlBar, isEditableOrControlTarget \} from "\.\.\/\.\.\/shared\/controlbar\.js"/);
-  assert.match(js, /const bar = mountControlBar\(ag, \{ avoidTop: \['body\[data-layout="card"\] #left'\] \}\)/,
-    "at the top of the screen the bar sits under the song card (card layout)");
+  assert.match(js, /const bar = mountControlBar\(ag, \{ avoidTop: \['body\[data-layout="card"\] #left'\], avoidTopCap: false \}\)/,
+    "at the top of the screen the bar sits under the song card (card layout), however tall the card");
+  assert.match(bar, /barTopPx\(win\.innerHeight, b, rects, gap, options\.avoidTopCap !== false\)/);
   assert.match(js, /mountQuickPanel\(ag, \{ title: "Album", groups: QUICK_SETTINGS, bar \}\)/,
     "the gear on the bar, with the bar's own options in the panel");
   assert.doesNotMatch(js, /anchor:/, "no panel anchored to a toolbar of its own");
@@ -45,12 +46,15 @@ test("every icon left in the page is used", () => {
   for (const id of symbols) assert.ok(html.includes(`#${id}"`) || js.includes(`#${id}`), id);
 });
 
-test("lyrics: a toggle button on the bar, before the settings gear, hidden in the card layout", () => {
+test("lyrics: a toggle button on the bar, before the settings gear, hidden in the card layout and with no song", () => {
   const add = js.indexOf('bar.addButton({\n  id: "lyrics"');
   assert.ok(add > 0, "added with bar.addButton");
   assert.ok(add < js.indexOf("mountQuickPanel(ag,"), "added before the gear");
   assert.match(js, /pressed: false/);
-  assert.match(js, /lyrBtn\.hidden = isCardLayout\(opts\)/);
+  const fn = js.slice(js.indexOf("function applyLyricsOpen("), js.indexOf("\n}\n", js.indexOf("function applyLyricsOpen(")));
+  assert.match(fn, /const hide = isCardLayout\(opts\) \|\| !ag\.track;/);
+  assert.match(fn, /lyrBtn\.hidden = hide;\n\s*bar\.refresh\(\);/, "the bar looks again (it may hide with only the gear left)");
+  assert.match(js, /ag\.on\("track", \(\) => \{[^}]*applyLyricsOpen\(\);/, "checked again on every song change");
   assert.match(js, /lyrBtn\.setAttribute\("aria-pressed", String\(lyricsOpen\)\)/);
   // lit like the bar's other buttons while on: a white disc, as the play button
   assert.match(bar, /\.ag-cb-btn\.ag-cb-extra\[aria-pressed="true"\]/);
@@ -100,4 +104,13 @@ test("the expanded cover closes onto where the cover is now", () => {
   assert.match(fn("applyLyricsOpen"), /relayoutOverlay\(\);/, "the lyrics opened or closed under it");
   assert.match(fn("syncBarPlace"), /relayoutOverlay\(\);/, "the bar moved between bottom and top");
   assert.match(fn("relayoutOverlay"), /if \(overlayOn\) layoutExpanded\(\);/);
+});
+
+test("a layout change places the bar again at once (not at the next pointer move)", () => {
+  const i = js.indexOf("function applyOptions(");
+  const fn = js.slice(i, js.indexOf("\n}\n", i));
+  const first = fn.indexOf("if (first) return;");
+  const refresh = fn.indexOf("bar.refresh();");
+  assert.ok(first > 0 && refresh > first, "after the new layout's attributes are set, on every later change");
+  assert.match(bar, /refresh\(\) \{\n\s*syncExtras\(\);\n\s*placeTop\(\);\n\s*measureSpace\(\);\n\s*syncVisibility\(\);/);
 });
