@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src http://127.0.0.1:* data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src http://127.0.0.1:* data:">
 <title>Afterglow</title>
 <link rel="stylesheet" href="look.css">
 <link rel="stylesheet" href="home.css">
@@ -15,6 +15,7 @@
   <span class="app-name" id="app-name">Afterglow</span>
   <span id="mock-note" class="pill" hidden></span>
   <span class="spacer"></span>
+  <span class="status-pill" id="status-pill" hidden><span class="dot" id="status-dot"></span><span id="status-text"></span></span>
   <button type="button" class="icon-btn" id="open-help" aria-label="How it works" title="How it works">
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.4"/><circle cx="8" cy="11.6" r=".4" fill="currentColor"/></svg>
   </button>
