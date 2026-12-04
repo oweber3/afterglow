@@ -1,4 +1,8 @@
 // The view picker, the singing headline and the phone menu. The page reads fine without this file.
+// Always open at the top, so the opening plays (unless the link points at a section).
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+
 (function () {
   var stage = document.getElementById("stage");
   var img = document.getElementById("stage-img");
