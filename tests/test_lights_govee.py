@@ -440,3 +440,74 @@ def test_a_busy_reply_port_is_shown_not_mistaken_for_an_offline_lamp(grig, monke
             await lights.stop()
 
     asyncio.run(run())
+
+
+def test_non_finite_numbers_in_a_status_reply_are_rejected():
+    parsed = govee.parse_message(b'{"msg":{"cmd":"devStatus","data":{"onOff":1,"brightness":Infinity}}}')
+    assert govee.parse_status(parsed[1]) is None
+    assert govee.parse_status({"onOff": 1, "brightness": 50,
+                               "color": {"r": float("-inf"), "g": float("nan"), "b": 3}}) == {
+        "on": True, "brightness": 50, "color": [0, 0, 3], "kelvin": 0}
+
+
+def test_a_scan_that_fails_unexpectedly_still_ends_the_search(grig):
+    make, fake, cfg, messages = grig
+    lights = make()
+
+    async def broken():
+        raise OSError("no network")
+
+    fake.scan = broken
+
+    async def run():
+        lights.start()
+        try:
+            lights.request({"action": "govee_scan"})
+            await until(lambda: lights.message["govee"]["error"] == "failed")
+            assert lights.message["govee"]["state"] == "idle"
+        finally:
+            await lights.stop()
+
+    asyncio.run(run())
+
+
+def test_a_lamp_marked_online_by_a_scan_syncs_with_an_early_clock(grig):
+    make, fake, cfg, _ = grig
+    lights = make()
+    lights.govee.clock = lambda: 1.0  # just after boot: well inside the 30 s check interval
+
+    async def run():
+        lights.start()
+        try:
+            lights.request({"action": "govee_scan"})
+            await until(lambda: lights.message["govee"]["devices"])
+            follow(cfg, lights, TARGET)
+            lights.set_playback(Playback("song", True, "#ff0000", ()))
+            await until(lambda: fake.sent)
+            assert fake.status_calls == 1  # the lamp's own state was read before the first colour
+        finally:
+            await lights.stop()
+
+    asyncio.run(run())
+
+
+def test_a_scan_right_after_start_keeps_a_lamp_waiting_to_be_restored(grig, tmp_path):
+    make, fake, cfg, _ = grig
+    cfg.save_govee_devices([{"id": LAMP_ID, "ip": LAMP_IP, "sku": "H6076"}])
+    snapshot = tmp_path / "govee-snapshot.json"
+    snapshot.write_text(json.dumps({LAMP_ID: ORIGINAL}))
+    fake.online = False  # unplugged, not followed, and not found by the scan
+    lights = make()
+
+    async def run():
+        lights.request({"action": "govee_scan"})  # queued before the loop's first step
+        lights.start()
+        try:
+            await until(lambda: lights.message["govee"]["error"] == "not_found")
+            assert [d["id"] for d in lights.message["govee"]["devices"]] == [TARGET]
+            assert cfg.data["govee"]["devices"][0]["id"] == LAMP_ID
+        finally:
+            await lights.stop()
+        assert json.loads(snapshot.read_text()) == {LAMP_ID: ORIGINAL}
+
+    asyncio.run(run())
