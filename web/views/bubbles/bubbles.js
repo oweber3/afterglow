@@ -9,7 +9,7 @@ import { createBackground } from "./background.js";
 import { createArtGate } from "./artgate.js";
 import * as P from "./placecard.js";
 import { planMoments, momentLabels } from "./mapwords.js";
-import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES } from "./options.js";
+import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOptions, visibleCount, bounceScale, inkFor } from "./options.js";
 import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -18,7 +18,8 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 autoHideCursor();
 
 const portrait = () => innerHeight > innerWidth;
-const maxVisible = () => (portrait() ? 7 : 4);   // bubbles on screen, newest included
+let opts = null;   // look options (options.js), read when the settings change
+const maxVisible = () => visibleCount(opts ? opts.history : "normal", portrait());   // bubbles on screen, newest included
 const DOTS_LEAD_MS = 3000;      // intro dots only if the first line is further away than this
 const RANK_OPACITY = [1, 0.72, 0.46, 0.22];
 
@@ -172,13 +173,18 @@ function showAvatar(t) {
 function updateHeader() {
   const t = ag.track;
   const mode = headerOpt.get();
-  const id = t ? t.id + "|" + (t.art_url || "") + "|" + t.title + "|" + t.artist : null;
+  const id = t ? t.id + "|" + (t.art_url || "") + "|" + t.title + "|" + t.artist + "|" + (t.album || "") : null;
   if (id !== shownTrackId) {
     shownTrackId = id;
     if (t) {
+      const was = $("title").textContent;
       $("title").textContent = t.title || "";
       $("artist").textContent = t.artist || "";
+      $("album").textContent = t.album || "";
+      // a new song: its name fades in (no movement, so reduced motion keeps it)
+      if (was && was !== $("title").textContent && !STILL) $("who").animate([{ opacity: 0 }, { opacity: 1 }], { duration: reduced() ? 120 : 320, easing: "ease-out" });
       showAvatar(t);
+      applyTheme();
       $("cSong").textContent = [t.title, t.artist].filter(Boolean).join(" · ");
       const ac = accentColor();
       $("head").style.setProperty("--tc", /^#[0-9a-f]{6}$/i.test(ac || "") ? ac : "#ffffff");
@@ -257,7 +263,7 @@ function computeWanted(pos) {
   }
   if (ly.status === "instrumental") return { wanted: [], caption: "Instrumental", synced: false };
   if (ly.status === "not_found") return { wanted: [], caption: "No lyrics found", synced: false };
-  if (ly.status === "plain") return { wanted: [], caption: "These lyrics arenâ€™t timed", synced: false };
+  if (ly.status === "plain") return { wanted: [], caption: "These lyrics aren’t timed", synced: false };
   const lines = ag.syncedLines;
   if (!hasLyricText(lines)) return { wanted: [], caption: "No lyrics found", synced: false };
 
@@ -265,7 +271,9 @@ function computeWanted(pos) {
   const cl = currentLine(lines, pos);
   const wanted = [];
   let dotsSide = null;
-  if (cl.index < 0) {   // intro: dots from the start of the song when the first line is far off
+  const typing = !opts || opts.typing;
+  if (!typing) { /* "Typing dots" off: no dots in the intro or in gaps */ }
+  else if (cl.index < 0) {   // intro: dots from the start of the song when the first line is far off
     const first = m.real[0];
     if (first !== undefined && pos >= 0 && lines[first].start_ms > DOTS_LEAD_MS) dotsSide = m.side.get(first);
   } else if (cl.gap && pos < cl.line.end_ms) {
@@ -286,7 +294,7 @@ function computeWanted(pos) {
 // Times at which the thread changes (a line or dots arrive), cached per lines array.
 let stepsFor = null, stepsKey = "", steps = [];
 function stepsOfLines(lines) {
-  const key = String(maxVisible());
+  const key = maxVisible() + "|" + (!opts || opts.typing);
   if (stepsFor === lines && stepsKey === key) return steps;
   stepsFor = lines; stepsKey = key;
   const sig = (p) => computeWanted(p).wanted.map((w) => w.key).join();
@@ -332,7 +340,7 @@ function tint(hex, k) {
 }
 
 function ringColorFor(side) {
-  return side ? "#d6ebff" : tint(accentColor(), 0.75);
+  return side ? meRing : tint(accentColor(), 0.75);
 }
 function setRingColor(it) {
   if (it.kind !== "line") return;
@@ -557,7 +565,7 @@ function hide(it) {
 // Bubble: per-word jelly bump (active bubble only) and the "delivered" settle.
 function drawBubble(it, pos, active, rd) {
   let B = 0, T = 0;
-  if (active) [B, T] = bubbleBump(it, pos);
+  if (active) { [B, T] = bubbleBump(it, pos); B *= bounceK; T *= bounceK; }
   const E = rd ? 0 : M.emphasisOf(pos, it.start, it.sungEnd);
   const sc = (1 + BUMP_SCALE * B) * (1 + 0.018 * E);
   const sx = sc * (1 + BUMP_SQUASH * B), sy = sc * (1 - BUMP_SQUASH * B);
@@ -575,7 +583,7 @@ function drawBubble(it, pos, active, rd) {
 // d (vmin) is how far out it has gone: scale per axis keeps the gap equal on every side.
 function drawRings(it, pos, rd) {
   const wt = it.wt;
-  if (rd || !wt.length || pos < it.start || pos > wt[wt.length - 1].start_ms + M.RING_MS + M.ECHO_MS) {
+  if (rd || (opts && !opts.ripples) || !wt.length || pos < it.start || pos > wt[wt.length - 1].start_ms + M.RING_MS + M.ECHO_MS) {
     for (const r of it.rings) if (r.last !== "off") { r.el.style.opacity = "0"; r.last = "off"; }
     return;
   }
@@ -614,8 +622,8 @@ function wordState(it, i, pos) {
   const o = DIM_OP + (1 - DIM_OP) * a.op;
   return {
     op: o - (1 - SUNG_OP) * settle * (o > 0.99 ? 1 : 0),
-    sc: a.sc + emph,
-    hop: a.y * it.em,
+    sc: 1 + (a.sc - 1 + emph) * bounceK,
+    hop: a.y * it.em * bounceK,
     bl: a.blur * it.em,
   };
 }
@@ -867,6 +875,51 @@ function makeRoute(pc) {
   pc.dot = dot;
   pc.route = sp.route;
 }
+
+// ---- look options (options.js): song card, bubble colour, shape, tails, earlier lines, chat
+// width, bounce, ripples, typing dots. URL parameters override the settings (for testing).
+// bubbles.css reads the data-* attributes on <html>; the bubble colour is set here because
+// it may follow the album.
+const root = document.documentElement;
+let bounceK = 1, meRing = "#d6ebff", themeKey = "";
+function applyTheme() {
+  const theme = opts ? opts.theme : "classic";
+  const ac = accentFor(ag.track, ag.settings);
+  const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : null);
+  const accent = hex(ac.color) || "#0a84ff";
+  const pal = (Array.isArray(ac.palette) ? ac.palette : []).map(hex).filter(Boolean);
+  let bg = "", tail = "", ink = "", ring = "#d6ebff";
+  if (theme === "album") { bg = tail = accent; ink = inkFor(accent); ring = tint(accent, 0.7); }
+  else if (theme === "gradient") {
+    const a = pal[0] || accent, b = pal[1] || pal[0] || accent;
+    bg = `linear-gradient(160deg, ${a}, ${b})`; tail = b; ink = inkFor([a, b]); ring = tint(a, 0.7);
+  } else if (theme === "green") { bg = tail = "#2fae55"; ink = "#ffffff"; ring = "#d4f5dd"; }
+  else if (theme === "mono") { bg = tail = "#4a4a4f"; ink = "#ffffff"; ring = "#e5e5ea"; }
+  root.dataset.theme = theme;
+  const key = [bg, ink, ring].join("|");
+  if (key === themeKey) return;
+  themeKey = key;
+  for (const [k, v] of [["--me-bg", bg], ["--me-tail", tail], ["--me-ink", ink]]) {
+    if (v) root.style.setProperty(k, v); else root.style.removeProperty(k);
+  }
+  meRing = ring;
+  for (const it of items.values()) setRingColor(it);
+}
+function applyOptions() {
+  const prev = opts;
+  opts = readOptions(ag.settings, qs);
+  root.dataset.card = opts.card;
+  root.dataset.cardAlbum = opts.album ? "1" : "0";
+  root.dataset.shape = opts.shape;
+  root.dataset.tail = opts.tail;
+  root.dataset.column = opts.column;
+  bounceK = bounceScale(opts.bounce);
+  applyTheme();
+  // the chat's width and the bubbles' corners change their sizes: measure again
+  if (prev && (prev.column !== opts.column || prev.shape !== opts.shape || prev.tail !== opts.tail)) measureAll();
+}
+applyOptions();
+ag.on("settings", applyOptions);
 
 // ---- main loop ----------------------------------------------------------------
 let capShown = "";

@@ -1,0 +1,80 @@
+/* The song card: album_layout = "card" (see card.js). The cover column (#left) folds into a
+   compact card at the top; the lyrics (always shown in this layout) fill the rest. Only
+   opacity and transform animate; no backdrop blur (the glow under it moves every frame). */
+
+body[data-layout="card"] {
+  --cover: 17vmin;
+  --cover-r: 2vmin;
+  --card-w: min(100%, 124vmin);
+}
+body[data-layout="card"][data-cover="small"] { --cover: 13vmin; }
+body[data-layout="card"][data-cover="large"] { --cover: 22vmin; }
+body[data-layout="card"][data-corners="square"] { --cover-r: .5vmin; }
+body[data-layout="card"][data-corners="round"] { --cover-r: 4vmin; }
+body[data-layout="card"][data-corners="circle"] { --cover-r: 50%; }
+/* the glow stays a halo around the small cover rather than a wash over the lyrics */
+body[data-layout="card"] #glows { --glow-size-card: calc(var(--glow-size) * .8); }
+body[data-layout="card"] .glow {
+  width: calc(var(--cover) * var(--glow-size-card)); height: calc(var(--cover) * var(--glow-size-card));
+  margin: calc(var(--cover) * var(--glow-size-card) / -2) 0 0 calc(var(--cover) * var(--glow-size-card) / -2);
+}
+
+body[data-layout="card"] #main {
+  flex-direction: column; justify-content: flex-start; align-items: center; gap: 2.4vmin;
+  padding: 4vmin 4vmin 11vmin;
+}
+
+/* the card (the progress bar and buttons are styled here only while they sit in it: they
+   move into the expanded cover while it is open, and look as they always did there) */
+body[data-layout="card"] #left { --btn: 4.6vmin; --btn-big: 6.4vmin; }
+body[data-layout="card"] #left {
+  flex-direction: row; align-items: center; gap: 3vmin;
+  width: var(--card-w); padding: 2.2vmin 2.8vmin 2.2vmin 2.2vmin; border-radius: 3.2vmin;
+}
+body[data-layout="card"][data-card="glass"] #left {
+  background: var(--ag-glass, rgba(255, 255, 255, .06));
+  box-shadow: inset 0 0 0 .15vmin var(--ag-line, rgba(255, 255, 255, .1)), 0 1.6vmin 5vmin var(--ag-black-35, rgba(0, 0, 0, .35));
+}
+body[data-layout="card"][data-card="tint"] #left {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--c1) 30%, rgba(0, 0, 0, .55)), color-mix(in srgb, var(--c2) 22%, rgba(0, 0, 0, .6)));
+  box-shadow: inset 0 0 0 .15vmin color-mix(in srgb, var(--c1) 38%, transparent), 0 1.6vmin 5vmin var(--ag-black-35, rgba(0, 0, 0, .35));
+}
+body[data-layout="card"][data-card="clear"] #left { padding-left: 0; padding-right: 0; }
+body[data-layout="card"] #coverWrap { flex: none; }
+body[data-layout="card"] #cover { box-shadow: 0 1vmin 3vmin #0008, 0 0 4vmin color-mix(in srgb, var(--c1) 30%, transparent); }
+body[data-layout="card"] #pause { gap: 1.2vmin; }
+body[data-layout="card"] #pause i { width: 1.5vmin; height: 5vmin; border-radius: .5vmin; }
+body[data-layout="card"] #motionBadge { width: 2.8vmin; height: 2.8vmin; right: .8vmin; bottom: .8vmin; }
+
+body[data-layout="card"] #info { flex: 1 1 0; min-width: 0; margin-top: 0; }
+body[data-layout="card"] #title, body[data-layout="card"] #artist, body[data-layout="card"] #album { text-align: left; }
+/* one line each, with an ellipsis */
+body[data-layout="card"] #title { font-size: 3.6vmin; display: block; white-space: nowrap; text-overflow: ellipsis; }
+body[data-layout="card"] #artist { font-size: 2.5vmin; margin-top: .3vmin; }
+body[data-layout="card"] #album { font-size: 2vmin; }
+body[data-layout="card"] #left #progress { margin-top: 1.4vmin; }
+body[data-layout="card"] #left #times { font-size: 1.7vmin; margin-top: .5vmin; }
+body[data-layout="card"] #left #controls { justify-content: flex-start; gap: 1.2vmin; margin-top: 1.2vmin; }
+body[data-layout="card"] #left #bPrev, body[data-layout="card"] #left #bNext { margin: 0 .4vmin; }
+/* the lyrics are always on in this layout: no pill (kept in the flow at no height, so the
+   progress bar and buttons can still move into the expanded view and back, album.js) */
+body[data-layout="card"] #pillRow { visibility: hidden; height: 0; margin: 0; overflow: hidden; }
+
+/* the lyrics under the card */
+body[data-layout="card"].lyr-open #lyr { width: var(--card-w); height: auto; flex: 1 1 0; min-height: 0; max-width: none; }
+/* the lyrics have the room here: a little larger than beside the big cover */
+body[data-layout="card"] #lyrScroll { text-align: center; padding: 0 2vmin; font-size: calc(3.6vmin * var(--lyr-k)); }
+body[data-layout="card"][data-align="left"] #lyrScroll { text-align: left; }
+
+@media (orientation: portrait) {
+  body[data-layout="card"] { --cover: 21vmin; --card-w: 100%; }
+  body[data-layout="card"] #left { --btn: 6.4vmin; --btn-big: 8.6vmin; }
+  body[data-layout="card"][data-cover="small"] { --cover: 16vmin; }
+  body[data-layout="card"][data-cover="large"] { --cover: 27vmin; }
+  body[data-layout="card"] #main { padding: 4vmin 4vmin 13vmin; gap: 3vmin; }
+  body[data-layout="card"].lyr-open #main { padding-top: 4vmin; }
+  body[data-layout="card"] #title { font-size: 4.6vmin; }
+  body[data-layout="card"] #artist { font-size: 3.2vmin; }
+  body[data-layout="card"] #album { font-size: 2.6vmin; }
+  body[data-layout="card"] #left #times { font-size: 2.2vmin; }
+}

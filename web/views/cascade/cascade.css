@@ -1,4 +1,6 @@
 @import url("../../shared/fonts.css");   /* the bundled lyric fonts (lyrics_font) */
+@import url("../../shared/tokens.css");  /* shared UI tokens (song card) */
+@import url("card.css");
 :root {
   --accent: #ffffff;
   --accent-light: #ffffff;
@@ -283,7 +285,7 @@ html, body {
 }
 
 /* Static stair-step card when timed lyrics are unavailable (gradient title + dim artist). */
-#card {
+#title-card {
   position: fixed;
   inset: 0;
   opacity: 0;
@@ -291,7 +293,7 @@ html, body {
   will-change: opacity;
 }
 
-#card.on {
+#title-card.on {
   opacity: 1;
 }
 
@@ -387,3 +389,14 @@ html, body {
 
 /* A chosen backdrop (album art or colours, web/shared/backdrop.js) shows through the stage. */
 html.ag-bd #stage { background: transparent; }
+
+/* ---- look options (options.js; classes set on <html> by cascade.js) ---- */
+/* letter case: the measuring probe uses the same variable, so rows are laid out for it */
+.row, .card-row { text-transform: var(--cascade-case, none); }
+
+/* underline: simple line = the trace alone; off = no underline at all */
+.u-line .u-head, .u-line .u-shimmer, .u-line .u-ripple { display: none; }
+.u-off .u-wrap { display: none; }
+
+/* word highlight: colour = the gradient word without its glow; none = the plain lyric colour */
+.hl-color .tok-glow, .hl-none .tok-glow, .hl-none .tok-lit { display: none; }

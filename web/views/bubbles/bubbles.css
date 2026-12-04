@@ -1,4 +1,5 @@
 @import url("../../shared/fonts.css");   /* the clock's font styles (bubbles_clock_font) */
+@import url("../../shared/tokens.css");  /* shared UI tokens (the compact song card's glass) */
 :root {
   --u: 1vmin;
   --clock: calc(var(--u) * 13);
@@ -8,6 +9,7 @@
   --bw: 80%;
   --k: 1;
   --ts: 1;   /* lyrics_text_scale, set by bubbles.js */
+  --br-k: 3.6;   /* bubble corner radius, in vmin (bubbles_shape) */
   --head-h: calc(var(--u) * 21);   /* same for every header option, so the thread never moves */
   --anchor: 72%;   /* bottom edge of the newest bubble, from the top of the screen */
   color-scheme: dark;
@@ -93,6 +95,41 @@ html, body {
 .who { min-width: 0; max-width: 70vw; }
 .title { font-size: calc(var(--u) * 3.4); font-weight: var(--sf-title-w, 650); letter-spacing: var(--sf-track, normal); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .artist { font-size: calc(var(--u) * 2.5); color: #8e8e93; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.album { display: none; font-size: calc(var(--u) * 2.1); color: #6e6e73; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html[data-card-album="1"] .album:not(:empty) { display: block; }
+
+/* ---- song card styles (bubbles_card_style); "row" is the look above ---- */
+/* Contact: the cover above, the name under it with a chevron, as at the top of a chat */
+html[data-card="stack"] .hsong { flex-direction: column; justify-content: flex-start; gap: calc(var(--u) * 1); padding-top: calc(var(--u) * 2); }
+html[data-card="stack"] .avatar { width: calc(var(--u) * 8.4); height: calc(var(--u) * 8.4);
+  box-shadow: 0 0 0 calc(var(--u) * .25) rgba(255,255,255,.08), 0 calc(var(--u) * .6) calc(var(--u) * 2.4) rgba(0,0,0,.5); }
+html[data-card="stack"] .who { text-align: center; max-width: 80vw; }
+html[data-card="stack"] .title { font-size: calc(var(--u) * 2.5); font-weight: var(--sf-title-w, 600); }
+html[data-card="stack"] .title::after { content: " \203A"; color: #8e8e93; font-weight: 400; }
+html[data-card="stack"] .artist { font-size: calc(var(--u) * 2); }
+html[data-card="stack"] .album { font-size: calc(var(--u) * 1.8); }
+/* Compact: a small glass capsule, cover and name on one line */
+html[data-card="compact"] .hsong { align-items: flex-start; padding-top: calc(var(--u) * 2.6); }
+html[data-card="compact"] .avatar { width: calc(var(--u) * 5.2); height: calc(var(--u) * 5.2); }
+html[data-card="compact"] .who { max-width: 60vw; }
+html[data-card="compact"] .title { font-size: calc(var(--u) * 2.4); }
+html[data-card="compact"] .artist { font-size: calc(var(--u) * 1.9); }
+html[data-card="compact"] .album { font-size: calc(var(--u) * 1.7); }
+html[data-card="compact"] .hsong > .cardpill {
+  display: flex; align-items: center; gap: calc(var(--u) * 1.4);
+  padding: calc(var(--u) * .8) calc(var(--u) * 2.6) calc(var(--u) * .8) calc(var(--u) * .8);
+  border-radius: var(--ag-radius-pill, 999px);
+  background: var(--ag-glass, rgba(255,255,255,.06)); box-shadow: var(--ag-card-ring, inset 0 0 0 1px rgba(255,255,255,.1));
+}
+.hsong > .cardpill { display: contents; }
+
+/* chat width (bubbles_column) */
+html[data-column="narrow"] { --col: 34vw; }
+html[data-column="wide"] { --col: 60vw; --bw: 76%; }
+@media (orientation: portrait) {
+  html[data-column="narrow"] { --col: 70vw; --bw: 84%; }
+  html[data-column="wide"] { --col: 94vw; --bw: 76%; }
+}
 
 /* chat area */
 .chat {
@@ -114,23 +151,44 @@ html, body {
 .bubble {
   max-width: var(--bw);
   padding: calc(var(--u) * 1.7 * var(--k) * var(--ts)) calc(var(--u) * 2.6 * var(--k) * var(--ts));
-  border-radius: calc(var(--u) * 3.6 * var(--k) * var(--ts));
+  border-radius: calc(var(--u) * var(--br-k) * var(--k) * var(--ts));
   font-size: calc(var(--u) * 4.4 * var(--k) * var(--ts)); line-height: 1.22; font-weight: var(--lyrics-wr, 500);
   font-family: var(--lyrics-font, inherit);   /* lyrics_font (bubbles.js); "view" keeps the page font */
   overflow-wrap: anywhere; text-wrap: pretty;
   position: relative; isolation: isolate;
 }
 .s0 .bubble { background: var(--gray); border-bottom-left-radius: calc(var(--u) * 0.8); }
-.s1 .bubble { background: var(--blue); border-bottom-right-radius: calc(var(--u) * 0.8); }
+.s1 .bubble { background: var(--me-bg, var(--blue)); color: var(--me-ink, #fff); border-bottom-right-radius: calc(var(--u) * 0.8); }
 .bg-art .s0 .bubble, .bg-color .s0 .bubble { background: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
 /* lyrics_align: "left" puts every bubble on the left (tail at the bottom left); "center" centres
    the bubbles and their text, without a tail. "view" alternates sides, as in a chat. */
 html[data-lyrics-align="left"] .item.s1 { align-items: flex-start; transform-origin: left bottom; }
 html[data-lyrics-align="left"] .s1 .bubble {
-  border-bottom-right-radius: calc(var(--u) * 3.6 * var(--k) * var(--ts)); border-bottom-left-radius: calc(var(--u) * 0.8);
+  border-bottom-right-radius: calc(var(--u) * var(--br-k) * var(--k) * var(--ts)); border-bottom-left-radius: calc(var(--u) * 0.8);
 }
 html[data-lyrics-align="center"] .item { align-items: center; transform-origin: center bottom; }
-html[data-lyrics-align="center"] .bubble { text-align: center; border-radius: calc(var(--u) * 3.6 * var(--k) * var(--ts)); }
+html[data-lyrics-align="center"] .bubble { text-align: center; border-radius: calc(var(--u) * var(--br-k) * var(--k) * var(--ts)); }
+/* bubble shape (bubbles_shape) and tails (bubbles_tail); "round" and "corner" are the look above */
+html[data-shape="pill"] { --br-k: 7; }
+html[data-shape="square"] { --br-k: 1.4; }
+html[data-tail="none"] .bubble { border-radius: calc(var(--u) * var(--br-k) * var(--k) * var(--ts)) !important; }
+/* curl: a real tail curling out of the flattened corner, in the bubble's own colour */
+html[data-tail="curl"] .bubble:not(.dots)::before {
+  content: ""; position: absolute; bottom: 0; z-index: -2; pointer-events: none;
+  width: calc(var(--u) * 2.8 * var(--k) * var(--ts)); height: calc(var(--u) * 2.9 * var(--k) * var(--ts));
+  background: var(--tail, #2c2c2e);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 26' preserveAspectRatio='none'%3E%3Cpath d='M0 0H10C10 11 15 20 24 25C15 26.6 6 24.6 0 19Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 26' preserveAspectRatio='none'%3E%3Cpath d='M0 0H10C10 11 15 20 24 25C15 26.6 6 24.6 0 19Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+}
+html[data-tail="curl"] .s1 .bubble { --tail: var(--me-tail, var(--blue)); }
+html[data-tail="curl"] .s0 .bubble { --tail: var(--gray); }
+html[data-tail="curl"] .bg-art .s0 .bubble, html[data-tail="curl"] .bg-color .s0 .bubble { --tail: #3a3a3e; }
+html[data-tail="curl"] .s1 .bubble::before { right: calc(var(--u) * -1.6 * var(--k) * var(--ts)); }
+html[data-tail="curl"] .s0 .bubble::before, html[data-tail="curl"][data-lyrics-align="left"] .s1 .bubble::before {
+  right: auto; left: calc(var(--u) * -1.6 * var(--k) * var(--ts)); transform: scaleX(-1);
+}
+html[data-tail="curl"][data-lyrics-align="center"] .bubble::before { display: none; }
+
 /* sung-emphasis highlight (behind the text) and ripple rings: driven by bubbles.js */
 .bubble .hl, .bubble .ring {
   position: absolute; pointer-events: none; border-radius: inherit; opacity: 0;
