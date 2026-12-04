@@ -110,7 +110,8 @@ test('build.sh: executable, uses the shared spec and the Mac pins, checks the fr
   assert.match(sh, /afterglow-backend\.spec/);
   assert.match(sh, /--macos-script-host/);
   assert.match(sh, /make-icon\.js" --icns/);
-  assert.match(sh, /electron-builder --mac dmg/);
+  assert.match(sh, /builder_args=\(--mac dmg /);
+  assert.match(sh, /electron-builder "\$\{builder_args\[@\]\}"/);
   assert.match(sh, /codesign --verify/);
   const ignore = read('.gitignore');
   for (const p of ['packaging/out/', 'packaging/.venv-build/', 'electron/build/icon.icns']) assert.ok(ignore.includes(p), p);
