@@ -438,7 +438,8 @@ class Engine:
         if meta_changed:
             await self._broadcast(P.track_msg(self.track), None)
 
-        upd = self.clock.update(snap.position_ms, snap.updated_at_ms, snap.playing, now)
+        upd = self.clock.update(snap.position_ms, snap.updated_at_ms, snap.playing, now,
+                                slack_ms=snap.position_slack_ms)
         if upd.new_sample:
             await self._broadcast(P.debug_msg(
                 source_app=snap.source_app,
@@ -497,7 +498,8 @@ class Engine:
         self._cancel_art()
         self._track_started_ms = now
         self.clock.duration_ms = duration
-        self.clock.reset(snap.position_ms, snap.updated_at_ms, snap.playing, now)
+        self.clock.reset(snap.position_ms, snap.updated_at_ms, snap.playing, now,
+                         slack_ms=snap.position_slack_ms)
         self._cancel_lyrics()
         self._cancel_motion()
         self.lyrics = P.Lyrics(track_id=tid, status="loading")

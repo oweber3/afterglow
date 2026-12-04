@@ -85,6 +85,13 @@ JUMP_MS = 200
 STEP_MS = 400
 # Reports from exact (non-whole-second) players count as +-this, for jitter.
 EXACT_SLACK_MS = 50
+# A reader that can say how uncertain a report's time is (the Mac reader:
+# AppleScript has no timestamp, so a report's time is somewhere inside the
+# script's run) passes slack_ms; the report then counts as +-max(slack_ms,
+# EXACT_SLACK_MS). A playing report less sure than UNTRUSTED_SLACK_MS (a
+# reply that took about 1/3 s or more) is not used to move the clock at all:
+# Music was busy, and its position could be from any moment of the wait.
+UNTRUSTED_SLACK_MS = 150
 # A shift shown by two agreeing reports (not a lone far-off one) is slewed
 # unless it is at least this big.
 PAIR_STEP_MS = 1000
@@ -215,6 +222,8 @@ class PositionClock:
         self._late_watch: int | None = None  # time of a "0 s" start report, until the position moves
         self._scrub: tuple[int, int] | None = None  # last (pos, at) of a scrub's burst, while in one
         self._burst_run = 0  # playing reports in a row under BURST_GAP_MS apart
+        self._slack = EXACT_SLACK_MS  # timing slack of the report being handled (exact players)
+        self.untrusted_reports = 0  # playing reports skipped as too unsure (UNTRUSTED_SLACK_MS)
 
     # -- model -------------------------------------------------------------
     def quantum(self, pos_ms: int) -> int:
@@ -309,7 +318,7 @@ class PositionClock:
         prev = self._prev_at
         if q == 0:
             # An exact player: allow for its timestamp jitter.
-            fresh = (fresh[0] - EXACT_SLACK_MS, fresh[1] + EXACT_SLACK_MS)
+            fresh = (fresh[0] - self._slack, fresh[1] + self._slack)
             return fresh, fresh
         if prev is None or at_ms <= prev:
             return fresh, fresh
@@ -368,8 +377,9 @@ class PositionClock:
         return True
 
     # -- inputs ------------------------------------------------------------
-    def reset(self, pos_ms: int, at_ms: int, playing: bool, now_ms: int) -> None:
-        """New track: start over from this report."""
+    def reset(self, pos_ms: int, at_ms: int, playing: bool, now_ms: int, slack_ms: int | None = None) -> None:
+        """New track: start over from this report. `slack_ms`: see UNTRUSTED_SLACK_MS."""
+        self._slack = max(EXACT_SLACK_MS, slack_ms or 0)
         # The old track's latest report, still playing and fresh: the title
         # switched a moment before the position did. (A repeat of an old,
         # paused or long-gone sample is the same track seen again.)
@@ -423,7 +433,7 @@ class PositionClock:
             # At "0 s" the track started right at this report.
             prior = lo + START_LEAD_MS if (q and pos_ms == 0) else None
             if not q:
-                lo, hi = lo - EXACT_SLACK_MS, hi + EXACT_SLACK_MS
+                lo, hi = lo - self._slack, hi + self._slack
             elif pos_ms and self.stale_reports:
                 # Joined mid-track: a timer report, so about one report
                 # (900-1150 ms, nearly always ~1025) stale.
@@ -437,9 +447,13 @@ class PositionClock:
         else:
             self._paused_pos = pos_ms + q / 2
 
-    def update(self, pos_ms: int, at_ms: int, playing: bool, now_ms: int) -> ClockUpdate:
+    def update(self, pos_ms: int, at_ms: int, playing: bool, now_ms: int,
+               slack_ms: int | None = None) -> ClockUpdate:
+        """Fold in one report. `slack_ms`: how unsure the report's time is
+        (see UNTRUSTED_SLACK_MS); None for readers with a real timestamp."""
         sample = (pos_ms, at_ms)
         new_sample = sample != self._last_sample
+        self._slack = max(EXACT_SLACK_MS, slack_ms or 0)
         if self._need_start:
             if not new_sample:
                 return ClockUpdate(False, "", False, 0, 0, 0, self.rate())
@@ -447,7 +461,7 @@ class PositionClock:
             before = self._raw_position(now_ms)
             old_timeline = self._old_timeline
             self._last_sample = None
-            self.reset(pos_ms, at_ms, playing, now_ms)
+            self.reset(pos_ms, at_ms, playing, now_ms, slack_ms)
             self._old_timeline = old_timeline
             after = self._raw_position(now_ms)
             if self.playing and 0 < before - after < STEP_MS:
@@ -458,6 +472,17 @@ class PositionClock:
             reason = "seek" if abs(after - before) > self.seek_report_ms else "adjust"
             self.last_reason = reason
             return ClockUpdate(True, reason, True, int(after), int(round(before)), 0, self.rate())
+        if (new_sample and slack_ms is not None and slack_ms > UNTRUSTED_SLACK_MS
+                and playing and self.playing and self._scrub is None):
+            # Still playing, but too unsure when this position was read to
+            # move the clock (a late reply would look like a jump ahead).
+            # Keep the line; the next prompt reply corrects it if needed.
+            self.untrusted_reports += 1
+            steered = self._steer(now_ms)
+            if steered:
+                self.last_reason = "adjust"
+            here = int(round(self._raw_position(now_ms)))
+            return ClockUpdate(steered, "adjust" if steered else "", False, here, here, 0, self.rate())
         self._last_sample = sample
         if new_sample and self._from_old_timeline(pos_ms, at_ms, now_ms):
             # Just after a skip: the previous track's position under the new

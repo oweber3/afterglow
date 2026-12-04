@@ -16,11 +16,17 @@ Windows reader's "any player" fallback has no public macOS equivalent).
   47 ms. Shuffle and repeat (two more events) are read every MODES_INTERVAL_MS
   and right after a shuffle/repeat control.
 - `player position` is an exact (millisecond) position with no timestamp. It
-  is the read's first event, so it is stamped POSITION_LAG_MS after the script
-  started (about half of one event). The clock takes exact players at face
-  value (+-50 ms), and this source id does not contain "applemusic", so it is
-  not read as Apple Music for Windows' one-report-stale timer
-  (afterglow/clock.py STALE_PLAYERS).
+  is the read's first event. A prompt read (about READ_MS) is stamped
+  POSITION_LAG_MS after the script started (about half of one event). A slow
+  read means Music was busy, and the position may have been read at any
+  moment of the wait: it is stamped at the middle of the wait, and
+  MediaSnapshot.position_slack_ms says how unsure that is (half the wait).
+  The clock widens the report by that much, and does not use a playing
+  report that is too unsure at all (afterglow/clock.py UNTRUSTED_SLACK_MS):
+  stamped at the start, a reply that took a second made the lyrics jump
+  ahead and then hold still (tools/mac_clock_sim.py). This source id does not
+  contain "applemusic", so it is not read as Apple Music for Windows'
+  one-report-stale timer (afterglow/clock.py STALE_PLAYERS).
 """
 
 from __future__ import annotations
@@ -70,6 +76,8 @@ end tell
 """
 MODES_INTERVAL_MS = 2000
 POSITION_LAG_MS = 8
+# A prompt READ_SCRIPT run: three events, one per screen frame (measured ~47 ms).
+READ_MS = 50
 
 # Album art of the current track, if it is still the track `pid`.
 ART_SCRIPT = f"""
@@ -124,7 +132,7 @@ def apple_music_installed() -> bool | None:
 
 
 def snapshot_from(values: list[Any], stamp_ms: int, shuffle: bool | None = None,
-                  repeat: str | None = None) -> MediaSnapshot | None:
+                  repeat: str | None = None, slack_ms: int | None = None) -> MediaSnapshot | None:
     """The read script's result as a MediaSnapshot (None: nothing loaded).
     `shuffle` / `repeat` are MODES_SCRIPT's values (None = not known)."""
     if not values or len(values) < 7:
@@ -150,7 +158,16 @@ def snapshot_from(values: list[Any], stamp_ms: int, shuffle: bool | None = None,
         controls=controls,
         shuffle=None if shuffle is None else bool(shuffle),
         repeat=REPEAT_NAMES.get(repeat) if repeat is not None else None,
+        position_slack_ms=slack_ms,
     )
+
+
+def position_stamp(t0: float, ms: float) -> tuple[int, int]:
+    """(stamp, slack) for a read that started at t0 and took ms: when
+    `player position` was most likely read, and how unsure that is (+- ms)."""
+    wait = max(0.0, ms - READ_MS)
+    lag = min(POSITION_LAG_MS, ms)
+    return int(t0 + lag + wait / 2), int(wait / 2 + 0.5)
 
 
 def _now_ms() -> float:
@@ -210,11 +227,11 @@ class MediaReader:
             self._failed(e, "read")
             return None
         self.permission_denied = False
-        stamp = int(t0 + min(POSITION_LAG_MS, ms))
+        stamp, slack = position_stamp(t0, ms)
         if not isinstance(values, list) or not values:
             return None
         await self._read_modes()
-        return snapshot_from(values, stamp, *self._modes)
+        return snapshot_from(values, stamp, *self._modes, slack_ms=slack)
 
     async def control(self, action: str, position_ms: int | None = None) -> bool:
         if action not in CONTROL_ACTIONS or (action == "seek" and position_ms is None):

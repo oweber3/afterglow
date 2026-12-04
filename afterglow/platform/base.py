@@ -44,6 +44,9 @@ class MediaSnapshot:
     controls: dict[str, bool] = field(default_factory=no_controls)
     shuffle: bool | None = None
     repeat: str | None = None  # "none" | "track" | "list"
+    # How unsure updated_at_ms is, +- ms (None: a real timestamp from the
+    # player). The Mac reader sets it: AppleScript gives no time of its own.
+    position_slack_ms: int | None = None
 
 
 @runtime_checkable
