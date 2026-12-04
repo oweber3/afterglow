@@ -63,12 +63,31 @@ test("settingsPatch: only allowed values become a set_settings partial", () => {
 });
 
 test("panelPlacement: above the anchor, inside the viewport", () => {
-  const vp = { width: 1080, height: 1920 };
-  const p = panelPlacement({ left: 500, top: 1800, width: 40, height: 40 }, 400, vp, 10, 12);
-  assert.deepEqual(p, { left: 320, bottom: 130, maxHeight: 1778 });
-  assert.equal(panelPlacement({ left: 1050, top: 1800, width: 30, height: 30 }, 400, vp).left, 668);
-  assert.equal(panelPlacement({ left: 0, top: 1800, width: 30, height: 30 }, 400, vp).left, 12);
-  assert.equal(panelPlacement({ left: 0, top: 50, width: 30, height: 30 }, 400, vp).maxHeight, 120);
+  const viewport = { width: 1080, height: 1920 };
+  const panel = { width: 400, height: 300 };
+  const a = (left, top, w = 40) => ({ left, top, right: left + w, bottom: top + 40 });
+  assert.deepEqual(panelPlacement({ anchor: a(500, 1800), panel, viewport, gap: 10 }), { left: 320, bottom: 130, maxHeight: 1778 });
+  assert.equal(panelPlacement({ anchor: a(1050, 1800, 30), panel, viewport }).left, 668);
+  assert.equal(panelPlacement({ anchor: a(0, 1800, 30), panel, viewport }).left, 12);
+  // too tall for the space above: stays above the anchor and scrolls inside
+  assert.equal(panelPlacement({ anchor: a(0, 50, 30), panel, viewport }).maxHeight, 120);
+});
+
+test("panelPlacement: keeps clear of the avoided rects", () => {
+  const viewport = { width: 2560, height: 1440 };
+  const panel = { width: 500, height: 260 };
+  const anchor = { left: 1120, top: 1320, right: 1340, bottom: 1395 };
+  const row = { left: 1010, top: 1320, right: 1545, bottom: 1395 };
+  const controls = { left: 960, top: 1040, right: 1600, bottom: 1135 };
+  // above the anchor would cover the controls: beside the row instead, bottoms aligned
+  const p = panelPlacement({ anchor, panel, viewport, row, avoid: [controls], gap: 12 });
+  assert.deepEqual(p, { left: 1612, bottom: 45, maxHeight: 1383 });
+  // no room beside: above the controls
+  const narrow = { width: 1600, height: 1440 };
+  const q = panelPlacement({ anchor, panel, viewport: narrow, row: { ...row, left: 300, right: 1500 }, avoid: [controls], gap: 12 });
+  assert.equal(q.bottom, 1440 - 1028);
+  // nothing in the way: plain above the anchor
+  assert.equal(panelPlacement({ anchor, panel, viewport, row, avoid: [{ left: 0, top: 0, right: 10, bottom: 10 }], gap: 12 }).bottom, 132);
 });
 
 test("formatScale shows a percentage", () => {
