@@ -307,3 +307,85 @@ test("glow presets: all inside the allowed ranges, normal is the default, curren
   assert.equal(glowPresetOf({}), null);
   assert.deepEqual(sanitizePatch({ ...GLOW_PRESETS.calm }).settings, { ...GLOW_PRESETS.calm });
 });
+
+// -- Customize: one group per look -------------------------------------------------------
+import fs from "node:fs";
+import {
+  VIEW_GROUPS, groupSummary, screensShowing, BACKGROUND_VIEWS, onScreensLabel,
+} from "../settings/renderer/model.mjs";
+
+test("onScreensLabel: one, two, three screens; none", () => {
+  assert.equal(onScreensLabel([2]), "On screen 2");
+  assert.equal(onScreensLabel([1, 3]), "On screen 1 and 3");
+  assert.equal(onScreensLabel([1, 2, 3]), "On screen 1, 2 and 3");
+  assert.equal(onScreensLabel([]), "");
+  assert.equal(onScreensLabel(null), "");
+});
+
+test("Customize: one group per look, alphabetical, each with its own options and nothing else", () => {
+  assert.deepEqual(VIEW_GROUPS.map((g) => g.label), ["Album", "Bubbles", "Cascade", "Constellation", "Kinetic", "Lens", "Neon", "Ribbon"]);
+  assert.deepEqual(VIEW_GROUPS.map((g) => g.view).sort(), VIEW_CHOICES.map((c) => c.value).sort(), "every look in the picker");
+  const keys = VIEW_GROUPS.flatMap((g) => g.rows.map((r) => r.key));
+  assert.equal(new Set(keys).size, keys.length, "no option twice");
+  const want = [...BACKGROUND_VIEWS.map((v) => `${v}_background`), "bubbles_background", "bubbles_header",
+    "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "motion_artwork"];
+  assert.deepEqual([...keys].sort(), want.sort());
+  const of = (view) => VIEW_GROUPS.find((g) => g.view === view).rows.map((r) => r.key);
+  assert.deepEqual(of("album_art"), ["album_background", "motion_artwork"]);
+  assert.deepEqual(of("bubbles"), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card"]);
+  for (const g of VIEW_GROUPS) assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
+});
+
+test("Customize: every row sends values the backend accepts (same keys and values as before)", () => {
+  for (const g of VIEW_GROUPS) {
+    for (const r of g.rows) {
+      assert.ok(SETTING_KEYS.includes(r.key), r.key);
+      assert.ok(r.label && !/\.$/.test(r.help || ""), `${r.key}: a label, help without a full stop`);
+      const values = r.type === "switch" ? [true, false] : r.options.map(([v]) => v);
+      for (const v of values) assert.deepEqual(sanitizePatch({ [r.key]: v }).settings, { [r.key]: v }, `${r.key}=${v}`);
+      if (r.type === "choice") assert.ok(values.includes(DEFAULTS[r.key]), `${r.key}: its default is one of the chips`);
+    }
+  }
+  const bg = VIEW_GROUPS[0].rows[0].options.map(([v]) => v);
+  assert.deepEqual(bg, ["black", "art", "color"]);
+});
+
+test("groupSummary: the current background, Bubbles header and switches that are on", () => {
+  const bubbles = VIEW_GROUPS.find((g) => g.view === "bubbles");
+  assert.equal(groupSummary(bubbles, DEFAULTS), "Black background · Song header · Place card on");
+  assert.equal(groupSummary(bubbles, { ...DEFAULTS, bubbles_header: "none", bubbles_place_card: false, bubbles_background: "art" }),
+    "Album art background · No header");
+  const album = VIEW_GROUPS.find((g) => g.view === "album_art");
+  assert.equal(groupSummary(album, DEFAULTS), "Album colours background");
+  assert.equal(groupSummary(album, { ...DEFAULTS, motion_artwork: true }), "Album colours background · Motion artwork on");
+  assert.equal(groupSummary(album, null), "");
+});
+
+test("screensShowing: the screen numbers showing a look, by diagram order; none when all are off", () => {
+  const mons = [{ id: "B", x: 2560, y: 0 }, { id: "A", x: 0, y: 0 }, { id: "C", x: 5120, y: 0 }];
+  const eff = {
+    all_monitors_enabled: true,
+    "monitors.A.view": "bubbles", "monitors.A.enabled": true,
+    "monitors.B.view": "bubbles", "monitors.B.enabled": false,
+    "monitors.C.view": "bubbles", "monitors.C.enabled": true,
+  };
+  assert.deepEqual(screensShowing("bubbles", mons, eff), [1, 3]);
+  assert.deepEqual(screensShowing("neon", mons, eff), []);
+  assert.deepEqual(screensShowing("bubbles", mons, { ...eff, all_monitors_enabled: false }), []);
+  assert.deepEqual(screensShowing("bubbles", null, eff), []);
+});
+
+test("settings page: Screens, Customize, Glow, General; the lyric options for all screens are on Customize", () => {
+  const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
+  const pages = [...html.matchAll(/<section class="page[^"]*" data-page="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(pages, ["screens", "customize", "glow", "general"]);
+  const nav = [...html.matchAll(/<button type="button" data-page="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(nav, pages, "the side menu lists the pages in order");
+  const page = (name) => html.slice(html.indexOf(`data-page="${name}" aria-labelledby`), html.indexOf("</section>", html.indexOf(`data-page="${name}" aria-labelledby`)));
+  for (const id of ["text-scale", "lyrics-font", "lyrics-align", "accent-mode", "accent-color", "view-groups"]) assert.ok(page("customize").includes(`id="${id}"`), id);
+  for (const id of ["all-monitors", "diagram", "mon-on", "mon-views"]) assert.ok(page("screens").includes(`id="${id}"`), id);
+  for (const id of ["glow-on", "glow-style", "glow-preset", "glow-border", "glow-brightness", "glow-beat"]) assert.ok(page("glow").includes(`id="${id}"`), id);
+  for (const id of ["offset", "offset-reset", "reduced-motion", "startup", "start-full-screen", "close-quits", "update-check", "auto-update"]) assert.ok(page("general").includes(`id="${id}"`), id);
+  // the per-look options are built from VIEW_GROUPS, never written out a second time
+  for (const key of ["kinetic_background", "bubbles_header", "motion_artwork", "motion-artwork", "bubbles-place-card"]) assert.ok(!html.includes(`id="${key}"`), key);
+});
