@@ -15,14 +15,10 @@ export const normMode = (v) => (v === "fill" ? "fill" : DEFAULT_MODE);
 
 const cleanUrl = (u) => (typeof u === "string" && URL_OK.test(u) ? u : null);
 
-/**
- * Crop position for Fill: centred, biased a little upward on a landscape
- * window (cover subjects tend to sit above centre). Fractions 0..1, as in
- * CSS object-position.
- */
-export function cropPosition(width, height) {
-  return width > height ? { x: 0.5, y: 0.4 } : { x: 0.5, y: 0.5 };
-}
+// Crop position for Fill: centred, biased a little upward on a landscape window (cover
+// subjects tend to sit above centre). Shared with the "cover" background: web/shared/pan.js.
+import { cropPosition } from "../../shared/pan.js";
+export { cropPosition };
 
 /**
  * coverGeometry(aspect, W, H, pos?)

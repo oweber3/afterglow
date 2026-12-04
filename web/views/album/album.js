@@ -6,15 +6,17 @@ import { chooseArt, coverGeometry, cropPosition, normMode, ASPECT } from "./moti
 import { frameGate } from "../../shared/framecap.js";
 import {
   expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM,
-  dragPan, canPan, easePan, albumKey, readPans, rememberPan, PAN_CLICK_PX, PAN_RESET_MS,
 } from "./expand.js";
+import {
+  dragPan, canPan, easePan, albumKey, readPans, rememberPan, PAN_CLICK_PX, PAN_RESET_MS,
+} from "../../shared/pan.js";
 import { createArtSwap } from "./artswap.js";
 import { canvasBlurWorks, glowBaker } from "./glowbake.js";
 import { createSeekDrag } from "./seekdrag.js";
 import { hasLyricText } from "../../shared/timing.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { createBackdrop } from "../../shared/backdrop.js";
-import { backgroundMode, BACKGROUNDS } from "../../shared/prefs.js";
+import { backgroundMode, ALBUM_BACKGROUNDS } from "../../shared/prefs.js";
 import { readOptions, lookOf, themePalette, cornerRadiusPx } from "./options.js";
 import { setAlbumText, isCardLayout } from "./card.js";
 
@@ -1105,7 +1107,7 @@ requestAnimationFrame(frame);
 // Like mountBackdrop (shared/backdrop.js), but the album colours follow album_colors: with a
 // fixed colour theme the soft colour fields use the theme too.
 const bdStill = qs.has("still") && qs.get("still") !== "0";
-const bdUrlMode = BACKGROUNDS.includes(qs.get("bg")) ? qs.get("bg") : null;
+const bdUrlMode = ALBUM_BACKGROUNDS.includes(qs.get("bg")) ? qs.get("bg") : null;
 const backLayer = createBackdrop({ still: bdStill });
 function syncBackLayer() {
   const t = ag.track, theme = themePalette(opts.colors);

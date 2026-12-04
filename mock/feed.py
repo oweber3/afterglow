@@ -68,8 +68,10 @@ GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 
 # The bubbles view's options (settings window), with their allowed values.
 # (The clock and song font styles are carried here too: same kind of choice.)
 FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed")
-# (So are the other views' backgrounds, *_background: black, blurred album art or album colours.)
-BACKGROUNDS = ("black", "art", "color")
+# (So are the other views' backgrounds, *_background: black, blurred album art, album colours or the
+# sharp album art, "cover", which the Album view does not have.)
+BACKGROUNDS = ("black", "art", "color", "cover")
+ALBUM_BACKGROUNDS = ("black", "art", "color")
 VIEW_BACKGROUND_DEFAULTS = {"kinetic_background": "black", "constellation_background": "black",
                             "ribbon_background": "black", "neon_background": "black",
                             "cascade_background": "black", "album_background": "color",
@@ -85,6 +87,7 @@ BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
                    "bubbles_background": BACKGROUNDS,
                    "bubbles_clock_font": FONT_STYLES, "bubbles_song_font": FONT_STYLES,
                    **{key: BACKGROUNDS for key in VIEW_BACKGROUND_DEFAULTS},
+                   "album_background": ALBUM_BACKGROUNDS,
                    "lyrics_font": LYRICS_FONTS, "lyrics_align": LYRICS_ALIGNS}
 # Look options (settings window); the views use them, the mock just carries them.
 # Each view's own look options (album_layout, lens_tilt, ...) too: the same list and rules as the

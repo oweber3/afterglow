@@ -13,7 +13,13 @@ const config = readFileSync(new URL("afterglow/config.py", root), "utf8");
 const values = (o) => o.values.map((v) => v.value);
 
 test("choices match the backend's allowed values", () => {
-  assert.deepEqual(values(backgroundOption("kinetic")), VALID.BACKGROUNDS);
+  assert.deepEqual(values(backgroundOption("kinetic")).sort(), [...VALID.BACKGROUNDS].sort());
+  assert.deepEqual(values(backgroundOption("album")).sort(), ["art", "black", "color"]);
+  const label = (o, v) => o.values.find((x) => x.value === v).label;
+  assert.equal(label(backgroundOption("lens"), "cover"), "Album art");
+  assert.equal(label(backgroundOption("lens"), "art"), "Blurred album art");
+  assert.equal(backgroundOption("lens").display, "select", "four choices: a menu");
+  assert.equal(backgroundOption("album").display, "select", "long labels: a menu, so the row's label is not cut");
   assert.deepEqual(values(OPTIONS.lyrics_font), VALID.LYRICS_FONTS);
   assert.deepEqual(values(OPTIONS.lyrics_align), VALID.LYRICS_ALIGNS);
   assert.deepEqual(values(OPTIONS.bubbles_clock_font), FONT_STYLES);
