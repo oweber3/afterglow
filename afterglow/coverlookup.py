@@ -11,14 +11,23 @@ token, cookie or anything about the user. Matching reuses the lyrics lookup's
 scoring (afterglow/lyrics.py score_candidate: title, artist, album and, when
 known, duration).
 
-Every request goes only to Apple over https: the search to itunes.apple.com,
-images to *.mzstatic.com. Redirects are followed by hand, each hop checked
-against the same rule. Images are read in a stream and dropped past
-MAX_ART_BYTES, and must decode (Pillow) before they count.
+Some songs in Apple's catalogue are missing from the public search, or only
+their single (a different length, so rejected) is found. When the search has
+no acceptable match and a `catalog` is given (the engine passes the motion
+artwork module's Apple Music catalog search, motion_art.MotionFinder.
+catalog_songs, which uses the web player's public token), the song is looked
+up there with the same matching rules, and its cover taken from the catalog's
+artwork URL (or, without one, from itunes.apple.com/lookup?id=<album>). No
+catalog, or it can't answer: a miss, as without it.
+
+Every request made here goes only to Apple over https: the search and lookup
+to itunes.apple.com, images to *.mzstatic.com. Redirects are followed by hand,
+each hop checked against the same rule. Images are read in a stream and
+dropped past MAX_ART_BYTES, and must decode (Pillow) before they count.
 
 Public API:
 
-    finder = CoverFinder()
+    finder = CoverFinder(catalog=None)
     data = await finder.find(key, title, artist, album, duration_ms)  # bytes | None
     await finder.aclose()
 
@@ -35,7 +44,7 @@ import io
 import logging
 import time
 from collections import OrderedDict
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -45,6 +54,7 @@ from .lyrics import MATCH_THRESHOLD, USER_AGENT, TrackQuery, clean_title, score_
 log = logging.getLogger("afterglow.cover")
 
 SEARCH_URL = "https://itunes.apple.com/search"
+LOOKUP_URL = "https://itunes.apple.com/lookup"
 SEARCH_HOST = "itunes.apple.com"
 IMAGE_HOST_SUFFIX = ".mzstatic.com"
 SEARCH_LIMIT = 10
@@ -85,6 +95,19 @@ def art_url(artwork_url_100: str) -> str | None:
     return f"{head}/{ART_SIZE}.{ext}"
 
 
+def catalog_art_url(template: Any) -> str | None:
+    """A catalog artwork URL template ("https://.../{w}x{h}bb.jpg") at
+    ART_SIZE; None unless it becomes an https URL on Apple's image servers."""
+    if not isinstance(template, str) or "{w}" not in template or "{h}" not in template:
+        return None
+    w, h = ART_SIZE.split("bb")[0].split("x")
+    url = (template.replace("{w}", w).replace("{h}", h)
+           .replace("{c}", "bb").replace("{f}", "jpg"))
+    if "{" in url or "}" in url or not image_host_ok(url):
+        return None
+    return url
+
+
 def best_match(results: list[Any], title: str, artist: str, album: str,
                duration_ms: int | None) -> dict[str, Any] | None:
     """The search result that best matches the song (score >= MATCH_THRESHOLD), or None."""
@@ -115,10 +138,18 @@ def image_ok(data: bytes) -> bool:
         return False
 
 
+# catalog(title, artist, album, duration_ms) -> matching songs, best first
+# (dicts with "name", "artist", "album", "duration_ms", "album_id", "artwork"), or None when
+# the catalog can't be asked; like motion_art.MotionFinder.catalog_songs.
+Catalog = Callable[[str, str, str, "int | None"], Awaitable["list[dict[str, Any]] | None"]]
+
+
 class CoverFinder:
     def __init__(self, *, client: httpx.AsyncClient | None = None,
                  transport: httpx.AsyncBaseTransport | None = None,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 catalog: Catalog | None = None) -> None:
+        self._catalog = catalog
         self._client = client
         self._own_client = client is None
         self._transport = transport
@@ -152,7 +183,7 @@ class CoverFinder:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # never let a cover lookup break anything
-            log.info("cover lookup failed for %s â€” %s: %r", title, artist, e)
+            log.info("cover lookup failed for %s — %s: %r", title, artist, e)
             data, ttl = None, ERROR_TTL_S
         if data is None:
             self._missed[key] = self._clock() + ttl
@@ -223,8 +254,12 @@ class CoverFinder:
             return None, ERROR_TTL_S
         match = best_match(results if isinstance(results, list) else [], title, artist, album, duration_ms)
         url = art_url(match["artworkUrl100"]) if match else None
-        if url is None:
-            log.info("cover lookup: no match for %s â€” %s", title, artist)
+        source = "iTunes search"
+        if url is None and self._catalog is not None:
+            url, match = await self._from_catalog(title, artist, album, duration_ms)
+            source = "Apple Music catalog"
+        if url is None or match is None:
+            log.info("cover lookup: no match for %s — %s", title, artist)
             return None, MISS_TTL_S
         try:
             data = await self._get(url, None, image_host_ok, MAX_ART_BYTES)
@@ -232,8 +267,51 @@ class CoverFinder:
             log.info("cover lookup: image download failed (%s)", e)
             return None, ERROR_TTL_S
         if not data or not await asyncio.to_thread(image_ok, data):
-            log.info("cover lookup: the image for %s â€” %s did not decode", title, artist)
+            log.info("cover lookup: the image for %s — %s did not decode", title, artist)
             return None, ERROR_TTL_S
-        log.info("cover lookup: found %s â€” %s (%s)", match.get("trackName"), match.get("artistName"),
-                 match.get("collectionName"))
+        log.info("cover lookup: found %s — %s (%s) via the %s", match.get("trackName"),
+                 match.get("artistName"), match.get("collectionName"), source)
         return data, 0.0
+
+    async def _from_catalog(self, title: str, artist: str, album: str,
+                            duration_ms: int | None) -> tuple[str | None, dict[str, Any] | None]:
+        """(image URL, the song as a search-style result) from the catalog's
+        best match that has a cover, or (None, None)."""
+        import json
+
+        assert self._catalog is not None
+        try:
+            songs = await self._catalog(title, artist, album, duration_ms)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # the catalog shouldn't raise; never let it break the lookup
+            log.info("cover lookup: catalog search failed (%r)", e)
+            return None, None
+        for song in songs or []:
+            if not isinstance(song, dict):
+                continue
+            # Matched as strictly as a search result, whatever the catalog did:
+            # title and artist, and the length when the catalog gives one.
+            dur = song.get("duration_ms")
+            dur = dur if isinstance(dur, int) and not isinstance(dur, bool) and dur > 0 else None
+            cand = TrackQuery(str(song.get("name") or ""), str(song.get("artist") or ""),
+                              str(song.get("album") or ""), dur)
+            wanted = TrackQuery(title, artist, album, duration_ms if dur else None)
+            if score_candidate(wanted, cand) < MATCH_THRESHOLD:
+                continue
+            found = {"trackName": cand.title, "artistName": cand.artist, "collectionName": cand.album}
+            url = catalog_art_url(song.get("artwork"))
+            album_id = str(song.get("album_id") or "")
+            if url is None and album_id.isdigit():
+                try:
+                    raw = await self._get(LOOKUP_URL, {"id": album_id}, search_host_ok, MAX_SEARCH_BYTES)
+                    results = json.loads(raw).get("results") or []
+                    art100 = next((r.get("artworkUrl100") for r in results
+                                   if isinstance(r, dict) and r.get("artworkUrl100")), None)
+                except (RequestFailed, ValueError, AttributeError) as e:
+                    log.info("cover lookup: catalog album lookup failed (%s)", e)
+                    art100 = None
+                url = art_url(art100) if art100 else None
+            if url is not None:
+                return url, found
+        return None, None

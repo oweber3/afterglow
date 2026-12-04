@@ -554,3 +554,35 @@ def test_file_path_rejects_traversal_and_unknown_names(tmp_path):
         assert finder.file_path("100-tall.mp4") == cache / "100-tall.mp4"
 
     run(go())
+
+
+# -- the cover lookup's catalog search (coverlookup.py's second source) -------------
+def test_catalog_songs_for_the_cover_lookup(tmp_path):
+    async def go():
+        finder, apple, clock = make(tmp_path)
+        art = "https://is1-ssl.mzstatic.com/image/thumb/Music/x/{w}x{h}bb.jpg"
+        apple.songs = [song("12", "Glass Rivers", "Odd Lanterns", "Glass Rivers - Single", 101, dur=260_000),
+                       {**song("11", "Glass Rivers", "Odd Lanterns", "Night Harbour", 100)}]
+        apple.songs[1]["attributes"]["artwork"] = {"url": art, "width": 3000, "height": 3000}
+        songs = await finder.catalog_songs(*FIND)
+        # the single's length is too far off: not offered
+        assert [(s["name"], s["album"], s["album_id"], s["artwork"], s["duration_ms"]) for s in songs] == [
+            ("Glass Rivers", "Night Harbour", "100", art, 200_000)]
+        assert apple.count("/search") == 1 and apple.count("/albums/") == 0  # nothing downloaded
+
+        apple.fail["/search"] = 500  # a failure: None ("can't ask"), and backs off like any other
+        assert await finder.catalog_songs(*FIND) is None
+        n = len(apple.requests)
+        assert await finder.catalog_songs(*FIND) is None and len(apple.requests) == n
+
+    run(go())
+
+
+def test_catalog_songs_without_a_token_is_none(tmp_path):
+    async def go():
+        finder, apple, clock = make(tmp_path)
+        apple.fail["/us/browse"] = 500  # the web player page (and so its token) can't be had
+        assert await finder.catalog_songs(*FIND) is None
+        assert apple.count("amp-api") == 0
+
+    run(go())

@@ -179,3 +179,106 @@ def test_the_match_uses_album_and_duration():
     # same length: the album decides
     assert C.best_match([same_length_live, RESULTS[1]], "Paper Lanterns", "The Made-Up Band",
                         "Night Garden", 215_000) is RESULTS[1]
+
+
+# -- the Apple Music catalog, when the public search has no match ------------------
+TEMPLATE = "https://is1-ssl.mzstatic.com/image/thumb/Music/cat/alog/{w}x{h}bb.jpg"
+CAT600 = TEMPLATE.replace("{w}x{h}", "600x600")
+
+
+def cat_song(name="Paper Lanterns", artist="The Made-Up Band", album="Night Garden",
+             dur=215_000, artwork=TEMPLATE, album_id="1234"):
+    return {"name": name, "artist": artist, "album": album, "duration_ms": dur,
+            "album_id": album_id, "artwork": artwork, "score": 0.9}
+
+
+class FakeCatalog:
+    """Catalog stand-in (motion_art.MotionFinder.catalog_songs): answers `songs`
+    (None: "can't ask", e.g. no web player token)."""
+
+    def __init__(self, songs=None):
+        self.songs = songs
+        self.calls = []
+
+    async def __call__(self, title, artist, album, duration_ms):
+        self.calls.append((title, artist, album, duration_ms))
+        return self.songs
+
+
+def cat_finder(api, catalog):
+    return C.CoverFinder(transport=httpx.MockTransport(api), clock=lambda: 0.0, catalog=catalog)
+
+
+def test_the_catalog_finds_a_cover_the_search_misses(caplog):
+    caplog.set_level("INFO", logger="afterglow.cover")
+    api = FakeApi(results=RESULTS[:1])  # the search doesn't have the song
+    catalog = FakeCatalog([cat_song()])
+    assert find(cat_finder(api, catalog)) == IMAGE
+    assert catalog.calls == [("Paper Lanterns", "The Made-Up Band", "Night Garden", 215_500)]
+    assert [str(r.url).split("?")[0] for r in api.requests] == [C.SEARCH_URL, CAT600]
+    found = [r.getMessage() for r in caplog.records if "found" in r.getMessage()]
+    assert found == ["cover lookup: found Paper Lanterns \u2014 The Made-Up Band (Night Garden) "
+                     "via the Apple Music catalog"]
+
+
+def test_the_search_source_is_logged_and_the_catalog_is_not_asked(caplog):
+    caplog.set_level("INFO", logger="afterglow.cover")
+    api = FakeApi()
+    catalog = FakeCatalog([cat_song()])
+    assert find(cat_finder(api, catalog)) == IMAGE
+    assert catalog.calls == [] and len(api.requests) == 2  # one search, one download
+    assert any(r.getMessage().endswith("via the iTunes search") for r in caplog.records)
+
+
+def test_without_a_token_the_catalog_changes_nothing():
+    for catalog in (None, FakeCatalog(None), FakeCatalog([])):
+        api = FakeApi(results=RESULTS[:1])
+        assert find(cat_finder(api, catalog)) is None
+        assert len(api.requests) == 1  # the search only, as without the catalog
+
+    async def broken(*args):
+        raise RuntimeError("catalog broke")
+
+    api = FakeApi(results=RESULTS[:1])
+    assert find(cat_finder(api, broken)) is None and len(api.requests) == 1
+
+
+def test_the_catalog_match_is_as_strict_as_the_search():
+    single = cat_song(album="Paper Lanterns - Single", dur=250_000)  # another release's length
+    stranger = cat_song(artist="Nobody We Know")
+    renamed = cat_song(name="Something Else Entirely")
+    for wrong in (single, stranger, renamed):
+        api = FakeApi(results=RESULTS[:1])
+        assert find(cat_finder(api, FakeCatalog([wrong]))) is None, wrong
+        assert len(api.requests) == 1  # no image fetched
+    # the album's recording after the single: that one is used
+    api = FakeApi(results=RESULTS[:1])
+    assert find(cat_finder(api, FakeCatalog([single, cat_song()]))) == IMAGE
+    assert str(api.requests[-1].url) == CAT600
+    # no length from the catalog: title and artist decide
+    api = FakeApi(results=RESULTS[:1])
+    assert find(cat_finder(api, FakeCatalog([cat_song(dur=None)]))) == IMAGE
+
+
+def test_the_catalog_cover_without_artwork_comes_from_the_album_lookup():
+    api = FakeApi(results=RESULTS[:1])
+    api.routes[C.LOOKUP_URL] = httpx.Response(200, json={"resultCount": 1, "results": [
+        {"collectionId": 1234, "collectionName": "Night Garden", "artworkUrl100": ART100}]})
+    assert find(cat_finder(api, FakeCatalog([cat_song(artwork=None)]))) == IMAGE
+    lookup, image = api.requests[1:]
+    assert str(lookup.url) == C.LOOKUP_URL + "?id=1234"
+    assert str(image.url) == ART600
+
+
+def test_catalog_artwork_must_be_an_apple_image_url():
+    assert C.catalog_art_url(TEMPLATE) == CAT600
+    assert C.catalog_art_url("https://is1-ssl.mzstatic.com/a/{w}x{h}{c}.{f}") == \
+        "https://is1-ssl.mzstatic.com/a/600x600bb.jpg"
+    assert C.catalog_art_url("http://is1-ssl.mzstatic.com/a/{w}x{h}bb.jpg") is None
+    assert C.catalog_art_url("https://evil.example/a/{w}x{h}bb.jpg") is None
+    assert C.catalog_art_url("https://is1-ssl.mzstatic.com/a/{w}x{h}{x}.jpg") is None
+    assert C.catalog_art_url(None) is None
+    api = FakeApi(results=RESULTS[:1])  # an off-Apple artwork URL is never fetched
+    bad = cat_song(artwork="https://evil.example/{w}x{h}bb.jpg", album_id=None)
+    assert find(cat_finder(api, FakeCatalog([bad]))) is None
+    assert all(r.url.host != "evil.example" for r in api.requests)

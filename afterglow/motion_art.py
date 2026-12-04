@@ -293,6 +293,29 @@ class MotionFinder:
             self._fail(e)
         return None
 
+    async def catalog_songs(self, title: str, artist: str, album: str,
+                            duration_ms: int | None) -> list[dict[str, Any]] | None:
+        """Catalog songs matching the song (score_candidate >= MATCH_THRESHOLD:
+        title, artist and, when known, duration), best first, each a dict with
+        "name", "artist", "album", "duration_ms", "album_id", "score" and "artwork" (the
+        catalog's artwork URL template with {w}x{h}, or None). For the cover
+        lookup (coverlookup.py) when the public search has no match.
+
+        None when the catalog can't be asked: backing off after a failure, no
+        web player token, or the request failed (which backs off like any
+        other failure). Never raises except CancelledError."""
+        if not title or not artist or self._monotonic() < self.backoff_until:
+            return None
+        try:
+            songs = await asyncio.wait_for(
+                self._search(TrackQuery(title, artist, album, duration_ms)), 2 * REQUEST_TIMEOUT_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001  token, HTTP, parse, timeout: never raise
+            self._fail(e)
+            return None
+        return sorted(songs, key=lambda s: -s["score"])
+
     def file_path(self, name: str) -> Path | None:
         """The cached file for ``name`` if it is a plain file name listed in
         the index and present on disk; else None."""
@@ -415,8 +438,12 @@ class MotionFinder:
                 continue
             rel_albums = ((item.get("relationships") or {}).get("albums") or {}).get("data") or []
             album_id = next((str(x["id"]) for x in rel_albums if isinstance(x, dict) and x.get("id")), None)
+            art = a.get("artwork")
+            art_template = art.get("url") if isinstance(art, dict) else None
             out.append({"id": str(item.get("id") or ""), "album": cand.album, "score": score,
-                        "album_id": album_id or _album_id_from_url(a.get("url"))})
+                        "album_id": album_id or _album_id_from_url(a.get("url")),
+                        "name": cand.title, "artist": cand.artist, "duration_ms": cand.duration_ms,
+                        "artwork": art_template if isinstance(art_template, str) else None})
         return out
 
     async def _song_album_id(self, song_id: str) -> str | None:

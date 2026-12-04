@@ -1537,9 +1537,66 @@ def test_a_failed_lookup_is_tried_again_and_recovers(tmp_path):
         assert engine.track.art_url is None
         covers.covers["Paper Lanterns"] = _png(BLUE)  # back online
         engine._next_art_check_ms = 0
+        await engine.poll_media()
+        await settle()
+        assert len(covers.calls) == 1  # not at once: only after ART_ONLINE_RETRY_MS
+        engine._cover_retry_ms -= engine_mod.ART_ONLINE_RETRY_MS  # that long later
+        engine._next_art_check_ms = 0
         await engine.poll_media()  # the next art check asks again
         await until(lambda: engine.track.art_url == _art_of(BLUE))
         assert len(covers.calls) == 2
+    run(go())
+
+
+def test_no_cover_online_is_logged_once_per_lookup(tmp_path, caplog):
+    """A long song with no cover anywhere: one lookup and one log line, not
+    one on every art check (the lookup's remembered miss used to be logged
+    again each time)."""
+    caplog.set_level("INFO", logger="afterglow.engine")
+
+    async def go():
+        covers = FakeCovers({})
+        engine, _ = make_covers(tmp_path, covers)
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 1)
+        await settle()
+        for _ in range(5):
+            engine._next_art_check_ms = 0
+            await engine.poll_media()
+            await settle()
+        assert len(covers.calls) == 1
+        engine._cover_retry_ms -= engine_mod.ART_ONLINE_RETRY_MS  # later: asked (and logged) again
+        engine._next_art_check_ms = 0
+        await engine.poll_media()
+        await until(lambda: len(covers.calls) == 2)
+        await settle()
+    run(go())
+    logged = [r.getMessage() for r in caplog.records]
+    assert sum("no cover online either" in m for m in logged) == 2
+
+
+def test_the_online_retry_waits_out_the_lookups_memory():
+    from afterglow import coverlookup
+    assert engine_mod.ART_ONLINE_RETRY_MS >= 1000 * max(coverlookup.MISS_TTL_S, coverlookup.ERROR_TTL_S)
+
+
+def test_the_catalog_is_asked_only_with_motion_artwork_on(tmp_path):
+    calls = []
+
+    class CatalogOnly:
+        async def catalog_songs(self, *args):
+            calls.append(args)
+            return []
+
+    async def go():
+        engine, _ = make_covers(tmp_path, FakeCovers())
+        engine._motion_finder = CatalogOnly()
+        set_motion_setting(engine, False)
+        assert await engine._catalog_songs("Paper Lanterns", "The Made-Up Band", "", 1000) is None
+        assert calls == []
+        set_motion_setting(engine, True)
+        assert await engine._catalog_songs("Paper Lanterns", "The Made-Up Band", "", 1000) == []
+        assert calls == [("Paper Lanterns", "The Made-Up Band", "", 1000)]
     run(go())
 
 
