@@ -84,9 +84,13 @@ The two Mac images come from two jobs, because `build.sh` builds for the Mac it
 runs on: `build-mac` on `macos-latest` (Apple Silicon) and `build-mac-intel` on
 `macos-15-intel` (GitHub's x86_64 macOS image, which replaced the retired
 `macos-13`; GitHub says it is the last Intel image, supported until about
-August 2027, after which the Intel build has to go). The Intel build is extra:
-if it fails, the release is still published with the other files and the run
-shows the failed job. The Intel image has not been tried on a real Intel Mac.
+August 2027, after which the Intel build has to go). The Intel build is the
+slowest, so the release does not wait for it: the builds start while the tests
+run, the release is published (once the tests passed) with the Windows and
+Apple Silicon files, and the `attach-intel` job adds `Afterglow-Mac-Intel.dmg`
+to it a few minutes later. If the Intel build fails, the release stays without
+that file and the run shows the failed job. The Intel image has not been tried
+on a real Intel Mac.
 
 ### What the app's updater needs
 
