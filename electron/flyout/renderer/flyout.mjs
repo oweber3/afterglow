@@ -89,6 +89,12 @@ function render() {
   $("go-key").textContent = key && key.ok ? key.keys : "";
 
   renderRows(screens, art);
+  const fl = app.floating;
+  $("floating").hidden = !fl;
+  if (fl) {
+    $("floating").setAttribute("aria-pressed", String(Boolean(fl.open)));
+    $("floating").title = fl.open ? "Close floating lyrics" : "Floating lyrics: a small lyrics window on top of your work";
+  }
   sendSize();
 }
 
@@ -186,6 +192,7 @@ sizes.observe($("rows"));
 $("go").addEventListener("click", () => bridge.action("toggleFullScreen"));
 $("open-home").addEventListener("click", () => bridge.action("openHome"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
+$("floating").addEventListener("click", () => bridge.action("toggleFloating"));
 $("quit").addEventListener("click", () => bridge.action("quit"));
 addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") bridge.action("close");

@@ -130,6 +130,13 @@ function render() {
   const hint = screensHint({ fullScreen: Boolean(app.fullScreen), screens, notice: app.notice || null });
   $("screens-hint").textContent = hint;
   $("esc-tip").hidden = Boolean(hint);
+  // floating lyrics: open or close it (also Ctrl+Alt+L and the tray)
+  const fl = app.floating;
+  $("floating-btn").hidden = !fl || app.setup === true;
+  if (fl) {
+    $("floating-btn").textContent = fl.open ? "Close floating lyrics" : "Floating lyrics";
+    $("floating-btn").setAttribute("aria-pressed", String(Boolean(fl.open)));
+  }
 
   // how it works: open by itself on the first run without the setup (the main process says when)
   if (!introApplied && typeof app.introOpen === "boolean" && app.setup !== true) {
@@ -715,6 +722,7 @@ for (const direction of ["earlier", "later", "reset"]) {
 }
 
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
+$("floating-btn").addEventListener("click", () => bridge.action("toggleFloating"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
 $("open-help").addEventListener("click", () => $("help").showModal());
 $("close-help").addEventListener("click", () => $("help").close());

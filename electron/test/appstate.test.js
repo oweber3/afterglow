@@ -86,10 +86,12 @@ test('first run: "How it works" open once, closed afterwards', () => {
 test('hotkeys: Ctrl+Alt+F added without clashing; the home window lists them', () => {
   const accels = appstate.HOTKEYS.map((h) => h.accel);
   assert.equal(new Set(accels).size, accels.length);
-  for (const k of ['Ctrl+Alt+F', 'Ctrl+Alt+S', 'Ctrl+Alt+A', 'Ctrl+Alt+1', 'Ctrl+Alt+2', 'Ctrl+Alt+3', 'Ctrl+Alt+Q']) assert.ok(accels.includes(k), k);
+  for (const k of ['Ctrl+Alt+F', 'Ctrl+Alt+S', 'Ctrl+Alt+A', 'Ctrl+Alt+1', 'Ctrl+Alt+2', 'Ctrl+Alt+3', 'Ctrl+Alt+Q', 'Ctrl+Alt+L', 'Ctrl+Alt+T']) assert.ok(accels.includes(k), k);
+  assert.equal(appstate.HOTKEYS.find((h) => h.accel === appstate.FLOATING_KEYS.toggle).action, 'toggleFloating');
+  assert.equal(appstate.HOTKEYS.find((h) => h.accel === appstate.FLOATING_KEYS.clickThrough).action, 'floatingClickThrough');
   const rows = appstate.hotkeyRows(['Ctrl+Alt+2'], 'win32');
   const keys = rows.map((r) => r.keys);
-  assert.deepEqual(keys, ['Ctrl+Alt+F', 'Ctrl+Alt+1 / 2 / 3', 'Ctrl+Alt+A', 'Ctrl+Alt+S', 'Ctrl+Alt+,', 'Ctrl+Alt+.', 'Ctrl+Alt+Q', 'Esc']);
+  assert.deepEqual(keys, ['Ctrl+Alt+F', 'Ctrl+Alt+1 / 2 / 3', 'Ctrl+Alt+A', 'Ctrl+Alt+S', 'Ctrl+Alt+,', 'Ctrl+Alt+.', 'Ctrl+Alt+L', 'Ctrl+Alt+T', 'Ctrl+Alt+Q', 'Esc']);
   assert.equal(rows.find((r) => r.keys.startsWith('Ctrl+Alt+1')).ok, false, 'one of 1/2/3 is taken');
   assert.ok(rows.filter((r) => r.keys !== 'Ctrl+Alt+1 / 2 / 3').every((r) => r.ok));
   for (const want of [/full screen/i, /view/i, /settings/i, /quit/i]) assert.ok(rows.some((r) => want.test(r.label)), String(want));
@@ -99,7 +101,7 @@ test('hotkeys on a Mac: shown as Control-Option symbols, same keys registered', 
   assert.equal(appstate.keyLabel('Ctrl+Alt+F', 'darwin'), '⌃⌥F');
   assert.equal(appstate.keyLabel('Ctrl+Alt+F', 'win32'), 'Ctrl+Alt+F');
   const rows = appstate.hotkeyRows([], 'darwin');
-  assert.deepEqual(rows.map((r) => r.keys), ['⌃⌥F', '⌃⌥1 / 2 / 3', '⌃⌥A', '⌃⌥S', '⌃⌥,', '⌃⌥.', '⌃⌥Q', 'Esc']);
+  assert.deepEqual(rows.map((r) => r.keys), ['⌃⌥F', '⌃⌥1 / 2 / 3', '⌃⌥A', '⌃⌥S', '⌃⌥,', '⌃⌥.', '⌃⌥L', '⌃⌥T', '⌃⌥Q', 'Esc']);
   assert.equal(appstate.hotkeyRows(['Ctrl+Alt+S'], 'darwin').find((r) => r.keys === '⌃⌥S').ok, false);
 });
 
@@ -194,14 +196,15 @@ test('view preload API: exitFullScreen sends the exit request', () => {
 // -- preferences ----------------------------------------------------------------------
 
 test('prefs: defaults, development default, bad values, patches', () => {
-  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true });
+  const FL = { open_on_start: false, click_through: false, font_size: 28, opacity: 0.6, positions: {}, last_monitor: null };
+  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true, floating_lyrics: FL });
   assert.equal(defaultPrefs({ startFullScreenDefault: true }).start_full_screen, true);
   const d = defaultPrefs({ startFullScreenDefault: true });
   assert.deepEqual(readPrefs({}, d), d);
   assert.deepEqual(readPrefs(null, d), d);
   assert.deepEqual(readPrefs({ desktop_app: 'x' }, d), d);
   assert.deepEqual(readPrefs({ desktop_app: { start_full_screen: false, close_quits: 'yes', intro_seen: true } }, d),
-    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false, setup_done: false, auto_update: true });
+    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false, setup_done: false, auto_update: true, floating_lyrics: FL });
   assert.equal(readPrefs({ desktop_app: { auto_update: false } }, d).auto_update, false, '"Install updates automatically" turned off');
   assert.equal(readPrefs({ desktop_app: { auto_update: 'no' } }, d).auto_update, true, 'a bad value: on (the default)');
   assert.deepEqual(sanitizePrefsPatch({ auto_update: false }), { auto_update: false });
@@ -209,6 +212,12 @@ test('prefs: defaults, development default, bad values, patches', () => {
   assert.deepEqual(sanitizePrefsPatch({ close_quits: true, junk: 1, intro_seen: 'y' }), { close_quits: true });
   assert.equal(sanitizePrefsPatch({ junk: true }), null);
   assert.equal(sanitizePrefsPatch([true]), null);
+  // floating lyrics: an object, made valid and whole (a bad one: the defaults)
+  assert.deepEqual(readPrefs({ desktop_app: { floating_lyrics: { font_size: 40, opacity: 2, click_through: 'yes' } } }, d).floating_lyrics,
+    { ...FL, font_size: 40, opacity: 1 });
+  assert.deepEqual(readPrefs({ desktop_app: { floating_lyrics: [1] } }, d).floating_lyrics, FL);
+  assert.deepEqual(sanitizePrefsPatch({ floating_lyrics: { click_through: true } }), { floating_lyrics: { ...FL, click_through: true } });
+  assert.equal(sanitizePrefsPatch({ floating_lyrics: 'x' }), null);
   const data = { port: 8765, desktop_app: { intro_seen: true, future_key: 3 } };
   applyPrefsPatch(data, { close_quits: true });
   assert.deepEqual(data, { port: 8765, desktop_app: { intro_seen: true, future_key: 3, close_quits: true } });
