@@ -121,7 +121,8 @@ SPREAD_MIN_LINES = 8
 SPREAD_MIN_FRACTION = 0.15
 SPREAD_MAX_SPAN_MS = 30_000
 # 2: word sync and source. 3: the AMLL provider joined the chain. 4: completeness
-# filtering. 5: timing agreement. 6: single-file timing checks. Entries written by older versions are looked
+# filtering. 5: timing agreement. 6: single-file timing checks, copies of
+# one upload count once for completeness. Entries written by older versions are looked
 # up again once (and kept if that lookup fails).
 CACHE_VERSION = 6
 
@@ -850,6 +851,13 @@ def _matched_offsets(a: list[tuple[str, int]], b: list[tuple[str, int]]) -> list
     return offsets
 
 
+def _sung_key(result: LyricsResult) -> tuple[tuple[str, int], ...]:
+    """A synced result's sung lines as (normalized text, start): equal for
+    copies of the same upload."""
+    return tuple((_normalize(line["text"]), line["start_ms"]) for line in result.lines
+                 if _is_sung_text(line["text"]))
+
+
 def _timing_outliers(results: list[LyricsResult]) -> set[int]:
     """Return indices of candidates whose line starts disagree with two agreeing peers."""
     lines = [
@@ -939,10 +947,19 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
 
     outlier_orders: set[int] = set()
     if len(pool) >= 2:
+        # Copies of the same upload (LRCLIB lists one file under many albums)
+        # are one witness: otherwise many copies of a flawed file outvote a
+        # single good one. Each item is compared with one copy per other upload.
         measured = [(*c, measure_completeness(c[4].lines)) for c in pool]
+        uploads = [_sung_key(c[4]) for c in pool]
+        witness: dict[tuple[tuple[str, int], ...], SyncCompleteness] = {}
+        for key, m in zip(uploads, measured):
+            witness.setdefault(key, m[5])
         for idx, item in enumerate(measured):
             comp = item[5]
-            others = [m[5] for j, m in enumerate(measured) if j != idx]
+            others = [w for key, w in witness.items() if key != uploads[idx]]
+            if not others:
+                continue
             gap_outlier = (
                 comp.max_gap_ms - statistics.median(o.max_gap_ms for o in others)
             ) > GAP_OUTLIER_MS
