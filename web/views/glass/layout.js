@@ -1,5 +1,5 @@
-// Lens: which lines and words are lit, how the lines roll up the card, and how the card drifts.
-// Pure, no DOM (tests/test_lens.mjs).
+// Glass: which lines and words are lit, how the lines roll up the card, and how the card drifts.
+// Pure, no DOM (tests/test_glass.mjs).
 //
 // The card shows a few lines at a time. The line being sung sits near the top; the lines below
 // it are waiting (plain, dimmer); the lines above it were sung and keep their lit colour as they

@@ -347,7 +347,7 @@ def test_view_backgrounds_defaults_validation_and_hand_edits(tmp_path):
     expected = {"kinetic_background": "black", "constellation_background": "black",
                 "ribbon_background": "black", "neon_background": "black",
                 "cascade_background": "black", "album_background": "color",
-                "lens_background": "black"}
+                "lens_background": "black", "glass_background": "black"}
     assert {k: cfg.settings[k] for k in VIEW_BACKGROUND_KEYS} == expected
     assert cfg.settings["bubbles_background"] == "black"
     for key in VIEW_BACKGROUND_KEYS + ("bubbles_background",):

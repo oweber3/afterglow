@@ -1,45 +1,44 @@
-// Lens: the lyrics on a card that drifts slowly in 3D, with the song and artist on top.
+// Lens: each word of the line rolls in on a 3D wheel, as if seen through a fish-eye lens.
 //
-// The line being sung sits near the top of the card. Its words light one by one as they are
-// sung, and the word being sung sits on a solid tile in the highlight colour, in dark type.
-// The tile is drawn behind each word by CSS, so it never covers text. Sung lines keep their lit
-// colour as they roll up and fade; waiting lines below stay plain. The card sways, leans and
-// turns a few degrees, driven by Web Animations on the compositor (no per-frame script), and
-// holds still while the music is paused, under reduced motion and with ?still=1.
+// The word in front is the one being sung. It lights up in the highlight colour as it is sung,
+// and keeps that colour as the wheel rolls it up and away; the word still to come waits below,
+// dim and unlit. At the end of a line the wheel rolls on: the line just sung leaves at the top,
+// still lit, as the next line's first word comes up from below. With the song card on, the song
+// and artist sit at the top of the screen.
 //
-// Options: options.js (lens_* settings, URL overrides). Pure logic: layout.js.
+// Options: options.js (lens_* settings, URL overrides). Pure logic: geometry.js, typography.js.
 
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startLoop } from "../../shared/framecap.js";
+import { iconFor, loadIconData } from "../../shared/icons.js";
 import { accentFor, lyricsFont, textScale } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountBackdrop } from "../../shared/backdrop.js";
-import { splitWords, wordTimings } from "../../shared/timing.js";
-import { highlightFor, readOptions } from "./options.js";
+import { lineIndexAt, wordTimings } from "../../shared/timing.js";
 import {
-  ROLL_MS, anchorLine, driftKeyframes, driftPlan, lineOpacity, lineRole, lineScale, lineWindow,
-  plainTimeline, restingPose, trackOffset, wordsLit,
-} from "./layout.js";
+  LINE_ROLL_MS, fitScale, focusedLine, lineRoll, projectWord, wheelMetrics, wordAngle, wordPose, wordWindow,
+} from "./geometry.js";
+import { wordLook, wordStyle } from "./typography.js";
+import { highlightFor, readOptions } from "./options.js";
+
+const FADE_MS = 140;
+const REDUCED_FADE_MS = 180;
+const PLAIN_LINE_MS = 6000;
+const WORD_WIDTH_LIMIT = 0.87;
+const MAX_LEAVING = 3; // lines still rolling away at once (a burst of short lines)
 
 const $ = (id) => document.getElementById(id);
-const root = document.documentElement;
-const card = $("card");
-const sway = $("sway");
-const lean = $("lean");
-const song = $("song");
-const lyricsArea = $("lyrics");
-const track = $("track");
-const statusBox = $("status");
+const layers = $("layers");
 const currentText = $("current-text");
-
+const song = $("song");
+const root = document.documentElement;
 const ag = createClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("lens"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Lens", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
-
 const params = new URLSearchParams(location.search);
 const STILL = params.get("still") === "1";
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
@@ -52,72 +51,64 @@ const STATUS_TEXT = {
   instrumental: "Instrumental",
   not_found: "Lyrics unavailable",
 };
-const EASE_SINE = "cubic-bezier(0.37, 0, 0.63, 1)";
-const EASE_ROLL = "cubic-bezier(0.22, 0.8, 0.24, 1)";
+
+let iconsReady = false;
+loadIconData().then(() => { iconsReady = true; }).catch(() => {}); // Icons are optional.
 
 let options = readOptions(undefined, location.search);
-let reduced = false;
 let source = { status: "idle" };
 let sourceDirty = true;
+let reduced = false;
 let seeked = false;
-let remeasure = false;
+let lastBeat = -Infinity;
 let scene = null;
-let lastPosition = 0;
+let leaving = []; // scenes on their way out: { scene, start, mode }
 
-// ---- look: options, colours, motion preference ---------------------------------------------
+let wordHeightLimit;
+let wordWidthLimit;
+const rowSizes = new WeakMap();
+const rowObserver = new ResizeObserver((entries) => {
+  for (const { target, contentRect } of entries) {
+    rowSizes.set(target, { width: contentRect.width, height: contentRect.height });
+    fitWord(target);
+  }
+});
+
+// A word too wide or tall for the screen shrinks to fit; it is never cut off.
+function fitWord(element) {
+  const size = rowSizes.get(element);
+  if (!size) return;
+  element.style.setProperty("--word-fit", fitScale(size.width, size.height, wordHeightLimit, wordWidthLimit));
+}
+
+function refitAll() {
+  for (const element of layers.querySelectorAll(".word-face")) fitWord(element);
+}
+
+function sizeWheel() {
+  const { heightLimit, radius, perspective } = wheelMetrics(window.innerWidth, window.innerHeight, textScale(ag.settings));
+  wordHeightLimit = heightLimit;
+  wordWidthLimit = window.innerWidth * WORD_WIDTH_LIMIT;
+  root.style.setProperty("--wheel-radius", `${radius}px`);
+  root.style.setProperty("--wheel-perspective", `${perspective}px`);
+  refitAll();
+}
+
+window.addEventListener("resize", sizeWheel);
 
 function updateLook() {
   options = readOptions(ag.settings, location.search);
   root.style.setProperty("--text-scale", textScale(ag.settings));
+  sizeWheel();
   const { color, palette } = accentFor(ag.track, ag.settings);
   root.style.setProperty("--accent", color || "var(--ag-white)");
   root.style.setProperty("--hl", highlightFor(options.highlight, color, palette));
   reduced = motionOverride || motionPreference.matches || !!ag.settings?.reduced_motion;
   root.classList.toggle("reduced", reduced);
-  card.classList.toggle("glass", options.surface === "glass");
   updateSong();
-  updateDrift();
-  remeasure = true;
 }
 
-// ---- the drift ----------------------------------------------------------------------------
-
-let drift = { key: "" };
-
-function updateDrift() {
-  const plan = driftPlan(options, { reduced: reduced || STILL });
-  const key = JSON.stringify(plan);
-  if (key !== drift.key) {
-    drift.sway?.cancel();
-    drift.lean?.cancel();
-    const pose = restingPose(plan);
-    sway.style.transform = pose.sway;
-    lean.style.transform = pose.lean;
-    drift = { key };
-    if (plan.moving) {
-      const frames = driftKeyframes(plan);
-      const timing = { iterations: Infinity, direction: "alternate", easing: EASE_SINE };
-      drift.sway = sway.animate(frames.sway, { ...timing, duration: plan.swayMs / 2 });
-      drift.lean = lean.animate(frames.lean, { ...timing, duration: plan.nodMs / 2 });
-      // Start partway through a swing, so a paused card still sits at an angle.
-      drift.sway.currentTime = (plan.swayMs / 2) * 0.78;
-      drift.lean.currentTime = (plan.nodMs / 2) * 0.3;
-    }
-  }
-  syncDrift();
-}
-
-// The card moves with the music: it holds its pose while nothing plays.
-function syncDrift() {
-  const playing = !!(ag.track && ag.playback?.playing);
-  for (const animation of [drift.sway, drift.lean]) {
-    if (!animation) continue;
-    if (playing && animation.playState !== "running") animation.play();
-    else if (!playing && animation.playState === "running") animation.pause();
-  }
-}
-
-// ---- the song card -------------------------------------------------------------------------
+// ---- the song card at the top ------------------------------------------------------------------
 
 let songKey = null;
 let coverKey = null;
@@ -127,8 +118,7 @@ function updateSong() {
   const show = options.songCard && !!t;
   if (song.hidden === show) {
     song.hidden = !show;
-    remeasure = true;
-    if (scene && !scene.source.lines) scene = null; // the message names the song when the card doesn't
+    if (scene && scene.lineIndex === -1) scene = replaceCard(scene); // the card names the song when the header doesn't
   }
   if (!t) { songKey = null; return; }
   const key = [t.id, t.title, t.artist, t.art_url].join("\n");
@@ -158,24 +148,22 @@ function showCover(t) {
   loader.src = t.art_url;
 }
 
-// ---- feed events ---------------------------------------------------------------------------
+// ---- feed events -------------------------------------------------------------------------------
 
 ag.on("track", () => {
   const before = source?.track;
   const after = ag.track;
-  sourceDirty ||= before?.id !== after?.id || before?.title !== after?.title || before?.artist !== after?.artist
+  const changedTrack = before?.id !== after?.id;
+  // Same-track artwork and palette updates don't change the lyric timeline.
+  sourceDirty ||= changedTrack || before?.title !== after?.title || before?.artist !== after?.artist
     || (source?.status === "plain" && before?.duration_ms !== after?.duration_ms);
+  if (changedTrack) lastBeat = -Infinity;
   updateLook();
 });
 ag.on("lyrics", () => { sourceDirty = true; });
 ag.on("settings", updateLook);
-ag.on("playback", (msg) => {
-  seeked ||= msg.reason === "seek";
-  syncDrift();
-});
-motionPreference.addEventListener("change", updateLook);
-
-// lyrics_font: load the font first, then switch and measure the lines again.
+// lyrics_font: load the font first, then switch and fit the words again (alignment does not
+// apply: every word is centred on the wheel).
 let fontWanted = "view";
 ag.on("settings", () => {
   const f = lyricsFont(ag.settings);
@@ -184,222 +172,261 @@ ag.on("settings", () => {
   loadLyricsFont(document.fonts, f).then(() => {
     if (fontWanted !== f) return;
     applyLyricsFontVars(f, root.style);
-    remeasure = true;
+    refitAll();
   });
 });
-if (document.fonts) document.fonts.addEventListener("loadingdone", () => { remeasure = true; });
-new ResizeObserver(() => { remeasure = true; }).observe(lyricsArea);
+if (document.fonts) document.fonts.addEventListener("loadingdone", refitAll);
+ag.on("playback", (msg) => { seeked ||= msg.reason === "seek"; });
+ag.on("audio", (msg) => {
+  if (msg.beat && ag.playback?.playing && !reduced && !STILL) lastBeat = performance.now();
+});
+motionPreference.addEventListener("change", updateLook);
+updateLook();
 
 window.addEventListener("keydown", (event) => {
   if (event.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
   if (event.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
 });
 
-updateLook();
-
-// ---- what there is to show -----------------------------------------------------------------
+// ---- what there is to show ---------------------------------------------------------------------
 
 function readSource() {
-  const t = ag.track;
-  if (!t) return { status: "idle" };
+  const track = ag.track;
+  if (!track) return { status: "idle" };
   const lyrics = ag.lyrics;
-  if (!lyrics || lyrics.track_id !== t.id) return { track: t, status: "loading" };
+  if (!lyrics || lyrics.track_id !== track.id) return { track, status: "loading" };
 
   if (lyrics.status === "synced") {
-    const lines = ag.syncedLines.map((line) => {
-      const text = line.text?.trim() || "";
-      const words = text ? wordTimings(line, { leadMs: 0 }) : [];
-      // The tile leaves the line when its last word has been sung.
-      const sungEnd = words.length ? words[words.length - 1].end_ms : line.end_ms;
-      return { text, start_ms: line.start_ms, end_ms: Math.min(line.end_ms ?? Infinity, sungEnd ?? Infinity), words };
-    });
-    if (lines.some((line) => line.words.length)) return { track: t, status: "synced", lines };
+    const lines = ag.syncedLines.map((line) => ({
+      ...line, text: line.text?.trim() || "", timings: wordTimings(line, { leadMs: 0 }),
+    }));
+    if (lines.some((line) => line.timings.length)) return { track, status: "synced", lines };
   } else if (lyrics.status === "plain") {
-    // Unsynced lyrics: each line lights as a whole when its turn comes, never word by word.
+    // Lyrics without timing: the wheel rolls line by line (each face a whole line), an even
+    // share of the song each, never pretending to know when each word is sung.
     const texts = (lyrics.plain || "").split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
     if (texts.length) {
-      const { lines } = plainTimeline(texts, t.duration_ms);
-      return { track: t, status: "plain", lines: lines.map((line) => ({ ...line, words: [] })) };
+      const interval = Math.min(PLAIN_LINE_MS, (track.duration_ms || Infinity) / texts.length);
+      const timings = texts.map((text, index) => ({ text, start_ms: index * interval, end_ms: (index + 1) * interval }));
+      const line = { text: texts.join(" "), start_ms: 0, end_ms: texts.length * interval, timings };
+      return { track, status: "plain", lines: [line] };
     }
   } else if (lyrics.status === "loading" || lyrics.status === "instrumental") {
-    return { track: t, status: lyrics.status };
+    return { track, status: lyrics.status };
   }
-  return { track: t, status: "not_found" };
+  return { track, status: "not_found" };
 }
 
 function addText(parent, className, text) {
   const element = document.createElement("div");
   element.className = className;
+  element.dir = "auto";
   element.textContent = text;
   parent.append(element);
 }
 
-// ---- the scene: the lines of one source on the card ----------------------------------------
+// ---- scenes: one line on its wheel, or a card --------------------------------------------------
 
-function buildScene(src) {
-  scene?.roll?.cancel();
-  track.replaceChildren();
-  track.style.transform = "";
-  scene = { source: src, rows: new Map(), anchor: -1, y: 0, roll: null };
-
-  statusBox.replaceChildren();
-  statusBox.hidden = !!src.lines;
-  if (!src.lines) {
-    const { title, artist } = src.track || {};
-    // The song card already names the song; without it, the message does.
-    if (song.hidden && title) addText(statusBox, "status-title", title);
-    if (song.hidden && artist) addText(statusBox, "status-artist", artist);
-    addText(statusBox, "status-text", STATUS_TEXT[src.status] || STATUS_TEXT.not_found);
-    currentText.textContent = [title, artist, STATUS_TEXT[src.status]].filter(Boolean).join(". ");
-  }
-  if (!reduced) lyricsArea.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: "ease-out" });
+function removeScene(old) {
+  if (!old) return;
+  for (const row of old.rows.values()) rowObserver.unobserve(row.element);
+  old.element.remove();
 }
 
-function makeRow(index) {
-  const line = scene.source.lines[index];
+function fillCard(element, src) {
+  const status = STATUS_TEXT[src.status];
+  const { title, artist } = src.track || {};
+  // The song card at the top already names the song; without it, the card in the middle does.
+  const named = !song.hidden;
+  if (!named && title) addText(element, "card-title", title);
+  if (!named && artist) addText(element, "card-artist", artist);
+  if (status) addText(element, title && !named ? "card-status" : "card-title", status);
+  else if (named) addText(element, "card-rest", "• • •"); // a break between lines
+  currentText.textContent = [title, artist, status].filter(Boolean).join(". ") || "Instrumental break";
+}
+
+// The same card again, drawn for the header shown or hidden.
+function replaceCard(old) {
+  old.element.replaceChildren();
+  fillCard(old.element, old.source);
+  return old;
+}
+
+// mode: how the old scene leaves. "roll": the next line, rolling on the wheel. "overlap": reduced
+// motion, a word blending into the next in place. "fade": anything else (a seek, a card).
+function showScene(src, lineIndex, wordIndex, now, mode) {
+  if (scene) {
+    scene.leaving = mode === "roll";
+    leaving.push({ scene, start: now, mode, from: scene.opacity });
+    while (leaving.length > MAX_LEAVING) removeScene(leaving.shift().scene);
+  }
   const element = document.createElement("div");
-  element.className = "line";
+  const card = lineIndex === -1;
+  element.className = card ? "layer card" : reduced ? "layer" : "layer drum";
+  const wheel = element.classList.contains("drum") ? document.createElement("div") : null;
+  if (wheel) {
+    wheel.className = "wheel";
+    element.append(wheel);
+  }
+  scene = {
+    source: src, lineIndex, wordIndex, reduced, element, wheel, rows: new Map(),
+    plain: src.status === "plain", center: null, enter: scene ? { start: now, mode } : null, opacity: 1,
+  };
+  if (scene.enter && mode !== "roll") setOpacity(scene, 0);
+  if (card) fillCard(element, src);
+  else {
+    const line = src.lines[lineIndex];
+    currentText.textContent = scene.plain ? line.timings[wordIndex].text : line.text;
+  }
+  layers.append(element);
+}
+
+function setOpacity(target, value) {
+  if (target.opacity === value) return;
+  target.opacity = value;
+  target.element.style.opacity = value;
+}
+
+function makeWord(target, text, index) {
+  const element = document.createElement("div");
+  element.className = target.plain ? "word-face phrase next" : "word-face next";
   element.dir = "auto";
-  const texts = line.words.length ? line.words.map((word) => word.text) : splitWords(line.text);
-  const spans = [];
-  if (!texts.length) {
-    element.classList.add("rest");
-    element.textContent = "• • •";
-  }
-  texts.forEach((text, i) => {
-    if (i) element.append(" ");
-    const span = document.createElement("span");
-    span.className = "w";
-    span.textContent = text;
-    element.append(span);
-    spans.push(span);
-  });
-  return { element, spans, lit: 0, active: -1, offset: null, role: "" };
+  const { size } = wordStyle(text, target.lineIndex, index);
+  element.style.setProperty("--word-size", target.plain ? 1 : size);
+  element.style.setProperty("--face-angle", `${wordAngle(index)}rad`);
+  if (!target.plain) element.style.setProperty("--word-width-limit", `${130 / Math.max(1, Array.from(text).length)}vw`);
+  const content = document.createElement("div");
+  content.className = "word-content";
+  addText(content, "word-text", text);
+  element.append(content);
+  (target.wheel ?? target.element).append(element);
+  rowObserver.observe(element);
+  return { element, content, look: "next", iconChecked: target.plain };
 }
 
-function currentY() {
-  if (scene.roll?.playState === "running") {
-    const { transform } = getComputedStyle(track);
-    if (transform && transform !== "none") return new DOMMatrixReadOnly(transform).m42;
-  }
-  return scene.y;
+function attachIcon(row, text) {
+  if (!iconsReady || row.iconChecked) return;
+  row.iconChecked = true;
+  const path = iconFor(text);
+  if (!path) return;
+  const icon = document.createElement("span");
+  icon.className = "word-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.style.setProperty("--icon", `url("../../shared/${path}")`);
+  row.content.prepend(icon);
 }
 
-function moveTrack(from, to) {
-  scene.roll?.cancel();
-  scene.roll = null;
-  scene.y = to;
-  track.style.transform = `translate3d(0, ${to}px, 0)`;
-  if (reduced || from === null || Math.abs(from - to) < 1) return;
-  scene.roll = track.animate(
-    [{ transform: `translate3d(0, ${from}px, 0)` }, { transform: `translate3d(0, ${to}px, 0)` }],
-    { duration: ROLL_MS, easing: EASE_ROLL },
-  );
-}
-
-function setRole(row, index, anchor) {
-  const offset = index - anchor;
-  if (row.offset === offset) return;
-  row.offset = offset;
-  const role = lineRole(index, anchor);
-  row.element.classList.toggle("sung", role === "sung");
-  row.element.classList.toggle("now", role === "now");
-  row.element.classList.toggle("next", role === "next");
-  row.element.style.opacity = lineOpacity(offset);
-  row.element.style.scale = lineScale(offset);
-  row.role = role;
-  const { lit, active } = wordsLit(scene.source.lines[index], role, lastPosition, row.spans.length);
-  setWords(row, lit, active);
-}
-
-// Show the lines around `anchor`, rolling up from where they were when `animate` is set.
-function setAnchor(anchor, animate) {
-  const { rows, source: src } = scene;
-  const [first, last] = lineWindow(anchor, src.lines.length);
-  const kept = animate ? rows.get(anchor) : null;
-  const before = kept ? kept.element.offsetTop + currentY() : null;
+// Draw a line's words around `center` (a fractional word index: the wheel mid-roll).
+function renderWords(target, words, center, preview, pulse, started) {
+  const { wheel, wordIndex, rows } = target;
+  const [first, last] = target.reduced ? [wordIndex, wordIndex] : wordWindow(center, wordIndex, words.length, preview > 0);
 
   for (const [index, row] of rows) {
     if (index < first || index > last) {
+      rowObserver.unobserve(row.element);
       row.element.remove();
       rows.delete(index);
     }
   }
-  let next = null;
-  for (let index = last; index >= first; index--) {
+  if (wheel && center !== target.center) {
+    wheel.style.setProperty("--wheel-angle", `${-wordAngle(center)}rad`);
+    target.center = center;
+  }
+  for (let index = first; index <= last; index++) {
     let row = rows.get(index);
     if (!row) {
-      row = makeRow(index);
+      row = makeWord(target, words[index].text, index);
       rows.set(index, row);
-      track.insertBefore(row.element, next);
     }
-    next = row.element;
-  }
-  scene.anchor = anchor;
-  for (const [index, row] of rows) setRole(row, index, anchor);
-  currentText.textContent = src.lines[anchor].text || "Instrumental break";
-  placeTrack(before);
-}
+    attachIcon(row, words[index].text);
+    const look = wordLook(index, wordIndex, started, target.leaving);
+    if (row.look !== look) {
+      row.element.classList.replace(row.look, look);
+      row.look = look;
+    }
+    if (target.reduced) continue;
 
-// Put the anchor line at the reading point; from `before` (its old place on screen) if given.
-function placeTrack(before = null) {
-  const row = scene.rows.get(scene.anchor);
-  if (!row) return;
-  const { offsetTop, offsetHeight } = row.element;
-  const to = trackOffset(offsetTop, offsetHeight, lyricsArea.clientHeight);
-  if (before === null && to === scene.y) return; // nothing moved: let a roll in progress finish
-  moveTrack(before === null ? null : before - offsetTop, to);
-}
-
-function setWords(row, lit, active) {
-  if (lit !== row.lit) {
-    row.spans.forEach((span, i) => span.classList.toggle("lit", i < lit));
-    row.lit = lit;
-  }
-  if (active !== row.active) {
-    row.spans[row.active]?.classList.remove("on");
-    row.spans[active]?.classList.add("on");
-    row.active = active;
+    const { scale, opacity } = projectWord(index - center);
+    const size = (scale * (1 + pulse * opacity ** 4)).toFixed(5);
+    const alpha = (wordIndex === 0 && index === 1 ? opacity * preview : opacity).toFixed(4);
+    if (row.size !== size) {
+      row.element.style.setProperty("--word-scale", size);
+      row.size = size;
+    }
+    if (row.opacity !== alpha) { row.element.style.opacity = alpha; row.opacity = alpha; }
   }
 }
 
-// Only the current line and the one just above it can still change with the clock.
-function updateWords(position) {
-  for (const index of [scene.anchor - 1, scene.anchor]) {
-    const row = scene.rows.get(index);
-    const line = scene.source.lines[index];
-    if (!row || !line) continue;
-    const { lit, active } = wordsLit(line, row.role, position, row.spans.length);
-    setWords(row, lit, active);
-  }
+// The scenes on their way out: a line rolling up and away, or a fade.
+function animateLeaving(now) {
+  leaving = leaving.filter((item) => {
+    const { scene: old, start, mode, from } = item;
+    const progress = Math.min(1, (now - start) / (mode === "roll" ? LINE_ROLL_MS : mode === "overlap" ? REDUCED_FADE_MS : FADE_MS));
+    if (mode === "roll") {
+      const words = old.source.lines[old.lineIndex].timings;
+      item.base ??= old.center ?? old.wordIndex;
+      const roll = lineRoll(progress);
+      renderWords(old, words, item.base + roll.outgoing, 1, 0, true);
+      setOpacity(old, from * roll.outgoingOpacity);
+    } else {
+      // Clear the previous lyric before revealing the next, so two lines never share the screen;
+      // reduced motion blends single words in place.
+      setOpacity(old, from * (mode === "overlap" ? 1 - progress : Math.max(0, 1 - progress / 0.28)));
+    }
+    if (progress < 1) return true;
+    removeScene(old);
+    return false;
+  });
 }
 
-// ---- every frame: only cheap checks unless a line or word changes ---------------------------
+// How far the new scene has come in: a wheel offset (in faces) and its opacity.
+function entering(now) {
+  const enter = scene.enter;
+  if (!enter) return 0;
+  const { mode, start } = enter;
+  const progress = Math.min(1, (now - start) / (mode === "roll" ? LINE_ROLL_MS : mode === "overlap" ? REDUCED_FADE_MS : FADE_MS));
+  if (progress === 1) scene.enter = null;
+  if (mode === "roll") return lineRoll(progress).incoming;
+  setOpacity(scene, mode === "overlap" ? progress : Math.max(0, (progress - 0.58) / 0.42));
+  return 0;
+}
 
-startLoop(() => {
+// ---- every frame ---------------------------------------------------------------------------------
+
+startLoop((now) => {
   if (sourceDirty) {
     source = readSource();
     sourceDirty = false;
   }
-  if (scene?.source !== source) buildScene(source);
-  if (!source.lines) {
-    seeked = false;
-    remeasure = false;
-    return;
-  }
   const position = ag.livePositionMs();
-  lastPosition = position;
-  const anchor = anchorLine(source.lines, position);
-  if (anchor !== scene.anchor) {
-    // Roll to the next line or two; jump (no roll) after a seek or a bigger skip.
-    const roll = !seeked && scene.anchor >= 0 && anchor > scene.anchor && anchor - scene.anchor <= 2;
-    setAnchor(anchor, roll);
-  } else if (remeasure) {
-    placeTrack();
+  const lineIndex = source.lines ? focusedLine(source.lines, position) : -1;
+  const words = source.lines?.[lineIndex]?.timings;
+  const wordIndex = words ? Math.max(0, lineIndexAt(words, position)) : -1;
+  const sameSource = scene?.source === source;
+  const sameLine = sameSource && scene.lineIndex === lineIndex;
+  const changed = wordIndex !== scene?.wordIndex;
+
+  if (!scene || !sameLine || scene.reduced !== reduced || seeked
+    || (changed && (reduced || Math.abs(wordIndex - scene.wordIndex) > 1))) {
+    const nextLine = sameSource && !seeked && !reduced && !scene.reduced && scene.lineIndex >= 0
+      && lineIndex === scene.lineIndex + 1 && wordIndex === 0;
+    const mode = nextLine ? "roll" : reduced && sameLine && scene?.reduced && !seeked ? "overlap" : "fade";
+    showScene(source, lineIndex, wordIndex, now, mode);
+  } else if (changed) {
+    scene.wordIndex = wordIndex;
+    if (scene.plain) currentText.textContent = words[wordIndex].text;
   }
-  remeasure = false;
+
+  animateLeaving(now);
+  const offset = entering(now);
+  if (words) {
+    const { center, preview } = wordPose(words, wordIndex, position);
+    const beatAge = Math.max(0, now - lastBeat);
+    const pulse = !reduced && !Number.isInteger(center) && ag.playback?.playing && beatAge < 240
+      ? 0.016 * (1 - beatAge / 240) ** 2 : 0;
+    renderWords(scene, words, center + offset, preview, pulse, position >= words[wordIndex].start_ms);
+  }
   seeked = false;
-  updateWords(position);
 });
 
 // background behind the view (settings.lens_background: black, art or color)
