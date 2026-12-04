@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   parseSubject, noteText, groupSubjects, compareVersions, collect, releaseTags,
-  summarize, curatedFor, parseHighlights, loadHighlights, nextVersion, MAX_FEATS,
+  summarize, curatedFor, parseHighlights, loadHighlights, nextVersion, subjectProblem, MAX_FEATS,
 } from "../packaging/whatsnew.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -271,6 +271,10 @@ test("next version, as semantic-release picks it", () => {
   assert.equal(nextVersion("0.4.0", ['Revert "feat: x"']), "0.4.1");
   assert.equal(nextVersion("0.4.0", ["feat!: x"]), "0.5.0"); // breaking marks don't make it MAJOR here (docs/VERSIONING.md)
   assert.equal(nextVersion("0.4.0", ["docs: z", "chore: y"]), null);
+  // `release:` is the one deliberate way to a MAJOR version
+  assert.equal(nextVersion("v0.4.0", ["release: Afterglow 1.0"]), "1.0.0");
+  assert.equal(nextVersion("0.4.0", ["feat: x", "fix: y", "release: Afterglow 1.0"]), "1.0.0");
+  assert.equal(nextVersion("1.2.3", ["release: Afterglow 2"]), "2.0.0");
   assert.equal(nextVersion("nope", ["feat: x"]), null);
 });
 
@@ -296,4 +300,28 @@ test("reminder: the next release has its highlights", (t) => {
   if (next && feats && !curatedFor(loadHighlights(), next)) {
     t.diagnostic(`WARNING: ${next} has ${feats} new features but no lines in packaging/highlights.json; add 3-6 before releasing.`);
   }
+});
+
+test("a release: commit is hidden from the notes and picks the 1.0.0 highlights", () => {
+  assert.equal(subjectProblem("release: Afterglow 1.0"), null);
+  assert.deepEqual(groupSubjects(["release: Afterglow 1.0"]), { new: [], fixed: [], faster: [] });
+  const h = loadHighlights();
+  assert.ok(curatedFor(h, nextVersion("0.4.0", ["release: Afterglow 1.0"])), "highlights.json needs a 1.0.0 entry");
+  const s = summarize(["feat: a", "release: Afterglow 1.0"], curatedFor(h, "1.0.0"));
+  assert.equal(s.total, 1);
+  assert.deepEqual(s.highlights, h["1.0.0"].map((l) => l.trim()));
+});
+
+test(".releaserc.json: release -> major, feat/fix unchanged, release hidden in the notes", () => {
+  const rc = JSON.parse(readFileSync(join(ROOT, ".releaserc.json"), "utf8"));
+  const rules = Object.fromEntries(rc.plugins[0][1].releaseRules.map((r) => [r.type, r.release]));
+  assert.equal(rules.release, "major");
+  assert.equal(rules.feat, "minor");
+  assert.equal(rules.fix, "patch");
+  assert.equal(rules.perf, "patch");
+  assert.equal(rules.revert, "patch");
+  assert.equal(rules.chore, false);
+  const types = rc.plugins[1][1].presetConfig.types;
+  assert.equal(types.find((t) => t.type === "release").hidden, true);
+  assert.equal(types.find((t) => t.type === "feat").section, "New");
 });
