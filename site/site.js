@@ -10,6 +10,44 @@
   // Preload so switching is instant.
   tabs.forEach(function (t) { new Image().src = "img/views/" + t.dataset.view + ".jpg"; });
 
+  // A short silent clip of each view plays over its still (not with reduced motion).
+  // While the picker steps through the views on its own it moves on when a clip ends;
+  // once someone picks a view, that clip loops.
+  var video = null;
+  var auto = false;
+  var guard = null;
+  if (!still && img && document.createElement("video").canPlayType("video/mp4")) {
+    video = document.createElement("video");
+    video.muted = true;
+    video.defaultMuted = true;
+    video.playsInline = true;
+    video.setAttribute("muted", "");
+    video.setAttribute("playsinline", "");
+    video.setAttribute("aria-hidden", "true");
+    video.className = "stage-video";
+    img.parentNode.appendChild(video);
+    video.addEventListener("playing", function () { video.classList.add("on"); });
+    video.addEventListener("ended", function () {
+      if (auto) show((current() + 1) % tabs.length);
+      else { video.currentTime = 0; play(); }
+    });
+  }
+
+  function play() {
+    var p = video.play();
+    if (p && p.catch) p.catch(function () {});
+  }
+
+  function playClip(view) {
+    if (!video) return;
+    video.classList.remove("on");
+    video.src = "video/views/" + view + ".mp4";
+    play();
+    // If a clip can't play (blocked, offline), keep stepping through the stills.
+    clearTimeout(guard);
+    if (auto) guard = setTimeout(function () { if (auto) show((current() + 1) % tabs.length); }, 7000);
+  }
+
   function show(i, focus) {
     var t = tabs[i];
     tabs.forEach(function (o) {
@@ -26,6 +64,7 @@
       img.alt = t.dataset.alt;
       if (what) what.textContent = t.dataset.what;
       img.classList.remove("swap");
+      playClip(t.dataset.view);
     }, still ? 0 : 160);
     if (focus) t.focus();
   }
@@ -35,7 +74,11 @@
     return 0;
   }
 
-  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+    auto = false;
+    clearTimeout(guard);
+  }
 
   tabs.forEach(function (t, i) {
     t.tabIndex = i === 0 ? 0 : -1;
@@ -52,7 +95,12 @@
 
   // Step through the views on its own until someone picks one.
   if (!still && tabs.length) {
-    timer = setInterval(function () { show((current() + 1) % tabs.length); }, 4500);
+    if (video) {
+      auto = true;
+      playClip(tabs[current()].dataset.view);
+    } else {
+      timer = setInterval(function () { show((current() + 1) % tabs.length); }, 4500);
+    }
     document.querySelector(".picker").addEventListener("focusin", stop);
   }
 
