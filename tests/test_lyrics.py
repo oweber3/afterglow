@@ -1430,3 +1430,59 @@ def test_copies_of_one_upload_alone_are_still_used(tmp_path):
     copies = [record(id=10 + i, albumName=f"Made-up compilation {i}", syncedLyrics=short) for i in range(3)]
     res = run_fetch(FakeLrclib(get=copies[0], search=copies), tmp_path)
     assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "Short line 1"
+
+
+# --- clean (censored) vs explicit editions ---------------------------------
+
+def _lrc(*lines):
+    return "\n".join(f"[00:{10 + i * 10:02d}.00]{t}" for i, t in enumerate(lines))
+
+
+_EXPLICIT = _lrc("made-up damn line one", "made-up shoot line two", "made-up line three")
+_CLEANED = _lrc("made-up d*** line one", "made-up s**t line two", "made-up line three")
+
+
+def _pair():
+    return [record(id=1, syncedLyrics=_CLEANED, plainLyrics=None),
+            record(id=2, syncedLyrics=_EXPLICIT, plainLyrics=None)]
+
+
+def _pick(recs, **kw):
+    q = lyrics.TrackQuery(kw.get("title", "Paper Lanterns"), "Made Up Band",
+                          kw.get("album", "Imaginary"), 215_000)
+    best, _ = lyrics._pick_best(recs, q)
+    return best
+
+
+def test_explicit_track_gets_uncensored_lyrics_either_order():
+    for recs in (_pair(), _pair()[::-1]):
+        assert "d***" not in _pick(recs).lines[0]["text"]
+
+
+def test_clean_track_gets_censored_lyrics():
+    for recs in (_pair(), _pair()[::-1]):
+        assert "d***" in _pick(recs, title="Paper Lanterns (Clean)").lines[0]["text"]
+        assert "d***" in _pick(recs, album="Imaginary (Clean Version)").lines[0]["text"]
+
+
+def test_only_censored_file_is_still_used():
+    assert "d***" in _pick(_pair()[:1]).lines[0]["text"]
+
+
+def test_only_uncensored_file_used_for_clean_track():
+    assert "damn" in _pick(_pair()[1:], title="Paper Lanterns (Clean)").lines[0]["text"]
+
+
+def test_censored_plain_loses_to_uncensored_plain_even_if_better_kind():
+    recs = [record(id=1, syncedLyrics=_CLEANED, plainLyrics=None),
+            record(id=2, syncedLyrics=None, plainLyrics="made-up damn line\nmade-up line")]
+    assert _pick(recs).status == lyrics.STATUS_PLAIN
+
+
+def test_is_censored_text():
+    for t in ("f***", "s**t", "sh*t", "n****", "what the ****", "a [censored] word", "(beep) off"):
+        assert lyrics.is_censored_text(t), t
+    for t in ("plain words", "2 * 3 = 6", "unclean hands", "*sigh*", "oh *laughs* yeah",
+              "*laughs*"):
+        assert not lyrics.is_censored_text(t), t
+    assert not lyrics.wants_clean(lyrics.TrackQuery("Unclean Heart", "x"))
