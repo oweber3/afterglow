@@ -1039,6 +1039,84 @@ def test_similar_candidates_keep_todays_choice(tmp_path):
     assert res.lines[0]["text"] == "Get line 1"
 
 
+# The first line is 2.6 s late, the last 7.5 s early, and all lines are present.
+_DRIFT_STARTS = [s + 2.6 - 10.1 * i / 38 for i, s in enumerate(_COMPLETE_STARTS)]
+
+
+def _timing_record(record_id, starts, prefix="Tin kite"):
+    return record(id=record_id, syncedLyrics=_make_lrc(starts, prefix))
+
+
+def test_drifting_record_loses_to_agreeing_records(tmp_path):
+    drifting = _timing_record(1, _DRIFT_STARTS)
+    peers = [
+        _timing_record(2, _COMPLETE_STARTS),
+        _timing_record(3, [s + 0.2 for s in _COMPLETE_STARTS], "TIN, KITE!"),
+        _timing_record(4, [s - 0.2 for s in _COMPLETE_STARTS]),
+    ]
+    res = run_fetch(FakeLrclib(get=drifting, search=peers), tmp_path)
+    assert res.lines[0]["start_ms"] == 9000
+    assert res.lines[-1]["start_ms"] == 199000
+
+
+@pytest.mark.parametrize(("offset", "expected_start_ms"), [(0.3, 9300), (3.0, 9000)])
+def test_constant_timing_offset(tmp_path, offset, expected_start_ms):
+    shifted = _timing_record(1, [s + offset for s in _COMPLETE_STARTS])
+    peers = [_timing_record(2, _COMPLETE_STARTS),
+             _timing_record(3, [s + 0.1 for s in _COMPLETE_STARTS])]
+    res = run_fetch(FakeLrclib(get=shifted, search=peers), tmp_path)
+    assert res.lines[0]["start_ms"] == expected_start_ms
+
+
+def test_two_disagreeing_records_keep_original_choice(tmp_path):
+    drifting = _timing_record(1, _DRIFT_STARTS)
+    good = _timing_record(2, _COMPLETE_STARTS)
+    res = run_fetch(FakeLrclib(get=drifting, search=[drifting, good]), tmp_path)
+    assert res.lines[0]["start_ms"] == 11600
+
+
+def test_copies_of_one_drifting_upload_do_not_outvote_the_good_record(tmp_path):
+    # The same drifting upload stored under two albums is one witness, not two.
+    good = _timing_record(1, _COMPLETE_STARTS)
+    copies = [record(id=2, albumName="Single", syncedLyrics=_make_lrc(_DRIFT_STARTS, "Tin kite")),
+              record(id=3, albumName="Hits", syncedLyrics=_make_lrc(_DRIFT_STARTS, "Tin kite"))]
+    res = run_fetch(FakeLrclib(get=good, search=copies), tmp_path)
+    assert res.lines[0]["start_ms"] == 9000
+    assert res.lines[-1]["start_ms"] == 199000
+
+
+def test_copies_of_one_drifting_upload_do_not_beat_word_sync(tmp_path):
+    good = word_record(id=1, lines=_make_word_lines(_COMPLETE_STARTS, "Tin kite"))
+    copies = [record(id=2, albumName="Single", syncedLyrics=_make_lrc(_DRIFT_STARTS, "Tin kite")),
+              record(id=3, albumName="Hits", syncedLyrics=_make_lrc(_DRIFT_STARTS, "Tin kite"))]
+    res = run_fetch(FakeLrclib(get=good, search=copies), tmp_path)
+    assert res.word_synced
+    assert res.lines[0]["start_ms"] == 9000
+
+
+def test_drifting_word_sync_loses_to_agreeing_line_sync(tmp_path):
+    drifting = word_record(id=1, lines=_make_word_lines(_DRIFT_STARTS, "Tin kite"))
+    peers = [_timing_record(2, _COMPLETE_STARTS),
+             _timing_record(3, [s + 0.2 for s in _COMPLETE_STARTS])]
+    res = run_fetch(FakeLrclib(get=drifting, search=peers), tmp_path)
+    assert res.status == STATUS_SYNCED and not res.word_synced
+    assert res.lines[0]["start_ms"] == 9000
+
+
+@pytest.mark.parametrize("drifts", [False, True])
+def test_timing_alignment_with_extra_and_missing_lines(tmp_path, drifts):
+    starts = _DRIFT_STARTS if drifts else _COMPLETE_STARTS
+    lrc = _make_lrc(starts, "TIN, KITE!").splitlines()
+    lrc.insert(1, "[00:13.00]Hey, little spool")
+    lrc.insert(5, "[00:31.00]Oh, paper tail")
+    del lrc[10]
+    variant = record(id=1, syncedLyrics="\n".join(lrc))
+    peers = [_timing_record(2, _COMPLETE_STARTS),
+             _timing_record(3, [s + 0.2 for s in _COMPLETE_STARTS])]
+    res = run_fetch(FakeLrclib(get=variant, search=peers), tmp_path)
+    assert ("Hey, little spool" in [line["text"] for line in res.lines]) is not drifts
+
+
 def test_incomplete_word_synced_loses_to_complete_line_synced(tmp_path):
     incomplete_word = word_record(id=10, lines=_make_word_lines(_LATE_STARTS, "Late word"))
     complete_line = record(id=11, syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full line"))
@@ -1235,4 +1313,24 @@ def test_cache_version_bump_relooks_up_v3_incomplete_entry(tmp_path):
     # Next lookup offline uses the new cached entry without network requests.
     res_cached = run_fetch(offline, tmp_path)
     assert res_cached.lines[0]["text"] == "Fresh full 1"
+
+
+def test_cache_version_bump_rechecks_v4_timing(tmp_path):
+    drifting = _timing_record(1, _DRIFT_STARTS)
+    write_v1_entry(tmp_path, v=4, source="lrclib", word_synced=False,
+                   lines=parse_lrc(drifting["syncedLyrics"], 215000))
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(offline, tmp_path).lines[0]["start_ms"] == 11600
+    assert offline.requests
+    (path,) = tmp_path.glob("*.json")
+    assert json.loads(path.read_text(encoding="utf-8"))["v"] == 4
+
+    peers = [_timing_record(2, _COMPLETE_STARTS),
+             _timing_record(3, [s + 0.2 for s in _COMPLETE_STARTS])]
+    assert run_fetch(FakeLrclib(get=drifting, search=peers), tmp_path).lines[0]["start_ms"] == 9000
+    assert json.loads(path.read_text(encoding="utf-8"))["v"] == 5
+
+    next_lookup = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(next_lookup, tmp_path).lines[0]["start_ms"] == 9000
+    assert next_lookup.requests == []
 

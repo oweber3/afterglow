@@ -29,6 +29,7 @@ entry) is returned as ``not_found`` and is not cached.
 """
 from __future__ import annotations
 
+import asyncio
 import difflib
 import hashlib
 import json
@@ -41,6 +42,7 @@ import tempfile
 import time
 import unicodedata
 from dataclasses import dataclass, field
+from itertools import combinations
 from pathlib import Path
 from typing import Any, Iterable, Protocol
 
@@ -94,10 +96,16 @@ LATE_START_OUTLIER_MS = 15_000
 EARLY_END_OUTLIER_MS = 15_000
 GAP_OUTLIER_MS = 15_000
 EDGE_CREDIT_GAP_MS = 15_000
+# Ignore occasional mistimed lines and require most of the text to match.
+TIMING_OFFSET_PERCENTILE = 0.8
+TIMING_MIN_MATCH_FRACTION = 0.6
+# Close peers establish consensus, with room for ordinary timestamp variation.
+TIMING_AGREEMENT_MS = 1000
+TIMING_OUTLIER_MS = 2500
 # 2: word sync and source. 3: the AMLL provider joined the chain. 4: completeness
-# filtering on LRCLIB candidates. Entries written by older versions are looked up
-# again once (and kept if that lookup fails).
-CACHE_VERSION = 4
+# filtering. 5: timing agreement. Entries written by older versions are looked
+# up again once (and kept if that lookup fails).
+CACHE_VERSION = 5
 
 
 # --------------------------------------------------------------------------
@@ -748,13 +756,83 @@ def measure_completeness(lines: Iterable[dict[str, Any]]) -> SyncCompleteness:
     )
 
 
+def _matched_offsets(a: list[tuple[str, int]], b: list[tuple[str, int]]) -> list[int]:
+    """Return absolute start offsets for an in-order alignment of sung lines."""
+    a_text = [text for text, _ in a]
+    b_text = [text for text, _ in b]
+    if a_text == b_text:
+        return [abs(b_start - a_start) for (_, a_start), (_, b_start) in zip(a, b)]
+
+    # Longest common subsequence of the remaining text at each pair of indices.
+    # This lets us skip added or missing lines in O(len(a) * len(b)) time.
+    lengths = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+    for i in range(len(a) - 1, -1, -1):
+        row, below = lengths[i], lengths[i + 1]
+        for j in range(len(b) - 1, -1, -1):
+            if a_text[i] == b_text[j]:
+                row[j] = 1 + below[j + 1]
+            else:
+                row[j] = max(below[j], row[j + 1])
+
+    offsets: list[int] = []
+    i = j = 0
+    while i < len(a) and j < len(b):
+        if a_text[i] == b_text[j]:
+            offsets.append(abs(b[j][1] - a[i][1]))
+            i += 1
+            j += 1
+        elif lengths[i + 1][j] >= lengths[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+    return offsets
+
+
+def _timing_outliers(results: list[LyricsResult]) -> set[int]:
+    """Return indices of candidates whose line starts disagree with two agreeing peers."""
+    lines = [
+        [(_normalize(line["text"]), line["start_ms"]) for line in result.lines
+         if _is_sung_text(line["text"])]
+        for result in results
+    ]
+    # LRCLIB often holds the same upload several times (single, album,
+    # compilation). Identical timings are one witness, not several: they must
+    # never count as two peers agreeing with each other.
+    group_of: dict[tuple[tuple[str, int], ...], int] = {}
+    groups = [group_of.setdefault(tuple(sung), len(group_of)) for sung in lines]
+    agrees: list[set[int]] = [set() for _ in lines]
+    disagrees: list[set[int]] = [set() for _ in lines]
+    for i, j in combinations(range(len(lines)), 2):
+        if groups[i] == groups[j]:
+            continue
+        offsets = _matched_offsets(lines[i], lines[j])
+        if not offsets:
+            continue
+        covers_i = len(offsets) >= TIMING_MIN_MATCH_FRACTION * len(lines[i])
+        covers_j = len(offsets) >= TIMING_MIN_MATCH_FRACTION * len(lines[j])
+        offsets.sort()
+        offset = offsets[math.ceil(TIMING_OFFSET_PERCENTILE * len(offsets)) - 1]
+        if offset < TIMING_AGREEMENT_MS and covers_i and covers_j:
+            agrees[i].add(j)
+            agrees[j].add(i)
+        elif offset > TIMING_OUTLIER_MS:
+            if covers_i:
+                disagrees[i].add(j)
+            if covers_j:
+                disagrees[j].add(i)
+    return {
+        i for i, peers in enumerate(disagrees)
+        if any(groups[k] != groups[j] for j in peers for k in agrees[j] & peers)
+    }
+
+
 def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult | None, int]:
     """Best record as ``(result, kind)`` among those scoring >= MATCH_THRESHOLD.
 
     Ranks by ``(kind, score, -order)``, except that synced candidates that are
     clear completeness outliers (much later first line, much earlier last line,
     or much larger gap than the other same-duration matching synced candidates)
-    are passed over when a more complete synced candidate exists.
+    or timing outliers are passed over when another synced candidate remains.
     """
     candidates: list[tuple[int, float, int, dict[str, Any], LyricsResult]] = []
     for i, rec in enumerate(_dedupe_records(records)):
@@ -779,7 +857,7 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
         best = max(candidates, key=lambda c: (c[0], c[1], -c[2]))
         return best[4], best[0]
 
-    # When wanted.duration_ms is unknown, only run completeness filtering if
+    # When wanted.duration_ms is unknown, only compare synced candidates if
     # every synced candidate agrees with the top-scoring candidate's duration
     # within DURATION_TOLERANCE_MS; otherwise skip it so a longer edition
     # (e.g. Extended Mix) cannot make the studio cut look short.
@@ -814,6 +892,9 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
             ) > EARLY_END_OUTLIER_MS
             if gap_outlier or late_outlier or early_end_outlier:
                 outlier_orders.add(item[2])
+
+    if len(pool) >= 3:
+        outlier_orders.update(pool[i][2] for i in _timing_outliers([c[4] for c in pool]))
 
     if len(outlier_orders) < len(pool):
         candidates = [c for c in candidates if c[2] not in outlier_orders]
@@ -905,7 +986,9 @@ class LrclibProvider:
                 found.complete = found_kind == _KIND_WORD_FILE
                 return found
             pool = ([record] if found else []) + (hits if isinstance(hits, list) else [])
-            best, _ = _pick_best(pool, query)
+            # Comparing many candidates line by line can take a moment: keep it
+            # off the event loop so playback updates don't stall at a song change.
+            best, _ = await asyncio.to_thread(_pick_best, pool, query)
             if best:
                 return best
         return found
