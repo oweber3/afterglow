@@ -1,4 +1,12 @@
 {
+  "1.0.0": [
+    "Afterglow 1.0: synced lyrics for Apple Music on every screen, now on Windows and Mac",
+    "Ten views, including the new Glass and Aura, each with its own look options and song card",
+    "Real album art as a background, moving when Apple Music has live artwork",
+    "A player bar with shuffle, repeat, volume and a view switcher, and floating lyrics that stay on top",
+    "Philips Hue lights and Govee lamps follow the song's album colours",
+    "Smoother and lighter: Aura, Lens, Cascade and Bubbles use far less CPU"
+  ],
   "0.5.0": [
     "New Glass view, and Lens is back to its fish-eye wheel: only the word being sung lights up",
     "New Aura view: soft album colours drift behind big, calm lyrics",
