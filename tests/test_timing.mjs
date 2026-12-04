@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   currentLine, currentWord, wordTimings, wordWeight, lineIndexAt, timingAt, splitWords,
   MS_PER_WORD, MS_PER_LETTER, WORD_LEAD_MS, REAL_WORD_LEAD_MS,
+  SPREAD_FRACTION, MAX_SPREAD_FACTOR,
 } from "../web/shared/timing.js";
 
 // Estimated sung time of a text under the exported constants.
@@ -181,20 +182,39 @@ test("constants are exported", () => {
   assert.ok(WORD_LEAD_MS > 0);
 });
 
-test("a slow 4-word line finishes its words early", () => {
+test("a slow 4-word line spreads its words over most of the line", () => {
   const est = estOf(HOLD);
-  const line = { start_ms: 10000, end_ms: 10000 + est * 6, text: HOLD };
+  const span = est * 2.5;                       // slow, but under the 3x cap
+  const line = { start_ms: 10000, end_ms: 10000 + span, text: HOLD };
   const w = wordTimings(line, NO_LEAD);
   assert.equal(w.length, 4);
   assert.equal(w[0].start_ms, 10000);
+  const base = SPREAD_FRACTION * span;
+  near(w[3].start_ms - 10000, (base * (wordWeight("hold") + wordWeight("me") + wordWeight("close")))
+    / HOLD.split(" ").reduce((a, x) => a + wordWeight(x), 0));
   const sung = w[3].end_ms - 10000;
-  assert.ok(sung >= est && sung <= est * 1.15 + 1e-9, `sung ${sung}`);
-  assert.ok(sung < est * 6 / 3);
+  assert.ok(sung > base && sung <= base * 1.15 + 1e-9, `sung ${sung}`);
+  assert.ok(sung < span);                       // the line still holds briefly at the end
   for (let i = 1; i < 4; i++) assert.equal(w[i].start_ms, w[i - 1].end_ms); // tiles
   // with the default lead the words still tile and the end is unchanged
   const d = wordTimings(line);
   assert.equal(d[3].end_ms, w[3].end_ms);
   for (let i = 1; i < 4; i++) assert.equal(d[i].start_ms, d[i - 1].end_ms);
+});
+
+test("a very long line spreads its words over at most 3x the estimate", () => {
+  const est = estOf(HOLD);
+  const line = { start_ms: 0, end_ms: est * 40, text: HOLD };  // no gap line before a long instrumental
+  const w = wordTimings(line, NO_LEAD);
+  const sung = w[3].end_ms;
+  assert.ok(sung > MAX_SPREAD_FACTOR * est && sung <= MAX_SPREAD_FACTOR * est * 1.15 + 1e-9, `sung ${sung}`);
+});
+
+test("a line just longer than the estimate stays at the estimate's pace or slower", () => {
+  const est = estOf(HOLD);
+  const line = { start_ms: 0, end_ms: est * 1.2, text: HOLD };  // 0.7 * span < estimate
+  const w = wordTimings(line, NO_LEAD);
+  assert.ok(w[3].end_ms >= est && w[3].end_ms <= est * 1.15 + 1e-9);
 });
 
 test("fast lines (span <= estimate) match the old behaviour when lead is 0", () => {
@@ -247,16 +267,17 @@ test("options override the constants", () => {
   const line = { start_ms: 0, end_ms: 200000, text: "one two" };
   const a = wordTimings(line, { msPerWord: 500, msPerLetter: 100, leadMs: 0 });
   const est = 2 * 500 + 6 * 100;
+  const base = MAX_SPREAD_FACTOR * est;  // 200 s line: the cap applies
   const sung = a[1].end_ms;
-  assert.ok(sung > est && sung <= est * 1.15 + 1e-9, `sung ${sung}`);
+  assert.ok(sung > base && sung <= base * 1.15 + 1e-9, `sung ${sung}`);
   const b = wordTimings(line, NO_LEAD);
   assert.ok(b[1].end_ms < sung);
 });
 
-test("a single held word may run past its share, capped at 1.15x estimate", () => {
+test("a single held word may run past its share, capped at 1.15x its spread", () => {
   const line = { start_ms: 0, end_ms: 10000, text: "Oh" };
   const w = wordTimings(line);
-  near(w[0].end_ms, estimateOf("Oh") * 1.15);
+  near(w[0].end_ms, MAX_SPREAD_FACTOR * estimateOf("Oh") * 1.15);
 });
 
 // ---- visual lead ----

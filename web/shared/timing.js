@@ -56,6 +56,14 @@ function progressOf(start, end, pos) {
 export const MS_PER_WORD = 105;
 export const MS_PER_LETTER = 42;
 
+// Lines without word timing (and without sung_end_ms) are rarely sung at
+// speaking pace: a slow line would light up all its words in its first
+// second, then sit. So the words are spread over at least SPREAD_FRACTION of
+// the line's span, but never more than MAX_SPREAD_FACTOR times the estimate
+// (a line with no gap line before a long instrumental would crawl).
+export const SPREAD_FRACTION = 0.7;
+export const MAX_SPREAD_FACTOR = 3;
+
 // Visual lead: every word after the first starts this much earlier (at most
 // 40% of the previous word's duration), since views animate a word in over
 // 150-250 ms and an exactly-on-time start reads as late.
@@ -93,9 +101,10 @@ function realTimings(line, ws, opts) {
 // time, every word after the first REAL_WORD_LEAD_MS earlier (at most 40% of
 // the previous word's duration).
 // Otherwise estimated (timings are floats): the words are spread over the
-// estimated sung duration (msPerWord + msPerLetter * letters per word),
-// capped at the line's span; the last word may run to 1.5x its share, but
-// the sung part ends by min(span, estimate * 1.15). If the span is shorter
+// sung duration: the estimate (msPerWord + msPerLetter * letters per word)
+// stretched to SPREAD_FRACTION of the span, at most MAX_SPREAD_FACTOR times
+// the estimate, and capped at the line's span; the last word may run to 1.5x
+// its share, but the sung part ends by min(span, sung duration * 1.15). If the span is shorter
 // than the estimate the words fill the whole span (the old behaviour). If the
 // line has sung_end_ms (its real end, without word data) the words fill
 // [start_ms, sung_end_ms] instead of guessing. WORD_LEAD_MS lead.
@@ -119,9 +128,9 @@ export function wordTimings(line, opts) {
   if (Number.isFinite(line.sung_end_ms)) {
     base = sung = Math.min(span, Math.max(0, line.sung_end_ms - line.start_ms));
   } else if (span > estimate) {
-    base = estimate;
-    const lastShare = (estimate * weights[last]) / total;
-    sung = Math.min(span, estimate + Math.min(0.5 * lastShare, 0.15 * estimate));
+    base = Math.max(estimate, Math.min(SPREAD_FRACTION * span, MAX_SPREAD_FACTOR * estimate));
+    const lastShare = (base * weights[last]) / total;
+    sung = Math.min(span, base + Math.min(0.5 * lastShare, 0.15 * base));
   }
   const lead = opts && Number.isFinite(opts.leadMs) ? Math.max(0, opts.leadMs) : WORD_LEAD_MS;
   // bounds[i] = unshifted start of word i; bounds[n] = end of the last word.
