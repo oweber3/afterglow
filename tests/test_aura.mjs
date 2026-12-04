@@ -268,6 +268,22 @@ test("aura.css: no hard-coded colours where a token exists", () => {
   assert.match(css, /var\(--ts\)/);
 });
 
+test("aura: the sung word's glow fades by opacity, never by a text-shadow transition (GPU cost)", () => {
+  const css = readFileSync(new URL("web/views/aura/aura.css", root), "utf8");
+  const src = readFileSync(new URL("web/views/aura/aura.js", root), "utf8");
+  // a transition of text-shadow repaints the blurred glow on every frame
+  for (const [, body] of css.matchAll(/\{([^}]*)\}/g)) {
+    const t = body.match(/transition:([^;]*)/)?.[1] ?? "";
+    assert.doesNotMatch(t, /text-shadow|all/, `no text-shadow transition: ${t}`);
+  }
+  assert.match(css, /\.w > \.gl \{[^}]*opacity: 0;[^}]*transition: opacity[^}]*text-shadow:/);
+  assert.match(css, /\.line\.cur \.w\.now > \.gl \{ opacity: 1; \}/);
+  assert.match(css, /\.w > \.sh, \.w > \.gl \{[^}]*width: 0;[^}]*color: transparent/, "the copies take no room");
+  // each word carries its two hidden copies (shadow, glow) before its own text
+  assert.match(src, /for \(const cls of \["sh", "gl"\]\)/);
+  assert.match(src, /setAttribute\("aria-hidden", "true"\)/, "screen readers read each word once");
+});
+
 test("posterNote: why there are no timed lyrics, under the song (as the other views say it)", async () => {
   const { posterNote } = await import("../web/views/aura/card.js");
   const track = { id: "a" };
