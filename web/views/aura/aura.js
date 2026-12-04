@@ -134,7 +134,15 @@ function makeRow(key, line) {
   const spans = words.map((w, i) => {
     const s = document.createElement("span");
     s.className = w.adlib ? "w adlib" : "w";
-    s.textContent = w.text;
+    // two invisible copies under the letters carry the word's shadow and glow (aura.css)
+    for (const cls of ["sh", "gl"]) {
+      const c = document.createElement("span");
+      c.className = cls;
+      c.setAttribute("aria-hidden", "true");
+      c.textContent = w.text;
+      s.appendChild(c);
+    }
+    s.appendChild(document.createTextNode(w.text));
     el.appendChild(s);
     if (i < words.length - 1) el.appendChild(document.createTextNode(" "));
     return { el: s, state: "" };

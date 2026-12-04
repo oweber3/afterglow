@@ -35,19 +35,31 @@ html, body {
   text-shadow: 0 0.04em 0.5em var(--ag-black-35);
 }
 html.left .line { left: 7vw; text-align: left; transform-origin: 0 50%; }
-.w { opacity: 0.34; transition: opacity 0.45s ease, text-shadow 0.6s ease; }
-.line.cur .w.sung { opacity: 1; }
-.line.cur .w.now {
-  opacity: 1;
+/* A word's shadows are not on its letters: they are on two invisible copies of the word that
+   sit exactly under it (aura.js makes them: zero-width inline blocks on the same baseline, so the
+   layout is unchanged), the dark shadow (.sh) and, over it, the glow of the word being sung (.gl).
+   The glow comes and goes by fading its copy's opacity, which the compositor does without painting
+   again; a transition of text-shadow repainted the large blurred glow every frame (most of this
+   view's GPU cost). Same stacking as the one text-shadow list it replaces: dark shadow, glow,
+   letters. nowrap: a line never breaks between a word and its copies. */
+.w { opacity: 0.34; transition: opacity 0.45s ease; text-shadow: none; white-space: nowrap; }
+.w > .sh, .w > .gl {
+  display: inline-block; width: 0; white-space: pre; color: transparent; pointer-events: none;
+}
+.w > .sh { text-shadow: 0 0.04em 0.5em var(--ag-black-35); }
+.w > .gl {
+  opacity: 0; transition: opacity 0.6s ease;
   text-shadow:
     0 0 0.12em color-mix(in srgb, var(--accent) 40%, var(--ag-white)),
     0 0 0.32em color-mix(in srgb, var(--accent) 90%, transparent),
-    0 0 1em color-mix(in srgb, var(--accent) 55%, transparent),
-    0 0.04em 0.5em var(--ag-black-35);
+    0 0 1em color-mix(in srgb, var(--accent) 55%, transparent);
 }
+.line.cur .w.sung { opacity: 1; }
+.line.cur .w.now { opacity: 1; }
+.line.cur .w.now > .gl { opacity: 1; }
 .line:not(.cur) .w { opacity: 1; }        /* the neighbours fade as a whole (their opacity) */
 .w.adlib { font-weight: var(--lyrics-wr, 450); font-style: italic; font-size: 0.8em; }
-html.still .w, html.reduced .w { transition-duration: 0.12s; }
+html.still .w, html.reduced .w, html.still .w > .gl, html.reduced .w > .gl { transition-duration: 0.12s; }
 
 /* ---- the pause mark in instrumental stretches ---- */
 #rest {
