@@ -78,7 +78,8 @@ export function builtInLeadMs(lyrics) {
 export class AfterglowClient {
   // options: url, topics (e.g. ["debug"]), reconnectMinMs, reconnectMaxMs,
   //          autoConnect (default true), guardPosition (default true: the lyric
-  //          position never moves backward without a real seek), WebSocketImpl
+  //          position never moves backward without a real seek), WebSocketImpl,
+  //          wallClock / monoClock (ms; default Date.now / performance.now, for tests)
   constructor({
     url,
     topics = [],
@@ -87,7 +88,13 @@ export class AfterglowClient {
     autoConnect = true,
     guardPosition = true,
     WebSocketImpl,
+    wallClock,
+    monoClock,
   } = {}) {
+    this._wall = wallClock || (() => Date.now());
+    const perf = typeof performance !== "undefined" && performance && typeof performance.now === "function";
+    this._mono = monoClock || (perf ? () => performance.now() : () => Date.now());
+    this._anchor = null; // {wall, mono}: the wall clock at the last playback message, and performance.now() then
     this.guardPosition = !!guardPosition;
     this.guardStats = { holds: 0, lastHoldMs: 0 };
     this._g = null;          // position guard state
@@ -193,7 +200,7 @@ export class AfterglowClient {
   _handle(msg) {
     switch (msg.type) {
       case "track": this.track = msg.track || null; break;
-      case "playback": this._notePlayback(msg); this.playback = msg; break;
+      case "playback": this._notePlayback(msg); this._anchorClock(); this.playback = msg; break;
       case "lyrics": this.lyrics = msg; break;
       case "settings": this.settings = { ...this.settings, ...msg }; break;
       case "audio": this.audio = msg; break;
@@ -278,10 +285,27 @@ export class AfterglowClient {
   // lead plus the global and per-song offsets. Positive shows lyrics earlier.
   get lyricsShiftMs() { return this.builtInLeadMs + this.lyricsOffsetMs + this.songOffsetMs; }
 
+  // The wall clock (Date.now() terms, like sampled_at_ms) for interpolating
+  // the position: read at each playback message and carried on with
+  // performance.now() in between, so a jump of the PC's clock (time sync, a
+  // manual change) can't move the lyrics; the backend re-anchors views on the
+  // new clock with a fresh message.
+  nowMs() {
+    const a = this._anchor;
+    return a ? a.wall + (this._mono() - a.mono) : this._wall();
+  }
+
+  _anchorClock() {
+    // Date.now() on arrival (not the message's own time: a message delivered
+    // late to a busy page must still be read on the current clock).
+    this._anchor = { wall: this._wall(), mono: this._mono() };
+  }
+
   // Live playback position in ms: interpolated while playing (at the
   // message's `rate`, 1 when absent), clamped to [0, duration] when the
   // duration is known. No lyrics offset. 0 before the first playback message.
-  positionMs(now = Date.now()) {
+  // `now`: a wall-clock time (Date.now() terms); default nowMs().
+  positionMs(now = this.nowMs()) {
     const p = this.playback;
     if (!p) return 0;
     const rate = typeof p.rate === "number" && Number.isFinite(p.rate) ? p.rate : 1;
@@ -303,7 +327,7 @@ export class AfterglowClient {
   // Position to look lyrics up with: positionMs() + lyricsShiftMs (the
   // built-in lead and both offsets). The guard resets on a seek, track change,
   // or timing adjustment.
-  livePositionMs(now = Date.now()) {
+  livePositionMs(now = this.nowMs()) {
     const offset = this.lyricsShiftMs;
     const raw = this.positionMs(now) + offset;
     if (!this.guardPosition || !this.playback) return raw;
@@ -325,7 +349,7 @@ export class AfterglowClient {
     return g.high;
   }
 
-  lyricsPositionMs(now = Date.now()) { return this.livePositionMs(now); }
+  lyricsPositionMs(now = this.nowMs()) { return this.livePositionMs(now); }
 
   // Synced lines, only if they belong to the track currently shown.
   get syncedLines() {
