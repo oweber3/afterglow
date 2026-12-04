@@ -61,7 +61,9 @@ report, read as fresh (minus SCRUB_RESTART_MS while the audio restarts).
 Joins. A mid-track join (whole-second stale player) is read as a timer
 report, one report stale. If the next report, a timer period later, carries
 the same whole second, the join report was an event's (fresh) and the clock
-starts over from it ("seek": it was ~1 s early).
+starts over from it ("seek": it was ~1 s early). A first-seen "0 s" is read as
+the track's start report; if the next report, a period later, already says
+"1 s", it was the first timer report and the start was ~1.2 s before it.
 
 Time. All times are the PC's wall clock in ms. WallClockWatch (used by the
 engine every poll) notices the wall clock jumping against the monotonic clock
@@ -170,6 +172,9 @@ CADENCE_MS = (900, 1150)
 # start report means song time 0 was near the previous (first timer) report:
 # measured 188 ms before it to 25 ms after it.
 LATE_START_MS = 1700
+# The first timer report after a start report comes about this long after it
+# (measured ~1.2-1.25 s; it still says "0 s", being one report stale).
+FIRST_TIMER_MS = 1200
 LATE_START_LEAD_MS = 80
 # Scrubbing Apple Music's progress bar (Windows, 11 measured scrubs): while
 # dragging, reports come every 15-20 ms, mixing the dragged position and the
@@ -419,8 +424,12 @@ class PositionClock:
         return True
 
     # -- inputs ------------------------------------------------------------
-    def reset(self, pos_ms: int, at_ms: int, playing: bool, now_ms: int, slack_ms: int | None = None) -> None:
-        """New track: start over from this report. `slack_ms`: see UNTRUSTED_SLACK_MS."""
+    def reset(self, pos_ms: int, at_ms: int, playing: bool, now_ms: int, slack_ms: int | None = None,
+              first_seen: bool = False) -> None:
+        """New track: start over from this report. `slack_ms`: see UNTRUSTED_SLACK_MS.
+        `first_seen`: no track was being followed just before (Afterglow just
+        started, or "nothing playing"), so the track's start report may have
+        been missed (see _zero_was_first_timer)."""
         self._slack = max(EXACT_SLACK_MS, slack_ms or 0)
         # The old track's latest report, still playing and fresh: the title
         # switched a moment before the position did. (A repeat of an old,
@@ -489,7 +498,7 @@ class PositionClock:
             self._prev_at = at_ms
             self._prev_gap = None
             self._event = (pos_ms, at_ms)
-            if q and pos_ms and self.stale_reports:
+            if q and self.stale_reports and (pos_ms or first_seen):
                 self._join = (pos_ms, at_ms)
             if q and pos_ms == 0:
                 self._late_watch = at_ms
@@ -587,8 +596,12 @@ class PositionClock:
             return self._place_after_gap(pos_ms, at_ms, now_ms)
         elif new_sample and self._join is not None and self._scrub is None:
             join, self._join = self._join, None
-            if pos_ms == join[0] and CADENCE_MS[0] <= at_ms - join[1] <= CADENCE_MS[1]:
+            if join[0] and pos_ms == join[0] and CADENCE_MS[0] <= at_ms - join[1] <= CADENCE_MS[1]:
                 return self._join_was_fresh(join, at_ms, now_ms)
+            # (A start report's next report comes ~1.2 s later, a timer
+            # report's on the timer's cadence: both the gap and the "1 s" tell.)
+            if not join[0] and pos_ms == 1000 and CADENCE_MS[0] <= at_ms - join[1] <= CADENCE_MS[1]:
+                return self._zero_was_first_timer(join[1], at_ms, now_ms)
         q = self.quantum(pos_ms)
 
         predicted = self._raw_position(now_ms)
@@ -889,6 +902,23 @@ class PositionClock:
         self._prev_at, self._prev_gap = at_ms, at_ms - at
         self._event = (pos, at)
         return self._replaced(before, now_ms, lo + now_ms, lo + now_ms + 1000)
+
+    def _zero_was_first_timer(self, at1: int, at_ms: int, now_ms: int) -> ClockUpdate:
+        """The first report seen of a track said "0 s" and was taken for its
+        start report. But the next timer report, a period later, says "1 s":
+        a start report's next report would still say "0 s" (it carries the
+        start), and comes ~FIRST_TIMER_MS after it, not on the timer's
+        cadence. So the "0 s" was the first timer report (the start report was
+        missed: no timeline for a moment, or Afterglow just started) and the
+        song began about FIRST_TIMER_MS before it. Its position at that report
+        is within [1, 2) s by this report; aim at the start that allows."""
+        before = self._raw_position(now_ms)
+        lo = 1000 - at1
+        self._late_watch = None
+        self._restart_playing(lo, lo + 1000, now_ms, prior=FIRST_TIMER_MS + START_LEAD_MS - at1)
+        self._prev_at, self._prev_gap = at_ms, at_ms - at1
+        self._event = None
+        return self._replaced(before, now_ms, lo + now_ms, lo + 1000 + now_ms)
 
     def _hold_over_gap(self, last_ms: int, now_ms: int) -> None:
         """No update for SLEEP_GAP_MS or more while playing: the machine slept
