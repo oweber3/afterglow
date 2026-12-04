@@ -126,8 +126,8 @@ test("images have a size set, so nothing shifts as they load", () => {
 const pickerViews = [...index.matchAll(/role="tab"[^>]*data-view="([\w-]+)"/g)].map((m) => m[1]);
 
 test("every view in the picker has its stills and clip", () => {
-  assert.ok(pickerViews.length >= 9, `${pickerViews.length} views`);
-  for (const v of ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "album"]) assert.ok(pickerViews.includes(v), v);
+  assert.ok(pickerViews.length >= 10, `${pickerViews.length} views`);
+  for (const v of ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "album"]) assert.ok(pickerViews.includes(v), v);
   assert.equal(new Set(pickerViews).size, pickerViews.length, "no view twice");
   for (const v of pickerViews) {
     for (const f of [`img/views/${v}.webp`, `img/views/${v}-800.webp`, `video/views/${v}.mp4`]) assert.ok(existsSync(join(root, f)), f);
