@@ -60,8 +60,8 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
       o.tabIndex = on ? 0 : -1;
     });
     stage.dataset.view = t.dataset.view;
+    stage.setAttribute("aria-labelledby", t.id);
     stage.style.setProperty("--glow", t.dataset.color);
-    document.documentElement.style.setProperty("--accent", t.dataset.color);
     img.classList.add("swap");
     setTimeout(function () {
       img.srcset = srcset(t.dataset.view);
@@ -82,6 +82,8 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   function stop() {
     if (timer) { clearInterval(timer); timer = null; }
     auto = false;
+    // Announce the description only for views people pick, not while it steps on its own.
+    if (what) what.setAttribute("aria-live", "polite");
     clearTimeout(guard);
   }
 
@@ -104,7 +106,7 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   function start() {
     if (started) return;
     started = true;
-    var wide = img.currentSrc && !/-800\./.test(img.currentSrc);
+    var wide = Math.min(window.innerWidth * 0.92, 924) * (window.devicePixelRatio || 1) > 800;
     tabs.forEach(function (t) { var p = new Image(); p.src = wide ? src(t.dataset.view) : "img/views/" + t.dataset.view + "-800.webp"; });
     if (still || picked) return;
     if (video) {
@@ -117,6 +119,8 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   var picked = false;
   if (tabs.length) {
     document.querySelector(".picker").addEventListener("focusin", function () { picked = true; stop(); });
+    // Clicking the screen itself stops the stepping too, and keeps the current view looping.
+    stage.addEventListener("click", function () { picked = true; stop(); });
     if ("IntersectionObserver" in window) {
       var io = new IntersectionObserver(function (entries) {
         if (entries.some(function (e) { return e.isIntersecting; })) { io.disconnect(); start(); }
@@ -136,6 +140,7 @@ if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
         s.classList.toggle("now", k === w);
       });
       w++;
+      if (document.hidden) { w = 0; setTimeout(step, 1000); return; }
       if (w > words.length) { w = 0; setTimeout(step, 2600); }
       else setTimeout(step, w === words.length ? 900 : 420);
     }
