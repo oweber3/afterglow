@@ -495,3 +495,165 @@ def test_file_with_timing_past_the_songs_end_is_skipped(tmp_path):
     res = fetch_once(provider, fake)
     assert res.word_synced and all(line["start_ms"] < 215000 for line in res.lines)
     assert fake.paths[-2:] == ["200-1-aaaa0002.ttml", "100-1-aaaa0001.ttml"]
+
+
+# ------------------------------------------- translations & romanisations
+
+def test_parse_ttml_keeps_inline_translation_and_roman_without_affecting_main_text():
+    lines = parse_ttml(ttml(WORD_BODY))
+    assert lines[0]["text"] == "Paper lanterns glow"
+    assert lines[0]["translation"] == "made-up translation"
+    assert lines[0]["roman"] == "made-up roman"
+    assert lines[0]["words"] == [
+        {"text": "Paper", "start_ms": 12000, "end_ms": 12600},
+        {"text": "lanterns", "start_ms": 12600, "end_ms": 14400},
+        {"text": "glow", "start_ms": 14400, "end_ms": 14800},
+    ]
+    assert "translation" not in lines[1] and "roman" not in lines[1]
+    assert "translation" not in lines[2] and "roman" not in lines[2]  # gap line
+    doc = read_ttml(ttml(WORD_BODY))
+    assert doc.translation_lang == "xx" and doc.roman_lang is None
+
+
+def test_parse_ttml_translation_only_roman_only_and_neither():
+    only_tr = ttml(
+        '<p begin="00:05.000" end="00:08.000">'
+        '<span begin="00:05.000" end="00:06.000">One</span> '
+        '<span begin="00:06.000" end="00:07.500">line</span>'
+        '<span ttm:role="x-translation" xml:lang="en">Made-up English line</span></p>'
+    )
+    doc_tr = read_ttml(only_tr)
+    lines_tr = parse_ttml(only_tr)
+    assert doc_tr.translation_lang == "en" and doc_tr.roman_lang is None
+    assert lines_tr[0]["translation"] == "Made-up English line" and "roman" not in lines_tr[0]
+
+    only_ro = ttml(
+        '<p begin="00:05.000" end="00:08.000">Kumo ga nagareru'
+        '<span ttm:role="x-roman" xml:lang="ja-Latn">kumo ga nagareru</span></p>'
+    )
+    doc_ro = read_ttml(only_ro)
+    lines_ro = parse_ttml(only_ro)
+    assert doc_ro.translation_lang is None and doc_ro.roman_lang == "ja-Latn"
+    assert lines_ro[0]["roman"] == "kumo ga nagareru" and "translation" not in lines_ro[0]
+
+    neither = ttml('<p begin="00:05.000" end="00:08.000">Plain made-up line</p>')
+    doc_none = read_ttml(neither)
+    lines_none = parse_ttml(neither)
+    assert doc_none.translation_lang is None and doc_none.roman_lang is None
+    assert "translation" not in lines_none[0] and "roman" not in lines_none[0]
+
+
+def test_parse_ttml_background_vocal_extras_do_not_leak_into_main_line():
+    body = (
+        '<p begin="00:05.000" end="00:09.000">'
+        '<span begin="00:05.000" end="00:07.000">Main line</span>'
+        '<span ttm:role="x-bg"><span begin="00:07.000" end="00:08.500">(echo)</span>'
+        '<span ttm:role="x-translation" xml:lang="en">(bg translation)</span>'
+        '<span ttm:role="x-roman">(bg roman)</span></span>'
+        '</p>'
+    )
+    lines = parse_ttml(ttml(body))
+    assert lines[0]["text"] == "Main line"
+    assert "translation" not in lines[0] and "roman" not in lines[0]
+
+
+def test_parse_ttml_multiple_translation_languages_selection():
+    body = (
+        '<p begin="00:05.000" end="00:08.000">'
+        '<span begin="00:05.000" end="00:07.000">Kaze</span>'
+        '<span ttm:role="x-translation" xml:lang="zh-Hans">风</span>'
+        '<span ttm:role="x-translation" xml:lang="en">Wind</span>'
+        '<span ttm:role="x-translation" xml:lang="fr">Vent</span>'
+        '</p>'
+    )
+    doc = ttml(body)
+    # No user language setting: English wins over earlier languages.
+    assert read_ttml(doc).translation_lang == "en"
+    assert parse_ttml(doc)[0]["translation"] == "Wind"
+    # User language setting matches exact or primary subtag.
+    assert read_ttml(doc, lang="fr").translation_lang == "fr"
+    assert parse_ttml(doc, lang="fr")[0]["translation"] == "Vent"
+    assert read_ttml(doc, lang="zh-CN").translation_lang == "zh-Hans"
+    assert parse_ttml(doc, lang="zh-CN")[0]["translation"] == "风"
+    # Unmatched user setting falls back to English.
+    assert read_ttml(doc, lang="de").translation_lang == "en"
+    # Without English or user match: the first language wins.
+    no_en = doc.replace('<span ttm:role="x-translation" xml:lang="en">Wind</span>', "")
+    assert read_ttml(no_en).translation_lang == "zh-Hans"
+    assert parse_ttml(no_en)[0]["translation"] == "风"
+
+
+def test_parse_ttml_itunes_head_translations_and_transliterations():
+    head = (
+        '<head><metadata>'
+        '<ttm:agent type="person" xml:id="v1"/>'
+        '<itunes:iTunesMetadata>'
+        '<itunes:translations>'
+        '<itunes:translation type="subtitle" xml:lang="de">'
+        '<itunes:text for="L1">Papierlaterne</itunes:text>'
+        '<itunes:text for="L2">Nachtwind</itunes:text>'
+        '</itunes:translation>'
+        '<itunes:translation type="subtitle" xml:lang="en">'
+        '<itunes:text for="L1">Paper lantern</itunes:text>'
+        '<itunes:text for="L2">Night wind</itunes:text>'
+        '</itunes:translation>'
+        '</itunes:translations>'
+        '<itunes:transliterations>'
+        '<itunes:transliteration xml:lang="ja-Latn">'
+        '<itunes:text for="L1"><span begin="00:05.000" end="00:06.000">ka</span>'
+        '<span begin="00:06.000" end="00:06.500">mi</span> '
+        '<span begin="00:06.500" end="00:07.500">a</span>'
+        '<span begin="00:07.500" end="00:08.000">kari</span></itunes:text>'
+        # L2 has 3 roman spans for 1 main word: word-level roman skipped cleanly, line roman kept
+        '<itunes:text for="L2"><span begin="00:10.000" end="00:10.500">yo</span> '
+        '<span begin="00:10.500" end="00:11.000">ru</span> '
+        '<span begin="00:11.000" end="00:12.000">kaze</span></itunes:text>'
+        '</itunes:transliteration>'
+        '</itunes:transliterations>'
+        '</itunes:iTunesMetadata>'
+        '</metadata></head>'
+    )
+    body = (
+        '<p begin="00:05.000" end="00:08.000" itunes:key="L1">'
+        '<span begin="00:05.000" end="00:06.500">紙</span> '
+        '<span begin="00:06.500" end="00:08.000">灯り</span></p>'
+        '<p begin="00:10.000" end="00:12.000" itunes:key="L2">'
+        '<span begin="00:10.000" end="00:12.000">夜風</span></p>'
+    )
+    doc = read_ttml(ttml(body, dur="00:20.000", head=HEAD.replace("<head><metadata><ttm:agent type=\"person\" xml:id=\"v1\"/><ttm:agent type=\"person\" xml:id=\"v2\"/></metadata></head>", head)))
+    assert doc.translation_lang == "en" and doc.roman_lang == "ja-Latn"
+    lines = amll._lines_for(doc, None)
+    assert lines[0]["text"] == "紙 灯り"
+    assert lines[0]["translation"] == "Paper lantern"
+    assert lines[0]["roman"] == "kami akari"
+    assert lines[0]["words"] == [
+        {"text": "紙", "start_ms": 5000, "end_ms": 6500, "roman": "kami"},
+        {"text": "灯り", "start_ms": 6500, "end_ms": 8000, "roman": "akari"},
+    ]
+    assert lines[1]["text"] == "夜風"
+    assert lines[1]["translation"] == "Night wind"
+    assert lines[1]["roman"] == "yo ru kaze"
+    assert lines[1]["words"] == [{"text": "夜風", "start_ms": 10000, "end_ms": 12000}]
+
+
+def test_amll_provider_carries_translation_and_roman_into_message_and_cache(tmp_path):
+    body = (
+        '<p begin="00:12.000" end="00:15.000">'
+        '<span begin="00:12.000" end="00:13.000">Hoshi</span> '
+        '<span begin="00:13.000" end="00:14.500">no</span>'
+        '<span ttm:role="x-translation" xml:lang="en">Of the stars</span>'
+        '<span ttm:role="x-roman" xml:lang="ja-Latn">hoshi no</span></p>'
+    )
+    github = FakeGithub(files={"200-1-aaaa0002.ttml": ttml(body).encode()})
+    provider = make(github, tmp_path)
+    run(lambda: provider.warm(5))
+    res = chain_fetch(Both(github), provider, tmp_path)
+    assert res.translation_lang == "en" and res.roman_lang == "ja-Latn"
+    msg = res.to_message("t1")
+    assert msg["translation_lang"] == "en" and msg["roman_lang"] == "ja-Latn"
+    assert msg["lines"][0]["translation"] == "Of the stars"
+    assert msg["lines"][0]["roman"] == "hoshi no"
+    # Re-read from cache preserves everything without hitting GitHub again.
+    cached = chain_fetch(Both(FakeGithub(files={})), make(FakeGithub(), tmp_path / "x"), tmp_path)
+    assert cached.translation_lang == "en" and cached.roman_lang == "ja-Latn"
+    assert cached.lines == res.lines

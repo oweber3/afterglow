@@ -106,7 +106,7 @@ def test_new_track_sends_loading_then_result_without_blocking(tmp_path):
         assert [m["type"] for m in sent] == ["track", "lyrics", "playback"]
         tid = sent[0]["track"]["id"]
         assert sent[1] == {"v": 1, "type": "lyrics", "track_id": tid, "status": "loading",
-                           "lines": [], "plain": None}
+                           "lines": [], "plain": None, "translation_lang": None, "roman_lang": None}
         await settle()
         assert len(fetcher.calls) == 1
         call = fetcher.calls[0]
@@ -122,7 +122,34 @@ def test_new_track_sends_loading_then_result_without_blocking(tmp_path):
         last = lyrics_msgs(sent)[-1]
         assert last["status"] == "synced" and last["track_id"] == tid
         assert last["lines"] == LINES and last["plain"] is None
+        assert last["translation_lang"] is None and last["roman_lang"] is None
         assert engine.snapshot()[1] == last  # new clients get the current state
+
+    run(go())
+
+
+def test_engine_forwards_translations_and_romanisations(tmp_path):
+    extra_lines = [
+        {
+            "start_ms": 1000, "end_ms": 4000, "text": "Kaze", "sung_end_ms": 3500,
+            "words": [{"text": "Kaze", "start_ms": 1000, "end_ms": 3500, "roman": "kaze"}],
+            "translation": "Wind", "roman": "kaze",
+        },
+        {"start_ms": 4000, "end_ms": 9000, "text": ""},
+    ]
+    res = SimpleNamespace(
+        status="synced", lines=extra_lines, plain=None, word_synced=True,
+        source="amll", translation_lang="en", roman_lang="ja-Latn",
+    )
+
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=res))
+        engine.reader.snap = snap()
+        await engine.poll_media()
+        await settle()
+        last = lyrics_msgs(sent)[-1]
+        assert last["translation_lang"] == "en" and last["roman_lang"] == "ja-Latn"
+        assert last["lines"] == extra_lines
 
     run(go())
 
@@ -189,7 +216,7 @@ def test_nothing_playing_sends_not_found_without_lookup(tmp_path, monkeypatch):
         assert fetcher.calls[0].cancelled and len(fetcher.calls) == 1
         last = lyrics_msgs(sent)[-1]
         assert last == {"v": 1, "type": "lyrics", "track_id": None, "status": "not_found",
-                        "lines": [], "plain": None}
+                        "lines": [], "plain": None, "translation_lang": None, "roman_lang": None}
         assert sent[-3]["track"] is None
 
     run(go())
@@ -325,7 +352,8 @@ ADDED_DEFAULTS = {"motion_artwork": False, "bubbles_header": "song", "bubbles_ba
                                  "ribbon_background": "black", "neon_background": "black",
                                  "cascade_background": "black", "album_background": "color",
                                  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
-                                 "bubbles_map_moments": True, "glass_background": "black", **VIEW_OPTION_DEFAULTS}
+                                 "bubbles_map_moments": True, "glass_background": "black",
+                                 "lyrics_extra": "off", **VIEW_OPTION_DEFAULTS}
 
 
 def test_glow_settings_hot_reload(tmp_path):
@@ -933,7 +961,7 @@ def test_settings_message_is_pinned(tmp_path):
             "accent_color", "bubbles_clock_font", "bubbles_song_font", "kinetic_background",
             "constellation_background", "ribbon_background", "neon_background", "cascade_background",
             "album_background", "lyrics_font", "lyrics_align", "lens_background", "bubbles_map_moments", "glass_background",
-            *VIEW_OPTION_DEFAULTS]
+            "lyrics_extra", *VIEW_OPTION_DEFAULTS]
         assert msg == {
             "v": 1, "type": "settings", "lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False,
             "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
@@ -944,7 +972,8 @@ def test_settings_message_is_pinned(tmp_path):
                                  "ribbon_background": "black", "neon_background": "black",
                                  "cascade_background": "black", "album_background": "color",
                                  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
-                                 "bubbles_map_moments": True, "glass_background": "black", **VIEW_OPTION_DEFAULTS}
+                                 "bubbles_map_moments": True, "glass_background": "black",
+                                 "lyrics_extra": "off", **VIEW_OPTION_DEFAULTS}
 
     run(go())
 

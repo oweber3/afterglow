@@ -845,12 +845,13 @@ def test_mock_word_data_is_valid():
         for line in has:
             raw = [{"text": w["text"] + " ", "start_ms": w["start_ms"]} for w in line["words"]]
             again = lyrics._words_for_line(raw, line["text"], line["start_ms"], line["sung_end_ms"])
-            assert again == line["words"], line["text"]
+            assert again == [{k: w[k] for k in ("text", "start_ms", "end_ms")} for w in line["words"]], line["text"]
+            assert all(isinstance(w["roman"], str) and w["roman"] for w in line["words"] if "roman" in w)
             assert line["start_ms"] <= line["sung_end_ms"] <= line["end_ms"]
         for line in lines:
             if line["text"]:
                 assert ("words" in line) == bool(has), "a worded track has words on every line"
-    assert worded.count(True) == 2 and worded.count(False) == 1
+    assert worded.count(True) == 3 and worded.count(False) == 1
 
 
 # ------------------------------------------- not_found cache and duration
@@ -1486,3 +1487,63 @@ def test_is_censored_text():
               "*laughs*", "*oh* yeah", "*ah*", "*uh*", "*hm*", "*ow*", "He said *no*"):
         assert not lyrics.is_censored_text(t), t
     assert not lyrics.wants_clean(lyrics.TrackQuery("Unclean Heart", "x"))
+
+
+def test_censorship_detection_ignores_translation_and_roman():
+    res = lyrics.LyricsResult(
+        STATUS_SYNCED,
+        [{"start_ms": 1000, "end_ms": 4000, "text": "clean original line",
+          "translation": "made-up f*** translation", "roman": "s**t roman"}],
+        word_synced=False, source="amll",
+    )
+    assert not lyrics.is_censored_text(lyrics._result_text(res))
+
+    censored = lyrics.LyricsResult(
+        STATUS_SYNCED,
+        [{"start_ms": 1000, "end_ms": 4000, "text": "made-up d*** line",
+          "translation": "ordinary translation", "roman": "ordinary roman"}],
+        word_synced=False, source="amll",
+    )
+    assert lyrics.is_censored_text(lyrics._result_text(censored))
+
+
+def test_cache_preserves_translations_and_re_fetches_older_version(tmp_path):
+    key = lyrics.cache_key("Paper Lanterns", "Made Up Band")
+    path = lyrics._cache_path(tmp_path, key)
+    # v7 entry (before translations): treated as stale so it re-fetches once.
+    path.write_text(json.dumps({
+        "v": 7, "key": key, "saved_at": time.time(), "status": "synced",
+        "lines": [{"start_ms": 1000, "end_ms": 5000, "text": "Old cached line"}],
+        "plain": None, "word_synced": False, "source": "lrclib", "score": 0.9,
+    }), encoding="utf-8")
+
+    class FakeExtraProvider:
+        name = "amll"
+        calls = 0
+
+        async def fetch(self, query, client):
+            self.calls += 1
+            return lyrics.LyricsResult(
+                STATUS_SYNCED,
+                [{"start_ms": 1000, "end_ms": 5000, "text": "Kaze",
+                  "translation": "Wind", "roman": "kaze"}],
+                word_synced=False, source="amll", score=1.0,
+                translation_lang="en", roman_lang="ja-Latn",
+            )
+
+    prov = FakeExtraProvider()
+
+    async def go():
+        return await fetch_lyrics("Paper Lanterns", "Made Up Band", "Imaginary", 215000,
+                                  cache_dir=tmp_path, providers=[prov])
+
+    res = asyncio.run(go())
+    assert prov.calls == 1
+    assert res.translation_lang == "en" and res.roman_lang == "ja-Latn"
+    assert res.lines[0]["translation"] == "Wind" and res.lines[0]["roman"] == "kaze"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["v"] == lyrics.CACHE_VERSION == 8
+    # Second fetch hits the v8 cache directly without calling provider again.
+    res2 = asyncio.run(go())
+    assert prov.calls == 1
+    assert res2 == res
