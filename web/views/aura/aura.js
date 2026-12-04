@@ -1,0 +1,260 @@
+// Aura: big, soft colour fields from the album art drift and breathe with the music behind calm,
+// readable lyrics: the current line large in the middle, the lines before and after it small
+// and faded, the word being sung picked out with a soft glow in the album's colour.
+import { autoHideCursor } from "../../shared/cursor.js";
+import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
+import { wordTimings, hasLyricText } from "../../shared/timing.js";
+import { frameGate, createGate, quietCap, frameCap } from "../../shared/framecap.js";
+import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
+import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
+import { mountControlBar } from "../../shared/controlbar.js";
+import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
+import { auraOptions } from "./options.js";
+import { createField, colorsFromImage, fieldColors, tone, baseColor, idleBreath } from "./field.js";
+import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates } from "./stack.js";
+import { createCard, songFraction } from "./card.js";
+
+autoHideCursor();
+
+const ag = createClient();
+// ---- the Settings button on the player bar: a small panel with this view's look ----
+export const QUICK_SETTINGS = viewQuickOptions("aura"); // web/shared/data/viewoptions.json
+mountQuickPanel(ag, { title: "Aura", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
+
+const params = new URLSearchParams(location.search);
+const STILL = params.get("still") === "1";
+const T_STILL = 23; // drift seconds of the frozen picture under ?still=1
+const root = document.documentElement;
+const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+if (STILL) root.classList.add("still");
+const reduced = () =>
+  params.get("motion") === "reduced" || !!(ag.settings && ag.settings.reduced_motion) || !!(mq && mq.matches);
+
+const stackEl = document.getElementById("stack");
+const restEl = document.getElementById("rest");
+const poster = document.getElementById("poster");
+const posterTitle = document.getElementById("poster-title");
+const posterArtist = document.getElementById("poster-artist");
+const card = createCard(document);
+const field = createField(document.getElementById("field"));
+
+// ---- options ----
+let opt = auraOptions(ag.settings, location.search);
+let ts = 1;
+let fontWanted = "view";
+const rows = new Map(); // line key -> {el, words: [{el, state}], y, s, o, h, slot}
+const remeasure = () => { for (const r of rows.values()) r.h = 0; };
+function applySettings() {
+  opt = auraOptions(ag.settings, location.search);
+  const v = textScale(ag.settings);
+  if (v !== ts) { ts = v; root.style.setProperty("--ts", String(ts)); remeasure(); }
+  const left = lyricsAlign(ag.settings) === "left";
+  if (left !== root.classList.contains("left")) { root.classList.toggle("left", left); remeasure(); }
+  root.classList.toggle("reduced", reduced());
+  // lyrics_font: load the font first, then switch and measure again in the same frame (no jump)
+  const f = lyricsFont(ag.settings);
+  if (f !== fontWanted) {
+    fontWanted = f;
+    loadLyricsFont(document.fonts, f).then(() => {
+      if (fontWanted !== f) return;
+      applyLyricsFontVars(f, root.style);
+      remeasure();
+    });
+  }
+  colorsDirty = true;
+}
+ag.on("settings", applySettings);
+if (mq && mq.addEventListener) mq.addEventListener("change", applySettings);
+if (document.fonts) document.fonts.addEventListener("loadingdone", remeasure);
+window.addEventListener("resize", remeasure);
+
+// ---- colours: the art's own colours, else the palette; a fixed accent colour wins ----
+let artColors = [];
+let artFor = null;          // art_url the colours belong to
+let colorsDirty = true;
+let lastAccent = "";
+function loadArt(track) {
+  const url = track && track.art_url ? track.art_url : null;
+  if (url === artFor) return;
+  artFor = url;
+  artColors = [];
+  colorsDirty = true;
+  if (!url) return;
+  const img = new Image();
+  img.onload = () => { if (artFor === url) { artColors = colorsFromImage(img); colorsDirty = true; } };
+  img.src = url;
+}
+ag.on("track", () => { loadArt(ag.track); colorsDirty = true; });
+let firstColors = true;
+function syncColors() {
+  const acc = accentFor(ag.track, ag.settings);
+  const color = acc.color || "#f08a5d";
+  if (color !== lastAccent) { lastAccent = color; root.style.setProperty("--accent", color); }
+  if (!colorsDirty) return;
+  colorsDirty = false;
+  const fixed = !!(ag.settings && typeof ag.settings.accent_color === "string" && ag.settings.accent_color.startsWith("#"));
+  const list = fieldColors(fixed ? [] : artColors, acc.palette || (acc.color ? [acc.color] : []));
+  field.setColors(list.map((c) => tone(c, opt.tone)), baseColor(list[0]), firstColors || STILL);
+  firstColors = false;
+}
+
+// ---- film grain, made once ----
+(function grain() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 160;
+  const x = c.getContext("2d");
+  const img = x.createImageData(160, 160);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = Math.random() * 255;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  document.getElementById("grain").style.backgroundImage = `url(${c.toDataURL()})`;
+})();
+
+// ---- music level: follows ag.audio when it is fresh, else a slow idle breath ----
+let level = 0, beat = 0, lastAudioAt = -1e9;
+ag.on("audio", () => { lastAudioAt = performance.now(); if (ag.audio && ag.audio.beat) beat = 1; });
+function breathAt(now, dt, playing) {
+  const fresh = now - lastAudioAt < 500 && ag.audio;
+  const target = fresh ? Math.min(1, Math.max(0, ag.audio.level || 0)) : playing ? idleBreath(now) * 0.6 : 0.25;
+  level = approach(level, target, dt, target > level ? 140 : 650);   // quick swell, slow release
+  beat = approach(beat, 0, dt, 260);
+  return Math.min(1, level * 0.85 + beat * 0.25);
+}
+
+// ---- lyric rows ----
+function makeRow(key, line) {
+  const el = document.createElement("div");
+  el.className = "line";
+  const words = wordTimings(line);
+  const spans = words.map((w, i) => {
+    const s = document.createElement("span");
+    s.className = w.adlib ? "w adlib" : "w";
+    s.textContent = w.text;
+    el.appendChild(s);
+    if (i < words.length - 1) el.appendChild(document.createTextNode(" "));
+    return { el: s, state: "" };
+  });
+  stackEl.appendChild(el);
+  return { key, el, timings: words, words: spans, y: 0, s: 1, o: 0, h: 0, slot: null, st: "", op: "", cur: false };
+}
+function rowFor(key, line) {
+  let r = rows.get(key);
+  if (!r) { r = makeRow(key, line); rows.set(key, r); }
+  return r;
+}
+
+function drawStack(track, lines, pos, dt, red, still) {
+  const st = stackAt(lines, pos);
+  const slots = slotsFor(lines, st);
+  const used = new Set();
+  const heights = {};
+  const vmin = Math.min(innerWidth, innerHeight) / 100;
+  for (const [idx, slot] of slots) {
+    const r = rowFor(`${track.id}|${idx}`, lines[idx]);
+    used.add(r.key);
+    if (!r.h) r.h = r.el.offsetHeight || 1;
+    heights[slot] = r.h;
+    if (r.slot === null) {
+      // new row: starts in its own slot, faded out (it glides into place from there)
+      r.slot = slot; r.s = SLOT_LOOK[slot].s; r.o = 0; r.y = NaN;
+    }
+    r.slot = slot;
+  }
+  const lineRow = 1.16 * 6.4 * vmin * ts;
+  const y = slotOffsets(heights, 3.2 * vmin * ts, lineRow);
+  const tau = red ? 0 : 520;
+  for (const [key, r] of rows) {
+    const gone = !used.has(key);
+    const slot = gone ? (r.slot < 0 ? -2 : r.slot > 0 ? 2 : -2) : r.slot;
+    const look = SLOT_LOOK[slot];
+    const ty = gone ? r.y : y[slot];
+    if (!Number.isFinite(r.y)) r.y = ty;
+    r.y = approach(r.y, ty, dt, tau);
+    r.s = approach(r.s, look.s, dt, tau);
+    r.o = approach(r.o, gone ? 0 : look.o, dt, still ? 0 : red ? 140 : gone ? 260 : 420);  // a still: no fades
+    if (gone && r.o < 0.01) { r.el.remove(); rows.delete(key); continue; }
+    const cur = !gone && slot === 0;
+    if (cur !== r.cur) { r.cur = cur; r.el.classList.toggle("cur", cur); }
+    if (cur) {
+      const states = wordStates(r.timings, pos);
+      r.words.forEach((w, i) => { if (w.state !== states[i]) { w.el.classList.remove(w.state || "x"); w.el.classList.add(states[i]); w.state = states[i]; } });
+    }
+    const left = root.classList.contains("left");
+    const tf = `translate(${left ? "0" : "-50%"},-50%) translate3d(0,${r.y.toFixed(1)}px,0) scale(${r.s.toFixed(4)})`;
+    const op = r.o.toFixed(3);
+    if (tf !== r.st) { r.el.style.transform = tf; r.st = tf; }
+    if (op !== r.op) { r.el.style.opacity = op; r.op = op; }
+  }
+  return st;
+}
+function clearStack() {
+  for (const r of rows.values()) r.el.remove();
+  rows.clear();
+}
+
+let restOn = false, posterOn = false, posterKey = "";
+function setRest(on) { if (on !== restOn) { restOn = on; restEl.classList.toggle("on", on); } }
+function setPoster(track, on) {
+  if (on && track) {
+    const k = (track.title || "") + "\n" + (track.artist || "");
+    if (k !== posterKey) { posterKey = k; posterTitle.textContent = track.title || ""; posterArtist.textContent = track.artist || ""; }
+  }
+  if (on !== posterOn) { posterOn = on; poster.classList.toggle("on", on); }
+}
+
+// ---- the loop: lyrics at up to 60 fps; the colour fields at 30 (they move slowly) ----
+const gate = frameGate();
+const fieldGate = createGate(Math.min(30, frameCap()));
+let last = performance.now(), lastField = last, drift = T_STILL;
+let lastTrackId = null;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const playing = !!(ag.playback && ag.playback.playing);
+  gate.setFps(quietCap(playing));
+  if (!gate(now)) return;
+  const dt = Math.min(100, now - last);
+  last = now;
+  const red = reduced();
+  const track = ag.track;
+  root.classList.toggle("paused", !playing);
+  syncColors();
+
+  // colour fields
+  if (fieldGate(now)) {
+    const fdt = Math.min(200, now - lastField);
+    lastField = now;
+    const b = breathAt(now, fdt, playing);
+    const still = STILL || red;
+    if (!still) drift += (fdt / 1000) * opt.speed * (playing ? 1 : 0.35);
+    field.paint({
+      t: drift, breath: still ? 0.35 : b, dt: fdt, alpha: opt.tone.alpha, core: opt.edge.core, blur: opt.edge.blur,
+      vw: innerWidth, vh: innerHeight, pulse: opt.pulse && !still,
+    });
+  }
+
+  // lyrics
+  if (track && track.id !== lastTrackId) { lastTrackId = track.id; clearStack(); }
+  const lyr = ag.lyrics;
+  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
+  if (synced) {
+    const st = drawStack(track, ag.syncedLines, ag.livePositionMs(), dt, red || STILL, STILL);
+    setRest(st.rest && st.current < 0);
+  } else {
+    if (rows.size) clearStack();
+    setRest(false);
+  }
+  setPoster(track, !!track && !synced);
+  card.update(track, opt.card && synced, songFraction(ag.positionMs(), track && track.duration_ms));
+}
+applySettings();
+loadArt(ag.track);
+requestAnimationFrame(frame);
+
+document.addEventListener("visibilitychange", () => root.classList.toggle("hidden", document.hidden));
+window.addEventListener("keydown", (e) => {
+  if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
+  else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
+});
