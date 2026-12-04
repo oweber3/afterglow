@@ -20,6 +20,8 @@
 // gate.setFps(n) changes a gate's rate on the fly (Infinity or 0 = no cap). Views whose only motion
 // while the music is paused is slow ambient drift use it to render at QUIET_FPS then:
 //   gate.setFps(quietCap(playing));   // every frame, cheap when unchanged
+// An explicit ?fps= in the URL (?fps=0 / ?fps=max included) is what was asked for: it holds while
+// paused too, and quietCap leaves it alone.
 
 export const DEFAULT_FPS = 60;
 // Paused, with nothing but slow ambient motion (stars twinkling, a drifting camera): half the work,
@@ -37,6 +39,15 @@ export function parseFps(search) {
   const n = Number(s);
   if (!(n > 0) || !Number.isFinite(n)) return DEFAULT_FPS;
   return Math.min(n, 1000);
+}
+
+// Pure: whether a location.search string sets a valid fps (one parseFps reads, not its default).
+export function hasFpsOverride(search) {
+  let raw = null;
+  try { raw = new URLSearchParams(search || "").get("fps"); } catch { return false; }
+  if (raw === null) return false;
+  const s = String(raw).trim().toLowerCase();
+  return s === "max" || s === "0" || (/^\d+(\.\d+)?$/.test(s) && Number(s) > 0);
 }
 
 // Pure: returns gate(now) -> boolean (true = render this frame).
@@ -78,15 +89,21 @@ export function createGate(fps = DEFAULT_FPS) {
 }
 
 // The cap for a view's ambient-only moments: QUIET_FPS while paused (never above the page's own cap),
-// the page's cap while playing.
-export function quietCap(playing, cap = frameCap()) {
-  return playing ? cap : Math.min(cap, QUIET_FPS);
+// the page's cap while playing, or always when the URL set it explicitly.
+export function quietCap(playing, cap = frameCap(), explicit = frameCapExplicit()) {
+  return playing || explicit ? cap : Math.min(cap, QUIET_FPS);
 }
 
 let cap = null;
 export function frameCap() {
   if (cap === null) cap = parseFps(globalThis.location?.search || "");
   return cap;
+}
+
+let explicitCap = null;
+export function frameCapExplicit() {
+  if (explicitCap === null) explicitCap = hasFpsOverride(globalThis.location?.search || "");
+  return explicitCap;
 }
 
 export function frameGate() { return createGate(frameCap()); }
