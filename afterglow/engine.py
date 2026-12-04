@@ -126,7 +126,7 @@ class Engine:
         self._lyrics_task: asyncio.Task[None] | None = None
         self._lyrics_gen = 0  # bumped whenever a running lookup becomes stale
         self._config_listeners: list[Callable[[], None]] = []
-        # Motion artwork (unofficial, off by default): nothing from
+        # Motion artwork (unofficial, on by default; a saved false stays off): nothing from
         # afterglow.motion_art is loaded or called while the setting is off.
         self.motion_dir = base / "motion"
         self._motion_finder: Any = None  # motion_art.MotionFinder, made on first use

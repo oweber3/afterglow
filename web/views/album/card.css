@@ -44,7 +44,6 @@ body[data-layout="card"] #coverWrap { flex: none; }
 body[data-layout="card"] #cover { box-shadow: 0 1vmin 3vmin #0008, 0 0 4vmin color-mix(in srgb, var(--c1) 30%, transparent); }
 body[data-layout="card"] #pause { gap: 1.2vmin; }
 body[data-layout="card"] #pause i { width: 1.5vmin; height: 5vmin; border-radius: .5vmin; }
-body[data-layout="card"] #motionBadge { width: 2.8vmin; height: 2.8vmin; right: .8vmin; bottom: .8vmin; }
 
 body[data-layout="card"] #info { flex: 1 1 0; min-width: 0; margin-top: 0; }
 body[data-layout="card"] #title, body[data-layout="card"] #artist, body[data-layout="card"] #album { text-align: left; }

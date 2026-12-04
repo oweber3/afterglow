@@ -1,4 +1,4 @@
-"""Motion artwork (unofficial, optional, off by default).
+"""Motion artwork (unofficial, optional, on by default).
 
 Some Apple Music albums have "motion artwork": a short silent looping video in
 place of the still cover. Windows only tells us title, artist, album and

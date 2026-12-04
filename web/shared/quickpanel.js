@@ -27,7 +27,8 @@ const choice = (key, label, values, def) => ({ key, label, kind: "choice", value
 
 // Every option a view may list, by setting key. `<view>_background` is made by backgroundOption.
 export const OPTIONS = Object.freeze({
-  motion_artwork: { key: "motion_artwork", label: "Motion artwork", kind: "toggle", default: false },
+  motion_artwork: { key: "motion_artwork", label: "Motion artwork", kind: "toggle", default: true },
+  motion_backgrounds: { key: "motion_backgrounds", label: "Live art in backgrounds", kind: "toggle", default: true },
   bubbles_header: choice("bubbles_header", "Header", [["song", "Song"], ["clock", "Clock"], ["both", "Both"], ["none", "None"]], "song"),
   bubbles_place_card: { key: "bubbles_place_card", label: "Place card", kind: "toggle", default: true },
   bubbles_map_moments: { key: "bubbles_map_moments", label: "Journey and mood maps", kind: "toggle", default: true },
