@@ -1,31 +1,28 @@
 'use strict';
-// Writes the app icon (electron/build/icon.ico) from the logo
-// (electron/lib/logo.js: an arc of light on a near-black rounded square).
-// Generated at build time, so no image file is kept in git. Sizes 16..256;
-// 256 is PNG, the rest classic BMP entries (what every Windows tool, NSIS
-// included, reads).
+// Generates Afterglow's Eclipse logo assets from electron/lib/logo.js:
 //
-// Also writes icon.png (1024 px) next to it.
+//   node packaging/make-icon.js [out.ico]      Windows icon (electron/build/icon.ico + icon.png)
+//   node packaging/make-icon.js --icns [out]   Mac icon (electron/build/icon.icns)
+//   node packaging/make-icon.js --all          Shared set in web/shared/logo/ (SVG, PNGs at
+//                                              16/20/32/64/128/256/512, .ico, .icns), site/img/,
+//                                              and electron/build/
 //
-// --icns writes the Mac app icon (electron/build/icon.icns) instead: the same
-// logo on Apple's icon grid (the rounded square inset to 824 of 1024 px),
-// PNG entries 16..1024 (packaging/build.sh).
-//
-//   node packaging/make-icon.js [out.ico]
-//   node packaging/make-icon.js --icns [out.icns]
+// ICO contains sizes 16..256 (256 as PNG, smaller as 32-bit BMP for Windows/NSIS).
+// ICNS uses Apple's 824/1024 inset grid with PNG entries 16..1024.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { logoRgba } = require('../electron/lib/logo');
+const { logoRgba, logoSvg } = require('../electron/lib/logo');
 
+const ROOT = path.resolve(__dirname, '..');
 const SIZES = [16, 24, 32, 48, 64, 128, 256];
+const SHARED_PNG_SIZES = [16, 20, 32, 64, 128, 256, 512];
 
 // Straight (not premultiplied) RGBA pixels, top row first: the logo.
 function iconRgba(size) {
   return logoRgba(size);
 }
-
 
 function pngChunk(type, data) {
   const len = Buffer.alloc(4);
@@ -135,20 +132,55 @@ function buildIcns(types = ICNS_TYPES) {
   return Buffer.concat([head, body]);
 }
 
+function writeAll() {
+  const sharedDir = path.join(ROOT, 'web', 'shared', 'logo');
+  const siteImgDir = path.join(ROOT, 'site', 'img');
+  const buildDir = path.join(ROOT, 'electron', 'build');
+  fs.mkdirSync(sharedDir, { recursive: true });
+  fs.mkdirSync(siteImgDir, { recursive: true });
+  fs.mkdirSync(buildDir, { recursive: true });
+
+  const svg = logoSvg();
+  fs.writeFileSync(path.join(sharedDir, 'logo.svg'), svg);
+  fs.writeFileSync(path.join(siteImgDir, 'logo.svg'), svg);
+
+  for (const s of SHARED_PNG_SIZES) {
+    fs.writeFileSync(path.join(sharedDir, `logo-${s}.png`), encodePng(iconRgba(s), s));
+  }
+  fs.copyFileSync(path.join(sharedDir, 'logo-16.png'), path.join(siteImgDir, 'favicon-16.png'));
+  fs.copyFileSync(path.join(sharedDir, 'logo-32.png'), path.join(siteImgDir, 'favicon-32.png'));
+  fs.writeFileSync(path.join(siteImgDir, 'icon-180.png'), encodePng(iconRgba(180), 180));
+
+  const ico = buildIco();
+  const icns = buildIcns();
+  fs.writeFileSync(path.join(sharedDir, 'icon.ico'), ico);
+  fs.writeFileSync(path.join(sharedDir, 'icon.icns'), icns);
+  fs.writeFileSync(path.join(buildDir, 'icon.ico'), ico);
+  fs.writeFileSync(path.join(buildDir, 'icon.icns'), icns);
+  fs.writeFileSync(path.join(buildDir, 'icon.png'), encodePng(iconRgba(1024), 1024));
+
+  console.log(`shared logo set written: ${sharedDir}`);
+}
+
 if (require.main === module) {
-  const icns = process.argv[2] === '--icns';
-  const arg = icns ? process.argv[3] : process.argv[2];
-  const out = path.resolve(arg || path.join(__dirname, '..', 'electron', 'build', icns ? 'icon.icns' : 'icon.ico'));
-  fs.mkdirSync(path.dirname(out), { recursive: true });
-  if (icns) {
-    fs.writeFileSync(out, buildIcns());
-    console.log(`icon written: ${out}`);
+  const mode = process.argv[2];
+  if (mode === '--all') {
+    writeAll();
   } else {
-    fs.writeFileSync(out, buildIco());
-    const png = path.join(path.dirname(out), 'icon.png');
-    fs.writeFileSync(png, encodePng(iconRgba(1024), 1024));
-    console.log(`icons written: ${out}, ${png}`);
+    const icns = mode === '--icns';
+    const arg = icns ? process.argv[3] : mode;
+    const out = path.resolve(arg || path.join(ROOT, 'electron', 'build', icns ? 'icon.icns' : 'icon.ico'));
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    if (icns) {
+      fs.writeFileSync(out, buildIcns());
+      console.log(`icon written: ${out}`);
+    } else {
+      fs.writeFileSync(out, buildIco());
+      const png = path.join(path.dirname(out), 'icon.png');
+      fs.writeFileSync(png, encodePng(iconRgba(1024), 1024));
+      console.log(`icons written: ${out}, ${png}`);
+    }
   }
 }
 
-module.exports = { buildIco, buildIcns, iconRgba, macIconRgba, encodePng, SIZES, ICNS_TYPES };
+module.exports = { buildIco, buildIcns, iconRgba, macIconRgba, encodePng, writeAll, SIZES, SHARED_PNG_SIZES, ICNS_TYPES };
