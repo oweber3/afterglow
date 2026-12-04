@@ -398,9 +398,10 @@ function makeItem(w, lines) {
     if (line.bg?.words?.length) {
       const bg = document.createElement("div");
       bg.className = "bubble background-vocal";
-      const wordEls = appendWords(bg, line.bg.text, line.bg.words);
+      const words = wordTimings(line.bg); // same lead as the main words
+      const wordEls = appendWords(bg, line.bg.text, words);
       el.appendChild(bg);
-      item.background = { ...line.bg, el: bg, wordEls };
+      item.background = { ...line.bg, words, el: bg, wordEls };
     }
     item.bubEl = b;
     item.wt = wt;
@@ -588,7 +589,7 @@ function drawBackgroundVocal(it, pos) {
   const bg = it.background;
   it.el.classList.toggle("backing-first", pos < it.start);
   bg.el.classList.toggle("on", pos >= bg.start_ms);
-  for (let i = 0; i < bg.words.length; i++) {
+  for (let i = 0; i < bg.words.length && i < bg.wordEls.length; i++) {
     const word = bg.words[i];
     bg.wordEls[i].classList.toggle("past", pos >= word.end_ms);
     bg.wordEls[i].classList.toggle("singing", pos >= word.start_ms && pos < word.end_ms);
