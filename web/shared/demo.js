@@ -8,6 +8,8 @@
 // A page that embeds a demo view (an iframe) can talk to it with postMessage:
 //   { type: "afterglow-demo", settings: {...} }   the look settings to show (lyrics_font, ...)
 //   { type: "afterglow-demo", paused: true|false } stop or restart the song (and the beat)
+// URL: ?demo=1, plus &clear=1 for a see-through page (see hidePlayerChrome) and &pause=<ms> to
+// hold the song at that point (a still picture of the view; with &still=1 the views skip their motion).
 // Only the embedding page (window.parent) is listened to. Nothing goes the other way except
 // { type: "afterglow-demo-ready" } once the view's client exists, so the parent can send settings.
 
@@ -52,6 +54,17 @@ export function cleanSettings(raw) {
   return n ? out : null;
 }
 
+// ?pause=<ms>: where to hold the song (inside it), else null.
+export function pauseParam(search) {
+  try {
+    const raw = new URLSearchParams(search || "").get("pause");
+    if (raw === null || !/^\d{1,6}$/.test(raw)) return null;
+    return Math.min(Number(raw), DEMO_DURATION_MS - 1);
+  } catch {
+    return null;
+  }
+}
+
 // Where the song is at `now`, given when it (re)started: loops over the song's length.
 export function demoPosition(startedAt, now, duration = DEMO_DURATION_MS) {
   const d = Math.max(1, duration);
@@ -67,10 +80,16 @@ export function demoAudio(pos, lastBeatIndex) {
   return { level: Math.round(level * 1000) / 1000, beat: index !== lastBeatIndex, index };
 }
 
-// A preview has nothing to control: no player bar, no quick panel, no cursor.
-const CHROME_CSS = ".ag-cb, .ag-qp { display: none !important; } html.ag-demo, html.ag-demo * { cursor: none !important; }";
+// A preview has nothing to control: no player bar, no quick panel, no cursor. With &clear=1 the
+// page itself is see-through, so a preview can melt into the page around it (a view's own
+// background layers, e.g. album art, still show).
+const CHROME_CSS = ".ag-cb, .ag-qp { display: none !important; } html.ag-demo, html.ag-demo * { cursor: none !important; }"
+  + " html.ag-clear, html.ag-clear body { background: transparent !important; }";
 function hidePlayerChrome(doc) {
   doc.documentElement.classList.add("ag-demo");
+  try {
+    if (new URLSearchParams(doc.location.search).get("clear") === "1") doc.documentElement.classList.add("ag-clear");
+  } catch { /* no location */ }
   if (doc.getElementById("ag-demo-css")) return;
   const style = doc.createElement("style");
   style.id = "ag-demo-css";
@@ -92,6 +111,7 @@ export class DemoClient extends AfterglowClient {
     this._audioTimer = null;
     this._beat = -1;
     this._initialSettings = cleanSettings(settings) || {};
+    this._holdAt = pauseParam(typeof location !== "undefined" ? location.search : "");
     this._lyricsMsg = { v: 1, type: "lyrics", ...demoLyrics() };
     if (listen && typeof window !== "undefined" && window.parent && window.parent !== window) {
       this._onWindowMessage = (e) => this.handleParentMessage(e.data, e.source);
@@ -127,9 +147,14 @@ export class DemoClient extends AfterglowClient {
       track_artist: DEMO_TRACK.artist, lyrics_status: "synced", lyrics_source: "demo",
     });
     this._startedAt = this._now();
-    this._sendPlayback("");
-    this._scheduleLoop();
-    this._startAudio();
+    if (this._holdAt !== null) {
+      this._pausedAt = this._holdAt; // a still: no clock, no beat
+      this._sendPlayback("");
+    } else {
+      this._sendPlayback("");
+      this._scheduleLoop();
+      this._startAudio();
+    }
     if (typeof window !== "undefined" && window.parent && window.parent !== window) {
       try { window.parent.postMessage({ type: "afterglow-demo-ready" }, "*"); } catch { /* ignore */ }
     }
@@ -170,12 +195,13 @@ export class DemoClient extends AfterglowClient {
 
   _sendPlayback(reason) {
     const now = this._now();
-    const playing = this._pausedAt === null;
+    const held = this._holdAt !== null && this._pausedAt === this._holdAt; // a still: "playing", standing still
+    const playing = this._pausedAt === null || held;
     this._handle({
       v: 1, type: "playback", track_id: DEMO_TRACK.id, playing,
       position_ms: Math.round(this.demoPositionMs(now)), sampled_at_ms: now,
       controls: { play_pause: false, next: false, previous: false, seek: false, shuffle: false, repeat: false },
-      shuffle: null, repeat: null, rate: playing ? 1 : 0, reason,
+      shuffle: null, repeat: null, rate: playing && !held ? 1 : 0, reason,
     });
   }
 

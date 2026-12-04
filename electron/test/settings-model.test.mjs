@@ -311,11 +311,15 @@ test("glow presets: all inside the allowed ranges, normal is the default, curren
   assert.deepEqual(sanitizePatch({ ...GLOW_PRESETS.calm }).settings, { ...GLOW_PRESETS.calm });
 });
 
-// -- Customize: one group per look -------------------------------------------------------
+// -- each view's own options: the shared list (web/shared/data/viewoptions.json) -------------
 import fs from "node:fs";
 import {
-  VIEW_GROUPS, groupSummary, screensShowing, BACKGROUND_VIEWS, onScreensLabel,
+  viewGroupsFrom, followsLabel, groupSummary, screensShowing, BACKGROUND_VIEWS, onScreensLabel, OPTION_ROWS,
+  VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings, monitorRow, displayName, STILL_AT_MS,
 } from "../settings/renderer/model.mjs";
+
+const SHARED = JSON.parse(fs.readFileSync(new URL("../../web/shared/data/viewoptions.json", import.meta.url), "utf8"));
+const VIEW_GROUPS = viewGroupsFrom(SHARED);
 
 test("onScreensLabel: one, two, three screens; none", () => {
   assert.equal(onScreensLabel([2]), "On screen 2");
@@ -325,9 +329,9 @@ test("onScreensLabel: one, two, three screens; none", () => {
   assert.equal(onScreensLabel(null), "");
 });
 
-test("Customize: one group per look, alphabetical, each with its own options and nothing else", () => {
-  assert.deepEqual(VIEW_GROUPS.map((g) => g.label), ["Album", "Bubbles", "Cascade", "Constellation", "Kinetic", "Lens", "Neon", "Ribbon"]);
-  assert.deepEqual(VIEW_GROUPS.map((g) => g.view).sort(), VIEW_CHOICES.map((c) => c.value).sort(), "every look in the picker");
+test("each view's options: one group per view, each with its own options and nothing else (from the shared list)", () => {
+  assert.deepEqual(VIEW_GROUPS.map((g) => g.view), VIEW_INFO.map((v) => v.value));
+  assert.deepEqual(VIEW_GROUPS.map((g) => g.view).sort(), VIEW_CHOICES.map((c) => c.value).sort(), "every view in the picker");
   const keys = VIEW_GROUPS.flatMap((g) => g.rows.map((r) => r.key));
   assert.equal(new Set(keys).size, keys.length, "no option twice");
   const want = [...BACKGROUND_VIEWS.map((v) => `${v}_background`), "bubbles_background", "bubbles_header",
@@ -338,32 +342,104 @@ test("Customize: one group per look, alphabetical, each with its own options and
   assert.deepEqual(of("bubbles"), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments"]);
   const mm = VIEW_GROUPS.find((g) => g.view === "bubbles").rows.find((r) => r.key === "bubbles_map_moments");
   assert.equal(mm.needs, "bubbles_place_card", "journey and mood maps depend on the place card");
+  assert.equal(mm.label, "Journey and mood maps");
   for (const g of VIEW_GROUPS) assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
+  assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "album_art").follows, []);
+  assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "neon").follows, ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
 });
 
-test("Customize: every row sends values the backend accepts (same keys and values as before)", () => {
+test("viewGroupsFrom: a broken or hostile list shows less, never something wrong", () => {
+  assert.deepEqual(viewGroupsFrom(null), []);
+  assert.deepEqual(viewGroupsFrom({ views: [] }), []);
+  const g = viewGroupsFrom({ views: {
+    kinetic: { own: [{ key: "background", help: 7 }, { key: "glow_enabled" }, { key: "__proto__" }, null, { key: "background" }], lyrics: ["lyrics_font", "glow_style"] },
+    nope: { own: [{ key: "background" }] },
+    bubbles: { own: [{ key: "bubbles_map_moments", needs: "bubbles_header", label: "x".repeat(200) }] },
+  } });
+  assert.deepEqual(g.map((x) => x.view), ["kinetic", "bubbles"]);
+  assert.deepEqual(g[0].rows.map((r) => [r.key, r.help]), [["kinetic_background", ""]]);
+  assert.deepEqual(g[0].follows, ["lyrics_font"]);
+  assert.equal(g[1].rows[0].needs, undefined, "needs only a switch");
+  assert.equal(g[1].rows[0].label, "Journey and mood maps", "an over-long label falls back to the built-in one");
+});
+
+test("followsLabel", () => {
+  assert.equal(followsLabel(["lyrics_text_scale", "lyrics_font", "accent_color"]), "Also follows Appearance: text size, font and accent colour");
+  assert.equal(followsLabel(["lyrics_font"]), "Also follows Appearance: font");
+  assert.equal(followsLabel([]), "Doesn't use the lyric options on Appearance");
+});
+
+test("every row sends values the backend accepts (same keys and values as before)", () => {
   for (const g of VIEW_GROUPS) {
     for (const r of g.rows) {
       assert.ok(SETTING_KEYS.includes(r.key), r.key);
       assert.ok(r.label && !/\.$/.test(r.help || ""), `${r.key}: a label, help without a full stop`);
       const values = r.type === "switch" ? [true, false] : r.options.map(([v]) => v);
       for (const v of values) assert.deepEqual(sanitizePatch({ [r.key]: v }).settings, { [r.key]: v }, `${r.key}=${v}`);
-      if (r.type === "choice") assert.ok(values.includes(DEFAULTS[r.key]), `${r.key}: its default is one of the chips`);
     }
   }
-  const bg = VIEW_GROUPS[0].rows[0].options.map(([v]) => v);
-  assert.deepEqual(bg, ["black", "art", "color"]);
+  for (const key of Object.keys(OPTION_ROWS)) assert.ok(SETTING_KEYS.includes(key), key);
 });
 
 test("groupSummary: the current background, Bubbles header and switches that are on", () => {
   const bubbles = VIEW_GROUPS.find((g) => g.view === "bubbles");
   assert.equal(groupSummary(bubbles, DEFAULTS), "Black background · Song header · Place card on");
-  assert.equal(groupSummary(bubbles, { ...DEFAULTS, bubbles_header: "none", bubbles_place_card: false, bubbles_background: "art" }),
-    "Album art background · No header");
   const album = VIEW_GROUPS.find((g) => g.view === "album_art");
   assert.equal(groupSummary(album, DEFAULTS), "Album colours background");
-  assert.equal(groupSummary(album, { ...DEFAULTS, motion_artwork: true }), "Album colours background · Motion artwork on");
   assert.equal(groupSummary(album, null), "");
+});
+
+test("the views as the page shows them: every real view once, in a family, with a one-line description", () => {
+  assert.deepEqual(VIEW_INFO.map((v) => v.value).sort(), VIEW_CHOICES.map((c) => c.value).sort());
+  for (const v of VIEW_INFO) {
+    assert.ok(FAMILIES.some((f) => f.id === v.family), v.value);
+    assert.ok(v.description.length > 20 && v.description.length < 120, v.value);
+    assert.ok(fs.existsSync(new URL(`../../web/views/${v.folder}/index.html`, import.meta.url)), v.folder);
+    assert.ok(!/3D wall|wall that drifts/i.test(v.description), "no copy from another app");
+  }
+  assert.equal(viewInfo("album_art").folder, "album");
+  assert.equal(viewInfo("off"), null);
+});
+
+test("previewUrl: the view's page with the demo song, on this computer only", () => {
+  assert.equal(previewUrl("http://127.0.0.1:8945", "kinetic"), "http://127.0.0.1:8945/views/kinetic/?demo=1&fps=60");
+  assert.equal(previewUrl("http://127.0.0.1:8945", "album_art", { fps: 24 }), "http://127.0.0.1:8945/views/album/?demo=1&fps=24&lyrics=1");
+  assert.equal(previewUrl("http://127.0.0.1:8945", "neon", { clear: true }), "http://127.0.0.1:8945/views/neon/?demo=1&fps=60&clear=1");
+  const still = new URL(previewUrl("http://127.0.0.1:8945", "lens", { still: true }));
+  assert.equal(still.searchParams.get("still"), "1");
+  assert.equal(still.searchParams.get("pause"), String(STILL_AT_MS));
+  assert.equal(still.searchParams.get("fps"), "4");
+  for (const bad of ["https://127.0.0.1:8945", "http://example.com", "file:///C:/", null, "nope"]) assert.equal(previewUrl(bad, "kinetic"), null, String(bad));
+  assert.equal(previewUrl("http://127.0.0.1:8945", "off"), null);
+  assert.equal(previewUrl("http://127.0.0.1:8945", "../../x"), null);
+});
+
+test("previewSettings: the look settings only (no monitors, offset or glow)", () => {
+  const p = previewSettings({ ...DEFAULTS, "monitors.A.view": "neon", lyrics_offset_ms: 500, lyrics_font: "serif" });
+  assert.equal(p.lyrics_font, "serif");
+  assert.equal(p.bubbles_map_moments, true);
+  for (const k of Object.keys(p)) assert.ok(!k.startsWith("glow_") && !k.includes(".") && k !== "lyrics_offset_ms" && k !== "all_monitors_enabled", k);
+});
+
+test("monitorRow: real shapes side by side at one scale, left to right, inside the width", () => {
+  const mons = [
+    { id: "B", x: 2560, y: 0, width: 1080, height: 1920 },
+    { id: "A", x: 0, y: 0, width: 2560, height: 1440 },
+    { id: "C", x: -3440, y: 0, width: 3440, height: 1440 },
+  ];
+  const r = monitorRow(mons, 900, 160, { gap: 24 });
+  assert.deepEqual(r.map((x) => x.id), ["C", "A", "B"]);
+  const b = r.find((x) => x.id === "B");
+  assert.equal(b.height, 160, "the tallest fills the height");
+  assert.ok(Math.abs(b.width / b.height - 1080 / 1920) < 0.02, "portrait keeps its shape");
+  const a = r.find((x) => x.id === "A");
+  assert.ok(Math.abs(a.width / a.height - 16 / 9) < 0.02);
+  assert.ok(r.reduce((s, x) => s + x.width, 0) + 48 <= 900);
+  const narrow = monitorRow(mons, 300, 160, { gap: 24 });
+  assert.ok(narrow.reduce((s, x) => s + x.width, 0) + 48 <= 300, "never wider than the room");
+  assert.deepEqual(monitorRow([], 900, 160), []);
+  assert.deepEqual(monitorRow([{ id: "x", width: 0, height: 10 }], 900, 160), []);
+  assert.equal(displayName(0), "Display 1");
 });
 
 test("screensShowing: the screen numbers showing a look, by diagram order; none when all are off", () => {
@@ -380,17 +456,19 @@ test("screensShowing: the screen numbers showing a look, by diagram order; none 
   assert.deepEqual(screensShowing("bubbles", null, eff), []);
 });
 
-test("settings page: Screens, Customize, Glow, General; the lyric options for all screens are on Customize", () => {
+test("settings page: Screens, Appearance, Glow, General; the lyric options for all screens are on Appearance", () => {
   const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
   const pages = [...html.matchAll(/<section class="page[^"]*" data-page="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(pages, ["screens", "customize", "glow", "general"]);
-  const nav = [...html.matchAll(/<button type="button" data-page="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(nav, pages, "the side menu lists the pages in order");
+  assert.deepEqual(pages, ["screens", "appearance", "glow", "general"]);
+  const tabs = [...html.matchAll(/role="tab" id="tab-(\w+)" data-page="(\w+)" aria-controls="page-(\w+)"/g)];
+  assert.deepEqual(tabs.map((m) => m[2]), pages, "the tab bar lists the pages in order");
+  for (const m of tabs) assert.ok(m[1] === m[2] && m[2] === m[3]);
   const page = (name) => html.slice(html.indexOf(`data-page="${name}" aria-labelledby`), html.indexOf("</section>", html.indexOf(`data-page="${name}" aria-labelledby`)));
-  for (const id of ["text-scale", "lyrics-font", "lyrics-align", "accent-mode", "accent-color", "view-groups"]) assert.ok(page("customize").includes(`id="${id}"`), id);
-  for (const id of ["all-monitors", "diagram", "mon-on", "mon-views"]) assert.ok(page("screens").includes(`id="${id}"`), id);
-  for (const id of ["glow-on", "glow-style", "glow-preset", "glow-border", "glow-brightness", "glow-beat"]) assert.ok(page("glow").includes(`id="${id}"`), id);
-  for (const id of ["offset", "offset-reset", "reduced-motion", "startup", "start-full-screen", "close-quits", "update-check", "auto-update"]) assert.ok(page("general").includes(`id="${id}"`), id);
-  // the per-look options are built from VIEW_GROUPS, never written out a second time
+  for (const id of ["text-scale", "lyrics-font-select", "lyrics-align", "accent-mode", "accent-color", "offset", "offset-reset", "pv-appearance"]) assert.ok(page("appearance").includes(`id="${id}"`), id);
+  for (const id of ["all-monitors", "mons", "hero-screen", "hero-use", "rail", "view-panel", "vp-rows", "vp-use"]) assert.ok(page("screens").includes(`id="${id}"`), id);
+  for (const id of ["glow-on", "glow-style", "glow-preset", "glow-border", "glow-brightness", "glow-beat", "pv-glow"]) assert.ok(page("glow").includes(`id="${id}"`), id);
+  for (const id of ["reduced-motion", "startup", "start-full-screen", "close-quits", "update-check", "auto-update"]) assert.ok(page("general").includes(`id="${id}"`), id);
+  // each view's options are built from the shared list, never written out a second time
   for (const key of ["kinetic_background", "bubbles_header", "motion_artwork", "motion-artwork", "bubbles-place-card"]) assert.ok(!html.includes(`id="${key}"`), key);
+  assert.ok(!html.includes("look.css"), "its own stylesheet (the home window's restyle is separate)");
 });

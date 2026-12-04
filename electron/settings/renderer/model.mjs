@@ -15,6 +15,87 @@ export const VIEW_CHOICES = [
 // Every view the backend accepts (the picker offers all but "off").
 export const VIEWS = [...VIEW_CHOICES.map((v) => v.value), "off"];
 
+// The views as the settings page shows them (carousel and "All views"), grouped in families, with
+// what each one really does. folder: its page, web/views/<folder>/.
+export const FAMILIES = [
+  { id: "words", label: "Word by word" },
+  { id: "lines", label: "Line by line" },
+  { id: "song", label: "Around the song" },
+];
+export const VIEW_INFO = [
+  { value: "kinetic", folder: "kinetic", label: "Kinetic", family: "words",
+    description: "One big word at a time springs in. The words before it shrink and drift up; some get a small icon." },
+  { value: "lens", folder: "lens", label: "Lens", family: "words",
+    description: "The line's words sit on a turning 3D wheel that rolls to each word as it's sung." },
+  { value: "cascade", folder: "cascade", label: "Cascade", family: "words",
+    description: "Big bold words drop into stacked rows and settle as they're sung." },
+  { value: "neon", folder: "neon", label: "Neon", family: "lines",
+    description: "Each line is an unlit neon sign on a brick wall. Its words light up as they're sung." },
+  { value: "ribbon", folder: "ribbon", label: "Ribbon", family: "lines",
+    description: "The letters ride a curving ribbon. Each word fills in and glows as it's sung." },
+  { value: "constellation", folder: "constellation", label: "Constellation", family: "lines",
+    description: "Each sung word becomes a star, joined to the last one until the line is a constellation." },
+  { value: "bubbles", folder: "bubbles", label: "Bubbles", family: "song",
+    description: "Lines arrive as chat bubbles under a song or clock header, with a map card when a lyric names a place." },
+  { value: "album_art", folder: "album", label: "Album", family: "song",
+    description: "The album cover with the song's controls, and a lyrics panel beside it." },
+];
+export const viewInfo = (view) => VIEW_INFO.find((v) => v.value === view) || null;
+export const familyLabel = (id) => (FAMILIES.find((f) => f.id === id) || { label: "" }).label;
+
+// The page of a view running the demo song (web/shared/demo.js), on the backend's own origin
+// (http on this computer only; anything else gives null). fps: the view's frame cap; clear: a
+// see-through page, for a preview drawn open on the settings page.
+// still: a picture, not a film: the song held at a moment where the view shows a full line.
+export const STILL_AT_MS = 17600;
+export function previewUrl(origin, view, { fps = 60, clear = false, still = false } = {}) {
+  const info = viewInfo(view);
+  if (!info || typeof origin !== "string") return null;
+  let u;
+  try { u = new URL(origin); } catch { return null; }
+  if (u.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)) return null;
+  const q = new URLSearchParams({ demo: "1", fps: String(Math.max(1, Math.round(fps))) });
+  if (info.folder === "album") q.set("lyrics", "1"); // show its lyrics panel in the preview
+  if (clear) q.set("clear", "1");
+  if (still) {
+    q.set("fps", "4"); // enough to settle; nothing moves
+    q.set("still", "1");
+    q.set("pause", String(STILL_AT_MS));
+  }
+  return `${u.origin}/views/${info.folder}/?${q}`;
+}
+
+// The settings a preview shows: the look settings (flat state), without monitors, the offset (the
+// demo song keeps its own time) or the glow (drawn by the page around the preview).
+const PREVIEW_SKIP = new Set(["lyrics_offset_ms", "all_monitors_enabled"]);
+export function previewSettings(eff) {
+  const out = {};
+  for (const k of Object.keys(RULES)) {
+    if (PREVIEW_SKIP.has(k) || k.startsWith("glow_")) continue;
+    const v = (eff || {})[k];
+    if (typeof v === "boolean" || typeof v === "string" || (typeof v === "number" && Number.isFinite(v))) out[k] = v;
+  }
+  return out;
+}
+
+// "Display 2": the number the tray and the diagram use (left to right).
+export const displayName = (index) => `Display ${index + 1}`;
+
+// The Monitors row: every monitor in its real shape (its width:height), side by side left to
+// right, all at one scale so a bigger screen looks bigger, as tall as maxH at most and together
+// no wider than width. Returns [{id, width, height}] in CSS px (rounded).
+export function monitorRow(monitors, width, maxH, { gap = 24, minH = 48 } = {}) {
+  const list = sortMonitors(monitors || []).filter((m) => m && Number.isFinite(m.width) && Number.isFinite(m.height) && m.width > 0 && m.height > 0);
+  if (!list.length || !(width > 0) || !(maxH > 0)) return [];
+  const tallest = Math.max(...list.map((m) => m.height));
+  const sumW = list.reduce((a, m) => a + m.width, 0);
+  const room = Math.max(1, width - gap * (list.length - 1));
+  let scale = Math.min(maxH / tallest, room / sumW);
+  const shortest = Math.min(...list.map((m) => m.height));
+  if (shortest * scale < minH) scale = Math.min(room / sumW, minH / shortest); // stay readable, never wider than the room
+  return list.map((m) => ({ id: m.id, width: Math.round(m.width * scale), height: Math.round(m.height * scale) }));
+}
+
 export const GLOW_STYLES = ["orbit", "pulse"];
 
 // The slider's range; the backend itself accepts ±10000.
@@ -97,7 +178,7 @@ export const ALIGN_FIXED_VIEWS = ["kinetic", "constellation", "lens"];
 
 // The Alignment row: off (with a note) when every screen showing lyrics shows a view that keeps
 // its own layout, so the choice would change nothing anyone sees. eff: the flat state.
-export const ALIGN_NOTE = "Bubbles, Ribbon, Neon and Cascade. Kinetic, Constellation and Lens keep their own layout";
+export const ALIGN_NOTE = "Kinetic, Constellation and Lens always keep their own";
 export function alignRow(eff) {
   const shown = [];
   for (const [k, v] of Object.entries(eff || {})) {
@@ -111,35 +192,60 @@ export function alignRow(eff) {
   return { disabled: false, note: ALIGN_NOTE };
 }
 
-// -- Customize: one group per view, holding that view's own options -------------------------
-// The page builds these groups from this table (settings.mjs buildViewGroups). Every row sends
+// -- each view's own options ---------------------------------------------------------------
+// Which options each view has is one shared list, web/shared/data/viewoptions.json, read by the
+// in-screen quick panel too. The settings page fetches it from the backend and builds its groups
+// with viewGroupsFrom(); OPTION_ROWS says how each key looks here. Every row sends
 // `{ [key]: value }`: a "choice" row one of its option values, a "switch" row true/false.
-// To add an option to a view: add one row here (and its rule to RULES below).
 export const BACKGROUND_OPTIONS = [["black", "Black"], ["art", "Album art"], ["color", "Album colours"]];
 export const FONT_OPTIONS = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"]];
 export const HEADER_OPTIONS = [["song", "Song"], ["clock", "Clock"], ["both", "Both"], ["none", "None"]];
-const background = (key, help = "") => ({ key, type: "choice", label: "Background", help, options: BACKGROUND_OPTIONS });
-export const VIEW_GROUPS = [
-  { view: "album_art", label: "Album", rows: [
-    background("album_background", "Behind the cover"),
-    { key: "motion_artwork", type: "switch", label: "Motion artwork (unofficial)", help: "Animated Apple Music covers, via an unofficial lookup. May stop working" },
-  ] },
-  { view: "bubbles", label: "Bubbles", rows: [
-    background("bubbles_background"),
-    { key: "bubbles_header", type: "choice", label: "Header", help: "Clicking the top of the look switches it too", options: HEADER_OPTIONS },
-    { key: "bubbles_clock_font", type: "choice", font: true, label: "Clock font", help: "System: Segoe UI on Windows, SF Pro on a Mac", options: FONT_OPTIONS },
-    { key: "bubbles_song_font", type: "choice", font: true, label: "Song font", help: "The song title and artist in the header", options: FONT_OPTIONS },
-    { key: "bubbles_place_card", type: "switch", label: "Place card", help: "A small card when a lyric names a place" },
-    // `needs`: only matters while that switch is on (greyed out otherwise; not in the summary)
-    { key: "bubbles_map_moments", type: "switch", label: "Journey and mood maps", help: "Now and then, a drawn map for lines about leaving, towns, roads, the sea or home", needs: "bubbles_place_card" },
-  ] },
-  { view: "cascade", label: "Cascade", rows: [background("cascade_background")] },
-  { view: "constellation", label: "Constellation", rows: [background("constellation_background")] },
-  { view: "kinetic", label: "Kinetic", rows: [background("kinetic_background")] },
-  { view: "lens", label: "Lens", rows: [background("lens_background")] },
-  { view: "neon", label: "Neon", rows: [background("neon_background")] },
-  { view: "ribbon", label: "Ribbon", rows: [background("ribbon_background")] },
-];
+export const OPTION_ROWS = Object.freeze({
+  ...Object.fromEntries(["bubbles", ...BACKGROUND_VIEWS].map((v) => [`${v}_background`, { type: "choice", label: "Background", options: BACKGROUND_OPTIONS }])),
+  motion_artwork: { type: "switch", label: "Motion artwork (unofficial)" },
+  bubbles_header: { type: "choice", label: "Header", options: HEADER_OPTIONS },
+  bubbles_clock_font: { type: "choice", font: true, label: "Clock font", options: FONT_OPTIONS },
+  bubbles_song_font: { type: "choice", font: true, label: "Song font", options: FONT_OPTIONS },
+  bubbles_place_card: { type: "switch", label: "Place card" },
+  bubbles_map_moments: { type: "switch", label: "Journey and mood maps" },
+});
+// The lyric options for all screens a view can follow (Appearance), as the page names them.
+export const LYRIC_OPTION_NAMES = { lyrics_text_scale: "text size", lyrics_font: "font", lyrics_align: "alignment", accent_color: "accent colour" };
+
+const cleanText = (v, max = 160) => (typeof v === "string" && v.length <= max ? v : "");
+
+// The groups for the page from the shared list (the parsed JSON): one per view, in VIEW_INFO's
+// order, each { view (the monitors' view value), folder, label, rows, follows }. Unknown views,
+// unknown keys and bad fields are left out, so a broken list shows less, never something wrong.
+export function viewGroupsFrom(data) {
+  const views = data && typeof data === "object" && data.views && typeof data.views === "object" ? data.views : {};
+  const out = [];
+  for (const info of VIEW_INFO) {
+    const v = Object.hasOwn(views, info.folder) ? views[info.folder] : null;
+    if (!v || typeof v !== "object") continue;
+    const rows = [];
+    for (const o of Array.isArray(v.own) ? v.own : []) {
+      if (!o || typeof o.key !== "string") continue;
+      const key = o.key === "background" ? `${info.folder}_background` : o.key;
+      const base = Object.hasOwn(OPTION_ROWS, key) ? OPTION_ROWS[key] : null;
+      if (!base || rows.some((r) => r.key === key)) continue;
+      const row = { key, ...base, label: cleanText(o.label, 60) || base.label, help: cleanText(o.help) };
+      if (typeof o.needs === "string" && OPTION_ROWS[o.needs] && OPTION_ROWS[o.needs].type === "switch") row.needs = o.needs;
+      rows.push(row);
+    }
+    const follows = (Array.isArray(v.lyrics) ? v.lyrics : []).filter((k) => Object.hasOwn(LYRIC_OPTION_NAMES, k));
+    out.push({ view: info.value, folder: info.folder, label: info.label, rows, follows });
+  }
+  return out;
+}
+
+// "Also follows Appearance: text size, font and accent colour" ("" for none).
+export function followsLabel(keys) {
+  const names = (keys || []).filter((k) => Object.hasOwn(LYRIC_OPTION_NAMES, k)).map((k) => LYRIC_OPTION_NAMES[k]);
+  if (!names.length) return "Doesn't use the lyric options on Appearance";
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `Also follows Appearance: ${list}`;
+}
 
 // One line under a view group's name: its current choices, e.g. "Album art background · Clock header".
 export function groupSummary(group, eff) {
