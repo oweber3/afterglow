@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('afterglowHome', {
   // | 'finishSetup' ({fullScreen}) | 'runSetup' | 'update' (the update note's button)
   // | 'control' ({command, ms?}) | 'songTiming' ({key, direction}) | 'toggleFloating'
   // | 'whatsNew' (show the whole history) | 'whatsNewSeen' ({id}: the What's new dialog closed)
+  // | 'openRelease' ({version}: "See everything that changed", the GitHub release page)
   action(action, arg) {
     ipcRenderer.send('home:action', { action: String(action), arg: arg === undefined ? null : arg });
   },

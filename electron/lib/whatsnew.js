@@ -15,20 +15,33 @@ const path = require('node:path');
 const { parseVersion, isNewer } = require('./updates');
 
 const FILE = path.join(__dirname, '..', 'whatsnew.json');
-const SECTIONS = ['new', 'fixed', 'faster'];
 const MAX_VERSIONS = 200;
-const MAX_ITEMS = 100;
+const MAX_ITEMS = 12;
 const MAX_TEXT = 300;
+const MAX_MORE = 100000;
+const RELEASES_URL = 'https://github.com/oweber3/afterglow/releases/tag/v';
 
 // One version's entry, made safe (strings only, bounded); null if unusable.
+// { version, date, highlights: [lines], more: changes not listed }
 function cleanVersion(v) {
   if (!v || typeof v !== 'object' || typeof v.version !== 'string' || !parseVersion(v.version)) return null;
-  const out = { version: v.version.trim(), date: typeof v.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.date) ? v.date : null };
-  for (const s of SECTIONS) {
-    const items = Array.isArray(v[s]) ? v[s] : [];
-    out[s] = items.filter((t) => typeof t === 'string' && t.trim()).slice(0, MAX_ITEMS).map((t) => t.trim().slice(0, MAX_TEXT));
-  }
-  return SECTIONS.some((s) => out[s].length) ? out : null;
+  const items = Array.isArray(v.highlights) ? v.highlights : [];
+  const highlights = items.filter((t) => typeof t === 'string' && t.trim()).slice(0, MAX_ITEMS).map((t) => t.trim().slice(0, MAX_TEXT));
+  if (!highlights.length) return null;
+  return {
+    version: v.version.trim(),
+    date: typeof v.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.date) ? v.date : null,
+    highlights,
+    more: Number.isInteger(v.more) && v.more > 0 ? Math.min(v.more, MAX_MORE) : 0,
+  };
+}
+
+// The GitHub release page with every change of `version`, or null. Built only from a
+// plain release number (X.Y.Z): a dev build's X.Y.Z-dev.N has no release page, and
+// nothing else (no text from the notes file or the page) ever goes into the URL.
+function releaseUrl(version) {
+  if (typeof version !== 'string' || !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version)) return null;
+  return `${RELEASES_URL}${version}`;
 }
 
 // The file's text -> [{ version, date, new, fixed, faster }], newest first.
@@ -102,5 +115,5 @@ function closedState(state, id) {
 }
 
 module.exports = {
-  FILE, SECTIONS, parseNotes, loadNotes, notesBetween, startupDecision, cleanVersion, updateState, historyState, closedState,
+  FILE, RELEASES_URL, releaseUrl, parseNotes, loadNotes, notesBetween, startupDecision, cleanVersion, updateState, historyState, closedState,
 };

@@ -24,19 +24,18 @@ with one new feature and ten fixes is a MINOR release.
 ## Which commit changes which part
 
 Every commit message starts with a **type**, then a colon, then what changed, written
-for users, because it becomes a line of the release notes and of the app's
-"What's new":
+for users, because it becomes a line of the release notes on GitHub:
 
 ```
 fix: lyrics stay in time after the PC sleeps
 ```
 
-| Type | Use it for | Version | Shown to users as |
+| Type | Use it for | Version | In the release notes under |
 |---|---|---|---|
 | `feat:` | something new users can see | MINOR (0.**x**.0) | **New** |
 | `fix:` | a bug fixed | PATCH (0.0.**x**) | **Fixed** |
 | `perf:` | the same thing, faster or lighter | PATCH (0.0.**x**) | **Faster** |
-| `revert:` | undoing an earlier change | PATCH (0.0.**x**) | release notes only, not in "What's new" |
+| `revert:` | undoing an earlier change | PATCH (0.0.**x**) | **Reverted** |
 
 Afterglow examples from real releases:
 
@@ -125,9 +124,16 @@ commit such as `feat!: Afterglow 1.0` with a `BREAKING CHANGE:` line describing 
   latest; the version is inside them.
 - **The app:** Settings → General shows it next to **Check for updates**, and the home
   window shows it next to **What's new** in "How it works" (the (?) button).
-- **What's new:** after an update the home window lists what changed in every version
-  since the one the user last saw, grouped as New, Fixed and Faster, from the same
-  commit messages (`packaging/whatsnew.mjs` writes it at build time). It's always
-  reachable from "How it works" and the tray menu.
+- **What's new:** after an update the home window shows a short summary of every
+  version since the one the user last saw: 3-6 lines each, then "and N more fixes and
+  improvements" and **See everything that changed**, which opens that version's
+  release page on GitHub (the full list). The lines are written by hand in
+  `packaging/highlights.json`; a version without any gets its first 4 `feat` subjects
+  instead (or 1 fix when it has no features). `packaging/whatsnew.mjs` writes it at
+  build time. It's always reachable from "How it works" and the tray menu.
+- **Before releasing, add the version's highlights to packaging/highlights.json:**
+  3-6 short lines, written for users, under the version the release will get. Builds
+  print a warning, and the tests a reminder, when a version with new features has
+  none; neither ever stops a release.
 - **Afterglow Dev** (built from `develop`) uses versions like `0.4.1-dev.12`: just
   above the last release, then the build number. They are never releases.
