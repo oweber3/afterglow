@@ -1,4 +1,5 @@
 @import url("../../shared/fonts.css");   /* the bundled lyric fonts (lyrics_font) */
+@import url("../../shared/tokens.css");  /* shared colours and corners (docs/design.md) */
 :root { --accent: #ffffff; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
@@ -24,3 +25,20 @@ html, body {
 }
 .static .l.d { color: rgba(255, 255, 255, 0.9); }
 .static .l.c { text-shadow: none; opacity: 0.85; }
+/* Sung words option: white (above), the accent colour, or dimmed */
+html[data-sung="accent"] .line:not(.static) .l.d { color: color-mix(in srgb, var(--accent) 45%, white); }
+html[data-sung="dim"] .line:not(.static) .l.d { color: var(--ag-white-50); }
+
+/* ---- song card at the top (songcard.js; ribbon.js draws its ribbon on the canvas) ---- */
+.rc {
+  position: absolute; top: 4.5vmin; left: 6vmin; right: 6vmin;
+  display: flex; flex-direction: column; align-items: flex-start;
+  opacity: 0; pointer-events: none;
+}
+.rc[data-place="center"] { align-items: center; }
+.rc-title, .rc-artist { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-title { font-size: 3.4vmin; font-weight: var(--lyrics-wb, 800); line-height: 1.15; color: var(--ag-white); }
+.rc-artist {
+  margin-top: 0.4vmin; font-size: 1.9vmin; font-weight: 600; letter-spacing: 0.04em;
+  color: color-mix(in srgb, var(--accent) 55%, white);
+}
