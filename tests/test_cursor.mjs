@@ -91,3 +91,26 @@ test("dispose removes listeners and timer", () => {
   move(s.win);
   assert.equal(s.timers.size, 0);
 });
+
+test("hold-awake keeps it awake until every hold is released", () => {
+  const { win, root, events, timers, advance } = setup();
+  autoHideCursor({ target: root });
+  advance();
+  assert.deepEqual(events, [true]);
+  const hold = (h) => win.dispatchEvent({ type: "afterglow:hold-awake", detail: { hold: h } });
+  hold(true);
+  assert.deepEqual(events, [true, false]);
+  assert.equal(timers.size, 0);
+  hold(true);
+  move(win);                       // activity while held does not arm the timer
+  assert.equal(timers.size, 0);
+  hold(false);
+  assert.equal(timers.size, 0);    // one hold left
+  hold(false);
+  assert.equal(timers.size, 1);    // released: the idle timer runs again
+  advance();
+  assert.deepEqual(events, [true, false, true]);
+  hold(false);                     // an extra release does not go negative
+  hold(true);
+  assert.equal(timers.size, 0);
+});

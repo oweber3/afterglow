@@ -1,22 +1,23 @@
 # Publishes a release whenever main moves (see "Releases" in CLAUDE.md).
 #
-#   1. tests      every suite, as in tests.yml
-#   2. version    semantic-release (dry run) reads the commit messages since the
-#                 last v* tag: fix/perf -> 0.0.x, feat -> 0.x.0. No releasable
-#                 commits: nothing else runs.
-#   3. build      the Windows installer, the Apple Silicon .dmg and the Intel
-#                 .dmg, stamped with that version
-#   4. publish    once the Windows and Apple Silicon builds exist: semantic-release
-#                 tags the commit, writes the notes and creates the GitHub release,
-#                 with Afterglow-Setup.exe, Afterglow-Mac.dmg (Apple Silicon) and
-#                 Afterglow-Mac-Intel.dmg (the site links to those names), plus
-#                 latest.yml and Afterglow-Setup.exe.blockmap
-#                 for the Windows app's updater (electron-updater reads latest.yml
-#                 from the latest release; packaging/updater-files.mjs renames the
-#                 files and checks latest.yml against the installer)
-#
-# The Intel build is extra: if it fails, the release still publishes without
-# Afterglow-Mac-Intel.dmg, and the run shows the failed build-mac-intel job.
+#   tests         every suite, as in tests.yml
+#   version       at the same time: semantic-release (dry run) reads the commit
+#                 messages since the last v* tag: fix/perf -> 0.0.x, feat -> 0.x.0.
+#                 No releasable commits: nothing else runs.
+#   build         the Windows installer, the Apple Silicon .dmg and the Intel .dmg,
+#                 stamped with that version, while the tests are still running
+#   publish       only once the tests passed and the Windows and Apple Silicon
+#                 builds exist: semantic-release tags the commit, writes the notes
+#                 and creates the GitHub release with Afterglow-Setup.exe and
+#                 Afterglow-Mac.dmg (the site links to those names), plus latest.yml
+#                 and Afterglow-Setup.exe.blockmap for the Windows app's updater
+#                 (electron-updater reads latest.yml from the latest release;
+#                 packaging/updater-files.mjs renames the files and checks latest.yml
+#                 against the installer)
+#   attach-intel  the Intel build is the slowest, so the release does not wait for
+#                 it: once both exist it adds Afterglow-Mac-Intel.dmg to the release.
+#                 If the Intel build fails, the release stays without that file and
+#                 the run shows the failed job.
 #
 # Nothing is committed back: the version lives in the tag; the builds stamp it
 # into electron/package.json on GitHub's machine only.
@@ -39,7 +40,7 @@ jobs:
     uses: ./.github/workflows/tests.yml
 
   version:
-    needs: tests
+    # Runs alongside the tests so the builds can start at once; publish waits for both.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -175,10 +176,9 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [version, build-windows, build-mac, build-mac-intel]
-    # Waits for the Intel build but does not depend on it succeeding.
+    needs: [tests, version, build-windows, build-mac]
     if: >-
-      ${{ !cancelled() && needs.version.outputs.version != ''
+      ${{ !cancelled() && needs.tests.result == 'success' && needs.version.outputs.version != ''
       && needs.build-windows.result == 'success' && needs.build-mac.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -195,8 +195,12 @@ jobs:
           node-version: "24"
       - uses: actions/download-artifact@v8
         with:
+          name: windows
           path: release-files
-          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac
+          path: release-files
       - name: Files to publish
         # The site's download buttons link to releases/latest/download/<name>,
         # so every release carries the same names, without the version.
@@ -205,11 +209,6 @@ jobs:
         run: |
           node packaging/updater-files.mjs release-files "$VERSION"
           mv "release-files/Afterglow-$VERSION-arm64.dmg" release-files/Afterglow-Mac.dmg
-          if [ -f "release-files/Afterglow-$VERSION-x64.dmg" ]; then
-            mv "release-files/Afterglow-$VERSION-x64.dmg" release-files/Afterglow-Mac-Intel.dmg
-          else
-            echo "::warning::No Intel Mac build: this release has no Afterglow-Mac-Intel.dmg."
-          fi
           ls -l release-files
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -224,3 +223,24 @@ jobs:
             echo "::error::semantic-release did not publish v$EXPECTED (main may have moved on; the next run releases it)."
             exit 1
           fi
+
+  attach-intel:
+    # Adds the Intel Mac download to the release publish just made.
+    needs: [version, build-mac-intel, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.build-mac-intel.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # add a file to the release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-intel
+          path: release-files
+      - name: Add Afterglow-Mac-Intel.dmg to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mv "release-files/Afterglow-$VERSION-x64.dmg" release-files/Afterglow-Mac-Intel.dmg
+          gh release upload "v$VERSION" release-files/Afterglow-Mac-Intel.dmg --clobber --repo "$GITHUB_REPOSITORY"
