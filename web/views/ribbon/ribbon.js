@@ -626,7 +626,7 @@ function frame(now) {
   const want = cardShown(O.ribbon_card, STILL ? 0 : now - cardSince, synced, true) ? 1 : 0;
   cardAlpha = STILL || red ? want : stepFade(cardAlpha, want, cardLast ? now - cardLast : 0);
   cardLast = now;
-  const rect = songCard.update(track, { alpha: cardAlpha, place: O.ribbon_card_place });
+  const rect = songCard.update(track, { alpha: cardAlpha, place: O.ribbon_card_place, font: fontStyle });
   if (rect && cardAlpha > 0.003) {
     ctx.globalCompositeOperation = "lighter";
     const prog = O.ribbon_card_progress ? songProgress(ag.positionMs(), track.duration_ms) : null;
