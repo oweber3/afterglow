@@ -128,7 +128,6 @@ export function createLightsPage(ctx) {
     const scan = $("lights-govee-scan");
     scan.textContent = scanning ? "Scanning…" : g.devices.length || g.error ? "Scan again" : "Scan";
     scan.disabled = !live || scanning;
-    scan.classList.toggle("primary", !g.devices.length && !lights.bridge);
     $("lights-govee-note").textContent = scanning ? "Looking on your home network…" : "Looks for them on your home network";
     show("lights-govee-error", Boolean(g.error) && !scanning);
     $("lights-govee-error").textContent = goveeErrorText(g.error);

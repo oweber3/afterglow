@@ -34,6 +34,7 @@ SCAN_SECONDS = 2.0
 STATUS_SECONDS = 1.0
 MIN_INTERVAL = 0.4      # between updates to one device: at most 2.5 a second
 CHECK_INTERVAL = 30.0   # how often a followed device is asked whether it's still there
+FRESH_SECONDS = 2.0     # a status this recent still counts as the lamp's own state
 RETRY_MIN = 1.0
 RETRY_MAX = 60.0
 MAX_PACKET = 2048
@@ -253,13 +254,24 @@ class GoveeLan:
 
     async def scan(self) -> list[GoveeDevice]:
         found: dict[str, GoveeDevice] = {}
+        loop = asyncio.get_running_loop()
         async with self._lock:
             with self._listener() as sock:
-                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-                try:
-                    await asyncio.get_running_loop().sock_sendto(sock, scan_request(), self.scan_to)
-                except OSError:
-                    raise ConnectorError("failed") from None
+                sent = False
+                # With a VPN, WSL or a second adapter the default route can miss the
+                # home network, so ask on every local IPv4 interface.
+                for interface in [None, *await asyncio.to_thread(_local_ipv4)]:
+                    try:
+                        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+                        if interface is not None:
+                            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
+                                            socket.inet_aton(interface))
+                        await loop.sock_sendto(sock, scan_request(), self.scan_to)
+                        sent = True
+                    except OSError:
+                        continue
+                if not sent:
+                    raise ConnectorError("failed")
                 async for packet, _ in self._replies(sock, self.scan_seconds):
                     device = parse_scan(packet, self.accept)
                     if device is not None and len(found) < MAX_DEVICES:
@@ -267,6 +279,7 @@ class GoveeLan:
         return list(found.values())
 
     async def status(self, ip: str) -> dict[str, Any] | None:
+        """The device's state, or None if it doesn't answer. Raises port_busy."""
         if not self.accept(ip):
             return None
         async with self._lock:
@@ -293,6 +306,14 @@ class GoveeLan:
                     await loop.sock_sendto(sock, packet, (ip, self.command_port))
         except OSError:
             raise ConnectorError("unreachable") from None
+
+
+def _local_ipv4() -> list[str]:
+    try:
+        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_DGRAM)
+    except OSError:
+        return []
+    return sorted({info[4][0] for info in infos if lan_address(info[4][0])})
 
 
 # -- the sync loop -------------------------------------------------------------
@@ -408,7 +429,7 @@ class GoveeLights:
         await self.changed()
         try:
             found = await self.transport.scan()
-        except ConnectorError as exc:
+        except (ConnectorError, OSError) as exc:
             found = []
             self.error = "port_busy" if str(exc) == "port_busy" else "failed"
         finally:
@@ -448,8 +469,9 @@ class GoveeLights:
     async def _ensure_online(self, did: str, *, fresh: bool) -> float | None:
         """None when the device answers; otherwise seconds until the next try."""
         now = self.clock()
-        if (not fresh and self._online.get(did) is True
-                and now < self._checked_at.get(did, 0.0) + self.check_interval):
+        checked = self._checked_at.get(did)
+        if self._online.get(did) is True and did in self._status and checked is not None and (
+                now < checked + (FRESH_SECONDS if fresh else self.check_interval)):
             return None
         if now < self._retry_at.get(did, 0.0):
             return self._retry_at[did] - now
@@ -458,8 +480,19 @@ class GoveeLights:
             await self._relocate(self.devices[did])
         try:
             status = await self.transport.status(self.devices[did].ip)
-        except ConnectorError:
+        except ConnectorError as exc:
+            if str(exc) == "port_busy":
+                # Another app holds the reply port: say so, rather than calling the lamp offline.
+                if self.error != "port_busy":
+                    self.error = "port_busy"
+                    log.warning("Govee lights: another program is using UDP port %d", LISTEN_PORT)
+                    await self.changed()
+                self._retry_at[did] = self.clock() + RETRY_MAX / 4
+                return RETRY_MAX / 4
             status = None
+        if self.error == "port_busy":
+            self.error = None
+            await self.changed()
         if status is None:
             if was is not False:
                 # Logged once per outage, not on every retry.
