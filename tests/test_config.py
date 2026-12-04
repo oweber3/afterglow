@@ -341,7 +341,7 @@ def test_a_monitor_entry_that_is_not_an_object_is_dropped(tmp_path, bad):
 def test_view_backgrounds_defaults_validation_and_hand_edits(tmp_path):
     from afterglow.config import BACKGROUNDS, VIEW_BACKGROUND_KEYS, validate_setting as v
 
-    assert BACKGROUNDS == ("black", "art", "color")
+    assert BACKGROUNDS == ("black", "art", "color", "cover")
     path = tmp_path / "config.json"
     cfg = Config(path)
     expected = {"kinetic_background": "black", "constellation_background": "black",
@@ -352,6 +352,8 @@ def test_view_backgrounds_defaults_validation_and_hand_edits(tmp_path):
     assert cfg.settings["bubbles_background"] == "black"
     for key in VIEW_BACKGROUND_KEYS + ("bubbles_background",):
         for value in BACKGROUNDS:
+            if key == "album_background" and value == "cover":
+                continue  # the Album view has no "cover": test_cover_background below
             assert v(key, value) == (True, value)
         for bad in ("Art", "colour", "", None, 1, True, ["art"]):
             assert v(key, bad)[0] is False, (key, bad)
@@ -367,6 +369,36 @@ def test_view_backgrounds_defaults_validation_and_hand_edits(tmp_path):
     cfg.reload()
     assert (cfg.settings["album_background"], cfg.settings["ribbon_background"],
             cfg.settings["cascade_background"]) == ("color", "color", "black")
+
+
+def test_cover_background_every_view_but_album(tmp_path):
+    from afterglow.config import VIEW_BACKGROUND_KEYS, SETTINGS_KEYS, validate_setting as v
+
+    for key in VIEW_BACKGROUND_KEYS + ("bubbles_background",):
+        assert key in SETTINGS_KEYS
+        if key == "album_background":
+            assert v(key, "cover")[0] is False
+        else:
+            assert v(key, "cover") == (True, "cover")
+        assert v(key, "Cover")[0] is False
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    # the defaults are unchanged
+    assert cfg.settings["album_background"] == "color"
+    assert all(cfg.settings[k] == "black" for k in VIEW_BACKGROUND_KEYS + ("bubbles_background",) if k != "album_background")
+    assert cfg.apply_settings({"lens_background": "cover", "bubbles_background": "cover",
+                               "album_background": "cover"}) == ["album_background"]
+    saved = json.loads(path.read_text())
+    assert (saved["lens_background"], saved["bubbles_background"], saved["album_background"]) == ("cover", "cover", "color")
+    # Hand edits: "cover" is kept where allowed, falls back to the default for Album and for typos.
+    path.write_text(json.dumps({"neon_background": "cover", "album_background": "cover", "ribbon_background": "covers"}))
+    cfg.reload()
+    assert (cfg.settings["neon_background"], cfg.settings["album_background"],
+            cfg.settings["ribbon_background"]) == ("cover", "color", "black")
+    # the settings message carries it as is (message format v1: a new value, no new field)
+    from afterglow.protocol import settings_msg
+    msg = settings_msg(0, lens_background="cover", bubbles_background="cover")
+    assert (msg["lens_background"], msg["bubbles_background"], msg["album_background"]) == ("cover", "cover", "color")
 
 
 def test_lyric_style_defaults_validation_and_hand_edits(tmp_path):

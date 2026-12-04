@@ -30,7 +30,7 @@ html, body {
   background: linear-gradient(#000 70%, transparent);
   z-index: 5; cursor: pointer;   /* a click switches song / clock / both */
 }
-.bg-art .head, .bg-color .head { background: linear-gradient(rgba(0,0,0,.45) 55%, transparent); }
+.bg-art .head, .bg-color .head, .bg-cover .head { background: linear-gradient(rgba(0,0,0,.45) 55%, transparent); }
 .hpart {
   position: absolute; inset: 0; padding-top: calc(var(--u) * 1.5);
   display: flex; align-items: center; justify-content: center; gap: calc(var(--u) * 2.4);
@@ -159,7 +159,7 @@ html[data-column="wide"] { --col: 60vw; --bw: 76%; }
 }
 .s0 .bubble { background: var(--gray); border-bottom-left-radius: calc(var(--u) * 0.8); }
 .s1 .bubble { background: var(--me-bg, var(--blue)); color: var(--me-ink, #fff); border-bottom-right-radius: calc(var(--u) * 0.8); }
-.bg-art .s0 .bubble, .bg-color .s0 .bubble { background: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
+.bg-art .s0 .bubble, .bg-color .s0 .bubble, .bg-cover .s0 .bubble { background: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
 /* lyrics_align: "left" puts every bubble on the left (tail at the bottom left); "center" centres
    the bubbles and their text, without a tail. "view" alternates sides, as in a chat. */
 html[data-lyrics-align="left"] .item.s1 { align-items: flex-start; transform-origin: left bottom; }
@@ -182,7 +182,7 @@ html[data-tail="curl"] .bubble:not(.dots)::before {
 }
 html[data-tail="curl"] .s1 .bubble { --tail: var(--me-tail, var(--blue)); }
 html[data-tail="curl"] .s0 .bubble { --tail: var(--gray); }
-html[data-tail="curl"] .bg-art .s0 .bubble, html[data-tail="curl"] .bg-color .s0 .bubble { --tail: #3a3a3e; }
+html[data-tail="curl"] .bg-art .s0 .bubble, html[data-tail="curl"] .bg-color .s0 .bubble, html[data-tail="curl"] .bg-cover .s0 .bubble { --tail: #3a3a3e; }
 html[data-tail="curl"] .s1 .bubble::before { right: calc(var(--u) * -1.6 * var(--k) * var(--ts)); }
 html[data-tail="curl"] .s0 .bubble::before, html[data-tail="curl"][data-lyrics-align="left"] .s1 .bubble::before {
   right: auto; left: calc(var(--u) * -1.6 * var(--k) * var(--ts)); transform: scaleX(-1);

@@ -113,7 +113,23 @@ test("view backgrounds: black, art or color for every view; Album defaults to co
   assert.deepEqual(sanitizePatch({ bubbles_background: "color" }).settings, { bubbles_background: "color" });
 });
 
-test("bubbles options: the four headers and three backgrounds only; saved like the others", async () => {
+test("view backgrounds: the sharp album art (cover) for every view but Album; labels", async () => {
+  const { BACKGROUND_VIEWS, OPTION_ROWS, backgroundsFor } = await import("../settings/renderer/model.mjs");
+  for (const view of BACKGROUND_VIEWS) {
+    const key = `${view}_background`;
+    const r = sanitizePatch({ [key]: "cover" });
+    if (view === "album") assert.deepEqual(r.rejected, [key]);
+    else assert.deepEqual(r.settings, { [key]: "cover" });
+    assert.deepEqual(OPTION_ROWS[key].options.map(([v]) => v).sort(), [...backgroundsFor(view)].sort());
+  }
+  assert.deepEqual(sanitizePatch({ bubbles_background: "cover" }).settings, { bubbles_background: "cover" });
+  const labels = Object.fromEntries(OPTION_ROWS.kinetic_background.options);
+  assert.deepEqual(labels, { black: "Black", cover: "Album art", art: "Blurred album art", color: "Album colours" });
+  assert.equal(Object.fromEntries(OPTION_ROWS.album_background.options).art, "Blurred album art");
+  assert.ok(!OPTION_ROWS.album_background.options.some(([v]) => v === "cover"));
+});
+
+test("bubbles options: the four headers and four backgrounds only; saved like the others", async () => {
   const { DEFAULTS } = await import("../settings/renderer/model.mjs");
   assert.equal(DEFAULTS.bubbles_header, "song");
   assert.equal(DEFAULTS.bubbles_background, "black");
