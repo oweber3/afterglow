@@ -406,6 +406,28 @@ def test_mock_control_logic_without_server():
     assert st.glow["glow_beat_sensitivity"] == 0.2 and st.offset_ms == 10_000
 
 
+def test_volume_control_is_echoed_and_the_bar_options_are_carried():
+    sys.path.insert(0, str(ROOT / "mock"))
+    import feed
+
+    st = feed.State(track=0, playing=True)
+    pb = st.playback_msg()
+    assert pb["controls"]["volume"] is True and pb["volume"] == 0.6
+    assert st.control("volume", level=0.42) and st.volume == 0.42
+    assert st.playback_msg()["volume"] == 0.42
+    assert st.control("volume", level=7) and st.volume == 1.0
+    assert st.control("volume", level=-1) and st.volume == 0.0
+    assert not st.control("volume") and not st.control("volume", level="loud") and not st.control("volume", level=True)
+    assert st.volume == 0.0
+    st.controls["volume"] = False
+    assert not st.control("volume", level=0.5)
+    msg = st.settings_msg()
+    assert (msg["controlbar_hide"], msg["controlbar_position"], msg["controlbar_size"]) == ("normal", "bottom", "normal")
+    assert st.set_settings({"controlbar_hide": "never", "controlbar_position": "side"}) == ["controlbar_position"]
+    assert st.settings_msg()["controlbar_hide"] == "never"
+    assert feed.State(track=None).playback_msg()["controls"]["volume"] is False
+
+
 def test_control_rejects_bad_input(mock):
     base = f"http://127.0.0.1:{mock}"
     for bad in ({"track": 9}, {"track": "x"}, {"playing": "yes"}, {"lyrics_status": "weird"},

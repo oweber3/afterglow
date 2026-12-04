@@ -54,7 +54,7 @@ class WindowManager {
   reconcile(wanted) {
     const keep = new Set();
     for (const w of wanted) {
-      const url = viewUrl(this.baseUrl, w.view);
+      const url = viewUrl(this.baseUrl, w.view, w.monitorId);
       if (!url) continue;
       keep.add(w.monitorId);
       const cur = this.wins.get(w.monitorId);

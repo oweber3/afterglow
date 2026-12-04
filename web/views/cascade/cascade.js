@@ -49,7 +49,7 @@ autoHideCursor();
 const ag = createClient();
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("cascade"); // web/shared/data/viewoptions.json
-mountQuickPanel(ag, { title: "Cascade", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
+mountQuickPanel(ag, { title: "Cascade", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#title-card"] }) });
 
 const params = new URLSearchParams(location.search);
 const STILL = params.has("still") && params.get("still") !== "0";

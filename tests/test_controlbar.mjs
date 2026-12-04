@@ -27,21 +27,21 @@ test("formatTime formats ms as m:ss and handles invalid values", () => {
 });
 
 test("visibleButtons follows controls flags and requires a track", () => {
-  assert.deepEqual(visibleButtons({ play_pause: true, next: true, previous: true, seek: true }, false), {
-    bar: false, previous: false, play_pause: false, next: false, seek: false,
-  });
-  assert.deepEqual(visibleButtons(null, true), {
-    bar: false, previous: false, play_pause: false, next: false, seek: false,
-  });
-  assert.deepEqual(visibleButtons(undefined, true), {
-    bar: false, previous: false, play_pause: false, next: false, seek: false,
-  });
+  const none = { bar: false, previous: false, play_pause: false, next: false, seek: false, shuffle: false, repeat: false, volume: false };
+  assert.deepEqual(visibleButtons({ play_pause: true, next: true, previous: true, seek: true }, false), none);
+  assert.deepEqual(visibleButtons(null, true), none);
+  assert.deepEqual(visibleButtons(undefined, true), none);
   assert.deepEqual(visibleButtons({ play_pause: true, next: false, previous: "yes", seek: false }, true), {
-    bar: true, previous: false, play_pause: true, next: false, seek: false,
+    ...none, bar: true, play_pause: true,
   });
   assert.deepEqual(visibleButtons({ play_pause: true, next: true, previous: true, seek: true }, true), {
-    bar: true, previous: true, play_pause: true, next: true, seek: true,
+    ...none, bar: true, previous: true, play_pause: true, next: true, seek: true,
   });
+  // shuffle, repeat and volume: only a real `true` (Apple Music for Windows reports some as false)
+  assert.deepEqual(visibleButtons({ shuffle: true, repeat: false, volume: true }, true), {
+    ...none, bar: true, shuffle: true, volume: true,
+  });
+  assert.deepEqual(visibleButtons({ shuffle: 1, repeat: "yes", volume: null }, true), { ...none, bar: true });
 });
 
 test("seekMsFromFraction clamps fraction and requires positive finite duration", () => {
@@ -541,4 +541,423 @@ test("glass look: blurred translucent container, white play disc with accent glo
   assert.match(play, /--ag-cb-accent/);
   assert.match(rule(".ag-cb-btn.ag-cb-extra"), /background:\s*rgba\(255, 255, 255/);
   assert.match(rule(".ag-cb-fill"), /background:\s*#fff(?:fff)?;/);
+});
+
+
+// ---- shuffle, repeat, view switcher, volume and the bar's options ----
+
+test("the view cycle is the backend's VIEWS order without off, with names from the shared list", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { VIEW_CYCLE, nextViewName, viewLabel } = await import("../web/shared/controlbar.js");
+  const py = await readFile(new URL("../afterglow/protocol.py", import.meta.url), "utf8");
+  const views = py.match(/^VIEWS = \(([^)]*)\)/m)[1].match(/"([a-z_]+)"/g).map((v) => v.slice(1, -1));
+  assert.deepEqual(VIEW_CYCLE, views.filter((v) => v !== "off"));
+  assert.equal(nextViewName("kinetic"), "bubbles");
+  assert.equal(nextViewName("glass"), "album_art");
+  assert.equal(nextViewName("album_art"), "kinetic", "wraps around, skipping off");
+  assert.equal(nextViewName("off"), "kinetic");
+  assert.equal(nextViewName("nope"), "kinetic");
+  assert.equal(nextViewName(null), "kinetic");
+  assert.equal(viewLabel("bubbles"), "Bubbles");
+  assert.equal(viewLabel("album_art"), "Album");
+  assert.equal(viewLabel("mystery"), "mystery");
+  for (const v of VIEW_CYCLE) assert.notEqual(viewLabel(v), v, `${v} has a display name`);
+});
+
+test("monitorIdFromSearch and monitorEntry", async () => {
+  const { monitorIdFromSearch, monitorEntry } = await import("../web/shared/controlbar.js");
+  assert.equal(monitorIdFromSearch("?monitor=AUS2489-401af5"), "AUS2489-401af5");
+  assert.equal(monitorIdFromSearch("?demo=1&monitor=a%20b"), "a b");
+  assert.equal(monitorIdFromSearch(""), null);
+  assert.equal(monitorIdFromSearch("?monitor="), null);
+  assert.equal(monitorIdFromSearch("?x=1"), null);
+  assert.equal(monitorIdFromSearch(undefined), null);
+  const monitors = { monitors: [{ id: "A", view: "neon" }, { id: "B", view: "glass" }] };
+  assert.equal(monitorEntry(monitors, "B").view, "glass");
+  assert.equal(monitorEntry(monitors, "C"), null);
+  assert.equal(monitorEntry(monitors, null), null);
+  assert.equal(monitorEntry(null, "A"), null);
+});
+
+test("shuffle, repeat and volume helpers", async () => {
+  const { shuffleMeta, repeatMeta, volumeIcon, stepVolume } = await import("../web/shared/controlbar.js");
+  assert.deepEqual(shuffleMeta(true), { on: true, label: "Shuffle on" });
+  for (const off of [false, null, undefined, "yes"]) assert.equal(shuffleMeta(off).on, false);
+  assert.deepEqual(repeatMeta("none"), { on: false, badge: "", label: "Repeat off" });
+  assert.deepEqual(repeatMeta("list"), { on: true, badge: "", label: "Repeat all" });
+  assert.deepEqual(repeatMeta("track"), { on: true, badge: "1", label: "Repeat one" });
+  assert.equal(repeatMeta(null).on, false);
+  assert.equal(volumeIcon(0), "volumeMute");
+  assert.equal(volumeIcon(0.2), "volumeLow");
+  assert.equal(volumeIcon(0.8), "volumeHigh");
+  assert.equal(volumeIcon(null), "volumeHigh");
+  assert.equal(stepVolume(0.5, 1), 0.55);
+  assert.equal(stepVolume(0.52, -1), 0.5);
+  assert.equal(stepVolume(1, 1), 1);
+  assert.equal(stepVolume(0, -1), 0);
+  assert.equal(stepVolume(null, 1), 0.55);
+});
+
+test("createVolumeSender sends about ten a second: the first at once, then the latest", async () => {
+  const { createVolumeSender } = await import("../web/shared/controlbar.js");
+  let t = 1000;
+  const sent = [];
+  const timers = [];
+  const sender = createVolumeSender((v) => sent.push(v), {
+    intervalMs: 100, now: () => t,
+    setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimer: (id) => { timers[id - 1] = null; },
+  });
+  sender.push(0.1);
+  assert.deepEqual(sent, [0.1]);
+  t += 20; sender.push(0.2);
+  t += 20; sender.push(0.3);
+  assert.deepEqual(sent, [0.1], "held back inside the interval");
+  assert.equal(timers.length, 1, "one timer, not one per move");
+  assert.equal(timers[0].ms, 80);
+  t += 80; timers[0].fn();
+  assert.deepEqual(sent, [0.1, 0.3], "the latest value goes out as the interval ends");
+  t += 500; sender.push(0.4);
+  assert.deepEqual(sent, [0.1, 0.3, 0.4]);
+  t += 10; sender.push(0.5);
+  sender.flush(0.6);
+  assert.deepEqual(sent, [0.1, 0.3, 0.4, 0.6], "flush sends the final value now and drops the held one");
+  assert.equal(timers.at(-1), null, "and cancels the timer");
+  t += 10; sender.push(0.7); sender.cancel();
+  assert.deepEqual(sent.length, 4);
+});
+
+test("isBarShown: hide modes", () => {
+  const base = { hovering: false, dragging: false, hasControls: true, hasTrack: true };
+  assert.equal(isBarShown({ ...base, idle: true, hide: "never" }), true);
+  assert.equal(isBarShown({ ...base, idle: true, hide: "never", hasTrack: false }), false);
+  assert.equal(isBarShown({ ...base, idle: true, hide: "normal" }), false);
+  assert.equal(isBarShown({ ...base, idle: false }), true, "no hide given: normal");
+  // fast and slow follow their own timer, not the cursor's
+  assert.equal(isBarShown({ ...base, idle: true, hide: "slow", awake: true }), true);
+  assert.equal(isBarShown({ ...base, idle: false, hide: "fast", awake: false }), false);
+  assert.equal(isBarShown({ ...base, idle: true, hide: "fast", awake: null }), false);
+  // a panel or pop-up open keeps it up
+  assert.equal(isBarShown({ ...base, idle: true, hide: "fast", awake: false, holding: true }), true);
+  assert.equal(isBarShown({ ...base, idle: true, hide: "fast", awake: false, hovering: true }), true);
+});
+
+function playingEnv(extraControls = {}, opts = {}) {
+  const s = setupEnv();
+  const timers = [];
+  s.timers = timers;
+  s.runTimers = () => { for (const t of timers.splice(0)) if (t.fn) t.fn(); };
+  s.settingsSent = [];
+  s.ag.setSettings = (patch) => { s.settingsSent.push(patch); return true; };
+  s.ag.monitors = { all_enabled: true, monitors: [{ id: "MON-A", view: "neon", enabled: true }, { id: "MON-B", view: "album_art", enabled: true }] };
+  const bar = mountControlBar(s.ag, {
+    document: s.doc, window: s.win, monitorId: "MON-A",
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
+    ...opts,
+  });
+  s.bar = bar;
+  s.root = s.doc.body.children[0];
+  s.ag.emit("track", { track: { id: "t1", duration_ms: 100000, color: "#44ccff" } });
+  s.ag.emit("playback", {
+    track_id: "t1", playing: true, shuffle: false, repeat: "none", volume: 0.3,
+    controls: { previous: true, play_pause: true, next: true, seek: true, shuffle: true, repeat: true, volume: true, ...extraControls },
+  });
+  return s;
+}
+
+test("shuffle and repeat buttons show the player's state and send their action", () => {
+  const s = playingEnv();
+  const shuffle = findByClass(s.root, "ag-cb-shuffle");
+  const repeat = findByClass(s.root, "ag-cb-repeat");
+  const badge = findByClass(repeat, "ag-cb-badge");
+  assert.equal(shuffle.hidden, false);
+  assert.equal(repeat.hidden, false);
+  assert.equal(shuffle.classList.contains("ag-cb-on"), false);
+  assert.equal(shuffle.getAttribute("aria-pressed"), "false");
+  assert.equal(repeat.title, "Repeat off");
+  assert.equal(badge.hidden, true);
+
+  s.ag.emit("playback", { ...s.ag.playback, shuffle: true, repeat: "list" });
+  assert.equal(shuffle.classList.contains("ag-cb-on"), true);
+  assert.equal(shuffle.getAttribute("aria-pressed"), "true");
+  assert.equal(repeat.classList.contains("ag-cb-on"), true);
+  assert.equal(repeat.title, "Repeat all");
+  assert.equal(badge.hidden, true);
+
+  s.ag.emit("playback", { ...s.ag.playback, repeat: "track" });
+  assert.equal(repeat.title, "Repeat one");
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, "1");
+
+  shuffle.parentNode.dispatchEvent({ type: "click", detail: 1, target: shuffle });
+  repeat.parentNode.dispatchEvent({ type: "click", detail: 0, target: repeat });
+  assert.deepEqual(s.ag.controlsSent.map((c) => c.action), ["shuffle", "repeat"]);
+  s.bar.destroy();
+});
+
+test("shuffle and repeat are hidden when the player reports them unsupported", () => {
+  const s = playingEnv({ shuffle: false, repeat: false });
+  assert.equal(findByClass(s.root, "ag-cb-shuffle").hidden, true);
+  assert.equal(findByClass(s.root, "ag-cb-repeat").hidden, true);
+  assert.equal(findByClass(s.root, "ag-cb-play").hidden, false);
+  // a click that gets through anyway sends nothing
+  findByClass(s.root, "ag-cb-shuffle").parentNode.dispatchEvent({ type: "click", detail: 1, target: findByClass(s.root, "ag-cb-shuffle") });
+  assert.deepEqual(s.ag.controlsSent, []);
+  // an older backend with no such fields at all
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: { play_pause: true } });
+  assert.equal(findByClass(s.root, "ag-cb-shuffle").hidden, true);
+  assert.equal(findByClass(s.root, "ag-cb-vol").parentNode.hidden, true);
+  s.bar.destroy();
+});
+
+test("the view button goes to the next view on its own monitor only", () => {
+  const s = playingEnv();
+  const btn = findByClass(s.root, "ag-cb-view");
+  assert.equal(btn.parentNode.hidden, false);
+  assert.equal(btn.title, "Next view: Cascade (right-click for all views)");
+  btn.dispatchEvent({ type: "click", detail: 1 });
+  assert.deepEqual(s.settingsSent, [{ monitors: { "MON-A": { view: "cascade" } } }]);
+  // the other monitor is on the last view: the cycle wraps to the first, off is skipped
+  s.bar.destroy();
+  const t = playingEnv({}, { monitorId: "MON-B" });
+  findByClass(t.root, "ag-cb-view").dispatchEvent({ type: "click", detail: 1 });
+  assert.deepEqual(t.settingsSent, [{ monitors: { "MON-B": { view: "kinetic" } } }]);
+  t.bar.destroy();
+});
+
+test("the view button is hidden when the window cannot tell its monitor", () => {
+  const none = playingEnv({}, { monitorId: null });
+  assert.equal(findByClass(none.root, "ag-cb-view").parentNode.hidden, true);
+  none.bar.destroy();
+  const unknown = playingEnv({}, { monitorId: "NOT-THERE" });
+  assert.equal(findByClass(unknown.root, "ag-cb-view").parentNode.hidden, true);
+  unknown.bar.destroy();
+  // the address says which monitor, as the desktop app does
+  const s = setupEnv();
+  s.win.location.search = "?monitor=MON-B";
+  s.ag.setSettings = () => true;
+  s.ag.monitors = { monitors: [{ id: "MON-B", view: "lens" }] };
+  const bar = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  assert.equal(findByClass(s.doc.body.children[0], "ag-cb-view").parentNode.hidden, false);
+  bar.destroy();
+});
+
+test("the view menu: right-click or long press lists every view, the current one ticked", () => {
+  const s = playingEnv();
+  const btn = findByClass(s.root, "ag-cb-view");
+  const menu = findByClass(s.root, "ag-cb-menu");
+  assert.equal(menu.hidden, true);
+  let prevented = 0;
+  btn.dispatchEvent({ type: "contextmenu", preventDefault() { prevented++; } });
+  assert.equal(prevented, 1);
+  assert.equal(menu.hidden, false);
+  assert.equal(btn.getAttribute("aria-expanded"), "true");
+  assert.equal(menu.dataset.afterglowEsc, "open", "Esc closes the menu, not full screen");
+  const items = menu.children;
+  assert.deepEqual(items.map((i) => i.dataset.view), ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "album_art"]);
+  assert.deepEqual(items.map((i) => i.getAttribute("aria-checked")), items.map((i) => String(i.dataset.view === "neon")));
+  assert.equal(items.find((i) => i.dataset.view === "neon").children[0].textContent, "✓");
+  assert.equal(items.find((i) => i.dataset.view === "aura").children[1].textContent, "Aura");
+  // Esc closes it
+  let stopped = 0;
+  s.win.dispatchEvent({ type: "keydown", key: "Escape", preventDefault() {}, stopPropagation() { stopped++; }, target: items[0] });
+  assert.equal(menu.hidden, true);
+  assert.equal(stopped, 1);
+  assert.equal(menu.dataset.afterglowEsc, undefined);
+  // open again and jump to a view
+  btn.dispatchEvent({ type: "contextmenu", preventDefault() {} });
+  menu.children.find((i) => i.dataset.view === "glass").dispatchEvent({ type: "click" });
+  assert.deepEqual(s.settingsSent, [{ monitors: { "MON-A": { view: "glass" } } }]);
+  assert.equal(menu.hidden, true);
+  // choosing the view already on screen changes nothing
+  btn.dispatchEvent({ type: "contextmenu", preventDefault() {} });
+  menu.children.find((i) => i.dataset.view === "neon").dispatchEvent({ type: "click" });
+  assert.equal(s.settingsSent.length, 1);
+  s.bar.destroy();
+});
+
+test("a long press on the view button opens the menu and does not also switch", () => {
+  const s = playingEnv();
+  const btn = findByClass(s.root, "ag-cb-view");
+  const menu = findByClass(s.root, "ag-cb-menu");
+  btn.dispatchEvent({ type: "pointerdown", button: 0 });
+  const press = s.timers.find((t) => t.fn && t.ms === 500);
+  assert.ok(press, "a 500 ms timer");
+  press.fn();
+  assert.equal(menu.hidden, false);
+  btn.dispatchEvent({ type: "pointerup" });
+  btn.dispatchEvent({ type: "click", detail: 1 });
+  assert.deepEqual(s.settingsSent, []);
+  // a short press is an ordinary click
+  s.win.dispatchEvent({ type: "keydown", key: "Escape", preventDefault() {}, stopPropagation() {}, target: menu });
+  btn.dispatchEvent({ type: "pointerdown", button: 0 });
+  btn.dispatchEvent({ type: "pointerup" });
+  assert.ok(!s.timers.some((t) => t.fn && t.ms === 500 && t !== press), "the press timer is cancelled");
+  btn.dispatchEvent({ type: "click", detail: 1 });
+  assert.equal(s.settingsSent.length, 1);
+  s.bar.destroy();
+});
+
+test("the volume speaker shows only when the player supports it, and follows playback.volume", () => {
+  const s = playingEnv();
+  const btn = findByClass(s.root, "ag-cb-vol");
+  const input = findByClass(s.root, "ag-cb-volrange");
+  assert.equal(btn.parentNode.hidden, false);
+  assert.equal(input.value, "30");
+  assert.equal(btn.title, "Volume 30%");
+  assert.match(btn.innerHTML, /M15\.5 9\.5a3\.5/, "low speaker");
+  s.ag.emit("playback", { ...s.ag.playback, volume: 0 });
+  assert.equal(input.value, "0");
+  assert.match(btn.innerHTML, /m16 9\.5 5 5/, "muted speaker");
+  s.ag.emit("playback", { ...s.ag.playback, volume: 0.9 });
+  assert.equal(input.value, "90");
+  // not supported, or an older backend: no speaker
+  s.ag.emit("playback", { ...s.ag.playback, controls: { ...s.ag.playback.controls, volume: false } });
+  assert.equal(btn.parentNode.hidden, true);
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: { play_pause: true, volume: true } });
+  assert.equal(btn.parentNode.hidden, false, "supported but unknown (no volume yet): still usable");
+  s.bar.destroy();
+});
+
+test("the volume slider sends throttled levels, the wheel steps it, and the echo does not fight a drag", () => {
+  const s = playingEnv();
+  const btn = findByClass(s.root, "ag-cb-vol");
+  const pop = findByClass(s.root, "ag-cb-volpop");
+  const input = findByClass(s.root, "ag-cb-volrange");
+  assert.equal(pop.hidden, true);
+  btn.dispatchEvent({ type: "click", detail: 1 });
+  assert.equal(pop.hidden, false);
+  assert.equal(btn.getAttribute("aria-expanded"), "true");
+  const volumes = () => s.ag.controlsSent.filter((c) => c.action === "volume").map((c) => c.positionMs);
+
+  input.dispatchEvent({ type: "pointerdown" });
+  input.value = "40"; input.dispatchEvent({ type: "input" });
+  input.value = "45"; input.dispatchEvent({ type: "input" });
+  input.value = "50"; input.dispatchEvent({ type: "input" });
+  assert.deepEqual(volumes(), [0.4], "the first goes out at once, the rest wait for the interval");
+  // while dragging, the player's old value does not move the slider
+  s.ag.emit("playback", { ...s.ag.playback, volume: 0.3 });
+  assert.equal(input.value, "50");
+  s.runTimers();
+  assert.deepEqual(volumes(), [0.4, 0.5]);
+  // release: the final value is sent
+  input.value = "55"; input.dispatchEvent({ type: "input" });
+  s.win.dispatchEvent({ type: "pointerup" });
+  assert.equal(volumes().at(-1), 0.55);
+  // soon after the release the echo is still ignored; later it is taken
+  s.ag.emit("playback", { ...s.ag.playback, volume: 0.3 });
+  assert.equal(input.value, "55");
+
+  // the wheel over the speaker: a step per notch, never past the ends
+  const before = volumes().length;
+  let prevented = 0;
+  const wheel = (deltaY) => btn.parentNode.dispatchEvent({ type: "wheel", deltaY, preventDefault() { prevented++; }, stopPropagation() {} });
+  wheel(-120);
+  assert.equal(input.value, "60");
+  wheel(120); wheel(120);
+  assert.equal(input.value, "50");
+  assert.equal(prevented, 3);
+  s.runTimers();
+  assert.ok(volumes().length > before);
+  assert.equal(volumes().at(-1), 0.5, "the latest level is what the player ends up with");
+  for (let i = 0; i < 30; i++) wheel(120);
+  assert.equal(input.value, "0");
+  s.bar.destroy();
+  assert.equal(s.win.totalListeners(), 0);
+});
+
+test("the volume slider closes on Escape and keeps the bar up while open", () => {
+  const s = playingEnv();
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), false);
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  const btn = findByClass(s.root, "ag-cb-vol");
+  const pop = findByClass(s.root, "ag-cb-volpop");
+  btn.dispatchEvent({ type: "click", detail: 1 });
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true, "an open pop-up holds the bar");
+  s.win.dispatchEvent({ type: "keydown", key: "Escape", preventDefault() {}, stopPropagation() {}, target: pop });
+  assert.equal(pop.hidden, true);
+  assert.equal(s.root.classList.contains("ag-cb-visible"), false);
+  s.bar.destroy();
+});
+
+test("bar options: position, size and how long it stays", () => {
+  const s = playingEnv();
+  const { root } = s;
+  assert.equal(root.classList.contains("ag-cb-top"), false);
+  assert.equal(root.classList.contains("ag-cb-compact"), false);
+  s.ag.emit("settings", { controlbar_position: "top", controlbar_size: "compact" });
+  assert.equal(root.classList.contains("ag-cb-top"), true);
+  assert.equal(root.classList.contains("ag-cb-compact"), true);
+  s.ag.emit("settings", { controlbar_position: "sideways", controlbar_size: "big" });
+  assert.equal(root.classList.contains("ag-cb-top"), false, "an unknown value is the default");
+  assert.equal(root.classList.contains("ag-cb-compact"), false);
+
+  // never: always up, even when the cursor is idle
+  s.ag.emit("settings", { controlbar_hide: "never" });
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(root.classList.contains("ag-cb-visible"), true);
+
+  // fast: its own 1.5 s timer; the cursor's idle does not hide it first
+  s.ag.emit("settings", { controlbar_hide: "fast" });
+  assert.ok(s.timers.some((t) => t.fn && t.ms === 1500));
+  assert.equal(root.classList.contains("ag-cb-visible"), true);
+  s.timers.find((t) => t.fn && t.ms === 1500).fn();
+  assert.equal(root.classList.contains("ag-cb-visible"), false);
+  // moving the mouse brings it back for another 1.5 s
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  assert.equal(root.classList.contains("ag-cb-visible"), true);
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(root.classList.contains("ag-cb-visible"), true, "fast ignores the cursor's idle");
+
+  // slow: 6 s
+  s.ag.emit("settings", { controlbar_hide: "slow" });
+  const slow = s.timers.filter((t) => t.fn && t.ms === 6000);
+  assert.equal(slow.length, 1, "the old timer was cancelled");
+  slow[0].fn();
+  assert.equal(root.classList.contains("ag-cb-visible"), false);
+
+  // back to normal: the cursor decides again
+  s.ag.emit("settings", { controlbar_hide: "normal" });
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  assert.equal(root.classList.contains("ag-cb-visible"), true);
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(root.classList.contains("ag-cb-visible"), false);
+  s.bar.destroy();
+  assert.equal(s.win.totalListeners(), 0);
+});
+
+test("barTopPx puts the top bar under the view's own top elements, never over the lyrics", async () => {
+  const { barTopPx } = await import("../web/shared/controlbar.js");
+  const bar = { left: 455, right: 1145 };
+  assert.equal(barTopPx(900, bar, []), 36, "4% down with nothing in the way");
+  assert.equal(barTopPx(900, bar, undefined), 36);
+  const header = { left: 640, right: 960, top: 60, bottom: 142 };
+  assert.equal(barTopPx(900, bar, [header], 8), 150, "just under a header the bar would cover");
+  assert.equal(barTopPx(900, bar, [{ ...header, left: 40, right: 300 }]), 36, "a card at the side is no obstacle");
+  assert.equal(barTopPx(900, bar, [{ left: 600, right: 900, top: 700, bottom: 800 }]), 36, "nor is something low on the screen");
+  assert.equal(barTopPx(900, bar, [{ left: 600, right: 900, top: 0, bottom: 0 }]), 36, "nor a hidden one");
+  assert.equal(barTopPx(900, bar, [header, { left: 600, right: 900, top: 100, bottom: 190 }], 8), 198, "the lowest one counts");
+  assert.equal(barTopPx(900, bar, [{ left: 600, right: 900, top: 100, bottom: 700 }]), 300, "at most a third of the way down");
+});
+
+test("every view with a top card tells the bar where it is", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const want = { aura: "#card", bubbles: "#head", cascade: "#title-card", constellation: ".cs-plate", kinetic: ".kc", lens: "#song", neon: ".nc", ribbon: ".rc" };
+  for (const [view, sel] of Object.entries(want)) {
+    const src = await readFile(new URL(`../web/views/${view}/${view}.js`, import.meta.url), "utf8");
+    assert.ok(src.includes(`avoidTop: ["${sel}"]`), `${view} passes ${sel}`);
+  }
+});
+
+test("compact drops the time text, top flips the pop-ups, and the defaults stay as before", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = (await readFile(new URL("../web/shared/controlbar.js", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+  assert.match(src, /\.ag-cb\.ag-cb-compact \.ag-cb-time \{ display: none; \}/);
+  assert.match(src, /\.ag-cb\.ag-cb-top \.ag-cb-pop \{ bottom: auto;/);
+  assert.match(src, /\.ag-cb\.ag-cb-top \{\n  bottom: auto;\n  top: var\(--ag-cb-top, 4vh\);/);
+  // the bar's own rule is unchanged: bottom 4vh, centred
+  assert.match(src, /\.ag-cb \{[^}]*left: 50%;\n  bottom: 4vh;/);
 });

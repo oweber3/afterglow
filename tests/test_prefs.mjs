@@ -109,3 +109,16 @@ test("mapMomentsOn: on unless exactly false, and only with the place card", asyn
   assert.equal(mapMomentsOn({ bubbles_map_moments: "no" }), true);
   assert.equal(mapMomentsOn({ bubbles_map_moments: true, bubbles_place_card: false }), false);
 });
+
+test("controlBarPrefs: the bar's options with their defaults", async () => {
+  const { controlBarPrefs, CONTROLBAR_HIDES, CONTROLBAR_POSITIONS, CONTROLBAR_SIZES, CONTROLBAR_HIDE_MS } = await import("../web/shared/prefs.js");
+  const def = { hide: "normal", position: "bottom", size: "normal" };
+  assert.deepEqual(controlBarPrefs(undefined), def);
+  assert.deepEqual(controlBarPrefs({}), def);
+  assert.deepEqual(controlBarPrefs({ controlbar_hide: "slow", controlbar_position: "top", controlbar_size: "compact" }), { hide: "slow", position: "top", size: "compact" });
+  assert.deepEqual(controlBarPrefs({ controlbar_hide: "Never", controlbar_position: 1, controlbar_size: null }), def);
+  assert.deepEqual(CONTROLBAR_HIDES, ["fast", "normal", "slow", "never"]);
+  assert.deepEqual(CONTROLBAR_POSITIONS, ["bottom", "top"]);
+  assert.deepEqual(CONTROLBAR_SIZES, ["normal", "compact"]);
+  assert.deepEqual(CONTROLBAR_HIDE_MS, { fast: 1500, slow: 6000 });
+});
