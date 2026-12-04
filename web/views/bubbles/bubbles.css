@@ -159,6 +159,7 @@ html[data-column="wide"] { --col: 60vw; --bw: 76%; }
 }
 .s0 .bubble { background: var(--gray); border-bottom-left-radius: calc(var(--u) * 0.8); }
 .s1 .bubble { background: var(--me-bg, var(--blue)); color: var(--me-ink, #fff); border-bottom-right-radius: calc(var(--u) * 0.8); }
+.duet-sent { --me-bg: var(--duet-bg); --me-tail: var(--duet-tail); --me-ink: var(--duet-ink); }
 .bg-art .s0 .bubble, .bg-color .s0 .bubble, .bg-cover .s0 .bubble { background: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
 /* lyrics_align: "left" puts every bubble on the left (tail at the bottom left); "center" centres
    the bubbles and their text, without a tail. "view" alternates sides, as in a chat. */
@@ -201,6 +202,27 @@ html[data-tail="curl"][data-lyrics-align="center"] .bubble::before { display: no
   will-change: transform, opacity;
 }
 .w { display: inline-block; opacity: 0; transform-origin: 50% 100%; }
+
+.duet-group > .bubble:not(.background-vocal) {
+  outline: 1px solid var(--ag-line-strong);
+  outline-offset: -1px;
+}
+
+/* Reserve the backing bubble's space before it is sung so its reveal leaves the
+   main bubble and the rest of the thread in place. */
+.bubble.background-vocal {
+  visibility: hidden;
+  opacity: 0.74;
+  font-size: calc(var(--u) * 2.7 * var(--k) * var(--ts));
+  padding: calc(var(--u) * 0.85 * var(--k) * var(--ts)) calc(var(--u) * 1.6 * var(--k) * var(--ts));
+}
+.bubble.background-vocal.on { visibility: visible; }
+html[data-tail="curl"] .bubble.background-vocal::before { content: none; }
+.background-vocal .w { opacity: 0.52; transition: opacity 90ms; }
+.background-vocal .w.past { opacity: 0.84; }
+.background-vocal .w.singing { opacity: 1; }
+.reduced .background-vocal .w { transition: none; }
+.backing-first > :not(.background-vocal) { visibility: hidden; }
 
 /* typing dots */
 .bubble.dots {
