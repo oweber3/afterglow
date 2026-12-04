@@ -204,12 +204,13 @@ const CSS = `
   .ag-qp select.ag-qp-select option::checkmark { content: "✓"; width: 1em; color: #fff; }
 }
 
-/* switch: the only place (with the slider fill) that uses the accent */
+/* switch: white when on, like the settings window (the song's colour stays in the lyrics) */
 .ag-qp input.ag-qp-switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; margin: 0; cursor: pointer;
   width: 2.5em; height: 1.5em; border-radius: 999px; background: rgba(120, 120, 128, 0.32); transition: background-color .2s ease; }
 .ag-qp input.ag-qp-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: calc(1.5em - 4px); height: calc(1.5em - 4px); border-radius: 50%;
   background: #fff; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25); transition: transform .2s cubic-bezier(.2,.8,.2,1); }
-.ag-qp input.ag-qp-switch:checked { background: var(--ag-qp-accent); }
+.ag-qp input.ag-qp-switch:checked { background: #fff; }
+.ag-qp input.ag-qp-switch:checked::after { background: #1c1c1e; box-shadow: none; }
 .ag-qp input.ag-qp-switch:checked::after { transform: translateX(1em); }
 .ag-qp input.ag-qp-switch:disabled { cursor: default; }
 .ag-qp input.ag-qp-switch:focus-visible, .ag-qp .ag-qp-link:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.85); outline-offset: 2px; }
@@ -218,7 +219,7 @@ const CSS = `
 .ag-qp .ag-qp-range { flex: none; display: flex; align-items: center; gap: .75em; }
 .ag-qp input[type="range"] { --fill: 33%; appearance: none; -webkit-appearance: none; width: 9em; height: 1.5em; margin: 0; background: transparent; cursor: pointer; }
 .ag-qp input[type="range"]::-webkit-slider-runnable-track { height: .25em; border-radius: 999px;
-  background: linear-gradient(to right, var(--ag-qp-accent) var(--fill), rgba(255, 255, 255, 0.2) var(--fill)); }
+  background: linear-gradient(to right, #fff var(--fill), rgba(255, 255, 255, 0.2) var(--fill)); }
 .ag-qp input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 1.25em; height: 1.25em; margin-top: -.5em; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); transition: transform .15s ease; }
 .ag-qp input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.08); }
