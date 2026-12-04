@@ -162,12 +162,11 @@ test("onOpen and onChange tell the player bar about the menu", () => {
   assert.deepEqual(calls, ["open", true, false]);
 });
 
-test("the Album screen uses it: one view button, in the toolbar, the shared one", () => {
+test("the Album screen uses it through the player bar: no view button of its own", () => {
   const html = readFileSync(new URL("../web/views/album/index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../web/views/album/album.js", import.meta.url), "utf8");
-  assert.equal(html.match(/id="tView"/g).length, 1);
-  assert.match(html, /<div id="toolbar"[^>]*>\s*<div class="ag-cb-wrap" id="tViewWrap" hidden><button type="button" class="tb" id="tView"/);
-  assert.match(js, /import \{ mountViewSwitch \} from "\.\.\/\.\.\/shared\/controlbar\.js"/);
-  assert.match(js, /mountViewSwitch\(ag, \$\("tView"\), \{ icon: true \}\)/);
+  assert.doesNotMatch(html, /id="tView"|id="toolbar"/);
+  assert.match(js, /import \{ mountControlBar[,}][^}]*\}? from "\.\.\/\.\.\/shared\/controlbar\.js"/);
+  assert.doesNotMatch(js, /mountViewSwitch/);
   assert.doesNotMatch(js, /cycleView/, "no second, desktop-only view button");
 });

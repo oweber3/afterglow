@@ -447,16 +447,19 @@ test("each view's options: one group per view, each with its own options and not
   assert.deepEqual(VIEW_GROUPS.map((g) => g.view).sort(), VIEW_CHOICES.map((c) => c.value).sort(), "every view in the picker");
   const keys = VIEW_GROUPS.flatMap((g) => g.rows.map((r) => r.key));
   assert.equal(new Set(keys).size, keys.length, "no option twice");
+  // a retired option (no view reads it) stays on the wire but has no row
+  const live = Object.keys(VIEW_OPTION_SPECS).filter((k) => !VIEW_OPTION_SPECS[k].retired);
+  assert.deepEqual(Object.keys(VIEW_OPTION_SPECS).filter((k) => VIEW_OPTION_SPECS[k].retired), ["album_progress", "album_controls"]);
   const want = [...BACKGROUND_VIEWS.map((v) => `${v}_background`), "bubbles_background", "bubbles_header",
     "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments", "motion_artwork", "motion_backgrounds",
-    ...Object.keys(VIEW_OPTION_SPECS)];
+    ...live];
   assert.deepEqual([...keys].sort(), want.sort());
   const of = (view) => VIEW_GROUPS.find((g) => g.view === view).rows.map((r) => r.key);
   assert.deepEqual(of("album_art").slice(0, 4), ["album_background", "motion_artwork", "motion_backgrounds", "album_layout"]);
   assert.deepEqual(of("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments"]);
   for (const g of VIEW_GROUPS) {
     const prefix = g.view === "album_art" ? "album" : g.view;
-    const own = Object.keys(VIEW_OPTION_SPECS).filter((k) => k.startsWith(`${prefix}_`));
+    const own = live.filter((k) => k.startsWith(`${prefix}_`));
     assert.deepEqual(g.rows.filter((r) => own.includes(r.key)).map((r) => r.key).sort(), own.sort(), `${g.label}: every look option`);
     for (const r of g.rows) if (own.includes(r.key)) assert.ok(r.group, `${r.key}: under a heading`);
   }
