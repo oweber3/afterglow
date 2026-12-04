@@ -23,6 +23,7 @@ mountQuickPanel(ag, { title: "Aura", groups: QUICK_SETTINGS, bar: mountControlBa
 
 const params = new URLSearchParams(location.search);
 const STILL = params.get("still") === "1";
+const LYRIC_VMIN = 9;  // the current line's size in vmin at text size 100% (aura.css --lyric-size)
 const T_STILL = 23; // drift seconds of the frozen picture under ?still=1
 const root = document.documentElement;
 const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
@@ -163,7 +164,7 @@ function drawStack(track, lines, pos, dt, red, still) {
     }
     r.slot = slot;
   }
-  const lineRow = 1.16 * 6.4 * vmin * ts;
+  const lineRow = 1.16 * LYRIC_VMIN * vmin * ts;
   const y = slotOffsets(heights, 3.2 * vmin * ts, lineRow);
   const tau = red ? 0 : 520;
   for (const [key, r] of rows) {

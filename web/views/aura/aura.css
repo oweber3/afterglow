@@ -2,7 +2,7 @@
 :root {
   --accent: var(--ag-white);    /* the album's colour (aura.js), for the glow around the sung word */
   --ts: 1;                      /* lyrics_text_scale */
-  --lyric-size: calc(6.4vmin * var(--ts));
+  --lyric-size: calc(9vmin * var(--ts));   /* keep LYRIC_VMIN in aura.js in step */
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
@@ -28,20 +28,21 @@ html, body {
 /* ---- the lyrics ---- */
 #stack { position: fixed; inset: 0; pointer-events: none; }
 .line {
-  position: absolute; left: 50%; top: 54%; width: min(86vw, 30em);
+  position: absolute; left: 50%; top: 54%; width: min(88vw, 16em);
   font-size: var(--lyric-size); font-weight: var(--lyrics-wb, 650); line-height: 1.16;
   letter-spacing: -0.012em; text-align: center; text-wrap: balance; overflow-wrap: anywhere;
   transform-origin: 50% 50%; will-change: transform, opacity; opacity: 0;
   text-shadow: 0 0.04em 0.5em var(--ag-black-35);
 }
 html.left .line { left: 7vw; text-align: left; transform-origin: 0 50%; }
-.w { opacity: 0.5; transition: opacity 0.45s ease, text-shadow 0.6s ease; }
-.line.cur .w.sung { opacity: 0.92; }
+.w { opacity: 0.34; transition: opacity 0.45s ease, text-shadow 0.6s ease; }
+.line.cur .w.sung { opacity: 1; }
 .line.cur .w.now {
   opacity: 1;
   text-shadow:
-    0 0 0.22em color-mix(in srgb, var(--accent) 75%, transparent),
-    0 0 0.8em color-mix(in srgb, var(--accent) 45%, transparent),
+    0 0 0.12em color-mix(in srgb, var(--accent) 40%, var(--ag-white)),
+    0 0 0.32em color-mix(in srgb, var(--accent) 90%, transparent),
+    0 0 1em color-mix(in srgb, var(--accent) 55%, transparent),
     0 0.04em 0.5em var(--ag-black-35);
 }
 .line:not(.cur) .w { opacity: 1; }        /* the neighbours fade as a whole (their opacity) */
