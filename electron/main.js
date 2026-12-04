@@ -16,7 +16,7 @@ const { physicalRect } = require('./lib/match');
 const { resolvePort, editConfigFile, configPathFor, ensureConfigDir, claimPort } = require('./lib/config');
 const { VIEWS, viewLabel } = require('./lib/views');
 const { createTrayIcon, createMenuBarIcon, createAppIcon, ringPixels } = require('./lib/trayicon');
-const { CHANNELS, senderAllowed } = require('./lib/settingsbridge');
+const { CHANNELS, senderAllowed, controlMessage } = require('./lib/settingsbridge');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
 const { screensForHome } = require('./lib/homebridge');
@@ -178,6 +178,7 @@ async function start() {
       if (action === 'finishSetup') return actions.finishSetup(arg);
       if (action === 'runSetup') return actions.runSetup();
       if (action === 'update') return actions.update();
+      if (action === 'control') return actions.control(arg);
       return undefined;
     },
     onClose: onHomeClose,
@@ -538,6 +539,11 @@ const actions = {
   // Restart now (Windows, downloaded), Download update (Windows, setting off),
   // Open download page (Mac).
   update: () => updater && !shuttingDown && updater.act(),
+  control: (arg) => {
+    const msg = controlMessage(arg);
+    if (msg && feed) return feed.send(msg);
+    return false;
+  },
   checkForUpdates: () => checkForUpdatesFromMenu(),
   // "Report a problem…" / "Suggest an idea…": the GitHub issue form in the browser.
   feedback: (kind) => shell.openExternal(feedback.issueUrl(kind, { version: app.getVersion(), platform: process.platform })),

@@ -85,13 +85,26 @@
   <section class="hero" aria-live="polite" aria-label="Now playing">
     <div class="art cover" id="art"><img id="art-img" alt="" hidden><img class="ring" data-logo alt=""></div>
     <div class="hero-text">
-      <div class="state" id="state"><span class="dot" id="state-dot"></span><span id="state-title">Starting…</span></div>
       <h1 class="title" id="hero-title">Starting…</h1>
       <p class="byline" id="hero-byline"></p>
-      <div class="progress" id="progress" hidden>
-        <span id="pos">0:00</span>
-        <div class="bar"><i id="bar-fill"></i></div>
-        <span id="dur">0:00</span>
+      <div class="progress" id="progress" hidden aria-live="off">
+        <span class="time elapsed" id="pos">0:00</span>
+        <div class="hit" id="progress-hit" role="progressbar" aria-label="Playback progress" aria-valuemin="0">
+          <div class="bar" id="progress-bar"><i id="bar-fill"></i></div>
+          <div class="thumb" id="progress-thumb" aria-hidden="true"></div>
+        </div>
+        <span class="time total" id="dur">0:00</span>
+      </div>
+      <div class="controls" id="controls" role="group" aria-label="Playback controls" hidden>
+        <button type="button" class="ctrl-btn" id="ctrl-prev" data-control="previous" title="Previous" aria-label="Previous" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6.4v11.2c0 .7-.8 1.1-1.4.7l-8-5.6c-.5-.4-.5-1.1 0-1.5l8-5.6c.6-.4 1.4 0 1.4.7Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><rect x="4.6" y="5.5" width="2.4" height="13" rx="1.2" fill="currentColor"/></svg>
+        </button>
+        <button type="button" class="ctrl-btn ctrl-play" id="ctrl-play" data-control="play_pause" title="Play" aria-label="Play" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8c0 .8.9 1.3 1.6.9l10-6.4c.6-.4.6-1.3 0-1.7l-10-6.4C8.9 4.3 8 4.8 8 5.6Z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="ctrl-btn" id="ctrl-next" data-control="next" title="Next" aria-label="Next" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6.4v11.2c0 .7.8 1.1 1.4.7l8-5.6c.5-.4.5-1.1 0-1.5l-8-5.6C6.8 5.3 6 5.7 6 6.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><rect x="17" y="5.5" width="2.4" height="13" rx="1.2" fill="currentColor"/></svg>
+        </button>
       </div>
       <p class="detail" id="state-detail"></p>
     </div>

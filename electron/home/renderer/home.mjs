@@ -5,6 +5,7 @@
 import {
   connectionView, screensHint, primaryLabel, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
   uiAccent, livePosition, formatTime, tileSize,
+  visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek, keyboardSeekMs,
   SETUP_STEPS, setupStep, setupMusicCopy, setupScreensLead, setupTips,
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
@@ -18,6 +19,19 @@ const state = { app: {}, status: null, track: null, playback: null, connected: f
 let step = 1; // first-time setup: the step showing
 let setupShown = false;
 let introApplied = false;
+let trackId = null;
+let lastPlaying = null;
+const drag = { active: false, pointerId: -1, frac: 0, trackId: null };
+let pendingSeek = null;
+
+function syncTrackChange() {
+  const nextId = state.track ? state.track.id : null;
+  if (nextId !== trackId) {
+    trackId = nextId;
+    cancelDrag();
+    pendingSeek = null;
+  }
+}
 
 bridge.onMessage((msg) => {
   if (!msg || typeof msg !== "object") return;
@@ -28,6 +42,7 @@ bridge.onMessage((msg) => {
       state.track = msg.track || null;
       state.playback = msg.playback || null;
       state.connected = Boolean(msg.connected);
+      syncTrackChange();
       break;
     case "app": {
       const { type, ...rest } = msg;
@@ -35,11 +50,24 @@ bridge.onMessage((msg) => {
       break;
     }
     case "status": state.status = msg; break;
-    case "track": state.track = msg.track || null; break;
-    case "playback": state.playback = msg; renderProgress(); return;
+    case "track":
+      state.track = msg.track || null;
+      syncTrackChange();
+      break;
+    case "playback":
+      state.playback = msg;
+      if (msg && msg.reason === "seek") pendingSeek = null;
+      renderControls();
+      renderProgress();
+      return;
     case "connection":
       state.connected = Boolean(msg.connected);
-      if (!state.connected) state.status = null;
+      if (!state.connected) {
+        state.status = null;
+        state.playback = null;
+        cancelDrag();
+        pendingSeek = null;
+      }
       break;
     default: return;
   }
@@ -66,16 +94,14 @@ function render() {
   document.documentElement.style.setProperty("--accent", accent);
   document.documentElement.style.setProperty("--on-accent", onAccent);
 
-  // now playing: the song big, its state small above it; with no song, the state big
-  $("state").hidden = !showTrack;
-  $("state-dot").className = `dot ${v.tone}`;
-  $("state-title").textContent = v.title;
+  // now playing: the song big; with no song, the state big
   const heroTitle = $("hero-title");
   heroTitle.textContent = showTrack ? title : v.title;
   heroTitle.classList.toggle("quiet", !showTrack);
   renderByline(showTrack ? artist : "", showTrack && track && track.album && title === track.title ? track.album : "");
   $("state-detail").textContent = v.detail;
   showArt($("art-img"), art);
+  renderControls();
   renderProgress();
   const dev = app.channel === "dev";
   $("mock-note").hidden = !(app.mock || dev);
@@ -125,20 +151,99 @@ function renderByline(artist, album) {
   }
 }
 
-// The progress bar: the live position (README "Live position"), ticking while playing.
+const CTRL_ICONS = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8c0 .8.9 1.3 1.6.9l10-6.4c.6-.4.6-1.3 0-1.7l-10-6.4C8.9 4.3 8 4.8 8 5.6Z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="3.8" height="14" rx="1.3" fill="currentColor"/><rect x="13.7" y="5" width="3.8" height="14" rx="1.3" fill="currentColor"/></svg>',
+};
+
+function currentConnectionView() {
+  return connectionView({
+    backend: state.app.backend || "starting",
+    connected: state.connected,
+    status: state.status,
+    platform: state.app.platform,
+  });
+}
+
+function controlsFlagsNow() {
+  const v = currentConnectionView();
+  return visibleControls(state.playback && state.playback.controls, Boolean(v.showTrack && state.track));
+}
+
+function canSeekNow() {
+  const f = controlsFlagsNow();
+  const t = state.track;
+  return f.seek && Boolean(t && Number.isFinite(t.duration_ms) && t.duration_ms > 0);
+}
+
+function cancelDrag() {
+  if (!drag.active) return;
+  drag.active = false;
+  drag.pointerId = -1;
+  drag.trackId = null;
+  $("progress").classList.remove("dragging");
+}
+
+function sendControl(command, ms) {
+  if (command === "seek") bridge.action("control", { command: "seek", ms });
+  else bridge.action("control", { command });
+}
+
+function renderControls() {
+  const f = controlsFlagsNow();
+  $("ctrl-prev").hidden = !f.previous;
+  $("ctrl-play").hidden = !f.play_pause;
+  $("ctrl-next").hidden = !f.next;
+  $("controls").hidden = !f.previous && !f.play_pause && !f.next;
+
+  const playing = Boolean(state.playback && state.playback.playing);
+  if (playing !== lastPlaying) {
+    lastPlaying = playing;
+    const meta = playPauseMeta(playing);
+    const playBtn = $("ctrl-play");
+    playBtn.innerHTML = CTRL_ICONS[meta.icon];
+    playBtn.title = meta.label;
+    playBtn.setAttribute("aria-label", meta.label);
+  }
+
+  const seekable = canSeekNow();
+  $("progress").classList.toggle("seekable", seekable);
+  const hitEl = $("progress-hit");
+  hitEl.setAttribute("role", seekable ? "slider" : "progressbar");
+  if (seekable) hitEl.setAttribute("tabindex", "0");
+  else {
+    hitEl.removeAttribute("tabindex");
+    if (document.activeElement === hitEl) hitEl.blur();
+  }
+  if (!seekable && drag.active) cancelDrag();
+}
+
+// The progress bar: the live position (README "Live position"), ticking while playing,
+// with drag and pending-seek support when `controls.seek` is true.
 let ticker = null;
-function renderProgress() {
+function renderProgress(now = Date.now()) {
   const { track, playback } = state;
-  const v = connectionView({ backend: state.app.backend || "starting", connected: state.connected, status: state.status, platform: state.app.platform });
+  const v = currentConnectionView();
   const dur = track && Number.isFinite(track.duration_ms) && track.duration_ms > 0 ? track.duration_ms : null;
-  const pos = v.showTrack && dur ? livePosition(playback, track) : null;
-  $("progress").hidden = pos === null;
-  if (pos !== null) {
+  const liveMs = v.showTrack && dur ? livePosition(playback, track, now) : null;
+  const show = liveMs !== null;
+  $("progress").hidden = !show;
+  if (show) {
+    if (pendingSeek && !drag.active && shouldClearPendingSeek(pendingSeek, liveMs, now)) {
+      pendingSeek = null;
+    }
+    const pos = barPositionMs(liveMs, dur, drag.active ? drag.frac : null, pendingSeek, now);
+    const f = drag.active ? Math.max(0, Math.min(1, drag.frac)) : progressFraction(pos, dur);
     $("pos").textContent = formatTime(pos);
     $("dur").textContent = formatTime(dur);
-    $("bar-fill").style.width = `${Math.min(100, (pos / dur) * 100).toFixed(2)}%`;
+    $("bar-fill").style.transform = `scaleX(${f.toFixed(4)})`;
+    $("progress-thumb").style.left = `${(f * 100).toFixed(3)}%`;
+    const hitEl = $("progress-hit");
+    hitEl.setAttribute("aria-valuemax", String(Math.round(dur / 1000)));
+    hitEl.setAttribute("aria-valuenow", String(Math.round(pos / 1000)));
+    hitEl.setAttribute("aria-valuetext", `${formatTime(pos)} of ${formatTime(dur)}`);
   }
-  const tick = pos !== null && playback && playback.playing;
+  const tick = show && ((playback && playback.playing) || Boolean(pendingSeek));
   if (tick && !ticker) ticker = setInterval(renderProgress, 500);
   else if (!tick && ticker) { clearInterval(ticker); ticker = null; }
 }
@@ -305,6 +410,78 @@ function renderKeys(rows, platform) {
     table.append(tr);
   }
 }
+
+function fracFromEvent(e) {
+  const r = $("progress-bar").getBoundingClientRect();
+  if (!r.width) return 0;
+  const x = (e.clientX - r.left) / r.width;
+  return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+function startPendingSeek(ms, now = Date.now()) {
+  pendingSeek = { ms, at: now, playing: Boolean(state.playback && state.playback.playing) };
+}
+
+$("controls").addEventListener("click", (e) => {
+  const btn = e.target?.closest?.("button[data-control]");
+  if (!btn || btn.hidden) return;
+  const cmd = btn.dataset.control;
+  if (controlsFlagsNow()[cmd]) sendControl(cmd);
+  if (e.detail > 0) btn.blur();
+});
+
+const hitEl = $("progress-hit");
+hitEl.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || !canSeekNow()) return;
+  drag.active = true;
+  drag.pointerId = e.pointerId;
+  drag.trackId = state.track ? state.track.id : null;
+  drag.frac = fracFromEvent(e);
+  $("progress").classList.add("dragging");
+  try { hitEl.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+  e.preventDefault();
+  renderProgress(Date.now());
+});
+hitEl.addEventListener("pointermove", (e) => {
+  if (!drag.active || e.pointerId !== drag.pointerId) return;
+  drag.frac = fracFromEvent(e);
+  renderProgress(Date.now());
+});
+function finishDrag(e, commit) {
+  if (!drag.active) return;
+  if (e && e.pointerId !== undefined && e.pointerId !== drag.pointerId) return;
+  if (commit && e) drag.frac = fracFromEvent(e);
+  const startTrackId = drag.trackId;
+  const frac = drag.frac;
+  cancelDrag();
+  const t = state.track;
+  if (commit && t && t.id === startTrackId && canSeekNow()) {
+    const ms = seekMsFromFraction(frac, t.duration_ms);
+    if (ms !== null) {
+      sendControl("seek", ms);
+      startPendingSeek(ms, Date.now());
+    }
+  }
+  renderProgress(Date.now());
+}
+hitEl.addEventListener("pointerup", (e) => finishDrag(e, true));
+hitEl.addEventListener("pointercancel", (e) => finishDrag(e, false));
+hitEl.addEventListener("lostpointercapture", () => { if (drag.active) finishDrag(null, false); });
+hitEl.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (!canSeekNow()) return;
+  const t = state.track;
+  const now = Date.now();
+  const liveMs = livePosition(state.playback, t, now);
+  const curMs = barPositionMs(liveMs, t.duration_ms, null, pendingSeek, now);
+  const ms = keyboardSeekMs(curMs, t.duration_ms, e.key);
+  if (ms === null) return;
+  e.preventDefault();
+  sendControl("seek", ms);
+  startPendingSeek(ms, now);
+  renderProgress(now);
+});
 
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
