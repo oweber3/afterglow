@@ -36,6 +36,7 @@ import logging
 import math
 import os
 import re
+import statistics
 import tempfile
 import time
 import unicodedata
@@ -83,9 +84,20 @@ DEFAULT_LAST_LINE_MS = 5000
 # line were 4.4 s and longer; elsewhere almost all were under 4 s.
 GAP_MIN_SILENCE_MS = 4000
 GAP_HOLD_MS = 1000
-# 2: word sync and source. 3: the AMLL provider joined the chain. Entries written by
-# older versions are looked up again once (and kept if that lookup fails).
-CACHE_VERSION = 3
+# Completeness comparison across matching synced LRCLIB candidates of the same
+# duration. A candidate is an outlier if it misses a large chunk of the song
+# (>15 s later first sung line, >15 s earlier last sung line, or >15 s larger
+# longest gap than the median of the other matches). A lone leading or trailing
+# line separated by at least EDGE_CREDIT_GAP_MS (e.g. a "0:00 Artist - Title"
+# credit) is ignored when computing start, end, and interior gaps.
+LATE_START_OUTLIER_MS = 15_000
+EARLY_END_OUTLIER_MS = 15_000
+GAP_OUTLIER_MS = 15_000
+EDGE_CREDIT_GAP_MS = 15_000
+# 2: word sync and source. 3: the AMLL provider joined the chain. 4: completeness
+# filtering on LRCLIB candidates. Entries written by older versions are looked up
+# again once (and kept if that lookup fails).
+CACHE_VERSION = 4
 
 
 # --------------------------------------------------------------------------
@@ -680,44 +692,167 @@ def _record_to_result(record: Any, duration_ms: int | None) -> tuple[LyricsResul
     return None, 0
 
 
+@dataclass(frozen=True)
+class SyncCompleteness:
+    """Completeness summary for a synced lyrics result (times in ms)."""
+    line_count: int
+    first_start_ms: int
+    last_start_ms: int
+    max_gap_ms: int
+
+
+# A line that is only a placeholder ("♪", "...", "(Instrumental)", "[Guitar solo]")
+# is not lyrics: it must not make a record look more complete than one that
+# leaves the instrumental part empty.
+_BRACKET_TAG_RE = re.compile(r"^\s*[\(\[][^\)\]]*[\)\]]\s*$")
+
+
+def _is_sung_text(text: str) -> bool:
+    """True when ``text`` holds actual lyrics: some letter or digit, and not
+    just a bracketed tag such as "(Instrumental)" or "[Bridge]"."""
+    return bool(re.search(r"[^\W_]", text)) and not _BRACKET_TAG_RE.match(text)
+
+
+def measure_completeness(lines: Iterable[dict[str, Any]]) -> SyncCompleteness:
+    """Measure completeness of synced ``lines`` from their sung line starts (pure).
+
+    Counts non-empty (sung) lines, the first and last sung line starts (after
+    ignoring a single leading or lone trailing line separated by
+    ``EDGE_CREDIT_GAP_MS`` or more, such as a ``0:00 Artist - Title`` credit),
+    and the longest gap between consecutive sung line starts.
+    """
+    starts: list[int] = []
+    for line in lines:
+        if not isinstance(line, dict):
+            continue
+        start = _ms(line.get("start_ms"))
+        text = line.get("text")
+        if start is not None and isinstance(text, str) and _is_sung_text(text):
+            starts.append(start)
+    starts.sort()
+    if not starts:
+        return SyncCompleteness(line_count=0, first_start_ms=0, last_start_ms=0, max_gap_ms=0)
+
+    core = starts
+    if len(core) >= 2 and core[1] - core[0] >= EDGE_CREDIT_GAP_MS:
+        core = core[1:]
+    if len(core) >= 2 and core[-1] - core[-2] >= EDGE_CREDIT_GAP_MS:
+        core = core[:-1]
+
+    max_gap_ms = max((b - a for a, b in zip(core, core[1:])), default=0)
+    return SyncCompleteness(
+        line_count=len(starts),
+        first_start_ms=core[0],
+        last_start_ms=core[-1],
+        max_gap_ms=max_gap_ms,
+    )
+
+
 def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult | None, int]:
-    """Best record as ``(result, kind)``: among those scoring at least
-    MATCH_THRESHOLD, the best kind, then the highest score; ties go to the
-    earlier record. A record's lyrics are only parsed when it could still win."""
-    ranked: list[tuple[tuple[int, float], int, dict[str, Any]]] = []
-    for i, rec in enumerate(records):
+    """Best record as ``(result, kind)`` among those scoring >= MATCH_THRESHOLD.
+
+    Ranks by ``(kind, score, -order)``, except that synced candidates that are
+    clear completeness outliers (much later first line, much earlier last line,
+    or much larger gap than the other same-duration matching synced candidates)
+    are passed over when a more complete synced candidate exists.
+    """
+    candidates: list[tuple[int, float, int, dict[str, Any], LyricsResult]] = []
+    for i, rec in enumerate(_dedupe_records(records)):
         if not isinstance(rec, dict):
             continue
-        kind = _optimistic_kind(rec)
-        if not kind:
+        if not _optimistic_kind(rec):
             continue
         score = score_candidate(wanted, _record_candidate(rec))
         if score < MATCH_THRESHOLD:
             continue
-        ranked.append(((kind, score), i, rec))
-    ranked.sort(key=lambda r: (r[0], -r[1]), reverse=True)
-
-    best: LyricsResult | None = None
-    best_key: tuple[int, float] | None = None
-    for key, _, rec in ranked:
-        if best_key is not None and key <= best_key:
-            break  # nothing further down can beat what we have
         result, kind = _record_to_result(rec, wanted.duration_ms)
         if result is None:
             continue
-        real = (kind, key[1])
-        if best_key is None or real > best_key:
-            result.score = key[1]
-            best, best_key = result, real
-    return best, best_key[0] if best_key else 0
+        result.score = score
+        candidates.append((kind, score, i, rec, result))
+
+    if not candidates:
+        return None, 0
+
+    synced = [c for c in candidates if c[4].status == STATUS_SYNCED]
+    if len(synced) <= 1:
+        best = max(candidates, key=lambda c: (c[0], c[1], -c[2]))
+        return best[4], best[0]
+
+    # When wanted.duration_ms is unknown, only run completeness filtering if
+    # every synced candidate agrees with the top-scoring candidate's duration
+    # within DURATION_TOLERANCE_MS; otherwise skip it so a longer edition
+    # (e.g. Extended Mix) cannot make the studio cut look short.
+    if wanted.duration_ms:
+        pool = synced
+    else:
+        top = max(synced, key=lambda c: (c[1], c[0], -c[2]))
+        top_dur = _record_duration_ms(top[3])
+        if top_dur is not None and all(
+            (dur := _record_duration_ms(c[3])) is not None
+            and abs(dur - top_dur) <= DURATION_TOLERANCE_MS
+            for c in synced
+        ):
+            pool = synced
+        else:
+            pool = []
+
+    outlier_orders: set[int] = set()
+    if len(pool) >= 2:
+        measured = [(*c, measure_completeness(c[4].lines)) for c in pool]
+        for idx, item in enumerate(measured):
+            comp = item[5]
+            others = [m[5] for j, m in enumerate(measured) if j != idx]
+            gap_outlier = (
+                comp.max_gap_ms - statistics.median(o.max_gap_ms for o in others)
+            ) > GAP_OUTLIER_MS
+            late_outlier = (
+                comp.first_start_ms - statistics.median(o.first_start_ms for o in others)
+            ) > LATE_START_OUTLIER_MS
+            early_end_outlier = (
+                statistics.median(o.last_start_ms for o in others) - comp.last_start_ms
+            ) > EARLY_END_OUTLIER_MS
+            if gap_outlier or late_outlier or early_end_outlier:
+                outlier_orders.add(item[2])
+
+    if len(outlier_orders) < len(pool):
+        candidates = [c for c in candidates if c[2] not in outlier_orders]
+    best = max(candidates, key=lambda c: (c[0], c[1], -c[2]))
+    return best[4], best[0]
+
+
+def _dedupe_records(records: Iterable[Any]) -> list[dict[str, Any]]:
+    """Keep the first occurrence of identical LRCLIB records so /api/get and
+    /api/search overlapping on the same entry don't skew consensus medians."""
+    seen: set[tuple[Any, ...]] = set()
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        key = (
+            rec.get("id"),
+            rec.get("trackName") or rec.get("name"),
+            rec.get("artistName"),
+            rec.get("duration"),
+            rec.get("hasWordSync"),
+            rec.get("lyricsfile"),
+            rec.get("syncedLyrics"),
+            rec.get("plainLyrics"),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(rec)
+    return out
 
 
 class LrclibProvider:
     """LRCLIB (lrclib.net): /api/get, then /api/search, for the title as given
     and, if that finds nothing, with noise like "(feat. X)" removed.
 
-    If /api/get finds the song without a word-synced lyricsfile, /api/search
-    is checked for a matching record with better timing before settling.
+    If /api/get finds the song (other than instrumental), /api/search is checked
+    once for a matching record with better or more complete timing before
+    settling.
     """
     name = SOURCE_LRCLIB
 
@@ -751,8 +886,8 @@ class LrclibProvider:
         if query.duration_ms:
             params["duration"] = round(query.duration_ms / 1000)
         record = await _get_json(client, f"{self.base_url}/get", params)
-        found, kind = _pick_best([record], query)
-        if found and (kind == _KIND_WORD_FILE or found.status == STATUS_INSTRUMENTAL):
+        found, found_kind = _pick_best([record], query)
+        if found and found.status == STATUS_INSTRUMENTAL:
             return found
 
         searches: list[dict[str, Any]] = [{"track_name": title, "artist_name": query.artist}]
@@ -764,8 +899,10 @@ class LrclibProvider:
             except LookupFailed:
                 if not found:
                     raise
-                log.warning("lyrics word-sync search failed; using /api/get's result")
-                found.complete = False
+                log.warning("lyrics search failed; using /api/get's result")
+                # A word-synced answer was final before the completeness check
+                # existed: keep caching it. Anything else is retried later.
+                found.complete = found_kind == _KIND_WORD_FILE
                 return found
             pool = ([record] if found else []) + (hits if isinstance(hits, list) else [])
             best, _ = _pick_best(pool, query)
