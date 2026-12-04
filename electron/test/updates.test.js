@@ -300,6 +300,18 @@ test('versions: newer, older, pre-releases, junk', () => {
   assert.equal(isNewer('1.2.3-beta.1', '1.2.3'), false);
   assert.equal(isNewer('nope', '1.0.0'), false);
   assert.equal(isNewer('1.0.0', ''), false);
+  // Afterglow Dev's builds (semver pre-release order).
+  assert.equal(isNewer('0.2.1-dev.10', '0.2.1-dev.9'), true, 'run numbers as numbers');
+  assert.equal(isNewer('0.2.1-dev.9', '0.2.1-dev.10'), false);
+  assert.equal(isNewer('0.2.1-dev.100', '0.2.1-dev.99'), true);
+  assert.equal(isNewer('0.2.1-dev.7', '0.2.1-dev.7'), false);
+  assert.equal(isNewer('0.3.1-dev.8', '0.2.1-dev.70'), true, 'a build after the next release');
+  assert.equal(isNewer('1.0.0-beta', '1.0.0-1'), true, 'words after numbers');
+  assert.equal(isNewer('1.0.0-dev.1.1', '1.0.0-dev.1'), true, 'more parts');
+  assert.equal(isNewer('1.0.0-dev.1', '1.0.0-dev.1.1'), false);
+  assert.equal(updates.channelOfVersion('0.2.1-dev.5'), 'dev');
+  assert.equal(updates.channelOfVersion('0.2.1'), 'stable');
+  assert.equal(updates.channelOfVersion('0.2.1-beta.1'), 'stable');
 });
 
 test('GitHub latest release: tag and page; drafts, pre-releases and odd links are ignored', () => {
@@ -835,14 +847,14 @@ function findSh() {
   return { sh, p: (x) => x.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replace(/\\/g, '/') };
 }
 
-function swapRun({ codesign = 0, open = 0, relaunch = true, requirement = null, strandedOld = false } = {}) {
+function swapRun({ codesign = 0, open = 0, relaunch = true, requirement = null, strandedOld = false, appName = 'Afterglow.app', version = '1.4.0' } = {}) {
   const found = findSh();
   const { execFileSync } = require('node:child_process');
   const root = tmp('swap');
   const apps = path.join(root, 'Apps Folder');
   const work = path.join(root, "work 'dir'");
-  const app = path.join(apps, 'Afterglow.app');
-  const newApp = path.join(work, '1.4.0', 'app', 'Afterglow.app');
+  const app = path.join(apps, appName);
+  const newApp = path.join(work, version, 'app', appName);
   for (const [dir, label] of [[app, 'old'], [newApp, 'new']]) {
     fs.mkdirSync(path.join(dir, 'Contents', 'MacOS'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'Contents', 'which'), label);
@@ -856,15 +868,15 @@ function swapRun({ codesign = 0, open = 0, relaunch = true, requirement = null, 
   const script = path.join(work, 'install.sh');
   // A process that has already exited: the script does not wait.
   const gone = require('node:child_process').spawnSync(process.execPath, ['-e', '']).pid;
-  if (strandedOld) fs.renameSync(app, path.join(apps, '.Afterglow.app.old'));
-  fs.writeFileSync(script, macSwapScript({ pid: gone, app: found.p(app), newApp: found.p(newApp), workDir: found.p(work), version: '1.4.0', relaunch, requirement, tools }));
+  if (strandedOld) fs.renameSync(app, path.join(apps, `.${appName}.old`));
+  fs.writeFileSync(script, macSwapScript({ pid: gone, app: found.p(app), newApp: found.p(newApp), workDir: found.p(work), version, relaunch, requirement, tools }));
   let code = 0;
   try { execFileSync(found.sh, [found.p(script)], { stdio: 'ignore' }); } catch (e) { code = e.status; }
   const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : null);
   return {
     code, root,
     installed: read(path.join(app, 'Contents', 'which')),
-    leftovers: fs.readdirSync(apps).filter((n) => n !== 'Afterglow.app'),
+    leftovers: fs.readdirSync(apps).filter((n) => n !== appName),
     failed: read(path.join(work, 'failed')),
     calls: (read(path.join(root, 'calls')) || '').split('\n').filter(Boolean).map((l) => l.split(' ')[0]),
     callLines: (read(path.join(root, 'calls')) || '').split('\n').filter(Boolean),
@@ -978,5 +990,142 @@ test('Mac engine: a version refused for its signature, or missing its zip, is no
     assert.equal((await e.check()).manual, 'noFiles');
   } finally {
     m2.done();
+  }
+});
+
+// -- Afterglow Dev on the Mac: the dev-build prerelease ------------------------------
+
+const { DEV_DOWNLOAD_URL, DEV_PAGE_URL, MAC_DEV_MANIFEST, MAC_DEV_ZIPS } = updates;
+const DEV_MANIFEST_URL = `${DEV_DOWNLOAD_URL}/${MAC_DEV_MANIFEST}`;
+const DEV_ZIP_URL = `${DEV_DOWNLOAD_URL}/${MAC_DEV_ZIPS.arm64}`;
+
+function fakeDevMac({ latest = '0.2.1-dev.12', current = '0.2.1-dev.9', zip = Buffer.from('pretend this is a zipped Afterglow Dev.app'), manifest, zipStatus = 200, arch = 'arm64' } = {}) {
+  const base = tmp('mac-dev-update');
+  const workDir = path.join(base, 'com.afterglow.desktop.update');
+  const m = {
+    base, workDir, asked: [], ran: [], spawned: [], quits: 0, opened: [], zip,
+    manifest: manifest !== undefined ? manifest : { version: latest, files: [{ arch: 'arm64', name: MAC_DEV_ZIPS.arm64, size: zip.length, sha512: sha512(zip) }] },
+  };
+  m.fetchFn = async (url, opts) => {
+    m.asked.push(url);
+    assert.ok(opts.signal instanceof AbortSignal, `${url} has a time limit`);
+    if (url === DEV_MANIFEST_URL) return m.manifest === null ? new Response('Not Found', { status: 404 }) : Response.json(m.manifest);
+    if (url === DEV_ZIP_URL) return zipStatus === 200 ? new Response(m.zip) : new Response('Not Found', { status: zipStatus });
+    return new Response('Not Found', { status: 404 });
+  };
+  m.run = async (cmd, args) => {
+    m.ran.push([path.posix.basename(cmd), ...args]);
+    if (cmd === '/usr/bin/ditto') {
+      fs.mkdirSync(path.join(args[3], 'Afterglow Dev.app', 'Contents'), { recursive: true });
+      return { stdout: '', stderr: '' };
+    }
+    if (cmd === '/usr/bin/plutil') {
+      if (args[1] === 'CFBundleIdentifier') return { stdout: 'com.afterglow.desktop.dev\n', stderr: '' };
+      return { stdout: `${latest}\n`, stderr: '' };
+    }
+    if (cmd === '/usr/bin/codesign') {
+      if (args[0] === '-d') return { stdout: '', stderr: 'Executable=/x\ndesignated => identifier "com.afterglow.desktop.dev" and certificate root = H"ab12"\n' };
+      return { stdout: '', stderr: '' };
+    }
+    throw new Error(`unexpected ${cmd}`);
+  };
+  m.engine = macUpdateEngine({
+    fetchFn: m.fetchFn, currentVersion: current, openUrl: (u) => m.opened.push(u), arch, bundle: '/Applications/Afterglow Dev.app',
+    workDir, run: m.run, spawn: (cmd, args) => m.spawned.push([cmd, ...args]), quit: () => { m.quits += 1; }, pid: 4242,
+    shPath: (p) => p.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replace(/\\/g, '/'),
+  });
+  m.done = () => fs.rmSync(base, { recursive: true, force: true });
+  return m;
+}
+
+test('Mac Dev app: reads dev-mac.json on the dev-build prerelease, never the latest release', async () => {
+  const m = fakeDevMac();
+  try {
+    const r = await m.engine.check();
+    assert.deepEqual(r, { available: true, version: '0.2.1-dev.12', url: DEV_PAGE_URL });
+    assert.deepEqual(m.asked, [DEV_MANIFEST_URL], 'one request, and not the releases API');
+    assert.match(DEV_MANIFEST_URL, /\/releases\/download\/dev-build\/dev-mac\.json$/);
+    await m.engine.download();
+    assert.deepEqual(m.asked, [DEV_MANIFEST_URL, DEV_ZIP_URL]);
+    assert.ok(m.ran.some((c) => c[0] === 'codesign' && c.some((a) => a.startsWith('-R=') && a.includes('com.afterglow.desktop.dev'))), 'the next build must carry the same certificate');
+    // Its own folder: Afterglow's downloads and failure note are never touched.
+    assert.ok(fs.existsSync(path.join(`${m.workDir}-dev`, '0.2.1-dev.12', 'app', 'Afterglow Dev.app')));
+    assert.ok(!fs.existsSync(m.workDir));
+    m.engine.install();
+    assert.equal(m.quits, 1);
+    const script = fs.readFileSync(path.join(`${m.workDir}-dev`, 'install.sh'), 'utf8');
+    assert.match(script, /^APP='\/Applications\/Afterglow Dev\.app'$/m);
+    assert.match(script, /^VERSION='0\.2\.1-dev\.12'$/m);
+    m.engine.openPage();
+    assert.deepEqual(m.opened, [DEV_PAGE_URL]);
+  } finally { m.done(); }
+});
+
+test('Mac Dev app: up to date, missing or odd dev-mac.json, files being replaced: all a quiet retry', async () => {
+  let m = fakeDevMac({ latest: '0.2.1-dev.9' });
+  try {
+    assert.equal((await m.engine.check()).available, false);
+    await assert.rejects(m.engine.download(), /nothing to download/);
+  } finally { m.done(); }
+  m = fakeDevMac({ latest: '0.2.1-dev.8' });
+  try { assert.equal((await m.engine.check()).available, false, 'an older build is never "newer"'); } finally { m.done(); }
+  m = fakeDevMac({ manifest: null });
+  try { await assert.rejects(m.engine.check(), /dev-mac\.json is not on the dev-build prerelease/); } finally { m.done(); }
+  for (const manifest of [
+    { version: '0.2.2', files: [{ arch: 'arm64', name: MAC_DEV_ZIPS.arm64, size: 5, sha512: SHA }] }, // a release version
+    { version: '0.2.1-dev.12', files: [{ arch: 'arm64', name: 'Afterglow-Mac.zip', size: 5, sha512: SHA }] }, // a release's zip
+    { version: 'x', files: [] },
+  ]) {
+    m = fakeDevMac({ manifest });
+    try { await assert.rejects(m.engine.check(), /not usable/); } finally { m.done(); }
+  }
+  // The next build replaces the zip while this one downloads: missing, or a different file.
+  m = fakeDevMac({ zipStatus: 404 });
+  try {
+    await m.engine.check();
+    await assert.rejects(m.engine.download(), /being replaced/);
+    assert.ok(!fs.existsSync(path.join(`${m.workDir}-dev`, 'failed')), 'not refused for good');
+    assert.equal((await m.engine.check()).manual, undefined);
+  } finally { m.done(); }
+  m = fakeDevMac();
+  try {
+    await m.engine.check();
+    m.zip = Buffer.from('the next build, already uploaded');
+    await assert.rejects(m.engine.download());
+    assert.ok(!fs.existsSync(path.join(`${m.workDir}-dev`, 'failed')));
+  } finally { m.done(); }
+  // No Intel Dev build: an Intel Mac gets the page.
+  m = fakeDevMac({ arch: 'x64' });
+  try { assert.equal((await m.engine.check()).manual, 'noFiles'); } finally { m.done(); }
+});
+
+test('Mac Dev app that can\'t replace itself: the dev-build page, from dev-mac.json', async () => {
+  const opened = [];
+  const asked = [];
+  const zip = Buffer.from('z');
+  const engine = releasePageEngine({
+    fetchFn: async (url) => { asked.push(url); return Response.json({ version: '0.2.1-dev.12', files: [{ arch: 'arm64', name: MAC_DEV_ZIPS.arm64, size: 1, sha512: sha512(zip) }] }); },
+    currentVersion: '0.2.1-dev.9', openUrl: (u) => opened.push(u),
+  });
+  assert.deepEqual(await engine.check(), { available: true, version: '0.2.1-dev.12', url: DEV_PAGE_URL });
+  assert.deepEqual(asked, [DEV_MANIFEST_URL]);
+  engine.openPage();
+  assert.deepEqual(opened, [DEV_PAGE_URL]);
+  // Afterglow itself still asks for the latest release.
+  const stable = releasePageEngine({ fetchFn: async (url) => { asked.push(url); return Response.json({ tag_name: 'v0.3.0', html_url: 'https://github.com/oweber3/afterglow/releases/tag/v0.3.0' }); }, currentVersion: '0.2.0', openUrl: () => {} });
+  assert.equal((await stable.check()).version, '0.3.0');
+  assert.equal(asked.at(-1), LATEST_API_URL);
+});
+
+test('swap script, for real: Afterglow Dev.app (a space in its name) and a dev version', { skip: shSkip }, () => {
+  const r = swapRun({ appName: 'Afterglow Dev.app', version: '0.2.1-dev.12', strandedOld: true });
+  try {
+    assert.equal(r.code, 0, r.log);
+    assert.equal(r.installed, 'new');
+    assert.deepEqual(r.leftovers, []);
+    assert.equal(r.failed, null);
+    assert.match(r.log, /installed 0\.2\.1-dev\.12/);
+  } finally {
+    fs.rmSync(r.root, { recursive: true, force: true });
   }
 });

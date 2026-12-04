@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import {
   FINAL_NAME, builtName, rewriteLatestYml, readLatestYml, checkLatestYml, prepare,
   MAC_MANIFEST, builtMacZip, prepareMac, addIntelToManifest,
+  MAC_DEV_MANIFEST, MAC_DEV_ZIPS, builtMacDevZip,
 } from "../packaging/updater-files.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -222,6 +223,63 @@ test("release: attach-intel uploads the Intel zip before the manifest that names
   assert.match(attach, /uses: actions\/checkout@v5/, "needs packaging/updater-files.mjs");
   const publish = wf.slice(wf.indexOf("  publish:"), wf.indexOf("  attach-intel:"));
   assert.doesNotMatch(publish, /mac-intel/, "publish never has the Intel files");
+});
+
+test("Afterglow Dev on the Mac: its own zip and dev-mac.json, never a release's names", () => {
+  const dir = mkdtempSync(join(tmpdir(), "afterglow-updater-files-"));
+  try {
+    const zip = Buffer.from("afterglow dev app");
+    writeFileSync(join(dir, builtMacDevZip("0.2.1-dev.12", "arm64")), zip);
+    assert.equal(builtMacDevZip("0.2.1-dev.12", "arm64"), "Afterglow-Dev-0.2.1-dev.12-arm64-mac.zip");
+    assert.deepEqual(prepareMac(dir, "0.2.1-dev.12", { dev: true }), []);
+    assert.equal(MAC_DEV_MANIFEST, "dev-mac.json");
+    assert.ok(!existsSync(join(dir, MAC_MANIFEST)), "no latest-mac.json");
+    const m = JSON.parse(readFileSync(join(dir, MAC_DEV_MANIFEST), "utf8"));
+    assert.deepEqual(m, { version: "0.2.1-dev.12", files: [{ arch: "arm64", name: "Afterglow-Dev-Mac.zip", size: zip.length, sha512: createHash("sha512").update(zip).digest("base64") }] });
+    assert.ok(existsSync(join(dir, MAC_DEV_ZIPS.arm64)));
+    // The release names and the dev names never meet.
+    for (const n of ["Afterglow-Mac.zip", "Afterglow-Mac-Intel.zip", "Afterglow-Mac.dmg", "latest-mac.json"]) {
+      assert.ok(!Object.values(MAC_DEV_ZIPS).includes(n) && n !== MAC_DEV_MANIFEST, n);
+    }
+    // Missing: refused. And the command line only takes a dev version.
+    assert.match(prepareMac(dir, "0.2.1-dev.13", { dev: true })[0], /missing .*Afterglow-Dev-0\.2\.1-dev\.13-arm64-mac\.zip/);
+    let code = 0;
+    try { execFileSync(process.execPath, [join(ROOT, "packaging/updater-files.mjs"), "--mac-dev", dir, "0.2.1"], { stdio: "ignore" }); } catch (e) { code = e.status; }
+    assert.equal(code, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("dev build: a Mac job beside the Windows one, published only after it, never holding it back", () => {
+  const wf = read(".github/workflows/dev-build.yml").replace(/\r\n/g, "\n");
+  const job = (name) => {
+    const i = wf.indexOf(`\n  ${name}:\n`);
+    assert.ok(i > 0, name);
+    const rest = wf.slice(i + 1);
+    const next = rest.slice(1).search(/\n  [a-z][a-z-]*:\n/);
+    return next < 0 ? rest : rest.slice(0, next + 1);
+  };
+  const win = job("build"), mac = job("build-mac"), pub = job("publish-mac");
+  assert.doesNotMatch(win, /needs:/, "the Windows job waits for nothing");
+  assert.doesNotMatch(mac, /needs:/, "the Mac build runs at the same time");
+  assert.match(mac, /runs-on: macos-latest/);
+  assert.match(mac, /build\.sh --channel dev --version "\$\{\{ steps\.version\.outputs\.version \}\}"/);
+  assert.match(mac, /MAC_CERT_P12_BASE64: \$\{\{ secrets\.MAC_CERT_P12_BASE64 \}\}/);
+  assert.match(mac, /MAC_CERT_PASSWORD: \$\{\{ secrets\.MAC_CERT_PASSWORD \}\}/);
+  assert.match(mac, /updater-files\.mjs --mac-dev packaging\/out/);
+  assert.match(mac, /dev-config\.mjs version "\$tag" "\$\{\{ github\.run_number \}\}"/, "the same version as Windows");
+  assert.match(win, /dev-config\.mjs version \$tag \$\{\{ github\.run_number \}\}/);
+  assert.match(pub, /needs: \[build, build-mac\]/, "after the tests passed and Windows is published");
+  assert.match(pub, /needs\.build\.outputs\.version.*needs\.build-mac\.outputs\.version/);
+  const zipAt = pub.indexOf("mac-files/Afterglow-Dev-Mac.zip --clobber");
+  const manifestAt = pub.indexOf("mac-files/dev-mac.json --clobber");
+  assert.ok(zipAt > 0 && manifestAt > zipAt, "the zip goes up before the manifest that names it");
+  assert.match(pub, /gh release upload dev-build mac-files\/Afterglow-Dev-Mac\.dmg/);
+  const guard = pub.indexOf("isNewer(process.argv[1], process.argv[2])");
+  assert.ok(guard > 0 && guard < zipAt, "a re-run of an older run never replaces a newer Mac build");
+  for (const m of wf.matchAll(/gh release (?:upload|create|edit) (\S+)/g)) assert.equal(m[1], "dev-build", "only ever the dev-build prerelease");
+  assert.doesNotMatch(wf, /Afterglow-Mac\.(?:zip|dmg)|latest-mac\.json/, "never a release's file names");
 });
 
 test("no signing certificate or key is ever committed", () => {
