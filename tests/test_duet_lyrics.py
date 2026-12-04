@@ -95,3 +95,17 @@ def test_lrc_has_no_singer_or_backing_vocal_fields():
     message = LyricsResult(status="synced", source="lrclib", lines=lines).to_message("solo-track")
     assert "duet" not in message
     assert all("singer" not in line and "bg" not in line for line in message["lines"])
+
+
+def test_engine_passes_singer_and_backing_vocals_to_views():
+    from afterglow.engine import _to_line
+
+    bg = {"text": "oh oh", "start_ms": 1200, "end_ms": 1800,
+          "words": [{"text": "oh", "start_ms": 1200, "end_ms": 1500}, {"text": "oh", "start_ms": 1500, "end_ms": 1800}]}
+    line = _to_line({"start_ms": 1000, "end_ms": 2000, "text": "paper boats at noon", "singer": 2, "bg": bg}).to_dict()
+    assert line["singer"] == 2
+    assert line["bg"] == bg
+    plain = _to_line({"start_ms": 0, "end_ms": 900, "text": "plain line"}).to_dict()
+    assert "singer" not in plain and "bg" not in plain
+    junk = _to_line({"start_ms": 0, "end_ms": 900, "text": "x", "singer": 7, "bg": {"text": "y"}}).to_dict()
+    assert "singer" not in junk and "bg" not in junk
