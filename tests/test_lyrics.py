@@ -1547,3 +1547,32 @@ def test_cache_preserves_translations_and_re_fetches_older_version(tmp_path):
     res2 = asyncio.run(go())
     assert prov.calls == 1
     assert res2 == res
+
+
+def test_http_clients_share_one_tls_context(monkeypatch, tmp_path):
+    """Loading the certificate store costs about a quarter second of CPU, so it is
+    done once: every lyrics lookup (one per new song) reuses the same context,
+    which still verifies certificates and host names."""
+    import ssl
+
+    ctx = lyrics.shared_ssl_context()
+    assert isinstance(ctx, ssl.SSLContext)
+    assert lyrics.shared_ssl_context() is ctx
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+
+    seen = []
+    real_client = httpx.AsyncClient
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("verify"))
+        return real_client(*args, transport=httpx.MockTransport(lambda req: httpx.Response(404)),
+                           **{k: v for k, v in kwargs.items() if k != "transport"})
+
+    monkeypatch.setattr(lyrics.httpx, "AsyncClient", spy)
+
+    async def go():
+        for title in ("Folded Sky", "Paper Boats"):
+            await lyrics.fetch_lyrics(title, "Nobody", providers=[], cache_dir=tmp_path)
+
+    asyncio.run(go())
+    assert seen and all(v is ctx for v in seen)
