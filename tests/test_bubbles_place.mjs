@@ -191,11 +191,13 @@ test("travelling dot: pure function of lyric time, static with reduced motion", 
 test("maps stay exactly as they were drawn (a fingerprint of the generated data)", async () => {
   // The same places and moods must keep the same maps across refactors (the block grid was made
   // faster without changing a number). Update the fingerprint only for a deliberate change of look.
+  // Numbers are rounded to 4 decimals: Math.sin and friends may differ in the last bits between
+  // platforms (the Mac runner), which no one could see.
   const { createHash } = await import("node:crypto");
   const out = [];
   for (const k of ["city", "neighborhood", "town", "country", "landmark", "bridge"]) out.push(P.mapSpec("Lisbon", k, 2.8, "Lisbon"));
   for (const k of ["journey", "town", "city", "road", "ocean", "home"]) out.push(P.moodSpec(k, "Paper boats at noon", 2.8));
-  assert.equal(createHash("sha256").update(JSON.stringify(out)).digest("hex"), "06c84f0e127dac8c5db2bd3c69e67cac9113c7791a8690d14904806c60e3f0e9");
+  assert.equal(createHash("sha256").update(JSON.stringify(out, (_, v) => (typeof v === "number" ? Number(v.toFixed(4)) : v))).digest("hex"), "f65a5abca3b6fecb644068c3992cf331f22170e1de8229355753c3d8e5d44571");
 });
 
 test("a dense map is quick to make (it was a long frame when a place card appeared)", () => {
