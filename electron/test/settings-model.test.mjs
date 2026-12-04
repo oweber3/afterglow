@@ -166,7 +166,7 @@ test("bubbles font styles: six styles only; clock rounded and song system by def
   const { DEFAULTS, FONT_STYLES } = await import("../settings/renderer/model.mjs");
   assert.equal(DEFAULTS.bubbles_clock_font, "rounded");
   assert.equal(DEFAULTS.bubbles_song_font, "system");
-  assert.deepEqual(FONT_STYLES, ["system", "rounded", "clean", "thin", "serif", "condensed"]);
+  assert.deepEqual(FONT_STYLES, ["system", "rounded", "clean", "thin", "serif", "condensed", "heros"]);
   for (const key of ["bubbles_clock_font", "bubbles_song_font"]) {
     for (const f of FONT_STYLES) assert.deepEqual(sanitizePatch({ [key]: f }).settings, { [key]: f });
     assert.deepEqual(sanitizePatch({ [key]: "Comic" }).rejected, [key]);
@@ -381,7 +381,7 @@ test("the views' look options: the copy matches the shared list", () => {
 });
 
 test("the views' look options: defaults, rows and rules for every key", () => {
-  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 88);
+  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 90);
   for (const [key, spec] of Object.entries(VIEW_OPTION_SPECS)) {
     assert.equal(DEFAULTS[key], spec.default, key);
     assert.ok(SETTING_KEYS.includes(key), key);
@@ -427,7 +427,7 @@ test("rowSections: ungrouped rows first, then one section per group", async () =
   const rows = (view) => VIEW_GROUPS.find((g) => g.view === view).rows;
   assert.deepEqual(rowSections(rows("album_art")).map((s) => s.title), ["", "Layout", "Colour", "Song details", "Lyrics"]);
   assert.deepEqual(rowSections(rows("aura")).map((s) => s.title), ["Song card", "Colours"]);
-  assert.deepEqual(rowSections(rows("lens")).map((s) => [s.title, s.rows.length]), [["", 1], ["Song card", 1], ["Wheel", 1]]);
+  assert.deepEqual(rowSections(rows("lens")).map((s) => [s.title, s.rows.length]), [["", 1], ["Song card", 1], ["Wheel", 3]]);
   assert.deepEqual(rowSections(rows("glass")).map((s) => [s.title, s.rows.length]), [["", 1], ["Song card", 1], ["Lyric card", 5]]);
   assert.deepEqual(rowSections([{ key: "a", group: "G" }, { key: "b" }, { key: "c", group: "G" }]).map((s) => [s.title, s.rows.map((r) => r.key)]),
     [["", ["b"]], ["G", ["a", "c"]]]);

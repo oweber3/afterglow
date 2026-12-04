@@ -19,9 +19,9 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountBackdrop } from "../../shared/backdrop.js";
 import { lineIndexAt, wordTimings } from "../../shared/timing.js";
 import {
-  LINE_ROLL_MS, fitScale, focusedLine, lineRoll, projectWord, wheelMetrics, wordAngle, wordPose, wordWindow,
+  LINE_ROLL_MS, fitScale, focusedLine, lineRoll, projectWord, ROLL_LEAD_MS, rollSpring, stepRoll, wheelMetrics, wordAngle, wordPose, wordWindow,
 } from "./geometry.js";
-import { wordLook, wordStyle } from "./typography.js";
+import { accentWords, wordLook, wordStyle } from "./typography.js";
 import { highlightFor, readOptions } from "./options.js";
 
 const FADE_MS = 140;
@@ -105,6 +105,7 @@ function updateLook() {
   root.style.setProperty("--hl", highlightFor(options.highlight, color, palette));
   reduced = motionOverride || motionPreference.matches || !!ag.settings?.reduced_motion;
   root.classList.toggle("reduced", reduced);
+  root.classList.toggle("text-plain", options.text === "plain");
   updateSong();
 }
 
@@ -270,7 +271,7 @@ function showScene(src, lineIndex, wordIndex, now, mode) {
   }
   scene = {
     source: src, lineIndex, wordIndex, reduced, element, wheel, rows: new Map(),
-    plain: src.status === "plain", center: null, enter: scene ? { start: now, mode } : null, opacity: 1,
+    plain: src.status === "plain", center: null, roll: null, rolledAt: now, enter: scene ? { start: now, mode } : null, opacity: 1,
   };
   if (scene.enter && mode !== "roll") setOpacity(scene, 0);
   if (card) fillCard(element, src);
@@ -339,6 +340,12 @@ function renderWords(target, words, center, preview, pulse, started) {
       rows.set(index, row);
     }
     attachIcon(row, words[index].text);
+    target.accents ??= target.plain ? [] : accentWords(target.source.track?.id, target.lineIndex, words.map((word) => word.text));
+    const accent = options.accentWords && !!target.accents[index];
+    if (row.accent !== accent) {
+      row.element.classList.toggle("accented", accent);
+      row.accent = accent;
+    }
     const look = wordLook(index, wordIndex, started, target.leaving);
     if (row.look !== look) {
       row.element.classList.replace(row.look, look);
@@ -391,6 +398,14 @@ function entering(now) {
   return 0;
 }
 
+// The wheel's turn for this frame: a spring chasing `aimed`, starting where the wheel first appears.
+function smoothCenter(target, aimed, now) {
+  target.roll ??= rollSpring(aimed);
+  const dt = now - target.rolledAt;
+  target.rolledAt = now;
+  return stepRoll(target.roll, aimed, dt);
+}
+
 // ---- every frame ---------------------------------------------------------------------------------
 
 startLoop((now) => {
@@ -420,11 +435,18 @@ startLoop((now) => {
   animateLeaving(now);
   const offset = entering(now);
   if (words) {
-    const { center, preview } = wordPose(words, wordIndex, position);
+    const { center: aimed, preview } = wordPose(words, wordIndex, position);
+    // The wheel eases toward the word being sung instead of jumping there. It aims a moment
+    // ahead (the spring's own lag), so a lit word is on the wheel's front, not still arriving.
+    const lead = reduced ? null : wordPose(words, wordIndex, position + ROLL_LEAD_MS);
+    const ahead = lead ? lead.center : aimed;
+    const center = reduced ? aimed : smoothCenter(scene, ahead, now);
+    // The next word shows as soon as the wheel starts turning toward it (a very short first word).
+    const shown = lead ? Math.max(preview, lead.preview) : preview;
     const beatAge = Math.max(0, now - lastBeat);
     const pulse = !reduced && !Number.isInteger(center) && ag.playback?.playing && beatAge < 240
       ? 0.016 * (1 - beatAge / 240) ** 2 : 0;
-    renderWords(scene, words, center + offset, preview, pulse, position >= words[wordIndex].start_ms);
+    renderWords(scene, words, center + offset, shown, pulse, position >= words[wordIndex].start_ms);
   }
   seeked = false;
 });

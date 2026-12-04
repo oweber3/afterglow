@@ -1,6 +1,6 @@
 ## Running against the mock
 
-No music app or backend needed. The mock speaks message format v1 on the same address as the real backend (`ws://127.0.0.1:8765/ws`), serves the repo's `web/` folder at `/` the same way, and has three made-up tracks with original synced lyrics. Each track has an instrumental intro, a gap line, a fast section and a line naming a real city (Lisbon, Tokyo, Chicago). Album art is a solid-color JPEG at `/art/<id>.jpg`. When a track ends, the next one starts.
+No music app or backend needed. The mock speaks message format v1 on the same address as the real backend (`ws://127.0.0.1:8765/ws`), serves the repo's `web/` folder at `/` the same way, and has made-up tracks (the last, "Metronome Heart", is a fast song for judging smooth word-by-word motion) with original synced lyrics. Each track has an instrumental intro, a gap line, a fast section and a line naming a real city (Lisbon, Tokyo, Chicago). Album art is a solid-color JPEG at `/art/<id>.jpg`. When a track ends, the next one starts.
 
 Word timing, so both paths of `web/shared/timing.js` get exercised:
 
@@ -40,7 +40,7 @@ Start the mock, then open the view in a browser. Pages are served by the mock it
 | Flag | Meaning |
 |---|---|
 | `--port N` | listen port (default 8765); `--host` (default 127.0.0.1) |
-| `--track N` | starting track 0, 1 or 2, or `none` for nothing playing |
+| `--track N` | starting track 0 to 4, or `none` for nothing playing |
 | `--position MS` | starting position (`--seek` also works) |
 | `--paused` | start paused |
 | `--lyrics-status S` | force `loading`, `synced`, `plain`, `instrumental` or `not_found` |
@@ -77,9 +77,9 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 | `lyrics_offset_ms` | shared lyrics offset, clamped to +-10000 |
 | `reduced_motion` | `true` / `false`: sent as `settings.reduced_motion` |
 | `bubbles_header`, `bubbles_background` | the Bubbles view's options (`song` / `clock` / `both` / `none`; `black` / `art` / `color`), sent in `settings`; also accepted in `set_settings` |
-| `bubbles_clock_font`, `bubbles_song_font` | font styles of the Bubbles clock and song header (`system` / `rounded` / `clean` / `thin` / `serif` / `condensed`), sent in `settings`; also accepted in `set_settings` |
+| `bubbles_clock_font`, `bubbles_song_font` | font styles of the Bubbles clock and song header (`system` / `rounded` / `clean` / `thin` / `serif` / `condensed` / `heros`), sent in `settings`; also accepted in `set_settings` |
 | `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `album_background` | each view's background: `black`, `art` (blurred album art) or `color` (soft album colours); default `black`, except `album_background`: `color`. Sent in `settings`, accepted in `set_settings`. |
-| `lyrics_font`, `lyrics_align` | the lyric font (`view` = each view's own, or `system`, `rounded`, `clean`, `thin`, `serif`, `condensed`) and alignment (`view`, `left`, `center`); default `view` for both. Sent in `settings`, accepted in `set_settings`. |
+| `lyrics_font`, `lyrics_align` | the lyric font (`view` = each view's own, or `system`, `rounded`, `clean`, `thin`, `serif`, `condensed`, `heros`) and alignment (`view`, `left`, `center`); default `view` for both. Sent in `settings`, accepted in `set_settings`. |
 | `album_layout`, `kinetic_card`, `lens_highlight`, ... | each view's own look options: the same keys, values and defaults as the backend (web/shared/data/viewoptions.json; README "Each view's look options"). Sent in `settings`, accepted in `set_settings`; an invalid value gives a 400. |
 | `bubbles_place_card`, `lyrics_text_scale`, `accent_color` | look options, sent in `settings` and accepted in `set_settings`: `true` / `false` (default `true`); a number 0.75 to 1.5 (default 1.0); `"album"` (default) or a lower-case `"#rrggbb"`. Bad values: 400 here, rejected in `set_settings`. |
 | `bubbles_map_moments` | Bubbles journey and mood maps, sent in `settings` and accepted in `set_settings` and here: `true` / `false` (default `true`). Bad values: 400 here, rejected in `set_settings`. |

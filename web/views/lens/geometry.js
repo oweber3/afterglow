@@ -96,3 +96,47 @@ export function lineRoll(progress) {
   const t = ease(progress);
   return { outgoing: t, incoming: t - 1, outgoingOpacity: 1 - t };
 }
+
+// ---- smooth rolling ---------------------------------------------------------------------------
+// The wheel's turn is one continuous value that eases toward where the lyrics say it should be:
+// a critically damped spring, solved exactly for any time step (a stalled or sleeping tab gives
+// one big step, never a blow-up). Words that come faster than a roll takes glide on; nothing
+// restarts. Scale, opacity and position are all read from this one value.
+
+export const ROLL_OMEGA = 24;       // spring stiffness (1/s): settles in about 0.2 s
+export const ROLL_OVERSHOOT = 0.04; // faces: the most the wheel may swing past its target
+export const ROLL_LEAD_MS = 2000 / ROLL_OMEGA; // a steady roll trails its target by this long
+const ROLL_REST =0.001;            // faces: close enough to stop (and let the wheel go still)
+const ROLL_MAX_DT_S = 1;            // a longer gap (tab asleep) jumps straight to the target
+
+export function rollSpring(x = 0) {
+  return { x, v: 0 };
+}
+
+// Advance `spring` ({x, v}, in faces) toward `target` by dtMs. Returns spring.x.
+export function stepRoll(spring, target, dtMs, omega = ROLL_OMEGA, limit = ROLL_OVERSHOOT) {
+  const dt = dtMs / 1000;
+  if (!Number.isFinite(target) || !(dt > 0)) return spring.x;
+  if (dt > ROLL_MAX_DT_S || !Number.isFinite(spring.x)) {
+    spring.x = target;
+    spring.v = 0;
+    return spring.x;
+  }
+  const d = spring.x - target;
+  const decay = Math.exp(-omega * dt);
+  const k = spring.v + omega * d;
+  let x = target + (d + k * dt) * decay;
+  let v = (spring.v - omega * k * dt) * decay;
+  // A target that jumps ahead of a fast-moving wheel must not fling it far past.
+  if (Math.abs(x - target) > limit && (x - target) * d < 0) {
+    x = target + Math.sign(x - target) * limit;
+    v = 0;
+  }
+  if (Math.abs(x - target) < ROLL_REST && Math.abs(v) < 0.02) {
+    x = target;
+    v = 0;
+  }
+  spring.x = x;
+  spring.v = v;
+  return x;
+}

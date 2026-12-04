@@ -6,6 +6,8 @@
 //   setting          URL            values
 //   lens_highlight   ?highlight=    accent | white | #rrggbb         the colour a word lights up in
 //                                   (in a URL the "#" may be left out: ?highlight=ff9f1c)
+//   lens_text        ?text=         glow | plain                     lit words glow (default) or are plain, no glow
+//   lens_accent_words ?lens_accent_words=  true | false (URL: 1 | 0)   a few random words in a colour box
 //   lens_song_card   ?songcard=     true | false (URL: 1 | 0)        the song and artist on top
 //
 // Text size, the lyric font and the accent colour are the shared lyric options
@@ -13,10 +15,12 @@
 
 export const HIGHLIGHTS = Object.freeze(["accent", "white"]);
 
-export const DEFAULTS = Object.freeze({ highlight: "accent", songCard: true });
+export const TEXT_LOOKS = Object.freeze(["glow", "plain"]);
+
+export const DEFAULTS = Object.freeze({ highlight: "accent", songCard: true, text: "glow", accentWords: true });
 
 // The setting each option reads, in the order a settings page would list them.
-export const SETTING_KEYS = Object.freeze({ songCard: "lens_song_card", highlight: "lens_highlight" });
+export const SETTING_KEYS = Object.freeze({ songCard: "lens_song_card", highlight: "lens_highlight", text: "lens_text", accentWords: "lens_accent_words" });
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -42,6 +46,8 @@ export function readOptions(settings, search = "") {
   try { q = new URLSearchParams(search || ""); } catch { q = new URLSearchParams(); }
   return {
     highlight: pickHighlight(q.get("highlight"), s.lens_highlight),
+    accentWords: pickSwitch(q.get("lens_accent_words") ?? q.get("accentwords"), s.lens_accent_words, DEFAULTS.accentWords),
+    text: [q.get("lens_text") ?? q.get("text"), s.lens_text].find((v) => TEXT_LOOKS.includes(v)) ?? DEFAULTS.text,
     songCard: pickSwitch(q.get("songcard"), s.lens_song_card, DEFAULTS.songCard),
   };
 }
