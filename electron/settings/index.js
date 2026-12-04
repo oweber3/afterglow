@@ -18,7 +18,16 @@ const { updateText } = require('../lib/updates');
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).href;
-const SIZE = { width: 860, height: 640 }; // one page at a time (side menu), so it needs less room than before
+const SIZE = { width: 1120, height: 820 }; // the hero preview and the Monitors row above the fold on a 1080p screen
+
+// did-start-navigation: true for a new document in the main frame (the page reloading), false for
+// a preview iframe or a same-document change. Newer Electron passes one details object, older
+// separate arguments.
+function mainFrameReload(ev, isInPlace, isMainFrame) {
+  const main = ev && typeof ev.isMainFrame === 'boolean' ? ev.isMainFrame : Boolean(isMainFrame);
+  const sameDoc = ev && typeof ev.isSameDocument === 'boolean' ? ev.isSameDocument : Boolean(isInPlace);
+  return main && !sameDoc;
+}
 
 class SettingsWindow {
   // feed: FeedClient, controller: Controller, windows: WindowManager (view
@@ -100,6 +109,7 @@ class SettingsWindow {
         mock: this.mock,
         appPrefs: this.prefs ? this.prefs.get() : null,
         updates: updatesMessage(this.updater, updateText),
+        previewOrigin: this.httpOrigin,
       }));
     });
     ipcMain.handle(CHANNELS.appPrefs, async (ev, patch) => {
@@ -161,11 +171,11 @@ class SettingsWindow {
 
     const win = new BrowserWindow({
       ...bounds,
-      minWidth: 640,
-      minHeight: 520,
+      minWidth: 760,
+      minHeight: 560,
       show: false,
       title: 'Afterglow settings',
-      backgroundColor: '#141015', // look.css --bg
+      backgroundColor: '#07090d', // settings.css --bg
       autoHideMenuBar: true,
       ...(this.icon ? { icon: this.icon } : {}),
       webPreferences: {
@@ -182,7 +192,10 @@ class SettingsWindow {
     const wc = win.webContents;
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
     wc.on('will-navigate', (ev) => ev.preventDefault());
-    wc.on('did-start-loading', () => { this.pageReady = false; });
+    // A reload of the page itself, not a preview iframe loading (those start loads too).
+    wc.on('did-start-navigation', (ev, _url, isInPlace, isMainFrame) => {
+      if (mainFrameReload(ev, isInPlace, isMainFrame)) this.pageReady = false;
+    });
     wc.on('before-input-event', (ev, input) => {
       if (input.type === 'keyDown' && input.key === 'Escape' && !input.alt && !input.control && !input.shift && !input.meta) {
         ev.preventDefault();
@@ -311,4 +324,4 @@ class SettingsWindow {
   }
 }
 
-module.exports = { SettingsWindow, PAGE, PRELOAD };
+module.exports = { SettingsWindow, PAGE, PRELOAD, mainFrameReload };

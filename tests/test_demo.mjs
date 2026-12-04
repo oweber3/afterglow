@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { isDemo, createClient, cleanSettings, demoPosition, demoAudio, DemoClient, BEAT_MS } from "../web/shared/demo.js";
+import { isDemo, createClient, cleanSettings, demoPosition, demoAudio, DemoClient, BEAT_MS, pauseParam } from "../web/shared/demo.js";
 import { DEMO_LINES, DEMO_DURATION_MS, DEMO_TRACK, demoLyrics, wordTimes } from "../web/shared/demosong.js";
 import { AfterglowClient } from "../web/shared/client.js";
 import { currentLine, wordTimings } from "../web/shared/timing.js";
@@ -132,4 +132,27 @@ test("every view gets its client from demo.js (one line), so ?demo=1 works in al
     assert.match(src, /const ag = createClient\(\);/, v);
     assert.ok(!src.includes("new AfterglowClient("), v);
   }
+});
+
+test("pauseParam: ?pause=<ms> holds the song there (a still picture), inside the song", () => {
+  assert.equal(pauseParam("?demo=1&pause=17600"), 17600);
+  assert.equal(pauseParam("?pause=99999999"), null);
+  assert.equal(pauseParam("?pause=999999"), DEMO_DURATION_MS - 1);
+  assert.equal(pauseParam("?pause=-5"), null);
+  assert.equal(pauseParam("?pause=abc"), null);
+  assert.equal(pauseParam(""), null);
+});
+
+test("DemoClient held (a still): playing at rate 0, position fixed, no clock or beat running", () => {
+  let now = 5000;
+  const c = new DemoClient({ now: () => now, autoStart: false, listen: false });
+  c._holdAt = 17600;
+  c.start();
+  assert.equal(c.playback.playing, true, "the views draw it as playing (no pause icon)");
+  assert.equal(c.playback.rate, 0);
+  now += 10000;
+  assert.equal(c.positionMs(now), 17600);
+  assert.equal(c._audioTimer, null);
+  assert.equal(c._loopTimer, null);
+  c.close();
 });

@@ -37,18 +37,29 @@ const CHANNELS = Object.freeze({
 const FORWARD_TYPES = ['settings', 'monitors', 'status', 'track'];
 
 // main -> page messages:
-//   { type: 'snapshot', settings, monitors, status, track, connected, loginItem, mock }
+//   { type: 'snapshot', settings, monitors, status, track, connected, loginItem, mock, appPrefs, updates, previewOrigin }
+//     previewOrigin: the backend's http origin, where the page loads the views' live previews
 //   { type: 'settings' | 'monitors' | 'status' | 'track', ... }  (feed messages)
 //   { type: 'connection', connected }
 //   { type: 'login_item', ...loginItem }
 //   { type: 'app_prefs', prefs }  (lib/appprefs.js)
 //   { type: 'updates', state, text }  (lib/updates.js: Updater state, updateText)
-function snapshotMessage({ settings = null, monitors = null, status = null, track = null, connected = false, loginItem = null, mock = false, appPrefs = null, updates = null } = {}) {
-  return { type: 'snapshot', settings, monitors, status, track, connected: Boolean(connected), loginItem, mock: Boolean(mock), appPrefs, updates };
+function snapshotMessage({ settings = null, monitors = null, status = null, track = null, connected = false, loginItem = null, mock = false, appPrefs = null, updates = null, previewOrigin = null } = {}) {
+  return { type: 'snapshot', settings, monitors, status, track, connected: Boolean(connected), loginItem, mock: Boolean(mock), appPrefs, updates, previewOrigin: loopbackOrigin(previewOrigin) };
 }
 
 // The updates message for the settings page (null without an updater).
 // updateText: lib/updates.js's.
+// An http origin on this computer (the backend's), else null.
+function loopbackOrigin(origin) {
+  try {
+    const u = new URL(origin);
+    return u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 function updatesMessage(updater, updateText) {
   if (!updater) return null;
   const state = updater.getState();
@@ -168,6 +179,7 @@ module.exports = {
   CHANNELS,
   FORWARD_TYPES,
   snapshotMessage,
+  loopbackOrigin,
   updatesMessage,
   connectionMessage,
   setSettingsMessage,
