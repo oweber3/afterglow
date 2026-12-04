@@ -27,7 +27,13 @@ export function autoHideCursor({ idleMs = 2000, target = globalThis.document?.do
   let holds = 0;
   function arm() { clear(); if (holds > 0) return; timer = setTimeout(() => { timer = null; set(true); }, idleMs); }
   function activity() { set(false); arm(); }
-  function leave() { clear(); set(false); }
+  // The pointer left the window: nothing to show the bar or the cursor for (the system cursor is
+  // outside anyway), so go idle at once, unless a panel holds the screen awake. Any movement back
+  // in wakes it again.
+  function leave() { clear(); if (holds > 0) return; set(true); }
+  // mouseleave on the document is not reliable everywhere (a pointer dragged off a child, another
+  // monitor): a mouseout with no element it moved to means it left the window too.
+  function out(e) { if (e && e.relatedTarget == null && e.type === "mouseout") leave(); }
   function hold(e) {
     holds = Math.max(0, holds + (e && e.detail && e.detail.hold ? 1 : -1));
     set(false);
@@ -36,6 +42,7 @@ export function autoHideCursor({ idleMs = 2000, target = globalThis.document?.do
 
   for (const e of EVENTS) win.addEventListener(e, activity, { passive: true });
   doc.addEventListener("mouseleave", leave);
+  doc.addEventListener("mouseout", out);
   win.addEventListener("afterglow:hold-awake", hold);
   arm();
 
@@ -45,6 +52,7 @@ export function autoHideCursor({ idleMs = 2000, target = globalThis.document?.do
       clear();
       for (const e of EVENTS) win.removeEventListener(e, activity);
       doc.removeEventListener("mouseleave", leave);
+      doc.removeEventListener("mouseout", out);
       win.removeEventListener("afterglow:hold-awake", hold);
       set(false);
     },
