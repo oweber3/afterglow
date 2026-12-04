@@ -91,22 +91,39 @@ def test_backup_failure_does_not_crash(tmp_path, monkeypatch):
     assert Config(path).data["port"] == 8765
 
 
-def test_motion_artwork_is_off_by_default_and_strict(tmp_path):
+def test_motion_artwork_is_on_by_default_and_a_saved_false_stays_false(tmp_path):
     path = tmp_path / "config.json"
     cfg = Config(path)
-    assert cfg.motion_artwork is False and cfg.settings["motion_artwork"] is False
-    assert json.loads(path.read_text())["motion_artwork"] is False
-    # Hand edits: only a real `true` turns the unofficial lookup on.
-    for value in ("true", "yes", 1, [1], {"on": True}, None):
-        path.write_text(json.dumps({"motion_artwork": value}))
-        assert cfg.reload()["motion_artwork"] is False, value
+    assert cfg.motion_artwork is True and cfg.settings["motion_artwork"] is True
+    assert cfg.motion_backgrounds is True and cfg.settings["motion_backgrounds"] is True
+    assert json.loads(path.read_text())["motion_artwork"] is True
+    # Never set (a file without the keys): on.
+    path.write_text(json.dumps({"port": 8765}))
+    assert cfg.reload()["motion_artwork"] is True and cfg.motion_backgrounds is True
+    # An explicit false stays false, for both switches.
+    path.write_text(json.dumps({"motion_artwork": False, "motion_backgrounds": False}))
+    cfg.reload()
+    assert cfg.motion_artwork is False and cfg.motion_backgrounds is False
+    # A false without motion_backgrounds is the old default (a file from before it): switched on.
+    path.write_text(json.dumps({"motion_artwork": False}))
+    cfg.reload()
+    assert cfg.motion_artwork is True and cfg.motion_backgrounds is True
+    # Hand edits: the unofficial lookup is on only for a real `true` (an oddity stays off); the
+    # backgrounds switch takes an oddity as its default (on).
+    for value in ("true", "false", "yes", 1, 0, [1], {"on": True}, None):
+        path.write_text(json.dumps({"motion_artwork": value, "motion_backgrounds": value}))
+        cfg.reload()
+        assert cfg.motion_artwork is False, value
+        assert cfg.motion_backgrounds is True, value
     path.write_text(json.dumps({"motion_artwork": True}))
     assert cfg.reload()["motion_artwork"] is True
-    # set_settings: a bool only.
-    assert cfg.apply_settings({"motion_artwork": "false"}) == ["motion_artwork"]
-    assert cfg.motion_artwork is True
-    assert cfg.apply_settings({"motion_artwork": False}) == []
-    assert json.loads(path.read_text())["motion_artwork"] is False
+    # set_settings: a bool only, both keys.
+    assert cfg.apply_settings({"motion_artwork": "false", "motion_backgrounds": 0}) == ["motion_artwork", "motion_backgrounds"]
+    assert cfg.motion_artwork is True and cfg.motion_backgrounds is True
+    assert cfg.apply_settings({"motion_artwork": False, "motion_backgrounds": False}) == []
+    saved = json.loads(path.read_text())
+    assert saved["motion_artwork"] is False and saved["motion_backgrounds"] is False
+    assert cfg.settings["motion_backgrounds"] is False
 
 
 def test_bubbles_options_defaults_validation_and_hand_edits(tmp_path):
@@ -487,3 +504,38 @@ def test_controlbar_options_defaults_validation_and_hand_edits(tmp_path):
     path.write_text(json.dumps({"controlbar_hide": "never", "controlbar_size": "huge"}))
     cfg = Config(path)
     assert (cfg.settings["controlbar_hide"], cfg.settings["controlbar_size"]) == ("never", "normal")
+
+
+def test_old_config_gets_live_album_art_once(tmp_path):
+    path = tmp_path / "config.json"
+    # a file from before motion_backgrounds: its saved false was only the old default
+    path.write_text(json.dumps({"port": 8765, "motion_artwork": False}))
+    cfg = Config(path)
+    assert cfg.motion_artwork is True and cfg.motion_backgrounds is True
+    saved = json.loads(path.read_text())
+    assert saved["motion_artwork"] is True and saved["motion_backgrounds"] is True
+    # once only: a false saved after that stays false across restarts
+    cfg.apply_settings({"motion_artwork": False})
+    assert Config(path).motion_artwork is False
+    # a file that already has motion_backgrounds keeps its false
+    path.write_text(json.dumps({"motion_artwork": False, "motion_backgrounds": True}))
+    assert Config(path).motion_artwork is False
+    # a file without the keys at all: on, and written out
+    path.write_text(json.dumps({"port": 8765}))
+    assert Config(path).motion_artwork is True
+    assert json.loads(path.read_text())["motion_backgrounds"] is True
+
+
+def test_motion_switch_on_survives_a_failed_startup_write(tmp_path, monkeypatch):
+    import json as _json
+    from afterglow import config as C
+
+    p = tmp_path / "config.json"
+    p.write_text(_json.dumps({"motion_artwork": False}), encoding="utf-8")
+    real_write = C.Config._write
+    monkeypatch.setattr(C.Config, "_write", lambda self, data: (_ for _ in ()).throw(OSError("locked")))
+    cfg = C.Config(p)
+    assert cfg.data["motion_artwork"] is True
+    monkeypatch.setattr(C.Config, "_write", real_write)
+    cfg.update(lambda d: None)  # the next save re-reads the old file
+    assert cfg.data["motion_artwork"] is True

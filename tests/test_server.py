@@ -386,7 +386,7 @@ def test_web_files_revalidate_and_art_stays_immutable(tmp_path):
 # -- motion artwork (unofficial) -------------------------------------------------
 def make_motion_app(tmp_path, on=True):
     path = tmp_path / "config.json"
-    path.write_text(json.dumps({"audio_enabled": False, "motion_artwork": on}))
+    path.write_text(json.dumps({"audio_enabled": False, "motion_artwork": on, "motion_backgrounds": True}))
     hub = Hub()
 
     async def broadcast(msg, topic=None):

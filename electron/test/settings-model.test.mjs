@@ -71,7 +71,7 @@ test("every settings key in the README is handled", () => {
   assert.deepEqual(SETTING_KEYS.sort(), [
     "accent_color", "all_monitors_enabled", "bubbles_background", "bubbles_clock_font", "bubbles_header",
     "bubbles_place_card", "bubbles_map_moments", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
-    "lyrics_text_scale", "motion_artwork", "reduced_motion",
+    "lyrics_text_scale", "motion_artwork", "motion_backgrounds", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
     "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lens_background", "glass_background",
     "controlbar_hide", "controlbar_position", "controlbar_size",
@@ -173,12 +173,30 @@ test("bubbles font styles: six styles only; clock rounded and song system by def
   }
 });
 
-test("motion artwork switch: a bool only, off by default", async () => {
+test("motion artwork switches: bools only, on by default (a saved false stays false)", async () => {
   const { DEFAULTS } = await import("../settings/renderer/model.mjs");
-  assert.equal(DEFAULTS.motion_artwork, false);
-  assert.deepEqual(sanitizePatch({ motion_artwork: true }).settings, { motion_artwork: true });
-  assert.deepEqual(sanitizePatch({ motion_artwork: "true" }), { settings: null, rejected: ["motion_artwork"] });
-  assert.equal(flattenState(settingsMsg({ motion_artwork: true }), null).motion_artwork, true);
+  assert.equal(DEFAULTS.motion_artwork, true);
+  assert.equal(DEFAULTS.motion_backgrounds, true);
+  for (const key of ["motion_artwork", "motion_backgrounds"]) {
+    assert.deepEqual(sanitizePatch({ [key]: true }).settings, { [key]: true });
+    assert.deepEqual(sanitizePatch({ [key]: false }).settings, { [key]: false });
+    assert.deepEqual(sanitizePatch({ [key]: "true" }), { settings: null, rejected: [key] });
+    assert.deepEqual(sanitizePatch({ [key]: 1 }), { settings: null, rejected: [key] });
+    assert.equal(flattenState(settingsMsg({ [key]: false }), null)[key], false);
+    assert.equal(flattenState(settingsMsg({ [key]: true }), null)[key], true);
+  }
+});
+
+test("play live album art in backgrounds: a row under Motion artwork in the Album panel, greyed out while that is off", async () => {
+  const { OPTION_ROWS, DEFAULTS } = await import("../settings/renderer/model.mjs");
+  assert.deepEqual(OPTION_ROWS.motion_backgrounds, { type: "switch", label: "Play live album art in backgrounds" });
+  const rows = VIEW_GROUPS.find((g) => g.view === "album_art").rows;
+  const i = rows.findIndex((r) => r.key === "motion_artwork");
+  assert.equal(rows[i + 1].key, "motion_backgrounds", "right under the Motion artwork switch");
+  assert.equal(rows[i + 1].label, "Play live album art in backgrounds");
+  assert.equal(rows[i + 1].needs, "motion_artwork", "greyed out while Motion artwork is off");
+  assert.equal(OPTION_ROWS[rows[i + 1].needs].type, "switch", "the model honours needs only on a switch");
+  assert.equal(DEFAULTS[rows[i + 1].needs], true, "so the panel is not greyed before the first settings message");
 });
 
 test("flattenState and flattenPatch use the same keys", () => {
@@ -430,11 +448,11 @@ test("each view's options: one group per view, each with its own options and not
   const keys = VIEW_GROUPS.flatMap((g) => g.rows.map((r) => r.key));
   assert.equal(new Set(keys).size, keys.length, "no option twice");
   const want = [...BACKGROUND_VIEWS.map((v) => `${v}_background`), "bubbles_background", "bubbles_header",
-    "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments", "motion_artwork",
+    "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments", "motion_artwork", "motion_backgrounds",
     ...Object.keys(VIEW_OPTION_SPECS)];
   assert.deepEqual([...keys].sort(), want.sort());
   const of = (view) => VIEW_GROUPS.find((g) => g.view === view).rows.map((r) => r.key);
-  assert.deepEqual(of("album_art").slice(0, 3), ["album_background", "motion_artwork", "album_layout"]);
+  assert.deepEqual(of("album_art").slice(0, 4), ["album_background", "motion_artwork", "motion_backgrounds", "album_layout"]);
   assert.deepEqual(of("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments"]);
   for (const g of VIEW_GROUPS) {
     const prefix = g.view === "album_art" ? "album" : g.view;
@@ -487,7 +505,8 @@ test("groupSummary: the current background, Bubbles header and switches that are
   const bubbles = VIEW_GROUPS.find((g) => g.view === "bubbles");
   assert.equal(groupSummary(bubbles, DEFAULTS), "Black background · Song header · Place card on");
   const album = VIEW_GROUPS.find((g) => g.view === "album_art");
-  assert.equal(groupSummary(album, DEFAULTS), "Album colours background");
+  assert.equal(groupSummary(album, DEFAULTS), "Album colours background · Motion artwork on", "live album art is on by default");
+  assert.equal(groupSummary(album, { ...DEFAULTS, motion_artwork: false }), "Album colours background");
   assert.equal(groupSummary(album, null), "");
 });
 
