@@ -2,7 +2,8 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate } from "../../shared/framecap.js";
-import { textScale, accentFor } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
+import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import {
   clamp01,
@@ -54,7 +55,7 @@ const toastEl = document.getElementById("toast");
 const probeEl = document.createElement("span");
 probeEl.style.cssText =
   "position:fixed;left:-9999px;top:-9999px;visibility:hidden;white-space:nowrap;" +
-  "font-size:100px;font-weight:800;line-height:1.08;letter-spacing:-0.02em;pointer-events:none;";
+  "font-size:100px;font-weight:var(--lyrics-wb,800);line-height:1.08;letter-spacing:-0.02em;pointer-events:none;";
 document.body.appendChild(probeEl);
 
 const widthCache = new Map();
@@ -100,6 +101,24 @@ if (document.fonts && document.fonts.ready) {
     invalidateMeasurements();
   });
 }
+
+// lyrics_font: loaded first, then switched and every line measured again at once (no jump).
+// lyrics_align: "view" = the stair-stepped rows; "left" = rows flush left at the left edge of the
+// widest block the view allows; "center" = rows centred under each other in a centred block.
+let fontWanted = "view", align = "view";
+ag.on("settings", () => {
+  const a = lyricsAlign(ag.settings);
+  if (a !== align) { align = a; invalidateMeasurements(); }
+  const f = lyricsFont(ag.settings);
+  if (f === fontWanted) return;
+  fontWanted = f;
+  loadLyricsFont(document.fonts, f).then(() => {
+    if (fontWanted !== f) return;
+    applyLyricsFontVars(f, document.documentElement.style);
+    invalidateMeasurements();
+  });
+});
+if (document.fonts) document.fonts.addEventListener("loadingdone", () => invalidateMeasurements());
 
 // ---------- colours ----------
 let lastColorKey = "";
@@ -169,17 +188,17 @@ function ensureLineLayout(trackId, idx, line) {
   const groups = wordGroups(line.text, timings);
   const groupTexts = groups.map((g) => g.map((e) => e.text).join(""));
   const groupWidths100 = groupTexts.map((t) => measureAt100(t));
-  let plan = planCascadeRows(groupWidths100, W, H);
+  const flat = align === "view" ? {} : { indentEm: 0 };   // lyrics_align: no stair steps
+  let plan = planCascadeRows(groupWidths100, W, H, flat);
+  let maxBlockW = viewportMetrics(W, H).maxBlockW;
   if (ts < 1) {
     // smaller: plan again with the size the line had, times the factor, as the cap
-    plan = planCascadeRows(groupWidths100, W, H, { maxFs: plan.fs * ts });
+    plan = planCascadeRows(groupWidths100, W, H, { ...flat, maxFs: plan.fs * ts });
   } else if (ts > 1) {
     // bigger: a higher size cap and a little more width; the height limit keeps the block clear of the echo below
     const m = viewportMetrics(W, H);
-    plan = planCascadeRows(groupWidths100, W, H, {
-      maxFs: m.maxFs * ts,
-      maxBlockW: Math.min(m.maxBlockW * (1 + (ts - 1) * 0.5), W * 0.9),
-    });
+    maxBlockW = Math.min(m.maxBlockW * (1 + (ts - 1) * 0.5), W * 0.9);
+    plan = planCascadeRows(groupWidths100, W, H, { ...flat, maxFs: m.maxFs * ts, maxBlockW });
   }
 
   const el = document.createElement("div");
@@ -260,6 +279,7 @@ function ensureLineLayout(trackId, idx, line) {
     const rw = r.el.offsetWidth || 1;
     r.width = rw;
     r.uWrap.style.width = rw.toFixed(2) + "px";
+    if (align === "center") r.rx0 = Math.max(0, (plan.blockW - rw) / 2);
     r.rowWords = r.tokens.map((tok) => {
       const left = tok.el.offsetLeft;
       const right = left + tok.el.offsetWidth;
@@ -284,7 +304,8 @@ function ensureLineLayout(trackId, idx, line) {
     fs: plan.fs,
     blurMaxPx: Math.max(1.5, plan.fs * 0.068),
     echoBlurPx: Math.max(0.8, minDim * 0.0014),
-    x0: plan.x0,
+    // left: every line starts at the same place, the left edge of the widest allowed block
+    x0: align === "left" ? Math.min(plan.x0, (W - maxBlockW) / 2) : plan.x0,
     blockW: plan.blockW,
     blockH: plan.blockH,
     activeTop: posBox.activeTop,

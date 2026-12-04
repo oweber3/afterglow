@@ -1,5 +1,5 @@
 // Look settings the views follow: lyric text size, fixed accent colour, Bubbles place card,
-// each view's background.
+// each view's background, the lyric font and alignment.
 // Pure helpers, no imports and no DOM, so the palette function can be copied as is (the glow
 // overlay does that). A missing or invalid field means the default, so an older backend works.
 
@@ -29,6 +29,21 @@ export function backgroundDefault(view) {
 export function backgroundMode(settings, view) {
   const v = settings ? settings[view + "_background"] : undefined;
   return BACKGROUNDS.includes(v) ? v : backgroundDefault(view);
+}
+
+// lyrics_font: "view" (each view keeps its own font) or a bundled font style (fonts.js
+// FONT_STYLES; listed here too so this file keeps no imports). Anything else: "view".
+export const LYRICS_FONTS = ["view", "system", "rounded", "clean", "thin", "serif", "condensed"];
+export function lyricsFont(settings) {
+  const v = settings ? settings.lyrics_font : undefined;
+  return LYRICS_FONTS.includes(v) ? v : "view";
+}
+
+// lyrics_align: "view" (each view's own layout), "left" or "center". Anything else: "view".
+export const LYRICS_ALIGNS = ["view", "left", "center"];
+export function lyricsAlign(settings) {
+  const v = settings ? settings.lyrics_align : undefined;
+  return LYRICS_ALIGNS.includes(v) ? v : "view";
 }
 
 // bubbles_place_card: false only when it is exactly false.

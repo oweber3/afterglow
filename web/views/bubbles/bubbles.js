@@ -8,8 +8,8 @@ import * as M from "./motion.js";
 import { createBackground } from "./background.js";
 import * as P from "./placecard.js";
 import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES } from "./options.js";
-import { textScale, accentFor, placeCardOn } from "../../shared/prefs.js";
-import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT } from "../../shared/fonts.js";
+import { textScale, accentFor, placeCardOn, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
+import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 
 autoHideCursor();
@@ -72,6 +72,27 @@ function setFonts() {
 }
 setFonts();
 ag.on("settings", setFonts);
+
+// ---- lyric font and alignment (lyrics_font, lyrics_align) ----
+// The font is loaded first, then switched and every bubble measured again at once (no jump).
+// bubbles.css lines the bubbles up from <html data-lyrics-align>.
+let lyricsFontWanted = "view";
+ag.on("settings", () => {
+  const a = lyricsAlign(ag.settings);
+  if (document.documentElement.dataset.lyricsAlign !== a) {
+    document.documentElement.dataset.lyricsAlign = a;
+    measureAll();
+  }
+  const f = lyricsFont(ag.settings);
+  if (f === lyricsFontWanted) return;
+  lyricsFontWanted = f;
+  loadLyricsFont(document.fonts, f).then(() => {
+    if (lyricsFontWanted !== f) return;
+    applyLyricsFontVars(f, document.documentElement.style);
+    measureAll();
+  });
+});
+if (document.fonts) document.fonts.addEventListener("loadingdone", () => measureAll());
 
 // ---- look settings: text size, accent colour, place card (read when the settings change) ----
 const accentColor = () => accentFor(ag.track, ag.settings).color;

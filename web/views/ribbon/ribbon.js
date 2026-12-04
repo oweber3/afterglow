@@ -3,7 +3,8 @@ import { AfterglowClient } from "../../shared/client.js";
 import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { spring } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
-import { textScale, accentFor } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
+import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 
 autoHideCursor();
@@ -95,7 +96,8 @@ function pointAt(c, s, o = P) {
 
 // ---------- text measuring ----------
 const mctx = document.createElement("canvas").getContext("2d");
-mctx.font = `800 100px ${FONT}`;
+let fontStyle = "view";   // lyrics_font in use (the measuring font follows it)
+mctx.font = lyricsCanvasFont(fontStyle, 800, 100, FONT);
 // Advance of each glyph of a word at 100 px, including the kerning with the next glyph.
 const wAdvCache = new Map();
 function advances(text) {
@@ -153,6 +155,29 @@ ag.on("settings", () => {
   for (const l of layouts.values()) l.el.remove();   // every line is laid out again at the new size
   layouts.clear();
 });
+// lyrics_font: loaded first, then switched, measured and laid out again at once (no jump).
+// lyrics_align: "left" starts each row at the start of its curve; "view" and "center" centre it.
+let fontWanted = "view", alignLeft = false;
+function relayout() {
+  wAdvCache.clear();
+  for (const l of layouts.values()) l.el.remove();
+  layouts.clear();
+}
+ag.on("settings", () => {
+  const left = lyricsAlign(ag.settings) === "left";
+  if (left !== alignLeft) { alignLeft = left; relayout(); }
+  const f = lyricsFont(ag.settings);
+  if (f === fontWanted) return;
+  fontWanted = f;
+  loadLyricsFont(document.fonts, f).then(() => {
+    if (fontWanted !== f) return;
+    fontStyle = f;
+    applyLyricsFontVars(f, document.documentElement.style);
+    mctx.font = lyricsCanvasFont(f, 800, 100, FONT);
+    relayout();
+  });
+});
+if (document.fonts) document.fonts.addEventListener("loadingdone", relayout);
 
 // rowsSpec: [{ words: [string], fs, cy, cls }]
 function buildLayout(key, rowsSpec, sign, isStatic) {
@@ -165,7 +190,7 @@ function buildLayout(key, rowsSpec, sign, isStatic) {
     const widths = spec.words.map((w) => wordWidth(w) * k);
     const sp = SPACE * k;
     const total = widths.reduce((a, b) => a + b, 0) + sp * (widths.length - 1);
-    let cursor = (curve.L - total) / 2;
+    let cursor = alignLeft ? 0 : (curve.L - total) / 2;
     const rowEl = document.createElement("div");
     rowEl.className = "row";
     rowEl.style.fontSize = spec.fs.toFixed(2) + "px";

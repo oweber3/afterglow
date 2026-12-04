@@ -151,7 +151,8 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  bubbles_clock_font: str = "rounded", bubbles_song_font: str = "system",
                  kinetic_background: str = "black", constellation_background: str = "black",
                  ribbon_background: str = "black", neon_background: str = "black",
-                 cascade_background: str = "black", album_background: str = "color") -> dict[str, Any]:
+                 cascade_background: str = "black", album_background: str = "color",
+                 lyrics_font: str = "view", lyrics_align: str = "view") -> dict[str, Any]:
     """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
     that); the order here is the order on the wire."""
     return _msg(
@@ -177,6 +178,8 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         neon_background=neon_background,
         cascade_background=cascade_background,
         album_background=album_background,
+        lyrics_font=lyrics_font,
+        lyrics_align=lyrics_align,
     )
 
 
