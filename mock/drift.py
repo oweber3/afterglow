@@ -116,7 +116,7 @@ def _track_end(w, p, at):
 @_case("join_after_event", "Afterglow starts just after a resume or seek (its first report is fresh)",
        40 * S, [0])
 def _join_event(w, p, at):
-    _playing(at, p, pos=150_000, tau=-200)
+    _playing(at, p, pos=150_370, tau=-200)
 
 
 @_case("double_skip", "skip twice in quick succession", 60 * S, [20 * S, 20_600])
@@ -145,16 +145,24 @@ def _stale(w, p, at):
     p.frozen.append((30 * S, 35 * S))
 
 
-@_case("clock_forward", "the PC's clock jumps 5 s ahead (time sync)", 60 * S, [30 * S])
+@_case("clock_forward", "the PC's clock jumps 5 s ahead (time sync)", 60 * S, [30_100])
 def _clock_fwd(w, p, at):
     _playing(at, p)
-    w.jumps.append((30 * S, 5000))
+    w.jumps.append((30_100, 5000))  # between two polls
 
 
-@_case("clock_back", "the PC's clock jumps 5 s back (time sync)", 60 * S, [30 * S])
+@_case("clock_back", "the PC's clock jumps 5 s back (time sync)", 60 * S, [30_100])
 def _clock_back(w, p, at):
     _playing(at, p)
-    w.jumps.append((30 * S, -5000))
+    w.jumps.append((30_100, -5000))
+
+
+@_case("clock_jump_no_timeline", "the clock jumps 5 s ahead while the session gives no position for 1 s",
+       60 * S, [30_300])
+def _clock_no_tl(w, p, at):
+    _playing(at, p)
+    p.no_timeline.append((30 * S, 31 * S))
+    w.jumps.append((30_300, 5000))
 
 
 @_case("busy", "the machine is too busy to poll for 3 s", 60 * S, [30 * S])
@@ -164,10 +172,18 @@ def _busy(w, p, at):
 
 
 @_case("sleep", "the PC sleeps for 30 minutes mid-song and wakes with the song going on", 1860 * S,
-       [1830 * S])
+       [1830_100])
 def _sleep(w, p, at):
     _playing(at, p)
-    at(30 * S, lambda: p.sleep(30 * S, 1830 * S))
+    at(30_100, lambda: p.sleep(30_100, 1830_100))
+
+
+@_case("sleep_clock_stops", "as sleep, on a PC whose monotonic clock stops while asleep", 1860 * S,
+       [1830_100])
+def _sleep_stops(w, p, at):
+    w.mono_sleeps = False
+    _playing(at, p)
+    at(30_100, lambda: p.sleep(30_100, 1830_100))
 
 
 def run_all(only: str | None = None):
@@ -181,9 +197,9 @@ def run_all(only: str | None = None):
 
 
 def table(results) -> str:
-    rows = [f"{'case':<20} {'wrong word':>10} {'(song)':>7} {'p95 ms':>7} {'max ms':>7} {'settle s':>8}"]
+    rows = [f"{'case':<24} {'wrong word':>10} {'(song)':>7} {'p95 ms':>7} {'max ms':>7} {'settle s':>8}"]
     for sc, _run, s in results:
-        rows.append(f"{sc.name:<20} {s.wrong_word_s:>9.2f}s {s.wrong_song_s:>6.2f}s {s.p95_ms:>7.0f}"
+        rows.append(f"{sc.name:<24} {s.wrong_word_s:>9.2f}s {s.wrong_song_s:>6.2f}s {s.p95_ms:>7.0f}"
                     f" {s.max_ms:>7.0f} {s.settle_s:>8.2f}")
     return "\n".join(rows)
 
@@ -191,7 +207,8 @@ def table(results) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", help="run only cases whose name contains this")
-    ap.add_argument("--json", help="save scores and every case's messages here")
+    ap.add_argument("--json", help="save scores, every case's messages and what a view showed here"
+                    " (tests/test_drift_view.mjs replays them through web/shared/client.js)")
     args = ap.parse_args(argv)
     results = run_all(args.only)
     print(table(results))
@@ -200,7 +217,9 @@ def main(argv: list[str] | None = None) -> int:
                  "wrong_song_s": s.wrong_song_s, "p95_ms": s.p95_ms,
                  "max_ms": s.max_ms, "settle_s": s.settle_s,
                  "messages": [{"tau": t, **m} for t, m in run.msgs],
-                 "wall_jumps": run.world.jumps, "sleeps": run.world.sleeps}
+                 "wall_jumps": run.world.jumps, "sleeps": run.world.sleeps,
+                 # what web/shared/client.js should show: [tau, wall clock, position], every sample
+                 "shown": [[t, wall, round(pos, 3)] for t, wall, pos in s.shown]}
                 for sc, run, s in results]
         Path(args.json).write_text(json.dumps(data, indent=1), encoding="utf-8")
     return 0
