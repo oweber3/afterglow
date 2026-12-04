@@ -19,6 +19,7 @@ from . import protocol as P
 from .clock import PositionClock, WallClockWatch
 from .color import FALLBACK_COLOR, extract_colors
 from .config import Config
+from .lights.model import Playback
 from .lyrics import fetch_lyrics
 from . import platform as plat
 from .platform.base import MediaSnapshot, no_controls
@@ -140,6 +141,7 @@ class Engine:
         self.wall_watch = WallClockWatch()
 
         self.track: P.Track | None = None
+        self.lights_playback: Callable[[Playback | None], None] | None = None
         self.lyrics = P.Lyrics(track_id=None, status="not_found")
         self.monitors: list[dict[str, Any]] = []
         self._art_hash: str | None = None
@@ -734,7 +736,14 @@ class Engine:
         if self._jump_reason == "seek" and reason in ("", "adjust"):
             reason = "seek"
         reason, self._jump_reason = reason or self._jump_reason, ""
+        self._notify_lights()
         await self._broadcast(self._playback(now, reason), None)
+
+    def _notify_lights(self) -> None:
+        if self.lights_playback is not None:
+            t = self.track
+            self.lights_playback(
+                Playback(t.id, self.clock.playing, t.color, tuple(t.palette)) if t else None)
 
     # -- album art -----------------------------------------------------------
     def _start_art_check(self, snap: MediaSnapshot, now: int, keep_schedule: bool = False) -> None:
@@ -803,6 +812,7 @@ class Engine:
         try:
             if await self._refresh_art(snap, tid) and self._track_announced:
                 assert self.track is not None
+                self._notify_lights()
                 await self._broadcast(P.track_msg(self.track), None)
         except asyncio.CancelledError:
             raise
