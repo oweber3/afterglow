@@ -51,6 +51,12 @@ export function placeCardOn(settings) {
   return !(settings && settings.bubbles_place_card === false);
 }
 
+// bubbles_map_moments: journey and mood maps as well as real places (only while the place card
+// is on). Off only when it is exactly false, so an older backend without the key keeps them on.
+export function mapMomentsOn(settings) {
+  return placeCardOn(settings) && !(settings && settings.bubbles_map_moments === false);
+}
+
 function hexToRgb(hex) {
   const n = parseInt(hex.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];

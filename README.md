@@ -130,6 +130,7 @@ Created on first run: at the repo root for a development copy (it is not committ
   "bubbles_header": "song",
   "bubbles_background": "black",
   "bubbles_place_card": true,
+  "bubbles_map_moments": true,
   "lyrics_text_scale": 1.0,
   "accent_color": "album",
   "bubbles_clock_font": "rounded",
@@ -167,6 +168,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `bubbles_header` | What the Bubbles view shows at the top: `song`, `clock`, `both` (song + clock) or `none`. Default `song`. Clicking the top of the Bubbles view steps song, clock, both, none (and saves it). |
 | `bubbles_background` | The Bubbles view's background: `black`, `art` (the album art) or `color` (soft album colours, as in the other views). Default `black`. |
 | `bubbles_place_card` | `true` shows the Bubbles view's place card when a lyric names a place; `false` hides it. Default `true`. Used by the Bubbles view. |
+| `bubbles_map_moments` | With the place card on, `true` also gives a few lines that don't name a real place a drawn map: a journey (a dotted route with a dot travelling along it) for lines about leaving or distance ("drive away", "miles from home"), or a mood map for a town, a city, a road, the sea or home. At most one of these every four lines, never next to another map card. `false`: only lines naming a real place get a card. Default `true`. A value that is not `true` or `false` falls back to `true`. Used by the Bubbles view. |
 | `lyrics_text_scale` | Lyric text size as a factor, 0.75 to 1.5 (the settings window shows 75% to 150%). Default `1.0`, today's size. Used by the lyric views. |
 | `accent_color` | `"album"` (default: the colour follows the album, as before) or a fixed colour `"#rrggbb"` (lower case). Used by the lyric views. |
 | `bubbles_clock_font` | Font style of the Bubbles view's clock: `system` (the OS font: SF Pro on a Mac, Segoe UI on Windows), `rounded`, `clean`, `thin`, `serif` or `condensed` (fonts bundled with the views, all SIL Open Font License). Default `rounded`. |
@@ -340,7 +342,8 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "bubbles_clock_font": "rounded", "bubbles_song_font": "system",
   "kinetic_background": "black", "constellation_background": "black", "ribbon_background": "black",
   "neon_background": "black", "cascade_background": "black", "album_background": "color",
-  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black" }
+  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
+  "bubbles_map_moments": true }
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
@@ -348,6 +351,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `glow_enabled`, `glow_style` (`orbit` | `pulse`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
 - `bubbles_header` (`song` | `clock` | `both` | `none`), `bubbles_background` (`black` | `art` | `color`) (added): the Bubbles view's options, same meaning as in `config.json`; set from the settings window.
 - `bubbles_place_card` (added, `true` | `false`, default `true`): show the Bubbles view's place card when a lyric names a place. Used by the Bubbles view.
+- `bubbles_map_moments` (added, `true` | `false`, default `true`): with the place card on, also show journey and mood maps for a few lines about leaving, towns, cities, roads, the sea or home, same meaning as in `config.json`. A missing value means `true`. Used by the Bubbles view.
 - `lyrics_text_scale` (added, 0.75..1.5, default `1.0`): lyric text size as a factor. Used by the lyric views.
 - `accent_color` (added, `"album"` | `"#rrggbb"`, default `"album"`): `"album"` follows the album's colour (as before); a colour is a fixed accent. Used by the lyric views.
 - `bubbles_clock_font`, `bubbles_song_font` (added, `system` | `rounded` | `clean` | `thin` | `serif` | `condensed`, defaults `rounded` and `system`): font style of the Bubbles view's clock and of its song header, same meaning as in `config.json`. A missing or unknown value means the default.
@@ -432,7 +436,7 @@ Opt-in streams. The only topic is `debug`.
   "settings": { "glow_style": "pulse", "glow_border_px": 5,
                 "monitors": { "AUS2489-401af5": { "view": "neon", "enabled": true } } } }
 ```
-(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background`, `lyrics_font`, `lyrics_align`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
+(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `bubbles_map_moments` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background`, `lyrics_font`, `lyrics_align`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
 
 ### `audio` (server → client)
 

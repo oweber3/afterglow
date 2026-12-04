@@ -323,7 +323,8 @@ ADDED_DEFAULTS = {"motion_artwork": False, "bubbles_header": "song", "bubbles_ba
                   "bubbles_clock_font": "rounded", "bubbles_song_font": "system", "kinetic_background": "black", "constellation_background": "black",
                                  "ribbon_background": "black", "neon_background": "black",
                                  "cascade_background": "black", "album_background": "color",
-                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black"}
+                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
+                                 "bubbles_map_moments": True}
 
 
 def test_glow_settings_hot_reload(tmp_path):
@@ -928,7 +929,7 @@ def test_settings_message_is_pinned(tmp_path):
             "bubbles_header", "bubbles_background", "bubbles_place_card", "lyrics_text_scale",
             "accent_color", "bubbles_clock_font", "bubbles_song_font", "kinetic_background",
             "constellation_background", "ribbon_background", "neon_background", "cascade_background",
-            "album_background", "lyrics_font", "lyrics_align", "lens_background"]
+            "album_background", "lyrics_font", "lyrics_align", "lens_background", "bubbles_map_moments"]
         assert msg == {
             "v": 1, "type": "settings", "lyrics_offset_ms": 0, "reduced_motion": False,
             "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
@@ -938,7 +939,8 @@ def test_settings_message_is_pinned(tmp_path):
             "bubbles_clock_font": "rounded", "bubbles_song_font": "system", "kinetic_background": "black", "constellation_background": "black",
                                  "ribbon_background": "black", "neon_background": "black",
                                  "cascade_background": "black", "album_background": "color",
-                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black"}
+                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
+                                 "bubbles_map_moments": True}
 
     run(go())
 
