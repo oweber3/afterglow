@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell } = require('electron');
 
-const { Backend } = require('./lib/backend');
+const { Backend, backendLogPath } = require('./lib/backend');
 const { FeedClient } = require('./lib/feed');
 const { Controller } = require('./lib/controller');
 const { WindowManager } = require('./lib/windows');
@@ -164,7 +164,11 @@ async function start() {
   fullScreen = mode.fullScreen;
   log(`starting ${fullScreen ? 'in full screen' : 'with the home window'}${atLogin ? ' (launched at sign-in)' : ''}`);
 
-  backend = new Backend({ root: ROOT, mock: MOCK, port: PORT, configPath: CONFIG_PATH, log, onUnexpectedExit: restartBackend });
+  backend = new Backend({
+    root: ROOT, mock: MOCK, port: PORT, configPath: CONFIG_PATH, log, onUnexpectedExit: restartBackend,
+    // The installed app's backend output otherwise goes nowhere (opened from Finder or Start).
+    logFile: app.isPackaged && !MOCK ? backendLogPath({ appDir: CHANNEL.appDir }) : null,
+  });
   feed = new FeedClient(WS_URL);
   controller = new Controller({
     persist: MOCK ? 'memory' : 'config',

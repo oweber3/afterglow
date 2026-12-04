@@ -189,6 +189,10 @@ class MediaReader:
         self.apple_music_open: bool | None = None
         # macOS refused the Apple events (the user said no to the Automation prompt).
         self.permission_denied = False
+        # Music reports no artwork for many streamed songs whose cover isn't in its
+        # local cache (often for the whole song): the engine looks those up online
+        # at once instead of waiting (engine.ART_FALLBACK_WAIT_MS).
+        self.art_fallback_wait_ms = 0
         # Last (shuffle, repeat) read and when (ms); 0 = read them at the next read.
         self._modes: tuple[bool | None, str | None] = (None, None)
         self._modes_at = 0.0
@@ -201,6 +205,8 @@ class MediaReader:
             self.permission_denied = True
         elif e.number in ERR_NOT_RUNNING:
             self.apple_music_open = False
+        elif what == "artwork":
+            log.info("artwork read failed: %s", e)
         else:
             log.debug("%s failed: %s", what, e)
 
