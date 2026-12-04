@@ -74,6 +74,7 @@ test("every settings key in the README is handled", () => {
     "lyrics_text_scale", "motion_artwork", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
     "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lens_background", "glass_background",
+    "lights_enabled", "lights_source", "lights_color", "lights_brightness", "lights_speed", "lights_dim_on_pause", "lights_targets",
     ...Object.keys(VIEW_OPTION_SPECS),
   ].sort());
 });
@@ -542,10 +543,10 @@ test("screensShowing: the screen numbers showing a look, by diagram order; none 
   assert.deepEqual(screensShowing("bubbles", null, eff), []);
 });
 
-test("settings page: Screens, Appearance, Glow, General; the lyric options for all screens are on Appearance", () => {
+test("settings page: Screens, Appearance, Glow, Lights, General; the lyric options for all screens are on Appearance", () => {
   const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
   const pages = [...html.matchAll(/<section class="page[^"]*" data-page="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(pages, ["screens", "appearance", "glow", "general"]);
+  assert.deepEqual(pages, ["screens", "appearance", "glow", "lights", "general"]);
   const tabs = [...html.matchAll(/role="tab" id="tab-(\w+)" data-page="(\w+)" aria-controls="page-(\w+)"/g)];
   assert.deepEqual(tabs.map((m) => m[2]), pages, "the tab bar lists the pages in order");
   for (const m of tabs) assert.ok(m[1] === m[2] && m[2] === m[3]);
@@ -553,6 +554,7 @@ test("settings page: Screens, Appearance, Glow, General; the lyric options for a
   for (const id of ["text-scale", "lyrics-font-select", "lyrics-align", "accent-mode", "accent-color", "offset", "offset-reset", "pv-appearance"]) assert.ok(page("appearance").includes(`id="${id}"`), id);
   for (const id of ["all-monitors", "mons", "hero-screen", "hero-use", "rail", "view-panel", "vp-rows", "vp-use"]) assert.ok(page("screens").includes(`id="${id}"`), id);
   for (const id of ["glow-on", "glow-style", "glow-preset", "glow-border", "glow-brightness", "glow-beat", "pv-glow"]) assert.ok(page("glow").includes(`id="${id}"`), id);
+  for (const id of ["lights-search", "lights-bridges", "lights-manual-form", "lights-cancel", "lights-forget", "lights-targets", "lights-enabled", "lights-source", "lights-color", "lights-brightness", "lights-speed", "lights-dim"]) assert.ok(page("lights").includes(`id="${id}"`), id);
   for (const id of ["reduced-motion", "startup", "start-full-screen", "close-quits", "update-check", "auto-update"]) assert.ok(page("general").includes(`id="${id}"`), id);
   // each view's options are built from the shared list, never written out a second time
   for (const key of ["kinetic_background", "bubbles_header", "motion_artwork", "motion-artwork", "bubbles-place-card"]) assert.ok(!html.includes(`id="${key}"`), key);

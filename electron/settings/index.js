@@ -15,6 +15,7 @@ const {
 } = require('../lib/settingsbridge');
 const { updateText } = require('../lib/updates');
 const { PreviewCache, slotName } = require('./previewcache');
+const { LIGHTS_CHANNELS, subscribeMessage, actionMessage } = require('./lights');
 
 // The shared Eclipse logo PNG as a data URL, for the page's title bar fallback.
 let logoCache = null;
@@ -67,6 +68,7 @@ class SettingsWindow {
     this.snapshots = null;
     this.previewCache = null;
     this.cachedPreviews = null;
+    this.lightsWanted = false; // the page's Lights page is open: the feed's `lights` topic is on
   }
 
   // The still pictures kept on disk (userData/preview-cache), read once per window.
@@ -109,7 +111,14 @@ class SettingsWindow {
       if (msg.type === 'monitors') setImmediate(() => this.sendMonitors());
       else this.send(msg);
     };
-    const onOpen = () => this.send(connectionMessage(true));
+    // Lights (Settings > Lights): the backend sends `lights` only to a client that subscribed.
+    const onLights = (msg) => this.send(msg);
+    this.feed.on('lights', onLights);
+    this.offs.push(() => this.feed.removeListener('lights', onLights));
+    const onOpen = () => {
+      this.send(connectionMessage(true));
+      if (this.lightsWanted) this.feed.send(subscribeMessage(true)); // a new connection starts with no topics
+    };
     const onClose = () => this.send(connectionMessage(false));
     const onLayout = () => this.sendMonitors();
     this.feed.on('message', onMessage);
@@ -202,6 +211,16 @@ class SettingsWindow {
     on(CHANNELS.set, (ev, patch) => {
       if (fromPage(ev)) this.apply(patch);
     });
+    on(LIGHTS_CHANNELS.subscribe, (ev, wanted) => {
+      if (fromPage(ev)) this.setLightsTopic(wanted === true);
+    });
+    on(LIGHTS_CHANNELS.action, (ev, arg) => {
+      if (!fromPage(ev)) return;
+      const msg = actionMessage(arg);
+      if (!msg) return;
+      // Never log the message: it is only an id or an address, but pairing is the user's business.
+      if (!this.feed.send(msg)) this.log('settings: not connected; lights action not sent');
+    });
     ipcMain.handle(CHANNELS.loginItem, (ev, arg) => {
       if (!fromPage(ev)) return this.loginItemState();
       return this.setLoginItem(Boolean(arg && arg.openAtLogin));
@@ -268,6 +287,7 @@ class SettingsWindow {
     wc.on('did-start-navigation', (ev, _url, isInPlace, isMainFrame) => {
       if (mainFrameReload(ev, isInPlace, isMainFrame)) {
         this.pageReady = false;
+        this.setLightsTopic(false);
         this.snapshots?.stop();
       }
     });
@@ -298,6 +318,7 @@ class SettingsWindow {
     });
     win.on('closed', () => {
       if (this.win === win) {
+        this.setLightsTopic(false);
         this.snapshots?.stop();
         this.win = null;
         this.pageReady = false;
@@ -334,6 +355,13 @@ class SettingsWindow {
     }
     this.log(`settings: ${JSON.stringify(msg.settings)}`);
     this.controller.noteSent(layoutChanges(msg.settings));
+  }
+
+  // Turn the feed's `lights` topic on or off (the Lights page is open or not).
+  setLightsTopic(wanted) {
+    if (this.lightsWanted === wanted) return;
+    this.lightsWanted = wanted;
+    this.feed.send(subscribeMessage(wanted)); // not connected: onOpen subscribes when it is
   }
 
   monitorsForPage() {
@@ -410,6 +438,7 @@ class SettingsWindow {
         // ignore
       }
     }
+    this.setLightsTopic(false);
     this.snapshots?.stop();
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
     this.win = null;
