@@ -19,7 +19,7 @@ VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "le
 # Client -> server "control" actions; also the keys of playback.controls.
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_MODES = ("none", "track", "list")
-GLOW_STYLES = ("orbit", "pulse")
+GLOW_STYLES = ("orbit", "pulse", "drift")
 AUDIO_STATES = ("on", "off", "unavailable")
 
 

@@ -1,11 +1,12 @@
 # Glow overlay
 
-A glowing border around every screen that shows an Afterglow view, in the current album's colors. There are two styles:
+A glowing border around every screen that shows an Afterglow view, in the current album's colors. There are three styles:
 
 - **orbit** (default): the border stays softly lit, and two comets of light (bright head, long fading tail) travel round the screen's edges and turn the corners, speeding up briefly on each beat.
 - **pulse**: the whole glow breathes with the music (brighter and reaching further inward when it's loud) and kicks on each beat with a flare that rolls in from the edges.
+- **drift**: one continuous glowing line 6 px in from the screen's edges with slightly rounded corners, uneven in thickness and brightness from summed waves that slowly morph while the whole pattern glides round the frame, surging and easing every ~2.6 s.
 
-In both styles the colors cross-fade to the new album's colors when the song changes, and the glow fades away after 5 seconds of pause.
+In all three styles the colors cross-fade to the new album's colors when the song changes, and the glow fades away after 5 seconds of pause.
 
 ## What it does
 
@@ -34,7 +35,15 @@ The level drives both the glow's intensity and its **reach** (how far it extends
 - `glow_beat_sensitivity` scales both beat parts (0 = no kicks); `glow_brightness` scales everything. Calm (0.6 / 0.3 / 5) gives a dim glow with small kicks, Lively (1 / 1 / 8) the full range with kicks about 1.4 times the default.
 - Only layer opacities change per frame; the layers are painted once.
 
-### Both styles
+### Drift
+
+- One continuous rounded-rectangle ribbon (`6` px inset from the edge, `14` px corner radius) whose thickness and opacity vary smoothly along its length from four summed spatial sine waves (`2, 3, 5, 7` cycles around the perimeter) with slow incommensurate phase drifts so the shape slowly evolves.
+- Travels together around the edge with a smooth periodic surge rhythm (every `2.6` s) rather than bouncing or pulsing with the audio.
+- Uses the same OKLab-normalized `track.palette` / `accent_color` colours (`vivid` for the core line, `glowTone` for the soft glow) with 800 ms cross-fades.
+- `glow_beat_sensitivity` scales the travel speed and surge strength (Calm / Normal / Lively presets); `glow_border_px` (4..8) scales thickness; `glow_brightness` scales overall opacity.
+- Rendered in four slim edge `<canvas>` strips (`32` px deep, leaving the interior of the screen transparent) with a downscaled mipmap glow (`0.25x` → `0.125x`) plus crisp core pass.
+
+### All styles
 
 - **No `audio` messages** (none at all, or none for 750 ms): steady brightness.
 - **Reduced motion** (`settings.reduced_motion: true`, the OS "show animations" setting off, i.e. `prefers-reduced-motion`, or `AFTERGLOW_GLOW_MOTION=reduced`): a steady glow in either style. No comets, no flare, no overshoot. The color cross-fade and the pause fade still happen; they are plain opacity fades.
@@ -48,7 +57,7 @@ Read from the backend's `settings` message when present. Missing or invalid valu
 
 | Field | Values | Default |
 |---|---|---|
-| `glow_style` | `"orbit"` or `"pulse"` | `"orbit"` (or `AFTERGLOW_GLOW_STYLE` / `--glow-style`) |
+| `glow_style` | `"orbit"`, `"pulse"`, or `"drift"` | `"orbit"` (or `AFTERGLOW_GLOW_STYLE` / `--glow-style`) |
 | `glow_enabled` | bool | `true` |
 | `glow_brightness` | 0..1, multiplies the whole glow | `1` |
 | `glow_beat_sensitivity` | 0..1. Scales the beat flare (pulse), push and comet flash (orbit); 0 = ignore beats | `0.7` (the strength described above) |
@@ -90,7 +99,7 @@ Quit with Ctrl+Alt+Q or the tray. The mock plays at once (audio at 30 Hz, a beat
 
 | Setting | Meaning |
 |---|---|
-| `AFTERGLOW_GLOW_STYLE=orbit\|pulse` | Default style (also `start({style})`, launcher `--glow-style`) |
+| `AFTERGLOW_GLOW_STYLE=orbit\|pulse\|drift` | Default style (also `start({style})`, launcher `--glow-style`) |
 | `AFTERGLOW_GLOW_BORDER_PX=N` | Border width in px, 4 to 8 (default 6) |
 | `AFTERGLOW_GLOW_MOTION=reduced` | Force reduced motion |
 | `AFTERGLOW_GLOW_SWITCH=ms:style,...` | Launcher only: switch style live at these times, as a settings change would |
