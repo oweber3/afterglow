@@ -67,7 +67,7 @@ h4 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
 
 /* ---------- Opening: the Eclipse logo and name, like the app's first-time setup ---------- */
 .band.dark.opening { background: #000; }
-.opening { position: relative; overflow: hidden; padding: 40px 22px; min-height: calc(100vh - 48px); min-height: calc(100svh - 48px); display: flex; align-items: center; justify-content: center; gap: 56px; --conic: conic-gradient(from 200deg, #9b57ff, #ff6281, #ff9f1d, #ffb23a, #ff9f1d, #ff6281, #9b57ff); }
+.opening { position: relative; overflow: hidden; padding: 40px 22px; min-height: calc(78vh - 48px); min-height: calc(78svh - 48px); display: flex; align-items: center; justify-content: center; gap: 56px; --conic: conic-gradient(from 200deg, #9b57ff, #ff6281, #ff9f1d, #ffb23a, #ff9f1d, #ff6281, #9b57ff); }
 /* A soft glow along the edges fades in */
 .edge-glow { position: absolute; inset: 0; pointer-events: none; opacity: .4; animation: fade-in 1.6s ease-out 1.5s backwards;
   -webkit-mask: linear-gradient(to right, #000, rgba(0, 0, 0, .25) 4%, transparent 9%, transparent 91%, rgba(0, 0, 0, .25) 96%, #000), linear-gradient(#000, rgba(0, 0, 0, .25) 5%, transparent 11%, transparent 89%, rgba(0, 0, 0, .25) 95%, #000);
@@ -76,7 +76,7 @@ h4 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
 @keyframes fade-in { from { opacity: 0; } }
 
 /* The Eclipse: a corona, a halo, and a dark disc that slides into place */
-.opening-mark { --s: min(70vh, 40vw, 640px); position: relative; width: var(--s); height: var(--s); flex: none; }
+.opening-mark { --s: min(52vh, 40vw, 520px); position: relative; width: var(--s); height: var(--s); flex: none; }
 .opening-mark i { position: absolute; border-radius: 50%; }
 .opening-mark .corona, .opening-mark .halo { inset: 17%; background: var(--conic); }
 .opening-mark .halo { filter: blur(calc(var(--s) * .057)); opacity: .9; animation: halo-in 1.8s ease-out 1.8s backwards; }
@@ -269,7 +269,7 @@ kbd {
   .band { padding: 72px 0; }
   .hero { padding: 56px 0 64px; }
   .opening { flex-direction: column; gap: 22px; padding: 32px 22px; }
-  .opening-mark { --s: min(80vw, 44vh); }
+  .opening-mark { --s: min(72vw, 36vh); }
   .opening-word { font-size: 26px; text-indent: .42em; }
   .hero-grid { grid-template-columns: 1fr; gap: 40px; }
   .hero-art { width: 92%; margin: 0 auto; }
@@ -290,3 +290,5 @@ kbd {
   .opening *, .opening-word, .edge-glow { animation: none !important; }
   * { transition: none !important; }
 }
+/* Already played this visit: show the finished frame */
+.seen .opening *, .seen .opening-word, .seen .edge-glow { animation: none !important; }
