@@ -2,6 +2,7 @@
 // `afterglow:idle` event) and fades out when idle. Pure helpers are exported at
 // the top so they can be unit-tested in Node without a browser.
 import { accentFor } from "./prefs.js";
+import { loadUITokens } from "./tokens.js";
 
 const STYLE_ID = "afterglow-controlbar-style";
 const PENDING_SEEK_MS = 1500;
@@ -21,7 +22,7 @@ const ICONS = {
 
 const CSS = `
 .ag-cb {
-  --ag-cb-accent: #ffffff;
+  --ag-cb-accent: var(--ag-white);
   --ag-cb-btn: clamp(30px, 4.4vmin, 66px);
   --ag-cb-big: clamp(42px, 6.2vmin, 92px);
   --ag-cb-extra: clamp(28px, 3.7vmin, 54px);
@@ -32,19 +33,19 @@ const CSS = `
   z-index: 1000;
   display: flex;
   align-items: center;
-  gap: clamp(8px, 1.4vmin, 22px);
+  gap: clamp(var(--ag-space-8), 1.4vmin, var(--ag-space-22));
   max-width: calc(100vw - 4vmin);
   box-sizing: border-box;
-  padding: clamp(6px, 0.9vmin, 14px) clamp(14px, 2vmin, 30px);
-  border-radius: 9999px;
+  padding: clamp(var(--ag-space-6), 0.9vmin, var(--ag-space-14)) clamp(var(--ag-space-14), 2vmin, var(--ag-space-30));
+  border-radius: var(--ag-radius-bar);
   /* light glass: faint tint, real blur, thin ring; a soft shadow keeps it readable on bright backgrounds */
-  background: rgba(30, 30, 38, 0.34);
-  backdrop-filter: blur(22px) saturate(1.5) brightness(0.5);
-  -webkit-backdrop-filter: blur(22px) saturate(1.5) brightness(0.5);
+  background: var(--ag-floating-bar-fill);
+  backdrop-filter: var(--ag-floating-bar-backdrop);
+  -webkit-backdrop-filter: var(--ag-floating-bar-backdrop);
   border: 0;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 0.8vmin 3vmin rgba(0, 0, 0, 0.28);
-  color: #ffffff;
-  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  box-shadow: var(--ag-floating-bar-ring), var(--ag-player-bar-shadow);
+  color: var(--ag-white);
+  font-family: var(--ag-font-player);
   user-select: none;
   -webkit-user-select: none;
   opacity: 0;
@@ -73,7 +74,7 @@ const CSS = `
 .ag-cb-buttons {
   display: flex;
   align-items: center;
-  gap: clamp(2px, 0.45vmin, 6px);
+  gap: clamp(var(--ag-space-2), 0.45vmin, var(--ag-space-6));
   flex: none;
 }
 .ag-cb-btn {
@@ -85,9 +86,9 @@ const CSS = `
   padding: 0;
   margin: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--ag-radius-circle);
   background: transparent;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--ag-white-85);
   cursor: pointer;
   flex: none;
   -webkit-tap-highlight-color: transparent;
@@ -100,8 +101,8 @@ const CSS = `
   pointer-events: none;
 }
 .ag-cb-btn:hover {
-  background: rgba(255, 255, 255, 0.17);
-  color: #ffffff;
+  background: var(--ag-white-17);
+  color: var(--ag-white);
 }
 .ag-cb-btn:active { transform: scale(0.92); }
 .ag-cb-btn:focus { outline: none; }
@@ -112,35 +113,35 @@ const CSS = `
 .ag-cb-btn.ag-cb-play {
   width: var(--ag-cb-big);
   height: var(--ag-cb-big);
-  margin: 0 clamp(2px, 0.5vmin, 8px);
-  background: #ffffff;
-  color: #0c0c10;
+  margin: 0 clamp(var(--ag-space-2), 0.5vmin, var(--ag-space-8));
+  background: var(--ag-play-fill);
+  color: var(--ag-play-ink);
   box-shadow:
     0 0 2.4vmin color-mix(in srgb, var(--ag-cb-accent) 60%, transparent),
-    0 0.2vmin 0.8vmin rgba(0, 0, 0, 0.4);
+    var(--ag-play-disc-shadow);
 }
 .ag-cb-btn.ag-cb-play svg { width: 46%; height: 46%; }
 .ag-cb-btn.ag-cb-play:hover {
-  background: #ffffff;
-  color: #000000;
+  background: var(--ag-play-fill);
+  color: var(--ag-black);
   transform: scale(1.05);
   box-shadow:
     0 0 3.4vmin color-mix(in srgb, var(--ag-cb-accent) 80%, transparent),
-    0 0.2vmin 0.8vmin rgba(0, 0, 0, 0.4);
+    var(--ag-play-disc-shadow);
 }
 .ag-cb-btn.ag-cb-play:active {
-  background: #e6e6ea;
+  background: var(--ag-play-pressed);
   transform: scale(0.93);
 }
-.ag-cb-btn.ag-cb-play:focus-visible { outline-color: #ffffff; }
+.ag-cb-btn.ag-cb-play:focus-visible { outline-color: var(--ag-white); }
 .ag-cb-btn.ag-cb-extra {
   width: var(--ag-cb-extra);
   height: var(--ag-cb-extra);
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  background: var(--ag-white-08);
+  box-shadow: var(--ag-quick-glass-ring);
 }
 .ag-cb-btn.ag-cb-extra svg { width: 56%; height: 56%; }
-.ag-cb-btn.ag-cb-extra:hover { background: rgba(255, 255, 255, 0.17); }
+.ag-cb-btn.ag-cb-extra:hover { background: var(--ag-white-17); }
 .ag-cb.ag-cb-reduced .ag-cb-btn,
 .ag-cb.ag-cb-reduced .ag-cb-btn:hover,
 .ag-cb.ag-cb-reduced .ag-cb-btn:active { transform: none; }
@@ -152,32 +153,32 @@ const CSS = `
 .ag-cb-progress {
   display: flex;
   align-items: center;
-  gap: clamp(6px, 0.9vmin, 11px);
+  gap: clamp(var(--ag-space-6), 0.9vmin, var(--ag-space-11));
   flex: 1 1 auto;
   min-width: 0;
 }
 .ag-cb-time {
   flex: none;
   min-width: 3.4ch;
-  font-size: clamp(11px, 1.35vmin, 15px);
+  font-size: var(--ag-text-player-time);
   font-weight: 500;
   line-height: 1;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.92);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  color: var(--ag-selected-fill);
+  text-shadow: 0 1px 3px var(--ag-black-35);
   font-variant-numeric: tabular-nums;
 }
 .ag-cb-elapsed { text-align: right; }
 .ag-cb-total { text-align: left; }
-.ag-cb-progress.ag-cb-dragging .ag-cb-elapsed { color: #ffffff; }
+.ag-cb-progress.ag-cb-dragging .ag-cb-elapsed { color: var(--ag-white); }
 .ag-cb-hit {
   position: relative;
   width: var(--ag-cb-track-w);
   max-width: 100%;
   flex: 1 1 var(--ag-cb-track-w);
   min-width: clamp(72px, 12vmin, 140px);
-  padding: clamp(8px, 1.1vmin, 14px) 0;
-  margin: calc(-1 * clamp(8px, 1.1vmin, 14px)) 0;
+  padding: clamp(var(--ag-space-8), 1.1vmin, var(--ag-space-14)) 0;
+  margin: calc(-1 * clamp(var(--ag-space-8), 1.1vmin, var(--ag-space-14))) 0;
   touch-action: none;
   cursor: default;
 }
@@ -186,8 +187,8 @@ const CSS = `
   position: relative;
   width: 100%;
   height: clamp(4px, 0.48vmin, 6px);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
+  border-radius: var(--ag-radius-pill);
+  background: var(--ag-slider-track);
   overflow: hidden;
   transition: transform 160ms ease;
 }
@@ -209,7 +210,7 @@ const CSS = `
   width: 100%;
   height: 100%;
   border-radius: inherit;
-  background: #ffffff;
+  background: var(--ag-slider-fill);
   transform-origin: 0 50%;
   transform: scaleX(0);
   will-change: transform;
@@ -220,12 +221,12 @@ const CSS = `
   top: 50%;
   width: clamp(10px, 1.25vmin, 14px);
   height: clamp(10px, 1.25vmin, 14px);
-  margin: calc(-0.5 * clamp(10px, 1.25vmin, 14px)) 0 0 calc(-0.5 * clamp(10px, 1.25vmin, 14px));
-  border-radius: 50%;
-  background: #ffffff;
+  margin: calc(-0.5 * clamp(var(--ag-space-10), 1.25vmin, var(--ag-space-14))) 0 0 calc(-0.5 * clamp(var(--ag-space-10), 1.25vmin, var(--ag-space-14)));
+  border-radius: var(--ag-radius-circle);
+  background: var(--ag-white);
   box-shadow:
     0 0 1.2vmin color-mix(in srgb, var(--ag-cb-accent) 80%, transparent),
-    0 1px 4px rgba(0, 0, 0, 0.4);
+    var(--ag-settings-switch-shadow);
   opacity: 0;
   pointer-events: none;
   will-change: transform, opacity;
@@ -236,13 +237,13 @@ const CSS = `
 .ag-cb-sep {
   width: 1px;
   height: clamp(18px, 2.2vmin, 26px);
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--ag-line-strong);
   flex: none;
 }
 .ag-cb-extras {
   display: flex;
   align-items: center;
-  gap: clamp(4px, 0.6vmin, 8px);
+  gap: clamp(var(--ag-space-4), 0.6vmin, var(--ag-space-8));
   flex: none;
 }
 `;
@@ -341,6 +342,7 @@ function setButtonIcon(doc, btn, icon) {
 
 function injectStyle(doc) {
   if (doc.getElementById && doc.getElementById(STYLE_ID)) return;
+  loadUITokens(doc);
   const style = doc.createElement("style");
   style.id = STYLE_ID;
   style.textContent = CSS;
