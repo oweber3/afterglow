@@ -39,7 +39,7 @@ a:hover { text-decoration: underline; }
   border-bottom: 1px solid rgba(0, 0, 0, .08);
 }
 .bar-inner { max-width: var(--wrap); margin: 0 auto; padding: 0 22px; height: 48px; display: flex; align-items: center; justify-content: space-between; }
-.wordmark { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 600; font-size: .8rem; letter-spacing: .32em; }
+.wordmark { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font-weight: 600; font-size: 1.1rem; letter-spacing: -0.03em; }
 .wordmark:hover { text-decoration: none; }
 .wordmark img { display: block; border-radius: 6px; }
 .menu ul { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 30px; }
@@ -85,7 +85,7 @@ h4 { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; }
 @keyframes halo-in { from { opacity: 0; transform: scale(.85); } }
 @keyframes disc-slide { from { transform: translate(0, 0); } }
 .opening-word {
-  position: relative; margin: 0; font-size: clamp(28px, 4vw, 64px); font-weight: 700; letter-spacing: .42em; color: #fff; text-shadow: 0 0 1px #fff, 0 0 24px rgba(255, 255, 255, .35);
+  position: relative; margin: 0; font-size: clamp(28px, 4vw, 64px); font-weight: 600; letter-spacing: .42em; color: #fff; -webkit-text-fill-color: #fff;
   animation: rise 1s ease-out 2.2s backwards;
 }
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
@@ -248,7 +248,7 @@ kbd {
 .foot { background: var(--grey); color: var(--dim); font-size: .78rem; padding: 22px 0 40px; }
 .foot .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--rule); padding-top: 18px; }
 .foot p { margin: 0; }
-.foot-mark { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: .7rem; color: var(--ink); letter-spacing: .3em; }
+.foot-mark { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--ink); letter-spacing: -0.02em; }
 .foot-mark img { border-radius: 4px; }
 
 /* ---------- Narrow screens ---------- */
