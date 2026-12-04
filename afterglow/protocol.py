@@ -183,6 +183,8 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  lens_background: str = "black",
                  bubbles_map_moments: bool = True,
                  glass_background: str = "black",
+                 controlbar_hide: str = "normal", controlbar_position: str = "bottom",
+                 controlbar_size: str = "normal",
                  song_offsets_ms: dict[str, int] | None = None,
                  **view_options: Any) -> dict[str, Any]:
     """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
@@ -221,6 +223,9 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         lens_background=lens_background,
         bubbles_map_moments=bool(bubbles_map_moments),
         glass_background=glass_background,
+        controlbar_hide=controlbar_hide,
+        controlbar_position=controlbar_position,
+        controlbar_size=controlbar_size,
         **{key: view_options.get(key, default) for key, default in VIEW_OPTION_DEFAULTS.items()},
     )
 

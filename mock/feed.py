@@ -82,15 +82,19 @@ VIEW_BACKGROUND_DEFAULTS = {"kinetic_background": "black", "constellation_backgr
 LYRICS_FONTS = ("view",) + FONT_STYLES
 LYRICS_ALIGNS = ("view", "left", "center")
 LYRIC_STYLE_DEFAULTS = {"lyrics_font": "view", "lyrics_align": "view"}
+# (And the hover player bar's look: how long it stays, where it sits, how big it is.)
+CONTROLBAR_CHOICES = {"controlbar_hide": ("fast", "normal", "slow", "never"),
+                      "controlbar_position": ("bottom", "top"), "controlbar_size": ("normal", "compact")}
+CONTROLBAR_DEFAULTS = {"controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal"}
 BUBBLES_DEFAULTS = {"bubbles_header": "song", "bubbles_background": "black",
                     "bubbles_clock_font": "rounded", "bubbles_song_font": "system",
-                    **VIEW_BACKGROUND_DEFAULTS, **LYRIC_STYLE_DEFAULTS}
+                    **VIEW_BACKGROUND_DEFAULTS, **LYRIC_STYLE_DEFAULTS, **CONTROLBAR_DEFAULTS}
 BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
                    "bubbles_background": BACKGROUNDS,
                    "bubbles_clock_font": FONT_STYLES, "bubbles_song_font": FONT_STYLES,
                    **{key: BACKGROUNDS for key in VIEW_BACKGROUND_DEFAULTS},
                    "album_background": ALBUM_BACKGROUNDS,
-                   "lyrics_font": LYRICS_FONTS, "lyrics_align": LYRICS_ALIGNS}
+                   "lyrics_font": LYRICS_FONTS, "lyrics_align": LYRICS_ALIGNS, **CONTROLBAR_CHOICES}
 # Look options (settings window); the views use them, the mock just carries them.
 # Each view's own look options (album_layout, lens_tilt, ...) too: the same list and rules as the
 # backend (web/shared/data/viewoptions.json, read by afterglow/viewoptions.py).
@@ -364,7 +368,7 @@ class State:
         self.controls = {a: True for a in CONTROL_ACTIONS}  # what the fake player supports
         self.shuffle = False
         self.repeat = "none"
-        self.volume = 1.0
+        self.volume = 0.6  # the fake player's volume (0..1), echoed back in playback
         self.all_monitors_enabled = True
         self.monitors = [dict(m) for m in MONITORS]
         self.motion = motion  # tracks carry `motion` (the test videos must exist)
@@ -610,7 +614,7 @@ class State:
             "track": self.track_index, "position_ms": self.position(),
             "playing": self.is_playing, "lyrics_status": self.lyrics_status,
             "lyrics_offset_ms": self.offset_ms, "reduced_motion": self.reduced_motion,
-            "controls": dict(self.controls), "shuffle": self.shuffle, "repeat": self.repeat,
+            "controls": dict(self.controls), "shuffle": self.shuffle, "repeat": self.repeat, "volume": self.volume,
             "motion": self.motion, "source_app": self.source_app,
             "apple_music_open": self.apple_music_open,
             "apple_music_installed": self.apple_music_installed,

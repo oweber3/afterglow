@@ -52,6 +52,23 @@ export function lyricsAlign(settings) {
   return LYRICS_ALIGNS.includes(v) ? v : "view";
 }
 
+// The hover player bar: controlbar_hide ("fast", "normal", "slow", "never": how long it stays after
+// the mouse stops), controlbar_position ("bottom" or "top") and controlbar_size ("normal" or
+// "compact"). Anything else (or a backend without them): normal, bottom, normal. "normal" follows the
+// cursor's own idle timer (cursor.js); fast and slow have their own, in ms.
+export const CONTROLBAR_HIDES = ["fast", "normal", "slow", "never"];
+export const CONTROLBAR_POSITIONS = ["bottom", "top"];
+export const CONTROLBAR_SIZES = ["normal", "compact"];
+export const CONTROLBAR_HIDE_MS = { fast: 1500, slow: 6000 };
+export function controlBarPrefs(settings) {
+  const pick = (key, list, fallback) => (settings && list.includes(settings[key]) ? settings[key] : fallback);
+  return {
+    hide: pick("controlbar_hide", CONTROLBAR_HIDES, "normal"),
+    position: pick("controlbar_position", CONTROLBAR_POSITIONS, "bottom"),
+    size: pick("controlbar_size", CONTROLBAR_SIZES, "normal"),
+  };
+}
+
 // bubbles_place_card: false only when it is exactly false.
 export function placeCardOn(settings) {
   return !(settings && settings.bubbles_place_card === false);
