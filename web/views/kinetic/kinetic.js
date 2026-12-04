@@ -24,7 +24,7 @@ const opts = createOptionStore(ag, OPTIONS, { view: "kinetic", params, storage }
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 // The view's options and the lyric options it follows: web/shared/data/viewoptions.json.
 export const QUICK_SETTINGS = viewQuickOptions("kinetic");
-const bar = mountControlBar(ag);
+const bar = mountControlBar(ag, { avoidTop: [".kc"] });
 {
   const ag = opts.panelClient;   // the client as the panel sees it: with this view's own options too
   mountQuickPanel(ag, { title: "Kinetic", groups: QUICK_SETTINGS, bar });

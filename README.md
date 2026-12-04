@@ -31,7 +31,7 @@ It writes `packaging\out\Afterglow-Setup-<version>.exe` (about 135 MB; about 380
 
 - **Your settings** are in `%APPDATA%\Afterglow\config.json` (the installed app never uses the repo's `config.json`), lyric and artwork caches in `%LOCALAPPDATA%\Afterglow`. Updating or uninstalling keeps both; delete those folders by hand to remove them.
 - **Updates:** the installed app checks GitHub for a new release shortly after it starts and every few hours, downloads it in the background and installs it when Afterglow quits (or at once with **Restart now** in the Afterglow window). Settings > General shows the version, has **Check for updates**, and **Install updates automatically** (on by default; off: it only tells you, and downloads when you click). Your settings are kept. On a Mac it tells you about a new version and opens the download page: the Mac app isn't signed with an Apple Developer certificate, so it can't replace itself. Copies run with `npm start` never update. Afterglow 0.1.0 has no updater yet: install the next version by hand once.
-- **What's new:** the first time Afterglow opens after an update, the Afterglow window lists what changed since the version you last saw (New, Fixed, Faster). It's always there under (?) → **What's new**, and in the tray menu. What each part of the version number means: [docs/VERSIONING.md](docs/VERSIONING.md).
+- **What's new:** the first time Afterglow opens after an update, the Afterglow window shows a short summary of what changed since the version you last saw, with **See everything that changed** for the full list on GitHub. It's always there under (?) → **What's new**, and in the tray menu. What each part of the version number means: [docs/VERSIONING.md](docs/VERSIONING.md).
 - **Launch at Windows startup** (in Settings) registers the installed `Afterglow.exe`; uninstalling removes that entry.
 - **Uninstall:** Windows Settings → Apps → Installed apps → Afterglow → Uninstall.
 - Run either the installed app or a development copy (`npm start`), not both: both use port 8765 by default.
@@ -71,6 +71,22 @@ See [electron/README.md](electron/README.md) for hotkeys, the tray, the settings
 ### Running against the mock
 
 `mock/feed.py` speaks the same message format with made-up songs, so views can be developed without Apple Music. See [mock/README.md](mock/README.md).
+
+## Lights (Philips Hue)
+
+Afterglow can fade Philips Hue colour lights to the song's album colours, the app's accent colour, or a fixed colour. Sync starts off. In **Settings → Lights**, search for your Hue Bridge or enter its LAN address, then press the round button on the bridge when prompted. Select the rooms, zones or lights you want to sync, use **Identify** to see which lights a target controls, then turn **Sync lights** on.
+
+Pairing and light control run on your home network. Search checks the LAN first and queries Philips Hue's public discovery directory only if it finds no local bridge. There is no Hue account to sign in to.
+
+Pause can dim the lights to 30% of their selected brightness. With no track loaded the lights keep their last colour. Turning sync off, forgetting the bridge, or closing Afterglow restores each light's previous state. Afterglow also tries to restore that state when it starts after a crash.
+
+To try the backend flow without a bridge, run the mock on a development port:
+
+```powershell
+.\.venv\Scripts\python -m mock.feed --port 8900
+```
+
+Connect a WebSocket client to `ws://127.0.0.1:8900/ws`. Subscribe to `lights`, send `discover`, then send `pair` with the returned bridge ID. The mock waits about three seconds in `press_button` before returning three targets. Add `--lights-fail` to simulate a button timeout.
 
 ### Tests
 
@@ -123,6 +139,13 @@ Created on first run: at the repo root for a development copy (it is not committ
   "all_monitors_enabled": true,
   "reduced_motion": false,
   "audio_enabled": true,
+  "lights_enabled": false,
+  "lights_source": "album",
+  "lights_color": "#ff8a3d",
+  "lights_brightness": 0.7,
+  "lights_speed": "medium",
+  "lights_dim_on_pause": true,
+  "lights_targets": [],
   "glow_enabled": true,
   "glow_style": "orbit",
   "glow_border_px": 6,
@@ -148,6 +171,9 @@ Created on first run: at the repo root for a development copy (it is not committ
   "lyrics_extra": "off",
   "lens_background": "black",
   "glass_background": "black",
+  "controlbar_hide": "normal",
+  "controlbar_position": "bottom",
+  "controlbar_size": "normal",
   "album_layout": "cover",
   "kinetic_card": "off",
   "lens_highlight": "accent",
@@ -167,6 +193,13 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `all_monitors_enabled` | Master on/off for every monitor. |
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
+| `lights_enabled` | Turns Philips Hue sync on. Default `false`. |
+| `lights_source` | `album` spreads the album accent and palette across the selected lights. `accent` uses `accent_color` or the album accent. `fixed` uses `lights_color`. Default `album`. |
+| `lights_color` | Lower-case `#rrggbb` used by the fixed source. Default `#ff8a3d`. |
+| `lights_brightness` | Brightness from `0.1` to `1.0`. Default `0.7`. |
+| `lights_speed` | `slow` fades in about 4 s, `medium` in 2 s, and `fast` in 0.8 s. Default `medium`. |
+| `lights_dim_on_pause` | Dims to 30% of the selected brightness when playback pauses. Default `true`. |
+| `lights_targets` | Up to 50 target IDs from the `lights` message. Default `[]`. |
 | `glow_enabled` | Glow overlay on/off. Default `true`. |
 | `glow_style` | `orbit` (light travelling round the border), `pulse`, or `drift` (an uneven line of light gliding round the edge). Default `orbit`. |
 | `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
@@ -183,6 +216,9 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `bubbles_song_font` | Font style of the Bubbles view's song header (title and artist, and the song line under the clock); same values as `bubbles_clock_font`. Default `system`. |
 | `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `album_background` | What each view shows behind its lyrics: `black`, `art` (the album art, enlarged, blurred and darkened) `color` (a soft, slowly drifting gradient of the album's colours, kept dark so lyrics stay readable) or `cover` (the album art itself, sharp, filling the screen under a light dimming scrim; drag on empty background to pan it, double-click to reset; the crop is remembered per album and screen). `album_background` has no `cover` (its own sharp cover sits in front). Default `black`, except `album_background`: `color`. The view's own effects stay on top. |
 | `lyrics_font` | Font of the lyrics in every lyric view (Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade, Lens, Aura, Glass): `view` (each view's own font) or one of the font styles of `bubbles_clock_font`. Default `view`. |
+| `controlbar_hide` | How long the hover player bar stays after the mouse stops: `fast` (1.5 s), `normal` (the cursor's own delay, about 2 s), `slow` (6 s) or `never` (always visible). Default `normal`. |
+| `controlbar_position` | Where the player bar sits: `bottom` or `top` (under the view's own song card or header there, if it has one). Default `bottom`. |
+| `controlbar_size` | `normal`, or `compact` (smaller, without the time text). Default `normal`. |
 | `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Bubbles, Ribbon, Neon, Cascade): `view` (each view's own layout), `left` or `center`. Kinetic, Constellation, Lens and Glass keep their own layout. Default `view`. |
 | `lyrics_extra` | Extra line shown under each lyric when available: `off`, `translation` or `roman` (romanisation). Default `off`. |
 | `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (88 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
@@ -191,7 +227,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 
 The desktop app also keeps its own preferences in this file under a `"desktop_app"` key (`start_full_screen`, `close_quits`, and two "shown once" flags, plus `floating_lyrics`: the floating lyrics window's `open_on_start`, `click_through`, `font_size` (14 to 72), `opacity` of its backing (0 to 1), and its place per monitor; see electron/README.md). Only the app writes it; the backend keeps it untouched and does not send it in `settings`. Don't hand-edit it while the app runs.
 
-A hand-edited `bubbles_header` / `bubbles_background` / `bubbles_clock_font` / `bubbles_song_font` / `<view>_background` / `lyrics_font` / `lyrics_align` / `lyrics_extra` that isn't one of its values falls back to the default. A hand-edited `lyrics_text_scale` outside 0.75 to 1.5 is clamped; one of the wrong type falls back to `1.0`. A hand-edited `accent_color` that is not `"album"` or a `#rrggbb` colour (upper-case digits are lower-cased) falls back to `"album"`; a `bubbles_place_card` that is not `true` or `false` falls back to `true`. A view look option that isn't one of its values falls back to its default (a colour option's upper-case `#RRGGBB` is lower-cased). A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
+A hand-edited `bubbles_header` / `bubbles_background` / `bubbles_clock_font` / `bubbles_song_font` / `<view>_background` / `lyrics_font` / `lyrics_align` / `lyrics_extra` / `controlbar_hide` / `controlbar_position` / `controlbar_size` that isn't one of its values falls back to the default. A hand-edited `lyrics_text_scale` outside 0.75 to 1.5 is clamped; one of the wrong type falls back to `1.0`. A hand-edited `accent_color` that is not `"album"` or a `#rrggbb` colour (upper-case digits are lower-cased) falls back to `"album"`; a `bubbles_place_card` that is not `true` or `false` falls back to `true`. A view look option that isn't one of its values falls back to its default (a colour option's upper-case `#RRGGBB` is lower-cased). A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
 
 #### Each view's look options
 
@@ -386,12 +422,13 @@ Sent on play, pause, seek, song change and every change of the position's speed,
 { "v": 1, "type": "playback", "track_id": "a1b2c3d4e5f6",
   "playing": true, "position_ms": 83412, "sampled_at_ms": 1764700000123,
   "controls": { "play_pause": true, "next": true, "previous": true,
-                "seek": false, "shuffle": false, "repeat": false },
-  "shuffle": null, "repeat": null, "rate": 1.0, "reason": "" }
+                "seek": false, "shuffle": false, "repeat": false, "volume": true },
+  "shuffle": null, "repeat": null, "volume": 0.42, "rate": 1.0, "reason": "" }
 ```
 
 - `controls` (added): which `control` actions the player accepts right now, as the player reports them. All `false` when nothing is playing. Apple Music for Windows reports some as unsupported (seen: `seek`, `shuffle`, `repeat`), so hide or disable those buttons. Apple Music for Windows does not accept seeks from other apps: it reports `seek: false`, and a `seek` request is answered as accepted but playback does not move (tested on Windows 11), so never take that answer as proof a seek happened, and seek timing can only be tested by dragging Apple Music's own progress bar. Apple Music on the Mac does seek. `seek` is passed on exactly as reported; `.venv\Scripts\python -m tools.probe_controls` shows every flag the player reports, live (read only; `--seconds N`, `--json`). Update (added), and this overrides the Apple Music for Windows notes above: the backend no longer seeks Apple Music for Windows through the media controls. It seeks it through Apple Music's own progress slider (see "Seeking Apple Music (Windows)" under [Timing](#timing)), and reports `seek: true` while it can find that slider, `false` when it can't. Other players' `seek` is still passed on exactly as reported.
 - `shuffle` (added): `true` / `false`, or `null` if the player doesn't say. `repeat` (added): `none`, `track`, `list`, or `null`. Both `null` when nothing is playing. A change of `controls`, `shuffle` or `repeat` is sent at once.
+- `volume` (added) is the player's volume from 0 to 1, rounded to two decimal places, or `null` when unknown. `controls.volume` is true while the backend can control the current player's volume. Windows uses that app's audio sessions in the volume mixer. On macOS it uses Music.app's sound volume. The backend sends a fresh `playback` when the volume changes and checks for outside changes about once a second while a player is loaded.
 - `rate` (added): how fast the position moves from `sampled_at_ms` on: `1.0` is real time; while the backend corrects its estimate it is between `0.9` and `1.1` (see [Timing](#timing)); `0` while paused or with nothing playing. **Clients must multiply the elapsed time by `rate`** (below). Missing (older backends) means `1.0`.
 - `reason` (added): why this message was sent. `play` (resumed), `pause`, `seek` (the position moved by more than 400 ms: a real seek), `adjust` (a small correction, or the start or end of one: the speed changed), or `""` (heartbeat, song change, or a change of `controls` / `shuffle` / `repeat`). Big backward moves come with `seek` or a song change. An `adjust` can still move the position back a little (a correction, or the clock settling in the first seconds after a resume), so a view that never wants to replay a word may hold its position on a backward non-`seek` message until the real one catches up (`web/shared/client.js` does, for up to 2.5 s).
 
@@ -460,7 +497,11 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "neon_background": "black", "cascade_background": "black", "album_background": "color",
   "lyrics_font": "view", "lyrics_align": "view", "lyrics_extra": "off", "lens_background": "black",
   "bubbles_map_moments": true, "glass_background": "black",
-  "album_layout": "cover", "album_card_style": "glass", "...": "every view look option" }
+  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
+  "album_layout": "cover", "album_card_style": "glass", "...": "every view look option",
+  "lights_enabled": false, "lights_source": "album", "lights_color": "#ff8a3d",
+  "lights_brightness": 0.7, "lights_speed": "medium", "lights_dim_on_pause": true,
+  "lights_targets": [] }
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
@@ -476,8 +517,10 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `album_background` (added, `black` | `art` | `color`, and `cover` (added later) for every key but `album_background`; defaults `black` and, for `album_background`, `color`): what each view shows behind its lyrics, same meaning as in `config.json`. A missing or unknown value means the default.
 - `lyrics_font` (added, `view` | `system` | `rounded` | `clean` | `thin` | `serif` | `condensed`, default `view`) and `lyrics_align` (added, `view` | `left` | `center`, default `view`): the lyric font and line alignment of every lyric view, same meaning as in `config.json`. A missing or unknown value means `view`.
 - `lyrics_extra` (added, `off` | `translation` | `roman`, default `off`): whether lyric views show a translation or romanisation under each line, same meaning as in `config.json`. A missing or unknown value means `off`.
+- `controlbar_hide` (added, `fast` | `normal` | `slow` | `never`, default `normal`), `controlbar_position` (added, `bottom` | `top`, default `bottom`) and `controlbar_size` (added, `normal` | `compact`, default `normal`): the hover player bar's hide delay, place and size, same meaning as in `config.json`. A missing or unknown value means the default. Sent after `glass_background`, before the views' own look options.
 - Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `glass_tilt`, 88 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on. A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
+- The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue` in the config file and keeps it out of the WebSocket settings.
 
 ### `status` (server → client)
 
@@ -534,6 +577,21 @@ Raw timing data for the test page, sent on each new position report from the pla
   "at_ms": 1764700000123 }
 ```
 
+### `lights` (server → client, opt-in)
+
+```json
+{ "v": 1, "type": "lights", "provider": "hue", "state": "connected",
+  "bridges": [{ "id": "001788fffe123456", "name": "Hue Bridge", "host": "192.168.1.20" }],
+  "bridge": { "id": "001788fffe123456", "name": "Hue Bridge" },
+  "targets": [{ "id": "room:abc", "name": "Living room", "kind": "room", "lights": 4 },
+              { "id": "light:def", "name": "Desk lamp", "kind": "light", "lights": 1 }],
+  "error": null }
+```
+
+Clients subscribed to `lights` get the current state on subscribe and subsequent changes. States are `off`, `searching`, `not_paired`, `press_button`, `connecting`, `connected`, `unreachable`, and `error`. An unreachable saved bridge is retried automatically. Revoked pairing moves to `not_paired` with `unauthorized`.
+
+`bridges` and `targets` are always arrays. Targets are available while connected and sorted by kind (room, zone, single colour light), then by name. `bridge` is null when unpaired. `error` is null or one of `button_timeout`, `not_found`, `unauthorized`, `bad_host`, or `failed`.
+
 ### Client → server
 
 ```json
@@ -542,21 +600,40 @@ Raw timing data for the test page, sent on each new position report from the pla
 Changes the shared lyrics offset for every screen and saves it to `config.json`. Clamped to ±10000.
 
 ```json
-{ "v": 1, "type": "subscribe", "topics": ["debug"] }
+{ "v": 1, "type": "subscribe", "topics": ["debug", "lights"] }
 ```
-Opt-in streams. The only topic is `debug`.
+Opt-in streams. Each subscription replaces the previous topics for that client. Use an empty list to unsubscribe from both.
+
+```json
+{ "v": 1, "type": "lights_action", "action": "discover" }
+{ "v": 1, "type": "lights_action", "action": "pair", "bridge_id": "001788fffe123456" }
+{ "v": 1, "type": "lights_action", "action": "pair", "host": "192.168.1.20" }
+{ "v": 1, "type": "lights_action", "action": "cancel" }
+{ "v": 1, "type": "lights_action", "action": "identify", "target": "room:abc" }
+{ "v": 1, "type": "lights_action", "action": "forget" }
+```
+
+`discover` searches for bridges. Pair a discovered ID or provide a private LAN IP (RFC 1918 or link-local) or a `.local` name. Press the bridge button within 30 seconds. `cancel` (added) stops a pairing wait (`press_button`) without changing an existing pairing; it does nothing in other states. `identify` blinks the lights in the target, and `forget` restores synced lights before removing the pairing. The state is reported through `lights`.
 
 ```json
 { "v": 1, "type": "control", "action": "seek", "position_ms": 61000 }
 ```
-(added) Controls the player: `action` is `play_pause`, `next`, `previous`, `seek`, `shuffle` (turns shuffle on/off) or `repeat` (cycles none → list → track → none). `position_ms` is only for `seek`; it is clamped to the song (0 to `duration_ms`). Unknown actions, a seek without a number, and anything the player refuses are ignored (no error is sent back). The resulting play/pause/seek arrives as a fresh `playback` message within a fraction of a second; check `playback.controls` to see which buttons to show. A `seek` is still sent to the player when `controls.seek` is `false` (the player decides), but views only offer seeking when it is `true`. To test whether Apple Music takes a seek anyway: pause it, then run `tools.probe_controls --try-seek`, which (only for Apple Music, only while paused) seeks about 5 s away and back to the exact original position and prints what each call returned and where the position ended up.
+(added) Controls the player: `action` is `play_pause`, `next`, `previous`, `seek`, `shuffle` (turns shuffle on/off), `repeat` (cycles none → list → track → none), or `volume`. `position_ms` is only for `seek`; it is clamped to the song (0 to `duration_ms`). Unknown actions, a seek without a number, and anything the player refuses are ignored (no error is sent back). The resulting play/pause/seek arrives as a fresh `playback` message within a fraction of a second; check `playback.controls` to see which buttons to show. A `seek` is still sent to the player when `controls.seek` is `false` (the player decides), but views only offer seeking when it is `true`. To test whether Apple Music takes a seek anyway: pause it, then run `tools.probe_controls --try-seek`, which (only for Apple Music, only while paused) seeks about 5 s away and back to the exact original position and prints what each call returned and where the position ended up.
+
+```json
+{ "v": 1, "type": "control", "action": "volume", "level": 0.42 }
+```
+
+`volume` sets the player's own volume. The backend clamps a finite numeric `level` to 0–1 and ignores missing or invalid levels and requests made while `controls.volume` is false.
 
 ```json
 { "v": 1, "type": "set_settings",
   "settings": { "glow_style": "pulse", "glow_border_px": 5,
                 "monitors": { "AUS2489-401af5": { "view": "neon", "enabled": true } } } }
 ```
-(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `bubbles_map_moments` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `album_background`, `lyrics_font`, `lyrics_align`, `lyrics_extra`, each view's look options (see [Each view's look options](#each-views-look-options); a colour option takes a lower-case `"#rrggbb"`), `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
+(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `bubbles_map_moments` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `album_background`, `lyrics_font`, `lyrics_align`, `lyrics_extra`, `controlbar_hide`, `controlbar_position`, `controlbar_size`, each view's look options (see [Each view's look options](#each-views-look-options); a colour option takes a lower-case `"#rrggbb"`), `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
+
+The seven `lights_*` settings can also be changed with `set_settings`. Use `lights_action` to manage the backend-owned pairing.
 
 Send a `song_offsets_ms` object in `set_settings` to update individual songs. For example, this shows the made-up song “Folded Sky” 0.5 s earlier on every lyric view.
 

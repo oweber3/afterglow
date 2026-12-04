@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import viewoptions
-from .protocol import GLOW_STYLES, VIEWS
+from .protocol import GLOW_STYLES, LIGHTS_DEFAULTS, VIEWS
 from .viewoptions import VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
 
 log = logging.getLogger(__name__)
@@ -107,9 +107,15 @@ DEFAULTS: dict[str, Any] = {
     "lyrics_font": "view",
     "lyrics_align": "view",
     "lyrics_extra": "off",
+    # The hover player bar (web/shared/controlbar.js): how long it stays after the mouse stops
+    # (CONTROLBAR_HIDE), at the bottom or top of the screen, and its size.
+    "controlbar_hide": "normal",
+    "controlbar_position": "bottom",
+    "controlbar_size": "normal",
     # Each lyric view's own look options (album_layout, lens_tilt, ...): listed once, with their
     # values and defaults, in web/shared/data/viewoptions.json (afterglow/viewoptions.py).
     **VIEW_OPTION_DEFAULTS,
+    **LIGHTS_DEFAULTS,
     "monitors": {},
 }
 
@@ -131,11 +137,12 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
                  "kinetic_background", "constellation_background", "ribbon_background",
                  "neon_background", "cascade_background", "album_background") + (
                  "lyrics_font", "lyrics_align", "lens_background") + (
-                 "bubbles_map_moments", "glass_background", "lyrics_extra") + tuple(VIEW_OPTIONS)
+                 "bubbles_map_moments", "glass_background", "lyrics_extra") + (
+                 "controlbar_hide", "controlbar_position", "controlbar_size") + tuple(VIEW_OPTIONS)
 # What a client may change with set_settings (plus "monitors").
-SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
+SETTABLE_KEYS = SETTINGS_KEYS + tuple(LIGHTS_DEFAULTS) + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
-              "bubbles_place_card", "bubbles_map_moments")
+              "bubbles_place_card", "bubbles_map_moments", "lights_enabled", "lights_dim_on_pause")
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Font styles for bubbles_clock_font / bubbles_song_font: "system" is the OS font (SF Pro on a Mac, Segoe
 # on Windows); the others are fonts bundled with the views (web/shared/fonts).
@@ -160,6 +167,11 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "lyrics_font": ("view",) + FONT_STYLES,
     "lyrics_align": ("view", "left", "center"),
     "lyrics_extra": ("off", "translation", "roman"),
+    "controlbar_hide": ("fast", "normal", "slow", "never"),
+    "controlbar_position": ("bottom", "top"),
+    "controlbar_size": ("normal", "compact"),
+    "lights_source": ("album", "accent", "fixed"),
+    "lights_speed": ("slow", "medium", "fast"),
 }
 
 
@@ -238,6 +250,16 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
     if key == "accent_color":
         ok = isinstance(value, str) and (value == ACCENT_ALBUM or bool(_HEX_COLOR.match(value)))
         return ok, value
+    if key == "lights_color":
+        return isinstance(value, str) and bool(_HEX_COLOR.fullmatch(value)), value
+    if key == "lights_brightness":
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.1 <= value <= 1.0:
+            return False, None
+        return True, float(value)
+    if key == "lights_targets":
+        if not isinstance(value, list) or len(value) > 50 or not all(isinstance(i, str) and 0 < len(i) <= 128 for i in value):
+            return False, None
+        return True, list(value)
     if key in VIEW_OPTIONS:
         return viewoptions.validate(key, value)
     return False, None
@@ -299,7 +321,8 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:
         out[key] = _lenient_glow(key, out[key])
     for key in ("bubbles_header", "bubbles_background", "bubbles_clock_font", "bubbles_song_font",
-                *VIEW_BACKGROUND_KEYS, "lyrics_font", "lyrics_align", "lyrics_extra"):  # anything else: the default
+                *VIEW_BACKGROUND_KEYS, "lyrics_font", "lyrics_align", "lyrics_extra",
+                "controlbar_hide", "controlbar_position", "controlbar_size"):  # anything else: the default
         if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
             out[key] = DEFAULTS[key]
     for key in ("bubbles_place_card", "bubbles_map_moments"):
@@ -314,6 +337,9 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     out["accent_color"] = accent if validate_setting("accent_color", accent)[0] else DEFAULTS["accent_color"]
     for key in VIEW_OPTIONS:  # anything invalid: the default
         out[key] = viewoptions.lenient(key, out[key])
+    for key, default in LIGHTS_DEFAULTS.items():
+        ok, value = validate_setting(key, out[key])
+        out[key] = value if ok else ([] if key == "lights_targets" else default)
     return out
 
 
@@ -417,6 +443,16 @@ class Config:
     def settings(self) -> dict[str, Any]:
         """The fields of the `settings` message."""
         return {k: self.data[k] for k in SETTINGS_KEYS}
+
+    def save_hue_pairing(self, pairing: dict[str, str] | None) -> None:
+        """Only the backend pairing flow can set or clear Hue credentials."""
+        def change(data: dict[str, Any]) -> None:
+            if pairing is None:
+                data.pop("hue", None)
+            else:
+                data["hue"] = pairing
+
+        self.update(change)
 
     def apply_settings(self, changes: dict[str, Any]) -> list[str]:
         """Apply a client's set_settings: any subset of SETTABLE_KEYS plus

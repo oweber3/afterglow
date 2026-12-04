@@ -464,3 +464,26 @@ def test_lyrics_extra_default_validation_and_hand_edits(tmp_path):
     assert cfg.reload()["lyrics_extra"] == "roman"
     path.write_text(json.dumps({"lyrics_extra": "invalid"}))
     assert cfg.reload()["lyrics_extra"] == "off"
+def test_controlbar_options_defaults_validation_and_hand_edits(tmp_path):
+    from afterglow.config import SETTINGS_KEYS, validate_setting as v
+
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert (cfg.settings["controlbar_hide"], cfg.settings["controlbar_position"],
+            cfg.settings["controlbar_size"]) == ("normal", "bottom", "normal")
+    for key in ("controlbar_hide", "controlbar_position", "controlbar_size"):
+        assert key in SETTINGS_KEYS
+    for value in ("fast", "normal", "slow", "never"):
+        assert v("controlbar_hide", value) == (True, value)
+    for value in ("bottom", "top"):
+        assert v("controlbar_position", value) == (True, value)
+    for value in ("normal", "compact"):
+        assert v("controlbar_size", value) == (True, value)
+    for key, bad in (("controlbar_hide", "Fast"), ("controlbar_hide", None), ("controlbar_position", "left"),
+                     ("controlbar_size", "big"), ("controlbar_size", True), ("controlbar_hide", ["slow"])):
+        assert v(key, bad)[0] is False
+    assert cfg.apply_settings({"controlbar_size": "compact", "controlbar_position": "middle"}) == ["controlbar_position"]
+    assert cfg.settings["controlbar_size"] == "compact" and cfg.settings["controlbar_position"] == "bottom"
+    path.write_text(json.dumps({"controlbar_hide": "never", "controlbar_size": "huge"}))
+    cfg = Config(path)
+    assert (cfg.settings["controlbar_hide"], cfg.settings["controlbar_size"]) == ("never", "normal")

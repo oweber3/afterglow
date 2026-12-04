@@ -2,6 +2,7 @@
 // (settings.mjs), by the main process (to check what the page sends) and by
 // the unit tests.
 import { VIEW_OPTION_SPECS } from "./viewoptions.mjs";
+import { LIGHTS_DEFAULTS, LIGHTS_SOURCES, LIGHTS_SPEEDS, LIGHTS_BRIGHTNESS, LIGHTS_MAX_TARGETS } from "./lights.mjs";
 
 export const VIEW_CHOICES = [
   { value: "kinetic", label: "Kinetic" },
@@ -166,6 +167,10 @@ export const DEFAULTS = Object.freeze({
   lyrics_font: "view", // each lyric view's own font
   lyrics_align: "view", // each lyric view's own layout
   accent_color: "album", // "album" follows the album; or a fixed "#rrggbb"
+  controlbar_hide: "normal", // the hover player bar: how long it stays
+  controlbar_position: "bottom",
+  controlbar_size: "normal",
+  ...LIGHTS_DEFAULTS,
   // each lyric view's own look options (album_layout, lens_tilt, ...): viewoptions.mjs
   ...Object.fromEntries(Object.entries(VIEW_OPTION_SPECS).map(([key, spec]) => [key, spec.default])),
 });
@@ -215,6 +220,10 @@ export const FONT_STYLES = ["system", "rounded", "clean", "thin", "serif", "cond
 // The lyric font of every lyric view ("view" = each view's own) and the line alignment.
 export const LYRICS_FONTS = ["view", ...FONT_STYLES];
 export const LYRICS_ALIGNS = ["view", "left", "center"];
+// The hover player bar (web/shared/controlbar.js): how long it stays after the mouse stops, where it sits, its size.
+export const CONTROLBAR_HIDES = ["fast", "normal", "slow", "never"];
+export const CONTROLBAR_POSITIONS = ["bottom", "top"];
+export const CONTROLBAR_SIZES = ["normal", "compact"];
 // The lyric views that ignore lyrics_align (their layout is their design).
 export const ALIGN_FIXED_VIEWS = ["kinetic", "constellation", "lens", "glass", "album_art"];
 
@@ -390,8 +399,19 @@ const RULES = {
   ...Object.fromEntries(BACKGROUND_VIEWS.map((view) => [`${view}_background`, (v) => (backgroundsFor(view).includes(v) ? { ok: true, value: v } : BAD)])),
   lyrics_font: (v) => (LYRICS_FONTS.includes(v) ? { ok: true, value: v } : BAD),
   lyrics_align: (v) => (LYRICS_ALIGNS.includes(v) ? { ok: true, value: v } : BAD),
+  controlbar_hide: (v) => (CONTROLBAR_HIDES.includes(v) ? { ok: true, value: v } : BAD),
+  controlbar_position: (v) => (CONTROLBAR_POSITIONS.includes(v) ? { ok: true, value: v } : BAD),
+  controlbar_size: (v) => (CONTROLBAR_SIZES.includes(v) ? { ok: true, value: v } : BAD),
   lyrics_text_scale: (v) => (isNum(v) && v >= TEXT_SCALE.min && v <= TEXT_SCALE.max ? { ok: true, value: v } : BAD),
   accent_color: (v) => (v === ACCENT_ALBUM || isHexColor(v) ? { ok: true, value: v } : BAD),
+  // Lights (lights.mjs): same rules as the backend
+  lights_enabled: bool,
+  lights_source: (v) => (LIGHTS_SOURCES.includes(v) ? { ok: true, value: v } : BAD),
+  lights_color: (v) => (isHexColor(v) ? { ok: true, value: v } : BAD),
+  lights_brightness: (v) => (isNum(v) && v >= LIGHTS_BRIGHTNESS.min && v <= LIGHTS_BRIGHTNESS.max ? { ok: true, value: v } : BAD),
+  lights_speed: (v) => (LIGHTS_SPEEDS.includes(v) ? { ok: true, value: v } : BAD),
+  lights_dim_on_pause: bool,
+  lights_targets: (v) => (Array.isArray(v) && v.length <= LIGHTS_MAX_TARGETS && v.every((id) => typeof id === "string" && id.length > 0 && id.length <= 128) ? { ok: true, value: [...v] } : BAD),
   ...Object.fromEntries(Object.entries(VIEW_OPTION_SPECS).map(([key, spec]) => [key, specRule(spec)])),
 };
 // Same rules as the backend (afterglow/viewoptions.py): a choice one of its values, a switch
@@ -498,6 +518,7 @@ export function flattenPatch(patch) {
 }
 
 export function sameValue(a, b) {
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => sameValue(x, b[i]));
   if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) < 1e-6;
   return a === b;
 }

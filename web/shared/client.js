@@ -239,7 +239,8 @@ export class AfterglowClient {
   }
 
   // Control the player: "play_pause" | "next" | "previous" | "seek" (with
-  // positionMs) | "shuffle" | "repeat". Returns false when not sent.
+  // positionMs) | "shuffle" | "repeat" | "volume" (with the level, 0..1, as the
+  // second argument). Returns false when not sent.
   control(action, positionMs) {
     if (typeof action !== "string" || !action) return false;
     const msg = { type: "control", action };
@@ -247,6 +248,10 @@ export class AfterglowClient {
       const n = Number(positionMs);
       if (!Number.isFinite(n)) return false;
       msg.position_ms = Math.max(0, Math.round(n));
+    } else if (action === "volume") {
+      const n = Number(positionMs);
+      if (positionMs === null || positionMs === undefined || !Number.isFinite(n)) return false;
+      msg.level = Math.round(Math.min(1, Math.max(0, n)) * 1000) / 1000;
     }
     return this._send(msg);
   }

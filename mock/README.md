@@ -24,7 +24,7 @@ Client messages, as in the real backend (nothing is saved to disk):
 
 - `set_offset`: applied and broadcast as `settings`.
 - `set_settings`: each key validated like the backend (wrong or out-of-range values rejected, the rest applied); `settings` and `monitors` are broadcast. `monitors` changes the fake desk's `view` / `enabled`; `all_monitors_enabled` sets `all_enabled`.
-- `control`: `play_pause`, `seek` (clamped to the track), `next` and `previous` act on the mock's own playback; `shuffle` and `repeat` (none → list → track → none) toggle fake state sent in `playback`. Every control starts out supported (`playback.controls` all `true`, `shuffle` false, `repeat` "none"); a control turned off with `/mock/control` is ignored. With nothing playing, every control is `false` and `shuffle` / `repeat` are `null`.
+- `control`: `play_pause`, `seek` (clamped to the track), `next` and `previous` act on the mock's own playback; `shuffle` and `repeat` (none → list → track → none) toggle fake state sent in `playback`. `volume` (`{"action": "volume", "level": 0.42}`, clamped to 0 to 1) is echoed back as `playback.volume` (starts at 0.6; `controls.volume` is `true` like the others). Every control starts out supported (`playback.controls` all `true`, `shuffle` false, `repeat` "none"); a control turned off with `/mock/control` is ignored. With nothing playing, every control is `false` and `shuffle` / `repeat` are `null`.
 - `subscribe`: accepted (the mock sends no `debug`).
 
 ### Opening a view
@@ -87,7 +87,7 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 | `source_app` | the player's app id, as Windows reports it (default `"Mock Feed"`), e.g. `"Spotify.exe"` or `"AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"`. Sent in `track.source_app` (the track is re-sent) and `status.source_app`. |
 | `apple_music_open`, `apple_music_installed` | `true` / `false` / `null` (default `null`): the `status` fields of the same name. With `source_app`, `playing` and `track` they produce every state of the desktop app's home window: Apple Music playing or paused, another player, nothing playing, Apple Music open with nothing loaded, not installed. |
 | `disconnect_ms` | 0 to 120000: drop every WebSocket client now and refuse new ones for that long, like a backend that stopped (the desktop app shows "reconnecting"). |
-| `controls` | which player buttons work, e.g. `{"seek": false, "shuffle": false}` (keys: `play_pause`, `next`, `previous`, `seek`, `shuffle`, `repeat`; unnamed keys keep their value). Sent as `playback.controls`; a disabled control sent by a client is ignored. |
+| `controls` | which player buttons work, e.g. `{"seek": false, "shuffle": false}` (keys: `play_pause`, `next`, `previous`, `seek`, `shuffle`, `repeat`, `volume`; unnamed keys keep their value). Sent as `playback.controls`; a disabled control sent by a client is ignored. |
 
 Bad input returns HTTP 400 with `{"error": "..."}`. `GET /mock/state` returns the current state, including the track list:
 

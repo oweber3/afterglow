@@ -154,6 +154,33 @@
           </fieldset>
         </div>
 
+        <h3 class="group-title" id="h-playerbar">Player bar — all screens</h3>
+        <div class="group" role="group" aria-labelledby="h-playerbar">
+          <fieldset class="setting" id="controlbar-hide">
+            <legend class="text">Hide after<small>How long the bar stays once the mouse stops</small></legend>
+            <div class="control chips">
+              <label><input type="radio" name="controlbar-hide" value="fast"><span>Fast</span></label>
+              <label><input type="radio" name="controlbar-hide" value="normal"><span>Normal</span></label>
+              <label><input type="radio" name="controlbar-hide" value="slow"><span>Slow</span></label>
+              <label><input type="radio" name="controlbar-hide" value="never"><span>Never</span></label>
+            </div>
+          </fieldset>
+          <fieldset class="setting" id="controlbar-position">
+            <legend class="text">Position</legend>
+            <div class="control chips">
+              <label><input type="radio" name="controlbar-position" value="bottom"><span>Bottom</span></label>
+              <label><input type="radio" name="controlbar-position" value="top"><span>Top</span></label>
+            </div>
+          </fieldset>
+          <fieldset class="setting" id="controlbar-size">
+            <legend class="text">Size<small>Compact is smaller and leaves out the time</small></legend>
+            <div class="control chips">
+              <label><input type="radio" name="controlbar-size" value="normal"><span>Normal</span></label>
+              <label><input type="radio" name="controlbar-size" value="compact"><span>Compact</span></label>
+            </div>
+          </fieldset>
+        </div>
+
         <h3 class="group-title" id="h-timing">Timing</h3>
         <div class="group" role="group" aria-labelledby="h-timing">
           <div class="setting">
@@ -226,6 +253,101 @@
     </div>
   </section>
 
+  <!-- ===== Lights ===== -->
+  <section class="page plain" data-page="lights" aria-labelledby="tab-lights" id="page-lights" role="tabpanel" hidden>
+    <div class="content">
+      <h2 id="h-lights">Lights</h2>
+      <p class="sub">Make your Philips Hue lights follow the music's colours. Everything stays on your home network.</p>
+
+      <p class="callout" id="lights-note" role="status" hidden></p>
+      <p class="callout warn" id="lights-error" role="alert" hidden></p>
+
+      <!-- no bridge paired yet: search, the bridges found, the address -->
+      <div id="lights-setup" hidden>
+        <h3 class="group-title" id="h-lights-find">Hue Bridge</h3>
+        <div class="group" role="group" aria-labelledby="h-lights-find">
+          <div class="setting">
+            <div class="text">Find your bridge<small id="lights-search-note">Looks for it on your home network</small></div>
+            <span class="control end"><button type="button" class="btn primary" id="lights-search">Search for Hue Bridge</button></span>
+          </div>
+          <div id="lights-bridges"></div>
+          <div class="setting" id="lights-manual">
+            <div class="text"><button type="button" class="lnk" id="lights-manual-toggle" aria-expanded="false" aria-controls="lights-manual-form">Enter the bridge's address</button></div>
+            <form class="control end" id="lights-manual-form" hidden novalidate>
+              <label class="visually-hidden" for="lights-host">Address of your Hue Bridge</label>
+              <input type="text" class="field" id="lights-host" placeholder="192.168.1.20" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="120">
+              <button type="submit" class="btn small accent" id="lights-host-pair">Pair</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- waiting for the button on the bridge -->
+      <div class="group press" id="lights-pairing" role="group" aria-labelledby="h-lights-press" hidden>
+        <div class="press-body" role="status">
+          <h3 id="h-lights-press">Press the round button on top of your Hue Bridge</h3>
+          <p class="hint">Then wait a moment. Afterglow pairs with it by itself.</p>
+          <div class="press-bar" aria-hidden="true"><div id="lights-press-fill"></div></div>
+          <p class="press-count" id="lights-countdown" role="timer" aria-live="off"></p>
+        </div>
+        <button type="button" class="btn" id="lights-cancel">Cancel</button>
+      </div>
+
+      <!-- a bridge is paired -->
+      <div id="lights-paired" hidden>
+        <h3 class="group-title" id="h-lights-bridge">Hue Bridge</h3>
+        <div class="group" role="group" aria-labelledby="h-lights-bridge">
+          <div class="setting">
+            <div class="text"><span id="lights-bridge-name">Hue Bridge</span><small id="lights-bridge-status" role="status" aria-live="polite"></small></div>
+            <span class="control end"><button type="button" class="btn small" id="lights-forget">Forget</button></span>
+          </div>
+        </div>
+
+        <h3 class="group-title" id="h-lights-targets">Lights to use</h3>
+        <p class="hint tgt-hint" id="lights-targets-hint"></p>
+        <div id="lights-targets"></div>
+
+        <h3 class="group-title" id="h-lights-sync">Sync</h3>
+        <div class="group" id="lights-options" role="group" aria-labelledby="h-lights-sync">
+          <label class="setting">
+            <span class="text">Sync lights<small>Your lights follow the song that's playing</small></span>
+            <span class="control end"><input type="checkbox" role="switch" class="switch" id="lights-enabled"></span>
+          </label>
+          <fieldset class="setting" id="lights-source">
+            <legend class="text">Colours from<small id="lights-source-note">The song's colours</small></legend>
+            <div class="control">
+              <div class="chips">
+                <label><input type="radio" name="lights-source" value="album"><span>Album</span></label>
+                <label><input type="radio" name="lights-source" value="accent"><span>Accent</span></label>
+                <label><input type="radio" name="lights-source" value="fixed"><span>Fixed</span></label>
+              </div>
+              <div class="accent-pick" id="lights-pick">
+                <input type="color" id="lights-color" aria-label="Pick a colour for your lights">
+                <div class="swatches" id="lights-swatches" role="group" aria-label="Preset colours"></div>
+              </div>
+            </div>
+          </fieldset>
+          <div class="setting">
+            <label for="lights-brightness" class="text">Brightness</label>
+            <div class="control slider"><input type="range" id="lights-brightness" min="0.1" max="1" step="0.05"><output id="lights-brightness-value" for="lights-brightness"></output></div>
+          </div>
+          <fieldset class="setting" id="lights-speed">
+            <legend class="text">Fade speed<small>How fast the colours change</small></legend>
+            <div class="control chips">
+              <label><input type="radio" name="lights-speed" value="slow"><span>Slow</span></label>
+              <label><input type="radio" name="lights-speed" value="medium"><span>Medium</span></label>
+              <label><input type="radio" name="lights-speed" value="fast"><span>Fast</span></label>
+            </div>
+          </fieldset>
+          <label class="setting">
+            <span class="text">Dim when paused<small>Back to full when the music plays again</small></span>
+            <span class="control end"><input type="checkbox" role="switch" class="switch" id="lights-dim"></span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ===== General ===== -->
   <section class="page plain" data-page="general" aria-labelledby="tab-general" id="page-general" role="tabpanel" hidden>
     <div class="content">
@@ -277,6 +399,7 @@
   <button type="button" role="tab" id="tab-screens" data-page="screens" aria-controls="page-screens" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M9 20h6"/></svg>Screens</button>
   <button type="button" role="tab" id="tab-appearance" data-page="appearance" aria-controls="page-appearance" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18L11 5h2l6 13M8 13h8"/></svg>Appearance</button>
   <button type="button" role="tab" id="tab-glow" data-page="glow" aria-controls="page-glow" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><rect x="8" y="8" width="8" height="8" rx="1.5"/></svg>Glow</button>
+  <button type="button" role="tab" id="tab-lights" data-page="lights" aria-controls="page-lights" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg>Lights</button>
   <button type="button" role="tab" id="tab-general" data-page="general" aria-controls="page-general" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>General</button>
 </nav>
 

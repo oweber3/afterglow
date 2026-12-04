@@ -31,9 +31,12 @@ function viewFolder(view) {
   return FOLDERS[view] || view;
 }
 
-function viewUrl(baseUrl, view) {
+// monitorId (optional): the monitor this window is on. It goes in the address (?monitor=<id>), which is how
+// the view's player bar knows which monitor its view switcher changes (web/shared/controlbar.js).
+function viewUrl(baseUrl, view, monitorId) {
   if (!isSafeViewName(view) || view === 'off') return null;
-  return `${baseUrl.replace(/\/+$/, '')}/views/${viewFolder(view)}/`;
+  const url = `${baseUrl.replace(/\/+$/, '')}/views/${viewFolder(view)}/`;
+  return typeof monitorId === 'string' && monitorId ? `${url}?monitor=${encodeURIComponent(monitorId)}` : url;
 }
 
 // Next view in the cycle. An unknown view starts the cycle from the top.

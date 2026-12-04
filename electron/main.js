@@ -201,6 +201,7 @@ async function start() {
       if (action === 'toggleFloating') return actions.toggleFloating();
       if (action === 'whatsNew') return actions.showWhatsNew();
       if (action === 'whatsNewSeen') return actions.whatsNewSeen(arg);
+      if (action === 'openRelease') return actions.openRelease(arg);
       return undefined;
     },
     onClose: onHomeClose,
@@ -643,6 +644,13 @@ const actions = {
     whatsNew = r.state;
     if (r.save) prefs.set({ last_seen_version: app.getVersion() });
     pushApp();
+  },
+  // "See everything that changed" ({ version }): that version's GitHub release page in
+  // the browser. The URL is built from a checked X.Y.Z only (lib/whatsnew.js releaseUrl).
+  openRelease: (arg) => {
+    const url = whatsnew.releaseUrl(arg && typeof arg === 'object' ? arg.version : null);
+    if (url) return shell.openExternal(url);
+    return undefined;
   },
   // "Report a problem…" / "Suggest an idea…": the GitHub issue form in the browser.
   feedback: (kind) => shell.openExternal(feedback.issueUrl(kind, { version: app.getVersion(), platform: process.platform })),

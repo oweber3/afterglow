@@ -39,6 +39,15 @@ export const OPTIONS = Object.freeze({
   accent_color: { key: "accent_color", label: "Accent colour", kind: "accent", values: [{ value: "album", label: "Follow the album" }, ...ACCENT_SWATCHES.map(([value, label]) => ({ value, label }))], default: "album" },
 });
 
+// The hover player bar's own look, in every view's panel that opens from the bar (the Album view's
+// panel opens from its own toolbar and has none): how long the bar stays, where it sits, its size.
+export const CONTROLBAR_OPTIONS = Object.freeze([
+  choice("controlbar_hide", "Hide after", [["fast", "Fast"], ["normal", "Normal"], ["slow", "Slow"], ["never", "Never"]], "normal"),
+  choice("controlbar_position", "Position", [["bottom", "Bottom"], ["top", "Top"]], "bottom"),
+  choice("controlbar_size", "Size", [["normal", "Normal"], ["compact", "Compact"]], "normal"),
+]);
+export const CONTROLBAR_GROUP = Object.freeze({ title: "Player bar", options: CONTROLBAR_OPTIONS });
+
 export function backgroundOption(view) {
   const allowed = backgroundsFor(view);
   const values = BACKGROUND_VALUES.filter(([v]) => allowed.includes(v));
@@ -156,8 +165,9 @@ const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bot
 // the `avoid` rects wins: above the anchor (centred on it); beside `row` (the anchor's row of
 // buttons; right, then left), bottoms aligned; above the highest `avoid` rect. Otherwise above
 // the anchor, scrolling inside. Rects are {left, top, right, bottom}; returns CSS pixels
-// {left, bottom, maxHeight}.
-export function panelPlacement({ anchor, panel, viewport, row = null, avoid = [], gap = 12, margin = 12 }) {
+// {left, bottom, maxHeight}. `below` (the bar sits at the top of the screen): under the anchor
+// instead, returning {left, top, maxHeight}.
+export function panelPlacement({ anchor, panel, viewport, row = null, avoid = [], gap = 12, margin = 12, below = false }) {
   const { width: w, height: h } = panel;
   const vw = viewport.width, vh = viewport.height;
   const centreLeft = (cx) => Math.round(Math.min(Math.max(margin, vw - w - margin), Math.max(margin, cx - w / 2)));
@@ -166,6 +176,10 @@ export function panelPlacement({ anchor, panel, viewport, row = null, avoid = []
     && !avoid.some((a) => overlaps({ left, top, right: left + w, bottom: top + h }, a));
   const at = (left, bottomEdge) => ({ left: Math.round(left), bottom: Math.round(vh - bottomEdge), maxHeight: Math.round(bottomEdge - margin) });
 
+  if (below) {
+    const top = anchor.bottom + gap;
+    return { left: centreLeft(cx), top: Math.round(top), maxHeight: Math.max(0, Math.round(vh - margin - top)) };
+  }
   const above = anchor.top - gap;
   if (fits(centreLeft(cx), above - h)) return at(centreLeft(cx), above);
   if (row) {
@@ -208,6 +222,7 @@ const CSS = `
   transition: opacity .18s ease, transform .22s cubic-bezier(.2,.8,.2,1); }
 .ag-qp * { box-sizing: border-box; }
 .ag-qp input, .ag-qp button, .ag-qp select { font: inherit; }
+.ag-qp.below { transform: translateY(-.5em) scale(.98); transform-origin: 50% 0; }
 .ag-qp.open { opacity: 1; transform: none; }
 .ag-qp[hidden] { display: none; }
 .ag-qp:focus { outline: none; }
@@ -319,7 +334,8 @@ export function mountQuickPanel(ag, options = {}) {
   if (!doc || !win || !doc.body) return { open() {}, close() {}, toggle() {}, isOpen: () => false, destroy() {}, button: null };
   injectStyle(doc);
   const id = `ag-qp-${++panelCount}`;
-  const groups = options.groups || [];
+  // a panel that opens from the player bar also holds the bar's own options
+  const groups = [...(options.groups || []), ...(options.bar && typeof options.bar.addButton === "function" ? [CONTROLBAR_GROUP] : [])];
   const title = options.title ? `${options.title} settings` : "Settings";
 
   const el = (tag, cls, text) => {
@@ -562,6 +578,8 @@ export function mountQuickPanel(ag, options = {}) {
       }
     }
     panel.style.maxHeight = "none";
+    const below = !!button && anchorEl === button && ag.settings?.controlbar_position === "top";
+    panel.classList.toggle("below", below);
     const p = panelPlacement({
       anchor: rect(anchorEl),
       panel: { width: panel.offsetWidth, height: panel.offsetHeight },
@@ -569,9 +587,11 @@ export function mountQuickPanel(ag, options = {}) {
       row,
       avoid: (options.avoid || []).filter((e) => e && e.getClientRects().length).map(rect),
       gap: Math.max(8, Math.round(Math.min(win.innerWidth, win.innerHeight) * 0.012)),
+      below,
     });
     panel.style.left = p.left + "px";
-    panel.style.bottom = p.bottom + "px";
+    panel.style.bottom = below ? "auto" : p.bottom + "px";
+    panel.style.top = below ? p.top + "px" : "auto";
     panel.style.maxHeight = p.maxHeight + "px";
   }
 

@@ -1,7 +1,8 @@
-// The app's "What's new" notes, made at build time from the same commit messages
-// the release reads (docs/VERSIONING.md). For every v* tag in the history, the
-// feat / fix / perf commit subjects since the tag before it; plus, for the version
-// being built, the ones since the last tag.
+// The app's "What's new": a short summary per version, made at build time. For
+// every v* tag in the history, and for the version being built (the commits since
+// the last tag), the version's curated lines from packaging/highlights.json, or
+// when it has none, at most 4 `feat` subjects (or 1 `fix`/`perf` if there is no
+// feat), plus how many more changes the release page lists (docs/VERSIONING.md).
 //
 //   node packaging/whatsnew.mjs <version> [out.json]     (default: electron/whatsnew.json)
 //
@@ -11,10 +12,10 @@
 // (electron/lib/whatsnew.js).
 //
 // Output: { "versions": [ { "version": "0.4.0", "date": "2026-12-03",
-//   "new": [...], "fixed": [...], "faster": [...] }, ... ] }, newest first.
+//   "highlights": [...], "more": 47 }, ... ] }, newest first.
 
 import { execFileSync } from "node:child_process";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -103,25 +104,93 @@ function commitDate(cwd, rev) {
   return git(cwd, ["log", "-1", "--format=%cs", rev]).trim();
 }
 
+export const HIGHLIGHTS_FILE = join(dirname(fileURLToPath(import.meta.url)), "highlights.json");
+export const MAX_FEATS = 4;
+
+// packaging/highlights.json: { "0.5.0": ["a line", ...], ... }. Throws on a bad file
+// (the tests check the committed one, so a build never meets one).
+export function parseHighlights(text) {
+  const data = JSON.parse(text);
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("highlights.json: not an object of versions");
+  for (const [k, v] of Object.entries(data)) {
+    if (!/^\d+\.\d+\.\d+$/.test(k)) throw new Error(`highlights.json: "${k}" is not a version (X.Y.Z)`);
+    if (!Array.isArray(v) || !v.length || !v.every((s) => typeof s === "string" && s.trim())) {
+      throw new Error(`highlights.json: "${k}" needs a list of lines`);
+    }
+  }
+  return data;
+}
+
+export function loadHighlights(file = HIGHLIGHTS_FILE) {
+  return parseHighlights(readFileSync(file, "utf8"));
+}
+
+// A version's curated lines: its own, or for a pre-release (0.5.1-dev.3) its release's.
+export function curatedFor(highlights, version) {
+  const v = String(version || "");
+  const own = Object.hasOwn(highlights, v) ? highlights[v] : null;
+  const base = v.replace(/-.*$/, "");
+  return own || (Object.hasOwn(highlights, base) ? highlights[base] : null);
+}
+
+// One version's summary: { highlights, more } from its commit subjects.
+// Curated lines when there are some; else at most MAX_FEATS features, or the one
+// headline fix (or speed-up) when there is no feature. more: the changes not
+// listed (the release page has them all).
+export function summarize(subjects, curated = null) {
+  const g = groupSubjects(subjects);
+  const total = g.new.length + g.fixed.length + g.faster.length;
+  let lines;
+  if (curated && curated.length) lines = curated.map((s) => s.trim());
+  else if (g.new.length) lines = g.new.slice(0, MAX_FEATS);
+  else lines = [...g.fixed, ...g.faster].slice(0, 1);
+  return { highlights: lines, more: Math.max(0, total - lines.length), features: g.new.length, total };
+}
+
 // Every released version (and `version`, when it is newer than the last tag), newest first.
-// Versions with nothing to say (no feat / fix / perf) are left out.
+// Versions with nothing to say (no feat / fix / perf and no curated lines) are left out.
 // Throws if git fails, or if there are no v* tags (a shallow checkout) unless allowNoTags.
-export function collect({ cwd, version = null, allowNoTags = false, today = new Date() }) {
+// Also returns `uncurated`: the version being built when it has features but no lines
+// in highlights.json (the build warns; it never fails for it).
+export function collect({ cwd, version = null, allowNoTags = false, today = new Date(), highlights = {} }) {
   const tags = releaseTags(cwd);
   if (!tags.length && !allowNoTags) {
     throw new Error("no v* tags in the history (a shallow checkout? the workflow needs fetch-depth: 0)");
   }
   const out = [];
   let prev = null;
+  let uncurated = null;
+  const add = (v, date, subjects) => {
+    const curated = curatedFor(highlights, v);
+    const s = summarize(subjects, curated);
+    if (s.highlights.length) out.push({ version: v, date, highlights: s.highlights, more: s.more });
+    return { curated, s };
+  };
   for (const tag of tags) {
-    out.push({ version: tag.slice(1), date: commitDate(cwd, tag), ...groupSubjects(subjectsBetween(cwd, prev, tag)) });
+    add(tag.slice(1), commitDate(cwd, tag), subjectsBetween(cwd, prev, tag));
     prev = tag;
   }
   const last = tags.length ? tags[tags.length - 1].slice(1) : null;
   if (version && parseVersion(version) && (!last || compareVersions(version, last) > 0)) {
-    out.push({ version: String(version).replace(/^v/, ""), date: today.toISOString().slice(0, 10), ...groupSubjects(subjectsBetween(cwd, prev, "HEAD")) });
+    const v = String(version).replace(/^v/, "");
+    const { curated, s } = add(v, today.toISOString().slice(0, 10), subjectsBetween(cwd, prev, "HEAD"));
+    if (!curated && s.features > 0) uncurated = v;
   }
-  return { versions: out.filter((v) => v.new.length || v.fixed.length || v.faster.length).reverse() };
+  return { versions: out.reverse(), uncurated };
+}
+
+// The version semantic-release will pick next from the subjects since `last`
+// (.releaserc.json: feat -> minor; fix, perf, revert -> patch; breaking marks
+// don't change it). null: nothing to release.
+export function nextVersion(last, subjects) {
+  const p = parseVersion(last);
+  if (!p) return null;
+  const types = subjects.map(parseSubject).filter(Boolean).map((s) => s.type);
+  if (subjects.some((s) => /^Revert ".+"$/.test(String(s).trim()))) types.push("revert");
+  const [a, b, c] = p.nums;
+  if (types.includes("feat")) return `${a}.${b + 1}.0`;
+  if (types.some((t) => ["fix", "perf", "revert"].includes(t))) return `${a}.${b}.${c + 1}`;
+  return null;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
@@ -135,11 +204,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const out = outArg ? resolve(outArg) : join(root, "electron", "whatsnew.json");
   try {
-    const notes = collect({ cwd: root, version, allowNoTags });
+    const { versions, uncurated } = collect({ cwd: root, version, allowNoTags, highlights: loadHighlights() });
     mkdirSync(dirname(out), { recursive: true });
-    writeFileSync(out, `${JSON.stringify(notes, null, 2)}\n`);
-    const top = notes.versions[0];
-    console.log(`What's new: ${notes.versions.length} versions (newest ${top ? top.version : "none"}) -> ${out}`);
+    writeFileSync(out, `${JSON.stringify({ versions }, null, 2)}\n`);
+    const top = versions[0];
+    console.log(`What's new: ${versions.length} versions (newest ${top ? top.version : "none"}) -> ${out}`);
+    if (uncurated) {
+      // A GitHub annotation in a workflow, a plain line locally. Never fails the build:
+      // the app then lists the version's first features instead.
+      console.log(`::warning::What's new: ${uncurated} has new features but no lines in packaging/highlights.json; the app lists its first ${MAX_FEATS} features instead.`);
+    }
   } catch (err) {
     console.error(`whatsnew.mjs: ${err.message}`);
     process.exit(1);

@@ -29,6 +29,7 @@ from afterglow.smtc import MediaReader, Status
 import afterglow.platform.windows.media as media_mod  # noqa: E402
 
 ALL = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
+NO_PLAYBACK_CONTROLS = dict.fromkeys((*ALL, "volume"), False)
 
 
 class FakeSeeker:
@@ -228,7 +229,7 @@ def test_playback_reports_controls_shuffle_and_repeat(tmp_path):
         await engine.poll_media()
         pb = playbacks(sent)[-1]
         assert pb["controls"] == {"play_pause": True, "next": True, "previous": False,
-                                  "seek": False, "shuffle": True, "repeat": True}
+                                  "seek": False, "shuffle": True, "repeat": True, "volume": False}
         assert pb["shuffle"] is True and pb["repeat"] == "list"
         # A change of what's supported or of the state is pushed at once, not at the heartbeat.
         session.supported.add("seek")
@@ -265,13 +266,13 @@ def test_no_session_means_no_controls(tmp_path, monkeypatch):
         await engine.poll_media()
         pb = playbacks(sent)[-1]
         assert pb["track_id"] is None and pb["playing"] is False
-        assert pb["controls"] == {a: False for a in ALL}
+        assert pb["controls"] == NO_PLAYBACK_CONTROLS
         assert pb["shuffle"] is None and pb["repeat"] is None
-        assert engine.snapshot()[2]["controls"] == {a: False for a in ALL}
+        assert engine.snapshot()[2]["controls"] == NO_PLAYBACK_CONTROLS
         # A fresh engine with no session at all.
         engine2, _ = make(tmp_path, None)
         snap = engine2.snapshot()[2]
-        assert snap["controls"] == {a: False for a in ALL} and snap["shuffle"] is None
+        assert snap["controls"] == NO_PLAYBACK_CONTROLS and snap["shuffle"] is None
         assert await engine2.reader.control("play_pause") is False
 
     run(go())

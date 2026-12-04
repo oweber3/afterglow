@@ -15,7 +15,7 @@ from websockets.sync.client import connect
 
 ROOT = Path(__file__).resolve().parent.parent
 FEED = ROOT / "mock" / "feed.py"
-CONTROLS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
+CONTROLS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat", "volume")
 GLOW = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
         "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 
@@ -249,6 +249,8 @@ def test_playback_controls_over_websocket(mock):
         def playback(pred):
             return recv_until(ws, lambda m: m["type"] == "playback" and pred(m))
 
+        send(action="volume", level=0.42)
+        assert playback(lambda m: m["volume"] == 0.42)["controls"]["volume"] is True
         send(action="play_pause")
         assert playback(lambda m: m["playing"] is False)
         send(action="play_pause")
@@ -402,6 +404,28 @@ def test_mock_control_logic_without_server():
     assert st.set_settings({"glow_beat_sensitivity": 0.2, "lyrics_offset_ms": 50_000,
                             "reduced_motion": "yes", "monitors": "all"}) == ["reduced_motion", "monitors"]
     assert st.glow["glow_beat_sensitivity"] == 0.2 and st.offset_ms == 10_000
+
+
+def test_volume_control_is_echoed_and_the_bar_options_are_carried():
+    sys.path.insert(0, str(ROOT / "mock"))
+    import feed
+
+    st = feed.State(track=0, playing=True)
+    pb = st.playback_msg()
+    assert pb["controls"]["volume"] is True and pb["volume"] == 0.6
+    assert st.control("volume", level=0.42) and st.volume == 0.42
+    assert st.playback_msg()["volume"] == 0.42
+    assert st.control("volume", level=7) and st.volume == 1.0
+    assert st.control("volume", level=-1) and st.volume == 0.0
+    assert not st.control("volume") and not st.control("volume", level="loud") and not st.control("volume", level=True)
+    assert st.volume == 0.0
+    st.controls["volume"] = False
+    assert not st.control("volume", level=0.5)
+    msg = st.settings_msg()
+    assert (msg["controlbar_hide"], msg["controlbar_position"], msg["controlbar_size"]) == ("normal", "bottom", "normal")
+    assert st.set_settings({"controlbar_hide": "never", "controlbar_position": "side"}) == ["controlbar_position"]
+    assert st.settings_msg()["controlbar_hide"] == "never"
+    assert feed.State(track=None).playback_msg()["controls"]["volume"] is False
 
 
 def test_control_rejects_bad_input(mock):

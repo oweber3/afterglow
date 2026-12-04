@@ -16,6 +16,7 @@ import {
   previewCacheName, previewCacheKey, pickCachedPreview,
 } from "./model.mjs";
 import { previewEl, PREVIEW_VIEWS } from "../../home/renderer/previews.mjs";
+import { createLightsPage } from "./lightspage.mjs";
 
 const bridge = window.afterglowSettings;
 const $ = (id) => document.getElementById(id);
@@ -144,9 +145,11 @@ bridge.onMessage((msg) => {
     }
     case "connection":
       server.connected = msg.connected;
+      lightsPage.onConnection(server.connected);
       if (!server.connected) stopSnapshots();
       else for (const slot of slots.values()) slot.failedKey = null;
       break;
+    case "lights": lightsPage.onMessage(msg); return;
     case "login_item": server.loginItem = msg; if (page === "general") scheduleRender(); return;
     case "updates": server.updates = msg; if (page === "general") scheduleRender(); return;
     case "preview_activity":
@@ -491,6 +494,7 @@ function render({ skipUnchanged = false } = {}) {
     page === "general" ? [server.loginItem, server.appPrefs, server.updates] : server.monitors,
     page === "screens" && Boolean(viewGroups), innerWidth, innerHeight,
     page === "appearance" && accentColor(server.track),
+    page === "lights" && lightsPage.stateKey(),
   ]);
   // Optimistic edits already updated the controls. An identical feed echo only confirms the save.
   if (skipUnchanged && state === renderedState) return;
@@ -509,6 +513,8 @@ function render({ skipUnchanged = false } = {}) {
     renderPreviewColumn(pvCols[page], eff);
     if (page === "appearance") renderAppearance(eff, live);
     else renderGlow(eff, live);
+  } else if (page === "lights") {
+    lightsPage.render(eff, live);
   } else {
     renderGeneral(eff, live);
   }
@@ -562,6 +568,13 @@ function renderAppearance(eff, live) {
   }
   $("lyrics-align").classList.toggle("disabled", ar.disabled);
   $("lyrics-align-note").textContent = ar.note;
+
+  for (const name of ["hide", "position", "size"]) {
+    for (const r of document.querySelectorAll(`input[name="controlbar-${name}"]`)) {
+      r.checked = r.value === eff[`controlbar_${name}`];
+      r.disabled = !live;
+    }
+  }
 }
 
 function renderGlow(eff, live) {
@@ -633,6 +646,9 @@ function setRange(el, value, disabled) {
   if (String(el.value) !== String(value)) el.value = value;
 }
 let dragging = null;
+const lightsPage = createLightsPage({
+  bridge, $, send, sendThrottled, scheduleRender, current: effective, isConnected: () => server.connected,
+});
 let lastFixed = null; // the last fixed accent colour (kept for the greyed-out picker)
 document.addEventListener("pointerdown", (e) => { if (e.target.matches('input[type="range"]')) dragging = e.target; });
 document.addEventListener("pointerup", () => { dragging = null; });
@@ -1222,6 +1238,12 @@ $("lyrics-align").addEventListener("change", (e) => {
   if (e.target.name === "lyrics-align") send({ lyrics_align: e.target.value });
 });
 
+for (const name of ["hide", "position", "size"]) {
+  $(`controlbar-${name}`).addEventListener("change", (e) => {
+    if (e.target.name === `controlbar-${name}`) send({ [`controlbar_${name}`]: e.target.value });
+  });
+}
+
 const scale = $("text-scale");
 const scaleValue = () => Math.round(Number(scale.value) * 100) / 100;
 scale.min = TEXT_SCALE.min;
@@ -1299,6 +1321,7 @@ function showPage(name, { focus = false, initial = false } = {}) {
   if (!pages.some((p) => p.dataset.page === name)) name = pages[0].dataset.page;
   if (page !== name) stopSnapshots();
   page = name;
+  lightsPage.setOpen(name === "lights"); // the feed's `lights` topic is on only while this page is open
   for (const p of pages) p.hidden = p.dataset.page !== name;
   for (const t of tabs) {
     const on = t.dataset.page === name;

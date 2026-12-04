@@ -263,3 +263,18 @@ class MediaReader:
         if not isinstance(data, (bytes, bytearray)) or not data or len(data) > MAX_ART_BYTES:
             return None
         return bytes(data)
+
+    async def volume(self, source: str, level: float | None) -> float | None:
+        if source != SOURCE_APP or not self._is_running():
+            return None
+        body = "return sound volume"
+        if level is not None:
+            body = f"set sound volume to {round(level * 100)}\n{body}"
+        try:
+            percent = await self._run(_wrap(body), cache=level is None)
+        except ScriptError as e:
+            self._failed(e, "volume")
+            return None
+        if type(percent) is int and 0 <= percent <= 100:
+            return percent / 100
+        return None
