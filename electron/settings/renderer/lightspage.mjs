@@ -284,12 +284,11 @@ export function createLightsPage(ctx) {
     manualError = "";
     ctx.scheduleRender();
   });
-  // The contract has no "cancel": `forget` is the nearest thing (nothing is paired yet, so it only
-  // stops the wait if the backend treats it so). The page goes back to its start screen at once and
-  // ignores the rest of the wait (a late button_timeout too).
+  // `cancel` stops the backend's button wait without touching an existing pairing. The page goes
+  // back to its start screen at once and ignores the rest of the wait (a late button_timeout too).
   $("lights-cancel").addEventListener("click", () => {
     cancelled = true;
-    act(lightsActions.forget());
+    act(lightsActions.cancel());
     ctx.scheduleRender();
     requestAnimationFrame(() => requestAnimationFrame(() => $("lights-search").focus()));
   });

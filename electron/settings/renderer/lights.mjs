@@ -79,8 +79,8 @@ export function bridgeStatus(lights) {
   }
 }
 
-// After Cancel the backend may still run its 30 seconds (and then report button_timeout); until it
-// says something else the page shows the plain start screen. `cancelled`: the page's own flag.
+// After Cancel the backend stops waiting and reports its next state; until it does (or if an older
+// backend still runs its 30 seconds and reports button_timeout) the page shows the plain start screen. `cancelled`: the page's own flag.
 export const cancelStillApplies = (lights) => Boolean(lights) && (lights.state === "press_button" || lights.error === "button_timeout");
 
 // Which screen the page shows:
@@ -178,6 +178,7 @@ export const lightsActions = Object.freeze({
   discover: () => ({ action: "discover" }),
   pairBridge: (bridgeId) => ({ action: "pair", bridge_id: bridgeId }),
   pairHost: (host) => ({ action: "pair", host }),
+  cancel: () => ({ action: "cancel" }),
   forget: () => ({ action: "forget" }),
   identify: (target) => ({ action: "identify", target }),
 });

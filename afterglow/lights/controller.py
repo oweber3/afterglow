@@ -119,7 +119,15 @@ class LightsController:
             await self.publish(message)
 
     def _open_journal(self, pairing: Pairing) -> Journal:
-        return Journal(self.cache_dir / f"hue-snapshot-{pairing.bridge.id}.json")
+        path = self.cache_dir / f"hue-snapshot-{pairing.bridge.id}.json"
+        try:
+            return Journal(path)
+        except ValueError:
+            # An unreadable snapshot can't be restored. Keeping it would make
+            # every start fail, so set it aside and start a new one.
+            log.warning("Hue lights: the saved light snapshot is unreadable; set aside")
+            path.replace(path.with_suffix(".bad"))
+            return Journal(path)
 
     async def _run(self) -> None:
         try:
@@ -172,6 +180,11 @@ class LightsController:
                 log.warning("Hue lights could not clear the revoked pairing from config")
             await self._publish("not_paired", "unauthorized")
             return None
+        if (self.pairing and action in ("identify", "discover") and code not in CONNECTION_ERRORS
+                and self.message["state"] == "connected"):
+            # A failed Identify or Search keeps the connection and its targets.
+            await self._publish("connected", "not_found" if code == "not_found" else "failed")
+            return 0
         if self.pairing and (action is None or action == "identify" and code in CONNECTION_ERRORS):
             self.inventory = None
             self._applied.clear()
@@ -205,6 +218,16 @@ class LightsController:
                 if bridge is None:
                     raise ConnectorError("not_found")
                 await self._pair(bridge)
+        elif action == "cancel":
+            # Stops a press-button wait (request() already interrupted it)
+            # without touching an existing pairing.
+            if self.message["state"] not in ("press_button", "connecting", "error"):
+                return
+            if self.pairing:
+                self._retry_at = 0
+                await self._publish("connected" if self.inventory else "connecting")
+            else:
+                await self._publish("not_paired" if self._enabled or self.bridges else "off")
         elif action == "forget":
             self._forgetting = True
             self._retry_at = 0
@@ -291,7 +314,19 @@ class LightsController:
                         raise
                     await self._write("light", rid, states[rid])
             except ConnectorError as exc:
-                if str(exc) != "not_found":  # deleting a lamp makes it unrestorable
+                if str(exc) == "failed" and "on" in states[rid]:
+                    # The bridge refused part of the old state (for example a
+                    # colour for a light that is off). Restore the power at
+                    # least, instead of retrying the same refusal forever.
+                    try:
+                        await self._write("light", rid, {"on": states[rid]["on"]})
+                    except ConnectorError as again:
+                        if str(again) != "failed":
+                            raise
+                        log.warning("Hue lights: the bridge refused to restore a light")
+                elif str(exc) == "failed":
+                    log.warning("Hue lights: the bridge refused to restore a light")
+                elif str(exc) != "not_found":  # deleting a lamp makes it unrestorable
                     raise
             if self.inventory and rid in self.inventory.lamps:
                 self.inventory.lamps[rid].state = states[rid]

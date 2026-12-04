@@ -23,7 +23,7 @@ CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat"
 REPEAT_MODES = ("none", "track", "list")
 GLOW_STYLES = ("orbit", "pulse", "drift")
 AUDIO_STATES = ("on", "off", "unavailable")
-LIGHTS_ACTIONS = ("discover", "pair", "forget", "identify")
+LIGHTS_ACTIONS = ("discover", "pair", "cancel", "forget", "identify")
 LIGHTS_DEFAULTS: dict[str, Any] = {
     "lights_enabled": False,
     "lights_source": "album",
