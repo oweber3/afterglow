@@ -21,7 +21,7 @@ export const DEMO_MESSAGE = "afterglow-demo";
 export const START_AT_MS = DEMO_LINES[0][0]; // the first line: never a moment without words
 export const BEAT_MS = 535; // about 112 beats a minute
 const AUDIO_MS = 66; // 15 audio frames a second: plenty for a preview
-const MAX_KEYS = 64;
+const MAX_KEYS = 512; // far above the settings count (about 110 with every view's look options), still bounded
 
 // ?demo=1 (any value but "0").
 export function isDemo(search = typeof location !== "undefined" ? location.search : "") {
