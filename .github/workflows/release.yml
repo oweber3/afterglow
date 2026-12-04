@@ -5,7 +5,12 @@
 #                 last v* tag: fix/perf -> 0.0.x, feat -> 0.x.0. No releasable
 #                 commits: nothing else runs.
 #   3. build      the Windows installer, the Apple Silicon .dmg and the Intel
-#                 .dmg, stamped with that version
+#                 .dmg, stamped with that version. The Mac builds also write the
+#                 app as a .zip for the Mac app's own updater, and are signed with
+#                 the Afterglow signing certificate (secrets MAC_CERT_P12_BASE64 and
+#                 MAC_CERT_PASSWORD, made by packaging/make-mac-cert.ps1) so macOS
+#                 keeps the app's permissions across updates; without the secrets
+#                 they are signed ad hoc, as before
 #   4. publish    once the Windows and Apple Silicon builds exist: semantic-release
 #                 tags the commit, writes the notes and creates the GitHub release,
 #                 with Afterglow-Setup.exe, Afterglow-Mac.dmg (Apple Silicon) and
@@ -13,7 +18,9 @@
 #                 latest.yml and Afterglow-Setup.exe.blockmap
 #                 for the Windows app's updater (electron-updater reads latest.yml
 #                 from the latest release; packaging/updater-files.mjs renames the
-#                 files and checks latest.yml against the installer)
+#                 files and checks latest.yml against the installer), and
+#                 latest-mac.json, Afterglow-Mac.zip and Afterglow-Mac-Intel.zip
+#                 for the Mac app's updater (electron/lib/updates.js)
 #
 # The Intel build is extra: if it fails, the release still publishes without
 # Afterglow-Mac-Intel.dmg, and the run shows the failed build-mac-intel job.
@@ -138,10 +145,16 @@ jobs:
         run: python -m venv packaging/.venv-build
       - name: Build the app
         run: ./packaging/build.sh
+        env:
+          # Signing certificate (build.sh signs ad hoc when these are empty).
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
       - uses: actions/upload-artifact@v7
         with:
           name: mac
-          path: packaging/out/Afterglow-${{ needs.version.outputs.version }}-arm64.dmg
+          path: |
+            packaging/out/Afterglow-${{ needs.version.outputs.version }}-arm64.dmg
+            packaging/out/Afterglow-${{ needs.version.outputs.version }}-arm64-mac.zip
           if-no-files-found: error
 
   build-mac-intel:
@@ -168,10 +181,15 @@ jobs:
         run: python -m venv packaging/.venv-build
       - name: Build the app
         run: ./packaging/build.sh
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
       - uses: actions/upload-artifact@v7
         with:
           name: mac-intel
-          path: packaging/out/Afterglow-${{ needs.version.outputs.version }}-x64.dmg
+          path: |
+            packaging/out/Afterglow-${{ needs.version.outputs.version }}-x64.dmg
+            packaging/out/Afterglow-${{ needs.version.outputs.version }}-x64-mac.zip
           if-no-files-found: error
 
   publish:
@@ -201,7 +219,9 @@ jobs:
         # The site's download buttons link to releases/latest/download/<name>,
         # so every release carries the same names, without the version.
         # updater-files.mjs renames the .exe and its .blockmap and points
-        # latest.yml at Afterglow-Setup.exe, then checks name, size and SHA-512.
+        # latest.yml at Afterglow-Setup.exe, then checks name, size and SHA-512;
+        # it also renames the Mac zips (Afterglow-Mac.zip, Afterglow-Mac-Intel.zip)
+        # and writes latest-mac.json with their sizes and SHA-512.
         run: |
           node packaging/updater-files.mjs release-files "$VERSION"
           mv "release-files/Afterglow-$VERSION-arm64.dmg" release-files/Afterglow-Mac.dmg
