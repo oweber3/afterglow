@@ -82,3 +82,47 @@ test("site logo matches the app's logo drawing", async () => {
   const onDisk = readFileSync(join(root, "img", "logo.svg"), "utf8").trim();
   assert.equal(onDisk, logoSvg(), "regenerate site/img/logo.svg from electron/lib/logo.js");
 });
+
+const css = readFileSync(join(root, "style.css"), "utf8");
+const index = readFileSync(join(root, "index.html"), "utf8");
+
+test("animations only move transform and opacity, so they stay off the main thread", () => {
+  const blocks = [...css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^}]*\})*)\s*\}/g)];
+  assert.ok(blocks.length > 0, "found keyframes");
+  for (const [, name, body] of blocks) {
+    for (const [, props] of body.matchAll(/\{([^}]*)\}/g)) {
+      for (const decl of props.split(";").map((d) => d.trim()).filter(Boolean)) {
+        assert.match(decl, /^(opacity|transform)\s*:/, `@keyframes ${name}: ${decl}`);
+      }
+    }
+  }
+});
+
+test("the opening plays once and not at all with reduced motion", () => {
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.hero \*[^}]*animation: none/);
+  assert.match(css, /\.seen \.hero \*[^{]*\{\s*animation: none/);
+});
+
+test("the headline and Download button are in the first section, outside the decorative opening", () => {
+  const hero = index.slice(index.indexOf("<main"), index.indexOf("</section>"));
+  assert.match(hero, /<h1\b/);
+  assert.match(hero, /class="pill" href="#download"/);
+  const opening = /<div class="opening" aria-hidden="true">([\s\S]*?)<\/div>\s*<h1/.exec(hero);
+  assert.ok(opening, "the opening comes before the headline");
+  assert.doesNotMatch(opening[1], /<a\b|<h1/);
+});
+
+test("images have a size set, so nothing shifts as they load", () => {
+  for (const m of index.matchAll(/<img\b[^>]*>/g)) {
+    assert.match(m[0], /\swidth="\d+"/, m[0]);
+    assert.match(m[0], /\sheight="\d+"/, m[0]);
+  }
+});
+
+test("every view in the picker has its stills and clip", () => {
+  const views = [...index.matchAll(/role="tab"[^>]*data-view="([\w-]+)"/g)].map((m) => m[1]);
+  assert.equal(views.length, 8);
+  for (const v of views) {
+    for (const f of [`img/views/${v}.webp`, `img/views/${v}-800.webp`, `video/views/${v}.mp4`]) assert.ok(existsSync(join(root, f)), f);
+  }
+});
