@@ -13,6 +13,7 @@
 # Branches, bugs and releases
 - `main` is what users have: every push to it publishes a release. `develop` is where finished work collects. Work on a short branch made from `develop` (`fix/<name>`, `feat/<name>`), merged back into `develop` when its tests pass. Never commit to `main` directly.
 - Commit messages follow Conventional Commits, because the release reads them: `fix: ...` (a bug fix, next version 0.0.x), `feat: ...` (something new users can see, next version 0.x.0), `perf: ...` (faster, 0.0.x). Nothing users notice: `refactor:`, `test:`, `docs:`, `build:`, `ci:`, `chore:` (no release). Write the subject for users: it becomes a line of the release notes.
+- What each commit type does to the version number, breaking changes and 1.0: [docs/VERSIONING.md](docs/VERSIONING.md).
 - Bugs and ideas are GitHub issues (forms in .github/ISSUE_TEMPLATE). A commit that fixes one says `Closes #<number>` in its body; the issue closes when the commit reaches `main`, and the release comments on it.
 - GitHub runs every test suite (.github/workflows/tests.yml) on each push to `develop` and each pull request.
 - Only the lead session pushes, only to `develop`, and only when the owner says so. Task sessions never push.

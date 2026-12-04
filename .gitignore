@@ -29,3 +29,5 @@ packaging/.venv-build/
 electron/build/icon.ico
 electron/build/icon.png
 electron/build/icon.icns
+# What's new notes, made from the git history at build time (packaging/whatsnew.mjs)
+electron/whatsnew.json

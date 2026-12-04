@@ -51,6 +51,8 @@ jobs:
         os: [windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # tests/test_commit_subjects.mjs reads the commits since the last v* tag
       - uses: actions/setup-node@v6
         with:
           node-version: "24"

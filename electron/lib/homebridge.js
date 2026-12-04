@@ -52,6 +52,10 @@ const BACKEND_STATES = ['starting', 'running', 'restarting', 'failed'];
 //        channel: 'stable' | 'dev' (Afterglow Dev: lib/channel.js)
 //        logo: the logo's arc as a PNG data URL (lib/logo.js)
 //        setup: show the first-time setup instead of the home page
+//        version: the app's version (shown next to "What's new")
+//        whatsNew: null | { id, mode: 'update' | 'history', versions } (lib/whatsnew.js):
+//                  the page opens the What's new dialog once per id, and sends
+//                  'whatsNewSeen' ({id}) when it closes
 function appMessage(app) {
   return { type: 'app', ...app };
 }

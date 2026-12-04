@@ -9,6 +9,7 @@
 //     "setup_done": true,           // the first-time setup was finished (or skipped)
 //     "close_notice_shown": true,   // the one-time "still running in the tray" notice was shown
 //     "auto_update": true,          // "Install updates automatically" (Windows and Mac; default on, lib/updates.js)
+//     "last_seen_version": "0.4.0", // the newest version whose "What's new" was seen (lib/whatsnew.js)
 //     "floating_lyrics": { ... }    // the floating lyrics window (lib/floating.js lists its fields)
 //   }
 //
@@ -26,6 +27,9 @@ const { sanitizeFloating } = require('./floating');
 
 const SECTION = 'desktop_app';
 const KEYS = ['start_full_screen', 'close_quits', 'intro_seen', 'close_notice_shown', 'setup_done', 'auto_update'];
+// Keys holding a version string (X.Y.Z or X.Y.Z-pre); null when never set.
+const VERSION_KEYS = ['last_seen_version'];
+const isVersion = (v) => typeof v === 'string' && v.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v);
 // Keys holding an object, each with the function that makes any value a full, valid one.
 const OBJECT_KEYS = { floating_lyrics: sanitizeFloating };
 
@@ -37,6 +41,7 @@ const OBJECT_KEYS = { floating_lyrics: sanitizeFloating };
 function defaultPrefs({ startFullScreenDefault = false } = {}) {
   return {
     start_full_screen: Boolean(startFullScreenDefault), close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true,
+    last_seen_version: null,
     floating_lyrics: sanitizeFloating(null),
   };
 }
@@ -48,6 +53,7 @@ function readPrefs(data, defaults = defaultPrefs()) {
     : {};
   const out = { ...defaults };
   for (const k of KEYS) if (typeof sec[k] === 'boolean') out[k] = sec[k];
+  for (const k of VERSION_KEYS) if (isVersion(sec[k])) out[k] = sec[k];
   for (const [k, clean] of Object.entries(OBJECT_KEYS)) out[k] = clean(k in sec ? sec[k] : out[k]);
   return out;
 }
@@ -57,6 +63,7 @@ function sanitizePrefsPatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
   const out = {};
   for (const k of KEYS) if (typeof patch[k] === 'boolean') out[k] = patch[k];
+  for (const k of VERSION_KEYS) if (isVersion(patch[k])) out[k] = patch[k];
   for (const [k, clean] of Object.entries(OBJECT_KEYS)) {
     if (patch[k] && typeof patch[k] === 'object' && !Array.isArray(patch[k])) out[k] = clean(patch[k]);
   }
@@ -111,4 +118,4 @@ class PrefsStore {
   }
 }
 
-module.exports = { SECTION, KEYS, OBJECT_KEYS, defaultPrefs, readPrefs, sanitizePrefsPatch, applyPrefsPatch, PrefsStore };
+module.exports = { SECTION, KEYS, VERSION_KEYS, OBJECT_KEYS, defaultPrefs, readPrefs, sanitizePrefsPatch, applyPrefsPatch, PrefsStore };

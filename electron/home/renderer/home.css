@@ -192,6 +192,37 @@ table.keys td { padding: var(--ag-space-6) 0; border-top: 1px solid var(--ag-lin
 table.keys td:first-child { width: 160px; white-space: nowrap; padding-right: var(--ag-space-12); }
 .keys .busy { color: var(--ag-warning); font-size: var(--ag-text-12); }
 .help-foot { display: flex; align-items: center; justify-content: space-between; margin-top: var(--ag-space-18); }
+.help-links { display: flex; flex-direction: column; align-items: flex-start; gap: var(--ag-space-2); }
+#app-version:not(:empty)::before { content: " · "; }
+
+/* -- what's new (a dialog like "How it works"; whatsnew.mjs fills it) ------------------- */
+dialog.whatsnew { width: min(560px, calc(100vw - 48px)); }
+.wn-title { display: flex; align-items: center; gap: var(--ag-space-10); }
+.wn-mark { flex: none; }
+.wn-lead { margin-top: 0; }
+.wn-body { margin-top: var(--ag-space-14); display: flex; flex-direction: column; gap: var(--ag-space-8); }
+.wn-latest {
+  padding: var(--ag-space-14) var(--ag-space-18) var(--ag-space-12); border: 1px solid var(--ag-line); border-radius: var(--ag-radius-14);
+  background: var(--ag-glass);
+}
+.wn-version { display: flex; align-items: baseline; gap: var(--ag-space-10); margin: 0; font-size: var(--ag-text-14); font-weight: 600; color: var(--ag-white); }
+.wn-date { font-size: var(--ag-text-12); font-weight: 400; color: var(--ag-muted); }
+.wn-kind { margin: var(--ag-space-12) 0 var(--ag-space-2); font-size: var(--ag-text-11); font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ag-muted); }
+.wn-kind.wn-new { color: var(--ag-home-accent); }
+.wn-list { margin: 0; padding-left: var(--ag-space-18); }
+.wn-list li { margin: var(--ag-space-2) 0; user-select: text; }
+.wn-older { border: 1px solid var(--ag-line); border-radius: var(--ag-radius-12); padding: 0 var(--ag-space-18); }
+.wn-older summary {
+  display: flex; align-items: baseline; gap: var(--ag-space-10); padding: var(--ag-space-10) 0; cursor: pointer; list-style: none;
+}
+.wn-older summary::-webkit-details-marker { display: none; }
+.wn-older summary .wn-version { font-weight: 500; color: var(--ag-text); }
+.wn-older summary:hover .wn-version { color: var(--ag-white); }
+.wn-count { margin-left: auto; font-size: var(--ag-text-12); color: var(--ag-home-faint); }
+.wn-older summary::after { content: "›"; color: var(--ag-muted); transition: transform .2s; }
+.wn-older[open] summary::after { transform: rotate(90deg); }
+.wn-older .wn-sections { padding-bottom: var(--ag-space-12); }
+.wn-foot { margin-top: var(--ag-space-16); }
 
 /* -- first-time setup ---------------------------------------------------------------- */
 /* While it runs, it takes the place of the home page: the window is a small stage with the

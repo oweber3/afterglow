@@ -6,6 +6,8 @@
 #                 No releasable commits: nothing else runs.
 #   build         the Windows installer, the Apple Silicon .dmg and the Intel .dmg,
 #                 stamped with that version, while the tests are still running.
+#                 The build scripts write the app's "What's new" from the same
+#                 commit messages first (packaging/whatsnew.mjs: needs fetch-depth 0).
 #                 The Mac builds also write the app as a .zip for the Mac app's own
 #                 updater, and are signed with the Afterglow signing certificate
 #                 (secrets MAC_CERT_P12_BASE64 and MAC_CERT_PASSWORD, made by
@@ -93,6 +95,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the tags and history: packaging/whatsnew.mjs (What's new)
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -135,6 +139,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the tags and history: packaging/whatsnew.mjs (What's new)
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -172,6 +178,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the tags and history: packaging/whatsnew.mjs (What's new)
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
