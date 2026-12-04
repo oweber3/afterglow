@@ -27,10 +27,10 @@ export const OPTIONS = Object.freeze({
   motion_artwork: { key: "motion_artwork", label: "Motion artwork", kind: "toggle", default: false },
   bubbles_header: choice("bubbles_header", "Header", [["song", "Song"], ["clock", "Clock"], ["both", "Both"], ["none", "None"]], "song"),
   bubbles_place_card: { key: "bubbles_place_card", label: "Place card", kind: "toggle", default: true },
-  bubbles_clock_font: choice("bubbles_clock_font", "Clock font", FONT_VALUES, "rounded"),
-  bubbles_song_font: choice("bubbles_song_font", "Song font", FONT_VALUES, "system"),
+  bubbles_clock_font: { ...choice("bubbles_clock_font", "Clock font", FONT_VALUES, "rounded"), display: "select" },
+  bubbles_song_font: { ...choice("bubbles_song_font", "Song font", FONT_VALUES, "system"), display: "select" },
   lyrics_text_scale: { key: "lyrics_text_scale", label: "Text size", kind: "range", min: TEXT_SCALE_MIN, max: TEXT_SCALE_MAX, step: 0.05, default: 1 },
-  lyrics_font: choice("lyrics_font", "Lyric font", [["view", "View's own"], ...FONT_VALUES], "view"),
+  lyrics_font: { ...choice("lyrics_font", "Lyric font", [["view", "View's own"], ...FONT_VALUES], "view"), display: "select" },
   lyrics_align: choice("lyrics_align", "Alignment", [["view", "View's own"], ["left", "Left"], ["center", "Centre"]], "view"),
   accent_color: { key: "accent_color", label: "Accent colour", kind: "accent", values: [{ value: "album", label: "Follow the album" }, ...ACCENT_SWATCHES.map(([value, label]) => ({ value, label }))], default: "album" },
 });
@@ -85,15 +85,38 @@ export function settingsPatch(option, value) {
   }
 }
 
-// Where the panel goes: above the anchor, centred on it, kept inside the viewport.
-// Returns CSS pixel values {left, bottom, maxHeight}.
-export function panelPlacement(anchor, panelWidth, viewport, gap = 12, margin = 12) {
-  const centre = anchor.left + anchor.width / 2;
-  const maxLeft = Math.max(margin, viewport.width - panelWidth - margin);
-  const left = Math.round(Math.min(maxLeft, Math.max(margin, centre - panelWidth / 2)));
-  const bottom = Math.round(viewport.height - anchor.top + gap);
-  const maxHeight = Math.max(120, Math.round(anchor.top - gap - margin));
-  return { left, bottom, maxHeight };
+const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+// Where the panel goes. Tried in order, the first that fits the viewport and covers none of
+// the `avoid` rects wins: above the anchor (centred on it); beside `row` (the anchor's row of
+// buttons; right, then left), bottoms aligned; above the highest `avoid` rect. Otherwise above
+// the anchor, scrolling inside. Rects are {left, top, right, bottom}; returns CSS pixels
+// {left, bottom, maxHeight}.
+export function panelPlacement({ anchor, panel, viewport, row = null, avoid = [], gap = 12, margin = 12 }) {
+  const { width: w, height: h } = panel;
+  const vw = viewport.width, vh = viewport.height;
+  const centreLeft = (cx) => Math.round(Math.min(Math.max(margin, vw - w - margin), Math.max(margin, cx - w / 2)));
+  const cx = (anchor.left + anchor.right) / 2;
+  const fits = (left, top) => left >= margin - 0.5 && left + w <= vw - margin + 0.5 && top >= margin
+    && !avoid.some((a) => overlaps({ left, top, right: left + w, bottom: top + h }, a));
+  const at = (left, bottomEdge) => ({ left: Math.round(left), bottom: Math.round(vh - bottomEdge), maxHeight: Math.round(bottomEdge - margin) });
+
+  const above = anchor.top - gap;
+  if (fits(centreLeft(cx), above - h)) return at(centreLeft(cx), above);
+  if (row) {
+    // beside the row, and clear of the avoided rects' sides too (they sit just above the row)
+    const right = Math.max(row.right, ...avoid.map((r) => r.right)) + gap;
+    const left = Math.min(row.left, ...avoid.map((r) => r.left)) - gap - w;
+    if (fits(right, row.bottom - h)) return at(right, row.bottom);
+    if (fits(left, row.bottom - h)) return at(left, row.bottom);
+  }
+  if (avoid.length) {
+    const top = Math.min(...avoid.map((a) => a.top)) - gap;
+    if (fits(centreLeft(cx), top - h)) return at(centreLeft(cx), top);
+  }
+  const p = at(centreLeft(cx), above);
+  p.maxHeight = Math.max(120, p.maxHeight);
+  return p;
 }
 
 export const formatScale = (v) => `${Math.round(v * 100)}%`;
@@ -110,8 +133,8 @@ const CSS = `
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #ffffff33 transparent;
   padding: clamp(12px, 1.7vmin, 24px) clamp(12px, 1.7vmin, 24px) clamp(10px, 1.3vmin, 18px);
   border-radius: clamp(16px, 2.4vmin, 32px);
-  background: rgba(30, 30, 38, 0.3);
-  -webkit-backdrop-filter: blur(30px) saturate(1.7); backdrop-filter: blur(30px) saturate(1.7);
+  background: rgba(22, 22, 28, 0.6);
+  -webkit-backdrop-filter: blur(60px) saturate(1.6) brightness(.8); backdrop-filter: blur(60px) saturate(1.6) brightness(.8);
   box-shadow: inset 0 0 0 1px #ffffff1f, 0 1.4vmin 5vmin #00000066;
   color: #fff; text-align: left;
   font: 500 clamp(12px, 1.5vmin, 22px)/1.3 "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
@@ -160,6 +183,27 @@ const CSS = `
 .ag-qp .ag-qp-foot[hidden] { display: none; }
 .ag-qp .ag-qp-link { appearance: none; border: 0; background: none; padding: .3em .2em; color: #ffffff99; font: inherit; font-size: .85em; cursor: pointer; border-radius: 6px; }
 .ag-qp .ag-qp-link:hover { color: #fff; text-decoration: underline; }
+.ag-qp select.ag-qp-select { flex: none; min-width: 9em; margin: 0; padding: .4em 2em .4em .9em; border: 0; border-radius: 999px;
+  font: inherit; font-size: .9em; color: #fff; cursor: pointer;
+  background: #ffffff14 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23ffffffb3' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right .7em center / .8em;
+  box-shadow: inset 0 0 0 1px #ffffff1f; appearance: none; -webkit-appearance: none;
+  transition: background-color .2s ease, transform .15s ease; }
+.ag-qp select.ag-qp-select:hover { background-color: #ffffff2b; }
+.ag-qp select.ag-qp-select:active { transform: scale(.96); }
+.ag-qp select.ag-qp-select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.ag-qp select.ag-qp-select option { background: #1c1c22; color: #fff; }
+@supports (appearance: base-select) {
+  .ag-qp select.ag-qp-select, .ag-qp select.ag-qp-select::picker(select) { appearance: base-select; }
+  .ag-qp select.ag-qp-select { background-image: none; padding-right: .9em; }
+  .ag-qp select.ag-qp-select::picker-icon { color: #ffffffb3; }
+  .ag-qp select.ag-qp-select::picker(select) { margin-top: .4em; padding: .35em; border: 0; border-radius: 1em;
+    background: rgba(22, 22, 28, 0.72); -webkit-backdrop-filter: blur(40px) saturate(1.6); backdrop-filter: blur(40px) saturate(1.6);
+    box-shadow: inset 0 0 0 1px #ffffff1f, 0 1vmin 3vmin #0008; color: #fff; }
+  .ag-qp select.ag-qp-select option { background: transparent; padding: .4em .8em; border-radius: .7em; font-size: .9em; }
+  .ag-qp select.ag-qp-select option:hover, .ag-qp select.ag-qp-select option:focus-visible { background: #ffffff2b; outline: none; }
+  .ag-qp select.ag-qp-select option:checked { color: var(--ag-qp-accent); }
+  .ag-qp select.ag-qp-select option::checkmark { display: none; }
+}
 @media (orientation: portrait) { .ag-qp { font-size: clamp(12px, 2vmin, 26px); } }
 @media (prefers-reduced-motion: reduce) { .ag-qp, .ag-qp * { transition: none !important; } }
 `;
@@ -255,6 +299,21 @@ export function mountQuickPanel(ag, options = {}) {
         section.append(wrap);
         controls.push({ option, sync: (v) => { if (busy()) return; input.value = String(v); out.textContent = formatScale(v); } });
         wrap.style.marginBottom = ".85em";
+      } else if (option.display === "select") {
+        const row = el("div", "ag-qp-row");
+        const label = el("label", "ag-qp-label", option.label);
+        label.htmlFor = name;
+        const select = el("select", "ag-qp-select");
+        select.id = name;
+        for (const v of option.values) {
+          const o = el("option", null, v.label);
+          o.value = v.value;
+          select.append(o);
+        }
+        select.addEventListener("change", () => send(option, select.value));
+        row.append(label, select);
+        section.append(row);
+        controls.push({ option, sync: (v) => { select.value = v; } });
       } else {
         const fs = el("fieldset");
         fs.append(el("legend", null, option.label));
@@ -339,9 +398,25 @@ export function mountQuickPanel(ag, options = {}) {
 
   function place() {
     if (!anchorEl) return;
-    const r = anchorEl.getBoundingClientRect();
-    const p = panelPlacement(r, panel.offsetWidth, { width: win.innerWidth, height: win.innerHeight },
-      Math.max(8, Math.round(Math.min(win.innerWidth, win.innerHeight) * 0.012)));
+    const rect = (e) => { const b = e.getBoundingClientRect(); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom }; };
+    // the row: the visible buttons around the anchor (its parent's children)
+    let row = null;
+    if (options.row) {
+      for (const c of options.row.children) {
+        if (c.hidden || !c.getClientRects().length) continue;
+        const b = rect(c);
+        row = row ? { left: Math.min(row.left, b.left), top: Math.min(row.top, b.top), right: Math.max(row.right, b.right), bottom: Math.max(row.bottom, b.bottom) } : b;
+      }
+    }
+    panel.style.maxHeight = "none";
+    const p = panelPlacement({
+      anchor: rect(anchorEl),
+      panel: { width: panel.offsetWidth, height: panel.offsetHeight },
+      viewport: { width: win.innerWidth, height: win.innerHeight },
+      row,
+      avoid: (options.avoid || []).filter((e) => e && e.getClientRects().length).map(rect),
+      gap: Math.max(8, Math.round(Math.min(win.innerWidth, win.innerHeight) * 0.012)),
+    });
     panel.style.left = p.left + "px";
     panel.style.bottom = p.bottom + "px";
     panel.style.maxHeight = p.maxHeight + "px";
@@ -368,6 +443,7 @@ export function mountQuickPanel(ag, options = {}) {
   const onKey = (e) => {
     if (e.key === "Escape" && openNow) {
       lastInputKeyboard = true;
+      try { if (e.target.matches && e.target.matches("select:open")) return; } catch { /* :open unsupported */ }
       e.preventDefault();
       e.stopPropagation();
       close(true);

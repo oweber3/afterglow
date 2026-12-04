@@ -902,7 +902,7 @@ function callApp(fn) { try { const r = fn(); if (r && typeof r.catch === "functi
 $("tView").addEventListener("click", (e) => { callApp(() => app.cycleView()); e.currentTarget.blur(); });
 // Settings opens a small panel with this view's look (its "All settings…" link opens the window).
 export const QUICK_SETTINGS = quickOptions("album", ["background", "motion_artwork"]);
-mountQuickPanel(ag, { title: "Album", groups: QUICK_SETTINGS, anchor: $("tSettings") });
+mountQuickPanel(ag, { title: "Album", groups: QUICK_SETTINGS, anchor: $("tSettings"), row: $("toolbar"), avoid: [$("controls"), $("pillRow")] });
 $("tGlow").addEventListener("click", (e) => { ag.setSettings({ glow_enabled: ag.settings.glow_enabled === false }); e.currentTarget.blur(); });
 $("tMotion").addEventListener("click", (e) => { ag.setSettings({ reduced_motion: ag.settings.reduced_motion !== true }); e.currentTarget.blur(); });
 $("tAll").addEventListener("click", (e) => {
