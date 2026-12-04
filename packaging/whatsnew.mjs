@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 const SECTIONS = { feat: "new", fix: "fixed", perf: "faster" };
 // Every type the release understands (.releaserc.json); the others give no release.
-export const TYPES = ["feat", "fix", "perf", "revert", "refactor", "docs", "style", "test", "build", "ci", "chore"];
+export const TYPES = ["release", "feat", "fix", "perf", "revert", "refactor", "docs", "style", "test", "build", "ci", "chore"];
 const SUBJECT = /^([a-z]+)(?:\(([^()\r\n]*)\))?(!)?: (\S.*)$/;
 
 // "feat(home)!: something" -> { type, scope, breaking, text }; null if it isn't a Conventional Commit.
@@ -180,14 +180,15 @@ export function collect({ cwd, version = null, allowNoTags = false, today = new 
 }
 
 // The version semantic-release will pick next from the subjects since `last`
-// (.releaserc.json: feat -> minor; fix, perf, revert -> patch; breaking marks
-// don't change it). null: nothing to release.
+// (.releaserc.json: release -> major; feat -> minor; fix, perf, revert -> patch;
+// breaking marks don't change it). null: nothing to release.
 export function nextVersion(last, subjects) {
   const p = parseVersion(last);
   if (!p) return null;
   const types = subjects.map(parseSubject).filter(Boolean).map((s) => s.type);
   if (subjects.some((s) => /^Revert ".+"$/.test(String(s).trim()))) types.push("revert");
   const [a, b, c] = p.nums;
+  if (types.includes("release")) return `${a + 1}.0.0`;
   if (types.includes("feat")) return `${a}.${b + 1}.0`;
   if (types.some((t) => ["fix", "perf", "revert"].includes(t))) return `${a}.${b}.${c + 1}`;
   return null;
