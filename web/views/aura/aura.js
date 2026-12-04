@@ -12,7 +12,7 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { auraOptions } from "./options.js";
 import { createField, colorsFromImage, fieldColors, tone, baseColor, idleBreath } from "./field.js";
 import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates } from "./stack.js";
-import { createCard, songFraction } from "./card.js";
+import { createCard, songFraction, posterNote } from "./card.js";
 
 autoHideCursor();
 
@@ -36,6 +36,7 @@ const restEl = document.getElementById("rest");
 const poster = document.getElementById("poster");
 const posterTitle = document.getElementById("poster-title");
 const posterArtist = document.getElementById("poster-artist");
+const posterNoteEl = document.getElementById("poster-note");
 const card = createCard(document);
 const field = createField(document.getElementById("field"));
 
@@ -196,12 +197,13 @@ function clearStack() {
   rows.clear();
 }
 
-let restOn = false, posterOn = false, posterKey = "";
+let restOn = false, posterOn = false, posterKey = "", posterNoteText = "";
 function setRest(on) { if (on !== restOn) { restOn = on; restEl.classList.toggle("on", on); } }
-function setPoster(track, on) {
+function setPoster(track, on, note = "") {
   if (on && track) {
     const k = (track.title || "") + "\n" + (track.artist || "");
     if (k !== posterKey) { posterKey = k; posterTitle.textContent = track.title || ""; posterArtist.textContent = track.artist || ""; }
+    if (note !== posterNoteText) { posterNoteText = note; posterNoteEl.textContent = note; }
   }
   if (on !== posterOn) { posterOn = on; poster.classList.toggle("on", on); }
 }
@@ -247,7 +249,7 @@ function frame(now) {
     if (rows.size) clearStack();
     setRest(false);
   }
-  setPoster(track, !!track && !synced);
+  setPoster(track, !!track && !synced, synced ? "" : posterNote(track, lyr, ag.syncedLines));
   card.update(track, opt.card && synced, songFraction(ag.positionMs(), track && track.duration_ms));
 }
 applySettings();
