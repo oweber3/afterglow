@@ -81,6 +81,7 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 | `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background` | each view's background: `black`, `art` (blurred album art) or `color` (soft album colours); default `black`, except `album_background`: `color`. Sent in `settings`, accepted in `set_settings`. |
 | `lyrics_font`, `lyrics_align` | the lyric font (`view` = each view's own, or `system`, `rounded`, `clean`, `thin`, `serif`, `condensed`) and alignment (`view`, `left`, `center`); default `view` for both. Sent in `settings`, accepted in `set_settings`. |
 | `bubbles_place_card`, `lyrics_text_scale`, `accent_color` | look options, sent in `settings` and accepted in `set_settings`: `true` / `false` (default `true`); a number 0.75 to 1.5 (default 1.0); `"album"` (default) or a lower-case `"#rrggbb"`. Bad values: 400 here, rejected in `set_settings`. |
+| `bubbles_map_moments` | Bubbles journey and mood maps, sent in `settings` and accepted in `set_settings` and here: `true` / `false` (default `true`). Bad values: 400 here, rejected in `set_settings`. |
 | `motion` | `true` / `false`: tracks carry `motion` (as `--motion`); the current track is sent again. `true` without ffmpeg returns 400. |
 | `source_app` | the player's app id, as Windows reports it (default `"Mock Feed"`), e.g. `"Spotify.exe"` or `"AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"`. Sent in `track.source_app` (the track is re-sent) and `status.source_app`. |
 | `apple_music_open`, `apple_music_installed` | `true` / `false` / `null` (default `null`): the `status` fields of the same name. With `source_app`, `playing` and `track` they produce every state of the desktop app's home window: Apple Music playing or paused, another player, nothing playing, Apple Music open with nothing loaded, not installed. |
@@ -93,7 +94,7 @@ Bad input returns HTTP 400 with `{"error": "..."}`. `GET /mock/state` returns th
 { "track": 0, "position_ms": 12345, "playing": true, "lyrics_status": "auto",
   "lyrics_offset_ms": 0, "reduced_motion": false,
   "controls": { "play_pause": true, "next": true, "previous": true, "seek": true, "shuffle": true, "repeat": true },
-  "shuffle": false, "repeat": "none", "motion": false, "bubbles_header": "song", "bubbles_background": "black", "bubbles_place_card": true, "lyrics_text_scale": 1.0, "accent_color": "album", "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
+  "shuffle": false, "repeat": "none", "motion": false, "bubbles_header": "song", "bubbles_background": "black", "bubbles_place_card": true, "bubbles_map_moments": true, "lyrics_text_scale": 1.0, "accent_color": "album", "glow_enabled": true, "glow_style": "orbit", "glow_border_px": 6,
   "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7,
   "tracks": [{ "index": 0, "id": "...", "title": "...", "duration_ms": 64000, "word_synced": false }] }
 ```
