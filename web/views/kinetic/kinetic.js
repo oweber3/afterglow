@@ -11,6 +11,7 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { OPTIONS, springFor, historyFade, POSITION_Y, entranceAt, wordColour } from "./options.js";
 import { createOptionStore } from "../../shared/optionstore.js";
 import { mountSongCard, cardShown } from "./songcard.js";
+import { createCardClock } from "../../shared/cardclock.js";
 
 autoHideCursor();
 
@@ -379,7 +380,7 @@ function frame(now) {
   // The song card at the top (Song card option), timed from when this song appeared.
   // "At start" counts from when timed lyrics first show for this song (they may come late).
   const tid = track && synced ? track.id : null;
-  if (tid && tid !== cardTrackId) { cardTrackId = tid; cardSince = now; }
+  if (tid) cardSince = cardClock.at(tid, ag.positionMs(), now);  // a new song, or this one again
   const red = reduced();
   if (red !== redShown) { redShown = red; document.documentElement.classList.toggle("reduced", red); }
   songCard.update(track, {
@@ -387,7 +388,8 @@ function frame(now) {
     place: O.kinetic_card_place, art: O.kinetic_card_art, accent: color,
   });
 }
-let cardTrackId = null, cardSince = 0, redShown = null;
+const cardClock = createCardClock();
+let cardSince = 0, redShown = null;
 requestAnimationFrame(frame);
 
 window.addEventListener("resize", () => { for (const r of rows.values()) r.natural = 0; });

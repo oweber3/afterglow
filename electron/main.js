@@ -298,7 +298,7 @@ async function start() {
   overlay.start();
   // The floating lyrics window, if it was set to open when Afterglow starts (its page
   // comes from the backend, which is up by now). Not during the first-time setup.
-  if (!setupOpen && floatingRules.sanitizeFloating(prefs.get().floating_lyrics).open_on_start) floating.open();
+  if (!setupOpen && floating) floating.openOnStart();
   if (IS_MAC && !MOCK) startAudioCapture();
 
   const quitAfter = Number(process.env.AFTERGLOW_QUIT_AFTER_MS);
@@ -573,6 +573,7 @@ const actions = {
     log(`first-time setup finished${start ? '; starting full screen' : ''}`);
     pushApp();
     if (start) setFullScreen('start');
+    if (floating) floating.openOnStart(); // "Open when Afterglow starts", held back during the setup
   },
   // The setup's preferences step: { key, on }, checked by setupPrefChange (it comes from a
   // page). The same calls as the settings window's switches.

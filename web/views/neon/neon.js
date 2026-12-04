@@ -10,6 +10,7 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { OPTIONS, tubeColours, strikeLevel, buzzLevel } from "./options.js";
 import { createOptionStore } from "../../shared/optionstore.js";
 import { mountSongCard, cardShown } from "./songcard.js";
+import { createCardClock } from "../../shared/cardclock.js";
 
 autoHideCursor();
 
@@ -320,7 +321,8 @@ function showCard(track, on) {
 // ---------- frame loop ----------
 const washState = { op: "" };
 let washV = 0, lastNow = 0;
-let cardTrackId = null, cardSince = 0, redShown = null;
+const cardClock = createCardClock();
+let cardSince = 0, redShown = null;
 
 const gate = frameGate();
 function frame(now) {
@@ -397,7 +399,7 @@ function frame(now) {
   // The song card at the top (Song card options), timed from when this song appeared.
   // "At start" counts from when timed lyrics first show for this song (they may come late).
   const tid = track && synced ? track.id : null;
-  if (tid && tid !== cardTrackId) { cardTrackId = tid; cardSince = now; }
+  if (tid) cardSince = cardClock.at(tid, ag.positionMs(), now);  // a new song, or this one again
   songCard.update(track, {
     shown: cardShown(O.neon_card, STILL ? 0 : now - cardSince, synced, !!track),
     frame: O.neon_card_frame, place: O.neon_card_place,
