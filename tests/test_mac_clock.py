@@ -118,3 +118,19 @@ def test_simulated_mac_reader_has_no_freezes_or_jumps():
             assert row["jumps"] == 0, row
             assert row["seeks"] == 0, row
             assert row["err_p95"] < 80, row
+
+
+def test_a_long_slow_stretch_still_follows_a_seek():
+    c = new_clock()
+    c.reset(0, T0, True, T0 + 20)
+    play(c, T0, T0 + 10_000)
+    # Music stays slow (400 ms replies) and the user seeks to 60 s meanwhile.
+    t = T0 + 10_300
+    seen = []
+    for i in range(6):
+        upd = c.update(60_000 + i * 650, t, True, t + 400, slack_ms=200)
+        seen.append(upd.reason)
+        t += 650
+    assert "seek" in seen
+    assert seen.index("seek") <= 3  # used after at most UNTRUSTED_MAX_RUN skipped replies
+    assert abs(c.position(t) - (60_000 + (t - (T0 + 10_300)))) < 300
