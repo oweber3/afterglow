@@ -245,7 +245,7 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
             return False, None
         return True, float(value)
     if key == "lights_targets":
-        if not isinstance(value, list) or len(value) > 50 or not all(isinstance(i, str) and i for i in value):
+        if not isinstance(value, list) or len(value) > 50 or not all(isinstance(i, str) and 0 < len(i) <= 128 for i in value):
             return False, None
         return True, list(value)
     if key in VIEW_OPTIONS:
