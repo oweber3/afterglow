@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
 import {
-  END_HOLD_MS, SHORT_GAP_MS, fitScale, focusedLine, lineRoll, projectWord, wheelMetrics, wordAngle, wordPose, wordWindow,
+  END_HOLD_MS, ROLL_OVERSHOOT, SHORT_GAP_MS, fitScale, focusedLine, lineRoll, projectWord, rollSpring, stepRoll,
+  wheelMetrics, wordAngle, wordPose, wordWindow,
 } from "../web/views/lens/geometry.js";
 import { wordLook, wordStyle } from "../web/views/lens/typography.js";
 import {
@@ -211,6 +212,68 @@ test("highlight colour: the song's colour when it reads well, else lifted toward
   assert.equal(highlightFor("#3b0a45", "#ffffff", []), "color-mix(in srgb, #3b0a45 45%, white)");
   assert.ok(contrastOnBlack("#ffffff") > 20 && contrastOnBlack("#000000") === 1);
   assert.ok(MIN_CONTRAST >= 4.5);
+});
+
+// ---- smooth rolling --------------------------------------------------------------------------------
+
+test("the wheel's spring converges on its target and stays put", () => {
+  const spring = rollSpring(0);
+  let x = 0;
+  for (let i = 0; i < 60; i++) x = stepRoll(spring, 1, 1000 / 60);
+  assert.equal(x, 1);
+  assert.equal(spring.v, 0);
+  assert.equal(stepRoll(spring, 1, 16), 1);
+});
+
+test("the spring eases: no jump in one frame, and no overshoot past the limit", () => {
+  const spring = rollSpring(0);
+  const first = stepRoll(spring, 1, 1000 / 60);
+  assert.ok(first > 0 && first < 0.2, `one frame moves only part of the way: ${first}`);
+  let max = first;
+  let previous = first;
+  for (let i = 0; i < 120; i++) {
+    const x = stepRoll(spring, 1, 1000 / 60);
+    assert.ok(x >= previous - 1e-9, "a critically damped roll never turns back");
+    previous = x;
+    max = Math.max(max, x);
+  }
+  assert.ok(max <= 1 + ROLL_OVERSHOOT + 1e-9);
+});
+
+test("a target that keeps moving fast is followed smoothly, with no snaps or overshoot", () => {
+  const spring = rollSpring(0);
+  let last = 0;
+  let biggestStep = 0;
+  // a word every 150 ms for 3 s, rolled at 60 fps (the target steps one face at a time)
+  for (let frame = 1; frame <= 180; frame++) {
+    const target = Math.floor((frame * 1000 / 60) / 150);
+    const x = stepRoll(spring, target, 1000 / 60);
+    biggestStep = Math.max(biggestStep, Math.abs(x - last));
+    assert.ok(x <= target + ROLL_OVERSHOOT + 1e-9, "never past the word being sung");
+    last = x;
+  }
+  assert.ok(biggestStep < 0.35, `no frame jumps a whole word: ${biggestStep}`);
+  assert.ok(last > 18, "and it keeps up with the song");
+});
+
+test("a long pause (a sleeping tab) lands on the target; bad steps change nothing", () => {
+  const spring = rollSpring(2);
+  spring.v = 5;
+  assert.equal(stepRoll(spring, 9, 60_000), 9);
+  assert.equal(spring.v, 0);
+  const slow = rollSpring(0);
+  const x = stepRoll(slow, 1, 900);
+  assert.ok(Number.isFinite(x) && x >= 0.99 && x <= 1 + ROLL_OVERSHOOT, "a big but sane step is stable");
+  const still = rollSpring(3);
+  assert.equal(stepRoll(still, 4, 0), 3);
+  assert.equal(stepRoll(still, 4, -50), 3);
+  assert.equal(stepRoll(still, NaN, 16), 3);
+});
+
+test("the view drives the wheel from the spring and keeps reduced motion unsmoothed", () => {
+  const js = lensFile("lens.js");
+  assert.match(js, /stepRoll\(/);
+  assert.match(js, /reduced \? aimed/);
 });
 
 // ---- the view's files ----------------------------------------------------------------------------

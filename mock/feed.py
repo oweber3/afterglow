@@ -1,4 +1,4 @@
-"""Mock Afterglow server: speaks message format v1 with made-up music.
+﻿"""Mock Afterglow server: speaks message format v1 with made-up music.
 
 Same host, port and paths as the real backend (127.0.0.1:8765, /ws, /art/<id>.jpg)
 and it serves the repo's web/ folder at / the same way, so a view is at
@@ -307,6 +307,46 @@ TRACKS: list[dict[str, Any]] = [
         },
     },
 ]
+
+def _run(start: float, count: int, step: float) -> list[float]:
+    """Evenly spaced word starts, in seconds (the fast bursts of the track below)."""
+    return [round(start + i * step, 3) for i in range(count)]
+
+
+# A fast made-up song for judging smooth word-by-word motion (the Lens wheel): bursts of five to
+# seven short words a second, a line change in the middle of a burst, and slower lines between.
+TRACKS.append({
+    "id": "a1c0de000005", "title": "Metronome Heart", "artist": "Fast Lane Choir",
+    "album": "Quarter Notes", "duration_ms": 40000, "color": "#ff7a3d",
+    "palette": ["#ff7a3d", "#8c3410", "#ffd2b8"],
+    "lines": [
+        (6.0, "Slow tide under a silver moon"),
+        (10.0, "we go go go now on and on"),
+        (11.3, "run run run to the top of the hill"),
+        (12.6, "and we do it all again and again"),
+        (13.85, "hey hey hey we say yes yes yes"),
+        (16.0, "Hold the light and let it ring"),
+        (20.0, ""),
+        (23.0, "tick tock tick tock stop and go"),
+        (24.3, "up we go and on we roll"),
+        (25.5, "Tokyo trains go by so fast"),
+        (26.8, "ba da ba da ba da dee"),
+        (28.2, "Slow it down and let it fade"),
+    ],
+    "word_times": {
+        6.0: ([6.0, 6.6, 7.2, 7.6, 8.2, 8.7], 9.6),
+        10.0: (_run(10.0, 8, 0.15), 11.2),
+        11.3: (_run(11.3, 9, 0.14), 12.55),
+        12.6: (_run(12.6, 8, 0.15), 13.8),
+        13.85: (_run(13.85, 8, 0.14), 15.0),
+        16.0: ([16.0, 16.5, 17.0, 17.3, 17.8, 18.1, 18.5], 19.2),
+        23.0: (_run(23.0, 7, 0.16), 24.1),
+        24.3: (_run(24.3, 7, 0.17), 25.45),
+        25.5: (_run(25.5, 6, 0.2), 26.7),
+        26.8: (_run(26.8, 7, 0.14), 27.8),
+        28.2: ([28.2, 28.8, 29.2, 29.7, 30.1, 30.4, 30.8], 31.6),
+    },
+})
 
 MONITORS = [
     {"id": "ACR1202-2e552a", "name": "XV275U F5", "primary": True, "x": 0, "y": 0,

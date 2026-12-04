@@ -19,7 +19,7 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountBackdrop } from "../../shared/backdrop.js";
 import { lineIndexAt, wordTimings } from "../../shared/timing.js";
 import {
-  LINE_ROLL_MS, fitScale, focusedLine, lineRoll, projectWord, wheelMetrics, wordAngle, wordPose, wordWindow,
+  LINE_ROLL_MS, fitScale, focusedLine, lineRoll, projectWord, ROLL_LEAD_MS, rollSpring, stepRoll, wheelMetrics, wordAngle, wordPose, wordWindow,
 } from "./geometry.js";
 import { wordLook, wordStyle } from "./typography.js";
 import { highlightFor, readOptions } from "./options.js";
@@ -270,7 +270,7 @@ function showScene(src, lineIndex, wordIndex, now, mode) {
   }
   scene = {
     source: src, lineIndex, wordIndex, reduced, element, wheel, rows: new Map(),
-    plain: src.status === "plain", center: null, enter: scene ? { start: now, mode } : null, opacity: 1,
+    plain: src.status === "plain", center: null, roll: null, rolledAt: now, enter: scene ? { start: now, mode } : null, opacity: 1,
   };
   if (scene.enter && mode !== "roll") setOpacity(scene, 0);
   if (card) fillCard(element, src);
@@ -391,6 +391,14 @@ function entering(now) {
   return 0;
 }
 
+// The wheel's turn for this frame: a spring chasing `aimed`, starting where the wheel first appears.
+function smoothCenter(target, aimed, now) {
+  target.roll ??= rollSpring(aimed);
+  const dt = now - target.rolledAt;
+  target.rolledAt = now;
+  return stepRoll(target.roll, aimed, dt);
+}
+
 // ---- every frame ---------------------------------------------------------------------------------
 
 startLoop((now) => {
@@ -420,7 +428,11 @@ startLoop((now) => {
   animateLeaving(now);
   const offset = entering(now);
   if (words) {
-    const { center, preview } = wordPose(words, wordIndex, position);
+    const { center: aimed, preview } = wordPose(words, wordIndex, position);
+    // The wheel eases toward the word being sung instead of jumping there. It aims a moment
+    // ahead (the spring's own lag), so a lit word is on the wheel's front, not still arriving.
+    const ahead = reduced ? aimed : wordPose(words, wordIndex, position + ROLL_LEAD_MS).center;
+    const center = reduced ? aimed : smoothCenter(scene, ahead, now);
     const beatAge = Math.max(0, now - lastBeat);
     const pulse = !reduced && !Number.isInteger(center) && ag.playback?.playing && beatAge < 240
       ? 0.016 * (1 - beatAge / 240) ** 2 : 0;
