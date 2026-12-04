@@ -1,34 +1,37 @@
 <!doctype html>
 <!--
-  HOW TO ADD A SETTING (one row = one line of markup, plus one line in settings.mjs):
+  HOW TO ADD A SETTING
 
-  1. Pick the page it belongs to below (Screens, Lyrics, Look, Glow, General) and paste ONE row:
+  An option of one view (its background, fonts, ...): add ONE row to VIEW_GROUPS in model.mjs.
+  The Customize page builds the view's group from that table, renders it and sends it; nothing here.
+
+  Anything else: paste ONE row into its group below (a .group holds rows; one .setting is one row:
+  label and one line of help on the left, the control on the right, stacked when the window is narrow):
 
      On/off switch:
-       <label class="setting"><span class="text">Name<small>One line of help</small></span><input type="checkbox" role="switch" id="my-switch"></label>
+       <label class="setting"><span class="text">Name<small>One line of help</small></span><span class="control end"><input type="checkbox" role="switch" id="my-switch"></span></label>
 
-     Slider (label, slider, value):
-       <div class="setting slider"><label for="my-range" class="text">Name<small>Help</small></label><input type="range" id="my-range" min="0" max="1" step="0.05"><output id="my-range-value" for="my-range"></output></div>
+     Slider (slider, value, optional Reset):
+       <div class="setting"><label for="my-range" class="text">Name<small>Help</small></label><div class="control slider"><input type="range" id="my-range" min="0" max="1" step="0.05"><output id="my-range-value" for="my-range"></output></div></div>
 
-     Choice of a few options (2 to 4 fit one line):
-       <fieldset class="setting choice two" id="my-choice"><legend>Name<small>Help</small></legend>
+     Choice of a few options (chips; add class "fonts" to show font names in their own font):
+       <fieldset class="setting" id="my-choice"><legend class="text">Name<small>Help</small></legend><div class="control chips">
          <label><input type="radio" name="my-choice" value="a"><span>A</span></label>
-         <label><input type="radio" name="my-choice" value="b"><span>B</span></label></fieldset>
-       (class "two", "three" or "four" sets the columns)
+         <label><input type="radio" name="my-choice" value="b"><span>B</span></label></div></fieldset>
 
-  2. In settings.mjs: add the render line next to the matching ones in render() (setChecked / setRange /
-     radios loop; use `eff.<key>`) and the send line next to the matching ones under "controls"
-     (send({ <key>: value })). Add the key's default to DEFAULTS in model.mjs if it needs one.
+  then in settings.mjs add the render line in render() (setChecked / setRange / the radios loop; use
+  `eff.<key>`) and the send line under "controls" (send({ <key>: value })). Add the key's default to
+  DEFAULTS in model.mjs if it needs one.
 
-  Rules: labels in sentence case and short; help text only when the setting is not obvious, one line;
-  put new rows at the end of their section (switches after sliders). Spacing, alignment, focus and the
-  narrow-window layout all come from the .setting classes, so a row needs no CSS of its own.
+  Rules: labels in sentence case and short; help only when the setting is not obvious, one line.
+  Spacing, alignment, focus and the narrow-window layout all come from the classes, so a row needs no CSS.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'">
 <title>Afterglow settings</title>
+<link rel="stylesheet" href="../../home/renderer/look.css">
 <link rel="stylesheet" href="settings.css">
 <link rel="stylesheet" href="fonts.css">
 </head>
@@ -41,8 +44,7 @@
 <div class="shell">
 <nav class="sidenav" aria-label="Settings pages">
   <button type="button" data-page="screens" aria-current="page">Screens</button>
-  <button type="button" data-page="lyrics">Lyrics</button>
-  <button type="button" data-page="look">Look</button>
+  <button type="button" data-page="customize">Customize</button>
   <button type="button" data-page="glow">Glow</button>
   <button type="button" data-page="general">General</button>
 </nav>
@@ -59,151 +61,68 @@
       <div id="diagram" class="diagram" role="group" aria-label="Monitor layout. Pick a monitor to change it."></div>
       <p id="no-monitors" class="hint" hidden>Waiting for the backend to list your monitors…</p>
 
-      <div id="monitor" class="monitor" hidden>
-        <div class="setting">
-          <div class="text">
-            <span class="mon-name" id="mon-name"></span>
-            <small id="mon-detail"></small>
-          </div>
-          <label class="switch-row">
-            <span>Show on this monitor</span>
-            <input type="checkbox" role="switch" id="mon-on">
-          </label>
-        </div>
-        <fieldset class="setting choice three views" id="mon-views">
-          <legend>View</legend>
+      <div id="monitor" class="group monitor" hidden>
+        <label class="setting">
+          <span class="text"><span class="mon-name" id="mon-name"></span><small id="mon-detail"></small></span>
+          <span class="control end"><span class="switch-label">Show on this monitor</span><input type="checkbox" role="switch" id="mon-on" aria-label="Show on this monitor"></span>
+        </label>
+        <fieldset class="setting wide" id="mon-views">
+          <legend class="text">Look<small>Each look's own options are under Customize</small></legend>
+          <div class="control tiles" id="mon-view-tiles"></div>
         </fieldset>
       </div>
     </section>
 
-    <section class="page" data-page="lyrics" aria-labelledby="h-lyrics" hidden>
-      <div class="head"><h2 id="h-lyrics">Lyrics</h2></div>
-      <div class="setting stack">
-        <div class="row">
-          <label for="offset" class="text">Lyrics offset<small id="offset-hint">Positive shows lyrics earlier. Arrow keys: 50 ms steps.</small></label>
-          <output id="offset-value" for="offset">0 ms</output>
-        </div>
-        <div class="slider-row">
-          <input type="range" id="offset" min="-2000" max="2000" step="50" aria-describedby="offset-hint">
-          <button type="button" id="offset-reset">Reset</button>
-        </div>
-      </div>
-      <div class="setting stack">
-        <div class="row">
-          <label for="text-scale" class="text">Text size<small id="text-scale-hint">Size of the lyric text in the lyric views</small></label>
-          <output id="text-scale-value" for="text-scale">100%</output>
-        </div>
-        <div class="slider-row">
-          <input type="range" id="text-scale" min="0.75" max="1.5" step="0.05" aria-describedby="text-scale-hint">
-          <button type="button" id="text-scale-reset">Reset</button>
-        </div>
-      </div>
-      <fieldset class="setting choice four views font-pick" id="lyrics-font">
-        <legend>Font<small>The lyric text in every lyric view. Each view's own keeps its look</small></legend>
-        <label><input type="radio" name="lyrics-font" value="view"><span>Each view's own</span></label>
-        <label><input type="radio" name="lyrics-font" value="system"><span>System</span></label>
-        <label><input type="radio" name="lyrics-font" value="rounded"><span>Rounded</span></label>
-        <label><input type="radio" name="lyrics-font" value="clean"><span>Clean</span></label>
-        <label><input type="radio" name="lyrics-font" value="thin"><span>Thin</span></label>
-        <label><input type="radio" name="lyrics-font" value="serif"><span>Serif</span></label>
-        <label><input type="radio" name="lyrics-font" value="condensed"><span>Condensed</span></label>
-      </fieldset>
-      <fieldset class="setting choice three" id="lyrics-align">
-        <legend>Alignment<small id="lyrics-align-note">Bubbles, Ribbon, Neon and Cascade. Kinetic, Constellation and Lens keep their own layout</small></legend>
-        <label><input type="radio" name="lyrics-align" value="view"><span>Each view's own</span></label>
-        <label><input type="radio" name="lyrics-align" value="left"><span>Left</span></label>
-        <label><input type="radio" name="lyrics-align" value="center"><span>Centre</span></label>
-      </fieldset>
-    </section>
+    <section class="page" data-page="customize" aria-labelledby="h-customize" hidden>
+      <div class="head"><h2 id="h-customize">Customize</h2></div>
 
-    <section class="page" data-page="look" aria-labelledby="h-look" hidden>
-      <div class="head"><h2 id="h-look">Look</h2></div>
-      <fieldset class="setting choice two" id="accent-mode">
-        <legend>Accent colour<small>Used for the highlighted lyric line</small></legend>
-        <label><input type="radio" name="accent-mode" value="album"><span>Follow the album</span></label>
-        <label><input type="radio" name="accent-mode" value="fixed"><span>Fixed colour</span></label>
-      </fieldset>
-      <div class="setting accent-pick" id="accent-pick">
-        <input type="color" id="accent-color" aria-label="Pick a colour">
-        <div class="swatches" id="accent-swatches" role="group" aria-label="Preset colours"></div>
+      <h3 class="group-title" id="h-lyrics">Lyrics — all screens</h3>
+      <div class="group" role="group" aria-labelledby="h-lyrics">
+        <div class="setting">
+          <label for="text-scale" class="text">Text size</label>
+          <div class="control slider">
+            <input type="range" id="text-scale" min="0.75" max="1.5" step="0.05">
+            <output id="text-scale-value" for="text-scale">100%</output>
+            <button type="button" id="text-scale-reset" class="btn small">Reset</button>
+          </div>
+        </div>
+        <fieldset class="setting" id="lyrics-font">
+          <legend class="text">Font<small>“Each look's own” keeps each design</small></legend>
+          <div class="control chips fonts">
+            <label class="span2"><input type="radio" name="lyrics-font" value="view"><span>Each look's own</span></label>
+            <label><input type="radio" name="lyrics-font" value="system"><span>System</span></label>
+            <label><input type="radio" name="lyrics-font" value="rounded"><span>Rounded</span></label>
+            <label><input type="radio" name="lyrics-font" value="clean"><span>Clean</span></label>
+            <label><input type="radio" name="lyrics-font" value="thin"><span>Thin</span></label>
+            <label><input type="radio" name="lyrics-font" value="serif"><span>Serif</span></label>
+            <label><input type="radio" name="lyrics-font" value="condensed"><span>Condensed</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="setting" id="lyrics-align">
+          <legend class="text">Alignment<small id="lyrics-align-note">Bubbles, Ribbon, Neon and Cascade. Kinetic, Constellation and Lens keep their own layout</small></legend>
+          <div class="control chips">
+            <label><input type="radio" name="lyrics-align" value="view"><span>Each look's own</span></label>
+            <label><input type="radio" name="lyrics-align" value="left"><span>Left</span></label>
+            <label><input type="radio" name="lyrics-align" value="center"><span>Centre</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="setting" id="accent-mode">
+          <legend class="text">Accent colour<small>The highlighted lyric line</small></legend>
+          <div class="control">
+            <div class="chips">
+              <label><input type="radio" name="accent-mode" value="album"><span>Follow the album</span></label>
+              <label><input type="radio" name="accent-mode" value="fixed"><span>Fixed colour</span></label>
+            </div>
+            <div class="accent-pick" id="accent-pick">
+              <input type="color" id="accent-color" aria-label="Pick a colour">
+              <div class="swatches" id="accent-swatches" role="group" aria-label="Preset colours"></div>
+            </div>
+          </div>
+        </fieldset>
       </div>
-      <fieldset class="setting choice four" id="bubbles-header">
-        <legend>Bubbles header<small>What the Bubbles view shows at the top</small></legend>
-        <label><input type="radio" name="bubbles-header" value="song"><span>Song</span></label>
-        <label><input type="radio" name="bubbles-header" value="clock"><span>Clock</span></label>
-        <label><input type="radio" name="bubbles-header" value="both"><span>Both</span></label>
-        <label><input type="radio" name="bubbles-header" value="none"><span>None</span></label>
-      </fieldset>
-      <fieldset class="setting choice three views font-pick" id="clock-font">
-        <legend>Clock font<small>The Bubbles clock. System is SF Pro on a Mac, Segoe UI on Windows</small></legend>
-        <label><input type="radio" name="clock-font" value="system"><span>System</span></label>
-        <label><input type="radio" name="clock-font" value="rounded"><span>Rounded</span></label>
-        <label><input type="radio" name="clock-font" value="clean"><span>Clean</span></label>
-        <label><input type="radio" name="clock-font" value="thin"><span>Thin</span></label>
-        <label><input type="radio" name="clock-font" value="serif"><span>Serif</span></label>
-        <label><input type="radio" name="clock-font" value="condensed"><span>Condensed</span></label>
-      </fieldset>
-      <fieldset class="setting choice three" id="bubbles-background">
-        <legend>Bubbles background</legend>
-        <label><input type="radio" name="bubbles-background" value="black"><span>Black</span></label>
-        <label><input type="radio" name="bubbles-background" value="art"><span>Album art</span></label>
-        <label><input type="radio" name="bubbles-background" value="color"><span>Album colours</span></label>
-      </fieldset>
-      <fieldset class="setting choice three" id="kinetic-background">
-        <legend>Kinetic background</legend>
-        <label><input type="radio" name="kinetic-background" value="black"><span>Black</span></label>
-        <label><input type="radio" name="kinetic-background" value="art"><span>Album art</span></label>
-        <label><input type="radio" name="kinetic-background" value="color"><span>Album colours</span></label>
-      </fieldset>
-      <fieldset class="setting choice three" id="constellation-background">
-        <legend>Constellation background</legend>
-        <label><input type="radio" name="constellation-background" value="black"><span>Black</span></label>
-        <label><input type="radio" name="constellation-background" value="art"><span>Album art</span></label>
-        <label><input type="radio" name="constellation-background" value="color"><span>Album colours</span></label>
-      </fieldset>
-      <fieldset class="setting choice three" id="ribbon-background">
-        <legend>Ribbon background</legend>
-        <label><input type="radio" name="ribbon-background" value="black"><span>Black</span></label>
-        <label><input type="radio" name="ribbon-background" value="art"><span>Album art</span></label>
-        <label><input type="radio" name="ribbon-background" value="color"><span>Album colours</span></label>
-      </fieldset>
-      <fieldset class="setting choice three" id="neon-background">
-        <legend>Neon background</legend>
-        <label><input type="radio" name="neon-background" value="black"><span>Black</span></label>
-        <label><input type="radio" name="neon-background" value="art"><span>Album art</span></label>
-        <label><input type="radio" name="neon-background" value="color"><span>Album colours</span></label>
-      </fieldset>
-      <fieldset class="setting choice three" id="cascade-background">
-        <legend>Cascade background</legend>
-        <label><input type="radio" name="cascade-background" value="black"><span>Black</span></label>
-        <label><input type="radio" name="cascade-background" value="art"><span>Album art</span></label>
-        <label><input type="radio" name="cascade-background" value="color"><span>Album colours</span></label>
-      </fieldset>
-      <fieldset class="setting choice three" id="lens-background">
-        <legend>Lens background</legend>
-        <label><input type="radio" name="lens-background" value="black"><span>Black</span></label>
-        <label><input type="radio" name="lens-background" value="art"><span>Album art</span></label>
-        <label><input type="radio" name="lens-background" value="color"><span>Album colours</span></label>
-      </fieldset>
-      <fieldset class="setting choice three" id="album-background">
-        <legend>Album background<small>Behind the cover</small></legend>
-        <label><input type="radio" name="album-background" value="black"><span>Black</span></label>
-        <label><input type="radio" name="album-background" value="art"><span>Album art</span></label>
-        <label><input type="radio" name="album-background" value="color"><span>Album colours</span></label>
-      </fieldset>
-      <label class="setting">
-        <span class="text">Show the place card<small>When a lyric names a place</small></span>
-        <input type="checkbox" role="switch" id="bubbles-place-card">
-      </label>
-      <fieldset class="setting choice three views font-pick" id="song-font">
-        <legend>Song font<small>The Bubbles header's song title and artist</small></legend>
-        <label><input type="radio" name="song-font" value="system"><span>System</span></label>
-        <label><input type="radio" name="song-font" value="rounded"><span>Rounded</span></label>
-        <label><input type="radio" name="song-font" value="clean"><span>Clean</span></label>
-        <label><input type="radio" name="song-font" value="thin"><span>Thin</span></label>
-        <label><input type="radio" name="song-font" value="serif"><span>Serif</span></label>
-        <label><input type="radio" name="song-font" value="condensed"><span>Condensed</span></label>
-      </fieldset>
+
+      <h3 class="group-title" id="h-looks">Each look<small>Options that belong to one look. Looks on your screens are marked.</small></h3>
+      <div class="views" id="view-groups" role="group" aria-labelledby="h-looks"></div>
     </section>
 
     <section class="page" data-page="glow" aria-labelledby="h-glow" hidden>
@@ -214,73 +133,93 @@
           <input type="checkbox" role="switch" id="glow-on">
         </label>
       </div>
-      <fieldset class="setting choice two" id="glow-style">
-        <legend>Style</legend>
-        <label><input type="radio" name="glow-style" value="orbit"><span>Orbit</span></label>
-        <label><input type="radio" name="glow-style" value="pulse"><span>Pulse</span></label>
-      </fieldset>
-      <fieldset class="setting choice three" id="glow-preset">
-        <legend>Preset<small id="glow-preset-note">Sets thickness, brightness and beat sensitivity together</small></legend>
-        <label><input type="radio" name="glow-preset" value="calm"><span>Calm</span></label>
-        <label><input type="radio" name="glow-preset" value="normal"><span>Normal</span></label>
-        <label><input type="radio" name="glow-preset" value="lively"><span>Lively</span></label>
-      </fieldset>
-      <div class="setting slider">
-        <label for="glow-border" class="text">Thickness</label>
-        <input type="range" id="glow-border" min="4" max="8" step="1">
-        <output id="glow-border-value" for="glow-border"></output>
-      </div>
-      <div class="setting slider">
-        <label for="glow-brightness" class="text">Brightness</label>
-        <input type="range" id="glow-brightness" min="0" max="1" step="0.05">
-        <output id="glow-brightness-value" for="glow-brightness"></output>
-      </div>
-      <div class="setting slider">
-        <label for="glow-beat" class="text">Beat sensitivity</label>
-        <input type="range" id="glow-beat" min="0" max="1" step="0.05">
-        <output id="glow-beat-value" for="glow-beat"></output>
+      <p class="intro">A soft light around the edges of your screens that moves with the music.</p>
+      <div class="group" id="glow-group">
+        <fieldset class="setting" id="glow-style">
+          <legend class="text">Style</legend>
+          <div class="control chips">
+            <label><input type="radio" name="glow-style" value="orbit"><span>Orbit</span></label>
+            <label><input type="radio" name="glow-style" value="pulse"><span>Pulse</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="setting" id="glow-preset">
+          <legend class="text">Preset<small id="glow-preset-note">Sets the three sliders below together</small></legend>
+          <div class="control chips">
+            <label><input type="radio" name="glow-preset" value="calm"><span>Calm</span></label>
+            <label><input type="radio" name="glow-preset" value="normal"><span>Normal</span></label>
+            <label><input type="radio" name="glow-preset" value="lively"><span>Lively</span></label>
+          </div>
+        </fieldset>
+        <div class="setting">
+          <label for="glow-border" class="text">Thickness</label>
+          <div class="control slider"><input type="range" id="glow-border" min="4" max="8" step="1"><output id="glow-border-value" for="glow-border"></output></div>
+        </div>
+        <div class="setting">
+          <label for="glow-brightness" class="text">Brightness</label>
+          <div class="control slider"><input type="range" id="glow-brightness" min="0" max="1" step="0.05"><output id="glow-brightness-value" for="glow-brightness"></output></div>
+        </div>
+        <div class="setting">
+          <label for="glow-beat" class="text">Beat sensitivity</label>
+          <div class="control slider"><input type="range" id="glow-beat" min="0" max="1" step="0.05"><output id="glow-beat-value" for="glow-beat"></output></div>
+        </div>
       </div>
     </section>
 
     <section class="page" data-page="general" aria-labelledby="h-general" hidden>
       <div class="head"><h2 id="h-general">General</h2></div>
-      <label class="setting">
-        <span class="text">Reduced motion<small>Calmer animation in every view</small></span>
-        <input type="checkbox" role="switch" id="reduced-motion">
-      </label>
-      <label class="setting">
-        <span class="text">Motion artwork (unofficial)<small>Animated Apple Music covers, via an unofficial lookup. May stop working.</small></span>
-        <input type="checkbox" role="switch" id="motion-artwork">
-      </label>
-      <label class="setting">
-        <span class="text"><span id="startup-label">Launch at Windows startup</span><small id="startup-note"></small></span>
-        <input type="checkbox" role="switch" id="startup">
-      </label>
-      <label class="setting">
-        <span class="text">Start in full screen when Afterglow opens<small>Skip the Afterglow window and show the lyrics at once</small></span>
-        <input type="checkbox" role="switch" id="start-full-screen">
-      </label>
-      <label class="setting">
-        <span class="text">Closing the Afterglow window quits<small id="close-quits-note">Otherwise it keeps running in the tray</small></span>
-        <input type="checkbox" role="switch" id="close-quits">
-      </label>
-      <div class="setting" id="updates-row">
-        <div class="text">Afterglow <span id="app-version"></span><small id="update-line" role="status" aria-live="polite"></small></div>
-        <span class="actions">
-          <button type="button" id="update-action" class="main" hidden></button>
-          <button type="button" id="update-check">Check for updates</button>
-        </span>
+
+      <h3 class="group-title" id="h-timing">Timing and motion</h3>
+      <div class="group" role="group" aria-labelledby="h-timing">
+        <div class="setting">
+          <label for="offset" class="text">Offset<small id="offset-hint">If lyrics run late or early. Plus shows them earlier.</small></label>
+          <div class="control slider">
+            <input type="range" id="offset" min="-2000" max="2000" step="50" aria-describedby="offset-hint">
+            <output id="offset-value" for="offset">0 ms</output>
+            <button type="button" id="offset-reset" class="btn small">Reset</button>
+          </div>
+        </div>
+        <label class="setting">
+          <span class="text">Reduced motion<small>Calmer animation in every look</small></span>
+          <span class="control end"><input type="checkbox" role="switch" id="reduced-motion"></span>
+        </label>
       </div>
-      <label class="setting" id="auto-update-row">
-        <span class="text">Install updates automatically<small id="auto-update-note">Downloads new versions in the background and installs them when Afterglow quits</small></span>
-        <input type="checkbox" role="switch" id="auto-update">
-      </label>
+
+      <h3 class="group-title" id="h-app">Starting and closing</h3>
+      <div class="group" role="group" aria-labelledby="h-app">
+        <label class="setting">
+          <span class="text"><span id="startup-label">Launch at Windows startup</span><small id="startup-note"></small></span>
+          <span class="control end"><input type="checkbox" role="switch" id="startup"></span>
+        </label>
+        <label class="setting">
+          <span class="text">Start in full screen when Afterglow opens<small>Skip the Afterglow window and show the lyrics at once</small></span>
+          <span class="control end"><input type="checkbox" role="switch" id="start-full-screen"></span>
+        </label>
+        <label class="setting">
+          <span class="text">Closing the Afterglow window quits<small id="close-quits-note">Otherwise it keeps running in the tray</small></span>
+          <span class="control end"><input type="checkbox" role="switch" id="close-quits"></span>
+        </label>
+      </div>
+
+      <h3 class="group-title" id="h-updates">Updates</h3>
+      <div class="group" role="group" aria-labelledby="h-updates">
+        <div class="setting" id="updates-row">
+          <div class="text">Afterglow <span id="app-version"></span><small id="update-line" role="status" aria-live="polite"></small></div>
+          <span class="control end actions">
+            <button type="button" id="update-action" class="btn small accent" hidden></button>
+            <button type="button" id="update-check" class="btn small">Check for updates</button>
+          </span>
+        </div>
+        <label class="setting" id="auto-update-row">
+          <span class="text">Install updates automatically<small id="auto-update-note">Downloads in the background and installs when Afterglow quits</small></span>
+          <span class="control end"><input type="checkbox" role="switch" id="auto-update"></span>
+        </label>
+      </div>
     </section>
 </main>
 </div>
 
 <footer id="status" aria-live="polite">
-  <span class="dot" id="conn-dot"></span>
+  <span class="dot wait" id="conn-dot"></span>
   <span id="st-backend">Backend: connecting…</span>
   <span class="sep">·</span><span id="st-source"></span>
   <span class="sep">·</span><span id="st-track" class="track"></span>
