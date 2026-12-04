@@ -14,6 +14,7 @@ const {
   layoutChanges, monitorsForWindow, centredBounds, loginItemSpec, senderAllowed,
 } = require('../lib/settingsbridge');
 const { updateText } = require('../lib/updates');
+const { PreviewCache, slotName } = require('./previewcache');
 
 // The shared Eclipse logo PNG as a data URL, for the page's title bar fallback.
 let logoCache = null;
@@ -64,6 +65,31 @@ class SettingsWindow {
     this.sanitize = null;
     this.previewUrl = null;
     this.snapshots = null;
+    this.previewCache = null;
+    this.cachedPreviews = null;
+  }
+
+  // The still pictures kept on disk (userData/preview-cache), read once per window.
+  diskCache() {
+    if (!this.previewCache) {
+      let dir = null;
+      try {
+        dir = path.join(this.app.getPath('userData'), 'preview-cache');
+      } catch (err) {
+        this.log(`settings: no folder for preview pictures: ${err.message}`);
+        return null;
+      }
+      this.previewCache = new PreviewCache({ dir, version: this.app.getVersion() });
+    }
+    return this.previewCache;
+  }
+
+  loadCachedPreviews() {
+    const cache = this.diskCache();
+    this.cachedPreviews = cache
+      ? cache.load().catch((err) => { this.log(`settings: could not read preview pictures: ${err.message}`); return []; })
+      : Promise.resolve([]);
+    return this.cachedPreviews;
   }
 
   start() {
@@ -113,7 +139,11 @@ class SettingsWindow {
       ipcMain.on(channel, fn);
       this.offs.push(() => ipcMain.removeListener(channel, fn));
     };
-    on(CHANNELS.ready, (ev) => {
+    on(CHANNELS.ready, async (ev) => {
+      if (!fromPage(ev)) return;
+      // Started when the window opened, so normally already read.
+      const previews = await (this.cachedPreviews || this.loadCachedPreviews());
+      this.cachedPreviews = null; // a reload reads them again (with the pictures made since)
       if (!fromPage(ev)) return;
       this.pageReady = true;
       this.send({ ...snapshotMessage({
@@ -125,17 +155,20 @@ class SettingsWindow {
         appPrefs: this.prefs ? this.prefs.get() : null,
         updates: updatesMessage(this.updater, updateText),
         previewOrigin: this.httpOrigin,
-      }), logo: logoUrl(), platform: process.platform, previewActive: this.previewActive(), previewVisible: this.previewVisible() });
+      }), logo: logoUrl(), platform: process.platform, previewActive: this.previewActive(), previewVisible: this.previewVisible(), previews });
     });
     ipcMain.handle('settings:preview-snapshot', async (ev, request) => {
       if (!fromPage(ev) || ev.senderFrame !== ev.sender.mainFrame || !this.previewVisible()
         || !this.feed.connected || !this.previewUrl || !request) return null;
-      const { view, width, height, settings, clear } = request;
+      const { view, width, height, settings, clear, cacheKey } = request;
       const url = this.previewUrl(this.httpOrigin, view, { still: true, clear: clear === true });
       if (!url) return null;
       this.snapshots ??= new (require('./snapshot').PreviewSnapshot)();
       try {
-        return await this.snapshots.capture(url, { width, height, settings: this.sanitize(settings).settings, clear: clear === true });
+        const src = await this.snapshots.capture(url, { width, height, settings: this.sanitize(settings).settings, clear: clear === true });
+        const name = slotName(view, { width, height, clear: clear === true });
+        if (src && name && typeof cacheKey === 'string') this.diskCache()?.put(name, cacheKey, src);
+        return src;
       } catch (err) {
         if (this.previewVisible()) this.log(`settings preview capture failed: ${err.message}`);
         return null;
@@ -226,6 +259,7 @@ class SettingsWindow {
     });
     this.win = win;
     this.pageReady = false;
+    this.loadCachedPreviews(); // read while the page loads
     win.setMenu(null);
     const wc = win.webContents;
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));

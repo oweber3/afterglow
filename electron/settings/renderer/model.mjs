@@ -69,6 +69,35 @@ export function previewUrl(origin, view, { fps = 60, clear = false, still = fals
   return `${u.origin}/views/${info.folder}/?${q}`;
 }
 
+// A still picture kept on disk between visits (settings/previewcache.js builds the same name):
+// one per view, kind (see-through or not) and size. Its key says what it was made from; the
+// backend's origin is left out, so a new port doesn't throw the pictures away.
+export const previewCacheName = (view, width, height, clear = false) => `${view}-${clear ? "clear" : "still"}-${width}x${height}`;
+export const previewCacheKey = (view, width, height, clear, settingsJson) => JSON.stringify([view, width, height, Boolean(clear), settingsJson]);
+
+// The kept picture to show at once for a slot of `size` ({ width, height } of its capture, or
+// null before layout): the one of that exact size, else the closest in shape of the same view
+// and kind (shown until a fresh one is made). cache: Map name -> { key, src }.
+export function pickCachedPreview(cache, view, clear, size) {
+  if (!cache || !view) return null;
+  if (size) {
+    const exact = cache.get(previewCacheName(view, size.width, size.height, clear));
+    if (exact) return exact;
+  }
+  const prefix = `${view}-${clear ? "clear" : "still"}-`;
+  const want = size ? size.width / size.height : 16 / 9;
+  let best = null, bestScore = Infinity;
+  for (const [name, entry] of cache) {
+    if (!name.startsWith(prefix)) continue;
+    const m = /^(\d+)x(\d+)$/.exec(name.slice(prefix.length));
+    if (!m) continue;
+    const w = Number(m[1]), h = Number(m[2]);
+    const score = Math.abs(Math.log((w / h) / want)) + (size ? Math.abs(Math.log(w / size.width)) / 4 : 0);
+    if (score < bestScore) { best = entry; bestScore = score; }
+  }
+  return best;
+}
+
 // The settings a preview shows: the look settings (flat state), without monitors, the offset (the
 // demo song keeps its own time) or the glow (drawn by the page around the preview).
 const PREVIEW_SKIP = new Set(["lyrics_offset_ms", "all_monitors_enabled"]);
