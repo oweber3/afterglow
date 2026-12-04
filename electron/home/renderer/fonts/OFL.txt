@@ -1,9 +1,6 @@
-Fonts bundled with the views (web/shared/fonts.css), each from its project via Fontsource (latin and latin-ext subsets, variable weight). All are licensed under the SIL Open Font License, Version 1.1; the full licence text is below.
+Inter, bundled for the home window and tray flyout (from Fontsource, latin subset, variable weight). Licensed under the SIL Open Font License, Version 1.1; the full licence text is below.
 
-Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
 Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
-Copyright 2020 The Newsreader Project Authors (http://github.com/productiontype/Newsreader)
-Copyright 2011 Google Inc. All Rights Reserved. (Roboto Condensed, https://github.com/googlefonts/roboto-3-classic)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

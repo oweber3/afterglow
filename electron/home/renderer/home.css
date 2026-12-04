@@ -129,6 +129,8 @@ main.home {
   .progress.seekable .hit:hover .bar,
   .progress.seekable .hit:focus-visible .bar,
   .progress.dragging .bar { transform: none; }
+  .tile, .screen-btn, .btn, .icon-btn { transition: none; }
+  .tile:hover { transform: none; }
 }
 .detail { margin: 6px 0 0; max-width: 52ch; font-size: 13px; color: var(--muted); }
 .detail:empty { display: none; }

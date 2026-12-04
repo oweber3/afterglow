@@ -2,7 +2,7 @@
 :root { --panel: #0d0f17; }
 html, body { height: auto; background: var(--panel); overflow: hidden; }
 .panel {
-  position: relative; display: flex; flex-direction: column; max-height: 100vh; border: 1px solid var(--line-hi); border-radius: 16px; overflow: hidden;
+  position: relative; display: flex; flex-direction: column; max-height: 100vh; border: 1px solid var(--line-hi); border-radius: 8px; overflow: hidden;
   background:
     radial-gradient(320px 200px at 100% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
     linear-gradient(var(--bg-top), var(--panel) 90%);
