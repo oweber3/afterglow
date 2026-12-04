@@ -178,6 +178,13 @@ test("lens.css: unsung words are dim and plain; the sung and singing ones share 
   assert.doesNotMatch(css, /word-[a-z]+ \{[^}]*transition/, "a word never fades between looks");
 });
 
+test("lens.css: a word scales on its own layer, so its glow is not painted again every frame", () => {
+  const css = lensFile("lens.css");
+  const rule = css.match(/\n\.word-content \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(rule, /scale: calc\(var\(--word-fit, 1\) \* var\(--word-scale, 1\)\)/);
+  assert.match(rule, /will-change: transform;/);
+});
+
 test("lens.css: a line without timing wraps inside the screen", () => {
   const css = lensFile("lens.css");
   assert.match(css, /\.phrase \.word-text \{[^}]*overflow-wrap: anywhere/);
