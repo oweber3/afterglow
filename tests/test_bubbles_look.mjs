@@ -93,3 +93,21 @@ test("the page has the album line and no mis-encoded text", () => {
   const js = readFileSync(new URL("../web/views/bubbles/bubbles.js", import.meta.url), "utf8");
   assert.ok(!/â€|Ã/.test(js), "no mojibake in bubbles.js");
 });
+
+test("every chat width leaves room at the screen edge for a bubble's bounce and its tail", () => {
+  const css = readFileSync(new URL("../web/views/bubbles/bubbles.css", import.meta.url), "utf8");
+  const widths = css.slice(css.indexOf("/* chat width (bubbles_column) */"), css.indexOf("/* chat area */"));
+  const block = widths.slice(widths.indexOf("@media (orientation: portrait)"));
+  const rules = [...block.matchAll(/data-column="(\w+)"\]\s*\{\s*--col:\s*([\d.]+)vw;\s*--bw:\s*([\d.]+)%/g)];
+  assert.equal(rules.length, 2, "portrait narrow and wide rules found");
+  // Portrait (1vmin = 1vw, --k 1.3), text 100%, the default bounce: a bubble at the edge of the
+  // chat grows about its centre by up to (1 + 0.08)(1 + 0.018)(1 + 0.0075) (bubbles.js BUMP_*,
+  // the sung emphasis), and a curl tail reaches 1.6vmin x --k beyond it.
+  const halfGrow = ((1 + 0.08) * (1 + 0.018) * (1 + 0.0075) - 1) / 2;
+  const tail = 1.6 * 1.3;
+  for (const [, name, col, bw] of rules) {
+    const margin = (100 - Number(col)) / 2;
+    const need = (Number(col) * Number(bw) / 100) * halfGrow + tail;
+    assert.ok(margin >= need, `${name}: ${margin}vw margin < ${need.toFixed(2)}vw needed`);
+  }
+});
