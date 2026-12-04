@@ -366,3 +366,29 @@ def test_view_backgrounds_defaults_validation_and_hand_edits(tmp_path):
     cfg.reload()
     assert (cfg.settings["album_background"], cfg.settings["ribbon_background"],
             cfg.settings["cascade_background"]) == ("color", "color", "black")
+
+
+def test_lyric_style_defaults_validation_and_hand_edits(tmp_path):
+    from afterglow.config import FONT_STYLES, SETTINGS_KEYS, validate_setting as v
+
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert (cfg.settings["lyrics_font"], cfg.settings["lyrics_align"]) == ("view", "view")
+    assert "lyrics_font" in SETTINGS_KEYS and "lyrics_align" in SETTINGS_KEYS
+    for value in ("view",) + FONT_STYLES:
+        assert v("lyrics_font", value) == (True, value)
+    for value in ("view", "left", "center"):
+        assert v("lyrics_align", value) == (True, value)
+    for bad in ("Serif", "comic", "", None, 1, True, ["serif"]):
+        assert v("lyrics_font", bad)[0] is False, bad
+    for bad in ("right", "centre", "Left", "", None, 0, False):
+        assert v("lyrics_align", bad)[0] is False, bad
+    assert cfg.apply_settings({"lyrics_font": "serif", "lyrics_align": "justify"}) == ["lyrics_align"]
+    saved = json.loads(path.read_text())
+    assert (saved["lyrics_font"], saved["lyrics_align"]) == ("serif", "view")
+    path.write_text(json.dumps({"lyrics_font": "wingdings", "lyrics_align": "left"}))
+    cfg.reload()
+    assert (cfg.settings["lyrics_font"], cfg.settings["lyrics_align"]) == ("view", "left")
+    path.write_text(json.dumps({"lyrics_font": "thin", "lyrics_align": 3}))
+    cfg.reload()
+    assert (cfg.settings["lyrics_font"], cfg.settings["lyrics_align"]) == ("thin", "view")

@@ -27,9 +27,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'">
 <title>Afterglow settings</title>
 <link rel="stylesheet" href="settings.css">
+<link rel="stylesheet" href="fonts.css">
 </head>
 <body>
 <header class="titlebar">
@@ -97,6 +98,22 @@
           <button type="button" id="text-scale-reset">Reset</button>
         </div>
       </div>
+      <fieldset class="setting choice four views font-pick" id="lyrics-font">
+        <legend>Font<small>The lyric text in every lyric view. Each view's own keeps its look</small></legend>
+        <label><input type="radio" name="lyrics-font" value="view"><span>Each view's own</span></label>
+        <label><input type="radio" name="lyrics-font" value="system"><span>System</span></label>
+        <label><input type="radio" name="lyrics-font" value="rounded"><span>Rounded</span></label>
+        <label><input type="radio" name="lyrics-font" value="clean"><span>Clean</span></label>
+        <label><input type="radio" name="lyrics-font" value="thin"><span>Thin</span></label>
+        <label><input type="radio" name="lyrics-font" value="serif"><span>Serif</span></label>
+        <label><input type="radio" name="lyrics-font" value="condensed"><span>Condensed</span></label>
+      </fieldset>
+      <fieldset class="setting choice three" id="lyrics-align">
+        <legend>Alignment<small id="lyrics-align-note">Bubbles, Ribbon, Neon and Cascade. Kinetic and Constellation keep their own layout</small></legend>
+        <label><input type="radio" name="lyrics-align" value="view"><span>Each view's own</span></label>
+        <label><input type="radio" name="lyrics-align" value="left"><span>Left</span></label>
+        <label><input type="radio" name="lyrics-align" value="center"><span>Centre</span></label>
+      </fieldset>
     </section>
 
     <section class="page" data-page="look" aria-labelledby="h-look" hidden>
@@ -117,7 +134,7 @@
         <label><input type="radio" name="bubbles-header" value="both"><span>Both</span></label>
         <label><input type="radio" name="bubbles-header" value="none"><span>None</span></label>
       </fieldset>
-      <fieldset class="setting choice three views" id="clock-font">
+      <fieldset class="setting choice three views font-pick" id="clock-font">
         <legend>Clock font<small>The Bubbles clock. System is SF Pro on a Mac, Segoe UI on Windows</small></legend>
         <label><input type="radio" name="clock-font" value="system"><span>System</span></label>
         <label><input type="radio" name="clock-font" value="rounded"><span>Rounded</span></label>
@@ -172,7 +189,7 @@
         <span class="text">Show the place card<small>When a lyric names a place</small></span>
         <input type="checkbox" role="switch" id="bubbles-place-card">
       </label>
-      <fieldset class="setting choice three views" id="song-font">
+      <fieldset class="setting choice three views font-pick" id="song-font">
         <legend>Song font<small>The Bubbles header's song title and artist</small></legend>
         <label><input type="radio" name="song-font" value="system"><span>System</span></label>
         <label><input type="radio" name="song-font" value="rounded"><span>Rounded</span></label>

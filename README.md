@@ -140,6 +140,8 @@ Created on first run: at the repo root for a development copy (it is not committ
   "neon_background": "black",
   "cascade_background": "black",
   "album_background": "color",
+  "lyrics_font": "view",
+  "lyrics_align": "view",
   "monitors": {
     "ACR1202-2e552a": { "name": "XV275U F5",    "view": "kinetic",   "enabled": true },
     "GSM5CE4-863495": { "name": "LG ULTRAGEAR", "view": "album_art", "enabled": true },
@@ -169,12 +171,14 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `bubbles_clock_font` | Font style of the Bubbles view's clock: `system` (the OS font: SF Pro on a Mac, Segoe UI on Windows), `rounded`, `clean`, `thin`, `serif` or `condensed` (fonts bundled with the views, all SIL Open Font License). Default `rounded`. |
 | `bubbles_song_font` | Font style of the Bubbles view's song header (title and artist, and the song line under the clock); same values as `bubbles_clock_font`. Default `system`. |
 | `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `album_background` | What each view shows behind its lyrics: `black`, `art` (the album art, enlarged, blurred and darkened) or `color` (a soft, slowly drifting gradient of the album's colours, kept dark so lyrics stay readable). Default `black`, except `album_background`: `color`. The view's own effects stay on top. |
+| `lyrics_font` | Font of the lyrics in every lyric view (Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade): `view` (each view's own font) or one of the font styles of `bubbles_clock_font`. Default `view`. |
+| `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Bubbles, Ribbon, Neon, Cascade): `view` (each view's own layout), `left` or `center`. Kinetic and Constellation keep their own layout. Default `view`. |
 | `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
 
 The desktop app also keeps its own preferences in this file under a `"desktop_app"` key (`start_full_screen`, `close_quits`, and two "shown once" flags). Only the app writes it; the backend keeps it untouched and does not send it in `settings`. Don't hand-edit it while the app runs.
 
-A hand-edited `bubbles_header` / `bubbles_background` / `bubbles_clock_font` / `bubbles_song_font` / `<view>_background` that isn't one of its values falls back to the default. A hand-edited `lyrics_text_scale` outside 0.75 to 1.5 is clamped; one of the wrong type falls back to `1.0`. A hand-edited `accent_color` that is not `"album"` or a `#rrggbb` colour (upper-case digits are lower-cased) falls back to `"album"`; a `bubbles_place_card` that is not `true` or `false` falls back to `true`. A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
+A hand-edited `bubbles_header` / `bubbles_background` / `bubbles_clock_font` / `bubbles_song_font` / `<view>_background` / `lyrics_font` / `lyrics_align` that isn't one of its values falls back to the default. A hand-edited `lyrics_text_scale` outside 0.75 to 1.5 is clamped; one of the wrong type falls back to `1.0`. A hand-edited `accent_color` that is not `"album"` or a `#rrggbb` colour (upper-case digits are lower-cased) falls back to `"album"`; a `bubbles_place_card` that is not `true` or `false` falls back to `true`. A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
 
 A monitor shows Afterglow only when `all_monitors_enabled` is true, its `enabled` is true, and its `view` is not `off`.
 
@@ -334,7 +338,8 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "lyrics_text_scale": 1.0, "accent_color": "album",
   "bubbles_clock_font": "rounded", "bubbles_song_font": "system",
   "kinetic_background": "black", "constellation_background": "black", "ribbon_background": "black",
-  "neon_background": "black", "cascade_background": "black", "album_background": "color" }
+  "neon_background": "black", "cascade_background": "black", "album_background": "color",
+  "lyrics_font": "view", "lyrics_align": "view" }
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
@@ -346,6 +351,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `accent_color` (added, `"album"` | `"#rrggbb"`, default `"album"`): `"album"` follows the album's colour (as before); a colour is a fixed accent. Used by the lyric views.
 - `bubbles_clock_font`, `bubbles_song_font` (added, `system` | `rounded` | `clean` | `thin` | `serif` | `condensed`, defaults `rounded` and `system`): font style of the Bubbles view's clock and of its song header, same meaning as in `config.json`. A missing or unknown value means the default.
 - `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `album_background` (added, `black` | `art` | `color`, defaults `black` and, for `album_background`, `color`): what each view shows behind its lyrics, same meaning as in `config.json`. A missing or unknown value means the default.
+- `lyrics_font` (added, `view` | `system` | `rounded` | `clean` | `thin` | `serif` | `condensed`, default `view`) and `lyrics_align` (added, `view` | `left` | `center`, default `view`): the lyric font and line alignment of every lyric view, same meaning as in `config.json`. A missing or unknown value means `view`.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on. A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 
 ### `status` (server → client)
@@ -425,7 +431,7 @@ Opt-in streams. The only topic is `debug`.
   "settings": { "glow_style": "pulse", "glow_border_px": 5,
                 "monitors": { "AUS2489-401af5": { "view": "neon", "enabled": true } } } }
 ```
-(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `album_background`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
+(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `album_background`, `lyrics_font`, `lyrics_align`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
 
 ### `audio` (server → client)
 

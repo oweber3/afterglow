@@ -4,7 +4,8 @@ import { AfterglowClient } from "../../shared/client.js";
 import { currentLine, currentWord, hasLyricText } from "../../shared/timing.js";
 import { spring, bloom } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
-import { textScale, accentFor } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
+import { loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 
 autoHideCursor();
@@ -61,6 +62,8 @@ function rgba(hex, a) {
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
 }
 const FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
+let fontStyle = "view";   // lyrics_font in use
+const font = (weight, px) => lyricsCanvasFont(fontStyle, weight, px, FONT);
 
 // ---------- background stars (normalized, seeded: stable) ----------
 const bgStars = (() => {
@@ -138,7 +141,7 @@ function layoutCost(items, R, labelH) {
 function walkOnce(seedStr, words) {
   const r = rng(hash(seedStr));
   const R = baseR(), fs = baseFont();
-  ctx.font = `700 ${fs * 1.1}px ${FONT}`;
+  ctx.font = font(700, fs * 1.1);
   const items = words.map((w) => {
     const tw = ctx.measureText(w.text).width;
     return { text: w.text, hw: Math.max(tw / 2, R * 1.3) };
@@ -319,7 +322,7 @@ function drawConstellation(items, wordIndex, age, accent, alphaMul, idleT, reduc
     const starR = baseR() * (0.5 + size * 0.9) * (1 + 0.25 * cur);
     ctx.save();
     ctx.globalAlpha = al * (cur > 0.5 ? 1 : 0.9) * labelA;
-    ctx.font = `${cur > 0.5 ? 700 : 500} ${fs}px ${FONT}`;
+    ctx.font = font(cur > 0.5 ? 700 : 500, fs);
     ctx.textAlign = "center"; ctx.textBaseline = "top";
     ctx.fillStyle = cur > 0.5 ? "#ffffff" : "#d5dcff";
     if (cur > 0.5) { ctx.shadowColor = rgba(accent, 0.8); ctx.shadowBlur = fs * 0.5; }
@@ -333,11 +336,11 @@ function drawMessage(main, sub) {
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.fillStyle = "#e7ecff";
   ctx.globalAlpha = 0.85;
-  ctx.font = `600 ${VMIN * 0.05}px ${FONT}`;
+  ctx.font = font(600, VMIN * 0.05);
   ctx.fillText(main, W / 2, H / 2, W * 0.9);
   if (sub) {
     ctx.globalAlpha = 0.5;
-    ctx.font = `400 ${VMIN * 0.028}px ${FONT}`;
+    ctx.font = font(400, VMIN * 0.028);
     ctx.fillText(sub, W / 2, H / 2 + VMIN * 0.06, W * 0.9);
   }
   ctx.restore();
@@ -351,6 +354,20 @@ ag.on("settings", () => {
   ts = v;
   layouts.clear();   // label sizes changed: every line is laid out again
 });
+// lyrics_font: loaded first, then switched and every line laid out again at once (the labels'
+// widths shape the star walk). lyrics_align does not apply: the stars are placed by a walk.
+let fontWanted = "view";
+ag.on("settings", () => {
+  const f = lyricsFont(ag.settings);
+  if (f === fontWanted) return;
+  fontWanted = f;
+  loadLyricsFont(document.fonts, f).then(() => {
+    if (fontWanted !== f) return;
+    fontStyle = f;
+    layouts.clear();
+  });
+});
+if (document.fonts) document.fonts.addEventListener("loadingdone", () => layouts.clear());
 function layoutFor(lineKey, words) {
   const key = `${W}x${H}|${lineKey}`;
   let items = layouts.get(key);

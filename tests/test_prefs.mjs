@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { textScale, fixedAccent, placeCardOn, accentFor, paletteFromAccent } from "../web/shared/prefs.js";
+import { textScale, fixedAccent, placeCardOn, accentFor, paletteFromAccent, lyricsFont, lyricsAlign, LYRICS_FONTS, LYRICS_ALIGNS } from "../web/shared/prefs.js";
+import { FONT_STYLES } from "../web/shared/fonts.js";
 
 test("textScale: default, clamp, invalid", () => {
   assert.equal(textScale(undefined), 1);
@@ -76,4 +77,20 @@ test("backgroundMode: values, per-view defaults, invalid", async () => {
   assert.equal(backgroundMode({ album_background: "x" }, "album"), "color");
   assert.equal(backgroundMode({ album_background: "black" }, "album"), "black");
   assert.equal(backgroundMode({ neon_background: "art" }, "album"), "color"); // another view's key
+});
+
+test("lyricsFont: view by default, a font style, anything else view", () => {
+  assert.deepEqual(LYRICS_FONTS, ["view", ...FONT_STYLES]);
+  assert.equal(lyricsFont(undefined), "view");
+  assert.equal(lyricsFont({}), "view");
+  for (const f of LYRICS_FONTS) assert.equal(lyricsFont({ lyrics_font: f }), f);
+  for (const bad of ["Serif", "comic", "", null, 3, true, ["serif"]]) assert.equal(lyricsFont({ lyrics_font: bad }), "view");
+});
+
+test("lyricsAlign: view by default, left or center, anything else view", () => {
+  assert.deepEqual(LYRICS_ALIGNS, ["view", "left", "center"]);
+  assert.equal(lyricsAlign(undefined), "view");
+  assert.equal(lyricsAlign({}), "view");
+  for (const a of LYRICS_ALIGNS) assert.equal(lyricsAlign({ lyrics_align: a }), a);
+  for (const bad of ["right", "centre", "Left", "", null, 0, false]) assert.equal(lyricsAlign({ lyrics_align: bad }), "view");
 });

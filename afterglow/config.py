@@ -93,6 +93,10 @@ DEFAULTS: dict[str, Any] = {
     "neon_background": "black",
     "cascade_background": "black",
     "album_background": "color",
+    # Lyric font and alignment for every lyric view: "view" keeps each view's own font and
+    # layout; otherwise a FONT_STYLES font, and "left" or "center" lines.
+    "lyrics_font": "view",
+    "lyrics_align": "view",
     "monitors": {},
 }
 
@@ -112,7 +116,8 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "reduced_motion", "glow_enabled", "glow_sty
                  "bubbles_place_card", "lyrics_text_scale", "accent_color",
                  "bubbles_clock_font", "bubbles_song_font") + (
                  "kinetic_background", "constellation_background", "ribbon_background",
-                 "neon_background", "cascade_background", "album_background")
+                 "neon_background", "cascade_background", "album_background") + (
+                 "lyrics_font", "lyrics_align")
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
@@ -133,6 +138,8 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "bubbles_clock_font": FONT_STYLES,
     "bubbles_song_font": FONT_STYLES,
     **{key: BACKGROUNDS for key in VIEW_BACKGROUND_KEYS},
+    "lyrics_font": ("view",) + FONT_STYLES,
+    "lyrics_align": ("view", "left", "center"),
 }
 
 
@@ -233,7 +240,7 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:
         out[key] = _lenient_glow(key, out[key])
     for key in ("bubbles_header", "bubbles_background", "bubbles_clock_font", "bubbles_song_font",
-                *VIEW_BACKGROUND_KEYS):  # anything else: the default
+                *VIEW_BACKGROUND_KEYS, "lyrics_font", "lyrics_align"):  # anything else: the default
         if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
             out[key] = DEFAULTS[key]
     if not isinstance(out["bubbles_place_card"], bool):
