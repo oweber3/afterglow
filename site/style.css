@@ -323,5 +323,3 @@ code { font: .88em ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; co
   .hero *, .edge-glow { animation: none !important; }
   * { transition: none !important; }
 }
-/* Already played this visit: show the finished frame */
-.seen .hero *, .seen .edge-glow { animation: none !important; }
