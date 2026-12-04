@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import socket
 import time
@@ -139,7 +140,7 @@ def _device(device_id: object, ip: object, sku: object,
 
 
 def _int(value: object, low: int, high: int) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
     return max(low, min(high, int(value)))
 
@@ -425,11 +426,13 @@ class GoveeLights:
             log.warning("Govee lights could not save the found lights to config")
 
     async def _scan(self) -> None:
+        # Load the snapshot first: a lamp still waiting to be restored must survive the scan.
+        await self._get_journal()
         self.searching, self.error = True, None
         await self.changed()
         try:
             found = await self.transport.scan()
-        except (ConnectorError, OSError) as exc:
+        except Exception as exc:  # never leave the page on "Scanning…"
             found = []
             self.error = "port_busy" if str(exc) == "port_busy" else "failed"
         finally:
