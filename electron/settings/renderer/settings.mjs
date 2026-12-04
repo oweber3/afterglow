@@ -3,14 +3,11 @@
 // as a `set_settings` patch. Nothing is saved here: the backend saves and
 // echoes the result, which turns the "Saving…" note into "Saved".
 //
-// Live previews: each preview is an iframe of a real view running the demo song (?demo=1, see
-// web/shared/demo.js), loaded from the backend's origin. Only previews on the page shown, scrolled
-// into view, in a visible window and with the backend connected are loaded; the rest are removed
-// after a short grace period, so a hidden or minimised window runs none.
+// The visible tab can play one demo view. Monitor pictures and cards use cached stills.
 
 import {
   OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
-  viewLabel, formatOffset, percent, statusParts, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
+  viewLabel, formatOffset, percent, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
   TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, familyLabel, previewUrl, previewSettings,
   displayName, monitorRow, viewGroupsFrom, followsLabel,
@@ -19,7 +16,7 @@ import {
 const bridge = window.afterglowSettings;
 const $ = (id) => document.getElementById(id);
 
-const server = { settings: null, monitors: null, status: null, track: null, connected: false, loginItem: null, appPrefs: null, updates: null, previewOrigin: null };
+const server = { settings: null, monitors: null, track: null, connected: false, loginItem: null, appPrefs: null, updates: null, previewOrigin: null };
 const pending = new PendingEdits({ timeoutMs: 3000 });
 const lastViews = new Map(); // monitor id -> last view other than "off"
 let selectedId = null; // the monitor "Use on Display N" and the previews are about
@@ -32,7 +29,7 @@ let viewGroups = null; // from web/shared/data/viewoptions.json (fetched from th
 // -- sending -----------------------------------------------------------------------
 
 function send(patch) {
-  pending.add(patch, Date.now());
+  rememberPatch(patch);
   bridge.setSettings(patch);
   showSaved("saving");
   render();
@@ -44,7 +41,7 @@ function sendThrottled(key, patch, final = false) {
   let t = throttles.get(key);
   if (!t) throttles.set(key, (t = { timer: null, last: 0, patch: null, sent: "" }));
   t.patch = patch;
-  pending.add(patch, Date.now()); // show the value at once
+  rememberPatch(patch); // show the value at once
   render();
   const go = () => {
     clearTimeout(t.timer);
@@ -53,7 +50,9 @@ function sendThrottled(key, patch, final = false) {
     const json = JSON.stringify(t.patch);
     if (t.patch && json !== t.sent) {
       t.sent = json;
-      send(t.patch);
+      rememberPatch(t.patch);
+      bridge.setSettings(t.patch);
+      showSaved("saving");
     }
     t.patch = null;
   };
@@ -81,14 +80,23 @@ function showSaved(state) {
   }
 }
 
+let reconcileTimer = null;
+function rememberPatch(patch) {
+  pending.add(patch, Date.now());
+  reconcileTimer ??= setInterval(() => { if (reconcile()) render(); }, 500);
+}
+
 function reconcile() {
   if (!pending.size) return;
   const { confirmed, failed } = pending.reconcile(flattenState(server.settings, server.monitors), Date.now());
   if (failed.length) showSaved("err");
   else if (confirmed.length && !pending.size) showSaved("ok");
-  if (confirmed.length || failed.length) render();
+  if (!pending.size) {
+    clearInterval(reconcileTimer);
+    reconcileTimer = null;
+  }
+  return Boolean(confirmed.length || failed.length);
 }
-setInterval(reconcile, 500);
 
 // -- incoming ----------------------------------------------------------------------
 
@@ -97,42 +105,64 @@ bridge.onMessage((msg) => {
   switch (msg.type) {
     case "snapshot":
       Object.assign(server, {
-        settings: msg.settings, monitors: msg.monitors, status: msg.status,
+        settings: msg.settings, monitors: msg.monitors,
         track: msg.track, connected: msg.connected, loginItem: msg.loginItem,
         appPrefs: msg.appPrefs || null, updates: msg.updates || null, previewOrigin: msg.previewOrigin || null,
       });
+      previewActive = msg.previewActive === true;
+      previewVisible = msg.previewVisible === true;
       if (msg.platform === "darwin") document.body.classList.add("mac");
       if (typeof msg.logo === "string" && msg.logo.startsWith("data:image/")) {
         const logo = $("logo");
         if (!logo.getAttribute("src")) logo.src = msg.logo;
         logo.hidden = false;
       }
-      break;
+      reconcile();
+      render();
+      $("app").inert = false;
+      return;
     case "settings": server.settings = msg; break;
     case "monitors": server.monitors = msg; break;
-    case "status": server.status = msg; break;
-    case "track": server.track = msg.track || null; break;
-    case "connection": server.connected = msg.connected; break;
-    case "login_item": server.loginItem = msg; break;
-    case "updates": server.updates = msg; break;
+    case "track": {
+      server.track = msg.track || null;
+      const eff = effective();
+      renderTheme(eff);
+      if (page === "glow") renderGlowColor(eff);
+      // The Appearance colour picker follows the album colour until a fixed one is chosen.
+      if (page === "appearance") scheduleRender();
+      return;
+    }
+    case "connection":
+      server.connected = msg.connected;
+      if (!server.connected) stopSnapshots();
+      else for (const slot of slots.values()) slot.failedKey = null;
+      break;
+    case "login_item": server.loginItem = msg; if (page === "general") scheduleRender(); return;
+    case "updates": server.updates = msg; if (page === "general") scheduleRender(); return;
+    case "preview_activity":
+      previewActive = msg.active === true;
+      previewVisible = msg.visible === true;
+      if (!previewVisible) stopSnapshots();
+      else for (const slot of slots.values()) { slot.failedKey = null; slot.failures = 0; }
+      updateSlots();
+      return;
     default: return;
   }
   reconcile();
-  loadViewOptions();
-  render();
+  scheduleRender();
 });
 
 // Each view's own options: the shared list the quick panel reads too, served by the backend.
 let optionsLoading = false;
 async function loadViewOptions() {
-  if (viewGroups || optionsLoading || !server.connected || !server.previewOrigin) return;
+  if (page !== "screens" || viewGroups || optionsLoading || !server.connected || !server.previewOrigin) return;
   optionsLoading = true;
   try {
     const res = await fetch(`${server.previewOrigin}/shared/data/viewoptions.json`, { cache: "no-cache" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     viewGroups = viewGroupsFrom(await res.json());
     viewPanelKey = "";
-    render();
+    if (page === "screens") scheduleRender();
   } catch {
     setTimeout(loadViewOptions, 3000); // the backend may still be starting
   } finally {
@@ -142,27 +172,40 @@ async function loadViewOptions() {
 
 // -- live previews -----------------------------------------------------------------
 
-const slots = new Set();
-const GRACE_MS = 1500;
+const slots = new Map();
+const PREVIEW_FPS = 30;
+const MAX_SNAPSHOTS = 64;
+const snapshots = new Map();
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
+let previewActive = false;
+let previewVisible = false;
+let liveSlot = null;
 let previewJson = "";
 let previewPatch = {};
+let reducedMotion = motion.matches;
+let snapshotTimer = null;
+let snapshotInFlight = false;
+let snapshotGeneration = 0;
 
 class PreviewSlot {
-  // host: the .screen-frame element; page: the page it is on; fps: the view's frame cap.
-  constructor(host, { page: onPage, fps = 30, clear = false, still = false }) {
+  constructor(host, { page: onPage, clear = false, still = false }) {
     this.host = host;
     this.clear = clear;
     this.still = still;
     this.page = onPage;
-    this.fps = fps;
     this.view = null;
     this.iframe = null;
     this.inView = false;
-    this.timer = null;
+    this.suspended = false;
+    this.failedKey = null;
     this.ph = document.createElement("div");
     this.ph.className = "ph";
     host.prepend(this.ph);
-    slots.add(this);
+    this.img = document.createElement("img");
+    this.img.alt = "";
+    this.img.decoding = "async";
+    host.append(this.img);
+    slots.set(host, this);
     observer.observe(host);
   }
 
@@ -172,28 +215,54 @@ class PreviewSlot {
     const info = viewInfo(view);
     this.ph.textContent = info ? info.label : "";
     this.unload();
+    this.img.removeAttribute("src");
+    this.failedKey = null;
     this.update();
   }
 
   wanted() {
     return Boolean(this.view && viewInfo(this.view) && this.inView && this.page === page && server.connected && server.previewOrigin
-      && document.visibilityState === "visible" && this.host.isConnected);
+      && previewVisible && document.visibilityState === "visible");
   }
 
   update() {
-    if (this.wanted()) {
-      clearTimeout(this.timer);
-      this.timer = null;
-      this.load();
-    } else if (this.iframe && !this.timer) {
-      this.timer = setTimeout(() => { this.timer = null; if (!this.wanted()) this.unload(); }, GRACE_MS);
+    const wanted = this.wanted();
+    const still = this.still || reducedMotion;
+    if (this.page === "glow") syncGlowMotion(wanted && !still && previewActive);
+    if (!wanted) this.failedKey = null;
+    if (!wanted || still) {
+      this.unload();
+      if (wanted) scheduleSnapshots(); // stills also fill in while the window is visible but not focused
+      return;
     }
+    if (previewActive) this.load();
+    const suspended = !previewActive;
+    if (this.iframe && suspended !== this.suspended) {
+      this.suspended = suspended;
+      this.post({ suspended });
+    }
+  }
+
+  snapshotRequest() {
+    if (!(this.still || reducedMotion) || !this.wanted()) return null;
+    const { clientWidth, clientHeight } = this.host;
+    if (!clientWidth || !clientHeight) return null;
+    const scale = Math.min(1, 1400 / Math.max(clientWidth, clientHeight));
+    const width = Math.max(1, Math.round(clientWidth * scale));
+    const height = Math.max(1, Math.round(clientHeight * scale));
+    const key = JSON.stringify([server.previewOrigin, this.view, width, height, this.clear, previewJson]);
+    return { key, request: { view: this.view, width, height, clear: this.clear, settings: previewPatch } };
+  }
+
+  showSnapshot(src) {
+    if (this.img.getAttribute("src") !== src) this.img.src = src;
   }
 
   load() {
     if (this.iframe) return;
-    const url = previewUrl(server.previewOrigin, this.view, { fps: this.fps, clear: this.clear, still: this.still });
+    const url = previewUrl(server.previewOrigin, this.view, { fps: PREVIEW_FPS, clear: this.clear });
     if (!url) return;
+    liveSlot?.unload();
     const f = document.createElement("iframe");
     f.src = url;
     f.title = `${viewLabel(this.view)} preview`;
@@ -202,31 +271,35 @@ class PreviewSlot {
     f.setAttribute("sandbox", "allow-scripts allow-same-origin"); // same origin: the view's fonts and data files
     f.setAttribute("allow", "");
     this.iframe = f;
+    liveSlot = this;
     this.host.append(f);
   }
 
   unload() {
-    clearTimeout(this.timer);
-    this.timer = null;
     if (this.iframe) this.iframe.remove();
     this.iframe = null;
+    this.suspended = false;
+    if (liveSlot === this) liveSlot = null;
   }
 
-  post(settings) {
+  post(message) {
     const w = this.iframe && this.iframe.contentWindow;
-    if (w && server.previewOrigin) w.postMessage({ type: "afterglow-demo", settings }, server.previewOrigin);
+    if (w && server.previewOrigin) w.postMessage({ type: "afterglow-demo", ...message }, server.previewOrigin);
   }
 
   destroy() {
     this.unload();
     observer.unobserve(this.host);
-    slots.delete(this);
+    slots.delete(this.host);
   }
 }
 
 const observer = new IntersectionObserver((entries) => {
   for (const e of entries) {
-    for (const s of slots) if (s.host === e.target) { s.inView = e.isIntersecting; s.update(); }
+    const slot = slots.get(e.target);
+    if (!slot) continue;
+    slot.inView = e.isIntersecting && e.intersectionRatio >= 0.05;
+    slot.update();
   }
 }, { root: $("app"), threshold: 0.05 });
 
@@ -234,47 +307,144 @@ const observer = new IntersectionObserver((entries) => {
 window.addEventListener("message", (e) => {
   if (!server.previewOrigin || e.origin !== server.previewOrigin) return;
   if (!e.data || e.data.type !== "afterglow-demo-ready") return;
-  for (const s of slots) {
-    if (s.iframe && s.iframe.contentWindow === e.source) {
-      s.post(previewPatch);
-      s.iframe.classList.add("ready");
-    }
+  if (liveSlot?.iframe.contentWindow === e.source) {
+    liveSlot.post({ settings: previewPatch, suspended: liveSlot.suspended });
+    liveSlot.iframe.classList.add("ready");
   }
 });
 
 function updateSlots() {
-  for (const s of slots) s.update();
+  for (const s of slots.values()) s.update();
 }
-document.addEventListener("visibilitychange", updateSlots);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopSnapshots();
+  updateSlots();
+});
+motion.addEventListener("change", () => render());
+
+function stopSnapshots() {
+  clearTimeout(snapshotTimer);
+  snapshotTimer = null;
+  snapshotGeneration++;
+  bridge.stopSnapshots();
+}
+
+function scheduleSnapshots(delay = 240) {
+  if (snapshotInFlight || snapshotTimer !== null) return;
+  snapshotTimer = setTimeout(captureNextSnapshot, delay);
+}
+
+// A failed still (a slow first load, the capture window busy) is tried twice more, later.
+function snapshotFailed(slot, key) {
+  slot.failedKey = key;
+  slot.failures = (slot.failures || 0) + 1;
+  if (slot.failures > 2) return;
+  setTimeout(() => {
+    if (slot.failedKey !== key) return;
+    slot.failedKey = null;
+    scheduleSnapshots();
+  }, slot.failures * 2000);
+}
+
+async function captureNextSnapshot() {
+  snapshotTimer = null;
+  if (!previewVisible) return;
+  for (const slot of slots.values()) {
+    const next = slot.snapshotRequest();
+    if (!next || slot.failedKey === next.key) continue;
+    const { key, request } = next;
+    if (snapshots.has(key)) {
+      slot.showSnapshot(snapshots.get(key));
+      continue;
+    }
+    const generation = snapshotGeneration;
+    snapshotInFlight = true;
+    try {
+      const src = await bridge.previewSnapshot(request);
+      if (generation === snapshotGeneration) {
+        if (src) {
+          snapshots.set(key, src);
+          if (snapshots.size > MAX_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value);
+          slot.failures = 0;
+        } else if (slot.wanted()) snapshotFailed(slot, key);
+      }
+    } catch {
+      if (generation === snapshotGeneration && slot.wanted()) snapshotFailed(slot, key);
+    } finally {
+      snapshotInFlight = false;
+    }
+    // Check the current visibility, viewport size and settings before displaying the result.
+    scheduleSnapshots(0);
+    return;
+  }
+}
 
 // The look settings changed: tell every running preview.
 function syncPreviewSettings(eff) {
-  const patch = previewSettings(eff);
+  const patch = { ...previewSettings(eff), reduced_motion: reducedMotion };
   const json = JSON.stringify(patch);
   if (json === previewJson) return;
   previewJson = json;
   previewPatch = patch;
-  for (const s of slots) s.post(patch);
+  liveSlot?.post({ settings: patch });
+  if (snapshotTimer !== null) clearTimeout(snapshotTimer);
+  snapshotTimer = null;
 }
 
 // -- rendering ---------------------------------------------------------------------
 
-let lastLive = null;
-function render() {
-  const eff = { ...DEFAULTS, ...pending.effective(flattenState(server.settings, server.monitors)) };
+let renderFrame = null;
+let renderedState = "";
+function scheduleRender() {
+  if (renderFrame === null) renderFrame = requestAnimationFrame(() => render({ skipUnchanged: true }));
+}
+
+function render({ skipUnchanged = false } = {}) {
+  if (renderFrame !== null) cancelAnimationFrame(renderFrame);
+  renderFrame = null;
+  const eff = effective();
   const live = server.connected && Boolean(server.settings);
-  document.body.style.setProperty("--ag-ambient-accent", accentColor(server.track, "#f08a5d"));
-  // the accent of switches and sliders, as in the views' settings panel: the fixed accent, else the song's colour
-  document.body.style.setProperty("--ui", isHexColor(eff.accent_color) ? eff.accent_color : accentColor(server.track, "#0a84ff"));
-
-  renderMonitors(eff, live && Boolean(server.monitors));
-  renderHero(eff, live);
-  renderRail(eff);
-  renderViewPanel(eff, live);
-  renderPreviewColumns(eff);
+  const state = JSON.stringify([
+    eff, server.connected, live, server.previewOrigin,
+    page === "general" ? [server.loginItem, server.appPrefs, server.updates] : server.monitors,
+    page === "screens" && Boolean(viewGroups), innerWidth, innerHeight,
+    page === "appearance" && accentColor(server.track),
+  ]);
+  // Optimistic edits already updated the controls. An identical feed echo only confirms the save.
+  if (skipUnchanged && state === renderedState) return;
+  renderedState = state;
+  renderTheme(eff);
+  syncMonitorSelection(eff);
+  reducedMotion = motion.matches || eff.reduced_motion === true;
+  if (isHexColor(eff.accent_color)) lastFixed = eff.accent_color;
+  if (page === "screens") {
+    renderMonitors(eff, live && Boolean(server.monitors));
+    renderHero(eff, live);
+    renderRail(eff);
+    renderViewPanel(eff, live);
+    loadViewOptions();
+  } else if (page === "appearance" || page === "glow") {
+    renderPreviewColumn(pvCols[page], eff);
+    if (page === "appearance") renderAppearance(eff, live);
+    else renderGlow(eff, live);
+  } else {
+    renderGeneral(eff, live);
+  }
   syncPreviewSettings(eff);
-  if (live !== lastLive) { lastLive = live; updateSlots(); }
+  updateSlots();
+  $("conn-warn").hidden = server.connected;
+  paintRanges($(`page-${page}`));
+}
 
+function renderTheme(eff) {
+  const style = document.body.style;
+  const ambient = accentColor(server.track, "#f08a5d");
+  const accent = isHexColor(eff.accent_color) ? eff.accent_color : accentColor(server.track, "#0a84ff");
+  if (style.getPropertyValue("--ag-ambient-accent") !== ambient) style.setProperty("--ag-ambient-accent", ambient);
+  if (style.getPropertyValue("--ui") !== accent) style.setProperty("--ui", accent);
+}
+
+function renderAppearance(eff, live) {
   // Lyrics offset
   const off = $("offset");
   setRange(off, Math.max(OFFSET_SLIDER.min, Math.min(OFFSET_SLIDER.max, eff.lyrics_offset_ms)), !live);
@@ -288,7 +458,6 @@ function render() {
 
   // Accent colour
   const fixed = isHexColor(eff.accent_color);
-  if (fixed) lastFixed = eff.accent_color;
   for (const r of document.querySelectorAll('input[name="accent-mode"]')) {
     r.checked = r.value === (fixed ? "fixed" : "album");
     r.disabled = !live;
@@ -303,7 +472,17 @@ function render() {
     b.setAttribute("aria-pressed", String(fixed && eff.accent_color === b.dataset.color));
   }
 
-  // Glow
+  setSelect($("lyrics-font-select"), eff.lyrics_font, !live);
+  const ar = alignRow(eff);
+  for (const r of document.querySelectorAll('input[name="lyrics-align"]')) {
+    r.checked = r.value === eff.lyrics_align;
+    r.disabled = !live || ar.disabled;
+  }
+  $("lyrics-align").classList.toggle("disabled", ar.disabled);
+  $("lyrics-align-note").textContent = ar.note;
+}
+
+function renderGlow(eff, live) {
   setChecked($("glow-on"), eff.glow_enabled, !live);
   for (const r of document.querySelectorAll('input[name="glow-style"]')) {
     r.checked = r.value === eff.glow_style;
@@ -323,20 +502,9 @@ function render() {
   $("glow-preset-note").textContent = preset ? "Sets the three sliders below together" : "Custom: the sliders below are not on a preset";
   $("glow-group").classList.toggle("dim", !eff.glow_enabled);
   renderGlowRing(eff);
+}
 
-  // Lyrics, all screens
-  setSelect($("lyrics-font-select"), eff.lyrics_font, !live);
-  for (const r of document.querySelectorAll('input[name="lyrics-align"]')) {
-    r.checked = r.value === eff.lyrics_align;
-    r.disabled = !live;
-  }
-  // Lyric alignment: off when no screen shows a view it applies to
-  const ar = alignRow(eff);
-  for (const r of document.querySelectorAll('input[name="lyrics-align"]')) r.disabled = !live || ar.disabled;
-  $("lyrics-align").classList.toggle("disabled", ar.disabled);
-  $("lyrics-align-note").textContent = ar.note;
-
-  // General
+function renderGeneral(eff, live) {
   setChecked($("reduced-motion"), eff.reduced_motion, !live);
   const li = server.loginItem || { supported: false, openAtLogin: false, note: "" };
   setChecked($("startup"), li.openAtLogin, !li.supported);
@@ -348,9 +516,6 @@ function render() {
   setChecked($("start-full-screen"), ap && ap.start_full_screen, !ap);
   setChecked($("close-quits"), ap && ap.close_quits, !ap);
   renderUpdates(ap);
-
-  renderStatus();
-  paintRanges();
 }
 
 // Version, "Check for updates", the button for what comes next, and the
@@ -391,13 +556,14 @@ document.addEventListener("pointerdown", (e) => { if (e.target.matches('input[ty
 document.addEventListener("pointerup", () => { dragging = null; });
 
 // The filled part of each slider's track.
-function paintRanges() {
-  for (const r of document.querySelectorAll('input[type="range"]')) {
-    const min = Number(r.min), max = Number(r.max);
-    r.style.setProperty("--p", `${max > min ? ((Number(r.value) - min) / (max - min)) * 100 : 0}%`);
-  }
+function paintRange(r) {
+  const min = Number(r.min), max = Number(r.max);
+  r.style.setProperty("--p", `${max > min ? ((Number(r.value) - min) / (max - min)) * 100 : 0}%`);
 }
-document.addEventListener("input", (e) => { if (e.target.matches('input[type="range"]')) paintRanges(); });
+function paintRanges(scope) {
+  for (const r of scope.querySelectorAll('input[type="range"]')) paintRange(r);
+}
+document.addEventListener("input", (e) => { if (e.target.matches('input[type="range"]')) paintRange(e.target); });
 
 // -- monitors ------------------------------------------------------------------------
 
@@ -409,11 +575,8 @@ const monActive = (eff, m) => eff.all_monitors_enabled && monitorOn(eff[`monitor
 
 const monEls = new Map(); // id -> { root, scr, slot, ... }
 let monKey = "";
-function renderMonitors(eff, live) {
-  setChecked($("all-monitors"), eff.all_monitors_enabled, !live);
+function syncMonitorSelection(eff) {
   const mons = monitorsList();
-  $("no-monitors").hidden = mons.length > 0;
-  $("mons-tip").hidden = mons.length === 0;
   for (const m of mons) {
     const v = monView(eff, m);
     if (v && v !== "off") lastViews.set(m.id, v);
@@ -423,7 +586,13 @@ function renderMonitors(eff, live) {
     selectedId = main ? main.id : null;
   }
   if (!mons.some((m) => m.id === pvMonId)) pvMonId = selectedId;
+}
 
+function renderMonitors(eff, live) {
+  setChecked($("all-monitors"), eff.all_monitors_enabled, !live);
+  const mons = monitorsList();
+  $("no-monitors").hidden = mons.length > 0;
+  $("mons-tip").hidden = mons.length === 0;
   const box = $("mons");
   const width = box.clientWidth || 900;
   const maxH = window.innerHeight < 720 ? 104 : 150;
@@ -501,7 +670,18 @@ function renderMonitors(eff, live) {
     e.pwr.disabled = !live;
   });
 }
-new ResizeObserver(() => render()).observe($("mons"));
+
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(snapshotTimer);
+  snapshotTimer = null;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (page === "general") return;
+    scheduleRender();
+    requestAnimationFrame(updateSlots); // re-arm the stills even when nothing else changed
+  }, 70);
+});
 
 function selectMonitor(id) {
   selectedId = id;
@@ -525,7 +705,7 @@ function effective() {
 
 // -- hero carousel -----------------------------------------------------------------
 
-const heroSlot = new PreviewSlot($("hero-screen"), { page: "screens", fps: 60, clear: true });
+const heroSlot = new PreviewSlot($("hero-screen"), { page: "screens", clear: true });
 const dots = VIEW_INFO.map((info) => {
   const b = document.createElement("button");
   b.type = "button";
@@ -610,44 +790,46 @@ function useView(view) {
 $("hero-use").addEventListener("click", () => useView(heroView));
 $("vp-use").addEventListener("click", () => useView(heroView));
 
-// -- all views: one live card per view, by family -------------------------------------
+// -- all views: one still card per view, by family -------------------------------------
 
 const cards = new Map(); // view -> { el, tag, slot }
-for (const fam of FAMILIES) {
-  const box = document.createElement("div");
-  box.className = "family";
-  box.setAttribute("role", "group");
-  box.setAttribute("aria-label", fam.label);
-  const label = document.createElement("small");
-  label.textContent = fam.label;
-  label.setAttribute("aria-hidden", "true");
-  box.append(label);
-  for (const info of VIEW_INFO.filter((v) => v.family === fam.id)) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "card";
-    b.dataset.view = info.value;
-    const frame = document.createElement("div");
-    frame.className = "screen-frame";
-    const lb = document.createElement("span");
-    lb.className = "lb";
-    const name = document.createElement("span");
-    name.textContent = info.label;
-    const tag = document.createElement("span");
-    tag.className = "tag";
-    lb.append(name, tag);
-    b.append(frame, lb);
-    b.setAttribute("aria-description", info.description);
-    b.addEventListener("click", () => pickView(info.value));
-    box.append(b);
-    const slot = new PreviewSlot(frame, { page: "screens", still: true }); // a picture; the hero plays it
-    slot.setView(info.value);
-    cards.set(info.value, { el: b, tag, slot });
+function buildRail() {
+  for (const fam of FAMILIES) {
+    const box = document.createElement("div");
+    box.className = "family";
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", fam.label);
+    const label = document.createElement("small");
+    label.textContent = fam.label;
+    label.setAttribute("aria-hidden", "true");
+    box.append(label);
+    for (const info of VIEW_INFO.filter((v) => v.family === fam.id)) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "card";
+      b.dataset.view = info.value;
+      const frame = document.createElement("div");
+      frame.className = "screen-frame";
+      const lb = document.createElement("span");
+      lb.className = "lb";
+      const name = document.createElement("span");
+      name.textContent = info.label;
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      lb.append(name, tag);
+      b.append(frame, lb);
+      b.setAttribute("aria-description", info.description);
+      b.addEventListener("click", () => pickView(info.value));
+      box.append(b);
+      new PreviewSlot(frame, { page: "screens", still: true }).setView(info.value);
+      cards.set(info.value, { el: b, tag });
+    }
+    $("rail").append(box);
   }
-  $("rail").append(box);
 }
 
 function renderRail(eff) {
+  if (!cards.size) buildRail();
   const mons = monitorsList();
   for (const [view, c] of cards) {
     c.el.setAttribute("aria-pressed", String(view === heroView));
@@ -762,73 +944,88 @@ function renderViewPanel(eff, live) {
 
 // -- Appearance and Glow: a preview of one monitor's view ------------------------------
 
-const pvCols = ["appearance", "glow"].map((name) => ({
-  name,
+const pvCols = Object.fromEntries(["appearance", "glow"].map((name) => [name, {
   frame: $(`pv-${name}`),
   seg: $(`pv-${name}-mons`),
   cap: $(`pv-${name}-cap`),
-  slot: new PreviewSlot($(`pv-${name}`), { page: name, fps: 60 }),
+  slot: new PreviewSlot($(`pv-${name}`), { page: name }),
   segKey: "",
-}));
-for (const c of pvCols) new ResizeObserver(() => render()).observe(c.frame.parentElement);
+}]));
 
-function renderPreviewColumns(eff) {
+function renderPreviewColumn(c, eff) {
   const mons = monitorsList();
   const i = Math.max(0, mons.findIndex((m) => m.id === pvMonId));
   const m = mons[i] || null;
   const view = m ? (monView(eff, m) !== "off" ? monView(eff, m) : lastViews.get(m.id) || heroView) : heroView;
-  for (const c of pvCols) {
-    const segKey = JSON.stringify(mons.map((x) => x.id));
-    if (segKey !== c.segKey) {
-      c.segKey = segKey;
-      c.seg.replaceChildren(...mons.map((x, j) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.dataset.id = x.id;
-        b.textContent = displayName(j);
-        b.addEventListener("click", () => { pvMonId = x.id; render(); });
-        return b;
-      }));
-    }
-    c.seg.hidden = mons.length < 2;
-    for (const b of c.seg.children) {
-      const mm = mons.find((x) => x.id === b.dataset.id);
-      b.setAttribute("aria-pressed", String(b.dataset.id === (m && m.id)));
-      b.classList.toggle("dim", Boolean(mm) && !monActive(eff, mm));
-    }
-    c.slot.setView(view);
-    const off = m && !monActive(eff, m);
-    c.cap.textContent = m ? `${viewLabel(view)} · ${m.width} × ${m.height}${off ? " (this monitor is off)" : ""}` : viewLabel(view);
-    // the monitor's shape, as big as the column allows
-    const colW = c.frame.parentElement.clientWidth;
-    if (colW > 0) {
-      const ar = m ? m.width / m.height : 16 / 9;
-      const maxH = Math.max(160, window.innerHeight * (window.innerWidth <= 1000 ? 0.34 : 0.62));
-      const w = Math.min(colW, maxH * ar);
-      c.frame.style.width = `${Math.round(w)}px`;
-      c.frame.style.height = `${Math.round(w / ar)}px`;
-    }
+  const segKey = JSON.stringify(mons.map((x) => x.id));
+  if (segKey !== c.segKey) {
+    c.segKey = segKey;
+    c.seg.replaceChildren(...mons.map((x, j) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.id = x.id;
+      b.textContent = displayName(j);
+      b.addEventListener("click", () => { pvMonId = x.id; render(); });
+      return b;
+    }));
+  }
+  c.seg.hidden = mons.length < 2;
+  for (const b of c.seg.children) {
+    const mm = mons.find((x) => x.id === b.dataset.id);
+    b.setAttribute("aria-pressed", String(b.dataset.id === (m && m.id)));
+    b.classList.toggle("dim", Boolean(mm) && !monActive(eff, mm));
+  }
+  c.slot.setView(view);
+  const off = m && !monActive(eff, m);
+  c.cap.textContent = m ? `${viewLabel(view)} · ${m.width} × ${m.height}${off ? " (this monitor is off)" : ""}` : viewLabel(view);
+  // the monitor's shape, as big as the column allows
+  const colW = c.frame.parentElement.clientWidth;
+  if (colW > 0) {
+    const ar = m ? m.width / m.height : 16 / 9;
+    const maxH = Math.max(160, window.innerHeight * (window.innerWidth <= 1000 ? 0.34 : 0.62));
+    const w = Math.min(colW, maxH * ar);
+    c.frame.style.width = `${Math.round(w)}px`;
+    c.frame.style.height = `${Math.round(w / ar)}px`;
   }
 }
 for (const b of document.querySelectorAll("[data-goto]")) b.addEventListener("click", () => showPage(b.dataset.goto));
 
 // A sketch of the glow around the Glow page's preview (the real one is drawn by the overlay).
+const glowRing = $("pv-glow-ring");
+let glowAnimation = null;
+let glowTimer = null;
+function syncGlowMotion(wanted) {
+  if (!wanted || glowRing.classList.contains("off")) {
+    clearInterval(glowTimer);
+    glowTimer = null;
+    return;
+  }
+  if (glowTimer !== null) return;
+  let last = performance.now();
+  // Keep the CSS easing, while updating the compositor only at preview cadence.
+  glowTimer = setInterval(() => {
+    const now = performance.now();
+    glowAnimation ??= glowRing.getAnimations({ subtree: true })[0];
+    if (glowAnimation) glowAnimation.currentTime = Number(glowAnimation.currentTime) + now - last;
+    last = now;
+  }, 1000 / PREVIEW_FPS);
+}
+
 function renderGlowRing(eff) {
-  const ring = $("pv-glow-ring");
+  const ring = glowRing;
   ring.classList.toggle("off", !eff.glow_enabled);
   ring.classList.toggle("pulse", eff.glow_style === "pulse");
   ring.classList.toggle("drift", eff.glow_style === "drift");
   ring.style.setProperty("--th", `${Math.round(eff.glow_border_px * 0.75)}px`);
   ring.style.setProperty("--br", String(0.25 + 0.75 * eff.glow_brightness));
   ring.style.setProperty("--amp", String(0.8 * eff.glow_beat_sensitivity));
-  ring.style.setProperty("--glow", isHexColor(eff.accent_color) ? eff.accent_color : accentColor(server.track, "#f08a5d"));
+  glowAnimation = null;
+  renderGlowColor(eff);
 }
 
-// -- status ----------------------------------------------------------------------------
-
-function renderStatus() {
-  // Nothing while all is well; a short warning only when the backend is not connected.
-  $("conn-warn").hidden = statusParts(server).connected;
+function renderGlowColor(eff) {
+  const color = isHexColor(eff.accent_color) ? eff.accent_color : accentColor(server.track, "#f08a5d");
+  if (glowRing.style.getPropertyValue("--glow") !== color) glowRing.style.setProperty("--glow", color);
 }
 
 // -- controls ----------------------------------------------------------------------
@@ -928,9 +1125,10 @@ $("update-action").addEventListener("click", () => updatesAction("act"));
 // -- tab bar: one page at a time (the last one shown is remembered) ----------------
 const PAGE_KEY = "afterglow.settings.page";
 const tabs = [...document.querySelectorAll('.tabs [role="tab"]')];
-function showPage(name, { focus = false } = {}) {
+function showPage(name, { focus = false, initial = false } = {}) {
   const pages = [...document.querySelectorAll("section.page")];
   if (!pages.some((p) => p.dataset.page === name)) name = pages[0].dataset.page;
+  if (page !== name) stopSnapshots();
   page = name;
   for (const p of pages) p.hidden = p.dataset.page !== name;
   for (const t of tabs) {
@@ -941,8 +1139,7 @@ function showPage(name, { focus = false } = {}) {
   }
   $("app").scrollTop = 0;
   try { localStorage.setItem(PAGE_KEY, name); } catch { /* storage unavailable */ }
-  render(); // the monitors row and the previews measure themselves on a visible page
-  updateSlots();
+  if (!initial) render(); // the monitors row and the previews measure themselves on a visible page
 }
 for (const t of tabs) {
   t.addEventListener("click", () => showPage(t.dataset.page));
@@ -961,5 +1158,8 @@ for (const t of tabs) {
 let firstPage = "screens";
 try { firstPage = localStorage.getItem(PAGE_KEY) || firstPage; } catch { /* storage unavailable */ }
 if (firstPage === "customize" || firstPage === "lyrics" || firstPage === "look") firstPage = "appearance"; // earlier pages
-showPage(firstPage);
+// The first snapshot also arrives when the feed is disconnected. Build the
+// active page once with that state before letting its controls accept edits.
+$("app").inert = true;
+showPage(firstPage, { initial: true });
 bridge.ready();
