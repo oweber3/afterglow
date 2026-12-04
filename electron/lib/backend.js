@@ -204,7 +204,8 @@ class Backend {
   }
 
   // Close its stdin (the guard then stops it like Ctrl+C); force-kill after graceMs.
-  async stop(graceMs = 5000) {
+  // Longer than the guard's own GRACE_S (8 s), which covers putting Hue lights back.
+  async stop(graceMs = 10000) {
     this.stopping = true;
     if (!this.owned || !this.child) return;
     const child = this.child;
