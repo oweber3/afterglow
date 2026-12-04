@@ -47,6 +47,19 @@ class SessionVolume:
             cancelled.set()
 
 
+def same_app(source: str, app_id: str) -> bool:
+    """Whether an audio session's AppUserModelID belongs to the player `source` (both
+    case-folded). A packaged app (family!entry) often plays its audio from a helper of
+    the same package: Apple Music plays from AMPLibraryAgent ("...!libraryserver"), not
+    AppleMusic.exe ("...!app"), so packaged ids match on the package family."""
+    if not source or not app_id:
+        return False
+    if source == app_id:
+        return True
+    family, sep, _ = source.partition("!")
+    return bool(sep and family) and app_id.partition("!")[0] == family
+
+
 def _app_id(pid: int) -> str:
     kernel = ctypes.WinDLL("kernel32")
     open_process = kernel.OpenProcess
@@ -163,7 +176,7 @@ def _access_sessions(source: str, level: float | None, cancelled: threading.Even
                     path = ntpath.normcase(Process(pid).exe()) if by_executable else ""
                     identities[pid] = app_id, path
                 app_id, path = identities[pid]
-                if app == app_id or pid in desktop_pids:
+                if same_app(app, app_id) or pid in desktop_pids:
                     matches.append((state, "", session.QueryInterface(ISimpleAudioVolume)))
                 elif path and app in (path, ntpath.basename(path)):
                     matches.append((state, path, session.QueryInterface(ISimpleAudioVolume)))

@@ -136,3 +136,14 @@ def test_mac_volume_uses_music_sound_volume():
         assert "set sound volume to 42" in scripts[1]
 
     asyncio.run(go())
+
+
+def test_packaged_player_matches_its_audio_helper():
+    from afterglow.platform.windows.volume import same_app
+    music = "appleinc.applemusicwin_nzyj5cx40ttqa!app"
+    assert same_app(music, music)
+    assert same_app(music, "appleinc.applemusicwin_nzyj5cx40ttqa!libraryserver")
+    assert not same_app(music, "spotifyab.spotifymusic_zpdnekdrzrea0!spotify")
+    assert not same_app(music, "")
+    assert not same_app("spotify.exe", "appleinc.applemusicwin_nzyj5cx40ttqa!app")
+    assert not same_app("!x", "!y")
