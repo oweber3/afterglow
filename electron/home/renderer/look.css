@@ -1,84 +1,108 @@
-/* Afterglow's look for the home window and the tray flyout: a warm near-black, the
-   album's colour as the one accent (set by script as --accent / --on-accent), a soft
-   glow of it behind the art, rounded controls. The settings window keeps its own
-   stylesheet (settings/renderer/settings.css). */
+/* Afterglow's look, shared by the home window, the tray flyout and (through its own
+   stylesheet on top) the settings window. A near-black blue with a soft glow of the
+   album's colour, glass cards (rounded, a hairline border, a lighter wash on hover), a
+   white pill for the one main button, small round icon buttons. The album's colour is
+   the one accent (set by script as --accent / --on-accent). Tokens match
+   docs/mockups/settings-redesign-v2.html. */
+@font-face { font-family: "AG Inter"; font-weight: 100 900; font-display: swap; src: url("fonts/inter-latin-wght-normal.woff2") format("woff2"); } /* SIL OFL: fonts/OFL.txt */
 :root {
   color-scheme: dark;
-  --bg: #141015;
-  --raise: rgba(255, 255, 255, 0.055);
-  --raise-hi: rgba(255, 255, 255, 0.09);
-  --line: rgba(255, 255, 255, 0.08);
-  --line-hi: rgba(255, 255, 255, 0.16);
-  --text: #ece6ee;
+  --bg: #07090d;
+  --bg-top: #0d0b1c;           /* the top of the background gradient */
+  --raise: rgba(255, 255, 255, 0.06);      /* glass */
+  --raise-hi: rgba(255, 255, 255, 0.11);   /* glass, hovered / selected */
+  --line: rgba(255, 255, 255, 0.10);
+  --line-hi: rgba(255, 255, 255, 0.18);
+  --text: #e9ecf1;
   --text-hi: #ffffff;
-  --muted: #b3aab7;
-  --faint: #918895;
-  --ok: #5fd38d;
+  --muted: #9aa3b2;
+  --faint: #7f8898;
+  --ui: #9db4ff;               /* focus ring, small highlights */
+  --ok: #4ec27a;
   --warn: #e8b04a;
   --bad: #ff7070;
   --accent: #f2955a;
   --on-accent: #16100c;
-  --radius: 8px;
-  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --radius: 12px;              /* buttons, fields */
+  --radius-card: 18px;         /* cards */
+  --panel: #14161f;            /* menus and dialogs: opaque glass */
+  --font: "AG Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
-  font: 13px/1.45 var(--font);
+  font: 14px/1.45 var(--font);
   user-select: none; -webkit-font-smoothing: antialiased;
   transition: --accent .6s;
 }
 @property --accent { syntax: "<color>"; inherits: true; initial-value: #f2955a; }
 button { font: inherit; color: inherit; cursor: pointer; }
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--ui); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
-/* the glow: the album's colour, blurred, behind the art */
+/* the glow: the album's colour, blurred, behind the art (pages place it) */
 .glow {
   position: fixed; pointer-events: none; border-radius: 50%;
-  background: var(--accent); opacity: .17; filter: blur(90px);
+  background: var(--accent); opacity: .30; filter: blur(110px);
 }
 
+/* a glass card */
+.card {
+  border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--raise);
+  backdrop-filter: blur(16px); transition: background .2s, border-color .2s, transform .2s;
+}
+.card:hover { background: var(--raise-hi); border-color: var(--line-hi); }
+
 /* status dot */
-.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
-.dot.ok { background: var(--ok); }
-.dot.wait, .dot.warn { background: var(--warn); }
-.dot.bad { background: var(--bad); }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.dot.wait, .dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+.dot.bad { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
+
+/* the status pill: "Playing in Apple Music" */
+.status-pill {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 12px; border-radius: 999px;
+  background: rgba(20, 24, 32, 0.55); border: 1px solid var(--line); backdrop-filter: blur(18px);
+  font-size: 12.5px; color: var(--muted); white-space: nowrap;
+}
+.status-pill span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* buttons */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  border: 0; border-radius: 6px; padding: 7px 14px; background: var(--raise); color: var(--text);
-  font-size: 13px; transition: background .15s;
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 16px; background: var(--raise); color: var(--text);
+  font-size: 13px; transition: background .2s, border-color .2s;
 }
-.btn:hover { background: var(--raise-hi); color: var(--text-hi); }
+.btn:hover { background: var(--raise-hi); border-color: var(--line-hi); color: var(--text-hi); }
+/* the one main button: a white pill */
 .btn.main {
-  border-radius: 999px; padding: 11px 22px 11px 18px; font-size: 14px; font-weight: 600;
-  background: var(--accent); color: var(--on-accent);
-  box-shadow: 0 8px 28px color-mix(in srgb, var(--accent) 30%, transparent);
+  height: 42px; border-radius: 999px; padding: 0 24px 0 20px; font-size: 14px; font-weight: 600;
+  background: #fff; border-color: #fff; color: #111;
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--accent) 28%, transparent);
 }
-.btn.main:hover { background: color-mix(in srgb, var(--accent) 88%, white); color: var(--on-accent); }
-.btn.main.stop { background: var(--raise-hi); color: var(--text-hi); box-shadow: none; }
-.btn.main.stop:hover { background: rgba(255, 255, 255, 0.14); }
+.btn.main:hover { background: #e9ecf1; border-color: #e9ecf1; color: #111; }
+.btn.main.stop { background: var(--raise-hi); border-color: var(--line-hi); color: var(--text-hi); box-shadow: none; }
+.btn.main.stop:hover { background: rgba(255, 255, 255, 0.16); }
 .btn.main svg { flex: none; }
+/* small round icon button */
 .icon-btn {
-  display: grid; place-items: center; width: 34px; height: 30px; border: 0; border-radius: 6px;
-  background: none; color: var(--muted);
+  display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid transparent; border-radius: 50%;
+  background: none; color: var(--muted); transition: background .2s, color .2s, border-color .2s;
 }
-.icon-btn:hover { background: var(--raise-hi); color: var(--text-hi); }
-.link { background: none; border: 0; padding: 4px 0; color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.icon-btn:hover { background: var(--raise-hi); border-color: var(--line); color: var(--text-hi); }
+.link { background: none; border: 0; padding: 4px 0; color: var(--muted); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; }
 .link:hover { color: var(--text-hi); }
 
 kbd {
-  font: 11px var(--mono); color: var(--text); border: 1px solid var(--line-hi); border-radius: 4px;
-  padding: 1px 6px; background: rgba(255, 255, 255, 0.03);
+  font: 11px var(--mono); color: var(--text); border: 1px solid var(--line-hi); border-radius: 5px;
+  padding: 1px 6px; background: rgba(255, 255, 255, 0.05);
 }
 
 /* album art; with no cover, a calm placeholder with the ring */
-.art { position: relative; overflow: hidden; background: #201a22; display: grid; place-items: center; }
+.art { position: relative; overflow: hidden; background: #14161f; display: grid; place-items: center; }
 .art img:not(.ring) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .art .ring { width: 46%; height: 46%; opacity: .9; }
 .art:has(> img:not(.ring):not([hidden])) .ring { display: none; }
@@ -140,12 +164,12 @@ img[data-logo]:not([src]) { visibility: hidden; }
 
 /* -- the view picker (a popover listing every view) ---------------------------------- */
 .picker {
-  margin: 0; padding: 6px; width: 232px; border: 1px solid var(--line-hi); border-radius: 10px;
-  background: #221c24; color: var(--text); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  margin: 0; padding: 6px; width: 232px; border: 1px solid var(--line-hi); border-radius: 14px;
+  background: var(--panel); color: var(--text); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
   position: fixed; inset: auto;
 }
 .picker button {
-  display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 6px;
+  display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 10px;
   padding: 6px 8px; background: none; text-align: left; font-size: 13px;
 }
 .picker button:hover, .picker button:focus-visible { background: var(--raise-hi); outline: none; }
