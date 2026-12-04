@@ -3,7 +3,7 @@
 //
 //   node packaging/make-icon.js [out.ico]      Windows icon (electron/build/icon.ico + icon.png)
 //   node packaging/make-icon.js --icns [out]   Mac icon (electron/build/icon.icns)
-//   node packaging/make-icon.js --all          Shared set in web/shared/logo/ (SVG, PNGs at
+//   node packaging/make-icon.js --all          Shared set in web/shared/logo/ (SVG, tile-less mark.svg, PNGs at
 //                                              16/20/32/64/128/256/512, .ico, .icns), site/img/,
 //                                              and electron/build/
 //
@@ -143,6 +143,8 @@ function writeAll() {
   const svg = logoSvg();
   fs.writeFileSync(path.join(sharedDir, 'logo.svg'), svg);
   fs.writeFileSync(path.join(siteImgDir, 'logo.svg'), svg);
+  // The mark alone (glow, corona, disc) with no tile, for dark pages such as the app's welcome screen.
+  fs.writeFileSync(path.join(sharedDir, 'mark.svg'), logoSvg({ background: false }));
 
   for (const s of SHARED_PNG_SIZES) {
     fs.writeFileSync(path.join(sharedDir, `logo-${s}.png`), encodePng(iconRgba(s), s));
