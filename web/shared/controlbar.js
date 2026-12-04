@@ -39,8 +39,8 @@ const CSS = `
   border-radius: 9999px;
   /* light glass: faint tint, real blur, thin ring; a soft shadow keeps it readable on bright backgrounds */
   background: rgba(30, 30, 38, 0.34);
-  backdrop-filter: blur(22px) saturate(1.5) brightness(0.62);
-  -webkit-backdrop-filter: blur(22px) saturate(1.5) brightness(0.62);
+  backdrop-filter: blur(22px) saturate(1.5) brightness(0.5);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5) brightness(0.5);
   border: 0;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 0.8vmin 3vmin rgba(0, 0, 0, 0.28);
   color: #ffffff;
@@ -163,7 +163,7 @@ const CSS = `
   font-weight: 500;
   line-height: 1;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.78);
+  color: rgba(255, 255, 255, 0.92);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   font-variant-numeric: tabular-nums;
 }
