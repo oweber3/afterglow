@@ -6,6 +6,7 @@
 <title>Afterglow - Album</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="album.css">
+<link rel="stylesheet" href="card.css">
 </head>
 <body class="idle">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -44,6 +45,7 @@
         <div id="info">
           <div id="title"></div>
           <div id="artist"></div>
+          <div id="album" hidden></div>
           <div id="progress">
             <div id="barHit">
               <div id="bar"><div id="fill"></div></div>
@@ -77,7 +79,7 @@
     <div id="bigBg"><img id="bigBgImg" alt=""><div id="bigBgMotion"></div></div>
     <div id="bigArt"><div id="bigShadowSlot" class="bigShadow"></div><div id="bigShadowBig" class="bigShadow"></div><div id="bigArtClip"><img id="bigArtImg" alt=""></div></div>
     <div id="bigMotion"></div>
-    <div id="bigInfo"><div id="bigTitle"></div><div id="bigArtist"></div><div id="bigCtl"></div></div>
+    <div id="bigInfo"><div id="bigTitle"></div><div id="bigArtist"></div><div id="bigAlbum" hidden></div><div id="bigCtl"></div></div>
     <div id="bigChrome"><button type="button" class="tb ui" id="modeBtn" title="Fill screen (F)" aria-label="Fill screen" aria-pressed="false"><svg aria-hidden="true"><use href="#i-fill"/></svg></button></div>
   </div>
 </div>
