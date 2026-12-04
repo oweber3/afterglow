@@ -736,7 +736,7 @@ function drawPlace(it, e, rd, pos, now) {
 // The travelling dot and the travelled part of the route (journey and road maps).
 function drawRoute(pc, pos, rd) {
   const tv = P.travelAt(pos, pc.t0, pc.t1, rd);
-  const sig = tv.k.toFixed(4) + "|" + tv.dot.toFixed(3);
+  const sig = tv.k.toFixed(4) + "|" + tv.dot.toFixed(3) + "|" + rd;   // reduced motion changes the route's look
   if (sig === pc.lastR) return;
   pc.lastR = sig;
   const [x, y] = P.pointAlong(pc.spec.route.pts, tv.k);
