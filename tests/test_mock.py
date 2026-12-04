@@ -657,7 +657,7 @@ def test_view_backgrounds_logic_without_server():
     assert {k: m[k] for k in feed.VIEW_BACKGROUND_DEFAULTS} == {
         "kinetic_background": "black", "constellation_background": "black", "ribbon_background": "black",
         "neon_background": "black", "cascade_background": "black", "album_background": "color",
-        "lens_background": "black"}
+        "lens_background": "black", "glass_background": "black"}
     assert st.set_settings({"neon_background": "art", "bubbles_background": "color",
                             "album_background": "white"}) == ["album_background"]
     m = st.settings_msg()
@@ -687,7 +687,7 @@ def test_view_look_options_logic_without_server():
     m = st.settings_msg()
     assert (m["album_layout"], m["lens_highlight"], m["neon_wash"]) == ("card", "#a0b0c0", False)
     assert (m["ribbon_trail"], m["aura_pulse"]) == ("normal", True)
-    assert "aura" in feed.VIEWS
+    assert "aura" in feed.VIEWS and "glass" in feed.VIEWS
 
 
 def test_view_look_options_over_control(mock):

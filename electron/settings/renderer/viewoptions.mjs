@@ -91,6 +91,12 @@ export const VIEW_OPTION_SPECS = Object.freeze({
   "aura_softness": {"kind":"choice","label":"Edges","help":"How blurred the colours' edges are","values":[["defined","Defined"],["soft","Soft"],["dreamy","Dreamy"]],"default":"soft"},
   "aura_drift": {"kind":"choice","label":"Drift","help":"How quickly the colours wander","values":[["slow","Slow"],["medium","Medium"],["fast","Fast"]],"default":"medium"},
   "aura_pulse": {"kind":"toggle","label":"Pulse","help":"The colours breathe with the music","default":true},
+  "glass_song_card": {"kind":"toggle","label":"Song card","help":"The song and artist on top","default":true},
+  "glass_surface": {"kind":"choice","label":"Card surface","help":"The card behind the words","values":[["glass","Glass"],["clear","Clear"]],"default":"glass"},
+  "glass_highlight": {"kind":"color","label":"Sung words","help":"The colour of the words being sung","values":[["accent","Accent"],["white","White"]],"default":"accent"},
+  "glass_rotation": {"kind":"choice","label":"Sway","help":"How far the card sways","values":[["off","Off"],["subtle","Subtle"],["gentle","Gentle"],["strong","Strong"]],"default":"gentle"},
+  "glass_speed": {"kind":"choice","label":"Sway speed","help":"How quickly the card sways","values":[["slow","Slow"],["medium","Medium"],["fast","Fast"]],"default":"slow"},
+  "glass_tilt": {"kind":"choice","label":"Tilt","help":"How far the card leans back","values":[["flat","Flat"],["slight","Slight"],["medium","Medium"],["steep","Steep"]],"default":"slight"},
 });
 
 // `node electron/settings/renderer/viewoptions.mjs --write`: copy the list again (Node only;
@@ -103,7 +109,7 @@ if (typeof process !== "undefined" && Array.isArray(process.argv) && process.arg
   if (path.resolve(process.argv[1] || "") === self) {
     const list = path.resolve(path.dirname(self), "..", "..", "..", "web", "shared", "data", "viewoptions.json");
     const data = JSON.parse(fs.readFileSync(list, "utf8"));
-    const text = fs.readFileSync(self, "utf8");
+    const text = fs.readFileSync(self, "utf8").replace(/\r\n/g, "\n"); // a Windows checkout has CRLF
     const start = text.indexOf("export const VIEW_OPTION_SPECS");
     const end = text.indexOf("});\n", start) + 4;
     const body = Object.entries(data.options).map(([k, s]) => `  ${JSON.stringify(k)}: ${JSON.stringify(s)},`).join("\n");

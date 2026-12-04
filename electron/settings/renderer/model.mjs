@@ -13,6 +13,7 @@ export const VIEW_CHOICES = [
   { value: "cascade", label: "Cascade" },
   { value: "lens", label: "Lens" },
   { value: "aura", label: "Aura" },
+  { value: "glass", label: "Glass" },
 ];
 // Every view the backend accepts (the picker offers all but "off").
 export const VIEWS = [...VIEW_CHOICES.map((v) => v.value), "off"];
@@ -39,6 +40,8 @@ export const VIEW_INFO = [
     description: "Each sung word becomes a star, joined to the last one until the line is a constellation." },
   { value: "aura", folder: "aura", label: "Aura", family: "lines",
     description: "Soft colour fields from the album art drift and breathe behind calm lyrics; the sung word glows." },
+  { value: "glass", folder: "glass", label: "Glass", family: "lines",
+    description: "The lyrics sit on a glass card that drifts and tilts in 3D, with the song on top; each word lights as it's sung." },
   { value: "bubbles", folder: "bubbles", label: "Bubbles", family: "song",
     description: "Lines arrive as chat bubbles under a song or clock header, with a map card when a lyric names a place." },
   { value: "album_art", folder: "album", label: "Album", family: "song",
@@ -129,6 +132,7 @@ export const DEFAULTS = Object.freeze({
   neon_background: "black",
   cascade_background: "black",
   lens_background: "black",
+  glass_background: "black",
   album_background: "color", // the Album view shows album colours unless told otherwise
   lyrics_font: "view", // each lyric view's own font
   lyrics_align: "view", // each lyric view's own layout
@@ -173,18 +177,18 @@ export const BUBBLES_BACKGROUNDS = ["black", "art", "color"];
 // What a view shows behind its lyrics: black, the blurred album art, or soft album colours.
 export const BACKGROUNDS = ["black", "art", "color"];
 // The views with a `<view>_background` setting (Bubbles has bubbles_background above).
-export const BACKGROUND_VIEWS = ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "album"];
+export const BACKGROUND_VIEWS = ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "glass", "album"];
 // Font styles of the Bubbles clock and song header (same list as web/shared/fonts.js).
 export const FONT_STYLES = ["system", "rounded", "clean", "thin", "serif", "condensed"];
 // The lyric font of every lyric view ("view" = each view's own) and the line alignment.
 export const LYRICS_FONTS = ["view", ...FONT_STYLES];
 export const LYRICS_ALIGNS = ["view", "left", "center"];
 // The lyric views that ignore lyrics_align (their layout is their design).
-export const ALIGN_FIXED_VIEWS = ["kinetic", "constellation", "lens", "album_art"];
+export const ALIGN_FIXED_VIEWS = ["kinetic", "constellation", "lens", "glass", "album_art"];
 
 // The Alignment row: off (with a note) when every screen showing lyrics shows a view that keeps
 // its own layout, so the choice would change nothing anyone sees. eff: the flat state.
-export const ALIGN_NOTE = "Kinetic, Constellation, Lens and Album always keep their own";
+export const ALIGN_NOTE = "Kinetic, Constellation, Lens, Glass and Album always keep their own";
 export function alignRow(eff) {
   const shown = [];
   for (const [k, v] of Object.entries(eff || {})) {
@@ -193,7 +197,7 @@ export function alignRow(eff) {
     shown.push(v);
   }
   if (eff && eff.all_monitors_enabled !== false && shown.length && shown.every((v) => ALIGN_FIXED_VIEWS.includes(v))) {
-    return { disabled: true, note: "Your screens show Kinetic, Constellation, Lens or Album, which keep their own layout" };
+    return { disabled: true, note: "Your screens show Kinetic, Constellation, Lens, Glass or Album, which keep their own layout" };
   }
   return { disabled: false, note: ALIGN_NOTE };
 }

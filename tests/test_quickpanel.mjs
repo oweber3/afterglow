@@ -21,7 +21,7 @@ test("choices match the backend's allowed values", () => {
   assert.match(config, /"bubbles_header": \("song", "clock", "both", "none"\)/);
   assert.deepEqual(values(OPTIONS.bubbles_header), ["song", "clock", "both", "none"]);
   // every key the panel can send is one the backend accepts
-  const keys = [...Object.keys(OPTIONS), ...["bubbles", "kinetic", "constellation", "ribbon", "neon", "cascade", "album", "lens"].map((v) => v + "_background")];
+  const keys = [...Object.keys(OPTIONS), ...["bubbles", "kinetic", "constellation", "ribbon", "neon", "cascade", "album", "lens", "glass"].map((v) => v + "_background")];
   for (const k of keys) assert.ok(config.includes(`"${k}"`), k);
 });
 
@@ -173,6 +173,7 @@ test("each view's look options: untitled first, then one titled group each, then
   const titles = (v) => viewQuickOptions(v).map((g) => g.title);
   assert.deepEqual(titles("album"), ["", "Layout", "Colour", "Song details", "Lyrics"]);
   assert.deepEqual(titles("lens"), ["", "Song card", "Lyric card", "Lyrics on all screens"]);
+  assert.deepEqual(titles("glass"), ["", "Song card", "Lyric card", "Lyrics on all screens"]);
   assert.deepEqual(titles("aura"), ["Song card", "Colours", "Lyrics on all screens"]);
   assert.deepEqual(titles("kinetic"), ["", "Song card", "Words", "Look", "Lyrics on all screens"]);
   for (const v of Object.keys(VIEW_OPTIONS.views)) {

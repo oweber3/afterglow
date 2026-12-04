@@ -1,0 +1,269 @@
+/* Glass: the lyrics on a card that drifts slowly in 3D. Colours, rings and shadows come from the
+   shared tokens (web/shared/tokens.css); sizes follow the screen (vmin) and the text size option. */
+:root {
+  --accent: var(--ag-white);
+  --hl: var(--ag-white);           /* sung words: the highlight colour (glass.js) */
+  --text-scale: 1;
+  /* The card fills most of the screen: wide on a landscape screen, tall on a portrait one. */
+  --card-w: min(78vw, 150vh);
+  --card-h: 82vh;
+  --pad: 4vmin;
+  --ease-roll: cubic-bezier(0.22, 0.8, 0.24, 1);
+  color-scheme: dark;
+  font-family: var(--ag-font-player);
+  color: var(--ag-white);
+  background: var(--ag-black);
+}
+
+@media (orientation: portrait) {
+  :root {
+    --card-w: 88vw;
+    --card-h: min(84vh, calc(var(--card-w) * 1.9));
+  }
+}
+
+* { box-sizing: border-box; }
+
+body { margin: 0; }
+
+#glass {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+/* A soft vignette over everything, so the card's edges sink into the dark. */
+#glass::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 45%, var(--ag-black-55) 100%);
+}
+
+/* ---- the card in space --------------------------------------------------------------------- */
+
+.stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  perspective: calc(max(var(--card-w), var(--card-h)) * 2.4); /* layout.js perspectiveFor */
+}
+
+/* Two nested layers carry the drift (Web Animations on the compositor, see glass.js):
+   the outer one sways, the inner one leans, nods and turns. */
+.sway,
+.lean {
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: var(--card-w);
+  height: var(--card-h);
+  border-radius: 2.4vmin;
+  overflow: clip;
+}
+
+.card.glass {
+  background:
+    linear-gradient(150deg,
+      color-mix(in srgb, var(--accent) 15%, var(--ag-white-08)) 0%,
+      var(--ag-white-05) 48%,
+      var(--ag-black-30) 100%);
+  box-shadow: var(--ag-card-ring), var(--ag-dialog-shadow);
+}
+
+/* ---- the song card on top ------------------------------------------------------------------ */
+
+.song {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2.2vmin;
+  padding: calc(var(--pad) * 0.85) var(--pad) calc(var(--pad) * 0.7);
+  border-bottom: 1px solid var(--ag-line);
+}
+
+.card:not(.glass) .song { border-bottom-color: transparent; }
+
+.song[hidden] { display: none; }
+
+.cover {
+  position: relative;
+  flex: none;
+  width: 8.4vmin;
+  aspect-ratio: 1;
+  border-radius: 1.1vmin;
+  overflow: hidden;
+  background: linear-gradient(140deg, var(--accent), color-mix(in srgb, var(--accent) 35%, var(--ag-black)));
+  box-shadow: var(--ag-flyout-art-shadow);
+}
+
+.cover-img {
+  position: absolute;
+  inset: 0;
+  background: center / cover no-repeat;
+  opacity: 0;
+  transition: opacity 0.35s;
+}
+
+.cover-img.on { opacity: 1; }
+
+.who { min-width: 0; }
+
+.song-title,
+.song-artist {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.song-title {
+  color: var(--ag-text);
+  font-size: calc(3.3vmin * min(var(--text-scale), 1.2));
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.song-artist {
+  margin-top: 0.3vmin;
+  color: var(--ag-muted);
+  font-size: calc(2.5vmin * min(var(--text-scale), 1.2));
+  line-height: 1.25;
+}
+
+/* ---- the lyrics ---------------------------------------------------------------------------- */
+
+.lyrics {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+  /* Lines melt into the card at the top and bottom edges instead of being cut. */
+  mask-image: linear-gradient(to bottom, transparent 0, var(--ag-black) 14%, var(--ag-black) 78%, transparent 100%);
+}
+
+.track {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  padding: 0 var(--pad);
+  will-change: transform;
+}
+
+.line {
+  margin: 0 0 0.38em;
+  font-family: var(--lyrics-font, "Afterglow Clean", "Helvetica Neue", Arial, sans-serif);
+  font-size: calc(6.2vmin * var(--text-scale));
+  font-weight: var(--lyrics-wb, 650);
+  line-height: 1.16;
+  letter-spacing: -0.02em;
+  text-align: center;
+  overflow-wrap: break-word;
+  transition: opacity 560ms ease, scale 620ms var(--ease-roll);
+  will-change: opacity; /* not scale: the current line is drawn sharp at full size */
+}
+
+/* Every word sits above its own tile (the tile is behind the letters, never over them). */
+.w {
+  position: relative;
+  z-index: 0;
+  display: inline-block;
+  max-width: 100%;          /* a word longer than the card wraps inside itself, never off the card */
+  overflow-wrap: anywhere;
+  color: var(--ag-white-60);
+}
+
+.w::before {
+  position: absolute;
+  inset: 0.02em -0.12em -0.01em;
+  z-index: -1;
+  border-radius: 0.16em;
+  background: var(--hl);
+  content: "";
+  visibility: hidden;
+}
+
+/* Lit: the words of the line being sung that have started, and every word of a sung line
+   (they keep that look while they roll up and away). Colour changes are instant, so a word is
+   never caught halfway between two looks. */
+.line.now .w.lit,
+.line.sung .w.lit { color: var(--hl); }
+
+/* Waiting lines are never lit, and sit clearly below the line being sung. */
+.line.next .w { color: var(--ag-white-30); }
+
+/* The word being sung: dark type on a solid tile in the highlight colour. */
+.line.now .w.on,
+.line.sung .w.on { color: var(--ag-on-white); }
+
+.line.now .w.on::before,
+.line.sung .w.on::before { visibility: visible; }
+
+/* An instrumental break between lines. */
+.line.rest {
+  color: var(--ag-white-30);
+  font-size: calc(3.4vmin * var(--text-scale));
+  letter-spacing: 0.3em;
+}
+
+/* No lyrics to show: a calm message in the middle of the card. */
+.status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.4vmin;
+  padding: 6vmin;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.status[hidden] { display: none; }
+
+.status-title {
+  color: var(--ag-text);
+  font-size: calc(5.4vmin * var(--text-scale));
+  font-weight: 700;
+  line-height: 1.12;
+}
+
+.status-artist {
+  color: var(--ag-muted);
+  font-size: calc(3vmin * var(--text-scale));
+}
+
+.status-text {
+  color: var(--ag-white-85);
+  font-size: calc(4.2vmin * var(--text-scale));
+  font-weight: 650;
+  line-height: 1.15;
+}
+
+.status-title + .status-artist + .status-text,
+.status-title + .status-text {
+  margin-top: 1.4vmin;
+  color: var(--ag-muted);
+  font-size: calc(2.8vmin * var(--text-scale));
+  font-weight: 400;
+}
+
+/* Reduced motion: no glides or growth; colours still change with a brief fade. */
+.reduced .line { transition: opacity 160ms ease; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

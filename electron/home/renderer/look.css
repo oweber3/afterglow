@@ -110,6 +110,13 @@ img[data-logo]:not([src]) { visibility: hidden; }
 .pv-aura .glow:nth-child(1) { left: 4%; top: -18%; }
 .pv-aura .glow:nth-child(2) { right: 2%; bottom: -26%; opacity: .3; }
 .pv-aura .l.hi { position: relative; width: 62%; }
+/* glass: a tilted card with a lit line over a waiting one */
+.pv-glass .in { perspective: 120cqmin; }
+.pv-glass .gc { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5cqmin; width: 72%; height: 70%; border-radius: var(--ag-radius-6);
+  background: linear-gradient(150deg, var(--ag-white-15), var(--ag-white-05)); box-shadow: inset 0 0 0 1px var(--ag-white-15); transform: rotateY(-14deg) rotateX(8deg); }
+.pv-glass .gc::before, .pv-glass .gc::after { content: ""; display: block; height: max(2px, 3.5cqmin); border-radius: var(--ag-radius-9); }
+.pv-glass .gc::before { width: 72%; height: max(3px, 6cqmin); background: var(--ag-home-accent); }
+.pv-glass .gc::after { width: 56%; background: var(--ag-white-22); }
 /* constellation: stars around a line */
 .pv-constellation .d { position: absolute; width: max(2px, 3.5cqmin); height: max(2px, 3.5cqmin); border-radius: var(--ag-radius-circle); background: var(--ag-white); }
 .pv-constellation .d:nth-child(1) { left: 18%; top: 24%; }
