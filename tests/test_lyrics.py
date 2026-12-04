@@ -591,12 +591,12 @@ def test_score_candidate():
 
 # --------------------------------------------------------- preference order
 
-def test_get_word_synced_is_used_without_search(tmp_path):
+def test_get_word_synced_checks_search_once(tmp_path):
     fake = FakeLrclib(get=word_record())
     res = run_fetch(fake, tmp_path)
     assert res.status == STATUS_SYNCED and res.word_synced and res.source == "lrclib"
     assert res.score > 0.9
-    assert fake.paths == ["/api/get"]
+    assert fake.paths == ["/api/get", "/api/search"]
     msg = res.to_message("t")
     assert msg["word_synced"] is True
     assert msg["lines"][0]["words"][0]["text"] == "Lanterns"
@@ -921,3 +921,318 @@ def test_whole_words_keep_punctuation_and_still_validate():
     assert [w["text"] for w in lines[0]["words"]] == ["Well,", "go"]
     # words that do not join back to the line text are still rejected
     assert lyrics._words_for_line([{"text": "other", "start_ms": 1}], "text", 0, 10) is None
+
+
+# -------------------------------------------- completeness and outlier choice
+
+def _make_lrc(starts_s, prefix="Verse line"):
+    return "\n".join(
+        f"[{int(s // 60):02d}:{s % 60:05.2f}]{prefix} {i + 1}"
+        for i, s in enumerate(starts_s)
+    ) + "\n"
+
+
+def _make_word_lines(starts_s, prefix="Word line"):
+    return [
+        wline(f"{prefix} {i + 1}", int(s * 1000), int(s * 1000) + 2500,
+              [int(s * 1000), int(s * 1000) + 900, int(s * 1000) + 1700])
+        for i, s in enumerate(starts_s)
+    ]
+
+
+# Complete 215 s song: lines every 5 s from 9 s to 199 s (39 sung lines).
+_COMPLETE_STARTS = [9.0 + 5.0 * i for i in range(39)]
+# Incomplete (missing first verse): starts at 50.1 s, then same lines 54 s..199 s.
+_LATE_STARTS = [50.1] + [9.0 + 5.0 * i for i in range(9, 39)]
+# Incomplete (missing middle verse): 9 s..49 s, 55 s hole, then 104 s..199 s.
+_HOLE_STARTS = [9.0 + 5.0 * i for i in range(9)] + [9.0 + 5.0 * i for i in range(19, 39)]
+# Incomplete (stops early): only first 14 lines (9 s..74 s).
+_SHORT_STARTS = [9.0 + 5.0 * i for i in range(14)]
+
+
+def test_measure_completeness_metrics():
+    empty = lyrics.measure_completeness([])
+    assert empty == lyrics.SyncCompleteness(0, 0, 0, 0)
+    gap_only = lyrics.measure_completeness([{"start_ms": 0, "end_ms": 5000, "text": ""}])
+    assert gap_only == lyrics.SyncCompleteness(0, 0, 0, 0)
+
+    comp_full = lyrics.measure_completeness(parse_lrc(_make_lrc(_COMPLETE_STARTS), 215000))
+    assert comp_full.line_count == 39
+    assert comp_full.first_start_ms == 9000
+    assert comp_full.last_start_ms == 199000
+    assert comp_full.max_gap_ms == 5000
+
+    comp_late = lyrics.measure_completeness(parse_lrc(_make_lrc(_LATE_STARTS), 215000))
+    assert comp_late.first_start_ms == 50100
+    assert comp_late.last_start_ms == 199000
+    assert comp_late.line_count == 31
+
+    comp_hole = lyrics.measure_completeness(parse_lrc(_make_lrc(_HOLE_STARTS), 215000))
+    assert comp_hole.first_start_ms == 9000
+    assert comp_hole.last_start_ms == 199000
+    assert comp_hole.max_gap_ms == 55_000
+
+    comp_short = lyrics.measure_completeness(parse_lrc(_make_lrc(_SHORT_STARTS), 215000))
+    assert comp_short.first_start_ms == 9000
+    assert comp_short.last_start_ms == 74_000
+    assert comp_short.line_count == 14
+
+    # Gap lines (empty text) don't count as sung lines or shrink max_gap_ms;
+    # word-synced and line-synced versions of the same timings agree.
+    word_full = lyrics.measure_completeness(
+        lyrics.parse_lyricsfile(lyricsfile(_make_word_lines(_COMPLETE_STARTS)), 215000))
+    assert word_full == comp_full
+
+    # Single leading / trailing credit lines separated by >= 15 s are ignored.
+    with_credits = [0.0, 20.0, 25.0, 30.0, 180.0, 200.0]
+    comp_credits = lyrics.measure_completeness(parse_lrc(_make_lrc(with_credits), 215000))
+    assert comp_credits.line_count == 6
+    assert comp_credits.first_start_ms == 20_000
+    assert comp_credits.last_start_ms == 180_000
+    assert comp_credits.max_gap_ms == 150_000
+
+    # Two clustered leading lines (< 15 s apart) are not dropped as a credit line.
+    two_intro = [0.0, 2.0, 20.0, 25.0]
+    comp_two = lyrics.measure_completeness(parse_lrc(_make_lrc(two_intro), 30000))
+    assert comp_two.first_start_ms == 0
+    assert comp_two.max_gap_ms == 18_000
+
+
+def test_incomplete_get_replaced_by_complete_search_hits(tmp_path):
+    late_get = record(id=1, syncedLyrics=_make_lrc(_LATE_STARTS, "Late line"))
+    complete_a = record(id=2, syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full line"))
+    complete_b = record(id=3, syncedLyrics=_make_lrc([s + 0.2 for s in _COMPLETE_STARTS], "Other full"))
+    # Include the /api/get record in /api/search too (LRCLIB search often repeats it).
+    fake = FakeLrclib(get=late_get, search=[late_get, complete_a, complete_b])
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED
+    assert res.lines[0]["start_ms"] == 9000
+    assert res.lines[0]["text"] == "Full line 1"
+    # Reused the existing /api/search call; no second search request.
+    assert fake.paths == ["/api/get", "/api/search"]
+
+
+def test_incomplete_middle_hole_replaced_by_complete_search_hit(tmp_path):
+    hole_get = record(id=1, syncedLyrics=_make_lrc(_HOLE_STARTS, "Hole line"))
+    complete = record(id=2, syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full line"))
+    fake = FakeLrclib(get=hole_get, search=[hole_get, complete])
+    res = run_fetch(fake, tmp_path)
+    assert res.lines[0]["text"] == "Full line 1"
+    assert len([l for l in res.lines if l["text"]]) == 39
+
+
+def test_incomplete_low_coverage_replaced_by_complete_search_hit(tmp_path):
+    short_get = record(id=1, syncedLyrics=_make_lrc(_SHORT_STARTS, "Short line"))
+    complete = record(id=2, syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full line"))
+    fake = FakeLrclib(get=short_get, search=[complete])
+    res = run_fetch(fake, tmp_path)
+    assert res.lines[0]["text"] == "Full line 1"
+
+
+def test_similar_candidates_keep_todays_choice(tmp_path):
+    # /api/get starts at 9.2 s; /api/search has a slightly earlier 8.9 s hit with lower album match.
+    get_rec = record(id=1, syncedLyrics=_make_lrc([s + 0.2 for s in _COMPLETE_STARTS], "Get line"))
+    alt = record(id=2, albumName="Deluxe",
+                 syncedLyrics=_make_lrc([s - 0.1 for s in _COMPLETE_STARTS], "Alt line"))
+    fake = FakeLrclib(get=get_rec, search=[get_rec, alt])
+    res = run_fetch(fake, tmp_path)
+    assert res.lines[0]["text"] == "Get line 1"
+
+
+def test_incomplete_word_synced_loses_to_complete_line_synced(tmp_path):
+    incomplete_word = word_record(id=10, lines=_make_word_lines(_LATE_STARTS, "Late word"))
+    complete_line = record(id=11, syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full line"))
+    fake = FakeLrclib(get=complete_line, search=[incomplete_word, complete_line])
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED and not res.word_synced
+    assert res.lines[0]["text"] == "Full line 1"
+
+
+def test_complete_word_synced_still_beats_complete_line_synced(tmp_path):
+    complete_word = word_record(id=10, lines=_make_word_lines(_COMPLETE_STARTS, "Full word"))
+    complete_line = record(id=11, syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full line"))
+    fake = FakeLrclib(get=complete_line, search=[complete_line, complete_word])
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED and res.word_synced
+    assert res.lines[0]["text"] == "Full word 1"
+
+
+def test_long_instrumental_intro_agreed_by_all_candidates_is_kept(tmp_path):
+    intro_starts = [48.0 + 5.0 * i for i in range(32)]
+    get_rec = record(id=1, syncedLyrics=_make_lrc(intro_starts, "Intro line"))
+    alt_rec = record(id=2, albumName="Other",
+                     syncedLyrics=_make_lrc([s + 0.4 for s in intro_starts], "Alt intro"))
+    fake = FakeLrclib(get=get_rec, search=[get_rec, alt_rec])
+    res = run_fetch(fake, tmp_path)
+    assert res.lines[0]["text"] == "Intro line 1"
+    assert res.lines[0]["start_ms"] == 48000
+
+
+def test_single_late_candidate_is_kept(tmp_path):
+    late_only = record(id=1, syncedLyrics=_make_lrc(_LATE_STARTS, "Only line"))
+    res = run_fetch(FakeLrclib(get=late_only, search=[]), tmp_path)
+    assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "Only line 1"
+    assert res.lines[0]["start_ms"] == 50100
+
+
+def test_coarse_word_synced_beats_finely_split_lrc(tmp_path):
+    coarse_starts = [9.0 + 9.0 * i for i in range(21)]   # 9 s..189 s (9 s per line)
+    fine_starts = [9.0 + 3.0 * i for i in range(62)]     # 9 s..192 s (3 s per line)
+    coarse_word = word_record(id=10, lines=_make_word_lines(coarse_starts, "Coarse word"))
+    fine_line = record(id=11, syncedLyrics=_make_lrc(fine_starts, "Fine line"))
+    fake = FakeLrclib(get=fine_line, search=[fine_line, coarse_word])
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED and res.word_synced
+    assert res.lines[0]["text"] == "Coarse word 1"
+
+
+def test_coarse_get_beats_finely_split_search_hit(tmp_path):
+    coarse_starts = [9.0 + 9.0 * i for i in range(21)]   # 9 s..189 s
+    fine_starts = [9.0 + 3.0 * i for i in range(62)]     # 9 s..192 s
+    coarse_get = record(id=1, syncedLyrics=_make_lrc(coarse_starts, "Coarse get"))
+    fine_alt = record(id=2, albumName="Other Edition",
+                      syncedLyrics=_make_lrc(fine_starts, "Fine search"))
+    fake = FakeLrclib(get=coarse_get, search=[coarse_get, fine_alt])
+    res = run_fetch(fake, tmp_path)
+    assert res.lines[0]["text"] == "Coarse get 1"
+
+
+def test_unknown_wanted_duration_keeps_studio_over_extended_mix(tmp_path):
+    studio_starts = [9.0 + 5.0 * i for i in range(39)]    # 9 s..199 s
+    extended_starts = [9.0 + 5.0 * i for i in range(63)]  # 9 s..319 s
+    studio = record(id=1, duration=210, syncedLyrics=_make_lrc(studio_starts, "Studio line"))
+    extended = record(id=2, trackName="Paper Lanterns (Extended Mix)", duration=330,
+                      syncedLyrics=_make_lrc(extended_starts, "Extended line"))
+    fake = FakeLrclib(get=studio, search=[studio, extended])
+    res = run_fetch(fake, tmp_path, duration_ms=None)
+    assert res.lines[0]["text"] == "Studio line 1"
+    assert res.lines[-1]["end_ms"] == 210_000
+
+
+def test_unknown_wanted_duration_skips_filtering_when_durations_disagree(tmp_path):
+    studio_late = record(id=1, duration=210, syncedLyrics=_make_lrc(_LATE_STARTS, "Late studio"))
+    studio_full = record(id=2, duration=210, albumName="Deluxe",
+                         syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full studio"))
+    extended = record(id=3, trackName="Paper Lanterns (Extended Mix)", duration=330,
+                      syncedLyrics=_make_lrc([9.0 + 5.0 * i for i in range(63)], "Extended line"))
+    # Durations disagree -> completeness filtering skipped, studio /api/get kept.
+    fake = FakeLrclib(get=studio_late, search=[studio_late, studio_full, extended])
+    res = run_fetch(fake, tmp_path, duration_ms=None)
+    assert res.lines[0]["text"] == "Late studio 1"
+
+    # When candidates agree on 210 s, completeness filtering still runs even with no wanted duration.
+    fake_agree = FakeLrclib(get=studio_late, search=[studio_late, studio_full])
+    res_agree = run_fetch(fake_agree, tmp_path / "agree", duration_ms=None)
+    assert res_agree.lines[0]["text"] == "Full studio 1"
+
+
+def test_incomplete_word_synced_get_replaced_by_complete_search_hit(tmp_path):
+    incomplete_word = word_record(id=10, lines=_make_word_lines(_LATE_STARTS, "Late word"))
+    complete_line = record(id=11, syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full line"))
+    fake = FakeLrclib(get=incomplete_word, search=[incomplete_word, complete_line])
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED and not res.word_synced
+    assert res.lines[0]["text"] == "Full line 1"
+    assert fake.paths == ["/api/get", "/api/search"]
+
+
+def test_complete_word_synced_get_stays_chosen_after_search(tmp_path):
+    complete_word = word_record(id=10, lines=_make_word_lines(_COMPLETE_STARTS, "Full word"))
+    complete_line = record(id=11, syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Full line"))
+    fake = FakeLrclib(get=complete_word, search=[complete_word, complete_line])
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED and res.word_synced
+    assert res.lines[0]["text"] == "Full word 1"
+    assert fake.paths == ["/api/get", "/api/search"]
+
+
+def test_word_synced_get_with_failed_search_is_still_cached(tmp_path):
+    class FlakySearch(FakeLrclib):
+        def __call__(self, request):
+            if request.url.path.endswith("/api/search"):
+                self.requests.append(request)
+                raise httpx.ConnectError("offline")
+            return super().__call__(request)
+    fake = FlakySearch(get=word_record())
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED and res.word_synced
+    assert fake.paths == ["/api/get", "/api/search"]
+    # The word-synced answer was already final before the completeness check
+    # existed, so a failed search must not stop it from being cached.
+    assert len(list(tmp_path.glob("*.json"))) == 1
+
+
+def test_placeholder_lines_do_not_count_as_lyrics():
+    # A 40 s instrumental bridge left empty in one record and filled with
+    # placeholder lines in another: both are equally complete.
+    starts = [9.0 + 5.0 * i for i in range(10)] + [99.0 + 5.0 * i for i in range(10)]
+    plain = lyrics.measure_completeness(parse_lrc(_make_lrc(starts), 160000))
+    filled_lines = parse_lrc(_make_lrc(starts), 160000)
+    for i, t in enumerate(range(59, 99, 8)):
+        text = ["♪", "...", "(Instrumental)", "[Guitar solo]", "♪ ♪"][i % 5]
+        filled_lines.append({"start_ms": t * 1000, "end_ms": t * 1000 + 4000, "text": text})
+    filled = lyrics.measure_completeness(filled_lines)
+    assert filled.max_gap_ms == plain.max_gap_ms == 45_000
+    assert filled.line_count == plain.line_count == 20
+    # Real lyrics in brackets that are part of a line still count.
+    assert lyrics._is_sung_text("(oh) the lights go down")
+    assert not lyrics._is_sung_text("(Instrumental)")
+    assert not lyrics._is_sung_text("♪")
+
+
+def test_leading_credit_line_does_not_flag_real_start_as_late(tmp_path):
+    real_starts = [20.0 + 5.0 * i for i in range(36)]  # 20 s..195 s
+    credit_lrc = "[00:00.00]Made Up Band - Paper Lanterns\n" + _make_lrc(real_starts, "Credit line")
+    plain_lrc = _make_lrc(real_starts, "Clean line")
+
+    # Higher-scoring record starts directly at 20 s: not flagged as late.
+    fake_a = FakeLrclib(get=record(id=1, syncedLyrics=plain_lrc),
+                        search=[record(id=1, syncedLyrics=plain_lrc),
+                                record(id=2, albumName="Other", syncedLyrics=credit_lrc)])
+    res_a = run_fetch(fake_a, tmp_path / "a")
+    assert res_a.lines[0]["text"] == "Clean line 1"
+
+    # Higher-scoring record has the 0:00 credit line (with >15 s gap): not flagged as a gap outlier.
+    real_starts_22 = [22.0 + 5.0 * i for i in range(36)]
+    credit_22 = "[00:00.00]Made Up Band - Paper Lanterns\n" + _make_lrc(real_starts_22, "Credit 22")
+    plain_22 = _make_lrc(real_starts_22, "Clean 22")
+    fake_b = FakeLrclib(get=record(id=3, syncedLyrics=credit_22),
+                        search=[record(id=3, syncedLyrics=credit_22),
+                                record(id=4, albumName="Other", syncedLyrics=plain_22)])
+    res_b = run_fetch(fake_b, tmp_path / "b")
+    assert res_b.lines[1]["text"] == "Credit 22 1"
+
+
+def test_trailing_credit_line_does_not_flag_other_record_as_early_end(tmp_path):
+    real_starts = [9.0 + 5.0 * i for i in range(38)]  # 9 s..194 s
+    trailing_lrc = _make_lrc(real_starts, "Trailing line") + "[03:32.00]Synced by Someone\n"
+    clean_lrc = _make_lrc(real_starts, "Clean line")
+    fake = FakeLrclib(get=record(id=1, syncedLyrics=clean_lrc),
+                      search=[record(id=1, syncedLyrics=clean_lrc),
+                              record(id=2, albumName="Other", syncedLyrics=trailing_lrc)])
+    res = run_fetch(fake, tmp_path)
+    assert res.lines[0]["text"] == "Clean line 1"
+
+
+def test_cache_version_bump_relooks_up_v3_incomplete_entry(tmp_path):
+    # Pre-fix v3 entry holding an incomplete record (starts at 50.1 s).
+    write_v1_entry(tmp_path, v=3, source="lrclib", word_synced=False,
+                   lines=parse_lrc(_make_lrc(_LATE_STARTS, "Stale line"), 215000))
+    # Offline: still falls back to the cached v3 entry without overwriting it.
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    res_off = run_fetch(offline, tmp_path)
+    assert res_off.lines[0]["text"] == "Stale line 1"
+
+    # Online: re-looked up once and upgraded to the complete search result at CACHE_VERSION.
+    late_get = record(id=1, syncedLyrics=_make_lrc(_LATE_STARTS, "Stale line"))
+    complete = record(id=2, syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Fresh full"))
+    fake = FakeLrclib(get=late_get, search=[late_get, complete])
+    res = run_fetch(fake, tmp_path)
+    assert res.lines[0]["text"] == "Fresh full 1" and fake.requests
+    (path,) = tmp_path.glob("*.json")
+    assert json.loads(path.read_text(encoding="utf-8"))["v"] == lyrics.CACHE_VERSION
+
+    # Next lookup offline uses the new cached entry without network requests.
+    res_cached = run_fetch(offline, tmp_path)
+    assert res_cached.lines[0]["text"] == "Fresh full 1"
+

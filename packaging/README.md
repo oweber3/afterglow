@@ -84,9 +84,13 @@ The two Mac images come from two jobs, because `build.sh` builds for the Mac it
 runs on: `build-mac` on `macos-latest` (Apple Silicon) and `build-mac-intel` on
 `macos-15-intel` (GitHub's x86_64 macOS image, which replaced the retired
 `macos-13`; GitHub says it is the last Intel image, supported until about
-August 2027, after which the Intel build has to go). The Intel build is extra:
-if it fails, the release is still published with the other files and the run
-shows the failed job. The Intel image has not been tried on a real Intel Mac.
+August 2027, after which the Intel build has to go). The Intel build is the
+slowest, so the release does not wait for it: the builds start while the tests
+run, the release is published (once the tests passed) with the Windows and
+Apple Silicon files, and the `attach-intel` job adds `Afterglow-Mac-Intel.dmg`
+to it a few minutes later. If the Intel build fails, the release stays without
+that file and the run shows the failed job. The Intel image has not been tried
+on a real Intel Mac.
 
 ### What the app's updater needs
 
@@ -115,10 +119,15 @@ that changed; without it the updater downloads the whole installer).
   (`ditto`, which keeps the signature intact); updater-files.mjs renames them to
   **`Afterglow-Mac.zip`** / **`Afterglow-Mac-Intel.zip`** and writes
   **`latest-mac.json`** (version, and each zip's CPU, name, size and SHA-512,
-  checked with the app's own parser). The Apple Silicon zip is required; without
-  the Intel one, Intel Macs get "Open download page" for that version. The Mac
-  app asks GitHub's API for the latest release, then reads `latest-mac.json`
-  from it.
+  checked with the app's own parser). Publishing carries the Apple Silicon zip
+  (required) and a `latest-mac.json` listing only it; release.yml's
+  attach-intel job then uploads `Afterglow-Mac-Intel.zip` and only after that
+  replaces `latest-mac.json` with one that lists it too (`updater-files.mjs
+  --mac-intel`). An Intel Mac that finds no Intel entry waits for it for three
+  hours after publishing, then (the Intel build failed) offers "Open download
+  page" for that version. The Mac app asks GitHub's API for the latest release,
+  then reads `latest-mac.json` from it; missing for a moment (being replaced)
+  means "check again later".
 - The release must stay a normal published release (not a draft or
   pre-release) on this public repo: the updater only looks at the latest one,
   with no token.

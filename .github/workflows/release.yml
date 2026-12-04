@@ -1,29 +1,33 @@
 # Publishes a release whenever main moves (see "Releases" in CLAUDE.md).
 #
-#   1. tests      every suite, as in tests.yml
-#   2. version    semantic-release (dry run) reads the commit messages since the
-#                 last v* tag: fix/perf -> 0.0.x, feat -> 0.x.0. No releasable
-#                 commits: nothing else runs.
-#   3. build      the Windows installer, the Apple Silicon .dmg and the Intel
-#                 .dmg, stamped with that version. The Mac builds also write the
-#                 app as a .zip for the Mac app's own updater, and are signed with
-#                 the Afterglow signing certificate (secrets MAC_CERT_P12_BASE64 and
-#                 MAC_CERT_PASSWORD, made by packaging/make-mac-cert.ps1) so macOS
-#                 keeps the app's permissions across updates; without the secrets
-#                 they are signed ad hoc, as before
-#   4. publish    once the Windows and Apple Silicon builds exist: semantic-release
-#                 tags the commit, writes the notes and creates the GitHub release,
-#                 with Afterglow-Setup.exe, Afterglow-Mac.dmg (Apple Silicon) and
-#                 Afterglow-Mac-Intel.dmg (the site links to those names), plus
-#                 latest.yml and Afterglow-Setup.exe.blockmap
-#                 for the Windows app's updater (electron-updater reads latest.yml
-#                 from the latest release; packaging/updater-files.mjs renames the
-#                 files and checks latest.yml against the installer), and
-#                 latest-mac.json, Afterglow-Mac.zip and Afterglow-Mac-Intel.zip
-#                 for the Mac app's updater (electron/lib/updates.js)
-#
-# The Intel build is extra: if it fails, the release still publishes without
-# Afterglow-Mac-Intel.dmg, and the run shows the failed build-mac-intel job.
+#   tests         every suite, as in tests.yml
+#   version       at the same time: semantic-release (dry run) reads the commit
+#                 messages since the last v* tag: fix/perf -> 0.0.x, feat -> 0.x.0.
+#                 No releasable commits: nothing else runs.
+#   build         the Windows installer, the Apple Silicon .dmg and the Intel .dmg,
+#                 stamped with that version, while the tests are still running.
+#                 The Mac builds also write the app as a .zip for the Mac app's own
+#                 updater, and are signed with the Afterglow signing certificate
+#                 (secrets MAC_CERT_P12_BASE64 and MAC_CERT_PASSWORD, made by
+#                 packaging/make-mac-cert.ps1) so macOS keeps the app's permissions
+#                 across updates; without the secrets they are signed ad hoc
+#   publish       only once the tests passed and the Windows and Apple Silicon
+#                 builds exist: semantic-release tags the commit, writes the notes
+#                 and creates the GitHub release with Afterglow-Setup.exe and
+#                 Afterglow-Mac.dmg (the site links to those names), plus latest.yml
+#                 and Afterglow-Setup.exe.blockmap for the Windows app's updater
+#                 (electron-updater reads latest.yml from the latest release;
+#                 packaging/updater-files.mjs renames the files and checks latest.yml
+#                 against the installer), and Afterglow-Mac.zip with latest-mac.json
+#                 (Apple Silicon only) for the Mac app's updater (electron/lib/updates.js)
+#   attach-intel  the Intel build is the slowest, so the release does not wait for
+#                 it: once both exist it adds Afterglow-Mac-Intel.dmg and
+#                 Afterglow-Mac-Intel.zip to the release, then replaces
+#                 latest-mac.json with one that also lists the Intel zip (the zip
+#                 first, so no Mac reads an entry for a file not there yet; Intel
+#                 Macs wait a few hours for it). If the Intel build fails, the
+#                 release stays without those files, Intel Macs offer the download
+#                 page, and the run shows the failed job.
 #
 # Nothing is committed back: the version lives in the tag; the builds stamp it
 # into electron/package.json on GitHub's machine only.
@@ -46,7 +50,7 @@ jobs:
     uses: ./.github/workflows/tests.yml
 
   version:
-    needs: tests
+    # Runs alongside the tests so the builds can start at once; publish waits for both.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -193,10 +197,9 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [version, build-windows, build-mac, build-mac-intel]
-    # Waits for the Intel build but does not depend on it succeeding.
+    needs: [tests, version, build-windows, build-mac]
     if: >-
-      ${{ !cancelled() && needs.version.outputs.version != ''
+      ${{ !cancelled() && needs.tests.result == 'success' && needs.version.outputs.version != ''
       && needs.build-windows.result == 'success' && needs.build-mac.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -213,23 +216,22 @@ jobs:
           node-version: "24"
       - uses: actions/download-artifact@v8
         with:
+          name: windows
           path: release-files
-          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac
+          path: release-files
       - name: Files to publish
         # The site's download buttons link to releases/latest/download/<name>,
         # so every release carries the same names, without the version.
         # updater-files.mjs renames the .exe and its .blockmap and points
         # latest.yml at Afterglow-Setup.exe, then checks name, size and SHA-512;
-        # it also renames the Mac zips (Afterglow-Mac.zip, Afterglow-Mac-Intel.zip)
-        # and writes latest-mac.json with their sizes and SHA-512.
+        # it also renames the Apple Silicon zip (Afterglow-Mac.zip) and writes
+        # latest-mac.json with its size and SHA-512 (attach-intel adds Intel's).
         run: |
           node packaging/updater-files.mjs release-files "$VERSION"
           mv "release-files/Afterglow-$VERSION-arm64.dmg" release-files/Afterglow-Mac.dmg
-          if [ -f "release-files/Afterglow-$VERSION-x64.dmg" ]; then
-            mv "release-files/Afterglow-$VERSION-x64.dmg" release-files/Afterglow-Mac-Intel.dmg
-          else
-            echo "::warning::No Intel Mac build: this release has no Afterglow-Mac-Intel.dmg."
-          fi
           ls -l release-files
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -244,3 +246,34 @@ jobs:
             echo "::error::semantic-release did not publish v$EXPECTED (main may have moved on; the next run releases it)."
             exit 1
           fi
+
+  attach-intel:
+    # Adds the Intel Mac download to the release publish just made.
+    needs: [version, build-mac-intel, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.build-mac-intel.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # add a file to the release
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-intel
+          path: release-files
+      - name: Add the Intel Mac files to the release
+        # The zip goes up before the manifest that names it. Replacing
+        # latest-mac.json leaves it missing for a moment: the Mac app treats
+        # that as "check again later", not as an error it shows.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mv "release-files/Afterglow-$VERSION-x64.dmg" release-files/Afterglow-Mac-Intel.dmg
+          gh release download "v$VERSION" --pattern latest-mac.json --dir release-files --clobber --repo "$GITHUB_REPOSITORY"
+          node packaging/updater-files.mjs --mac-intel release-files "$VERSION"
+          gh release upload "v$VERSION" release-files/Afterglow-Mac-Intel.dmg release-files/Afterglow-Mac-Intel.zip --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "v$VERSION" release-files/latest-mac.json --clobber --repo "$GITHUB_REPOSITORY"

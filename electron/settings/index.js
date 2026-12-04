@@ -165,7 +165,7 @@ class SettingsWindow {
       minHeight: 520,
       show: false,
       title: 'Afterglow settings',
-      backgroundColor: '#0b0b0f',
+      backgroundColor: '#141015', // look.css --bg
       autoHideMenuBar: true,
       ...(this.icon ? { icon: this.icon } : {}),
       webPreferences: {

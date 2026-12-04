@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 
 import {
   FINAL_NAME, builtName, rewriteLatestYml, readLatestYml, checkLatestYml, prepare,
-  MAC_MANIFEST, builtMacZip, prepareMac,
+  MAC_MANIFEST, builtMacZip, prepareMac, addIntelToManifest,
 } from "../packaging/updater-files.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -87,23 +87,29 @@ test("release: the Windows job uploads the updater files and the release publish
   for (const f of ["Afterglow-Setup-${{ needs.version.outputs.version }}.exe", "Afterglow-Setup-${{ needs.version.outputs.version }}.exe.blockmap", "packaging/out/latest.yml"]) {
     assert.ok(win.includes(f), f);
   }
-  const publish = wf.slice(wf.indexOf("  publish:"));
-  assert.match(publish, /needs: \[version, build-windows, build-mac, build-mac-intel\]/);
-  // Publishes only once the Windows and Apple Silicon builds succeeded; the Intel one may fail.
+  const publish = wf.slice(wf.indexOf("  publish:"), wf.indexOf("  attach-intel:"));
+  // Publishes only once the tests passed and the Windows and Apple Silicon builds exist;
+  // it does not wait for the slower Intel build.
+  assert.match(publish, /needs: \[tests, version, build-windows, build-mac\]/);
   assert.match(publish, /!cancelled\(\)/);
+  assert.match(publish, /needs\.tests\.result == 'success'/);
   assert.match(publish, /needs\.build-windows\.result == 'success'/);
   assert.match(publish, /needs\.build-mac\.result == 'success'/);
-  assert.doesNotMatch(publish, /needs\.build-mac-intel\.result/);
+  assert.doesNotMatch(publish, /build-mac-intel/);
+  // The builds start while the tests run: version does not wait for them.
+  const version = wf.slice(wf.indexOf("  version:"), wf.indexOf("  build-windows:"));
+  assert.doesNotMatch(version, /needs:/);
   assert.match(publish, /node packaging\/updater-files\.mjs release-files "\$VERSION"/);
   assert.ok(publish.indexOf("updater-files.mjs") < publish.indexOf("semantic-release |"), "checked before anything is published");
 
   const assets = JSON.parse(read(".releaserc.json")).plugins.find((p) => Array.isArray(p) && p[0] === "@semantic-release/github")[1].assets.map((a) => a.path);
-  assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Mac-Intel.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml", "release-files/latest-mac.json", "release-files/Afterglow-Mac.zip", "release-files/Afterglow-Mac-Intel.zip"]);
+  assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml", "release-files/latest-mac.json", "release-files/Afterglow-Mac.zip"]);
+  assert.ok(!assets.some((a) => /Intel/.test(a)), "the Intel files are added by attach-intel, after publishing");
 
   assert.match(read("packaging/build.ps1"), /--publish", "never"/, "electron-builder never uploads by itself");
 });
 
-test("release: an Intel Mac build, published as Afterglow-Mac-Intel.dmg when it succeeded", () => {
+test("release: an Intel Mac build, added to the release as Afterglow-Mac-Intel.dmg when it succeeded", () => {
   const wf = read(".github/workflows/release.yml").replace(/\r\n/g, "\n");
   const arm = wf.slice(wf.indexOf("  build-mac:"), wf.indexOf("  build-mac-intel:"));
   assert.match(arm, /runs-on: macos-latest/);
@@ -114,9 +120,13 @@ test("release: an Intel Mac build, published as Afterglow-Mac-Intel.dmg when it 
   assert.match(intel, /name: mac-intel/);
   assert.match(intel, /-x64\.dmg/);
   assert.doesNotMatch(intel, /continue-on-error/, "a failed Intel build shows as a failed job");
-  const publish = wf.slice(wf.indexOf("  publish:"));
+  const publish = wf.slice(wf.indexOf("  publish:"), wf.indexOf("  attach-intel:"));
   assert.match(publish, /mv "release-files\/Afterglow-\$VERSION-arm64\.dmg" release-files\/Afterglow-Mac\.dmg/);
-  assert.match(publish, /if \[ -f "release-files\/Afterglow-\$VERSION-x64\.dmg" \]; then\n\s+mv "release-files\/Afterglow-\$VERSION-x64\.dmg" release-files\/Afterglow-Mac-Intel\.dmg/);
+  const attach = wf.slice(wf.indexOf("  attach-intel:"));
+  assert.match(attach, /needs: \[version, build-mac-intel, publish\]/);
+  assert.match(attach, /needs\.publish\.result == 'success' && needs\.build-mac-intel\.result == 'success'/);
+  assert.match(attach, /mv "release-files\/Afterglow-\$VERSION-x64\.dmg" release-files\/Afterglow-Mac-Intel\.dmg/);
+  assert.match(attach, /gh release upload "v\$VERSION" release-files\/Afterglow-Mac-Intel\.dmg/);
 
   const manual = read(".github/workflows/mac-build.yml");
   assert.match(manual, /^on:\s*\n\s+workflow_dispatch:/m);
@@ -169,6 +179,49 @@ test("release: the Mac jobs upload the updater zip; publish names it and writes 
   assert.match(build, /ditto -c -k --sequesterRsrc --keepParent "\$app" "\$zip"/);
   assert.match(build, /-c\.mac\.sign=\$pack\/mac-sign\.js/);
   assert.match(build, /if \[ -n "\$\{MAC_CERT_P12_BASE64:-\}" \]; then/, "no secrets: ad hoc, the build still works");
+});
+
+test("attach-intel: the Intel zip is added to the published latest-mac.json", () => {
+  const dir = mkdtempSync(join(tmpdir(), "afterglow-updater-files-"));
+  try {
+    const arm = Buffer.from("apple silicon app"), intel = Buffer.from("intel app!");
+    // What publish wrote (and the workflow downloads again).
+    writeFileSync(join(dir, builtMacZip("2.0.0", "arm64")), arm);
+    assert.deepEqual(prepareMac(dir, "2.0.0"), []);
+    rmSync(join(dir, "Afterglow-Mac.zip"));
+    writeFileSync(join(dir, builtMacZip("2.0.0", "x64")), intel);
+    assert.deepEqual(addIntelToManifest(dir, "2.0.0"), []);
+    const sha = (b) => createHash("sha512").update(b).digest("base64");
+    const m = JSON.parse(readFileSync(join(dir, MAC_MANIFEST), "utf8"));
+    assert.deepEqual(m.files, [
+      { arch: "arm64", name: "Afterglow-Mac.zip", size: arm.length, sha512: sha(arm) },
+      { arch: "x64", name: "Afterglow-Mac-Intel.zip", size: intel.length, sha512: sha(intel) },
+    ]);
+    assert.ok(existsSync(join(dir, "Afterglow-Mac-Intel.zip")));
+    // A re-run replaces the Intel entry instead of adding a second one.
+    writeFileSync(join(dir, builtMacZip("2.0.0", "x64")), intel);
+    assert.deepEqual(addIntelToManifest(dir, "2.0.0"), []);
+    assert.equal(JSON.parse(readFileSync(join(dir, MAC_MANIFEST), "utf8")).files.length, 2);
+    // Another release's manifest, or none: refused.
+    writeFileSync(join(dir, builtMacZip("2.0.1", "x64")), intel);
+    assert.match(addIntelToManifest(dir, "2.0.1")[0], /not one for 2\.0\.1/);
+    rmSync(join(dir, MAC_MANIFEST));
+    assert.match(addIntelToManifest(dir, "2.0.1")[0], /missing/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("release: attach-intel uploads the Intel zip before the manifest that names it", () => {
+  const wf = read(".github/workflows/release.yml").replace(/\r\n/g, "\n");
+  const attach = wf.slice(wf.indexOf("  attach-intel:"));
+  const order = ["gh release download", "updater-files.mjs --mac-intel", "release-files/Afterglow-Mac-Intel.zip --clobber", "release-files/latest-mac.json --clobber"];
+  const at = order.map((s) => attach.indexOf(s));
+  assert.ok(at.every((i) => i > 0), at.join(","));
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "download, add, zip up, then manifest");
+  assert.match(attach, /uses: actions\/checkout@v5/, "needs packaging/updater-files.mjs");
+  const publish = wf.slice(wf.indexOf("  publish:"), wf.indexOf("  attach-intel:"));
+  assert.doesNotMatch(publish, /mac-intel/, "publish never has the Intel files");
 });
 
 test("no signing certificate or key is ever committed", () => {

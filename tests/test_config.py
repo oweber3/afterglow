@@ -393,3 +393,21 @@ def test_lyric_style_defaults_validation_and_hand_edits(tmp_path):
     path.write_text(json.dumps({"lyrics_font": "thin", "lyrics_align": 3}))
     cfg.reload()
     assert (cfg.settings["lyrics_font"], cfg.settings["lyrics_align"]) == ("thin", "view")
+
+
+def test_bubbles_map_moments_default_validation_and_hand_edits(tmp_path):
+    from afterglow.config import validate_setting as v
+
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert cfg.settings["bubbles_map_moments"] is True
+    assert v("bubbles_map_moments", False) == (True, False)
+    for bad in ("false", 0, 1, None, "no"):
+        assert v("bubbles_map_moments", bad)[0] is False, bad
+    assert cfg.apply_settings({"bubbles_map_moments": "off", "bubbles_place_card": False}) == ["bubbles_map_moments"]
+    assert cfg.apply_settings({"bubbles_map_moments": False}) == []
+    assert json.loads(path.read_text())["bubbles_map_moments"] is False
+    # a hand edit that is not a bool falls back to the default
+    path.write_text(json.dumps({"bubbles_map_moments": "nope", "my_note": 1}))
+    cfg.reload()
+    assert cfg.settings["bubbles_map_moments"] is True

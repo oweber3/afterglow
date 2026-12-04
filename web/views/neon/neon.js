@@ -6,11 +6,14 @@ import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/pref
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { cardFontSize, splitLongWord, MIN_SCALE } from "./cardfit.js";
 import { mountControlBar } from "../../shared/controlbar.js";
+import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor();
 
 const ag = new AfterglowClient();
-mountControlBar(ag);
+// ---- the Settings button on the player bar: a small panel with this view's look ----
+export const QUICK_SETTINGS = quickOptions("neon", ["background"], ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+mountQuickPanel(ag, { title: "Neon", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
 
 const params = new URLSearchParams(location.search);
 const STILL = params.get("still") === "1";

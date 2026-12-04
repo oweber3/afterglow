@@ -494,3 +494,21 @@ test("reduced motion, addButton, and destroy behave cleanly", () => {
   assert.equal(s.doc.body.children.length, 0);
   assert.equal(s.win.totalListeners(), 0);
 });
+
+test("glass look: blurred translucent container, white play disc with accent glow", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../web/shared/controlbar.js", import.meta.url), "utf8");
+  const rule = (sel) => {
+    const m = src.match(new RegExp("(?:^|\n)" + sel.replace(/[.]/g, "\.") + " \{([^}]*)\}"));
+    assert.ok(m, "rule " + sel);
+    return m[1];
+  };
+  const bar = rule(".ag-cb");
+  assert.match(bar, /backdrop-filter:\s*blur\(/);
+  assert.match(bar, /background:\s*rgba\(/);
+  const play = rule(".ag-cb-btn.ag-cb-play");
+  assert.match(play, /background:\s*#ffffff/);
+  assert.match(play, /--ag-cb-accent/);
+  assert.match(rule(".ag-cb-btn.ag-cb-extra"), /background:\s*rgba\(255, 255, 255/);
+  assert.match(rule(".ag-cb-fill"), /background:\s*#ffffff/);
+});

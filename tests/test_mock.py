@@ -585,6 +585,19 @@ def test_look_options_logic_without_server():
     assert (m["lyrics_text_scale"], m["accent_color"], m["bubbles_place_card"]) == (1.5, "album", False)
 
 
+def test_bubbles_map_moments_in_the_mock():
+    sys.path.insert(0, str(ROOT / "mock"))
+    import feed
+
+    st = feed.State(track=0)
+    assert st.settings_msg()["bubbles_map_moments"] is True
+    assert st.set_settings({"bubbles_map_moments": "off"}) == ["bubbles_map_moments"]
+    assert st.set_settings({"bubbles_map_moments": False}) == []
+    assert st.settings_msg()["bubbles_map_moments"] is False
+    body, err = feed.parse_control({"bubbles_map_moments": 1})
+    assert body is None and err
+
+
 def test_connection_states_for_the_home_window(mock):
     """status.playing / apple_music_open / apple_music_installed and the player's
     app id can be set, so the desktop app's home window can show each state."""

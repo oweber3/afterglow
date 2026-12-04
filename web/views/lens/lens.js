@@ -5,6 +5,7 @@ import { iconFor, loadIconData } from "../../shared/icons.js";
 import { accentFor, lyricsFont, textScale } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
+import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
 import { mountBackdrop } from "../../shared/backdrop.js";
 import { lineIndexAt, wordTimings } from "../../shared/timing.js";
 import { projectWord, wheelMetrics, wordAngle, wordPose, wordWindow } from "./geometry.js";
@@ -19,7 +20,9 @@ const layers = document.getElementById("layers");
 const currentText = document.getElementById("current-text");
 const root = document.documentElement;
 const ag = new AfterglowClient();
-mountControlBar(ag);
+// ---- the Settings button on the player bar: a small panel with this view's look ----
+export const QUICK_SETTINGS = quickOptions("lens", ["background"], ["lyrics_text_scale", "lyrics_font", "accent_color"]);
+mountQuickPanel(ag, { title: "Lens", groups: QUICK_SETTINGS, bar: mountControlBar(ag) });
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 const motionOverride = new URLSearchParams(location.search).get("motion") === "reduced";
 autoHideCursor();
