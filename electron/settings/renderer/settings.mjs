@@ -817,6 +817,7 @@ function renderGlowRing(eff) {
   const ring = $("pv-glow-ring");
   ring.classList.toggle("off", !eff.glow_enabled);
   ring.classList.toggle("pulse", eff.glow_style === "pulse");
+  ring.classList.toggle("drift", eff.glow_style === "drift");
   ring.style.setProperty("--th", `${Math.round(eff.glow_border_px * 0.75)}px`);
   ring.style.setProperty("--br", String(0.25 + 0.75 * eff.glow_brightness));
   ring.style.setProperty("--amp", String(0.8 * eff.glow_beat_sensitivity));
