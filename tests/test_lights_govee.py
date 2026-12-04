@@ -164,9 +164,10 @@ def test_udp_scan_status_and_commands_with_a_fake_lamp():
             assert found == [govee.GoveeDevice(LAMP_ID, "127.0.0.1", "H6076")]
             assert lamp.commands[0] == ("scan", {"account_topic": "reserve"})
             assert await lan.status("127.0.0.1") == ORIGINAL
+            lamp.commands.clear()
             await lan.send("127.0.0.1", [govee.turn(True), govee.brightness(55)])
-            await until(lambda: len(lamp.commands) == 4)
-            assert lamp.commands[2:] == [("turn", {"value": 1}), ("brightness", {"value": 55})]
+            await until(lambda: len(lamp.commands) == 2)
+            assert lamp.commands == [("turn", {"value": 1}), ("brightness", {"value": 55})]
             with pytest.raises(govee.ConnectorError):
                 await lan.send("8.8.8.8", [govee.turn(True)])
         finally:
@@ -194,6 +195,7 @@ class FakeTransport:
     def __init__(self):
         self.devices = [govee.GoveeDevice(LAMP_ID, LAMP_IP, "H6076")]
         self.online = True
+        self.port_busy = False
         self.sent = []
         self.status_calls = 0
         self.scans = 0
@@ -205,6 +207,8 @@ class FakeTransport:
 
     async def status(self, ip):
         self.status_calls += 1
+        if self.port_busy:
+            raise govee.ConnectorError("port_busy")
         return dict(self.state) if self.online and ip == self.devices[0].ip else None
 
     async def send(self, ip, packets):
@@ -412,3 +416,27 @@ def test_hue_and_govee_follow_the_music_together(grig, tmp_path, monkeypatch):
         asyncio.run(run())
     finally:
         bridge.client.close()
+
+
+def test_a_busy_reply_port_is_shown_not_mistaken_for_an_offline_lamp(grig, monkeypatch):
+    make, fake, cfg, _ = grig
+    monkeypatch.setattr(govee, "RETRY_MAX", 0.2)
+    cfg.save_govee_devices([{"id": LAMP_ID, "ip": LAMP_IP, "sku": "H6076"}])
+    lights = make()
+    fake.port_busy = True
+
+    async def run():
+        lights.start()
+        try:
+            follow(cfg, lights, TARGET)
+            lights.set_playback(Playback("song", True, "#ff0000", ()))
+            await until(lambda: lights.message["govee"]["error"] == "port_busy")
+            assert lights.message["govee"]["devices"][0]["online"] is None
+            assert fake.sent == []  # no colour without the lamp's own state to restore
+            fake.port_busy = False
+            await until(lambda: fake.sent)
+            assert lights.message["govee"]["error"] is None
+        finally:
+            await lights.stop()
+
+    asyncio.run(run())
