@@ -70,8 +70,31 @@ test("every settings key in the README is handled", () => {
     "bubbles_place_card", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
     "lyrics_text_scale", "motion_artwork", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
-    "neon_background", "ribbon_background",
+    "neon_background", "ribbon_background", "lyrics_font", "lyrics_align",
   ].sort());
+});
+
+test("lyric font and alignment: the values, the defaults, and the Alignment row", async () => {
+  const { LYRICS_FONTS, LYRICS_ALIGNS, FONT_STYLES, alignRow, ALIGN_NOTE } = await import("../settings/renderer/model.mjs");
+  assert.deepEqual(LYRICS_FONTS, ["view", ...FONT_STYLES]);
+  assert.deepEqual(LYRICS_ALIGNS, ["view", "left", "center"]);
+  assert.equal(DEFAULTS.lyrics_font, "view");
+  assert.equal(DEFAULTS.lyrics_align, "view");
+  for (const f of LYRICS_FONTS) assert.deepEqual(sanitizePatch({ lyrics_font: f }).settings, { lyrics_font: f });
+  for (const a of LYRICS_ALIGNS) assert.deepEqual(sanitizePatch({ lyrics_align: a }).settings, { lyrics_align: a });
+  for (const bad of ["Serif", "comic", "", null, 1, true]) assert.deepEqual(sanitizePatch({ lyrics_font: bad }).rejected, ["lyrics_font"]);
+  for (const bad of ["right", "centre", "", null, 0]) assert.deepEqual(sanitizePatch({ lyrics_align: bad }).rejected, ["lyrics_align"]);
+  // the row is on unless every screen showing lyrics shows Kinetic or Constellation
+  const flat = (views, extra = {}) => ({ all_monitors_enabled: true, ...extra,
+    ...Object.fromEntries(views.flatMap(([id, v, on = true]) => [[`monitors.${id}.view`, v], [`monitors.${id}.enabled`, on]])) });
+  assert.deepEqual(alignRow({}), { disabled: false, note: ALIGN_NOTE });
+  assert.equal(alignRow(flat([["a", "kinetic"], ["b", "neon"]])).disabled, false);
+  assert.equal(alignRow(flat([["a", "kinetic"], ["b", "constellation"]])).disabled, true);
+  assert.equal(alignRow(flat([["a", "kinetic"], ["b", "neon", false]])).disabled, true);
+  assert.equal(alignRow(flat([["a", "kinetic"], ["b", "off"]])).disabled, true);
+  assert.equal(alignRow(flat([["a", "off"]])).disabled, false);
+  assert.equal(alignRow(flat([["a", "kinetic"]], { all_monitors_enabled: false })).disabled, false);
+  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Kinetic or Constellation/);
 });
 
 test("view backgrounds: black, art or color for every view; Album defaults to colours", async () => {

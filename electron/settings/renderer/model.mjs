@@ -42,6 +42,8 @@ export const DEFAULTS = Object.freeze({
   neon_background: "black",
   cascade_background: "black",
   album_background: "color", // the Album view shows album colours unless told otherwise
+  lyrics_font: "view", // each lyric view's own font
+  lyrics_align: "view", // each lyric view's own layout
   accent_color: "album", // "album" follows the album; or a fixed "#rrggbb"
 });
 
@@ -84,6 +86,27 @@ export const BACKGROUNDS = ["black", "art", "color"];
 export const BACKGROUND_VIEWS = ["kinetic", "constellation", "ribbon", "neon", "cascade", "album"];
 // Font styles of the Bubbles clock and song header (same list as web/shared/fonts.js).
 export const FONT_STYLES = ["system", "rounded", "clean", "thin", "serif", "condensed"];
+// The lyric font of every lyric view ("view" = each view's own) and the line alignment.
+export const LYRICS_FONTS = ["view", ...FONT_STYLES];
+export const LYRICS_ALIGNS = ["view", "left", "center"];
+// The lyric views that ignore lyrics_align (their layout is their design).
+export const ALIGN_FIXED_VIEWS = ["kinetic", "constellation"];
+
+// The Alignment row: off (with a note) when every screen showing lyrics shows a view that keeps
+// its own layout, so the choice would change nothing anyone sees. eff: the flat state.
+export const ALIGN_NOTE = "Bubbles, Ribbon, Neon and Cascade. Kinetic and Constellation keep their own layout";
+export function alignRow(eff) {
+  const shown = [];
+  for (const [k, v] of Object.entries(eff || {})) {
+    const m = /^monitors\.(.+)\.view$/.exec(k);
+    if (!m || v === "off" || eff[`monitors.${m[1]}.enabled`] === false) continue;
+    shown.push(v);
+  }
+  if (eff && eff.all_monitors_enabled !== false && shown.length && shown.every((v) => ALIGN_FIXED_VIEWS.includes(v))) {
+    return { disabled: true, note: "Your screens show Kinetic or Constellation, which keep their own layout" };
+  }
+  return { disabled: false, note: ALIGN_NOTE };
+}
 
 // One rule per top-level `set_settings` key (same rules as the backend:
 // the offset is clamped, anything else out of range is rejected).
@@ -104,6 +127,8 @@ const RULES = {
   bubbles_clock_font: (v) => (FONT_STYLES.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_song_font: (v) => (FONT_STYLES.includes(v) ? { ok: true, value: v } : BAD),
   ...Object.fromEntries(BACKGROUND_VIEWS.map((view) => [`${view}_background`, (v) => (BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD)])),
+  lyrics_font: (v) => (LYRICS_FONTS.includes(v) ? { ok: true, value: v } : BAD),
+  lyrics_align: (v) => (LYRICS_ALIGNS.includes(v) ? { ok: true, value: v } : BAD),
   lyrics_text_scale: (v) => (isNum(v) && v >= TEXT_SCALE.min && v <= TEXT_SCALE.max ? { ok: true, value: v } : BAD),
   accent_color: (v) => (v === ACCENT_ALBUM || isHexColor(v) ? { ok: true, value: v } : BAD),
 };

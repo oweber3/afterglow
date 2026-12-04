@@ -65,13 +65,18 @@ BACKGROUNDS = ("black", "art", "color")
 VIEW_BACKGROUND_DEFAULTS = {"kinetic_background": "black", "constellation_background": "black",
                             "ribbon_background": "black", "neon_background": "black",
                             "cascade_background": "black", "album_background": "color"}
+# (And the lyric font and alignment of every lyric view: "view" = each view's own.)
+LYRICS_FONTS = ("view",) + FONT_STYLES
+LYRICS_ALIGNS = ("view", "left", "center")
+LYRIC_STYLE_DEFAULTS = {"lyrics_font": "view", "lyrics_align": "view"}
 BUBBLES_DEFAULTS = {"bubbles_header": "song", "bubbles_background": "black",
                     "bubbles_clock_font": "rounded", "bubbles_song_font": "system",
-                    **VIEW_BACKGROUND_DEFAULTS}
+                    **VIEW_BACKGROUND_DEFAULTS, **LYRIC_STYLE_DEFAULTS}
 BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
                    "bubbles_background": BACKGROUNDS,
                    "bubbles_clock_font": FONT_STYLES, "bubbles_song_font": FONT_STYLES,
-                   **{key: BACKGROUNDS for key in VIEW_BACKGROUND_DEFAULTS}}
+                   **{key: BACKGROUNDS for key in VIEW_BACKGROUND_DEFAULTS},
+                   "lyrics_font": LYRICS_FONTS, "lyrics_align": LYRICS_ALIGNS}
 # Look options (settings window); the views use them, the mock just carries them.
 LOOK_DEFAULTS = {"bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album"}
 TEXT_SCALE_RANGE = (0.75, 1.5)

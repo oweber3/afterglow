@@ -1,3 +1,4 @@
+@import url("../../shared/fonts.css");   /* the bundled lyric fonts (lyrics_font) */
 :root {
   --accent: #ffffff;
   --accent-light: #ffffff;
@@ -19,7 +20,7 @@ html, body {
   overflow: hidden;
   background: #000000;
   color: #ffffff;
-  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: var(--lyrics-font, "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif);
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
@@ -74,7 +75,7 @@ html, body {
   align-items: baseline;
   gap: 0.26em;
   white-space: nowrap;
-  font-weight: 800;
+  font-weight: var(--lyrics-wb, 800);
   line-height: 1.08;
   letter-spacing: -0.02em;
   opacity: 1;
@@ -306,7 +307,7 @@ html, body {
   left: 0;
   top: 0;
   white-space: nowrap;
-  font-weight: 800;
+  font-weight: var(--lyrics-wb, 800);
   line-height: 1.12;
   letter-spacing: -0.02em;
 }
@@ -336,7 +337,7 @@ html, body {
 }
 
 .card-artist {
-  font-weight: 600;
+  font-weight: var(--lyrics-wr, 600);
   color: var(--row-tint-0);
   opacity: 0.56;
   text-shadow: 0 0.06em 0.2em rgba(0, 0, 0, 0.85);

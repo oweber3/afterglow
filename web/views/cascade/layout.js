@@ -257,7 +257,9 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
   const maxFs = opts.maxFs || m.maxFs;
   const maxBlockW = opts.maxBlockW || m.maxBlockW;
   const maxBlockH = opts.maxBlockH || m.maxBlockH;
-  const indent100 = m.indentEm * REF_FS;
+  // opts.indentEm: the step between rows (0 = rows start together, for lyrics_align left/center)
+  const indentEm = typeof opts.indentEm === "number" ? opts.indentEm : m.indentEm;
+  const indent100 = indentEm * REF_FS;
   const space100 = SPACE_EM * REF_FS;
   const widthCapAtMaxFs = (maxBlockW * REF_FS) / Math.max(1, maxFs);
 
@@ -265,7 +267,7 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
     return {
       rows: [],
       fs: maxFs,
-      indentPx: m.indentEm * maxFs,
+      indentPx: indentEm * maxFs,
       rowPitch: ROW_PITCH_EM * maxFs,
       blockW: 0,
       blockH: 0,
@@ -320,7 +322,7 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
         score,
         rows: split.rows,
         fs,
-        indentPx: m.indentEm * fs,
+        indentPx: indentEm * fs,
         rowPitch: ROW_PITCH_EM * fs,
         blockW,
         blockH: (blockH100 * fs) / REF_FS,
