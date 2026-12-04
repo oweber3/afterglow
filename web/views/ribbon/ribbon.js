@@ -2,7 +2,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { spring } from "./spring.js";
-import { frameGate } from "../../shared/framecap.js";
+import { frameGate, quietCap } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -451,6 +451,8 @@ function slideOffset(e, x, D) {
 const gate = frameGate();
 function frame(now) {
   requestAnimationFrame(frame);
+  // Paused, only slow ambient motion is left (the lyric position stands still): 30 fps is enough.
+  gate.setFps(quietCap(!!(ag.playback && ag.playback.playing)));
   if (!gate(now)) return;
   if (window.innerWidth !== W || window.innerHeight !== H) resize();
   ctx.globalCompositeOperation = "source-over";

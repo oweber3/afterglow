@@ -3,7 +3,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { currentLine, currentWord, hasLyricText } from "../../shared/timing.js";
 import { spring, bloom } from "./spring.js";
-import { frameGate } from "../../shared/framecap.js";
+import { frameGate, quietCap } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
 import { loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -396,6 +396,8 @@ function camera(idleT, reduced) {
 const gate = frameGate();
 function frame(now) {
   requestAnimationFrame(frame);
+  // Paused, only slow ambient motion is left (the lyric position stands still): 30 fps is enough.
+  gate.setFps(quietCap(!!(ag.playback && ag.playback.playing)));
   if (!gate(now)) return;
   const reduced = reducedMotion();
   const idleT = STILL ? 20000 : now;

@@ -9,6 +9,7 @@ import {
   dragPan, canPan, easePan, albumKey, readPans, rememberPan, PAN_CLICK_PX, PAN_RESET_MS,
 } from "./expand.js";
 import { createArtSwap } from "./artswap.js";
+import { canvasBlurWorks, glowBaker } from "./glowbake.js";
 import { createSeekDrag } from "./seekdrag.js";
 import { hasLyricText } from "../../shared/timing.js";
 import { mountQuickPanel, quickOptions } from "../../shared/quickpanel.js";
@@ -55,6 +56,8 @@ const glowBg = (p) =>
 let shownId = null;        // track id currently displayed
 let shownPal = "";
 let glowFront = $("glowA"), glowBack = $("glowB");
+// pre-blurred glows (glowbake.js); where a canvas can't blur, the CSS blur stays
+const bakers = canvasBlurWorks() ? new Map([glowFront, glowBack].map((g) => [g, glowBaker(g)])) : null;
 let swapTimer = 0;
 let lastSec = -1, lastTotal = "", lastFill = -1;
 
@@ -77,7 +80,8 @@ function applyColors(t) {
   rootStyle.setProperty("--c2", p[1]);
   rootStyle.setProperty("--c3", p[2]);
   rootStyle.setProperty("--accent", p[0]);
-  glowBack.style.background = glowBg(p);
+  if (bakers) bakers.get(glowBack).paint(p);
+  else glowBack.style.background = glowBg(p);
   glowBack.classList.add("on");
   glowFront.classList.remove("on");
   [glowFront, glowBack] = [glowBack, glowFront];
