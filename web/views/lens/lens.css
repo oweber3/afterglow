@@ -72,17 +72,27 @@ body { margin: 0; }
 /* Still to come: dim and never highlighted. */
 .next .word-content { color: var(--ag-white-60); }
 
-/* Being sung: lit in the highlight colour, with a soft glow. */
+/* Being sung: lit in the highlight colour, with a glow (lens_text "glow", the default). */
 .now .word-content {
   color: var(--hl);
-  text-shadow: 0 0 0.14em color-mix(in srgb, var(--hl) 35%, transparent);
+  text-shadow:
+    0 0 0.06em color-mix(in srgb, var(--hl) 70%, transparent),
+    0 0 0.3em color-mix(in srgb, var(--hl) 55%, transparent),
+    0 0 0.75em color-mix(in srgb, var(--hl) 30%, transparent);
 }
 
-/* lens_text "plain": the same colours and rules, no glow on any word. */
-.text-plain .word-content { text-shadow: none; }
+/* Already sung: keeps the lit colour and a softer glow as it rolls up and away (the wheel fades
+ * it with distance). */
+.sung .word-content {
+  color: var(--hl);
+  text-shadow: 0 0 0.3em color-mix(in srgb, var(--hl) 35%, transparent);
+}
 
-/* Already sung: keeps the lit colour as it rolls up and away (the wheel fades it with distance). */
-.sung .word-content { color: var(--hl); }
+/* Still to come: a faint halo, so the whole wheel glows. */
+.next .word-content { text-shadow: 0 0 0.3em color-mix(in srgb, var(--ag-white) 12%, transparent); }
+
+/* lens_text "plain": the same colours and rules, crisp text with no glow on any word. */
+html.text-plain .word-content { text-shadow: none; }
 
 /* Lyrics without timing: each face is a whole line, wrapped to fit the screen. */
 .phrase {

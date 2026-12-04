@@ -332,9 +332,10 @@ test("accent words: a box behind the text in every mode, with no layout change",
 
 test("plain text: the root class turns off every glow, the colours stay", () => {
   const css = lensFile("lens.css");
-  assert.match(css, /\.text-plain \.word-content \{ text-shadow: none; \}/);
+  assert.match(css, /html\.text-plain \.word-content \{ text-shadow: none; \}/);
   assert.match(lensFile("lens.js"), /classList\.toggle\("text-plain", options\.text === "plain"\)/);
-  assert.match(css, /\.sung \.word-content \{ color: var\(--hl\); \}/);
+  assert.match(css, /\.sung \.word-content \{\s*color: var\(--hl\);/);
+  assert.match(css, /\.now \.word-content \{[^}]*text-shadow:/, "glow mode really glows");
 });
 
 test("Lens is the wheel, builds its own song card and imports nothing from another view", () => {
