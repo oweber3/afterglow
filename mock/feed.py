@@ -79,7 +79,8 @@ BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
                    **{key: BACKGROUNDS for key in VIEW_BACKGROUND_DEFAULTS},
                    "lyrics_font": LYRICS_FONTS, "lyrics_align": LYRICS_ALIGNS}
 # Look options (settings window); the views use them, the mock just carries them.
-LOOK_DEFAULTS = {"bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album"}
+LOOK_DEFAULTS = {"bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
+                 "bubbles_map_moments": True}
 TEXT_SCALE_RANGE = (0.75, 1.5)
 HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 # Made-up "motion artwork" (the real backend's optional, unofficial feature):
@@ -302,7 +303,8 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
     if key == "lyrics_offset_ms":
         n = _number(value)
         return (False, None) if n is None else (True, max(-MAX_OFFSET_MS, min(MAX_OFFSET_MS, int(round(n)))))
-    if key in ("reduced_motion", "glow_enabled", "all_monitors_enabled", "bubbles_place_card"):
+    if key in ("reduced_motion", "glow_enabled", "all_monitors_enabled", "bubbles_place_card",
+               "bubbles_map_moments"):
         return isinstance(value, bool), value
     if key == "glow_style":
         return value in GLOW_STYLES, value

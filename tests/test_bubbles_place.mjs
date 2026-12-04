@@ -143,3 +143,47 @@ test("the pin: a red balloon marker with a white centre and a glyph per kind", (
   }
   for (const g of Object.values(P.GLYPHS)) assert.ok(g.includes(P.PIN_RED), "glyph in the pin's red");
 });
+
+test("mood and journey maps: seeded by the line, one style per kind, pin low enough", () => {
+  const kinds = ["journey", "town", "city", "road", "ocean", "home"];
+  for (const k of kinds) {
+    const a = JSON.stringify(P.moodSpec(k, "Out on the highway tonight", 2.9));
+    assert.equal(JSON.stringify(P.moodSpec(k, "Out on the highway tonight", 2.9)), a, `${k} is stable`);
+    assert.notEqual(JSON.stringify(P.moodSpec(k, "Another line entirely", 2.9)), a, `${k} differs by line`);
+    for (const line of ["one", "two", "three", "four", "five"]) {
+      const s = P.moodSpec(k, line, 2.9);
+      assert.equal(s.mood, k);
+      assert.ok(s.glyph in P.GLYPHS, `${k} glyph`);
+      assert.ok(s.pin[0] > 0.3 && s.pin[0] < 0.92 && s.pin[1] >= 0.6 && s.pin[1] <= 0.78, `${k} pin ${s.pin}`);
+    }
+  }
+  const j = P.moodSpec("journey", "We drove away", 2.9);
+  assert.ok(j.route && j.route.dotted && j.start, "journey: dotted route from a start");
+  const end = j.route.pts[j.route.pts.length - 1];
+  assert.ok(Math.abs(end[0] - j.pin[0] * 2.9) < 1e-6 && Math.abs(end[1] - j.pin[1]) < 1e-6, "the route ends at the pin");
+  const rd = P.moodSpec("road", "Out on the highway", 2.9);
+  assert.ok(rd.route && !rd.route.dotted && rd.roads.some((r) => r.cls === "highway"), "road: the dot drives on a highway");
+  const oc = P.moodSpec("ocean", "the sea", 2.9);
+  assert.ok(oc.water.length && oc.sand.length, "ocean: sea and beach");
+  assert.ok(P.moodSpec("home", "home", 2.9).lots.length > 20, "home: house lots");
+  assert.ok(P.moodSpec("town", "town", 2.9).fields.length > 5, "town: fields around it");
+});
+
+test("travelling dot: pure function of lyric time, static with reduced motion", () => {
+  const pts = [[0, 0], [1, 0], [1, 1]];
+  assert.deepEqual(P.pointAlong(pts, 0), [0, 0]);
+  assert.deepEqual(P.pointAlong(pts, 0.5), [1, 0]);
+  assert.deepEqual(P.pointAlong(pts, 1), [1, 1]);
+  assert.deepEqual(P.pointAlong(pts, 0.75), [1, 0.5]);
+  const t0 = 1000, t1 = 3000;
+  assert.equal(P.travelAt(500, t0, t1).k, 0);
+  assert.ok(Math.abs(P.travelAt(2000, t0, t1).k - 0.5) < 1e-9);
+  assert.equal(P.travelAt(3000, t0, t1).k, 1);
+  assert.ok(P.travelAt(1200, t0, t1).k < P.travelAt(1800, t0, t1).k, "moves forward");
+  assert.equal(P.travelAt(1500, t0, t1).dot, 1);
+  assert.equal(P.travelAt(4000, t0, t1).dot, 0, "melts into the pin after arriving");
+  assert.deepEqual(P.travelAt(2000, t0, t1, true), { k: 1, dot: 0 });
+  assert.deepEqual(P.travelWindow([{ start_ms: 1100 }], 1000, 3400), { t0: 1100, t1: 3280 });
+  assert.deepEqual(P.travelWindow([], 1000, 1200), { t0: 1000, t1: 1700 }, "at least 0.7 s of travel");
+  assert.equal(P.routeD([[0, 0], [1, 0.5]]), "M0.0000 0.0000L1.0000 0.5000");
+});
