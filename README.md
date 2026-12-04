@@ -2,7 +2,7 @@
 
 A free Windows 11 app that shows the song playing in Apple Music as animated synced lyrics, a full-screen album art view, and a glowing border around your screens.
 
-**Status:** working on Windows 11. The backend sends live synced lyrics (AMLL TTML DB and LRCLIB) and system audio levels. Seven views (kinetic, bubbles, constellation, ribbon, neon, cascade, album art) run in the desktop app, one full-screen window per monitor, with the glow border (orbit or pulse) around each screen. The app opens a home window first, has a settings window (views per monitor, text size, accent colour, glow presets and more), and can be built into a per-user Windows installer. The Mac is not supported yet (see [Mac](#mac)).
+**Status:** working on Windows 11. The backend sends live synced lyrics (AMLL TTML DB and LRCLIB) and system audio levels. Eight views (kinetic, bubbles, constellation, ribbon, neon, cascade, lens, album art) run in the desktop app, one full-screen window per monitor, with the glow border (orbit or pulse) around each screen. The app opens a home window first, has a settings window (views per monitor, text size, accent colour, glow presets and more), and can be built into a per-user Windows installer. The Mac is not supported yet (see [Mac](#mac)).
 
 ## Requirements
 
@@ -142,6 +142,7 @@ Created on first run: at the repo root for a development copy (it is not committ
   "album_background": "color",
   "lyrics_font": "view",
   "lyrics_align": "view",
+  "lens_background": "black",
   "monitors": {
     "ACR1202-2e552a": { "name": "XV275U F5",    "view": "kinetic",   "enabled": true },
     "GSM5CE4-863495": { "name": "LG ULTRAGEAR", "view": "album_art", "enabled": true },
@@ -170,10 +171,10 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `accent_color` | `"album"` (default: the colour follows the album, as before) or a fixed colour `"#rrggbb"` (lower case). Used by the lyric views. |
 | `bubbles_clock_font` | Font style of the Bubbles view's clock: `system` (the OS font: SF Pro on a Mac, Segoe UI on Windows), `rounded`, `clean`, `thin`, `serif` or `condensed` (fonts bundled with the views, all SIL Open Font License). Default `rounded`. |
 | `bubbles_song_font` | Font style of the Bubbles view's song header (title and artist, and the song line under the clock); same values as `bubbles_clock_font`. Default `system`. |
-| `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `album_background` | What each view shows behind its lyrics: `black`, `art` (the album art, enlarged, blurred and darkened) or `color` (a soft, slowly drifting gradient of the album's colours, kept dark so lyrics stay readable). Default `black`, except `album_background`: `color`. The view's own effects stay on top. |
-| `lyrics_font` | Font of the lyrics in every lyric view (Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade): `view` (each view's own font) or one of the font styles of `bubbles_clock_font`. Default `view`. |
-| `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Bubbles, Ribbon, Neon, Cascade): `view` (each view's own layout), `left` or `center`. Kinetic and Constellation keep their own layout. Default `view`. |
-| `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `album_art`, or `off` (the hotkey cycle uses this order) |
+| `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background` | What each view shows behind its lyrics: `black`, `art` (the album art, enlarged, blurred and darkened) or `color` (a soft, slowly drifting gradient of the album's colours, kept dark so lyrics stay readable). Default `black`, except `album_background`: `color`. The view's own effects stay on top. |
+| `lyrics_font` | Font of the lyrics in every lyric view (Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade, Lens): `view` (each view's own font) or one of the font styles of `bubbles_clock_font`. Default `view`. |
+| `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Bubbles, Ribbon, Neon, Cascade): `view` (each view's own layout), `left` or `center`. Kinetic, Constellation and Lens keep their own layout. Default `view`. |
+| `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `lens`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
 
 The desktop app also keeps its own preferences in this file under a `"desktop_app"` key (`start_full_screen`, `close_quits`, and two "shown once" flags). Only the app writes it; the backend keeps it untouched and does not send it in `settings`. Don't hand-edit it while the app runs.
@@ -339,7 +340,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "bubbles_clock_font": "rounded", "bubbles_song_font": "system",
   "kinetic_background": "black", "constellation_background": "black", "ribbon_background": "black",
   "neon_background": "black", "cascade_background": "black", "album_background": "color",
-  "lyrics_font": "view", "lyrics_align": "view" }
+  "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black" }
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
@@ -350,7 +351,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `lyrics_text_scale` (added, 0.75..1.5, default `1.0`): lyric text size as a factor. Used by the lyric views.
 - `accent_color` (added, `"album"` | `"#rrggbb"`, default `"album"`): `"album"` follows the album's colour (as before); a colour is a fixed accent. Used by the lyric views.
 - `bubbles_clock_font`, `bubbles_song_font` (added, `system` | `rounded` | `clean` | `thin` | `serif` | `condensed`, defaults `rounded` and `system`): font style of the Bubbles view's clock and of its song header, same meaning as in `config.json`. A missing or unknown value means the default.
-- `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `album_background` (added, `black` | `art` | `color`, defaults `black` and, for `album_background`, `color`): what each view shows behind its lyrics, same meaning as in `config.json`. A missing or unknown value means the default.
+- `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background` (added, `black` | `art` | `color`, defaults `black` and, for `album_background`, `color`): what each view shows behind its lyrics, same meaning as in `config.json`. A missing or unknown value means the default.
 - `lyrics_font` (added, `view` | `system` | `rounded` | `clean` | `thin` | `serif` | `condensed`, default `view`) and `lyrics_align` (added, `view` | `left` | `center`, default `view`): the lyric font and line alignment of every lyric view, same meaning as in `config.json`. A missing or unknown value means `view`.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on. A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 
@@ -431,7 +432,7 @@ Opt-in streams. The only topic is `debug`.
   "settings": { "glow_style": "pulse", "glow_border_px": 5,
                 "monitors": { "AUS2489-401af5": { "view": "neon", "enabled": true } } } }
 ```
-(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `album_background`, `lyrics_font`, `lyrics_align`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
+(added) Changes any subset of `lyrics_offset_ms`, `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `album_background`, `lyrics_font`, `lyrics_align`, `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
 
 ### `audio` (server → client)
 
@@ -533,7 +534,7 @@ afterglow/            Python backend
   server.py           FastAPI HTTP + WebSocket server, audio broadcast
   platform/           the only code that talks to the operating system: windows/ (media session, monitors, audio, process), macos/ (Apple Music, monitors, the app-fed audio; see docs/mac-port.md)
   smtc.py, monitors.py  one-line shims for the old import paths
-web/views/<name>/     the views: kinetic, bubbles, constellation, ribbon, neon, cascade, album
+web/views/<name>/     the views: kinetic, bubbles, constellation, ribbon, neon, cascade, lens, album
 web/shared/           browser modules shared by views (feed client, lyric timing, icons, places, framecap.js = 60 fps cap, prefs.js = text size / accent colour settings, cursor)
 web/test/             test page
 electron/             desktop app (see electron/README.md)

@@ -66,7 +66,7 @@ test("palette: three colours, all bright enough for black, deterministic", () =>
 test("backgroundMode: values, per-view defaults, invalid", async () => {
   const { backgroundMode, backgroundDefault, BACKGROUNDS } = await import("../web/shared/prefs.js");
   assert.deepEqual(BACKGROUNDS, ["black", "art", "color"]);
-  for (const view of ["kinetic", "constellation", "ribbon", "neon", "cascade", "bubbles"]) {
+  for (const view of ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "bubbles"]) {
     assert.equal(backgroundDefault(view), "black");
     assert.equal(backgroundMode(undefined, view), "black");
     assert.equal(backgroundMode({}, view), "black");

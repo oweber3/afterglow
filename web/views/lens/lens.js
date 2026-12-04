@@ -2,7 +2,10 @@ import { AfterglowClient } from "../../shared/client.js";
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startLoop } from "../../shared/framecap.js";
 import { iconFor, loadIconData } from "../../shared/icons.js";
-import { accentFor, textScale } from "../../shared/prefs.js";
+import { accentFor, lyricsFont, textScale } from "../../shared/prefs.js";
+import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
+import { mountControlBar } from "../../shared/controlbar.js";
+import { mountBackdrop } from "../../shared/backdrop.js";
 import { lineIndexAt, wordTimings } from "../../shared/timing.js";
 import { projectWord, wheelMetrics, wordAngle, wordPose, wordWindow } from "./geometry.js";
 import { highlightColor, wordStyle } from "./typography.js";
@@ -16,6 +19,7 @@ const layers = document.getElementById("layers");
 const currentText = document.getElementById("current-text");
 const root = document.documentElement;
 const ag = new AfterglowClient();
+mountControlBar(ag);
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 const motionOverride = new URLSearchParams(location.search).get("motion") === "reduced";
 autoHideCursor();
@@ -83,6 +87,22 @@ ag.on("track", () => {
 });
 ag.on("lyrics", () => { sourceDirty = true; });
 ag.on("settings", updateLook);
+// lyrics_font: load the font first, then switch and fit the words again (alignment does not
+// apply: every word is centred on the wheel).
+let fontWanted = "view";
+ag.on("settings", () => {
+  const f = lyricsFont(ag.settings);
+  if (f === fontWanted) return;
+  fontWanted = f;
+  loadLyricsFont(document.fonts, f).then(() => {
+    if (fontWanted !== f) return;
+    applyLyricsFontVars(f, root.style);
+    for (const element of layers.querySelectorAll(".word-face")) fitWord(element);
+  });
+});
+if (document.fonts) document.fonts.addEventListener("loadingdone", () => {
+  for (const element of layers.querySelectorAll(".word-face")) fitWord(element);
+});
 ag.on("playback", (msg) => { seeked ||= msg.reason === "seek"; });
 ag.on("audio", (msg) => {
   if (msg.beat && ag.playback?.playing && !reduced) lastBeat = performance.now();
@@ -308,3 +328,6 @@ startLoop((now) => {
   fadeScenes(now);
   seeked = false;
 });
+
+// background behind the view (settings.lens_background: black, art or color)
+mountBackdrop(ag, "lens", { reduced: () => reduced });
