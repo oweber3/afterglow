@@ -4,7 +4,8 @@ import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { loadIconData, iconFor } from "../../shared/icons.js";
 import { spring } from "./spring.js";
 import { frameGate } from "../../shared/framecap.js";
-import { textScale, accentFor } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
+import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 
 autoHideCursor();
@@ -61,6 +62,21 @@ ag.on("settings", () => {
   document.documentElement.style.setProperty("--ts", String(ts));
   for (const r of rows.values()) r.natural = 0;   // widths change with the font size
 });
+// lyrics_font: the font is loaded first, then switched and the words measured again in the same
+// frame, so nothing jumps. (lyrics_align does not apply: every word is centred by design.)
+let fontWanted = "view";
+ag.on("settings", () => {
+  const f = lyricsFont(ag.settings);
+  if (f === fontWanted) return;
+  fontWanted = f;
+  loadLyricsFont(document.fonts, f).then(() => {
+    if (fontWanted !== f) return;
+    applyLyricsFontVars(f, document.documentElement.style);
+    for (const r of rows.values()) r.natural = 0;
+  });
+});
+// a font finishing loading later (another script's letters) changes the widths too
+if (document.fonts) document.fonts.addEventListener("loadingdone", () => { for (const r of rows.values()) r.natural = 0; });
 
 function lerpSlot(slot, key) {
   const s = slot < 0 ? 0 : slot > 3 ? 3 : slot;

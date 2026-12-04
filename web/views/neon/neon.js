@@ -2,7 +2,8 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { AfterglowClient } from "../../shared/client.js";
 import { frameGate } from "../../shared/framecap.js";
 import { timingAt, wordTimings, splitWords, hasLyricText } from "../../shared/timing.js";
-import { textScale, accentFor } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
+import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { cardFontSize, splitLongWord, MIN_SCALE } from "./cardfit.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 
@@ -109,6 +110,22 @@ ag.on("settings", () => {
   ts = v;
   for (const l of lines.values()) l.layoutW = 0;   // lay every line out again at the new size
 });
+// lyrics_font: loaded first, then switched and every sign measured again at once (no jump).
+// lyrics_align: neon.css lines the rows up from <html data-lyrics-align>; "view" = centred.
+let fontWanted = "view";
+const relayout = () => { for (const l of lines.values()) l.layoutW = 0; cardW = 0; };
+ag.on("settings", () => {
+  document.documentElement.dataset.lyricsAlign = lyricsAlign(ag.settings);
+  const f = lyricsFont(ag.settings);
+  if (f === fontWanted) return;
+  fontWanted = f;
+  loadLyricsFont(document.fonts, f).then(() => {
+    if (fontWanted !== f) return;
+    applyLyricsFontVars(f, document.documentElement.style);
+    relayout();
+  });
+});
+if (document.fonts) document.fonts.addEventListener("loadingdone", relayout);
 
 function makeLine(key, wordTexts) {
   const el = document.createElement("div");

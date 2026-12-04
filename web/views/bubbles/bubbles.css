@@ -112,13 +112,22 @@ html, body {
   max-width: var(--bw);
   padding: calc(var(--u) * 1.7 * var(--k) * var(--ts)) calc(var(--u) * 2.6 * var(--k) * var(--ts));
   border-radius: calc(var(--u) * 3.6 * var(--k) * var(--ts));
-  font-size: calc(var(--u) * 4.4 * var(--k) * var(--ts)); line-height: 1.22; font-weight: 500;
+  font-size: calc(var(--u) * 4.4 * var(--k) * var(--ts)); line-height: 1.22; font-weight: var(--lyrics-wr, 500);
+  font-family: var(--lyrics-font, inherit);   /* lyrics_font (bubbles.js); "view" keeps the page font */
   overflow-wrap: anywhere; text-wrap: pretty;
   position: relative; isolation: isolate;
 }
 .s0 .bubble { background: var(--gray); border-bottom-left-radius: calc(var(--u) * 0.8); }
 .s1 .bubble { background: var(--blue); border-bottom-right-radius: calc(var(--u) * 0.8); }
 .bg-art .s0 .bubble, .bg-color .s0 .bubble { background: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
+/* lyrics_align: "left" puts every bubble on the left (tail at the bottom left); "center" centres
+   the bubbles and their text, without a tail. "view" alternates sides, as in a chat. */
+html[data-lyrics-align="left"] .item.s1 { align-items: flex-start; transform-origin: left bottom; }
+html[data-lyrics-align="left"] .s1 .bubble {
+  border-bottom-right-radius: calc(var(--u) * 3.6 * var(--k) * var(--ts)); border-bottom-left-radius: calc(var(--u) * 0.8);
+}
+html[data-lyrics-align="center"] .item { align-items: center; transform-origin: center bottom; }
+html[data-lyrics-align="center"] .bubble { text-align: center; border-radius: calc(var(--u) * 3.6 * var(--k) * var(--ts)); }
 /* sung-emphasis highlight (behind the text) and ripple rings: driven by bubbles.js */
 .bubble .hl, .bubble .ring {
   position: absolute; pointer-events: none; border-radius: inherit; opacity: 0;
@@ -167,6 +176,8 @@ html, body {
 }
 .s0 .card { transform-origin: 0 100%; }
 .s1 .card { transform-origin: 100% 100%; }
+html[data-lyrics-align="left"] .s1 .card { transform-origin: 0 100%; }
+html[data-lyrics-align="center"] .item .card { transform-origin: 50% 100%; }
 .card .map { position: relative; height: calc(var(--u) * 15 * var(--k)); }   /* ~62 % of the card */
 .card .mapclip {
   position: absolute; inset: 0; overflow: hidden; border-radius: var(--r) var(--r) 0 0;

@@ -490,6 +490,26 @@ def test_bubbles_options_settings_and_control(mock):
         httpx.post(f"{base}/mock/control", json={"bubbles_header": "song", "bubbles_background": "black"})
 
 
+def test_lyric_style_settings_and_control(mock):
+    base = f"http://127.0.0.1:{mock}"
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+        first = [recv(ws) for _ in range(6)]
+        s = first[3]
+        assert (s["lyrics_font"], s["lyrics_align"]) == ("view", "view")
+        ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {
+            "lyrics_font": "serif", "lyrics_align": "right"}}))
+        s = recv_until(ws, lambda m: m["type"] == "settings")
+        assert (s["lyrics_font"], s["lyrics_align"]) == ("serif", "view")  # bad value rejected
+        r = httpx.post(f"{base}/mock/control", json={"lyrics_font": "condensed", "lyrics_align": "left"})
+        assert r.status_code == 200
+        assert (r.json()["lyrics_font"], r.json()["lyrics_align"]) == ("condensed", "left")
+        s = recv_until(ws, lambda m: m["type"] == "settings")
+        assert (s["lyrics_font"], s["lyrics_align"]) == ("condensed", "left")
+        for bad in ({"lyrics_font": "comic"}, {"lyrics_align": True}):
+            assert httpx.post(f"{base}/mock/control", json=bad).status_code == 400, bad
+        httpx.post(f"{base}/mock/control", json={"lyrics_font": "view", "lyrics_align": "view"})
+
+
 def test_bubbles_options_logic_without_server():
     sys.path.insert(0, str(ROOT / "mock"))
     import feed

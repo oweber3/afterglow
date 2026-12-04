@@ -7,7 +7,7 @@ import {
   VIEW_CHOICES, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, diagramLayout, sortMonitors,
   viewLabel, formatOffset, percent, statusParts, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
   TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
-  BACKGROUND_VIEWS,
+  BACKGROUND_VIEWS, alignRow,
 } from "./model.mjs";
 
 const bridge = window.afterglowSettings;
@@ -164,6 +164,7 @@ function render() {
   // Bubbles view
   for (const [name, key] of [["bubbles-header", "bubbles_header"], ["bubbles-background", "bubbles_background"],
     ["clock-font", "bubbles_clock_font"], ["song-font", "bubbles_song_font"],
+    ["lyrics-font", "lyrics_font"], ["lyrics-align", "lyrics_align"],
     ...BACKGROUND_VIEWS.map((v) => [`${v}-background`, `${v}_background`])]) {
     for (const r of document.querySelectorAll(`input[name="${name}"]`)) {
       r.checked = r.value === eff[key];
@@ -172,6 +173,12 @@ function render() {
   }
 
   setChecked($("bubbles-place-card"), eff.bubbles_place_card !== false, !live);
+
+  // Lyric alignment: off when no screen shows a view it applies to
+  const ar = alignRow(eff);
+  for (const r of document.querySelectorAll('input[name="lyrics-align"]')) r.disabled = !live || ar.disabled;
+  $("lyrics-align").classList.toggle("disabled", ar.disabled);
+  $("lyrics-align-note").textContent = ar.note;
 
   // General
   setChecked($("reduced-motion"), eff.reduced_motion, !live);
@@ -347,6 +354,7 @@ $("bubbles-background").addEventListener("change", (e) => {
   if (e.target.name === "bubbles-background") send({ bubbles_background: e.target.value });
 });
 for (const [name, key] of [["clock-font", "bubbles_clock_font"], ["song-font", "bubbles_song_font"],
+  ["lyrics-font", "lyrics_font"], ["lyrics-align", "lyrics_align"],
   ...BACKGROUND_VIEWS.map((v) => [`${v}-background`, `${v}_background`])]) {
   $(name).addEventListener("change", (e) => {
     if (e.target.name === name) send({ [key]: e.target.value });
