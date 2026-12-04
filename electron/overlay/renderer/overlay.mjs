@@ -249,6 +249,7 @@ const DRIFT_TAU = Math.PI * 2;
 const DRIFT_MARGIN = 6;
 const DRIFT_RADIUS = 14;
 const DRIFT_PAD = 24;
+const ALPHA_STR = Array.from({ length: 1001 }, (_, i) => `${(i / 1000).toFixed(3)})`);
 const driftTables = [null, null];
 const driftNodes = {
   t: driftEl.querySelector(".de.t"), b: driftEl.querySelector(".de.b"),
@@ -260,21 +261,27 @@ const driftScratch = {
   v2: makeScratch(), v3: makeScratch(),
 };
 let driftGeom = [];
+let driftHw = new Float32Array(0);
+let driftStopIdx = new Int32Array(0);
+let driftStopAng = new Float64Array(0);
+let driftCoreStr = [];
+let driftGlowStr = [];
 let driftStrips = [];
 let driftDpr = 1;
 
 function buildDriftLut(palette, tone) {
   const pal = palette.map(tone);
-  const lut = new Uint8Array(256 * 3);
+  const rgb = new Uint8Array(256 * 3);
+  const prefix = new Array(256);
   for (let i = 0; i < 256; i++) {
     const seg = (i / 256) * 3;
     const j = Math.min(2, Math.floor(seg));
     const v = parseInt(mixOklab(pal[j], pal[(j + 1) % 3], seg - j).slice(1), 16);
-    lut[i * 3] = v >> 16;
-    lut[i * 3 + 1] = (v >> 8) & 255;
-    lut[i * 3 + 2] = v & 255;
+    const r = v >> 16, g = (v >> 8) & 255, b = v & 255;
+    rgb[i * 3] = r; rgb[i * 3 + 1] = g; rgb[i * 3 + 2] = b;
+    prefix[i] = `rgba(${r},${g},${b},`;
   }
-  return lut;
+  return { rgb, prefix };
 }
 
 function measureDrift(vw, vh) {
@@ -285,7 +292,7 @@ function measureDrift(vw, vh) {
   const r = Math.min(DRIFT_RADIUS, w * 0.45, h * 0.45);
   const l = DRIFT_MARGIN, t = DRIFT_MARGIN, cx = vw * 0.5, cy = vh * 0.5, raw = [];
   const line = (x0, y0, x1, y1, nx, ny) => {
-    const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 36));
+    const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 24));
     for (let i = 0; i < n; i++) raw.push([x0 + (x1 - x0) * (i / n), y0 + (y1 - y0) * (i / n), nx, ny]);
   };
   const arc = (ax, ay, a0) => {
@@ -312,6 +319,23 @@ function measureDrift(vw, vh) {
     prevAng = ang;
     return [p[0], p[1], p[2], p[3], dists[i] / perim, ang];
   });
+  driftHw = new Float32Array(driftGeom.length);
+
+  // Place gradient stops about every 24 px along straight edges and finely round corners.
+  const stopIdxList = [];
+  let lastDist = -Infinity, lastAng = -Infinity;
+  for (let i = 0; i < driftGeom.length; i++) {
+    const ang = driftGeom[i][5];
+    if (i === 0 || dists[i] - lastDist >= 24 || ang - lastAng >= 0.004) {
+      stopIdxList.push(i);
+      lastDist = dists[i];
+      lastAng = ang;
+    }
+  }
+  driftStopIdx = Int32Array.from(stopIdxList);
+  driftStopAng = Float64Array.from(stopIdxList, (idx) => driftGeom[idx][5]);
+  driftCoreStr = new Array(stopIdxList.length);
+  driftGlowStr = new Array(stopIdxList.length);
 
   const D = Math.min(32, Math.floor(Math.min(vw, vh) / 16) * 8);
   if (D < 16) { driftGeom = []; return; }
@@ -320,11 +344,41 @@ function measureDrift(vw, vh) {
   const oxR = Math.max(0, Math.floor((vw - D - DRIFT_PAD) / 8) * 8);
   const oyV = Math.max(0, D - DRIFT_PAD);
   const bhV = Math.max(0, Math.min(vh - oyV, vh - 2 * D + 2 * DRIFT_PAD));
+  const cut = D + DRIFT_PAD + 24;
+  const N = driftGeom.length;
+  const sliceArc = (pred) => {
+    let firstOutside = -1;
+    for (let i = 0; i < N; i++) {
+      if (!pred(driftGeom[i])) { firstOutside = i; break; }
+    }
+    if (firstOutside < 0) return Int32Array.from({ length: N }, (_, k) => k);
+    let start = -1, count = 0;
+    for (let k = 0; k < N; k++) {
+      const idx = (firstOutside + k) % N;
+      if (pred(driftGeom[idx])) {
+        if (start < 0) start = idx;
+        count++;
+      } else if (start >= 0) break;
+    }
+    const out = new Int32Array(count);
+    for (let k = 0; k < count; k++) out[k] = (start + k) % N;
+    return out;
+  };
+  const stopSlice = (pts) => {
+    const a0 = driftGeom[pts[0]][5], a1 = driftGeom[pts[pts.length - 1]][5];
+    const wraps = a0 > a1;
+    const out = [];
+    for (let s = 0; s < driftStopAng.length; s++) {
+      const a = driftStopAng[s];
+      if (wraps ? (a >= a0 || a <= a1) : (a >= a0 && a <= a1)) out.push(s);
+    }
+    return { idx: Int32Array.from(out), wraps };
+  };
   const specs = [
-    { key: "t", x: 0, y: 0, w: vw, h: D, ox: 0, oy: 0, s2: driftScratch.h2, s3: driftScratch.h3 },
-    { key: "b", x: 0, y: vh - D, w: vw, h: D, ox: 0, oy: oyB, s2: driftScratch.h2, s3: driftScratch.h3 },
-    { key: "l", x: 0, y: D, w: D, h: vh - 2 * D, ox: 0, oy: oyV, s2: driftScratch.v2, s3: driftScratch.v3 },
-    { key: "r", x: vw - D, y: D, w: D, h: vh - 2 * D, ox: oxR, oy: oyV, s2: driftScratch.v2, s3: driftScratch.v3 },
+    { key: "t", x: 0, y: 0, w: vw, h: D, ox: 0, oy: 0, s2: driftScratch.h2, s3: driftScratch.h3, pred: (g) => g[1] <= cut },
+    { key: "b", x: 0, y: vh - D, w: vw, h: D, ox: 0, oy: oyB, s2: driftScratch.h2, s3: driftScratch.h3, pred: (g) => g[1] >= vh - cut },
+    { key: "l", x: 0, y: D, w: D, h: vh - 2 * D, ox: 0, oy: oyV, s2: driftScratch.v2, s3: driftScratch.v3, pred: (g) => g[0] <= cut },
+    { key: "r", x: vw - D, y: D, w: D, h: vh - 2 * D, ox: oxR, oy: oyV, s2: driftScratch.v2, s3: driftScratch.v3, pred: (g) => g[0] >= vw - cut },
   ];
   const sizeMip = (b2, b3, bw, bh) => {
     const w3 = Math.max(1, Math.ceil((bw + 16) / 8)), h3 = Math.max(1, Math.ceil((bh + 16) / 8));
@@ -342,28 +396,35 @@ function measureDrift(vw, vh) {
     node.style.width = `${sp.w}px`; node.style.height = `${sp.h}px`;
     node.width = Math.max(1, Math.round(sp.w * driftDpr));
     node.height = Math.max(1, Math.round(sp.h * driftDpr));
-    return { ...sp, ctx: node.getContext("2d") };
+    const pts = sliceArc(sp.pred);
+    const stops = stopSlice(pts);
+    return { ...sp, pts, stops, ctx: node.getContext("2d") };
   });
 }
 
-function buildRibbonPath(hwArr, scale) {
-  const path = new Path2D();
-  for (let pass = 1; pass >= -1; pass -= 2) {
-    for (let idx = 0; idx < driftGeom.length; idx++) {
-      const i = pass > 0 ? idx : driftGeom.length - 1 - idx;
-      const g = driftGeom[i], hw = hwArr[i] * scale * pass;
-      const x = g[0] + g[2] * hw, y = g[1] + g[3] * hw;
-      idx === 0 ? path.moveTo(x, y) : path.lineTo(x, y);
-    }
-    path.closePath();
+function traceStripRibbon(targetCtx, pts, scale) {
+  const n = pts.length;
+  targetCtx.beginPath();
+  for (let k = 0; k < n; k++) {
+    const i = pts[k], g = driftGeom[i], hw = driftHw[i] * scale;
+    const x = g[0] + g[2] * hw, y = g[1] + g[3] * hw;
+    k === 0 ? targetCtx.moveTo(x, y) : targetCtx.lineTo(x, y);
   }
-  return path;
+  for (let k = n - 1; k >= 0; k--) {
+    const i = pts[k], g = driftGeom[i], hw = driftHw[i] * scale;
+    targetCtx.lineTo(g[0] - g[2] * hw, g[1] - g[3] * hw);
+  }
+  targetCtx.closePath();
 }
 
-function makeDriftGrad(targetCtx, cx, cy, stops) {
+function makeStripGrad(targetCtx, cx, cy, stopMeta, strs) {
   const grad = targetCtx.createConicGradient(0, cx, cy);
-  for (let i = 0; i < stops.length; i++) grad.addColorStop(stops[i][0], stops[i][1]);
-  grad.addColorStop(1, stops[0][1]);
+  const { idx, wraps } = stopMeta;
+  for (let k = 0; k < idx.length; k++) {
+    const s = idx[k];
+    grad.addColorStop(driftStopAng[s], strs[s]);
+  }
+  if (wraps) grad.addColorStop(1, strs[0]);
   return grad;
 }
 
@@ -376,52 +437,40 @@ function renderDrift(out) {
   if (!active0 && !active1) return;
 
   const bwScale = (shownBorder ?? queryBorder) / 6;
-  const hwArr = new Float32Array(driftGeom.length);
-  const coreStops = [], glowStops = [];
   const tSec = out.driftTimeMs * 0.001;
   const colorShift = out.driftPos * 0.65 - tSec * 0.02;
-  let lastAng = -1;
-
-  const pickRgb = (lut0, lut1, idx) => {
-    const j = idx * 3;
-    if (active0 && active1) {
-      return [
-        Math.round(lut0[j] * w0 + lut1[j] * w1),
-        Math.round(lut0[j + 1] * w0 + lut1[j + 1] * w1),
-        Math.round(lut0[j + 2] * w0 + lut1[j + 2] * w1),
-      ];
-    }
-    const lut = active0 ? lut0 : lut1;
-    return [lut[j], lut[j + 1], lut[j + 2]];
-  };
 
   for (let i = 0; i < driftGeom.length; i++) {
-    const g = driftGeom[i], u = g[4];
-    const s = driftSample(u, out.driftPos, out.driftTimeMs, out.driftPhases);
-    hwArr[i] = s.halfWidth * bwScale;
-    if (i === 0 || g[5] - lastAng >= 0.015) {
-      const f = (((u - colorShift) % 1) + 1) % 1;
-      const idx = Math.min(255, Math.floor(f * 256));
-      const a = Math.round(s.alpha * 1000) / 1000;
-      const [cr, cg, cb] = pickRgb(t0 && t0.core, t1 && t1.core, idx);
-      const [gr, gg, gb] = pickRgb(t0 && t0.glow, t1 && t1.glow, idx);
-      coreStops.push([g[5], `rgba(${cr},${cg},${cb},${a})`]);
-      glowStops.push([g[5], `rgba(${gr},${gg},${gb},${a})`]);
-      lastAng = g[5];
+    driftHw[i] = driftSample(driftGeom[i][4], out.driftPos, out.driftTimeMs, out.driftPhases).halfWidth * bwScale;
+  }
+
+  for (let s = 0; s < driftStopIdx.length; s++) {
+    const g = driftGeom[driftStopIdx[s]], u = g[4];
+    const alpha = driftSample(u, out.driftPos, out.driftTimeMs, out.driftPhases).alpha;
+    const f = (((u - colorShift) % 1) + 1) % 1;
+    const idx = Math.min(255, Math.floor(f * 256));
+    const aIdx = Math.min(1000, Math.max(0, Math.round(alpha * 1000)));
+    const aStr = ALPHA_STR[aIdx];
+    if (active0 && active1) {
+      const j = idx * 3, c0 = t0.core.rgb, c1 = t1.core.rgb, g0 = t0.glow.rgb, g1 = t1.glow.rgb;
+      driftCoreStr[s] = `rgba(${Math.round(c0[j] * w0 + c1[j] * w1)},${Math.round(c0[j + 1] * w0 + c1[j + 1] * w1)},${Math.round(c0[j + 2] * w0 + c1[j + 2] * w1)},${aStr}`;
+      driftGlowStr[s] = `rgba(${Math.round(g0[j] * w0 + g1[j] * w1)},${Math.round(g0[j + 1] * w0 + g1[j + 1] * w1)},${Math.round(g0[j + 2] * w0 + g1[j + 2] * w1)},${aStr}`;
+    } else {
+      const tbl = active0 ? t0 : t1;
+      driftCoreStr[s] = tbl.core.prefix[idx] + aStr;
+      driftGlowStr[s] = tbl.glow.prefix[idx] + aStr;
     }
   }
 
   const cx = geo.w * 0.5, cy = geo.h * 0.5;
-  const pGlow = buildRibbonPath(hwArr, 2.2);
-  const pCore = buildRibbonPath(hwArr, 1.0);
-
   for (const sp of driftStrips) {
     const c2 = sp.s2.ctx, c3 = sp.s3.ctx;
     c2.setTransform(1, 0, 0, 1, 0, 0);
     c2.clearRect(0, 0, sp.s2.c.width, sp.s2.c.height);
     c2.setTransform(0.25, 0, 0, 0.25, -sp.ox * 0.25, -sp.oy * 0.25);
-    c2.fillStyle = makeDriftGrad(c2, cx, cy, glowStops);
-    c2.fill(pGlow, "evenodd");
+    c2.fillStyle = makeStripGrad(c2, cx, cy, sp.stops, driftGlowStr);
+    traceStripRibbon(c2, sp.pts, 2.2);
+    c2.fill();
 
     c3.globalCompositeOperation = "copy";
     c3.drawImage(sp.s2.c, 0, 0, sp.s3.c.width, sp.s3.c.height);
@@ -437,8 +486,9 @@ function renderDrift(out) {
     sc.clearRect(sp.x, sp.y, sp.w, sp.h);
     sc.drawImage(sp.s2.c, (sp.x - sp.ox) * 0.25, (sp.y - sp.oy) * 0.25, sp.w * 0.25, sp.h * 0.25, sp.x, sp.y, sp.w, sp.h);
     sc.globalCompositeOperation = "screen";
-    sc.fillStyle = makeDriftGrad(sc, cx, cy, coreStops);
-    sc.fill(pCore, "evenodd");
+    sc.fillStyle = makeStripGrad(sc, cx, cy, sp.stops, driftCoreStr);
+    traceStripRibbon(sc, sp.pts, 1.0);
+    sc.fill();
     sc.globalCompositeOperation = "source-over";
   }
 }
