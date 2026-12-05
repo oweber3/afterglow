@@ -74,7 +74,7 @@ test("every settings key in the README is handled", () => {
     "lyrics_text_scale", "lyrics_text_scale_views", "motion_artwork", "motion_backgrounds", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
     "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lens_background", "glass_background",
-    "controlbar_hide", "controlbar_position", "controlbar_size",
+    "controlbar_hide", "controlbar_position", "controlbar_size", "render_quality",
     "lights_enabled", "lights_source", "lights_color", "lights_brightness", "lights_speed", "lights_dim_on_pause", "lights_targets",
     ...Object.keys(VIEW_OPTION_SPECS),
   ].sort());
@@ -678,4 +678,26 @@ test("lyric size Reset: the view's own size goes (null), confirmed when the back
   assert.deepEqual(p.reconcile(after, 20), { confirmed: ["lyrics_text_scale_views.neon"], failed: [] });
   const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
   assert.match(js, /\[TEXT_SCALE_VIEWS_KEY\]: \{ \[group\.folder\]: null \}/, "Reset sends null, not 100%");
+});
+
+test("render quality: the values, the default, the rules, and the General page's choice", async () => {
+  const { RENDER_QUALITIES } = await import("../settings/renderer/model.mjs");
+  const shared = await import("../../web/shared/quality.js");
+  assert.deepEqual(RENDER_QUALITIES, ["auto", "full", "balanced"]);
+  assert.deepEqual(RENDER_QUALITIES, shared.RENDER_QUALITIES, "same values as the views' helper");
+  assert.equal(DEFAULTS.render_quality, "auto");
+  for (const v of RENDER_QUALITIES) assert.deepEqual(sanitizePatch({ render_quality: v }).settings, { render_quality: v });
+  for (const bad of ["Auto", "low", "", null, 1, true, ["full"]]) assert.deepEqual(sanitizePatch({ render_quality: bad }).rejected, ["render_quality"]);
+  assert.deepEqual(flattenState({ render_quality: "balanced" }, null), { render_quality: "balanced" });
+
+  const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  const start = html.indexOf('data-page="general" aria-labelledby');
+  const general = html.slice(start, html.indexOf("</section>", start));
+  assert.ok(general.includes('id="render-quality"'));
+  assert.ok(general.includes(">Quality<"), "shown as Quality");
+  const radios = [...general.matchAll(/name="render-quality" value="([a-z]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(radios, RENDER_QUALITIES, "one choice per allowed value, in order");
+  assert.ok(js.includes("send({ render_quality: e.target.value })"), "a click sends the setting");
+  assert.ok(js.includes("r.value === eff.render_quality"), "the page shows the effective value");
 });

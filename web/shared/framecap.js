@@ -22,6 +22,14 @@
 //   gate.setFps(quietCap(playing));   // every frame, cheap when unchanged
 // An explicit ?fps= in the URL (?fps=0 / ?fps=max included) is what was asked for: it holds while
 // paused too, and quietCap leaves it alone.
+//
+// Render quality (quality.js): with quality "balanced", ambient/background motion runs at
+// BALANCED_FPS (30); "full" changes nothing. For a loop that only draws ambient motion:
+//   gate.setFps(ambientCap(renderQuality(settings)));
+// or together with the paused cap:  gate.setFps(ambientCap(level, quietCap(playing)));
+// An explicit ?fps= wins here too.
+
+import { BALANCED_FPS } from "./quality.js";
 
 export const DEFAULT_FPS = 60;
 // Paused, with nothing but slow ambient motion (stars twinkling, a drifting camera): half the work,
@@ -92,6 +100,13 @@ export function createGate(fps = DEFAULT_FPS) {
 // the page's cap while playing, or always when the URL set it explicitly.
 export function quietCap(playing, cap = frameCap(), explicit = frameCapExplicit()) {
   return playing || explicit ? cap : Math.min(cap, QUIET_FPS);
+}
+
+// The cap for ambient/background motion at a render quality level ("full" or "balanced", from
+// renderQuality()): at most BALANCED_FPS when balanced (never above the given cap), the cap
+// unchanged when full or anything else, and always the cap when the URL set it explicitly.
+export function ambientCap(level, cap = frameCap(), explicit = frameCapExplicit()) {
+  return level === "balanced" && !explicit ? Math.min(cap, BALANCED_FPS) : cap;
 }
 
 let cap = null;

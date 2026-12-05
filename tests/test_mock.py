@@ -442,6 +442,10 @@ def test_volume_control_is_echoed_and_the_bar_options_are_carried():
     assert (msg["controlbar_hide"], msg["controlbar_position"], msg["controlbar_size"]) == ("normal", "bottom", "normal")
     assert st.set_settings({"controlbar_hide": "never", "controlbar_position": "side"}) == ["controlbar_position"]
     assert st.settings_msg()["controlbar_hide"] == "never"
+    assert st.settings_msg()["render_quality"] == "auto"
+    assert st.set_settings({"render_quality": "full", "controlbar_size": "x"}) == ["controlbar_size"]
+    assert st.settings_msg()["render_quality"] == "full"
+    assert st.set_settings({"render_quality": "low"}) == ["render_quality"]
     assert feed.State(track=None).playback_msg()["controls"]["volume"] is False
 
 

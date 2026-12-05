@@ -596,6 +596,10 @@ function renderGlow(eff, live) {
 
 function renderGeneral(eff, live) {
   setChecked($("reduced-motion"), eff.reduced_motion, !live);
+  for (const r of document.querySelectorAll('input[name="render-quality"]')) {
+    r.checked = r.value === eff.render_quality;
+    r.disabled = !live;
+  }
   const li = server.loginItem || { supported: false, openAtLogin: false, note: "" };
   setChecked($("startup"), li.openAtLogin, !li.supported);
   $("startup").closest(".setting").classList.toggle("disabled", !li.supported);
@@ -1300,6 +1304,9 @@ $("glow-preset").addEventListener("change", (e) => {
   if (e.target.name === "glow-preset" && p) send({ ...p });
 });
 $("reduced-motion").addEventListener("change", (e) => send({ reduced_motion: e.target.checked }));
+$("render-quality").addEventListener("change", (e) => {
+  if (e.target.name === "render-quality") send({ render_quality: e.target.value });
+});
 $("startup").addEventListener("change", async (e) => {
   const want = e.target.checked;
   showSaved("saving");

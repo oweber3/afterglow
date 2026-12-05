@@ -506,6 +506,36 @@ def test_controlbar_options_defaults_validation_and_hand_edits(tmp_path):
     assert (cfg.settings["controlbar_hide"], cfg.settings["controlbar_size"]) == ("never", "normal")
 
 
+
+def test_render_quality_default_validation_hand_edits_and_save(tmp_path):
+    from afterglow.config import RENDER_QUALITIES, SETTINGS_KEYS, SETTABLE_KEYS, validate_setting as v
+
+    assert RENDER_QUALITIES == ("auto", "full", "balanced")
+    assert "render_quality" in SETTINGS_KEYS and "render_quality" in SETTABLE_KEYS
+    # sent after the player bar options and the per-view lyric sizes, before the views' own look options
+    assert SETTINGS_KEYS.index("render_quality") == SETTINGS_KEYS.index("lyrics_text_scale_views") + 1
+    assert SETTINGS_KEYS.index("lyrics_text_scale_views") == SETTINGS_KEYS.index("controlbar_size") + 1
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert cfg.settings["render_quality"] == "auto"
+    assert json.loads(path.read_text())["render_quality"] == "auto"  # a new file carries the default
+    for value in RENDER_QUALITIES:
+        assert v("render_quality", value) == (True, value)
+    for bad in ("Auto", "low", "", None, 1, True, ["full"]):
+        assert v("render_quality", bad)[0] is False
+    assert cfg.apply_settings({"render_quality": "balanced"}) == []
+    assert json.loads(path.read_text())["render_quality"] == "balanced"
+    assert Config(path).settings["render_quality"] == "balanced"  # survives a restart
+    assert cfg.apply_settings({"render_quality": "ultra", "controlbar_size": "compact"}) == ["render_quality"]
+    assert cfg.settings["render_quality"] == "balanced" and cfg.settings["controlbar_size"] == "compact"
+    for bad in ("FULL", 2, None):  # a hand edit that isn't a value: the default
+        path.write_text(json.dumps({"render_quality": bad}))
+        assert cfg.reload()["render_quality"] == "auto"
+    path.write_text(json.dumps({"render_quality": "full"}))
+    assert cfg.reload()["render_quality"] == "full"
+    path.write_text(json.dumps({"port": 8765}))  # a file from before the setting
+    assert Config(path).settings["render_quality"] == "auto"
+
 def test_old_config_gets_live_album_art_once(tmp_path):
     path = tmp_path / "config.json"
     # a file from before motion_backgrounds: its saved false was only the old default

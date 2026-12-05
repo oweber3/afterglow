@@ -369,6 +369,14 @@
           <span class="text">Reduced motion<small>Calmer animation in every view</small></span>
           <span class="control end"><input type="checkbox" role="switch" class="switch" id="reduced-motion"></span>
         </label>
+        <fieldset class="setting" id="render-quality">
+          <legend class="text">Quality<small>Balanced is smoother on laptops. Auto picks it on a Mac's Retina screen</small></legend>
+          <div class="control chips">
+            <label><input type="radio" name="render-quality" value="auto"><span>Auto</span></label>
+            <label><input type="radio" name="render-quality" value="full"><span>Full</span></label>
+            <label><input type="radio" name="render-quality" value="balanced"><span>Balanced</span></label>
+          </div>
+        </fieldset>
       </div>
 
       <h3 class="group-title" id="h-app">Starting and closing</h3>

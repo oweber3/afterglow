@@ -87,16 +87,21 @@ LYRIC_STYLE_DEFAULTS = {"lyrics_font": "view", "lyrics_align": "view", "lyrics_e
 CONTROLBAR_CHOICES = {"controlbar_hide": ("fast", "normal", "slow", "never"),
                       "controlbar_position": ("bottom", "top"), "controlbar_size": ("normal", "compact")}
 CONTROLBAR_DEFAULTS = {"controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal"}
+# (And the render quality: auto, full or balanced; the views resolve auto themselves.)
+RENDER_QUALITIES = ("auto", "full", "balanced")
+RENDER_DEFAULTS = {"render_quality": "auto"}
 BUBBLES_DEFAULTS = {"bubbles_header": "song", "bubbles_background": "black",
                     "bubbles_clock_font": "rounded", "bubbles_song_font": "system",
-                    **VIEW_BACKGROUND_DEFAULTS, **LYRIC_STYLE_DEFAULTS, **CONTROLBAR_DEFAULTS}
+                    **VIEW_BACKGROUND_DEFAULTS, **LYRIC_STYLE_DEFAULTS, **CONTROLBAR_DEFAULTS,
+                    **RENDER_DEFAULTS}
 BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
                    "bubbles_background": BACKGROUNDS,
                    "bubbles_clock_font": FONT_STYLES, "bubbles_song_font": FONT_STYLES,
                    **{key: BACKGROUNDS for key in VIEW_BACKGROUND_DEFAULTS},
                    "album_background": ALBUM_BACKGROUNDS,
                    "lyrics_font": LYRICS_FONTS, "lyrics_align": LYRICS_ALIGNS,
-                   "lyrics_extra": LYRICS_EXTRAS, **CONTROLBAR_CHOICES}
+                   "lyrics_extra": LYRICS_EXTRAS, **CONTROLBAR_CHOICES,
+                   "render_quality": RENDER_QUALITIES}
 # Look options (settings window); the views use them, the mock just carries them.
 # Each view's own look options (album_layout, lens_tilt, ...) too: the same list and rules as the
 # backend (web/shared/data/viewoptions.json, read by afterglow/viewoptions.py).

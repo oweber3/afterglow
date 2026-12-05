@@ -117,6 +117,10 @@ DEFAULTS: dict[str, Any] = {
     "controlbar_hide": "normal",
     "controlbar_position": "bottom",
     "controlbar_size": "normal",
+    # How much the views draw (web/shared/quality.js): "full" as designed, "balanced" (soft
+    # effect layers at half resolution, ambient motion at 30 fps), or "auto" (balanced on a
+    # high-density Mac screen, full elsewhere; each view decides).
+    "render_quality": "auto",
     # Each lyric view's own look options (album_layout, lens_tilt, ...): listed once, with their
     # values and defaults, in web/shared/data/viewoptions.json (afterglow/viewoptions.py).
     **VIEW_OPTION_DEFAULTS,
@@ -145,7 +149,7 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
                  "lyrics_font", "lyrics_align", "lens_background") + (
                  "bubbles_map_moments", "glass_background", "lyrics_extra") + (
                  "controlbar_hide", "controlbar_position", "controlbar_size") + (
-                 "lyrics_text_scale_views",) + tuple(VIEW_OPTIONS)
+                 "lyrics_text_scale_views", "render_quality",) + tuple(VIEW_OPTIONS)
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + tuple(LIGHTS_DEFAULTS) + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
@@ -162,6 +166,7 @@ ALBUM_BACKGROUNDS = ("black", "art", "color")
 VIEW_BACKGROUND_KEYS = ("kinetic_background", "constellation_background", "ribbon_background",
                         "neon_background", "cascade_background", "album_background",
                         "lens_background", "glass_background")
+RENDER_QUALITIES = ("auto", "full", "balanced")
 # Keys with a fixed set of values.
 CHOICES: dict[str, tuple[str, ...]] = {
     "glow_style": GLOW_STYLES,
@@ -177,6 +182,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "controlbar_hide": ("fast", "normal", "slow", "never"),
     "controlbar_position": ("bottom", "top"),
     "controlbar_size": ("normal", "compact"),
+    "render_quality": RENDER_QUALITIES,
     "lights_source": ("album", "accent", "fixed"),
     "lights_speed": ("slow", "medium", "fast"),
 }
@@ -356,7 +362,8 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
         out[key] = _lenient_glow(key, out[key])
     for key in ("bubbles_header", "bubbles_background", "bubbles_clock_font", "bubbles_song_font",
                 *VIEW_BACKGROUND_KEYS, "lyrics_font", "lyrics_align", "lyrics_extra",
-                "controlbar_hide", "controlbar_position", "controlbar_size"):  # anything else: the default
+                "controlbar_hide", "controlbar_position", "controlbar_size",
+                "render_quality"):  # anything else: the default
         if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
             out[key] = DEFAULTS[key]
     for key in ("bubbles_place_card", "bubbles_map_moments"):

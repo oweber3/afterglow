@@ -178,6 +178,7 @@ export const DEFAULTS = Object.freeze({
   controlbar_hide: "normal", // the hover player bar: how long it stays
   controlbar_position: "bottom",
   controlbar_size: "normal",
+  render_quality: "auto", // how much the views draw (web/shared/quality.js)
   ...LIGHTS_DEFAULTS,
   // each lyric view's own look options (album_layout, lens_tilt, ...): viewoptions.mjs
   ...Object.fromEntries(Object.entries(VIEW_OPTION_SPECS).map(([key, spec]) => [key, spec.default])),
@@ -244,6 +245,8 @@ export const LYRICS_ALIGNS = ["view", "left", "center"];
 export const CONTROLBAR_HIDES = ["fast", "normal", "slow", "never"];
 export const CONTROLBAR_POSITIONS = ["bottom", "top"];
 export const CONTROLBAR_SIZES = ["normal", "compact"];
+// Render quality (web/shared/quality.js): auto picks balanced on a Retina Mac, full elsewhere.
+export const RENDER_QUALITIES = ["auto", "full", "balanced"];
 // The lyric views that ignore lyrics_align (their layout is their design).
 export const ALIGN_FIXED_VIEWS = ["kinetic", "bubbles", "constellation", "lens", "glass", "album_art"];
 
@@ -428,6 +431,7 @@ const RULES = {
   controlbar_hide: (v) => (CONTROLBAR_HIDES.includes(v) ? { ok: true, value: v } : BAD),
   controlbar_position: (v) => (CONTROLBAR_POSITIONS.includes(v) ? { ok: true, value: v } : BAD),
   controlbar_size: (v) => (CONTROLBAR_SIZES.includes(v) ? { ok: true, value: v } : BAD),
+  render_quality: (v) => (RENDER_QUALITIES.includes(v) ? { ok: true, value: v } : BAD),
   lyrics_text_scale: (v) => (isScale(v) ? { ok: true, value: v } : BAD),
   // a patch: { [folder]: size } sets a view's size, { [folder]: null } removes it (same as the backend)
   lyrics_text_scale_views: (v) => (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length

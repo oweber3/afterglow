@@ -168,3 +168,22 @@ test("hasFpsOverride: only a value parseFps accepts counts", () => {
   for (const q of ["", "?", "?fps=", "?fps=abc", "?fps=-5", "?fps=0.0", "?x=0"]) assert.equal(hasFpsOverride(q), false, q);
   assert.equal(frameCapExplicit(), false); // no location in node
 });
+test("ambientCap: balanced caps ambient motion at BALANCED_FPS, full changes nothing", async () => {
+  const { ambientCap } = await import("../web/shared/framecap.js");
+  const { BALANCED_FPS } = await import("../web/shared/quality.js");
+  assert.equal(BALANCED_FPS, 30);
+  assert.equal(ambientCap("balanced", 60, false), 30);
+  assert.equal(ambientCap("balanced", Infinity, false), 30);
+  assert.equal(ambientCap("balanced", 24, false), 24); // never raises a lower cap
+  assert.equal(ambientCap("full", 60, false), 60);
+  assert.equal(ambientCap("full", Infinity, false), Infinity);
+  assert.equal(ambientCap(undefined, 60, false), 60);
+  assert.equal(ambientCap("auto", 60, false), 60); // only a resolved level counts
+  // An explicit ?fps= wins, as with quietCap.
+  assert.equal(ambientCap("balanced", parseFps("?fps=120"), hasFpsOverride("?fps=120")), 120);
+  assert.equal(ambientCap("balanced", parseFps("?fps=max"), hasFpsOverride("?fps=max")), Infinity);
+  // Combined with the paused cap.
+  assert.equal(ambientCap("balanced", quietCap(true, 60, false), false), 30);
+  assert.equal(ambientCap("full", quietCap(false, 60, false), false), QUIET_FPS);
+  assert.equal(ambientCap("balanced"), 30); // defaults: node has no location, cap 60
+});

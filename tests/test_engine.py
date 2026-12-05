@@ -355,7 +355,7 @@ ADDED_DEFAULTS = {"motion_artwork": True, "motion_backgrounds": True, "bubbles_h
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
-                                 "lyrics_text_scale_views": {}, **VIEW_OPTION_DEFAULTS}
+                                 "lyrics_text_scale_views": {}, "render_quality": "auto", **VIEW_OPTION_DEFAULTS}
 
 
 def test_glow_settings_hot_reload(tmp_path):
@@ -372,6 +372,22 @@ def test_glow_settings_hot_reload(tmp_path):
 
     run(go())
 
+
+def test_render_quality_round_trips_through_set_settings(tmp_path):
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
+        assert engine.snapshot()[3]["render_quality"] == "auto"
+        sent.clear()
+        await engine.set_settings({"render_quality": "balanced"})
+        s = [m for m in sent if m["type"] == "settings"][-1]
+        assert s["render_quality"] == "balanced"
+        assert json.loads(engine.config.path.read_text())["render_quality"] == "balanced"
+        assert engine.snapshot()[3]["render_quality"] == "balanced"
+        sent.clear()
+        await engine.set_settings({"render_quality": "medium"})  # rejected, nothing changes
+        assert [m for m in sent if m["type"] == "settings"][-1]["render_quality"] == "balanced"
+
+    run(go())
 
 def test_set_settings_applies_valid_keys_and_broadcasts(tmp_path):
     async def go():
@@ -966,7 +982,7 @@ def test_settings_message_is_pinned(tmp_path):
             "constellation_background", "ribbon_background", "neon_background", "cascade_background",
             "album_background", "lyrics_font", "lyrics_align", "lens_background", "bubbles_map_moments", "glass_background",
             "lyrics_extra",
-            "controlbar_hide", "controlbar_position", "controlbar_size", "lyrics_text_scale_views", *VIEW_OPTION_DEFAULTS]
+            "controlbar_hide", "controlbar_position", "controlbar_size", "lyrics_text_scale_views", "render_quality", *VIEW_OPTION_DEFAULTS]
         assert msg == {
             "v": 1, "type": "settings", "lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False,
             "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
@@ -980,7 +996,7 @@ def test_settings_message_is_pinned(tmp_path):
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
-                                 "lyrics_text_scale_views": {}, **VIEW_OPTION_DEFAULTS}
+                                 "lyrics_text_scale_views": {}, "render_quality": "auto", **VIEW_OPTION_DEFAULTS}
 
     run(go())
 

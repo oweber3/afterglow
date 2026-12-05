@@ -221,6 +221,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  controlbar_hide: str = "normal", controlbar_position: str = "bottom",
                  controlbar_size: str = "normal",
                  lyrics_text_scale_views: dict[str, float] | None = None,
+                 render_quality: str = "auto",
                  song_offsets_ms: dict[str, int] | None = None,
                  **view_options: Any) -> dict[str, Any]:
     """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
@@ -265,6 +266,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         controlbar_position=controlbar_position,
         controlbar_size=controlbar_size,
         lyrics_text_scale_views={k: float(v) for k, v in (lyrics_text_scale_views or {}).items()},
+        render_quality=render_quality,
         **{key: view_options.get(key, default) for key, default in VIEW_OPTION_DEFAULTS.items()},
     )
 
