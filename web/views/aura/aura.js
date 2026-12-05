@@ -4,7 +4,7 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { wordTimings, hasLyricText } from "../../shared/timing.js";
-import { frameGate, createGate, quietCap, frameCap } from "../../shared/framecap.js";
+import { frameGate, createGate, quietCap, frameCap, followQuality } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -17,6 +17,7 @@ import { createCard, songFraction, posterNote, trackGrainHole } from "./card.js"
 autoHideCursor();
 
 const ag = createClient();
+followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("aura"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Aura", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#card"] }) });

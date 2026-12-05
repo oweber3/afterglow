@@ -10,7 +10,7 @@
 
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { autoHideCursor } from "../../shared/cursor.js";
-import { startLoop } from "../../shared/framecap.js";
+import { startLoop, followQuality } from "../../shared/framecap.js";
 import { iconFor, loadIconData } from "../../shared/icons.js";
 import { accentFor, lyricsFont, textScale } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
@@ -36,6 +36,7 @@ const currentText = $("current-text");
 const song = $("song");
 const root = document.documentElement;
 const ag = createClient();
+followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("lens"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Lens", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#song"] }) });

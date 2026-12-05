@@ -3,7 +3,7 @@ import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the 
 import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { loadIconData, iconFor } from "../../shared/icons.js";
 import { spring } from "./spring.js";
-import { frameGate } from "../../shared/framecap.js";
+import { frameGate, followQuality } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -16,6 +16,7 @@ import { createCardClock } from "../../shared/cardclock.js";
 autoHideCursor();
 
 const ag = createClient();
+followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 const params = new URLSearchParams(location.search);
 // ---- this view's own options (options.js): song card, words, look ----
 let storage = null;

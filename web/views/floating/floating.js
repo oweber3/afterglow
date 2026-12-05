@@ -9,7 +9,7 @@ import { createClient } from "../../shared/demo.js";
 import { wordTimings } from "../../shared/timing.js";
 import { accentFor, lyricsFont } from "../../shared/prefs.js";
 import { lyricsFamily } from "../../shared/fonts.js";
-import { frameGate } from "../../shared/framecap.js";
+import { frameGate, followQuality } from "../../shared/framecap.js";
 import { frameAt, nextTextLine, stateFromSearch, cleanState } from "./model.js";
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +17,7 @@ const root = document.documentElement;
 const body = document.body;
 const bridge = window.afterglowFloating || null; // the desktop app's preload
 const ag = createClient(); // ?demo=1: the built-in demo song, no backend needed
+followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 
 // -- settings from the app ---------------------------------------------------------
 

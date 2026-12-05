@@ -28,8 +28,13 @@
 //   gate.setFps(ambientCap(renderQuality(settings)));
 // or together with the paused cap:  gate.setFps(ambientCap(level, quietCap(playing)));
 // An explicit ?fps= wins here too.
+//
+// The whole view follows the Quality setting too: with "balanced", frameCap() (and so every
+// frameGate() and startLoop()) is BALANCED_FPS instead of 60, lyric animation included: on a
+// Retina laptop GPU a steady 30 beats a 60 that drops frames. Each view calls followQuality(ag)
+// once; gates made by frameGate() then change rate when the setting changes.
 
-import { BALANCED_FPS } from "./quality.js";
+import { BALANCED_FPS, renderQuality } from "./quality.js";
 
 export const DEFAULT_FPS = 60;
 // Paused, with nothing but slow ambient motion (stars twinkling, a drifting camera): half the work,
@@ -109,10 +114,34 @@ export function ambientCap(level, cap = frameCap(), explicit = frameCapExplicit(
   return level === "balanced" && !explicit ? Math.min(cap, BALANCED_FPS) : cap;
 }
 
+// Pure: the page's cap at a render quality level: BALANCED_FPS at most when balanced, unless
+// the URL set the rate explicitly.
+export function capForQuality(urlCap, level, explicit) {
+  return level === "balanced" && !explicit ? Math.min(urlCap, BALANCED_FPS) : urlCap;
+}
+
 let cap = null;
+let quality = "full";
+const followers = new Set();   // gates made by frameGate(): they follow the quality level
 export function frameCap() {
   if (cap === null) cap = parseFps(globalThis.location?.search || "");
-  return cap;
+  return capForQuality(cap, quality, frameCapExplicit());
+}
+
+// Set the render quality level ("full" or "balanced"); every frameGate() gate takes the new cap.
+export function setRenderQuality(level) {
+  const next = level === "balanced" ? "balanced" : "full";
+  if (next === quality) return;
+  quality = next;
+  const c = frameCap();
+  for (const g of followers) g.setFps(c);
+}
+
+// Keep the frame cap in step with the Quality setting: now, and on every settings message.
+export function followQuality(ag) {
+  const apply = () => setRenderQuality(renderQuality(ag.settings));
+  apply();
+  ag.on("settings", apply);
 }
 
 let explicitCap = null;
@@ -121,7 +150,7 @@ export function frameCapExplicit() {
   return explicitCap;
 }
 
-export function frameGate() { return createGate(frameCap()); }
+export function frameGate() { const g = createGate(frameCap()); followers.add(g); return g; }
 
 // Convenience: owns the requestAnimationFrame loop. Returns stop().
 export function startLoop(fn) {

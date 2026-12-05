@@ -4,7 +4,7 @@ import { spring, breath, smoothStep, glowDue } from "./motion.js";
 import { splitTitle } from "./title.js";
 import { chooseArt, coverGeometry, cropPosition, normMode, ASPECT } from "./motionart.js";
 import { createCoverLive } from "./coverlive.js";
-import { frameGate } from "../../shared/framecap.js";
+import { frameGate, followQuality } from "../../shared/framecap.js";
 import {
   expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM,
 } from "./expand.js";
@@ -43,6 +43,7 @@ let opts = readOptions({}, qs);
 let optsKey = "";
 
 const ag = createClient();
+followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 const els = {
   artA: $("artA"), artB: $("artB"), artPh: $("artPh"),
   title: $("title"), artist: $("artist"), album: $("album"), info: $("info"),

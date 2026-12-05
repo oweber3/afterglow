@@ -1,7 +1,7 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { currentLine, wordTimings, hasLyricText } from "../../shared/timing.js";
-import { frameGate } from "../../shared/framecap.js";
+import { frameGate, followQuality } from "../../shared/framecap.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
 import { spring, clamp01 } from "./spring.js";
 import * as M from "./motion.js";
@@ -30,6 +30,7 @@ const caption = $("caption");
 const toast = $("toast");
 
 const ag = createClient();
+followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("bubbles"); // web/shared/data/viewoptions.json
 const quickPanel = mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#head"] }) });

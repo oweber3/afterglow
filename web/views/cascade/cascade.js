@@ -1,7 +1,7 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { wordTimings, hasLyricText } from "../../shared/timing.js";
-import { frameGate } from "../../shared/framecap.js";
+import { frameGate, followQuality } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -45,6 +45,7 @@ import { mountSongCard, songProgress } from "./card.js";
 autoHideCursor();
 
 const ag = createClient();
+followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("cascade"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Cascade", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#title-card"] }) });

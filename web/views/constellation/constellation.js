@@ -3,7 +3,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { currentLine, currentWord, hasLyricText } from "../../shared/timing.js";
 import { spring, bloom } from "./spring.js";
-import { frameGate, quietCap } from "../../shared/framecap.js";
+import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
 import { loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -26,6 +26,7 @@ const reducedMotion = () =>
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
 const ag = createClient();
+followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("constellation"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Constellation", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: [".cs-plate"] }) });

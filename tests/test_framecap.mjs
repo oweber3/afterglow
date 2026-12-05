@@ -187,3 +187,44 @@ test("ambientCap: balanced caps ambient motion at BALANCED_FPS, full changes not
   assert.equal(ambientCap("full", quietCap(false, 60, false), false), QUIET_FPS);
   assert.equal(ambientCap("balanced"), 30); // defaults: node has no location, cap 60
 });
+
+// ---- the whole view follows Settings > Quality ----
+import { capForQuality, setRenderQuality, followQuality, frameGate as fgQ, frameCap as fcQ } from "../web/shared/framecap.js";
+import { readFileSync as readQ, readdirSync as dirQ } from "node:fs";
+
+test("capForQuality: balanced caps the page at 30 fps unless the URL set the rate", () => {
+  assert.equal(capForQuality(60, "full", false), 60);
+  assert.equal(capForQuality(60, "balanced", false), 30);
+  assert.equal(capForQuality(24, "balanced", false), 24);
+  assert.equal(capForQuality(Infinity, "balanced", true), Infinity);
+  assert.equal(capForQuality(120, "balanced", true), 120);
+});
+
+test("gates made by frameGate() change rate with the quality level", () => {
+  const g = fgQ();
+  assert.equal(g.fps(), 60);
+  setRenderQuality("balanced");
+  assert.equal(fcQ(), 30);
+  assert.equal(g.fps(), 30);
+  setRenderQuality("full");
+  assert.equal(g.fps(), 60);
+});
+
+test("followQuality reads the setting now and on every settings message", () => {
+  const handlers = [];
+  const ag = { settings: { render_quality: "balanced" }, on: (type, fn) => { if (type === "settings") handlers.push(fn); } };
+  const g = fgQ();
+  followQuality(ag);
+  assert.equal(g.fps(), 30);
+  ag.settings = { render_quality: "full" };
+  handlers.forEach((fn) => fn());
+  assert.equal(g.fps(), 60);
+});
+
+test("every view follows the Quality setting", () => {
+  const dir = new URL("../web/views/", import.meta.url);
+  for (const v of dirQ(dir).filter((d) => !d.startsWith("."))) {
+    const js = readQ(new URL(`${v}/${v}.js`, dir), "utf8");
+    assert.match(js, /followQuality\(ag\);/, `${v}.js`);
+  }
+});
