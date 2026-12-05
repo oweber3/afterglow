@@ -60,10 +60,11 @@ const CSS = `
   border-radius: var(--ag-radius-bar);
   /* light glass: faint tint, real blur, thin ring; a soft shadow keeps it readable on bright backgrounds */
   background: var(--ag-floating-bar-fill);
+  background-image: var(--ag-glass-sheen); /* liquid glass: a faint sheen and a lit top edge (the rim) */
   backdrop-filter: var(--ag-floating-bar-backdrop);
   -webkit-backdrop-filter: var(--ag-floating-bar-backdrop);
   border: 0;
-  box-shadow: var(--ag-floating-bar-ring), var(--ag-player-bar-shadow);
+  box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-player-bar-shadow);
   color: var(--ag-white);
   font-family: var(--ag-font-player);
   user-select: none;

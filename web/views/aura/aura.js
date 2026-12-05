@@ -48,7 +48,7 @@ const rows = new Map(); // line key -> {el, words: [{el, state}], y, s, o, h, sl
 const remeasure = () => { for (const r of rows.values()) r.h = 0; };
 function applySettings() {
   opt = auraOptions(ag.settings, location.search);
-  const v = textScale(ag.settings);
+  const v = textScale(ag.settings, "aura");
   if (v !== ts) { ts = v; root.style.setProperty("--ts", String(ts)); remeasure(); }
   const left = lyricsAlign(ag.settings) === "left";
   if (left !== root.classList.contains("left")) { root.classList.toggle("left", left); remeasure(); }

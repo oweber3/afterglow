@@ -140,9 +140,6 @@ html.ag-bd #wall {
   box-shadow: 0 0 0.45em var(--c2), 0 0 1.4em color-mix(in srgb, var(--c2) 45%, transparent),
     inset 0 0 0.45em color-mix(in srgb, var(--c2) 55%, transparent);
 }
-.nc[data-frame="pill"] .nc-glass, .nc[data-frame="pill"] .nc-frame { border-radius: var(--ag-radius-pill); }
-.nc[data-frame="pill"] .nc-box { padding-left: 2.4em; padding-right: 2.4em; }
-.nc[data-frame="none"] .nc-glass, .nc[data-frame="none"] .nc-frame { display: none; }
 /* two thin wires the sign hangs from */
 .nc::before, .nc::after {
   content: ""; position: absolute; bottom: 100%; width: 0.08em; height: 4vmin;
@@ -150,7 +147,6 @@ html.ag-bd #wall {
 }
 .nc::before { left: 18%; }
 .nc::after { right: 18%; }
-.nc[data-frame="none"]::before, .nc[data-frame="none"]::after { display: none; }
 html[data-glow="soft"] .nc-frame { box-shadow: 0 0 0.4em var(--c2), inset 0 0 0.3em color-mix(in srgb, var(--c2) 45%, transparent); }
 /* striking on: the sign's light flickers in when it appears or the song changes */
 .nc.on .nc-lit { animation: nc-strike 0.7s linear both; }

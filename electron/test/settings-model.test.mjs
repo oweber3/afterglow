@@ -71,7 +71,7 @@ test("every settings key in the README is handled", () => {
   assert.deepEqual(SETTING_KEYS.sort(), [
     "accent_color", "all_monitors_enabled", "bubbles_background", "bubbles_clock_font", "bubbles_header",
     "bubbles_place_card", "bubbles_map_moments", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
-    "lyrics_text_scale", "motion_artwork", "motion_backgrounds", "reduced_motion",
+    "lyrics_text_scale", "lyrics_text_scale_views", "motion_artwork", "motion_backgrounds", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
     "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lens_background", "glass_background",
     "controlbar_hide", "controlbar_position", "controlbar_size",
@@ -114,7 +114,8 @@ test("lyric font and alignment: the values, the defaults, and the Alignment row"
   assert.equal(alignRow(flat([["a", "kinetic"], ["b", "off"]])).disabled, true);
   assert.equal(alignRow(flat([["a", "off"]])).disabled, false);
   assert.equal(alignRow(flat([["a", "kinetic"]], { all_monitors_enabled: false })).disabled, false);
-  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Kinetic, Constellation, Lens, Glass or Album/);
+  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Bubbles, Kinetic, Constellation, Lens, Glass or Album/);
+  assert.equal(alignRow(flat([["a", "bubbles"]])).disabled, true, "Bubbles keeps its own chat layout");
 });
 
 test("view backgrounds: black, art or color for every view; Album defaults to colours", async () => {
@@ -425,10 +426,13 @@ test("rowControl: switches, colours, chips that fit, a menu for the rest", async
 test("rowSections: ungrouped rows first, then one section per group", async () => {
   const { rowSections } = await import("../settings/renderer/model.mjs");
   const rows = (view) => VIEW_GROUPS.find((g) => g.view === view).rows;
-  assert.deepEqual(rowSections(rows("album_art")).map((s) => s.title), ["", "Layout", "Colour", "Song details", "Lyrics"]);
-  assert.deepEqual(rowSections(rows("aura")).map((s) => s.title), ["Song card", "Colours"]);
-  assert.deepEqual(rowSections(rows("lens")).map((s) => [s.title, s.rows.length]), [["", 1], ["Song card", 1], ["Wheel", 3]]);
-  assert.deepEqual(rowSections(rows("glass")).map((s) => [s.title, s.rows.length]), [["", 1], ["Song card", 1], ["Lyric card", 5]]);
+  // as the quick panel: the background and the pinned options first, then the groups behind its More options
+  assert.deepEqual(rowSections(rows("album_art")).map((s) => [s.title, s.rows.length]), [["", 4], ["Layout", 3], ["Song details", 3], ["Lyric lines", 1], ["Motion artwork", 2]]);
+  assert.deepEqual(rowSections(rows("aura")).map((s) => [s.title, s.rows.length]), [["", 3], ["Colours", 1], ["Song card", 1]]);
+  assert.deepEqual(rowSections(rows("lens")).map((s) => [s.title, s.rows.length]), [["", 4], ["Song card", 1]]);
+  assert.deepEqual(rowSections(rows("glass")).map((s) => [s.title, s.rows.length]), [["", 4], ["Lyric card", 2], ["Song card", 1]]);
+  assert.deepEqual(rowSections(rows("bubbles")).map((s) => s.title), ["", "Header and song card", "Place card"]);
+  assert.deepEqual(rows("bubbles").filter((r) => r.pin).map((r) => r.key), ["bubbles_header", "bubbles_theme", "bubbles_bounce"]);
   assert.deepEqual(rowSections([{ key: "a", group: "G" }, { key: "b" }, { key: "c", group: "G" }]).map((s) => [s.title, s.rows.map((r) => r.key)]),
     [["", ["b"]], ["G", ["a", "c"]]]);
   assert.deepEqual(rowSections(null), []);
@@ -449,26 +453,28 @@ test("each view's options: one group per view, each with its own options and not
   assert.equal(new Set(keys).size, keys.length, "no option twice");
   // a retired option (no view reads it) stays on the wire but has no row
   const live = Object.keys(VIEW_OPTION_SPECS).filter((k) => !VIEW_OPTION_SPECS[k].retired);
-  assert.deepEqual(Object.keys(VIEW_OPTION_SPECS).filter((k) => VIEW_OPTION_SPECS[k].retired), ["album_progress", "album_controls"]);
+  assert.deepEqual(Object.keys(VIEW_OPTION_SPECS).filter((k) => VIEW_OPTION_SPECS[k].retired).sort(), ["album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column", "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing", "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame", "neon_wash", "ribbon_trail", "ribbon_idle"].sort());
   const want = [...BACKGROUND_VIEWS.map((v) => `${v}_background`), "bubbles_background", "bubbles_header",
     "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments", "motion_artwork", "motion_backgrounds",
     ...live];
   assert.deepEqual([...keys].sort(), want.sort());
   const of = (view) => VIEW_GROUPS.find((g) => g.view === view).rows.map((r) => r.key);
-  assert.deepEqual(of("album_art").slice(0, 4), ["album_background", "motion_artwork", "motion_backgrounds", "album_layout"]);
-  assert.deepEqual(of("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments"]);
+  assert.deepEqual(of("album_art").slice(0, 4), ["album_background", "album_layout", "album_colors", "album_glow"]);
+  assert.deepEqual(of("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce", "bubbles_clock_font", "bubbles_song_font"]);
   for (const g of VIEW_GROUPS) {
     const prefix = g.view === "album_art" ? "album" : g.view;
     const own = live.filter((k) => k.startsWith(`${prefix}_`));
     assert.deepEqual(g.rows.filter((r) => own.includes(r.key)).map((r) => r.key).sort(), own.sort(), `${g.label}: every look option`);
-    for (const r of g.rows) if (own.includes(r.key)) assert.ok(r.group, `${r.key}: under a heading`);
+    for (const r of g.rows) if (own.includes(r.key)) assert.ok(r.group || r.pin, `${r.key}: pinned up front or under a heading`);
+    assert.equal(g.rows.filter((r) => r.pin).length, 3, `${g.label}: three main options up front`);
   }
   const mm = VIEW_GROUPS.find((g) => g.view === "bubbles").rows.find((r) => r.key === "bubbles_map_moments");
   assert.equal(mm.needs, "bubbles_place_card", "journey and mood maps depend on the place card");
   assert.equal(mm.label, "Journey and mood maps");
   for (const g of VIEW_GROUPS) if (g.view !== "aura") assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "album_art").follows, []);
-  assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "neon").follows, ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+  assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "neon").follows, ["lyrics_font", "lyrics_align", "accent_color"]);
+  for (const g of VIEW_GROUPS) assert.equal(g.textScale, true, `${g.label}: a lyric size of its own`);
 });
 
 test("viewGroupsFrom: a broken or hostile list shows less, never something wrong", () => {
@@ -487,7 +493,8 @@ test("viewGroupsFrom: a broken or hostile list shows less, never something wrong
 });
 
 test("followsLabel", () => {
-  assert.equal(followsLabel(["lyrics_text_scale", "lyrics_font", "accent_color"]), "Also follows Appearance: text size, font and accent colour");
+  assert.equal(followsLabel(["lyrics_text_scale", "lyrics_font", "accent_color"]), "Also follows Appearance: font and accent colour",
+    "the lyric size is the view's own, not on Appearance");
   assert.equal(followsLabel(["lyrics_font"]), "Also follows Appearance: font");
   assert.equal(followsLabel([]), "Doesn't use the lyric options on Appearance");
 });
@@ -506,10 +513,10 @@ test("every row sends values the backend accepts (same keys and values as before
 
 test("groupSummary: the current background, Bubbles header and switches that are on", () => {
   const bubbles = VIEW_GROUPS.find((g) => g.view === "bubbles");
-  assert.equal(groupSummary(bubbles, DEFAULTS), "Black background · Song header · Place card on");
+  assert.equal(groupSummary(bubbles, DEFAULTS), "Black background · Song header");
+  assert.equal(groupSummary(bubbles, { ...DEFAULTS, bubbles_header: "none" }), "Black background · No header");
   const album = VIEW_GROUPS.find((g) => g.view === "album_art");
-  assert.equal(groupSummary(album, DEFAULTS), "Album colours background · Motion artwork on", "live album art is on by default");
-  assert.equal(groupSummary(album, { ...DEFAULTS, motion_artwork: false }), "Album colours background");
+  assert.equal(groupSummary(album, DEFAULTS), "Album colours background", "the grouped switches are not the main choices");
   assert.equal(groupSummary(album, null), "");
 });
 
@@ -588,7 +595,7 @@ test("settings page: Screens, Appearance, Glow, Lights, General; the lyric optio
   assert.deepEqual(tabs.map((m) => m[2]), pages, "the tab bar lists the pages in order");
   for (const m of tabs) assert.ok(m[1] === m[2] && m[2] === m[3]);
   const page = (name) => html.slice(html.indexOf(`data-page="${name}" aria-labelledby`), html.indexOf("</section>", html.indexOf(`data-page="${name}" aria-labelledby`)));
-  for (const id of ["text-scale", "lyrics-font-select", "lyrics-align", "accent-mode", "accent-color", "offset", "offset-reset", "pv-appearance"]) assert.ok(page("appearance").includes(`id="${id}"`), id);
+  for (const id of ["lyrics-font-select", "lyrics-align", "accent-mode", "accent-color", "offset", "offset-reset", "pv-appearance"]) assert.ok(page("appearance").includes(`id="${id}"`), id);
   for (const id of ["all-monitors", "mons", "hero-screen", "hero-use", "rail", "view-panel", "vp-rows", "vp-use"]) assert.ok(page("screens").includes(`id="${id}"`), id);
   for (const id of ["glow-on", "glow-style", "glow-preset", "glow-border", "glow-brightness", "glow-beat", "pv-glow"]) assert.ok(page("glow").includes(`id="${id}"`), id);
   for (const id of ["lights-search", "lights-bridges", "lights-manual-form", "lights-cancel", "lights-forget", "lights-targets", "lights-enabled", "lights-source", "lights-color", "lights-brightness", "lights-speed", "lights-dim"]) assert.ok(page("lights").includes(`id="${id}"`), id);
@@ -625,4 +632,50 @@ test("Alignment row: greyed when the screens show only views that ignore it (Alb
   assert.equal(alignRow(flat([["a", "album_art"], ["b", "lens"]])).disabled, true);
   assert.equal(alignRow(flat([["a", "album_art"], ["b", "aura"]])).disabled, false);
   assert.match(ALIGN_NOTE, /Album/);
+});
+
+test("lyric size per view: the rule, the flat state, the preview and the fallback", async () => {
+  const { viewTextScale, textScaleKey, flattenPatch, TEXT_SCALE_VIEWS_KEY } = await import("../settings/renderer/model.mjs");
+  assert.equal(TEXT_SCALE_VIEWS_KEY, "lyrics_text_scale_views");
+  assert.deepEqual(sanitizePatch({ lyrics_text_scale_views: { bubbles: 1.15 } }).settings, { lyrics_text_scale_views: { bubbles: 1.15 } });
+  assert.deepEqual(sanitizePatch({ lyrics_text_scale_views: { album: 0.75, glass: 1.5, neon: null } }).settings,
+    { lyrics_text_scale_views: { album: 0.75, glass: 1.5, neon: null } });
+  for (const bad of [{}, [], null, 1.2, { bubbles: 1.6 }, { bubbles: "1" }, { album_art: 1 }, { floating: 1 }, { bubbles: 1, nope: 1 }]) {
+    assert.deepEqual(sanitizePatch({ lyrics_text_scale_views: bad }).rejected, ["lyrics_text_scale_views"], JSON.stringify(bad));
+  }
+  // flat like the monitors: one key per view
+  const flat = flattenState({ lyrics_text_scale: 1.2, lyrics_text_scale_views: { bubbles: 1.15, neon: 9, nope: 1 } }, null);
+  assert.deepEqual(flat, { lyrics_text_scale: 1.2, [textScaleKey("bubbles")]: 1.15 });
+  assert.deepEqual(flattenPatch({ lyrics_text_scale_views: { album: 0.9 } }), { "lyrics_text_scale_views.album": 0.9 });
+  assert.equal(viewTextScale(flat, "bubbles"), 1.15);
+  assert.equal(viewTextScale(flat, "ribbon"), 1.2, "no size of its own: the size for every view");
+  assert.equal(viewTextScale({}, "ribbon"), 1);
+  // a pending edit shows at once and is confirmed by the echo
+  const p = new PendingEdits({ timeoutMs: 3000 });
+  p.add({ lyrics_text_scale_views: { ribbon: 0.8 } }, 0);
+  assert.equal(viewTextScale(p.effective(flat), "ribbon"), 0.8);
+  assert.deepEqual(p.reconcile(flattenState({ lyrics_text_scale_views: { ribbon: 0.8 } }, null), 10), { confirmed: ["lyrics_text_scale_views.ribbon"], failed: [] });
+  // the preview gets the sizes back as the views read them
+  assert.deepEqual(previewSettings({ ...flat, "monitors.a.view": "neon" }).lyrics_text_scale_views, { bubbles: 1.15 });
+  // the page: no global Text size on Appearance any more, a Lyric size in each view's panel
+  const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
+  assert.ok(!html.includes('id="text-scale"'));
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /buildSizeRow/);
+  assert.ok(!/send\(\{ lyrics_text_scale: /.test(js), "the page no longer sets the size for every view");
+});
+
+test("lyric size Reset: the view's own size goes (null), confirmed when the backend leaves it out", async () => {
+  const { viewTextScale, flattenPatch } = await import("../settings/renderer/model.mjs");
+  assert.deepEqual(sanitizePatch({ lyrics_text_scale_views: { neon: null } }).settings, { lyrics_text_scale_views: { neon: null } });
+  assert.deepEqual(flattenPatch({ lyrics_text_scale_views: { neon: null } }), { "lyrics_text_scale_views.neon": null });
+  const p = new PendingEdits({ timeoutMs: 3000 });
+  p.add({ lyrics_text_scale_views: { neon: null } }, 0);
+  const before = flattenState({ lyrics_text_scale: 1.2, lyrics_text_scale_views: { neon: 0.8 } }, null);
+  assert.equal(viewTextScale(p.effective(before), "neon"), 1.2, "shows the size for every view at once");
+  assert.deepEqual(p.reconcile(before, 10), { confirmed: [], failed: [] }, "not yet: the old size is still there");
+  const after = flattenState({ lyrics_text_scale: 1.2, lyrics_text_scale_views: {} }, null);
+  assert.deepEqual(p.reconcile(after, 20), { confirmed: ["lyrics_text_scale_views.neon"], failed: [] });
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /\[TEXT_SCALE_VIEWS_KEY\]: \{ \[group\.folder\]: null \}/, "Reset sends null, not 100%");
 });

@@ -219,3 +219,10 @@ test("cleanSettings keeps every setting the settings window's previews send", as
   assert.ok(Object.keys(sent).length > 64, "more settings than the old cap");
   assert.deepEqual(cleanSettings(sent), sent, "every view option reaches the preview");
 });
+
+test("cleanSettings keeps the views' own lyric sizes, plain numbers only", () => {
+  assert.deepEqual(cleanSettings({ lyrics_text_scale_views: { bubbles: 1.2, neon: "x", "Bad Key": 1, album: Infinity } }),
+    { lyrics_text_scale_views: { bubbles: 1.2 } });
+  assert.equal(cleanSettings({ lyrics_text_scale_views: [1] }), null);
+  assert.equal(cleanSettings({ lyrics_text_scale_views: null }), null);
+});

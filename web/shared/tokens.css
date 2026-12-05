@@ -33,6 +33,7 @@
   --ag-flyout: #0d0f17;
   --ag-glass: rgba(255, 255, 255, 0.06);
   --ag-glass-hover: rgba(255, 255, 255, 0.11);
+  --ag-glass-card: rgba(255, 255, 255, 0.075);
   --ag-heading: #e8ebf2;
   --ag-home-error: #ff7070;
   --ag-home-faint: #7f8898;
@@ -105,6 +106,10 @@
 
   /* Shared glass rings and shadows */
   --ag-floating-bar-ring: inset 0 0 0 1px var(--ag-white-14);
+  /* Liquid glass, for the player bar and the quick panel alike: a lit top edge and a faint sheen */
+  --ag-glass-rim: inset 0 1px 0 var(--ag-white-22), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+  --ag-glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0) 38%);
+  --ag-glass-card-ring: inset 0 0 0 .5px var(--ag-white-08);
   --ag-floating-bar-shadow: 0 8px 30px var(--ag-black-28);
   --ag-player-bar-shadow: 0 0.8vmin 3vmin var(--ag-black-28);
   --ag-quick-glass-ring: inset 0 0 0 1px var(--ag-white-12);

@@ -15,12 +15,8 @@ export const OPTIONS = Object.freeze([
     { group: "Song card", help: "The card's ribbon lights up as the song plays" }),
   choice("ribbon_wave", "Wave", [["flat", "Flat"], ["gentle", "Gentle"], ["deep", "Deep"]], "gentle",
     { group: "Ribbon", help: "How far the lines curve" }),
-  choice("ribbon_trail", "Trail", [["off", "Off"], ["thin", "Thin"], ["normal", "Normal"], ["bold", "Bold"]], "normal",
-    { group: "Ribbon", help: "The coloured trail under the words" }),
   choice("ribbon_head", "Light at the tip", [["off", "Off"], ["soft", "Soft"], ["bright", "Bright"]], "soft",
     { group: "Ribbon", help: "The glow where the trail reaches the word being sung" }),
-  toggle("ribbon_idle", "Ribbon between lines", true,
-    { group: "Ribbon", help: "A faint ribbon keeps moving in the gaps between lines" }),
   choice("ribbon_speed", "Speed", [["calm", "Calm"], ["normal", "Normal"], ["snappy", "Snappy"]], "normal",
     { group: "Words", help: "How quickly lines slide in and out" }),
   toggle("ribbon_lift", "Lift the sung word", true,
@@ -37,9 +33,6 @@ export function waveAmplitude(wave, H, portrait) {
   const w = WAVE[wave] || WAVE.gentle;
   return (portrait ? w[1] : w[0]) * H;
 }
-
-// Trail line width factor.
-export const TRAIL = { off: 0, thin: 0.55, normal: 1, bold: 1.7 };
 
 // The glow at the trail's tip: [inner radius, inner alpha, halo radius, halo alpha] in units of
 // the type size, or null for none. "bright" is the earlier look; "soft" is smaller and keeps

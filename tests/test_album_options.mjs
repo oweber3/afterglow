@@ -35,7 +35,7 @@ test("no settings and no URL: today's look", () => {
   assert.deepEqual(o, readOptions(undefined, undefined));
   assert.deepEqual(o, {
     layout: "cover", cover: "medium", corners: "soft", glow: "normal", colors: "album", align: "center",
-    album: false, lyricsize: "medium", lyricdim: "normal", card: "glass", idle: true,
+    album: false, lyricdim: "normal", card: "glass", idle: true,
   });
   const look = lookOf(o);
   // the values album.css had before the options: glow 1.9 x the cover at .75, 3vmin corners
@@ -100,10 +100,10 @@ test("glow levels grow from off to strong; corners", () => {
 });
 
 test("lookOf maps every option to a data attribute or variable", () => {
-  const o = readOptions({}, new URLSearchParams("layout=card&cover=large&corners=circle&glow=off&align=left&lyricsize=small&lyricdim=bright&card=tint&idle=0"));
+  const o = readOptions({}, new URLSearchParams("layout=card&cover=large&corners=circle&glow=off&align=left&lyricdim=bright&card=tint&idle=0"));
   assert.deepEqual(lookOf(o).data, {
     layout: "card", cover: "large", corners: "circle", glow: "off", align: "left",
-    lyrsize: "small", lyrdim: "bright", card: "tint", idletext: "off",
+    lyrdim: "bright", card: "tint", idletext: "off",
   });
   assert.equal(lookOf(o).vars["--glow-on"], "0");
   for (const v of Object.values(lookOf(o).data)) assert.equal(typeof v, "string");

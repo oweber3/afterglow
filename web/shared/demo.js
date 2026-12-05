@@ -39,7 +39,8 @@ export function createClient(options = {}) {
 }
 
 // Settings from the embedding page, cleaned: plain values only (string, finite number, boolean),
-// snake_case keys, no `monitors`, `type` or `v`, and no more than MAX_KEYS keys. The views check each value
+// snake_case keys, no `monitors`, `type` or `v`, and no more than MAX_KEYS keys. The one object
+// kept is `lyrics_text_scale_views` (view name to a number), the views' own lyric sizes. The views check each value
 // themselves (prefs.js), as they do for the backend's.
 export function cleanSettings(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -48,12 +49,26 @@ export function cleanSettings(raw) {
   for (const [k, v] of Object.entries(raw)) {
     if (n >= MAX_KEYS) break;
     if (!/^[a-z][a-z0-9_]{0,63}$/.test(k) || k === "monitors" || k === "type" || k === "v") continue;
+    if (k === "lyrics_text_scale_views") {
+      const sizes = scaleViews(v);
+      if (sizes) { out[k] = sizes; n++; }
+      continue;
+    }
     const ok = typeof v === "boolean" || (typeof v === "string" && v.length <= 64) || (typeof v === "number" && Number.isFinite(v));
     if (!ok) continue;
     out[k] = v;
     n++;
   }
   return n ? out : null;
+}
+
+function scaleViews(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out = {};
+  for (const [view, n] of Object.entries(v).slice(0, 32)) {
+    if (/^[a-z][a-z0-9_]{0,31}$/.test(view) && typeof n === "number" && Number.isFinite(n)) out[view] = n;
+  }
+  return out;
 }
 
 // ?pause=<ms>: where to hold the song (inside it), else null.

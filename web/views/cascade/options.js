@@ -18,22 +18,10 @@ export const OPTIONS = [
     default: "top-left",
   },
   {
-    key: "cascade_size", param: "size", label: "Current line size", kind: "choice",
-    help: "How big the line being sung is drawn",
-    values: choice([["small", "Small"], ["medium", "Medium"], ["large", "Large"]]),
-    default: "medium",
-  },
-  {
     key: "cascade_echo", param: "echo", label: "Previous line", kind: "choice",
     help: "How clearly the line just sung stays below the current one",
     values: choice([["off", "Hidden"], ["faint", "Faint"], ["clear", "Clear"]]),
     default: "faint",
-  },
-  {
-    key: "cascade_spacing", param: "spacing", label: "Line spacing", kind: "choice",
-    help: "Space between the stepped rows of a line",
-    values: choice([["tight", "Tight"], ["normal", "Normal"], ["airy", "Airy"]]),
-    default: "normal",
   },
   {
     key: "cascade_underline", param: "underline", label: "Underline", kind: "choice",
@@ -113,9 +101,7 @@ export function readOptions(settings, params) {
 
 // ---- what each value means to the drawing code ----
 
-export const SIZE_SCALE = { small: 0.82, medium: 1, large: 1.16 };
 export const ECHO_GAIN = { off: 0, faint: 1, clear: 1.75 };
-export const ROW_PITCH = { tight: 1.26, normal: 1.4, airy: 1.58 };
 export const GLOW_GAIN = { off: 0, soft: 0.5, normal: 1, strong: 1.55 };
 // word bounce, emphasis lift and block tilt are scaled by this
 export const MOVEMENT_GAIN = { calm: 0.4, normal: 1, lively: 1.45 };

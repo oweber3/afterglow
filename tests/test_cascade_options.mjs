@@ -8,8 +8,6 @@ import {
   OPTIONS,
   parseOptionValue,
   readOptions,
-  ROW_PITCH,
-  SIZE_SCALE,
   THEMES,
   themeColors,
 } from "../web/views/cascade/options.js";
@@ -44,22 +42,20 @@ test("every option is well formed, with a unique cascade_ key and URL parameter"
   for (const taken of ["motion", "still", "bg", "demo", "fps", "ws", "pause", "clear"]) {
     assert.ok(!params.has(taken), `?${taken} is taken`);
   }
-  assert.ok(OPTIONS.length >= 8 && OPTIONS.length <= 12);
+  assert.equal(OPTIONS.length, 9);
 });
 
 test("the defaults look exactly like the view did before the options existed", () => {
   const o = readOptions({}, new URLSearchParams(""));
   assert.deepEqual(o, {
-    card: "off", cardpos: "top-left", size: "medium", echo: "faint", spacing: "normal",
+    card: "off", cardpos: "top-left", echo: "faint",
     underline: "sweep", highlight: "glow", glow: "normal", theme: "album", movement: "normal", case: "as-is",
   });
   assert.equal(readOptions(undefined, undefined).card, "off");
   // every default maps to "no change"
-  assert.equal(SIZE_SCALE[o.size], 1);
   assert.equal(ECHO_GAIN[o.echo], 1);
   assert.equal(GLOW_GAIN[o.glow], 1);
   assert.equal(MOVEMENT_GAIN[o.movement], 1);
-  assert.equal(ROW_PITCH[o.spacing], ROW_PITCH_EM);
   // album theme = the track's own colours (or the fixed accent passed in as accentFor's result)
   const track = { id: "t", color: "#ff9f1c", palette: ["#ff9f1c", "#c4470a"] };
   assert.deepEqual(themeColors("album", track, { color: track.color, palette: track.palette }),
@@ -67,12 +63,12 @@ test("the defaults look exactly like the view did before the options existed", (
 });
 
 test("URL parameter wins, then the setting, then the default; invalid values are ignored", () => {
-  const settings = { cascade_theme: "cool", cascade_size: "huge", cascade_card: "glass" };
+  const settings = { cascade_theme: "cool", cascade_echo: "huge", cascade_card: "glass" };
   const o = readOptions(settings, new URLSearchParams("theme=mono&card=bogus&echo=off"));
   assert.equal(o.theme, "mono");        // URL beats the setting
   assert.equal(o.card, "glass");        // invalid URL value -> the setting
-  assert.equal(o.size, "medium");       // invalid setting -> default
-  assert.equal(o.echo, "off");          // URL only
+  assert.equal(o.echo, "off");          // URL beats an invalid setting
+  assert.equal(readOptions(settings, null).echo, "faint");   // invalid setting -> default
   // a plain object works as the params too
   assert.equal(readOptions({}, { underline: "line" }).underline, "line");
   // non-string settings never pass for a choice
@@ -144,14 +140,12 @@ test("the active line and the line below it stay clear of the card and the playe
   }
 });
 
-test("row pitch option spaces rows without changing the default plan", () => {
+test("line size and spacing are retired: the lyric size of the view and the normal row pitch", async () => {
+  const { readFileSync } = await import("node:fs");
+  const js = readFileSync(new URL("../web/views/cascade/cascade.js", import.meta.url), "utf8");
+  for (const word of ["SIZE_SCALE", "ROW_PITCH", "opt.size", "opt.spacing", "rowPitchEm"]) assert.ok(!js.includes(word), word);
+  assert.deepEqual(readOptions({ cascade_size: "large", cascade_spacing: "airy" }, new URLSearchParams("size=small&spacing=tight")),
+    readOptions({}, new URLSearchParams("")));
   const words = [340, 460, 160, 170, 320, 410];
-  const a = planCascadeRows(words, 1280, 720);
-  const b = planCascadeRows(words, 1280, 720, { rowPitchEm: ROW_PITCH_EM });
-  assert.deepEqual(a, b);
-  const airy = planCascadeRows(words, 1280, 720, { rowPitchEm: ROW_PITCH.airy });
-  const tight = planCascadeRows(words, 1280, 720, { rowPitchEm: ROW_PITCH.tight });
-  assert.ok(Math.abs(airy.rowPitch / airy.fs - ROW_PITCH.airy) < 1e-9);
-  assert.ok(Math.abs(tight.rowPitch / tight.fs - ROW_PITCH.tight) < 1e-9);
-  for (const p of [airy, tight]) assert.ok(p.blockH <= viewportMetrics(1280, 720).maxBlockH + 0.5);
+  assert.deepEqual(planCascadeRows(words, 1280, 720), planCascadeRows(words, 1280, 720, { rowPitchEm: ROW_PITCH_EM }));
 });

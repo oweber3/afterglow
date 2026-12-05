@@ -627,6 +627,21 @@ def test_look_options_logic_without_server():
     assert (m["lyrics_text_scale"], m["accent_color"], m["bubbles_place_card"]) == (1.5, "album", False)
 
 
+def test_lyric_size_per_view_in_the_mock():
+    sys.path.insert(0, str(ROOT / "mock"))
+    import feed
+
+    st = feed.State(track=0)
+    assert st.settings_msg()["lyrics_text_scale_views"] == {}
+    assert st.set_settings({"lyrics_text_scale_views": {"bubbles": 1.15, "neon": 0.9}}) == []
+    assert st.set_settings({"lyrics_text_scale_views": {"neon": None}}) == []
+    assert st.set_settings({"lyrics_text_scale_views": {"bubbles": 2}}) == ["lyrics_text_scale_views"]
+    assert st.settings_msg()["lyrics_text_scale_views"] == {"bubbles": 1.15}
+    assert feed.State(track=0).settings_msg()["lyrics_text_scale_views"] == {}, "each state its own dict"
+    assert feed.parse_control({"lyrics_text_scale_views": {"glass": 1.2}}) == ({"lyrics_text_scale_views": {"glass": 1.2}}, None)
+    assert feed.parse_control({"lyrics_text_scale_views": {"floating": 1.2}})[1]
+
+
 def test_bubbles_map_moments_in_the_mock():
     sys.path.insert(0, str(ROOT / "mock"))
     import feed

@@ -8,7 +8,7 @@
   --ui-fade: .5s;
   --cover-r: 3vmin;               /* album_corners */
   --glow-size: 1.9; --glow-on: .75; /* album_glow (album.js sets them from options.js) */
-  --lyr-k: 1;                     /* album_lyrics_size */
+  --lyr-k: 1;                     /* the view's lyric size (album.js) */
   --ln-op: .34; --ln-past-op: .22; /* album_lyrics_dim */
 }
 * { box-sizing: border-box; margin: 0; }
@@ -212,9 +212,7 @@ body[data-cover="large"].lyr-open { --cover: min(70vmin, 44vw); }
 }
 /* album_align: song details on the left, under a centred cover */
 body[data-align="left"] #title, body[data-align="left"] #artist, body[data-align="left"] #album { text-align: left; }
-/* album_lyrics_size, album_lyrics_dim */
-body[data-lyrsize="small"] { --lyr-k: .8; }
-body[data-lyrsize="large"] { --lyr-k: 1.25; }
+/* album_lyrics_dim */
 body[data-lyrdim="faint"] { --ln-op: .2; --ln-past-op: .12; }
 body[data-lyrdim="bright"] { --ln-op: .55; --ln-past-op: .4; }
 /* album_idle_text */

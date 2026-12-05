@@ -8,7 +8,7 @@ import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
 import { loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
-import { readOptions, themeColors, STAR_SIZE, LABEL_SIZE, LINK_ALPHA, SKY_COUNT, SKY_MAX, LINGER_MS, STAR_POINTS } from "./options.js";
+import { readOptions, themeColors, STAR_SIZE, SKY_COUNT, SKY_MAX, LINGER_MS, STAR_POINTS } from "./options.js";
 import { mountCard, cardReserve } from "./card.js";
 
 autoHideCursor();
@@ -106,7 +106,7 @@ function drawBackground(idleT, still) {
 // ---------- layout: seeded random walk, crossing-averse ----------
 const baseR = () => VMIN * 0.04 * (STAR_SIZE[opt.starsize] || 1);
 let ts = 1;   // lyrics_text_scale, read when the settings change
-const baseFont = () => VMIN * 0.052 * ts * (LABEL_SIZE[opt.labelsize] || 1);
+const baseFont = () => VMIN * 0.052 * ts;   // the view's lyric size sets the words' size
 // Top edge of the sky the stars may use: below the song card (when it shows), at least 10%.
 let cardTop = 0;   // px the card keeps free, set by applyLook()
 const padTop = () => Math.min(H * 0.4, Math.max(H * 0.1, cardTop));
@@ -328,13 +328,12 @@ function drawConstellation(items, wordIndex, age, col, alphaMul, labelMul, idleT
   if (opt.links !== "none") {
     const lw = Math.max(1, VMIN * 0.0016);
     const gap = baseR() * 0.75;   // links stop short of the stars, as on a star chart
-    const bright = LINK_ALPHA[opt.linkglow] || 1;
     ctx.save();
     ctx.lineCap = "round";
     if (opt.links === "dashed") ctx.setLineDash([VMIN * 0.009, VMIN * 0.011]);
     for (let i = 1; i <= n; i++) {
       const a = items[i - 1], b = items[i];
-      let al = Math.min(alphaOf(dist(i - 1)), alphaOf(dist(i))) * 0.62 * bright * alphaMul;
+      let al = Math.min(alphaOf(dist(i - 1)), alphaOf(dist(i))) * 0.62 * alphaMul;
       if (i === n && reduced) al *= fadeT;
       const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
       if (len < gap * 2.5 || al <= 0.003) continue;
@@ -398,7 +397,7 @@ function drawMessage(main, sub) {
 // ---------- state ----------
 const layouts = new Map(); // `${W}x${H}|${lineKey}` -> laid-out items (deterministic, so safe to cache)
 ag.on("settings", () => {
-  const v = textScale(ag.settings);
+  const v = textScale(ag.settings, "constellation");
   if (v === ts) return;
   ts = v;
   layouts.clear();   // label sizes changed: every line is laid out again
@@ -438,7 +437,7 @@ function applyLook() {
   opt = readOptions(ag.settings, params);
   colors = themeColors(opt.colors, accentFor(ag.track, ag.settings).color);
   cardTop = ag.track ? cardReserve(opt.card, VMIN / 100) : 0;
-  const sig = [opt.starsize, opt.labelsize, cardTop].join("|");
+  const sig = [opt.starsize, cardTop].join("|");
   if (sig !== layoutSig) { layoutSig = sig; layouts.clear(); }
   card.update(ag.track, { mode: opt.card, position: opt.cardpos, accent: colors.accent, reduced: reducedMotion() });
 }
@@ -466,7 +465,7 @@ function frame(now) {
   gate.setFps(quietCap(!!(ag.playback && ag.playback.playing)));
   if (!gate(now)) return;
   const reduced = reducedMotion();
-  const still = reduced || !opt.drift;   // no drift, twinkle or shimmer
+  const still = reduced;   // no drift, twinkle or shimmer (the sky always moves otherwise)
   const idleT = STILL ? 20000 : now;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);

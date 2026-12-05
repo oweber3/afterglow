@@ -9,8 +9,6 @@ const toggle = (key, label, def, extra = {}) => ({ key, label, kind: "toggle", d
 export const OPTIONS = Object.freeze([
   choice("neon_card", "Song card", [["always", "Always"], ["start", "At start"], ["off", "Off"]], "always",
     { group: "Song card", help: "A small neon sign with the song and artist at the top: always, or for the first few seconds of each song" }),
-  choice("neon_card_frame", "Card frame", [["tube", "Tube"], ["pill", "Pill"], ["none", "None"]], "tube",
-    { group: "Song card", help: "The glowing tube around the song card" }),
   choice("neon_card_place", "Card position", [["center", "Centre"], ["left", "Left"]], "center",
     { group: "Song card", help: "Where the song card hangs along the top" }),
   choice("neon_colours", "Tube colours", [["album", "Album"], ["classic", "Classic"], ["mono", "One colour"]], "album",
@@ -22,7 +20,6 @@ export const OPTIONS = Object.freeze([
   toggle("neon_outline", "Unlit tubes", true, { group: "Tubes", help: "Show the glass outline of words not sung yet" }),
   choice("neon_wall", "Wall", [["brick", "Brick"], ["plain", "Plain"]], "brick",
     { group: "Wall", help: "The wall the sign hangs on" }),
-  toggle("neon_wash", "Light on the wall", true, { group: "Wall", help: "The coloured glow the lit tubes throw on the wall" }),
 ]);
 
 // ---- what the options mean (used by neon.js) ----------------------------------

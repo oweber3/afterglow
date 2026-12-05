@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   OPTIONS, VALID, quickOptions, backgroundOption, currentValue, settingsPatch, panelPlacement,
-  formatScale, mountQuickPanel, viewQuickOptions, VIEW_OPTIONS, specOption,
+  formatScale, mountQuickPanel, viewQuickOptions, VIEW_OPTIONS, specOption, moreSummary, menuItems,
+  anchorClip, menuPlacement, PLACES, OPEN_MS, CLOSE_MS,
 } from "../web/shared/quickpanel.js";
 import { FONT_STYLES } from "../web/shared/fonts.js";
 import { AfterglowClient } from "../web/shared/client.js";
@@ -18,8 +19,6 @@ test("choices match the backend's allowed values", () => {
   const label = (o, v) => o.values.find((x) => x.value === v).label;
   assert.equal(label(backgroundOption("lens"), "cover"), "Album art");
   assert.equal(label(backgroundOption("lens"), "art"), "Blurred album art");
-  assert.equal(backgroundOption("lens").display, "select", "four choices: a menu");
-  assert.equal(backgroundOption("album").display, "select", "long labels: a menu, so the row's label is not cut");
   assert.deepEqual(values(OPTIONS.lyrics_font), VALID.LYRICS_FONTS);
   assert.deepEqual(values(OPTIONS.lyrics_align), VALID.LYRICS_ALIGNS);
   assert.deepEqual(values(OPTIONS.bubbles_clock_font), FONT_STYLES);
@@ -31,13 +30,13 @@ test("choices match the backend's allowed values", () => {
   for (const k of keys) assert.ok(config.includes(`"${k}"`), k);
 });
 
-test("quickOptions: the view's own group, then the shared lyric group", () => {
+test("quickOptions: the view's size, its own options under Look, then the options for all views", () => {
   const g = quickOptions("bubbles", ["background", "bubbles_header", "nope"], ["lyrics_text_scale", "accent_color", "glow_enabled"]);
-  assert.equal(g.length, 2);
-  assert.deepEqual(g[0].options.map((o) => o.key), ["bubbles_background", "bubbles_header"]);
-  assert.equal(g[0].title, "");
-  assert.equal(g[1].title, "Lyrics on all screens");
-  assert.deepEqual(g[1].options.map((o) => o.key), ["lyrics_text_scale", "accent_color"]);
+  assert.deepEqual(g.map((x) => [x.title, x.place]), [["Lyrics", "lyrics"], ["Look", "look"], ["All views", "all"]]);
+  assert.deepEqual(g[0].options.map((o) => o.key), ["lyrics_text_scale"]);
+  assert.equal(g[0].options[0].sizeOf, "bubbles");
+  assert.deepEqual(g[1].options.map((o) => o.key), ["bubbles_background", "bubbles_header"]);
+  assert.deepEqual(g[2].options.map((o) => o.key), ["accent_color"]);
   assert.equal(quickOptions("album", ["background", "motion_artwork"]).length, 1);
 });
 
@@ -69,6 +68,13 @@ test("settingsPatch: only allowed values become a set_settings partial", () => {
   assert.deepEqual(settingsPatch(OPTIONS.lyrics_text_scale, "1.2500001"), { lyrics_text_scale: 1.25 });
   assert.deepEqual(settingsPatch(OPTIONS.lyrics_text_scale, 3), { lyrics_text_scale: 1.5 });
   assert.equal(settingsPatch(OPTIONS.lyrics_text_scale, "x"), null);
+  // in a view's panel the size is that view's own
+  const size = quickOptions("neon", [], ["lyrics_text_scale"])[0].options[0];
+  assert.equal(size.sizeOf, "neon");
+  assert.equal(size.label, "Size");
+  assert.deepEqual(settingsPatch(size, 1.2), { lyrics_text_scale_views: { neon: 1.2 } });
+  assert.equal(currentValue(size, { lyrics_text_scale: 1.3, lyrics_text_scale_views: { neon: 0.8 } }), 0.8);
+  assert.equal(currentValue(size, { lyrics_text_scale: 1.3, lyrics_text_scale_views: { bubbles: 0.8 } }), 1.3, "no size of its own: the one for every view");
   assert.deepEqual(settingsPatch(OPTIONS.accent_color, "#22D3EE"), { accent_color: "#22d3ee" });
   assert.deepEqual(settingsPatch(OPTIONS.accent_color, "album"), { accent_color: "album" });
   assert.equal(settingsPatch(OPTIONS.accent_color, "#fff"), null);
@@ -118,32 +124,6 @@ test("mountQuickPanel without a DOM is a harmless no-op", () => {
   p.open(); p.toggle(); p.close(); p.destroy();
 });
 
-test("the first quick panel section appears only when there is a song", () => {
-  class Element {
-    children = [];
-    dataset = {};
-    style = { setProperty() {} };
-    classList = { toggle() {} };
-    append(...nodes) { this.children.push(...nodes); }
-    setAttribute() {}
-    addEventListener() {}
-    focus() {}
-  }
-  const doc = { body: new Element(), getElementById: () => ({}), createElement: () => new Element() };
-  const win = { addEventListener() {}, requestAnimationFrame() {}, setTimeout() {} };
-  const ag = new AfterglowClient({ autoConnect: false });
-  ag.connected = true;
-  const panel = mountQuickPanel(ag, { document: doc, window: win });
-  panel.open();
-  const section = panel.panel.children[1];
-  assert.equal(section.children[0].textContent, "This song");
-  assert.equal(section.hidden, true);
-  ag._handle({ type: "track", track: { song_key: "paper band\nfolded sky" } });
-  assert.equal(section.hidden, false);
-  ag._handle({ type: "track", track: null });
-  assert.equal(section.hidden, true);
-});
-
 test("every view mounts the panel with its own background", () => {
   // floating/ is the floating lyrics window's page, not a per-monitor view: no quick panel.
   const views = readdirSync(new URL("web/views/", root)).filter((v) => v !== "floating");
@@ -154,7 +134,7 @@ test("every view mounts the panel with its own background", () => {
     assert.match(src, new RegExp(`viewQuickOptions\\("${v}"\\)`), v);
     // Aura's colour fields are its background: it has no background option
     if (v === "aura") continue;
-    assert.equal(viewQuickOptions(v)[0].options[0].key, `${v}_background`, `${v}: its background first`);
+    assert.equal(viewQuickOptions(v).find((g) => g.place === "look").options[0].key, `${v}_background`, `${v}: its background first`);
   }
 });
 
@@ -169,42 +149,112 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
   const listed = Object.values(VIEW_OPTIONS.views).flatMap((d) => d.own.map((o) => o.key)).filter((k) => k in VIEW_OPTIONS.options);
   const live = Object.keys(VIEW_OPTIONS.options).filter((k) => !VIEW_OPTIONS.options[k].retired);
   assert.deepEqual(listed.sort(), live.sort(), "every look option sits in exactly one view, a retired one in none");
-  assert.deepEqual(Object.keys(VIEW_OPTIONS.options).filter((k) => VIEW_OPTIONS.options[k].retired), ["album_progress", "album_controls"],
-    "the Album screen's own time bar and buttons gave way to the player bar");
-  assert.deepEqual(keys("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card",
-    "bubbles_map_moments"]);
-  assert.deepEqual(keys("bubbles").slice(-4), ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
-  assert.equal(viewQuickOptions("bubbles")[0].options.find((o) => o.key === "bubbles_map_moments").needs, "bubbles_place_card");
-  assert.deepEqual(keys("album").slice(0, 4), ["album_background", "motion_artwork", "motion_backgrounds", "album_layout"]);
-  assert.equal(viewQuickOptions("album")[0].options.find((o) => o.key === "motion_backgrounds").needs, "motion_artwork");
-  assert.deepEqual(keys("kinetic").slice(-3), ["lyrics_text_scale", "lyrics_font", "accent_color"]);
-  assert.deepEqual(keys("neon").slice(-4), ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+  assert.deepEqual(Object.keys(VIEW_OPTIONS.options).filter((k) => VIEW_OPTIONS.options[k].retired).sort(), ["album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column", "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing", "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame", "neon_wash", "ribbon_trail", "ribbon_idle"].sort(),
+    "the Album screen's own time bar and buttons gave way to the player bar; the owner cut the rest");
+  assert.deepEqual(keys("bubbles"), ["lyrics_text_scale", "bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce",
+    "bubbles_clock_font", "bubbles_song_font", "bubbles_card_style", "bubbles_card_album", "bubbles_place_card", "bubbles_map_moments",
+    "lyrics_font", "accent_color"], "Bubbles keeps its own alignment");
+  const album = viewQuickOptions("album").flatMap((g) => g.options);
+  assert.deepEqual(album.map((o) => o.key).slice(0, 5), ["lyrics_text_scale", "album_background", "album_layout", "album_colors", "album_glow"]);
+  assert.equal(album.find((o) => o.key === "motion_backgrounds").needs, "motion_artwork");
+  assert.deepEqual(keys("kinetic").slice(-2), ["lyrics_font", "accent_color"]);
+  assert.deepEqual(keys("neon").slice(-3), ["lyrics_font", "lyrics_align", "accent_color"]);
   assert.deepEqual(viewQuickOptions("nope"), []);
   assert.deepEqual(viewQuickOptions("constructor"), []);
 });
 
-test("each view's look options: untitled first, then one titled group each, then the lyric options", () => {
+test("each view's panel: Lyrics, Look, its other groups, then All views", () => {
   const titles = (v) => viewQuickOptions(v).map((g) => g.title);
-  assert.deepEqual(titles("album"), ["", "Layout", "Colour", "Song details", "Lyrics"]);
-  assert.deepEqual(titles("lens"), ["", "Song card", "Wheel", "Lyrics on all screens"]);
-  assert.deepEqual(titles("glass"), ["", "Song card", "Lyric card", "Lyrics on all screens"]);
-  assert.deepEqual(titles("aura"), ["Song card", "Colours", "Lyrics on all screens"]);
-  assert.deepEqual(titles("kinetic"), ["", "Song card", "Words", "Look", "Lyrics on all screens"]);
+  assert.deepEqual(titles("album"), ["Lyrics", "Look", "Layout", "Song details", "Lyric lines", "Motion artwork"], "Album follows no shared lyric option but its size");
+  assert.deepEqual(titles("bubbles"), ["Lyrics", "Look", "Header and song card", "Place card", "All views"]);
+  assert.deepEqual(titles("ribbon"), ["Lyrics", "Look", "Words", "Song card", "All views"]);
+  assert.deepEqual(titles("constellation"), ["Lyrics", "Look", "Sky and lines", "Song card", "All views"]);
+  assert.deepEqual(titles("neon"), ["Lyrics", "Look", "Tubes and wall", "Song card", "All views"]);
+  assert.deepEqual(titles("cascade"), ["Lyrics", "Look", "Lines", "Song card", "All views"]);
+  assert.deepEqual(titles("kinetic"), ["Lyrics", "Look", "Words", "Song card", "All views"]);
+  assert.deepEqual(titles("lens"), ["Lyrics", "Look", "Song card", "All views"]);
+  assert.deepEqual(titles("aura"), ["Lyrics", "Look", "Colours", "Song card", "All views"]);
+  assert.deepEqual(titles("glass"), ["Lyrics", "Look", "Lyric card", "Song card", "All views"]);
   for (const v of Object.keys(VIEW_OPTIONS.views)) {
-    const t = titles(v).filter(Boolean);
-    assert.equal(new Set(t).size, t.length, `${v}: each group once`);
+    const g = viewQuickOptions(v);
+    const places = g.map((x) => x.place);
+    assert.deepEqual(places, [...places].sort((a, b) => PLACES.indexOf(a) - PLACES.indexOf(b)), `${v}: in panel order`);
+    const more = g.filter((x) => x.place === "more").map((x) => x.title);
+    assert.equal(new Set(more).size, more.length, `${v}: each group once`);
+    assert.ok(g.find((x) => x.place === "lyrics").options.every((o) => o.kind === "range" && o.sizeOf === v), `${v}: the size is the view's own`);
   }
 });
 
-test("specOption: switches, segments, a menu when the labels would not fit, colours as swatches", () => {
+test("pinned and grouped: Look holds the background and three pinned options, the rest sit in groups", () => {
+  const PINS = {
+    bubbles: ["bubbles_header", "bubbles_theme", "bubbles_bounce"],
+    ribbon: ["ribbon_wave", "ribbon_head", "ribbon_sung"],
+    constellation: ["constellation_colors", "constellation_star_shape", "constellation_star_size"],
+    neon: ["neon_colours", "neon_glow", "neon_flicker"],
+    cascade: ["cascade_theme", "cascade_highlight", "cascade_underline"],
+    kinetic: ["kinetic_entrance", "kinetic_colour", "kinetic_glow"],
+    album: ["album_layout", "album_colors", "album_glow"],
+    lens: ["lens_highlight", "lens_text", "lens_accent_words"],
+    aura: ["aura_intensity", "aura_softness", "aura_drift"],
+    glass: ["glass_surface", "glass_rotation", "glass_tilt"],
+  };
+  assert.deepEqual(Object.keys(PINS).sort(), Object.keys(VIEW_OPTIONS.views).sort());
+  for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {
+    for (const o of d.own) {
+      assert.ok(o.key === "background" || o.pin === true || typeof o.group === "string", `${v} ${o.key}: the background, pinned or in a group`);
+      assert.ok(!(o.pin && o.group), `${v} ${o.key}: pinned or grouped, not both`);
+    }
+    assert.deepEqual(d.own.filter((o) => o.pin).map((o) => o.key), PINS[v], v);
+    const look = viewQuickOptions(v).find((g) => g.place === "look").options.map((o) => o.key);
+    const bg = d.own.some((o) => o.key === "background") ? [`${v}_background`] : [];
+    assert.deepEqual(look, [...bg, ...PINS[v]], `${v}: Look`);
+    // the groups behind More options keep the list's groups, in its order
+    const groups = [...new Set(d.own.filter((o) => o.group).map((o) => o.group))];
+    assert.deepEqual(viewQuickOptions(v).filter((g) => g.place === "more").map((g) => g.title), groups, v);
+  }
+  const bubbles = viewQuickOptions("bubbles");
+  assert.deepEqual(bubbles.find((g) => g.title === "Header and song card").options.map((o) => o.key),
+    ["bubbles_clock_font", "bubbles_song_font", "bubbles_card_style", "bubbles_card_album"]);
+  assert.deepEqual(bubbles.find((g) => g.title === "Place card").options.map((o) => o.key), ["bubbles_place_card", "bubbles_map_moments"]);
+  assert.equal(bubbles.find((g) => g.title === "Place card").options[1].needs, "bubbles_place_card");
+  assert.deepEqual(bubbles.find((g) => g.place === "all").options.map((o) => o.key), ["lyrics_font", "accent_color"], "Bubbles keeps its own alignment");
+  assert.deepEqual(viewQuickOptions("neon").find((g) => g.place === "all").options.map((o) => o.key), ["lyrics_font", "lyrics_align", "accent_color"]);
+  assert.equal(moreSummary(bubbles), "Header and song card, place card, all views");
+  assert.equal(moreSummary(viewQuickOptions("album")), "Layout, song details, lyric lines, motion artwork");
+  assert.equal(moreSummary([]), "");
+});
+
+test("dropdowns only: every choice is a menu, on/off a switch; no segmented controls or native selects", () => {
+  const src = readFileSync(new URL("web/shared/quickpanel.js", root), "utf8");
+  assert.ok(!/ag-qp-seg/.test(src), "no segmented control");
+  assert.ok(!/createElement\("select"|el\("select"/.test(src), "no native select");
+  assert.ok(!/\bdisplay: "select"/.test(src));
+  for (const v of Object.keys(VIEW_OPTIONS.views)) {
+    for (const g of viewQuickOptions(v)) {
+      for (const o of g.options) {
+        assert.ok(["choice", "color", "toggle", "range", "accent"].includes(o.kind), `${v} ${o.key}`);
+        assert.equal(o.display, undefined, `${v} ${o.key}: no display variants`);
+        if (o.kind === "range") assert.equal(g.place, "lyrics");
+        if (o.kind === "accent") assert.equal(g.place, "all");
+      }
+    }
+  }
+  // a colour option's menu: its named values, then the swatches by name; a colour from elsewhere as "Your colour"
+  const hl = specOption("lens_highlight");
+  assert.deepEqual(menuItems(hl, "accent").map((i) => i.label).slice(0, 3), ["Accent", "White", "Coral"]);
+  assert.deepEqual(menuItems(hl, "#123456").at(-1), { value: "#123456", label: "Your colour" });
+  assert.equal(menuItems(hl, "white").length, hl.values.length);
+  assert.equal(menuItems(specOption("kinetic_glow"), "soft").length, 3);
+});
+
+test("specOption: switches and dropdowns, colours with their named values first; retired options none", () => {
   assert.equal(specOption("nope"), null);
   assert.equal(specOption("toString"), null);
-  assert.deepEqual(specOption("neon_wash"), { key: "neon_wash", label: "Light on the wall", kind: "toggle", default: true });
+  assert.deepEqual(specOption("neon_outline"), { key: "neon_outline", label: "Unlit tubes", kind: "toggle", default: true });
+  assert.equal(specOption("neon_wash"), null, "retired: the panel never shows it");
+  assert.equal(specOption("ribbon_trail"), null);
   const glow = specOption("kinetic_glow");
   assert.equal(glow.kind, "choice");
-  assert.equal(glow.display, undefined, "three short values: a segmented control");
-  assert.equal(specOption("ribbon_trail").display, "select", "four values");
-  assert.equal(specOption("album_layout").display, "select", "long labels");
   const hl = specOption("lens_highlight");
   assert.equal(hl.kind, "color");
   assert.deepEqual(hl.named, ["accent", "white"]);
@@ -221,53 +271,11 @@ test("specOption: switches, segments, a menu when the labels would not fit, colo
   assert.equal(settingsPatch(hl, "#fff"), null);
   for (const k of Object.keys(VIEW_OPTIONS.options)) {
     const o = specOption(k);
+    if (VIEW_OPTIONS.options[k].retired) { assert.equal(o, null, k); continue; }
     assert.equal(currentValue(o, {}), VIEW_OPTIONS.options[k].default, k);
     if (o.kind === "toggle") assert.deepEqual(settingsPatch(o, !o.default), { [k]: !o.default }, k);
     else for (const v of o.values) assert.deepEqual(settingsPatch(o, v.value), { [k]: v.value.toLowerCase() }, k);
   }
-});
-
-test("the player bar's options: the same values as the backend, in the panels that open from the bar", async () => {
-  const { CONTROLBAR_OPTIONS, CONTROLBAR_GROUP } = await import("../web/shared/quickpanel.js");
-  const choices = Object.fromEntries([...config.matchAll(/"(controlbar_\w+)": \(([^)]*)\)/g)].map(([, k, v]) => [k, [...v.matchAll(/"(\w+)"/g)].map((m) => m[1])]));
-  assert.deepEqual(CONTROLBAR_OPTIONS.map((o) => o.key), ["controlbar_hide", "controlbar_position", "controlbar_size"]);
-  for (const o of CONTROLBAR_OPTIONS) assert.deepEqual(values(o), choices[o.key], o.key);
-  assert.deepEqual(CONTROLBAR_OPTIONS.map((o) => o.default), ["normal", "bottom", "normal"]);
-  assert.equal(CONTROLBAR_GROUP.title, "Player bar");
-  const hide = CONTROLBAR_OPTIONS[0];
-  assert.equal(currentValue(hide, {}), "normal");
-  assert.equal(currentValue(hide, { controlbar_hide: "never" }), "never");
-  assert.equal(currentValue(hide, { controlbar_hide: "bogus" }), "normal");
-  assert.deepEqual(settingsPatch(hide, "slow"), { controlbar_hide: "slow" });
-  assert.equal(settingsPatch(hide, "sometimes"), null);
-  assert.deepEqual(settingsPatch(CONTROLBAR_OPTIONS[1], "top"), { controlbar_position: "top" });
-  assert.deepEqual(settingsPatch(CONTROLBAR_OPTIONS[2], "compact"), { controlbar_size: "compact" });
-});
-
-test("a panel opened from the bar lists the bar's options; one from another button does not", () => {
-  class Element {
-    children = [];
-    dataset = {};
-    style = { setProperty() {} };
-    classList = { toggle() {} };
-    append(...nodes) { this.children.push(...nodes); }
-    appendChild(n) { this.children.push(n); return n; }
-    setAttribute() {}
-    addEventListener() {}
-    focus() {}
-  }
-  const doc = { body: new Element(), getElementById: () => ({}), createElement: () => new Element() };
-  const win = { addEventListener() {}, requestAnimationFrame() {}, setTimeout() {} };
-  const titles = (p) => {
-    const out = [];
-    const walk = (n) => { if (n.className === "ag-qp-heading") out.push(n.textContent); (n.children || []).forEach(walk); };
-    walk(p.panel);
-    return out;
-  };
-  const make = (extra) => mountQuickPanel(new AfterglowClient({ autoConnect: false }), { document: doc, window: win, ...extra });
-  assert.ok(!titles(make({})).includes("Player bar"));
-  const withBar = make({ bar: { addButton: () => new Element() } });
-  assert.ok(titles(withBar).includes("Player bar"));
 });
 
 test("panelPlacement puts the panel under the anchor when the bar sits at the top", () => {
@@ -283,4 +291,349 @@ test("panelPlacement puts the panel under the anchor when the bar sits at the to
   assert.equal(panelPlacement({ anchor, panel: { width: 400, height: 2000 }, viewport, gap: 12, below: true }).maxHeight, 976);
   // the default stays above the anchor
   assert.ok("bottom" in panelPlacement({ anchor: { left: 900, top: 900, right: 940, bottom: 940 }, panel, viewport, gap: 12 }));
+});
+
+// ---- the panel in a small stand-in DOM: enough of it for mountQuickPanel ----
+
+class FakeEl {
+  constructor(doc, tag) {
+    Object.assign(this, { ownerDocument: doc, tagName: tag.toUpperCase(), children: [], parentNode: null, attrs: {}, dataset: {}, listeners: {}, hidden: false, className: "", disabled: false, _text: "" });
+    const style = {};
+    style.setProperty = (k, v) => { style[k] = v; };
+    this.style = style;
+  }
+  get classList() {
+    const list = () => this.className.split(/\s+/).filter(Boolean);
+    const set = (l) => { this.className = [...new Set(l)].join(" "); };
+    return {
+      add: (...c) => set([...list(), ...c]),
+      remove: (...c) => set(list().filter((x) => !c.includes(x))),
+      toggle: (c, force) => { const on = force === undefined ? !list().includes(c) : !!force; set(on ? [...list(), c] : list().filter((x) => x !== c)); return on; },
+      contains: (c) => list().includes(c),
+    };
+  }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (typeof n === "string") { this.children.push({ text: n, parentNode: this }); continue; }
+      if (n.parentNode) n.remove();
+      n.parentNode = this;
+      this.children.push(n);
+    }
+  }
+  appendChild(n) { this.append(n); return n; }
+  remove() { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter((c) => c !== this); this.parentNode = null; } }
+  get firstChild() { return this.children[0] || null; }
+  set textContent(t) { this.children = []; this._text = String(t); }
+  get textContent() { return this._text + this.children.map((c) => (c.text !== undefined ? c.text : c.textContent)).join(""); }
+  set innerHTML(h) { this.children = []; this._html = h; }
+  insertAdjacentHTML() {}
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
+  removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); }
+  fire(type, props = {}) {
+    const e = { type, target: this, currentTarget: this, detail: 0, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...props };
+    for (const fn of [...(this.listeners[type] || [])]) fn(e);
+    return e;
+  }
+  click() { return this.fire("click"); }
+  contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
+  get isConnected() { return this.ownerDocument.body.contains(this); }
+  focus() { this.ownerDocument.activeElement = this; }
+  blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body; }
+  getBoundingClientRect() { return this.rect || { left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30 }; }
+  getClientRects() { return [1]; }
+  get offsetWidth() { return 320; }
+  get offsetHeight() { return 400; }
+  get scrollHeight() { return 200; }
+  all() { return [this, ...this.children.filter((c) => c instanceof FakeEl).flatMap((c) => c.all())]; }
+  find(pred) { return this.all().filter(pred); }
+}
+function fakePage({ reduced = false, search = "" } = {}) {
+  const doc = { activeElement: null };
+  let win = null;
+  doc.createElement = (t) => new FakeEl(doc, t);
+  doc.body = new FakeEl(doc, "body");
+  doc.head = new FakeEl(doc, "head");
+  doc.getElementById = (id) => [...doc.head.all(), ...doc.body.all()].find((n) => n.id === id) || null;
+  doc.activeElement = doc.body;
+  const timers = new Map();
+  let nextId = 1;
+  win = doc.win = {
+    innerWidth: 1920, innerHeight: 1080, listeners: {}, animations: [], location: { search },
+    addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); },
+    removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); },
+    fire(type, props) { const e = { type, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...props }; for (const fn of [...(this.listeners[type] || [])]) fn(e); return e; },
+    setTimeout(fn) { const id = nextId++; timers.set(id, fn); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    requestAnimationFrame() {},
+    getComputedStyle: () => ({ opacity: "1", clipPath: "none", fontSize: "16px" }),
+    matchMedia: () => ({ matches: reduced }),
+    dispatchEvent() {},
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+  };
+  // every element can animate: the animation is recorded and finishes when told to
+  FakeEl.prototype.animate = function (keyframes, timing) {
+    const a = { el: this, keyframes, timing, cancelled: false, onfinish: null, cancel() { this.cancelled = true; }, finish() { if (this.onfinish) this.onfinish(); } };
+    this.ownerDocument.win.animations.push(a);
+    return a;
+  };
+  return { doc, win, timers, runTimers() { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } } };
+}
+function mountIn(page, view, extra = {}) {
+  const ag = new AfterglowClient({ autoConnect: false });
+  ag.connected = true;
+  const sent = [];
+  ag.setSettings = (patch) => { sent.push(patch); return true; };
+  const bar = { addButton: () => { const b = page.doc.createElement("button"); page.doc.body.append(b); b.rect = { left: 1700, top: 1000, right: 1740, bottom: 1040 }; return b; } };
+  const p = mountQuickPanel(ag, { document: page.doc, window: page.win, title: "Test", groups: viewQuickOptions(view), bar, ...extra });
+  return { ag, p, sent, el: p.panel };
+}
+const byClass = (root, c) => root.find((n) => n.classList.contains(c));
+const labelled = (root, text) => byClass(root, "ag-qp-row").find((r) => r.children[0]?.textContent === text);
+
+test("the panel in a page: Lyrics, Look, More options folded, All settings; no player bar options", () => {
+  const page = fakePage();
+  const { el, p } = mountIn(page, "bubbles");
+  const headings = byClass(el, "ag-qp-heading").map((h) => h.textContent);
+  assert.deepEqual(headings, ["Lyrics", "Look", "Header and song card", "Place card", "All views"]);
+  assert.ok(!el.find((n) => /Player bar|Hide after|Position/.test(n._text || "") && n.classList.contains("ag-qp-label")).length, "the bar's own options live in Settings");
+  assert.equal(byClass(el, "ag-qp-note")[0].textContent, "Player bar options are in Settings.");
+  // folded: the extra groups are inert until More options is pressed
+  const wrap = byClass(el, "ag-qp-morewrap")[0];
+  const [more, fewer] = byClass(el, "ag-qp-more");
+  assert.equal(more.textContent.startsWith("More options"), true);
+  assert.equal(fewer.textContent, "Fewer options");
+  assert.equal(wrap.children[0].inert, true);
+  assert.equal(more.getAttribute("aria-expanded"), "false");
+  p.open();
+  more.click();
+  assert.equal(wrap.classList.contains("open"), true);
+  assert.equal(wrap.children[0].inert, false);
+  assert.equal(more.getAttribute("aria-expanded"), "true");
+  fewer.click();
+  assert.equal(wrap.classList.contains("open"), false);
+  assert.equal(page.doc.activeElement, more, "Fewer options hands focus back to More options");
+  // every choice is a dropdown button, every on/off a switch: no radios but the accent swatches
+  const radios = el.find((n) => n.type === "radio");
+  assert.ok(radios.every((r) => r.parentNode.parentNode.classList.contains("ag-qp-swatches")));
+  assert.equal(byClass(el, "ag-qp-select").length, 8, "background, header, colour, bounce; two fonts and the card; the lyric font");
+  assert.equal(el.find((n) => n.tagName === "SELECT").length, 0);
+  p.destroy();
+});
+
+test("the panel's timing row shows only with a song; the size row is the view's own and double-click resets it", () => {
+  const page = fakePage();
+  const { ag, el, p, sent } = mountIn(page, "neon");
+  p.open();
+  const timing = labelled(el, "Timing");
+  assert.equal(timing.hidden, true);
+  ag._handle({ type: "track", track: { song_key: "paper band\nfolded sky" } });
+  assert.equal(timing.hidden, false);
+  ag._handle({ type: "track", track: null });
+  assert.equal(timing.hidden, true);
+  const size = labelled(el, "Size");
+  const input = size.find((n) => n.type === "range")[0];
+  ag._handle({ type: "settings", lyrics_text_scale: 1.3, lyrics_text_scale_views: { neon: 0.8 } });
+  assert.equal(input.value, "0.8");
+  input.value = "1.2";
+  input.fire("change");
+  assert.deepEqual(sent.at(-1), { lyrics_text_scale_views: { neon: 1.2 } });
+  // double-click: the view's own size goes (null), it follows the size for every view again
+  input.fire("dblclick");
+  assert.deepEqual(sent.at(-1), { lyrics_text_scale_views: { neon: null } });
+  assert.equal(input.value, "1.3", "shows the size for every view at once");
+  assert.deepEqual(settingsPatch(viewQuickOptions("neon")[0].options[0], null), { lyrics_text_scale_views: { neon: null } });
+  assert.equal(settingsPatch(OPTIONS.lyrics_text_scale, null), null, "the size for every view has no null");
+  p.destroy();
+});
+
+test("a dropdown opens a glass menu: keys move, Esc closes the menu before the panel, a pick sends the setting", () => {
+  const page = fakePage();
+  const { el, p, sent } = mountIn(page, "kinetic");
+  p.open();
+  const row = labelled(el, "Glow");
+  const btn = byClass(row, "ag-qp-select")[0];
+  assert.equal(btn.textContent, "Soft");
+  assert.equal(btn.getAttribute("aria-haspopup"), "listbox");
+  btn.click();
+  const menu = byClass(page.doc.body, "ag-menu")[0];
+  assert.ok(menu, "the menu is in the page");
+  assert.equal(menu.getAttribute("role"), "listbox");
+  assert.equal(btn.getAttribute("aria-expanded"), "true");
+  const items = menu.children;
+  assert.deepEqual(items.map((i) => i.textContent), ["Off", "Soft", "Strong"]);
+  assert.equal(page.doc.activeElement, items[1], "the chosen value has focus");
+  assert.ok(page.win.animations.some((a) => a.el === menu && a.keyframes[0].clipPath.startsWith("inset(")), "it grows out of its button");
+  menu.fire("keydown", { key: "ArrowDown" });
+  assert.equal(page.doc.activeElement, items[2]);
+  menu.fire("keydown", { key: "ArrowDown" });
+  assert.equal(page.doc.activeElement, items[0], "wraps around");
+  menu.fire("keydown", { key: "End" });
+  assert.equal(page.doc.activeElement, items[2]);
+  menu.fire("keydown", { key: "Home" });
+  assert.equal(page.doc.activeElement, items[0]);
+  menu.fire("keydown", { key: "ArrowUp" });
+  assert.equal(page.doc.activeElement, items[2]);
+  // Esc: the menu closes, the panel stays
+  page.win.fire("keydown", { key: "Escape" });
+  assert.equal(p.isOpen(), true);
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+  assert.equal(page.doc.activeElement, btn);
+  // Tab closes it too
+  btn.click();
+  byClass(page.doc.body, "ag-menu").at(-1).fire("keydown", { key: "Tab" });
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+  // a pick
+  btn.click();
+  const m2 = byClass(page.doc.body, "ag-menu").at(-1);
+  m2.children[2].click();
+  assert.deepEqual(sent.at(-1), { kinetic_glow: "strong" });
+  assert.equal(btn.textContent, "Strong");
+  // the second Esc closes the panel
+  page.win.fire("keydown", { key: "Escape" });
+  assert.equal(p.isOpen(), false);
+  p.destroy();
+});
+
+test("open and close: a clip-path window out of the gear, retargeted mid-way, nothing left running when closed", () => {
+  const page = fakePage();
+  const { el, p } = mountIn(page, "ribbon");
+  const gear = p.button;
+  assert.ok(gear.classList.contains("ag-qp-gear"), "the gear turns and stays lit while open");
+  p.open();
+  assert.equal(el.hidden, false);
+  assert.ok(el.classList.contains("open") && el.classList.contains("enter"));
+  assert.equal(gear.getAttribute("aria-expanded"), "true");
+  const opening = page.win.animations.at(-1);
+  assert.equal(opening.timing.duration, OPEN_MS);
+  assert.equal(OPEN_MS, 560);
+  assert.match(opening.keyframes[0].clipPath, /^inset\(.* round 20px\)$/, "starts as the gear's pill");
+  assert.match(opening.keyframes.at(-1).clipPath, /^inset\(0px round \d+px\)$/);
+  // closing mid-way: the open animation is cancelled and the close starts from where it is
+  p.close();
+  assert.equal(opening.cancelled, true);
+  const closing = page.win.animations.at(-1);
+  assert.equal(closing.timing.duration, CLOSE_MS);
+  assert.equal(CLOSE_MS, 300);
+  assert.equal(closing.keyframes.at(-1).opacity, 0);
+  assert.equal(el.hidden, false, "still shrinking");
+  closing.finish();
+  assert.equal(el.hidden, true, "closed: display none, no layer");
+  assert.equal(closing.cancelled, true, "the finished animation is dropped, nothing stays on the panel");
+  assert.equal(el.style["will-change"], undefined);
+  assert.equal(page.timers.size, 0, "no timer runs while closed");
+  p.destroy();
+});
+
+test("reduced motion: a plain fade, no clip-path", () => {
+  for (const page of [fakePage({ reduced: true }), fakePage()]) {
+    const { ag, p } = mountIn(page, "neon");
+    ag._handle({ type: "settings", reduced_motion: !page.win.matchMedia().matches });
+    p.open();
+    const a = page.win.animations.at(-1);
+    assert.deepEqual(a.keyframes.map((k) => Object.keys(k).sort()), [["opacity"], ["opacity"]]);
+    assert.ok(a.timing.duration <= 200);
+    p.close();
+    p.destroy();
+  }
+});
+
+test("anchorClip, menuPlacement: the shapes the panel and its menus grow from", () => {
+  assert.equal(anchorClip({ left: 100, top: 100, right: 400, bottom: 600 }, { left: 300, top: 620, right: 340, bottom: 660 }),
+    "inset(520px 60px -60px 200px round 20px)");
+  const viewport = { width: 1920, height: 1080 };
+  const below = menuPlacement({ button: { left: 1500, top: 300, right: 1620, bottom: 330 }, menu: { width: 160, height: 200 }, viewport });
+  assert.deepEqual(below, { left: 1460, top: 336, width: 160, maxHeight: 1064, below: true });
+  const above = menuPlacement({ button: { left: 1500, top: 950, right: 1620, bottom: 980 }, menu: { width: 100, height: 200 }, viewport });
+  assert.equal(above.below, false);
+  assert.equal(above.top, 950 - 6 - 200);
+  assert.equal(above.width, 120, "never narrower than its button");
+  assert.equal(menuPlacement({ button: { left: 0, top: 0, right: 50, bottom: 30 }, menu: { width: 100, height: 50 }, viewport }).left, 8);
+});
+
+test("tokens: the panel and the player bar share the liquid glass rim and sheen", () => {
+  const tokens = readFileSync(new URL("web/shared/tokens.css", root), "utf8");
+  for (const t of ["--ag-glass-rim", "--ag-glass-sheen", "--ag-glass-card", "--ag-glass-card-ring"]) assert.match(tokens, new RegExp(`^\\s*${t}:`, "m"), t);
+  const qp = readFileSync(new URL("web/shared/quickpanel.js", root), "utf8");
+  const bar = readFileSync(new URL("web/shared/controlbar.js", root), "utf8");
+  for (const src of [qp, bar]) {
+    assert.match(src, /var\(--ag-glass-sheen\)/);
+    assert.match(src, /var\(--ag-floating-bar-ring\), var\(--ag-glass-rim\), var\(--ag-player-bar-shadow\)/);
+  }
+  for (const [, name] of qp.matchAll(/var\((--ag-[a-z0-9-]+)\)/g)) assert.match(tokens, new RegExp(`^\\s*${name}:`, "m"), name);
+  assert.ok(!/will-change/.test(qp), "no permanent compositor layer");
+});
+
+test("settings window parity: each view's panel and its Settings page list the same options in the same sections", async () => {
+  const { viewGroupsFrom, rowSections } = await import("../electron/settings/renderer/model.mjs");
+  const pages = viewGroupsFrom(VIEW_OPTIONS);
+  assert.equal(pages.length, Object.keys(VIEW_OPTIONS.views).length);
+  for (const page of pages) {
+    const panel = viewQuickOptions(page.folder);
+    const own = panel.filter((g) => g.place === "look" || g.place === "more");
+    // the panel's Look card is the page's untitled first section, its More groups the page's headed ones
+    const sections = rowSections(page.rows).filter((s) => s.rows.length);
+    assert.deepEqual(sections.map((s) => [s.title || "Look", s.rows.map((r) => r.key)]), own.map((g) => [g.title, g.options.map((o) => o.key)]), page.label);
+    // the lyric size: a slider on both, for this view only
+    assert.equal(page.textScale, panel.some((g) => g.place === "lyrics"), page.label);
+    // the options for all views: the page names them, the panel lists them
+    const all = panel.find((g) => g.place === "all")?.options.map((o) => o.key) || [];
+    assert.deepEqual(all, page.follows, page.label);
+  }
+  // the player bar's options left the panel for Settings' Appearance page
+  const html = readFileSync(new URL("electron/settings/renderer/index.html", root), "utf8");
+  for (const id of ["controlbar-hide", "controlbar-position", "controlbar-size"]) assert.match(html, new RegExp(`id="${id}"`), id);
+  const src = readFileSync(new URL("web/shared/quickpanel.js", root), "utf8");
+  assert.ok(!/controlbar_(hide|size)|choice\("controlbar_|CONTROLBAR_/.test(src), "the panel has no player bar options (it only reads where the bar sits)");
+});
+
+test("the dropdown: a held Esc closes only the menu; a resize closes it; a closing menu is out of reach and goes on teardown", () => {
+  const page = fakePage();
+  const { el, p } = mountIn(page, "kinetic");
+  p.open();
+  const btn = byClass(labelled(el, "Glow"), "ag-qp-select")[0];
+  btn.click();
+  page.win.fire("keydown", { key: "Escape" });
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+  const repeat = page.win.fire("keydown", { key: "Escape", repeat: true });
+  assert.equal(p.isOpen(), true, "key-repeat does not go on to close the panel");
+  assert.equal(repeat.defaultPrevented, true, "and does not reach the view (or full screen)");
+  // resize: the menu closes and focus goes back to its button
+  btn.click();
+  assert.equal(btn.getAttribute("aria-expanded"), "true");
+  page.win.fire("resize", {});
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+  assert.equal(byClass(page.doc.body, "ag-menu").filter((m) => !m.inert).length, 0, "the resized-away menu is gone at once");
+  assert.equal(page.doc.activeElement, btn);
+  // a pick: the menu shrinks away, inert and click-through at once
+  btn.click();
+  const menu = byClass(page.doc.body, "ag-menu").find((m) => !m.inert);
+  menu.children[0].click();
+  assert.equal(menu.inert, true);
+  assert.equal(menu.style.pointerEvents, "none");
+  assert.equal(menu.isConnected, true, "still shrinking");
+  p.destroy();
+  assert.equal(menu.isConnected, false, "teardown removes it");
+  // a page that draws no frames: the fallback timer removes it
+  const page2 = fakePage();
+  const two = mountIn(page2, "kinetic");
+  two.p.open();
+  const b2 = byClass(labelled(two.el, "Glow"), "ag-qp-select")[0];
+  b2.click();
+  const m2 = byClass(page2.doc.body, "ag-menu")[0];
+  m2.children[1].click();
+  assert.equal(m2.isConnected, true);
+  page2.runTimers();
+  assert.equal(m2.isConnected, false);
+  two.p.destroy();
+});
+
+test("?motion=reduced: the panel fades, like the views", () => {
+  const page = fakePage({ search: "?motion=reduced" });
+  const { p } = mountIn(page, "neon");
+  p.open();
+  assert.deepEqual(page.win.animations.at(-1).keyframes.map((k) => Object.keys(k)), [["opacity"], ["opacity"]]);
+  p.destroy();
 });

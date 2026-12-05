@@ -86,7 +86,7 @@ function refitAll() {
 }
 
 function sizeWheel() {
-  const { heightLimit, radius, perspective } = wheelMetrics(window.innerWidth, window.innerHeight, textScale(ag.settings));
+  const { heightLimit, radius, perspective } = wheelMetrics(window.innerWidth, window.innerHeight, textScale(ag.settings, "lens"));
   wordHeightLimit = heightLimit;
   wordWidthLimit = window.innerWidth * WORD_WIDTH_LIMIT;
   root.style.setProperty("--wheel-radius", `${radius}px`);
@@ -98,7 +98,7 @@ window.addEventListener("resize", sizeWheel);
 
 function updateLook() {
   options = readOptions(ag.settings, location.search);
-  root.style.setProperty("--text-scale", textScale(ag.settings));
+  root.style.setProperty("--text-scale", textScale(ag.settings, "lens"));
   sizeWheel();
   const { color, palette } = accentFor(ag.track, ag.settings);
   root.style.setProperty("--accent", color || "var(--ag-white)");

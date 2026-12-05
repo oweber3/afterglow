@@ -12,6 +12,21 @@ test("textScale: default, clamp, invalid", () => {
   for (const bad of ["1.2", null, NaN, Infinity, {}, true]) assert.equal(textScale({ lyrics_text_scale: bad }), 1);
 });
 
+test("textScale per view: the view's own size, else lyrics_text_scale, else 1", () => {
+  const s = { lyrics_text_scale: 1.2, lyrics_text_scale_views: { bubbles: 1.15, neon: 9, kinetic: "big", glass: 0.1 } };
+  assert.equal(textScale(s, "bubbles"), 1.15);
+  assert.equal(textScale(s, "neon"), 1.5, "clamped");
+  assert.equal(textScale(s, "glass"), 0.75, "clamped");
+  assert.equal(textScale(s, "kinetic"), 1.2, "an invalid entry falls back to the global size");
+  assert.equal(textScale(s, "ribbon"), 1.2, "no entry: the global size");
+  assert.equal(textScale(s), 1.2, "no view: the global size");
+  assert.equal(textScale({ lyrics_text_scale_views: { bubbles: 0.9 } }, "bubbles"), 0.9);
+  assert.equal(textScale({ lyrics_text_scale_views: { bubbles: 0.9 } }, "ribbon"), 1);
+  for (const bad of [null, "x", [1.2], 7]) assert.equal(textScale({ lyrics_text_scale: 1.1, lyrics_text_scale_views: bad }, "bubbles"), 1.1);
+  assert.equal(textScale({ lyrics_text_scale_views: { toString: 1.3 } }, "toString"), 1.3, "own keys only, no prototype");
+  assert.equal(textScale({ lyrics_text_scale_views: {} }, "constructor"), 1);
+});
+
 test("placeCardOn: only false turns it off", () => {
   assert.equal(placeCardOn(undefined), true);
   assert.equal(placeCardOn({}), true);

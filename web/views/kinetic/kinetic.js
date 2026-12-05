@@ -91,7 +91,7 @@ opts.on(applyOptions);
 applyOptions(opts.values);
 let ts = 1;   // lyrics_text_scale, read when the settings change
 ag.on("settings", () => {
-  const v = textScale(ag.settings);
+  const v = textScale(ag.settings, "kinetic");
   if (v === ts) return;
   ts = v;
   document.documentElement.style.setProperty("--ts", String(ts));

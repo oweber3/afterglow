@@ -1,5 +1,5 @@
-// The Bubbles view's look options (web/views/bubbles/options.js): song card, bubble colour,
-// shape, tails, earlier lines, chat width, bounce, ripples and typing dots.
+// The Bubbles view's look options (web/views/bubbles/options.js): song card, bubble colour and
+// bounce. Shape, tails, earlier lines, chat width, ripples and typing dots are retired.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -24,37 +24,43 @@ test("every option is well formed, with a unique key and URL parameter", () => {
       assert.equal(typeof o.default, "boolean");
     }
   }
-  assert.ok(OPTIONS.length >= 8);
+  assert.equal(OPTIONS.length, 4);
 });
 
 test("defaults keep today's look", () => {
   assert.deepEqual(readOptions({}, params("")), {
-    card: "row", album: false, theme: "classic", shape: "round", tail: "corner",
-    history: "normal", column: "normal", bounce: "normal", ripples: true, typing: true,
+    card: "row", album: false, theme: "classic", bounce: "normal",
   });
   assert.deepEqual(readOptions(undefined, undefined), readOptions({}, params("")));
 });
 
 test("URL parameter, then the setting, then the default", () => {
-  const s = { bubbles_theme: "album", bubbles_ripples: false, bubbles_card_style: "stack" };
-  const o = readOptions(s, params("theme=green&ripples=1"));
+  const s = { bubbles_theme: "album", bubbles_card_album: false, bubbles_card_style: "stack" };
+  const o = readOptions(s, params("theme=green&album=1"));
   assert.equal(o.theme, "green");
-  assert.equal(o.ripples, true);
+  assert.equal(o.album, true);
   assert.equal(o.card, "stack");
   assert.equal(readOptions({ bubbles_theme: "neon" }, params("")).theme, "classic", "unknown setting ignored");
   assert.equal(readOptions(s, params("theme=neon")).theme, "album", "unknown URL value ignored");
-  assert.equal(readOptions({ bubbles_typing: "no" }, params("")).typing, true, "a toggle needs a real boolean");
-  for (const [q, v] of [["typing=0", false], ["typing=off", false], ["typing=false", false], ["typing=on", true], ["typing=maybe", true]]) {
-    assert.equal(readOptions({}, params(q)).typing, v, q);
+  assert.equal(readOptions({ bubbles_card_album: "yes" }, params("")).album, false, "a toggle needs a real boolean");
+  for (const [q, v] of [["album=0", false], ["album=off", false], ["album=false", false], ["album=on", true], ["album=maybe", false]]) {
+    assert.equal(readOptions({}, params(q)).album, v, q);
   }
 });
 
-test("earlier lines: how many bubbles stay on screen", () => {
-  assert.equal(visibleCount("normal", false), 4);   // today's numbers
-  assert.equal(visibleCount("normal", true), 7);
-  assert.ok(visibleCount("few", false) < visibleCount("normal", false));
-  assert.ok(visibleCount("many", true) > visibleCount("normal", true));
-  assert.equal(visibleCount("bogus", true), 7);
+test("earlier lines: how many bubbles stay on screen (always \"Some\")", () => {
+  assert.equal(visibleCount(false), 4);   // the numbers from before the option was retired
+  assert.equal(visibleCount(true), 7);
+});
+
+test("the retired options are read nowhere: settings for them change nothing", () => {
+  const js = readFileSync(new URL("../web/views/bubbles/bubbles.js", import.meta.url), "utf8");
+  for (const word of ["opts.shape", "opts.tail", "opts.column", "opts.history", "opts.ripples", "opts.typing", "lyricsAlign"]) {
+    assert.ok(!js.includes(word), `bubbles.js still reads ${word}`);
+  }
+  const retired = { bubbles_shape: "pill", bubbles_tail: "curl", bubbles_column: "wide", bubbles_history: "many",
+    bubbles_ripples: false, bubbles_typing: false };
+  assert.deepEqual(readOptions(retired, params("shape=square&typing=0")), readOptions({}, params("")));
 });
 
 test("bounce scales the motion, normal leaves it alone", () => {
@@ -75,7 +81,7 @@ test("text on a coloured bubble stays readable", () => {
 
 test("the stylesheet has a rule for every non-default choice", () => {
   const css = readFileSync(new URL("../web/views/bubbles/bubbles.css", import.meta.url), "utf8");
-  const attr = { card: "card", shape: "shape", tail: "tail", column: "column" };
+  const attr = { card: "card" };
   for (const o of OPTIONS) {
     const a = attr[o.param];
     if (!a) continue;
@@ -94,20 +100,15 @@ test("the page has the album line and no mis-encoded text", () => {
   assert.ok(!/â€|Ã/.test(js), "no mojibake in bubbles.js");
 });
 
-test("every chat width leaves room at the screen edge for a bubble's bounce and its tail", () => {
+test("the chat leaves room at the screen edge for a bubble's bounce", () => {
   const css = readFileSync(new URL("../web/views/bubbles/bubbles.css", import.meta.url), "utf8");
-  const widths = css.slice(css.indexOf("/* chat width (bubbles_column) */"), css.indexOf("/* chat area */"));
-  const block = widths.slice(widths.indexOf("@media (orientation: portrait)"));
-  const rules = [...block.matchAll(/data-column="(\w+)"\]\s*\{\s*--col:\s*([\d.]+)vw;\s*--bw:\s*([\d.]+)%/g)];
-  assert.equal(rules.length, 2, "portrait narrow and wide rules found");
+  const m = /@media \(orientation: portrait\) \{ :root \{ --k: 1.3; --col: ([\d.]+)vw; --bw: ([\d.]+)%/.exec(css);
+  assert.ok(m, "portrait column rule found");
   // Portrait (1vmin = 1vw, --k 1.3), text 100%, the default bounce: a bubble at the edge of the
   // chat grows about its centre by up to (1 + 0.08)(1 + 0.018)(1 + 0.0075) (bubbles.js BUMP_*,
-  // the sung emphasis), and a curl tail reaches 1.6vmin x --k beyond it.
+  // the sung emphasis).
   const halfGrow = ((1 + 0.08) * (1 + 0.018) * (1 + 0.0075) - 1) / 2;
-  const tail = 1.6 * 1.3;
-  for (const [, name, col, bw] of rules) {
-    const margin = (100 - Number(col)) / 2;
-    const need = (Number(col) * Number(bw) / 100) * halfGrow + tail;
-    assert.ok(margin >= need, `${name}: ${margin}vw margin < ${need.toFixed(2)}vw needed`);
-  }
+  const [, col, bw] = m;
+  const margin = (100 - Number(col)) / 2;
+  assert.ok(margin >= (Number(col) * Number(bw) / 100) * halfGrow);
 });

@@ -26,11 +26,12 @@ test("every option is a well-formed choice or switch the quick panel can show", 
   }
 });
 
-test("the quick panel: background first, then the view's groups, then the lyric options", () => {
+test("the quick panel: its size, Look (background and pinned options), its other groups, then all views", () => {
   const groups = viewQuickOptions("neon");
-  assert.equal(groups[0].options[0].key, "neon_background");
-  assert.deepEqual(groups.slice(1, -1).map((g) => g.title), ["Song card", "Tubes", "Wall"]);
-  assert.equal(groups.at(-1).title, "Lyrics on all screens");
+  assert.deepEqual(groups[0].options.map((o) => o.key), ["lyrics_text_scale"]);
+  assert.deepEqual(groups[1].options.map((o) => o.key), ["neon_background", "neon_colours", "neon_glow", "neon_flicker"]);
+  assert.deepEqual(groups.slice(2, -1).map((g) => g.title), ["Tubes and wall", "Song card"]);
+  assert.equal(groups.at(-1).title, "All views");
 });
 
 test("tube colours: the album's, the classic sign colours, or one colour", () => {
@@ -92,9 +93,16 @@ test("styles: the card strikes on, rests with reduced motion, and the options ha
   assert.match(css, /shared\/tokens\.css/);
   assert.match(css, /@keyframes nc-strike/);
   assert.match(css, /html\.reduced \.nc\.on \.nc-lit/);
-  for (const sel of ['data-glow="soft"', 'data-glow="intense"', 'data-outline="off"', 'data-wall="plain"', 'data-frame="pill"', 'data-frame="none"', 'data-place="left"']) {
+  for (const sel of ['data-glow="soft"', 'data-glow="intense"', 'data-outline="off"', 'data-wall="plain"', 'data-place="left"']) {
     assert.ok(css.includes(sel), sel);
   }
+});
+
+test("the card frame and the light on the wall are retired: always the tube and the wash", () => {
+  assert.ok(!OPTIONS.some((o) => o.key === "neon_card_frame" || o.key === "neon_wash"));
+  const js = readFileSync(new URL("../web/views/neon/neon.js", import.meta.url), "utf8");
+  assert.ok(!js.includes("O.neon_card_frame") && !js.includes("O.neon_wash"), "read nowhere");
+  assert.match(js, /frame: "tube"/);
 });
 
 // A fake document for mountSongCard: an element is 20px a character at 40px type (its own

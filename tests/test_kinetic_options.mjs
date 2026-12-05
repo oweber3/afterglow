@@ -26,11 +26,12 @@ test("every option is a well-formed choice or switch the quick panel can show", 
   }
 });
 
-test("the quick panel: background first, then the view's groups, then the lyric options", () => {
+test("the quick panel: its size, Look (background and pinned options), its other groups, then all views", () => {
   const groups = viewQuickOptions("kinetic");
-  assert.equal(groups[0].options[0].key, "kinetic_background");
-  assert.deepEqual(groups.slice(1, -1).map((g) => g.title), ["Song card", "Words", "Look"]);
-  assert.equal(groups.at(-1).title, "Lyrics on all screens");
+  assert.deepEqual(groups[0].options.map((o) => o.key), ["lyrics_text_scale"]);
+  assert.deepEqual(groups[1].options.map((o) => o.key), ["kinetic_background", "kinetic_entrance", "kinetic_colour", "kinetic_glow"]);
+  assert.deepEqual(groups.slice(2, -1).map((g) => g.title), ["Words", "Song card"]);
+  assert.equal(groups.at(-1).title, "All views");
   assert.equal(groups.flatMap((g) => g.options).filter((o) => o.key.startsWith("kinetic_") && o.key !== "kinetic_background").length, OPTIONS.length);
 });
 

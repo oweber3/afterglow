@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   OPTIONS, readOptions, themeColors, THEMES, FALLBACK_ACCENT,
-  STAR_SIZE, LABEL_SIZE, LINK_ALPHA, SKY_COUNT, SKY_MAX, LINGER_MS, STAR_POINTS,
+  STAR_SIZE, SKY_COUNT, SKY_MAX, LINGER_MS, STAR_POINTS,
 } from "../web/views/constellation/options.js";
 
 const byParam = Object.fromEntries(OPTIONS.map((o) => [o.param, o]));
@@ -27,7 +27,7 @@ test("every option is well formed, prefixed and unique", () => {
       assert.equal(typeof o.default, "boolean");
     }
   }
-  assert.ok(OPTIONS.length >= 8 && OPTIONS.length <= 14);
+  assert.equal(OPTIONS.length, 9);
 });
 
 test("defaults when nothing is set", () => {
@@ -38,8 +38,7 @@ test("defaults when nothing is set", () => {
 test("nothing set gives the view's look from before the options", () => {
   assert.deepEqual(readOptions({}, new URLSearchParams()), {
     card: "off", cardpos: "center", colors: "album", stars: "four", starsize: "medium",
-    labelsize: "medium", links: "solid", linkglow: "normal", sky: "normal", drift: true,
-    linger: "normal", ghost: false,
+    links: "solid", sky: "normal", linger: "normal", ghost: false,
   });
   assert.equal(SKY_COUNT.normal, 170, "the same 170 sky stars as before");
   assert.equal(STAR_POINTS.four, 4);
@@ -58,10 +57,10 @@ test("the settings field over the default, the URL over the settings", () => {
 });
 
 test("invalid values fall through", () => {
-  const s = { constellation_card: "huge", constellation_drift: "yes", constellation_star_shape: "FOUR" };
-  const o = readOptions(s, new URLSearchParams("card=bogus&drift=maybe&stars="));
+  const s = { constellation_card: "huge", constellation_ghost: "yes", constellation_star_shape: "FOUR" };
+  const o = readOptions(s, new URLSearchParams("card=bogus&ghost=maybe&stars="));
   assert.equal(o.card, "off");
-  assert.equal(o.drift, true);
+  assert.equal(o.ghost, false);
   assert.equal(o.stars, "four");
   // a valid setting survives an invalid URL value
   assert.equal(readOptions({ constellation_sky: "dense" }, new URLSearchParams("sky=lots")).sky, "dense");
@@ -70,18 +69,17 @@ test("invalid values fall through", () => {
 test("toggles from the URL: 1/0, on/off, true/false", () => {
   for (const v of ["1", "on", "true", "ON", "True"]) assert.equal(readOptions({}, new URLSearchParams("ghost=" + v)).ghost, true, v);
   for (const v of ["0", "off", "false"]) assert.equal(readOptions({ constellation_ghost: true }, new URLSearchParams("ghost=" + v)).ghost, false, v);
-  assert.equal(readOptions({ constellation_drift: false }, new URLSearchParams("drift=on")).drift, true);
 });
 
 test("every choice value has a meaning", () => {
-  const tables = { starsize: STAR_SIZE, labelsize: LABEL_SIZE, linkglow: LINK_ALPHA, sky: SKY_COUNT, linger: LINGER_MS, stars: STAR_POINTS, colors: THEMES };
+  const tables = { starsize: STAR_SIZE, sky: SKY_COUNT, linger: LINGER_MS, stars: STAR_POINTS, colors: THEMES };
   for (const [param, table] of Object.entries(tables)) {
     assert.deepEqual(byParam[param].values.map((v) => v.value).sort(), Object.keys(table).sort(), param);
   }
   assert.ok(Object.values(SKY_COUNT).every((n) => n <= SKY_MAX));
   assert.ok(LINGER_MS.short < LINGER_MS.normal && LINGER_MS.normal < LINGER_MS.long);
   assert.equal(LINGER_MS.normal, 2100, "the default keeps the view's old timing");
-  assert.equal(STAR_SIZE.medium, 1); assert.equal(LABEL_SIZE.medium, 1); assert.equal(LINK_ALPHA.normal, 1);
+  assert.equal(STAR_SIZE.medium, 1);
 });
 
 test("theme colours: album follows the song, others are fixed, mono keeps a visible core", () => {
@@ -103,4 +101,11 @@ test("the view reads the options at start and on every settings message", () => 
   assert.ok(js.includes("readOptions(ag.settings, params)"));
   assert.ok(/ag\.on\("settings", applyLook\)/.test(js));
   assert.ok(js.includes("frameGate()") && js.includes("quietCap("), "keeps the frame cap");
+});
+
+test("word size, link brightness and sky motion are retired: read nowhere", () => {
+  const js = readFileSync(new URL("../web/views/constellation/constellation.js", import.meta.url), "utf8");
+  for (const word of ["labelsize", "linkglow", "opt.drift", "LABEL_SIZE", "LINK_ALPHA"]) assert.ok(!js.includes(word), word);
+  const retired = { constellation_label_size: "large", constellation_link_brightness: "faint", constellation_drift: false };
+  assert.deepEqual(readOptions(retired, new URLSearchParams("labelsize=small&drift=0")), readOptions({}, new URLSearchParams()));
 });
