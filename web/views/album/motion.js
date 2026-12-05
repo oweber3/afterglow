@@ -23,3 +23,13 @@ export function breath(tMs) {
 export function smoothStep(cur, target, dtMs, tauMs) {
   return cur + (target - cur) * (1 - Math.exp(-dtMs / tauMs));
 }
+
+// The breathing glow fills the screen, so every change to it costs a full-screen composite (on a
+// Retina Mac most of the GPU). It moves slowly, so it is updated at 30 Hz: every other frame at
+// 60 Hz. The music level is still smoothed every frame; only the writes are spaced out.
+export const GLOW_STEP_MS = 1000 / 30;
+// true when the glow should take its new value at `now` (ms) after last doing so at `lastAt`.
+// The 4 ms slack keeps a 60 Hz loop with a little jitter at exactly every other frame.
+export function glowDue(now, lastAt) {
+  return now - lastAt >= GLOW_STEP_MS - 4;
+}

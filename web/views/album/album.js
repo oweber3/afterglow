@@ -1,6 +1,6 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { spring, breath, smoothStep } from "./motion.js";
+import { spring, breath, smoothStep, glowDue } from "./motion.js";
 import { splitTitle } from "./title.js";
 import { chooseArt, coverGeometry, cropPosition, normMode, ASPECT } from "./motionart.js";
 import { createCoverLive } from "./coverlive.js";
@@ -903,7 +903,7 @@ syncReduced();
 let springStart = -1e9;      // performance.now() of the last track change
 const AUDIO_FRESH_MS = 1000;
 let lastAudioAt = -1e9, pulse = 0, lastBeatSeen = false;
-let level = 0.35, lastT = performance.now();
+let level = 0.35, lastT = performance.now(), glowAt = -1e9;
 const STILL_PHASE = 0.45;
 
 ag.on("audio", (m) => {
@@ -930,6 +930,10 @@ function motionFrame(now, dt) {
     pulse = Math.max(0, pulse - dt / 320);
     p = fresh && !reduced ? pulse * pulse : 0;
   }
+  // written at 30 Hz (motion.js): a smaller step than the smoothing already makes, half the
+  // full-screen composites
+  if (!still && !glowDue(now, glowAt)) return;
+  glowAt = now;
   const op = 0.62 + 0.38 * s;
   setStyle(glowsEl, "opacity", op.toFixed(3));
   setStyle(glowsEl, "transform", reduced ? "" : `scale(${(0.97 + 0.07 * s + 0.025 * p).toFixed(4)})`);
