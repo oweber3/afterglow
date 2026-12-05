@@ -3,6 +3,7 @@
   --accent: var(--ag-white);    /* the album's colour (aura.js), for the glow around the sung word */
   --ts: 1;                      /* lyrics_text_scale */
   --lyric-size: calc(9vmin * var(--ts));   /* keep LYRIC_VMIN in aura.js in step */
+  --grain: 0.055;               /* the film grain's strength */
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
@@ -23,7 +24,10 @@ html, body {
     radial-gradient(ellipse 120% 95% at 50% 50%, transparent 52%, var(--ag-black-45));
 }
 /* Fine film grain over the gradients so dark colour steps don't show as bands. */
-#grain { position: absolute; inset: 0; opacity: 0.055; background-size: 160px 160px; }
+#grain { position: absolute; inset: 0; opacity: var(--grain); background-size: 160px 160px; }
+/* cut out under the song card (card.js grainMask): the card shows the colour fields grain-free,
+   as its old backdrop blur did */
+#grain { mask-size: 100% 100%; mask-repeat: no-repeat; mask-composite: exclude; }
 
 /* ---- the lyrics ---- */
 #stack { position: fixed; inset: 0; pointer-events: none; }
@@ -84,9 +88,14 @@ html.paused #rest span { animation-play-state: paused; }
   position: fixed; top: 4.2vmin; left: 50%; transform: translate(-50%, -1.5vmin);
   display: grid; grid-template-columns: auto minmax(0, auto); align-items: center; column-gap: 1.5vmin;
   max-width: min(78vw, 70vmin); padding: 1vmin 2.6vmin 1vmin 1vmin;
-  border-radius: var(--ag-radius-pill); background: var(--ag-glass);
+  border-radius: var(--ag-radius-pill);
+  /* the glass over the grain's average (mid grey at the grain's strength): what the old backdrop
+     blur made of the grain under the card, which is now cut out there */
+  background: linear-gradient(var(--ag-glass), var(--ag-glass)),
+    color-mix(in srgb, color-mix(in srgb, var(--ag-white), var(--ag-black)) calc(var(--grain) * 100%), transparent);
   box-shadow: var(--ag-card-ring), var(--ag-floating-bar-shadow);
-  backdrop-filter: var(--ag-glass-backdrop); -webkit-backdrop-filter: var(--ag-glass-backdrop);
+  /* no backdrop blur: behind the card are only the soft colour fields and the grain, which is cut
+     out there instead (card.js grainMask). Same look, far less GPU on a Retina screen. */
   font-family: var(--ag-font-player); opacity: 0; transition: opacity 0.8s ease, transform 0.8s ease;
   pointer-events: none; overflow: hidden;
 }

@@ -45,3 +45,46 @@ export function createCard(doc) {
     },
   };
 }
+
+// The card used to blur what is behind it (backdrop-filter), which on a Retina screen costs a large
+// share of the GPU on every frame, because the colour fields move. Behind the card there is only the
+// colour fields (already soft, a blur leaves them as they are) and the film grain (which the blur
+// wiped out). So the grain is cut out under the card instead and the blur dropped: the same look.
+// While the card fades in or out, the grain under it shows by the part the card does not cover.
+// grainMask gives the grain's CSS mask for the card's box (viewport px) and opacity, or "" for none.
+export function grainMask(rect, opacity) {
+  if (!rect || !(rect.width > 0) || !(rect.height > 0) || !(opacity > 0.001)) return "";
+  const r = (n) => Math.round(n * 100) / 100;
+  const a = Math.min(1, opacity);
+  const rx = r(Math.min(rect.width, rect.height) / 2);   // --ag-radius-pill: a full pill
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg'><rect x='${r(rect.left)}' y='${r(rect.top)}'`
+    + ` width='${r(rect.width)}' height='${r(rect.height)}' rx='${rx}' fill-opacity='${a.toFixed(3)}'/></svg>`;
+  // layer 1 everywhere, minus (exclude) the card's box at the card's opacity
+  return `linear-gradient(#000 0 0), url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+// Keeps the grain's cut-out on the card: follows it while it fades and slides (about 0.8 s after
+// it turns on or off), and when its size or the window changes. Call tick() every frame; it does
+// nothing while the card stands still.
+export function trackGrainHole(doc, win) {
+  const card = doc.getElementById("card");
+  const grain = doc.getElementById("grain");
+  let until = 0, dirty = true, last = null;
+  const wake = () => { dirty = true; };
+  if (win.ResizeObserver) new win.ResizeObserver(wake).observe(card);
+  win.addEventListener("resize", wake);
+  card.addEventListener("transitionrun", (e) => { if (e.target === card) until = Infinity; });
+  const settle = (e) => { if (e.target === card) until = win.performance.now() + 50; };
+  card.addEventListener("transitionend", settle);
+  card.addEventListener("transitioncancel", settle);
+  return {
+    tick(now) {
+      if (!dirty && now > until) return;
+      dirty = false;
+      const m = grainMask(card.getBoundingClientRect(), parseFloat(win.getComputedStyle(card).opacity));
+      if (m === last) return;
+      last = m;
+      grain.style.maskImage = m || "none";
+    },
+  };
+}

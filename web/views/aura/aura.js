@@ -12,7 +12,7 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { auraOptions } from "./options.js";
 import { createField, colorsFromImage, fieldColors, tone, baseColor, idleBreath } from "./field.js";
 import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates } from "./stack.js";
-import { createCard, songFraction, posterNote } from "./card.js";
+import { createCard, songFraction, posterNote, trackGrainHole } from "./card.js";
 
 autoHideCursor();
 
@@ -38,6 +38,7 @@ const posterTitle = document.getElementById("poster-title");
 const posterArtist = document.getElementById("poster-artist");
 const posterNoteEl = document.getElementById("poster-note");
 const card = createCard(document);
+const grainHole = trackGrainHole(document, window);
 const field = createField(document.getElementById("field"));
 
 // ---- options ----
@@ -259,6 +260,7 @@ function frame(now) {
   }
   setPoster(track, !!track && !synced, synced ? "" : posterNote(track, lyr, ag.syncedLines));
   card.update(track, opt.card && synced, songFraction(ag.positionMs(), track && track.duration_ms));
+  grainHole.tick(now);
 }
 applySettings();
 loadArt(ag.track);
