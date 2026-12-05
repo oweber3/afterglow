@@ -261,7 +261,7 @@ export function planCascadeRows(groupWidths100, W, H, opts = {}) {
   const indentEm = typeof opts.indentEm === "number" ? opts.indentEm : m.indentEm;
   const indent100 = indentEm * REF_FS;
   const space100 = SPACE_EM * REF_FS;
-  // opts.rowPitchEm: distance between rows in em (cascade_spacing), default ROW_PITCH_EM
+  // opts.rowPitchEm: distance between rows in em, default ROW_PITCH_EM
   const pitchEm = typeof opts.rowPitchEm === "number" && opts.rowPitchEm > 0 ? opts.rowPitchEm : ROW_PITCH_EM;
   const widthCapAtMaxFs = (maxBlockW * REF_FS) / Math.max(1, maxFs);
 

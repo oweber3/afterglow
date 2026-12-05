@@ -38,18 +38,8 @@ export const OPTIONS = Object.freeze([
   toggle("bubbles_card_album", "album", "Album name", "Show the album under the artist in the song card", false),
   choice("bubbles_theme", "theme", "Bubble colour", "The colour of the sung side's bubbles",
     [["classic", "Blue"], ["album", "Album colour"], ["gradient", "Album gradient"], ["green", "Green"], ["mono", "Grey"]], "classic"),
-  choice("bubbles_shape", "shape", "Bubble shape", "How round the bubbles are",
-    [["round", "Round"], ["pill", "Pill"], ["square", "Square"]], "round"),
-  choice("bubbles_tail", "tail", "Tails", "The little tail at the bottom corner of each bubble",
-    [["corner", "Corner"], ["curl", "Curl"], ["none", "None"]], "corner"),
-  choice("bubbles_history", "history", "Earlier lines", "How many earlier lines stay in the chat",
-    [["few", "Few"], ["normal", "Some"], ["many", "Many"]], "normal"),
-  choice("bubbles_column", "column", "Chat width", "How wide the chat is on the screen",
-    [["narrow", "Narrow"], ["normal", "Normal"], ["wide", "Wide"]], "normal"),
   choice("bubbles_bounce", "bounce", "Bounce", "How much the words and bubbles bounce as they're sung",
     [["calm", "Calm"], ["normal", "Normal"], ["lively", "Lively"]], "normal"),
-  toggle("bubbles_ripples", "ripples", "Ripples", "Rings that ripple off a bubble on strong beats", true),
-  toggle("bubbles_typing", "typing", "Typing dots", "Dots before a line arrives, in the intro and in gaps", true),
 ]);
 
 const TRUE = new Set(["1", "on", "true", "yes"]), FALSE = new Set(["0", "off", "false", "no"]);
@@ -75,10 +65,9 @@ export function readOptions(settings, params) {
   return out;
 }
 
-// Bubbles on screen, newest included, for the "Earlier lines" option.
-export function visibleCount(history, portrait) {
-  const n = { few: [3, 4], normal: [4, 7], many: [6, 10] }[history] || [4, 7];
-  return portrait ? n[1] : n[0];
+// Bubbles on screen, newest included (bubbles_history is retired: always "Some").
+export function visibleCount(portrait) {
+  return portrait ? 7 : 4;
 }
 // Multiplier of the word hop and bubble bump for the "Bounce" option.
 export function bounceScale(bounce) {

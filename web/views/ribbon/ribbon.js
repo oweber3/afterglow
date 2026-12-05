@@ -7,7 +7,7 @@ import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/pref
 import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
-import { OPTIONS, waveAmplitude, TRAIL, HEAD, springFor } from "./options.js";
+import { OPTIONS, waveAmplitude, HEAD, springFor } from "./options.js";
 import { createOptionStore } from "../../shared/optionstore.js";
 import { mountSongCard, cardShown, songProgress, stepFade, cardWave } from "./songcard.js";
 import { createCardClock } from "../../shared/cardclock.js";
@@ -417,7 +417,7 @@ function glow(x, y, r, a) {
 }
 
 // litTo(row index) -> arc position the bright part reaches (<= row.sA means none)
-// u: line width unit (the Trail option scales it; 0 draws no trail).
+// u: line width unit.
 function drawLineTrail(L, litTo, mul, u, headRow, headS) {
   if (u > 0) {
     for (const row of L.rows) {
@@ -540,7 +540,7 @@ function frame(now) {
 
   const red = reduced();
   const u = MN / 1440;
-  const tu = u * (TRAIL[O.ribbon_trail] ?? 1);   // Trail option: line widths (0 = no trail)
+  const tu = u;   // the trail's line width unit (the retired Trail option: always normal)
   const needed = new Set();
   const lyr = ag.lyrics;
   const synced = !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
@@ -599,7 +599,7 @@ function frame(now) {
     for (const L of layouts.values()) {
       if (needed.has(L.key) && !drawn.some((d) => d[0] === L) && L.op !== "0.000") { L.el.style.opacity = "0"; L.op = "0.000"; }
     }
-    drawIdle(O.ribbon_idle ? 1 - maxVis : 0, idlePhase, tu || u);
+    drawIdle(1 - maxVis, idlePhase, tu);   // the retired "Ribbon between lines": always on
   } else {
     stage = "static";
     const L = staticLayout(track);

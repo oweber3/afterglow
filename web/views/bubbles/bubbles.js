@@ -10,7 +10,7 @@ import { createArtGate } from "./artgate.js";
 import * as P from "./placecard.js";
 import { planMoments, momentLabels } from "./mapwords.js";
 import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOptions, visibleCount, bounceScale, inkFor } from "./options.js";
-import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
+import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
@@ -19,7 +19,7 @@ autoHideCursor();
 
 const portrait = () => innerHeight > innerWidth;
 let opts = null;   // look options (options.js), read when the settings change
-const maxVisible = () => visibleCount(opts ? opts.history : "normal", portrait());   // bubbles on screen, newest included
+const maxVisible = () => visibleCount(portrait());   // bubbles on screen, newest included
 const DOTS_LEAD_MS = 3000;      // intro dots only if the first line is further away than this
 const RANK_OPACITY = [1, 0.72, 0.46, 0.22];
 
@@ -90,16 +90,10 @@ function setFonts() {
 setFonts();
 ag.on("settings", setFonts);
 
-// ---- lyric font and alignment (lyrics_font, lyrics_align) ----
+// ---- lyric font (lyrics_font; Bubbles keeps its own alignment: lyrics_align is not for it) ----
 // The font is loaded first, then switched and every bubble measured again at once (no jump).
-// bubbles.css lines the bubbles up from <html data-lyrics-align>.
 let lyricsFontWanted = "view";
 ag.on("settings", () => {
-  const a = lyricsAlign(ag.settings);
-  if (document.documentElement.dataset.lyricsAlign !== a) {
-    document.documentElement.dataset.lyricsAlign = a;
-    measureAll();
-  }
   const f = lyricsFont(ag.settings);
   if (f === lyricsFontWanted) return;
   lyricsFontWanted = f;
@@ -275,9 +269,7 @@ function computeWanted(pos) {
   const cl = currentLine(lines, pos);
   const wanted = [];
   let dotsSide = null;
-  const typing = !opts || opts.typing;
-  if (!typing) { /* "Typing dots" off: no dots in the intro or in gaps */ }
-  else if (cl.index < 0) {   // intro: dots from the start of the song when the first line is far off
+  if (cl.index < 0) {   // intro: dots from the start of the song when the first line is far off
     const first = m.real[0];
     if (first !== undefined && pos >= 0 && lines[first].start_ms > DOTS_LEAD_MS) dotsSide = m.side.get(first);
   } else if (cl.gap && pos < cl.line.end_ms) {
@@ -298,7 +290,7 @@ function computeWanted(pos) {
 // Times at which the thread changes (a line or dots arrive), cached per lines array.
 let stepsFor = null, stepsKey = "", steps = [];
 function stepsOfLines(lines) {
-  const key = maxVisible() + "|" + (!opts || opts.typing) + "|" + (ag.lyrics?.duet === true);
+  const key = maxVisible() + "|" + (ag.lyrics?.duet === true);
   if (stepsFor === lines && stepsKey === key) return steps;
   stepsFor = lines; stepsKey = key;
   const sig = (p) => computeWanted(p).wanted.map((w) => w.key).join();
@@ -621,7 +613,7 @@ function drawBubble(it, pos, active, rd) {
 // d (vmin) is how far out it has gone: scale per axis keeps the gap equal on every side.
 function drawRings(it, pos, rd) {
   const wt = it.wt;
-  if (rd || (opts && !opts.ripples) || !wt.length || pos < it.start || pos > wt[wt.length - 1].start_ms + M.RING_MS + M.ECHO_MS) {
+  if (rd || !wt.length || pos < it.start || pos > wt[wt.length - 1].start_ms + M.RING_MS + M.ECHO_MS) {
     for (const r of it.rings) if (r.last !== "off") { r.el.style.opacity = "0"; r.last = "off"; }
     return;
   }
@@ -914,8 +906,8 @@ function makeRoute(pc) {
   pc.route = sp.route;
 }
 
-// ---- look options (options.js): song card, bubble colour, shape, tails, earlier lines, chat
-// width, bounce, ripples, typing dots. URL parameters override the settings (for testing).
+// ---- look options (options.js): song card, bubble colour, bounce. URL parameters override the
+// settings (for testing).
 // bubbles.css reads the data-* attributes on <html>; the bubble colour is set here because
 // it may follow the album.
 const root = document.documentElement;
@@ -956,17 +948,11 @@ function applyTheme() {
   for (const it of items.values()) setRingColor(it);
 }
 function applyOptions() {
-  const prev = opts;
   opts = readOptions(ag.settings, qs);
   root.dataset.card = opts.card;
   root.dataset.cardAlbum = opts.album ? "1" : "0";
-  root.dataset.shape = opts.shape;
-  root.dataset.tail = opts.tail;
-  root.dataset.column = opts.column;
   bounceK = bounceScale(opts.bounce);
   applyTheme();
-  // the chat's width and the bubbles' corners change their sizes: measure again
-  if (prev && (prev.column !== opts.column || prev.shape !== opts.shape || prev.tail !== opts.tail)) measureAll();
 }
 applyOptions();
 ag.on("settings", applyOptions);

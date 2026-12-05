@@ -92,9 +92,16 @@ test("styles: the card strikes on, rests with reduced motion, and the options ha
   assert.match(css, /shared\/tokens\.css/);
   assert.match(css, /@keyframes nc-strike/);
   assert.match(css, /html\.reduced \.nc\.on \.nc-lit/);
-  for (const sel of ['data-glow="soft"', 'data-glow="intense"', 'data-outline="off"', 'data-wall="plain"', 'data-frame="pill"', 'data-frame="none"', 'data-place="left"']) {
+  for (const sel of ['data-glow="soft"', 'data-glow="intense"', 'data-outline="off"', 'data-wall="plain"', 'data-place="left"']) {
     assert.ok(css.includes(sel), sel);
   }
+});
+
+test("the card frame and the light on the wall are retired: always the tube and the wash", () => {
+  assert.ok(!OPTIONS.some((o) => o.key === "neon_card_frame" || o.key === "neon_wash"));
+  const js = readFileSync(new URL("../web/views/neon/neon.js", import.meta.url), "utf8");
+  assert.ok(!js.includes("O.neon_card_frame") && !js.includes("O.neon_wash"), "read nowhere");
+  assert.match(js, /frame: "tube"/);
 });
 
 // A fake document for mountSongCard: an element is 20px a character at 40px type (its own

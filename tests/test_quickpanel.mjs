@@ -169,11 +169,11 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
   const listed = Object.values(VIEW_OPTIONS.views).flatMap((d) => d.own.map((o) => o.key)).filter((k) => k in VIEW_OPTIONS.options);
   const live = Object.keys(VIEW_OPTIONS.options).filter((k) => !VIEW_OPTIONS.options[k].retired);
   assert.deepEqual(listed.sort(), live.sort(), "every look option sits in exactly one view, a retired one in none");
-  assert.deepEqual(Object.keys(VIEW_OPTIONS.options).filter((k) => VIEW_OPTIONS.options[k].retired), ["album_progress", "album_controls"],
-    "the Album screen's own time bar and buttons gave way to the player bar");
+  assert.deepEqual(Object.keys(VIEW_OPTIONS.options).filter((k) => VIEW_OPTIONS.options[k].retired).sort(), ["album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column", "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing", "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame", "neon_wash", "ribbon_trail", "ribbon_idle"].sort(),
+    "the Album screen's own time bar and buttons gave way to the player bar; the owner cut the rest");
   assert.deepEqual(keys("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card",
     "bubbles_map_moments"]);
-  assert.deepEqual(keys("bubbles").slice(-4), ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+  assert.deepEqual(keys("bubbles").slice(-3), ["lyrics_text_scale", "lyrics_font", "accent_color"], "Bubbles keeps its own alignment");
   assert.equal(viewQuickOptions("bubbles")[0].options.find((o) => o.key === "bubbles_map_moments").needs, "bubbles_place_card");
   assert.deepEqual(keys("album").slice(0, 4), ["album_background", "motion_artwork", "motion_backgrounds", "album_layout"]);
   assert.equal(viewQuickOptions("album")[0].options.find((o) => o.key === "motion_backgrounds").needs, "motion_artwork");

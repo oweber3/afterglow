@@ -135,3 +135,19 @@ def test_a_broken_list_fails_loudly(tmp_path):
     bad.write_text(json.dumps({"views": {}}))
     with pytest.raises(ValueError):
         viewoptions.load(bad)
+
+
+RETIRED = ("album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column",
+           "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing",
+           "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame",
+           "neon_wash", "ribbon_trail", "ribbon_idle")
+
+
+def test_retired_options_stay_on_the_wire_in_no_view():
+    data = json.loads(viewoptions.SPEC_PATH.read_text(encoding="utf-8"))
+    assert tuple(k for k, s in data["options"].items() if s.get("retired")) == tuple(sorted(RETIRED, key=list(PINNED).index))
+    listed = {o["key"] for v in data["views"].values() for o in v["own"]}
+    for key in RETIRED:
+        assert key not in listed, key
+        assert key in SETTINGS_KEYS and key in SETTABLE_KEYS, key  # message format v1: never removed
+        assert data["options"][key]["help"].startswith("Retired"), key

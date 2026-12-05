@@ -387,7 +387,7 @@ function frame(now) {
   // Wall wash: strength follows how many tubes are lit, with a very slow hum when not frozen.
   // It eases toward that level (about 90 ms), so the wall never snaps dark when a sign goes out.
   const hum = STILL ? 0 : 0.04 * Math.sin(performance.now() / 1900);
-  const target = O.neon_wash && lit > 0 ? 0.12 + 0.5 * lit + hum * lit : 0;
+  const target = lit > 0 ? 0.12 + 0.5 * lit + hum * lit : 0;
   const dt = lastNow ? Math.min(200, now - lastNow) : 1000;
   lastNow = now;
   washV = STILL ? target : washV + (target - washV) * (1 - Math.exp(-dt / 90));
@@ -402,7 +402,7 @@ function frame(now) {
   if (tid) cardSince = cardClock.at(tid, ag.positionMs(), now);  // a new song, or this one again
   songCard.update(track, {
     shown: cardShown(O.neon_card, STILL ? 0 : now - cardSince, synced, !!track),
-    frame: O.neon_card_frame, place: O.neon_card_place,
+    frame: "tube", place: O.neon_card_place,   // the retired Card frame: always the tube
   });
 }
 requestAnimationFrame(frame);

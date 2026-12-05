@@ -38,8 +38,6 @@ import {
   GLOW_GAIN,
   MOVEMENT_GAIN,
   readOptions,
-  ROW_PITCH,
-  SIZE_SCALE,
   themeColors,
 } from "./options.js";
 import { mountSongCard, songProgress } from "./card.js";
@@ -110,7 +108,7 @@ ag.on("settings", () => {
 // ---------- look options (options.js): URL parameter, then settings, then default ----------
 let opt = readOptions(ag.settings, params);
 let band = lyricsBand(W, H, 0);   // where lyrics may go: below a top card, above the player bar
-let echoGain = 1, glowGain = 1, moveGain = 1, pitchEm = ROW_PITCH.normal, sizeScale = 1;
+let echoGain = 1, glowGain = 1, moveGain = 1;
 
 // The card's style and place, then the band the lyrics keep to (measured only on a change).
 function placeCard() {
@@ -127,14 +125,12 @@ function applyOptions(first) {
   echoGain = ECHO_GAIN[opt.echo];
   glowGain = GLOW_GAIN[opt.glow];
   moveGain = MOVEMENT_GAIN[opt.movement];
-  pitchEm = ROW_PITCH[opt.spacing];
-  sizeScale = SIZE_SCALE[opt.size];
   root.classList.remove("u-sweep", "u-line", "u-off", "hl-glow", "hl-color", "hl-none");
   root.classList.add("u-" + opt.underline, "hl-" + opt.highlight);
   root.style.setProperty("--cascade-case", opt.case === "upper" ? "uppercase" : opt.case === "lower" ? "lowercase" : "none");
   if (prev.theme !== opt.theme) lastColorKey = "";
   if (prev.card !== opt.card || prev.cardpos !== opt.cardpos) placeCard();
-  if (["card", "cardpos", "size", "spacing", "case"].some((k) => prev[k] !== opt[k])) invalidateMeasurements();
+  if (["card", "cardpos", "case"].some((k) => prev[k] !== opt[k])) invalidateMeasurements();
 }
 let appliedOpt = opt;   // applyOptions(true) runs just before the first frame
 ag.on("settings", () => {
@@ -242,14 +238,13 @@ function ensureLineLayout(trackId, idx, line) {
   const groupTexts = groups.map((g) => g.map((e) => e.text).join(""));
   const groupWidths100 = groupTexts.map((t) => measureAt100(t));
   const m = viewportMetrics(W, H);
-  // lyrics_align: no stair steps; cascade_spacing: row pitch; the band (card, player bar)
+  // lyrics_align: no stair steps; the band (card, player bar)
   // shrinks the height limit so the line and the echo below it still fit
   const flat = {
     ...(align === "view" ? {} : { indentEm: 0 }),
-    rowPitchEm: pitchEm,
     maxBlockH: m.maxBlockH * bandScale(band, H),
   };
-  const scale = ts * sizeScale;   // lyrics_text_scale x cascade_size
+  const scale = ts;   // the view's lyric size
   let plan = planCascadeRows(groupWidths100, W, H, flat);
   let maxBlockW = m.maxBlockW;
   if (scale < 1) {

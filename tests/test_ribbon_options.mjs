@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { OPTIONS, waveAmplitude, WAVE, TRAIL, HEAD, springFor } from "../web/views/ribbon/options.js";
+import { OPTIONS, waveAmplitude, WAVE, HEAD, springFor } from "../web/views/ribbon/options.js";
 import { cardShown, songProgress, stepFade, cardWave, FADE_MS, START_SHOW_MS } from "../web/views/ribbon/songcard.js";
 import { viewQuickOptions, currentValue, settingsPatch } from "../web/shared/quickpanel.js";
 
@@ -26,13 +26,12 @@ test("every option is a well-formed choice or switch the quick panel can show", 
   }
 });
 
-test("the quick panel: background first, then the view's groups, then the lyric options; four values use a menu", () => {
+test("the quick panel: background first, then the view's groups, then the lyric options", () => {
   const groups = viewQuickOptions("ribbon");
   assert.equal(groups[0].options[0].key, "ribbon_background");
   assert.deepEqual(groups.slice(1, -1).map((g) => g.title), ["Song card", "Ribbon", "Words"]);
   assert.equal(groups.at(-1).title, "Lyrics on all screens");
-  const trail = groups.flatMap((g) => g.options).find((o) => o.key === "ribbon_trail");
-  assert.equal(trail.display, "select");
+  assert.ok(!groups.flatMap((g) => g.options).some((o) => o.key === "ribbon_trail" || o.key === "ribbon_idle"), "retired");
 });
 
 test("wave: the gentle wave is the earlier curve; flat is flatter and deep deeper", () => {
@@ -43,10 +42,10 @@ test("wave: the gentle wave is the earlier curve; flat is flatter and deep deepe
   for (const [l, p] of Object.values(WAVE)) assert.ok(p < l, "portrait curves are flatter");
 });
 
-test("trail and tip: off draws nothing; bright is the earlier look", () => {
-  assert.equal(TRAIL.off, 0);
-  assert.equal(TRAIL.normal, 1);
-  assert.ok(TRAIL.thin < 1 && TRAIL.bold > 1);
+test("trail and tip: the trail is always the normal width and the ribbon moves between lines; bright is the earlier look", () => {
+  const js = readFileSync(new URL("../web/views/ribbon/ribbon.js", import.meta.url), "utf8");
+  assert.ok(!js.includes("ribbon_trail") && !js.includes("O.ribbon_idle"), "the retired Trail and Ribbon between lines are read nowhere");
+  assert.deepEqual(OPTIONS.map((o) => o.key).filter((k) => k === "ribbon_trail" || k === "ribbon_idle"), []);
   assert.equal(HEAD.off, null);
   assert.deepEqual(HEAD.bright, [0.8, 0.85, 1.9, 0.22]);
   assert.ok(HEAD.soft[2] < HEAD.bright[2], "the soft halo is smaller");

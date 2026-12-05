@@ -1,7 +1,8 @@
 // Look options of the Constellation view. They arrive as settings fields (constellation_*);
 // a URL parameter overrides each one, for testing (?card=plate&stars=six). Pure, no DOM.
 // Every default is the view's look before these options existed (no song card, 4-point stars,
-// album colours, normal sky with drift, lines staying 2.1 s, no ghost line).
+// album colours, normal sky, lines staying 2.1 s, no ghost line). Word size, link brightness and
+// sky motion are retired: the view's lyric size sets the words, the links and the sky are as before.
 
 const choice = (key, param, label, help, values, def) =>
   ({ key, param, label, help, kind: "choice", values: values.map(([value, l]) => ({ value, label: l })), default: def });
@@ -18,15 +19,10 @@ export const OPTIONS = [
     [["four", "4-point"], ["six", "6-point"], ["dot", "Dot"]], "four"),
   choice("constellation_star_size", "starsize", "Star size", "The size of the stars",
     [["small", "Small"], ["medium", "Medium"], ["large", "Large"]], "medium"),
-  choice("constellation_label_size", "labelsize", "Word size", "The size of the words under the stars",
-    [["small", "Small"], ["medium", "Medium"], ["large", "Large"]], "medium"),
   choice("constellation_links", "links", "Links", "The lines joining one word's star to the next",
     [["solid", "Solid"], ["dashed", "Dashed"], ["none", "None"]], "solid"),
-  choice("constellation_link_brightness", "linkglow", "Link brightness", "How bright the links between the stars are",
-    [["faint", "Faint"], ["normal", "Normal"], ["bright", "Bright"]], "normal"),
   choice("constellation_sky", "sky", "Sky stars", "How many small stars fill the sky behind the lyrics",
     [["none", "None"], ["sparse", "Sparse"], ["normal", "Normal"], ["dense", "Dense"]], "normal"),
-  toggle("constellation_drift", "drift", "Sky motion", "The sky drifts slowly and its stars twinkle", true),
   choice("constellation_linger", "linger", "Line stays", "How long a finished line stays before it fades",
     [["short", "Short"], ["normal", "Normal"], ["long", "Long"]], "normal"),
   toggle("constellation_ghost", "ghost", "Keep last line", "The previous line stays as a faint constellation behind the current one", false),
@@ -68,8 +64,6 @@ export function readOptions(settings, params) {
 // ---- what the values mean (numbers the view uses) ----
 
 export const STAR_SIZE = { small: 0.78, medium: 1, large: 1.28 };
-export const LABEL_SIZE = { small: 0.82, medium: 1, large: 1.22 };
-export const LINK_ALPHA = { faint: 0.45, normal: 1, bright: 1.6 };
 export const SKY_COUNT = { none: 0, sparse: 80, normal: 170, dense: 300 };
 export const SKY_MAX = 300;
 export const LINGER_MS = { short: 800, normal: 2100, long: 4500 };

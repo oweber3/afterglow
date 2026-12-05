@@ -114,7 +114,8 @@ test("lyric font and alignment: the values, the defaults, and the Alignment row"
   assert.equal(alignRow(flat([["a", "kinetic"], ["b", "off"]])).disabled, true);
   assert.equal(alignRow(flat([["a", "off"]])).disabled, false);
   assert.equal(alignRow(flat([["a", "kinetic"]], { all_monitors_enabled: false })).disabled, false);
-  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Kinetic, Constellation, Lens, Glass or Album/);
+  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Bubbles, Kinetic, Constellation, Lens, Glass or Album/);
+  assert.equal(alignRow(flat([["a", "bubbles"]])).disabled, true, "Bubbles keeps its own chat layout");
 });
 
 test("view backgrounds: black, art or color for every view; Album defaults to colours", async () => {
@@ -449,7 +450,7 @@ test("each view's options: one group per view, each with its own options and not
   assert.equal(new Set(keys).size, keys.length, "no option twice");
   // a retired option (no view reads it) stays on the wire but has no row
   const live = Object.keys(VIEW_OPTION_SPECS).filter((k) => !VIEW_OPTION_SPECS[k].retired);
-  assert.deepEqual(Object.keys(VIEW_OPTION_SPECS).filter((k) => VIEW_OPTION_SPECS[k].retired), ["album_progress", "album_controls"]);
+  assert.deepEqual(Object.keys(VIEW_OPTION_SPECS).filter((k) => VIEW_OPTION_SPECS[k].retired).sort(), ["album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column", "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing", "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame", "neon_wash", "ribbon_trail", "ribbon_idle"].sort());
   const want = [...BACKGROUND_VIEWS.map((v) => `${v}_background`), "bubbles_background", "bubbles_header",
     "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments", "motion_artwork", "motion_backgrounds",
     ...live];

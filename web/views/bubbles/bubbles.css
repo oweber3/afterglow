@@ -9,7 +9,7 @@
   --bw: 80%;
   --k: 1;
   --ts: 1;   /* lyrics_text_scale, set by bubbles.js */
-  --br-k: 3.6;   /* bubble corner radius, in vmin (bubbles_shape) */
+  --br-k: 3.6;   /* bubble corner radius, in vmin */
   --head-h: calc(var(--u) * 21);   /* same for every header option, so the thread never moves */
   --anchor: 72%;   /* bottom edge of the newest bubble, from the top of the screen */
   color-scheme: dark;
@@ -125,14 +125,6 @@ html[data-card="compact"] .hsong > .cardpill {
 }
 .hsong > .cardpill { display: contents; }
 
-/* chat width (bubbles_column) */
-html[data-column="narrow"] { --col: 34vw; }
-html[data-column="wide"] { --col: 60vw; --bw: 76%; }
-@media (orientation: portrait) {
-  html[data-column="narrow"] { --col: 70vw; --bw: 84%; }
-  html[data-column="wide"] { --col: 88vw; --bw: 78%; }
-}
-
 /* chat area */
 .chat {
   position: absolute; left: 50%; transform: translateX(-50%);
@@ -163,35 +155,6 @@ html[data-column="wide"] { --col: 60vw; --bw: 76%; }
 .s1 .bubble { background: var(--me-bg, var(--blue)); color: var(--me-ink, #fff); border-bottom-right-radius: calc(var(--u) * 0.8); }
 .duet-sent { --me-bg: var(--duet-bg); --me-tail: var(--duet-tail); --me-ink: var(--duet-ink); }
 .bg-art .s0 .bubble, .bg-color .s0 .bubble, .bg-cover .s0 .bubble { background: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
-/* lyrics_align: "left" puts every bubble on the left (tail at the bottom left); "center" centres
-   the bubbles and their text, without a tail. "view" alternates sides, as in a chat. */
-html[data-lyrics-align="left"] .item.s1 { align-items: flex-start; transform-origin: left bottom; }
-html[data-lyrics-align="left"] .s1 .bubble {
-  border-bottom-right-radius: calc(var(--u) * var(--br-k) * var(--k) * var(--ts)); border-bottom-left-radius: calc(var(--u) * 0.8);
-}
-html[data-lyrics-align="center"] .item { align-items: center; transform-origin: center bottom; }
-html[data-lyrics-align="center"] .bubble { text-align: center; border-radius: calc(var(--u) * var(--br-k) * var(--k) * var(--ts)); }
-/* bubble shape (bubbles_shape) and tails (bubbles_tail); "round" and "corner" are the look above */
-html[data-shape="pill"] { --br-k: 7; }
-html[data-shape="square"] { --br-k: 1.4; }
-html[data-tail="none"] .bubble { border-radius: calc(var(--u) * var(--br-k) * var(--k) * var(--ts)) !important; }
-/* curl: a real tail curling out of the flattened corner, in the bubble's own colour */
-html[data-tail="curl"] .bubble:not(.dots)::before {
-  content: ""; position: absolute; bottom: 0; z-index: -2; pointer-events: none;
-  width: calc(var(--u) * 2.8 * var(--k) * var(--ts)); height: calc(var(--u) * 2.9 * var(--k) * var(--ts));
-  background: var(--tail, #2c2c2e);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 26' preserveAspectRatio='none'%3E%3Cpath d='M0 0H10C10 11 15 20 24 25C15 26.6 6 24.6 0 19Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 26' preserveAspectRatio='none'%3E%3Cpath d='M0 0H10C10 11 15 20 24 25C15 26.6 6 24.6 0 19Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
-}
-html[data-tail="curl"] .s1 .bubble { --tail: var(--me-tail, var(--blue)); }
-html[data-tail="curl"] .s0 .bubble { --tail: var(--gray); }
-html[data-tail="curl"] .bg-art .s0 .bubble, html[data-tail="curl"] .bg-color .s0 .bubble, html[data-tail="curl"] .bg-cover .s0 .bubble { --tail: #3a3a3e; }
-html[data-tail="curl"] .s1 .bubble::before { right: calc(var(--u) * -1.6 * var(--k) * var(--ts)); }
-html[data-tail="curl"] .s0 .bubble::before, html[data-tail="curl"][data-lyrics-align="left"] .s1 .bubble::before {
-  right: auto; left: calc(var(--u) * -1.6 * var(--k) * var(--ts)); transform: scaleX(-1);
-}
-html[data-tail="curl"][data-lyrics-align="center"] .bubble::before { display: none; }
-
 /* sung-emphasis highlight (behind the text) and ripple rings: driven by bubbles.js */
 .bubble .hl, .bubble .ring {
   position: absolute; pointer-events: none; border-radius: inherit; opacity: 0;
@@ -220,7 +183,6 @@ html[data-tail="curl"][data-lyrics-align="center"] .bubble::before { display: no
 }
 .bubble.background-vocal.on { visibility: visible; }
 .s0 .bubble.background-vocal, .s1 .bubble.background-vocal { border-radius: calc(var(--u) * var(--br-k) * var(--k) * var(--ts)); }
-html[data-tail="curl"] .bubble.background-vocal::before { content: none; }
 .background-vocal .w { opacity: 0.52; transition: opacity 90ms; }
 .background-vocal .w.past { opacity: 0.84; }
 .background-vocal .w.singing { opacity: 1; }
@@ -262,8 +224,6 @@ html[data-tail="curl"] .bubble.background-vocal::before { content: none; }
 }
 .s0 .card { transform-origin: 0 100%; }
 .s1 .card { transform-origin: 100% 100%; }
-html[data-lyrics-align="left"] .s1 .card { transform-origin: 0 100%; }
-html[data-lyrics-align="center"] .item .card { transform-origin: 50% 100%; }
 .card .map { position: relative; height: calc(var(--u) * 15 * var(--k)); }   /* ~62 % of the card */
 .card .mapclip {
   position: absolute; inset: 0; overflow: hidden; border-radius: var(--r) var(--r) 0 0;

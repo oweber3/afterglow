@@ -226,11 +226,11 @@ export const CONTROLBAR_HIDES = ["fast", "normal", "slow", "never"];
 export const CONTROLBAR_POSITIONS = ["bottom", "top"];
 export const CONTROLBAR_SIZES = ["normal", "compact"];
 // The lyric views that ignore lyrics_align (their layout is their design).
-export const ALIGN_FIXED_VIEWS = ["kinetic", "constellation", "lens", "glass", "album_art"];
+export const ALIGN_FIXED_VIEWS = ["kinetic", "bubbles", "constellation", "lens", "glass", "album_art"];
 
 // The Alignment row: off (with a note) when every screen showing lyrics shows a view that keeps
 // its own layout, so the choice would change nothing anyone sees. eff: the flat state.
-export const ALIGN_NOTE = "Kinetic, Constellation, Lens, Glass and Album always keep their own";
+export const ALIGN_NOTE = "Bubbles, Kinetic, Constellation, Lens, Glass and Album always keep their own";
 export function alignRow(eff) {
   const shown = [];
   for (const [k, v] of Object.entries(eff || {})) {
@@ -239,7 +239,7 @@ export function alignRow(eff) {
     shown.push(v);
   }
   if (eff && eff.all_monitors_enabled !== false && shown.length && shown.every((v) => ALIGN_FIXED_VIEWS.includes(v))) {
-    return { disabled: true, note: "Your screens show Kinetic, Constellation, Lens, Glass or Album, which keep their own layout" };
+    return { disabled: true, note: "Your screens show Bubbles, Kinetic, Constellation, Lens, Glass or Album, which keep their own layout" };
   }
   return { disabled: false, note: ALIGN_NOTE };
 }

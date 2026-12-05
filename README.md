@@ -246,7 +246,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `controlbar_hide` | How long the hover player bar stays after the mouse stops: `fast` (1.5 s), `normal` (the cursor's own delay, about 2 s), `slow` (6 s) or `never` (always visible). Default `normal`. |
 | `controlbar_position` | Where the player bar sits: `bottom` or `top` (under the view's own song card or header there, if it has one). Default `bottom`. |
 | `controlbar_size` | `normal`, or `compact` (smaller, without the time text). Default `normal`. |
-| `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Bubbles, Ribbon, Neon, Cascade): `view` (each view's own layout), `left` or `center`. Kinetic, Constellation, Lens and Glass keep their own layout. Default `view`. |
+| `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Ribbon, Neon, Cascade, Aura): `view` (each view's own layout), `left` or `center`. Bubbles, Kinetic, Constellation, Lens, Glass and Album keep their own layout. Default `view`. |
 | `lyrics_extra` | Extra line shown under each lyric when available: `off`, `translation` or `roman` (romanisation). Default `off`. |
 | `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (90 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
 | `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `lens`, `aura`, `glass`, `album_art`, or `off` (the hotkey cycle uses this order) |
@@ -273,23 +273,23 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `album_progress` | Album | `true`, `false` | `true` | Retired: still sent and accepted, but ignored since the Album screen uses the player bar (which has the time bar) |
 | `album_controls` | Album | `true`, `false` | `true` | Retired: still sent and accepted, but ignored since the Album screen uses the player bar (which has the buttons) |
 | `album_idle_text` | Album | `true`, `false` | `true` | Nothing playing note: show a note while nothing is playing |
-| `album_lyrics_size` | Album | `small`, `medium`, `large` | `medium` | Lyrics size: text size of the lyrics |
+| `album_lyrics_size` | Album | `small`, `medium`, `large` | `medium` | Retired: still sent and accepted, but ignored (the view's lyric size sets it) |
 | `album_lyrics_dim` | Album | `faint`, `normal`, `bright` | `normal` | Other lines: how bright the lyric lines around the sung one are |
 | `bubbles_card_style` | Bubbles | `row`, `stack`, `compact` | `row` | Song card: how the song looks at the top of the chat |
 | `bubbles_card_album` | Bubbles | `true`, `false` | `false` | Album name: show the album under the artist in the song card |
 | `bubbles_theme` | Bubbles | `classic`, `album`, `gradient`, `green`, `mono` | `classic` | Bubble colour: the colour of the sung side's bubbles |
-| `bubbles_shape` | Bubbles | `round`, `pill`, `square` | `round` | Bubble shape: how round the bubbles are |
-| `bubbles_tail` | Bubbles | `corner`, `curl`, `none` | `corner` | Tails: the little tail at the bottom corner of each bubble |
-| `bubbles_column` | Bubbles | `narrow`, `normal`, `wide` | `normal` | Chat width: how wide the chat is on the screen |
-| `bubbles_history` | Bubbles | `few`, `normal`, `many` | `normal` | Earlier lines: how many earlier lines stay in the chat |
+| `bubbles_shape` | Bubbles | `round`, `pill`, `square` | `round` | Retired: still sent and accepted, but ignored (bubbles are always round) |
+| `bubbles_tail` | Bubbles | `corner`, `curl`, `none` | `corner` | Retired: still sent and accepted, but ignored (bubbles always have the corner tail) |
+| `bubbles_column` | Bubbles | `narrow`, `normal`, `wide` | `normal` | Retired: still sent and accepted, but ignored (the chat is always the normal width) |
+| `bubbles_history` | Bubbles | `few`, `normal`, `many` | `normal` | Retired: still sent and accepted, but ignored (the chat always keeps some earlier lines) |
 | `bubbles_bounce` | Bubbles | `calm`, `normal`, `lively` | `normal` | Bounce: how much the words and bubbles bounce as they're sung |
-| `bubbles_ripples` | Bubbles | `true`, `false` | `true` | Ripples: rings that ripple off a bubble on strong beats |
-| `bubbles_typing` | Bubbles | `true`, `false` | `true` | Typing dots: dots before a line arrives, in the intro and in gaps |
+| `bubbles_ripples` | Bubbles | `true`, `false` | `true` | Retired: still sent and accepted, but ignored (ripples are always on) |
+| `bubbles_typing` | Bubbles | `true`, `false` | `true` | Retired: still sent and accepted, but ignored (typing dots are always on) |
 | `cascade_card` | Cascade | `off`, `glass`, `minimal` | `off` | Song card: the cover, title and artist of the song playing |
 | `cascade_card_position` | Cascade | `top-left`, `top`, `top-right`, `bottom-left` | `top-left` | Card position: where the song card sits; bottom shares the player bar's strip on wide screens |
-| `cascade_size` | Cascade | `small`, `medium`, `large` | `medium` | Current line size: how big the line being sung is drawn |
+| `cascade_size` | Cascade | `small`, `medium`, `large` | `medium` | Retired: still sent and accepted, but ignored (the view's lyric size sets it) |
 | `cascade_echo` | Cascade | `off`, `faint`, `clear` | `faint` | Previous line: how clearly the line just sung stays below the current one |
-| `cascade_spacing` | Cascade | `tight`, `normal`, `airy` | `normal` | Line spacing: space between the stepped rows of a line |
+| `cascade_spacing` | Cascade | `tight`, `normal`, `airy` | `normal` | Retired: still sent and accepted, but ignored (the rows always have the normal spacing) |
 | `cascade_case` | Cascade | `as-is`, `upper`, `lower` | `as-is` | Letter case: show lyrics as written, in capitals or in small letters |
 | `cascade_theme` | Cascade | `album`, `warm`, `cool`, `mono` | `album` | Colours: follow the album colours or use a fixed colour theme |
 | `cascade_highlight` | Cascade | `glow`, `color`, `none` | `glow` | Word highlight: how the word being sung stands out |
@@ -301,11 +301,11 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `constellation_colors` | Constellation | `album`, `ice`, `gold`, `rose`, `mono` | `album` | Colours: the glow of the newest star and the tint of links and words |
 | `constellation_star_shape` | Constellation | `four`, `six`, `dot` | `four` | Star shape: how each word's star is drawn |
 | `constellation_star_size` | Constellation | `small`, `medium`, `large` | `medium` | Star size: the size of the stars |
-| `constellation_label_size` | Constellation | `small`, `medium`, `large` | `medium` | Word size: the size of the words under the stars |
+| `constellation_label_size` | Constellation | `small`, `medium`, `large` | `medium` | Retired: still sent and accepted, but ignored (the view's lyric size sets it) |
 | `constellation_links` | Constellation | `solid`, `dashed`, `none` | `solid` | Links: the lines joining one word's star to the next |
-| `constellation_link_brightness` | Constellation | `faint`, `normal`, `bright` | `normal` | Link brightness: how bright the links between the stars are |
+| `constellation_link_brightness` | Constellation | `faint`, `normal`, `bright` | `normal` | Retired: still sent and accepted, but ignored (the links are always the normal brightness) |
 | `constellation_sky` | Constellation | `none`, `sparse`, `normal`, `dense` | `normal` | Sky stars: how many small stars fill the sky behind the lyrics |
-| `constellation_drift` | Constellation | `true`, `false` | `true` | Sky motion: the sky drifts slowly and its stars twinkle |
+| `constellation_drift` | Constellation | `true`, `false` | `true` | Retired: still sent and accepted, but ignored (the sky always drifts and twinkles) |
 | `constellation_linger` | Constellation | `short`, `normal`, `long` | `normal` | Line stays: how long a finished line stays before it fades |
 | `constellation_ghost` | Constellation | `true`, `false` | `false` | Keep last line: the previous line stays as a faint constellation behind the current one |
 | `kinetic_card` | Kinetic | `always`, `start`, `off` | `off` | Song card: the song and artist at the top: always, or for the first few seconds of each song |
@@ -319,21 +319,21 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `kinetic_glow` | Kinetic | `off`, `soft`, `strong` | `soft` | Glow: the light around the words |
 | `kinetic_blur` | Kinetic | `true`, `false` | `true` | Motion blur: soft blur while words move. Off uses less graphics power |
 | `neon_card` | Neon | `always`, `start`, `off` | `always` | Song card: a small neon sign with the song and artist at the top: always, or for the first few seconds of each song |
-| `neon_card_frame` | Neon | `tube`, `pill`, `none` | `tube` | Card frame: the glowing tube around the song card |
+| `neon_card_frame` | Neon | `tube`, `pill`, `none` | `tube` | Retired: still sent and accepted, but ignored (the song card always has the tube frame) |
 | `neon_card_place` | Neon | `center`, `left` | `center` | Card position: where the song card hangs along the top |
 | `neon_colours` | Neon | `album`, `classic`, `mono` | `album` | Tube colours: album: the cover's colours. Classic: pink, cyan and amber. One colour: the accent only |
 | `neon_glow` | Neon | `soft`, `normal`, `intense` | `normal` | Glow: how far the light spreads. Soft uses the least graphics power |
 | `neon_flicker` | Neon | `off`, `subtle`, `lively` | `subtle` | Flicker: off: words fade on. Subtle: a quick strike as each word lights. Lively: lit words buzz now and then too |
 | `neon_outline` | Neon | `true`, `false` | `true` | Unlit tubes: show the glass outline of words not sung yet |
 | `neon_wall` | Neon | `brick`, `plain` | `brick` | Wall: the wall the sign hangs on |
-| `neon_wash` | Neon | `true`, `false` | `true` | Light on the wall: the coloured glow the lit tubes throw on the wall |
+| `neon_wash` | Neon | `true`, `false` | `true` | Retired: still sent and accepted, but ignored (the lit tubes always light the wall) |
 | `ribbon_card` | Ribbon | `always`, `start`, `off` | `always` | Song card: the song and artist at the top on a small ribbon of their own: always, or for the first few seconds of each song |
 | `ribbon_card_place` | Ribbon | `left`, `center` | `left` | Card position: where the song card sits along the top |
 | `ribbon_card_progress` | Ribbon | `true`, `false` | `true` | Song progress: the card's ribbon lights up as the song plays |
 | `ribbon_wave` | Ribbon | `flat`, `gentle`, `deep` | `gentle` | Wave: how far the lines curve |
-| `ribbon_trail` | Ribbon | `off`, `thin`, `normal`, `bold` | `normal` | Trail: the coloured trail under the words |
+| `ribbon_trail` | Ribbon | `off`, `thin`, `normal`, `bold` | `normal` | Retired: still sent and accepted, but ignored (the trail is always the normal width) |
 | `ribbon_head` | Ribbon | `off`, `soft`, `bright` | `soft` | Light at the tip: the glow where the trail reaches the word being sung |
-| `ribbon_idle` | Ribbon | `true`, `false` | `true` | Ribbon between lines: a faint ribbon keeps moving in the gaps between lines |
+| `ribbon_idle` | Ribbon | `true`, `false` | `true` | Retired: still sent and accepted, but ignored (the ribbon always keeps moving between lines) |
 | `ribbon_speed` | Ribbon | `calm`, `normal`, `snappy` | `normal` | Speed: how quickly lines slide in and out |
 | `ribbon_lift` | Ribbon | `true`, `false` | `true` | Lift the sung word: the word being sung rises a little off the curve |
 | `ribbon_sung` | Ribbon | `white`, `accent`, `dim` | `white` | Sung words: the colour of words already sung |
