@@ -188,7 +188,10 @@ def _number(value: Any) -> float | None:
         return None
     if value != value or value in (float("inf"), float("-inf")):
         return None
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError:  # a JSON integer too big for a float: the biggest float, so ranges clamp or reject it
+        return sys.float_info.max if value > 0 else -sys.float_info.max
 
 
 SONG_OFFSET_LIMIT_MS = 5000
@@ -389,7 +392,8 @@ def _normalize_text_scale_views(data: dict[str, Any]) -> dict[str, float]:
             n = _number(stored.get(view))
             if n is not None:
                 out[view] = max(TEXT_SCALE_RANGE[0], min(TEXT_SCALE_RANGE[1], n))
-    elif "lyrics_text_scale_views" not in data and data.get("album_lyrics_size") in ALBUM_LYRICS_SIZES:
+    elif ("lyrics_text_scale_views" not in data and isinstance(data.get("album_lyrics_size"), str)
+          and data["album_lyrics_size"] in ALBUM_LYRICS_SIZES):
         out["album"] = ALBUM_LYRICS_SIZES[data["album_lyrics_size"]]
     return out
 

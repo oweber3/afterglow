@@ -581,3 +581,20 @@ def test_album_lyrics_size_becomes_the_album_lyric_size(tmp_path):
     # once the per-view sizes exist, the old key no longer counts
     path.write_text(json.dumps({"album_lyrics_size": "large", "lyrics_text_scale_views": {"bubbles": 1.1}}))
     assert Config(path).settings["lyrics_text_scale_views"] == {"bubbles": 1.1}
+
+
+def test_lyric_size_odd_values_never_stop_the_backend(tmp_path):
+    """A non-string album_lyrics_size is ignored; a huge integer size is clamped or rejected, never a crash."""
+    path = tmp_path / "config.json"
+    for odd in ([], {}, 3, None, True):
+        path.write_text(json.dumps({"album_lyrics_size": odd}))
+        assert Config(path).settings["lyrics_text_scale_views"] == {}, odd
+    huge = "1" + "0" * 400
+    path.write_text('{"lyrics_text_scale": %s, "lyrics_text_scale_views": {"album": %s, "neon": -%s}}' % (huge, huge, huge))
+    s = Config(path).settings
+    assert s["lyrics_text_scale"] == 1.5
+    assert s["lyrics_text_scale_views"] == {"album": 1.5, "neon": 0.75}
+    from afterglow.config import validate_setting
+    big = int(huge)
+    for key, value in (("lyrics_text_scale", big), ("lyrics_text_scale_views", {"album": big})):
+        assert validate_setting(key, value)[0] is False, f"{key}: a huge number is rejected"
