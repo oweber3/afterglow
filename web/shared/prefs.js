@@ -7,11 +7,17 @@ export const TEXT_SCALE_MIN = 0.75;
 export const TEXT_SCALE_MAX = 1.5;
 const MIN_BRIGHTNESS = 0.55; // every colour must stay visible on black, as in afterglow/color.py
 
-// lyrics_text_scale: a finite number, clamped to 0.75..1.5; anything else is 1.
-export function textScale(settings) {
-  const v = settings ? settings.lyrics_text_scale : undefined;
-  if (typeof v !== "number" || !Number.isFinite(v)) return 1;
-  return Math.min(TEXT_SCALE_MAX, Math.max(TEXT_SCALE_MIN, v));
+const clampScale = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.min(TEXT_SCALE_MAX, Math.max(TEXT_SCALE_MIN, v)) : null);
+
+// A view's lyric text size: lyrics_text_scale_views[view] ({"bubbles": 1.15, ...}) when it has
+// one, else lyrics_text_scale (every view's size before the per-view sizes existed). A finite
+// number, clamped to 0.75..1.5; anything else is skipped, and with neither the size is 1.
+// `view` is the view's folder name (album, bubbles, ...); without it only lyrics_text_scale counts.
+export function textScale(settings, view) {
+  const views = settings ? settings.lyrics_text_scale_views : undefined;
+  const own = view && views && typeof views === "object" && Object.hasOwn(views, view) ? clampScale(views[view]) : null;
+  if (own !== null) return own;
+  return clampScale(settings ? settings.lyrics_text_scale : undefined) ?? 1;
 }
 
 // accent_color: "#rrggbb" (any case) -> lower-case hex; "album" or anything else -> null.

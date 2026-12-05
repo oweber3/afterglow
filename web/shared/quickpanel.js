@@ -84,6 +84,8 @@ export function specOption(key) {
 // One option by key: a shared one (OPTIONS), the view's background, or a view's own look option.
 function optionFor(view, key) {
   if (key === "background") return backgroundOption(view);
+  // the lyric size is the view's own (lyrics_text_scale_views); lyrics_text_scale is the fallback
+  if (key === "lyrics_text_scale") return { ...OPTIONS.lyrics_text_scale, label: "Size", sizeOf: view };
   return OPTIONS[key] || specOption(key);
 }
 
@@ -124,7 +126,7 @@ export function currentValue(option, settings) {
     case "toggle":
       return typeof s[option.key] === "boolean" ? s[option.key] : option.default;
     case "range":
-      return textScale(s);
+      return textScale(s, option.sizeOf);
     case "accent":
       return fixedAccent(s) || "album";
     case "color": {
@@ -147,7 +149,7 @@ export function settingsPatch(option, value) {
       const n = Number(value);
       if (!Number.isFinite(n)) return null;
       const v = Math.round(Math.min(option.max, Math.max(option.min, n)) * 100) / 100;
-      return { [option.key]: v };
+      return option.sizeOf ? { lyrics_text_scale_views: { [option.sizeOf]: v } } : { [option.key]: v };
     }
     case "accent":
       return value === "album" || (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value))

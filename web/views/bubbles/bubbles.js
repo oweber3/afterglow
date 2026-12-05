@@ -109,7 +109,7 @@ if (document.fonts) document.fonts.addEventListener("loadingdone", () => measure
 const accentColor = () => accentFor(ag.track, ag.settings).color;
 let ts = 1, cardsOn = true, momentsOn = true, accentSeen = "";
 ag.on("settings", () => {
-  const v = textScale(ag.settings);
+  const v = textScale(ag.settings, "bubbles");
   if (v !== ts) {
     ts = v;
     document.documentElement.style.setProperty("--ts", String(ts));

@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(ROOT))
 
-from afterglow.config import merge_song_offsets, validate_setting as validate_backend_setting
+from afterglow.config import merge_song_offsets, merge_text_scale_views, validate_setting as validate_backend_setting
 from afterglow.lights.discovery import lan_host
 from afterglow.lyrics import cache_key
 from afterglow.protocol import LIGHTS_DEFAULTS, clamp_volume, duet_fields, lights_msg, lights_settings_fields
@@ -100,8 +100,10 @@ BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
 # Look options (settings window); the views use them, the mock just carries them.
 # Each view's own look options (album_layout, lens_tilt, ...) too: the same list and rules as the
 # backend (web/shared/data/viewoptions.json, read by afterglow/viewoptions.py).
+# lyrics_text_scale_views: the lyric size per view ({"bubbles": 1.15}); a set_settings patch merges
+# into it (None removes a view), as in the backend.
 LOOK_DEFAULTS = {"bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
-                 "bubbles_map_moments": True, **VIEW_OPTION_DEFAULTS}
+                 "bubbles_map_moments": True, "lyrics_text_scale_views": {}, **VIEW_OPTION_DEFAULTS}
 TEXT_SCALE_RANGE = (0.75, 1.5)
 HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 # Made-up "motion artwork" (the real backend's optional, unofficial feature):
@@ -529,7 +531,7 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
         return (True, n) if n is not None and TEXT_SCALE_RANGE[0] <= n <= TEXT_SCALE_RANGE[1] else (False, None)
     if key == "accent_color":
         return isinstance(value, str) and (value == "album" or bool(HEX_COLOR.match(value))), value
-    if key in VIEW_OPTIONS:
+    if key in VIEW_OPTIONS or key == "lyrics_text_scale_views":
         return validate_backend_setting(key, value)
     return False, None
 
@@ -551,7 +553,7 @@ class State:
         self.reduced_motion = reduced_motion
         self.glow: dict[str, Any] = dict(GLOW_DEFAULTS)
         self.bubbles: dict[str, str] = dict(BUBBLES_DEFAULTS)
-        self.look: dict[str, Any] = dict(LOOK_DEFAULTS)
+        self.look: dict[str, Any] = {**LOOK_DEFAULTS, "lyrics_text_scale_views": {}}
         self.lights_settings = lights_settings_fields({})
         self.lyrics_status = lyrics_status  # "auto" or one of STATUSES
         self.controls = {a: True for a in CONTROL_ACTIONS}  # what the fake player supports
@@ -696,6 +698,8 @@ class State:
                 self.all_monitors_enabled = v
             elif key in BUBBLES_DEFAULTS:
                 self.bubbles[key] = v
+            elif key == "lyrics_text_scale_views":
+                self.look[key] = merge_text_scale_views(self.look[key], v)
             elif key in LOOK_DEFAULTS:
                 self.look[key] = v
             else:
@@ -1128,7 +1132,8 @@ def create_app(state: State, *, lights_fail: bool = False) -> FastAPI:
                 state.dirty.add("settings")
         for key in LOOK_DEFAULTS:
             if key in changes:
-                state.look[key] = changes[key]
+                v = changes[key]
+                state.look[key] = merge_text_scale_views(state.look[key], v) if key == "lyrics_text_scale_views" else v
                 state.dirty.add("settings")
         if "motion" in changes and changes["motion"] != state.motion:
             if changes["motion"]:

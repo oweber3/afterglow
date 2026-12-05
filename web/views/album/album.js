@@ -17,7 +17,7 @@ import { hasLyricText } from "../../shared/timing.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountControlBar, isEditableOrControlTarget } from "../../shared/controlbar.js";
 import { createBackdrop } from "../../shared/backdrop.js";
-import { backgroundMode, ALBUM_BACKGROUNDS } from "../../shared/prefs.js";
+import { backgroundMode, ALBUM_BACKGROUNDS, textScale } from "../../shared/prefs.js";
 import { readOptions, lookOf, themePalette, cornerRadiusPx } from "./options.js";
 import { setAlbumText, isCardLayout } from "./card.js";
 
@@ -874,6 +874,17 @@ function applyOptions() {
   if (overlayOn) layoutExpanded();
 }
 
+// The lyrics' text size: the Album view's own lyric size (lyrics_text_scale_views.album, set in its
+// quick panel or the settings window), else the size for every view. album.css scales by --lyr-k.
+let lyrK = 1;
+function syncLyricSize() {
+  const k = textScale(ag.settings, "album");
+  if (k === lyrK) return;
+  lyrK = k;
+  rootStyle.setProperty("--lyr-k", String(k));
+  needMeasure = true;
+}
+
 // ---- motion (wall-clock only; no lyric-driven animation in this view) ----
 const still = qs.get("still") === "1";
 const mq = matchMedia("(prefers-reduced-motion: reduce)");
@@ -885,7 +896,7 @@ function syncReduced() {
   reduced = r;
   body.classList.toggle("reduced", r);
 }
-ag.on("settings", () => { syncReduced(); applyOptions(); syncBarPlace(); syncMotion(); });
+ag.on("settings", () => { syncReduced(); applyOptions(); syncLyricSize(); syncBarPlace(); syncMotion(); });
 mq.addEventListener && mq.addEventListener("change", () => { syncReduced(); syncMotion(); });
 syncReduced();
 

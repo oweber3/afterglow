@@ -18,7 +18,7 @@
         { "key": "album_idle_text", "group": "Song details" },
         { "key": "album_lyrics_dim", "group": "Lyrics" }
       ],
-      "lyrics": []
+      "lyrics": ["lyrics_text_scale"]
     },
     "bubbles": {
       "label": "Bubbles",

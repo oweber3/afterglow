@@ -68,7 +68,7 @@ let lastPosition = 0;
 
 function updateLook() {
   options = readOptions(ag.settings, location.search);
-  root.style.setProperty("--text-scale", textScale(ag.settings));
+  root.style.setProperty("--text-scale", textScale(ag.settings, "glass"));
   const { color, palette } = accentFor(ag.track, ag.settings);
   root.style.setProperty("--accent", color || "var(--ag-white)");
   root.style.setProperty("--hl", highlightFor(options.highlight, color, palette));

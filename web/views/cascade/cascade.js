@@ -99,7 +99,7 @@ function invalidateMeasurements() {
 
 let ts = 1;   // lyrics_text_scale, read when the settings change
 ag.on("settings", () => {
-  const v = textScale(ag.settings);
+  const v = textScale(ag.settings, "cascade");
   if (v === ts) return;
   ts = v;
   invalidateMeasurements();   // every line is laid out again at the new size

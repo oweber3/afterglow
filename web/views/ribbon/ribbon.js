@@ -179,7 +179,7 @@ function planLine(texts) {
 const layouts = new Map(); // key -> layout
 let ts = 1;   // lyrics_text_scale, read when the settings change
 ag.on("settings", () => {
-  const v = textScale(ag.settings);
+  const v = textScale(ag.settings, "ribbon");
   if (v === ts) return;
   ts = v;
   for (const l of layouts.values()) l.el.remove();   // every line is laid out again at the new size

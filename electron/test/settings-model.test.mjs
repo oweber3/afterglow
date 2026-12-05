@@ -71,7 +71,7 @@ test("every settings key in the README is handled", () => {
   assert.deepEqual(SETTING_KEYS.sort(), [
     "accent_color", "all_monitors_enabled", "bubbles_background", "bubbles_clock_font", "bubbles_header",
     "bubbles_place_card", "bubbles_map_moments", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
-    "lyrics_text_scale", "motion_artwork", "motion_backgrounds", "reduced_motion",
+    "lyrics_text_scale", "lyrics_text_scale_views", "motion_artwork", "motion_backgrounds", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
     "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lens_background", "glass_background",
     "controlbar_hide", "controlbar_position", "controlbar_size",
@@ -469,7 +469,8 @@ test("each view's options: one group per view, each with its own options and not
   assert.equal(mm.label, "Journey and mood maps");
   for (const g of VIEW_GROUPS) if (g.view !== "aura") assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "album_art").follows, []);
-  assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "neon").follows, ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]);
+  assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "neon").follows, ["lyrics_font", "lyrics_align", "accent_color"]);
+  for (const g of VIEW_GROUPS) assert.equal(g.textScale, true, `${g.label}: a lyric size of its own`);
 });
 
 test("viewGroupsFrom: a broken or hostile list shows less, never something wrong", () => {
@@ -488,7 +489,8 @@ test("viewGroupsFrom: a broken or hostile list shows less, never something wrong
 });
 
 test("followsLabel", () => {
-  assert.equal(followsLabel(["lyrics_text_scale", "lyrics_font", "accent_color"]), "Also follows Appearance: text size, font and accent colour");
+  assert.equal(followsLabel(["lyrics_text_scale", "lyrics_font", "accent_color"]), "Also follows Appearance: font and accent colour",
+    "the lyric size is the view's own, not on Appearance");
   assert.equal(followsLabel(["lyrics_font"]), "Also follows Appearance: font");
   assert.equal(followsLabel([]), "Doesn't use the lyric options on Appearance");
 });
@@ -589,7 +591,7 @@ test("settings page: Screens, Appearance, Glow, Lights, General; the lyric optio
   assert.deepEqual(tabs.map((m) => m[2]), pages, "the tab bar lists the pages in order");
   for (const m of tabs) assert.ok(m[1] === m[2] && m[2] === m[3]);
   const page = (name) => html.slice(html.indexOf(`data-page="${name}" aria-labelledby`), html.indexOf("</section>", html.indexOf(`data-page="${name}" aria-labelledby`)));
-  for (const id of ["text-scale", "lyrics-font-select", "lyrics-align", "accent-mode", "accent-color", "offset", "offset-reset", "pv-appearance"]) assert.ok(page("appearance").includes(`id="${id}"`), id);
+  for (const id of ["lyrics-font-select", "lyrics-align", "accent-mode", "accent-color", "offset", "offset-reset", "pv-appearance"]) assert.ok(page("appearance").includes(`id="${id}"`), id);
   for (const id of ["all-monitors", "mons", "hero-screen", "hero-use", "rail", "view-panel", "vp-rows", "vp-use"]) assert.ok(page("screens").includes(`id="${id}"`), id);
   for (const id of ["glow-on", "glow-style", "glow-preset", "glow-border", "glow-brightness", "glow-beat", "pv-glow"]) assert.ok(page("glow").includes(`id="${id}"`), id);
   for (const id of ["lights-search", "lights-bridges", "lights-manual-form", "lights-cancel", "lights-forget", "lights-targets", "lights-enabled", "lights-source", "lights-color", "lights-brightness", "lights-speed", "lights-dim"]) assert.ok(page("lights").includes(`id="${id}"`), id);
@@ -626,4 +628,35 @@ test("Alignment row: greyed when the screens show only views that ignore it (Alb
   assert.equal(alignRow(flat([["a", "album_art"], ["b", "lens"]])).disabled, true);
   assert.equal(alignRow(flat([["a", "album_art"], ["b", "aura"]])).disabled, false);
   assert.match(ALIGN_NOTE, /Album/);
+});
+
+test("lyric size per view: the rule, the flat state, the preview and the fallback", async () => {
+  const { viewTextScale, textScaleKey, flattenPatch, TEXT_SCALE_VIEWS_KEY } = await import("../settings/renderer/model.mjs");
+  assert.equal(TEXT_SCALE_VIEWS_KEY, "lyrics_text_scale_views");
+  assert.deepEqual(sanitizePatch({ lyrics_text_scale_views: { bubbles: 1.15 } }).settings, { lyrics_text_scale_views: { bubbles: 1.15 } });
+  assert.deepEqual(sanitizePatch({ lyrics_text_scale_views: { album: 0.75, glass: 1.5, neon: null } }).settings,
+    { lyrics_text_scale_views: { album: 0.75, glass: 1.5, neon: null } });
+  for (const bad of [{}, [], null, 1.2, { bubbles: 1.6 }, { bubbles: "1" }, { album_art: 1 }, { floating: 1 }, { bubbles: 1, nope: 1 }]) {
+    assert.deepEqual(sanitizePatch({ lyrics_text_scale_views: bad }).rejected, ["lyrics_text_scale_views"], JSON.stringify(bad));
+  }
+  // flat like the monitors: one key per view
+  const flat = flattenState({ lyrics_text_scale: 1.2, lyrics_text_scale_views: { bubbles: 1.15, neon: 9, nope: 1 } }, null);
+  assert.deepEqual(flat, { lyrics_text_scale: 1.2, [textScaleKey("bubbles")]: 1.15 });
+  assert.deepEqual(flattenPatch({ lyrics_text_scale_views: { album: 0.9 } }), { "lyrics_text_scale_views.album": 0.9 });
+  assert.equal(viewTextScale(flat, "bubbles"), 1.15);
+  assert.equal(viewTextScale(flat, "ribbon"), 1.2, "no size of its own: the size for every view");
+  assert.equal(viewTextScale({}, "ribbon"), 1);
+  // a pending edit shows at once and is confirmed by the echo
+  const p = new PendingEdits({ timeoutMs: 3000 });
+  p.add({ lyrics_text_scale_views: { ribbon: 0.8 } }, 0);
+  assert.equal(viewTextScale(p.effective(flat), "ribbon"), 0.8);
+  assert.deepEqual(p.reconcile(flattenState({ lyrics_text_scale_views: { ribbon: 0.8 } }, null), 10), { confirmed: ["lyrics_text_scale_views.ribbon"], failed: [] });
+  // the preview gets the sizes back as the views read them
+  assert.deepEqual(previewSettings({ ...flat, "monitors.a.view": "neon" }).lyrics_text_scale_views, { bubbles: 1.15 });
+  // the page: no global Text size on Appearance any more, a Lyric size in each view's panel
+  const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
+  assert.ok(!html.includes('id="text-scale"'));
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /buildSizeRow/);
+  assert.ok(!/send\(\{ lyrics_text_scale: /.test(js), "the page no longer sets the size for every view");
 });

@@ -24,7 +24,7 @@ from typing import Any, Callable
 
 from . import viewoptions
 from .protocol import GLOW_STYLES, LIGHTS_DEFAULTS, VIEWS
-from .viewoptions import VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
+from .viewoptions import VIEW_NAMES, VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
 
 log = logging.getLogger(__name__)
 
@@ -90,6 +90,9 @@ DEFAULTS: dict[str, Any] = {
     # colour ("album" follows the album, or a fixed "#rrggbb").
     "lyrics_text_scale": 1.0,
     "accent_color": "album",
+    # Lyric text size per view ({"bubbles": 1.15, ...}, keys from VIEW_NAMES), same range as
+    # lyrics_text_scale; a view without an entry uses lyrics_text_scale.
+    "lyrics_text_scale_views": {},
     # Font styles: the Bubbles view's clock and song header (see FONT_STYLES).
     "bubbles_clock_font": "rounded",
     "bubbles_song_font": "system",
@@ -141,7 +144,8 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
                  "neon_background", "cascade_background", "album_background") + (
                  "lyrics_font", "lyrics_align", "lens_background") + (
                  "bubbles_map_moments", "glass_background", "lyrics_extra") + (
-                 "controlbar_hide", "controlbar_position", "controlbar_size") + tuple(VIEW_OPTIONS)
+                 "controlbar_hide", "controlbar_position", "controlbar_size") + (
+                 "lyrics_text_scale_views",) + tuple(VIEW_OPTIONS)
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + tuple(LIGHTS_DEFAULTS) + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork",
@@ -210,6 +214,19 @@ def merge_song_offsets(current: dict[str, int], patch: dict[str, int | None]) ->
     return dict(list(offsets.items())[-MAX_SONG_OFFSETS:])
 
 
+def _text_scale(value: Any) -> float | None:
+    """A lyric text size in range, else None."""
+    n = _number(value)
+    return n if n is not None and TEXT_SCALE_RANGE[0] <= n <= TEXT_SCALE_RANGE[1] else None
+
+
+def merge_text_scale_views(current: dict[str, float], patch: dict[str, float | None]) -> dict[str, float]:
+    """lyrics_text_scale_views after a set_settings patch: the views in the patch change, None
+    removes a view's entry (it then follows lyrics_text_scale), the others stay."""
+    merged = {k: v for k, v in current.items() if k not in patch} | patch
+    return {view: merged[view] for view in VIEW_NAMES if merged.get(view) is not None}
+
+
 def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
     """Strict check for a client's set_settings value: (ok, normalized value).
 
@@ -246,10 +263,18 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
             return False, None
         return True, n
     if key == "lyrics_text_scale":
-        n = _number(value)
-        if n is None or not TEXT_SCALE_RANGE[0] <= n <= TEXT_SCALE_RANGE[1]:
+        n = _text_scale(value)
+        return (False, None) if n is None else (True, n)
+    if key == "lyrics_text_scale_views":
+        # a patch: {view: size} sets a view's size, {view: None} removes it; one bad entry rejects it
+        if not isinstance(value, dict) or not value:
             return False, None
-        return True, n
+        patch: dict[str, float | None] = {}
+        for view, size in value.items():
+            if view not in VIEW_NAMES or (size is not None and _text_scale(size) is None):
+                return False, None
+            patch[view] = None if size is None else _text_scale(size)
+        return True, patch
     if key == "accent_color":
         ok = isinstance(value, str) and (value == ACCENT_ALBUM or bool(_HEX_COLOR.match(value)))
         return ok, value
@@ -337,6 +362,7 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     n = _number(out["lyrics_text_scale"])  # a number is clamped, anything else: the default
     out["lyrics_text_scale"] = (DEFAULTS["lyrics_text_scale"] if n is None
                                 else max(TEXT_SCALE_RANGE[0], min(TEXT_SCALE_RANGE[1], n)))
+    out["lyrics_text_scale_views"] = _normalize_text_scale_views(data)
     accent = out["accent_color"]
     if isinstance(accent, str) and accent.lower() != accent and _HEX_COLOR.match(accent.lower()):
         accent = accent.lower()  # a hand-typed "#FFAA00" is fine
@@ -346,6 +372,25 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     for key, default in LIGHTS_DEFAULTS.items():
         ok, value = validate_setting(key, out[key])
         out[key] = value if ok else ([] if key == "lights_targets" else default)
+    return out
+
+
+# The retired album_lyrics_size, as a lyric size for the Album view (album.css had these factors).
+ALBUM_LYRICS_SIZES = {"small": 0.8, "large": 1.25}
+
+
+def _normalize_text_scale_views(data: dict[str, Any]) -> dict[str, float]:
+    """A hand-edited lyrics_text_scale_views: known views only, numbers clamped, anything else
+    dropped. A file from before it existed takes the Album view's size from album_lyrics_size."""
+    stored = data.get("lyrics_text_scale_views")
+    out: dict[str, float] = {}
+    if isinstance(stored, dict):
+        for view in VIEW_NAMES:
+            n = _number(stored.get(view))
+            if n is not None:
+                out[view] = max(TEXT_SCALE_RANGE[0], min(TEXT_SCALE_RANGE[1], n))
+    elif "lyrics_text_scale_views" not in data and data.get("album_lyrics_size") in ALBUM_LYRICS_SIZES:
+        out["album"] = ALBUM_LYRICS_SIZES[data["album_lyrics_size"]]
     return out
 
 
@@ -522,10 +567,13 @@ class Config:
             rejected.append("monitors")
             monitors = None
         song_offsets = accepted.pop("song_offsets_ms", None)
+        text_scales = accepted.pop("lyrics_text_scale_views", None)
 
         def change(d: dict[str, Any]) -> None:
             if song_offsets is not None:
                 d["song_offsets_ms"] = merge_song_offsets(d["song_offsets_ms"], song_offsets)
+            if text_scales is not None:
+                d["lyrics_text_scale_views"] = merge_text_scale_views(d["lyrics_text_scale_views"], text_scales)
             d.update(accepted)
             entries = d.get("monitors")
             for mid, patch in (monitors or {}).items():

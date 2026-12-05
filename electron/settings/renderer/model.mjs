@@ -112,6 +112,13 @@ export function previewSettings(eff) {
     const v = (eff || {})[k];
     if (typeof v === "boolean" || typeof v === "string" || (typeof v === "number" && Number.isFinite(v))) out[k] = v;
   }
+  // each view's lyric size (flat: lyrics_text_scale_views.<folder>), as the views read it
+  const sizes = {};
+  for (const info of VIEW_INFO) {
+    const v = (eff || {})[`${TEXT_SCALE_VIEWS_KEY}.${info.folder}`];
+    if (typeof v === "number" && Number.isFinite(v)) sizes[info.folder] = v;
+  }
+  out[TEXT_SCALE_VIEWS_KEY] = sizes;
   return out;
 }
 
@@ -178,6 +185,18 @@ export const DEFAULTS = Object.freeze({
 
 // Lyric text size: a factor (the slider shows it as a percentage).
 export const TEXT_SCALE = { min: 0.75, max: 1.5, step: 0.05 };
+// The lyric size of each view: lyrics_text_scale_views = { [folder]: size } (folder: VIEW_INFO's,
+// e.g. "album", "bubbles"). The page keeps it flat, one key per view
+// ("lyrics_text_scale_views.bubbles"), like the monitors; a view without one uses lyrics_text_scale.
+export const TEXT_SCALE_VIEWS_KEY = "lyrics_text_scale_views";
+export const textScaleKey = (folder) => `${TEXT_SCALE_VIEWS_KEY}.${folder}`;
+const isScale = (v) => typeof v === "number" && Number.isFinite(v) && v >= TEXT_SCALE.min && v <= TEXT_SCALE.max;
+// A view's lyric size as the page shows it (eff: the flat state).
+export function viewTextScale(eff, folder) {
+  const own = (eff || {})[textScaleKey(folder)];
+  if (isScale(own)) return own;
+  return isScale((eff || {}).lyrics_text_scale) ? eff.lyrics_text_scale : 1;
+}
 export const ACCENT_ALBUM = "album";
 export const isHexColor = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/.test(v);
 export const ACCENT_SWATCHES = [
@@ -274,8 +293,9 @@ function specRow(spec) {
   if (spec.kind !== "toggle") row.options = spec.values.map(([value, label]) => [value, label]);
   return row;
 }
-// The lyric options for all screens a view can follow (Appearance), as the page names them.
-export const LYRIC_OPTION_NAMES = { lyrics_text_scale: "text size", lyrics_font: "font", lyrics_align: "alignment", accent_color: "accent colour" };
+// The lyric options for all screens a view can follow (Appearance), as the page names them. The
+// lyric size is each view's own (a slider in its panel here), so it is not one of them.
+export const LYRIC_OPTION_NAMES = { lyrics_font: "font", lyrics_align: "alignment", accent_color: "accent colour" };
 
 const cleanText = (v, max = 160) => (typeof v === "string" && v.length <= max ? v : "");
 
@@ -300,8 +320,10 @@ export function viewGroupsFrom(data) {
       if (typeof o.needs === "string" && OPTION_ROWS[o.needs] && OPTION_ROWS[o.needs].type === "switch") row.needs = o.needs;
       rows.push(row);
     }
-    const follows = (Array.isArray(v.lyrics) ? v.lyrics : []).filter((k) => Object.hasOwn(LYRIC_OPTION_NAMES, k));
-    out.push({ view: info.value, folder: info.folder, label: info.label, rows, follows });
+    const lyrics = Array.isArray(v.lyrics) ? v.lyrics : [];
+    const follows = lyrics.filter((k) => Object.hasOwn(LYRIC_OPTION_NAMES, k));
+    // textScale: the view has a lyric size of its own (a slider at the top of its panel)
+    out.push({ view: info.value, folder: info.folder, label: info.label, rows, follows, textScale: lyrics.includes("lyrics_text_scale") });
   }
   return out;
 }
@@ -405,7 +427,11 @@ const RULES = {
   controlbar_hide: (v) => (CONTROLBAR_HIDES.includes(v) ? { ok: true, value: v } : BAD),
   controlbar_position: (v) => (CONTROLBAR_POSITIONS.includes(v) ? { ok: true, value: v } : BAD),
   controlbar_size: (v) => (CONTROLBAR_SIZES.includes(v) ? { ok: true, value: v } : BAD),
-  lyrics_text_scale: (v) => (isNum(v) && v >= TEXT_SCALE.min && v <= TEXT_SCALE.max ? { ok: true, value: v } : BAD),
+  lyrics_text_scale: (v) => (isScale(v) ? { ok: true, value: v } : BAD),
+  // a patch: { [folder]: size } sets a view's size, { [folder]: null } removes it (same as the backend)
+  lyrics_text_scale_views: (v) => (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length
+    && Object.entries(v).every(([k, s]) => VIEW_INFO.some((i) => i.folder === k) && (s === null || isScale(s)))
+    ? { ok: true, value: { ...v } } : BAD),
   accent_color: (v) => (v === ACCENT_ALBUM || isHexColor(v) ? { ok: true, value: v } : BAD),
   // Lights (lights.mjs): same rules as the backend
   lights_enabled: bool,
@@ -493,7 +519,11 @@ function sanitizeMonitors(value, rejected) {
 export function flattenState(settingsMsg, monitorsMsg) {
   const flat = {};
   if (settingsMsg) {
-    for (const k of SETTING_KEYS) if (k in settingsMsg && k !== "all_monitors_enabled") flat[k] = settingsMsg[k];
+    for (const k of SETTING_KEYS) if (k in settingsMsg && k !== "all_monitors_enabled" && k !== TEXT_SCALE_VIEWS_KEY) flat[k] = settingsMsg[k];
+    const sizes = settingsMsg[TEXT_SCALE_VIEWS_KEY];
+    if (sizes && typeof sizes === "object") {
+      for (const info of VIEW_INFO) if (isScale(sizes[info.folder])) flat[textScaleKey(info.folder)] = sizes[info.folder];
+    }
   }
   if (monitorsMsg && Array.isArray(monitorsMsg.monitors)) {
     flat.all_monitors_enabled = monitorsMsg.all_enabled !== false;
@@ -509,6 +539,10 @@ export function flattenState(settingsMsg, monitorsMsg) {
 export function flattenPatch(patch) {
   const flat = {};
   for (const [k, v] of Object.entries(patch || {})) {
+    if (k === TEXT_SCALE_VIEWS_KEY) {
+      for (const [folder, size] of Object.entries(v || {})) flat[textScaleKey(folder)] = size;
+      continue;
+    }
     if (k !== "monitors") {
       flat[k] = v;
       continue;

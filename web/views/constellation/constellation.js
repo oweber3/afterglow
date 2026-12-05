@@ -397,7 +397,7 @@ function drawMessage(main, sub) {
 // ---------- state ----------
 const layouts = new Map(); // `${W}x${H}|${lineKey}` -> laid-out items (deterministic, so safe to cache)
 ag.on("settings", () => {
-  const v = textScale(ag.settings);
+  const v = textScale(ag.settings, "constellation");
   if (v === ts) return;
   ts = v;
   layouts.clear();   // label sizes changed: every line is laid out again

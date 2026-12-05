@@ -69,6 +69,12 @@ test("settingsPatch: only allowed values become a set_settings partial", () => {
   assert.deepEqual(settingsPatch(OPTIONS.lyrics_text_scale, "1.2500001"), { lyrics_text_scale: 1.25 });
   assert.deepEqual(settingsPatch(OPTIONS.lyrics_text_scale, 3), { lyrics_text_scale: 1.5 });
   assert.equal(settingsPatch(OPTIONS.lyrics_text_scale, "x"), null);
+  // in a view's panel the size is that view's own
+  const size = quickOptions("neon", [], ["lyrics_text_scale"])[0].options[0];
+  assert.equal(size.label, "Size");
+  assert.deepEqual(settingsPatch(size, 1.2), { lyrics_text_scale_views: { neon: 1.2 } });
+  assert.equal(currentValue(size, { lyrics_text_scale: 1.3, lyrics_text_scale_views: { neon: 0.8 } }), 0.8);
+  assert.equal(currentValue(size, { lyrics_text_scale: 1.3, lyrics_text_scale_views: { bubbles: 0.8 } }), 1.3, "no size of its own: the one for every view");
   assert.deepEqual(settingsPatch(OPTIONS.accent_color, "#22D3EE"), { accent_color: "#22d3ee" });
   assert.deepEqual(settingsPatch(OPTIONS.accent_color, "album"), { accent_color: "album" });
   assert.equal(settingsPatch(OPTIONS.accent_color, "#fff"), null);
@@ -185,7 +191,7 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
 
 test("each view's look options: untitled first, then one titled group each, then the lyric options", () => {
   const titles = (v) => viewQuickOptions(v).map((g) => g.title);
-  assert.deepEqual(titles("album"), ["", "Layout", "Colour", "Song details", "Lyrics"]);
+  assert.deepEqual(titles("album"), ["", "Layout", "Colour", "Song details", "Lyrics", "Lyrics on all screens"]);
   assert.deepEqual(titles("lens"), ["", "Song card", "Wheel", "Lyrics on all screens"]);
   assert.deepEqual(titles("glass"), ["", "Song card", "Lyric card", "Lyrics on all screens"]);
   assert.deepEqual(titles("aura"), ["Song card", "Colours", "Lyrics on all screens"]);

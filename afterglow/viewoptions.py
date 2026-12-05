@@ -47,6 +47,15 @@ def _check(key: str, spec: Any) -> dict[str, Any]:
     return {"kind": kind, "default": default, "values": allowed}
 
 
+def view_names(path: Path = SPEC_PATH) -> tuple[str, ...]:
+    """The views the list knows (its "views" keys: album, bubbles, ...), in the list's order."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    views = data.get("views") if isinstance(data, dict) else None
+    if not isinstance(views, dict) or not all(isinstance(v, str) and v.isalpha() for v in views):
+        raise ValueError("viewoptions.json: no \"views\"")
+    return tuple(views)
+
+
 def load(path: Path = SPEC_PATH) -> dict[str, dict[str, Any]]:
     """{key: {"kind", "default", "values"}} in the list's order."""
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -57,6 +66,7 @@ def load(path: Path = SPEC_PATH) -> dict[str, dict[str, Any]]:
 
 
 VIEW_OPTIONS: dict[str, dict[str, Any]] = load()
+VIEW_NAMES: tuple[str, ...] = view_names()
 VIEW_OPTION_DEFAULTS: dict[str, Any] = {key: spec["default"] for key, spec in VIEW_OPTIONS.items()}
 
 

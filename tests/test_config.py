@@ -539,3 +539,45 @@ def test_motion_switch_on_survives_a_failed_startup_write(tmp_path, monkeypatch)
     monkeypatch.setattr(C.Config, "_write", real_write)
     cfg.update(lambda d: None)  # the next save re-reads the old file
     assert cfg.data["motion_artwork"] is True
+
+
+def test_lyric_size_per_view(tmp_path):
+    """lyrics_text_scale_views: a size per view, merged by set_settings, checked like lyrics_text_scale."""
+    from afterglow.config import VIEW_NAMES, merge_text_scale_views, validate_setting
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert cfg.settings["lyrics_text_scale_views"] == {}
+    v = validate_setting
+    assert v("lyrics_text_scale_views", {"bubbles": 1.15}) == (True, {"bubbles": 1.15})
+    assert v("lyrics_text_scale_views", {"album": 0.75, "glass": 1.5, "neon": None}) == (True, {"album": 0.75, "glass": 1.5, "neon": None})
+    for bad in ({}, [], "1.2", None, {"bubbles": 1.6}, {"bubbles": 0.7}, {"bubbles": "1"}, {"bubbles": True},
+                {"album_art": 1.0}, {"floating": 1.0}, {"__proto__": 1.0}, {"bubbles": 1.1, "nope": 1.0}):
+        assert v("lyrics_text_scale_views", bad)[0] is False, bad
+    assert set(VIEW_NAMES) == {"album", "bubbles", "cascade", "constellation", "kinetic", "lens", "neon", "ribbon", "aura", "glass"}
+    # set_settings merges: other views keep their size, null removes one (it then follows lyrics_text_scale)
+    assert cfg.apply_settings({"lyrics_text_scale_views": {"bubbles": 1.15, "neon": 0.9}}) == []
+    assert cfg.apply_settings({"lyrics_text_scale_views": {"neon": None, "album": 1.25}}) == []
+    assert cfg.settings["lyrics_text_scale_views"] == {"album": 1.25, "bubbles": 1.15}
+    assert json.loads(path.read_text())["lyrics_text_scale_views"] == {"album": 1.25, "bubbles": 1.15}
+    assert cfg.apply_settings({"lyrics_text_scale_views": {"bubbles": 9}, "lyrics_text_scale": 1.2}) == ["lyrics_text_scale_views"]
+    assert cfg.settings["lyrics_text_scale_views"] == {"album": 1.25, "bubbles": 1.15}
+    assert cfg.settings["lyrics_text_scale"] == 1.2, "the global size stays: the fallback"
+    assert merge_text_scale_views({"bubbles": 1.0}, {"bubbles": None}) == {}
+    # hand-edited: unknown views dropped, numbers clamped, the rest falls back to nothing
+    path.write_text(json.dumps({"lyrics_text_scale_views": {"bubbles": 3, "neon": 0.1, "kinetic": "big", "nope": 1.0}}))
+    assert Config(path).settings["lyrics_text_scale_views"] == {"bubbles": 1.5, "neon": 0.75}
+    path.write_text(json.dumps({"lyrics_text_scale_views": [1.2]}))
+    assert Config(path).settings["lyrics_text_scale_views"] == {}
+
+
+def test_album_lyrics_size_becomes_the_album_lyric_size(tmp_path):
+    """The retired album_lyrics_size carries over to the Album view's lyric size, once."""
+    path = tmp_path / "config.json"
+    for old, size in (("small", 0.8), ("large", 1.25)):
+        path.write_text(json.dumps({"album_lyrics_size": old}))
+        assert Config(path).settings["lyrics_text_scale_views"] == {"album": size}, old
+    path.write_text(json.dumps({"album_lyrics_size": "medium"}))
+    assert Config(path).settings["lyrics_text_scale_views"] == {}
+    # once the per-view sizes exist, the old key no longer counts
+    path.write_text(json.dumps({"album_lyrics_size": "large", "lyrics_text_scale_views": {"bubbles": 1.1}}))
+    assert Config(path).settings["lyrics_text_scale_views"] == {"bubbles": 1.1}

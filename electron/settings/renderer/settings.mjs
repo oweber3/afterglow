@@ -12,7 +12,7 @@ import {
   viewLabel, formatOffset, percent, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
   TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, familyLabel, previewUrl, previewSettings,
-  displayName, monitorRow, viewGroupsFrom, followsLabel, rowControl, rowSections,
+  displayName, monitorRow, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
   previewCacheName, previewCacheKey, pickCachedPreview,
 } from "./model.mjs";
 import { previewEl, PREVIEW_VIEWS } from "../../home/renderer/previews.mjs";
@@ -539,11 +539,6 @@ function renderAppearance(eff, live) {
   $("offset-value").textContent = formatOffset(eff.lyrics_offset_ms);
   $("offset-reset").disabled = !live || eff.lyrics_offset_ms === 0;
 
-  // Lyric text size
-  setRange($("text-scale"), eff.lyrics_text_scale, !live);
-  $("text-scale-value").textContent = percent(eff.lyrics_text_scale);
-  $("text-scale-reset").disabled = !live || Math.abs(eff.lyrics_text_scale - 1) < 1e-6;
-
   // Accent colour
   const fixed = isHexColor(eff.accent_color);
   for (const r of document.querySelectorAll('input[name="accent-mode"]')) {
@@ -1020,6 +1015,7 @@ function syncColorRow(row, value, live) {
 function buildViewRows(group) {
   const panel = $("vp-rows");
   panel.replaceChildren();
+  if (group.textScale) panel.append(buildSizeRow(group));
   for (const section of rowSections(group.rows)) {
     const box = el("div", "group");
     box.setAttribute("role", "group");
@@ -1034,6 +1030,35 @@ function buildViewRows(group) {
     panel.append(box);
     buildRows(box, section.rows);
   }
+}
+// The view's own lyric size (lyrics_text_scale_views): a slider over the view's other options.
+// Sent while dragged (throttled) and once more when let go; Reset (or a double-click) is 100%.
+function buildSizeRow(group) {
+  const box = el("div", "group");
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", `${group.label} lyric size`);
+  const wrap = el("div", "setting");
+  const lab = textCell("label", { label: "Lyric size", help: `How big the lyrics are in ${group.label}` });
+  lab.htmlFor = "vp-text-scale";
+  const ctl = el("div", "control slider");
+  const range = el("input");
+  Object.assign(range, { type: "range", id: "vp-text-scale", min: TEXT_SCALE.min, max: TEXT_SCALE.max, step: TEXT_SCALE.step });
+  const out = el("output");
+  out.id = "vp-text-scale-value";
+  out.htmlFor = "vp-text-scale";
+  const reset = el("button", "btn small", "Reset");
+  Object.assign(reset, { type: "button", id: "vp-text-scale-reset" });
+  reset.setAttribute("aria-label", "Reset lyric size");
+  const patch = (v) => ({ [TEXT_SCALE_VIEWS_KEY]: { [group.folder]: Math.round(v * 100) / 100 } });
+  range.addEventListener("input", () => sendThrottled("vp-scale", patch(Number(range.value))));
+  range.addEventListener("change", () => sendThrottled("vp-scale", patch(Number(range.value)), true));
+  const toFull = () => send(patch(1));
+  range.addEventListener("dblclick", toFull);
+  reset.addEventListener("click", toFull);
+  ctl.append(range, out, reset);
+  wrap.append(lab, ctl);
+  box.append(wrap);
+  return box;
 }
 function buildRows(box, rows) {
   for (const row of rows) {
@@ -1107,6 +1132,12 @@ function renderViewPanel(eff, live) {
   $("vp-use").disabled = u.disabled;
   $("vp-on").textContent = otherScreens(eff, info.value, "Also on display");
   if (!group) return;
+  if (group.textScale) {
+    const size = viewTextScale(eff, group.folder);
+    setRange($("vp-text-scale"), size, !live);
+    $("vp-text-scale-value").textContent = percent(size);
+    $("vp-text-scale-reset").disabled = !live || Math.abs(size - 1) < 1e-6;
+  }
   for (const row of group.rows) {
     if (row.type === "color") {
       syncColorRow(row, eff[row.key] == null ? DEFAULTS[row.key] : eff[row.key], live);
@@ -1244,14 +1275,6 @@ for (const name of ["hide", "position", "size"]) {
   });
 }
 
-const scale = $("text-scale");
-const scaleValue = () => Math.round(Number(scale.value) * 100) / 100;
-scale.min = TEXT_SCALE.min;
-scale.max = TEXT_SCALE.max;
-scale.step = TEXT_SCALE.step;
-scale.addEventListener("input", () => sendThrottled("scale", { lyrics_text_scale: scaleValue() }));
-scale.addEventListener("change", () => sendThrottled("scale", { lyrics_text_scale: scaleValue() }, true));
-$("text-scale-reset").addEventListener("click", () => send({ lyrics_text_scale: 1 }));
 
 $("accent-mode").addEventListener("change", (e) => {
   if (e.target.name !== "accent-mode") return;
