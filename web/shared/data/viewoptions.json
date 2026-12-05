@@ -1,22 +1,22 @@
 {
-  "about": "Each view's own options, in order: read by the in-screen quick panel (web/shared/quickpanel.js) and by the settings window (fetched from the backend). `own`: the view's options (\"background\" = its <view>_background); `lyrics`: the lyric options for all screens the view follows. Optional per option, used by the settings window: label (the quick panel keeps its shorter one), help (one line, no full stop), needs (greyed out while that switch is off; the quick panel too), group (a heading the option sits under, after the ungrouped ones). `options`: every view's own look option, the one list of its kind (\"choice\": one of `values`, [value, label] pairs; \"toggle\": true or false; \"color\": one of `values` or a \"#rrggbb\"), label, help and default (always the view's look from before the option existed); `retired: true` marks an option no view reads any more: it stays on the wire (message format v1 never removes a field) but sits in no view's `own`. The backend (afterglow/viewoptions.py: config.json and the settings message), the mock feed, the quick panel and the settings window all read it; the settings window's own copy is electron/settings/renderer/viewoptions.mjs (kept equal by a test). The views keep their own copy in web/views/<view>/options.js (tests/test_viewoptions.mjs checks they match).",
+  "about": "Each view's own options, in order: read by the in-screen quick panel (web/shared/quickpanel.js) and by the settings window (fetched from the backend). `own`: the view's options (\"background\" = its <view>_background); `lyrics`: the lyric options for all screens the view follows. Optional per option, used by the settings window: label (the quick panel keeps its shorter one), help (one line, no full stop), needs (greyed out while that switch is off; the quick panel too), group (a heading the option sits under, after the ungrouped ones; in the quick panel a group sits under \"More options\"), pin (true: one of the few options the quick panel shows up front, under \"Look\", with the background; every own option is the background, pinned or in a group). `options`: every view's own look option, the one list of its kind (\"choice\": one of `values`, [value, label] pairs; \"toggle\": true or false; \"color\": one of `values` or a \"#rrggbb\"), label, help and default (always the view's look from before the option existed); `retired: true` marks an option no view reads any more: it stays on the wire (message format v1 never removes a field) but sits in no view's `own`. The backend (afterglow/viewoptions.py: config.json and the settings message), the mock feed, the quick panel and the settings window all read it; the settings window's own copy is electron/settings/renderer/viewoptions.mjs (kept equal by a test). The views keep their own copy in web/views/<view>/options.js (tests/test_viewoptions.mjs checks they match).",
   "views": {
     "album": {
       "label": "Album",
       "own": [
         { "key": "background", "help": "Behind the cover" },
-        { "key": "motion_artwork", "label": "Motion artwork (unofficial)", "help": "Animated Apple Music covers, via an unofficial lookup. May stop working" },
-        { "key": "motion_backgrounds", "label": "Play live album art in backgrounds", "help": "Behind every view's album-art background", "needs": "motion_artwork" },
-        { "key": "album_layout", "group": "Layout" },
+        { "key": "album_layout", "pin": true },
+        { "key": "album_colors", "pin": true },
+        { "key": "album_glow", "pin": true },
         { "key": "album_card_style", "group": "Layout" },
         { "key": "album_cover_size", "group": "Layout" },
         { "key": "album_corners", "group": "Layout" },
-        { "key": "album_colors", "group": "Colour" },
-        { "key": "album_glow", "group": "Colour" },
         { "key": "album_align", "group": "Song details" },
         { "key": "album_show_album", "group": "Song details" },
         { "key": "album_idle_text", "group": "Song details" },
-        { "key": "album_lyrics_dim", "group": "Lyrics" }
+        { "key": "album_lyrics_dim", "group": "Lyric lines" },
+        { "key": "motion_artwork", "label": "Motion artwork (unofficial)", "help": "Animated Apple Music covers, via an unofficial lookup. May stop working", "group": "Motion artwork" },
+        { "key": "motion_backgrounds", "label": "Play live album art in backgrounds", "help": "Behind every view's album-art background", "needs": "motion_artwork", "group": "Motion artwork" }
       ],
       "lyrics": ["lyrics_text_scale"]
     },
@@ -24,130 +24,130 @@
       "label": "Bubbles",
       "own": [
         { "key": "background" },
-        { "key": "bubbles_header", "help": "Clicking the top of the view switches it too" },
-        { "key": "bubbles_clock_font", "help": "System: Segoe UI on Windows, SF Pro on a Mac" },
-        { "key": "bubbles_song_font", "help": "The song title and artist in the header" },
-        { "key": "bubbles_place_card", "help": "A small card when a lyric names a place" },
-        { "key": "bubbles_map_moments", "label": "Journey and mood maps", "help": "Now and then, a drawn map for lines about leaving, towns, roads, the sea or home", "needs": "bubbles_place_card" },
-        { "key": "bubbles_card_style", "group": "Song card" },
-        { "key": "bubbles_card_album", "group": "Song card" },
-        { "key": "bubbles_theme", "group": "Bubbles" },
-        { "key": "bubbles_bounce", "group": "Motion" }
+        { "key": "bubbles_header", "help": "Clicking the top of the view switches it too", "pin": true },
+        { "key": "bubbles_theme", "pin": true },
+        { "key": "bubbles_bounce", "pin": true },
+        { "key": "bubbles_clock_font", "help": "System: Segoe UI on Windows, SF Pro on a Mac", "group": "Header and song card" },
+        { "key": "bubbles_song_font", "help": "The song title and artist in the header", "group": "Header and song card" },
+        { "key": "bubbles_card_style", "group": "Header and song card" },
+        { "key": "bubbles_card_album", "group": "Header and song card" },
+        { "key": "bubbles_place_card", "help": "A small card when a lyric names a place", "group": "Place card" },
+        { "key": "bubbles_map_moments", "label": "Journey and mood maps", "help": "Now and then, a drawn map for lines about leaving, towns, roads, the sea or home", "needs": "bubbles_place_card", "group": "Place card" }
       ],
-      "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
+      "lyrics": ["lyrics_text_scale",  "lyrics_font",  "accent_color"]
     },
     "cascade": {
       "label": "Cascade",
       "own": [
         { "key": "background" },
-        { "key": "cascade_card", "group": "Song card" },
-        { "key": "cascade_card_position", "group": "Song card" },
+        { "key": "cascade_theme", "pin": true },
+        { "key": "cascade_highlight", "pin": true },
+        { "key": "cascade_underline", "pin": true },
         { "key": "cascade_echo", "group": "Lines" },
         { "key": "cascade_case", "group": "Lines" },
-        { "key": "cascade_theme", "group": "Look" },
-        { "key": "cascade_highlight", "group": "Look" },
-        { "key": "cascade_underline", "group": "Look" },
-        { "key": "cascade_glow", "group": "Look" },
-        { "key": "cascade_movement", "group": "Look" }
+        { "key": "cascade_glow", "group": "Lines" },
+        { "key": "cascade_movement", "group": "Lines" },
+        { "key": "cascade_card", "group": "Song card" },
+        { "key": "cascade_card_position", "group": "Song card" }
       ],
-      "lyrics": ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]
+      "lyrics": ["lyrics_text_scale",  "lyrics_font",  "lyrics_align",  "accent_color"]
     },
     "constellation": {
       "label": "Constellation",
       "own": [
         { "key": "background" },
-        { "key": "constellation_card", "group": "Song card" },
-        { "key": "constellation_card_position", "group": "Song card" },
-        { "key": "constellation_colors", "group": "Stars" },
-        { "key": "constellation_star_shape", "group": "Stars" },
-        { "key": "constellation_star_size", "group": "Stars" },
-        { "key": "constellation_links", "group": "Stars" },
+        { "key": "constellation_colors", "pin": true },
+        { "key": "constellation_star_shape", "pin": true },
+        { "key": "constellation_star_size", "pin": true },
+        { "key": "constellation_links", "group": "Sky and lines" },
         { "key": "constellation_sky", "group": "Sky and lines" },
         { "key": "constellation_linger", "group": "Sky and lines" },
-        { "key": "constellation_ghost", "group": "Sky and lines" }
+        { "key": "constellation_ghost", "group": "Sky and lines" },
+        { "key": "constellation_card", "group": "Song card" },
+        { "key": "constellation_card_position", "group": "Song card" }
       ],
-      "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
+      "lyrics": ["lyrics_text_scale",  "lyrics_font",  "accent_color"]
     },
     "kinetic": {
       "label": "Kinetic",
       "own": [
         { "key": "background" },
-        { "key": "kinetic_card", "group": "Song card" },
-        { "key": "kinetic_card_place", "group": "Song card" },
-        { "key": "kinetic_card_art", "group": "Song card" },
-        { "key": "kinetic_entrance", "group": "Words" },
+        { "key": "kinetic_entrance", "pin": true },
+        { "key": "kinetic_colour", "pin": true },
+        { "key": "kinetic_glow", "pin": true },
         { "key": "kinetic_speed", "group": "Words" },
         { "key": "kinetic_history", "group": "Words" },
         { "key": "kinetic_position", "group": "Words" },
-        { "key": "kinetic_colour", "group": "Look" },
-        { "key": "kinetic_glow", "group": "Look" },
-        { "key": "kinetic_blur", "group": "Look" }
+        { "key": "kinetic_blur", "group": "Words" },
+        { "key": "kinetic_card", "group": "Song card" },
+        { "key": "kinetic_card_place", "group": "Song card" },
+        { "key": "kinetic_card_art", "group": "Song card" }
       ],
-      "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
+      "lyrics": ["lyrics_text_scale",  "lyrics_font",  "accent_color"]
     },
     "lens": {
       "label": "Lens",
       "own": [
         { "key": "background" },
-        { "key": "lens_song_card", "group": "Song card" },
-        { "key": "lens_highlight", "group": "Wheel" },
-        { "key": "lens_text", "group": "Wheel" },
-        { "key": "lens_accent_words", "group": "Wheel" }
+        { "key": "lens_highlight", "pin": true },
+        { "key": "lens_text", "pin": true },
+        { "key": "lens_accent_words", "pin": true },
+        { "key": "lens_song_card", "group": "Song card" }
       ],
-      "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
+      "lyrics": ["lyrics_text_scale",  "lyrics_font",  "accent_color"]
     },
     "neon": {
       "label": "Neon",
       "own": [
         { "key": "background" },
+        { "key": "neon_colours", "pin": true },
+        { "key": "neon_glow", "pin": true },
+        { "key": "neon_flicker", "pin": true },
+        { "key": "neon_outline", "group": "Tubes and wall" },
+        { "key": "neon_wall", "group": "Tubes and wall" },
         { "key": "neon_card", "group": "Song card" },
-        { "key": "neon_card_place", "group": "Song card" },
-        { "key": "neon_colours", "group": "Tubes" },
-        { "key": "neon_glow", "group": "Tubes" },
-        { "key": "neon_flicker", "group": "Tubes" },
-        { "key": "neon_outline", "group": "Tubes" },
-        { "key": "neon_wall", "group": "Wall" }
+        { "key": "neon_card_place", "group": "Song card" }
       ],
-      "lyrics": ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]
+      "lyrics": ["lyrics_text_scale",  "lyrics_font",  "lyrics_align",  "accent_color"]
     },
     "ribbon": {
       "label": "Ribbon",
       "own": [
         { "key": "background" },
-        { "key": "ribbon_card", "group": "Song card" },
-        { "key": "ribbon_card_place", "group": "Song card" },
-        { "key": "ribbon_card_progress", "group": "Song card" },
-        { "key": "ribbon_wave", "group": "Ribbon" },
-        { "key": "ribbon_head", "group": "Ribbon" },
+        { "key": "ribbon_wave", "pin": true },
+        { "key": "ribbon_head", "pin": true },
+        { "key": "ribbon_sung", "pin": true },
         { "key": "ribbon_speed", "group": "Words" },
         { "key": "ribbon_lift", "group": "Words" },
-        { "key": "ribbon_sung", "group": "Words" }
+        { "key": "ribbon_card", "group": "Song card" },
+        { "key": "ribbon_card_place", "group": "Song card" },
+        { "key": "ribbon_card_progress", "group": "Song card" }
       ],
-      "lyrics": ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]
+      "lyrics": ["lyrics_text_scale",  "lyrics_font",  "lyrics_align",  "accent_color"]
     },
     "aura": {
       "label": "Aura",
       "own": [
-        { "key": "aura_card", "group": "Song card" },
-        { "key": "aura_intensity", "group": "Colours" },
-        { "key": "aura_softness", "group": "Colours" },
-        { "key": "aura_drift", "group": "Colours" },
-        { "key": "aura_pulse", "group": "Colours" }
+        { "key": "aura_intensity", "pin": true },
+        { "key": "aura_softness", "pin": true },
+        { "key": "aura_drift", "pin": true },
+        { "key": "aura_pulse", "group": "Colours" },
+        { "key": "aura_card", "group": "Song card" }
       ],
-      "lyrics": ["lyrics_text_scale", "lyrics_font", "lyrics_align", "accent_color"]
+      "lyrics": ["lyrics_text_scale",  "lyrics_font",  "lyrics_align",  "accent_color"]
     },
     "glass": {
       "label": "Glass",
       "own": [
         { "key": "background" },
-        { "key": "glass_song_card", "group": "Song card" },
-        { "key": "glass_surface", "group": "Lyric card" },
+        { "key": "glass_surface", "pin": true },
+        { "key": "glass_rotation", "pin": true },
+        { "key": "glass_tilt", "pin": true },
         { "key": "glass_highlight", "group": "Lyric card" },
-        { "key": "glass_rotation", "group": "Lyric card" },
         { "key": "glass_speed", "group": "Lyric card" },
-        { "key": "glass_tilt", "group": "Lyric card" }
+        { "key": "glass_song_card", "group": "Song card" }
       ],
-      "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
+      "lyrics": ["lyrics_text_scale",  "lyrics_font",  "accent_color"]
     }
   },
   "options": {

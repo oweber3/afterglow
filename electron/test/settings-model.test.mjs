@@ -426,10 +426,13 @@ test("rowControl: switches, colours, chips that fit, a menu for the rest", async
 test("rowSections: ungrouped rows first, then one section per group", async () => {
   const { rowSections } = await import("../settings/renderer/model.mjs");
   const rows = (view) => VIEW_GROUPS.find((g) => g.view === view).rows;
-  assert.deepEqual(rowSections(rows("album_art")).map((s) => s.title), ["", "Layout", "Colour", "Song details", "Lyrics"]);
-  assert.deepEqual(rowSections(rows("aura")).map((s) => s.title), ["Song card", "Colours"]);
-  assert.deepEqual(rowSections(rows("lens")).map((s) => [s.title, s.rows.length]), [["", 1], ["Song card", 1], ["Wheel", 3]]);
-  assert.deepEqual(rowSections(rows("glass")).map((s) => [s.title, s.rows.length]), [["", 1], ["Song card", 1], ["Lyric card", 5]]);
+  // as the quick panel: the background and the pinned options first, then the groups behind its More options
+  assert.deepEqual(rowSections(rows("album_art")).map((s) => [s.title, s.rows.length]), [["", 4], ["Layout", 3], ["Song details", 3], ["Lyric lines", 1], ["Motion artwork", 2]]);
+  assert.deepEqual(rowSections(rows("aura")).map((s) => [s.title, s.rows.length]), [["", 3], ["Colours", 1], ["Song card", 1]]);
+  assert.deepEqual(rowSections(rows("lens")).map((s) => [s.title, s.rows.length]), [["", 4], ["Song card", 1]]);
+  assert.deepEqual(rowSections(rows("glass")).map((s) => [s.title, s.rows.length]), [["", 4], ["Lyric card", 2], ["Song card", 1]]);
+  assert.deepEqual(rowSections(rows("bubbles")).map((s) => s.title), ["", "Header and song card", "Place card"]);
+  assert.deepEqual(rows("bubbles").filter((r) => r.pin).map((r) => r.key), ["bubbles_header", "bubbles_theme", "bubbles_bounce"]);
   assert.deepEqual(rowSections([{ key: "a", group: "G" }, { key: "b" }, { key: "c", group: "G" }]).map((s) => [s.title, s.rows.map((r) => r.key)]),
     [["", ["b"]], ["G", ["a", "c"]]]);
   assert.deepEqual(rowSections(null), []);
@@ -456,13 +459,14 @@ test("each view's options: one group per view, each with its own options and not
     ...live];
   assert.deepEqual([...keys].sort(), want.sort());
   const of = (view) => VIEW_GROUPS.find((g) => g.view === view).rows.map((r) => r.key);
-  assert.deepEqual(of("album_art").slice(0, 4), ["album_background", "motion_artwork", "motion_backgrounds", "album_layout"]);
-  assert.deepEqual(of("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_clock_font", "bubbles_song_font", "bubbles_place_card", "bubbles_map_moments"]);
+  assert.deepEqual(of("album_art").slice(0, 4), ["album_background", "album_layout", "album_colors", "album_glow"]);
+  assert.deepEqual(of("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce", "bubbles_clock_font", "bubbles_song_font"]);
   for (const g of VIEW_GROUPS) {
     const prefix = g.view === "album_art" ? "album" : g.view;
     const own = live.filter((k) => k.startsWith(`${prefix}_`));
     assert.deepEqual(g.rows.filter((r) => own.includes(r.key)).map((r) => r.key).sort(), own.sort(), `${g.label}: every look option`);
-    for (const r of g.rows) if (own.includes(r.key)) assert.ok(r.group, `${r.key}: under a heading`);
+    for (const r of g.rows) if (own.includes(r.key)) assert.ok(r.group || r.pin, `${r.key}: pinned up front or under a heading`);
+    assert.equal(g.rows.filter((r) => r.pin).length, 3, `${g.label}: three main options up front`);
   }
   const mm = VIEW_GROUPS.find((g) => g.view === "bubbles").rows.find((r) => r.key === "bubbles_map_moments");
   assert.equal(mm.needs, "bubbles_place_card", "journey and mood maps depend on the place card");
@@ -509,10 +513,10 @@ test("every row sends values the backend accepts (same keys and values as before
 
 test("groupSummary: the current background, Bubbles header and switches that are on", () => {
   const bubbles = VIEW_GROUPS.find((g) => g.view === "bubbles");
-  assert.equal(groupSummary(bubbles, DEFAULTS), "Black background · Song header · Place card on");
+  assert.equal(groupSummary(bubbles, DEFAULTS), "Black background · Song header");
+  assert.equal(groupSummary(bubbles, { ...DEFAULTS, bubbles_header: "none" }), "Black background · No header");
   const album = VIEW_GROUPS.find((g) => g.view === "album_art");
-  assert.equal(groupSummary(album, DEFAULTS), "Album colours background · Motion artwork on", "live album art is on by default");
-  assert.equal(groupSummary(album, { ...DEFAULTS, motion_artwork: false }), "Album colours background");
+  assert.equal(groupSummary(album, DEFAULTS), "Album colours background", "the grouped switches are not the main choices");
   assert.equal(groupSummary(album, null), "");
 });
 

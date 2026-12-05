@@ -317,6 +317,7 @@ export function viewGroupsFrom(data) {
       const row = { key, ...base, label: cleanText(o.label, 60) || base.label, help: cleanText(o.help) || base.help || "" };
       const group = cleanText(o.group, 40);
       if (group) row.group = group;
+      else if (o.pin === true) row.pin = true; // one of the view's main options, up front (the quick panel's Look)
       if (typeof o.needs === "string" && OPTION_ROWS[o.needs] && OPTION_ROWS[o.needs].type === "switch") row.needs = o.needs;
       rows.push(row);
     }
