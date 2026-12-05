@@ -1032,7 +1032,8 @@ function buildViewRows(group) {
   }
 }
 // The view's own lyric size (lyrics_text_scale_views): a slider over the view's other options.
-// Sent while dragged (throttled) and once more when let go; Reset (or a double-click) is 100%.
+// Sent while dragged (throttled) and once more when let go; Reset (or a double-click) drops the
+// view's own size (null), so it follows the lyric size for every view again.
 function buildSizeRow(group) {
   const box = el("div", "group");
   box.setAttribute("role", "group");
@@ -1052,9 +1053,9 @@ function buildSizeRow(group) {
   const patch = (v) => ({ [TEXT_SCALE_VIEWS_KEY]: { [group.folder]: Math.round(v * 100) / 100 } });
   range.addEventListener("input", () => sendThrottled("vp-scale", patch(Number(range.value))));
   range.addEventListener("change", () => sendThrottled("vp-scale", patch(Number(range.value)), true));
-  const toFull = () => send(patch(1));
-  range.addEventListener("dblclick", toFull);
-  reset.addEventListener("click", toFull);
+  const toDefault = () => send({ [TEXT_SCALE_VIEWS_KEY]: { [group.folder]: null } });
+  range.addEventListener("dblclick", toDefault);
+  reset.addEventListener("click", toDefault);
   ctl.append(range, out, reset);
   wrap.append(lab, ctl);
   box.append(wrap);

@@ -350,7 +350,7 @@ class FakeEl {
   all() { return [this, ...this.children.filter((c) => c instanceof FakeEl).flatMap((c) => c.all())]; }
   find(pred) { return this.all().filter(pred); }
 }
-function fakePage({ reduced = false } = {}) {
+function fakePage({ reduced = false, search = "" } = {}) {
   const doc = { activeElement: null };
   let win = null;
   doc.createElement = (t) => new FakeEl(doc, t);
@@ -361,7 +361,7 @@ function fakePage({ reduced = false } = {}) {
   const timers = new Map();
   let nextId = 1;
   win = doc.win = {
-    innerWidth: 1920, innerHeight: 1080, listeners: {}, animations: [],
+    innerWidth: 1920, innerHeight: 1080, listeners: {}, animations: [], location: { search },
     addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); },
     removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); },
     fire(type, props) { const e = { type, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...props }; for (const fn of [...(this.listeners[type] || [])]) fn(e); return e; },
@@ -440,8 +440,12 @@ test("the panel's timing row shows only with a song; the size row is the view's 
   input.value = "1.2";
   input.fire("change");
   assert.deepEqual(sent.at(-1), { lyrics_text_scale_views: { neon: 1.2 } });
+  // double-click: the view's own size goes (null), it follows the size for every view again
   input.fire("dblclick");
-  assert.deepEqual(sent.at(-1), { lyrics_text_scale_views: { neon: 1 } });
+  assert.deepEqual(sent.at(-1), { lyrics_text_scale_views: { neon: null } });
+  assert.equal(input.value, "1.3", "shows the size for every view at once");
+  assert.deepEqual(settingsPatch(viewQuickOptions("neon")[0].options[0], null), { lyrics_text_scale_views: { neon: null } });
+  assert.equal(settingsPatch(OPTIONS.lyrics_text_scale, null), null, "the size for every view has no null");
   p.destroy();
 });
 
@@ -583,4 +587,53 @@ test("settings window parity: each view's panel and its Settings page list the s
   for (const id of ["controlbar-hide", "controlbar-position", "controlbar-size"]) assert.match(html, new RegExp(`id="${id}"`), id);
   const src = readFileSync(new URL("web/shared/quickpanel.js", root), "utf8");
   assert.ok(!/controlbar_(hide|size)|choice\("controlbar_|CONTROLBAR_/.test(src), "the panel has no player bar options (it only reads where the bar sits)");
+});
+
+test("the dropdown: a held Esc closes only the menu; a resize closes it; a closing menu is out of reach and goes on teardown", () => {
+  const page = fakePage();
+  const { el, p } = mountIn(page, "kinetic");
+  p.open();
+  const btn = byClass(labelled(el, "Glow"), "ag-qp-select")[0];
+  btn.click();
+  page.win.fire("keydown", { key: "Escape" });
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+  const repeat = page.win.fire("keydown", { key: "Escape", repeat: true });
+  assert.equal(p.isOpen(), true, "key-repeat does not go on to close the panel");
+  assert.equal(repeat.defaultPrevented, true, "and does not reach the view (or full screen)");
+  // resize: the menu closes and focus goes back to its button
+  btn.click();
+  assert.equal(btn.getAttribute("aria-expanded"), "true");
+  page.win.fire("resize", {});
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+  assert.equal(byClass(page.doc.body, "ag-menu").filter((m) => !m.inert).length, 0, "the resized-away menu is gone at once");
+  assert.equal(page.doc.activeElement, btn);
+  // a pick: the menu shrinks away, inert and click-through at once
+  btn.click();
+  const menu = byClass(page.doc.body, "ag-menu").find((m) => !m.inert);
+  menu.children[0].click();
+  assert.equal(menu.inert, true);
+  assert.equal(menu.style.pointerEvents, "none");
+  assert.equal(menu.isConnected, true, "still shrinking");
+  p.destroy();
+  assert.equal(menu.isConnected, false, "teardown removes it");
+  // a page that draws no frames: the fallback timer removes it
+  const page2 = fakePage();
+  const two = mountIn(page2, "kinetic");
+  two.p.open();
+  const b2 = byClass(labelled(two.el, "Glow"), "ag-qp-select")[0];
+  b2.click();
+  const m2 = byClass(page2.doc.body, "ag-menu")[0];
+  m2.children[1].click();
+  assert.equal(m2.isConnected, true);
+  page2.runTimers();
+  assert.equal(m2.isConnected, false);
+  two.p.destroy();
+});
+
+test("?motion=reduced: the panel fades, like the views", () => {
+  const page = fakePage({ search: "?motion=reduced" });
+  const { p } = mountIn(page, "neon");
+  p.open();
+  assert.deepEqual(page.win.animations.at(-1).keyframes.map((k) => Object.keys(k)), [["opacity"], ["opacity"]]);
+  p.destroy();
 });

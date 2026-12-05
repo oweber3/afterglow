@@ -585,7 +585,9 @@ export class PendingEdits {
     const confirmed = [];
     const failed = [];
     for (const [k, p] of this.items) {
-      if (k in serverFlat && sameValue(serverFlat[k], p.value)) {
+      // a view's lyric size set to null is confirmed by the backend leaving it out
+      const dropped = p.value === null && k.startsWith(`${TEXT_SCALE_VIEWS_KEY}.`) && !(k in serverFlat);
+      if (dropped || (k in serverFlat && sameValue(serverFlat[k], p.value))) {
         confirmed.push(k);
         this.items.delete(k);
       } else if (now - p.at >= this.timeoutMs) {

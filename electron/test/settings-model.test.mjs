@@ -664,3 +664,18 @@ test("lyric size per view: the rule, the flat state, the preview and the fallbac
   assert.match(js, /buildSizeRow/);
   assert.ok(!/send\(\{ lyrics_text_scale: /.test(js), "the page no longer sets the size for every view");
 });
+
+test("lyric size Reset: the view's own size goes (null), confirmed when the backend leaves it out", async () => {
+  const { viewTextScale, flattenPatch } = await import("../settings/renderer/model.mjs");
+  assert.deepEqual(sanitizePatch({ lyrics_text_scale_views: { neon: null } }).settings, { lyrics_text_scale_views: { neon: null } });
+  assert.deepEqual(flattenPatch({ lyrics_text_scale_views: { neon: null } }), { "lyrics_text_scale_views.neon": null });
+  const p = new PendingEdits({ timeoutMs: 3000 });
+  p.add({ lyrics_text_scale_views: { neon: null } }, 0);
+  const before = flattenState({ lyrics_text_scale: 1.2, lyrics_text_scale_views: { neon: 0.8 } }, null);
+  assert.equal(viewTextScale(p.effective(before), "neon"), 1.2, "shows the size for every view at once");
+  assert.deepEqual(p.reconcile(before, 10), { confirmed: [], failed: [] }, "not yet: the old size is still there");
+  const after = flattenState({ lyrics_text_scale: 1.2, lyrics_text_scale_views: {} }, null);
+  assert.deepEqual(p.reconcile(after, 20), { confirmed: ["lyrics_text_scale_views.neon"], failed: [] });
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /\[TEXT_SCALE_VIEWS_KEY\]: \{ \[group\.folder\]: null \}/, "Reset sends null, not 100%");
+});

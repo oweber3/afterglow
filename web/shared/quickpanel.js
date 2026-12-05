@@ -160,6 +160,8 @@ export function settingsPatch(option, value) {
     case "toggle":
       return typeof value === "boolean" ? { [option.key]: value } : null;
     case "range": {
+      // null: the view's own size goes, it follows the size for every view again
+      if (value === null) return option.sizeOf ? { lyrics_text_scale_views: { [option.sizeOf]: null } } : null;
       const n = Number(value);
       if (!Number.isFinite(n)) return null;
       const v = Math.round(Math.min(option.max, Math.max(option.min, n)) * 100) / 100;
@@ -462,7 +464,11 @@ export function mountQuickPanel(ag, options = {}) {
   let menuEl = null;
   let menuBtn = null;
   let menuAnim = null;
-  const reducedMotion = () => ag.settings?.reduced_motion === true
+  const closingMenus = new Map(); // a menu shrinking away -> its clean-up
+  // reduced motion: the app's setting, the system's, or the views' ?motion=reduced
+  let motionParam = false;
+  try { motionParam = new URLSearchParams(win.location?.search || "").get("motion") === "reduced"; } catch { /* ignore */ }
+  const reducedMotion = () => motionParam || ag.settings?.reduced_motion === true
     || (typeof win.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const rectOf = (n) => { const b = n.getBoundingClientRect(); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom }; };
   // a menu grows from a pill as wide as its button, on the edge next to the button
@@ -529,14 +535,27 @@ export function mountQuickPanel(ag, options = {}) {
     menuEl = menuBtn = null;
     if (menuAnim) { menuAnim.cancel(); menuAnim = null; }
     btn.setAttribute("aria-expanded", "false");
-    const gone = () => menu.remove();
-    if (instant || reducedMotion() || !btn.isConnected || typeof menu.animate !== "function") gone();
-    else {
-      const c = menuClip(menu, btn);
-      menu.style.pointerEvents = "none";
-      menu.animate([{ clipPath: c.full, opacity: 1 }, { clipPath: c.from, opacity: 0 }], { duration: 240, easing: "cubic-bezier(.4, 0, .6, 1)", fill: "forwards" }).onfinish = gone;
+    // out of reach at once: no focus, no clicks, while it shrinks away
+    menu.inert = true;
+    menu.style.pointerEvents = "none";
+    if (instant || reducedMotion() || !btn.isConnected || typeof menu.animate !== "function") { menu.remove(); return focusBack(); }
+    const c = menuClip(menu, btn);
+    const a = menu.animate([{ clipPath: c.full, opacity: 1 }, { clipPath: c.from, opacity: 0 }], { duration: 240, easing: "cubic-bezier(.4, 0, .6, 1)", fill: "forwards" });
+    let timer = null;
+    const gone = () => {
+      if (!closingMenus.has(menu)) return;
+      closingMenus.delete(menu);
+      win.clearTimeout(timer);
+      a.cancel();
+      menu.remove();
+    };
+    closingMenus.set(menu, gone);
+    a.onfinish = gone;
+    timer = win.setTimeout(gone, 240 + 150); // a page that draws no frames never finishes it
+    focusBack();
+    function focusBack() {
+      if (focusBtn && btn.isConnected) btn.focus({ preventScroll: true });
     }
-    if (focusBtn && btn.isConnected) btn.focus({ preventScroll: true });
   }
 
   // ---- controls ----
@@ -557,7 +576,7 @@ export function mountQuickPanel(ag, options = {}) {
       const box = el("div", "ag-qp-range");
       const input = el("input");
       Object.assign(input, { type: "range", id: name, min: option.min, max: option.max, step: option.step });
-      input.title = "Double-click for 100%";
+      input.title = option.sizeOf ? "Double-click to follow the size for every view" : "Double-click for 100%";
       const out = el("output");
       out.htmlFor = name;
       let dragging = false;
@@ -594,13 +613,19 @@ export function mountQuickPanel(ag, options = {}) {
         }
       });
       input.addEventListener("change", () => { dragging = false; lastInput = Date.now(); send(option, input.value); });
-      // double-click: back to 100%
+      // double-click: back to the default (a view's own size goes: it follows the size for every view)
       input.addEventListener("dblclick", () => {
         endDrag();
         lastInput = Date.now();
-        input.value = String(option.default);
-        showValue(option.default);
-        send(option, option.default);
+        const s = { ...(ag.settings || {}) };
+        if (option.sizeOf && s.lyrics_text_scale_views && typeof s.lyrics_text_scale_views === "object") {
+          const { [option.sizeOf]: _gone, ...rest } = s.lyrics_text_scale_views;
+          s.lyrics_text_scale_views = rest;
+        }
+        const v = option.sizeOf ? textScale(s, option.sizeOf) : option.default;
+        input.value = String(v);
+        showValue(v);
+        send(option, option.sizeOf ? null : option.default);
       });
       box.append(input, out);
       row.append(box);
@@ -914,10 +939,16 @@ export function mountQuickPanel(ag, options = {}) {
       lastInputKeyboard = true;
       e.preventDefault();
       e.stopPropagation();
+      if (e.repeat) return; // a held Esc closes one thing, not the menu and then the panel
       // an open dropdown takes this Esc itself
       if (menuEl) closeMenu(true);
       else close(true);
     }
+  };
+  // a new window size moves the panel; an open menu would be left behind: it closes
+  const onResize = () => {
+    if (menuEl) closeMenu(true, true);
+    place();
   };
   const onEnter = () => { pointerInside = true; };
   const onLeave = () => { pointerInside = false; armIdle(); };
@@ -948,7 +979,7 @@ export function mountQuickPanel(ag, options = {}) {
     panel.focus({ preventScroll: true });
     win.addEventListener("pointerdown", onOutside, true);
     win.addEventListener("keydown", onKey, true);
-    win.addEventListener("resize", place);
+    win.addEventListener("resize", onResize);
     for (const t of ["pointermove", "pointerdown", "keydown", "wheel"]) win.addEventListener(t, onActivity, { passive: true, capture: true });
     armIdle();
   }
@@ -968,7 +999,7 @@ export function mountQuickPanel(ag, options = {}) {
     if (idleTimer !== null) { win.clearTimeout(idleTimer); idleTimer = null; }
     win.removeEventListener("pointerdown", onOutside, true);
     win.removeEventListener("keydown", onKey, true);
-    win.removeEventListener("resize", place);
+    win.removeEventListener("resize", onResize);
     for (const t of ["pointermove", "pointerdown", "keydown", "wheel"]) win.removeEventListener(t, onActivity, { capture: true });
     if (wasFocused) {
       if (restoreFocus && anchorEl && lastInputKeyboard) anchorEl.focus({ preventScroll: true });
@@ -1018,6 +1049,7 @@ export function mountQuickPanel(ag, options = {}) {
       close(false);
       if (anim) { anim.cancel(); anim = null; }
       if (settleTimer !== null) { win.clearTimeout(settleTimer); settleTimer = null; }
+      for (const gone of [...closingMenus.values()]) gone();
       panel.hidden = true;
       for (const u of unsubs) { try { u(); } catch { /* ignore */ } }
       if (options.anchor) options.anchor.removeEventListener("click", onAnchorClick);
