@@ -3,8 +3,10 @@
 // Drop-in for an existing loop (two extra lines):
 //
 //   import { frameGate } from "../../shared/framecap.js";
+//   import { startVisibleLoop } from "../../shared/visibility.js";
 //   const gate = frameGate();
-//   function frame(now) { requestAnimationFrame(frame); if (!gate(now)) return; ...work... }
+//   function frame(now) { if (!gate(now)) return; ...work... }
+//   startVisibleLoop(frame);
 //
 // Or let the helper own the loop:  const stop = startLoop((now) => { ...work... });
 //
@@ -35,6 +37,7 @@
 // once; gates made by frameGate() then change rate when the setting changes.
 
 import { BALANCED_FPS, renderQuality } from "./quality.js";
+import { startVisibleLoop } from "./visibility.js";
 
 export const DEFAULT_FPS = 60;
 // Paused, with nothing but slow ambient motion (stars twinkling, a drifting camera): half the work,
@@ -155,12 +158,7 @@ export function frameGate() { const g = createGate(frameCap()); followers.add(g)
 // Convenience: owns the requestAnimationFrame loop. Returns stop().
 export function startLoop(fn) {
   const gate = frameGate();
-  let id = 0, on = true;
-  function frame(now) {
-    if (!on) return;
-    id = requestAnimationFrame(frame);
+  return startVisibleLoop((now) => {
     if (gate(now)) fn(now);
-  }
-  id = requestAnimationFrame(frame);
-  return () => { on = false; cancelAnimationFrame(id); };
+  }).stop;
 }

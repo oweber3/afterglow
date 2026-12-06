@@ -1,4 +1,5 @@
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { loadIconData, iconFor } from "../../shared/icons.js";
@@ -319,7 +320,6 @@ function showCard(track, on) {
 
 const gate = frameGate();
 function frame(now) {
-  requestAnimationFrame(frame);
   if (!gate(now)) return;
   const track = ag.track;
   const acc = accentFor(track, ag.settings);
@@ -391,7 +391,7 @@ function frame(now) {
 }
 const cardClock = createCardClock();
 let cardSince = 0, redShown = null;
-requestAnimationFrame(frame);
+startVisibleLoop(frame);
 
 window.addEventListener("resize", () => { for (const r of rows.values()) r.natural = 0; });
 window.addEventListener("keydown", (e) => {

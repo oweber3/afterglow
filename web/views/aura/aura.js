@@ -2,6 +2,7 @@
 // readable lyrics: the current line large in the middle, the lines before and after it small
 // and faded, the word being sung picked out with a soft glow in the album's colour.
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate, createGate, quietCap, frameCap, followQuality } from "../../shared/framecap.js";
@@ -230,7 +231,6 @@ const fieldGate = createGate(Math.min(30, frameCap()));
 let last = performance.now(), lastField = last, drift = T_STILL;
 let lastTrackId = null;
 function frame(now) {
-  requestAnimationFrame(frame);
   const playing = !!(ag.playback && ag.playback.playing);
   gate.setFps(quietCap(playing));
   if (!gate(now)) return;
@@ -271,9 +271,8 @@ function frame(now) {
 }
 applySettings();
 loadArt(ag.track);
-requestAnimationFrame(frame);
+startVisibleLoop(frame);
 
-document.addEventListener("visibilitychange", () => root.classList.toggle("hidden", document.hidden));
 window.addEventListener("keydown", (e) => {
   if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
   else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);

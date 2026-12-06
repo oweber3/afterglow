@@ -333,7 +333,7 @@ export function createBackdrop({ still = false } = {}) {
   }
 
   function wantLoop() {
-    return !still && !reduced && scenes.some((s) => s.fields.length);
+    return document.visibilityState !== "hidden" && !still && !reduced && scenes.some((s) => s.fields.length);
   }
   function loop(now) {
     raf = 0;
@@ -527,6 +527,7 @@ export function createBackdrop({ still = false } = {}) {
 
   let drag = null;           // { id, x0, y0, start, g, s, moved }
   let anim = null;           // { s, from, to, at } double-click reset in progress
+  let resetRaf = 0;
   let swallowClick = false;  // the click that ends a drag
   function onDown(e) {
     swallowClick = false;
@@ -577,9 +578,10 @@ export function createBackdrop({ still = false } = {}) {
     rememberCover(c, null);    // the default crop needs no entry: forget the album
     if (still || reduced) { c.pos = null; layoutCover(s); return; }
     anim = { s, from: { ...c.pos }, to: cropPosition(innerWidth, innerHeight), at: performance.now() };
-    requestAnimationFrame(resetFrame);
+    syncReset();
   }
   function resetFrame(now) {
+    resetRaf = 0;
     const a = anim;
     if (!a) return;
     const c = a.s.cover;
@@ -588,7 +590,15 @@ export function createBackdrop({ still = false } = {}) {
     c.pos = easePan(a.from, a.to, t);
     if (t >= 1) { c.pos = null; anim = null; }
     layoutCover(a.s);
-    if (anim) requestAnimationFrame(resetFrame);
+    syncReset();
+  }
+  function syncReset() {
+    if (anim && document.visibilityState !== "hidden") {
+      if (!resetRaf) resetRaf = requestAnimationFrame(resetFrame);
+    } else if (resetRaf) {
+      cancelAnimationFrame(resetRaf);
+      resetRaf = 0;
+    }
   }
   function onResize() {
     for (const s of scenes) layoutCover(s);
@@ -611,6 +621,11 @@ export function createBackdrop({ still = false } = {}) {
   }
 
   document.addEventListener("visibilitychange", videoPlayState);
+  function syncAnimationVisibility() {
+    syncLoop();
+    syncReset();
+  }
+  document.addEventListener("visibilitychange", syncAnimationVisibility);
 
   function apply() {
     const k = sceneKey(mode, track);
@@ -678,6 +693,9 @@ export function createBackdrop({ still = false } = {}) {
       for (const s of scenes) disposeScene(s);
       root.remove();
       scenes = [];
+      anim = null;
+      syncReset();
+      document.removeEventListener("visibilitychange", syncAnimationVisibility);
       syncListeners();
       document.documentElement.classList.remove("ag-bd");
     },

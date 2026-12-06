@@ -10,6 +10,7 @@ import { wordTimings } from "../../shared/timing.js";
 import { accentFor, lyricsFont } from "../../shared/prefs.js";
 import { lyricsFamily } from "../../shared/fonts.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { frameAt, nextTextLine, stateFromSearch, cleanState } from "./model.js";
 
 const $ = (id) => document.getElementById(id);
@@ -208,23 +209,15 @@ function render() {
 // -- the loop: only while playing and visible -----------------------------------------
 
 const gate = frameGate();
-let rafId = 0;
-
-function shouldRun() {
-  return Boolean(ag.playback && ag.playback.playing) && document.visibilityState === "visible";
-}
-
-function frame(now) {
-  rafId = 0;
-  if (!shouldRun()) return;
-  rafId = requestAnimationFrame(frame);
+const loop = startVisibleLoop((now) => {
   if (gate(now)) render();
-}
+}, { wanted: () => Boolean(ag.playback && ag.playback.playing) && document.visibilityState === "visible" });
 
 function wake() {
+  if (document.visibilityState === "hidden") return;
   applyLook();
   render();
-  if (!rafId && shouldRun()) rafId = requestAnimationFrame(frame);
+  loop.sync();
 }
 
 for (const ev of ["track", "playback", "lyrics", "settings", "status"]) ag.on(ev, wake);

@@ -1,4 +1,5 @@
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { spring } from "./spring.js";
@@ -528,7 +529,6 @@ function slideOffset(e, x, D) {
 
 const gate = frameGate();
 function frame(now) {
-  requestAnimationFrame(frame);
   // Paused, only slow ambient motion is left (the lyric position stands still): 30 fps is enough.
   gate.setFps(quietCap(!!(ag.playback && ag.playback.playing)));
   if (!gate(now)) return;
@@ -651,7 +651,7 @@ function frame(now) {
 }
 const cardClock = createCardClock();
 let cardSince = 0, cardAlpha = 0, cardLast = 0;
-requestAnimationFrame(frame);
+startVisibleLoop(frame);
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);

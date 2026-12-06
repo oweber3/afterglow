@@ -1,4 +1,5 @@
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 // Constellation view: each word of the current line becomes a 4-point star.
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { currentLine, currentWord, hasLyricText } from "../../shared/timing.js";
@@ -466,7 +467,6 @@ function camera(idleT, still) {
 
 const gate = frameGate();
 function frame(now) {
-  requestAnimationFrame(frame);
   // Paused, only slow ambient motion is left (the lyric position stands still): 30 fps is enough.
   gate.setFps(quietCap(!!(ag.playback && ag.playback.playing)));
   if (!gate(now)) return;
@@ -525,7 +525,7 @@ function frame(now) {
 
   if (message) drawMessage(message[0], message[1]);
 }
-requestAnimationFrame(frame);
+startVisibleLoop(frame);
 
 // ---- background behind the view (settings.constellation_background: black, art or color) ----
 import { mountBackdrop } from "../../shared/backdrop.js";

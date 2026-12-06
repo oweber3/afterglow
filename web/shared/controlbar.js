@@ -1151,7 +1151,8 @@ export function mountControlBar(ag, options = {}) {
 
   // Every frame only while the progress shows and moves: the bar up, a song, and playing or a drag.
   // Paused, or the bar up for its settings and view buttons alone, it is drawn once and left.
-  const loopWanted = () => visible && !progressWrap.hidden && (drag.active || !!(ag.playback && ag.playback.playing));
+  const loopWanted = () => doc.visibilityState !== "hidden" && visible && !progressWrap.hidden &&
+    (drag.active || !!(ag.playback && ag.playback.playing));
   function tick() {
     if (!loopWanted()) {
       rafId = 0;
@@ -1162,11 +1163,16 @@ export function mountControlBar(ag, options = {}) {
   }
 
   function startLoop() {
-    if (!visible) return;
+    if (!visible || doc.visibilityState === "hidden") return;
     if (!barW) measureBar();
     if (!progressWrap.hidden) renderProgress(Date.now());
     if (rafId || !loopWanted()) return;
     if (typeof rAF === "function") rafId = rAF(tick);
+  }
+
+  function onVisibility() {
+    if (doc.visibilityState === "hidden") stopLoop();
+    else startLoop();
   }
 
   const hasExtrasNow = () => !!extrasEl.children && Array.from(extrasEl.children).some((c) => !c.hidden);
@@ -1615,6 +1621,7 @@ export function mountControlBar(ag, options = {}) {
   root.addEventListener("mouseleave", onMouseLeave);
   doc.addEventListener("mouseleave", onDocLeave);
   doc.addEventListener("mouseout", onDocLeave);
+  doc.addEventListener("visibilitychange", onVisibility);
   win.addEventListener("afterglow:idle", onIdle);
   win.addEventListener("afterglow:hold-awake", onHold);
   for (const t of ACTIVITY_EVENTS) win.addEventListener(t, onActivity, { passive: true });
@@ -1731,6 +1738,7 @@ export function mountControlBar(ag, options = {}) {
       root.removeEventListener("mouseleave", onMouseLeave);
       doc.removeEventListener("mouseleave", onDocLeave);
       doc.removeEventListener("mouseout", onDocLeave);
+      doc.removeEventListener("visibilitychange", onVisibility);
       win.removeEventListener("afterglow:idle", onIdle);
       win.removeEventListener("keydown", onKeyDown);
       win.removeEventListener("keyup", onKeyUp);

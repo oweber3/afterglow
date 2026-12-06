@@ -1,4 +1,5 @@
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { spring, breath, smoothStep, glowDue } from "./motion.js";
 import { splitTitle } from "./title.js";
@@ -955,7 +956,6 @@ const coverEl = $("cover"), glowsEl = $("glows");
 // One requestAnimationFrame loop, rendering at most 60 times a second (?fps=0 lifts the cap).
 const gate = frameGate();
 function frame(now) {
-  requestAnimationFrame(frame);
   now = now || performance.now();
   if (!gate(now)) return;
   const dt = Math.min(100, Math.max(0, now - lastT));
@@ -1000,7 +1000,7 @@ applyColors({});
 applyLyricsOpen();
 syncBarPlace();
 renderControls();
-requestAnimationFrame(frame);
+startVisibleLoop(frame);
 
 // ---- background behind the view (settings.album_background: black, art or color) ----
 // Like mountBackdrop (shared/backdrop.js), but the album colours follow album_colors: with a

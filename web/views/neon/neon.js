@@ -1,4 +1,5 @@
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { frameGate, followQuality } from "../../shared/framecap.js";
 import { timingAt, wordTimings, splitWords, hasLyricText } from "../../shared/timing.js";
@@ -327,7 +328,6 @@ let cardSince = 0, redShown = null;
 
 const gate = frameGate();
 function frame(now) {
-  requestAnimationFrame(frame);
   if (!gate(now)) return;
   const track = ag.track;
   applyColors(track);
@@ -406,7 +406,7 @@ function frame(now) {
     frame: "tube", place: O.neon_card_place,   // the retired Card frame: always the tube
   });
 }
-requestAnimationFrame(frame);
+startVisibleLoop(frame);
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);

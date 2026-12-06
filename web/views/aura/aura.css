@@ -109,7 +109,7 @@ html.still #card, html.reduced #card { transition: opacity 0.2s ease; transform:
 /* the cover turns slowly, like a record, while the song plays */
 #card-art { width: 100%; height: 100%; object-fit: cover; display: block; animation: spin 24s linear infinite; }
 #card-art:not([src]) { visibility: hidden; }
-html.paused #card-art, html.hidden #card-art { animation-play-state: paused; }
+html.paused #card-art { animation-play-state: paused; }
 html.still #card-art, html.reduced #card-art { animation: none; }
 @keyframes spin { to { transform: rotate(1turn); } }
 #card-text { min-width: 0; }

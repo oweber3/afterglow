@@ -1,4 +1,5 @@
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { currentLine, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
@@ -969,7 +970,6 @@ let capShown = "";
 let lastNow = 0;
 const gate = frameGate();
 function frame(now) {
-  requestAnimationFrame(frame);   // first, so one bad frame never stops the loop
   if (!gate(now)) return;
   const dt = lastNow ? Math.min(100, now - lastNow) : 16;
   lastNow = now;
@@ -1036,7 +1036,7 @@ addEventListener("keydown", (e) => {
 });
 
 unit = Math.min(innerWidth, innerHeight) / 100;
-placesReady.then(() => requestAnimationFrame(frame));
+placesReady.then(() => startVisibleLoop(frame));
 
 // ---- "color" and "cover" backgrounds: the shared backdrop (album colours, or the sharp art) ----
 // ("art" stays this view's own background.js: it breathes with the music.)
