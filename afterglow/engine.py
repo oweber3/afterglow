@@ -90,6 +90,7 @@ SAME_SONG_RETURN_MS = 20_000
 # previous track's is not believed (nor used for the lyrics lookup) unless it
 # persists; a different value is taken at once.
 DURATION_HOLD_MS = 3000
+LYRICS_DURATION_WAIT_MS = 1500
 # After a control the player accepted, poll this often for a while so the
 # resulting play/pause/seek reaches clients at once.
 FAST_POLL_INTERVAL_S = 0.05
@@ -141,6 +142,7 @@ class Engine:
         self._fetch_lyrics: LyricsFetcher = lyrics_fetcher or fetch_lyrics
         self._lyrics_task: asyncio.Task[None] | None = None
         self._lyrics_gen = 0  # bumped whenever a running lookup becomes stale
+        self._lyrics_duration_until: int | None = None
         self._config_listeners: list[Callable[[], None]] = []
         # Motion artwork (unofficial, on by default; a saved false stays off): nothing from
         # afterglow.motion_art is loaded or called while the setting is off.
@@ -562,7 +564,7 @@ class Engine:
             self.track.duration_ms = duration
             self.clock.duration_ms = duration
             meta_changed = True
-            if not self._lyrics_waiting:
+            if not self._lyrics_waiting and self._lyrics_duration_until is None:
                 self._lyrics_duration_changed()
             self._cover_duration_changed()
         if accepted and self._lyrics_waiting:
@@ -570,6 +572,9 @@ class Engine:
             if self._lyrics_task is None:
                 self._start_lyrics()
             self._start_motion()
+        if (self._lyrics_duration_until is not None
+                and (self.track.duration_ms is not None or now >= self._lyrics_duration_until)):
+            self._start_lyrics()
         if now >= self._next_art_check_ms or self._holding_art():
             self._start_art_check(snap, now)
         if meta_changed:
@@ -649,6 +654,9 @@ class Engine:
             self.clock.reset(snap.position_ms, stamp, snap.playing, now, slack_ms=snap.position_slack_ms,
                              first_seen=first_seen)
         self._cancel_lyrics()
+        if snap.duration_ms is None:
+            # A fresh report may supply the length needed to match the recording.
+            self._lyrics_duration_until = now + LYRICS_DURATION_WAIT_MS
         self._cancel_motion()
         self.lyrics = P.Lyrics(track_id=tid, status="loading")
         # The cover, in the background. A fast read lands in the track message
@@ -662,10 +670,10 @@ class Engine:
         self._track_announced = True  # set first: the art may land during the sends
         await self._send_track_change(now)
         # Started after `loading` is out, so a cached result can't overtake it.
-        # With the duration held, the lookup starts once it is accepted.
         if (self.track is not None and self.track.id == tid and self._lyrics_task is None
                 and not self._lyrics_waiting):
-            self._start_lyrics()
+            if self._lyrics_duration_until is None:
+                self._start_lyrics()
             self._start_motion()
 
     # -- lyrics --------------------------------------------------------------
@@ -681,7 +689,8 @@ class Engine:
             name="afterglow-lyrics")
 
     def _cancel_lyrics(self) -> None:
-        """Make any running lookup stale (its result is dropped) and stop it."""
+        """Clear the duration wait and stop any running lookup."""
+        self._lyrics_duration_until = None
         self._lyrics_gen += 1
         task, self._lyrics_task = self._lyrics_task, None
         if task is not None and not task.done() and task is not asyncio.current_task():
@@ -724,8 +733,9 @@ class Engine:
             self.lyrics = lyrics
             await self._broadcast(P.lyrics_msg(lyrics), None)
         # The duration was corrected while we were looking: try again with it.
-        if (self.lyrics.status != "synced" and self.track is not None and self.track.id == tid
-                and self.track.duration_ms != duration_ms and self._lyrics_task is None):
+        if (gen == self._lyrics_gen and self.lyrics.status != "synced" and self.track is not None
+                and self.track.id == tid and self.track.duration_ms != duration_ms
+                and self._lyrics_task is None):
             log.info("duration changed during lookup; looking up lyrics again")
             self._start_lyrics(refresh=True)
 
@@ -829,6 +839,8 @@ class Engine:
         for name in ("_track_started_ms", "_next_art_check_ms", "_last_playback_sent_ms", "_duration_hold_until", "_fast_poll_until",
                      "_last_status_sent_ms"):
             setattr(self, name, getattr(self, name) + jump)
+        if self._lyrics_duration_until is not None:
+            self._lyrics_duration_until += jump
         if self._nothing_since is not None:
             self._nothing_since += jump
         if self._gone is not None:
