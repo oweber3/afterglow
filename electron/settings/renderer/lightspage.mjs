@@ -77,7 +77,7 @@ export function createLightsPage(ctx) {
   function paintCountdown() {
     const left = buttonSecondsLeft(pressStart ?? Date.now(), Date.now());
     $("lights-countdown").textContent = countdownText(left);
-    $("lights-press-fill").style.width = `${(left / BUTTON_SECONDS) * 100}%`;
+    $("lights-press-fill").style.transform = `scaleX(${Math.max(0, Math.min(1, left / BUTTON_SECONDS))})`;
   }
   function startTick() {
     if (tickTimer) return;
@@ -197,7 +197,7 @@ export function createLightsPage(ctx) {
         control.className = "control end";
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "btn small accent";
+        btn.className = "btn small primary";
         btn.textContent = "Pair";
         btn.disabled = !live || s.state === "connecting";
         btn.setAttribute("aria-label", `Pair with ${b.name}${b.host ? ` at ${b.host}` : ""}`);
@@ -209,7 +209,10 @@ export function createLightsPage(ctx) {
     }
 
     $("lights-manual-toggle").setAttribute("aria-expanded", String(manualOpen));
+    const manualForm = $("lights-manual-form");
+    const manualWasHidden = manualForm.hidden;
     show("lights-manual-form", manualOpen);
+    if (manualWasHidden && manualOpen) ctx.animateReveal?.(manualForm);
     $("lights-host-pair").disabled = !live;
     if (manualError) {
       show("lights-error", true);
@@ -246,7 +249,10 @@ export function createLightsPage(ctx) {
     }
     $("lights-source-note").textContent = SOURCE_NOTES[source] || "";
     const fixed = source === "fixed";
+    const pickEl = $("lights-pick");
+    const wasHidden = pickEl.hidden;
     show("lights-pick", fixed);
+    if (wasHidden && fixed) ctx.animateReveal?.(pickEl);
     const picker = $("lights-color");
     const color = eff.lights_color || LIGHTS_DEFAULTS.lights_color;
     if (picker.value !== color) picker.value = color;

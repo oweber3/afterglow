@@ -10,13 +10,15 @@
 import {
   OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
   viewLabel, formatOffset, percent, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
-  TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
-  alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, familyLabel, previewUrl, previewSettings,
-  displayName, monitorRow, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
+  FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
+  alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
+  displayName, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
   previewCacheName, previewCacheKey, pickCachedPreview,
 } from "./model.mjs";
 import { previewEl, PREVIEW_VIEWS } from "../../home/renderer/previews.mjs";
 import { createLightsPage } from "./lightspage.mjs";
+import { createSettingsMotion } from "./motion.mjs";
+import { createSelectController } from "./select.mjs";
 
 const bridge = window.afterglowSettings;
 const $ = (id) => document.getElementById(id);
@@ -202,6 +204,36 @@ let reducedMotion = motion.matches;
 let snapshotTimer = null;
 let snapshotInFlight = false;
 let snapshotGeneration = 0;
+
+const motionController = createSettingsMotion(motion, (reduced) => {
+  reducedMotion = reduced;
+  document.body?.classList.toggle("is-reduced", reduced);
+  if (server.settings) {
+    syncPreviewSettings(effective());
+    updateSlots();
+  }
+});
+const selects = createSelectController({
+  doc: document,
+  win: window,
+  menuEl: $("ag-menu"),
+  scrollRoot: $("app"),
+  motion: motionController,
+});
+
+function animateReveal(el, y = -4) {
+  if (!el || el.hidden) return;
+  motionController.animate(
+    el,
+    [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: "translateY(0)" }],
+    260,
+    { fill: "backwards" },
+  );
+}
+
+$("app").addEventListener("scroll", () => {
+  $("titlebar").classList.toggle("scrolled", $("app").scrollTop > 4);
+}, { passive: true });
 
 class PreviewSlot {
   constructor(host, { page: onPage, clear = false, still = false }) {
@@ -501,7 +533,8 @@ function render({ skipUnchanged = false } = {}) {
   renderedState = state;
   renderTheme(eff);
   syncMonitorSelection(eff);
-  reducedMotion = motion.matches || eff.reduced_motion === true;
+  motionController.setSettings(eff);
+  reducedMotion = motionController.reduced;
   if (isHexColor(eff.accent_color)) lastFixed = eff.accent_color;
   if (page === "screens") {
     renderMonitors(eff, live && Boolean(server.monitors));
@@ -549,7 +582,10 @@ function renderAppearance(eff, live) {
   const shown = fixed ? eff.accent_color : lastFixed || accentColor(server.track);
   if (picker.value !== shown) picker.value = shown;
   picker.disabled = !live || !fixed;
-  $("accent-pick").hidden = !fixed;
+  const pickEl = $("accent-pick");
+  const wasHidden = pickEl.hidden;
+  pickEl.hidden = !fixed;
+  if (wasHidden && fixed) animateReveal(pickEl);
   for (const b of $("accent-swatches").children) {
     b.disabled = !live || !fixed;
     b.setAttribute("aria-pressed", String(fixed && eff.accent_color === b.dataset.color));
@@ -629,6 +665,10 @@ function renderUpdates(ap) {
 }
 
 function setSelect(el, value, disabled) {
+  if (el.classList.contains("ag-select")) {
+    selects.setValue(el, value, disabled);
+    return;
+  }
   if (disabled !== undefined) el.disabled = disabled;
   if (document.activeElement !== el && el.value !== value) el.value = value;
 }
@@ -646,7 +686,7 @@ function setRange(el, value, disabled) {
 }
 let dragging = null;
 const lightsPage = createLightsPage({
-  bridge, $, send, sendThrottled, scheduleRender, current: effective, isConnected: () => server.connected,
+  bridge, $, send, sendThrottled, scheduleRender, current: effective, isConnected: () => server.connected, animateReveal,
 });
 let lastFixed = null; // the last fixed accent colour (kept for the greyed-out picker)
 document.addEventListener("pointerdown", (e) => { if (e.target.matches('input[type="range"]')) dragging = e.target; });
@@ -691,10 +731,7 @@ function renderMonitors(eff, live) {
   $("no-monitors").hidden = mons.length > 0;
   $("mons-tip").hidden = mons.length === 0;
   const box = $("mons");
-  const width = box.clientWidth || 900;
-  const maxH = window.innerHeight < 720 ? 104 : 150;
-  const sizes = monitorRow(mons, width, maxH, { gap: 24 });
-  const key = JSON.stringify(sizes.map((sz) => sz.id).concat(mons.map((m) => m.name)));
+  const key = JSON.stringify(mons.map((m) => [m.id, m.name, m.width, m.height]));
   if (key !== monKey) {
     monKey = key;
     const focused = document.activeElement && document.activeElement.closest(".mt") ? document.activeElement : null;
@@ -702,45 +739,46 @@ function renderMonitors(eff, live) {
     const focusPwr = focused ? focused.classList.contains("pwr") : false;
     for (const e of monEls.values()) e.slot.destroy();
     monEls.clear();
-    box.replaceChildren(...sizes.map((sz) => {
+    box.replaceChildren(...mons.map((m) => {
       const root = document.createElement("div");
       root.className = "mt";
-      root.dataset.id = sz.id;
+      root.dataset.id = m.id;
       const scr = document.createElement("button");
       scr.type = "button";
       scr.className = "scr";
-      scr.style.width = `${sz.width}px`;
-      scr.style.height = `${sz.height}px`;
       const frame = document.createElement("div");
       frame.className = "screen-frame";
+      const ratio = m.width > 0 && m.height > 0 ? m.width / m.height : 16 / 9;
+      frame.style.setProperty("--preview-ratio", String(ratio));
       const n = document.createElement("span");
       n.className = "n";
       const offLabel = document.createElement("span");
       offLabel.className = "off-label";
-      offLabel.textContent = "Off";
+      const offInner = document.createElement("span");
+      offInner.className = "off-label-inner";
+      const offDot = document.createElement("i");
+      offDot.className = "off-dot";
+      offDot.setAttribute("aria-hidden", "true");
+      offInner.append(offDot, "Off");
+      offLabel.append(offInner);
       scr.append(frame, n, offLabel);
-      scr.addEventListener("click", () => selectMonitor(sz.id));
+      scr.addEventListener("click", () => selectMonitor(m.id));
+      const foot = document.createElement("div");
+      foot.className = "mt-foot";
+      const cap = document.createElement("div");
+      cap.className = "cap";
+      cap.append(document.createElement("b"), document.createElement("span"));
       const pwr = document.createElement("button");
       pwr.type = "button";
       pwr.className = "pwr";
       pwr.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.4 6.8a8 8 0 1 0 11.2 0"/></svg>';
-      pwr.addEventListener("click", () => toggleMonitor(sz.id));
-      const stand = document.createElement("i");
-      stand.className = "stand";
-      const cap = document.createElement("div");
-      cap.className = "cap";
-      cap.append(document.createElement("b"), document.createElement("span"));
-      root.append(scr, pwr, stand, cap);
-      monEls.set(sz.id, { root, scr, pwr, n, cap, slot: new PreviewSlot(frame, { page: "screens", still: true }) });
+      pwr.addEventListener("click", () => toggleMonitor(m.id));
+      foot.append(cap, pwr);
+      root.append(scr, foot);
+      monEls.set(m.id, { root, scr, pwr, n, cap, slot: new PreviewSlot(frame, { page: "screens", still: true }) });
       return root;
     }));
     if (focusId && monEls.has(focusId)) (focusPwr ? monEls.get(focusId).pwr : monEls.get(focusId).scr).focus();
-  }
-  for (const sz of sizes) {
-    const e = monEls.get(sz.id);
-    if (!e) continue;
-    e.scr.style.width = `${sz.width}px`; // a resize: same elements, same previews
-    e.scr.style.height = `${sz.height}px`;
   }
   mons.forEach((m, i) => {
     const e = monEls.get(m.id);
@@ -748,8 +786,10 @@ function renderMonitors(eff, live) {
     const view = monView(eff, m);
     const active = monActive(eff, m);
     const name = displayName(i);
+    e.root.classList.toggle("on", active);
     e.root.classList.toggle("off", !active);
     e.root.classList.toggle("sel", m.id === selectedId);
+    e.root.classList.toggle("portrait", m.height > m.width);
     e.n.textContent = String(i + 1);
     e.slot.setView(active ? view : null);
     e.cap.querySelector("b").textContent = name;
@@ -850,6 +890,7 @@ function useState(eff, view, live) {
   return { label: `Use on ${name}`, disabled: !live };
 }
 
+let lastHeroView = null;
 function renderHero(eff, live) {
   const mons = monitorsList();
   const sel = mons.find((m) => m.id === selectedId);
@@ -858,13 +899,27 @@ function renderHero(eff, live) {
     if (v && v !== "off" && viewInfo(v)) heroView = v;
   }
   const info = viewInfo(heroView) || VIEW_INFO[0];
+  const viewChanged = lastHeroView !== null && lastHeroView !== info.value;
+  lastHeroView = info.value;
   heroSlot.setView(info.value);
-  $("hero-kicker").textContent = familyLabel(info.family);
   $("hero-title").textContent = info.label;
   $("hero-desc").textContent = info.description;
+  if (viewChanged && page === "screens") {
+    for (const el of [$("hero-title"), $("hero-desc")]) {
+      for (const a of el.getAnimations()) a.cancel();
+      motionController.animate(
+        el,
+        [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
+        280,
+        { fill: "backwards" },
+      );
+    }
+  }
   const u = useState(eff, info.value, live);
-  $("hero-use").textContent = u.label;
-  $("hero-use").disabled = u.disabled;
+  const heroUse = $("hero-use");
+  heroUse.textContent = u.label;
+  heroUse.disabled = u.disabled;
+  heroUse.classList.toggle("primary", !u.disabled);
   $("hero-note").textContent = !eff.all_monitors_enabled && mons.length ? "All monitors are off" : otherScreens(eff, info.value, "Also showing on display");
   VIEW_INFO.forEach((v, i) => dots[i].setAttribute("aria-current", String(v.value === info.value)));
 }
@@ -1010,7 +1065,10 @@ function syncColorRow(row, value, live) {
   const shown = fixed ? value : lastFixedOf.get(row.key) || accentColor(server.track).toLowerCase();
   if (picker.value !== shown) picker.value = shown;
   picker.disabled = !live || !fixed;
-  $(`${id}-pick`).hidden = !fixed;
+  const pick = $(`${id}-pick`);
+  const wasHidden = pick.hidden;
+  pick.hidden = !fixed;
+  if (wasHidden && fixed) animateReveal(pick);
   for (const b of $(`${id}-swatches`).children) {
     b.disabled = !live || !fixed;
     b.setAttribute("aria-pressed", String(fixed && value === b.dataset.color));
@@ -1087,14 +1145,16 @@ function buildRows(box, rows) {
       wrap.dataset.key = row.key;
       const lab = textCell("label", row);
       lab.htmlFor = id;
-      const sel = el("select", "select");
+      const sel = el("button", "ag-select");
+      sel.type = "button";
       sel.id = id;
-      for (const [value, label] of row.options) {
-        const o = el("option", "", label);
-        o.value = value;
-        sel.append(o);
-      }
-      sel.addEventListener("change", () => send({ [row.key]: sel.value }));
+      selects.bind(sel, {
+        options: row.options,
+        value: DEFAULTS[row.key],
+        font: Boolean(row.font),
+        label: row.label,
+        onChange: (value) => send({ [row.key]: value }),
+      });
       const ctl = el("div", "control end");
       ctl.append(sel);
       wrap.append(lab, ctl);
@@ -1128,7 +1188,8 @@ function renderViewPanel(eff, live) {
   $("vp-rows").hidden = !group;
   $("vp-follows").textContent = group ? followsLabel(group.follows) : "";
   const key = group ? `${info.value}:${group.rows.map((r) => r.key).join()}` : "";
-  if (key !== viewPanelKey) {
+  const rebuilt = key !== viewPanelKey;
+  if (rebuilt) {
     viewPanelKey = key;
     if (group) buildViewRows(group);
   }
@@ -1152,7 +1213,7 @@ function renderViewPanel(eff, live) {
       const input = $(`vp-${row.key}`);
       setChecked(input, eff[row.key] == null ? DEFAULTS[row.key] === true : eff[row.key] === true, !live || parentOff);
       input.closest(".setting").classList.toggle("disabled", parentOff);
-    } else if ($(`vp-${row.key}`).tagName === "SELECT") {
+    } else if (rowControl(row) === "select") {
       setSelect($(`vp-${row.key}`), eff[row.key], !live);
     } else {
       for (const r of document.querySelectorAll(`#vp-rows input[name="${row.key}"]`)) {
@@ -1160,6 +1221,9 @@ function renderViewPanel(eff, live) {
         r.disabled = !live;
       }
     }
+  }
+  if (rebuilt && !$("app").inert && page === "screens") {
+    motionController.stagger($("vp-rows").querySelectorAll(".setting"), { duration: 340, y: 6 });
   }
 }
 
@@ -1269,7 +1333,13 @@ for (const [id, key] of [["glow-border", "glow_border_px"], ["glow-brightness", 
   input.addEventListener("change", () => sendThrottled(key, { [key]: value() }, true));
 }
 
-$("lyrics-font-select").addEventListener("change", (e) => send({ lyrics_font: e.target.value }));
+selects.bind($("lyrics-font-select"), {
+  options: [["view", "Each view's own"], ...FONT_OPTIONS],
+  value: DEFAULTS.lyrics_font,
+  font: true,
+  label: "Font",
+  onChange: (value) => send({ lyrics_font: value }),
+});
 $("lyrics-align").addEventListener("change", (e) => {
   if (e.target.name === "lyrics-align") send({ lyrics_align: e.target.value });
 });
@@ -1347,22 +1417,80 @@ $("update-action").addEventListener("click", () => updatesAction("act"));
 // -- tab bar: one page at a time (the last one shown is remembered) ----------------
 const PAGE_KEY = "afterglow.settings.page";
 const tabs = [...document.querySelectorAll('.tabs [role="tab"]')];
+function visibleRows(root) {
+  return [...root.querySelectorAll(".mt, .setting, .group.press")].filter((node) => {
+    let cur = node;
+    while (cur && cur !== root) {
+      if (cur.hidden) return false;
+      cur = cur.parentElement;
+    }
+    return true;
+  });
+}
+
 function showPage(name, { focus = false, initial = false } = {}) {
   const pages = [...document.querySelectorAll("section.page")];
   if (!pages.some((p) => p.dataset.page === name)) name = pages[0].dataset.page;
-  if (page !== name) stopSnapshots();
+  const prevName = page;
+  const switching = !initial && prevName !== name;
+  selects.close({ instant: true });
+  if (prevName !== name) stopSnapshots();
   page = name;
   lightsPage.setOpen(name === "lights"); // the feed's `lights` topic is on only while this page is open
-  for (const p of pages) p.hidden = p.dataset.page !== name;
+
+  const app = $("app");
+  const prevEl = switching ? $(`page-${prevName}`) : null;
+  const nextEl = $(`page-${name}`);
+  const prevTop = prevEl ? (prevEl.getBoundingClientRect?.().top ?? 52) : 0;
+
+  for (const p of pages) {
+    if (p === nextEl || p === prevEl) continue;
+    for (const a of p.getAnimations?.() || []) a.cancel();
+    p.hidden = true;
+    p.classList.remove("is-leaving");
+    p.inert = false;
+    p.style.top = "";
+  }
+
+  for (const a of nextEl.getAnimations?.() || []) a.cancel();
+  nextEl.hidden = false;
+  nextEl.classList.remove("is-leaving");
+  nextEl.inert = false;
+  nextEl.style.top = "";
+
+  if (prevEl) {
+    for (const a of prevEl.getAnimations?.() || []) a.cancel();
+    prevEl.hidden = false;
+    prevEl.classList.add("is-leaving");
+    prevEl.style.top = `${Math.round(prevTop)}px`;
+    prevEl.inert = true;
+    const leaveAnim = motionController.animate(prevEl, [{ opacity: 1 }, { opacity: 0 }], 140, { easing: "ease-in", fill: "forwards" });
+    const doneLeaving = () => {
+      if (!prevEl.classList.contains("is-leaving")) return;
+      prevEl.hidden = true;
+      prevEl.classList.remove("is-leaving");
+      prevEl.inert = false;
+      prevEl.style.top = "";
+      leaveAnim?.cancel();
+    };
+    if (leaveAnim) leaveAnim.onfinish = doneLeaving;
+    else doneLeaving();
+  }
+
   for (const t of tabs) {
     const on = t.dataset.page === name;
     t.setAttribute("aria-selected", String(on));
     t.tabIndex = on ? 0 : -1;
     if (on && focus) t.focus();
   }
-  $("app").scrollTop = 0;
+  app.scrollTop = 0;
+  $("titlebar").classList.remove("scrolled");
   try { localStorage.setItem(PAGE_KEY, name); } catch { /* storage unavailable */ }
   if (!initial) render(); // the monitors row and the previews measure themselves on a visible page
+  if (switching) {
+    motionController.animate(nextEl, [{ opacity: 0 }, { opacity: 1 }], 220, { easing: "ease-out", fill: "backwards" });
+    motionController.stagger(visibleRows(nextEl), { duration: 360, offset: 20, y: 8 });
+  }
 }
 for (const t of tabs) {
   t.addEventListener("click", () => showPage(t.dataset.page));

@@ -1,4 +1,4 @@
-/* Font previews for the font pickers (clock, song, lyrics: class "fonts"): each option shows its own style.
+/* Font previews for the font pickers (clock, song, lyrics): each option shows its own style.
  * The same bundled fonts as web/shared/fonts.css (latin only: the labels are English), copied
  * here because the packaged app ships only this folder. SIL Open Font License (fonts/OFL.txt). */
 @font-face { font-family: "Afterglow Rounded"; font-weight: 200 1000; font-display: swap; src: url("fonts/nunito-latin-wght-normal.woff2") format("woff2"); }
@@ -8,10 +8,17 @@
 @font-face { font-family: "Afterglow Heros"; font-weight: 700; font-display: swap; src: url("fonts/heros-latin-bold.woff2") format("woff2"); } /* TeX Gyre Heros: GUST Font License (fonts/GUST-FONT-LICENSE.txt) */
 
 .fonts span { font-size: 13px; }
-.fonts input[value="system"] + span { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-weight: 600; }
-.fonts input[value="rounded"] + span { font-family: "Afterglow Rounded", system-ui, sans-serif; font-weight: 800; }
-.fonts input[value="clean"] + span { font-family: "Afterglow Clean", system-ui, sans-serif; font-weight: 650; }
-.fonts input[value="thin"] + span { font-family: "Afterglow Clean", system-ui, sans-serif; font-weight: 300; }
-.fonts input[value="serif"] + span { font-family: "Afterglow Serif", Georgia, serif; font-weight: 600; font-size: 14px; }
-.fonts input[value="condensed"] + span { font-family: "Afterglow Condensed", "Arial Narrow", sans-serif; font-weight: 650; }
-.fonts input[value="heros"] + span { font-family: "Afterglow Heros", "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; }
+.fonts input[value="system"] + span,
+.ag-menu-item[data-font="system"] { font-family: var(--ag-font-system); font-weight: 600; }
+.fonts input[value="rounded"] + span,
+.ag-menu-item[data-font="rounded"] { font-family: "Afterglow Rounded", system-ui, sans-serif; font-weight: 800; }
+.fonts input[value="clean"] + span,
+.ag-menu-item[data-font="clean"] { font-family: "Afterglow Clean", system-ui, sans-serif; font-weight: 650; }
+.fonts input[value="thin"] + span,
+.ag-menu-item[data-font="thin"] { font-family: "Afterglow Clean", system-ui, sans-serif; font-weight: 300; }
+.fonts input[value="serif"] + span,
+.ag-menu-item[data-font="serif"] { font-family: "Afterglow Serif", Georgia, serif; font-weight: 600; font-size: 14px; }
+.fonts input[value="condensed"] + span,
+.ag-menu-item[data-font="condensed"] { font-family: "Afterglow Condensed", "Arial Narrow", sans-serif; font-weight: 650; }
+.fonts input[value="heros"] + span,
+.ag-menu-item[data-font="heros"] { font-family: "Afterglow Heros", "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; }
