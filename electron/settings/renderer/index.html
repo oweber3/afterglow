@@ -17,7 +17,7 @@
      Slider (slider, value, optional Reset):
        <div class="setting"><label for="my-range" class="text">Name<small>Help</small></label><div class="control slider"><input type="range" id="my-range" min="0" max="1" step="0.05"><output id="my-range-value" for="my-range"></output></div></div>
 
-     Choice of two to four options (a segmented pill; for more, use a <select class="select">):
+     Choice of two to four options (a segmented pill; for more, use .ag-select):
        <fieldset class="setting" id="my-choice"><legend class="text">Name<small>Help</small></legend><div class="control chips">
          <label><input type="radio" name="my-choice" value="a"><span>A</span></label>
          <label><input type="radio" name="my-choice" value="b"><span>B</span></label></div></fieldset>
@@ -42,8 +42,8 @@
 <div class="app" id="app">
   <div class="ambient" aria-hidden="true"></div>
 
-  <header class="titlebar">
-    <h1 class="brand"><img class="logo" id="logo" src="../../../web/shared/logo/logo-64.png" srcset="../../../web/shared/logo/logo-32.png 1x, ../../../web/shared/logo/logo-64.png 2x" alt="" width="22" height="22">Afterglow <span>Settings</span></h1>
+  <header class="titlebar" id="titlebar">
+    <h1 class="brand"><img class="logo" id="logo" src="../../../web/shared/logo/logo-32.png" srcset="../../../web/shared/logo/logo-32.png 1x, ../../../web/shared/logo/logo-64.png 2x" alt="" width="18" height="18">Afterglow <span>Settings</span></h1>
     <div class="right">
       <span id="saved" class="saved" role="status" aria-live="polite"></span>
       <span class="conn-warn" id="conn-warn" role="status" hidden>Backend reconnecting…</span>
@@ -57,7 +57,6 @@
       <div class="hero-screen screen-frame" id="hero-screen"></div>
       <button type="button" class="nav next" id="hero-next" aria-label="Next view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
       <div class="hero-text">
-        <div class="kicker" id="hero-kicker"></div>
         <h2 class="hero-title" id="hero-title" aria-live="polite"></h2>
         <p class="hero-desc" id="hero-desc"></p>
       </div>
@@ -104,24 +103,15 @@
   <section class="page split" data-page="appearance" aria-labelledby="tab-appearance" id="page-appearance" role="tabpanel" hidden>
     <div class="content">
       <div class="setcol">
-        <h2 id="h-appearance">Appearance</h2>
-        <p class="sub">Lyric options for all screens. Each view's lyric size and own options are under Screens › All views.</p>
+        <h2 class="page-title" id="h-appearance">Appearance</h2>
+        <p class="page-sub">Lyric options for all screens. Each view's lyric size and own options are under Screens › All views.</p>
 
-        <h3 class="group-title" id="h-lyrics">Lyrics — all screens</h3>
+        <h3 class="group-title first" id="h-lyrics">Lyrics — all screens</h3>
         <div class="group" role="group" aria-labelledby="h-lyrics">
           <div class="setting" id="lyrics-font">
             <label for="lyrics-font-select" class="text">Font<small>“Each view's own” keeps each design</small></label>
             <div class="control end">
-              <select id="lyrics-font-select" class="select">
-                <option value="view">Each view's own</option>
-                <option value="system">System</option>
-                <option value="rounded">Rounded</option>
-                <option value="clean">Clean</option>
-                <option value="thin">Thin</option>
-                <option value="serif">Serif</option>
-                <option value="condensed">Condensed</option>
-                <option value="heros">Helvetica-like</option>
-              </select>
+              <button type="button" id="lyrics-font-select" class="ag-select" aria-haspopup="listbox" aria-expanded="false">Each view's own</button>
             </div>
           </div>
           <fieldset class="setting" id="lyrics-align">
@@ -140,7 +130,7 @@
                 <label><input type="radio" name="accent-mode" value="fixed"><span>Fixed colour</span></label>
               </div>
               <div class="accent-pick" id="accent-pick">
-                <input type="color" id="accent-color" aria-label="Pick a colour">
+                <input type="color" class="color-well" id="accent-color" aria-label="Pick a colour">
                 <div class="swatches" id="accent-swatches" role="group" aria-label="Preset colours"></div>
               </div>
             </div>
@@ -200,11 +190,11 @@
   <section class="page split" data-page="glow" aria-labelledby="tab-glow" id="page-glow" role="tabpanel" hidden>
     <div class="content">
       <div class="setcol">
-        <div class="sec">
-          <h2 id="h-glow">Glow</h2>
+        <div class="split-head">
+          <h2 class="page-title" id="h-glow">Glow</h2>
           <label class="inl">Glow on <input type="checkbox" role="switch" class="switch" id="glow-on"></label>
         </div>
-        <p class="sub">A soft light around the edges of your screens that moves with the music. All screens.</p>
+        <p class="page-sub">A soft light around the edges of your screens that moves with the music. All screens.</p>
         <div class="group" id="glow-group">
           <fieldset class="setting" id="glow-style">
             <legend class="text">Style<small>Orbit runs around the edge; Pulse breathes with the beat; Drift glides along the border</small></legend>
@@ -249,15 +239,15 @@
   <!-- ===== Lights ===== -->
   <section class="page plain" data-page="lights" aria-labelledby="tab-lights" id="page-lights" role="tabpanel" hidden>
     <div class="content">
-      <h2 id="h-lights">Lights</h2>
-      <p class="sub">Make your Philips Hue and Govee lights follow the music's colours. Everything stays on your home network.</p>
+      <h2 class="page-title" id="h-lights">Lights</h2>
+      <p class="page-sub">Make your Philips Hue and Govee lights follow the music's colours. Everything stays on your home network.</p>
 
       <p class="callout" id="lights-note" role="status" hidden></p>
       <p class="callout warn" id="lights-error" role="alert" hidden></p>
 
       <!-- no bridge paired yet: search, the bridges found, the address -->
       <div id="lights-setup" hidden>
-        <h3 class="group-title" id="h-lights-find">Hue Bridge</h3>
+        <h3 class="group-title first" id="h-lights-find">Hue Bridge</h3>
         <div class="group" role="group" aria-labelledby="h-lights-find">
           <div class="setting">
             <div class="text">Find your bridge<small id="lights-search-note">Looks for it on your home network</small></div>
@@ -269,7 +259,7 @@
             <form class="control end" id="lights-manual-form" hidden novalidate>
               <label class="visually-hidden" for="lights-host">Address of your Hue Bridge</label>
               <input type="text" class="field" id="lights-host" placeholder="192.168.1.20" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="120">
-              <button type="submit" class="btn small accent" id="lights-host-pair">Pair</button>
+              <button type="submit" class="btn small primary" id="lights-host-pair">Pair</button>
             </form>
           </div>
         </div>
@@ -288,7 +278,7 @@
 
       <!-- a bridge is paired -->
       <div id="lights-paired" hidden>
-        <h3 class="group-title" id="h-lights-bridge">Hue Bridge</h3>
+        <h3 class="group-title first" id="h-lights-bridge">Hue Bridge</h3>
         <div class="group" role="group" aria-labelledby="h-lights-bridge">
           <div class="setting">
             <div class="text"><span id="lights-bridge-name">Hue Bridge</span><small id="lights-bridge-status" role="status" aria-live="polite"></small></div>
@@ -308,7 +298,7 @@
         <div class="group" role="group" aria-labelledby="h-lights-govee">
           <div class="setting">
             <div class="text">Find your Govee lights<small id="lights-govee-note">Looks for them on your home network</small></div>
-            <span class="control end"><button type="button" class="btn" id="lights-govee-scan">Scan</button></span>
+            <span class="control end"><button type="button" class="btn small" id="lights-govee-scan">Scan</button></span>
           </div>
           <div id="lights-govee-devices"></div>
         </div>
@@ -332,7 +322,7 @@
                 <label><input type="radio" name="lights-source" value="fixed"><span>Fixed</span></label>
               </div>
               <div class="accent-pick" id="lights-pick">
-                <input type="color" id="lights-color" aria-label="Pick a colour for your lights">
+                <input type="color" class="color-well" id="lights-color" aria-label="Pick a colour for your lights">
                 <div class="swatches" id="lights-swatches" role="group" aria-label="Preset colours"></div>
               </div>
             </div>
@@ -361,7 +351,7 @@
   <!-- ===== General ===== -->
   <section class="page plain" data-page="general" aria-labelledby="tab-general" id="page-general" role="tabpanel" hidden>
     <div class="content">
-      <h2 id="h-general">General</h2>
+      <h2 class="page-title" id="h-general">General</h2>
 
       <h3 class="group-title" id="h-motion">Motion</h3>
       <div class="group" role="group" aria-labelledby="h-motion">
@@ -420,6 +410,8 @@
   <button type="button" role="tab" id="tab-lights" data-page="lights" aria-controls="page-lights" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg>Lights</button>
   <button type="button" role="tab" id="tab-general" data-page="general" aria-controls="page-general" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>General</button>
 </nav>
+
+<div id="ag-menu" class="ag-menu" role="listbox" hidden></div>
 
 <script type="module" src="settings.mjs"></script>
 </body>
