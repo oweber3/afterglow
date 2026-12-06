@@ -47,6 +47,25 @@ def test_lyrics_kpoe_defaults_off_and_requires_a_boolean(tmp_path):
     assert Config(path).lyrics_kpoe is False
 
 
+def test_lyrics_netease_defaults_off_and_requires_a_boolean(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"lyrics_offset_ms": 250}))
+    cfg = Config(path)
+    assert cfg.lyrics_netease is False and cfg.settings["lyrics_netease"] is False
+
+    for value in ("true", 1, None):
+        path.write_text(json.dumps({"lyrics_netease": value}))
+        cfg.reload()
+        assert cfg.lyrics_netease is False
+
+    assert cfg.apply_settings({"lyrics_netease": True}) == []
+    assert Config(path).lyrics_netease is True
+    assert cfg.apply_settings({"lyrics_netease": "false"}) == ["lyrics_netease"]
+    assert cfg.settings["lyrics_netease"] is True
+    assert cfg.apply_settings({"lyrics_netease": False}) == []
+    assert Config(path).lyrics_netease is False
+
+
 def test_update_never_overwrites_an_unreadable_file(tmp_path):
     path = tmp_path / "config.json"
     good = {"lyrics_offset_ms": 40, "monitors": {"m": {"name": "X", "view": "neon", "enabled": True}}}

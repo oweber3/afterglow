@@ -53,10 +53,10 @@ class FakeFetcher:
         self.calls = []
 
     async def __call__(self, title, artist, album, duration_ms, *, cache_dir, refresh=False,
-                       lyrics_kpoe=False):
+                       lyrics_kpoe=False, lyrics_netease=False):
         call = SimpleNamespace(title=title, artist=artist, album=album, duration_ms=duration_ms,
                                cache_dir=cache_dir, refresh=refresh, lyrics_kpoe=lyrics_kpoe,
-                               done=asyncio.Event(),
+                               lyrics_netease=lyrics_netease, done=asyncio.Event(),
                                result=None, cancelled=False)
         self.calls.append(call)
         if self.auto is not None:
@@ -391,7 +391,7 @@ ADDED_DEFAULTS = {"motion_artwork": True, "motion_backgrounds": True, "bubbles_h
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
                                  "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": False,
-                                 **VIEW_OPTION_DEFAULTS}
+                                 "lyrics_netease": False, **VIEW_OPTION_DEFAULTS}
 
 
 def test_glow_settings_hot_reload(tmp_path):
@@ -1019,7 +1019,7 @@ def test_settings_message_is_pinned(tmp_path):
             "album_background", "lyrics_font", "lyrics_align", "lens_background", "bubbles_map_moments", "glass_background",
             "lyrics_extra",
             "controlbar_hide", "controlbar_position", "controlbar_size", "lyrics_text_scale_views", "render_quality",
-            "lyrics_kpoe", *VIEW_OPTION_DEFAULTS]
+            "lyrics_kpoe", "lyrics_netease", *VIEW_OPTION_DEFAULTS]
         assert msg == {
             "v": 1, "type": "settings", "lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False,
             "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
@@ -1034,7 +1034,7 @@ def test_settings_message_is_pinned(tmp_path):
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
                                  "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": False,
-                                 **VIEW_OPTION_DEFAULTS}
+                                 "lyrics_netease": False, **VIEW_OPTION_DEFAULTS}
 
     run(go())
 

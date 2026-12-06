@@ -16,7 +16,7 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 - **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
 - **Out of the way.** It lives in the tray or menu bar, can start with your computer, and updates itself.
 
-Lyrics come from AMLL TTML DB and LRCLIB, with KPoe (LyricsPlus) available as an optional first source. The Album view works for every song.
+Lyrics come from AMLL TTML DB and LRCLIB, with KPoe (LyricsPlus) and NetEase Cloud Music available as optional sources. The Album view works for every song.
 
 ## Requirements
 
@@ -236,6 +236,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
 | `motion_artwork` | `true` (the default) turns on the **unofficial** Apple Music motion artwork lookup (see [Motion artwork (unofficial)](#motion-artwork-unofficial)). Only a real `true` turns it on when the key is there; leave the key out and it is on, save `false` and it stays off. |
 | `lyrics_kpoe` | `false` by default. Set to `true` to try KPoe (LyricsPlus) before AMLL and LRCLIB on the next song. |
+| `lyrics_netease` | `false` by default. Set to `true` to try NetEase Cloud Music after KPoe and before AMLL and LRCLIB on the next song. |
 | `motion_backgrounds` | `true` (the default) plays that live album art behind the views too (the "Album art" background of every view); `false` keeps the still cover there. The Album view's own cover follows `motion_artwork` alone. Does nothing while `motion_artwork` is off. A value that is not `true` or `false` means `true`. |
 | `bubbles_header` | What the Bubbles view shows at the top: `song`, `clock`, `both` (song + clock) or `none`. Default `song`. Clicking the top of the Bubbles view steps song, clock, both, none (and saves it). |
 | `bubbles_background` | The Bubbles view's background: `black`, `art` (the album art, blurred), `color` (soft album colours, as in the other views) or `cover` (the album art itself, sharp, as in the other views). Default `black`. |
@@ -386,11 +387,12 @@ Some Apple Music albums have "motion artwork": a short, silent, looping video in
 
 ### Lyrics sources and coverage
 
-Afterglow tries the [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) (community, CC0, per-word timing) and then [LRCLIB](https://lrclib.net). With `lyrics_kpoe` enabled, [KPoe (LyricsPlus)](https://github.com/ibratabian17/LyricsPlus) goes first. The first word-synced result wins and stops the search. A line-synced result is kept if nothing later is word-synced.
+Afterglow tries the [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) (community, CC0, per-word timing) and then [LRCLIB](https://lrclib.net). With `lyrics_kpoe` enabled, [KPoe (LyricsPlus)](https://github.com/ibratabian17/LyricsPlus) goes first; with `lyrics_netease` enabled, NetEase Cloud Music goes next, before AMLL and LRCLIB. The first word-synced result wins and stops the search. A line-synced result is kept if nothing later is word-synced.
 
 - KPoe receives the track title, artist, album and duration, when available. On the next lookup of a song with a cached result from another source (even a word-synced one), Afterglow checks KPoe once, so the song can pick up Apple's word timing; if KPoe has only line timing, the better cached result is kept.
+- NetEase receives the track title and artist (and checks duration locally). On the next lookup of a song with a cached result that is not word-synced or came from LRCLIB, Afterglow checks NetEase once; it never replaces a cached KPoe or AMLL result.
 - AMLL files are keyed by NetEase, QQ, Spotify and Apple Music ids, which Windows does not give us, so Afterglow looks songs up by title and artist in the database's index (about 1.7 MB, downloaded once in the background; the first song after a fresh install skips AMLL), then fetches only the chosen file and checks its stated length against the player's (within 2 s). It uses open GitHub file URLs only: no Apple, NetEase, QQ, Spotify or Musixmatch API and no token. The database holds about 3,500 files, mostly Chinese, Japanese and mainstream pop, so expect little for hip-hop; LRCLIB covers most of the rest.
-- `AFTERGLOW_LYRICS_SOURCES` (environment variable) orders AMLL and LRCLIB. Use `lrclib` to turn AMLL off or `lrclib,amll` to reverse their order. The `lyrics_kpoe` setting independently adds KPoe first.
+- `AFTERGLOW_LYRICS_SOURCES` (environment variable) orders AMLL and LRCLIB. Use `lrclib` to turn AMLL off or `lrclib,amll` to reverse their order. The `lyrics_kpoe` and `lyrics_netease` settings independently add KPoe first and NetEase second, ahead of AMLL and LRCLIB.
 
 LRCLIB also checks for timing drift and large fixed offsets across matching synced records of comparable duration. It aligns lyric lines by normalized text and sets aside a record if two peers agree within 1 s and each differs from it by more than 2.5 s at the 80th percentile of absolute line offsets. The comparison must match at least 60% of the record's lyric lines. Previously cached lyrics are checked again on the next lookup, with the old entry available if the refresh fails.
 
@@ -516,7 +518,7 @@ Sent once per song (and again when its status changes, e.g. `loading` → `synce
 - `lines`: only for `synced`. `end_ms` is when the next line starts (the song's end for the last line). Empty `text` is an instrumental gap; the bubbles view shows typing dots there.
 - `plain`: the unsynced text when `status` is `plain`, otherwise `null`.
 - `word_synced` (added): sent with `synced` only. `true` when lines carry real per-word timing (`words`), `false` for line timing only. Missing (older backends) means `false`.
-- `source` (added): which lyric provider the result came from, `"kpoe"`, `"amll"` or `"lrclib"` (the mock sends `"mock"`). Sent with `synced`, `plain` and `instrumental`; absent for `loading` and `not_found`.
+- `source` (added): which lyric provider the result came from, `"kpoe"`, `"amll"`, `"netease"` or `"lrclib"` (the mock sends `"mock"`). Sent with `synced`, `plain` and `instrumental`; absent for `loading` and `not_found`.
 - `words` (added, per line): real word timing, when known. `text` is trimmed; `end_ms` is the next word's start, and the last word's is the line's `sung_end_ms`. The words may be split differently from splitting `text` on spaces (punctuation, hyphens): index words by their position in `words`. Lines without word timing (and gap lines) have no `words` key; a song can mix both. Word entries may also carry an optional `roman` string when clean word-level romanisation is available.
 - `sung_end_ms` (added, per line): when the line is actually finished being sung, which can be well before `end_ms`. Present on word-synced lyrics, even on a line whose words were unusable.
 - `translation`, `roman` (added, optional, per line): translated or romanised text for the line when the source provides it (never on gap lines).
@@ -527,7 +529,7 @@ Sent once per song (and again when its status changes, e.g. `loading` → `synce
 - Word timing: `web/shared/timing.js` uses `words` when present (exact times, plus a 40 ms visual lead). Otherwise it estimates: a line's time is split across its words, weighted by word length, over `[start_ms, sung_end_ms]` when `sung_end_ms` is present.
 - For lyric timing use `pos + 80 + lyrics_offset_ms` while `status` is `synced`: 80 ms is the built-in lead (`LYRICS_LEAD_MS` in `web/shared/client.js`, which does this in `livePositionMs()`; see [Lyric timing end to end](#lyric-timing-end-to-end)).
 
-Where lyrics come from: providers are tried in order (KPoe if enabled, then AMLL TTML DB, then LRCLIB) and a word-synced result beats a line-synced one; the chain stops at the first word-synced result. From AMLL the words come from the TTML file's syllable timing (syllables with no space between them are joined into one word). TTML singer roles, backing vocals (`x-bg`), translations and romanisations (`x-translation` / `x-roman` or head `<translations>` / `<transliterations>`) are kept separately per line. Within LRCLIB the preference is: per-word timing (the record's `lyricsfile`) > enhanced LRC (`syncedLyrics` with `<mm:ss.xx>` word tags) > line timing (`syncedLyrics`) > plain text. Every candidate must match the song: title and artist close enough and, when the player reports a duration, within ±2 s of it. When multiple synced LRCLIB candidates match, an incomplete outlier (starting much later, ending much earlier, or leaving a much larger gap than the other matches of the same duration) is passed over in favour of a more complete candidate (even a complete line-synced one over an incomplete word-synced one). A word-synced file has no gap lines, so the backend adds one (text `""`) where the singing pauses for 4 s or more, starting 1 s after the sung end. Word data that fails checks (words out of order, outside the line, or not adding up to the line's text) is dropped for that line only.
+Where lyrics come from: providers are tried in order (KPoe if enabled, NetEase if enabled, then AMLL TTML DB, then LRCLIB) and a word-synced result beats a line-synced one; the chain stops at the first word-synced result. From AMLL the words come from the TTML file's syllable timing (syllables with no space between them are joined into one word). TTML singer roles, backing vocals (`x-bg`), translations and romanisations (`x-translation` / `x-roman` or head `<translations>` / `<transliterations>`) are kept separately per line. Within LRCLIB the preference is: per-word timing (the record's `lyricsfile`) > enhanced LRC (`syncedLyrics` with `<mm:ss.xx>` word tags) > line timing (`syncedLyrics`) > plain text. Every candidate must match the song: title and artist close enough and, when the player reports a duration, within ±2 s of it. When multiple synced LRCLIB candidates match, an incomplete outlier (starting much later, ending much earlier, or leaving a much larger gap than the other matches of the same duration) is passed over in favour of a more complete candidate (even a complete line-synced one over an incomplete word-synced one). A word-synced file has no gap lines, so the backend adds one (text `""`) where the singing pauses for 4 s or more, starting 1 s after the sung end. Word data that fails checks (words out of order, outside the line, or not adding up to the line's text) is dropped for that line only.
 
 ### `settings` (server → client)
 
@@ -545,7 +547,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "lyrics_font": "view", "lyrics_align": "view", "lyrics_extra": "off", "lens_background": "black",
   "bubbles_map_moments": true, "glass_background": "black",
   "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
-  "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": false,
+  "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": false, "lyrics_netease": false,
   "album_layout": "cover", "album_card_style": "glass", "...": "every view look option",
   "lights_enabled": false, "lights_source": "album", "lights_color": "#ff8a3d",
   "lights_brightness": 0.7, "lights_speed": "medium", "lights_dim_on_pause": true,
@@ -554,6 +556,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
 - `lyrics_kpoe` (added, boolean, default `false`): enables KPoe as the first lyrics provider for the next song. Accepted by `set_settings`.
+- `lyrics_netease` (added, boolean, default `false`): enables NetEase Cloud Music after KPoe and before AMLL and LRCLIB for the next song. Accepted by `set_settings`.
 - `song_offsets_ms` (added): the full map of saved song offsets. Add the current song's entry to the lyric position alongside the built-in lead and global offset. A missing entry means zero. Playback progress and seek positions use the original playback clock.
 - `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
 - `glow_enabled`, `glow_style` (`orbit` | `pulse` | `drift`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
@@ -803,6 +806,7 @@ afterglow/            Python backend
   lyrics.py           provider chain, LRCLIB lookup, LRC parser, lyrics cache
   lyrics_amll.py      AMLL TTML DB provider (index lookup, TTML parser)
   lyrics_kpoe.py      Optional KPoe provider (LyricsPlus v2 lookup, line and syllable timing)
+  lyrics_netease.py   Optional NetEase provider (yrc word-level and lrc line-level lookup)
   motion_art.py       unofficial Apple Music motion artwork lookup and cache (on by default)
   audio.py            system audio level and beat detection (WASAPI loopback)
   audiofeed.py        the macOS audio source: samples the desktop app sends to /audio-in

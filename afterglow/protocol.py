@@ -224,6 +224,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  render_quality: str = "auto",
                  song_offsets_ms: dict[str, int] | None = None,
                  lyrics_kpoe: bool = False,
+                 lyrics_netease: bool = False,
                  **view_options: Any) -> dict[str, Any]:
     """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
     that); the order here is the order on the wire. view_options: each view's own look
@@ -269,6 +270,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         lyrics_text_scale_views={k: float(v) for k, v in (lyrics_text_scale_views or {}).items()},
         render_quality=render_quality,
         lyrics_kpoe=bool(lyrics_kpoe),
+        lyrics_netease=bool(lyrics_netease),
         **{key: view_options.get(key, default) for key, default in VIEW_OPTION_DEFAULTS.items()},
     )
 

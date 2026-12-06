@@ -79,6 +79,7 @@ DEFAULTS: dict[str, Any] = {
     # a saved `false` stays false. motion_backgrounds: play it behind the views too.
     "motion_artwork": True,
     "lyrics_kpoe": False,
+    "lyrics_netease": False,
     "motion_backgrounds": True,
     # Bubbles view options (set in the settings window).
     "bubbles_header": "song",
@@ -150,11 +151,12 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
                  "lyrics_font", "lyrics_align", "lens_background") + (
                  "bubbles_map_moments", "glass_background", "lyrics_extra") + (
                  "controlbar_hide", "controlbar_position", "controlbar_size") + (
-                 "lyrics_text_scale_views", "render_quality", "lyrics_kpoe") + tuple(VIEW_OPTIONS)
+                 "lyrics_text_scale_views", "render_quality", "lyrics_kpoe", "lyrics_netease") + tuple(VIEW_OPTIONS)
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + tuple(LIGHTS_DEFAULTS) + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork", "lyrics_kpoe",
-              "motion_backgrounds", "bubbles_place_card", "bubbles_map_moments", "lights_enabled", "lights_dim_on_pause")
+              "lyrics_netease", "motion_backgrounds", "bubbles_place_card", "bubbles_map_moments",
+              "lights_enabled", "lights_dim_on_pause")
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Font styles for bubbles_clock_font / bubbles_song_font: "system" is the OS font (SF Pro on a Mac, Segoe
 # on Windows); the others are fonts bundled with the views (web/shared/fonts).
@@ -358,6 +360,7 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     # 0, ...) is not a real `true`, so it stays off. motion_backgrounds: an oddity means the default.
     out["motion_artwork"] = out["motion_artwork"] is True
     out["lyrics_kpoe"] = out["lyrics_kpoe"] is True
+    out["lyrics_netease"] = out["lyrics_netease"] is True
     if not isinstance(out["motion_backgrounds"], bool):
         out["motion_backgrounds"] = DEFAULTS["motion_backgrounds"]
     for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:
@@ -531,6 +534,10 @@ class Config:
     @property
     def lyrics_kpoe(self) -> bool:
         return self.data["lyrics_kpoe"]
+
+    @property
+    def lyrics_netease(self) -> bool:
+        return self.data["lyrics_netease"]
 
     @property
     def motion_backgrounds(self) -> bool:
