@@ -601,6 +601,8 @@ function renderAppearance(eff, live) {
   $("lyrics-align-note").textContent = ar.note;
   const kpoe = $("lyrics-kpoe");
   if (kpoe) setChecked(kpoe, eff.lyrics_kpoe === true, !live);
+  const netease = $("lyrics-netease");
+  if (netease) setChecked(netease, eff.lyrics_netease === true, !live);
 
   for (const name of ["hide", "position", "size"]) {
     for (const r of document.querySelectorAll(`input[name="controlbar-${name}"]`)) {
@@ -1349,7 +1351,10 @@ $("lyrics-align").addEventListener("change", (e) => {
   if (e.target.name === "lyrics-align") send({ lyrics_align: e.target.value });
 });
 const lyricsGroup = document.querySelector('#page-appearance .group[aria-labelledby="h-lyrics"]');
-if (lyricsGroup) lyricsGroup.append(buildSwitchRow("lyrics_kpoe", OPTION_ROWS.lyrics_kpoe, "lyrics-kpoe"));
+if (lyricsGroup) {
+  lyricsGroup.append(buildSwitchRow("lyrics_kpoe", OPTION_ROWS.lyrics_kpoe, "lyrics-kpoe"));
+  lyricsGroup.append(buildSwitchRow("lyrics_netease", OPTION_ROWS.lyrics_netease, "lyrics-netease"));
+}
 
 for (const name of ["hide", "position", "size"]) {
   $(`controlbar-${name}`).addEventListener("change", (e) => {

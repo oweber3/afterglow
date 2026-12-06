@@ -149,6 +149,7 @@ export const OFFSET_LIMIT_MS = 10000;
 export const DEFAULTS = Object.freeze({
   lyrics_offset_ms: 0,
   lyrics_kpoe: false,
+  lyrics_netease: false,
   reduced_motion: false,
   glow_enabled: true,
   glow_style: "orbit",
@@ -285,6 +286,11 @@ export const OPTION_ROWS = Object.freeze({
     type: "switch",
     label: "Apple Music word timing (unofficial)",
     help: "Smoother word-by-word lyrics for more songs, from a community server. Falls back if it's down.",
+  },
+  lyrics_netease: {
+    type: "switch",
+    label: "NetEase word timing (unofficial)",
+    help: "Word-by-word lyrics from NetEase Cloud Music for songs other sources only have line by line. Falls back if it's down.",
   },
   bubbles_header: { type: "choice", label: "Header", options: HEADER_OPTIONS },
   bubbles_clock_font: { type: "choice", font: true, label: "Clock font", options: FONT_OPTIONS },
@@ -426,6 +432,7 @@ const RULES = {
   motion_artwork: bool,
   motion_backgrounds: bool,
   lyrics_kpoe: bool,
+  lyrics_netease: bool,
   bubbles_header: (v) => (BUBBLES_HEADERS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_background: (v) => (BUBBLES_BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_place_card: bool,

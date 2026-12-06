@@ -73,7 +73,7 @@ test("every settings key in the README is handled", () => {
     "bubbles_place_card", "bubbles_map_moments", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
     "lyrics_text_scale", "lyrics_text_scale_views", "motion_artwork", "motion_backgrounds", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
-    "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lyrics_kpoe", "lens_background", "glass_background",
+    "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lyrics_kpoe", "lyrics_netease", "lens_background", "glass_background",
     "controlbar_hide", "controlbar_position", "controlbar_size", "render_quality",
     "lights_enabled", "lights_source", "lights_color", "lights_brightness", "lights_speed", "lights_dim_on_pause", "lights_targets",
     ...Object.keys(VIEW_OPTION_SPECS),
@@ -212,6 +212,20 @@ test("lyrics_kpoe switch: bool only, off by default, and row exists as a switch"
   assert.deepEqual(sanitizePatch({ lyrics_kpoe: 1 }), { settings: null, rejected: ["lyrics_kpoe"] });
   assert.equal(flattenState(settingsMsg({ lyrics_kpoe: true }), null).lyrics_kpoe, true);
   assert.equal(flattenState(settingsMsg({ lyrics_kpoe: false }), null).lyrics_kpoe, false);
+});
+
+test("lyrics_netease switch: bool only, off by default, and row exists as a switch", async () => {
+  const { DEFAULTS, OPTION_ROWS } = await import("../settings/renderer/model.mjs");
+  assert.equal(DEFAULTS.lyrics_netease, false);
+  assert.equal(OPTION_ROWS.lyrics_netease.type, "switch");
+  assert.equal(OPTION_ROWS.lyrics_netease.label, "NetEase word timing (unofficial)");
+  assert.ok(OPTION_ROWS.lyrics_netease.help);
+  assert.deepEqual(sanitizePatch({ lyrics_netease: true }).settings, { lyrics_netease: true });
+  assert.deepEqual(sanitizePatch({ lyrics_netease: false }).settings, { lyrics_netease: false });
+  assert.deepEqual(sanitizePatch({ lyrics_netease: "true" }), { settings: null, rejected: ["lyrics_netease"] });
+  assert.deepEqual(sanitizePatch({ lyrics_netease: 1 }), { settings: null, rejected: ["lyrics_netease"] });
+  assert.equal(flattenState(settingsMsg({ lyrics_netease: true }), null).lyrics_netease, true);
+  assert.equal(flattenState(settingsMsg({ lyrics_netease: false }), null).lyrics_netease, false);
 });
 
 test("flattenState and flattenPatch use the same keys", () => {
