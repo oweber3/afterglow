@@ -330,24 +330,24 @@ def test_lyrics_kpoe_setting_reaches_the_next_song(tmp_path):
             await settle()
 
         await play("Tin Gardens", 200_000)
-        assert fetcher.calls[-1].lyrics_kpoe is False
-        assert engine.snapshot()[3]["lyrics_kpoe"] is False
+        assert fetcher.calls[-1].lyrics_kpoe is True
+        assert engine.snapshot()[3]["lyrics_kpoe"] is True
 
-        await engine.set_settings({"lyrics_kpoe": True})
-        assert [m for m in sent if m["type"] == "settings"][-1]["lyrics_kpoe"] is True
+        await engine.set_settings({"lyrics_kpoe": False})
+        assert [m for m in sent if m["type"] == "settings"][-1]["lyrics_kpoe"] is False
         assert len(fetcher.calls) == 1
         await play("Brass Orchard", 210_000)
-        assert fetcher.calls[-1].lyrics_kpoe is True
+        assert fetcher.calls[-1].lyrics_kpoe is False
 
         data = json.loads(engine.config.path.read_text())
-        data["lyrics_kpoe"] = False
+        data["lyrics_kpoe"] = True
         engine.config.path.write_text(json.dumps(data))
         engine._config_mtime = -1
         await engine.sync_monitors([])
-        assert [m for m in sent if m["type"] == "settings"][-1]["lyrics_kpoe"] is False
+        assert [m for m in sent if m["type"] == "settings"][-1]["lyrics_kpoe"] is True
         assert len(fetcher.calls) == 2
         await play("Marble Weather", 220_000)
-        assert [call.lyrics_kpoe for call in fetcher.calls] == [False, True, False]
+        assert [call.lyrics_kpoe for call in fetcher.calls] == [True, False, True]
 
     run(go())
 
@@ -390,8 +390,8 @@ ADDED_DEFAULTS = {"motion_artwork": True, "motion_backgrounds": True, "bubbles_h
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
-                                 "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": False,
-                                 "lyrics_netease": False, **VIEW_OPTION_DEFAULTS}
+                                 "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": True,
+                                 "lyrics_netease": True, **VIEW_OPTION_DEFAULTS}
 
 
 def test_glow_settings_hot_reload(tmp_path):
@@ -1033,8 +1033,8 @@ def test_settings_message_is_pinned(tmp_path):
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
-                                 "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": False,
-                                 "lyrics_netease": False, **VIEW_OPTION_DEFAULTS}
+                                 "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": True,
+                                 "lyrics_netease": True, **VIEW_OPTION_DEFAULTS}
 
     run(go())
 

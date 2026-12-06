@@ -160,7 +160,7 @@ Created on first run: at the repo root for a development copy (it is not committ
   "host": "127.0.0.1",
   "port": 8765,
   "lyrics_offset_ms": 0,
-  "lyrics_kpoe": false,
+  "lyrics_kpoe": true,
   "song_offsets_ms": {},
   "all_monitors_enabled": true,
   "reduced_motion": false,
@@ -235,8 +235,8 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `glow_brightness` | 0 to 1. Default `1`. |
 | `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
 | `motion_artwork` | `true` (the default) turns on the **unofficial** Apple Music motion artwork lookup (see [Motion artwork (unofficial)](#motion-artwork-unofficial)). Only a real `true` turns it on when the key is there; leave the key out and it is on, save `false` and it stays off. |
-| `lyrics_kpoe` | `false` by default. Set to `true` to try KPoe (LyricsPlus) before AMLL and LRCLIB on the next song. |
-| `lyrics_netease` | `false` by default. Set to `true` to try NetEase Cloud Music after KPoe and before AMLL and LRCLIB on the next song. |
+| `lyrics_kpoe` | `true` by default. Set to `false` to stop trying KPoe (LyricsPlus) before AMLL and LRCLIB on the next song. |
+| `lyrics_netease` | `true` by default. Set to `false` to stop trying NetEase Cloud Music after KPoe and before AMLL and LRCLIB on the next song. |
 | `motion_backgrounds` | `true` (the default) plays that live album art behind the views too (the "Album art" background of every view); `false` keeps the still cover there. The Album view's own cover follows `motion_artwork` alone. Does nothing while `motion_artwork` is off. A value that is not `true` or `false` means `true`. |
 | `bubbles_header` | What the Bubbles view shows at the top: `song`, `clock`, `both` (song + clock) or `none`. Default `song`. Clicking the top of the Bubbles view steps song, clock, both, none (and saves it). |
 | `bubbles_background` | The Bubbles view's background: `black`, `art` (the album art, blurred), `color` (soft album colours, as in the other views) or `cover` (the album art itself, sharp, as in the other views). Default `black`. |
@@ -547,7 +547,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "lyrics_font": "view", "lyrics_align": "view", "lyrics_extra": "off", "lens_background": "black",
   "bubbles_map_moments": true, "glass_background": "black",
   "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
-  "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": false, "lyrics_netease": false,
+  "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": true, "lyrics_netease": true,
   "album_layout": "cover", "album_card_style": "glass", "...": "every view look option",
   "lights_enabled": false, "lights_source": "album", "lights_color": "#ff8a3d",
   "lights_brightness": 0.7, "lights_speed": "medium", "lights_dim_on_pause": true,
@@ -555,8 +555,8 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
-- `lyrics_kpoe` (added, boolean, default `false`): enables KPoe as the first lyrics provider for the next song. Accepted by `set_settings`.
-- `lyrics_netease` (added, boolean, default `false`): enables NetEase Cloud Music after KPoe and before AMLL and LRCLIB for the next song. Accepted by `set_settings`.
+- `lyrics_kpoe` (added, boolean, default `true`): enables KPoe as the first lyrics provider for the next song. Accepted by `set_settings`.
+- `lyrics_netease` (added, boolean, default `true`): enables NetEase Cloud Music after KPoe and before AMLL and LRCLIB for the next song. Accepted by `set_settings`.
 - `song_offsets_ms` (added): the full map of saved song offsets. Add the current song's entry to the lyric position alongside the built-in lead and global offset. A missing entry means zero. Playback progress and seek positions use the original playback clock.
 - `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
 - `glow_enabled`, `glow_style` (`orbit` | `pulse` | `drift`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.

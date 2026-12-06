@@ -28,42 +28,42 @@ def test_utf8_bom_is_read(tmp_path):
     assert json.loads(path.read_text("utf-8"))["monitors"]["m"]["view"] == "neon"
 
 
-def test_lyrics_kpoe_defaults_off_and_requires_a_boolean(tmp_path):
+def test_lyrics_kpoe_defaults_on_and_requires_a_boolean(tmp_path):
     path = tmp_path / "config.json"
     path.write_text(json.dumps({"lyrics_offset_ms": 250}))
     cfg = Config(path)
-    assert cfg.lyrics_kpoe is False and cfg.settings["lyrics_kpoe"] is False
+    assert cfg.lyrics_kpoe is True and cfg.settings["lyrics_kpoe"] is True
 
     for value in ("true", 1, None):
         path.write_text(json.dumps({"lyrics_kpoe": value}))
         cfg.reload()
-        assert cfg.lyrics_kpoe is False
+        assert cfg.lyrics_kpoe is True
 
-    assert cfg.apply_settings({"lyrics_kpoe": True}) == []
-    assert Config(path).lyrics_kpoe is True
-    assert cfg.apply_settings({"lyrics_kpoe": "false"}) == ["lyrics_kpoe"]
-    assert cfg.settings["lyrics_kpoe"] is True
     assert cfg.apply_settings({"lyrics_kpoe": False}) == []
     assert Config(path).lyrics_kpoe is False
+    assert cfg.apply_settings({"lyrics_kpoe": "true"}) == ["lyrics_kpoe"]
+    assert cfg.settings["lyrics_kpoe"] is False
+    assert cfg.apply_settings({"lyrics_kpoe": True}) == []
+    assert Config(path).lyrics_kpoe is True
 
 
-def test_lyrics_netease_defaults_off_and_requires_a_boolean(tmp_path):
+def test_lyrics_netease_defaults_on_and_requires_a_boolean(tmp_path):
     path = tmp_path / "config.json"
     path.write_text(json.dumps({"lyrics_offset_ms": 250}))
     cfg = Config(path)
-    assert cfg.lyrics_netease is False and cfg.settings["lyrics_netease"] is False
+    assert cfg.lyrics_netease is True and cfg.settings["lyrics_netease"] is True
 
     for value in ("true", 1, None):
         path.write_text(json.dumps({"lyrics_netease": value}))
         cfg.reload()
-        assert cfg.lyrics_netease is False
+        assert cfg.lyrics_netease is True
 
-    assert cfg.apply_settings({"lyrics_netease": True}) == []
-    assert Config(path).lyrics_netease is True
-    assert cfg.apply_settings({"lyrics_netease": "false"}) == ["lyrics_netease"]
-    assert cfg.settings["lyrics_netease"] is True
     assert cfg.apply_settings({"lyrics_netease": False}) == []
     assert Config(path).lyrics_netease is False
+    assert cfg.apply_settings({"lyrics_netease": "true"}) == ["lyrics_netease"]
+    assert cfg.settings["lyrics_netease"] is False
+    assert cfg.apply_settings({"lyrics_netease": True}) == []
+    assert Config(path).lyrics_netease is True
 
 
 def test_update_never_overwrites_an_unreadable_file(tmp_path):
