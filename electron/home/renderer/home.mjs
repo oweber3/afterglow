@@ -12,10 +12,16 @@ import {
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
 import { openPicker, closePicker } from "./picker.mjs";
+import { createHomeMotion } from "./motion.mjs";
 import { renderWhatsNew, whatsNewLead } from "./whatsnew.mjs";
 
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
+let introTimer = null;
+const motion = createHomeMotion(matchMedia("(prefers-reduced-motion: reduce)"), (reduced) => {
+  document.body.classList.toggle("is-reduced", reduced);
+  if (reduced && introTimer !== null) finishSetupIntro();
+});
 
 const state = { app: {}, status: null, track: null, playback: null, settings: null, connected: false };
 let step = 1; // first-time setup: the step showing (1-based)
@@ -47,6 +53,7 @@ bridge.onMessage((msg) => {
       state.track = msg.track || null;
       state.playback = msg.playback || null;
       state.settings = msg.settings || null;
+      motion.setSettings(state.settings);
       state.connected = Boolean(msg.connected);
       syncTrackChange();
       break;
@@ -58,6 +65,7 @@ bridge.onMessage((msg) => {
     case "status": state.status = msg; break;
     case "settings":
       state.settings = msg;
+      motion.setSettings(msg);
       renderControls();
       return;
     case "track":
@@ -102,17 +110,14 @@ function render() {
   const art = v.showTrack ? artUrl(track, app.httpOrigin) : null;
 
   // the album's colour (Afterglow's amber with no song)
-  const { accent, onAccent } = uiAccent(showTrack ? track : null);
-  document.documentElement.style.setProperty("--ag-home-accent", accent);
-  document.documentElement.style.setProperty("--on-accent", onAccent);
+  const { accent } = uiAccent(showTrack ? track : null);
+  renderAmbient(accent);
 
   // now playing: the song big; with no song, the state big
-  const heroTitle = $("hero-title");
-  heroTitle.textContent = showTrack ? title : v.title;
-  heroTitle.classList.toggle("quiet", !showTrack);
-  renderByline(showTrack ? artist : "", showTrack && track && track.album && title === track.title ? track.album : "");
+  renderSongMeta(showTrack ? title : v.title, showTrack ? artist : "",
+    showTrack && title === track?.title ? track.album : "", showTrack);
   $("state-detail").textContent = v.detail;
-  showArt($("art-img"), art);
+  renderArt(art);
   renderControls();
   renderProgress();
   const dev = app.channel === "dev";
@@ -176,22 +181,95 @@ function renderWhatsNewDialog(app) {
   d.scrollTop = 0; // the newest version first
 }
 
-function renderByline(artist, album) {
-  const el = $("hero-byline");
-  el.replaceChildren();
-  if (artist) el.append(artist);
-  if (album) {
-    const a = document.createElement("span");
-    a.className = "album";
-    a.textContent = `${artist ? " · " : ""}${album}`;
-    el.append(a);
-  }
+// Update the live text immediately. The outgoing copy is purely visual and
+// is discarded if another update arrives before its fade ends.
+function crossfadeText(el, update, shift, duration) {
+  el.parentElement.querySelector(".outgoing")?.remove();
+  for (const animation of el.getAnimations()) animation.cancel();
+  const previous = el.cloneNode(true);
+  previous.removeAttribute("id");
+  previous.querySelectorAll("[id]").forEach((child) => child.removeAttribute("id"));
+  previous.classList.add("outgoing");
+  previous.setAttribute("aria-hidden", "true");
+  el.before(previous);
+  update();
+  motion.animate(previous, [
+    { opacity: 1, transform: "translateY(0)" },
+    { opacity: 0, transform: `translateY(${-shift}px)` },
+  ], 130, { easing: "ease-in" }).onfinish = () => previous.remove();
+  motion.animate(el, [
+    { opacity: 0, transform: `translateY(${shift}px)` },
+    { opacity: 1, transform: "translateY(0)" },
+  ], duration, { fill: "backwards" });
 }
 
-const CTRL_ICONS = {
-  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8c0 .8.9 1.3 1.6.9l10-6.4c.6-.4.6-1.3 0-1.7l-10-6.4C8.9 4.3 8 4.8 8 5.6Z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
-  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="3.8" height="14" rx="1.3" fill="currentColor"/><rect x="13.7" y="5" width="3.8" height="14" rx="1.3" fill="currentColor"/></svg>',
-};
+let songMetaSig = "";
+function renderSongMeta(title, artist, album, showTrack) {
+  const sig = JSON.stringify([title, artist, album, showTrack]);
+  if (sig === songMetaSig) return;
+  const update = () => {
+    $("hero-title").textContent = title;
+    $("hero-title").classList.toggle("quiet", !showTrack);
+    const el = $("hero-byline");
+    el.textContent = artist;
+    if (album) {
+      const a = document.createElement("span");
+      a.className = "album";
+      a.textContent = `${artist ? " · " : ""}${album}`;
+      el.append(a);
+    }
+  };
+  if (songMetaSig && !state.app.setup) crossfadeText($("song-meta"), update, 6, 440);
+  else update();
+  songMetaSig = sig;
+}
+
+let ambientAccent;
+function renderAmbient(accent) {
+  if (accent === ambientAccent) return;
+  document.documentElement.style.setProperty("--ag-home-accent", accent);
+  const layer = document.createElement("div");
+  layer.className = "ambient-layer";
+  layer.style.setProperty("--song-color", accent);
+  const box = $("ambient");
+  const previous = box.lastElementChild;
+  box.replaceChildren(...(previous ? [previous, layer] : [layer]));
+  if (previous) {
+    motion.animate(previous, [{ opacity: 1 }, { opacity: 0 }], 600).onfinish = () => previous.remove();
+    motion.animate(layer, [{ opacity: 0 }, { opacity: 1 }], 600, { fill: "backwards" });
+  }
+  ambientAccent = accent;
+}
+
+let requestedArt = null;
+let artRequest = 0;
+async function renderArt(art) {
+  if (art === requestedArt) return;
+  requestedArt = art;
+  const request = ++artRequest;
+  const next = new Image();
+  next.alt = "";
+  next.hidden = !art;
+  if (art) {
+    next.src = art;
+    try { await next.decode(); }
+    catch { next.hidden = true; next.removeAttribute("src"); }
+    if (request !== artRequest) return;
+  }
+  const previous = $("art-img");
+  $("art").querySelector(".retiring-art")?.remove();
+  for (const animation of previous.getAnimations()) animation.cancel();
+  previous.removeAttribute("id");
+  next.id = "art-img";
+  previous.after(next);
+  if (previous.hidden) previous.remove();
+  else previous.classList.add("retiring-art");
+  if (next.hidden && !previous.hidden) {
+    motion.animate(previous, [{ opacity: 1 }, { opacity: 0 }], 150).onfinish = () => previous.remove();
+  } else if (!next.hidden) {
+    motion.animate(next, [{ opacity: 0 }, { opacity: 1 }], 480, { fill: "backwards" }).onfinish = () => previous.remove();
+  }
+}
 
 function currentConnectionView() {
   return connectionView({
@@ -226,13 +304,27 @@ function sendControl(command, ms) {
   else bridge.action("control", { command });
 }
 
+let lastTiming = null;
 function renderControls() {
   const f = controlsFlagsNow();
   const key = state.track?.song_key;
   const showTiming = Boolean(currentConnectionView().showTrack && key && state.settings);
   const ms = state.settings?.song_offsets_ms?.[key] || 0;
   $("song-timing").hidden = !showTiming;
-  $("timing-value").textContent = `${ms > 0 ? "+" : ""}${(ms / 1000).toFixed(1)} s`;
+  const timing = $("timing-value");
+  const value = `${ms > 0 ? "+" : ""}${(ms / 1000).toFixed(1)} s`;
+  if (timing.textContent !== value) {
+    const update = () => { timing.textContent = value; };
+    if (showTiming && lastTiming?.key === key && !state.app.setup) {
+      // Positive offsets bring the lyric earlier, so the readout rolls down.
+      crossfadeText(timing, update, ms > lastTiming.ms ? -6 : 6, 260);
+    } else {
+      timing.parentElement.querySelector(".outgoing")?.remove();
+      for (const animation of timing.getAnimations()) animation.cancel();
+      update();
+    }
+  }
+  lastTiming = showTiming ? { key, ms } : null;
   $("timing-earlier").disabled = ms >= 5000;
   $("timing-later").disabled = ms <= -5000;
   $("timing-reset").hidden = !ms;
@@ -246,7 +338,7 @@ function renderControls() {
     lastPlaying = playing;
     const meta = playPauseMeta(playing);
     const playBtn = $("ctrl-play");
-    playBtn.innerHTML = CTRL_ICONS[meta.icon];
+    playBtn.classList.toggle("is-playing", meta.icon === "pause");
     playBtn.title = meta.label;
     playBtn.setAttribute("aria-label", meta.label);
   }
@@ -283,85 +375,136 @@ function renderProgress(now = Date.now()) {
     }
     const pos = barPositionMs(liveMs, dur, drag.active ? drag.frac : null, pendingSeek, now);
     const f = drag.active ? Math.max(0, Math.min(1, drag.frac)) : progressFraction(pos, dur);
-    $("pos").textContent = formatTime(pos);
-    $("dur").textContent = formatTime(dur);
-    $("bar-fill").style.transform = `scaleX(${f.toFixed(4)})`;
-    $("progress-thumb").style.left = `${(f * 100).toFixed(3)}%`;
-    const hitEl = $("progress-hit");
-    hitEl.setAttribute("aria-valuemax", String(Math.round(dur / 1000)));
-    hitEl.setAttribute("aria-valuenow", String(Math.round(pos / 1000)));
-    hitEl.setAttribute("aria-valuetext", `${formatTime(pos)} of ${formatTime(dur)}`);
+    const elapsed = formatTime(pos), total = formatTime(dur);
+    if ($("pos").textContent !== elapsed || $("dur").textContent !== total || !$("progress-hit").hasAttribute("aria-valuenow")) {
+      $("pos").textContent = elapsed;
+      $("dur").textContent = total;
+      const hitEl = $("progress-hit");
+      hitEl.setAttribute("aria-valuemax", String(Math.round(dur / 1000)));
+      hitEl.setAttribute("aria-valuenow", String(Math.floor(pos / 1000)));
+      hitEl.setAttribute("aria-valuetext", `${elapsed} of ${total}`);
+    }
+    $("progress-hit").style.setProperty("--progress-fraction", String(f));
   }
-  const tick = show && ((playback && playback.playing) || Boolean(pendingSeek));
-  if (tick && !ticker) ticker = setInterval(renderProgress, 500);
-  else if (!tick && ticker) { clearInterval(ticker); ticker = null; }
-}
-
-function showArt(img, art) {
-  if (art) {
-    if (img.getAttribute("src") !== art) img.src = art;
-    img.hidden = false;
-  } else {
-    img.hidden = true;
-    img.removeAttribute("src");
+  const tick = show && !state.app.setup && (playback?.playing || pendingSeek);
+  if (ticker && (!tick || ticker.reduced !== motion.reduced)) {
+    if (ticker.reduced) clearTimeout(ticker.id);
+    else cancelAnimationFrame(ticker.id);
+    ticker = null;
   }
+  if (!tick || ticker) return;
+  const frame = () => { ticker = null; renderProgress(); };
+  const reduced = motion.reduced;
+  ticker = { reduced, id: reduced ? setTimeout(frame, 500) : requestAnimationFrame(frame) };
 }
 
 // -- the screens: a drawing of each one's look, and a button to change it -----------------
 
 const CHEVRON = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 
-const tilesSig = new WeakMap();
+const tiles = new Map();
+const previewState = new WeakMap();
+
+function renderPreview(slot, view, art, animate = true) {
+  const sig = JSON.stringify([view, view === "album_art" ? art : null]);
+  if (previewState.get(slot) === sig) return;
+  previewState.set(slot, sig);
+  const previous = slot.lastElementChild;
+  const next = previewEl(view, { art });
+  if (!previous || !animate) {
+    slot.replaceChildren(next);
+    return;
+  }
+  slot.replaceChildren(previous, next);
+  for (const animation of previous.getAnimations()) animation.cancel();
+  motion.animate(previous, [{ opacity: 1 }, { opacity: 0 }], 140, { easing: "ease-in" }).onfinish = () => previous.remove();
+  motion.animate(next, [
+    { opacity: 0, transform: "scale(.96) translateY(3px)" },
+    { opacity: 1, transform: "scale(1) translateY(0)" },
+  ], 420, { fill: "backwards" });
+}
+
+let tilesSig = "";
 function renderTiles(box, screens, art) {
   const sorted = sortMonitors(screens);
   const sig = JSON.stringify([sorted.map((s) => [s.id, s.number, s.name, s.view, s.active, s.width, s.height]), art]);
-  if (tilesSig.get(box) === sig) return;
-  tilesSig.set(box, sig);
-  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.number : null;
-  box.replaceChildren();
+  if (tilesSig === sig) return;
+  tilesSig = sig;
+  const focused = document.activeElement;
+  const nextTiles = new Map();
   if (!sorted.length) {
+    closePicker({ instant: true });
+    tiles.clear();
     const p = document.createElement("p");
     p.className = "empty";
     p.textContent = "Looking for your monitors…";
-    box.append(p);
+    box.replaceChildren(p);
     return;
   }
+  box.querySelector(".empty")?.remove();
   for (const s of sorted) {
     const view = s.active ? s.view : "off";
-    const tile = document.createElement("div");
-    tile.className = "tile";
-    const pv = previewEl(view, { art });
+    const entry = tiles.get(s.id) || makeTile();
+    const { tile, slot, button, label, number } = entry;
+    const index = nextTiles.size;
+    if (button.getAttribute("aria-expanded") === "true" && (view !== entry.view || box.children[index] !== tile)) {
+      closePicker({ instant: true, restoreFocus: true });
+    }
+    entry.screen = s;
+    entry.art = art;
+    entry.view = view;
     const size = tileSize(s, 96);
-    pv.style.width = `${size.width}px`;
-    pv.style.height = `${size.height}px`;
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = `screen-btn${s.active ? "" : " off"}`;
-    b.dataset.number = String(s.number);
-    b.setAttribute("aria-haspopup", "menu");
-    b.setAttribute("aria-expanded", "false");
-    b.setAttribute("aria-label", `Screen ${s.number}, ${s.name || "monitor"}: ${s.active ? viewLabel(s.view) : "off"}. Change look`);
-    b.title = s.name || `Monitor ${s.number}`;
-    const label = document.createElement("span");
-    const num = document.createElement("span");
-    num.className = "num";
-    num.textContent = String(s.number);
-    label.append(num, s.active ? viewLabel(s.view) : "Off");
-    b.append(label);
-    b.insertAdjacentHTML("beforeend", CHEVRON);
-    b.addEventListener("click", () => openPicker(b, {
-      current: s.active ? s.view : "off",
+    slot.style.setProperty("--preview-ratio", String(size.width / size.height));
+    renderPreview(slot, view, art, !state.app.setup);
+    tile.classList.toggle("off", !s.active);
+    button.classList.toggle("off", !s.active);
+    button.dataset.number = String(s.number);
+    button.setAttribute("aria-label", `Screen ${s.number}, ${s.name || "monitor"}: ${s.active ? viewLabel(s.view) : "off"}. Change look`);
+    button.title = s.name || `Monitor ${s.number}`;
+    number.textContent = String(s.number);
+    label.textContent = s.active ? viewLabel(s.view) : "Off";
+    if (box.children[index] !== tile) box.insertBefore(tile, box.children[index] || null);
+    nextTiles.set(s.id, entry);
+  }
+  for (const [id, { tile, button }] of tiles) {
+    if (nextTiles.has(id)) continue;
+    if (button.getAttribute("aria-expanded") === "true") closePicker({ instant: true });
+    tile.remove();
+  }
+  tiles.clear();
+  for (const [id, entry] of nextTiles) tiles.set(id, entry);
+  if (box.contains(focused) && document.activeElement !== focused) focused.focus();
+}
+
+function makeTile() {
+  const tile = document.createElement("div");
+  tile.className = "tile";
+  const slot = document.createElement("div");
+  slot.className = "preview-slot";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "screen-btn";
+  button.setAttribute("aria-haspopup", "menu");
+  button.setAttribute("aria-expanded", "false");
+  const number = document.createElement("span");
+  number.className = "num";
+  const label = document.createElement("span");
+  label.className = "look-name";
+  button.append(number, label);
+  button.insertAdjacentHTML("beforeend", CHEVRON);
+  tile.append(slot, button);
+  const entry = { tile, slot, button, label, number };
+  button.addEventListener("click", () => {
+    const { screen, art } = entry;
+    openPicker(button, {
+      current: screen.active ? screen.view : "off",
       art,
-      label: `screen ${s.number}`,
-      onPick: (v) => bridge.action("setView", { number: s.number, view: v }),
-    }));
-    tile.append(pv, b);
-    box.append(tile);
-  }
-  if (focused) {
-    const again = box.querySelector(`[data-number="${focused}"]`);
-    if (again) again.focus();
-  }
+      label: `screen ${screen.number}`,
+      onPick: (view) => bridge.action("setView", { number: screen.number, view }),
+      homeMotion: motion,
+    });
+  });
+  return entry;
 }
 
 // -- first-time setup ---------------------------------------------------------------
@@ -369,31 +512,29 @@ function renderTiles(box, screens, art) {
 function renderSetup(art) {
   const { app } = state;
   const on = app.setup === true;
-  if (on && !setupShown) {
-    // (again) from the start; the opening animation plays once each time the setup opens
+  const opened = on && !setupShown;
+  if (opened) {
+    closePicker({ instant: true });
     step = 1;
     stepName = "welcome";
-    const box = $("setup");
-    box.classList.remove("intro");
-    void box.offsetWidth; // restart the animations
-    box.classList.add("intro");
-    clearTimeout(introTimer);
-    introTimer = setTimeout(() => {
-      box.classList.remove("intro");
-      focusSetupMain();
-    }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 3700);
   }
   setupShown = on;
   document.body.classList.toggle("in-setup", on);
-  $("setup").hidden = !on;
-  if (!on) return;
+  const box = $("setup");
+  box.hidden = !on;
+  if (!on) {
+    if (introTimer !== null) finishSetupIntro();
+    return;
+  }
 
   const steps = setupSteps(app.setupPrefs);
   const at = steps.indexOf(stepName);
   step = at >= 0 ? at + 1 : setupStep(step, 0, steps.length);
   const current = steps[step - 1];
   stepName = current;
-  document.querySelectorAll("#setup .step").forEach((el) => { el.hidden = el.dataset.step !== current; });
+  const section = document.querySelector(`#setup .step[data-step="${current}"]`);
+  const changed = section.hidden;
+  document.querySelectorAll("#setup .step").forEach((el) => { el.hidden = el !== section; });
   renderSetupBar(steps.length);
 
   renderMusicStep(app.platform);
@@ -402,8 +543,26 @@ function renderSetup(art) {
   renderDesk(screens, art);
   renderPrefs(app.setupPrefs, app.platform);
   renderTips(app.platform);
+  if (opened) {
+    if (motion.reduced) focusSetupMain();
+    else {
+      void box.offsetWidth; // restart the animation if setup reopened before the next paint
+      box.classList.add("intro");
+      introTimer = setTimeout(finishSetupIntro, 3700);
+    }
+  } else if (changed) {
+    for (const animation of section.getAnimations()) animation.cancel();
+    motion.animate(section, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "translateY(0)" }],
+      420, { fill: "backwards" });
+  }
 }
-let introTimer = null;
+
+function finishSetupIntro() {
+  clearTimeout(introTimer);
+  introTimer = null;
+  $("setup").classList.remove("intro");
+  focusSetupMain();
+}
 
 let barSig = "";
 function renderSetupBar(count) {
@@ -477,6 +636,7 @@ function renderDesk(screens, art) {
   if (sig === deskSig) return;
   deskSig = sig;
   const desk = $("setup-desk");
+  const previews = new Map([...desk.children].map((b) => [b.dataset.number, b.firstElementChild]));
   const focused = desk.contains(document.activeElement) ? document.activeElement.dataset.number
     : $("setup-looks").contains(document.activeElement) ? document.activeElement.dataset.view : null;
   desk.replaceChildren();
@@ -492,10 +652,12 @@ function renderDesk(screens, art) {
     b.dataset.number = String(s.number);
     b.setAttribute("aria-pressed", String(s.number === deskPick));
     b.setAttribute("aria-label", `Screen ${s.number}${s.name ? `, ${s.name}` : ""}: ${s.active ? viewLabel(s.view) : "off"}`);
-    const pv = previewEl(view, { art });
+    const pv = previews.get(b.dataset.number) || document.createElement("div");
+    pv.className = "preview-slot";
     const size = tileSize(s, height);
     pv.style.width = `${size.width}px`;
     pv.style.height = `${size.height}px`;
+    renderPreview(pv, view, art, stepName === "screens");
     const label = document.createElement("span");
     label.className = "lbl";
     label.textContent = sorted.length > 1 ? `${s.number} · ${s.active ? viewLabel(s.view) : "Off"}` : (s.active ? viewLabel(s.view) : "Off");
@@ -767,7 +929,8 @@ $("whatsnew").addEventListener("close",() => bridge.action("whatsNewSeen", { id:
 $("quit").addEventListener("click", () => bridge.action("quit"));
 $("run-setup").addEventListener("click", () => { $("help").close(); bridge.action("runSetup"); });
 $("update-button").addEventListener("click", () => bridge.action("update"));
-addEventListener("resize", closePicker);
+addEventListener("resize", () => closePicker({ instant: true, restoreFocus: true }));
+$("home").addEventListener("scroll", () => closePicker({ instant: true, restoreFocus: true }));
 
 render();
 bridge.ready();
