@@ -2,6 +2,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { currentLine, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
+import { effectScale, renderQuality } from "../../shared/quality.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
 import { spring, clamp01 } from "./spring.js";
 import * as M from "./motion.js";
@@ -197,6 +198,11 @@ function updateHeader() {
 
 // ---- background ---------------------------------------------------------------
 const background = createBackground($("bg"), { still: STILL });
+let backgroundScale;
+const syncBackgroundScale = () => { backgroundScale = effectScale(renderQuality(ag.settings)); };
+ag.on("settings", syncBackgroundScale);
+window.addEventListener("resize", syncBackgroundScale);
+syncBackgroundScale();
 let bgShown = "";
 let beatT = -1e9;
 // lyric positions of recent beats and level jumps: they boost a ring, never start one
@@ -979,7 +985,10 @@ function frame(now) {
   }
   if (bgMode === "art") {
     const playing = !!(ag.playback && ag.playback.playing);
-    background.frame(now, dt, ag.track, { playing, reduced: rd, level: ag.audio ? ag.audio.level || 0 : 0, beatAgo: now - beatT });
+    background.frame(now, dt, ag.track, {
+      playing, reduced: rd, level: ag.audio ? ag.audio.level || 0 : 0, beatAgo: now - beatT,
+      effectScale: backgroundScale,
+    });
   }
   const pos = ag.livePositionMs();
   const lines = ag.syncedLines;

@@ -5,6 +5,7 @@ import { splitTitle } from "./title.js";
 import { chooseArt, coverGeometry, cropPosition, normMode, ASPECT } from "./motionart.js";
 import { createCoverLive } from "./coverlive.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
+import { effectScale, renderQuality } from "../../shared/quality.js";
 import {
   expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM,
 } from "./expand.js";
@@ -68,6 +69,15 @@ let shownPal = "";
 let glowFront = $("glowA"), glowBack = $("glowB");
 // pre-blurred glows (glowbake.js); where a canvas can't blur, the CSS blur stays
 const bakers = canvasBlurWorks() ? new Map([glowFront, glowBack].map((g) => [g, glowBaker(g)])) : null;
+if (bakers) {
+  const syncGlowScale = () => {
+    const scale = effectScale(renderQuality(ag.settings));
+    for (const baker of bakers.values()) baker.setScale(scale);
+  };
+  ag.on("settings", syncGlowScale);
+  window.addEventListener("resize", syncGlowScale);
+  syncGlowScale();
+}
 let swapTimer = 0;
 const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
 const store = {
