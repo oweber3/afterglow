@@ -3,6 +3,8 @@ import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the 
 import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { spring } from "./spring.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
+import { effectScale, renderQuality } from "../../shared/quality.js";
+import { createRibbonGlow } from "./glows.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -38,6 +40,12 @@ const rootEl = document.getElementById("root");
 const linesEl = document.getElementById("lines");
 const canvas = document.getElementById("trail");
 const ctx = canvas.getContext("2d");
+const drawGlow = createRibbonGlow();
+let glowScale = 1;
+const syncGlowScale = () => { glowScale = effectScale(renderQuality(ag.settings)); };
+ag.on("settings", syncGlowScale);
+window.addEventListener("resize", syncGlowScale);
+syncGlowScale();
 const songCard = mountSongCard(rootEl);
 
 const FONT = '"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif';
@@ -225,7 +233,7 @@ function buildLayout(key, rowsSpec, sign, isStatic) {
     const rowEl = document.createElement("div");
     rowEl.className = "row";
     rowEl.style.fontSize = spec.fs.toFixed(2) + "px";
-    const row = { curve, fs: spec.fs, sA: cursor, sB: cursor + total, sp, words: [], idx: L.rows.length };
+    const row = { curve, fs: spec.fs, sA: cursor, sB: cursor + total, sp, words: [], idx: L.rows.length, trailPaths: [[], []] };
     spec.words.forEach((text, wi) => {
       const wEl = document.createElement("div");
       wEl.className = "word";
@@ -362,13 +370,16 @@ function updateWords(L, pos, red) {
 
 // ---------- trail (canvas) ----------
 let pal = [[255, 255, 255], [255, 255, 255], [255, 255, 255]];
-let accent = [255, 255, 255];
+let accent = "255,255,255";
 function hexRgb(h) {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(h || "");
   return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [255, 255, 255];
 }
-let colorKey = null;
+let colorKey = null, colorTrack, colorSettings;
 function setColors(track) {
+  if (track === colorTrack && ag.settings === colorSettings) return;
+  colorTrack = track;
+  colorSettings = ag.settings;
   const acc = accentFor(track, ag.settings);
   const key = JSON.stringify([acc.palette, acc.color]);
   if (key === colorKey) return;
@@ -376,7 +387,7 @@ function setColors(track) {
   const p = (acc.palette && acc.palette.length ? acc.palette : [acc.color]).map(hexRgb);
   const c0 = hexRgb(acc.color);
   pal = [p[1] || c0, p[0] || c0, p[2] || p[1] || c0]; // main color in the middle
-  accent = c0;
+  accent = c0.join(",");
   document.documentElement.style.setProperty("--accent", acc.color || "#ffffff");
 }
 function palAt(u) {
@@ -388,33 +399,35 @@ function palAt(u) {
 const Q = { x: 0, y: 0, a: 0 };
 // Stroke curve c (shifted `drop` px along its normal) from arc s0 to s1 in chunks,
 // alpha ramping a0 -> a1, colour from the palette by position on the whole curve.
-function strokeRange(c, drop, s0, s1, width, a0, a1, mul) {
+function strokeRange(c, drop, s0, s1, width, a0, a1, mul, paths) {
   if (!(s1 > s0) || mul <= 0) return;
   ctx.lineWidth = width;
   const step = CHUNK * c.ds;
   const span = s1 - s0;
-  for (let sa = s0; sa < s1; sa += step) {
+  let i = 0;
+  for (let sa = s0; sa < s1; sa += step, i++) {
     const sb = Math.min(s1, sa + step);
-    ctx.beginPath();
-    for (let j = 0; j <= 3; j++) {
-      pointAt(c, sa + ((sb - sa) * j) / 3, Q);
-      const x = Q.x - Math.sin(Q.a) * drop, y = Q.y + Math.cos(Q.a) * drop;
-      if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    let path = paths?.[i];
+    if (!path) {
+      if (paths) { path = new Path2D(); paths[i] = path; }
+      else ctx.beginPath();
+      const dest = path || ctx;
+      for (let j = 0; j <= 3; j++) {
+        pointAt(c, sa + ((sb - sa) * j) / 3, Q);
+        const x = Q.x - Math.sin(Q.a) * drop, y = Q.y + Math.cos(Q.a) * drop;
+        if (j) dest.lineTo(x, y); else dest.moveTo(x, y);
+      }
     }
     const f = (sa + sb) / 2;
     const al = lerp(a0, a1, (f - s0) / span) * mul;
     const col = palAt(f / c.L);
     ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${al.toFixed(3)})`;
-    ctx.stroke();
+    if (path) ctx.stroke(path); else ctx.stroke();
   }
 }
 
 function glow(x, y, r, a) {
-  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-  g.addColorStop(0, `rgba(${accent[0]},${accent[1]},${accent[2]},${a})`);
-  g.addColorStop(1, `rgba(${accent[0]},${accent[1]},${accent[2]},0)`);
-  ctx.fillStyle = g;
-  ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+  drawGlow(ctx, accent, x, y, r, a, glowScale);
 }
 
 // litTo(row index) -> arc position the bright part reaches (<= row.sA means none)
@@ -423,8 +436,9 @@ function drawLineTrail(L, litTo, mul, u, headRow, headS) {
   if (u > 0) {
     for (const row of L.rows) {
       const c = row.curve, drop = TRAIL_DROP * row.fs, pad = 0.35 * row.fs;
-      strokeRange(c, drop, 0, c.L, 2.4 * u, 0.1, 0.1, mul);
-      strokeRange(c, drop, row.sA - pad, row.sB + pad, 2.6 * u, 0.2, 0.2, mul);
+      // The unlit paths are fixed for this layout, even as colour and opacity change.
+      strokeRange(c, drop, 0, c.L, 2.4 * u, 0.1, 0.1, mul, row.trailPaths[0]);
+      strokeRange(c, drop, row.sA - pad, row.sB + pad, 2.6 * u, 0.2, 0.2, mul, row.trailPaths[1]);
       const end = litTo(row);
       if (end > row.sA - pad) {
         strokeRange(c, drop, row.sA - pad, end, 11 * u, 0.05, 0.22, mul);
