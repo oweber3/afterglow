@@ -148,6 +148,7 @@ export const OFFSET_LIMIT_MS = 10000;
 
 export const DEFAULTS = Object.freeze({
   lyrics_offset_ms: 0,
+  lyrics_kpoe: false,
   reduced_motion: false,
   glow_enabled: true,
   glow_style: "orbit",
@@ -280,6 +281,11 @@ export const OPTION_ROWS = Object.freeze({
   ...Object.fromEntries(["bubbles", ...BACKGROUND_VIEWS].map((v) => [`${v}_background`, { type: "choice", label: "Background", options: backgroundOptionsFor(v) }])),
   motion_artwork: { type: "switch", label: "Motion artwork (unofficial)" },
   motion_backgrounds: { type: "switch", label: "Play live album art in backgrounds" },
+  lyrics_kpoe: {
+    type: "switch",
+    label: "Apple Music word timing (unofficial)",
+    help: "Smoother word-by-word lyrics for more songs, from a community server. Falls back if it's down.",
+  },
   bubbles_header: { type: "choice", label: "Header", options: HEADER_OPTIONS },
   bubbles_clock_font: { type: "choice", font: true, label: "Clock font", options: FONT_OPTIONS },
   bubbles_song_font: { type: "choice", font: true, label: "Song font", options: FONT_OPTIONS },
@@ -419,6 +425,7 @@ const RULES = {
   glow_beat_sensitivity: unit,
   motion_artwork: bool,
   motion_backgrounds: bool,
+  lyrics_kpoe: bool,
   bubbles_header: (v) => (BUBBLES_HEADERS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_background: (v) => (BUBBLES_BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_place_card: bool,
