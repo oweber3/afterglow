@@ -221,3 +221,24 @@ def test_kpoe_replaces_cached_word_timing(tmp_path):
             assert result.source == SOURCE_KPOE and result.word_synced
 
     asyncio.run(run())
+
+
+def test_sequel_title_is_not_a_match():
+    response = payload(title="Tin Gardens II")
+    assert fetch(lambda _: httpx.Response(200, json=response)) is None
+
+
+def test_malformed_lyrics_on_first_mirror_tries_the_next_mirror():
+    def respond(request):
+        if request.url.host == "lyricsplus.binimum.org":
+            return httpx.Response(200, json={**payload(), "lyrics": {}})
+        return httpx.Response(200, json=payload())
+
+    assert fetch(respond).lines[0]["text"] == "Tin gardens hum"
+
+
+def test_oversized_syllable_timestamp_does_not_break_the_other_lines():
+    response = payload()
+    response["lyrics"][0]["syllabus"].append(syllable("broken", 10**400, 200))
+    result = fetch(lambda _: httpx.Response(200, json=response))
+    assert [line["text"] for line in result.lines if line["text"]] == ["Tin gardens hum", "Brass wakes"]

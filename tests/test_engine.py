@@ -661,6 +661,90 @@ def tracks(sent):
     return [m["track"] for m in sent if m["type"] == "track" and m["track"]]
 
 
+def test_unknown_duration_waits_for_the_matching_recording(tmp_path, monkeypatch):
+    async def go():
+        clock = Clock(monkeypatch)
+        wrong_cut = SimpleNamespace(
+            status="synced", lines=[{**LINES[0], "text": "Made-up longer cut"}], plain=None)
+
+        class RecordingFetcher(FakeFetcher):
+            async def __call__(self, title, artist, album, duration_ms, **kwargs):
+                self.auto = SYNCED if duration_ms == 199_000 else wrong_cut
+                return await super().__call__(title, artist, album, duration_ms, **kwargs)
+
+        fetcher = RecordingFetcher()
+        engine, sent = make(tmp_path, fetcher)
+        engine.reader.snap = media("Paper Lanterns", None, 0, clock.t)
+        await engine.poll_media()
+        await settle()
+        assert [m["type"] for m in sent] == ["track", "lyrics", "playback"]
+        assert lyrics_msgs(sent)[-1]["status"] == "loading"
+        assert not fetcher.calls
+
+        clock.t += 750
+        engine.reader.snap = media("Paper Lanterns", 199_000, 0, clock.t - 750)
+        await engine.poll_media()
+        await settle()
+        assert [(call.duration_ms, call.refresh) for call in fetcher.calls] == [(199_000, False)]
+        assert tracks(sent)[-1]["duration_ms"] == 199_000
+        assert lyrics_msgs(sent)[-1]["lines"][0]["text"] == LINES[0]["text"]
+
+    run(go())
+
+
+def test_unknown_duration_falls_back_once_after_the_wait(tmp_path, monkeypatch):
+    async def go():
+        clock = Clock(monkeypatch)
+        fetcher = FakeFetcher(auto=NOT_FOUND)
+        engine, sent = make(tmp_path, fetcher)
+        engine.reader.snap = media("Paper Lanterns", None, 0, clock.t)
+        await engine.poll_media()
+        await settle()
+        clock.t += 1250
+        await engine.poll_media()
+        await settle()
+        assert not fetcher.calls
+        assert engine.clock.position(clock.t) >= 1000
+
+        clock.t += 250
+        await engine.poll_media()
+        await settle()
+        assert [(call.duration_ms, call.refresh) for call in fetcher.calls] == [(None, False)]
+        assert lyrics_msgs(sent)[-1]["status"] == "not_found"
+        clock.t += 2000
+        await engine.poll_media()
+        await settle()
+        assert len(fetcher.calls) == 1
+
+    run(go())
+
+
+def test_switching_tracks_restarts_the_unknown_duration_wait(tmp_path, monkeypatch):
+    async def go():
+        clock = Clock(monkeypatch)
+        fetcher = FakeFetcher(auto=NOT_FOUND)
+        engine, sent = make(tmp_path, fetcher)
+        engine.reader.snap = media("Paper Lanterns", None, 0, clock.t)
+        await engine.poll_media()
+        await settle()
+
+        clock.t += 1000
+        engine.reader.snap = media("Neon Weather", None, 0, clock.t)
+        await engine.poll_media()
+        await settle()
+        clock.t += 750
+        await engine.poll_media()
+        await settle()
+        assert not fetcher.calls
+        assert lyrics_msgs(sent)[-1]["track_id"] == tracks(sent)[-1]["id"]
+        clock.t += 750
+        await engine.poll_media()
+        await settle()
+        assert [(call.title, call.duration_ms) for call in fetcher.calls] == [("Neon Weather", None)]
+
+    run(go())
+
+
 async def start_second_track(tmp_path, monkeypatch, duration):
     """Track A (215 s) plays; then B's title arrives with `duration`."""
     clock = Clock(monkeypatch)

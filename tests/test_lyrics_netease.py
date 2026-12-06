@@ -311,3 +311,70 @@ def test_netease_replaces_cached_lrclib_once(tmp_path):
 
     asyncio.run(run())
     assert calls == [SOURCE_LRCLIB, "/api/cloudsearch/pc", "/api/song/lyric"]
+
+
+def test_word_timing_for_a_sequel_does_not_replace_the_exact_title():
+    def respond(request):
+        if request.url.path == "/api/cloudsearch/pc":
+            return httpx.Response(200, json=search_payload(song(701), song(702, name="Paper Lanterns II")))
+        if request.url.params["id"] == "701":
+            return httpx.Response(200, json=lyric_payload(lrc="[00:02.00]Cedar boats glide"))
+        return httpx.Response(200, json=lyric_payload(
+            yrc="[2000,1400](2000,500,0)Silver (2600,800,0)beacons"))
+
+    result = fetch(respond)
+    assert not result.word_synced
+    assert result.lines[0]["text"] == "Cedar boats glide"
+
+
+def test_candidate_request_failure_still_checks_next_match():
+    def respond(request):
+        if request.url.path == "/api/cloudsearch/pc":
+            return httpx.Response(200, json=search_payload(song(711), song(712, album="Single Edition")))
+        if request.url.params["id"] == "711":
+            return httpx.Response(502, text="Bad Gateway")
+        return httpx.Response(200, json=lyric_payload(
+            yrc="[2000,1400](2000,500,0)Cedar (2600,800,0)boats"))
+
+    result = fetch(respond)
+    assert result.word_synced
+    assert result.lines[0]["text"] == "Cedar boats"
+
+
+def test_shared_deadline_returns_already_downloaded_line_timing(monkeypatch):
+    from afterglow import lyrics_netease
+
+    monkeypatch.setattr(lyrics_netease, "TIMEOUT_S", 0.05)
+
+    async def respond(request):
+        if request.url.path == "/api/cloudsearch/pc":
+            return httpx.Response(200, json=search_payload(song(721), song(722, album="Single Edition")))
+        if request.url.params["id"] == "721":
+            return httpx.Response(200, json=lyric_payload(lrc="[00:02.00]Clouds settle"))
+        await asyncio.Event().wait()
+
+    result = fetch(respond)
+    assert result.lines[0]["text"] == "Clouds settle"
+    assert not result.complete
+
+
+def test_malformed_search_shape_is_a_failed_lookup():
+    def respond(request):
+        return httpx.Response(200, json={"code": 200, "result": {"songs": {}}})
+
+    with pytest.raises(lyrics.LookupFailed):
+        fetch(respond)
+
+
+def test_oversized_yrc_timestamp_still_uses_the_records_lrc():
+    def respond(request):
+        if request.url.path == "/api/cloudsearch/pc":
+            return httpx.Response(200, json=search_payload(song(731)))
+        return httpx.Response(200, json=lyric_payload(
+            yrc=f"[{'9' * 5000},1200]Broken timing",
+            lrc="[00:02.00]Warm shadows",
+        ))
+
+    result = fetch(respond)
+    assert result.lines[0]["text"] == "Warm shadows"
+    assert not result.word_synced and not result.complete

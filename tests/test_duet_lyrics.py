@@ -69,10 +69,10 @@ def test_backing_vocals_keep_their_timing_without_changing_the_main_line(first, 
     assert is_censored_text(expected_bg["text"])
     assert not is_censored_text(_result_text(result))
     _cache_write(tmp_path, "duet-key", result, 100)
-    cached, current = _cache_read(tmp_path, "duet-key", 101)
-    assert current
-    assert cached.to_message("duet-track") == result.to_message("duet-track")
-    assert cached.to_message("duet-track")["lines"][1]["bg"] == expected_bg
+    cached = _cache_read(tmp_path, "duet-key", 101)
+    assert cached is not None and cached.current
+    assert cached.result.to_message("duet-track") == result.to_message("duet-track")
+    assert cached.result.to_message("duet-track")["lines"][1]["bg"] == expected_bg
 
 
 def test_protocol_serializes_optional_singers_and_backing_vocals():

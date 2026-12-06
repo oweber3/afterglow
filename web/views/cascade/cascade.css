@@ -81,7 +81,6 @@ html, body {
   line-height: 1.08;
   letter-spacing: -0.02em;
   opacity: 1;
-  will-change: transform, opacity, filter;
 }
 
 .grp {
@@ -95,7 +94,6 @@ html, body {
   display: inline-block;
   transform-origin: 50% 85%;
   opacity: 0;
-  will-change: transform, opacity, filter;
 }
 
 .tok-base {

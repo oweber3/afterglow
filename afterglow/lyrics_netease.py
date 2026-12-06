@@ -15,6 +15,7 @@ from .lyrics import (
     LyricsResult,
     TrackQuery,
     _ms,
+    _same_title,
     _squash,
     assemble_word_lines,
     parse_lrc,
@@ -158,10 +159,12 @@ def _parse_lrc(lrc_text: str, duration_ms: int | None, score: float) -> LyricsRe
 def _candidates(data: dict[str, Any], query: TrackQuery) -> list[tuple[int, float, int | None]]:
     result = data.get("result")
     if not isinstance(result, dict):
-        return []
+        raise ValueError("unexpected NetEase search result")
     songs = result.get("songs")
-    if not isinstance(songs, list):
+    if songs is None and result.get("songCount") == 0:
         return []
+    if not isinstance(songs, list):
+        raise ValueError("unexpected NetEase search songs")
 
     scored: list[tuple[float, int, int | None]] = []
     for song in songs:
@@ -173,6 +176,8 @@ def _candidates(data: dict[str, Any], query: TrackQuery) -> list[tuple[int, floa
         if _is_rejected_candidate(song, query.title):
             continue
         name = _string(song.get("name"))
+        if not _same_title(query.title, name):
+            continue
         artists = _field(song, "ar", "artists")
         artist_str = ", ".join(
             _string(a.get("name")) for a in artists if isinstance(a, dict) and _string(a.get("name"))
@@ -195,6 +200,8 @@ class NeteaseProvider:
             return None
         headers = {"Referer": REFERER}
         search_params = {"s": f"{query.title} {query.artist}".strip(), "type": 1, "limit": 10}
+        best_fallback: LyricsResult | None = None
+        error: Exception | None = None
         try:
             async with asyncio.timeout(TIMEOUT_S):
                 search_resp = await client.get(SEARCH_URL, params=search_params, headers=headers,
@@ -207,24 +214,31 @@ class NeteaseProvider:
                 if not candidates:
                     return None
 
-                best_fallback: LyricsResult | None = None
                 for song_id, score, cand_dur in candidates:
-                    lyric_resp = await client.get(
-                        LYRIC_URL,
-                        params={"id": song_id, "lv": 1, "yv": 1, "tv": -1},
-                        headers=headers,
-                        timeout=TIMEOUT_S,
-                    )
-                    lyric_resp.raise_for_status()
-                    lyric_data = lyric_resp.json()
-                    if not isinstance(lyric_data, dict) or lyric_data.get("code") not in (None, 200):
-                        raise ValueError("unexpected NetEase lyric response")
+                    try:
+                        lyric_resp = await client.get(
+                            LYRIC_URL,
+                            params={"id": song_id, "lv": 1, "yv": 1, "tv": -1},
+                            headers=headers,
+                            timeout=TIMEOUT_S,
+                        )
+                        lyric_resp.raise_for_status()
+                        lyric_data = lyric_resp.json()
+                        if not isinstance(lyric_data, dict) or lyric_data.get("code") not in (None, 200):
+                            raise ValueError("unexpected NetEase lyric response")
+                    except (httpx.HTTPError, ValueError, RecursionError) as exc:
+                        error = exc
+                        continue
 
                     duration_ms = query.duration_ms or cand_dur
                     yrc = lyric_data.get("yrc")
                     yrc_text = yrc.get("lyric") if isinstance(yrc, dict) else None
                     if isinstance(yrc_text, str) and yrc_text.strip():
-                        parsed = _parse_yrc(yrc_text, duration_ms, score)
+                        try:
+                            parsed = _parse_yrc(yrc_text, duration_ms, score)
+                        except ValueError as exc:
+                            error = exc
+                            parsed = None
                         if parsed is not None:
                             if parsed.word_synced:
                                 return parsed
@@ -237,8 +251,15 @@ class NeteaseProvider:
                         parsed_lrc = _parse_lrc(lrc_text, duration_ms, score)
                         if parsed_lrc is not None and result_rank(parsed_lrc) > result_rank(best_fallback):
                             best_fallback = parsed_lrc
-                return best_fallback
         except TimeoutError as exc:
-            raise LookupFailed("NetEase lookup timed out") from exc
-        except (httpx.HTTPError, ValueError) as exc:
+            if best_fallback is None:
+                raise LookupFailed("NetEase lookup timed out") from exc
+            error = exc
+        except (httpx.HTTPError, ValueError, RecursionError) as exc:
             raise LookupFailed("NetEase lookup failed") from exc
+
+        if error is not None:
+            if best_fallback is None:
+                raise LookupFailed("NetEase lyric downloads failed") from error
+            best_fallback.complete = False
+        return best_fallback

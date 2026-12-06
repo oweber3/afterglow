@@ -14,6 +14,7 @@ from .lyrics import (
     LyricsResult,
     TrackQuery,
     _ms,
+    _same_title,
     _squash,
     _whole_words,
     assemble_word_lines,
@@ -69,14 +70,20 @@ def _background(tokens: list[dict[str, Any]]) -> dict[str, Any] | None:
 def _parse(data: dict[str, Any], query: TrackQuery) -> LyricsResult | None:
     kind = data.get("type")
     entries = data.get("lyrics")
-    if kind not in ("Word", "Line") or not isinstance(entries, list) or not entries:
+    if kind == "None":
+        return None
+    if not isinstance(entries, list):
+        raise ValueError("unexpected LyricsPlus lyrics")
+    if not entries:
         return None
     metadata = data.get("metadata")
     if not isinstance(metadata, dict):
-        return None
+        raise ValueError("unexpected LyricsPlus metadata")
     duration_ms = _time_ms(_string(metadata.get("totalDuration")))
     candidate = TrackQuery(_string(metadata.get("title")), _string(metadata.get("artist")),
                            _string(metadata.get("album")), duration_ms)
+    if not _same_title(query.title, candidate.title):
+        return None
     score = score_candidate(query, candidate)
     if score < MATCH_THRESHOLD:
         return None
@@ -153,10 +160,9 @@ class KpoeProvider:
                         response.raise_for_status()
                         if not isinstance(data, dict) or data.get("type") not in ("Word", "Line", "None"):
                             raise ValueError("unexpected LyricsPlus response")
-                    except (httpx.HTTPError, ValueError) as exc:
+                        return _parse(data, query)
+                    except (httpx.HTTPError, ValueError, OverflowError, RecursionError) as exc:
                         error = exc
-                        continue
-                    return _parse(data, query)
         except TimeoutError as exc:
             raise LookupFailed("KPoe mirror lookup timed out") from exc
         raise LookupFailed("KPoe mirrors returned no usable response") from error
