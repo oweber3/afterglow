@@ -325,8 +325,11 @@ def score_candidate(wanted: TrackQuery, candidate: TrackQuery) -> float:
     return 0.45 * title_sim + 0.35 * artist_sim + 0.1 * album_score + 0.1 * duration_score
 
 
-def cache_key(title: str, artist: str) -> str:
-    return _normalize(artist) + "\n" + _normalize(clean_title(title))
+def cache_key(title: str, artist: str, album: str = "") -> str:
+    key = _normalize(artist) + "\n" + _normalize(clean_title(title))
+    # Keep the album-less key for older caches and the public per-song offset.
+    edition = _squash(unicodedata.normalize("NFKC", album).casefold())
+    return key + "\n" + edition if edition else key
 
 
 def _squash(text: str) -> str:
@@ -1329,7 +1332,8 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
 
     A cache entry written by an older cache version (before word sync, or
     before the AMLL provider) is looked up again once; if that lookup fails
-    the old entry is still used.
+    the old entry is still used. When an album is known, only entries for
+    that album are used. An old album-less cache cannot identify the edition.
     """
     title = (title or "").strip()
     artist = (artist or "").strip()
@@ -1339,7 +1343,7 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
         return LyricsResult(STATUS_NOT_FOUND)
 
     directory = Path(cache_dir) if cache_dir is not None else default_cache_dir()
-    key = cache_key(title, artist)
+    key = cache_key(title, artist, album)
     now = time.time()
     chain = default_providers(lyrics_kpoe=lyrics_kpoe, lyrics_netease=lyrics_netease) if providers is None else tuple(providers)
     check_kpoe = lyrics_kpoe and any(provider.name == SOURCE_KPOE for provider in chain)

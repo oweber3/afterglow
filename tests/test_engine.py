@@ -224,7 +224,7 @@ def test_nothing_playing_sends_not_found_without_lookup(tmp_path, monkeypatch):
     run(go())
 
 
-def test_duration_correction_refetches_only_when_not_synced(tmp_path):
+def test_duration_correction_refetches_plain_lyrics(tmp_path):
     async def go():
         # First result plain: a corrected duration triggers one fresh lookup.
         fetcher = FakeFetcher()
@@ -244,18 +244,46 @@ def test_duration_correction_refetches_only_when_not_synced(tmp_path):
         await settle()
         assert lyrics_msgs(sent)[-1]["status"] == "synced"
 
-        # First result synced: no new lookup.
+    run(go())
+
+
+def test_small_duration_correction_keeps_synced_lyrics(tmp_path):
+    async def go():
+        fetcher = FakeFetcher(auto=SYNCED)
+        engine, _ = make(tmp_path, fetcher)
+        engine.reader.snap = snap(duration_ms=215_000)
+        await engine.poll_media()
+        await settle()
+        engine.reader.snap = snap(duration_ms=215_400)
+        await engine.poll_media()
+        await settle()
+        assert len(fetcher.calls) == 1
+
+    run(go())
+
+
+def test_failed_synced_rematch_is_not_repeated_on_duration_jitter(tmp_path):
+    async def go():
         fetcher = FakeFetcher()
-        engine, sent = make(tmp_path, fetcher)
-        engine.reader.snap = snap(duration_ms=1000)
+        engine, _ = make(tmp_path, fetcher)
+        engine.reader.snap = snap(duration_ms=199_000)
         await engine.poll_media()
         await settle()
         fetcher.finish(0, SYNCED)
         await settle()
-        engine.reader.snap = snap(duration_ms=215_000)
+
+        engine.reader.snap = snap(duration_ms=205_000)
         await engine.poll_media()
         await settle()
-        assert len(fetcher.calls) == 1
+        assert len(fetcher.calls) == 2
+        fetcher.finish(1, NOT_FOUND)
+        await settle()
+
+        engine.reader.snap = snap(duration_ms=205_100)
+        await engine.poll_media()
+        await settle()
+        assert len(fetcher.calls) == 2
+        assert engine.snapshot()[1]["status"] == "synced"
 
     run(go())
 
@@ -687,6 +715,38 @@ def test_unknown_duration_waits_for_the_matching_recording(tmp_path, monkeypatch
         await settle()
         assert [(call.duration_ms, call.refresh) for call in fetcher.calls] == [(199_000, False)]
         assert tracks(sent)[-1]["duration_ms"] == 199_000
+        assert lyrics_msgs(sent)[-1]["lines"][0]["text"] == LINES[0]["text"]
+
+    run(go())
+
+
+@pytest.mark.parametrize("in_flight", [False, True])
+def test_late_duration_replaces_a_synced_pick_matched_without_length(tmp_path, monkeypatch, in_flight):
+    async def go():
+        clock = Clock(monkeypatch)
+        fetcher = FakeFetcher()
+        engine, sent = make(tmp_path, fetcher)
+        engine.reader.snap = media("Paper Lanterns", None, 0, clock.t)
+        await engine.poll_media()
+        clock.t += 2000
+        await engine.poll_media()
+        await settle()
+        assert [call.duration_ms for call in fetcher.calls] == [None]
+
+        wrong = SimpleNamespace(status="synced", lines=[{**LINES[0], "text": "Wrong recording"}], plain=None)
+        if not in_flight:
+            fetcher.finish(0, wrong)
+            await settle()
+        clock.t += 1000
+        engine.reader.snap = media("Paper Lanterns", 199_000, 0, clock.t)
+        await engine.poll_media()
+        if in_flight:
+            fetcher.finish(0, wrong)
+        await settle()
+
+        assert [(call.duration_ms, call.refresh) for call in fetcher.calls] == [(None, False), (199_000, True)]
+        fetcher.finish(1, SYNCED)
+        await settle()
         assert lyrics_msgs(sent)[-1]["lines"][0]["text"] == LINES[0]["text"]
 
     run(go())

@@ -22,15 +22,14 @@ from .clock import PositionClock, WallClockWatch
 from .color import FALLBACK_COLOR, extract_colors
 from .config import Config
 from .lights.model import Playback
-from .lyrics import fetch_lyrics
+from .lyrics import DURATION_TOLERANCE_MS, fetch_lyrics
 from . import platform as plat
 from .platform.base import MediaSnapshot, no_controls
 from .trackinfo import split_artist_album, track_id
 
 log = logging.getLogger(__name__)
 
-# How good a lyrics result is. A re-fetch (after a duration correction) only
-# replaces what clients already have if it is better.
+# A duration recheck can replace an equal-ranked match from another recording.
 LYRICS_RANK = {"loading": -1, "not_found": 0, "instrumental": 1, "plain": 1, "synced": 2}
 
 POLL_INTERVAL_S = 0.25
@@ -119,6 +118,10 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _lyrics_length_changed(previous: int | None, current: int | None) -> bool:
+    return current is not None and (previous is None or abs(current - previous) > DURATION_TOLERANCE_MS)
+
+
 def default_cache_dir() -> Path:
     return plat.cache_dir()
 
@@ -143,6 +146,8 @@ class Engine:
         self._lyrics_task: asyncio.Task[None] | None = None
         self._lyrics_gen = 0  # bumped whenever a running lookup becomes stale
         self._lyrics_duration_until: int | None = None
+        self._lyrics_matched_duration_ms: int | None = None
+        self._lyrics_requested_duration_ms: int | None = None
         self._config_listeners: list[Callable[[], None]] = []
         # Motion artwork (unofficial, on by default; a saved false stays off): nothing from
         # afterglow.motion_art is loaded or called while the setting is off.
@@ -659,6 +664,7 @@ class Engine:
             self._lyrics_duration_until = now + LYRICS_DURATION_WAIT_MS
         self._cancel_motion()
         self.lyrics = P.Lyrics(track_id=tid, status="loading")
+        self._lyrics_matched_duration_ms = None
         # The cover, in the background. A fast read lands in the track message
         # below; a slow one is announced on its own when it arrives.
         self._track_announced = False
@@ -683,6 +689,7 @@ class Engine:
         self._cancel_lyrics()
         gen = self._lyrics_gen
         t = self.track
+        self._lyrics_requested_duration_ms = t.duration_ms
         self._lyrics_task = asyncio.create_task(
             self._lyrics_job(gen, t.id, t.title, t.artist, t.album, t.duration_ms, refresh,
                              self.config.lyrics_kpoe, self.config.lyrics_netease),
@@ -696,12 +703,18 @@ class Engine:
         if task is not None and not task.done() and task is not asyncio.current_task():
             task.cancel()
 
+    def _should_retry_lyrics(self, duration_ms: int | None) -> bool:
+        # If a rematch failed, keep the displayed lyrics and wait for a
+        # materially different duration before asking the providers again.
+        return (self.lyrics.status != "synced"
+                or (_lyrics_length_changed(self._lyrics_matched_duration_ms, duration_ms)
+                    and _lyrics_length_changed(self._lyrics_requested_duration_ms, duration_ms)))
+
     def _lyrics_duration_changed(self) -> None:
-        """The player corrected the duration. A lookup made with the old one
-        may have missed: try again, unless we already have synced lyrics."""
-        if self._lyrics_task is not None:
-            return  # still running; it re-checks the duration when it finishes
-        if self.lyrics.status != "synced":
+        """Try again if the previous lookup missed or may have matched another recording."""
+        if self._lyrics_task is not None or self.track is None:
+            return
+        if self._should_retry_lyrics(self.track.duration_ms):
             log.info("duration changed; looking up lyrics again")
             self._start_lyrics(refresh=True)
 
@@ -723,19 +736,25 @@ class Engine:
             log.debug("dropping stale lyrics for %s", tid)
             return
         self._lyrics_task = None
-        if refresh and LYRICS_RANK[lyrics.status] <= LYRICS_RANK[self.lyrics.status]:
+        rank = LYRICS_RANK[lyrics.status]
+        old_rank = LYRICS_RANK[self.lyrics.status]
+        rematched = _lyrics_length_changed(self._lyrics_matched_duration_ms, duration_ms)
+        if refresh and (rank < old_rank or (rank == old_rank and not rematched)):
             log.info("lyrics re-check: still %s", self.lyrics.status)
         else:
-            log.info("lyrics: %s%s%s%s", lyrics.status,
-                     f" ({len(lyrics.lines)} lines)" if lyrics.lines else "",
-                     ", word-synced" if lyrics.word_synced else "",
-                     f", from {lyrics.source}" if lyrics.source else "")
+            changed = lyrics != self.lyrics
             self.lyrics = lyrics
-            await self._broadcast(P.lyrics_msg(lyrics), None)
-        # The duration was corrected while we were looking: try again with it.
-        if (gen == self._lyrics_gen and self.lyrics.status != "synced" and self.track is not None
-                and self.track.id == tid and self.track.duration_ms != duration_ms
-                and self._lyrics_task is None):
+            self._lyrics_matched_duration_ms = duration_ms
+            if changed:
+                log.info("lyrics: %s%s%s%s", lyrics.status,
+                         f" ({len(lyrics.lines)} lines)" if lyrics.lines else "",
+                         ", word-synced" if lyrics.word_synced else "",
+                         f", from {lyrics.source}" if lyrics.source else "")
+                await self._broadcast(P.lyrics_msg(lyrics), None)
+        # The duration may have arrived during the lookup or its broadcast.
+        if (gen == self._lyrics_gen and self.track is not None and self.track.id == tid
+                and self.track.duration_ms != duration_ms and self._lyrics_task is None
+                and self._should_retry_lyrics(self.track.duration_ms)):
             log.info("duration changed during lookup; looking up lyrics again")
             self._start_lyrics(refresh=True)
 

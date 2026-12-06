@@ -388,6 +388,24 @@ def test_cache_stores_plain_and_instrumental(tmp_path):
     assert offline.requests == []
 
 
+def test_each_album_keeps_its_own_cache_entry(tmp_path):
+    first = FakeLrclib(get=record(albumName="Imaginary", syncedLyrics="[00:01.00]First made-up recording"))
+    other = FakeLrclib(get=record(albumName="Paper Annex", syncedLyrics="[00:02.00]Other made-up recording"))
+    assert run_fetch(first, tmp_path, album="Imaginary").lines[0]["text"] == "First made-up recording"
+    assert run_fetch(other, tmp_path, album="Paper Annex").lines[0]["text"] == "Other made-up recording"
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(offline, tmp_path, album="Imaginary").lines[0]["text"] == "First made-up recording"
+    assert run_fetch(offline, tmp_path, album="Paper Annex").lines[0]["text"] == "Other made-up recording"
+    assert offline.requests == []
+
+
+def test_a_cached_miss_does_not_hide_a_find_on_another_album(tmp_path):
+    missing = FakeLrclib(get=None, search=[])
+    assert run_fetch(missing, tmp_path, album="Imaginary").status == STATUS_NOT_FOUND
+    found = FakeLrclib(get=record(albumName="Paper Annex"))
+    assert run_fetch(found, tmp_path, album="Paper Annex").status == STATUS_SYNCED
+
+
 def test_not_found_cached_for_24h_only(tmp_path):
     fake = FakeLrclib(get=None, search=[])
     assert run_fetch(fake, tmp_path).status == STATUS_NOT_FOUND
@@ -685,10 +703,10 @@ def write_v1_entry(tmp_path, **body):
 def test_old_cache_entry_is_looked_up_again_once(tmp_path):
     write_v1_entry(tmp_path)
     fake = FakeLrclib(get=word_record())
-    res = run_fetch(fake, tmp_path)
+    res = run_fetch(fake, tmp_path, album="")
     assert res.word_synced and fake.requests
     again = FakeLrclib(fail=httpx.ConnectError("offline"))
-    res2 = run_fetch(again, tmp_path)
+    res2 = run_fetch(again, tmp_path, album="")
     assert again.requests == [] and res2.word_synced and res2.to_dict() == res.to_dict()
     (path,) = tmp_path.glob("*.json")
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -697,32 +715,39 @@ def test_old_cache_entry_is_looked_up_again_once(tmp_path):
 
 def test_old_cache_entry_still_used_when_the_new_lookup_fails(tmp_path):
     write_v1_entry(tmp_path)
-    res = run_fetch(FakeLrclib(fail=httpx.ConnectError("offline")), tmp_path)
+    res = run_fetch(FakeLrclib(fail=httpx.ConnectError("offline")), tmp_path, album="")
     assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "old made-up line"
     # and it is tried again next time
     fake = FakeLrclib(get=word_record())
-    assert run_fetch(fake, tmp_path).word_synced
+    assert run_fetch(fake, tmp_path, album="").word_synced
 
 
 def test_old_cache_entry_kept_when_lrclib_has_nothing_now(tmp_path):
     write_v1_entry(tmp_path)
     nothing = FakeLrclib(get=None, search=[])
-    assert run_fetch(nothing, tmp_path).lines[0]["text"] == "old made-up line"
+    assert run_fetch(nothing, tmp_path, album="").lines[0]["text"] == "old made-up line"
     offline = FakeLrclib(fail=httpx.ConnectError("offline"))
-    assert run_fetch(offline, tmp_path).lines[0]["text"] == "old made-up line"
+    assert run_fetch(offline, tmp_path, album="").lines[0]["text"] == "old made-up line"
     assert offline.requests == []  # now current: not looked up again
 
 
 def test_old_not_found_entry_is_looked_up_again(tmp_path):
     write_v1_entry(tmp_path, status="not_found", lines=[])
     fake = FakeLrclib(get=record())
-    assert run_fetch(fake, tmp_path).status == STATUS_SYNCED
+    assert run_fetch(fake, tmp_path, album="").status == STATUS_SYNCED
 
 
 def test_cache_from_the_future_is_ignored(tmp_path):
     write_v1_entry(tmp_path, v=lyrics.CACHE_VERSION + 1)
     fake = FakeLrclib(get=record())
-    assert run_fetch(fake, tmp_path).lines[0]["text"] == "First made-up line"
+    assert run_fetch(fake, tmp_path, album="").lines[0]["text"] == "First made-up line"
+
+
+def test_legacy_cache_cannot_supply_lyrics_for_a_known_album(tmp_path):
+    write_v1_entry(tmp_path)
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(offline, tmp_path, album="Imaginary").status == STATUS_NOT_FOUND
+    assert run_fetch(offline, tmp_path, album="").lines[0]["text"] == "old made-up line"
 
 
 # ------------------------------------------------------------------ chain
@@ -1299,20 +1324,20 @@ def test_cache_version_bump_relooks_up_v3_incomplete_entry(tmp_path):
                    lines=parse_lrc(_make_lrc(_LATE_STARTS, "Stale line"), 215000))
     # Offline: still falls back to the cached v3 entry without overwriting it.
     offline = FakeLrclib(fail=httpx.ConnectError("offline"))
-    res_off = run_fetch(offline, tmp_path)
+    res_off = run_fetch(offline, tmp_path, album="")
     assert res_off.lines[0]["text"] == "Stale line 1"
 
     # Online: re-looked up once and upgraded to the complete search result at CACHE_VERSION.
     late_get = record(id=1, syncedLyrics=_make_lrc(_LATE_STARTS, "Stale line"))
     complete = record(id=2, syncedLyrics=_make_lrc(_COMPLETE_STARTS, "Fresh full"))
     fake = FakeLrclib(get=late_get, search=[late_get, complete])
-    res = run_fetch(fake, tmp_path)
+    res = run_fetch(fake, tmp_path, album="")
     assert res.lines[0]["text"] == "Fresh full 1" and fake.requests
     (path,) = tmp_path.glob("*.json")
     assert json.loads(path.read_text(encoding="utf-8"))["v"] == lyrics.CACHE_VERSION
 
     # Next lookup offline uses the new cached entry without network requests.
-    res_cached = run_fetch(offline, tmp_path)
+    res_cached = run_fetch(offline, tmp_path, album="")
     assert res_cached.lines[0]["text"] == "Fresh full 1"
 
 
@@ -1321,18 +1346,18 @@ def test_cache_version_bump_rechecks_v4_timing(tmp_path):
     write_v1_entry(tmp_path, v=4, source="lrclib", word_synced=False,
                    lines=parse_lrc(drifting["syncedLyrics"], 215000))
     offline = FakeLrclib(fail=httpx.ConnectError("offline"))
-    assert run_fetch(offline, tmp_path).lines[0]["start_ms"] == 11600
+    assert run_fetch(offline, tmp_path, album="").lines[0]["start_ms"] == 11600
     assert offline.requests
     (path,) = tmp_path.glob("*.json")
     assert json.loads(path.read_text(encoding="utf-8"))["v"] == 4
 
     peers = [_timing_record(2, _COMPLETE_STARTS),
              _timing_record(3, [s + 0.2 for s in _COMPLETE_STARTS])]
-    assert run_fetch(FakeLrclib(get=drifting, search=peers), tmp_path).lines[0]["start_ms"] == 9000
+    assert run_fetch(FakeLrclib(get=drifting, search=peers), tmp_path, album="").lines[0]["start_ms"] == 9000
     assert json.loads(path.read_text(encoding="utf-8"))["v"] == lyrics.CACHE_VERSION
 
     next_lookup = FakeLrclib(fail=httpx.ConnectError("offline"))
-    assert run_fetch(next_lookup, tmp_path).lines[0]["start_ms"] == 9000
+    assert run_fetch(next_lookup, tmp_path, album="").lines[0]["start_ms"] == 9000
     assert next_lookup.requests == []
 
 
@@ -1527,7 +1552,7 @@ def test_censorship_detection_ignores_translation_and_roman():
 
 
 def test_cache_preserves_translations_and_re_fetches_older_version(tmp_path):
-    key = lyrics.cache_key("Paper Lanterns", "Made Up Band")
+    key = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Imaginary")
     path = lyrics._cache_path(tmp_path, key)
     # v7 entry (before translations): treated as stale so it re-fetches once.
     path.write_text(json.dumps({
@@ -1696,7 +1721,7 @@ def test_provider_recheck_keeps_the_cached_match_duration(tmp_path):
 
 
 def test_pre_fix_cache_check_does_not_hide_a_provider_word_upgrade(tmp_path):
-    key = lyrics.cache_key("Paper Lanterns", "Made Up Band")
+    key = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Imaginary")
     file = lyrics._cache_path(tmp_path, key)
     old = synced("lrclib", word=True)
     file.write_text(json.dumps({"v": 10, "key": key, "kpoe_checked": True, **old.to_dict()}),
