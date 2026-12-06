@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   RENDER_QUALITIES, BALANCED_FPS, BALANCED_EFFECT_SCALE, HIGH_DPR, qualitySetting, isMacPlatform,
-  resolveQuality, parseQualityOverride, browserEnv, renderQuality, effectScale,
+  resolveQuality, parseQualityOverride, browserEnv, renderQuality, effectScale, effectPixels,
 } from "../web/shared/quality.js";
 
 test("constants: the values and what balanced means", () => {
@@ -83,4 +83,11 @@ test("effectScale: 0.5 when balanced, 1 otherwise", () => {
   assert.equal(effectScale("full"), 1);
   assert.equal(effectScale("auto"), 1);
   assert.equal(effectScale(undefined), 1);
+});
+
+test("effect backing stores round to whole pixels and keep thin layers drawable", () => {
+  assert.equal(effectPixels(257, effectScale("full")), 257);
+  assert.equal(effectPixels(257, effectScale("balanced")), 129);
+  assert.equal(effectPixels(2160, effectScale("balanced")), 1080);
+  assert.equal(effectPixels(0.1, effectScale("balanced")), 1);
 });

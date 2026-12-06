@@ -2,9 +2,11 @@
 // readable lyrics: the current line large in the middle, the lines before and after it small
 // and faded, the word being sung picked out with a soft glow in the album's colour.
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate, createGate, quietCap, frameCap, followQuality } from "../../shared/framecap.js";
+import { effectScale, renderQuality } from "../../shared/quality.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -44,12 +46,14 @@ const field = createField(document.getElementById("field"));
 
 // ---- options ----
 let opt = auraOptions(ag.settings, location.search);
+let fieldScale = 1;
 let ts = 1;
 let fontWanted = "view";
 const rows = new Map(); // line key -> {el, words: [{el, state}], y, s, o, h, slot}
 const remeasure = () => { for (const r of rows.values()) r.h = 0; };
 function applySettings() {
   opt = auraOptions(ag.settings, location.search);
+  fieldScale = effectScale(renderQuality(ag.settings));
   const v = textScale(ag.settings, "aura");
   if (v !== ts) { ts = v; root.style.setProperty("--ts", String(ts)); remeasure(); }
   const left = lyricsAlign(ag.settings) === "left";
@@ -70,7 +74,10 @@ function applySettings() {
 ag.on("settings", applySettings);
 if (mq && mq.addEventListener) mq.addEventListener("change", applySettings);
 if (document.fonts) document.fonts.addEventListener("loadingdone", remeasure);
-window.addEventListener("resize", remeasure);
+window.addEventListener("resize", () => {
+  remeasure();
+  fieldScale = effectScale(renderQuality(ag.settings));
+});
 
 // ---- colours: the art's own colours, else the palette; a fixed accent colour wins ----
 let artColors = [];
@@ -224,7 +231,6 @@ const fieldGate = createGate(Math.min(30, frameCap()));
 let last = performance.now(), lastField = last, drift = T_STILL;
 let lastTrackId = null;
 function frame(now) {
-  requestAnimationFrame(frame);
   const playing = !!(ag.playback && ag.playback.playing);
   gate.setFps(quietCap(playing));
   if (!gate(now)) return;
@@ -244,7 +250,7 @@ function frame(now) {
     if (!still) drift += (fdt / 1000) * opt.speed * (playing ? 1 : 0.35);
     field.paint({
       t: drift, breath: still ? 0.35 : b, dt: fdt, alpha: opt.tone.alpha, core: opt.edge.core, blur: opt.edge.blur,
-      vw: innerWidth, vh: innerHeight, pulse: opt.pulse && !still,
+      vw: innerWidth, vh: innerHeight, pulse: opt.pulse && !still, scale: fieldScale,
     });
   }
 
@@ -265,9 +271,8 @@ function frame(now) {
 }
 applySettings();
 loadArt(ag.track);
-requestAnimationFrame(frame);
+startVisibleLoop(frame);
 
-document.addEventListener("visibilitychange", () => root.classList.toggle("hidden", document.hidden));
 window.addEventListener("keydown", (e) => {
   if (e.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
   else if (e.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);

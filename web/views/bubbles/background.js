@@ -3,6 +3,7 @@
 // The blur is done once per track on a small canvas (upscaled by CSS, which smooths it
 // further); each frame only transform and opacity change.
 import { createArtGate } from "./artgate.js";
+import { effectPixels } from "../../shared/quality.js";
 const CROSS_MS = 600;
 const STILL_PHASE = 15000;
 
@@ -14,6 +15,7 @@ export function createBackground(root, { still = false } = {}) {
   root.append(drift, dim);
 
   let key = null;          // what the newest layer shows
+  let scale = 1;
   let layers = [];         // [{el, born}] oldest first; born = null while loading
   let phase = still ? STILL_PHASE : 0, speed = 0, level = 0, lum = 0.4;
   let lastTf = "", lastDim = "";
@@ -57,26 +59,27 @@ export function createBackground(root, { still = false } = {}) {
   // art loads are tied to the track key: a cover for an earlier track is never painted
   const gate = createArtGate();
 
-  function addLayer(track, img = null, under = null) {
-    const canvas = document.createElement("canvas");
+  function paintLayer(layer) {
+    const { el: canvas, track, img } = layer;
     const W = innerWidth || 1, H = innerHeight || 1;
     const base = 180;
-    canvas.width = W >= H ? base : Math.round((base * W) / H);
-    canvas.height = W >= H ? Math.round((base * H) / W) : base;
+    canvas.width = effectPixels(W >= H ? base : base * W / H, scale);
+    canvas.height = effectPixels(W >= H ? base * H / W : base, scale);
+    layer.lum = paint(canvas, track, img);
+  }
+
+  function addLayer(track, img = null, under = null) {
+    const canvas = document.createElement("canvas");
     canvas.className = "bg-layer";
     canvas.style.opacity = "0";
-    const layer = { el: canvas, born: null, lum: 0.4 };
+    const layer = { el: canvas, track, img, born: null, lum: 0.4 };
     layers.push(layer);
     drift.appendChild(canvas);
     // a cover that loads while its colour layer is still fading in carries on from the same
     // fade, so the previous song's cover underneath never lingers
-    const ready = (lum) => {
-      layer.lum = lum;
-      if (!layers.includes(layer)) return;
-      const t = performance.now();
-      layer.born = under && under.born != null && t - under.born < CROSS_MS ? under.born : t;
-    };
-    ready(paint(canvas, track, img));
+    paintLayer(layer);
+    const t = performance.now();
+    layer.born = under && under.born != null && t - under.born < CROSS_MS ? under.born : t;
     return layer;
   }
 
@@ -88,8 +91,12 @@ export function createBackground(root, { still = false } = {}) {
   }
 
   return {
-    frame(now, dt, track, { playing, reduced, level: lvl, beatAgo }) {
+    frame(now, dt, track, { playing, reduced, level: lvl, beatAgo, effectScale = 1 }) {
       const k = track ? track.id + "|" + (track.art_url || (track.palette || []).join()) : "";
+      if (effectScale !== scale) {
+        scale = effectScale;
+        for (const layer of layers) if (layer.el) paintLayer(layer);
+      }
       if (k !== key) {
         key = k;
         if (track) startTrack(track, k);

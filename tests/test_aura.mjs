@@ -7,12 +7,21 @@ import {
 } from "../web/views/aura/options.js";
 import {
   extractColors, fieldColors, tone, baseColor, warmHue, varyRgb, fieldPose, FIELD_COUNT, idleBreath,
-  rgbToHsv, hexToRgb, contrast, FALLBACK,
+  rgbToHsv, hexToRgb, contrast, FALLBACK, fieldSpriteGeometry,
 } from "../web/views/aura/field.js";
 import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates, LINGER_MS } from "../web/views/aura/stack.js";
 import { songFraction } from "../web/views/aura/card.js";
 
 const root = new URL("../", import.meta.url);
+
+test("Aura sprite buckets preserve the live radius and leave room for the baked blur", () => {
+  assert.deepEqual(fieldSpriteGeometry(48.2, 1.5), { radius: 48, side: 110 });
+  assert.deepEqual(fieldSpriteGeometry(48.4, 1.5), { radius: 48, side: 110 });
+  assert.deepEqual(fieldSpriteGeometry(48.6, 1.5), { radius: 49, side: 112 });
+  assert.deepEqual(fieldSpriteGeometry(24.1, 0.75), { radius: 24, side: 58 });
+  assert.deepEqual(fieldSpriteGeometry(24.1, 0), { radius: 64, side: 132 });
+  assert.deepEqual(fieldSpriteGeometry(60.2, 0), { radius: 64, side: 132 });
+});
 
 // ---- options ------------------------------------------------------------------------------
 

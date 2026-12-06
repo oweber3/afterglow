@@ -1,4 +1,5 @@
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
@@ -776,7 +777,6 @@ let lastFrameNow = performance.now();
 
 const gate = frameGate();
 function frame(now) {
-  requestAnimationFrame(frame);
   now = now || performance.now();
   if (!gate(now)) return;
   const dt = Math.min(100, Math.max(0, now - lastFrameNow));
@@ -872,7 +872,7 @@ function frame(now) {
 let cardTrack;
 
 applyOptions(true);
-requestAnimationFrame(frame);
+startVisibleLoop(frame);
 
 // ---------- [ and ] offset keys ----------
 let toastTimer = 0;

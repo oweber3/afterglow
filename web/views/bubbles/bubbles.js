@@ -1,7 +1,9 @@
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { currentLine, wordTimings, hasLyricText } from "../../shared/timing.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
+import { effectScale, renderQuality } from "../../shared/quality.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
 import { spring, clamp01 } from "./spring.js";
 import * as M from "./motion.js";
@@ -197,6 +199,11 @@ function updateHeader() {
 
 // ---- background ---------------------------------------------------------------
 const background = createBackground($("bg"), { still: STILL });
+let backgroundScale;
+const syncBackgroundScale = () => { backgroundScale = effectScale(renderQuality(ag.settings)); };
+ag.on("settings", syncBackgroundScale);
+window.addEventListener("resize", syncBackgroundScale);
+syncBackgroundScale();
 let bgShown = "";
 let beatT = -1e9;
 // lyric positions of recent beats and level jumps: they boost a ring, never start one
@@ -963,7 +970,6 @@ let capShown = "";
 let lastNow = 0;
 const gate = frameGate();
 function frame(now) {
-  requestAnimationFrame(frame);   // first, so one bad frame never stops the loop
   if (!gate(now)) return;
   const dt = lastNow ? Math.min(100, now - lastNow) : 16;
   lastNow = now;
@@ -979,7 +985,10 @@ function frame(now) {
   }
   if (bgMode === "art") {
     const playing = !!(ag.playback && ag.playback.playing);
-    background.frame(now, dt, ag.track, { playing, reduced: rd, level: ag.audio ? ag.audio.level || 0 : 0, beatAgo: now - beatT });
+    background.frame(now, dt, ag.track, {
+      playing, reduced: rd, level: ag.audio ? ag.audio.level || 0 : 0, beatAgo: now - beatT,
+      effectScale: backgroundScale,
+    });
   }
   const pos = ag.livePositionMs();
   const lines = ag.syncedLines;
@@ -1027,7 +1036,7 @@ addEventListener("keydown", (e) => {
 });
 
 unit = Math.min(innerWidth, innerHeight) / 100;
-placesReady.then(() => requestAnimationFrame(frame));
+placesReady.then(() => startVisibleLoop(frame));
 
 // ---- "color" and "cover" backgrounds: the shared backdrop (album colours, or the sharp art) ----
 // ("art" stays this view's own background.js: it breathes with the music.)

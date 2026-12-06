@@ -32,6 +32,7 @@
 
 import { backgroundMode, backgroundsFor, BACKGROUNDS } from "./prefs.js";
 import { createGate, frameCap } from "./framecap.js";
+import { effectPixels, effectScale, renderQuality } from "./quality.js";
 import {
   dragPan, canPan, easePan, coverRect, cropPosition, albumKey, readPans, rememberPan,
   PAN_CLICK_PX, PAN_RESET_MS, NO_PAN_SELECTOR,
@@ -222,18 +223,19 @@ function addStyle() {
 }
 
 // One soft round colour field, painted once on a small canvas (the CSS stretches it).
-function fieldCanvas(color) {
+function fieldCanvas(color, scale) {
   const c = document.createElement("canvas");
-  c.width = c.height = 96;
+  const size = effectPixels(96, scale), mid = size / 2;
+  c.width = c.height = size;
   const ctx = c.getContext("2d");
-  const g = ctx.createRadialGradient(48, 48, 0, 48, 48, 48);
+  const g = ctx.createRadialGradient(mid, mid, 0, mid, mid, mid);
   const [r, gg, b] = hexToRgb(color);
   // a smooth (roughly gaussian) falloff instead of a linear one: no visible ring
   for (const [at, a] of [[0, 1], [0.25, 0.86], [0.5, 0.52], [0.75, 0.18], [0.9, 0.05], [1, 0]]) {
     g.addColorStop(at, `rgba(${r},${gg},${b},${a})`);
   }
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 96, 96);
+  ctx.fillRect(0, 0, size, size);
   c.className = "ag-bd-field";
   return c;
 }
@@ -311,6 +313,7 @@ export function createBackdrop({ still = false } = {}) {
   let mode = "black", track = null, reduced = false, settings = {}, playing = true;
   const failed = new Set();  // video URLs that errored (not retried by this page)
   let key = null;            // what the newest scene shows (null: nothing applied yet)
+  let scale = 1;
   let scenes = [];           // [{el, key, fields: [canvas]}], oldest first
   let raf = 0, gate = null, t0 = performance.now();
   const T_STILL = 20000;     // the frozen pose under ?still=1
@@ -330,7 +333,7 @@ export function createBackdrop({ still = false } = {}) {
   }
 
   function wantLoop() {
-    return !still && !reduced && scenes.some((s) => s.fields.length);
+    return document.visibilityState !== "hidden" && !still && !reduced && scenes.some((s) => s.fields.length);
   }
   function loop(now) {
     raf = 0;
@@ -353,15 +356,15 @@ export function createBackdrop({ still = false } = {}) {
     } else if (k.startsWith("color|")) {
       const { base, fields } = backdropColors(track);
       el.style.background = base;
-      s.fields = fields.map(fieldCanvas);
+      s.fields = fields.map((color) => fieldCanvas(color, scale));
       el.append(...s.fields);
     } else if (k.startsWith("cover|") && track.art_url) {
       makeCover(s, track);
     } else {
       const canvas = document.createElement("canvas");
       const W = innerWidth || 1, H = innerHeight || 1, B = 200;
-      canvas.width = W >= H ? B : Math.max(1, Math.round((B * W) / H));
-      canvas.height = W >= H ? Math.max(1, Math.round((B * H) / W)) : B;
+      canvas.width = effectPixels(W >= H ? B : B * W / H, scale);
+      canvas.height = effectPixels(W >= H ? B * H / W : B, scale);
       canvas.className = "ag-bd-art";
       el.appendChild(canvas);
       const t = track;
@@ -406,7 +409,8 @@ export function createBackdrop({ still = false } = {}) {
         dropVideo(s);
         img.remove(); scrim.remove(); s.cover = null;
         const canvas = document.createElement("canvas");
-        canvas.width = 200; canvas.height = 120;
+        const scale = effectScale(renderQuality(settings));
+        canvas.width = effectPixels(200, scale); canvas.height = effectPixels(120, scale);
         canvas.className = "ag-bd-art";
         s.el.appendChild(canvas);
         paintArt(canvas, null, t);
@@ -523,6 +527,7 @@ export function createBackdrop({ still = false } = {}) {
 
   let drag = null;           // { id, x0, y0, start, g, s, moved }
   let anim = null;           // { s, from, to, at } double-click reset in progress
+  let resetRaf = 0;
   let swallowClick = false;  // the click that ends a drag
   function onDown(e) {
     swallowClick = false;
@@ -573,9 +578,10 @@ export function createBackdrop({ still = false } = {}) {
     rememberCover(c, null);    // the default crop needs no entry: forget the album
     if (still || reduced) { c.pos = null; layoutCover(s); return; }
     anim = { s, from: { ...c.pos }, to: cropPosition(innerWidth, innerHeight), at: performance.now() };
-    requestAnimationFrame(resetFrame);
+    syncReset();
   }
   function resetFrame(now) {
+    resetRaf = 0;
     const a = anim;
     if (!a) return;
     const c = a.s.cover;
@@ -584,7 +590,15 @@ export function createBackdrop({ still = false } = {}) {
     c.pos = easePan(a.from, a.to, t);
     if (t >= 1) { c.pos = null; anim = null; }
     layoutCover(a.s);
-    if (anim) requestAnimationFrame(resetFrame);
+    syncReset();
+  }
+  function syncReset() {
+    if (anim && document.visibilityState !== "hidden") {
+      if (!resetRaf) resetRaf = requestAnimationFrame(resetFrame);
+    } else if (resetRaf) {
+      cancelAnimationFrame(resetRaf);
+      resetRaf = 0;
+    }
   }
   function onResize() {
     for (const s of scenes) layoutCover(s);
@@ -607,13 +621,21 @@ export function createBackdrop({ still = false } = {}) {
   }
 
   document.addEventListener("visibilitychange", videoPlayState);
+  function syncAnimationVisibility() {
+    syncLoop();
+    syncReset();
+  }
+  document.addEventListener("visibilitychange", syncAnimationVisibility);
 
   function apply() {
     const k = sceneKey(mode, track);
-    if (k === key) return;
+    const nextScale = effectScale(renderQuality(settings));
+    const usesEffectCanvas = k.startsWith("art|") || k.startsWith("color|");
+    if (k === key && (!usesEffectCanvas || scale === nextScale)) return;
     const first = key === null;
     const modeChange = key !== null && key.split("|")[0] !== k.split("|")[0];
     key = k;
+    scale = nextScale;
     if (first && k === "") return;           // black from the start: nothing to add
     const s = makeScene(k);
     const ms = still || first ? 0 : reduced ? FADE_REDUCED_MS : modeChange ? FADE_MODE_MS : FADE_TRACK_MS;
@@ -647,6 +669,8 @@ export function createBackdrop({ still = false } = {}) {
     syncLoop();
   }
 
+  window.addEventListener("resize", apply);
+
   return {
     // Any of {mode, track, reduced}; applied together (one cross-fade at most).
     update(o) {
@@ -665,9 +689,13 @@ export function createBackdrop({ still = false } = {}) {
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
       document.removeEventListener("visibilitychange", videoPlayState);
+      window.removeEventListener("resize", apply);
       for (const s of scenes) disposeScene(s);
       root.remove();
       scenes = [];
+      anim = null;
+      syncReset();
+      document.removeEventListener("visibilitychange", syncAnimationVisibility);
       syncListeners();
       document.documentElement.classList.remove("ag-bd");
     },

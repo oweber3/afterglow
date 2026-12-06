@@ -110,13 +110,21 @@ function updateDrift() {
 
 // The card moves with the music: it holds its pose while nothing plays.
 function syncDrift() {
-  const playing = !!(ag.track && ag.playback?.playing);
+  const playing = document.visibilityState !== "hidden" && !!(ag.track && ag.playback?.playing);
   for (const animation of [drift.sway, drift.lean]) {
     if (!animation) continue;
     if (playing && animation.playState !== "running") animation.play();
     else if (!playing && animation.playState === "running") animation.pause();
   }
 }
+
+document.addEventListener("visibilitychange", () => {
+  syncDrift();
+  // The transform below the roll animation already holds its destination. The next
+  // frame measures the current lyric directly if playback advanced while hidden.
+  scene?.roll?.cancel();
+  seeked = true;
+});
 
 // ---- the song card -------------------------------------------------------------------------
 

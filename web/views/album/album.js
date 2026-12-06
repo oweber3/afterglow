@@ -1,10 +1,12 @@
 import { autoHideCursor } from "../../shared/cursor.js";
+import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { spring, breath, smoothStep, glowDue } from "./motion.js";
 import { splitTitle } from "./title.js";
 import { chooseArt, coverGeometry, cropPosition, normMode, ASPECT } from "./motionart.js";
 import { createCoverLive } from "./coverlive.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
+import { effectScale, renderQuality } from "../../shared/quality.js";
 import {
   expandLook, stepSpring, OPEN_DAMPING, CLOSE_DAMPING, CLOSE_AIM,
 } from "./expand.js";
@@ -68,6 +70,15 @@ let shownPal = "";
 let glowFront = $("glowA"), glowBack = $("glowB");
 // pre-blurred glows (glowbake.js); where a canvas can't blur, the CSS blur stays
 const bakers = canvasBlurWorks() ? new Map([glowFront, glowBack].map((g) => [g, glowBaker(g)])) : null;
+if (bakers) {
+  const syncGlowScale = () => {
+    const scale = effectScale(renderQuality(ag.settings));
+    for (const baker of bakers.values()) baker.setScale(scale);
+  };
+  ag.on("settings", syncGlowScale);
+  window.addEventListener("resize", syncGlowScale);
+  syncGlowScale();
+}
 let swapTimer = 0;
 const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
 const store = {
@@ -945,7 +956,6 @@ const coverEl = $("cover"), glowsEl = $("glows");
 // One requestAnimationFrame loop, rendering at most 60 times a second (?fps=0 lifts the cap).
 const gate = frameGate();
 function frame(now) {
-  requestAnimationFrame(frame);
   now = now || performance.now();
   if (!gate(now)) return;
   const dt = Math.min(100, Math.max(0, now - lastT));
@@ -990,7 +1000,7 @@ applyColors({});
 applyLyricsOpen();
 syncBarPlace();
 renderControls();
-requestAnimationFrame(frame);
+startVisibleLoop(frame);
 
 // ---- background behind the view (settings.album_background: black, art or color) ----
 // Like mountBackdrop (shared/backdrop.js), but the album colours follow album_colors: with a

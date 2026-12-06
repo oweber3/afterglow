@@ -13,6 +13,8 @@
 //   bake.paint(palette);          // ["#rrggbb" x3], on a palette change
 //   bake.resize();                // after the layout changed (a ResizeObserver does this)
 
+import { effectPixels } from "../../shared/quality.js";
+
 export const BLUR_VMIN = 9;     // the CSS blur radius (standard deviation), as before
 export const MARGIN_SIGMAS = 3; // the blur reaches this far beyond the circle (3 sigma: < 0.5 %)
 export const BITMAP_PX = 256;   // bitmap size for the whole (circle + margin) square
@@ -70,22 +72,23 @@ export function glowBaker(el, doc = globalThis.document, win = globalThis) {
   el.classList.add("baked");
   const src = doc.createElement("canvas");  // the sharp circle, before the blur
   src.width = src.height = BITMAP_PX;
+  let size = BITMAP_PX;
   let palette = null, lastKey = "";
 
   function draw() {
     if (!palette) return;
     const d = el.offsetWidth;
     const vmin = Math.min(win.innerWidth, win.innerHeight) / 100;
-    const key = `${palette.join()}|${d}|${vmin}`;
+    const key = `${palette.join()}|${d}|${vmin}|${size}`;
     if (key === lastKey || !(d > 0)) return;
     lastKey = key;
-    const g = bakeGeometry(d, vmin);
+    const g = bakeGeometry(d, vmin, size);
     // the canvas covers the box plus the blur's reach on every side
     const m = `${(-g.margin).toFixed(2)}px`, side = `${(d + 2 * g.margin).toFixed(2)}px`;
     Object.assign(canvas.style, { left: m, top: m, width: side, height: side });
     const s = src.getContext("2d");
     s.setTransform(1, 0, 0, 1, 0, 0);
-    s.clearRect(0, 0, BITMAP_PX, BITMAP_PX);
+    s.clearRect(0, 0, size, size);
     s.save();
     s.translate(g.inset, g.inset);
     s.beginPath();
@@ -106,7 +109,7 @@ export function glowBaker(el, doc = globalThis.document, win = globalThis) {
     }
     s.restore();
     const c = canvas.getContext("2d");
-    c.clearRect(0, 0, BITMAP_PX, BITMAP_PX);
+    c.clearRect(0, 0, size, size);
     c.filter = `blur(${g.blur.toFixed(2)}px)`;
     c.drawImage(src, 0, 0);
     c.filter = "none";
@@ -121,6 +124,13 @@ export function glowBaker(el, doc = globalThis.document, win = globalThis) {
 
   return {
     paint(p) { palette = p.slice(0, 3); draw(); },
+    setScale(scale) {
+      const next = effectPixels(BITMAP_PX, scale);
+      if (next === size) return;
+      size = next;
+      src.width = src.height = canvas.width = canvas.height = size;
+      draw();
+    },
     resize: draw,
     canvas,
   };

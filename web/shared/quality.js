@@ -73,3 +73,8 @@ export function renderQuality(settings, env = browserEnv(), search = globalThis.
 export function effectScale(level) {
   return level === "balanced" ? BALANCED_EFFECT_SCALE : 1;
 }
+
+// Canvas backing stores need whole pixels and must stay drawable at small sizes.
+export function effectPixels(size, scale) {
+  return Math.max(1, Math.round(size * scale));
+}
