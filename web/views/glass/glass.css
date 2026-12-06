@@ -155,7 +155,6 @@ body { margin: 0; }
   right: 0;
   left: 0;
   padding: 0 var(--pad);
-  will-change: transform;
 }
 
 .line {
@@ -168,7 +167,6 @@ body { margin: 0; }
   text-align: center;
   overflow-wrap: break-word;
   transition: opacity 560ms ease, scale 620ms var(--ease-roll);
-  will-change: opacity; /* not scale: the current line is drawn sharp at full size */
 }
 
 /* Every word sits above its own tile (the tile is behind the letters, never over them). */

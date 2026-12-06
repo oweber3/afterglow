@@ -298,10 +298,10 @@ function moveTrack(from, to) {
   scene.roll?.cancel();
   scene.roll = null;
   scene.y = to;
-  track.style.transform = `translate3d(0, ${to}px, 0)`;
+  track.style.transform = `translateY(${to}px)`;
   if (reduced || from === null || Math.abs(from - to) < 1) return;
   scene.roll = track.animate(
-    [{ transform: `translate3d(0, ${from}px, 0)` }, { transform: `translate3d(0, ${to}px, 0)` }],
+    [{ transform: `translateY(${from}px)` }, { transform: `translateY(${to}px)` }],
     { duration: ROLL_MS, easing: EASE_ROLL },
   );
 }
