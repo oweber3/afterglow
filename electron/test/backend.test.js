@@ -29,6 +29,11 @@ setTimeout(() => {
 process.stdin.resume();
 process.stdin.on('end', () => { console.log('stdin closed'); process.exit(0); });
 `;
+// The same, but it crashes (code 7) 300 ms after its first health check is answered, so
+// start() has always seen it ready first, however slow the machine (a fixed delay from
+// launch raced start() on CI).
+const HEALTH = `r.end('{"app":"afterglow"}')`;
+const FAKE_DIES = FAKE.replace(HEALTH, `(setTimeout(() => process.exit(7), 300), ${HEALTH})`);
 
 test('backendCommand runs the guard with the venv python and the port', () => {
   const cmd = backendCommand({ root: 'C:\\repo', mock: true, port: 8805, platform: 'win32' });
@@ -59,7 +64,7 @@ test('a backend that dies after start is reported; stop() is not', async () => {
   const died = new Promise((resolve) => {
     exitCode = resolve;
   });
-  const DIES = FAKE.replace("console.log('listening')", "setTimeout(() => process.exit(7), 300)");
+  const DIES = FAKE_DIES;
   const b = new Backend({ root: process.cwd(), port, command: process.execPath, args: ['-e', DIES, String(port)], log: () => {}, onUnexpectedExit: exitCode });
   await b.start();
   assert.equal(await died, 7);
@@ -144,7 +149,7 @@ test('a backend that never answers is stopped after the timeout', async () => {
 
 test('a crash is still reported after a restart attempt timed out', async () => {
   const port = await freePort();
-  const DIES = FAKE.replace("console.log('listening')", "setTimeout(() => process.exit(7), 300)");
+  const DIES = FAKE_DIES;
   const NEVER = 'process.stdin.resume(); process.stdin.on("end", () => process.exit(0))';
   const codes = [];
   let wake;
