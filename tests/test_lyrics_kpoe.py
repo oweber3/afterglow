@@ -142,7 +142,7 @@ def test_default_chain(tmp_path, monkeypatch, enabled, code, expected):
 
 
 @pytest.mark.parametrize("source,word_synced,recheck", [
-    ("lrclib", False, True), ("amll", True, False), (SOURCE_KPOE, False, False),
+    ("lrclib", False, True), ("lrclib", True, True), ("amll", True, True), (SOURCE_KPOE, False, False),
     (None, False, True),
 ])
 def test_kpoe_refreshes_cache_once(tmp_path, source, word_synced, recheck):
@@ -173,6 +173,7 @@ def test_kpoe_refreshes_cache_once(tmp_path, source, word_synced, recheck):
 
 
 def test_kpoe_replaces_cached_line_timing_with_word_timing(tmp_path):
+    """Also covers cached LRCLIB word timing: see test_kpoe_replaces_cached_word_timing."""
     calls = []
 
     class Fallback:
@@ -198,3 +199,25 @@ def test_kpoe_replaces_cached_line_timing_with_word_timing(tmp_path):
 
     asyncio.run(run())
     assert calls == ["lrclib", "lyricsplus.binimum.org"]
+
+
+def test_kpoe_replaces_cached_word_timing(tmp_path):
+    """Apple's word timing replaces a cached LRCLIB word-synced find once KPoe is on."""
+    cached = LyricsResult("synced", FALLBACK.lines, word_synced=True, source="lrclib")
+
+    class Fallback:
+        name = "lrclib"
+
+        async def fetch(self, query, client):
+            return cached
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json=payload()))) as client:
+            args = (QUERY.title, QUERY.artist, QUERY.album, QUERY.duration_ms)
+            assert await fetch_lyrics(*args, cache_dir=tmp_path, client=client, providers=[Fallback()]) == cached
+            result = await fetch_lyrics(*args, cache_dir=tmp_path, client=client,
+                                        providers=[KpoeProvider(), Fallback()], lyrics_kpoe=True)
+            assert result.source == SOURCE_KPOE and result.word_synced
+
+    asyncio.run(run())
