@@ -73,7 +73,7 @@ test("every settings key in the README is handled", () => {
     "bubbles_place_card", "bubbles_map_moments", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
     "lyrics_text_scale", "lyrics_text_scale_views", "motion_artwork", "motion_backgrounds", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
-    "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lens_background", "glass_background",
+    "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lyrics_kpoe", "lens_background", "glass_background",
     "controlbar_hide", "controlbar_position", "controlbar_size", "render_quality",
     "lights_enabled", "lights_source", "lights_color", "lights_brightness", "lights_speed", "lights_dim_on_pause", "lights_targets",
     ...Object.keys(VIEW_OPTION_SPECS),
@@ -198,6 +198,20 @@ test("play live album art in backgrounds: a row under Motion artwork in the Albu
   assert.equal(rows[i + 1].needs, "motion_artwork", "greyed out while Motion artwork is off");
   assert.equal(OPTION_ROWS[rows[i + 1].needs].type, "switch", "the model honours needs only on a switch");
   assert.equal(DEFAULTS[rows[i + 1].needs], true, "so the panel is not greyed before the first settings message");
+});
+
+test("lyrics_kpoe switch: bool only, off by default, and row exists as a switch", async () => {
+  const { DEFAULTS, OPTION_ROWS } = await import("../settings/renderer/model.mjs");
+  assert.equal(DEFAULTS.lyrics_kpoe, false);
+  assert.equal(OPTION_ROWS.lyrics_kpoe.type, "switch");
+  assert.equal(OPTION_ROWS.lyrics_kpoe.label, "Apple Music word timing (unofficial)");
+  assert.ok(OPTION_ROWS.lyrics_kpoe.help);
+  assert.deepEqual(sanitizePatch({ lyrics_kpoe: true }).settings, { lyrics_kpoe: true });
+  assert.deepEqual(sanitizePatch({ lyrics_kpoe: false }).settings, { lyrics_kpoe: false });
+  assert.deepEqual(sanitizePatch({ lyrics_kpoe: "true" }), { settings: null, rejected: ["lyrics_kpoe"] });
+  assert.deepEqual(sanitizePatch({ lyrics_kpoe: 1 }), { settings: null, rejected: ["lyrics_kpoe"] });
+  assert.equal(flattenState(settingsMsg({ lyrics_kpoe: true }), null).lyrics_kpoe, true);
+  assert.equal(flattenState(settingsMsg({ lyrics_kpoe: false }), null).lyrics_kpoe, false);
 });
 
 test("flattenState and flattenPatch use the same keys", () => {

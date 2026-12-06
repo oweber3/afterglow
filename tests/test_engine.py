@@ -52,9 +52,11 @@ class FakeFetcher:
         self.auto = auto  # result to return immediately, or None to hold
         self.calls = []
 
-    async def __call__(self, title, artist, album, duration_ms, *, cache_dir, refresh=False):
+    async def __call__(self, title, artist, album, duration_ms, *, cache_dir, refresh=False,
+                       lyrics_kpoe=False):
         call = SimpleNamespace(title=title, artist=artist, album=album, duration_ms=duration_ms,
-                               cache_dir=cache_dir, refresh=refresh, done=asyncio.Event(),
+                               cache_dir=cache_dir, refresh=refresh, lyrics_kpoe=lyrics_kpoe,
+                               done=asyncio.Event(),
                                result=None, cancelled=False)
         self.calls.append(call)
         if self.auto is not None:
@@ -193,7 +195,7 @@ def test_stale_lookup_is_dropped(tmp_path):
         before = len(sent)
         fetcher.auto = SYNCED
         await engine._lyrics_job(engine._lyrics_gen - 1, new_id, "Neon Weather", "Made Up Band",
-                                 "Imaginary", 215_000, False)
+                                 "Imaginary", 215_000, False, False)
         assert len(sent) == before
 
     run(go())
@@ -317,6 +319,39 @@ def test_fetcher_exception_is_not_found(tmp_path):
 
 
 # -- settings ------------------------------------------------------------------
+def test_lyrics_kpoe_setting_reaches_the_next_song(tmp_path):
+    async def go():
+        fetcher = FakeFetcher(auto=SYNCED)
+        engine, sent = make(tmp_path, fetcher)
+
+        async def play(title, duration):
+            engine.reader.snap = snap(title=title, duration_ms=duration)
+            await engine.poll_media()
+            await settle()
+
+        await play("Tin Gardens", 200_000)
+        assert fetcher.calls[-1].lyrics_kpoe is False
+        assert engine.snapshot()[3]["lyrics_kpoe"] is False
+
+        await engine.set_settings({"lyrics_kpoe": True})
+        assert [m for m in sent if m["type"] == "settings"][-1]["lyrics_kpoe"] is True
+        assert len(fetcher.calls) == 1
+        await play("Brass Orchard", 210_000)
+        assert fetcher.calls[-1].lyrics_kpoe is True
+
+        data = json.loads(engine.config.path.read_text())
+        data["lyrics_kpoe"] = False
+        engine.config.path.write_text(json.dumps(data))
+        engine._config_mtime = -1
+        await engine.sync_monitors([])
+        assert [m for m in sent if m["type"] == "settings"][-1]["lyrics_kpoe"] is False
+        assert len(fetcher.calls) == 2
+        await play("Marble Weather", 220_000)
+        assert [call.lyrics_kpoe for call in fetcher.calls] == [False, True, False]
+
+    run(go())
+
+
 def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
     async def go():
         engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
@@ -355,7 +390,8 @@ ADDED_DEFAULTS = {"motion_artwork": True, "motion_backgrounds": True, "bubbles_h
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
-                                 "lyrics_text_scale_views": {}, "render_quality": "auto", **VIEW_OPTION_DEFAULTS}
+                                 "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": False,
+                                 **VIEW_OPTION_DEFAULTS}
 
 
 def test_glow_settings_hot_reload(tmp_path):
@@ -982,7 +1018,8 @@ def test_settings_message_is_pinned(tmp_path):
             "constellation_background", "ribbon_background", "neon_background", "cascade_background",
             "album_background", "lyrics_font", "lyrics_align", "lens_background", "bubbles_map_moments", "glass_background",
             "lyrics_extra",
-            "controlbar_hide", "controlbar_position", "controlbar_size", "lyrics_text_scale_views", "render_quality", *VIEW_OPTION_DEFAULTS]
+            "controlbar_hide", "controlbar_position", "controlbar_size", "lyrics_text_scale_views", "render_quality",
+            "lyrics_kpoe", *VIEW_OPTION_DEFAULTS]
         assert msg == {
             "v": 1, "type": "settings", "lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False,
             "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
@@ -996,7 +1033,8 @@ def test_settings_message_is_pinned(tmp_path):
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
-                                 "lyrics_text_scale_views": {}, "render_quality": "auto", **VIEW_OPTION_DEFAULTS}
+                                 "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": False,
+                                 **VIEW_OPTION_DEFAULTS}
 
     run(go())
 
