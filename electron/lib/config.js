@@ -11,10 +11,12 @@
 // file (afterglow/config.py resolve_config_path; lib/backend.js passes it as
 // --config to the installed app's backend).
 
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const nodePath = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
 
 const CONFIG_ENV = 'AFTERGLOW_CONFIG';
 const APP_DIR = 'Afterglow';
@@ -119,26 +121,59 @@ async function renameWithRetry(from, to, tries = 10) {
   }
 }
 
+const CONFIG_LOCK_WAIT_MS = 2000;
+
+function configLock(path, timeout = 0) {
+  // Python uses the same SQLite sidecar. The OS releases the transaction lock
+  // if either process exits. Keep the file in place so writers share one lock.
+  return new DatabaseSync(`${path}.write-lock`, { timeout });
+}
+
+async function acquireConfigLock(path) {
+  const db = configLock(path);
+  const deadline = performance.now() + CONFIG_LOCK_WAIT_MS;
+  try {
+    for (;;) {
+      try {
+        db.exec('BEGIN IMMEDIATE');
+        return db;
+      } catch (err) {
+        const left = deadline - performance.now();
+        if ((err.errcode & 0xff) !== 5 || left <= 0) throw err; // SQLITE_BUSY
+        await sleep(Math.min(25, left));
+      }
+    }
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+}
+
 // Re-read config.json, apply `change(data)`, write it back atomically.
 // A missing file starts from {} (the backend fills in defaults). An invalid
 // file is left alone and an error is thrown.
 async function editConfigFile(path, change) {
-  let data = {};
+  const lock = await acquireConfigLock(path);
   try {
-    data = parseConfigText(await fsp.readFile(path, 'utf8'));
-  } catch (err) {
-    if (err.code !== 'ENOENT') throw new Error(`config.json not changed: ${err.message}`);
+    let data = {};
+    try {
+      data = parseConfigText(await fsp.readFile(path, 'utf8'));
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw new Error(`config.json not changed: ${err.message}`);
+    }
+    change(data);
+    const tmp = `${path}.electron-${randomUUID()}.tmp`;
+    try {
+      await fsp.writeFile(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
+      await renameWithRetry(tmp, path);
+    } catch (err) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw err;
+    }
+    return data;
+  } finally {
+    lock.close();
   }
-  change(data);
-  const tmp = `${path}.electron-${process.pid}-${Date.now()}.tmp`;
-  try {
-    await fsp.writeFile(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
-    await renameWithRetry(tmp, path);
-  } catch (err) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
-    throw err;
-  }
-  return data;
 }
 
 // Afterglow Dev (lib/channel.js) has its own port, so it can run next to Afterglow.
@@ -151,23 +186,32 @@ async function editConfigFile(path, change) {
 const STABLE_PORT = 8765;
 function claimPort(file, port) {
   if (port === STABLE_PORT) return 'kept';
-  let data = null;
+  let lock;
   try {
-    data = parseConfigText(fs.readFileSync(file, 'utf8'));
-  } catch (err) {
-    if (err.code !== 'ENOENT') return 'skipped';
-  }
-  if (data && parsePort(data.port) !== STABLE_PORT) return 'kept';
-  const out = data ? { ...data, port } : { port };
-  const tmp = `${file}.electron-${process.pid}-${Date.now()}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(out, null, 2) + '\n', 'utf8');
-    fs.renameSync(tmp, file);
+    lock = configLock(file, CONFIG_LOCK_WAIT_MS);
+    lock.exec('BEGIN IMMEDIATE');
+    let data = null;
+    try {
+      data = parseConfigText(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+      if (err.code !== 'ENOENT') return 'skipped';
+    }
+    if (data && parsePort(data.port) !== STABLE_PORT) return 'kept';
+    const out = data ? { ...data, port } : { port };
+    const tmp = `${file}.electron-${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(out, null, 2) + '\n', 'utf8');
+      fs.renameSync(tmp, file);
+    } catch {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+      return 'skipped';
+    }
+    return data ? 'changed' : 'created';
   } catch {
-    try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
     return 'skipped';
+  } finally {
+    lock?.close();
   }
-  return data ? 'changed' : 'created';
 }
 
 module.exports = { CONFIG_ENV, userConfigPath, configPathFor, ensureConfigDir, parsePort, parseConfigText, resolvePort, setAllEnabled, setMonitorView, editConfigFile, claimPort, STABLE_PORT };

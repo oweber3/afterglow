@@ -3,6 +3,7 @@ docs/reference/
 
 # Per-machine config (monitor IDs, offsets); auto-created on first run
 config.json
+config.json.write-lock*
 
 # Python
 .venv/

@@ -11,12 +11,16 @@ while Afterglow runs are not thrown away.
 
 from __future__ import annotations
 
+from contextlib import contextmanager, suppress
+from copy import deepcopy
 import json
 import logging
 import os
 import re
 import shutil
+import sqlite3
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -411,19 +415,46 @@ def _normalize_text_scale_views(data: dict[str, Any]) -> dict[str, float]:
     return out
 
 
+@contextmanager
+def _config_write_lock(path: Path):
+    """Hold the same OS-backed write lock as Electron for the whole edit.
+
+    The sidecar contains no settings. It must stay in place so every writer
+    locks the same file, and SQLite releases its lock if the process exits.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = None
+    try:
+        conn = sqlite3.connect(f"{path}.write-lock", timeout=2.0)
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.Error as exc:
+        if conn is not None:
+            conn.close()
+        raise OSError(f"could not lock config.json: {exc}") from exc
+    try:
+        yield
+    finally:
+        conn.close()
+
+
 class Config:
     def __init__(self, path: Path = DEFAULT_PATH) -> None:
         self.path = path
         self._lock = threading.Lock()
         existed = self.path.exists()
         self.data = self._read()
-        if not existed:
-            self._write(self.data)
-        elif self._migrate_motion_default():
-            try:
-                self._write(self.data)
-            except OSError:
-                log.exception("could not save the live album art default")
+        if existed and not self._migrate_motion_default():
+            return
+        try:
+            with _config_write_lock(self.path):
+                existed_now = self.path.exists()
+                self.data = self._read()
+                if not existed_now or self._migrate_motion_default():
+                    self._write(self.data)
+        except OSError:
+            if not existed:
+                raise
+            log.exception("could not save the live album art default")
 
     def _migrate_motion_default(self) -> bool:
         """Once: a file from before `motion_backgrounds` existed has `motion_artwork: false` only
@@ -475,18 +506,23 @@ class Config:
 
     def _write(self, data: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)  # %APPDATA%\Afterglow on a first run
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        # Windows refuses the swap while another program (the desktop app,
-        # OneDrive, an editor) has the file open: retry briefly.
-        for attempt in range(REPLACE_RETRIES):
-            try:
-                os.replace(tmp, self.path)
-                return
-            except PermissionError:
-                if attempt == REPLACE_RETRIES - 1:
-                    raise
-                time.sleep(REPLACE_RETRY_S)
+        fd, tmp = tempfile.mkstemp(prefix=f"{self.path.name}.", suffix=".tmp", dir=self.path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as output:
+                output.write(json.dumps(data, indent=2) + "\n")
+            # Windows may refuse a rename while an editor or OneDrive has the
+            # file open, even though the app's own writers are serialized.
+            for attempt in range(REPLACE_RETRIES):
+                try:
+                    os.replace(tmp, self.path)
+                    return
+                except PermissionError:
+                    if attempt == REPLACE_RETRIES - 1:
+                        raise
+                    time.sleep(REPLACE_RETRY_S)
+        finally:
+            with suppress(OSError):
+                os.unlink(tmp)
 
     def _read_strict(self) -> dict[str, Any]:
         """Read for a write. A missing file means defaults; one that exists
@@ -506,11 +542,12 @@ class Config:
 
     def update(self, change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
         """Re-read the file, apply `change`, save, and return the new data."""
-        with self._lock:
+        with self._lock, _config_write_lock(self.path):
             data = self._read_strict()
+            previous = deepcopy(data)
             change(data)
             data = _normalize(data)
-            if data != self.data or not self.path.exists():
+            if data != previous or not self.path.exists():
                 self._write(data)
             self.data = data
             return data

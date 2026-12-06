@@ -268,7 +268,7 @@ def test_first_run_creates_the_per_user_folder(tmp_path):
     assert json.loads(path.read_text("utf-8"))["port"] == 8765
     cfg.set_lyrics_offset(-300)
     assert json.loads(path.read_text("utf-8"))["lyrics_offset_ms"] == -300
-    assert sorted(p.name for p in path.parent.iterdir()) == ["config.json"]
+    assert sorted(p.name for p in path.parent.iterdir()) == ["config.json", "config.json.write-lock"]
 
 
 def test_a_file_without_monitors_gets_them_saved(tmp_path):

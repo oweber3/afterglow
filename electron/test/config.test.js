@@ -1,6 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -53,7 +55,7 @@ test('editConfigFile preserves unknown keys and leaves no temp file', async (t) 
   expected.all_monitors_enabled = false;
   expected.monitors['GSM5CE4-863495'].view = 'constellation';
   assert.deepEqual(out, expected);
-  assert.deepEqual(fs.readdirSync(dir), ['config.json']);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['config.json', 'config.json.write-lock']);
 });
 
 test('editConfigFile creates the file when missing', async (t) => {
@@ -71,7 +73,7 @@ test('editConfigFile refuses to overwrite an invalid file', async (t) => {
   assert.equal(fs.readFileSync(file, 'utf8'), '{ "port": 8765, oops');
   fs.writeFileSync(file, '[1, 2]');
   await assert.rejects(editConfigFile(file, (d) => setAllEnabled(d, false)), /not changed/);
-  assert.deepEqual(fs.readdirSync(dir), ['config.json']);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['config.json', 'config.json.write-lock']);
 });
 
 test('editConfigFile reads a file saved with a BOM', async (t) => {
@@ -91,6 +93,50 @@ test('concurrent edits all land (writes are whole-file replaces)', async (t) => 
     await editConfigFile(file, (d) => setMonitorView(d, 'ACR1202-2e552a', v));
   }
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).monitors['ACR1202-2e552a'].view, 'off');
+});
+
+test('Electron and Python preserve concurrent edits to different settings', async (t) => {
+  const root = path.resolve(__dirname, '../..');
+  const python = path.join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  if (!fs.existsSync(python)) return t.skip('no .venv');
+
+  const dir = tempDir(t);
+  const file = path.join(dir, 'config.json');
+  const ready = path.join(dir, 'ready');
+  const go = path.join(dir, 'go');
+  fs.writeFileSync(file, JSON.stringify({ ...SAMPLE, motion_backgrounds: true }));
+  const code = [
+    'import sys, time',
+    'from pathlib import Path',
+    'from afterglow.config import Config',
+    'config, ready, go = map(Path, sys.argv[1:])',
+    'settings = Config(config)',
+    'ready.touch()',
+    'while not go.exists(): time.sleep(0.01)',
+    'settings.set_lyrics_offset(500)',
+  ].join('\n');
+  const done = promisify(execFile)(python, ['-B', '-c', code, file, ready, go], { cwd: root, timeout: 8000 });
+  done.catch(() => {}); // joined below even if the editor fails
+  try {
+    const deadline = Date.now() + 5000;
+    while (!fs.existsSync(ready)) {
+      assert.ok(Date.now() < deadline, 'Python writer did not start');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await editConfigFile(file, (data) => {
+      setAllEnabled(data, false);
+      fs.writeFileSync(go, '');
+      // Give the now-ready Python process a chance to write while Electron owns its snapshot.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 750);
+    });
+  } finally {
+    fs.closeSync(fs.openSync(go, 'a'));
+    await done;
+  }
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(saved.lyrics_offset_ms, 500);
+  assert.equal(saved.all_monitors_enabled, false);
+  assert.deepEqual(saved.some_future_key, SAMPLE.some_future_key);
 });
 
 test('resolvePort: --port, then AFTERGLOW_PORT, then config.json (real only), then 8765', (t) => {
@@ -151,7 +197,7 @@ test('ensureConfigDir: a first-run per-user config can then be written', async (
   assert.equal(ensureConfigDir(file), true); // already there: fine
   await editConfigFile(file, (d) => { d.desktop_app = { intro_seen: true }; });
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { desktop_app: { intro_seen: true } });
-  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['config.json']); // no temp file left
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), ['config.json', 'config.json.write-lock']); // no temp file left
   assert.equal(resolvePort({ mock: false, configPath: file }), 8765);
 });
 
@@ -196,5 +242,5 @@ test('Afterglow Dev claims its own port in its config.json, once, and keeps a ch
   fs.writeFileSync(file, '{ not json');
   assert.equal(claimPort(file, 8766), 'skipped');
   assert.equal(fs.readFileSync(file, 'utf8'), '{ not json');
-  assert.deepEqual(fs.readdirSync(dir), ['config.json'], 'no temp files left');
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['config.json', 'config.json.write-lock'], 'no temp files left');
 });
