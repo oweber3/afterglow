@@ -635,8 +635,8 @@ def _cache_read(cache_dir: Path, key: str, now: float,
                 check_kpoe: bool = False) -> tuple[LyricsResult | None, bool]:
     """``(result, current)``. ``current`` is False for an entry written by an
     older cache version: it should be looked up again (once), and is only a
-    fallback if that fails. Enabling KPoe also rechecks entries that have
-    neither word timing nor a KPoe lookup. ``(None, False)`` for no usable entry."""
+    fallback if that fails. Enabling KPoe also rechecks, once, entries that
+    did not come from KPoe and were saved before a KPoe lookup. ``(None, False)`` for no usable entry."""
     path = _cache_path(cache_dir, key)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -669,7 +669,7 @@ def _cache_read(cache_dir: Path, key: str, now: float,
         tlang = data.get("translation_lang")
         rlang = data.get("roman_lang")
         word_synced = data.get("word_synced") is True
-        if needs_kpoe and not word_synced and source != SOURCE_KPOE:
+        if needs_kpoe and source != SOURCE_KPOE:
             current = False
         return LyricsResult(
             status, lines, plain,
