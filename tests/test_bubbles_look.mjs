@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { OPTIONS, readOptions, visibleCount, bounceScale, inkFor } from "../web/views/bubbles/options.js";
+import { OPTIONS, readOptions, visibleCount, bounceScale, inkFor, tint, themeColors } from "../web/views/bubbles/options.js";
 
 const params = (q) => new URLSearchParams(q);
 
@@ -111,4 +111,39 @@ test("the chat leaves room at the screen edge for a bubble's bounce", () => {
   const [, col, bw] = m;
   const margin = (100 - Number(col)) / 2;
   assert.ok(margin >= (Number(col) * Number(bw) / 100) * halfGrow);
+});
+
+test("bubble colour themes: Blue stays classic #0a84ff even with album accent, and each theme keeps its own colours", () => {
+  const css = readFileSync(new URL("../web/views/bubbles/bubbles.css", import.meta.url), "utf8");
+  assert.match(css, /--blue:\s*#0a84ff/i);
+  assert.match(css, /\.s1 \.bubble\s*\{[^}]*background:\s*var\(--me-bg,\s*var\(--blue\)\)/);
+
+  const ac = { color: "#e03a6c", palette: ["#e03a6c", "#f4a261", "#ffd166"] };
+
+  assert.deepEqual(themeColors("classic", ac), {
+    bg: "", tail: "", ink: "", ring: "#d6ebff",
+    duetBg: "", duetTail: "", duetInk: "", duetRing: "#d6ebff",
+  });
+
+  assert.deepEqual(themeColors("green", ac), {
+    bg: "#2fae55", tail: "#2fae55", ink: "#ffffff", ring: "#d4f5dd",
+    duetBg: "#2fae55", duetTail: "#2fae55", duetInk: "#ffffff", duetRing: "#d4f5dd",
+  });
+
+  assert.deepEqual(themeColors("mono", ac), {
+    bg: "#4a4a4f", tail: "#4a4a4f", ink: "#ffffff", ring: "#e5e5ea",
+    duetBg: "#4a4a4f", duetTail: "#4a4a4f", duetInk: "#ffffff", duetRing: "#e5e5ea",
+  });
+
+  assert.deepEqual(themeColors("album", ac), {
+    bg: "#e03a6c", tail: "#e03a6c", ink: "#ffffff", ring: tint("#e03a6c", 0.7),
+    duetBg: "#f4a261", duetTail: "#f4a261", duetInk: inkFor("#f4a261"), duetRing: tint("#f4a261", 0.7),
+  });
+
+  assert.deepEqual(themeColors("gradient", ac), {
+    bg: "linear-gradient(160deg, #e03a6c, #f4a261)", tail: "#f4a261",
+    ink: inkFor(["#e03a6c", "#f4a261"]), ring: tint("#e03a6c", 0.7),
+    duetBg: "linear-gradient(160deg, #f4a261, #ffd166)", duetTail: "#ffd166",
+    duetInk: inkFor(["#f4a261", "#ffd166"]), duetRing: tint("#f4a261", 0.7),
+  });
 });

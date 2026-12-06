@@ -11,7 +11,7 @@ import { createBackground } from "./background.js";
 import { createArtGate } from "./artgate.js";
 import * as P from "./placecard.js";
 import { planMoments, momentLabels } from "./mapwords.js";
-import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOptions, visibleCount, bounceScale, inkFor } from "./options.js";
+import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOptions, visibleCount, bounceScale, tint, themeColors } from "./options.js";
 import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -338,15 +338,6 @@ export function wordGroups(text, timings) {
   return groups;
 }
 // </wordGroups>
-
-// a lighter tint of a colour, for the rings of gray bubbles
-function tint(hex, k) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
-  if (!m) return "#c8c8d0";
-  const n = parseInt(m[1], 16);
-  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (255 - v) * k));
-  return `rgb(${c.join(",")})`;
-}
 
 function ringColorFor(it) {
   return it.side ? (it.duet ? duetRing : meRing) : tint(accentColor(), 0.75);
@@ -922,29 +913,10 @@ const root = document.documentElement;
 let bounceK = 1, meRing = "#d6ebff", duetRing = meRing, themeKey = "";
 function applyTheme() {
   const theme = opts ? opts.theme : "classic";
-  const ac = accentFor(ag.track, ag.settings);
-  const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : null);
-  const accent = hex(ac.color) || "#0a84ff";
-  const pal = (Array.isArray(ac.palette) ? ac.palette : []).map(hex).filter(Boolean);
-  let bg = "", tail = "", ink = "", ring = "#d6ebff";
-  if (theme === "album") { bg = tail = accent; ink = inkFor(accent); ring = tint(accent, 0.7); }
-  else if (theme === "gradient") {
-    const a = pal[0] || accent, b = pal[1] || pal[0] || accent;
-    bg = `linear-gradient(160deg, ${a}, ${b})`; tail = b; ink = inkFor([a, b]); ring = tint(a, 0.7);
-  } else if (theme === "green") { bg = tail = "#2fae55"; ink = "#ffffff"; ring = "#d4f5dd"; }
-  else if (theme === "mono") { bg = tail = "#4a4a4f"; ink = "#ffffff"; ring = "#e5e5ea"; }
-  let duetBg = bg, duetTail = tail, duetInk = ink;
-  const second = pal[1] || pal[0] || accent;
-  if (theme === "classic" || theme === "album") {
-    duetBg = duetTail = second;
-    duetInk = inkFor(second);
-  } else if (theme === "gradient") {
-    duetTail = pal[2] || second;
-    duetBg = `linear-gradient(160deg, ${second}, ${duetTail})`;
-    duetInk = inkFor([second, duetTail]);
-  }
+  const { bg, tail, ink, ring, duetBg, duetTail, duetInk, duetRing: nextDuetRing } =
+    themeColors(theme, accentFor(ag.track, ag.settings));
   root.dataset.theme = theme;
-  const key = [bg, ink, ring, duetBg, duetInk, second].join("|");
+  const key = [bg, ink, ring, duetBg, duetInk, nextDuetRing].join("|");
   if (key === themeKey) return;
   themeKey = key;
   for (const [k, v] of [["--me-bg", bg], ["--me-tail", tail], ["--me-ink", ink],
@@ -952,7 +924,7 @@ function applyTheme() {
     if (v) root.style.setProperty(k, v); else root.style.removeProperty(k);
   }
   meRing = ring;
-  duetRing = theme === "green" || theme === "mono" ? ring : tint(second, 0.7);
+  duetRing = nextDuetRing;
   for (const it of items.values()) setRingColor(it);
 }
 function applyOptions() {

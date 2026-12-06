@@ -93,3 +93,39 @@ export function inkFor(hexes) {
   const cw = 1.05 / (L + 0.05), cb = (L + 0.05) / (0.0056 + 0.05);
   return cw >= 3 || cw >= cb ? "#ffffff" : "#111111";
 }
+
+// Lighter tint of a hex colour, for ripple rings.
+export function tint(hex, k) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return "#c8c8d0";
+  const n = parseInt(m[1], 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (255 - v) * k));
+  return `rgb(${c.join(",")})`;
+}
+
+// Bubble colours for `theme` ("classic", "album", "gradient", "green", "mono") given
+// `ac = accentFor(track, settings)`. Classic, green and mono ignore the album/accent colour.
+export function themeColors(theme, ac) {
+  const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : null);
+  const accent = hex(ac && ac.color) || "#0a84ff";
+  const pal = (Array.isArray(ac && ac.palette) ? ac.palette : []).map(hex).filter(Boolean);
+  let bg = "", tail = "", ink = "", ring = "#d6ebff";
+  if (theme === "album") { bg = tail = accent; ink = inkFor(accent); ring = tint(accent, 0.7); }
+  else if (theme === "gradient") {
+    const a = pal[0] || accent, b = pal[1] || pal[0] || accent;
+    bg = `linear-gradient(160deg, ${a}, ${b})`; tail = b; ink = inkFor([a, b]); ring = tint(a, 0.7);
+  } else if (theme === "green") { bg = tail = "#2fae55"; ink = "#ffffff"; ring = "#d4f5dd"; }
+  else if (theme === "mono") { bg = tail = "#4a4a4f"; ink = "#ffffff"; ring = "#e5e5ea"; }
+  let duetBg = bg, duetTail = tail, duetInk = ink;
+  const second = pal[1] || pal[0] || accent;
+  if (theme === "album") {
+    duetBg = duetTail = second;
+    duetInk = inkFor(second);
+  } else if (theme === "gradient") {
+    duetTail = pal[2] || second;
+    duetBg = `linear-gradient(160deg, ${second}, ${duetTail})`;
+    duetInk = inkFor([second, duetTail]);
+  }
+  const duetRing = theme === "album" || theme === "gradient" ? tint(second, 0.7) : ring;
+  return { bg, tail, ink, ring, duetBg, duetTail, duetInk, duetRing };
+}
