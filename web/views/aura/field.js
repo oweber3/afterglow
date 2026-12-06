@@ -3,6 +3,8 @@
 // the GPU only scales one small picture: no full-screen blur. The pure parts (colours from the
 // art, tones, where each field is) come first and are tested in tests/test_aura.mjs.
 
+import { effectPixels } from "../../shared/quality.js";
+
 const HEX = /^#[0-9a-f]{6}$/i;
 
 export function hexToRgb(hex) {
@@ -165,18 +167,38 @@ export function varyRgb(rgb, hue, lift) {
 
 const LONG_SIDE = 160;           // pixels of the small canvas along the screen's longer side
 
+export function fieldSpriteGeometry(radius, blur) {
+  // With no blur, every radius shares the same profile. With blur, bucket the source
+  // radius within half a pixel so scaling a sprite barely changes the blur width.
+  const r = blur > 0 ? Math.max(1, Math.round(radius)) : 64;
+  return { radius: r, side: 2 * (r + Math.ceil(blur * 3) + 2) };
+}
+
+function paintBlob(ctx, x, y, radius, rgb, alpha, core) {
+  const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  grad.addColorStop(0, `rgba(${rgb},${alpha})`);
+  grad.addColorStop(core, `rgba(${rgb},${alpha * 0.94})`);
+  grad.addColorStop(core + (1 - core) * 0.35, `rgba(${rgb},${alpha * 0.6})`);
+  grad.addColorStop(core + (1 - core) * 0.65, `rgba(${rgb},${alpha * 0.22})`);
+  grad.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+}
+
 // A painter for one <canvas>. update(...) every frame it should change; colours glide to new
 // ones over about two seconds after a song change.
 export function createField(canvas) {
   const ctx = canvas.getContext("2d", { alpha: false });
   let cur = null;                // [{rgb}] current colours, gliding toward `want`
   let want = null;
+  let targetShades = [];
   let base = [10, 8, 12], baseWant = base;
   let w = 0, h = 0;
+  const blobs = PATHS.map(() => ({ key: null, sprites: new Map() }));
 
-  function size(vw, vh) {
-    const W = vw >= vh ? LONG_SIDE : Math.max(1, Math.round((LONG_SIDE * vw) / vh));
-    const H = vw >= vh ? Math.max(1, Math.round((LONG_SIDE * vh) / vw)) : LONG_SIDE;
+  function size(vw, vh, scale) {
+    const W = effectPixels(vw >= vh ? LONG_SIDE : LONG_SIDE * vw / vh, scale);
+    const H = effectPixels(vw >= vh ? LONG_SIDE * vh / vw : LONG_SIDE, scale);
     if (W !== w || H !== h) { w = canvas.width = W; h = canvas.height = H; }
   }
 
@@ -184,12 +206,13 @@ export function createField(canvas) {
     // colors: toned [r,g,b] list; base: [r,g,b]. instant: no glide (first paint, still frame).
     setColors(colors, baseRgb, instant = false) {
       want = colors.map((c) => c.slice());
+      targetShades = PATHS.map(({ c, hue, lift }) => varyRgb(want[c % want.length], hue, lift).join(","));
       baseWant = baseRgb.slice();
       if (instant || !cur) { cur = want.map((c) => c.slice()); base = baseWant.slice(); }
     },
     // t: drift seconds; breath: 0..1 (music level or idle breath); dt: ms since the last paint.
-    paint({ t, breath, dt, alpha, core, blur, vw, vh, pulse }) {
-      size(vw, vh);
+    paint({ t, breath, dt, alpha, core, blur, vw, vh, pulse, scale = 1 }) {
+      size(vw, vh, scale);
       if (!cur) return;
       const k = 1 - Math.exp(-Math.max(0, dt) / 700);
       const glide = (a, b) => { for (let j = 0; j < 3; j++) a[j] += (b[j] - a[j]) * k; };
@@ -200,30 +223,45 @@ export function createField(canvas) {
 
       ctx.globalCompositeOperation = "source-over";
       ctx.filter = "none";
+      ctx.globalAlpha = 1;
       ctx.fillStyle = `rgb(${base.map(Math.round).join(",")})`;
       ctx.fillRect(0, 0, w, h);
-      ctx.globalCompositeOperation = "source-over";   // layered, not added: no wash to white
-      ctx.filter = blur > 0 ? `blur(${blur}px)` : "none";
       const L = Math.max(w, h);
       const swell = pulse ? 1 + 0.16 * breath : 1;
       const glow = pulse ? 0.82 + 0.3 * breath : 1;
+      const a = Math.min(1, alpha * glow);
+      const sigma = blur * (L / LONG_SIDE);
+      const filter = sigma > 0 ? `blur(${sigma}px)` : "none";
       for (let i = 0; i < FIELD_COUNT; i++) {
         const p = fieldPose(i, t);
-        const [r, g, b] = varyRgb(cur[p.color % cur.length], p.hue, p.lift);
+        const rgb = varyRgb(cur[p.color % cur.length], p.hue, p.lift).join(",");
         const x = p.x * w, y = p.y * h, rad = p.r * L * swell;
-        const grad = ctx.createRadialGradient(x, y, 0, x, y, rad);
-        const a = Math.min(1, alpha * glow);
-        // a roughly gaussian falloff (no visible ring); `core` holds the centre solid for longer
-        grad.addColorStop(0, `rgba(${r},${g},${b},${a})`);
-        grad.addColorStop(core, `rgba(${r},${g},${b},${a * 0.94})`);
-        grad.addColorStop(core + (1 - core) * 0.35, `rgba(${r},${g},${b},${a * 0.6})`);
-        grad.addColorStop(core + (1 - core) * 0.65, `rgba(${r},${g},${b},${a * 0.22})`);
-        grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
-        ctx.fillStyle = grad;
-        ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+        if (rgb !== targetShades[i]) {
+          // Preserve the exact HSV colour glide, including when a new song interrupts it.
+          ctx.globalAlpha = 1;
+          ctx.filter = filter;
+          paintBlob(ctx, x, y, rad, rgb, a, core);
+          ctx.filter = "none";
+          continue;
+        }
+
+        const bank = blobs[i], key = `${rgb}|${core}|${sigma}`;
+        if (key !== bank.key) { bank.sprites.clear(); bank.key = key; }
+        const { radius, side } = fieldSpriteGeometry(rad, sigma);
+        let sprite = bank.sprites.get(radius);
+        if (!sprite) {
+          sprite = canvas.ownerDocument.createElement("canvas");
+          sprite.width = sprite.height = side;
+          const s = sprite.getContext("2d");
+          s.filter = filter;
+          paintBlob(s, side / 2, side / 2, radius, rgb, 1, core);
+          bank.sprites.set(radius, sprite);
+        }
+        const half = (side / 2) * rad / radius;
+        ctx.globalAlpha = a;
+        ctx.drawImage(sprite, x - half, y - half, half * 2, half * 2);
       }
-      ctx.filter = "none";
-      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = 1;
     },
   };
 }
