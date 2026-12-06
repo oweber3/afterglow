@@ -148,8 +148,8 @@ export const OFFSET_LIMIT_MS = 10000;
 
 export const DEFAULTS = Object.freeze({
   lyrics_offset_ms: 0,
-  lyrics_kpoe: false,
-  lyrics_netease: false,
+  lyrics_kpoe: true,
+  lyrics_netease: true,
   reduced_motion: false,
   glow_enabled: true,
   glow_style: "orbit",

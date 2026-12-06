@@ -78,8 +78,8 @@ DEFAULTS: dict[str, Any] = {
     # Unofficial Apple Music motion artwork lookup (afterglow/motion_art.py). On by default;
     # a saved `false` stays false. motion_backgrounds: play it behind the views too.
     "motion_artwork": True,
-    "lyrics_kpoe": False,
-    "lyrics_netease": False,
+    "lyrics_kpoe": True,
+    "lyrics_netease": True,
     "motion_backgrounds": True,
     # Bubbles view options (set in the settings window).
     "bubbles_header": "song",
@@ -359,8 +359,9 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     # Unofficial feature: a missing key means the default (on), but a hand-edited oddity ("false",
     # 0, ...) is not a real `true`, so it stays off. motion_backgrounds: an oddity means the default.
     out["motion_artwork"] = out["motion_artwork"] is True
-    out["lyrics_kpoe"] = out["lyrics_kpoe"] is True
-    out["lyrics_netease"] = out["lyrics_netease"] is True
+    for key in ("lyrics_kpoe", "lyrics_netease"):  # on by default; a malformed value means the default
+        if not isinstance(out[key], bool):
+            out[key] = True
     if not isinstance(out["motion_backgrounds"], bool):
         out["motion_backgrounds"] = DEFAULTS["motion_backgrounds"]
     for key in ("glow_style", "glow_border_px") + _UNIT_KEYS:

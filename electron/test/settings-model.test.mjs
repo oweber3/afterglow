@@ -200,9 +200,9 @@ test("play live album art in backgrounds: a row under Motion artwork in the Albu
   assert.equal(DEFAULTS[rows[i + 1].needs], true, "so the panel is not greyed before the first settings message");
 });
 
-test("lyrics_kpoe switch: bool only, off by default, and row exists as a switch", async () => {
+test("lyrics_kpoe switch: bool only, on by default, and row exists as a switch", async () => {
   const { DEFAULTS, OPTION_ROWS } = await import("../settings/renderer/model.mjs");
-  assert.equal(DEFAULTS.lyrics_kpoe, false);
+  assert.equal(DEFAULTS.lyrics_kpoe, true);
   assert.equal(OPTION_ROWS.lyrics_kpoe.type, "switch");
   assert.equal(OPTION_ROWS.lyrics_kpoe.label, "Apple Music word timing (unofficial)");
   assert.ok(OPTION_ROWS.lyrics_kpoe.help);
@@ -214,9 +214,9 @@ test("lyrics_kpoe switch: bool only, off by default, and row exists as a switch"
   assert.equal(flattenState(settingsMsg({ lyrics_kpoe: false }), null).lyrics_kpoe, false);
 });
 
-test("lyrics_netease switch: bool only, off by default, and row exists as a switch", async () => {
+test("lyrics_netease switch: bool only, on by default, and row exists as a switch", async () => {
   const { DEFAULTS, OPTION_ROWS } = await import("../settings/renderer/model.mjs");
-  assert.equal(DEFAULTS.lyrics_netease, false);
+  assert.equal(DEFAULTS.lyrics_netease, true);
   assert.equal(OPTION_ROWS.lyrics_netease.type, "switch");
   assert.equal(OPTION_ROWS.lyrics_netease.label, "NetEase word timing (unofficial)");
   assert.ok(OPTION_ROWS.lyrics_netease.help);
