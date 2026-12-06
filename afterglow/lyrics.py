@@ -142,9 +142,10 @@ SPREAD_MAX_SPAN_MS = 30_000
 # 8: translated and romanised lyrics (translation, roman, translation_lang, roman_lang).
 # 9: TTML singer roles and timed backing vocals.
 # 10: words masked with a dash ("b-") count as censored.
+# 11: record the matched duration and retry outdated optional-source checks.
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
-CACHE_VERSION = 10
+CACHE_VERSION = 11
 
 
 # --------------------------------------------------------------------------
@@ -286,6 +287,15 @@ def _similarity(a: str, b: str) -> float:
     return ratio
 
 
+def _same_title(wanted: str, candidate: str) -> bool:
+    """Exact title after ignoring catalog tags, case, and punctuation."""
+    def normalize_title(title: str) -> str:
+        return _normalize(clean_title(title).replace("'", "").replace("’", ""))
+
+    title = normalize_title(wanted)
+    return bool(title) and title == normalize_title(candidate)
+
+
 def score_candidate(wanted: TrackQuery, candidate: TrackQuery) -> float:
     """How well a provider's candidate matches the wanted song, 0..1.
 
@@ -327,9 +337,10 @@ def _ms(value: Any) -> int | None:
     """A non-negative millisecond value, or None for anything else (bools too)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value < 0:
+    # Times cross the wire as JSON numbers and must fit exactly in JavaScript.
+    if not 0 <= value <= 2**53 - 1:
         return None
-    return int(round(value))
+    return round(value)
 
 
 def _words_for_line(raw: Any, text: str, start: int,
@@ -631,54 +642,63 @@ def _cache_path(cache_dir: Path, key: str) -> Path:
     return cache_dir / (hashlib.sha1(key.encode("utf-8")).hexdigest()[:20] + ".json")
 
 
+@dataclass(frozen=True)
+class _CachedLyrics:
+    result: LyricsResult
+    duration_ms: int | None
+    current: bool
+    needs_provider_check: bool
+    checked_sources: frozenset[str]
+
+
 def _cache_read(cache_dir: Path, key: str, now: float,
                 duration_ms: int | None = None, *,
                 check_kpoe: bool = False,
-                check_netease: bool = False) -> tuple[LyricsResult | None, bool]:
-    """``(result, current)``. ``current`` is False for an entry written by an
-    older cache version: it should be looked up again (once), and is only a
-    fallback if that fails. Enabling KPoe or NetEase also rechecks, once,
-    eligible entries saved before that provider was checked. ``(None, False)`` for no usable entry."""
+                check_netease: bool = False) -> _CachedLyrics | None:
+    """Read a cache hit, marking it for refresh when its version or provider checks are outdated."""
     path = _cache_path(cache_dir, key)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         version = data.get("v")
         if (isinstance(version, bool) or not isinstance(version, int)
                 or version > CACHE_VERSION or data.get("key") != key):
-            return None, False
+            return None
         current = version == CACHE_VERSION
-        needs_kpoe = check_kpoe and data.get("kpoe_checked") is not True
-        needs_netease = check_netease and data.get("netease_checked") is not True
+        checked = frozenset(
+            source for source in (SOURCE_KPOE, SOURCE_NETEASE)
+            if current and data.get(f"{source}_checked") is True
+        )
+        needs_kpoe = check_kpoe and SOURCE_KPOE not in checked
+        needs_netease = check_netease and SOURCE_NETEASE not in checked
         status = data["status"]
+        stored_duration = _ms(data.get("duration_ms"))
+        if duration_ms:
+            if stored_duration and abs(stored_duration - duration_ms) > DURATION_TOLERANCE_MS:
+                return None
+            if current and not stored_duration:
+                return None
         if status == STATUS_NOT_FOUND:
             if not current or needs_kpoe or needs_netease or now - float(data["saved_at"]) > NOT_FOUND_TTL_S:
-                return None, False
-            # Stored for another duration than the one asked for now (or
-            # without one): the miss may have been a wrong duration. Look again.
-            stored = data.get("duration_ms")
-            if duration_ms:
-                if (isinstance(stored, bool) or not isinstance(stored, (int, float))
-                        or abs(stored - duration_ms) > DURATION_TOLERANCE_MS):
-                    return None, False
-            return LyricsResult(STATUS_NOT_FOUND), True
+                return None
+            return _CachedLyrics(LyricsResult(STATUS_NOT_FOUND), stored_duration, True, False, checked)
         if status not in (STATUS_SYNCED, STATUS_PLAIN, STATUS_INSTRUMENTAL):
-            return None, False
+            return None
         lines = data.get("lines") or []
         plain = data.get("plain")
         source = data.get("source")
         if not isinstance(lines, list) or not (plain is None or isinstance(plain, str)):
-            return None, False
+            return None
         score = data.get("score")
         tlang = data.get("translation_lang")
         rlang = data.get("roman_lang")
         word_synced = data.get("word_synced") is True
         effective_source = source if isinstance(source, str) else SOURCE_LRCLIB
-        if needs_kpoe and effective_source != SOURCE_KPOE:
-            current = False
-        if needs_netease and effective_source not in (SOURCE_KPOE, "amll", SOURCE_NETEASE):
-            if not word_synced or effective_source == SOURCE_LRCLIB:
-                current = False
-        return LyricsResult(
+        needs_provider_check = (
+            (needs_kpoe and effective_source != SOURCE_KPOE)
+            or (needs_netease and effective_source not in (SOURCE_KPOE, "amll", SOURCE_NETEASE)
+                and (not word_synced or effective_source == SOURCE_LRCLIB))
+        )
+        result = LyricsResult(
             status, lines, plain,
             word_synced=word_synced,
             # v1 entries predate providers: everything came from LRCLIB then.
@@ -686,9 +706,11 @@ def _cache_read(cache_dir: Path, key: str, now: float,
             score=float(score) if isinstance(score, (int, float)) else 0.0,
             translation_lang=tlang if isinstance(tlang, str) and tlang else None,
             roman_lang=rlang if isinstance(rlang, str) and rlang else None,
-        ), current
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None, False
+        )
+        return _CachedLyrics(result, stored_duration, current and not needs_provider_check,
+                             needs_provider_check, checked)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+        return None
 
 
 def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float,
@@ -700,7 +722,7 @@ def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float,
         payload["kpoe_checked"] = True
     if netease_checked:
         payload["netease_checked"] = True
-    if result.status == STATUS_NOT_FOUND and duration_ms:
+    if duration_ms:
         payload["duration_ms"] = duration_ms
     tmp_name = None
     try:
@@ -1322,16 +1344,17 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     chain = default_providers(lyrics_kpoe=lyrics_kpoe, lyrics_netease=lyrics_netease) if providers is None else tuple(providers)
     check_kpoe = lyrics_kpoe and any(provider.name == SOURCE_KPOE for provider in chain)
     check_netease = lyrics_netease and any(provider.name == SOURCE_NETEASE for provider in chain)
-    cached, current = (None, False) if refresh else _cache_read(
+    cached = None if refresh else _cache_read(
         directory, key, now, duration_ms, check_kpoe=check_kpoe, check_netease=check_netease)
-    if cached is not None and current:
-        return cached
-    stale = cached  # an earlier find that can still serve as a fallback
+    if cached is not None and cached.current:
+        return cached.result
+    stale = cached.result if cached is not None else None
 
     query = TrackQuery(title, artist, album, duration_ms, lang=lang)
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S), verify=shared_ssl_context())
     had_error = False
+    checked = set(cached.checked_sources) if cached is not None else set()
     result: LyricsResult | None = None
     try:
         for provider in chain:
@@ -1345,6 +1368,10 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                 log.exception("lyrics provider %s crashed", getattr(provider, "name", "?"))
                 had_error = True
                 continue
+            if found is None or found.complete:
+                checked.add(provider.name)
+            else:
+                had_error = True
             if found is not None and result_rank(found) > result_rank(result):
                 result = found
             if result is not None and result.word_synced:
@@ -1356,20 +1383,28 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
             except Exception:
                 pass
 
+    kpoe_checked = SOURCE_KPOE in checked
+    netease_checked = SOURCE_NETEASE in checked
+    # A recheck for a newly enabled source may offer worse timing than the old find.
+    if cached is not None and cached.needs_provider_check and result_rank(stale) > result_rank(result):
+        result = None
     if result:
         if result.complete:
-            _cache_write(directory, key, result, now, kpoe_checked=check_kpoe,
-                         netease_checked=check_netease)
+            _cache_write(directory, key, result, now, duration_ms, kpoe_checked=kpoe_checked,
+                         netease_checked=netease_checked)
         return result
-    if stale is not None:
-        if not had_error:  # nothing found now: keep the old find, as current
-            _cache_write(directory, key, stale, now, kpoe_checked=check_kpoe,
-                         netease_checked=check_netease)
-        return stale
+    if cached is not None:
+        if not had_error:  # keep the old find, as current
+            # Older entries lack a duration. Record the duration of this recheck
+            # so the fallback cannot also be reused for another recording.
+            retained_duration = cached.duration_ms or duration_ms
+            _cache_write(directory, key, cached.result, now, retained_duration,
+                         kpoe_checked=kpoe_checked, netease_checked=netease_checked)
+        return cached.result
     # A retry never overwrites an earlier find. Without a plausible duration
     # the miss may just be a placeholder from the player: don't remember it.
     if (not had_error and not refresh and duration_ms is not None
             and duration_ms >= MIN_CACHEABLE_DURATION_MS):
         _cache_write(directory, key, _NOT_FOUND, now, duration_ms,
-                     kpoe_checked=check_kpoe, netease_checked=check_netease)
+                     kpoe_checked=kpoe_checked, netease_checked=netease_checked)
     return LyricsResult(STATUS_NOT_FOUND)

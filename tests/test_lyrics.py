@@ -1622,3 +1622,91 @@ def test_censored_word_file_kept_when_the_uncensored_text_has_no_usable_timing()
         ("Lanterns drift on silver water", "Hold the dang flame", "Morning finds us")))
     best = _pick([word_record(masked, syncedLyrics=late, plainLyrics=None)])
     assert best.status == lyrics.STATUS_SYNCED and "b-" in lyrics._result_text(best)
+
+
+def test_cached_positive_match_is_rechecked_for_a_different_duration(tmp_path):
+    short = FakeLrclib(get=record(syncedLyrics="[00:01.00]Silver light"))
+    long = FakeLrclib(get=record(duration=240, syncedLyrics="[00:04.00]Silver light moves"))
+    assert run_fetch(short, tmp_path).lines[0]["text"] == "Silver light"
+    result = run_fetch(long, tmp_path, duration_ms=240_000)
+    assert result.lines[0]["text"] == "Silver light moves"
+
+
+def test_checking_kpoe_does_not_downgrade_cached_word_timing(tmp_path):
+    lower = FakeProvider("kpoe", synced("kpoe"))
+    original = FakeProvider("lrclib", synced("lrclib", word=True))
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(FakeLrclib())) as client:
+            args = ("Paper Lanterns", "Made Up Band", "Imaginary", 215_000)
+            await fetch_lyrics(*args, cache_dir=tmp_path, client=client, providers=[original])
+            for _ in range(2):
+                result = await fetch_lyrics(*args, cache_dir=tmp_path, client=client,
+                                            providers=[lower], lyrics_kpoe=True)
+                assert result.source == "lrclib" and result.word_synced
+
+    asyncio.run(go())
+    assert lower.calls == 1
+
+
+@pytest.mark.parametrize("source", ["kpoe", "netease"])
+def test_optional_provider_is_retried_after_failure_with_cached_fallback(tmp_path, source):
+    optional = FakeProvider(source, synced(source, word=True), fail=True)
+    fallback = FakeProvider("lrclib", synced("lrclib", word=True))
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(FakeLrclib())) as client:
+            args = ("Paper Lanterns", "Made Up Band", "Imaginary", 215_000)
+            options = {"lyrics_kpoe": source == "kpoe", "lyrics_netease": source == "netease"}
+            initial = await fetch_lyrics(*args, cache_dir=tmp_path, client=client,
+                                        providers=[optional, fallback], **options)
+            assert initial.source == "lrclib"
+            optional.fail = False
+            upgraded = await fetch_lyrics(*args, cache_dir=tmp_path, client=client,
+                                         providers=[optional, fallback], **options)
+            assert upgraded.source == source
+
+    asyncio.run(go())
+
+
+def test_cached_match_from_unknown_duration_is_rechecked_when_duration_arrives(tmp_path):
+    short = FakeLrclib(get=record(syncedLyrics="[00:01.00]Thin silver light"))
+    long = FakeLrclib(get=record(duration=240, syncedLyrics="[00:04.00]Shadows drift"))
+    assert run_fetch(short, tmp_path, duration_ms=None).lines[0]["text"] == "Thin silver light"
+    result = run_fetch(long, tmp_path, duration_ms=240_000)
+    assert result.lines[0]["text"] == "Shadows drift"
+
+
+def test_provider_recheck_keeps_the_cached_match_duration(tmp_path):
+    saved = FakeProvider("lrclib", synced("lrclib", word=True))
+    kpoe = FakeProvider("kpoe", synced("kpoe"))
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(FakeLrclib())) as client:
+            args = ("Paper Lanterns", "Made Up Band", "Imaginary")
+            await fetch_lyrics(*args, 215_000, cache_dir=tmp_path, client=client, providers=[saved])
+            result = await fetch_lyrics(*args, 215_000, cache_dir=tmp_path, client=client,
+                                        providers=[kpoe], lyrics_kpoe=True)
+            assert result.source == "lrclib"
+            result = await fetch_lyrics(*args, 240_000, cache_dir=tmp_path, client=client,
+                                        providers=[kpoe], lyrics_kpoe=True)
+            assert result.source == "kpoe"
+
+    asyncio.run(go())
+
+
+def test_pre_fix_cache_check_does_not_hide_a_provider_word_upgrade(tmp_path):
+    key = lyrics.cache_key("Paper Lanterns", "Made Up Band")
+    file = lyrics._cache_path(tmp_path, key)
+    old = synced("lrclib", word=True)
+    file.write_text(json.dumps({"v": 10, "key": key, "kpoe_checked": True, **old.to_dict()}),
+                    encoding="utf-8")
+    kpoe = FakeProvider("kpoe", synced("kpoe", word=True))
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(FakeLrclib())) as client:
+            return await fetch_lyrics("Paper Lanterns", "Made Up Band", "Imaginary", 215_000,
+                                      cache_dir=tmp_path, client=client,
+                                      providers=[kpoe], lyrics_kpoe=True)
+
+    assert asyncio.run(go()).source == "kpoe"
