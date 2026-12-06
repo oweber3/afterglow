@@ -1,5 +1,5 @@
 // The view picker: a popover under (or above) a screen's button, listing every view
-// with its drawing. Clicking outside or Esc closes it (the browser's popover does that).
+// with its drawing. Keep it in the top layer until the closing fade finishes.
 
 import { previewEl } from "./previews.mjs";
 import { setupViewOptions } from "./model.mjs";
@@ -8,28 +8,37 @@ const CHECK = '<svg class="check" viewBox="0 0 14 14" aria-hidden="true"><path d
 
 let box = null;
 let anchor = null;
-// The click on a screen's button closes its open picker (a click outside it) before the
-// click itself arrives; remember that, so the click doesn't open it straight back.
-let closed = { button: null, at: 0 };
+let motion = null;
+let animations = [];
 
 function ensureBox() {
   if (box) return box;
   box = document.createElement("div");
   box.className = "picker";
-  box.setAttribute("popover", "auto");
+  box.setAttribute("popover", "manual");
   box.setAttribute("role", "menu");
-  box.addEventListener("toggle", (ev) => {
-    if (ev.newState === "closed" && anchor) {
-      closed = { button: anchor, at: performance.now() };
-      anchor.setAttribute("aria-expanded", "false");
-      anchor = null;
+  document.addEventListener("pointerdown", (ev) => {
+    if (anchor && !anchor.contains(ev.target) && !box.contains(ev.target)) closePicker();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (anchor && ev.key === "Escape") {
+      ev.preventDefault();
+      closePicker({ restoreFocus: true });
     }
   });
+  document.addEventListener("focusin", (ev) => {
+    if (anchor && !anchor.contains(ev.target) && !box.contains(ev.target)) closePicker();
+  });
   box.addEventListener("keydown", (ev) => {
-    if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+    if (ev.key === "Tab") {
+      closePicker({ restoreFocus: true });
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(ev.key)) return;
     const items = [...box.querySelectorAll("button")];
     const i = items.indexOf(document.activeElement);
-    const next = items[(i + (ev.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
+    const next = ev.key === "Home" ? items[0] : ev.key === "End" ? items.at(-1)
+      : items[(i + (ev.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
     if (next) next.focus();
     ev.preventDefault();
   });
@@ -39,13 +48,14 @@ function ensureBox() {
 
 // Open the picker for one screen. button: the screen's button (the picker sits by it);
 // current: its view; art: the cover's URL; label: "Screen 1"; onPick(view).
-export function openPicker(button, { current, art = null, label = "", onPick }) {
+export function openPicker(button, { current, art = null, label = "", onPick, homeMotion }) {
   const el = ensureBox();
-  if (anchor === button && el.matches(":popover-open")) {
-    el.hidePopover();
+  if (anchor === button) {
+    closePicker({ restoreFocus: true });
     return;
   }
-  if (closed.button === button && performance.now() - closed.at < 300) return;
+  closePicker({ instant: true });
+  motion = homeMotion;
   el.replaceChildren();
   el.setAttribute("aria-label", label ? `Look for ${label}` : "Look");
   for (const o of setupViewOptions()) {
@@ -59,31 +69,84 @@ export function openPicker(button, { current, art = null, label = "", onPick }) 
     b.append(previewEl(o.value, { art }), name);
     b.insertAdjacentHTML("beforeend", CHECK);
     b.addEventListener("click", () => {
-      el.hidePopover();
+      closePicker({ restoreFocus: true });
       if (o.value !== current) onPick(o.value);
     });
     el.append(b);
   }
-  if (anchor) anchor.setAttribute("aria-expanded", "false");
   anchor = button;
   button.setAttribute("aria-expanded", "true");
+  el.inert = false;
+  el.style.maxHeight = "";
   el.showPopover();
-  place(el, button);
+  const { left, top, below, clip, maxHeight } = pickerPlacement(
+    button.getBoundingClientRect(), el.offsetWidth, el.offsetHeight, innerWidth, innerHeight,
+  );
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+  el.style.maxHeight = `${maxHeight}px`;
+  const radius = getComputedStyle(el).borderTopLeftRadius;
+  animations.push(motion.animate(el, [
+    { clipPath: clip, opacity: 0 },
+    { clipPath: `inset(0px round ${radius})`, opacity: 1 },
+  ], 520, { fill: "backwards" }));
+  if (!motion.reduced) {
+    const items = [...el.children];
+    for (const [i, item] of (below ? items : items.reverse()).entries()) {
+      animations.push(motion.animate(item, [
+        { opacity: 0, transform: `translateY(${below ? -5 : 6}px)` },
+        { opacity: 1, transform: "translateY(0)" },
+      ], 250, { delay: 45 + i * 18, fill: "backwards" }));
+    }
+  }
   const on = el.querySelector('[aria-checked="true"]') || el.querySelector("button");
   if (on) on.focus();
 }
 
-// Under the button, or above it when there is no room below; inside the window.
-function place(el, button) {
-  const r = button.getBoundingClientRect();
-  const w = el.offsetWidth, h = el.offsetHeight, pad = 8;
-  const left = Math.min(Math.max(pad, r.left), innerWidth - w - pad);
-  const below = r.bottom + 6;
-  const top = below + h <= innerHeight - pad ? below : Math.max(pad, r.top - 6 - h);
-  el.style.left = `${left}px`;
-  el.style.top = `${top}px`;
+// Start the reveal at the edge nearest the trigger, even when the menu has to
+// move sideways or scroll to fit inside the window.
+export function pickerPlacement(button, width, height, viewportWidth, viewportHeight) {
+  const pad = 8, gap = 6;
+  const left = Math.max(pad, Math.min(button.left, viewportWidth - width - pad));
+  const aboveRoom = button.top - gap - pad;
+  const belowRoom = viewportHeight - pad - button.bottom - gap;
+  const below = belowRoom >= height || belowRoom > aboveRoom;
+  const maxHeight = Math.max(0, below ? belowRoom : aboveRoom);
+  const visibleHeight = Math.min(height, maxHeight);
+  const top = below ? button.bottom + gap : button.top - gap - visibleHeight;
+  const pillHeight = Math.min(visibleHeight, button.bottom - button.top);
+  const pillLeft = Math.max(0, Math.min(width - 24, button.left - left));
+  const pillRight = Math.min(width, Math.max(pillLeft + 24, button.right - left));
+  const space = visibleHeight - pillHeight;
+  const clip = `inset(${below ? 0 : space}px ${width - pillRight}px ${below ? space : 0}px ${pillLeft}px round ${pillHeight / 2}px)`;
+  return { left, top, below, clip, maxHeight };
 }
 
-export function closePicker() {
-  if (box && box.matches(":popover-open")) box.hidePopover();
+export function closePicker({ instant = false, restoreFocus = false } = {}) {
+  if (!box?.matches(":popover-open") || (!anchor && !instant)) return;
+  const button = anchor;
+  const opacity = getComputedStyle(box).opacity;
+  anchor = null;
+  button?.setAttribute("aria-expanded", "false");
+  if (restoreFocus) button?.focus({ preventScroll: true });
+  box.inert = true;
+  if (instant) {
+    for (const animation of animations) animation.cancel();
+    animations = [];
+    box.hidePopover();
+    return;
+  }
+  // Freeze the opening shape and stagger if the user dismisses mid-reveal.
+  // The close itself always animates opacity alone.
+  for (const animation of animations) {
+    if (animation.playState === "running") animation.pause();
+  }
+  const fade = motion.animate(box, [{ opacity }, { opacity: 0 }], 140, { easing: "ease-in" });
+  animations.push(fade);
+  fade.onfinish = () => {
+    if (animations.at(-1) !== fade) return;
+    box.hidePopover();
+    for (const animation of animations) animation.cancel();
+    animations = [];
+  };
 }
