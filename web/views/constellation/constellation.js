@@ -3,7 +3,9 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { currentLine, currentWord, hasLyricText } from "../../shared/timing.js";
 import { spring, bloom } from "./spring.js";
+import { createStarGlows } from "./glows.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
+import { effectScale, renderQuality } from "../../shared/quality.js";
 import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
 import { loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -25,13 +27,14 @@ const reducedMotion = () =>
   !!(ag.settings && ag.settings.reduced_motion) || !!(mq && mq.matches) || params.get("motion") === "reduced";
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
+const drawGlow = createStarGlows();
 const ag = createClient();
 followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("constellation"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Constellation", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: [".cs-plate"] }) });
 
-let W = 1, H = 1, VMIN = 1, dpr = 1;
+let W = 1, H = 1, VMIN = 1, dpr = 1, glowScale = 1;
 function resize() {
   dpr = window.devicePixelRatio || 1;
   W = window.innerWidth; H = window.innerHeight; VMIN = Math.min(W, H);
@@ -285,20 +288,21 @@ function drawStar(x, y, size, alpha, col, cur, scale, flash, idleT, idx, pulse) 
   ctx.globalAlpha = alpha;
   // halo: cool and small for earlier stars, the accent for the current one
   const hr = r * (2.4 + 0.8 * cur);
-  const hc = cur <= 0 ? col.halo : cur >= 1 ? col.accent : mixHex(col.halo, col.accent, cur);
-  const g = ctx.createRadialGradient(x, y, 0, x, y, hr);
-  g.addColorStop(0, rgba(hc, 0.2 + 0.32 * cur));
-  g.addColorStop(1, rgba(hc, 0));
-  ctx.fillStyle = g;
-  ctx.fillRect(x - hr, y - hr, hr * 2, hr * 2);
+  if (cur <= 0) drawGlow(ctx, "halo", col.halo, x, y, hr, dpr, glowScale);
+  else if (cur >= 1) drawGlow(ctx, "current", col.accent, x, y, hr, dpr, glowScale);
+  else {
+    // Only the previous word changes hue, briefly. Keep its exact interpolation.
+    const hc = mixHex(col.halo, col.accent, cur);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, hr);
+    g.addColorStop(0, rgba(hc, 0.2 + 0.32 * cur));
+    g.addColorStop(1, rgba(hc, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(x - hr, y - hr, hr * 2, hr * 2);
+  }
   if (flash > 0.004) {
-    const fr = baseR() * 4.2;
-    const fg = ctx.createRadialGradient(x, y, 0, x, y, fr);
-    fg.addColorStop(0, rgba(col.accent, 0.85 * flash));
-    fg.addColorStop(0.4, rgba(col.accent, 0.3 * flash));
-    fg.addColorStop(1, rgba(col.accent, 0));
-    ctx.fillStyle = fg;
-    ctx.fillRect(x - fr, y - fr, fr * 2, fr * 2);
+    ctx.globalAlpha = alpha * flash;
+    drawGlow(ctx, "flash", col.accent, x, y, baseR() * 4.2, dpr, glowScale);
+    ctx.globalAlpha = alpha;
   }
   const points = STAR_POINTS[opt.stars] ?? 4;
   starPath(x, y, r, -Math.PI / 2, points);
@@ -436,6 +440,7 @@ let layoutSig = "";
 // and a fresh layout when anything that shapes the star walk changed.
 function applyLook() {
   opt = readOptions(ag.settings, params);
+  glowScale = effectScale(renderQuality(ag.settings));
   colors = themeColors(opt.colors, accentFor(ag.track, ag.settings).color);
   cardTop = ag.track ? cardReserve(opt.card, VMIN / 100) : 0;
   const sig = [opt.starsize, cardTop].join("|");
