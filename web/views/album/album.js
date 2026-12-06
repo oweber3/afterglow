@@ -240,6 +240,7 @@ function applyLyricsOpen() {
 
 let lyrMode = "";          // "synced" | "plain" | "note" | ""
 let lyrText = "", lyrKey = "";
+let lyrPayload = null;
 let snapNext = false;
 let lines = [], lineEls = [], lineTop = [], lineH = [], curIdx = -2, boxH = 0, scrollY = 0, needMeasure = false;
 
@@ -260,8 +261,11 @@ function updateLyrics(force) {
     note = st === "loading" ? "Looking for lyrics" : st === "instrumental" ? "Instrumental" : "No lyrics for this song";
   }
   const key = (ok ? l.track_id : "") + "|" + mode + "|" + (mode === "synced" ? ls.length : text.length) + "|" + note;
-  if (!force && key === lyrKey) return;
+  // A replacement message can have the same length with new text or timings.
+  const payload = mode === "synced" || mode === "plain" ? l : null;
+  if (!force && key === lyrKey && payload === lyrPayload) return;
   lyrKey = key;
+  lyrPayload = payload;
   setMode(mode);
   els.lyr.classList.toggle("has", !!mode);
   scrollY = 0; curIdx = -2;

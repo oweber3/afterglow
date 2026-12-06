@@ -204,6 +204,37 @@ for (const view of views) {
   });
 }
 
+test("Album shows replacement lyrics for the same track and length", async ({ page, mock }) => {
+  const track = { id: "paper-lanterns", title: "Paper Lanterns", artist: "Made Up Band",
+    duration_ms: 120_000, color: "#a66b67", palette: ["#a66b67"] };
+  let openSocket;
+  const connected = new Promise((resolve) => { openSocket = resolve; });
+  await page.routeWebSocket("**/ws", openSocket);
+  await page.goto(`${BASE}/views/album/?lyrics=1&still=1`);
+  const socket = await connected;
+  const messages = [];
+  socket.onMessage((msg) => messages.push(JSON.parse(msg)));
+  const send = (msg) => socket.send(JSON.stringify({ v: 1, ...msg }));
+  send({ type: "track", track });
+  send({ type: "playback", track_id: track.id, position_ms: 3000,
+    playing: false, sampled_at_ms: Date.now(), controls: { seek: true } });
+  const panel = page.locator("#lyrScroll");
+  const synced = (text, start_ms) => send({ type: "lyrics", track_id: track.id,
+    status: "synced", lines: [{ text, start_ms, end_ms: start_ms + 1000 }] });
+  synced("First line", 1000);
+  await expect(panel).toHaveText("First line");
+  synced("Updated line", 3000);
+  await expect(panel).toHaveText("Updated line");
+  await panel.getByText("Updated line").dispatchEvent("click");
+  await expect.poll(() => messages.find((msg) => msg.action === "seek")?.position_ms).toBe(2920);
+
+  const plain = (text) => send({ type: "lyrics", track_id: track.id, status: "plain", plain: text });
+  plain("First verse");
+  await expect(panel).toHaveText("First verse");
+  plain("Other verse");
+  await expect(panel).toHaveText("Other verse");
+});
+
 // Frame-rate check (run alone: npm run fps). HEADED Chromium: headless rAF is a
 // fixed 60.0 timer and says nothing. Two 10 s runs per view, the better one is
 // judged (shared, noisy machine); both are printed. Playing live in the lyric
