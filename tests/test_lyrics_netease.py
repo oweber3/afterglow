@@ -208,11 +208,11 @@ def test_server_error_falls_through_to_lrclib(tmp_path, monkeypatch):
                                       cache_dir=tmp_path, client=client, lyrics_netease=True)
 
     result = asyncio.run(run())
-    assert calls == ["amll", SOURCE_NETEASE, SOURCE_LRCLIB]
+    assert calls == [SOURCE_NETEASE, "amll", SOURCE_LRCLIB]
     assert result == FALLBACK
 
 
-def test_setting_off_never_calls_netease_and_order_is_kpoe_amll_netease_lrclib(tmp_path, monkeypatch):
+def test_setting_off_never_calls_netease_and_order_is_kpoe_netease_amll_lrclib(tmp_path, monkeypatch):
     calls = []
 
     class Stub:
@@ -241,7 +241,7 @@ def test_setting_off_never_calls_netease_and_order_is_kpoe_amll_netease_lrclib(t
     asyncio.run(run(False))
     assert calls == [SOURCE_KPOE, "amll", SOURCE_LRCLIB]
     asyncio.run(run(True))
-    assert calls == [SOURCE_KPOE, "amll", SOURCE_NETEASE, SOURCE_LRCLIB]
+    assert calls == [SOURCE_KPOE, SOURCE_NETEASE, "amll", SOURCE_LRCLIB]
 
 
 @pytest.mark.parametrize("source,word_synced,recheck", [

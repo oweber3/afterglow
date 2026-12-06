@@ -12,11 +12,11 @@ Providers
     it has nothing, and raises ``LookupFailed`` when a request failed (so a
     "not found" is not cached). Every candidate is scored with
     ``score_candidate`` and rejected below ``MATCH_THRESHOLD``. Sources are
-    optional KPoe (LyricsPlus), AMLL TTML DB, optional NetEase Cloud Music, and LRCLIB.
+    optional KPoe (LyricsPlus), optional NetEase Cloud Music, AMLL TTML DB, and LRCLIB.
 
 Chain
-    ``fetch_lyrics`` runs the providers in order (optional KPoe, AMLL, optional
-    NetEase, then LRCLIB; see ``default_providers``). A later provider's result
+    ``fetch_lyrics`` runs the providers in order (optional KPoe, optional
+    NetEase, AMLL, then LRCLIB; see ``default_providers``). A later provider's result
     replaces an earlier one only if it ranks higher (word-synced > line-synced
     > plain / instrumental), so a word-synced result beats a line-synced one
     from an earlier provider. It stops at the first word-synced result. The
@@ -1247,7 +1247,7 @@ def _known_providers() -> dict[str, LyricsProvider]:
 def default_providers(sources: str | None = None, *,
                       lyrics_kpoe: bool = False,
                       lyrics_netease: bool = False) -> tuple[LyricsProvider, ...]:
-    """The default chain: AMLL, then LRCLIB, preceded by KPoe and with NetEase before LRCLIB when enabled.
+    """The default chain: AMLL, then LRCLIB, preceded by NetEase and then KPoe when enabled (KPoe, NetEase, AMLL, LRCLIB).
 
     ``sources`` (default: the ``AFTERGLOW_LYRICS_SOURCES`` environment
     variable) is a comma list of provider names in the order to try, e.g.
@@ -1268,10 +1268,7 @@ def default_providers(sources: str | None = None, *,
             names.append(name)
     order = list(names or _DEFAULT_ORDER)
     if lyrics_netease:
-        if SOURCE_LRCLIB in order:
-            order.insert(order.index(SOURCE_LRCLIB), SOURCE_NETEASE)
-        else:
-            order.append(SOURCE_NETEASE)
+        order.insert(0, SOURCE_NETEASE)
     if lyrics_kpoe:
         order.insert(0, SOURCE_KPOE)
     return tuple(known[n] for n in order)
