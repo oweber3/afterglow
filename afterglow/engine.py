@@ -1106,23 +1106,25 @@ class Engine:
             # The player's and the online cover jobs may store at once, and a
             # cancelled job's worker thread runs on: each write goes to its own
             # temporary file and lands whole (os.replace), so a late or second
-            # write of the same picture is harmless. Pruning runs one at a time.
+            # write of the same picture is harmless. Landing a file and pruning
+            # share one lock: on Windows, replacing a cover that another job's
+            # prune is deleting at that moment fails with "access denied".
             fd, tmp_name = tempfile.mkstemp(prefix=f"{digest}.", suffix=".tmp", dir=self.art_dir)
             try:
                 with os.fdopen(fd, "wb") as f:
                     f.write(buf.getvalue())
-                try:
-                    os.replace(tmp_name, path)
-                except PermissionError:
-                    # Windows: the other job's identical file is there and open
-                    # (being served); it is the same picture, so use that one.
-                    if not path.is_file():
-                        raise
+                with self._art_lock:
+                    try:
+                        os.replace(tmp_name, path)
+                    except PermissionError:
+                        # Windows: the identical file is there and open (being
+                        # served); it is the same picture, so use that one.
+                        if not path.is_file():
+                            raise
+                    self._prune_art()
             finally:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp_name)
-            with self._art_lock:
-                self._prune_art()
         return (True, *extract_colors(data))
 
     def _prune_art(self) -> None:
