@@ -13,7 +13,7 @@ import {
   FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
   displayName, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
-  previewCacheName, previewCacheKey, pickCachedPreview,
+  previewCacheName, previewCacheKey, pickCachedPreview, OPTION_ROWS,
 } from "./model.mjs";
 import { previewEl, PREVIEW_VIEWS } from "../../home/renderer/previews.mjs";
 import { createLightsPage } from "./lightspage.mjs";
@@ -599,6 +599,8 @@ function renderAppearance(eff, live) {
   }
   $("lyrics-align").classList.toggle("disabled", ar.disabled);
   $("lyrics-align-note").textContent = ar.note;
+  const kpoe = $("lyrics-kpoe");
+  if (kpoe) setChecked(kpoe, eff.lyrics_kpoe === true, !live);
 
   for (const name of ["hide", "position", "size"]) {
     for (const r of document.querySelectorAll(`input[name="controlbar-${name}"]`)) {
@@ -1123,6 +1125,18 @@ function buildSizeRow(group) {
   box.append(wrap);
   return box;
 }
+function buildSwitchRow(key, row, id) {
+  const lab = el("label", "setting");
+  lab.dataset.key = key;
+  const input = el("input", "switch");
+  Object.assign(input, { type: "checkbox", id });
+  input.setAttribute("role", "switch");
+  input.addEventListener("change", () => send({ [key]: input.checked }));
+  const ctl = el("span", "control end");
+  ctl.append(input);
+  lab.append(textCell("span", row), ctl);
+  return lab;
+}
 function buildRows(box, rows) {
   for (const row of rows) {
     const id = `vp-${row.key}`;
@@ -1130,16 +1144,7 @@ function buildRows(box, rows) {
     if (control === "color") {
       buildColorRow(box, row, id);
     } else if (control === "switch") {
-      const lab = el("label", "setting");
-      lab.dataset.key = row.key;
-      const input = el("input", "switch");
-      Object.assign(input, { type: "checkbox", id });
-      input.setAttribute("role", "switch");
-      input.addEventListener("change", () => send({ [row.key]: input.checked }));
-      const ctl = el("span", "control end");
-      ctl.append(input);
-      lab.append(textCell("span", row), ctl);
-      box.append(lab);
+      box.append(buildSwitchRow(row.key, row, id));
     } else if (control === "select") {
       const wrap = el("div", "setting");
       wrap.dataset.key = row.key;
@@ -1343,6 +1348,8 @@ selects.bind($("lyrics-font-select"), {
 $("lyrics-align").addEventListener("change", (e) => {
   if (e.target.name === "lyrics-align") send({ lyrics_align: e.target.value });
 });
+const lyricsGroup = document.querySelector('#page-appearance .group[aria-labelledby="h-lyrics"]');
+if (lyricsGroup) lyricsGroup.append(buildSwitchRow("lyrics_kpoe", OPTION_ROWS.lyrics_kpoe, "lyrics-kpoe"));
 
 for (const name of ["hide", "position", "size"]) {
   $(`controlbar-${name}`).addEventListener("change", (e) => {
