@@ -155,8 +155,6 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
   padding: 0 var(--ag-space-18);
   border-radius: var(--ag-radius-pill);
   background: var(--glass-surface);
-  backdrop-filter: var(--ag-glass-backdrop);
-  -webkit-backdrop-filter: var(--ag-glass-backdrop);
   box-shadow: var(--glass-ring);
   color: var(--ag-text);
   font-size: var(--ag-text-13);
@@ -645,8 +643,6 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 .group {
   border-radius: var(--ag-radius-22);
   background: var(--glass-surface);
-  backdrop-filter: var(--ag-floating-bar-backdrop);
-  -webkit-backdrop-filter: var(--ag-floating-bar-backdrop);
   box-shadow: var(--glass-ring);
   overflow: hidden;
 }
@@ -1097,8 +1093,6 @@ input.check:disabled { opacity: .4; cursor: default; }
   padding: var(--ag-space-5);
   border-radius: var(--ag-radius-bar);
   background: var(--glass-surface);
-  backdrop-filter: var(--ag-floating-bar-backdrop);
-  -webkit-backdrop-filter: var(--ag-floating-bar-backdrop);
   box-shadow: var(--glass-ring);
 }
 .tabs button {
