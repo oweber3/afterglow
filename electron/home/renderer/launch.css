@@ -1,0 +1,74 @@
+/* The main process can show the window before IPC delivers the first snapshot. */
+body.awaiting-snapshot { opacity: 0; }
+
+.launch-overlay {
+  --launch-corona: var(--eclipse);
+  --launch-sweep-start: var(--eclipse-violet);
+  --launch-sweep-mid: var(--eclipse-rose);
+  --launch-sweep-peak: var(--eclipse-gold);
+  --launch-sweep-end: var(--eclipse-orange);
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: size;
+}
+.launch-overlay.launch-album {
+  --launch-secondary: color-mix(in oklab, var(--launch-accent), var(--ag-white) 36%);
+  --launch-corona: conic-gradient(from 200deg, var(--launch-secondary), var(--launch-accent), var(--launch-secondary));
+  --launch-sweep-start: var(--launch-secondary);
+  --launch-sweep-mid: var(--launch-secondary);
+  --launch-sweep-peak: var(--launch-accent);
+  --launch-sweep-end: var(--launch-accent);
+}
+
+.launch-mark-anchor, .launch-word, .launch-sweep { position: absolute; left: 50%; top: 50%; }
+.launch-mark-anchor {
+  width: 200px;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+}
+.launch-mark, .launch-eclipse, .launch-dock-logo { position: absolute; inset: 0; }
+.launch-eclipse, .launch-dock-logo, .launch-word span, .launch-edge { opacity: 0; }
+.launch-dock-logo { width: 100%; height: 100%; }
+.launch-eclipse i { position: absolute; border-radius: var(--ag-radius-circle); }
+.launch-halo, .launch-corona { inset: 17%; background: var(--launch-corona); }
+.launch-halo { filter: blur(11px); opacity: .9; }
+.launch-disc { inset: 19%; background: var(--eclipse-disc); transform: translate(-4.032258%, -4.032258%); }
+.launch-word {
+  top: calc(50% + 85px);
+  width: max-content;
+  translate: -50% 0;
+  color: var(--ag-white);
+  font-size: clamp(var(--ag-text-22), 4.2cqw, var(--ag-text-34));
+  letter-spacing: .2em;
+  text-transform: uppercase;
+}
+.launch-word span { display: block; }
+
+.launch-edge, .launch-edge-halo, .launch-edge-rim { position: absolute; inset: 0; }
+.launch-edge-halo {
+  opacity: .6;
+  mask:
+    linear-gradient(to right, var(--ag-black), var(--ag-black-25) 20px, transparent 66px,
+      transparent calc(100% - 66px), var(--ag-black-25) calc(100% - 20px), var(--ag-black)),
+    linear-gradient(var(--ag-black), var(--ag-black-25) 20px, transparent 54px,
+      transparent calc(100% - 54px), var(--ag-black-25) calc(100% - 20px), var(--ag-black));
+}
+.launch-edge-rim {
+  padding: 1.5px;
+  mask: linear-gradient(var(--ag-black) 0 0) content-box, linear-gradient(var(--ag-black) 0 0);
+  mask-composite: exclude;
+}
+.launch-sweep {
+  width: calc(max(100cqw, 100cqh) * 1.6);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  background: conic-gradient(from -110deg, transparent 0deg,
+    color-mix(in srgb, var(--launch-sweep-start) 13%, transparent) 24deg,
+    color-mix(in srgb, var(--launch-sweep-mid) 42%, transparent) 58deg,
+    color-mix(in srgb, var(--launch-sweep-peak) 70%, transparent) 86deg,
+    color-mix(in srgb, var(--launch-sweep-end) 26%, transparent) 107deg, transparent 135deg);
+}
+.launch-edge-halo .launch-sweep { filter: blur(18px); }

@@ -11,14 +11,19 @@
 // whether that hides the window or quits).
 
 const path = require('node:path');
+const { readFileSync } = require('node:fs');
 const { CHANNELS, centredBounds, songTimingMessage } = require('../lib/settingsbridge');
 const { appMessage } = require('../lib/homebridge');
+const { configPathFor, parseConfigText } = require('../lib/config');
+const { CHANNELS: BUILD_CHANNELS } = require('../lib/channel');
 
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const SIZE = { width: 780, height: 640 };
 const FORWARD = ['status', 'track', 'playback', 'settings'];
 const BG = '#07090d'; // the page's background (look.css --bg)
+const LAUNCH_FEED_WAIT_MS = 650;
+const LAUNCH_SHOW_DEADLINE_MS = 2500;
 const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'finishSetup', 'runSetup', 'update', 'control', 'songTiming', 'setupPref', 'toggleFloating', 'whatsNew', 'whatsNewSeen', 'openRelease'];
 
 class HomeWindow {
@@ -37,6 +42,8 @@ class HomeWindow {
     this.onClose = onClose;
     this.win = null;
     this.pageReady = false;
+    this.startupShow = false;
+    this.launch = null;
     this.last = { status: null, track: null, playback: null, settings: null };
     this.app = {};
     this.offs = [];
@@ -45,11 +52,16 @@ class HomeWindow {
 
   start() {
     const { ipcMain } = require('electron');
+    // main.js calls showHome() in this same startup turn only if mode.showHome.
+    // Tray, Dock and full-screen transitions happen on later turns.
+    this.startupShow = true;
+    Promise.resolve().then(() => { this.startupShow = false; });
     const onMessage = (msg) => {
       if (!FORWARD.includes(msg.type)) return;
       if (msg.type === 'track') this.last.track = msg.track || null;
       else this.last[msg.type] = msg;
       this.send(msg);
+      this.maybeShowLaunch();
     };
     const onOpen = () => this.send({ type: 'connection', connected: true });
     const onClose = () => {
@@ -75,15 +87,8 @@ class HomeWindow {
     on(this.channels.ready, (ev) => {
       if (!fromPage(ev)) return;
       this.pageReady = true;
-      this.send({
-        type: 'snapshot',
-        app: { ...this.app, httpOrigin: this.httpOrigin },
-        status: this.last.status,
-        track: this.last.track,
-        playback: this.last.playback,
-        settings: this.last.settings,
-        connected: this.feed.connected,
-      });
+      if (this.launch) this.maybeShowLaunch();
+      else this.sendSnapshot();
     });
     on(this.channels.action, (ev, msg) => {
       if (!fromPage(ev) || !msg || !this.actions.includes(msg.action)) return;
@@ -112,6 +117,7 @@ class HomeWindow {
   setApp(partial) {
     this.app = { ...this.app, ...partial };
     this.send(appMessage(partial));
+    this.maybeShowLaunch();
   }
 
   get visible() {
@@ -122,11 +128,17 @@ class HomeWindow {
   show() {
     const { BrowserWindow, screen } = require('electron');
     if (this.win && !this.win.isDestroyed()) {
+      if (this.launch) {
+        this.finishLaunch();
+        return this.win;
+      }
       if (this.win.isMinimized()) this.win.restore();
       this.win.show();
       this.win.focus();
       return this.win;
     }
+    const firstShow = this.startupShow && this.app.setup !== true && this.app.fullScreen !== true;
+    this.startupShow = false;
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const bounds = centredBounds(display.workArea, SIZE);
     const win = new BrowserWindow({
@@ -154,21 +166,52 @@ class HomeWindow {
     });
     this.win = win;
     this.pageReady = false;
+    if (firstShow) {
+      const launch = { paintReady: false, timedOut: false, reloading: false };
+      launch.feedTimer = setTimeout(() => {
+        launch.timedOut = true;
+        this.maybeShowLaunch();
+      }, LAUNCH_FEED_WAIT_MS);
+      // Start the hard deadline here so a failed renderer can miss both ready signals.
+      launch.showTimer = setTimeout(() => this.finishLaunch(), LAUNCH_SHOW_DEADLINE_MS);
+      this.launch = launch;
+    }
     win.setMenu(null);
     const wc = win.webContents;
+    const showAfterLoadFailure = () => {
+      if (this.win !== win || !this.launch) return;
+      this.pageReady = false;
+      this.finishLaunch();
+    };
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
     wc.on('will-navigate', (ev) => ev.preventDefault());
-    wc.on('did-start-loading', () => { this.pageReady = false; });
+    let startedLoading = false;
+    wc.on('did-start-loading', () => {
+      this.pageReady = false;
+      if (this.launch && startedLoading) this.launch.reloading = true;
+      startedLoading = true;
+    });
     wc.on('console-message', (ev) => {
       if (ev && ev.level === 'error') this.log(`home page error: ${ev.message}`);
     });
+    wc.on('did-fail-load', (_ev, _code, _description, _url, isMainFrame) => {
+      if (isMainFrame) showAfterLoadFailure();
+    });
     wc.on('render-process-gone', (_ev, details) => {
       this.log(`home page crashed (${details.reason}); reloading`);
+      showAfterLoadFailure();
       if (!win.isDestroyed()) win.loadFile(PAGE).catch(() => {});
     });
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       win.setBounds(bounds);
+      if (firstShow) {
+        if (this.launch) {
+          this.launch.paintReady = true;
+          this.maybeShowLaunch();
+        }
+        return;
+      }
       win.show();
       win.focus();
     });
@@ -182,11 +225,15 @@ class HomeWindow {
     });
     win.on('closed', () => {
       if (this.win === win) {
+        this.clearLaunch();
         this.win = null;
         this.pageReady = false;
       }
     });
-    win.loadFile(PAGE).catch((err) => this.log(`home page failed to load: ${err.message}`));
+    win.loadFile(PAGE).catch((err) => {
+      this.log(`home page failed to load: ${err.message}`);
+      showAfterLoadFailure();
+    });
     this.log('home window opened');
     return win;
   }
@@ -194,11 +241,67 @@ class HomeWindow {
   // Out of the way (full screen started, or closed to the tray). The window
   // is kept, so it comes back instantly as it was.
   hide() {
+    if (this.launch) {
+      this.clearLaunch();
+      this.sendSnapshot();
+    }
     if (this.win && !this.win.isDestroyed()) this.win.hide();
   }
 
+  maybeShowLaunch() {
+    const launch = this.launch;
+    if (!launch?.paintReady || !this.pageReady || !this.win || this.win.isDestroyed()) return;
+    const firstShow = !launch.reloading && this.app.setup !== true && this.app.fullScreen !== true;
+    // The feed's initial state includes settings and a status after the track
+    // and playback. Give it a bounded head start on a cold backend launch.
+    if (firstShow && !launch.timedOut && !(this.last.status && this.last.settings)) return;
+    this.finishLaunch(firstShow);
+  }
+
+  finishLaunch(firstShow = false) {
+    if (!this.launch || !this.win || this.win.isDestroyed()) return;
+    this.clearLaunch();
+    this.sendSnapshot(firstShow);
+    this.win.show();
+    this.win.focus();
+  }
+
+  clearLaunch() {
+    if (!this.launch) return;
+    clearTimeout(this.launch.feedTimer);
+    clearTimeout(this.launch.showTimer);
+    this.launch = null;
+  }
+
+  sendSnapshot(firstShow = false) {
+    this.send({
+      type: 'snapshot',
+      app: { ...this.app, httpOrigin: this.httpOrigin },
+      status: this.last.status,
+      track: this.last.track,
+      playback: this.last.playback,
+      settings: this.last.settings,
+      connected: this.feed.connected,
+      firstShow,
+      launchReducedMotion: firstShow && !this.last.settings && this.savedReducedMotion(),
+    });
+  }
+
+  savedReducedMotion() {
+    // A slow or unavailable feed should still honour the persisted preference.
+    if (this.app.mock) return false;
+    const { app } = require('electron');
+    const build = BUILD_CHANNELS[this.app.channel] || BUILD_CHANNELS.stable;
+    const config = configPathFor({ root: path.resolve(__dirname, '../..'), packaged: app.isPackaged, appDir: build.appDir });
+    try {
+      return parseConfigText(readFileSync(config, 'utf8')).reduced_motion === true;
+    } catch {
+      return false;
+    }
+  }
+
   send(msg) {
-    if (!this.pageReady || !this.win || this.win.isDestroyed()) return;
+    if (this.launch || !this.pageReady || !this.win || this.win.isDestroyed()) return;
     try {
       this.win.webContents.send(this.channels.msg, msg);
     } catch {
@@ -207,6 +310,7 @@ class HomeWindow {
   }
 
   stop() {
+    this.clearLaunch();
     for (const off of this.offs.splice(0)) {
       try {
         off();

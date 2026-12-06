@@ -13,14 +13,20 @@ import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
 import { openPicker, closePicker } from "./picker.mjs";
 import { createHomeMotion } from "./motion.mjs";
+import { launchColours, launchMode, playLaunch } from "./launch.mjs";
 import { renderWhatsNew, whatsNewLead } from "./whatsnew.mjs";
 
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
 let introTimer = null;
+let launch = null;
 const motion = createHomeMotion(matchMedia("(prefers-reduced-motion: reduce)"), (reduced) => {
   document.body.classList.toggle("is-reduced", reduced);
   if (reduced && introTimer !== null) finishSetupIntro();
+  if (reduced) launch?.stop();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) launch?.stop();
 });
 
 const state = { app: {}, status: null, track: null, playback: null, settings: null, connected: false };
@@ -53,7 +59,7 @@ bridge.onMessage((msg) => {
       state.track = msg.track || null;
       state.playback = msg.playback || null;
       state.settings = msg.settings || null;
-      motion.setSettings(state.settings);
+      motion.setSettings(state.settings || (msg.launchReducedMotion ? { reduced_motion: true } : null));
       state.connected = Boolean(msg.connected);
       syncTrackChange();
       break;
@@ -77,6 +83,7 @@ bridge.onMessage((msg) => {
       if (msg && msg.reason === "seek" && !(pendingSeek && pendingSeek.held)) pendingSeek = null;
       renderControls();
       renderProgress();
+      updateLaunchColours();
       return;
     case "connection":
       state.connected = Boolean(msg.connected);
@@ -91,8 +98,29 @@ bridge.onMessage((msg) => {
       break;
     default: return;
   }
-  render();
+  const { app } = state;
+  const mode = launchMode({
+    firstShow: msg.type === "snapshot" && msg.firstShow, setup: app.setup, fullScreen: app.fullScreen, reduced: motion.reduced,
+  });
+  render(mode !== "skip");
+  if (msg.type === "snapshot") document.body.classList.remove("awaiting-snapshot");
+  if (mode !== "skip") {
+    launch = playLaunch(mode, () => {
+      launch = null;
+      renderHomeDialogs(state.app);
+    });
+  } else if (app.setup || app.fullScreen) {
+    launch?.stop();
+  }
+  updateLaunchColours();
 });
+
+function updateLaunchColours() {
+  if (!launch?.setColours) return;
+  const { connected, playback, status, track } = state;
+  const playing = connected && (playback?.playing ?? status?.playing) === true;
+  launch.setColours(launchColours(track, playing));
+}
 
 // The real logo (lib/logo.js), drawn by the main process, in every img[data-logo].
 function showLogo(url) {
@@ -100,7 +128,7 @@ function showLogo(url) {
   document.querySelectorAll("img[data-logo]").forEach((i) => { if (i.getAttribute("src") !== url) i.src = url; });
 }
 
-function render() {
+function render(deferDialogs = false) {
   const { app, status, track, connected } = state;
   showLogo(app.logo);
   document.body.classList.toggle("mac", app.platform === "darwin");
@@ -144,11 +172,6 @@ function render() {
     $("floating-btn").setAttribute("aria-pressed", String(Boolean(fl.open)));
   }
 
-  // how it works: open by itself on the first run without the setup (the main process says when)
-  if (!introApplied && typeof app.introOpen === "boolean" && app.setup !== true) {
-    introApplied = true;
-    if (app.introOpen && !$("help").open) $("help").showModal();
-  }
   renderKeys(app.hotkeys || [], app.platform);
   const hints = howHints(app.platform);
   $("keys-hint").textContent = hints.keys;
@@ -163,6 +186,15 @@ function render() {
   $("update-button").hidden = !(up && up.button);
 
   $("app-version").textContent = typeof app.version === "string" ? app.version : "";
+  if (!deferDialogs && !launch) renderHomeDialogs(app);
+}
+
+function renderHomeDialogs(app) {
+  // These automatic dialogs would cover the Eclipse while it flies into place.
+  if (!introApplied && typeof app.introOpen === "boolean" && app.setup !== true) {
+    introApplied = true;
+    if (app.introOpen && !$("help").open) $("help").showModal();
+  }
   renderWhatsNewDialog(app);
 }
 

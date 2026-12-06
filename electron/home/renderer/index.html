@@ -6,9 +6,25 @@
 <title>Afterglow</title>
 <link rel="stylesheet" href="look.css">
 <link rel="stylesheet" href="home.css">
+<link rel="stylesheet" href="launch.css">
 </head>
-<body class="home-window">
+<body class="home-window awaiting-snapshot">
 <div class="ambient" id="ambient" aria-hidden="true"></div>
+
+<template id="launch-layers">
+  <div class="launch-overlay" aria-hidden="true">
+    <div class="launch-edge">
+      <div class="launch-edge-halo"><div class="launch-sweep"></div></div>
+      <div class="launch-edge-rim"><div class="launch-sweep"></div></div>
+    </div>
+    <div class="launch-mark-anchor">
+      <div class="launch-mark">
+        <div class="launch-eclipse"><i class="launch-halo"></i><i class="launch-corona"></i><i class="launch-disc"></i></div>
+      </div>
+    </div>
+    <div class="launch-word"><span></span></div>
+  </div>
+</template>
 
 <header class="titlebar">
   <img class="logo" src="../../../web/shared/logo/logo-32.png" srcset="../../../web/shared/logo/logo-16.png 1x, ../../../web/shared/logo/logo-32.png 2x" alt="" width="16" height="16">
