@@ -11,12 +11,11 @@ Providers
     (see ``LyricsProvider``). It returns its best match for the song, None when
     it has nothing, and raises ``LookupFailed`` when a request failed (so a
     "not found" is not cached). Every candidate is scored with
-    ``score_candidate`` and rejected below ``MATCH_THRESHOLD``. Two exist:
-    AMLL TTML DB (``lyrics_amll.AmllProvider``, per-word timing, a small
-    community database) and LRCLIB (``LrclibProvider``).
+    ``score_candidate`` and rejected below ``MATCH_THRESHOLD``. Sources are
+    optional KPoe (LyricsPlus), AMLL TTML DB, and LRCLIB.
 
 Chain
-    ``fetch_lyrics`` runs the providers in order (AMLL, then LRCLIB; see
+    ``fetch_lyrics`` runs the providers in order (optional KPoe, AMLL, then LRCLIB; see
     ``default_providers``). A later provider's result
     replaces an earlier one only if it ranks higher (word-synced > line-synced
     > plain / instrumental), so a word-synced result beats a line-synced one
@@ -82,6 +81,7 @@ STATUS_INSTRUMENTAL = "instrumental"
 STATUS_NOT_FOUND = "not_found"
 
 SOURCE_LRCLIB = "lrclib"
+SOURCE_KPOE = "kpoe"
 
 NOT_FOUND_TTL_S = 24 * 60 * 60
 # A not-found answer is only remembered for lookups with at least this duration.
@@ -335,10 +335,10 @@ def _words_for_line(raw: Any, text: str, start: int,
                     sung_end: int | None) -> list[dict[str, Any]] | None:
     """Validated words of one line, or None if they can't be trusted.
 
-    ``raw``: ``[{text, start_ms}]``. Words must be in order, inside
+    ``raw``: ``[{text, start_ms, end_ms?}]``. Words must be in order, inside
     [start, sung_end], and their texts must join to the line's text. Each
-    word ends where the next starts; the last ends at sung_end. Texts are
-    trimmed.
+    token may carry its own end, otherwise it ends where the next starts
+    (at sung_end for the last). Texts are trimmed.
     """
     if sung_end is None or not isinstance(raw, list) or not raw:
         return None
@@ -358,7 +358,12 @@ def _words_for_line(raw: Any, text: str, start: int,
         return None
     if _squash("".join(texts)) != text:
         return None
-    ends = starts[1:] + [sung_end]
+    ends = []
+    for token, token_start, default_end in zip(raw, starts, starts[1:] + [sung_end]):
+        end = _ms(token.get("end_ms", default_end))
+        if end is None or not token_start <= end <= sung_end:
+            return None
+        ends.append(end)
     return _whole_words(texts, starts, ends)
 
 
@@ -553,7 +558,7 @@ def assemble_word_lines(rows: list[tuple[int, str, int | None, Any]],
     """Common last step of every word-timed parser (lyricsfile, TTML).
 
     ``rows``: ``(start_ms, text, sung_end_ms or None, raw_words)`` per sung
-    line, ``raw_words`` being ``[{text, start_ms}]`` (see ``_words_for_line``)
+    line, ``raw_words`` being ``[{text, start_ms, end_ms?}]`` (see ``_words_for_line``)
     or None. Sorts them by start (stable), adds gap lines (text "") for long
     silences, gives each line ``end_ms`` = the next line's start (the song's end
     for the last), ``sung_end_ms`` and, when valid, ``words``. Optional
@@ -626,10 +631,12 @@ def _cache_path(cache_dir: Path, key: str) -> Path:
 
 
 def _cache_read(cache_dir: Path, key: str, now: float,
-                duration_ms: int | None = None) -> tuple[LyricsResult | None, bool]:
+                duration_ms: int | None = None, *,
+                check_kpoe: bool = False) -> tuple[LyricsResult | None, bool]:
     """``(result, current)``. ``current`` is False for an entry written by an
     older cache version: it should be looked up again (once), and is only a
-    fallback if that fails. ``(None, False)`` when there is nothing usable."""
+    fallback if that fails. Enabling KPoe also rechecks entries that have
+    neither word timing nor a KPoe lookup. ``(None, False)`` for no usable entry."""
     path = _cache_path(cache_dir, key)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -638,9 +645,10 @@ def _cache_read(cache_dir: Path, key: str, now: float,
                 or version > CACHE_VERSION or data.get("key") != key):
             return None, False
         current = version == CACHE_VERSION
+        needs_kpoe = check_kpoe and data.get("kpoe_checked") is not True
         status = data["status"]
         if status == STATUS_NOT_FOUND:
-            if not current or now - float(data["saved_at"]) > NOT_FOUND_TTL_S:
+            if not current or needs_kpoe or now - float(data["saved_at"]) > NOT_FOUND_TTL_S:
                 return None, False
             # Stored for another duration than the one asked for now (or
             # without one): the miss may have been a wrong duration. Look again.
@@ -660,9 +668,12 @@ def _cache_read(cache_dir: Path, key: str, now: float,
         score = data.get("score")
         tlang = data.get("translation_lang")
         rlang = data.get("roman_lang")
+        word_synced = data.get("word_synced") is True
+        if needs_kpoe and not word_synced and source != SOURCE_KPOE:
+            current = False
         return LyricsResult(
             status, lines, plain,
-            word_synced=data.get("word_synced") is True,
+            word_synced=word_synced,
             # v1 entries predate providers: everything came from LRCLIB then.
             source=source if isinstance(source, str) else SOURCE_LRCLIB,
             score=float(score) if isinstance(score, (int, float)) else 0.0,
@@ -674,8 +685,10 @@ def _cache_read(cache_dir: Path, key: str, now: float,
 
 
 def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float,
-                 duration_ms: int | None = None) -> None:
+                 duration_ms: int | None = None, *, kpoe_checked: bool = False) -> None:
     payload = {"v": CACHE_VERSION, "key": key, "saved_at": now, **result.to_dict()}
+    if kpoe_checked:
+        payload["kpoe_checked"] = True
     if result.status == STATUS_NOT_FOUND and duration_ms:
         payload["duration_ms"] = duration_ms
     tmp_name = None
@@ -1211,18 +1224,20 @@ def _known_providers() -> dict[str, LyricsProvider]:
     Built on first use: lyrics_amll imports this module."""
     if not _known:
         from .lyrics_amll import AmllProvider
+        from .lyrics_kpoe import KpoeProvider
         _known["amll"] = AmllProvider()
         _known["lrclib"] = LrclibProvider()
+        _known[SOURCE_KPOE] = KpoeProvider()
     return _known
 
 
-def default_providers(sources: str | None = None) -> tuple[LyricsProvider, ...]:
-    """The default chain: AMLL, then LRCLIB.
+def default_providers(sources: str | None = None, *, lyrics_kpoe: bool = False) -> tuple[LyricsProvider, ...]:
+    """The default chain: AMLL, then LRCLIB, preceded by KPoe when enabled.
 
     ``sources`` (default: the ``AFTERGLOW_LYRICS_SOURCES`` environment
     variable) is a comma list of provider names in the order to try, e.g.
     ``"lrclib"`` to turn AMLL off. Unknown names are ignored; if nothing valid
-    is left the full default chain is used.
+    is left the full default chain is used. The setting controls KPoe independently.
     """
     if sources is None:
         sources = os.environ.get(SOURCES_ENV, "")
@@ -1230,13 +1245,16 @@ def default_providers(sources: str | None = None) -> tuple[LyricsProvider, ...]:
     names: list[str] = []
     for raw in sources.split(","):
         name = raw.strip().lower()
-        if not name:
+        if not name or name == SOURCE_KPOE:
             continue
         if name not in known:
             log.warning("%s: unknown lyrics source %r ignored", SOURCES_ENV, name)
         elif name not in names:
             names.append(name)
-    return tuple(known[n] for n in (names or _DEFAULT_ORDER))
+    order = tuple(names or _DEFAULT_ORDER)
+    if lyrics_kpoe:
+        order = (SOURCE_KPOE, *order)
+    return tuple(known[n] for n in order)
 
 
 def __getattr__(name: str) -> Any:
@@ -1257,7 +1275,8 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                        client: httpx.AsyncClient | None = None,
                        refresh: bool = False,
                        providers: Iterable[LyricsProvider] | None = None,
-                       lang: str | None = None) -> LyricsResult:
+                       lang: str | None = None,
+                       lyrics_kpoe: bool = False) -> LyricsResult:
     """Look up lyrics for a song. Never raises for network or data problems.
 
     ``cache_dir`` overrides the cache location (default
@@ -1282,13 +1301,15 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     directory = Path(cache_dir) if cache_dir is not None else default_cache_dir()
     key = cache_key(title, artist)
     now = time.time()
-    cached, current = (None, False) if refresh else _cache_read(directory, key, now, duration_ms)
+    chain = default_providers(lyrics_kpoe=lyrics_kpoe) if providers is None else tuple(providers)
+    check_kpoe = lyrics_kpoe and any(provider.name == SOURCE_KPOE for provider in chain)
+    cached, current = (None, False) if refresh else _cache_read(
+        directory, key, now, duration_ms, check_kpoe=check_kpoe)
     if cached is not None and current:
         return cached
-    stale = cached  # an older version's find: replaced by this lookup
+    stale = cached  # an earlier find that can still serve as a fallback
 
     query = TrackQuery(title, artist, album, duration_ms, lang=lang)
-    chain = default_providers() if providers is None else tuple(providers)
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S), verify=shared_ssl_context())
     had_error = False
@@ -1318,15 +1339,15 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
 
     if result:
         if result.complete:
-            _cache_write(directory, key, result, now)
+            _cache_write(directory, key, result, now, kpoe_checked=check_kpoe)
         return result
     if stale is not None:
         if not had_error:  # nothing found now: keep the old find, as current
-            _cache_write(directory, key, stale, now)
+            _cache_write(directory, key, stale, now, kpoe_checked=check_kpoe)
         return stale
     # A retry never overwrites an earlier find. Without a plausible duration
     # the miss may just be a placeholder from the player: don't remember it.
     if (not had_error and not refresh and duration_ms is not None
             and duration_ms >= MIN_CACHEABLE_DURATION_MS):
-        _cache_write(directory, key, _NOT_FOUND, now, duration_ms)
+        _cache_write(directory, key, _NOT_FOUND, now, duration_ms, kpoe_checked=check_kpoe)
     return LyricsResult(STATUS_NOT_FOUND)

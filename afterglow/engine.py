@@ -103,7 +103,7 @@ STATUS_MIN_INTERVAL_MS = 1000
 INSTALL_CHECK_INTERVAL_MS = 60_000
 
 Broadcast = Callable[[dict[str, Any], str | None], Awaitable[None]]
-# fetch(title, artist, album, duration_ms, *, cache_dir, refresh) -> object with
+# fetch(title, artist, album, duration_ms, *, cache_dir, refresh, lyrics_kpoe) -> object with
 # .status, .lines ([{start_ms, end_ms, text}]) and .plain, like lyrics.LyricsResult.
 LyricsFetcher = Callable[..., Awaitable[Any]]
 # find(title, artist, album, duration_ms) -> object with .square / .tall (file
@@ -676,7 +676,8 @@ class Engine:
         gen = self._lyrics_gen
         t = self.track
         self._lyrics_task = asyncio.create_task(
-            self._lyrics_job(gen, t.id, t.title, t.artist, t.album, t.duration_ms, refresh),
+            self._lyrics_job(gen, t.id, t.title, t.artist, t.album, t.duration_ms, refresh,
+                             self.config.lyrics_kpoe),
             name="afterglow-lyrics")
 
     def _cancel_lyrics(self) -> None:
@@ -696,10 +697,11 @@ class Engine:
             self._start_lyrics(refresh=True)
 
     async def _lyrics_job(self, gen: int, tid: str, title: str, artist: str, album: str,
-                          duration_ms: int | None, refresh: bool) -> None:
+                          duration_ms: int | None, refresh: bool, lyrics_kpoe: bool) -> None:
         try:
             result = await self._fetch_lyrics(title, artist, album, duration_ms,
-                                              cache_dir=self.lyrics_dir, refresh=refresh)
+                                              cache_dir=self.lyrics_dir, refresh=refresh,
+                                              lyrics_kpoe=lyrics_kpoe)
             lyrics = _to_lyrics(tid, result)
         except asyncio.CancelledError:
             raise
