@@ -7,7 +7,7 @@
 .lg-popover {
   --lg-radius: 22px;
   --lg-open: linear(0, .009, .035 2.1%, .141 4.4%, .723 12.9%, .938 16.7%, 1.017 19.4%, 1.067, 1.099 24.3%, 1.108 26%, 1.104, 1.088 30.6%, 1.007 38.9%, .986 42.9%, .978 47%, .99 57.8%, 1.002 66.3%, 1.003 74%, 1);
-  --lg-close: linear(0, .02 1.6%, .085 3.6%, .51 11.5%, .8 17.4%, .95 23%, 1.01 28.8%, 1.02 33.6%, 1.005 45%, 1);
+  --lg-close: cubic-bezier(.32, .72, 0, 1); /* an even glide back into the button, no snap */
   interpolate-size: allow-keywords;
   inset: auto;
   top: anchor(top);
@@ -29,9 +29,9 @@
      again instead of a blank pill covering it */
   opacity: 0;
   transition:
-    width 460ms var(--lg-close), height 480ms var(--lg-close), border-radius 460ms var(--lg-close),
-    box-shadow 300ms ease, opacity 180ms ease 80ms,
-    display 480ms allow-discrete, overlay 480ms allow-discrete;
+    width 540ms var(--lg-close), height 560ms var(--lg-close), border-radius 540ms var(--lg-close),
+    box-shadow 360ms ease, opacity 260ms ease-in 180ms,
+    display 560ms allow-discrete, overlay 560ms allow-discrete;
 }
 .lg-popover[data-lg-h="left"] { left: auto; right: anchor(right); }
 .lg-popover:popover-open {
