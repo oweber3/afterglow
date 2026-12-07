@@ -46,6 +46,7 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
   globalThis.document = {
     getElementById: byId,
     documentElement: fakeElement("html"),
+    body: fakeElement("body"),
     activeElement: null,
     createElement: () => fakeElement(),
     querySelectorAll: () => [],
@@ -78,8 +79,8 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
     app: {
       backend: "running",
       screens: [
-        { id: 1, number: 1, name: "Left", view: "lyrics", active: true },
-        { id: 2, number: 2, name: "Right", view: "lyrics", active: false },
+        { id: 1, number: 1, name: "Screen 1", displayName: "LG ULTRAGEAR", view: "aura", active: true },
+        { id: 2, number: 2, name: "Screen 2", view: "map", active: false },
       ],
     },
     connected: true,
@@ -87,5 +88,10 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
   });
   assert.doesNotMatch(byId("title").textContent, /Starting/);
   assert.equal(byId("go-title").textContent, "Show lyrics on screen 1");
-  assert.equal(byId("rows").children.length, 2);
+  const rows = byId("rows").children;
+  assert.equal(rows.length, 2);
+  // Home's monitor names and look names, and the look's light on the row
+  const text = (screen) => screen.children[0].children[1].children.map((el) => el.textContent);
+  assert.deepEqual(text(rows[0]), ["LG ULTRAGEAR", "Aura"]);
+  assert.deepEqual(text(rows[1]), ["Screen 2", "Map, off"]);
 });
