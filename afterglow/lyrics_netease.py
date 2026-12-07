@@ -37,7 +37,7 @@ _REJECT_MARKERS = ("karaoke", "originally performed by", "in the style of", "ins
 _CREDIT_LABELS = (
     "作词", "作曲", "编曲", "制作人", "混音", "母带", "和声", "吉他", "贝斯", "鼓",
     "监制", "录音", "统筹", "出品",
-    "lyricist", "composer", "arranger", "producer", "written by",
+    "lyricist", "composer", "arranger", "producer", "writer", "songwriter", "written by",
     "lyrics by", "music by", "arranged by", "produced by", "mixed by", "mastered by",
 )
 
@@ -78,8 +78,9 @@ def _is_credit_line(text: str) -> bool:
     if ":" not in text and "：" not in text:
         return False
     head = re.split(r"[:：]", text, maxsplit=1)[0].strip().casefold()
-    return any(head == label or head.startswith(label + " ") or head.startswith(label + "/")
-               for label in _CREDIT_LABELS)
+    # Plurals too ("Writers：", "Producers："): NetEase uses both.
+    return any(head.startswith(form) and (len(head) == len(form) or head[len(form)] in " /")
+               for label in _CREDIT_LABELS for form in (label + "s", label))
 
 
 def _is_evenly_filled(rows: list[tuple[int, str, int | None, Any]]) -> bool:

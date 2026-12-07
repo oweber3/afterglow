@@ -85,12 +85,15 @@ def test_credit_lines_dropped_from_yrc_and_lrc():
         "[0,500](0,250,0)作词 : (250,250,0)Alice",
         "[500,500](500,250,0)作曲：(750,250,0)Bob",
         "[1000,500](1000,250,0)Written by: (1250,250,0)Carol",
+        "[1200,300](1200,150,0)Producers：(1350,150,0)Dee/Eve",
+        "[1500,400](1500,200,0)Writers：(1700,200,0)Fay/Gus/Hal",
         "[2000,1500](2000,500,0)Lanterns (2600,900,0)glow",
     ])
     lrc = "\n".join([
         "[00:00.00]Lyricist: Alice",
         "[00:00.50]Composer: Bob",
         "[00:01.00]Producer: Carol",
+        "[00:01.20]Songwriters: Dee/Eve",
         "[00:02.00]Lanterns glow",
     ])
 
