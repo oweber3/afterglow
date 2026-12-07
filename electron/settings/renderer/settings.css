@@ -350,34 +350,82 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 .nav.prev { grid-column: 1; justify-self: end; }
 .nav.next { grid-column: 3; justify-self: start; }
 
-/* The looks by name, under the hero: the carousel's page markers */
-.look-names {
+/* The looks as small stills under the hero, one family after another */
+/* Endless (settings.mjs repeats the looks and wraps around); the wheel slides it, no scroll bar */
+.rail {
+  position: relative; /* the cards' offsetLeft is measured from here */
   display: flex;
-  gap: var(--ag-space-4);
-  justify-content: safe center;
-  max-width: 1320px;
-  margin: var(--ag-space-18) auto var(--ag-space-4);
-  padding: var(--ag-space-4) var(--ag-space-46);
+  gap: var(--ag-space-12);
+  max-width: 1400px;
+  margin: var(--ag-space-14) auto 0;
+  padding: var(--ag-space-12) 0 var(--ag-space-14);
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--ag-black) 7%, var(--ag-black) 93%, transparent);
+  mask-image: linear-gradient(to right, transparent, var(--ag-black) 7%, var(--ag-black) 93%, transparent);
 }
-.look-names button {
+.rail::-webkit-scrollbar { display: none; }
+.family {
   flex: none;
-  padding: var(--ag-space-6) var(--ag-space-13);
-  border-radius: var(--ag-radius-pill);
+  display: flex;
+  gap: var(--ag-space-12);
+}
+.family + .family {
+  padding-left: var(--ag-space-12);
+  border-left: 1px solid var(--ag-line);
+}
+.family > small {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  align-self: center;
+  font-size: var(--ag-text-11);
+  color: var(--room-muted);
+}
+.card {
+  flex: 0 0 156px;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  border-radius: var(--ag-radius-16);
+  overflow: hidden;
+  background: var(--ag-glass);
+  box-shadow: inset 0 0 0 1px var(--ag-line), var(--ag-glass-rim);
+  transition: transform 180ms var(--spring), background-color 180ms ease, box-shadow 180ms ease;
+}
+.card:hover {
+  transform: translateY(-3px);
+  background: var(--ag-glass-hover);
+  box-shadow: inset 0 0 0 1px var(--ag-line-strong), var(--ag-glass-rim);
+}
+.card:active { transform: scale(.97); }
+.card[aria-pressed="true"] {
+  background: var(--ag-glass-hover);
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in oklab, var(--look-colour) 62%, transparent),
+    0 0 22px -8px color-mix(in oklab, var(--look-colour) 70%, transparent),
+    var(--ag-glass-rim);
+}
+.card .screen-frame { height: 88px; width: 100%; border-radius: 0; box-shadow: none; }
+.card .lb {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--ag-space-8);
+  padding: var(--ag-space-8) var(--ag-space-11);
   font-size: var(--ag-text-12-5);
   font-weight: 500;
   color: var(--room-muted);
-  white-space: nowrap;
-  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 140ms var(--spring);
 }
-.look-names button:hover { background: var(--ag-glass); color: var(--room-paper); }
-.look-names button:active { transform: scale(.97); }
-.look-names button[aria-current="true"] {
-  background: var(--ag-glass-hover);
-  color: var(--room-paper);
+.card[aria-pressed="true"] .lb { color: var(--room-paper); font-weight: 600; }
+.tag {
+  font-size: var(--ag-text-11);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--look-colour) 62%, transparent), var(--ag-glass-rim);
+  background: var(--room-paper);
+  color: var(--ag-on-white);
+  border-radius: var(--ag-radius-pill);
+  padding: var(--ag-space-2) var(--ag-space-7);
+  white-space: nowrap;
 }
 
 /* Selected view's settings panel */
@@ -904,10 +952,10 @@ input.check:disabled { opacity: .4; cursor: default; }
 .tabs button[aria-selected="true"] { background: var(--ag-white-16); color: var(--ag-white); font-weight: 500; }
 
 /* Reduced motion: short fades only, no scales/slides/orbiting */
-body.is-reduced :is(.btn, .nav, .look-names button, .ag-select, .ag-menu-item, input.switch::after, input[role="switch"]::after, input.switch, input[role="switch"], .chips span, .seg button, input[type="range"]::-webkit-slider-thumb, input[type="color"].color-well, .swatches button, input.check, .tabs button, .lnk) {
+body.is-reduced :is(.btn, .nav, .card, .ag-select, .ag-menu-item, input.switch::after, input[role="switch"]::after, input.switch, input[role="switch"], .chips span, .seg button, input[type="range"]::-webkit-slider-thumb, input[type="color"].color-well, .swatches button, input.check, .tabs button, .lnk) {
   transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease;
 }
-body.is-reduced :is(.btn:hover, .btn.primary:hover, .swatches button:hover, .swatches button[aria-pressed="true"], .btn:active, .nav:active, .look-names button:active, .ag-select:active, .ag-menu-item:active, input.switch:active, input[role="switch"]:active, .chips label:active span, .seg button:active, input[type="range"]:active::-webkit-slider-thumb, input[type="color"].color-well:active, .swatches button:active, input.check:active, .tabs button:active, .lnk:active) {
+body.is-reduced :is(.btn:hover, .btn.primary:hover, .swatches button:hover, .swatches button[aria-pressed="true"], .btn:active, .nav:active, .card:active, .ag-select:active, .ag-menu-item:active, input.switch:active, input[role="switch"]:active, .chips label:active span, .seg button:active, input[type="range"]:active::-webkit-slider-thumb, input[type="color"].color-well:active, .swatches button:active, input.check:active, .tabs button:active, .lnk:active) {
   transform: none;
   filter: none;
 }
@@ -916,10 +964,10 @@ body.is-reduced .pvscreen .ring::before {
   animation: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.btn, .nav, .look-names button, .ag-select, .ag-menu-item, input.switch::after, input[role="switch"]::after, input.switch, input[role="switch"], .chips span, .seg button, input[type="range"]::-webkit-slider-thumb, input[type="color"].color-well, .swatches button, input.check, .tabs button, .lnk) {
+  :is(.btn, .nav, .card, .ag-select, .ag-menu-item, input.switch::after, input[role="switch"]::after, input.switch, input[role="switch"], .chips span, .seg button, input[type="range"]::-webkit-slider-thumb, input[type="color"].color-well, .swatches button, input.check, .tabs button, .lnk) {
     transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease;
   }
-  :is(.btn:hover, .btn.primary:hover, .swatches button:hover, .swatches button[aria-pressed="true"], .btn:active, .nav:active, .look-names button:active, .ag-select:active, .ag-menu-item:active, input.switch:active, input[role="switch"]:active, .chips label:active span, .seg button:active, input[type="range"]:active::-webkit-slider-thumb, input[type="color"].color-well:active, .swatches button:active, input.check:active, .tabs button:active, .lnk:active) {
+  :is(.btn:hover, .btn.primary:hover, .swatches button:hover, .swatches button[aria-pressed="true"], .btn:active, .nav:active, .card:active, .ag-select:active, .ag-menu-item:active, input.switch:active, input[role="switch"]:active, .chips label:active span, .seg button:active, input[type="range"]:active::-webkit-slider-thumb, input[type="color"].color-well:active, .swatches button:active, input.check:active, .tabs button:active, .lnk:active) {
     transform: none;
     filter: none;
   }

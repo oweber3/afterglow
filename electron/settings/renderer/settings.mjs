@@ -13,7 +13,7 @@ import {
   OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
   viewLabel, formatOffset, percent, accentColor, monitorOn,
   FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
-  alignRow, screensShowing, onScreensLabel, VIEW_INFO, viewInfo, previewUrl, previewSettings,
+  alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
   displayName, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
   previewCacheName, previewCacheKey, pickCachedPreview, OPTION_ROWS,
 } from "./model.mjs";
@@ -542,6 +542,7 @@ function render({ skipUnchanged = false } = {}) {
   if (isHexColor(eff.accent_color)) lastFixed = eff.accent_color;
   if (page === "screens") {
     renderHero(eff);
+    renderRail(eff);
     renderViewPanel(eff, live);
     scrollViewPanel();
     loadViewOptions();
@@ -749,27 +750,11 @@ function effective() {
 // -- hero carousel -----------------------------------------------------------------
 
 const heroSlot = new PreviewSlot($("hero-screen"), { page: "screens", clear: true });
-const dots = VIEW_INFO.map((info) => {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.textContent = info.label;
-  b.title = info.description;
-  b.addEventListener("click", () => pickView(info.value));
-  $("hero-dots").append(b);
-  return b;
-});
 
 function pickView(view) {
   heroView = view;
   heroViewChosen = true;
   render();
-  // bring its name into the row's view, without scrolling the page away from the carousel
-  const dot = dots[VIEW_INFO.findIndex((v) => v.value === view)];
-  const row = $("hero-dots");
-  if (dot && row.scrollWidth > row.clientWidth) {
-    const r = dot.getBoundingClientRect(), rr = row.getBoundingClientRect();
-    if (r.left < rr.left || r.right > rr.right) row.scrollBy({ left: r.left - rr.left - (rr.width - r.width) / 2, behavior: "smooth" });
-  }
 }
 function stepView(d) {
   const i = VIEW_INFO.findIndex((v) => v.value === heroView);
@@ -843,7 +828,6 @@ function renderHero(eff) {
     }
   }
   $("hero-note").textContent = screensNote(eff, info.value, mons);
-  VIEW_INFO.forEach((v, i) => dots[i].setAttribute("aria-current", String(v.value === info.value)));
 }
 
 // "On screen 2", "On screens 1 and 3", or that no screen shows it (screens are chosen on Home).
@@ -852,6 +836,150 @@ function screensNote(eff, view, mons) {
   if (!eff.all_monitors_enabled) return "All screens are off";
   const on = screensShowing(view, mons, eff);
   return on.length ? onScreensLabel(on) : "Not on a screen";
+}
+
+// -- the looks: small still cards under the carousel, an endless strip ------------------
+// Three copies of the looks side by side; the strip starts on the middle one and jumps a
+// copy's width back or forward when it nears either end, so it seems to go round. No
+// scroll bar: the mouse wheel over it slides it sideways. Only the middle copy is
+// reachable with the keyboard and by screen readers.
+
+const RAIL_COPIES = 3;
+const cards = new Map(); // view -> [{ el, tag }] (one per copy; the middle one first)
+const rail = { el: $("rail"), period: 0, target: null, frame: null, view: null };
+
+function buildRail() {
+  for (let copy = 0; copy < RAIL_COPIES; copy++) {
+    const middle = copy === 1;
+    for (const fam of FAMILIES) {
+      const box = document.createElement("div");
+      box.className = "family";
+      if (middle) {
+        box.setAttribute("role", "group");
+        box.setAttribute("aria-label", fam.label);
+      } else box.setAttribute("aria-hidden", "true");
+      rail.el.append(box); // first, so each card can be measured for its kept picture
+      const label = document.createElement("small");
+      label.textContent = fam.label;
+      label.setAttribute("aria-hidden", "true");
+      box.append(label);
+      for (const info of VIEW_INFO.filter((v) => v.family === fam.id)) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "card";
+        b.dataset.view = info.value;
+        if (!middle) b.tabIndex = -1;
+        const frame = document.createElement("div");
+        frame.className = "screen-frame";
+        const lb = document.createElement("span");
+        lb.className = "lb";
+        const name = document.createElement("span");
+        name.textContent = info.label;
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        lb.append(name, tag);
+        b.append(frame, lb);
+        b.setAttribute("aria-description", info.description);
+        b.addEventListener("click", () => pickView(info.value));
+        box.append(b);
+        new PreviewSlot(frame, { page: "screens", still: true }).setView(info.value);
+        const list = cards.get(info.value) || [];
+        if (middle) list.unshift({ el: b, tag });
+        else list.push({ el: b, tag });
+        cards.set(info.value, list);
+      }
+    }
+  }
+  measureRail();
+}
+
+// One copy's width: where the middle copy's first family starts minus where the first does.
+function measureRail() {
+  const fams = rail.el.querySelectorAll(":scope > .family");
+  const per = fams.length / RAIL_COPIES;
+  rail.period = fams.length ? fams[per].offsetLeft - fams[0].offsetLeft : 0;
+}
+
+// Keep the strip on its middle copy: a copy's width back or forward, which looks the same.
+function wrapRail() {
+  const { el, period } = rail;
+  if (!period) return;
+  let shift = 0;
+  if (el.scrollLeft < period * 0.5) shift = period;
+  else if (el.scrollLeft > period * 1.5) shift = -period;
+  if (!shift) return;
+  el.scrollLeft += shift;
+  if (rail.target !== null) rail.target += shift;
+}
+
+// Glide to `target` (a scrollLeft), a little more each frame; instantly with reduced motion.
+function glideRail(target, { instant = false } = {}) {
+  rail.target = target;
+  if (instant || motionController.reduced) {
+    rail.el.scrollLeft = target;
+    rail.target = null;
+    wrapRail();
+    return;
+  }
+  if (rail.frame !== null) return;
+  const step = () => {
+    rail.frame = null;
+    if (rail.target === null) return;
+    const left = rail.el.scrollLeft;
+    const next = left + (rail.target - left) * 0.22;
+    if (Math.abs(rail.target - next) < 0.5) {
+      rail.el.scrollLeft = rail.target;
+      rail.target = null;
+    } else {
+      rail.el.scrollLeft = next;
+      rail.frame = requestAnimationFrame(step);
+    }
+    wrapRail();
+  };
+  rail.frame = requestAnimationFrame(step);
+}
+
+// Centre `view`'s card: whichever copy of it is nearest the middle of the strip.
+function railToView(view, opts) {
+  const list = cards.get(view);
+  if (!list || !rail.el.clientWidth || !rail.period) return false;
+  const mid = rail.el.scrollLeft + rail.el.clientWidth / 2;
+  let best = null;
+  for (const { el } of list) {
+    const centre = el.offsetLeft + el.offsetWidth / 2;
+    if (!best || Math.abs(centre - mid) < Math.abs(best - mid)) best = centre;
+  }
+  glideRail(best - rail.el.clientWidth / 2, opts);
+  return true;
+}
+
+rail.el.addEventListener("wheel", (e) => {
+  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  if (!delta || !rail.period) return;
+  e.preventDefault(); // the wheel moves the strip, not the page
+  const px = e.deltaMode === 1 ? delta * 40 : e.deltaMode === 2 ? delta * rail.el.clientWidth : delta;
+  glideRail((rail.target ?? rail.el.scrollLeft) + px);
+}, { passive: false });
+rail.el.addEventListener("scroll", wrapRail, { passive: true });
+// Tabbing onto a card can scroll the strip near an end: bring it back to the middle copy.
+rail.el.addEventListener("focusin", () => requestAnimationFrame(wrapRail));
+
+// Each card: pressed for the look on the carousel, tagged with the screens showing it.
+function renderRail(eff) {
+  if (!cards.size) buildRail();
+  else if (!rail.period) measureRail(); // built while the page was hidden
+  // The carousel's look moved (picked, stepped, or the main screen's look arrived): its card
+  // to the middle, at once the first time.
+  if (heroView !== rail.view && railToView(heroView, { instant: rail.view === null })) rail.view = heroView;
+  const mons = monitorsList();
+  for (const [view, list] of cards) {
+    const on = eff.all_monitors_enabled ? screensShowing(view, mons, eff) : [];
+    for (const c of list) {
+      c.el.setAttribute("aria-pressed", String(view === heroView));
+      c.tag.textContent = on.length ? `On ${on.join(", ")}` : "";
+      c.tag.hidden = !on.length;
+    }
+  }
 }
 
 // -- the selected view's own settings (from the shared list) --------------------------
