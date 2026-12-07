@@ -13,6 +13,6 @@ The single battery run did not show the expected CPU reduction compared with the
 
 | Edge glow at 6 px | Visual result |
 |---|---|
-| Orbit | Awaiting owner observation. |
-| Pulse | Awaiting owner observation. |
-| Drift | Awaiting owner observation. |
+| Orbit | Owner: clean edges and corners; no flicker. |
+| Pulse | Owner: clean edges and corners; no flicker. |
+| Drift | Owner: clean edges and corners; no flicker. |
