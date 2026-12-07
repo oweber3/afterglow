@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Afterglow - Eclipse</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../../shared/tokens.css">
+<link rel="stylesheet" href="../../shared/fonts.css">
+<link rel="stylesheet" href="eclipse.css">
+</head>
+<body data-role="lyrics">
+<div id="space-fallback" aria-hidden="true"></div>
+<canvas id="space" aria-hidden="true" hidden></canvas>
+<main id="lyrics" aria-label="Lyrics">
+  <p id="lyric-status" role="status">Nothing playing</p>
+  <div id="lyric-lines"></div>
+</main>
+<template id="lyric-layer">
+  <div class="lyric-layer" aria-hidden="true">
+    <p class="lyric-current"><span dir="auto"></span></p>
+    <p class="lyric-next"><span dir="auto"></span></p>
+  </div>
+</template>
+<main id="album" aria-label="Now playing" hidden>
+  <div id="album-cover">
+    <div id="album-placeholder" class="on" aria-hidden="true"></div>
+    <img id="album-art-a" alt="">
+    <img id="album-art-b" alt="">
+  </div>
+  <div id="album-details">
+    <header>
+      <h1 id="album-title" dir="auto"></h1>
+      <p id="album-artist" dir="auto"></p>
+    </header>
+    <div id="album-timeline">
+      <progress id="album-progress" aria-label="Track progress" max="1" value="0"></progress>
+      <div id="album-times">
+        <span id="album-elapsed" aria-label="Elapsed time"></span>
+        <span id="album-remaining" aria-label="Remaining time"></span>
+      </div>
+    </div>
+    <canvas id="album-meter" aria-hidden="true"></canvas>
+  </div>
+</main>
+<script type="module" src="eclipse.js"></script>
+</body>
+</html>

@@ -1,0 +1,92 @@
+import { formatTime } from "../../shared/controlbar.js";
+import { dprOf, effectPixels } from "../../shared/quality.js";
+import { createArtSwap } from "../album/artswap.js";
+
+const BARS = 18;
+
+export function createCover(doc, wake) {
+  const get = (id) => doc.getElementById(id);
+  const album = get("album");
+  const title = get("album-title"), artist = get("album-artist");
+  const elapsed = get("album-elapsed"), remaining = get("album-remaining");
+  const progress = get("album-progress"), meter = get("album-meter");
+  const ctx = meter.getContext("2d");
+  const art = createArtSwap({ a: get("album-art-a"), b: get("album-art-b"), ph: get("album-placeholder") });
+  let duration = 0, lastElapsed = -1, lastRemaining = -1, lastProgress = -1;
+  let audio = 0, audioAt = -Infinity, level = 0, previousFrame = 0;
+  let tone, meterDirty = true;
+  let wasReduced = false, wasPlaying = false;
+
+  function resize() {
+    if (album.hidden || !ctx) return;
+    const scale = Math.min(2, dprOf());
+    meter.width = effectPixels(meter.clientWidth, scale);
+    meter.height = effectPixels(meter.clientHeight, scale);
+    meterDirty = true;
+    wake();
+  }
+  new ResizeObserver(resize).observe(meter);
+
+  return {
+    setTrack(track) {
+      album.hidden = !track;
+      title.textContent = track?.title || "";
+      artist.textContent = track?.artist || "";
+      duration = track?.duration_ms > 0 ? track.duration_ms : 0;
+      art.set(track?.art_url);
+      lastProgress = lastElapsed = lastRemaining = -1;
+    },
+    setAccent(accent) {
+      tone = accent;
+      meterDirty = true;
+    },
+    resetAudio() {
+      audio = level = 0;
+      audioAt = -Infinity;
+      meterDirty = true;
+    },
+    setAudio(sample, now) {
+      if (!Number.isFinite(sample?.level)) return;
+      audio = Math.max(0, Math.min(1, sample.level));
+      audioAt = now;
+    },
+    draw(now, position, playing, reduced) {
+      if (album.hidden) return;
+      const fraction = duration ? Math.min(1, position / duration) : 0;
+      if (fraction !== lastProgress) progress.value = lastProgress = fraction;
+      const played = Math.floor(position / 1000), left = Math.floor(Math.max(0, duration - position) / 1000);
+      if (played !== lastElapsed) {
+        elapsed.textContent = formatTime(position);
+        lastElapsed = played;
+      }
+      if (left !== lastRemaining) {
+        remaining.textContent = duration ? "−" + formatTime(duration - position) : "–:––";
+        lastRemaining = left;
+      }
+      const paint = !reduced || playing || meterDirty || reduced !== wasReduced || playing !== wasPlaying;
+      wasReduced = reduced;
+      wasPlaying = playing;
+      if (!ctx || !paint) return;
+      meterDirty = false;
+      const dt = Math.min(100, Math.max(0, now - previousFrame));
+      previousFrame = now;
+      const fresh = now - audioAt < 600;
+      const idle = reduced ? .30 : .30 + .10 * Math.sin(now / 1350);
+      const target = fresh ? audio : idle;
+      level += (target - level) * Math.min(1, dt / (target > level ? 110 : 320));
+      const w = meter.width / BARS, h = meter.height;
+      ctx.clearRect(0, 0, meter.width, h);
+      ctx.fillStyle = tone;
+      ctx.globalAlpha = reduced && playing ? .42 + level * .55 : .77;
+      for (let i = 0; i < BARS; i++) {
+        const envelope = .48 + .23 * Math.sin(i * 1.7) + .15 * Math.cos(i * .74);
+        const detail = reduced || fresh ? 1 : .85 + .15 * Math.sin(now / 770 + i * .82);
+        const gain = reduced ? .30 : level;
+        const height = h * (.07 + .90 * gain * envelope * detail);
+        ctx.beginPath();
+        ctx.roundRect(i * w + .14 * w, h - height, .72 * w, height, w * .12);
+        ctx.fill();
+      }
+    },
+  };
+}
