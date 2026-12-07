@@ -139,10 +139,7 @@ test("every view mounts the panel and lists its background first when it has one
 });
 
 test("the shared list (data/viewoptions.json): every view, known keys only", () => {
-  // Eclipse's page is built by its own task at the same time (docs/agents/eclipse-view.md): this
-  // checkout has no folder for it until the two branches merge. Take it out of here once they have.
-  const PAGE_BUILT_ELSEWHERE = ["eclipse"];
-  assert.deepEqual(Object.keys(VIEW_OPTIONS.views).sort(), [...readdirSync(new URL("web/views/", root)), ...PAGE_BUILT_ELSEWHERE].filter((v) => v !== "floating").sort());
+  assert.deepEqual(Object.keys(VIEW_OPTIONS.views).sort(), readdirSync(new URL("web/views/", root)).filter((v) => v !== "floating").sort());
   const keys = (v) => viewQuickOptions(v).flatMap((g) => g.options.map((o) => o.key));
   for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {
     assert.equal(keys(v).length, d.own.length + d.lyrics.length, `${v}: no unknown key`);

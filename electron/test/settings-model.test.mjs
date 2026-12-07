@@ -561,9 +561,7 @@ test("the views as the page shows them: every real view once, in a family, with 
   for (const v of VIEW_INFO) {
     assert.ok(FAMILIES.some((f) => f.id === v.family), v.value);
     assert.ok(v.description.length > 20 && v.description.length < 120, v.value);
-    // Eclipse's page is built by its own task at the same time (docs/agents/eclipse-view.md):
-    // this checkout has no folder for it until the two branches merge.
-    if (v.folder !== "eclipse") assert.ok(fs.existsSync(new URL(`../../web/views/${v.folder}/index.html`, import.meta.url)), v.folder);
+    assert.ok(fs.existsSync(new URL(`../../web/views/${v.folder}/index.html`, import.meta.url)), v.folder);
     assert.ok(!/3D wall|wall that drifts/i.test(v.description), "no copy from another app");
   }
   assert.equal(viewInfo("album_art").folder, "album");
