@@ -108,6 +108,24 @@ export function symbolPaths(name) {
   return paths.get(name) || fallbackPaths(name);
 }
 
+// A symbol or a word picture arrives after the first frames are drawn. The view skips frames that
+// would draw exactly what the last one drew (notifications.js), so it has to be told when what it
+// can draw has changed.
+const listeners = new Set();
+
+export function onGlyphsChanged(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+function announce() {
+  for (const fn of listeners) {
+    try {
+      fn();
+    } catch { /* a view that is closing */ }
+  }
+}
+
 export async function loadSymbol(name) {
   if (paths.has(name)) return paths.get(name);
   paths.set(name, null);
@@ -115,7 +133,10 @@ export async function loadSymbol(name) {
     const response = await fetch(new URL(`${name}.svg`, ICON_DIR));
     if (!response.ok) return null;
     const symbol = parseSymbol(await response.text());
-    if (symbol.length) paths.set(name, symbol);
+    if (symbol.length) {
+      paths.set(name, symbol);
+      announce();
+    }
     return paths.get(name);
   } catch {
     return null;
@@ -137,6 +158,7 @@ export function loadWordPictures() {
     .then((data) => {
       iconData = data;
       wordCache.clear();
+      announce();
     })
     .catch(() => { /* no pictures: the app glyphs remain */ });
 }

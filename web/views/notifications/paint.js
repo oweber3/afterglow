@@ -11,11 +11,14 @@
 
 import { ATTACK, KIND, METRICS, SALTS, SPRINGS, TABLES, seededUnit, smooth, springValue } from "./plan.js";
 import { drawSymbol } from "./glyphs.js";
+import { addRoundedRect, drawPileShadow, inset, PILE_SHADOW, roundedPath } from "./cache.js";
 
 // MARK: Constants (NotificationsStyle.swift: NotifyLook, NotifyReveal, NotifyBanner, ...)
 
 const LOOK = Object.freeze({
-  topFade: 0.12,                 // the top of the canvas fades out (notifications.css)
+  // The top of the band dissolves, as notifications.css' mask-image did: nothing at the very top,
+  // 55% of the way to clear at 5% of the band, clear again by 12%.
+  topFade: 0.12, topFadeMid: 0.05, topFadeSoftness: 0.55,
   grey: "#f8f8f8",               // Color(.sRGB, 0.9725, 0.9725, 0.9725)
   secondary: 0.58, timeOpacity: 0.5,
   drawFloor: 0.002, blurFloor: 0.05,
@@ -105,47 +108,9 @@ const GLANCE = Object.freeze({
 
 // MARK: Geometry
 
-const CORNER_STEPS = 16;
-// A superellipse quadrant, not a circular arc: Apple's continuous corners bulge closer to the
-// corner than a plain radius. The browser has no such corner, so the path approximates one.
-const CORNER_POWER = 0.45;
-
-export function addRoundedRect(target, rect, radius) {
-  const { x, y, width, height } = rect;
-  if (!(width > 0) || !(height > 0)) return;
-  const r = Math.max(0, Math.min(radius, Math.min(width, height) / 2));
-  if (r <= 0.01) {
-    target.rect(x, y, width, height);
-    return;
-  }
-  const cos = [];
-  const sin = [];
-  for (let step = 0; step <= CORNER_STEPS; step++) {
-    const t = (Math.PI / 2) * (step / CORNER_STEPS);
-    cos.push(Math.pow(Math.cos(t), CORNER_POWER));
-    sin.push(Math.pow(Math.sin(t), CORNER_POWER));
-  }
-  target.moveTo(x + r, y);
-  target.lineTo(x + width - r, y);
-  for (let step = 0; step <= CORNER_STEPS; step++) target.lineTo(x + width - r + r * sin[step], y + r - r * cos[step]);
-  target.lineTo(x + width, y + height - r);
-  for (let step = 0; step <= CORNER_STEPS; step++) target.lineTo(x + width - r + r * cos[step], y + height - r + r * sin[step]);
-  target.lineTo(x + r, y + height);
-  for (let step = 0; step <= CORNER_STEPS; step++) target.lineTo(x + r - r * sin[step], y + height - r + r * cos[step]);
-  target.lineTo(x, y + r);
-  for (let step = 0; step <= CORNER_STEPS; step++) target.lineTo(x + r - r * cos[step], y + r - r * sin[step]);
-  target.closePath();
-}
-
-function roundedPath(rect, radius) {
-  const path = new Path2D();
-  addRoundedRect(path, rect, radius);
-  return path;
-}
-
-function inset(rect, amount) {
-  return { x: rect.x + amount, y: rect.y + amount, width: rect.width - 2 * amount, height: rect.height - 2 * amount };
-}
+// The rounded rect, its path cache and the inset live in cache.js, next to the sprites that are
+// built out of them; `addRoundedRect` stays exported here, where the painting is.
+export { addRoundedRect } from "./cache.js";
 
 // MARK: Colour helpers
 
@@ -181,7 +146,7 @@ export function wordTone(holding = 0) {
 
 class NotifyPainter {
   constructor(ctx, feed, {
-    position, motion, title, artist, palette, font, fontFor, white, pxScale,
+    position, motion, title, artist, palette, font, fontFor, white, pxScale, device,
   }) {
     this.ctx = ctx;
     this.feed = feed;
@@ -194,15 +159,73 @@ class NotifyPainter {
     this.fontFor = fontFor;
     this.whiteHex = white || "#ffffff";
     this.pxScale = pxScale || 1;
+    // The canvas being drawn into, in CSS pixels and device pixels, for the two passes that work in
+    // device space (the pile's shadow and the band's top fade).
+    this.device = device || null;
+    // Device pixels per design unit: how far a canvas blur spreads once the painter's own scale and
+    // the screen's density are in it.
+    this.detail = (device && device.dpr ? device.dpr : 1) * this.pxScale;
   }
 
   draw() {
     const { ctx } = this;
+    // The pile's shadow goes under the cards, and the band's top edge dissolves last, over all of it.
+    if (this.device) this.drawShadow();
     ctx.save();
     ctx.translate(this.feed.origin.x, this.feed.origin.y);
     ctx.scale(this.feed.scale, this.feed.scale);
     for (const slot of this.feed.slots) this.drawSlot(slot);
     if (this.feed.pill) this.drawPill(this.feed.pill);
+    ctx.restore();
+    this.fadeTop();
+  }
+
+  // The soft shadow the pile sits on, drawn inside the canvas: a CSS drop-shadow on the whole canvas
+  // made the compositor filter the window's width of pixels again after every frame.
+  drawShadow() {
+    const pile = [];
+    for (const slot of this.feed.slots) {
+      for (const card of slot.cards) {
+        if (!(card.alpha > LOOK.drawFloor)) continue;
+        pile.push({ rect: card.rect, radius: card.radius, opacity: card.alpha });
+      }
+    }
+    if (this.feed.pill) {
+      const pill = this.pillRect(this.feed.pill);
+      pile.push({ rect: pill, radius: pill.height / 2, opacity: 1 });
+    }
+    if (!pile.length) return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.translate(this.feed.origin.x, this.feed.origin.y);
+    ctx.scale(this.feed.scale, this.feed.scale);
+    drawPileShadow(ctx, {
+      shapes: pile,
+      blur: PILE_SHADOW.blur * this.device.dpr,
+      offsetY: PILE_SHADOW.offsetY * this.device.dpr,
+      opacity: PILE_SHADOW.opacity,
+    });
+    ctx.restore();
+  }
+
+  // The band's top edge dissolves, as the CSS mask-image it replaces did. A mask was a second
+  // full-size pass over a canvas that changes every frame; a destination-out fill of the band's top
+  // twelfth costs a fraction of one, in the same raster as the cards.
+  fadeTop() {
+    const device = this.device;
+    if (!device) return;
+    const band = device.height * LOOK.topFade;
+    if (!(band > 0)) return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "destination-out";
+    const fade = ctx.createLinearGradient(0, 0, 0, band * device.dpr);
+    fade.addColorStop(0, "rgba(0, 0, 0, 1)");
+    fade.addColorStop(LOOK.topFadeMid / LOOK.topFade, `rgba(0, 0, 0, ${1 - LOOK.topFadeSoftness})`);
+    fade.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, device.width * device.dpr, band * device.dpr);
     ctx.restore();
   }
 
@@ -267,13 +290,25 @@ class NotifyPainter {
     }
     ctx.globalAlpha *= Math.min(Math.max(card.alpha, 0), 1);
     const filters = [];
-    if (card.blur > LOOK.blurFloor) filters.push(`blur(${card.blur * this.pxScale}px)`);
+    let reach = 0;
+    if (card.blur > LOOK.blurFloor) {
+      filters.push(`blur(${card.blur * this.pxScale}px)`);
+      reach = 3 * card.blur * this.pxScale;
+    }
     if (card.item.kind === KIND.glance) {
       filters.push(
         `drop-shadow(0 ${GLANCE.shadowY * this.pxScale}px ${GLANCE.shadowRadius * this.pxScale}px rgba(0, 0, 0, ${GLANCE.shadowOpacity}))`,
       );
+      reach = Math.max(reach, 3 * GLANCE.shadowRadius * this.pxScale + GLANCE.shadowY * this.pxScale);
     }
-    if (filters.length) ctx.filter = filters.join(" ");
+    if (filters.length) {
+      // A filtered draw is a saveLayer, and an unclipped one is as big as the canvas: keep it on
+      // the card, with room for the blur and the shadow to fade out.
+      ctx.beginPath();
+      ctx.rect(card.rect.x - reach, card.rect.y - reach, card.rect.width + 2 * reach, card.rect.height + 2 * reach);
+      ctx.clip();
+      ctx.filter = filters.join(" ");
+    }
     this.paint(card);
     ctx.restore();
   }
@@ -422,7 +457,8 @@ class NotifyPainter {
       * Math.min(REVEAL.leanFullWidth / Math.max(word.width, 1), 1)
       * (word.isLong ? REVEAL.longLean : 1);
     ctx.save();
-    if (age < REVEAL.fadeWindow) {
+    const fading = age < REVEAL.fadeWindow;
+    if (fading) {
       ctx.globalAlpha *= Math.min(age / REVEAL.fadeIn, 1);
       ctx.filter = `blur(${REVEAL.blur * (1 - age / REVEAL.fadeWindow) * this.pxScale}px)`;
     }
@@ -431,6 +467,17 @@ class NotifyPainter {
     ctx.scale(scale, scale);
     ctx.translate(word.width / 2, 0);
     ctx.rotate((lean * Math.PI) / 180);
+    if (fading) {
+      // A blurred draw is a saveLayer; unclipped that is the whole canvas for one word's first
+      // tenth of a second. The clip is the word's own box, with room for the blur to spread.
+      const reach = 4 * REVEAL.blur;
+      ctx.beginPath();
+      ctx.rect(
+        -word.width / 2 - reach, -type.lineHeight / 2 - reach,
+        word.width + 2 * reach, type.lineHeight + 2 * reach,
+      );
+      ctx.clip();
+    }
     ctx.font = this.fontFor(type);
     ctx.fillStyle = this.white(wordTone(holding));
     ctx.textAlign = "center";
@@ -498,7 +545,7 @@ class NotifyPainter {
 
   rainbow(rect, seed) {
     const { ctx } = this;
-    const angle = PANEL.spin * this.position + 2 * Math.PI * seededUnit(seed, SALTS.rainbowPhase);
+    const angle = this.rainbowAngle(seed);
     if (typeof ctx.createConicGradient !== "function") {
       const fallback = ctx.createLinearGradient(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
       TABLES.rainbow.forEach((colour, index) => fallback.addColorStop(index / TABLES.rainbow.length, colour));
@@ -509,6 +556,40 @@ class NotifyPainter {
     TABLES.rainbow.forEach((colour, index) => gradient.addColorStop(index / TABLES.rainbow.length, colour));
     gradient.addColorStop(1, TABLES.rainbow[0]);
     return gradient;
+  }
+
+  // Where the rainbow stands: a slow turn with the song, and a start of its own per item.
+  rainbowAngle(seed) {
+    return PANEL.spin * this.position + 2 * Math.PI * seededUnit(seed, SALTS.rainbowPhase);
+  }
+
+  // A blurred rainbow ring around a shape: the panel's glow, the pill's. A blurred stroke is a
+  // saveLayer, and an unclipped one is as large as the canvas — the two glows alone covered the
+  // whole window three times a frame — so the draw is clipped to the ring's own box.
+  drawRing(rect, radius, seed, { alpha, blur, width: lineWidth, clip = false }) {
+    if (!(alpha > LOOK.drawFloor)) return;
+    const { ctx } = this;
+    const shape = roundedPath(rect, radius);
+    // How far the blur reaches past the stroke, in the design units this draws in.
+    const reach = lineWidth + 3 * this.reachOf(blur);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.x - reach, rect.y - reach, rect.width + 2 * reach, rect.height + 2 * reach);
+    ctx.clip();
+    if (clip) ctx.clip(shape);
+    ctx.globalAlpha *= Math.min(1, alpha);
+    ctx.filter = `blur(${blur * this.pxScale}px)`;
+    ctx.strokeStyle = this.rainbow(rect, seed);
+    ctx.lineWidth = lineWidth;
+    ctx.stroke(shape);
+    ctx.restore();
+  }
+
+  // A canvas filter's blur is measured in device pixels, so how far it spreads in design units is
+  // that value over the device pixels a design unit is drawn at.
+  reachOf(blur) {
+    const blurPixels = blur * this.pxScale;
+    return blurPixels / Math.max(this.detail, 0.01);
   }
 
   // How brightly the rainbow shines: it pulses with every word and fades out after the line.
@@ -535,24 +616,15 @@ class NotifyPainter {
     // The glow is gone a few seconds after the line, long before the panel leaves; its blurred
     // strokes go with it.
     if (glows) {
-      ctx.save();
-      ctx.globalAlpha *= Math.min(1, glow * outer.opacity);
-      ctx.filter = `blur(${outer.blur * this.pxScale}px)`;
-      ctx.strokeStyle = colours;
-      ctx.lineWidth = outer.width;
-      ctx.stroke(shape);
-      ctx.restore();
+      this.drawRing(card.rect, card.radius, item.seed, {
+        alpha: Math.min(1, glow * outer.opacity), blur: outer.blur, width: outer.width,
+      });
     }
     this.drawGlass(card.rect, card.radius, LOOK.panelShade);
     if (glows) {
-      ctx.save();
-      ctx.clip(shape);
-      ctx.globalAlpha *= Math.min(1, glow * inner.opacity);
-      ctx.filter = `blur(${inner.blur * this.pxScale}px)`;
-      ctx.strokeStyle = colours;
-      ctx.lineWidth = inner.width;
-      ctx.stroke(shape);
-      ctx.restore();
+      this.drawRing(card.rect, card.radius, item.seed, {
+        alpha: Math.min(1, glow * inner.opacity), blur: inner.blur, width: inner.width, clip: true,
+      });
       const rim = roundedPath(inset(card.rect, PANEL.rimInset), card.radius - PANEL.rimInset);
       ctx.save();
       ctx.globalAlpha *= Math.min(1, PANEL.rimGain * glow);
@@ -597,36 +669,36 @@ class NotifyPainter {
     }
   }
 
+  // Where the "listening" pill sits: the middle of the column, under the pile.
+  pillRect(pill) {
+    return {
+      x: (METRICS.columnWidth - METRICS.pillWidth) / 2,
+      y: pill.top,
+      width: METRICS.pillWidth,
+      height: METRICS.pillHeight,
+    };
+  }
+
   drawPill(pill) {
     const { ctx } = this;
-    const size = { width: METRICS.pillWidth, height: METRICS.pillHeight };
-    const rect = {
-      x: (METRICS.columnWidth - size.width) / 2,
-      y: pill.top,
-      width: size.width,
-      height: size.height,
-    };
+    const rect = this.pillRect(pill);
     const scale = springValue(SPRINGS.pill, pill.age);
     ctx.save();
     ctx.globalAlpha *= Math.min(pill.age / PANEL.pillFade, 1);
     ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
     ctx.scale(scale, scale);
     ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
-    const capsule = roundedPath(rect, size.height / 2);
+    const capsule = roundedPath(rect, rect.height / 2);
     const colours = this.rainbow(rect, pill.seed);
     const glow = PANEL.pillGlow;
-    ctx.save();
-    ctx.globalAlpha *= glow.opacity;
-    ctx.filter = `blur(${glow.blur * this.pxScale}px)`;
-    ctx.strokeStyle = colours;
-    ctx.lineWidth = glow.width;
-    ctx.stroke(capsule);
-    ctx.restore();
+    this.drawRing(rect, rect.height / 2, pill.seed, {
+      alpha: glow.opacity, blur: glow.blur, width: glow.width,
+    });
     ctx.fillStyle = this.black(PANEL.pillShade);
     ctx.fill(capsule);
     ctx.fillStyle = this.grey(PANEL.pillSheen);
     ctx.fill(capsule);
-    const rim = roundedPath(inset(rect, PANEL.rimInset), size.height / 2);
+    const rim = roundedPath(inset(rect, PANEL.rimInset), rect.height / 2);
     ctx.strokeStyle = colours;
     ctx.lineWidth = PANEL.rimWidth;
     ctx.stroke(rim);

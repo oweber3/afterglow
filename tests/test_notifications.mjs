@@ -406,3 +406,146 @@ test("the painter module parses and keeps Stanza's corner helper", async () => {
   assert.equal(glyphs.symbolPaths("not-a-symbol"), null);
   assert.equal(typeof glyphs.drawSymbol, "function");
 });
+
+// --- the frame the loop may skip -------------------------------------------------------------
+
+// cache.js decides whether a frame would draw exactly what the last one drew. A frame is built here
+// by hand, so the rule is tested on its own rather than through a song: one settled banner.
+function settledBanner(over = {}) {
+  const item = {
+    kind: KIND.banner, start: 0, end: 1,
+    head: { until: 2 }, body: { until: 2 },
+    ...over.item,
+  };
+  const card = {
+    item,
+    rect: { x: 0, y: 0, width: 370, height: 62 },
+    radius: 20,
+    alpha: 1,
+    blur: 0,
+    content: 1,
+    handoff: 0,
+    ...over.card,
+  };
+  const slot = {
+    rect: { x: 0, y: 0, width: 370, height: 62 },
+    ringRect: { x: 0, y: 0, width: 370, height: 62 },
+    ringRadius: 20,
+    tiltDegrees: 0,
+    squash: 0,
+    echoes: [],
+    cards: [card],
+    ...over.slot,
+  };
+  return {
+    presence: 1,
+    scale: 2,
+    origin: { x: 100, y: 50 },
+    blur: 0,
+    motion: 1,
+    plan: { length: 10 },
+    slots: [slot],
+    pill: null,
+    ...over.feed,
+  };
+}
+
+test("quantise compares drawn values as integers at a step, and -0 is 0", async () => {
+  const { quantise, STEPS } = await import("../web/views/notifications/cache.js");
+  const step = STEPS.geometry;
+  assert.equal(quantise(0.3, step), quantise(0.1 + 0.2, step), "rounding noise lands on one key");
+  assert.equal(quantise(-0.4 * step, step), 0, "a hair below zero is zero, not -0");
+  assert.equal(Object.is(quantise(-0, step), 0), true, "never -0");
+  assert.equal(quantise(step, step), 1);
+  assert.equal(quantise(0.49 * step, step), 0, "less than half a step is no change");
+  assert.equal(quantise(0.51 * step, step), 1);
+});
+
+test("two frames of one still picture have one key", async () => {
+  const { frameKey, stillFrame } = await import("../web/views/notifications/cache.js");
+  const feed = settledBanner();
+  assert.equal(stillFrame(feed, 5), true, "a settled banner stands still");
+  assert.equal(frameKey(feed, { position: 5.1 }), frameKey(feed, { position: 5.9 }),
+    "a still frame carries only the second its clock shows");
+  assert.notEqual(frameKey(feed, { position: 5.9 }), frameKey(feed, { position: 6.1 }),
+    "the next second is a new frame");
+  // Nothing in the feed at all: one key for the empty canvas.
+  assert.equal(frameKey(null, { state: "a", size: "b" }), frameKey(null, { state: "a", size: "b" }));
+});
+
+test("a frame that moves carries its position, to a fifth of a frame", async () => {
+  const { frameKey, stillFrame, STEPS } = await import("../web/views/notifications/cache.js");
+  const panel = settledBanner({ item: { kind: KIND.assistant, head: { until: 2 }, body: { until: 2 } } });
+  assert.equal(stillFrame(panel, 5), false, "a panel's rim turns with the song");
+  assert.notEqual(frameKey(panel, { position: 5 }), frameKey(panel, { position: 5 + 1 / 100 }));
+  assert.equal(frameKey(panel, { position: 5 }), frameKey(panel, { position: 5 + STEPS.position / 10 }),
+    "less than a step is the same frame");
+});
+
+test("a card that moves, fades or blinks is a new frame; a hair of movement is not", async () => {
+  const { frameKey, STEPS } = await import("../web/views/notifications/cache.js");
+  const base = settledBanner();
+  const moved = (amount) => {
+    const copy = settledBanner();
+    copy.slots[0].cards[0].rect = { ...copy.slots[0].cards[0].rect, y: amount };
+    return frameKey(copy, { position: 5 });
+  };
+  assert.equal(moved(0), frameKey(base, { position: 5 }));
+  assert.equal(moved(STEPS.geometry / 3), frameKey(base, { position: 5 }), "under a step: the same picture");
+  assert.notEqual(moved(STEPS.geometry * 2), frameKey(base, { position: 5 }), "two steps: a new picture");
+
+  const faded = settledBanner({ card: { alpha: 1 - 2 * STEPS.alpha } });
+  assert.notEqual(frameKey(faded, { position: 5 }), frameKey(base, { position: 5 }), "a fade is a new picture");
+  const barely = settledBanner({ card: { alpha: 1 - STEPS.alpha / 3 } });
+  assert.equal(frameKey(barely, { position: 5 }), frameKey(base, { position: 5 }), "a shade nobody can see is not");
+
+  const blurred = settledBanner({ feed: { blur: 0.4 } });
+  assert.notEqual(frameKey(blurred, { position: 5 }), frameKey(base, { position: 5 }), "the smear counts");
+  const pill = settledBanner({ feed: { pill: { top: 20, age: 0.2, seed: 1 } } });
+  assert.notEqual(frameKey(pill, { position: 5 }), frameKey(base, { position: 5 }), "the pill counts");
+});
+
+test("a frame is still only when nothing on it is still arriving", async () => {
+  const { stillFrame, settledAt } = await import("../web/views/notifications/cache.js");
+  const feed = settledBanner();
+  const item = feed.slots[0].cards[0].item;
+  assert.ok(settledAt(item) > item.end, "a widget's colour blobs outlast its line");
+  assert.equal(stillFrame(feed, settledAt(item) - 0.1), false, "words still arriving move");
+  assert.equal(stillFrame(feed, settledAt(item) + 0.1), true);
+
+  const echo = settledBanner({ slot: { echoes: [{ strength: 0.4, phase: 0.2 }] } });
+  assert.equal(stillFrame(echo, 5), false, "an echo ring is on its way out");
+  const glance = settledBanner({ item: { kind: KIND.glance } });
+  assert.equal(stillFrame(glance, 5), false, "a glance's rings sweep");
+  const fading = settledBanner({ card: { handoff: 0.5 } });
+  assert.equal(stillFrame(fading, 5), false, "a panel handing over draws bars that move");
+  assert.equal(stillFrame(null, 5), true, "an empty canvas never moves");
+});
+
+test("the cache keeps its lid on and forgets the oldest first", async () => {
+  const { BoundedCache } = await import("../web/views/notifications/cache.js");
+  const cache = new BoundedCache(2);
+  let made = 0;
+  const build = (key) => { made++; return { key }; };
+  const first = cache.get("a", build);
+  assert.equal(cache.get("a", build), first, "the same key is the same sprite");
+  assert.equal(made, 1, "and it is built once");
+  cache.get("b", build);
+  assert.equal(cache.size, 2);
+  cache.get("c", build);
+  assert.equal(cache.size, 2, "the lid holds");
+  assert.ok(!cache.entries.has("a"), "the oldest went first");
+  assert.ok(cache.entries.has("b") && cache.entries.has("c"));
+  cache.clear();
+  assert.equal(cache.size, 0);
+  assert.ok(new BoundedCache(0).limit >= 1, "a cache with no room still holds one");
+});
+
+test("the pile's shadow keeps the CSS drop-shadow's colour, blur and drop", async () => {
+  const { PILE_SHADOW } = await import("../web/views/notifications/cache.js");
+  // filterFor() used to put drop-shadow(0 6px 18px rgba(0, 0, 0, 0.28)) on the canvas.
+  assert.equal(PILE_SHADOW.opacity, 0.28);
+  assert.equal(PILE_SHADOW.offsetY, 6);
+  assert.equal(PILE_SHADOW.blur, 18);
+  assert.ok(PILE_SHADOW.glass > 0 && PILE_SHADOW.glass < 1, "cast from the cards' own glass");
+});

@@ -24,7 +24,8 @@ import { createPlanCache, itemText, KIND, lyricsSignature, TABLES } from "./plan
 import { buildFeed } from "./feed.js";
 import { createTextMetrics, systemFamily } from "./metrics.js";
 import { paintFeed } from "./paint.js";
-import { loadWordPictures, preloadSymbols, wordPicture } from "./glyphs.js";
+import { frameKey } from "./cache.js";
+import { loadWordPictures, onGlyphsChanged, preloadSymbols, wordPicture } from "./glyphs.js";
 
 autoHideCursor();
 
@@ -101,7 +102,7 @@ ag.on("settings", resize);
 let source = { status: "idle", track: null, lines: [] };
 let sourceDirty = true;
 let plan = null;
-let lastFilter = "";
+let look = "";           // what the painter takes from outside the feed: song, colours, font
 let lastSpoken = "";
 
 // Unsynced lyrics: each line gets an even share of the song, and its words are estimated inside
@@ -157,6 +158,15 @@ ag.on("lyrics", () => { sourceDirty = true; });
 
 // ---- the frame -----------------------------------------------------------------------------
 
+// No frame is drawn twice. The view is a pure function of the playback position, so between lines,
+// while the song is paused and once the last glow has faded the picture on the canvas is the same
+// one as last time: cache.js says so from the values the painter would draw, and the loop spends
+// nothing on it.
+const EMPTY = "-";        // nothing on the canvas: no lines, or the last one has faded
+let painted = "";         // the last frame drawn (cache.js frameKey)
+let opacityWritten = "";  // the canvas's own style: touched only when a value really changes
+let filterWritten = "";
+
 function speak(text) {
   if (!text || text === lastSpoken) return;
   lastSpoken = text;
@@ -172,21 +182,50 @@ function statusLine() {
     .join(". ");
 }
 
-function filterFor(feed) {
-  const parts = [];
-  // A fast push gets a light blur in place of the source's Metal motion blur.
-  if (feed.blur > 0.05) parts.push(`blur(${(feed.blur * feed.scale).toFixed(2)}px)`);
-  // A soft canvas shadow, in place of the source's NotifyLook.shadowOpacity / shadowRadius /
-  // shadowY: the pile sits on the backdrop without a hard edge under it.
-  parts.push("drop-shadow(0 6px 18px rgba(0, 0, 0, 0.28))");
-  return parts.join(" ");
+// The canvas is one composited layer (will-change: opacity in notifications.css), so writing its
+// opacity every frame made the compositor put a new frame on screen every frame, even when the
+// canvas itself had nothing new to show.
+function setOpacity(presence) {
+  const amount = (Math.round(Math.min(Math.max(presence, 0), 1) * 1000) / 1000).toFixed(3);
+  if (amount === opacityWritten) return;
+  opacityWritten = amount;
+  canvas.style.opacity = amount;
+}
+
+// A fast push gets a light blur in place of the source's Metal motion blur. It is on for a moment
+// per arrival and off the rest of the time, so there is no filter left running over the window.
+function setMotionBlur(pixels) {
+  const filter = pixels > 0.05 ? `blur(${pixels.toFixed(2)}px)` : "";
+  if (filter === filterWritten) return;
+  filterWritten = filter;
+  canvas.style.filter = filter;
+}
+
+// Everything the painter draws that does not come from the feed: the song and its colours, the
+// shared white, the font the plan's widths were measured with.
+function lookOf(signature) {
+  const track = ag.track;
+  const palette = track && Array.isArray(track.palette) ? track.palette.join("") : "";
+  return `${signature}|${track?.title || ""}|${track?.artist || ""}|${palette}|${white}|${metrics.font(15, 400)}`;
+}
+
+// A symbol or a word picture that arrives after the frame was drawn needs it drawn again.
+onGlyphsChanged(() => { painted = ""; });
+
+// Nothing on the canvas: cleared once, then left alone.
+function drawNothing() {
+  setOpacity(0);
+  setMotionBlur(0);
+  speak(statusLine());
+  if (painted === EMPTY) return;
+  painted = EMPTY;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
 }
 
 startLoop(() => {
   // Moved to a screen of another density? The cap follows Quality, so compare against it.
-  if (quality === renderQuality(ag.settings) && Math.min(window.devicePixelRatio || 1, quality === "balanced" ? 1.5 : 2) !== dpr) {
-    resize();
-  }
+  if (Math.min(window.devicePixelRatio || 1, capFor(quality)) !== dpr) resize();
 
   if (sourceDirty) {
     source = readSource();
@@ -194,18 +233,17 @@ startLoop(() => {
     plan = null;
   }
 
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-
   if (!source.lines.length) {
-    canvas.style.opacity = "0";
-    if (lastFilter) { canvas.style.filter = ""; lastFilter = ""; }
-    speak(statusLine());
+    drawNothing();
     return;
   }
 
   const position = ag.livePositionMs() / 1000;
-  if (!plan) plan = plans.plan(source.lines, lyricsSignature(source.lines), { measure: metrics.measure });
+  if (!plan) {
+    const signature = lyricsSignature(source.lines);
+    plan = plans.plan(source.lines, signature, { measure: metrics.measure });
+    look = lookOf(signature);
+  }
 
   const scale = textScale(ag.settings, "notifications") * FOOTPRINT;
   const feed = buildFeed({
@@ -218,18 +256,19 @@ startLoop(() => {
   });
 
   if (!feed) {
-    canvas.style.opacity = "0";
-    if (lastFilter) { canvas.style.filter = ""; lastFilter = ""; }
-    speak(statusLine());
+    drawNothing();
     return;
   }
 
-  canvas.style.opacity = String(feed.presence);
-  const filter = filterFor(feed);
-  if (filter !== lastFilter) {
-    canvas.style.filter = filter;
-    lastFilter = filter;
-  }
+  setOpacity(feed.presence);
+  setMotionBlur(feed.blur * feed.scale);
+
+  const frame = frameKey(feed, { position, state: look, size: `${width}x${height}@${dpr}` });
+  if (frame === painted) return;
+  painted = frame;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
 
   paintFeed(ctx, feed, {
     position,
@@ -241,6 +280,7 @@ startLoop(() => {
     fontFor: metrics.fontFor,
     white,
     pxScale: feed.scale,
+    device: { width, height, dpr },
     pictureFor: wordPicture,
   });
 

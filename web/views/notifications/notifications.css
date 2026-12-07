@@ -34,11 +34,11 @@ body {
   height: 56%;
   opacity: 0;
   pointer-events: none;
-  will-change: opacity, filter;
-  /* Old items are not removed on a timer; they are pushed up and dissolve at the top edge, easing
-     in from nothing so the fade has no visible start line. */
-  mask-image: linear-gradient(to bottom, transparent 0, var(--ag-black-55) 5%, var(--ag-black) 12%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--ag-black-55) 5%, var(--ag-black) 12%);
+  /* The canvas is its own composited layer, so an opacity change is a compositor step rather than a
+     repaint. It carries no CSS filter: the pile's shadow and the band's top fade are drawn inside
+     the canvas (cache.js, paint.js), because a filter or a mask here made the compositor run a
+     second full-window pass after every frame the view drew. */
+  will-change: opacity;
 }
 
 /* A view's own background layer (shared/backdrop.js) owns the page; keep the band transparent. */
