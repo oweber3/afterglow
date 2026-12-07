@@ -553,20 +553,20 @@ body:has(#customise-popover:popover-open) #look-customise { outline: none; }
 .customise-select:open::picker-icon { rotate: 180deg; }
 .customise-select::picker(select) {
   interpolate-size: allow-keywords;
-  /* always drops down: from the box's top to just above the window's bottom edge, at most;
-     a list longer than that scrolls */
-  inset: anchor(top) auto var(--ag-space-8) anchor(left);
-  align-self: start;
+  /* drops straight down from its box (--list-*, set by customise.mjs as it opens); when the
+     window is too short for the whole list it scrolls, cut halfway through a row */
+  position-area: none; /* the browser's default places it below the box; it grows out of the box */
+  inset: var(--list-top) auto auto var(--list-left);
   position-try-fallbacks: none;
-  width: anchor-size(width);
-  height: anchor-size(height);
-  max-height: min(100%, 240px);
+  width: var(--list-width);
+  height: var(--list-box);
+  max-height: var(--list-max, none);
   margin: 0;
   padding: 0;
   border: 0;
   border-radius: 13px;
   overflow-y: auto;
-  scrollbar-width: none; /* no bar flashing while it grows; a long list still scrolls by wheel and keys */
+  scrollbar-width: none;
   background: var(--ag-liquid-glass-fill);
   backdrop-filter: var(--ag-liquid-glass-backdrop);
   box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), 0 0 0 transparent;
@@ -581,16 +581,26 @@ body:has(#customise-popover:popover-open) #look-customise { outline: none; }
   border-radius: var(--ag-radius-14);
   box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-popover-shadow);
   opacity: 1;
-  transition: height 680ms var(--lg-open), border-radius 680ms var(--lg-open), box-shadow 500ms ease, opacity 120ms ease;
+  transition: height 680ms var(--lg-open), border-radius 680ms var(--lg-open),
+    box-shadow 500ms ease, opacity 120ms ease;
 }
 @starting-style {
   .customise-select:open::picker(select) {
-    height: anchor-size(height);
+    height: var(--list-box);
     border-radius: 13px;
     box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), 0 0 0 transparent;
     opacity: 0;
   }
 }
+/* More below: a thin scrollbar and the last row fading out, until the end is reached */
+.customise-select.list-scrolls::picker(select) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ag-white-30) transparent;
+  mask-image: linear-gradient(#000 calc(100% - 32px), transparent);
+  animation: list-end linear both;
+  animation-timeline: scroll(self);
+}
+@keyframes list-end { 90% { mask-image: linear-gradient(#000 calc(100% - 32px), transparent); } to { mask-image: none; } }
 .customise-select option {
   display: flex; align-items: center; gap: var(--ag-space-6);
   min-height: 28px; padding: 0 var(--ag-space-10);

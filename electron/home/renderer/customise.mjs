@@ -53,6 +53,31 @@ function fillRange(input) {
   input.style.setProperty("--fill", `${Math.round(Math.min(1, Math.max(0, at)) * 1000) / 10}%`);
 }
 
+// Pure: how tall a dropdown list may be. It drops straight down from its box; when the window's
+// bottom edge leaves room for only part of it, the height stops halfway through a row, so the cut
+// row shows there is more to scroll to. null: the whole list fits.
+export function listHeight(count, boxTop, viewHeight, { row = 28, padding = 8, margin = 8 } = {}) {
+  const full = count * row + padding;
+  const room = viewHeight - margin - boxTop;
+  if (full <= room) return null;
+  const rows = Math.max(1, Math.floor((room - padding / 2) / row - 0.5));
+  return Math.round(padding / 2 + (rows + 0.5) * row);
+}
+
+// Before a dropdown opens (room.css .customise-select::picker): the box it grows out of, and how
+// far it may grow.
+function placeList(select) {
+  const box = select.getBoundingClientRect();
+  const max = listHeight(select.options.length, box.top, innerHeight);
+  select.style.setProperty("--list-left", `${Math.round(box.left)}px`);
+  select.style.setProperty("--list-top", `${Math.round(box.top)}px`);
+  select.style.setProperty("--list-width", `${Math.round(box.width)}px`);
+  select.style.setProperty("--list-box", `${Math.round(box.height)}px`);
+  if (max === null) select.style.removeProperty("--list-max");
+  else select.style.setProperty("--list-max", `${max}px`);
+  select.classList.toggle("list-scrolls", max !== null);
+}
+
 export function createCustomise(bridge) {
   const popover = document.getElementById("customise-popover");
   const title = document.getElementById("customise-title");
@@ -178,6 +203,8 @@ export function createCustomise(bridge) {
       }
       select.value = String(control.value);
       select.addEventListener("change", () => send(control, select.value));
+      select.addEventListener("pointerdown", () => placeList(select));
+      select.addEventListener("keydown", () => placeList(select));
       row.append(label, select);
       entry.input = select;
     }
