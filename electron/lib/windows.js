@@ -105,7 +105,17 @@ class WindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        backgroundThrottling: false,
+        // macOS: a lyric window that another window fully covers reports itself
+        // hidden, and the page stops drawing (web/shared/visibility.js pauses the
+        // loop, and the view re-syncs the lyrics when it comes back). Only the
+        // default throttling lets that happen: with it off the page stays
+        // "visible" while it is covered (Electron's Page Visibility notes).
+        // Windows keeps it off on purpose: there the occlusion state comes from
+        // Chromium's own heuristic over native windows (transparent and
+        // click-through windows are meant to be ignored, but that has gone wrong
+        // before), and a lyric display that stops while it is plainly on screen
+        // is worse than one that keeps drawing behind a window.
+        backgroundThrottling: this.platform === 'darwin',
         preload: PRELOAD,
       },
     });
