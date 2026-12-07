@@ -103,10 +103,18 @@ function withSuffix(words) {
   return `${titleCase(words)} ${SUFFIXES[pick]}`;
 }
 
-// Up to two words of noun phrase starting at `from`, or null when the first word is not a noun.
+// The last two words of the noun phrase starting at `from` (the noun is at its end: "old train
+// station" -> "train station"), or null when there is no noun phrase there.
 function phraseAt(lower, raw, from) {
+  const found = phraseWords(lower, raw, from);
+  const words = found.slice(-MAX_WORDS);
+  if (!words.length || words.some((word) => FILLER.has(word) || word.length < 3)) return null;
+  return words;
+}
+
+function phraseWords(lower, raw, from) {
   const words = [];
-  for (let i = from; i < lower.length && words.length < MAX_WORDS; i++) {
+  for (let i = from; i < lower.length && words.length < MAX_WORDS + 2; i++) {
     const word = lower[i];
     if (!isWord(raw[i]) || STOP.has(word) || DETERMINERS.has(word) || PREPOSITIONS.has(word)) break;
     // A word that reads as a verb or an adverb ends the phrase rather than joining it.
@@ -114,7 +122,6 @@ function phraseAt(lower, raw, from) {
     if (!words.length && word.length > 4 && /ly$/.test(word)) break;
     words.push(word);
   }
-  if (!words.length || words.some((word) => FILLER.has(word) || word.length < 3)) return null;
   return words;
 }
 

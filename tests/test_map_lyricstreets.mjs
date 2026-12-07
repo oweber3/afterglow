@@ -15,6 +15,8 @@ const measure = (text, size) => String(text).length * size * 0.5;
 
 test("the examples turn onto streets named after their lyric", () => {
   assert.equal(streetFromLine("Streetlights hum along the harbour wall"), "Harbour Wall");
+  // a longer noun phrase keeps its noun, not its first two words
+  assert.equal(streetFromLine("Waiting down by the old train station"), "Train Station");
   assert.equal(streetFromLine("Meet me by the river"), "River Rd");
   const kitchen = streetFromLine("Dancing in the kitchen light");
   assert.match(kitchen, /^Kitchen Light (St|Ave|Ln|Rd|Way|Blvd)$/);
