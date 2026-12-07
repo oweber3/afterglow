@@ -108,6 +108,50 @@ export function driftPlan(options, { reduced = false } = {}) {
 
 const deg = (n) => `${+n.toFixed(3)}deg`;
 
+// The easing both drift animations use (glass.js EASE_SINE): a pendulum slowing at each end.
+export const DRIFT_EASE = [0.37, 0, 0.63, 1];
+
+// Pure: the curve cubic-bezier(0.37, 0, 0.63, 1) at x (0..1): the value the animations have when a
+// swing has covered that share of its time.
+export function easeDrift(x) {
+  if (!(x > 0)) return 0;
+  if (x >= 1) return 1;
+  const [x1, y1, x2, y2] = DRIFT_EASE;
+  const bx = (u) => 3 * (1 - u) ** 2 * u * x1 + 3 * (1 - u) * u * u * x2 + u ** 3;
+  const by = (u) => 3 * (1 - u) ** 2 * u * y1 + 3 * (1 - u) * u * u * y2 + u ** 3;
+  let lo = 0, hi = 1, u = x;
+  for (let i = 0; i < 40; i++) {
+    const v = bx(u);
+    if (Math.abs(v - x) < 1e-6) break;
+    if (v < x) lo = u; else hi = u;
+    u = (lo + hi) / 2;
+  }
+  return by(u);
+}
+
+// Pure: one swing of an alternating animation, `ms` into it: from `from` to `to` over `duration`,
+// eased, then back, forever (Web Animations direction "alternate").
+function swing(from, to, duration, ms) {
+  const span = 2 * duration;
+  const t = ((ms % span) + span) % span;
+  const progress = easeDrift(t <= duration ? t / duration : (span - t) / duration);
+  return from + (to - from) * progress;
+}
+
+// Pure: the two transforms the drift has `ms` after its animations started, matching driftKeyframes
+// exactly: the outer layer sways, the inner one leans, nods and turns. A view whose frame cap owns
+// the rate (Quality: Balanced draws ambient motion at 30 fps) steps this itself, because a Web
+// Animation always runs at the screen's rate.
+export function driftPose(plan, ms) {
+  if (!plan || !plan.moving) return restingPose(plan || { sway: 0, tilt: 0, turn: 0 });
+  const half = plan.swayMs / 2, nodHalf = plan.nodMs / 2;
+  // Both animations start partway through a swing, so a paused card still sits at an angle.
+  const sway = swing(-plan.sway, plan.sway, half, ms + half * 0.78);
+  const nod = swing(plan.tilt - plan.nod, plan.tilt + plan.nod, nodHalf, ms + nodHalf * 0.3);
+  const turn = swing(-plan.turn, plan.turn, nodHalf, ms + nodHalf * 0.3);
+  return { sway: `rotateY(${deg(sway)})`, lean: `rotateX(${deg(nod)}) rotateZ(${deg(turn)})` };
+}
+
 // Keyframes for the two nested layers (Web Animations; both alternate, eased in and out like a
 // pendulum). Outer: the sway (around the vertical axis). Inner: the lean, the nod and the turn.
 export function driftKeyframes(plan) {

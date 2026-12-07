@@ -3,9 +3,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
 import {
-  LINES_AFTER, LINES_BEFORE, ROLL_LEAD_MS, anchorLine, driftKeyframes, driftPlan, farCornerScale,
-  lineOpacity, lineRole, lineScale, lineWindow, perspectiveFor, plainTimeline, restingPose,
-  trackOffset, wordProgress, wordsLit,
+  LINES_AFTER, LINES_BEFORE, ROLL_LEAD_MS, anchorLine, driftKeyframes, driftPlan, driftPose,
+  easeDrift, farCornerScale, lineOpacity, lineRole, lineScale, lineWindow, perspectiveFor,
+  plainTimeline, restingPose, trackOffset, wordProgress, wordsLit,
 } from "../web/views/glass/layout.js";
 import {
   DEFAULTS, MIN_CONTRAST, ROTATION, SETTING_KEYS, SPEED, TILT, contrastOnBlack, highlightFor, readOptions,
@@ -157,6 +157,65 @@ test("reduced motion and rotation off keep the card still, at its resting angle"
     { sway: "rotateY(0deg)", lean: "rotateX(0deg) rotateZ(0deg)" });
 });
 
+test("the drift's pose: the same two swings the animations run, at the easing they run with", () => {
+  const plan = driftPlan(DEFAULTS);
+  const half = plan.swayMs / 2, nodHalf = plan.nodMs / 2;
+  // The animations start partway through a swing; at the end of the first swing they are at "to".
+  assert.equal(driftPose(plan, half * 0.22).sway, `rotateY(${plan.sway}deg)`);
+  assert.equal(driftPose(plan, -half * 0.78).sway, `rotateY(${-plan.sway}deg)`);
+  assert.equal(driftPose(plan, nodHalf * 0.7).lean,
+    `rotateX(${+(plan.tilt + plan.nod).toFixed(3)}deg) rotateZ(${+plan.turn.toFixed(3)}deg)`);
+  // Alternate: a whole cycle later it is back where it started.
+  assert.equal(driftPose(plan, plan.swayMs).sway, driftPose(plan, 0).sway);
+  assert.equal(driftPose(plan, plan.swayMs * 3).sway, driftPose(plan, 0).sway);
+  // A pair either side of a swing's end mirror each other (the pendulum's symmetry).
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  const at = (ms) => parseFloat(driftPose(plan, ms).sway.slice(8));
+  const end = half * 0.22;                        // where the first swing reaches its far side
+  assert.ok(near(at(end - 1000), at(end + 1000)), "mirrored around the end of the swing");
+  assert.ok(near(at(end - 3000), at(end + 3000)), "mirrored around the end of the swing, further out");
+  assert.ok(at(end - 3000) < at(end - 1000), "and still climbing towards it");
+});
+
+test("the drift's pose: smooth at 30 frames a second, and never past its amounts", () => {
+  const plan = driftPlan({ rotation: "strong", speed: "fast", tilt: "steep" });
+  let last = driftPose(plan, 0), biggest = 0, biggestLean = 0;
+  for (let ms = 1000 / 30; ms < 120000; ms += 1000 / 30) {
+    const pose = driftPose(plan, ms);
+    const sway = parseFloat(pose.sway.slice(8)), lean = parseFloat(pose.lean.slice(8));
+    const prevSway = parseFloat(last.sway.slice(8));
+    biggest = Math.max(biggest, Math.abs(sway - prevSway));
+    biggestLean = Math.max(biggestLean, Math.abs(lean - plan.tilt));
+    assert.ok(Math.abs(sway) <= plan.sway + 1e-9, `sway ${sway} past ${plan.sway}`);
+    last = pose;
+  }
+  // half a degree per step at most: the card is turned so slowly that 30 steps a second look even
+  assert.ok(biggest < 0.5, `biggest sway step ${biggest} deg`);
+  assert.ok(biggestLean <= plan.nod + 1e-9);
+});
+
+test("the drift's easing is the animations' curve: symmetric, slow at both ends", () => {
+  assert.equal(easeDrift(0), 0);
+  assert.equal(easeDrift(1), 1);
+  assert.equal(easeDrift(-1), 0);
+  assert.equal(easeDrift(2), 1);
+  assert.ok(Math.abs(easeDrift(0.5) - 0.5) < 1e-9);
+  for (const x of [0.1, 0.25, 0.4]) {
+    assert.ok(Math.abs(easeDrift(x) + easeDrift(1 - x) - 1) < 1e-6, `symmetric at ${x}`);
+    assert.ok(easeDrift(x) < x, `slower than the clock at ${x}`);
+  }
+  // monotonic
+  let prev = 0;
+  for (let x = 0; x <= 1; x += 0.02) { const v = easeDrift(x); assert.ok(v >= prev - 1e-9); prev = v; }
+});
+
+test("a still card has one pose, however it is drawn", () => {
+  const still = driftPlan(DEFAULTS, { reduced: true });
+  assert.deepEqual(driftPose(still, 0), restingPose(still));
+  assert.deepEqual(driftPose(still, 30000), restingPose(still));
+  assert.deepEqual(driftPose(undefined, 0), { sway: "rotateY(0deg)", lean: "rotateX(0deg) rotateZ(0deg)" });
+});
+
 test("readability: even the strongest settings keep the far corner at 85% of full size", () => {
   const strongest = driftPlan({ rotation: "strong", speed: "fast", tilt: "steep" });
   for (const [width, height] of [[1997, 1181], [950, 1613], [998, 590], [1440, 1150]]) {
@@ -225,10 +284,16 @@ test("glass.css takes its colours from the shared tokens", () => {
   assert.match(css, /\.w::before \{[^}]*z-index: -1;/, "the tile is behind the letters");
 });
 
-test("the drift runs on the compositor, not in the per-frame script", () => {
+test("the drift runs on the compositor; under Balanced the frame cap steps it", () => {
   const js = glassFile("glass.js");
   assert.match(js, /sway\.animate\(/);
   assert.match(js, /lean\.animate\(/);
+  // Quality: Balanced caps the frame rate, and an animation runs at the screen's rate whatever the
+  // cap says: the loop steps the same motion itself then, at the cap, with layout.js driftPose.
+  assert.match(js, /const stepped = quality === "balanced" && plan\.moving/);
+  assert.match(js, /if \(plan\.moving && !stepped\) \{/);
+  assert.match(js, /const pose = driftPose\(drift\.plan, drift\.ms\)/);
+  assert.match(js, /stepDrift\(now, /);
   const loop = js.slice(js.indexOf("startLoop("));
   assert.doesNotMatch(loop, /rotate[XYZ]\(/, "no rotation is written each frame");
 });

@@ -12,6 +12,7 @@
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startLoop, followQuality } from "../../shared/framecap.js";
+import { renderQuality } from "../../shared/quality.js";
 import { accentFor, lyricsFont, textScale } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -20,8 +21,8 @@ import { mountBackdrop } from "../../shared/backdrop.js";
 import { splitWords, wordTimings } from "../../shared/timing.js";
 import { highlightFor, readOptions } from "./options.js";
 import {
-  ROLL_MS, anchorLine, driftKeyframes, driftPlan, lineOpacity, lineRole, lineScale, lineWindow,
-  plainTimeline, restingPose, trackOffset, wordsLit,
+  ROLL_MS, anchorLine, driftKeyframes, driftPlan, driftPose, lineOpacity, lineRole, lineScale,
+  lineWindow, plainTimeline, restingPose, trackOffset, wordsLit,
 } from "./layout.js";
 
 const $ = (id) => document.getElementById(id);
@@ -64,11 +65,13 @@ let seeked = false;
 let remeasure = false;
 let scene = null;
 let lastPosition = 0;
+let quality = "full";   // Quality: Balanced draws ambient motion at 30 fps (shared/quality.js)
 
 // ---- look: options, colours, motion preference ---------------------------------------------
 
 function updateLook() {
   options = readOptions(ag.settings, location.search);
+  quality = renderQuality(ag.settings);
   root.style.setProperty("--text-scale", textScale(ag.settings, "glass"));
   const { color, palette } = accentFor(ag.track, ag.settings);
   root.style.setProperty("--accent", color || "var(--ag-white)");
@@ -87,15 +90,18 @@ let drift = { key: "" };
 
 function updateDrift() {
   const plan = driftPlan(options, { reduced: reduced || STILL });
-  const key = JSON.stringify(plan);
+  // A Web Animation runs at the screen's rate whatever the frame cap says, so under Quality:
+  // Balanced the frame loop steps the same motion itself, at the cap (driftPose).
+  const stepped = quality === "balanced" && plan.moving;
+  const key = `${JSON.stringify(plan)}|${stepped}`;
   if (key !== drift.key) {
     drift.sway?.cancel();
     drift.lean?.cancel();
-    const pose = restingPose(plan);
+    const pose = stepped ? driftPose(plan, 0) : restingPose(plan);
     sway.style.transform = pose.sway;
     lean.style.transform = pose.lean;
-    drift = { key };
-    if (plan.moving) {
+    drift = { key, plan: stepped ? plan : null, ms: 0 };
+    if (plan.moving && !stepped) {
       const frames = driftKeyframes(plan);
       const timing = { iterations: Infinity, direction: "alternate", easing: EASE_SINE };
       drift.sway = sway.animate(frames.sway, { ...timing, duration: plan.swayMs / 2 });
@@ -106,6 +112,20 @@ function updateDrift() {
     }
   }
   syncDrift();
+}
+
+// The drift, stepped here when the frame cap owns its rate (Quality: Balanced): the loop runs at
+// 30 a second then, and the card turns so slowly that half the steps look the same.
+let lastStep = 0;
+function stepDrift(now, playing) {
+  if (!drift.plan) return;
+  if (!playing) { lastStep = 0; return; }
+  const dt = lastStep ? Math.min(100, now - lastStep) : 0;
+  lastStep = now;
+  drift.ms += dt;
+  const pose = driftPose(drift.plan, drift.ms);
+  sway.style.transform = pose.sway;
+  lean.style.transform = pose.lean;
 }
 
 // The card moves with the music: it holds its pose while nothing plays.
@@ -385,7 +405,8 @@ function updateWords(position) {
 
 // ---- every frame: only cheap checks unless a line or word changes ---------------------------
 
-startLoop(() => {
+startLoop((now) => {
+  stepDrift(now, document.visibilityState !== "hidden" && !!(ag.track && ag.playback?.playing));
   if (sourceDirty) {
     source = readSource();
     sourceDirty = false;
