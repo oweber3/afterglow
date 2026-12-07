@@ -15,7 +15,7 @@ const { Controller } = require('./lib/controller');
 const { WindowManager } = require('./lib/windows');
 const { physicalRect } = require('./lib/match');
 const { resolvePort, editConfigFile, configPathFor, ensureConfigDir, claimPort } = require('./lib/config');
-const { VIEWS, viewLabel } = require('./lib/views');
+const { VIEWS, viewLabel, lookView } = require('./lib/views');
 const { createTrayIcon, createMenuBarIcon, createAppIcon, logoDataUrl } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed, controlMessage } = require('./lib/settingsbridge');
 const power = require('./lib/power');
@@ -199,9 +199,10 @@ async function start() {
     log,
     onAction: (action, arg) => {
       if (action === 'toggleFullScreen') return actions.toggleFullScreen();
-      if (action === 'openSettings') return actions.openSettings();
+      if (action === 'openSettings') return actions.openSettings(arg);
       if (action === 'quit') return actions.quit();
       if (action === 'setView') return actions.setViewFromHome(arg);
+      if (action === 'setViewOptions') return actions.setViewOptions(arg);
       if (action === 'finishSetup') return actions.finishSetup(arg);
       if (action === 'runSetup') return actions.runSetup();
       if (action === 'setupPref') return actions.setupPref(arg);
@@ -612,13 +613,17 @@ const actions = {
   toggleAll: () => controller && controller.toggleAll(),
   cycle: (n) => controller && controller.cycleView(n),
   setView: (n, view) => controller && controller.setView(n, view),
-  openSettings: () => settings && !shuttingDown && settings.open(),
+  openSettings: (arg) => settings && !shuttingDown && settings.open({ view: lookView(arg && typeof arg === 'object' ? arg.view : null) }),
   // The setup's screens step: { number, view } (checked here: it comes from a page).
   setViewFromHome: (arg) => {
     const a = arg && typeof arg === 'object' ? arg : {};
     if (!Number.isInteger(a.number) || !VIEWS.includes(a.view)) return undefined;
     return controller && controller.showView(a.number, a.view);
   },
+  // A look's own options changed in the home window's Customise popover:
+  // { view, patch } (checked here and again in the settings window, which
+  // saves it the way its own controls do).
+  setViewOptions: (arg) => settings && !shuttingDown && settings.setViewOptions(arg),
   // The setup's last step (or "Skip setup"): { fullScreen } starts full screen.
   finishSetup: (arg) => {
     const start = Boolean(arg && typeof arg === 'object' && arg.fullScreen === true);

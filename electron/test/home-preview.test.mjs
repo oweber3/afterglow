@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { homePreviewUrl, demoPreviewSettings } from "../home/renderer/live-preview.mjs";
-import { customiseOptions } from "../home/renderer/customise.mjs";
+import { customiseControls } from "../home/renderer/customise.mjs";
 import { viewGroupsFrom } from "../settings/renderer/model.mjs";
 
 const origin = "http://127.0.0.1:8873";
@@ -36,15 +36,28 @@ test("hidden Home and unsupported views do not load an iframe", () => {
   assert.equal(homePreviewUrl("https://example.com", "kinetic"), null);
 });
 
-test("Customise uses Settings' per-look size, font and pinned option labels", () => {
+test("Customise uses Settings' per-look size, font and pinned option controls", () => {
   const schema = JSON.parse(readFileSync(new URL("../../web/shared/data/viewoptions.json", import.meta.url), "utf8"));
   const group = viewGroupsFrom(schema).find(({ view }) => view === "kinetic");
-  const rows = customiseOptions(group, {
+  const controls = customiseControls(group, {
     lyrics_text_scale_views: { kinetic: 1.15 }, lyrics_text_scale: 0.9,
     lyrics_font: "serif", kinetic_colour: "palette", kinetic_glow: "strong",
   });
-  assert.deepEqual(rows.slice(0, 2), [["Lyric size", "115%"], ["Lyric font", "Serif"]]);
-  assert.ok(rows.some(([label, value]) => label === "Word colour" && value === "Palette"));
-  assert.ok(rows.some(([label, value]) => label === "Glow" && value === "Strong"));
-  assert.equal(rows.some(([label]) => label === "Motion blur"), false);
+  assert.deepEqual(controls.map(({ id }) => id), ["size", "font", "kinetic_entrance", "kinetic_colour", "kinetic_glow"]);
+  const [size, font] = controls;
+  assert.equal(size.kind, "range");
+  assert.equal(size.label, "Lyric size");
+  assert.equal(size.value, 1.15, "the look's own size, not the shared one");
+  assert.equal(size.text, "115%");
+  assert.deepEqual(size.patch(1.25), { lyrics_text_scale_views: { kinetic: 1.25 } });
+  assert.equal(font.kind, "select");
+  assert.equal(font.value, "serif");
+  assert.deepEqual(font.patch("thin"), { lyrics_font: "thin" });
+  const colour = controls.find(({ id }) => id === "kinetic_colour");
+  assert.equal(colour.kind, "chips");
+  assert.equal(colour.label, "Word colour");
+  assert.equal(colour.value, "palette");
+  assert.deepEqual(colour.patch("white"), { kinetic_colour: "white" });
+  // its other options are pinned and editable too, but not the ones the view keeps in Settings
+  assert.equal(controls.some(({ id }) => id === "kinetic_blur"), false);
 });

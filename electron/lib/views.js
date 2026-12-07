@@ -28,6 +28,12 @@ function isSafeViewName(view) {
   return typeof view === 'string' && /^[a-z0-9_]{1,40}$/.test(view);
 }
 
+// A look the settings window can open on (its own options): a view, not "off";
+// null for anything else (a value from a page, which is not trusted).
+function lookView(view) {
+  return typeof view === 'string' && view !== 'off' && VIEWS.includes(view) ? view : null;
+}
+
 function viewFolder(view) {
   return FOLDERS[view] || view;
 }
@@ -59,4 +65,4 @@ function defaultViewForDisplay(display) {
   return 'album_art';
 }
 
-module.exports = { VIEWS, isSafeViewName, viewFolder, viewUrl, nextView, viewLabel, defaultViewForDisplay };
+module.exports = { VIEWS, isSafeViewName, lookView, viewFolder, viewUrl, nextView, viewLabel, defaultViewForDisplay };

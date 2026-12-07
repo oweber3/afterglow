@@ -153,6 +153,7 @@ bridge.onMessage((msg) => {
       break;
     case "lights": lightsPage.onMessage(msg); return;
     case "login_item": server.loginItem = msg; if (page === "general") scheduleRender(); return;
+    case "open_view": openOnView(msg.view); return;
     case "updates": server.updates = msg; if (page === "general") scheduleRender(); return;
     case "preview_activity":
       previewActive = msg.active === true;
@@ -541,6 +542,7 @@ function render({ skipUnchanged = false } = {}) {
     renderHero(eff, live);
     renderRail(eff);
     renderViewPanel(eff, live);
+    scrollViewPanel();
     loadViewOptions();
   } else if (page === "appearance" || page === "glow") {
     renderPreviewColumn(pvCols[page], eff);
@@ -875,6 +877,33 @@ function stepView(d) {
   const i = VIEW_INFO.findIndex((v) => v.value === heroView);
   pickView(VIEW_INFO[(i + d + VIEW_INFO.length) % VIEW_INFO.length].value, { scroll: true });
 }
+
+// The home window's Customise popover: "More options in Settings" takes the page to that
+// look's own options (its card on the carousel and its panel under "All views").
+let scrollToView = null; // a look whose panel to bring into view (its rows may still be loading)
+function openOnView(view) {
+  if (!viewInfo(view)) return;
+  if (page !== "screens") showPage("screens");
+  pickView(view, { scroll: true });
+  scrollToView = view;
+  scrollViewPanel(true);
+}
+
+function scrollViewPanel(waiting = false) {
+  if (!scrollToView) return;
+  const ready = Boolean(viewGroups && viewGroups.some((group) => group.view === scrollToView));
+  // The panel grows when the view option list arrives: bring it into view again then.
+  if (!ready && !waiting) return;
+  if (ready) scrollToView = null;
+  requestAnimationFrame(() => {
+    // Under the title bar, which stays put over the page: the panel's own heading first.
+    const app = $("app");
+    const bar = $("titlebar").getBoundingClientRect().height;
+    const top = $("view-panel").getBoundingClientRect().top - app.getBoundingClientRect().top + app.scrollTop;
+    app.scrollTo({ top: Math.max(0, Math.round(top - bar - 8)), behavior: motionController.reduced ? "auto" : "smooth" });
+  });
+}
+
 $("hero-prev").addEventListener("click", () => stepView(-1));
 $("hero-next").addEventListener("click", () => stepView(1));
 $("hero").addEventListener("keydown", (e) => {
