@@ -14,6 +14,7 @@ test("Home embeds the real Album view with its lyrics panel while playing", () =
   assert.equal(url.searchParams.get("lyrics"), "1");
   assert.equal(url.searchParams.has("demo"), false);
   assert.equal(url.searchParams.has("fps"), false, "the view follows Quality");
+  assert.equal(url.searchParams.get("embed"), "1", "no player bar inside the preview");
 });
 
 test("idle previews use the demo and reduced motion keeps timing without effects", () => {

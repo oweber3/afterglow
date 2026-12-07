@@ -34,8 +34,20 @@ export function isDemo(search = typeof location !== "undefined" ? location.searc
 }
 
 // The client a view should use: a DemoClient in demo mode, else the real AfterglowClient.
+// ?embed=1 (the home window's live preview of the real song): the real client, without the
+// player bar and other controls, like a demo.
+export function isEmbed(search = typeof location !== "undefined" ? location.search : "") {
+  try {
+    return new URLSearchParams(search || "").get("embed") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function createClient(options = {}) {
-  return isDemo() ? new DemoClient(options) : new AfterglowClient(options);
+  if (isDemo()) return new DemoClient(options);
+  if (isEmbed() && typeof document !== "undefined") hidePlayerChrome(document);
+  return new AfterglowClient(options);
 }
 
 // Settings from the embedding page, cleaned: plain values only (string, finite number, boolean),

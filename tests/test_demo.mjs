@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { isDemo, createClient, cleanSettings, demoPosition, demoAudio, DemoClient, BEAT_MS, pauseParam, START_AT_MS } from "../web/shared/demo.js";
+import { isDemo, isEmbed, createClient, cleanSettings, demoPosition, demoAudio, DemoClient, BEAT_MS, pauseParam, START_AT_MS } from "../web/shared/demo.js";
 import { DEMO_LINES, DEMO_DURATION_MS, DEMO_TRACK, demoLyrics, wordTimes } from "../web/shared/demosong.js";
 import { AfterglowClient } from "../web/shared/client.js";
 import { currentLine, wordTimings } from "../web/shared/timing.js";
@@ -225,4 +225,10 @@ test("cleanSettings keeps the views' own lyric sizes, plain numbers only", () =>
     { lyrics_text_scale_views: { bubbles: 1.2 } });
   assert.equal(cleanSettings({ lyrics_text_scale_views: [1] }), null);
   assert.equal(cleanSettings({ lyrics_text_scale_views: null }), null);
+});
+
+test("?embed=1 marks the home window's live preview of the real song", () => {
+  assert.equal(isEmbed("?embed=1"), true);
+  assert.equal(isEmbed("?embed=0"), false);
+  assert.equal(isEmbed(""), false);
 });

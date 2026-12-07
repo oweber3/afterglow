@@ -6,7 +6,10 @@ export function homePreviewUrl(origin, view, { visible = true, playing = false, 
   const url = new URL(source);
   // Let the view resolve Auto, Balanced and Full through its usual Quality handling.
   url.searchParams.delete("fps");
-  if (playing) url.searchParams.delete("demo");
+  if (playing) {
+    url.searchParams.delete("demo");
+    url.searchParams.set("embed", "1"); // no player bar inside the preview
+  }
   if (reduced) url.searchParams.set("motion", "reduced");
   return url.href;
 }
