@@ -162,6 +162,11 @@
       ],
       "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
     },
+    "notifications": {
+      "label": "Notifications",
+      "own": [{ "key": "notifications_background", "pin": true }],
+      "lyrics": ["lyrics_text_scale"]
+    },
     "map": {
       "label": "Map",
       "own": [
@@ -278,6 +283,7 @@
     "liquid_melt": {"kind": "toggle", "label": "Melt", "help": "The line sags, drips and drains away at its end", "default": true},
     "map_fills_display": {"kind": "toggle", "label": "Fill display", "help": "Use the whole display for the map", "default": false},
     "map_tilted": {"kind": "toggle", "label": "3D map", "help": "Tilt the city as you follow the route", "default": true},
-    "eclipse_flow": {"kind": "choice", "label": "Flow across screens", "help": "Let the eclipse cross between screens that sit side by side", "values": [["auto", "Automatic"], ["on", "On"], ["off", "Off"]], "default": "auto"}
+    "eclipse_flow": {"kind": "choice", "label": "Flow across screens", "help": "Let the eclipse cross between screens that sit side by side", "values": [["auto", "Automatic"], ["on", "On"], ["off", "Off"]], "default": "auto"},
+    "notifications_background": {"kind": "choice", "label": "Background", "help": "What sits behind the lyrics", "values": [["black", "Black"], ["art", "Blurred album art"], ["color", "Album colours"], ["cover", "Album cover"]], "default": "black"}
   }
 }

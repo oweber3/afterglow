@@ -199,6 +199,7 @@ test("pinned and grouped: Look holds the background and three pinned options, th
     lens: ["lens_highlight", "lens_text", "lens_accent_words"],
     aura: ["aura_intensity", "aura_softness", "aura_drift"],
     glass: ["glass_surface", "glass_rotation", "glass_tilt"],
+    notifications: ["notifications_background"],
     liquid: ["liquid_background", "liquid_highlight", "liquid_melt"],
     map: ["map_fills_display", "map_tilted"],
     eclipse: ["eclipse_flow"],

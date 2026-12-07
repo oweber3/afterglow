@@ -16,8 +16,8 @@ const settingsMsg = (o = {}) => ({
 });
 
 test("view picker offers every view in the spec's order", () => {
-  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon", "Cascade", "Lens", "Aura", "Glass", "Liquid", "Map", "Eclipse"]);
-  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "cascade", "lens", "aura", "glass", "liquid", "map", "eclipse", "off"]);
+  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon", "Cascade", "Lens", "Aura", "Glass", "Notifications", "Liquid", "Map", "Eclipse"]);
+  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "cascade", "lens", "aura", "glass", "notifications", "liquid", "map", "eclipse", "off"]);
 });
 
 test("sanitizePatch keeps valid values and rejects bad ones, key by key", () => {
@@ -410,7 +410,7 @@ test("the views' look options: the copy matches the shared list", () => {
 });
 
 test("the views' look options: defaults, rows and rules for every key", () => {
-  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 100);
+  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 101);
   for (const [key, spec] of Object.entries(VIEW_OPTION_SPECS)) {
     assert.equal(DEFAULTS[key], spec.default, key);
     assert.ok(SETTING_KEYS.includes(key), key);
@@ -495,7 +495,7 @@ test("each view's options: one group per view, each with its own options and not
     const own = live.filter((k) => k.startsWith(`${prefix}_`));
     assert.deepEqual(g.rows.filter((r) => own.includes(r.key)).map((r) => r.key).sort(), own.sort(), `${g.label}: every look option`);
     for (const r of g.rows) if (own.includes(r.key)) assert.ok(r.group || r.pin, `${r.key}: pinned up front or under a heading`);
-    const main = { map: 2, eclipse: 1 }[g.view] || 3; // Map has two toggles, Eclipse one choice
+    const main = { map: 2, eclipse: 1, notifications: 1 }[g.view] || 3; // Map has two toggles, Eclipse one choice
     assert.equal(g.rows.filter((r) => r.pin).length, main, `${g.label}: main options up front`);
   }
   const mm = VIEW_GROUPS.find((g) => g.view === "bubbles").rows.find((r) => r.key === "bubbles_map_moments");

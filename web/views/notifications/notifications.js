@@ -1,0 +1,309 @@
+// Notifications: every lyric line arrives the way a phone would deliver it — as a notification
+// banner (quick ones collapse into a stack), an assistant panel with a rainbow rim, a "Now
+// Playing" widget or, in a long silence, a small glance row. Words appear one at a time as they
+// are sung.
+//
+// This is a browser port of Stanza's Notifications style (Sources/NotificationsStyle.swift,
+// NotificationsFeed.swift, NotificationsPlan.swift), by Harvey Rayhanson (Rayhanson-Git), MIT
+// licensed, revision a98885b; the full MIT notice is in
+// web/shared/third-party/stanza-LICENSE.txt. The plan lives in plan.js, the per-frame placement
+// in feed.js, the painting in paint.js. Everything is drawn from the shared live playback
+// position alone: there is no view state, so a pause holds the frame and a seek lands where it
+// should.
+
+import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
+import { autoHideCursor } from "../../shared/cursor.js";
+import { followQuality, startLoop } from "../../shared/framecap.js";
+import { renderQuality } from "../../shared/quality.js";
+import { wordTimings } from "../../shared/timing.js";
+import { textScale } from "../../shared/prefs.js";
+import { mountControlBar } from "../../shared/controlbar.js";
+import { mountQuickPanel, quickOptions, viewQuickOptions } from "../../shared/quickpanel.js";
+import { mountBackdrop } from "../../shared/backdrop.js";
+import { createPlanCache, itemText, KIND, lyricsSignature, TABLES } from "./plan.js";
+import { buildFeed } from "./feed.js";
+import { createTextMetrics, systemFamily } from "./metrics.js";
+import { frameLabels, paintFeed } from "./paint.js";
+import { createPaintedKey, frameKey } from "./cache.js";
+import { loadWordPictures, onGlyphsChanged, preloadSymbols, wordPicture } from "./glyphs.js";
+
+autoHideCursor();
+
+const ag = createClient();
+followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
+
+// ---- the Settings button on the player bar: this view's look, then the lyrics options ----
+// Fisheye owns the app's view registration; until the view is listed in
+// web/shared/data/viewoptions.json, fall back to the options every view has.
+const registered = viewQuickOptions("notifications");
+const groups = registered.length ? registered : quickOptions("notifications", ["background"], ["lyrics_text_scale"]);
+mountQuickPanel(ag, { title: "Notifications", groups, bar: mountControlBar(ag) });
+
+const params = new URLSearchParams(location.search);
+const motionPreference = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+const reduced = () => params.get("motion") === "reduced"
+  || !!(ag.settings && ag.settings.reduced_motion)
+  || !!(motionPreference && motionPreference.matches);
+
+// Notifications draws its own type and colours, as the source does; the only shared look settings
+// it follows are the lyric size, Reduce Motion, Quality and the background behind it.
+const STATUS_TEXT = {
+  idle: "Nothing playing",
+  loading: "Loading lyrics…",
+  instrumental: "Instrumental",
+  not_found: "Lyrics unavailable",
+};
+const FOOTPRINT = 1.08;   // LyricStyle.notifications.footprint (Sources/OverlayView.swift)
+
+const canvas = document.getElementById("feed");
+const ctx = canvas.getContext("2d");
+const currentText = document.getElementById("current-text");
+const metrics = createTextMetrics({ family: systemFamily() });
+const plans = createPlanCache();
+let white = "#ffffff";
+try {
+  white = getComputedStyle(document.documentElement).getPropertyValue("--ag-white").trim() || white;
+} catch { /* no computed style */ }
+
+// The symbols an item's tile and the glance row use, plus the shared word-picture table.
+preloadSymbols([...TABLES.apps, TABLES.glanceSymbol]);
+loadWordPictures();
+
+// ---- the canvas: one band, drawn at the screen's density ----
+
+let width = 1;      // CSS pixels of the band
+let height = 1;
+let dpr = 1;
+let quality = renderQuality(ag.settings);
+
+// The picture on the canvas, by the key of the frame that drew it: a frame whose key is already
+// there is not drawn again. Assigning canvas.width or canvas.height takes that picture away, so
+// resize() forgets it, and the next tick draws even if its key has not changed.
+const NO_FRAME = "-";     // nothing on the canvas: no lines, or the last one has faded
+const painted = createPaintedKey();
+
+// Everything the painter takes from outside the feed — the song, its colours, the font, the shared
+// white — and the canvas and settings it draws into. The frame key carries this number instead of
+// all of it: a long song's lyrics are tens of thousands of characters, and the loop would rebuild
+// that string on every tick. It changes when a plan is rebuilt or the canvas is, not sixty times a
+// second.
+let revision = 0;
+
+function capFor(level) {
+  return Math.min(window.devicePixelRatio || 1, level === "balanced" ? 1.5 : 2);
+}
+
+function resize() {
+  const rect = canvas.getBoundingClientRect();
+  width = Math.max(1, rect.width);
+  height = Math.max(1, rect.height);
+  quality = renderQuality(ag.settings);
+  dpr = capFor(quality);
+  const backingWidth = Math.max(1, Math.round(width * dpr));
+  const backingHeight = Math.max(1, Math.round(height * dpr));
+  if (canvas.width !== backingWidth) canvas.width = backingWidth;
+  if (canvas.height !== backingHeight) canvas.height = backingHeight;
+  // Setting either of those wipes the backing store and the picture with it: what was drawn there is
+  // gone, so the next tick draws again even when its frame key is the one it drew last time. (A
+  // round trip through another quality — Full, Balanced, Full between two ticks — used to leave a
+  // paused song blank for that reason.)
+  painted.forget();
+  revision += 1;
+}
+
+resize();
+if (typeof ResizeObserver === "function") new ResizeObserver(resize).observe(canvas);
+window.addEventListener("resize", resize);
+ag.on("settings", resize);
+
+// ---- what there is to show -----------------------------------------------------------------
+
+let source = { status: "idle", track: null, lines: [] };
+let sourceDirty = true;
+let plan = null;
+let lastSpoken = "";
+
+// Unsynced lyrics: each line gets an even share of the song, and its words are estimated inside
+// that share, so word-by-word delivery still works.
+function plainLines(texts, durationMs) {
+  const share = Number.isFinite(durationMs) && durationMs > 0
+    ? durationMs / texts.length / 1000
+    : 4;
+  return texts.map((text, index) => {
+    const start = index * share;
+    const line = { text, start_ms: start * 1000, end_ms: (start + share * 0.82) * 1000 };
+    return wordTimings(line, { leadMs: 0 }).map((word) => ({
+      text: word.text,
+      start: word.start_ms / 1000,
+      end: word.end_ms / 1000,
+    }));
+  }).filter((line) => line.length);
+}
+
+function readSource() {
+  const track = ag.track;
+  if (!track) return { status: "idle", track: null, lines: [] };
+  const lyrics = ag.lyrics;
+  if (!lyrics || lyrics.track_id !== track.id) return { status: "loading", track, lines: [] };
+
+  if (lyrics.status === "synced") {
+    const lines = ag.syncedLines.map((line) => {
+      const text = line.text ? line.text.trim() : "";
+      if (!text) return [];
+      return wordTimings(line, { leadMs: 0 }).map((word) => ({
+        text: word.text,
+        start: word.start_ms / 1000,
+        end: word.end_ms / 1000,
+      }));
+    }).filter((line) => line.length);
+    return { status: lines.length ? "synced" : "not_found", track, lines };
+  }
+
+  if (lyrics.status === "plain") {
+    const texts = String(lyrics.plain || "").split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
+    const lines = plainLines(texts, track.duration_ms);
+    return { status: lines.length ? "plain" : "not_found", track, lines };
+  }
+
+  if (lyrics.status === "loading" || lyrics.status === "instrumental") {
+    return { status: lyrics.status, track, lines: [] };
+  }
+  return { status: "not_found", track, lines: [] };
+}
+
+ag.on("track", () => { sourceDirty = true; });
+ag.on("lyrics", () => { sourceDirty = true; });
+
+// ---- the frame -----------------------------------------------------------------------------
+
+// No frame is drawn twice. The view is a pure function of the playback position, so between lines,
+// while the song is paused and once the last glow has faded the picture on the canvas is the same
+// one as last time: cache.js says so from the values the painter would draw (and the labels it
+// prints, which change at their own boundaries), and the loop spends nothing on it.
+let opacityWritten = "";  // the canvas's own style: touched only when a value really changes
+let filterWritten = "";
+
+function speak(text) {
+  if (!text || text === lastSpoken) return;
+  lastSpoken = text;
+  currentText.textContent = text;
+}
+
+function statusLine() {
+  if (source.lines.length) {
+    return [source.track?.title, source.track?.artist].filter(Boolean).join(". ");
+  }
+  return [source.track?.title, source.track?.artist, STATUS_TEXT[source.status] || STATUS_TEXT.not_found]
+    .filter(Boolean)
+    .join(". ");
+}
+
+// The canvas is one composited layer (will-change: opacity in notifications.css), so writing its
+// opacity every frame made the compositor put a new frame on screen every frame, even when the
+// canvas itself had nothing new to show.
+function setOpacity(presence) {
+  const amount = (Math.round(Math.min(Math.max(presence, 0), 1) * 1000) / 1000).toFixed(3);
+  if (amount === opacityWritten) return;
+  opacityWritten = amount;
+  canvas.style.opacity = amount;
+}
+
+// A fast push gets a light blur in place of the source's Metal motion blur. It is on for a moment
+// per arrival and off the rest of the time, so there is no filter left running over the window.
+function setMotionBlur(pixels) {
+  const filter = pixels > 0.05 ? `blur(${pixels.toFixed(2)}px)` : "";
+  if (filter === filterWritten) return;
+  filterWritten = filter;
+  canvas.style.filter = filter;
+}
+
+// A symbol or a word picture that arrives after the frame was drawn needs it drawn again.
+onGlyphsChanged(() => { painted.forget(); });
+
+// Nothing on the canvas: cleared once, then left alone.
+function drawNothing() {
+  setOpacity(0);
+  setMotionBlur(0);
+  speak(statusLine());
+  if (painted.holds(NO_FRAME)) return;
+  painted.hold(NO_FRAME);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+}
+
+startLoop(() => {
+  // Moved to a screen of another density? The cap follows Quality, so compare against it.
+  if (Math.min(window.devicePixelRatio || 1, capFor(quality)) !== dpr) resize();
+
+  if (sourceDirty) {
+    source = readSource();
+    sourceDirty = false;
+    plan = null;
+  }
+
+  if (!source.lines.length) {
+    drawNothing();
+    return;
+  }
+
+  const position = ag.livePositionMs() / 1000;
+  if (!plan) {
+    // A new song, and with it a new look: the painter's outside-the-feed values are in the frame key
+    // as this number, so it has to move.
+    plan = plans.plan(source.lines, lyricsSignature(source.lines), { measure: metrics.measure });
+    revision += 1;
+  }
+
+  const scale = textScale(ag.settings, "notifications") * FOOTPRINT;
+  const feed = buildFeed({
+    plan,
+    position,
+    canvas: { width, height },
+    band: height,
+    scale,
+    reduceMotion: reduced(),
+  });
+
+  if (!feed) {
+    drawNothing();
+    return;
+  }
+
+  setOpacity(feed.presence);
+  setMotionBlur(feed.blur * feed.scale);
+
+  const frame = frameKey(feed, { position, revision, labels: frameLabels(feed, position) });
+  if (painted.holds(frame)) return;
+  painted.hold(frame);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  paintFeed(ctx, feed, {
+    position,
+    motion: feed.motion,
+    title: ag.track?.title || "",
+    artist: ag.track?.artist || "",
+    palette: ag.track?.palette,
+    font: metrics.font,
+    fontFor: metrics.fontFor,
+    white,
+    pxScale: feed.scale,
+    device: { width, height, dpr },
+    pictureFor: wordPicture,
+  });
+
+  const current = feed.plan.currentIndex(position);
+  const item = current === null ? null : feed.plan.items[current];
+  speak(item && item.kind !== KIND.glance ? itemText(item) : (ag.track?.title || STATUS_TEXT.instrumental));
+});
+
+// ---- lyric offset, as in the other views ----------------------------------------------------
+
+window.addEventListener("keydown", (event) => {
+  if (event.key === "[") ag.setOffset(ag.lyricsOffsetMs - 50);
+  if (event.key === "]") ag.setOffset(ag.lyricsOffsetMs + 50);
+});
+
+// Background behind the view (settings.notifications_background: black, art, colour or cover).
+mountBackdrop(ag, "notifications", { reduced: () => reduced() });

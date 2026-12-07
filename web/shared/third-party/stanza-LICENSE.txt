@@ -1,15 +1,14 @@
 Third-party notice: Stanza, MIT licensed.
 
-Afterglow's Fisheye, Map and Notifications views are ports of styles from Stanza, a macOS lyric
+Afterglow's Liquid, Map and Notifications views are ports of styles from Stanza, a macOS lyric
 overlay written in SwiftUI by Harvey Rayhanson. The numbers, layout rules and behaviour come from
 its published source, revision a98885b, and are re-expressed in JavaScript, CSS and Canvas because
 the browser cannot run SwiftUI:
 
-  Fisheye         web/views/fisheye/stanza.js, fisheye.js, fisheye.css, options.js
-                  from Sources/WordStackStyle.swift (Kind.fisheye, Metrics, row(),
-                  fontSizes(for:)) and Sources/OverlayView.swift (StyleContext, seededUnit,
-                  contrastColor, Layout.bandTop / bandHeight, LyricStyle.footprint)
-                  described in docs/STYLES.md under "Fisheye"
+  Liquid          web/views/liquid/**      from Sources/LiquidStyle.swift (Metrics, Salt,
+                  LiquidScene, goo, flow, thread, sag, thickText, balancedRows) and
+                  Sources/OverlayView.swift (StyleContext, seededUnit, Layout.bandTop /
+                  bandHeight, LyricStyle.footprint)
   Map             web/views/map/**      from Sources/MapStyle.swift, MapTour.swift
   Notifications   web/views/notifications/**   from Sources/NotificationsStyle.swift,
                   NotificationsPlan.swift, NotificationsFeed.swift

@@ -58,7 +58,7 @@ test('nextView walks the whole cycle, off included, and wraps', () => {
     v = nextView(v);
     seen.push(v);
   }
-  assert.deepEqual(seen, ['kinetic', 'bubbles', 'constellation', 'ribbon', 'neon', 'cascade', 'lens', 'aura', 'glass', 'liquid', 'map', 'eclipse', 'album_art', 'off', 'kinetic']);
+  assert.deepEqual(seen, ['kinetic', 'bubbles', 'constellation', 'ribbon', 'neon', 'cascade', 'lens', 'aura', 'glass', 'notifications', 'liquid', 'map', 'eclipse', 'album_art', 'off', 'kinetic']);
 });
 
 test('nextView of an unknown view starts at the first view', () => {

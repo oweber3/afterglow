@@ -13,6 +13,7 @@ const PARTS = {
   lens: [["l", 1], ["w", 1]],
   aura: [["glow", 2], ["l hi", 1]],
   glass: [["gc", 1]],
+  notifications: [["b", 3]],
   liquid: [["l", 4]],
   map: [["route", 1]],
   eclipse: [["esc", 1], ["l hi", 1], ["l", 1]],
@@ -28,7 +29,7 @@ export const PREVIEW_VIEWS = Object.keys(PARTS);
 export function previewEl(view, { art = null } = {}) {
   const v = Object.hasOwn(PARTS, view) ? view : "off";
   const el = document.createElement("div");
-  const base = { liquid: "cascade" }[v] || v;
+  const base = { notifications: "bubbles", liquid: "cascade" }[v] || v;
   el.className = `pv pv-${base}`;
   el.setAttribute("aria-hidden", "true");
   const inner = document.createElement("div");
