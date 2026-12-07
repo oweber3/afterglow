@@ -11,7 +11,7 @@ import { createBackground } from "./background.js";
 import { createArtGate } from "./artgate.js";
 import * as P from "./placecard.js";
 import { planMoments, momentLabels } from "./mapwords.js";
-import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOptions, visibleCount, bounceScale, tint, themeColors } from "./options.js";
+import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOptions, visibleCount, bounceScale, tint, themeColors, sidePlan, stampPlan, songSeed, appearsEarly, backingBubble, READ_MS } from "./options.js";
 import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -222,23 +222,46 @@ ag.on("audio", () => {
 });
 const onAccent = (t) => accents.some((b) => Math.abs(b - t) <= 120);
 
-// ---- lyric metadata (cached per lines array) --------------------------------
+// ---- lyric metadata (cached per lines array and side rule) -------------------
 let metaFor = null;
-let meta = { real: [], side: new Map() };
+let metaKey = "";
+let meta = { real: [], side: new Map(), stamp: new Set(), duet: false };
+// Who sits on which side, and where the time stamps go (options.js: sidePlan, stampPlan).
+// A duet whose "Singers on their own sides" is off is laid out exactly as if it were not one:
+// normal sides, no duet colour or outline.
 function metaOf(lines) {
-  const duet = ag.lyrics?.duet === true;
-  if (metaFor === lines && meta.duet === duet) return meta;
+  const duet = !!(opts && opts.duet) && ag.lyrics?.duet === true;
+  const seed = songSeed(ag.track ? ag.track.id : "");
+  const key = [duet, !!(opts && opts.pause), seed].join("|");
+  if (metaFor === lines && metaKey === key) return meta;
   metaFor = lines;
+  metaKey = key;
   const real = [];
+  lines.forEach((l, i) => { if (l.text && l.text.trim()) real.push(i); });
+  const sung = real.map((i) => lines[i]);
+  const sides = sidePlan(sung, { duet, pauseSides: !!(opts && opts.pause), seed });
+  const stamps = stampPlan(sung);
   const side = new Map();
-  lines.forEach((l, i) => {
-    if (l.text && l.text.trim()) {
-      side.set(i, duet ? Number(l.singer === 2) : real.length % 2);
-      real.push(i);
-    }
-  });
-  meta = { real, side, duet };
+  const stamp = new Set();
+  real.forEach((i, k) => { side.set(i, sides[k]); if (stamps[k]) stamp.add(i); });
+  meta = { real, side, stamp, duet };
   return meta;
+}
+
+// The time stamp over a bubble ("Today 21:04"), in the reader's own clock format, like the
+// header clock's. The time is the wall clock when that point is reached (a still picture uses
+// the clock's fixed time), kept per line so a bubble that scrolls away and back keeps its own.
+const STAMP_DAY = "Today";
+let stampFor = null;
+const stampAt = new Map();
+function stampTimeOf(idx, lines) {
+  if (stampFor !== lines) { stampFor = lines; stampAt.clear(); }
+  let when = stampAt.get(idx);
+  if (!when) {
+    when = STILL ? STILL_TIME : new Date();
+    stampAt.set(idx, when);
+  }
+  return fmtTime.format(when);
 }
 
 // Which lines get a map card (cached per lines array and settings): line index ->
@@ -276,21 +299,24 @@ function computeWanted(pos) {
   const m = metaOf(lines);
   const cl = currentLine(lines, pos);
   const wanted = [];
-  let dotsSide = null;
+  let dotsSide = null, dotsSince = 0;
   if (cl.index < 0) {   // intro: dots from the start of the song when the first line is far off
     const first = m.real[0];
     if (first !== undefined && pos >= 0 && lines[first].start_ms > DOTS_LEAD_MS) dotsSide = m.side.get(first);
   } else if (cl.gap && pos < cl.line.end_ms) {
     const next = m.real.find((i) => i > cl.index);
     if (next !== undefined) dotsSide = m.side.get(next);
+    dotsSince = cl.line.start_ms;   // the other side started typing as the gap line began
   }
-  if (dotsSide !== null) wanted.push({ key: "dots", kind: "dots", side: dotsSide, duet: m.duet });
+  if (dotsSide !== null) wanted.push({ key: "dots", kind: "dots", side: dotsSide, duet: m.duet, since: dotsSince });
 
-  // Include an early backing vocal even when its main words have yet to start.
+  // Include an early backing vocal even when its main words have yet to start (only while
+  // backing vocals are on: off, the line behaves as if it had none).
+  const backing = !!(opts && opts.backing);
   for (let k = m.real.length - 1; k >= 0 && wanted.length < maxVisible(); k--) {
     const i = m.real[k];
-    if (i > cl.index && !(lines[i].bg?.start_ms <= pos)) continue;
-    wanted.push({ key: "l" + i, kind: "line", idx: i, side: m.side.get(i), duet: m.duet });
+    if (i > cl.index && !appearsEarly(lines[i], pos, backing)) continue;
+    wanted.push({ key: "l" + i, kind: "line", idx: i, side: m.side.get(i), duet: m.duet, stamped: m.stamp.has(i) });
   }
   return { wanted, caption: "", current: cl.gap ? -1 : cl.index, synced: true };
 }
@@ -298,14 +324,14 @@ function computeWanted(pos) {
 // Times at which the thread changes (a line or dots arrive), cached per lines array.
 let stepsFor = null, stepsKey = "", steps = [];
 function stepsOfLines(lines) {
-  const key = maxVisible() + "|" + (ag.lyrics?.duet === true);
+  const key = maxVisible() + "|" + (opts && opts.backing ? 1 : 0);
   if (stepsFor === lines && stepsKey === key) return steps;
   stepsFor = lines; stepsKey = key;
   const sig = (p) => computeWanted(p).wanted.map((w) => w.key).join();
   const cand = [0];
   for (const line of lines) {
     cand.push(line.start_ms);
-    if (line.bg?.start_ms < line.start_ms) cand.push(line.bg.start_ms);
+    if (opts && opts.backing && line.bg?.start_ms < line.start_ms) cand.push(line.bg.start_ms);
   }
   cand.sort((a, b) => a - b);
   const times = [];
@@ -356,7 +382,8 @@ function makeItem(w, lines) {
     key: w.key, kind: w.kind, idx: w.idx, side: w.side, duet: w.duet,
     el, h: 0, bw: 0, bh: 0, born: performance.now(),
     bubEl: null, wordEls: [], wt: null, cardEl: null, rings: [], hl: null,
-    lastT: "", lastO: "", lastS: "", lastW: "", lastC: "", lastF: "", lastB: "", lastH: "",
+    stamp: null, receipt: null,
+    lastT: "", lastO: "", lastS: "", lastW: "", lastC: "", lastF: "", lastB: "", lastH: "", lastRec: "", lastStamp: "",
   };
   if (w.kind === "dots") {
     const b = document.createElement("div");
@@ -367,6 +394,16 @@ function makeItem(w, lines) {
   } else {
     const line = lines[w.idx];
     if (w.duet && line.singer === 0) el.classList.add("duet-group");
+    // The time stamp: over the bubble, centred on the column, and it scrolls with the thread.
+    if (w.stamped && opts && opts.stamp) {
+      const stamp = document.createElement("div");
+      stamp.className = "stamp";
+      const day = document.createElement("b");
+      day.textContent = STAMP_DAY;
+      stamp.append(day, " " + stampTimeOf(w.idx, lines));
+      el.appendChild(stamp);
+      item.stamp = stamp;
+    }
     const text = line.text;
     const plan = cardPlanOf(lines).get(w.idx);
     if (plan) item.place = makePlaceCard(item, plan, text);
@@ -386,7 +423,7 @@ function makeItem(w, lines) {
     const wt = wordTimings(line);
     item.wordEls = appendWords(b, text, wt);
     el.appendChild(b);
-    if (line.bg?.words?.length) {
+    if (backingBubble(line, opts && opts.backing)) {
       const bg = document.createElement("div");
       bg.className = "bubble background-vocal";
       const words = wordTimings(line.bg); // same lead as the main words
@@ -412,6 +449,14 @@ function makeItem(w, lines) {
       const kind = pc.moment.kind;
       pc.dropT = kind === "journey" ? tw.t1 - P.FALL_MS : kind === "road" ? Math.min(onWord, tw.t1 - P.FALL_MS) : onWord;
     } else if (pc) pc.dropT = P.pinDropMs(wt, pc.data.matched, line.start_ms, item.sungEnd);
+  }
+  // Delivered / Read under a sent bubble: added last, so a ring leaving the bubble passes
+  // behind it; only the newest sent bubble shows its own (drawReceipt).
+  if (w.kind === "line" && w.side === 1) {
+    const receipt = document.createElement("div");
+    receipt.className = "receipt";
+    el.appendChild(receipt);
+    item.receipt = receipt;
   }
   stack.appendChild(el);
   measure(item);
@@ -444,6 +489,10 @@ function measure(it) {
   it.h = it.el.offsetHeight;
   it.bw = it.bubEl.offsetWidth;
   it.bh = it.bubEl.offsetHeight;
+  if (it.receipt) {   // just under the bubble's corner, clear of a backing bubble below it
+    const below = Math.max(0, it.h - it.bubEl.offsetTop - it.bh);
+    it.receipt.style.bottom = `calc(var(--u) * -3.9 - ${below.toFixed(1)}px)`;
+  }
   it.em = parseFloat(getComputedStyle(it.bubEl).fontSize) || unit * 4;
   if (it.wordEls.length) {
     it.ww = it.wordEls.map((x) => x.offsetWidth);
@@ -521,6 +570,7 @@ function drawStack(S, pos, lines, now, rd) {
   }
 
   const activeKey = S.current >= 0 ? "l" + S.current : null;
+  const rec = receiptOf(S.wanted);
   for (const [key, it] of items) {
     const t = tr.get(key);
     if (!t || (t.gone && pos - t.exitAt > (t.morph ? M.SETTLE_MS : (rd ? FADE_MS : M.EXIT_MS) + 20))) {
@@ -572,8 +622,49 @@ function drawStack(S, pos, lines, now, rd) {
       drawWords(it, pos, rd);
       drawCard(it, cardE, rd, pos, now);
       drawRings(it, pos, rd);
+      drawStamp(it, cardE);
+      drawReceipt(it, rec, pos);
     }
   }
+}
+
+// The bubble that Delivered / Read belongs to: the newest sent one, or the one under the
+// typing dots while the other side is about to answer.
+function receiptOf(wanted) {
+  const [w0, w1] = wanted || [];
+  if (w0 && w0.kind === "line" && w0.side === 1) return { holder: w0, dots: null };
+  if (w0 && w0.kind === "dots" && w1 && w1.kind === "line" && w1.side === 1) return { holder: w1, dots: w0 };
+  return null;
+}
+
+// The time stamp fades in with its bubble.
+function drawStamp(it, e) {
+  if (!it.stamp) return;
+  const v = (e === Infinity ? 1 : clamp01((e - 60) / 350)).toFixed(3);
+  if (v === it.lastStamp) return;
+  it.lastStamp = v;
+  it.stamp.style.opacity = v;
+}
+
+// Delivered / Read: a small grey caption under the newest sent bubble, a moment after it is
+// sung. "Read" once the other side has been typing for a moment (its dots are up).
+const RECEIPT_DELAY_MS = 350, RECEIPT_FADE_MS = 120;
+function drawReceipt(it, rec, pos) {
+  if (!it.receipt) return;
+  let sig = "off";
+  if (rec && rec.holder.key === it.key) {
+    const shown = clamp01((pos - it.sungEnd - RECEIPT_DELAY_MS) / RECEIPT_FADE_MS);
+    if (shown > 0) {
+      const read = !!rec.dots && pos - (rec.dots.since || 0) >= READ_MS;
+      sig = `${read ? "Read" : "Delivered"}|${shown.toFixed(3)}`;
+    }
+  }
+  if (sig === it.lastRec) return;
+  it.lastRec = sig;
+  if (sig === "off") { it.receipt.style.opacity = "0"; return; }
+  const [text, op] = sig.split("|");
+  if (it.receipt.textContent !== text) it.receipt.textContent = text;
+  it.receipt.style.opacity = op;
 }
 
 function drawBackgroundVocal(it, pos) {
@@ -905,8 +996,8 @@ function makeRoute(pc) {
   pc.route = sp.route;
 }
 
-// ---- look options (options.js): song card, bubble colour, bounce. URL parameters override the
-// settings (for testing).
+// ---- look options (options.js): song card, bubble colour, bounce, chat details. URL parameters
+// override the settings (for testing).
 // bubbles.css reads the data-* attributes on <html>; the bubble colour is set here because
 // it may follow the album.
 const root = document.documentElement;
@@ -927,12 +1018,17 @@ function applyTheme() {
   duetRing = nextDuetRing;
   for (const it of items.values()) setRingColor(it);
 }
+let chatKey = "";
 function applyOptions() {
   opts = readOptions(ag.settings, qs);
   root.dataset.card = opts.card;
   root.dataset.cardAlbum = opts.album ? "1" : "0";
   bounceK = bounceScale(opts.bounce);
   applyTheme();
+  // a side rule, the stamps or backing vocals changed: the thread is built again
+  const key = [opts.duet, opts.backing, opts.stamp, opts.pause].join("|");
+  if (chatKey && key !== chatKey) lastTrackKey = "";
+  chatKey = key;
 }
 applyOptions();
 ag.on("settings", applyOptions);

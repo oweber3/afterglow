@@ -21,7 +21,8 @@ PINNED = {
     "album_progress": True, "album_controls": True, "album_idle_text": True, "album_lyrics_size": "medium",
     "album_lyrics_dim": "normal", "bubbles_card_style": "row", "bubbles_card_album": False, "bubbles_theme": "classic",
     "bubbles_shape": "round", "bubbles_tail": "corner", "bubbles_column": "normal", "bubbles_history": "normal",
-    "bubbles_bounce": "normal", "bubbles_ripples": True, "bubbles_typing": True, "cascade_card": "off",
+    "bubbles_bounce": "normal", "bubbles_ripples": True, "bubbles_typing": True, "bubbles_duet_sides": True,
+    "bubbles_backing": False, "bubbles_timestamp": False, "bubbles_pause_sides": False, "cascade_card": "off",
     "cascade_card_position": "top-left", "cascade_size": "medium", "cascade_echo": "faint", "cascade_spacing": "normal",
     "cascade_case": "as-is", "cascade_theme": "album", "cascade_highlight": "glow", "cascade_underline": "sweep",
     "cascade_glow": "normal", "cascade_movement": "normal", "constellation_card": "off", "constellation_card_position": "center",
@@ -49,7 +50,7 @@ def test_the_list_is_pinned():
     per_view: dict[str, int] = {}
     for key in PINNED:
         per_view[key.split("_")[0]] = per_view.get(key.split("_")[0], 0) + 1
-    assert per_view == {"album": 13, "bubbles": 10, "cascade": 11, "constellation": 12, "kinetic": 10,
+    assert per_view == {"album": 13, "bubbles": 14, "cascade": 11, "constellation": 12, "kinetic": 10,
                         "neon": 9, "ribbon": 10, "lens": 4, "aura": 5, "glass": 6, "liquid": 3}
 
 
@@ -59,6 +60,31 @@ def test_every_option_is_sent_settable_and_saved():
         assert DEFAULTS[key] == default, key
     # after the earlier fields, in the list's order
     assert SETTINGS_KEYS[-len(PINNED):] == tuple(PINNED)
+
+
+CHAT = ("bubbles_duet_sides", "bubbles_backing", "bubbles_timestamp", "bubbles_pause_sides")
+
+
+def test_the_chat_details_toggles(tmp_path):
+    """The Bubbles chat details: a duet's singers keep their own sides by default; backing
+    vocals, the time stamps and the pause rule are off. Each is a plain true/false."""
+    assert [viewoptions.VIEW_OPTION_DEFAULTS[k] for k in CHAT] == [True, False, False, False]
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert [cfg.settings[k] for k in CHAT] == [True, False, False, False]
+    for key in CHAT:
+        assert validate_setting(key, True) == (True, True)
+        assert validate_setting(key, False) == (True, False)
+        for bad in ("false", 0, 1, None, [], {}):
+            assert validate_setting(key, bad)[0] is False, (key, bad)
+    assert cfg.apply_settings({"bubbles_duet_sides": False, "bubbles_pause_sides": True}) == []
+    saved = json.loads(path.read_text())
+    assert (saved["bubbles_duet_sides"], saved["bubbles_pause_sides"]) == (False, True)
+    assert cfg.apply_settings({"bubbles_backing": "on"}) == ["bubbles_backing"]
+    # a hand-edited value of the wrong type falls back to its default
+    path.write_text(json.dumps({"bubbles_backing": "yes", "bubbles_timestamp": True, "my_note": 1}))
+    cfg.reload()
+    assert (cfg.settings["bubbles_backing"], cfg.settings["bubbles_timestamp"]) == (False, True)
 
 
 def test_settings_message_carries_every_option():

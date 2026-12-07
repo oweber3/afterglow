@@ -153,6 +153,7 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
     "the Album screen's own time bar and buttons gave way to the player bar; the owner cut the rest");
   assert.deepEqual(keys("bubbles"), ["lyrics_text_scale", "bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce",
     "bubbles_clock_font", "bubbles_song_font", "bubbles_card_style", "bubbles_card_album", "bubbles_place_card", "bubbles_map_moments",
+    "bubbles_duet_sides", "bubbles_backing", "bubbles_timestamp", "bubbles_pause_sides",
     "lyrics_font", "accent_color"], "Bubbles keeps its own alignment");
   const album = viewQuickOptions("album").flatMap((g) => g.options);
   assert.deepEqual(album.map((o) => o.key).slice(0, 5), ["lyrics_text_scale", "album_background", "album_layout", "album_colors", "album_glow"]);
@@ -166,7 +167,7 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
 test("each view's panel: Lyrics, Look, its other groups, then All views", () => {
   const titles = (v) => viewQuickOptions(v).map((g) => g.title);
   assert.deepEqual(titles("album"), ["Lyrics", "Look", "Layout", "Song details", "Lyric lines", "Motion artwork"], "Album follows no shared lyric option but its size");
-  assert.deepEqual(titles("bubbles"), ["Lyrics", "Look", "Header and song card", "Place card", "All views"]);
+  assert.deepEqual(titles("bubbles"), ["Lyrics", "Look", "Header and song card", "Place card", "Chat details", "All views"]);
   assert.deepEqual(titles("ribbon"), ["Lyrics", "Look", "Words", "Song card", "All views"]);
   assert.deepEqual(titles("constellation"), ["Lyrics", "Look", "Sky and lines", "Song card", "All views"]);
   assert.deepEqual(titles("neon"), ["Lyrics", "Look", "Tubes and wall", "Song card", "All views"]);
@@ -220,7 +221,9 @@ test("pinned and grouped: Look holds the background and three pinned options, th
   assert.equal(bubbles.find((g) => g.title === "Place card").options[1].needs, "bubbles_place_card");
   assert.deepEqual(bubbles.find((g) => g.place === "all").options.map((o) => o.key), ["lyrics_font", "accent_color"], "Bubbles keeps its own alignment");
   assert.deepEqual(viewQuickOptions("neon").find((g) => g.place === "all").options.map((o) => o.key), ["lyrics_font", "lyrics_align", "accent_color"]);
-  assert.equal(moreSummary(bubbles), "Header and song card, place card, all views");
+  assert.deepEqual(bubbles.find((g) => g.title === "Chat details").options.map((o) => o.key),
+    ["bubbles_duet_sides", "bubbles_backing", "bubbles_timestamp", "bubbles_pause_sides"]);
+  assert.equal(moreSummary(bubbles), "Header and song card, place card, chat details, all views");
   assert.equal(moreSummary(viewQuickOptions("album")), "Layout, song details, lyric lines, motion artwork");
   assert.equal(moreSummary([]), "");
 });
@@ -398,7 +401,7 @@ test("the panel in a page: Lyrics, Look, More options folded, All settings; no p
   const page = fakePage();
   const { el, p } = mountIn(page, "bubbles");
   const headings = byClass(el, "ag-qp-heading").map((h) => h.textContent);
-  assert.deepEqual(headings, ["Lyrics", "Look", "Header and song card", "Place card", "All views"]);
+  assert.deepEqual(headings, ["Lyrics", "Look", "Header and song card", "Place card", "Chat details", "All views"]);
   assert.ok(!el.find((n) => /Player bar|Hide after|Position/.test(n._text || "") && n.classList.contains("ag-qp-label")).length, "the bar's own options live in Settings");
   assert.equal(byClass(el, "ag-qp-note")[0].textContent, "Player bar options are in Settings.");
   // folded: the extra groups are inert until More options is pressed

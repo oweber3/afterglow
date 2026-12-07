@@ -32,7 +32,11 @@
         { "key": "bubbles_card_style", "group": "Header and song card" },
         { "key": "bubbles_card_album", "group": "Header and song card" },
         { "key": "bubbles_place_card", "help": "A small card when a lyric names a place", "group": "Place card" },
-        { "key": "bubbles_map_moments", "label": "Journey and mood maps", "help": "Now and then, a drawn map for lines about leaving, towns, roads, the sea or home", "needs": "bubbles_place_card", "group": "Place card" }
+        { "key": "bubbles_map_moments", "label": "Journey and mood maps", "help": "Now and then, a drawn map for lines about leaving, towns, roads, the sea or home", "needs": "bubbles_place_card", "group": "Place card" },
+        { "key": "bubbles_duet_sides", "group": "Chat details" },
+        { "key": "bubbles_backing", "group": "Chat details" },
+        { "key": "bubbles_timestamp", "group": "Chat details" },
+        { "key": "bubbles_pause_sides", "group": "Chat details" }
       ],
       "lyrics": ["lyrics_text_scale",  "lyrics_font",  "accent_color"]
     },
@@ -183,6 +187,10 @@
     "bubbles_bounce": {"kind": "choice", "label": "Bounce", "help": "How much the words and bubbles bounce as they're sung", "values": [["calm", "Calm"], ["normal", "Normal"], ["lively", "Lively"]], "default": "normal"},
     "bubbles_ripples": {"kind": "toggle", "label": "Ripples", "help": "Retired: ripples are always on", "default": true, "retired": true},
     "bubbles_typing": {"kind": "toggle", "label": "Typing dots", "help": "Retired: typing dots are always on", "default": true, "retired": true},
+    "bubbles_duet_sides": {"kind": "toggle", "label": "Singers on their own sides", "help": "A duet gives each singer a side and their own bubble colour", "default": true},
+    "bubbles_backing": {"kind": "toggle", "label": "Backing vocals", "help": "Backing vocals get a small bubble of their own", "default": false},
+    "bubbles_timestamp": {"kind": "toggle", "label": "Time stamp", "help": "The time over the first bubble, and again after a long silence", "default": false},
+    "bubbles_pause_sides": {"kind": "toggle", "label": "Sides by pause", "help": "Lines swap sides after a pause, never more than three in a row", "default": false},
     "cascade_card": {"kind": "choice", "label": "Song card", "help": "The cover, title and artist of the song playing", "values": [["off", "Off"], ["glass", "Glass"], ["minimal", "Minimal"]], "default": "off"},
     "cascade_card_position": {"kind": "choice", "label": "Card position", "help": "Where the song card sits; bottom shares the player bar's strip on wide screens", "values": [["top-left", "Top left"], ["top", "Top"], ["top-right", "Top right"], ["bottom-left", "Bottom left"]], "default": "top-left"},
     "cascade_size": {"kind": "choice", "label": "Current line size", "help": "Retired: the lyric size of each view sets it", "values": [["small", "Small"], ["medium", "Medium"], ["large", "Large"]], "default": "medium", "retired": true},
