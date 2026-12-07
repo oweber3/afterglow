@@ -55,6 +55,23 @@ test("Glass: same keys, values and defaults", async () => {
   assert.equal(readOptions({ glass_highlight: "#a0b0c0" }).highlight, "#a0b0c0", "a fixed colour reaches the view");
 });
 
+test("Liquid: same keys, values and defaults", async () => {
+  const { SETTING_KEYS, DEFAULTS, HIGHLIGHTS, readOptions } = await view("liquid");
+  // The background is the shared background option every view has (web/shared/backdrop.js), so the
+  // view's own list is every liquid_ option but that one (the Lens and Glass cases below have none).
+  assert.deepEqual(keysOf("liquid").sort(), ["liquid_background", "liquid_highlight", "liquid_melt"]);
+  assert.deepEqual(Object.values(SETTING_KEYS).sort(),
+    keysOf("liquid").filter((k) => k !== "liquid_background").sort());
+  assert.deepEqual(keysOf("liquid").filter((k) => k !== "liquid_background"), Object.values(SETTING_KEYS), "in the list's order");
+  assert.deepEqual(valuesOf("liquid_highlight"), [...HIGHLIGHTS].sort());
+  assert.equal(LIST.options.liquid_highlight.kind, "color");
+  assert.equal(LIST.options.liquid_melt.kind, "toggle");
+  for (const [name, key] of Object.entries(SETTING_KEYS)) assert.equal(LIST.options[key].default, DEFAULTS[name], key);
+  assert.deepEqual(readOptions(undefined, ""), { ...DEFAULTS }, "no settings at all");
+  assert.equal(readOptions({ liquid_highlight: "#a0b0c0" }).highlight, "#a0b0c0", "a fixed colour reaches the view");
+  assert.equal(readOptions({ liquid_melt: false }, "?melt=on").melt, true, "the URL still wins");
+});
+
 test("Aura: same keys, values and defaults", async () => {
   const { DRIFT_VALUES, INTENSITY_VALUES, SOFTNESS_VALUES, auraOptions } = await view("aura");
   assert.deepEqual(keysOf("aura").sort(), ["aura_card", "aura_drift", "aura_intensity", "aura_pulse", "aura_softness"]);
@@ -74,6 +91,7 @@ test("defaults keep each view's look: a view given every default reads what it r
   }
   assert.deepEqual((await view("lens")).readOptions(defaults, ""), (await view("lens")).readOptions({}, ""));
   assert.deepEqual((await view("glass")).readOptions(defaults, ""), (await view("glass")).readOptions({}, ""));
+  assert.deepEqual((await view("liquid")).readOptions(defaults, ""), (await view("liquid")).readOptions({}, ""));
   const aura = await view("aura");
   assert.deepEqual(aura.auraOptions(defaults, ""), aura.auraOptions({}, ""));
 });
