@@ -107,6 +107,9 @@ export function frameStats(ts, seconds) {
 }
 
 // Count "renderer submitted a compositor frame" events per pid from trace events.
+// Caution: this event fires about twice per real frame, so the figure reads ~2x high (120 for a
+// page drawing at 60 Hz). Compare runs with each other; for the real rate count DrawFrame
+// (category disabled-by-default-devtools.timeline.frame).
 export function traceFrameCounts(events) {
   const submitted = {};
   for (const e of events) {
