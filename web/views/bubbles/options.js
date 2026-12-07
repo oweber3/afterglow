@@ -144,6 +144,15 @@ export function songSeed(id) {
   return h >>> 0;
 }
 
+// When a line stops being sung: sung_end_ms, else its last word's end, else end_ms (never
+// past end_ms). end_ms alone runs on to the next line, so it hides the pause. Pure.
+export function sungEndOf(line) {
+  const end = line.end_ms;
+  if (Number.isFinite(line.sung_end_ms)) return Math.min(line.sung_end_ms, end);
+  const w = Array.isArray(line.words) && line.words.length ? line.words[line.words.length - 1] : null;
+  return w && Number.isFinite(w.end_ms) ? Math.min(w.end_ms, end) : end;
+}
+
 // The side each real line sits on, in the order the lines are sung: 0 left, 1 right.
 // `lines` are the lines with words, each {start_ms, end_ms, singer}. A duet with `duetSides`
 // gives each singer a side; with it off the view lays out as if there were no duet. Without
@@ -162,7 +171,7 @@ export function sidePlan(lines, { duet = false, duetSides = true, pauseSides = f
       if (flip) { side = side ? 0 : 1; run = 0; }
     }
     run += 1;
-    prevEnd = line.end_ms;
+    prevEnd = sungEndOf(line);
     sides.push(side);
   }
   return sides;
@@ -174,7 +183,7 @@ export function stampPlan(lines) {
   let prevEnd = null;
   return (Array.isArray(lines) ? lines : []).map((line) => {
     const stamp = prevEnd === null || line.start_ms - prevEnd >= STAMP_GAP_MS;
-    prevEnd = line.end_ms;
+    prevEnd = sungEndOf(line);
     return stamp;
   });
 }

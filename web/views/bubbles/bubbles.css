@@ -220,8 +220,7 @@ html[data-card="compact"] .hsong > .cardpill {
 }
 .stamp b { font-weight: 650; }
 .receipt {
-  /* under the sent bubble's corner, inset for the tail hook; bubbles.js sets the offset for a
-     backing-vocal bubble under the line */
+  /* under the sent line (and its backing-vocal bubble, if any), inset for the tail hook */
   position: absolute; bottom: calc(var(--u) * -3.9); right: calc(var(--u) * 1.6); z-index: 2;
   font-size: calc(var(--u) * 2.1 * var(--k)); font-weight: 650; line-height: 1.2; white-space: nowrap;
   color: var(--ag-faint); opacity: 0;

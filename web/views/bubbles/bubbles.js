@@ -500,10 +500,6 @@ function measure(it) {
   it.h = it.el.offsetHeight;
   it.bw = it.bubEl.offsetWidth;
   it.bh = it.bubEl.offsetHeight;
-  if (it.receipt) {   // just under the bubble's corner, clear of a backing bubble below it
-    const below = Math.max(0, it.h - it.bubEl.offsetTop - it.bh);
-    it.receipt.style.bottom = `calc(var(--u) * -3.9 - ${below.toFixed(1)}px)`;
-  }
   it.em = parseFloat(getComputedStyle(it.bubEl).fontSize) || unit * 4;
   if (it.wordEls.length) {
     it.ww = it.wordEls.map((x) => x.offsetWidth);
@@ -630,7 +626,8 @@ function drawStack(S, pos, lines, now, rd) {
     const rank = S.wanted.findIndex((w) => w.key === key);
     const newer = rank > 0 ? S.wanted[rank - 1] : null;
     const nextStart = newer && newer.kind === "line" && newer.side === it.side ? lines[newer.idx].start_ms : null;
-    const amount = M.tailAmount(pos, nextStart, rd || STILL);
+    // leaving the thread (rank -1): keep the tail as it was, a retracted one must not grow back
+    const amount = rank < 0 && it.lastTail >= 0 ? it.lastTail : M.tailAmount(pos, nextStart, rd || STILL);
     if (amount !== it.lastTail) {
       const d = M.tailPath(amount, it.side ? -1 : 1);
       it.tail.setAttribute("d", d); it.tailVeil.setAttribute("d", d);
@@ -653,7 +650,8 @@ function drawStack(S, pos, lines, now, rd) {
 function receiptOf(wanted) {
   const [w0, w1] = wanted || [];
   if (w0 && w0.kind === "line" && w0.side === 1) return { holder: w0, dots: null };
-  if (w0 && w0.kind === "dots" && w1 && w1.kind === "line" && w1.side === 1) return { holder: w1, dots: w0 };
+  if (w0 && w0.kind === "dots" && w1 && w1.kind === "line" && w1.side === 1)
+    return { holder: w1, dots: w0.side === 1 ? null : w0 };   // own dots: still Delivered
   return null;
 }
 
@@ -1038,7 +1036,7 @@ function applyTheme() {
   duetRing = nextDuetRing;
   for (const it of items.values()) setRingColor(it);
 }
-let chatKey = "";
+let chatKey = "", rebuildNow = false;   // a chat setting changed: no fade of the old thread
 function applyOptions() {
   opts = readOptions(ag.settings, qs);
   root.dataset.card = opts.card;
@@ -1047,7 +1045,7 @@ function applyOptions() {
   applyTheme();
   // a side rule, the stamps or backing vocals changed: the thread is built again
   const key = [opts.duet, opts.backing, opts.stamp, opts.pause].join("|");
-  if (chatKey && key !== chatKey) lastTrackKey = "";
+  if (chatKey && key !== chatKey) { lastTrackKey = ""; rebuildNow = true; }
   chatKey = key;
 }
 applyOptions();
@@ -1093,11 +1091,12 @@ function frame(now) {
   if (trackKey !== lastTrackKey) {
     lastTrackKey = trackKey;
     for (const it of items.values()) {
-      if (STILL) { it.el.remove(); continue; }
+      if (STILL || rebuildNow) { it.el.remove(); continue; }
       it.ghostAt = now; it.op0 = parseFloat(it.lastO) || 0;
       ghosts.push(it);
     }
     items.clear();
+    rebuildNow = false;
   }
   if (ghosts.length) {
     ghosts = ghosts.filter((g) => {

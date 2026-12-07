@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  OPTIONS, readOptions, sidePlan, stampPlan, seeded01, songSeed, appearsEarly, backingBubble,
+  OPTIONS, readOptions, sidePlan, stampPlan, sungEndOf, seeded01, songSeed, appearsEarly, backingBubble,
   SIDE_GAP_MS, SIDE_RUN, SIDE_CHANCE, STAMP_GAP_MS,
 } from "../web/views/bubbles/options.js";
 
@@ -154,4 +154,17 @@ test("backing vocals off: no bubble of its own, and no early appearance", () => 
   const js = readFileSync(new URL("../web/views/bubbles/bubbles.js", import.meta.url), "utf8");
   assert.match(js, /appearsEarly\(lines\[i\], pos, backing\)/);
   assert.match(js, /backingBubble\(line, opts && opts\.backing\)/);
+});
+
+test("pauses and stamps count from the sung end, not the display end", () => {
+  // made-up lines: sung until 2.0 s, displayed until the next line starts
+  const a = { start_ms: 0, end_ms: 3000, sung_end_ms: 2000 };
+  assert.equal(sungEndOf(a), 2000);
+  assert.equal(sungEndOf({ start_ms: 0, end_ms: 3000, words: [{ start_ms: 0, end_ms: 1500 }] }), 1500);
+  assert.equal(sungEndOf({ start_ms: 0, end_ms: 3000 }), 3000);
+  assert.equal(sungEndOf({ start_ms: 0, end_ms: 3000, sung_end_ms: 9000 }), 3000);
+  // a 1 s sung pause flips the side even though the display gap is zero
+  assert.deepEqual(sidePlan([a, { start_ms: 3000, end_ms: 4000 }], { pauseSides: true, seed: 1 }).slice(0, 2), [0, 1]);
+  // 12 s of real quiet earns a stamp even though the display gap is only 11 s
+  assert.deepEqual(stampPlan([a, { start_ms: 14000, end_ms: 15000 }]), [true, true]);
 });
