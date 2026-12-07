@@ -363,7 +363,8 @@ test("Lens is the wheel, builds its own song card and imports nothing from anoth
   assert.match(html, /shared\/tokens\.css/);
   const js = lensFile("lens.js");
   assert.match(js, /from "\.\/geometry\.js"/);
-  assert.match(js, /mountBackdrop\(ag, "lens"/);
+  assert.match(js, /const backLayer = mountBackdrop\(ag, "lens", \{ reduced: \(\) => reduced, stepped: true \}\);/,
+    "the wheel draws in one loop; the backdrop's drift is posed in it (test_lens_frames.mjs)");
   assert.match(js, /el(?:ement)?\.dir = "auto"/, "right-to-left words and lines take their own direction");
   assert.ok(!readdirSync(new URL("../web/views/lens/", import.meta.url)).includes("layout.js"), "the glass card lives in Glass");
 });

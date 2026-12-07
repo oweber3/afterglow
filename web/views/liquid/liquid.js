@@ -585,8 +585,14 @@ function hideStatus() {
 
 // Only cheap checks run unless something changed: the line on screen, or the position the frame is
 // drawn for. A paused song holds the frame it has (nothing is drawn at all), and so does a long
-// instrumental between two lines.
-startLoop(() => {
+// instrumental between two lines. The backdrop's drifting fields keep moving above it either way:
+// they are posed here (shared/backdrop.js, `stepped`), on this view's own 30 Hz clock, so they land
+// in a frame the view draws anyway. On a loop of their own they land in other frames, and the page
+// is drawn twice as often for the same picture.
+const DRIFT_STEP_MS = 1000 / 30;
+let driftAt = -Infinity;
+startLoop((now) => {
+  if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backLayer.step(now); }
   if (sourceDirty) {
     source = readSource();
     sourceDirty = false;
@@ -692,4 +698,4 @@ resize();
 updateLook();
 
 // background behind the view (settings.liquid_background: black, art, color or cover)
-mountBackdrop(ag, "liquid", { reduced: () => reduced });
+const backLayer = mountBackdrop(ag, "liquid", { reduced: () => reduced, stepped: true });

@@ -418,7 +418,14 @@ function smoothCenter(target, aimed, now) {
 
 // ---- every frame ---------------------------------------------------------------------------------
 
+// The backdrop's drifting colour fields (shared/backdrop.js, `stepped`): posed here on this view's
+// own 30 Hz clock, so they land in a frame the view draws anyway. On a loop of their own they land
+// in other frames, and the page is drawn twice as often for the same picture.
+const DRIFT_STEP_MS = 1000 / 30;
+let driftAt = -Infinity;
+
 startLoop((now) => {
+  if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backLayer.step(now); }
   if (sourceDirty) {
     source = readSource();
     sourceDirty = false;
@@ -462,4 +469,4 @@ startLoop((now) => {
 });
 
 // background behind the view (settings.lens_background: black, art or color)
-mountBackdrop(ag, "lens", { reduced: () => reduced });
+const backLayer = mountBackdrop(ag, "lens", { reduced: () => reduced, stepped: true });

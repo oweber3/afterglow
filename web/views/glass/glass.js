@@ -405,7 +405,14 @@ function updateWords(position) {
 
 // ---- every frame: only cheap checks unless a line or word changes ---------------------------
 
+// The backdrop's drifting colour fields (shared/backdrop.js, `stepped`): posed here on this view's
+// own 30 Hz clock, so they land in a frame the view draws anyway. On a loop of their own they land
+// in other frames, and the page is drawn twice as often for the same picture.
+const DRIFT_STEP_MS = 1000 / 30;
+let driftAt = -Infinity;
+
 startLoop((now) => {
+  if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backLayer.step(now); }
   stepDrift(now, document.visibilityState !== "hidden" && !!(ag.track && ag.playback?.playing));
   if (sourceDirty) {
     source = readSource();
@@ -433,4 +440,4 @@ startLoop((now) => {
 });
 
 // background behind the view (settings.glass_background: black, art or color)
-mountBackdrop(ag, "glass", { reduced: () => reduced });
+const backLayer = mountBackdrop(ag, "glass", { reduced: () => reduced, stepped: true });

@@ -327,8 +327,14 @@ const cardClock = createCardClock();
 let cardSince = 0, redShown = null;
 
 const gate = frameGate();
+// The backdrop's drifting colour fields (shared/backdrop.js, `stepped`): posed here on this view's
+// own 30 Hz clock, so they land in a frame the view draws anyway. On a loop of their own they land
+// in other frames, and the page is drawn twice as often for the same picture.
+const DRIFT_STEP_MS = 1000 / 30;
+let driftAt = -Infinity;
 function frame(now) {
   if (!gate(now)) return;
+  if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backLayer.step(now); }
   const track = ag.track;
   applyColors(track);
   const red0 = reduced();
@@ -415,4 +421,4 @@ window.addEventListener("keydown", (e) => {
 
 // ---- background behind the view (settings.neon_background: black, art or color) ----
 import { mountBackdrop } from "../../shared/backdrop.js";
-mountBackdrop(ag, "neon", { reduced: reduced });
+const backLayer = mountBackdrop(ag, "neon", { reduced: reduced, stepped: true });

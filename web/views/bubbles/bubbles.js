@@ -1055,8 +1055,14 @@ ag.on("settings", applyOptions);
 let capShown = "";
 let lastNow = 0;
 const gate = frameGate();
+// The backdrop's drifting colour fields (shared/backdrop.js, `stepped`): posed here on this view's
+// own 30 Hz clock, so they land in a frame the view draws anyway. On a loop of their own they land
+// in other frames, and the page is drawn twice as often for the same picture.
+const DRIFT_STEP_MS = 1000 / 30;
+let driftAt = -Infinity;
 function frame(now) {
   if (!gate(now)) return;
+  if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backLayer.step(now); }
   const dt = lastNow ? Math.min(100, now - lastNow) : 16;
   lastNow = now;
   updateHeader();
@@ -1128,4 +1134,4 @@ placesReady.then(() => startVisibleLoop(frame));
 // ---- "color" and "cover" backgrounds: the shared backdrop (album colours, or the sharp art) ----
 // ("art" stays this view's own background.js: it breathes with the music.)
 import { mountBackdrop } from "../../shared/backdrop.js";
-mountBackdrop(ag, "bubbles", { reduced, modeFor: () => { const m = bgOpt.get(); return m === "color" || m === "cover" ? m : "black"; } });
+const backLayer = mountBackdrop(ag, "bubbles", { reduced, modeFor: () => { const m = bgOpt.get(); return m === "color" || m === "cover" ? m : "black"; }, stepped: true });

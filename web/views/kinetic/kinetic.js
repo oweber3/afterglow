@@ -319,8 +319,14 @@ function showCard(track, on) {
 }
 
 const gate = frameGate();
+// The backdrop's drifting colour fields (shared/backdrop.js, `stepped`): posed here on this view's
+// own 30 Hz clock, so they land in a frame the view draws anyway. On a loop of their own they land
+// in other frames, and the page is drawn twice as often for the same picture.
+const DRIFT_STEP_MS = 1000 / 30;
+let driftAt = -Infinity;
 function frame(now) {
   if (!gate(now)) return;
+  if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backLayer.step(now); }
   const track = ag.track;
   const acc = accentFor(track, ag.settings);
   const color = acc.color || "#ffffff";
@@ -401,4 +407,4 @@ window.addEventListener("keydown", (e) => {
 
 // ---- background behind the view (settings.kinetic_background: black, art or color) ----
 import { mountBackdrop } from "../../shared/backdrop.js";
-mountBackdrop(ag, "kinetic", { reduced: reduced });
+const backLayer = mountBackdrop(ag, "kinetic", { reduced: reduced, stepped: true });
