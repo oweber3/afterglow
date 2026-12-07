@@ -2,11 +2,11 @@
 body {
   --spring: cubic-bezier(.16, 1, .3, 1);
   /* Eclipse artwork colours from web/shared/logo/logo.svg. */
-  --eclipse-violet: #9b57ff;
-  --eclipse-rose: #ff6281;
-  --eclipse-orange: #ff9f1d;
-  --eclipse-gold: #ffb23a;
-  --eclipse-disc: #0b0b0f;
+  --eclipse-violet: var(--ag-eclipse-violet);
+  --eclipse-rose: var(--ag-eclipse-rose);
+  --eclipse-orange: var(--ag-eclipse-orange);
+  --eclipse-gold: var(--ag-eclipse-gold);
+  --eclipse-disc: var(--ag-eclipse-disc);
   --eclipse: conic-gradient(from 200deg, var(--eclipse-violet), var(--eclipse-rose),
     var(--eclipse-orange), var(--eclipse-gold), var(--eclipse-orange), var(--eclipse-rose), var(--eclipse-violet));
   --glass-ring: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-floating-bar-shadow);

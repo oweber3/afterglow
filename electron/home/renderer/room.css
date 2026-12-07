@@ -22,12 +22,12 @@
   --look-colour: var(--eclipse-gold);
   --look-ember: var(--eclipse-rose);
   --look-violet: var(--eclipse-violet);
-  --room-ink: #f6f0e7;
-  --room-ash: #d9d3d6;
+  --room-ink: var(--ag-room-ink);
+  --room-ash: var(--ag-room-ash);
   --room-paper: color-mix(in oklab, var(--room-lamp) 7%, var(--room-ink));
   --room-muted: color-mix(in oklab, var(--room-lamp) 11%, var(--room-ash));
   --room-serif: "AG Newsreader", "Iowan Old Style", Georgia, serif;
-  --room-screen: #050507;
+  --room-screen: var(--ag-room-screen);
   --room-shadow: 0 18px 40px -12px var(--ag-black-80);
   --room-ease: cubic-bezier(.22, .61, .24, 1);
 }

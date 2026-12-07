@@ -141,6 +141,18 @@ function monitorsForWindow(monitorsMsg, layout) {
   };
 }
 
+// The Settings window's opening size for a display's work area: about two
+// thirds of the screen's width and 80% of its height, never smaller than
+// 1120x820 (the hero preview and the Monitors row above the fold on a 1080p
+// screen) nor larger than 1680x1120 (past that the rows only get emptier).
+// centredBounds then clamps it to the work area.
+function settingsSize(workArea) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v)));
+  const w = Number(workArea && workArea.width) || 0;
+  const h = Number(workArea && workArea.height) || 0;
+  return { width: clamp(w * 0.64, 1120, 1680), height: clamp(h * 0.8, 820, 1120) };
+}
+
 // Window bounds: size (clamped to the work area) centred on the work area.
 function centredBounds(workArea, { width = 920, height = 680 } = {}) {
   const w = Math.min(width, workArea.width);
@@ -208,6 +220,7 @@ module.exports = {
   layoutChanges,
   monitorsForWindow,
   centredBounds,
+  settingsSize,
   loginItemSpec,
   senderAllowed,
 };

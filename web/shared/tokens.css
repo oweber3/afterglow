@@ -22,6 +22,15 @@
   --ag-black-60: rgba(0, 0, 0, 0.6);
   --ag-black-80: rgba(0, 0, 0, 0.8);
   --ag-canvas: #07090d;
+  /* Eclipse logo colours (web/shared/logo/logo.svg) and the Home/Settings room's warm ink. */
+  --ag-eclipse-violet: #9b57ff;
+  --ag-eclipse-rose: #ff6281;
+  --ag-eclipse-orange: #ff9f1d;
+  --ag-eclipse-gold: #ffb23a;
+  --ag-eclipse-disc: #0b0b0f;
+  --ag-room-ink: #f6f0e7;
+  --ag-room-ash: #d9d3d6;
+  --ag-room-screen: #050507;
   --ag-canvas-top: #0d0b1c;
   --ag-control-fill: rgba(118, 118, 128, 0.24);
   --ag-control-hover: rgba(118, 118, 128, 0.34);

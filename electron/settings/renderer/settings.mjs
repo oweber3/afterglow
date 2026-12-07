@@ -3,19 +3,22 @@
 // as a `set_settings` patch. Nothing is saved here: the backend saves and
 // echoes the result, which turns the "Saving…" note into "Saved".
 //
-// The visible tab can play one demo view. Monitor pictures and cards use cached stills:
-// the last ones made are kept on disk (settings/previewcache.js) and shown the moment the
-// page opens; until a view has one, its small drawing from the home window stands in.
+// The visible tab can play one demo view. Still pictures are cached: the last ones made
+// are kept on disk (settings/previewcache.js) and shown the moment the page opens; until a
+// view has one, its small drawing from the home window stands in.
+// Which look goes on which screen is chosen on the home window; the Looks page (page
+// "screens") shows one look at a time and its own options.
 
 import {
   OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
-  viewLabel, formatOffset, percent, accentColor, monitorOn, monitorSwitchPatch, monitorViewPatch,
+  viewLabel, formatOffset, percent, accentColor, monitorOn,
   FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
   displayName, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
   previewCacheName, previewCacheKey, pickCachedPreview, OPTION_ROWS,
 } from "./model.mjs";
 import { previewEl, PREVIEW_VIEWS } from "../../home/renderer/previews.mjs";
+import { HOME_LOOKS } from "../../home/renderer/model.mjs";
 import { createLightsPage } from "./lightspage.mjs";
 import { createSettingsMotion } from "./motion.mjs";
 import { createSelectController } from "./select.mjs";
@@ -26,7 +29,7 @@ const $ = (id) => document.getElementById(id);
 const server = { settings: null, monitors: null, track: null, connected: false, loginItem: null, appPrefs: null, updates: null, previewOrigin: null };
 const pending = new PendingEdits({ timeoutMs: 3000 });
 const lastViews = new Map(); // monitor id -> last view other than "off"
-let selectedId = null; // the monitor "Use on Display N" and the previews are about
+let selectedId = null; // the main monitor: the Looks page starts on its look
 let heroView = "kinetic"; // the view in the carousel, and the one whose settings show under "All views"
 let heroViewChosen = false; // until the user picks one, the carousel follows the selected monitor
 let pvMonId = null; // the monitor the Appearance and Glow previews show
@@ -538,8 +541,7 @@ function render({ skipUnchanged = false } = {}) {
   reducedMotion = motionController.reduced;
   if (isHexColor(eff.accent_color)) lastFixed = eff.accent_color;
   if (page === "screens") {
-    renderMonitors(eff, live && Boolean(server.monitors));
-    renderHero(eff, live);
+    renderHero(eff);
     renderRail(eff);
     renderViewPanel(eff, live);
     scrollViewPanel();
@@ -716,8 +718,6 @@ function monitorsList() {
 const monView = (eff, m) => eff[`monitors.${m.id}.view`];
 const monActive = (eff, m) => eff.all_monitors_enabled && monitorOn(eff[`monitors.${m.id}.enabled`], monView(eff, m));
 
-const monEls = new Map(); // id -> { root, scr, slot, ... }
-let monKey = "";
 function syncMonitorSelection(eff) {
   const mons = monitorsList();
   for (const m of mons) {
@@ -729,89 +729,6 @@ function syncMonitorSelection(eff) {
     selectedId = main ? main.id : null;
   }
   if (!mons.some((m) => m.id === pvMonId)) pvMonId = selectedId;
-}
-
-function renderMonitors(eff, live) {
-  setChecked($("all-monitors"), eff.all_monitors_enabled, !live);
-  const mons = monitorsList();
-  $("no-monitors").hidden = mons.length > 0;
-  $("mons-tip").hidden = mons.length === 0;
-  const box = $("mons");
-  const key = JSON.stringify(mons.map((m) => [m.id, m.name, m.width, m.height]));
-  if (key !== monKey) {
-    monKey = key;
-    const focused = document.activeElement && document.activeElement.closest(".mt") ? document.activeElement : null;
-    const focusId = focused ? focused.closest(".mt").dataset.id : null;
-    const focusPwr = focused ? focused.classList.contains("pwr") : false;
-    for (const e of monEls.values()) e.slot.destroy();
-    monEls.clear();
-    box.replaceChildren(...mons.map((m) => {
-      const root = document.createElement("div");
-      root.className = "mt";
-      root.dataset.id = m.id;
-      const scr = document.createElement("button");
-      scr.type = "button";
-      scr.className = "scr";
-      const frame = document.createElement("div");
-      frame.className = "screen-frame";
-      const ratio = m.width > 0 && m.height > 0 ? m.width / m.height : 16 / 9;
-      frame.style.setProperty("--preview-ratio", String(ratio));
-      const n = document.createElement("span");
-      n.className = "n";
-      const offLabel = document.createElement("span");
-      offLabel.className = "off-label";
-      const offInner = document.createElement("span");
-      offInner.className = "off-label-inner";
-      const offDot = document.createElement("i");
-      offDot.className = "off-dot";
-      offDot.setAttribute("aria-hidden", "true");
-      offInner.append(offDot, "Off");
-      offLabel.append(offInner);
-      scr.append(frame, n, offLabel);
-      scr.addEventListener("click", () => selectMonitor(m.id));
-      const foot = document.createElement("div");
-      foot.className = "mt-foot";
-      const cap = document.createElement("div");
-      cap.className = "cap";
-      cap.append(document.createElement("b"), document.createElement("span"));
-      const pwr = document.createElement("button");
-      pwr.type = "button";
-      pwr.className = "pwr";
-      pwr.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.4 6.8a8 8 0 1 0 11.2 0"/></svg>';
-      pwr.addEventListener("click", () => toggleMonitor(m.id));
-      foot.append(cap, pwr);
-      root.append(scr, foot);
-      monEls.set(m.id, { root, scr, pwr, n, cap, slot: new PreviewSlot(frame, { page: "screens", still: true }) });
-      return root;
-    }));
-    if (focusId && monEls.has(focusId)) (focusPwr ? monEls.get(focusId).pwr : monEls.get(focusId).scr).focus();
-  }
-  mons.forEach((m, i) => {
-    const e = monEls.get(m.id);
-    if (!e) return;
-    const view = monView(eff, m);
-    const active = monActive(eff, m);
-    const name = displayName(i);
-    e.root.classList.toggle("on", active);
-    e.root.classList.toggle("off", !active);
-    e.root.classList.toggle("sel", m.id === selectedId);
-    e.root.classList.toggle("portrait", m.height > m.width);
-    e.n.textContent = String(i + 1);
-    e.slot.setView(active ? view : null);
-    e.cap.querySelector("b").textContent = name;
-    const detail = [`${m.width} × ${m.height}`, m.orientation === "portrait" ? "portrait" : null, m.primary ? "main" : null,
-      active ? viewLabel(view) : (eff.all_monitors_enabled ? "off" : "all monitors off")].filter(Boolean).join(" · ");
-    e.cap.querySelector("span").textContent = detail;
-    e.cap.title = m.name || m.id;
-    e.scr.setAttribute("aria-pressed", String(m.id === selectedId));
-    e.scr.setAttribute("aria-label", `${name}, ${m.name || m.id}${m.primary ? ", main" : ""}: ${active ? viewLabel(view) : "off"}`);
-    e.scr.disabled = !live;
-    const on = monitorOn(eff[`monitors.${m.id}.enabled`], view);
-    e.pwr.setAttribute("aria-label", `${on ? "Turn off" : "Turn on"} ${name}`);
-    e.pwr.title = on ? "Turn off" : "Turn on";
-    e.pwr.setAttribute("aria-pressed", String(on));
-    e.pwr.disabled = !live;
-  });
 }
 
 let resizeTimer = null;
@@ -826,22 +743,6 @@ window.addEventListener("resize", () => {
   }, 70);
 });
 
-function selectMonitor(id) {
-  selectedId = id;
-  pvMonId = id;
-  const eff = effective();
-  const v = eff[`monitors.${id}.view`];
-  if (v && v !== "off") { heroView = v; heroViewChosen = false; }
-  render();
-}
-
-function toggleMonitor(id) {
-  const flat = effective();
-  const on = monitorOn(flat[`monitors.${id}.enabled`], flat[`monitors.${id}.view`]);
-  selectedId = id;
-  send(monitorSwitchPatch(id, !on, flat[`monitors.${id}.view`], lastViews.get(id)));
-}
-
 function effective() {
   return { ...DEFAULTS, ...pending.effective(flattenState(server.settings, server.monitors)) };
 }
@@ -849,42 +750,24 @@ function effective() {
 // -- hero carousel -----------------------------------------------------------------
 
 const heroSlot = new PreviewSlot($("hero-screen"), { page: "screens", clear: true });
-const dots = VIEW_INFO.map((info) => {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.setAttribute("aria-label", info.label);
-  b.title = info.label;
-  b.addEventListener("click", () => pickView(info.value));
-  $("hero-dots").append(b);
-  return b;
-});
 
-function pickView(view, { scroll = false } = {}) {
+function pickView(view) {
   heroView = view;
   heroViewChosen = true;
   render();
-  if (scroll) {
-    // bring its card into the rail's view, without scrolling the page away from the carousel
-    const card = cards.get(view)?.el;
-    const rail = $("rail");
-    if (card) {
-      const r = card.getBoundingClientRect(), rr = rail.getBoundingClientRect();
-      if (r.left < rr.left || r.right > rr.right) rail.scrollBy({ left: r.left - rr.left - (rr.width - r.width) / 2, behavior: "smooth" });
-    }
-  }
 }
 function stepView(d) {
   const i = VIEW_INFO.findIndex((v) => v.value === heroView);
-  pickView(VIEW_INFO[(i + d + VIEW_INFO.length) % VIEW_INFO.length].value, { scroll: true });
+  pickView(VIEW_INFO[(i + d + VIEW_INFO.length) % VIEW_INFO.length].value);
 }
 
 // The home window's Customise popover: "More options in Settings" takes the page to that
-// look's own options (its card on the carousel and its panel under "All views").
+// look's own options (on the carousel, its panel under it).
 let scrollToView = null; // a look whose panel to bring into view (its rows may still be loading)
 function openOnView(view) {
   if (!viewInfo(view)) return;
   if (page !== "screens") showPage("screens");
-  pickView(view, { scroll: true });
+  pickView(view);
   scrollToView = view;
   scrollViewPanel(true);
 }
@@ -912,19 +795,8 @@ $("hero").addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight") { e.preventDefault(); stepView(1); }
 });
 
-// The "Use on Display N" button: state and label for the selected monitor and `view`.
-function useState(eff, view, live) {
-  const mons = monitorsList();
-  const i = mons.findIndex((m) => m.id === selectedId);
-  if (i < 0) return { label: "Use on a display", disabled: true };
-  const m = mons[i];
-  const name = displayName(i);
-  if (monView(eff, m) === view && monitorOn(eff[`monitors.${m.id}.enabled`], view)) return { label: `On ${name}`, disabled: true };
-  return { label: `Use on ${name}`, disabled: !live };
-}
-
 let lastHeroView = null;
-function renderHero(eff, live) {
+function renderHero(eff) {
   const mons = monitorsList();
   const sel = mons.find((m) => m.id === selectedId);
   if (!heroViewChosen && sel) {
@@ -935,6 +807,13 @@ function renderHero(eff, live) {
   const viewChanged = lastHeroView !== null && lastHeroView !== info.value;
   lastHeroView = info.value;
   heroSlot.setView(info.value);
+  // The room's light in the colours of the look on the hero screen, as on the home window.
+  const look = HOME_LOOKS.find((l) => l.view === info.value);
+  if (look) {
+    document.body.style.setProperty("--look-colour", look.colour);
+    document.body.style.setProperty("--look-ember", look.ember);
+    document.body.style.setProperty("--look-violet", look.violet);
+  }
   $("hero-title").textContent = info.label;
   $("hero-desc").textContent = info.description;
   if (viewChanged && page === "screens") {
@@ -948,79 +827,158 @@ function renderHero(eff, live) {
       );
     }
   }
-  const u = useState(eff, info.value, live);
-  const heroUse = $("hero-use");
-  heroUse.textContent = u.label;
-  heroUse.disabled = u.disabled;
-  heroUse.classList.toggle("primary", !u.disabled);
-  $("hero-note").textContent = !eff.all_monitors_enabled && mons.length ? "All monitors are off" : otherScreens(eff, info.value, "Also showing on display");
-  VIEW_INFO.forEach((v, i) => dots[i].setAttribute("aria-current", String(v.value === info.value)));
+  $("hero-note").textContent = screensNote(eff, info.value, mons);
 }
 
-// "Also on display 1 and 3": the other monitors showing `view` (the button names the selected one).
-function otherScreens(eff, view, prefix) {
-  const mons = monitorsList();
-  const sel = mons.findIndex((m) => m.id === selectedId) + 1;
+// "On screen 2", "On screens 1 and 3", or that no screen shows it (screens are chosen on Home).
+function screensNote(eff, view, mons) {
+  if (!mons.length) return "";
+  if (!eff.all_monitors_enabled) return "All screens are off";
   const on = screensShowing(view, mons, eff);
-  const others = on.filter((n) => n !== sel);
-  if (!others.length) return "";
-  const text = onScreensLabel(others).replace("On screen", prefix);
-  return on.includes(sel) ? text : text.replace("Also ", "").replace(/^./, (c) => c.toUpperCase());
+  return on.length ? onScreensLabel(on) : "Not on a screen";
 }
 
-function useView(view) {
-  if (!selectedId) return;
-  send(monitorViewPatch(selectedId, view));
-}
-$("hero-use").addEventListener("click", () => useView(heroView));
-$("vp-use").addEventListener("click", () => useView(heroView));
+// -- the looks: small still cards under the carousel, an endless strip ------------------
+// Three copies of the looks side by side; the strip starts on the middle one and jumps a
+// copy's width back or forward when it nears either end, so it seems to go round. No
+// scroll bar: the mouse wheel over it slides it sideways. Only the middle copy is
+// reachable with the keyboard and by screen readers.
 
-// -- all views: one still card per view, by family -------------------------------------
+const RAIL_COPIES = 3;
+const cards = new Map(); // view -> [{ el, tag }] (one per copy; the middle one first)
+const rail = { el: $("rail"), period: 0, target: null, frame: null, view: null };
 
-const cards = new Map(); // view -> { el, tag, slot }
 function buildRail() {
-  for (const fam of FAMILIES) {
-    const box = document.createElement("div");
-    box.className = "family";
-    box.setAttribute("role", "group");
-    box.setAttribute("aria-label", fam.label);
-    $("rail").append(box); // first, so each card can be measured for its kept picture
-    const label = document.createElement("small");
-    label.textContent = fam.label;
-    label.setAttribute("aria-hidden", "true");
-    box.append(label);
-    for (const info of VIEW_INFO.filter((v) => v.family === fam.id)) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "card";
-      b.dataset.view = info.value;
-      const frame = document.createElement("div");
-      frame.className = "screen-frame";
-      const lb = document.createElement("span");
-      lb.className = "lb";
-      const name = document.createElement("span");
-      name.textContent = info.label;
-      const tag = document.createElement("span");
-      tag.className = "tag";
-      lb.append(name, tag);
-      b.append(frame, lb);
-      b.setAttribute("aria-description", info.description);
-      b.addEventListener("click", () => pickView(info.value));
-      box.append(b);
-      new PreviewSlot(frame, { page: "screens", still: true }).setView(info.value);
-      cards.set(info.value, { el: b, tag });
+  for (let copy = 0; copy < RAIL_COPIES; copy++) {
+    const middle = copy === 1;
+    for (const fam of FAMILIES) {
+      const box = document.createElement("div");
+      box.className = "family";
+      if (middle) {
+        box.setAttribute("role", "group");
+        box.setAttribute("aria-label", fam.label);
+      } else box.setAttribute("aria-hidden", "true");
+      rail.el.append(box); // first, so each card can be measured for its kept picture
+      const label = document.createElement("small");
+      label.textContent = fam.label;
+      label.setAttribute("aria-hidden", "true");
+      box.append(label);
+      for (const info of VIEW_INFO.filter((v) => v.family === fam.id)) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "card";
+        b.dataset.view = info.value;
+        if (!middle) b.tabIndex = -1;
+        const frame = document.createElement("div");
+        frame.className = "screen-frame";
+        const lb = document.createElement("span");
+        lb.className = "lb";
+        const name = document.createElement("span");
+        name.textContent = info.label;
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        lb.append(name, tag);
+        b.append(frame, lb);
+        b.setAttribute("aria-description", info.description);
+        b.addEventListener("click", () => pickView(info.value));
+        box.append(b);
+        new PreviewSlot(frame, { page: "screens", still: true }).setView(info.value);
+        const list = cards.get(info.value) || [];
+        if (middle) list.unshift({ el: b, tag });
+        else list.push({ el: b, tag });
+        cards.set(info.value, list);
+      }
     }
   }
+  measureRail();
 }
 
+// One copy's width: where the middle copy's first family starts minus where the first does.
+function measureRail() {
+  const fams = rail.el.querySelectorAll(":scope > .family");
+  const per = fams.length / RAIL_COPIES;
+  rail.period = fams.length ? fams[per].offsetLeft - fams[0].offsetLeft : 0;
+}
+
+// Keep the strip on its middle copy: a copy's width back or forward, which looks the same.
+function wrapRail() {
+  const { el, period } = rail;
+  if (!period) return;
+  let shift = 0;
+  if (el.scrollLeft < period * 0.5) shift = period;
+  else if (el.scrollLeft > period * 1.5) shift = -period;
+  if (!shift) return;
+  el.scrollLeft += shift;
+  if (rail.target !== null) rail.target += shift;
+}
+
+// Glide to `target` (a scrollLeft), a little more each frame; instantly with reduced motion.
+function glideRail(target, { instant = false } = {}) {
+  rail.target = target;
+  if (instant || motionController.reduced) {
+    rail.el.scrollLeft = target;
+    rail.target = null;
+    wrapRail();
+    return;
+  }
+  if (rail.frame !== null) return;
+  const step = () => {
+    rail.frame = null;
+    if (rail.target === null) return;
+    const left = rail.el.scrollLeft;
+    const next = left + (rail.target - left) * 0.22;
+    if (Math.abs(rail.target - next) < 0.5) {
+      rail.el.scrollLeft = rail.target;
+      rail.target = null;
+    } else {
+      rail.el.scrollLeft = next;
+      rail.frame = requestAnimationFrame(step);
+    }
+    wrapRail();
+  };
+  rail.frame = requestAnimationFrame(step);
+}
+
+// Centre `view`'s card: whichever copy of it is nearest the middle of the strip.
+function railToView(view, opts) {
+  const list = cards.get(view);
+  if (!list || !rail.el.clientWidth || !rail.period) return false;
+  const mid = rail.el.scrollLeft + rail.el.clientWidth / 2;
+  let best = null;
+  for (const { el } of list) {
+    const centre = el.offsetLeft + el.offsetWidth / 2;
+    if (!best || Math.abs(centre - mid) < Math.abs(best - mid)) best = centre;
+  }
+  glideRail(best - rail.el.clientWidth / 2, opts);
+  return true;
+}
+
+rail.el.addEventListener("wheel", (e) => {
+  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  if (!delta || !rail.period) return;
+  e.preventDefault(); // the wheel moves the strip, not the page
+  const px = e.deltaMode === 1 ? delta * 40 : e.deltaMode === 2 ? delta * rail.el.clientWidth : delta;
+  glideRail((rail.target ?? rail.el.scrollLeft) + px);
+}, { passive: false });
+rail.el.addEventListener("scroll", wrapRail, { passive: true });
+// Tabbing onto a card can scroll the strip near an end: bring it back to the middle copy.
+rail.el.addEventListener("focusin", () => requestAnimationFrame(wrapRail));
+
+// Each card: pressed for the look on the carousel, tagged with the screens showing it.
 function renderRail(eff) {
   if (!cards.size) buildRail();
+  else if (!rail.period) measureRail(); // built while the page was hidden
+  // The carousel's look moved (picked, stepped, or the main screen's look arrived): its card
+  // to the middle, at once the first time.
+  if (heroView !== rail.view && railToView(heroView, { instant: rail.view === null })) rail.view = heroView;
   const mons = monitorsList();
-  for (const [view, c] of cards) {
-    c.el.setAttribute("aria-pressed", String(view === heroView));
+  for (const [view, list] of cards) {
     const on = eff.all_monitors_enabled ? screensShowing(view, mons, eff) : [];
-    c.tag.textContent = on.length ? `On ${on.join(", ")}` : "";
-    c.tag.hidden = !on.length;
+    for (const c of list) {
+      c.el.setAttribute("aria-pressed", String(view === heroView));
+      c.tag.textContent = on.length ? `On ${on.join(", ")}` : "";
+      c.tag.hidden = !on.length;
+    }
   }
 }
 
@@ -1229,10 +1187,6 @@ function renderViewPanel(eff, live) {
     viewPanelKey = key;
     if (group) buildViewRows(group);
   }
-  const u = useState(eff, info.value, live);
-  $("vp-use").textContent = u.label;
-  $("vp-use").disabled = u.disabled;
-  $("vp-on").textContent = otherScreens(eff, info.value, "Also on display");
   if (!group) return;
   if (group.textScale) {
     const size = viewTextScale(eff, group.folder);
@@ -1351,7 +1305,6 @@ function renderGlowColor(eff) {
 
 // -- controls ----------------------------------------------------------------------
 
-$("all-monitors").addEventListener("change", (e) => send({ all_monitors_enabled: e.target.checked }));
 
 const offset = $("offset");
 offset.addEventListener("input", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }));
