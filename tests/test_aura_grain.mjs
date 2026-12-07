@@ -30,3 +30,10 @@ test("the card has no backdrop blur; the grain is cut out under it instead", () 
   assert.match(css, /#grain \{[^}]*opacity: var\(--grain\)/);
   assert.match(css, /#grain \{[^}]*mask-composite: exclude/);
 });
+
+test("the pause mark's dots are still while the mark is hidden", () => {
+  // Three compositor animations used to run every frame behind lyrics, where the dots are invisible.
+  assert.match(css, /#rest:not\(\.on\) span \{ animation-play-state: paused; \}/);
+  const js = readFileSync(new URL("../web/views/aura/aura.js", import.meta.url), "utf8");
+  assert.match(js, /classList\.toggle\("on", on\)/, "the mark still comes and goes the same way");
+});

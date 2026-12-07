@@ -82,6 +82,10 @@ html.left #rest { left: 7vw; transform: translate(0, -50%); }
 @keyframes breathe { 0%, 100% { opacity: 0.35; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.1); } }
 html.still #rest span, html.reduced #rest span { animation: none; opacity: 0.7; }
 html.paused #rest span { animation-play-state: paused; }
+/* While the mark is not shown (there are lyrics to read) its dots are invisible: pausing them
+   keeps three compositor animations off the screen's every frame, and they resume from where
+   they were when the mark comes back. */
+#rest:not(.on) span { animation-play-state: paused; }
 
 /* ---- the song card at the top ---- */
 #card {
