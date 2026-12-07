@@ -168,7 +168,7 @@
         { "key": "map_fills_display", "pin": true },
         { "key": "map_tilted", "pin": true }
       ],
-      "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
+      "lyrics": ["lyrics_text_scale"]
     }
   },
   "options": {

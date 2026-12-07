@@ -176,7 +176,7 @@ test("each view's panel: Lyrics, Look, its other groups, then All views", () => 
   assert.deepEqual(titles("lens"), ["Lyrics", "Look", "Song card", "All views"]);
   assert.deepEqual(titles("aura"), ["Lyrics", "Look", "Colours", "Song card", "All views"]);
   assert.deepEqual(titles("glass"), ["Lyrics", "Look", "Lyric card", "Song card", "All views"]);
-  assert.deepEqual(titles("map"), ["Lyrics", "Look", "All views"]);
+  assert.deepEqual(titles("map"), ["Lyrics", "Look"], "Map keeps its own Apple Maps colours and type");
   for (const v of Object.keys(VIEW_OPTIONS.views)) {
     const g = viewQuickOptions(v);
     const places = g.map((x) => x.place);
