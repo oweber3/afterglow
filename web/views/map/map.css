@@ -1,9 +1,9 @@
 /* The Map view's page.
  *
- * The map is painted on one canvas that fills the view; the style brings its own colours (a dark
- * city, a blue route, a red pin, near-black cards), so the page behind it is the same black a
- * Stanza window sits on. Window framing, rounding, the hairline and the shadow are drawn on the
- * canvas itself (stage.js), not here, because they scale with the style's unit.
+ * The map is painted on one canvas that fills the view. Its colours come from the album cover
+ * (look.js reads them, and the shared tokens, into the canvas), so the page behind it is the
+ * shared black. Window framing, rounding, the hairline and the shadow are drawn on the canvas
+ * itself (stage.js), not here, because they scale with the style's unit.
  *
  * No CSS animation lives here: every frame is a function of the playback position, as in the
  * source, so ?still=1 and a paused song need nothing special. The player bar, the settings panel
@@ -20,9 +20,9 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #000000;
-  color: #ffffff;
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: var(--ag-black);
+  color: var(--ag-white);
+  font-family: var(--lyrics-font, var(--ag-font-player));
   -webkit-font-smoothing: antialiased;
   user-select: none;
   -webkit-user-select: none;
@@ -32,7 +32,7 @@ html, body {
   position: fixed;
   inset: 0;
   overflow: hidden;
-  background: #000000;
+  background: var(--ag-black);
 }
 
 /* The canvas is sized in device pixels by map.js (one CSS pixel is one map point). */
@@ -57,7 +57,7 @@ html, body {
   font-size: clamp(13px, 1.5vmin, 19px);
   font-weight: 500;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--ag-white-50);
   pointer-events: none;
 }
 

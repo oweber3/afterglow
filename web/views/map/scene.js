@@ -3,7 +3,7 @@
 //
 // Adapted from Stanza, the macOS lyric overlay by Harvey Rayhanson (MIT), revision a98885b:
 //   Sources/MapStyle.swift - MapScene (presence), MapTrack (dot, camera), MapGuidance, Metrics,
-//                            Pin, Banner (place, symbol, word pop), Eta, Paint
+//                            Pin, Banner (place, symbol, word pop), Eta
 //   Sources/MapTour.swift  - MapCity.name
 //   docs/STYLES.md         - the Map entry (turn banner, walking dot, pinned legs, arrival card)
 // The full MIT notice is in web/shared/third-party/stanza-LICENSE.txt.
@@ -51,14 +51,17 @@ export const PUCK = Object.freeze({
   shadowY: 1,
 });
 
-// Pin: a balloon on a point, dropped, bumped, and ringed when its line ends.
+// Pin: a beacon on a stem (a rounded diamond with a lens in it), dropped, bumped, and ringed when
+// its line ends. Sizes are fractions of `size`, measured from the tip on the spot.
 export const PIN = Object.freeze({
   size: 30,
-  glossTop: -39,
-  glossBottom: -9,
-  glossOpacity: 0.28,
-  glyphSize: 13.8,
-  glyphY: -24,
+  stemWidth: 0.12,
+  stemHeight: 0.58,
+  headY: -0.84,         // the diamond's centre
+  headHalf: 0.33,       // half a side of the diamond before it is turned
+  headRound: 0.14,
+  lensRadius: 0.17,
+  glossOpacity: 0.22,
   groundShadow: { x: -8, y: -2.2, w: 16, h: 4.4 },
   groundShadowOpacity: 0.35,
   shadowOpacity: 0.4,
@@ -122,18 +125,10 @@ export const ETA = Object.freeze({
   metresPerMile: 1609.344,
 });
 
-// Paint: the style's own colours, unchanged from the source.
+// Paint: only what is not a colour. The source's colours (MapKit's navy, Apple's blue and red,
+// iOS's near-black cards) are replaced by the song's own, in look.js.
 export const PAINT = Object.freeze({
-  ground: "#212b3d",
-  casing: "#0045b8",
-  route: "#0a85ff",
-  ahead: "#8cc2ff",
-  pin: "#ff453a",
-  card: "rgba(28,28,30,0.94)",
-  hairline: "rgba(255,255,255,0.10)",
   hairlineWidth: 0.6,
-  caption: "rgba(255,255,255,0.62)",
-  white: "#ffffff",
 });
 
 export const CITY_NAME = "San Francisco";   // MapCity.name
@@ -255,6 +250,7 @@ function screenRuns(points, camera) {
 // One frame. `roads` is keyed by leg; `measure(text, fontPx)` measures in map points.
 export function buildScene({
   plan, roads, position, nowMs, metric, layout, heading, textScale = 1, reduceMotion = false, measure,
+  radii = null,
 }) {
   const leg = plan.legAt(position);
   const walked = plan.walked(leg, position);
@@ -379,6 +375,7 @@ export function buildScene({
   // ---- the banner and the arrival card ----
   scene.banner = buildBanner({
     plan, leg, position, layout, unit, textScale, reduceMotion, measure, guidance,
+    corner: radii?.banner ?? BANNER.corner,
   });
   scene.arrival = {
     card: {
@@ -387,7 +384,7 @@ export function buildScene({
       w: ETA.width * unit,
       h: ETA.height * unit,
     },
-    corner: ETA.corner * unit,
+    corner: (radii?.arrival ?? ETA.corner) * unit,
     valueSize: ETA.valueSize * unit,
     captionSize: ETA.captionSize * unit,
     valueY: ETA.valueY * unit,
@@ -398,7 +395,7 @@ export function buildScene({
 }
 
 // The banner: the card, the arrow, the words sung so far, and the next turn (Banner).
-function buildBanner({ plan, leg, position, layout, unit, textScale, reduceMotion, measure, guidance }) {
+function buildBanner({ plan, leg, position, layout, unit, textScale, reduceMotion, measure, guidance, corner }) {
   // The windowed map is already scaled as a whole; the full-display map scales only its text.
   const textUnit = layout.fillsDisplay
     ? Math.min(BANNER.largestText, Math.max(BANNER.smallestText, textScale))
@@ -451,7 +448,7 @@ function buildBanner({ plan, leg, position, layout, unit, textScale, reduceMotio
   }
   return {
     card,
-    corner: BANNER.corner * unit,
+    corner: corner * unit,
     fontSize,
     rows,
     arrow: {
