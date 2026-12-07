@@ -9,8 +9,12 @@
 // an empty line either). Times are kept in whole milliseconds for the seed key, so the same song
 // walks the same way in every browser and language; the walk itself works in seconds like the
 // source. Pure: no DOM.
+//
+// The plan also decides, once, which legs turn onto a street named after their lyric
+// (lyricstreets.js): `streets[leg]` is that name or null.
 
 import { createSeed } from "./mapmath.js";
+import { planLyricStreets } from "./lyricstreets.js";
 
 // How far one line walks, in metres; the same limits as the source.
 export const LEG_RULES = Object.freeze({
@@ -96,9 +100,13 @@ export function createPlan(lines) {
     ? 0
     : Math.min(line.start, legs[index - 1].end + LEG_RULES.announceDelay)));
 
+  // One street name (or none) per leg, from the words alone: the same song always gets the same ones.
+  const streets = planLyricStreets(legs.map((line) => line.words.map((word) => word.text).join(" ")));
+
   return {
     song,
     seed,
+    streets,
     lines: legs,
     spans,
     announced,

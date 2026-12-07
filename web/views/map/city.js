@@ -466,7 +466,9 @@ function cell(ctx, camera, r, c, unit, distance, forwardU, look) {
 
 // Paint the city into a canvas 2D context, in map points: ground, buildings, street names.
 // `rect` is the area to fill, in map points; `unit` is the layout's design unit.
-export function paintCity(ctx, camera, rect, unit, look = NEUTRAL_LOOK) {
+// `named` is the lyric streets drawn.js paints on the route (scene.streetLabels): the grid's own
+// names stay off those stretches.
+export function paintCity(ctx, camera, rect, unit, look = NEUTRAL_LOOK, named = []) {
   ctx.save();
   ctx.beginPath();
   ctx.rect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
@@ -504,13 +506,13 @@ export function paintCity(ctx, camera, rect, unit, look = NEUTRAL_LOOK) {
   const forwardU = ux * Math.sin(camera.heading * DEG) + uy * Math.cos(camera.heading * DEG);
   for (const item of visible) cell(ctx, camera, item.r, item.c, unit, item.distance, forwardU, look);
 
-  paintStreets(ctx, camera, rect, unit, quad, look);
+  paintStreets(ctx, camera, rect, unit, quad, look, named);
   ctx.restore();
 }
 
 // Street names along the grid, as the dark map prints them: small, pale, letter-spaced, turned to
 // follow the street they belong to.
-function paintStreets(ctx, camera, rect, unit, quad, look) {
+function paintStreets(ctx, camera, rect, unit, quad, look, named) {
   const size = Math.max(7, 10.5 * unit);
   ctx.font = uiFont(600, size.toFixed(2));
   ctx.textAlign = "center";
@@ -531,6 +533,15 @@ function paintStreets(ctx, camera, rect, unit, quad, look) {
     while (angle < -Math.PI / 2) angle += Math.PI;
     return { x: p.x, y: p.y, angle };
   };
+  // A grid name is left out where a lyric street covers its spot: within a street's width of the
+  // painted stretch, and not past its ends.
+  const covered = (point) => named.some(({ run }) => {
+    const ex = run.bx - run.ax;
+    const ey = run.by - run.ay;
+    const t = ((point.x - run.ax) * ex + (point.y - run.ay) * ey) / (ex * ex + ey * ey);
+    if (t < -0.05 || t > 1.05) return false;
+    return Math.hypot(point.x - (run.ax + ex * t), point.y - (run.ay + ey * t)) < 14;
+  });
   const draw = (text, place) => {
     ctx.save();
     ctx.translate(place.x, place.y);
@@ -557,7 +568,7 @@ function paintStreets(ctx, camera, rect, unit, quad, look) {
       const point = at(r * ROW_SPACING, t);
       if (Math.abs(point.x) > EXTENT || Math.abs(point.y) > EXTENT) continue;
       if (marketDistance(point) < MARKET_HALF + 4) continue;
-      const place = spot(point, { x: ux, y: uy });
+      const place = !covered(point) && spot(point, { x: ux, y: uy });
       if (place) draw(name, place);
     }
   }
@@ -567,7 +578,7 @@ function paintStreets(ctx, camera, rect, unit, quad, look) {
       const point = at(t, c * COL_SPACING);
       if (Math.abs(point.x) > EXTENT || Math.abs(point.y) > EXTENT) continue;
       if (marketDistance(point) < MARKET_HALF + 4) continue;
-      const place = spot(point, { x: vx, y: vy });
+      const place = !covered(point) && spot(point, { x: vx, y: vy });
       if (place) draw(name, place);
     }
   }
@@ -576,7 +587,7 @@ function paintStreets(ctx, camera, rect, unit, quad, look) {
   for (let t = firstOn(mLo - 300); t <= mHi + 300; t += step) {
     const point = { x: base.x + mx * t, y: base.y + my * t };
     if (Math.abs(point.x) > EXTENT || Math.abs(point.y) > EXTENT) continue;
-    const place = spot(point, { x: mx, y: my });
+    const place = !covered(point) && spot(point, { x: mx, y: my });
     if (place) draw(MARKET.name, place);
   }
 }

@@ -17,7 +17,7 @@
 // Everything is drawn in map points; the caller sets the canvas transform to the device pixels.
 
 import { ROUTE, PUCK, PIN, PAINT, formatDistance } from "./scene.js";
-import { NEUTRAL_LOOK, cssRgba, font } from "./look.js";
+import { NEUTRAL_LOOK, cssRgba, font, uiFont } from "./look.js";
 
 // The banner and the cards are measured in exactly the font they are painted in (lyrics_font).
 export { font };
@@ -94,6 +94,8 @@ export function drawWalk(ctx, scene) {
     for (const points of scene.route.trail) run(ctx, points);
   }
 
+  if (scene.streetLabels && scene.streetLabels.length) drawStreetLabels(ctx, scene.streetLabels, unit, look);
+
   for (const pin of scene.pins) drawPin(ctx, pin, unit, scene.pixelScale || 1, look);
   if (scene.ring) {
     ctx.strokeStyle = cssRgba(look.c.accent, scene.ring.alpha);
@@ -103,6 +105,32 @@ export function drawWalk(ctx, scene) {
     ctx.stroke();
   }
   if (scene.puck) drawPuck(ctx, scene.puck, unit, scene.pixelScale || 1, look);
+  ctx.restore();
+}
+
+// The streets named after the lyric, painted on the route they turn onto: the grid's street names'
+// own size, spacing and colours, a little stronger and over the route, which would hide a name
+// painted beneath it (city.js leaves the grid's names off these stretches).
+function drawStreetLabels(ctx, labels, unit, look) {
+  const size = Math.max(7, 10.5 * unit);
+  ctx.save();
+  ctx.font = uiFont(700, size.toFixed(2));
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if ("letterSpacing" in ctx) ctx.letterSpacing = `${(size * 0.1).toFixed(2)}px`;
+  ctx.lineWidth = Math.max(2, size * 0.28);
+  ctx.lineJoin = "round";
+  for (const label of labels) {
+    if (!(label.alpha > 0.004)) continue;
+    ctx.save();
+    ctx.translate(label.x, label.y);
+    ctx.rotate(label.angle);
+    ctx.strokeStyle = cssRgba(look.c.labelHalo, 0.85 * label.alpha);
+    ctx.fillStyle = cssRgba(look.c.labelFill, 0.95 * label.alpha);
+    ctx.strokeText(label.name, 0, 0);
+    ctx.fillText(label.name, 0, 0);
+    ctx.restore();
+  }
   ctx.restore();
 }
 
