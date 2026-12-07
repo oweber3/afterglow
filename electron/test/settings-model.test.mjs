@@ -16,8 +16,8 @@ const settingsMsg = (o = {}) => ({
 });
 
 test("view picker offers every view in the spec's order", () => {
-  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon", "Cascade", "Lens", "Aura", "Glass", "Liquid"]);
-  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "cascade", "lens", "aura", "glass", "liquid", "off"]);
+  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon", "Cascade", "Lens", "Aura", "Glass", "Liquid", "Map"]);
+  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "cascade", "lens", "aura", "glass", "liquid", "map", "off"]);
 });
 
 test("sanitizePatch keeps valid values and rejects bad ones, key by key", () => {
@@ -114,7 +114,7 @@ test("lyric font and alignment: the values, the defaults, and the Alignment row"
   assert.equal(alignRow(flat([["a", "kinetic"], ["b", "off"]])).disabled, true);
   assert.equal(alignRow(flat([["a", "off"]])).disabled, false);
   assert.equal(alignRow(flat([["a", "kinetic"]], { all_monitors_enabled: false })).disabled, false);
-  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Bubbles, Kinetic, Constellation, Lens, Glass, Liquid or Album/);
+  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Bubbles, Kinetic, Constellation, Lens, Glass, Liquid, Map or Album/);
   assert.equal(alignRow(flat([["a", "bubbles"]])).disabled, true, "Bubbles keeps its own chat layout");
 });
 
@@ -410,7 +410,7 @@ test("the views' look options: the copy matches the shared list", () => {
 });
 
 test("the views' look options: defaults, rows and rules for every key", () => {
-  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 97);
+  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 99);
   for (const [key, spec] of Object.entries(VIEW_OPTION_SPECS)) {
     assert.equal(DEFAULTS[key], spec.default, key);
     assert.ok(SETTING_KEYS.includes(key), key);
@@ -495,12 +495,16 @@ test("each view's options: one group per view, each with its own options and not
     const own = live.filter((k) => k.startsWith(`${prefix}_`));
     assert.deepEqual(g.rows.filter((r) => own.includes(r.key)).map((r) => r.key).sort(), own.sort(), `${g.label}: every look option`);
     for (const r of g.rows) if (own.includes(r.key)) assert.ok(r.group || r.pin, `${r.key}: pinned up front or under a heading`);
-    assert.equal(g.rows.filter((r) => r.pin).length, 3, `${g.label}: three main options up front`);
+    assert.equal(g.rows.filter((r) => r.pin).length, g.view === "map" ? 2 : 3, `${g.label}: main options up front`);
   }
   const mm = VIEW_GROUPS.find((g) => g.view === "bubbles").rows.find((r) => r.key === "bubbles_map_moments");
   assert.equal(mm.needs, "bubbles_place_card", "journey and mood maps depend on the place card");
   assert.equal(mm.label, "Journey and mood maps");
-  for (const g of VIEW_GROUPS) if (g.view !== "aura") assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
+  for (const g of VIEW_GROUPS) {
+    if (g.view !== "aura" && g.view !== "map") assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
+  }
+  assert.deepEqual(of("map"), ["map_fills_display", "map_tilted"]);
+  assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "map").follows, ["lyrics_font", "accent_color"]);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "album_art").follows, []);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "neon").follows, ["lyrics_font", "lyrics_align", "accent_color"]);
   for (const g of VIEW_GROUPS) assert.equal(g.textScale, true, `${g.label}: a lyric size of its own`);

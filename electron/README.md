@@ -55,7 +55,7 @@ If an Afterglow backend or the mock feed already answers on the port when the ap
 | Esc (on a lyric window) | Leave full screen, back to the home window |
 | Ctrl+Alt+S | Open the settings window (or bring it to the front) |
 | Ctrl+Alt+A | All monitors on/off (`all_monitors_enabled`) |
-| Ctrl+Alt+1 / 2 / 3 | Next view on display 1 / 2 / 3: kinetic, bubbles, constellation, ribbon, neon, cascade, lens, aura, glass, liquid, album_art, off, then around again (`monitors.<id>.view`) |
+| Ctrl+Alt+1 / 2 / 3 | Next view on display 1 / 2 / 3: kinetic, bubbles, constellation, ribbon, neon, cascade, lens, aura, glass, liquid, map, album_art, off, then around again (`monitors.<id>.view`) |
 | Ctrl+Alt+L | Open or close the floating lyrics window |
 | Ctrl+Alt+T | Floating lyrics: click-through on or off (the way out when the window can't be clicked) |
 | Ctrl+Alt+Q | Quit (also stops the backend) |

@@ -161,6 +161,14 @@
         { "key": "liquid_melt", "pin": true }
       ],
       "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
+    },
+    "map": {
+      "label": "Map",
+      "own": [
+        { "key": "map_fills_display", "pin": true },
+        { "key": "map_tilted", "pin": true }
+      ],
+      "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
     }
   },
   "options": {
@@ -260,6 +268,8 @@
     "lens_accent_words": {"kind": "toggle", "label": "Highlight random words", "help": "A few words, picked at random, sit in a colour box", "default": true},
     "liquid_background": {"kind": "choice", "label": "Background", "help": "What sits behind the lyrics", "values": [["black", "Black"], ["art", "Blurred album art"], ["color", "Album colours"], ["cover", "Album cover"]], "default": "black"},
     "liquid_highlight": {"kind": "color", "label": "Goo", "help": "The colour a word oozes out of the last one in", "values": [["accent", "Accent"], ["white", "White"]], "default": "accent"},
-    "liquid_melt": {"kind": "toggle", "label": "Melt", "help": "The line sags, drips and drains away at its end", "default": true}
+    "liquid_melt": {"kind": "toggle", "label": "Melt", "help": "The line sags, drips and drains away at its end", "default": true},
+    "map_fills_display": {"kind": "toggle", "label": "Fill display", "help": "Use the whole display for the map", "default": false},
+    "map_tilted": {"kind": "toggle", "label": "3D map", "help": "Tilt the city as you follow the route", "default": true}
   }
 }

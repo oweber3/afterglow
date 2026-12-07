@@ -841,7 +841,8 @@ test("the view cycle is the backend's VIEWS order without off, with names from t
   assert.deepEqual(VIEW_CYCLE, views.filter((v) => v !== "off"));
   assert.equal(nextViewName("kinetic"), "bubbles");
   assert.equal(nextViewName("glass"), "liquid");
-  assert.equal(nextViewName("liquid"), "album_art");
+  assert.equal(nextViewName("liquid"), "map");
+  assert.equal(nextViewName("map"), "album_art");
   assert.equal(nextViewName("album_art"), "kinetic", "wraps around, skipping off");
   assert.equal(nextViewName("off"), "kinetic");
   assert.equal(nextViewName("nope"), "kinetic");
@@ -1043,7 +1044,7 @@ test("the view menu: right-click or long press lists every view, the current one
   assert.equal(btn.getAttribute("aria-expanded"), "true");
   assert.equal(menu.dataset.afterglowEsc, "open", "Esc closes the menu, not full screen");
   const items = menu.children;
-  assert.deepEqual(items.map((i) => i.dataset.view), ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "liquid", "album_art"]);
+  assert.deepEqual(items.map((i) => i.dataset.view), ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "liquid", "map", "album_art"]);
   assert.deepEqual(items.map((i) => i.getAttribute("aria-checked")), items.map((i) => String(i.dataset.view === "neon")));
   assert.equal(items.find((i) => i.dataset.view === "neon").children[0].textContent, "✓");
   assert.equal(items.find((i) => i.dataset.view === "aura").children[1].textContent, "Aura");

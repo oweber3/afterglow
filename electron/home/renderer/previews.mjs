@@ -14,6 +14,7 @@ const PARTS = {
   aura: [["glow", 2], ["l hi", 1]],
   glass: [["gc", 1]],
   liquid: [["l", 4]],
+  map: [["route", 1]],
   neon: [["n", 1], ["l", 1]],
   ribbon: [["band", 1]],
   off: [["off", 1]],
