@@ -413,6 +413,17 @@ function makeItem(w, lines) {
       pc.dropT = kind === "journey" ? tw.t1 - P.FALL_MS : kind === "road" ? Math.min(onWord, tw.t1 - P.FALL_MS) : onWord;
     } else if (pc) pc.dropT = P.pinDropMs(wt, pc.data.matched, line.start_ms, item.sungEnd);
   }
+  // The tail belongs to the moving bubble, including the typing indicator.
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "tail");
+  svg.setAttribute("viewBox", w.side ? "-4.5 -1.8 4.5 3.1" : "0 -1.8 4.5 3.1");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  const veil = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("class", "shape");
+  veil.setAttribute("class", "veil");
+  svg.append(path, veil);
+  item.bubEl.appendChild(svg);
+  item.tail = path; item.tailVeil = veil; item.lastTail = -1;
   stack.appendChild(el);
   measure(item);
   return item;
@@ -566,6 +577,15 @@ function drawStack(S, pos, lines, now, rd) {
     if (o !== it.lastO) { it.el.style.opacity = o; it.lastO = o; }
     const f = blur > 0.05 ? `blur(${blur.toFixed(1)}px)` : "";
     if (f !== it.lastF) { it.el.style.filter = f; it.lastF = f; }
+    const rank = S.wanted.findIndex((w) => w.key === key);
+    const newer = rank > 0 ? S.wanted[rank - 1] : null;
+    const nextStart = newer && newer.kind === "line" && newer.side === it.side ? lines[newer.idx].start_ms : null;
+    const amount = M.tailAmount(pos, nextStart, rd || STILL);
+    if (amount !== it.lastTail) {
+      const d = M.tailPath(amount, it.side ? -1 : 1);
+      it.tail.setAttribute("d", d); it.tailVeil.setAttribute("d", d);
+      it.lastTail = amount;
+    }
     if (it.kind === "line") {
       if (it.background) drawBackgroundVocal(it, pos);
       drawBubble(it, pos, key === activeKey && !rd, rd);
@@ -605,7 +625,7 @@ function drawBubble(it, pos, active, rd) {
   const br = B > 0.01 ? `brightness(${(1 + BUMP_BRIGHT * B).toFixed(3)})` : "";
   if (br !== it.lastB) { it.bubEl.style.filter = br; it.lastB = br; }
   const h = Math.max(0, E * 0.12).toFixed(3);
-  if (h !== it.lastH) { it.hl.style.opacity = h; it.lastH = h; }
+  if (h !== it.lastH) { it.hl.style.opacity = h; it.tailVeil.style.opacity = h; it.lastH = h; }
 }
 
 // Ripple rings: each sung word sends a ring off the bubble's outline. Two ring elements;

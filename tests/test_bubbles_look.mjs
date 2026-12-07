@@ -116,7 +116,7 @@ test("the chat leaves room at the screen edge for a bubble's bounce", () => {
 test("bubble colour themes: Blue stays classic #0a84ff even with album accent, and each theme keeps its own colours", () => {
   const css = readFileSync(new URL("../web/views/bubbles/bubbles.css", import.meta.url), "utf8");
   assert.match(css, /--blue:\s*#0a84ff/i);
-  assert.match(css, /\.s1 \.bubble\s*\{[^}]*background:\s*var\(--me-bg,\s*var\(--blue\)\)/);
+  assert.match(css, /\.s1 \.bubble\s*\{[^}]*--bubble-fill:\s*var\(--me-bg,\s*var\(--blue\)\)/);
 
   const ac = { color: "#e03a6c", palette: ["#e03a6c", "#f4a261", "#ffd166"] };
 
