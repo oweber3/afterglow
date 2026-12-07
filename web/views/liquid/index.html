@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Afterglow - Liquid</title>
+  <link rel="stylesheet" href="../../shared/tokens.css">
+  <link rel="stylesheet" href="../../shared/fonts.css">
+  <link rel="stylesheet" href="liquid.css">
+</head>
+<body>
+  <main id="liquid" aria-label="Lyrics">
+    <!-- The lyrics are poured onto a canvas: goo, melt and all. Purely decorative; the line is
+         also kept in #current-text for screen readers. -->
+    <canvas id="canvas" aria-hidden="true"></canvas>
+    <div id="status" hidden></div>
+    <p id="current-text" class="visually-hidden">Nothing playing</p>
+  </main>
+  <script type="module" src="liquid.js"></script>
+</body>
+</html>

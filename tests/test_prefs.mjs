@@ -86,7 +86,7 @@ test("backgroundMode: values, per-view defaults, invalid", async () => {
   assert.deepEqual(backgroundsFor("glass"), BACKGROUNDS, "any other view, a new one too, has cover");
   assert.equal(backgroundMode({ album_background: "cover" }, "album"), "color", "Album has no cover");
   assert.equal(backgroundMode({ glass_background: "cover" }, "glass"), "cover");
-  for (const view of ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "glass", "bubbles"]) {
+  for (const view of ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "glass", "liquid", "bubbles"]) {
     assert.equal(backgroundDefault(view), "black");
     assert.equal(backgroundMode(undefined, view), "black");
     assert.equal(backgroundMode({}, view), "black");

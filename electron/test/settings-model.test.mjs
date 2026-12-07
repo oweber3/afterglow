@@ -16,8 +16,8 @@ const settingsMsg = (o = {}) => ({
 });
 
 test("view picker offers every view in the spec's order", () => {
-  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon", "Cascade", "Lens", "Aura", "Glass"]);
-  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "cascade", "lens", "aura", "glass", "off"]);
+  assert.deepEqual(VIEW_CHOICES.map((v) => v.label), ["Kinetic", "Bubbles", "Constellation", "Album", "Ribbon", "Neon", "Cascade", "Lens", "Aura", "Glass", "Liquid"]);
+  assert.deepEqual(VIEWS, ["kinetic", "bubbles", "constellation", "album_art", "ribbon", "neon", "cascade", "lens", "aura", "glass", "liquid", "off"]);
 });
 
 test("sanitizePatch keeps valid values and rejects bad ones, key by key", () => {
@@ -114,7 +114,7 @@ test("lyric font and alignment: the values, the defaults, and the Alignment row"
   assert.equal(alignRow(flat([["a", "kinetic"], ["b", "off"]])).disabled, true);
   assert.equal(alignRow(flat([["a", "off"]])).disabled, false);
   assert.equal(alignRow(flat([["a", "kinetic"]], { all_monitors_enabled: false })).disabled, false);
-  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Bubbles, Kinetic, Constellation, Lens, Glass or Album/);
+  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Bubbles, Kinetic, Constellation, Lens, Glass, Liquid or Album/);
   assert.equal(alignRow(flat([["a", "bubbles"]])).disabled, true, "Bubbles keeps its own chat layout");
 });
 
@@ -410,7 +410,7 @@ test("the views' look options: the copy matches the shared list", () => {
 });
 
 test("the views' look options: defaults, rows and rules for every key", () => {
-  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 90);
+  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 93);
   for (const [key, spec] of Object.entries(VIEW_OPTION_SPECS)) {
     assert.equal(DEFAULTS[key], spec.default, key);
     assert.ok(SETTING_KEYS.includes(key), key);
