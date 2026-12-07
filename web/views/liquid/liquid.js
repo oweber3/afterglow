@@ -177,9 +177,22 @@ const layers = (() => {
   return {
     shapes, blurred,
     shapeCtx: shapes.getContext("2d"),
-    blurCtx: blurred.getContext("2d", { willReadFrequently: true }),
+    blurCtx: blurred.getContext("2d"),
     sizeKey: "0x0",
   };
+})();
+
+const GOO_CUT = "url(#goo-cut)";
+
+// A context that does not know an SVG filter leaves its filter at "none".
+const gooCut = (() => {
+  try {
+    const probe = document.createElement("canvas").getContext("2d");
+    probe.filter = GOO_CUT;
+    return String(probe.filter).includes("goo-cut");
+  } catch {
+    return false;
+  }
 })();
 
 function gooBudget() {
@@ -197,8 +210,8 @@ function composite(region, colour, blurRadius, paint, alpha) {
   const sizeKey = `${layerWidth}x${layerHeight}`;
   if (sizeKey !== layers.sizeKey) {
     layers.sizeKey = sizeKey;
-    shapes.width = layers.blurred.width = layerWidth;
-    shapes.height = layers.blurred.height = layerHeight;
+    shapes.width = blurred.width = layerWidth;
+    shapes.height = blurred.height = layerHeight;
   }
 
   shapeCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -207,39 +220,22 @@ function composite(region, colour, blurRadius, paint, alpha) {
   shapeCtx.fillStyle = "#fff";
   paint(shapeCtx);
 
+  // Blur the layer as a whole, then keep only what is left at half opacity or more, in one draw.
+  const blur = Math.max(0.2, blurRadius * scale).toFixed(2);
   blurCtx.setTransform(1, 0, 0, 1, 0, 0);
   blurCtx.clearRect(0, 0, layerWidth, layerHeight);
-  blurCtx.filter = `blur(${Math.max(0.2, blurRadius * scale).toFixed(2)}px)`;
+  blurCtx.filter = gooCut ? `blur(${blur}px) ${GOO_CUT}` : `blur(${blur}px)`;
   blurCtx.drawImage(shapes, 0, 0);
   blurCtx.filter = "none";
-
-  let cut = false;
-  try {
-    const image = blurCtx.getImageData(0, 0, layerWidth, layerHeight);
-    const data = image.data;
-    const [red, green, blue] = colour;
-    const at = METRICS.threshold * 255;
-    for (let index = 0; index < data.length; index += 4) {
-      const solid = data[index + 3] >= at;
-      data[index] = red;
-      data[index + 1] = green;
-      data[index + 2] = blue;
-      data[index + 3] = solid ? 255 : 0;
-    }
-    blurCtx.putImageData(image, 0, 0);
-    cut = true;
-  } catch { /* a canvas we cannot read: the blurred layer is drawn in the colour instead */ }
-  if (!cut) {
-    blurCtx.globalCompositeOperation = "source-in";
-    blurCtx.fillStyle = `rgb(${colour[0]}, ${colour[1]}, ${colour[2]})`;
-    blurCtx.fillRect(0, 0, layerWidth, layerHeight);
-    blurCtx.globalCompositeOperation = "source-over";
-  }
+  // Into the goo's colour, keeping the cut's alpha.
+  blurCtx.globalCompositeOperation = "source-in";
+  blurCtx.fillStyle = `rgb(${colour[0]}, ${colour[1]}, ${colour[2]})`;
+  blurCtx.fillRect(0, 0, layerWidth, layerHeight);
+  blurCtx.globalCompositeOperation = "source-over";
 
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
   ctx.drawImage(blurred, 0, 0, layerWidth, layerHeight, region.x, region.y, width, height);
   ctx.restore();
 }

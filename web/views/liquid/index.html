@@ -13,6 +13,15 @@
     <!-- The lyrics are poured onto a canvas: goo, melt and all. Purely decorative; the line is
          also kept in #current-text for screen readers. -->
     <canvas id="canvas" aria-hidden="true"></canvas>
+    <!-- The goo's cut: LiquidStyle's alphaThreshold(min: 0.5) as an SVG filter, applied to the
+         blurred goo layer on the GPU (liquid.js composite()). Feeds nothing; drawn by no element. -->
+    <svg id="goo-filter" aria-hidden="true" focusable="false">
+      <filter id="goo-cut" color-interpolation-filters="sRGB">
+        <feComponentTransfer>
+          <feFuncA type="discrete" tableValues="0 1"/>
+        </feComponentTransfer>
+      </filter>
+    </svg>
     <div id="status" hidden></div>
     <p id="current-text" class="visually-hidden">Nothing playing</p>
   </main>
