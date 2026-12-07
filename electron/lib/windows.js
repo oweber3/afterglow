@@ -6,6 +6,7 @@
 const path = require('node:path');
 const { BrowserWindow } = require('electron');
 const { viewUrl } = require('./views');
+const { suiteParam, SUITE_VIEW } = require('./suite');
 
 // Gives view pages window.afterglow (openSettings, cycleView, exitFullScreen,
 // isDesktopApp), Esc to leave full screen and the "Exit full screen" control.
@@ -50,11 +51,18 @@ class WindowManager {
     }
   }
 
-  // wanted: [{monitorId, name, bounds, view}] (Controller.getEnabledDisplays()).
+  // wanted: [{monitorId, name, bounds, view, primary}] (Controller.getEnabledDisplays()).
   reconcile(wanted) {
     const keep = new Set();
+    // Every screen showing Eclipse, so each of its windows knows the others (lib/suite.js).
+    const suite = wanted.filter((w) => w.view === SUITE_VIEW).map((w) => ({
+      id: w.monitorId,
+      name: w.name,
+      bounds: w.bounds,
+      primary: w.primary === true,
+    }));
     for (const w of wanted) {
-      const url = viewUrl(this.baseUrl, w.view, w.monitorId);
+      const url = viewUrl(this.baseUrl, w.view, w.monitorId, w.view === SUITE_VIEW ? suiteParam(suite, w.monitorId) : null);
       if (!url) continue;
       keep.add(w.monitorId);
       const cur = this.wins.get(w.monitorId);

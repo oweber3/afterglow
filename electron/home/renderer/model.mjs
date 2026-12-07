@@ -129,6 +129,7 @@ export const HOME_LOOKS = [
   ["bubbles", "Bubbles", "Words rise in small spheres of light.", "#ffb23a", "#e2723c", "#c9473f"],
   ["cascade", "Cascade", "The line falls into place, one word at a time.", "#b98cff", "#7a5cff", "#4f6bff"],
   ["constellation", "Constellation", "Words come out one by one, like stars.", "#cfd9ff", "#7f8fd0", "#6a6fc0"],
+  ["eclipse", "Eclipse", "Album-coloured space with an eclipse that can cross between your screens.", "#ff8a5c", "#c2452d", "#2a0906"],
   ["glass", "Glass", "Light bends through every word as it lands.", "#8fe8f2", "#4fb9d0", "#5a8be0"],
   ["kinetic", "Kinetic", "Big, bold words that land on the beat.", "#ff7a4d", "#ff4d3d", "#ffb23a"],
   ["lens", "Lens", "One word at a time, held in the light.", "#ffd166", "#e8a03a", "#e86a3a"],
