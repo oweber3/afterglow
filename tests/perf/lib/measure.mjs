@@ -1,5 +1,4 @@
 // Headed-browser measurement building blocks (views and soak modes).
-import { chromium } from "playwright";
 import { MB, frameStats, procSnapshot, sleep, systemCpuMeter, traceFrameCounts } from "./common.mjs";
 
 // Playwright adds flags that stop Chromium from throttling background pages and
@@ -13,6 +12,9 @@ const NO_THROTTLE_FLAGS = [
 // channel: e.g. "msedge" (the installed Edge) when Playwright's own Chromium can't run here.
 // dpr: device pixel ratio (2 = a Retina Mac screen: four times the pixels to draw).
 export async function launchBrowser(channel, dpr = 1) {
+  // Loaded here, not at the top: the pure helpers the tests import must not need Playwright,
+  // which only the measuring machine installs (CI does not).
+  const { chromium } = await import("playwright");
   return chromium.launch({
     headless: false,
     channel: channel || undefined,
