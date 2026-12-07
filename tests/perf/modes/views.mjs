@@ -63,17 +63,41 @@ export async function measureOne({ browser, name, url, seconds, settle, frameSec
   }
 }
 
+export const QUALITIES = ["full", "balanced"];
+
+// --quality full|balanced, or null when the flag is absent. Anything else is refused, so a
+// typo cannot quietly measure the setting's own level twice.
+export function qualityArg(args) {
+  const raw = args.quality;
+  if (raw === undefined) return null;
+  const v = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (!QUALITIES.includes(v)) {
+    throw new Error(`--quality needs "full" or "balanced"${raw === true ? "" : `, not "${raw}"`}`);
+  }
+  return v;
+}
+
+// The query every view page is opened with: --fps-cap, --bg and --quality together
+// (--bg art|cover|color|black is a view's own ?bg=; --quality is its ?quality=, see
+// web/shared/quality.js). Pure, so the URLs can be checked without a browser
+// (tests/test_perf_views.mjs).
+export function viewQuery(args) {
+  const params = new URLSearchParams(capQuery(args).slice(1));
+  if (args.bg && args.bg !== true) params.set("bg", String(args.bg));
+  const quality = qualityArg(args);
+  if (quality) params.set("quality", quality);
+  return params.toString() ? `?${params}` : "";
+}
+
 export async function run(args) {
   const views = pickViews(args);
   const seconds = Number(args.seconds) || 20;
   const settle = args.settle === undefined ? 3 : Number(args.settle);
   const frameSeconds = Number(args["frame-seconds"]) || 10;
-  // --bg art|cover|color|black: every view's background (the views' own ?bg=); --motion: the
-  // mock's tracks carry its test motion-artwork video (needs ffmpeg on PATH); --paused: measure
-  // the paused look instead of playing.
-  const params = new URLSearchParams(capQuery(args).slice(1));
-  if (args.bg && args.bg !== true) params.set("bg", String(args.bg));
-  const query = params.toString() ? `?${params}` : "";
+  // --motion: the mock's tracks carry its test motion-artwork video (needs ffmpeg on PATH);
+  // --paused: measure the paused look instead of playing. The query is built (and --quality
+  // checked) before the mock or the browser starts.
+  const query = viewQuery(args);
   const paused = !!args.paused;
   const port = Number(args.port) || 8900;
   const base = `http://127.0.0.1:${port}`;

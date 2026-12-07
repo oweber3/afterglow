@@ -31,6 +31,7 @@ The repo's Python venv (`.venv` at the repo root) must exist. Close other heavy 
 | `--channel msedge` | views, soak, multi, backend | use the installed Edge instead of Playwright's Chromium (when that one can't run, e.g. blocked by a security policy) |
 | `--dpr N` | views | device pixel ratio (default 1; 2 = a Retina Mac screen, four times the pixels) |
 | `--bg X` | views | the background query for every view (`art`, `cover`, `color`, `black`) |
+| `--quality full\|balanced` | views | append `?quality=full` or `?quality=balanced` to every view URL (`web/shared/quality.js`), which wins over the setting: compare the two on one machine |
 | `--motion` | views | turn on the mock's moving album art (needs `ffmpeg` on PATH) |
 | `--paused` | views | measure with the mock paused (each view's paused look) |
 | `--port N` | views | the mock's port (default 8900) |
