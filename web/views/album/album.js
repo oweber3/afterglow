@@ -919,7 +919,7 @@ syncReduced();
 let springStart = -1e9;      // performance.now() of the last track change
 const AUDIO_FRESH_MS = 1000;
 let lastAudioAt = -1e9, pulse = 0, lastBeatSeen = false;
-let level = 0.35, lastT = performance.now(), glowAt = -1e9;
+let level = 0.35, lastT = performance.now(), ambientAt = -1e9;
 const STILL_PHASE = 0.45;
 
 ag.on("audio", (m) => {
@@ -928,7 +928,9 @@ ag.on("audio", (m) => {
   lastBeatSeen = !!(m && m.beat);
 });
 
-function motionFrame(now, dt) {
+// `due`: the ambient clock (frame(), below) is due on this frame: the glow takes its new value
+// then, while the level it comes from is still smoothed on every frame.
+function motionFrame(now, dt, due) {
   // cover spring on track change (jumps to end state with ?still=1)
   let sc = 1;
   if (!still && !reduced) sc = 0.92 + 0.08 * spring(now - springStart);
@@ -948,8 +950,7 @@ function motionFrame(now, dt) {
   }
   // written at 30 Hz (motion.js): a smaller step than the smoothing already makes, half the
   // full-screen composites
-  if (!still && !glowDue(now, glowAt)) return;
-  glowAt = now;
+  if (!due) return;
   const op = 0.62 + 0.38 * s;
   setStyle(glowsEl, "opacity", op.toFixed(3));
   setStyle(glowsEl, "transform", reduced ? "" : `scale(${(0.97 + 0.07 * s + 0.025 * p).toFixed(4)})`);
@@ -964,8 +965,17 @@ function frame(now) {
   if (!gate(now)) return;
   const dt = Math.min(100, Math.max(0, now - lastT));
   lastT = now;
-  motionFrame(now, dt);
+  // One 30 Hz clock (motion.js, glowDue) for everything in this view that moves slowly: the
+  // breathing glow and the backdrop's drifting colour fields. Both are written in the same frame,
+  // so the compositor gets a frame with something new in it every 33 ms rather than every 16: the
+  // two used to sit on grids of their own (the glow's clock, and the backdrop's own loop) and so
+  // filled every frame of a 60 Hz screen, which doubled the full-screen composites the GPU pays
+  // for. Nothing looks different: the values are the same, and so is their rate.
+  const ambient = glowDue(now, ambientAt);
+  if (ambient) ambientAt = now;
+  motionFrame(now, dt, ambient);
   expandFrame(dt, now);
+  if (ambient) backLayer.step(now);
   if (ag.track) lyricsFrame(ag.positionMs(), dt);
 }
 
@@ -1008,10 +1018,12 @@ startVisibleLoop(frame);
 
 // ---- background behind the view (settings.album_background: black, art or color) ----
 // Like mountBackdrop (shared/backdrop.js), but the album colours follow album_colors: with a
-// fixed colour theme the soft colour fields use the theme too.
+// fixed colour theme the soft colour fields use the theme too. `stepped`: the colour fields drift
+// from this view's own frame loop (frame(), above) rather than a second one, so both of the view's
+// slow motions are written in the same frame.
 const bdStill = qs.has("still") && qs.get("still") !== "0";
 const bdUrlMode = ALBUM_BACKGROUNDS.includes(qs.get("bg")) ? qs.get("bg") : null;
-const backLayer = createBackdrop({ still: bdStill });
+const backLayer = createBackdrop({ still: bdStill, stepped: true });
 function syncBackLayer() {
   const t = ag.track, theme = themePalette(opts.colors);
   const track = t && theme ? { ...t, color: theme[0], palette: theme } : t;

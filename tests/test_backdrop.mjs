@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   backdropColors, darken, artDim, sceneKey, fieldPose, contrast, relativeLuminance, rgbToHsv, hexToRgb,
   FIELD_VALUE, BASE_VALUE, ART_TARGET, ART_DIM_MIN, ART_DIM_MAX,
@@ -139,4 +140,16 @@ test("fieldPose: slow, bounded, distinct per field", () => {
     }
   }
   assert.notDeepEqual(fieldPose(0, 1000), fieldPose(1, 1000));
+});
+
+// A view that draws its own slow motion in the same frame passes stepped: true and calls step(now):
+// one loop, one frame per update. Two loops on two 30 Hz grids fill every frame of a 60 Hz screen.
+test("createBackdrop: `stepped` hands the drift to the caller's loop instead of running one of its own", () => {
+  const js = readFileSync(new URL("../web/shared/backdrop.js", import.meta.url), "utf8");
+  assert.match(js, /export function createBackdrop\(\{ still = false, stepped = false \} = \{\}\)/);
+  assert.match(js, /function wantLoop\(\) \{\s*return !stepped && canDrift\(\);/, "no loop of its own when stepped");
+  assert.match(js, /function step\(now\) \{\s*if \(!canDrift\(\)\) return;\s*poseFields\(now - t0\);/, "step poses the fields at now");
+  assert.match(js, /\n    step,/, "step is part of what createBackdrop returns");
+  // the layer's own loop starts and re-arms only through wantLoop(), which is false when stepped
+  assert.match(js, /function loop\(now\) \{\s*raf = 0;\s*if \(!wantLoop\(\)\) return;\s*raf = requestAnimationFrame\(loop\);/);
 });

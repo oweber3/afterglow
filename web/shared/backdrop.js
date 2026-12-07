@@ -11,6 +11,12 @@
 // Cheap by design: every picture is painted once (per track) into a small canvas that CSS
 // stretches over the screen, so no blur is ever animated; the drift moves three small canvases
 // with transforms, at most 30 times a second, and stops under reduced motion and ?still=1.
+//
+// The drift normally has a requestAnimationFrame loop of its own. A view that already draws slow
+// motion in its own loop should pass `stepped: true` (createBackdrop) and call step(now) from that
+// loop instead: one loop, one frame per update. Two loops that each write on their own 30 Hz grid
+// land on 60 different frames of a 60 Hz screen, and the compositor then composites the screen
+// twice as often for the same picture (see the Album view).
 // Changes cross-fade with CSS opacity transitions. With "black" the layer is removed entirely and
 // the page is exactly as it was without it.
 //
@@ -302,8 +308,9 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode etc. */ } },
 };
 
-// The layer itself. Usually through mountBackdrop below.
-export function createBackdrop({ still = false } = {}) {
+// The layer itself. Usually through mountBackdrop below. `stepped`: no loop of its own for the
+// drift; the caller's frame loop calls step(now) (see the top of this file).
+export function createBackdrop({ still = false, stepped = false } = {}) {
   addStyle();
   const root = document.createElement("div");
   root.className = "ag-backdrop";
@@ -332,8 +339,18 @@ export function createBackdrop({ still = false } = {}) {
     }
   }
 
-  function wantLoop() {
+  // whether the drifting fields can move at all right now (a loop of its own, or step())
+  function canDrift() {
     return document.visibilityState !== "hidden" && !still && !reduced && scenes.some((s) => s.fields.length);
+  }
+  function wantLoop() {
+    return !stepped && canDrift();
+  }
+  // Stepped by the view's own loop: put the fields where they are at `now`. Does nothing when the
+  // drift is stopped (?still=1, reduced motion, a hidden page, no colour fields on screen).
+  function step(now) {
+    if (!canDrift()) return;
+    poseFields(now - t0);
   }
   function loop(now) {
     raf = 0;
@@ -685,6 +702,9 @@ export function createBackdrop({ still = false } = {}) {
     },
     get mode() { return mode; },
     get element() { return root; },
+    // the drifting fields at time `now` (performance.now()): for a view that draws them in its own
+    // frame loop (createBackdrop({ stepped: true }))
+    step,
     destroy() {
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
