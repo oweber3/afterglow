@@ -54,15 +54,20 @@
   <section class="page" data-page="screens" aria-labelledby="tab-screens" id="page-screens" role="tabpanel">
     <div class="hero" id="hero" role="region" aria-roledescription="carousel" aria-label="Views">
       <button type="button" class="nav prev" id="hero-prev" aria-label="Previous view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <div class="hero-screen screen-frame" id="hero-screen"></div>
-      <button type="button" class="nav next" id="hero-next" aria-label="Next view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
-      <div class="hero-text">
-        <h2 class="hero-title" id="hero-title" aria-live="polite"></h2>
-        <p class="hero-desc" id="hero-desc"></p>
+      <div class="hero-lamp">
+        <div class="hero-corona" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="hero-screen screen-frame" id="hero-screen"></div>
       </div>
-      <div class="hero-actions">
-        <button type="button" class="btn primary" id="hero-use">Use on Display 1</button>
-        <span class="hero-note" id="hero-note"></span>
+      <button type="button" class="nav next" id="hero-next" aria-label="Next view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <div class="hero-caption">
+        <div class="hero-text">
+          <h2 class="hero-title" id="hero-title" aria-live="polite"></h2>
+          <p class="hero-desc" id="hero-desc"></p>
+        </div>
+        <div class="hero-actions">
+          <button type="button" class="btn primary" id="hero-use">Use on Display 1</button>
+          <span class="hero-note" id="hero-note"></span>
+        </div>
       </div>
     </div>
     <div class="dots" id="hero-dots" role="group" aria-label="Pick a view"></div>

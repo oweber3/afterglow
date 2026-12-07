@@ -11,7 +11,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
   CHANNELS, FORWARD_TYPES, snapshotMessage, openViewMessage, updatesMessage, connectionMessage, setSettingsMessage,
-  layoutChanges, monitorsForWindow, centredBounds, loginItemSpec, senderAllowed,
+  layoutChanges, monitorsForWindow, centredBounds, settingsSize, loginItemSpec, senderAllowed,
 } = require('../lib/settingsbridge');
 const { lookView } = require('../lib/views');
 const { updateText } = require('../lib/updates');
@@ -31,7 +31,6 @@ function logoUrl() {
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).href;
-const SIZE = { width: 1120, height: 820 }; // the hero preview and the Monitors row above the fold on a 1080p screen
 
 // did-start-navigation: true for a new document in the main frame (the page reloading), false for
 // a preview iframe or a same-document change. Newer Electron passes one details object, older
@@ -262,7 +261,7 @@ class SettingsWindow {
     const owner = fromWebContents && BrowserWindow.fromWebContents(fromWebContents);
     if (owner && !owner.isDestroyed()) display = screen.getDisplayMatching(owner.getBounds());
     if (!display) display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const bounds = centredBounds(display.workArea, SIZE);
+    const bounds = centredBounds(display.workArea, settingsSize(display.workArea));
 
     const win = new BrowserWindow({
       ...bounds,

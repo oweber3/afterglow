@@ -16,6 +16,7 @@ import {
   previewCacheName, previewCacheKey, pickCachedPreview, OPTION_ROWS,
 } from "./model.mjs";
 import { previewEl, PREVIEW_VIEWS } from "../../home/renderer/previews.mjs";
+import { HOME_LOOKS } from "../../home/renderer/model.mjs";
 import { createLightsPage } from "./lightspage.mjs";
 import { createSettingsMotion } from "./motion.mjs";
 import { createSelectController } from "./select.mjs";
@@ -935,6 +936,13 @@ function renderHero(eff, live) {
   const viewChanged = lastHeroView !== null && lastHeroView !== info.value;
   lastHeroView = info.value;
   heroSlot.setView(info.value);
+  // The room's light in the colours of the look on the hero screen, as on the home window.
+  const look = HOME_LOOKS.find((l) => l.view === info.value);
+  if (look) {
+    document.body.style.setProperty("--look-colour", look.colour);
+    document.body.style.setProperty("--look-ember", look.ember);
+    document.body.style.setProperty("--look-violet", look.violet);
+  }
   $("hero-title").textContent = info.label;
   $("hero-desc").textContent = info.description;
   if (viewChanged && page === "screens") {

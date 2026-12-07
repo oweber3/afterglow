@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 
 const {
   CHANNELS, FORWARD_TYPES, snapshotMessage, connectionMessage, setSettingsMessage, layoutChanges,
-  monitorsForWindow, centredBounds, loginItemSpec, senderAllowed, loopbackOrigin,
+  monitorsForWindow, centredBounds, settingsSize, loginItemSpec, senderAllowed, loopbackOrigin,
 } = require('../lib/settingsbridge');
 const { Controller } = require('../lib/controller');
 const { FeedClient } = require('../lib/feed');
@@ -134,6 +134,14 @@ test('Controller.noteSent: shows the change at once and replaces an in-memory ho
   // Unknown views are ignored.
   c.noteSent({ views: [['AUS2489-401af5', '../x']] });
   assert.equal(view(), 'neon');
+});
+
+test('settingsSize grows with the screen, within limits', () => {
+  assert.deepEqual(settingsSize({ width: 2560, height: 1382 }), { width: 1638, height: 1106 });
+  assert.deepEqual(settingsSize({ width: 1920, height: 1040 }), { width: 1229, height: 832 });
+  assert.deepEqual(settingsSize({ width: 1366, height: 728 }), { width: 1120, height: 820 });
+  assert.deepEqual(settingsSize({ width: 3840, height: 2100 }), { width: 1680, height: 1120 });
+  assert.deepEqual(settingsSize(null), { width: 1120, height: 820 });
 });
 
 test('centredBounds centres on the work area and never exceeds it', () => {
