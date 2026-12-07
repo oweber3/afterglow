@@ -1,22 +1,27 @@
-import { HOME_LOOKS, nextLook, primaryLabel, screenLook, toggledScreenView } from "./model.mjs";
+import { HOME_LOOKS, galleryLooks, nextLook, primaryLabel, screenLook, screenTitle, toggledScreenView } from "./model.mjs";
 import { previewEl } from "./previews.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 
 const looks = new Map(HOME_LOOKS.map((look) => [look.view, look]));
 
-export function createLookPicker(setView) {
+export function createLookPicker({ setView, setFavourite, onLook }) {
   const $ = (id) => document.getElementById(id);
   const grid = $("look-grid");
   const screenRows = $("screen-rows");
   const rows = new Map();
   const rememberedLooks = new Map();
   const tiles = new Map();
+  const favourite = $("look-favourite");
+  const filter = $("favourites-filter");
+  const star = () => $("star-icon").content.firstElementChild.cloneNode(true);
+  favourite.append(star());
+  filter.prepend(star());
   let screens = [];
   let selectedId;
   let selectedView = "kinetic";
   let lastArt;
-  let previewView;
-  let previewArt;
+  let favourites = [];
+  let favouritesOnly = false;
   let screenSignature;
   let revealSelection = false;
 
@@ -30,22 +35,25 @@ export function createLookPicker(setView) {
     mini.className = "look-mini";
     const caption = document.createElement("span");
     caption.className = "look-caption";
-    caption.textContent = look.name;
+    const name = document.createElement("span");
+    name.textContent = look.name;
+    const marker = star();
+    marker.classList.add("tile-star");
+    caption.append(name, marker);
     tile.append(mini, caption);
-    if (!look.assignable) tile.title = "Preview only";
     tile.addEventListener("click", () => chooseLook(look.view));
     grid.append(tile);
-    tiles.set(look.view, { tile, mini });
+    tiles.set(look.view, { tile, mini, marker });
   }
 
   function chooseLook(view, moveFocus = false) {
     const screen = screens.find((item) => item.id === selectedId);
-    if (!screen || !looks.get(view)?.assignable) return;
+    if (!screen || !looks.has(view)) return;
     const tile = tiles.get(view).tile;
     if (moveFocus) tile.focus({ preventScroll: true });
     revealSelection = true;
     if (screen.active && screen.view === view) {
-      tile.scrollIntoView({ block: "center" });
+      tile.scrollIntoView({ block: "nearest" });
       revealSelection = false;
       return;
     }
@@ -53,9 +61,14 @@ export function createLookPicker(setView) {
   }
 
   function stepLook(direction, moveFocus = false) {
-    chooseLook(nextLook(selectedView, direction), moveFocus);
+    chooseLook(nextLook(selectedView, direction, galleryLooks(favourites, favouritesOnly)), moveFocus);
   }
 
+  favourite.addEventListener("click", () => setFavourite(selectedView, !favourites.includes(selectedView)));
+  filter.addEventListener("click", () => {
+    favouritesOnly = !favouritesOnly;
+    paintGallery();
+  });
   $("look-prev").addEventListener("click", () => stepLook(-1));
   $("look-next").addEventListener("click", () => stepLook(1));
 
@@ -92,9 +105,7 @@ export function createLookPicker(setView) {
       <button type="button" class="screen-select" aria-pressed="false">
         <span class="screen-chip" aria-hidden="true"></span>
         <span class="screen-text">
-          <span class="screen-number"></span>
-          <!-- Replace the numbered label here when real monitor names ship. -->
-          <span class="screen-name" hidden></span>
+          <span class="screen-title-row"><span class="screen-name"></span><span class="screen-main">Main</span></span>
           <span class="screen-look"></span>
         </span>
       </button>
@@ -115,8 +126,8 @@ export function createLookPicker(setView) {
     });
     return {
       row, select, toggle,
-      title: row.querySelector(".screen-number"),
       name: row.querySelector(".screen-name"),
+      main: row.querySelector(".screen-main"),
       subtitle: row.querySelector(".screen-look"),
     };
   }
@@ -130,18 +141,20 @@ export function createLookPicker(setView) {
     }
 
     screens.forEach((screen, index) => {
-      const { id, number, active } = screen;
+      const { id, active } = screen;
+      const title = screenTitle(screen);
       if (!rows.has(id)) rows.set(id, makeRow(id));
       const entry = rows.get(id);
       const look = looks.get(screenLook(screen, rememberedLooks.get(id), selectedView));
       entry.row.style.setProperty("--look-colour", look.colour);
       entry.select.setAttribute("aria-pressed", String(id === selectedId));
       entry.toggle.setAttribute("aria-checked", String(active));
-      entry.title.textContent = `Screen ${number}`;
-      entry.name.id = `screen-${number}-name`;
+      entry.name.textContent = title;
+      entry.name.title = title;
+      entry.main.hidden = !screen.primary;
       entry.subtitle.textContent = active ? look.name : `${look.name}, off`;
-      entry.toggle.setAttribute("aria-label", `Show lyrics on screen ${number}`);
-      entry.toggle.title = `Turn screen ${number} ${active ? "off" : "on"}`;
+      entry.toggle.setAttribute("aria-label", `Show lyrics on ${title}`);
+      entry.toggle.title = `Turn ${title} ${active ? "off" : "on"}`;
       if (screenRows.children[index] !== entry.row) {
         screenRows.insertBefore(entry.row, screenRows.children[index] ?? null);
       }
@@ -158,48 +171,70 @@ export function createLookPicker(setView) {
     selectedView = screenLook(screen, rememberedLooks.get(selectedId));
     const look = looks.get(selectedView);
     $("screens-sec").hidden = screens.length < 2;
-    $("looks-heading").textContent = screens.length > 1 ? `Screen ${screen.number} looks` : "Looks";
+    $("looks-heading").textContent = screen && screens.length > 1 ? `Screen ${screen.number} looks` : "Looks";
     $("look-title").textContent = look.name;
     $("look-description").textContent = look.description;
     const index = HOME_LOOKS.indexOf(look);
     $("look-count").textContent = `${index + 1} of ${HOME_LOOKS.length}`;
-    $("look-prev").disabled = !screen;
-    $("look-next").disabled = !screen;
     document.body.style.setProperty("--look-colour", look.colour);
     document.body.style.setProperty("--look-ember", look.ember);
     document.body.style.setProperty("--look-violet", look.violet);
-    const art = look.view === "album_art" ? lastArt : null;
-    if (look.view !== previewView || art !== previewArt) {
-      $("hero-preview").replaceChildren(previewEl(look.view, { art }));
-      previewView = look.view;
-      previewArt = art;
-    }
-
-    for (const [view, { tile }] of tiles) {
-      const selected = view === selectedView;
-      tile.setAttribute("aria-checked", String(selected));
-      tile.disabled = !screen || !looks.get(view).assignable;
-      tile.tabIndex = selected ? 0 : -1;
-    }
+    onLook(look);
+    paintGallery();
     if (revealSelection) {
-      tiles.get(selectedView).tile.scrollIntoView({ block: "center" });
+      const { tile } = tiles.get(selectedView);
+      if (!tile.hidden) tile.scrollIntoView({ block: "nearest" });
       revealSelection = false;
     }
     paintRows();
   }
 
-  return function render({ screens: nextScreens = [], fullScreen }, art) {
+  function paintGallery() {
+    const look = looks.get(selectedView);
+    const starred = favourites.includes(selectedView);
+    favourite.setAttribute("aria-pressed", String(starred));
+    favourite.setAttribute("aria-label", starred ? `Remove ${look.name} from favourites` : `Add ${look.name} to favourites`);
+    favourite.title = starred ? "Remove from favourites" : "Add to favourites";
+    filter.setAttribute("aria-pressed", String(favouritesOnly));
+    filter.title = favouritesOnly ? "Show all looks" : "Show only your favourites";
+    $("favourites-count").textContent = galleryLooks(favourites, true).length;
+    const shown = galleryLooks(favourites, favouritesOnly);
+    const hasScreen = screens.some(({ id }) => id === selectedId);
+    const tabStop = shown.includes(look) ? selectedView : shown[0]?.view;
+    const canStep = hasScreen && (shown.length > 1 || (shown.length === 1 && shown[0] !== look));
+    $("look-prev").disabled = !canStep;
+    $("look-next").disabled = !canStep;
+    $("favourites-empty").hidden = shown.length !== 0;
+    grid.hidden = shown.length === 0;
+
+    for (const [view, { tile, marker }] of tiles) {
+      const selected = view === selectedView;
+      const isFavourite = favourites.includes(view);
+      marker.toggleAttribute("hidden", !isFavourite);
+      tile.hidden = !shown.includes(looks.get(view));
+      tile.setAttribute("aria-label", `${looks.get(view).name}${isFavourite ? ", favourite" : ""}`);
+      tile.setAttribute("aria-checked", String(selected));
+      tile.disabled = !hasScreen;
+      tile.tabIndex = view === tabStop ? 0 : -1;
+    }
+  }
+
+  return function render({ screens: nextScreens = [], fullScreen, favourites: nextFavourites = [] }, art) {
     const sorted = sortMonitors(nextScreens);
-    const signature = JSON.stringify([sorted.map(({ id, number, view, active }) => [id, number, view, active]), fullScreen, art]);
+    const signature = JSON.stringify([
+      sorted.map(({ id, number, view, active, displayName, primary }) => [id, number, view, active, displayName, primary]),
+      fullScreen, art, nextFavourites,
+    ]);
     if (signature === screenSignature) return;
     screenSignature = signature;
     const previousViews = new Map(screens.map(({ id, view }) => [id, view]));
     for (const screen of sorted) {
-      if (looks.get(screen.view)?.assignable && (screen.active || screen.view !== previousViews.get(screen.id))) {
+      if (looks.has(screen.view) && (screen.active || screen.view !== previousViews.get(screen.id))) {
         rememberedLooks.set(screen.id, screen.view);
       }
     }
     screens = sorted;
+    favourites = nextFavourites;
     if (!screens.some((screen) => screen.id === selectedId) && screens.length) {
       selectedId = screens[0].id;
       revealSelection = true;
