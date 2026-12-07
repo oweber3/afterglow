@@ -12,6 +12,7 @@
   --br-k: 3.6;   /* bubble corner radius, in vmin */
   --head-h: calc(var(--u) * 21);   /* same for every header option, so the thread never moves */
   --anchor: 72%;   /* bottom edge of the newest bubble, from the top of the screen */
+  --under: calc(var(--u) * 9);   /* the room under the last bubble for Delivered / Read */
   color-scheme: dark;
 }
 @media (orientation: portrait) { :root { --k: 1.3; --col: 84vw; --bw: 78%; --anchor: 78%;
@@ -126,12 +127,23 @@ html[data-card="compact"] .hsong > .cardpill {
 .hsong > .cardpill { display: contents; }
 
 /* chat area */
+/* The column runs a little below its last bubble (--under): Delivered / Read hangs under the
+   newest sent bubble's corner, and the fade at the top (a mask, see below) must not cut it off. */
 .chat {
   position: absolute; left: 50%; transform: translateX(-50%);
   width: var(--col);
-  top: var(--head-h); bottom: calc(100% - var(--anchor));
+  top: var(--head-h); bottom: calc(100% - var(--anchor) - var(--under));
+  /* the thread dissolves at the top of the column instead of being cut off: anything that
+     slides up out of the chat fades there. The strip starts at the column's own top edge, so a
+     bubble overshooting its slot on its spring cannot be drawn clear of it (nothing is drawn
+     above the column). */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0, 0, 0, .5) calc(var(--u) * 2.2),
+    #000 calc(var(--u) * 5.4), #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0, 0, 0, .5) calc(var(--u) * 2.2),
+    #000 calc(var(--u) * 5.4), #000 100%);
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
 }
-.stack { position: absolute; inset: 0; }
+.stack { position: absolute; left: 0; right: 0; top: 0; bottom: var(--under); }
 
 .item {
   position: absolute; left: 0; right: 0; bottom: 0;
@@ -151,10 +163,18 @@ html[data-card="compact"] .hsong > .cardpill {
   overflow-wrap: anywhere; text-wrap: pretty;
   position: relative; isolation: isolate;
 }
-.s0 .bubble { background: var(--gray); border-bottom-left-radius: calc(var(--u) * 0.8); }
-.s1 .bubble { background: var(--me-bg, var(--blue)); color: var(--me-ink, #fff); border-bottom-right-radius: calc(var(--u) * 0.8); }
+.s0 .bubble { --bubble-fill: var(--gray); --tail-fill: var(--gray); }
+.s1 .bubble { --bubble-fill: var(--me-bg, var(--blue)); --tail-fill: var(--me-tail, var(--blue)); color: var(--me-ink, #fff); }
+/* Paint the rounded body over the tail, so a faded message has no overlap seam. */
+.bubble::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--bubble-fill); z-index: -1; pointer-events: none; }
+.bubble .tail { position: absolute; bottom: calc(var(--u) * -1.3 * var(--k) * var(--ts)); width: calc(var(--u) * 4.5 * var(--k) * var(--ts)); height: calc(var(--u) * 3.1 * var(--k) * var(--ts)); overflow: visible; pointer-events: none; z-index: -2; }
+.s0 .tail { left: 0; }
+.s1 .tail { right: 0; }
+.tail path { fill: var(--tail-fill); }
+.tail .veil { fill: #fff; opacity: 0; }
+.duet-group .tail .shape { stroke: var(--ag-line-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .duet-sent { --me-bg: var(--duet-bg); --me-tail: var(--duet-tail); --me-ink: var(--duet-ink); }
-.bg-art .s0 .bubble, .bg-color .s0 .bubble, .bg-cover .s0 .bubble { background: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
+.bg-art .s0 .bubble, .bg-color .s0 .bubble, .bg-cover .s0 .bubble { --bubble-fill: #3a3a3e; --tail-fill: #3a3a3e; box-shadow: 0 0 0 .1vmin rgba(255,255,255,.06); }
 /* sung-emphasis highlight (behind the text) and ripple rings: driven by bubbles.js */
 .bubble .hl, .bubble .ring {
   position: absolute; pointer-events: none; border-radius: inherit; opacity: 0;
@@ -188,6 +208,24 @@ html[data-card="compact"] .hsong > .cardpill {
 .background-vocal .w.singing { opacity: 1; }
 .reduced .background-vocal .w { transition: none; }
 .backing-first > :not(.background-vocal) { visibility: hidden; }
+
+/* chat details: the time stamp over a bubble (bubbles_timestamp) and Delivered / Read under the
+   newest sent one (always). Captions: faint grey from the shared tokens, readable over album art
+   and on black alike. bubbles.js drives the opacity of both. */
+.stamp {
+  align-self: center; margin-bottom: calc(var(--u) * 1.1);
+  font-size: calc(var(--u) * 2.5 * var(--k)); line-height: 1.2; white-space: nowrap;
+  color: var(--ag-faint); opacity: 0;
+  text-shadow: 0 0 calc(var(--u) * 1.4) rgba(0, 0, 0, .55);
+}
+.stamp b { font-weight: 650; }
+.receipt {
+  /* under the sent line (and its backing-vocal bubble, if any), inset for the tail hook */
+  position: absolute; bottom: calc(var(--u) * -3.9); right: calc(var(--u) * 1.6); z-index: 2;
+  font-size: calc(var(--u) * 2.1 * var(--k)); font-weight: 650; line-height: 1.2; white-space: nowrap;
+  color: var(--ag-faint); opacity: 0;
+  text-shadow: 0 0 calc(var(--u) * 1.4) rgba(0, 0, 0, .55);
+}
 
 /* typing dots */
 .bubble.dots {
@@ -297,7 +335,7 @@ html[data-card="compact"] .hsong > .cardpill {
 
 /* status caption and toast */
 .caption {
-  position: absolute; left: 0; right: 0; bottom: 0;
+  position: absolute; left: 0; right: 0; bottom: var(--under);   /* the chat offers this below the last bubble */
   text-align: center; color: #8e8e93; font-size: calc(var(--u) * 3);
   opacity: 0; transition: opacity .5s;
 }

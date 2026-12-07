@@ -410,7 +410,7 @@ test("the views' look options: the copy matches the shared list", () => {
 });
 
 test("the views' look options: defaults, rows and rules for every key", () => {
-  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 93);
+  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 97);
   for (const [key, spec] of Object.entries(VIEW_OPTION_SPECS)) {
     assert.equal(DEFAULTS[key], spec.default, key);
     assert.ok(SETTING_KEYS.includes(key), key);
@@ -459,7 +459,8 @@ test("rowSections: ungrouped rows first, then one section per group", async () =
   assert.deepEqual(rowSections(rows("aura")).map((s) => [s.title, s.rows.length]), [["", 3], ["Colours", 1], ["Song card", 1]]);
   assert.deepEqual(rowSections(rows("lens")).map((s) => [s.title, s.rows.length]), [["", 4], ["Song card", 1]]);
   assert.deepEqual(rowSections(rows("glass")).map((s) => [s.title, s.rows.length]), [["", 4], ["Lyric card", 2], ["Song card", 1]]);
-  assert.deepEqual(rowSections(rows("bubbles")).map((s) => s.title), ["", "Header and song card", "Place card"]);
+  assert.deepEqual(rowSections(rows("bubbles")).map((s) => [s.title, s.rows.length]),
+    [["", 4], ["Header and song card", 4], ["Place card", 2], ["Chat details", 4]]);
   assert.deepEqual(rows("bubbles").filter((r) => r.pin).map((r) => r.key), ["bubbles_header", "bubbles_theme", "bubbles_bounce"]);
   assert.deepEqual(rowSections([{ key: "a", group: "G" }, { key: "b" }, { key: "c", group: "G" }]).map((s) => [s.title, s.rows.map((r) => r.key)]),
     [["", ["b"]], ["G", ["a", "c"]]]);

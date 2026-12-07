@@ -192,3 +192,17 @@ export function ringLook(e, s) {
   const out = 1 - (1 - k) ** 3;
   return { d: (0.75 + 0.6 * s) * out, op: Math.min(1, 0.95 * s) * (1 - k) ** 1.5 * clamp01(e / 25) };
 }
+
+// Tail geometry uses the same units as the bubble corner. Retraction follows lyric time.
+const TAIL = { root: [4.5, -0.18], belly: [2.16, 0.27], tip: [0.58, 1.19], bend: [0.16, 1.3], nib: [0.4, 0.79], back: [1.15, 0.09], shoulder: [1.26, -1.8], pivot: [3.6, -0.36] };
+export function tailAmount(pos, nextStart, reduced = false) {
+  if (nextStart == null || pos < nextStart) return 1;
+  return reduced ? 0 : 1 - clamp01((pos - nextStart - 160) / 160);
+}
+export function tailPath(amount, inward) {
+  const p = (name) => TAIL[name].map((v, i) => {
+    const n = TAIL.pivot[i] + (v - TAIL.pivot[i]) * amount;
+    return (i === 0 ? inward * n : n).toFixed(2);
+  }).join(' ');
+  return `M ${p('root')} Q ${p('belly')} ${p('tip')} Q ${p('bend')} ${p('nib')} Q ${p('back')} ${p('shoulder')} Z`;
+}
