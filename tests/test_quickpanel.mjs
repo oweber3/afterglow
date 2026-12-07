@@ -174,7 +174,7 @@ test("each view's panel: Lyrics, Look, its other groups, then All views", () => 
   assert.deepEqual(titles("cascade"), ["Lyrics", "Look", "Lines", "Song card", "All views"]);
   assert.deepEqual(titles("kinetic"), ["Lyrics", "Look", "Words", "Song card", "All views"]);
   assert.deepEqual(titles("lens"), ["Lyrics", "Look", "Song card", "All views"]);
-  assert.deepEqual(titles("aura"), ["Lyrics", "Look", "Colours", "Song card", "All views"]);
+  assert.deepEqual(titles("aura"), ["Lyrics", "Look", "Colors", "Song card", "All views"]);
   assert.deepEqual(titles("glass"), ["Lyrics", "Look", "Lyric card", "Song card", "All views"]);
   assert.deepEqual(titles("map"), ["Lyrics", "Look"], "Map keeps its own Apple Maps colours and type");
   for (const v of Object.keys(VIEW_OPTIONS.views)) {
@@ -250,7 +250,7 @@ test("dropdowns only: every choice is a menu, on/off a switch; no segmented cont
   // a colour option's menu: its named values, then the swatches by name; a colour from elsewhere as "Your colour"
   const hl = specOption("lens_highlight");
   assert.deepEqual(menuItems(hl, "accent").map((i) => i.label).slice(0, 3), ["Accent", "White", "Coral"]);
-  assert.deepEqual(menuItems(hl, "#123456").at(-1), { value: "#123456", label: "Your colour" });
+  assert.deepEqual(menuItems(hl, "#123456").at(-1), { value: "#123456", label: "Your color" });
   assert.equal(menuItems(hl, "white").length, hl.values.length);
   assert.equal(menuItems(specOption("kinetic_glow"), "soft").length, 3);
 });

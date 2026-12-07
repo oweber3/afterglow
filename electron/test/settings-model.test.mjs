@@ -141,7 +141,7 @@ test("view backgrounds: the sharp album art (cover) for every view but Album; la
   }
   assert.deepEqual(sanitizePatch({ bubbles_background: "cover" }).settings, { bubbles_background: "cover" });
   const labels = Object.fromEntries(OPTION_ROWS.kinetic_background.options);
-  assert.deepEqual(labels, { black: "Black", cover: "Album art", art: "Blurred album art", color: "Album colours" });
+  assert.deepEqual(labels, { black: "Black", cover: "Album art", art: "Blurred album art", color: "Album colors" });
   assert.equal(Object.fromEntries(OPTION_ROWS.album_background.options).art, "Blurred album art");
   assert.ok(!OPTION_ROWS.album_background.options.some(([v]) => v === "cover"));
 });
@@ -456,7 +456,7 @@ test("rowSections: ungrouped rows first, then one section per group", async () =
   const rows = (view) => VIEW_GROUPS.find((g) => g.view === view).rows;
   // as the quick panel: the background and the pinned options first, then the groups behind its More options
   assert.deepEqual(rowSections(rows("album_art")).map((s) => [s.title, s.rows.length]), [["", 4], ["Layout", 3], ["Song details", 3], ["Lyric lines", 1], ["Motion artwork", 2]]);
-  assert.deepEqual(rowSections(rows("aura")).map((s) => [s.title, s.rows.length]), [["", 3], ["Colours", 1], ["Song card", 1]]);
+  assert.deepEqual(rowSections(rows("aura")).map((s) => [s.title, s.rows.length]), [["", 3], ["Colors", 1], ["Song card", 1]]);
   assert.deepEqual(rowSections(rows("lens")).map((s) => [s.title, s.rows.length]), [["", 4], ["Song card", 1]]);
   assert.deepEqual(rowSections(rows("glass")).map((s) => [s.title, s.rows.length]), [["", 4], ["Lyric card", 2], ["Song card", 1]]);
   assert.deepEqual(rowSections(rows("bubbles")).map((s) => [s.title, s.rows.length]),
@@ -529,7 +529,7 @@ test("viewGroupsFrom: a broken or hostile list shows less, never something wrong
 });
 
 test("followsLabel", () => {
-  assert.equal(followsLabel(["lyrics_text_scale", "lyrics_font", "accent_color"]), "Also follows Appearance: font and accent colour",
+  assert.equal(followsLabel(["lyrics_text_scale", "lyrics_font", "accent_color"]), "Also follows Appearance: font and accent color",
     "the lyric size is the view's own, not on Appearance");
   assert.equal(followsLabel(["lyrics_font"]), "Also follows Appearance: font");
   assert.equal(followsLabel([]), "Doesn't use the lyric options on Appearance");
@@ -552,7 +552,7 @@ test("groupSummary: the current background, Bubbles header and switches that are
   assert.equal(groupSummary(bubbles, DEFAULTS), "Black background · Song header");
   assert.equal(groupSummary(bubbles, { ...DEFAULTS, bubbles_header: "none" }), "Black background · No header");
   const album = VIEW_GROUPS.find((g) => g.view === "album_art");
-  assert.equal(groupSummary(album, DEFAULTS), "Album colours background", "the grouped switches are not the main choices");
+  assert.equal(groupSummary(album, DEFAULTS), "Album colors background", "the grouped switches are not the main choices");
   assert.equal(groupSummary(album, null), "");
 });
 

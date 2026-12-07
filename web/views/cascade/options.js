@@ -32,7 +32,7 @@ export const OPTIONS = [
   {
     key: "cascade_highlight", param: "highlight", label: "Word highlight", kind: "choice",
     help: "How the word being sung stands out",
-    values: choice([["glow", "Glow"], ["color", "Colour"], ["none", "None"]]),
+    values: choice([["glow", "Glow"], ["color", "Color"], ["none", "None"]]),
     default: "glow",
   },
   {
@@ -42,8 +42,8 @@ export const OPTIONS = [
     default: "normal",
   },
   {
-    key: "cascade_theme", param: "theme", label: "Colours", kind: "choice",
-    help: "Follow the album colours or use a fixed colour theme",
+    key: "cascade_theme", param: "theme", label: "Colors", kind: "choice",
+    help: "Follow the album colors or use a fixed color theme",
     values: choice([["album", "Album"], ["warm", "Warm"], ["cool", "Cool"], ["mono", "Mono"]]),
     default: "album",
   },

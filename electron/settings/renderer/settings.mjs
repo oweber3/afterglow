@@ -1005,7 +1005,7 @@ function buildColorRow(box, row, id) {
   fs.dataset.key = row.key;
   const ctl = el("div", "control");
   const chips = el("div", "chips");
-  for (const [value, label] of [...row.options, ["fixed", "Fixed colour"]]) {
+  for (const [value, label] of [...row.options, ["fixed", "Fixed color"]]) {
     const lab = el("label");
     const input = el("input");
     Object.assign(input, { type: "radio", name: row.key, value });
@@ -1016,13 +1016,13 @@ function buildColorRow(box, row, id) {
   pick.id = `${id}-pick`;
   const picker = el("input");
   Object.assign(picker, { type: "color", id: `${id}-color` });
-  picker.setAttribute("aria-label", `${row.label}: pick a colour`);
+  picker.setAttribute("aria-label", `${row.label}: pick a color`);
   picker.addEventListener("input", () => sendThrottled(row.key, { [row.key]: picker.value }));
   picker.addEventListener("change", () => sendThrottled(row.key, { [row.key]: picker.value }, true));
   const swatches = el("div", "swatches");
   swatches.id = `${id}-swatches`;
   swatches.setAttribute("role", "group");
-  swatches.setAttribute("aria-label", "Preset colours");
+  swatches.setAttribute("aria-label", "Preset colors");
   for (const sw of ACCENT_SWATCHES) {
     const b = el("button");
     b.type = "button";

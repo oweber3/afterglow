@@ -9,10 +9,10 @@ const toggle = (key, label, def, extra = {}) => ({ key, label, kind: "toggle", d
 export const OPTIONS = Object.freeze([
   choice("neon_card", "Song card", [["always", "Always"], ["start", "At start"], ["off", "Off"]], "always",
     { group: "Song card", help: "A small neon sign with the song and artist at the top: always, or for the first few seconds of each song" }),
-  choice("neon_card_place", "Card position", [["center", "Centre"], ["left", "Left"]], "center",
+  choice("neon_card_place", "Card position", [["center", "Center"], ["left", "Left"]], "center",
     { group: "Song card", help: "Where the song card hangs along the top" }),
-  choice("neon_colours", "Tube colours", [["album", "Album"], ["classic", "Classic"], ["mono", "One colour"]], "album",
-    { group: "Tubes", help: "Album: the cover's colours. Classic: pink, cyan and amber. One colour: the accent only" }),
+  choice("neon_colours", "Tube colors", [["album", "Album"], ["classic", "Classic"], ["mono", "One color"]], "album",
+    { group: "Tubes", help: "Album: the cover's colors. Classic: pink, cyan and amber. One color: the accent only" }),
   choice("neon_glow", "Glow", [["soft", "Soft"], ["normal", "Normal"], ["intense", "Intense"]], "normal",
     { group: "Tubes", help: "How far the light spreads. Soft uses the least graphics power" }),
   choice("neon_flicker", "Flicker", [["off", "Off"], ["subtle", "Subtle"], ["lively", "Lively"]], "subtle",

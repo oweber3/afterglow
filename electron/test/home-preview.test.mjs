@@ -56,7 +56,7 @@ test("Customise uses Settings' per-look size, font and pinned option controls", 
   assert.deepEqual(font.patch("thin"), { lyrics_font: "thin" });
   const colour = controls.find(({ id }) => id === "kinetic_colour");
   assert.equal(colour.kind, "chips");
-  assert.equal(colour.label, "Word colour");
+  assert.equal(colour.label, "Word color");
   assert.equal(colour.value, "palette");
   assert.deepEqual(colour.patch("white"), { kinetic_colour: "white" });
   // its other options are pinned and editable too, but not the ones the view keeps in Settings

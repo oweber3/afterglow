@@ -76,7 +76,7 @@ test('the Lights page is on the tab bar and in the page list, and no pairing key
   const html = read('settings', 'renderer', 'index.html');
   assert.match(html, /role="tab" id="tab-lights" data-page="lights" aria-controls="page-lights"/);
   assert.match(html, /<section class="page plain" data-page="lights" aria-labelledby="tab-lights" id="page-lights" role="tabpanel" hidden>/);
-  for (const text of ['Search for Hue Bridge', "Enter the bridge's address", 'Press the round button on top of your Hue Bridge', 'Cancel', 'Forget', 'Sync lights', 'Colours from', 'Brightness', 'Fade speed', 'Dim when paused', 'Lights to use']) {
+  for (const text of ['Search for Hue Bridge', "Enter the bridge's address", 'Press the round button on top of your Hue Bridge', 'Cancel', 'Forget', 'Sync lights', 'Colors from', 'Brightness', 'Fade speed', 'Dim when paused', 'Lights to use']) {
     assert.ok(html.includes(text), text);
   }
   assert.match(html, /Everything stays on your home network\./);

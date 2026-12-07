@@ -9,7 +9,7 @@ const toggle = (key, label, def, extra = {}) => ({ key, label, kind: "toggle", d
 export const OPTIONS = Object.freeze([
   choice("ribbon_card", "Song card", [["always", "Always"], ["start", "At start"], ["off", "Off"]], "always",
     { group: "Song card", help: "The song and artist at the top on a small ribbon of their own: always, or for the first few seconds of each song" }),
-  choice("ribbon_card_place", "Card position", [["left", "Left"], ["center", "Centre"]], "left",
+  choice("ribbon_card_place", "Card position", [["left", "Left"], ["center", "Center"]], "left",
     { group: "Song card", help: "Where the song card sits along the top" }),
   toggle("ribbon_card_progress", "Song progress", true,
     { group: "Song card", help: "The card's ribbon lights up as the song plays" }),
@@ -22,7 +22,7 @@ export const OPTIONS = Object.freeze([
   toggle("ribbon_lift", "Lift the sung word", true,
     { group: "Words", help: "The word being sung rises a little off the curve" }),
   choice("ribbon_sung", "Sung words", [["white", "White"], ["accent", "Accent"], ["dim", "Dimmed"]], "white",
-    { group: "Words", help: "The colour of words already sung" }),
+    { group: "Words", help: "The color of words already sung" }),
 ]);
 
 // ---- what the options mean (used by ribbon.js) --------------------------------

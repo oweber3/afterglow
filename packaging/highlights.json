@@ -12,12 +12,12 @@
     "Ten views, including the new Glass and Aura, each with its own look options and song card",
     "Real album art as a background, moving when Apple Music has live artwork",
     "A player bar with shuffle, repeat, volume and a view switcher, and floating lyrics that stay on top",
-    "Philips Hue lights and Govee lamps follow the song's album colours",
+    "Philips Hue lights and Govee lamps follow the song's album colors",
     "Smoother and lighter: Aura, Lens, Cascade and Bubbles use far less CPU"
   ],
   "0.5.0": [
     "New Glass view, and Lens is back to its fish-eye wheel: only the word being sung lights up",
-    "New Aura view: soft album colours drift behind big, calm lyrics",
+    "New Aura view: soft album colors drift behind big, calm lyrics",
     "Use the real album art as any view's background, and drag it to frame it",
     "Floating lyrics: a small window that stays on top while you work (Ctrl+Alt+L)",
     "Every view has its own song card and lots of new look options in Settings",
@@ -36,7 +36,7 @@
   ],
   "0.3.0": [
     "Lens, a new view where each word rolls in on a 3D wheel, as if seen through a fish-eye lens",
-    "Choose the lyric font and alignment for every view, and show the album art or soft album colours behind the lyrics",
+    "Choose the lyric font and alignment for every view, and show the album art or soft album colors behind the lyrics",
     "A player bar on every lyric screen when you move the mouse",
     "A new look for the Afterglow window, and a quick panel from the tray icon",
     "Lyrics stay in time after a late song start or a scrub in Apple Music"
