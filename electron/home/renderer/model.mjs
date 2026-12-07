@@ -133,6 +133,7 @@ export const HOME_LOOKS = [
   ["kinetic", "Kinetic", "Big, bold words that land on the beat.", "#ff7a4d", "#ff4d3d", "#ffb23a"],
   ["lens", "Lens", "One word at a time, held in the light.", "#ffd166", "#e8a03a", "#e86a3a"],
   ["liquid", "Liquid", "Words drift out of the dark and settle.", "#7ce6c8", "#37a99b", "#4fb0e0"],
+  ["map", "Map", "The song walks you across a city at night.", "#9cc4ff", "#5a86d6", "#7a6cf0"],
   ["neon", "Neon", "A thin, hot current runs through every word.", "#ff5f9e", "#c23a86", "#9b57ff"],
   ["ribbon", "Ribbon", "The line unspools like one long thread of light.", "#ffa06b", "#ff7a52", "#ff4f7a"],
 ].map(([view, name, description, colour, ember, violet]) => ({

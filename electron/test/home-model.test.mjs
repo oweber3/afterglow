@@ -132,8 +132,8 @@ test("screen switches remember the last look and fall back to the selected look"
   assert.equal(screenLook({ view: "missing" }, "off", "floating"), "kinetic");
 });
 
-test("gallery includes the eleven full-screen looks and navigation wraps", () => {
-  assert.equal(HOME_LOOKS.length, 11);
+test("gallery includes the twelve full-screen looks and navigation wraps", () => {
+  assert.equal(HOME_LOOKS.length, 12);
   for (const look of HOME_LOOKS) {
     assert.ok(PREVIEW_VIEWS.includes(look.view), look.view);
     assert.ok(VIEWS.includes(look.view), look.view);
