@@ -102,6 +102,7 @@ export const VIEW_OPTION_SPECS = Object.freeze({
   "liquid_background": {"kind":"choice","label":"Background","help":"What sits behind the lyrics","values":[["black","Black"],["art","Blurred album art"],["color","Album colours"],["cover","Album cover"]],"default":"black"},
   "liquid_highlight": {"kind":"color","label":"Goo","help":"The colour a word oozes out of the last one in","values":[["accent","Accent"],["white","White"]],"default":"accent"},
   "liquid_melt": {"kind":"toggle","label":"Melt","help":"The line sags, drips and drains away at its end","default":true},
+  "notifications_background": {"kind":"choice","label":"Background","help":"What sits behind the lyrics","values":[["black","Black"],["art","Blurred album art"],["color","Album colours"],["cover","Album cover"]],"default":"black"},
 });
 
 // `node electron/settings/renderer/viewoptions.mjs --write`: copy the list again (Node only;

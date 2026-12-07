@@ -15,6 +15,7 @@ export const VIEW_CHOICES = [
   { value: "lens", label: "Lens" },
   { value: "aura", label: "Aura" },
   { value: "glass", label: "Glass" },
+  { value: "notifications", label: "Notifications" },
   { value: "liquid", label: "Liquid" },
 ];
 // Every view the backend accepts (the picker offers all but "off").
@@ -44,6 +45,8 @@ export const VIEW_INFO = [
     description: "Soft colour fields from the album art drift and breathe behind calm lyrics; the sung word glows." },
   { value: "glass", folder: "glass", label: "Glass", family: "lines",
     description: "The lyrics sit on a glass card that drifts and tilts in 3D, with the song on top; each word lights as it's sung." },
+  { value: "notifications", folder: "notifications", label: "Notifications", family: "lines",
+    description: "Lyrics arrive as a stack of notifications, with words appearing as they are sung." },
   { value: "liquid", folder: "liquid", label: "Liquid", family: "words",
     description: "Words flow into one another and the line melts away after it is sung." },
   { value: "bubbles", folder: "bubbles", label: "Bubbles", family: "song",
@@ -254,7 +257,7 @@ export const CONTROLBAR_SIZES = ["normal", "compact"];
 // is hot, full while it is plugged in and cool.
 export const RENDER_QUALITIES = ["auto", "full", "balanced"];
 // The lyric views that ignore lyrics_align (their layout is their design).
-export const ALIGN_FIXED_VIEWS = ["kinetic", "bubbles", "constellation", "lens", "glass", "liquid", "album_art"];
+export const ALIGN_FIXED_VIEWS = ["kinetic", "bubbles", "constellation", "lens", "glass", "notifications", "liquid", "album_art"];
 
 // The Alignment row: off (with a note) when every screen showing lyrics shows a view that keeps
 // its own layout, so the choice would change nothing anyone sees. eff: the flat state.

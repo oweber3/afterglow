@@ -1,0 +1,55 @@
+/* Notifications: lyric lines as lock-screen items, painted into one canvas by notifications.js.
+   The style brings its own type and colours, as the Stanza source does; only the shared white and
+   the fonts token come from web/shared/tokens.css. */
+:root {
+  color-scheme: dark;
+  font-family: var(--ag-font-system);
+  color: var(--ag-white);
+  background: var(--ag-black);
+}
+
+* { box-sizing: border-box; }
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--ag-black);
+}
+
+#notifications {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+/* The lyric band: the middle 56% of the screen, whose centre sits 56% of the way down. The feed
+   draws inside it, exactly as the source's band does, so the same card sizes read the same. */
+#feed {
+  position: absolute;
+  top: 28%;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 56%;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity, filter;
+  /* Old items are not removed on a timer; they are pushed up and dissolve at the top edge, easing
+     in from nothing so the fade has no visible start line. */
+  mask-image: linear-gradient(to bottom, transparent 0, var(--ag-black-55) 5%, var(--ag-black) 12%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--ag-black-55) 5%, var(--ag-black) 12%);
+}
+
+/* A view's own background layer (shared/backdrop.js) owns the page; keep the band transparent. */
+html.ag-bd #notifications {
+  background: transparent;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

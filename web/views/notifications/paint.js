@@ -1,0 +1,832 @@
+// Notifications, the painting: a browser port of Stanza's Sources/NotificationsStyle.swift.
+//
+// Stanza is a macOS lyric overlay by Harvey Rayhanson (Rayhanson-Git), MIT licensed, revision
+// a98885b; the full, unmodified MIT notice is in web/shared/third-party/stanza-LICENSE.txt.
+// Everything here is drawn from the playback position alone, into one canvas, exactly as the
+// source paints into one SwiftUI Canvas: there is no view state to lose between frames.
+//
+// The glass is faked the same way: a dark fill, a faint grey sheen and two hairline rims. The
+// widget blooms with the album's colours. Words rise, pop, sharpen and lean as they are sung.
+// SF Symbols are replaced by the shared platform-neutral symbol set (glyphs.js).
+
+import { ATTACK, KIND, METRICS, SALTS, SPRINGS, TABLES, seededUnit, smooth, springValue } from "./plan.js";
+import { drawSymbol } from "./glyphs.js";
+
+// MARK: Constants (NotificationsStyle.swift: NotifyLook, NotifyReveal, NotifyBanner, ...)
+
+const LOOK = Object.freeze({
+  topFade: 0.12,                 // the top of the canvas fades out (notifications.css)
+  grey: "#f8f8f8",               // Color(.sRGB, 0.9725, 0.9725, 0.9725)
+  secondary: 0.58, timeOpacity: 0.5,
+  drawFloor: 0.002, blurFloor: 0.05,
+  // Faked glass: a shade that deepens downwards, one top-lit sheen (the same gradient the app's own
+  // glass uses, shared/tokens.css --ag-glass-sheen) and two hairline rims.
+  bannerShade: 0.54, panelShade: 0.62, widgetShade: 0.6,
+  glassLift: 0.05, sheenTop: 0.09, sheenFall: 0.38,
+  rimInset: 0.5, rimWidth: 1,
+  rimDown: Object.freeze([0.28, 0.05, 0.12]),
+  rimAcross: Object.freeze([[0, 0.22], [0.18, 0], [0.84, 0], [1, 0.14]]),
+  squashVertical: 0.7,
+  echoReach: 16, echoOpacity: 0.42, echoFadePower: 1.5, echoWidth: 0.6, echoWidthGain: 1.6,
+  // Words rest a little below full white, and the one being sung lifts to it (wordTone).
+  wordRest: 0.86,
+});
+
+const REVEAL = Object.freeze({
+  riseShare: 0.7, lift: 1.2, liftAttack: 0.08, liftRelease: 4.0,
+  pop: 0.07, longGain: 1.7, wobbleDecay: 0.12, wobbleOmega: 17.0, wobbleDip: 0.5, minScale: 0.05,
+  leanDegrees: 8.0, leanFullWidth: 44, longLean: 1.3,
+  fadeWindow: 0.1, fadeIn: 0.06, blur: 2.5,
+});
+
+const BANNER = Object.freeze({
+  tileSide: 38.33, tileX: 14, tileRadius: 8.6,
+  tileLighten: 0.2, tileDarken: 0.26,
+  tileRimInset: 0.3, tileRimRadius: 8.3, tileRimWidth: 0.6,
+  tileRimTop: 0.36, tileRimBottom: 0.03,
+  glyphSize: 19,
+  // The age label is set a size under the title and held well back, so it reads as a stamp.
+  timeX: 356, timeSize: 14,
+  recent: 50.0, minuteRounding: 10.0, secondsPerMinute: 60.0,
+});
+
+const PANEL = Object.freeze({
+  spin: 0.9,                     // radians per second of song
+  outerGlow: Object.freeze({ opacity: 0.62, blur: 12, width: 5 }),
+  innerGlow: Object.freeze({ opacity: 0.34, blur: 13, width: 11 }),
+  pillGlow: Object.freeze({ opacity: 0.5, blur: 8, width: 4.5 }),
+  rimInset: 0.8, rimWidth: 1.6, rimGain: 1.1,
+  glowFadeDelay: 0.5, glowFadeLength: 1.9, glowFloor: 0.5,
+  glowWindow: 2.0, glowLongGain: 1.5, glowDecay: 0.32,
+  pillShade: 0.6, pillSheen: 0.12, pillFade: 0.08,
+  barCount: 7, barWidth: 3.5, barPitch: 6.5, barMin: 5, barGain: 11,
+  barFalloff: 6.0, barPhase: 0.9, barSpeed: 5.2,
+});
+
+const WIDGET = Object.freeze({
+  blobSpots: Object.freeze([
+    Object.freeze([0.88, 0.16, 0.5]),
+    Object.freeze([0.1, 1, 0.48]),
+    Object.freeze([0.6, 0.82, 0.36]),
+    Object.freeze([0.02, 0.1, 0.32]),
+    Object.freeze([1, 0.95, 0.3]),
+  ]),
+  fallbackSteps: Object.freeze([0, 3, 6, 9]), fallbackLighten: 0.2,
+  blobDelay: 0.05, blobSpread: 0.7, blobBloom: 0.7, blobMinDuration: 0.4,
+  blobSmall: 0.6, blobCore: 0.6, blobMid: 0.32, blobMidStop: 0.45,
+  glossTop: 0.13, glossBottom: 0.03,
+  glyphCentre: Object.freeze({ x: 26, y: 26 }), glyphSize: 14, glyphOpacity: 0.9,
+  headerSize: 13,
+  // Both header labels sit on the glyph's centre line, so the row reads as one.
+  titleOrigin: Object.freeze({ x: 40, y: 19.5 }), titleOpacity: 0.86, titleFallback: "Now Playing",
+  titleClip: Object.freeze({ x: 40, y: 17.5, width: 281.67, height: 20 }),
+  timeCorner: Object.freeze({ x: 331.67, y: 19.5 }), timeOpacity: 0.5,
+  track: Object.freeze({ x: 18, y: 142.33, width: 313.67, height: 4 }),
+  trackOpacity: 0.16, fillOpacity: 0.95,
+  textBottom: 130.33,
+  progressTail: 0.3, progressMinWord: 0.12,
+});
+
+const GLANCE = Object.freeze({
+  shadowOpacity: 0.5, shadowRadius: 3, shadowY: 1,
+  noteCentre: Object.freeze({ x: 14, y: 10.5 }),
+  divider: Object.freeze({ x: 23, y: 4, width: 1, height: 13 }),
+  caption: "NOW PLAYING", captionOrigin: Object.freeze({ x: 27, y: 4 }), captionSize: 13,
+  rowsOrigin: Object.freeze({ x: 8, y: 18 }), rowPitch: 16, rowSize: 12,
+  rowsClip: Object.freeze({ x: 8, y: 18, width: 148, height: 50 }),
+  primary: 0.95, untitled: "Unknown song",
+  discSide: 58, discShade: "rgba(38, 38, 38, 0.72)",
+  countdownCentre: Object.freeze({ x: 207, y: 36 }), songCentre: Object.freeze({ x: 297, y: 36 }),
+  arcRadius: 23.5, arcWidth: 5, trackOpacity: 0.2, arcOpacity: 0.95,
+  countdownSize: 20, noteSize: 18, minSpan: 0.01,
+  top: -90, turn: 360, sweepStart: 135, sweep: 270,
+  percentSize: 14, percentRise: 1, smallNote: 10, smallNoteDrop: 22.5,
+});
+
+// MARK: Geometry
+
+const CORNER_STEPS = 16;
+// A superellipse quadrant, not a circular arc: Apple's continuous corners bulge closer to the
+// corner than a plain radius. The browser has no such corner, so the path approximates one.
+const CORNER_POWER = 0.45;
+
+export function addRoundedRect(target, rect, radius) {
+  const { x, y, width, height } = rect;
+  if (!(width > 0) || !(height > 0)) return;
+  const r = Math.max(0, Math.min(radius, Math.min(width, height) / 2));
+  if (r <= 0.01) {
+    target.rect(x, y, width, height);
+    return;
+  }
+  const cos = [];
+  const sin = [];
+  for (let step = 0; step <= CORNER_STEPS; step++) {
+    const t = (Math.PI / 2) * (step / CORNER_STEPS);
+    cos.push(Math.pow(Math.cos(t), CORNER_POWER));
+    sin.push(Math.pow(Math.sin(t), CORNER_POWER));
+  }
+  target.moveTo(x + r, y);
+  target.lineTo(x + width - r, y);
+  for (let step = 0; step <= CORNER_STEPS; step++) target.lineTo(x + width - r + r * sin[step], y + r - r * cos[step]);
+  target.lineTo(x + width, y + height - r);
+  for (let step = 0; step <= CORNER_STEPS; step++) target.lineTo(x + width - r + r * cos[step], y + height - r + r * sin[step]);
+  target.lineTo(x + r, y + height);
+  for (let step = 0; step <= CORNER_STEPS; step++) target.lineTo(x + r - r * sin[step], y + height - r + r * cos[step]);
+  target.lineTo(x, y + r);
+  for (let step = 0; step <= CORNER_STEPS; step++) target.lineTo(x + r - r * cos[step], y + r - r * sin[step]);
+  target.closePath();
+}
+
+function roundedPath(rect, radius) {
+  const path = new Path2D();
+  addRoundedRect(path, rect, radius);
+  return path;
+}
+
+function inset(rect, amount) {
+  return { x: rect.x + amount, y: rect.y + amount, width: rect.width - 2 * amount, height: rect.height - 2 * amount };
+}
+
+// MARK: Colour helpers
+
+const HEX = /^#?([0-9a-f]{6})$/i;
+
+function channels(hex) {
+  const match = HEX.exec(String(hex || ""));
+  if (!match) return [255, 255, 255];
+  const value = parseInt(match[1], 16);
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+}
+
+function rgba(rgb, alpha) {
+  const a = Math.min(Math.max(alpha, 0), 1);
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a})`;
+}
+
+function mixHex(from, to, amount) {
+  const a = channels(from);
+  const b = channels(to);
+  const mixed = a.map((value, index) => Math.round(value + (b[index] - value) * amount));
+  return "#" + mixed.map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+// The tone of a lyric word: resting words sit a little below full white, and the word being sung
+// lifts to it. A tone, not a movement, so it is kept under Reduce Motion.
+export function wordTone(holding = 0) {
+  const lift = Math.min(Math.max(holding, 0), 1);
+  return LOOK.wordRest + (1 - LOOK.wordRest) * lift;
+}
+
+// MARK: Painter
+
+class NotifyPainter {
+  constructor(ctx, feed, {
+    position, motion, title, artist, palette, font, fontFor, white, pxScale,
+  }) {
+    this.ctx = ctx;
+    this.feed = feed;
+    this.position = position;
+    this.motion = motion;
+    this.title = title || "";
+    this.artist = artist || "";
+    this.palette = Array.isArray(palette) ? palette.filter((value) => HEX.test(String(value))) : [];
+    this.font = font;
+    this.fontFor = fontFor;
+    this.whiteHex = white || "#ffffff";
+    this.pxScale = pxScale || 1;
+  }
+
+  draw() {
+    const { ctx } = this;
+    ctx.save();
+    ctx.translate(this.feed.origin.x, this.feed.origin.y);
+    ctx.scale(this.feed.scale, this.feed.scale);
+    for (const slot of this.feed.slots) this.drawSlot(slot);
+    if (this.feed.pill) this.drawPill(this.feed.pill);
+    ctx.restore();
+  }
+
+  white(amount) {
+    return rgba([255, 255, 255], amount);
+  }
+
+  grey(amount) {
+    return rgba(channels(LOOK.grey), amount);
+  }
+
+  black(amount) {
+    return rgba([0, 0, 0], amount);
+  }
+
+  colour(hex, amount) {
+    return rgba(channels(hex), amount);
+  }
+
+  // MARK: A slot
+
+  // A slot leans and squashes about the middle of its bottom edge when it lands and with every word.
+  drawSlot(slot) {
+    const { ctx } = this;
+    const midX = slot.rect.x + slot.rect.width / 2;
+    const maxY = slot.rect.y + slot.rect.height;
+    ctx.save();
+    ctx.translate(midX, maxY);
+    ctx.rotate((slot.tiltDegrees * Math.PI) / 180);
+    ctx.scale(1 + slot.squash, 1 - LOOK.squashVertical * slot.squash);
+    ctx.translate(-midX, -maxY);
+    for (const echo of slot.echoes) {
+      const fade = 1 - echo.phase;
+      const reach = LOOK.echoReach * (1 - fade * fade * fade);
+      const ring = {
+        x: slot.ringRect.x - reach,
+        y: slot.ringRect.y - reach,
+        width: slot.ringRect.width + 2 * reach,
+        height: slot.ringRect.height + 2 * reach,
+      };
+      ctx.save();
+      ctx.globalAlpha *= Math.min(1, echo.strength * LOOK.echoOpacity * Math.pow(fade, LOOK.echoFadePower));
+      ctx.strokeStyle = this.white(1);
+      ctx.lineWidth = LOOK.echoWidth + LOOK.echoWidthGain * fade;
+      ctx.stroke(roundedPath(ring, slot.ringRadius + reach));
+      ctx.restore();
+    }
+    for (const card of slot.cards) this.drawCard(card);
+    ctx.restore();
+  }
+
+  drawCard(card) {
+    if (!(card.alpha > LOOK.drawFloor)) return;
+    const { ctx } = this;
+    ctx.save();
+    if (card.cutouts && card.cutouts.length) {
+      // Only drawn outside the cards in front (Path.clip(options: .inverse) in the source).
+      const clip = new Path2D();
+      clip.rect(-4096, -4096, 8192, 8192);
+      for (const cutout of card.cutouts) addRoundedRect(clip, cutout.rect, cutout.radius);
+      ctx.clip(clip, "evenodd");
+    }
+    ctx.globalAlpha *= Math.min(Math.max(card.alpha, 0), 1);
+    const filters = [];
+    if (card.blur > LOOK.blurFloor) filters.push(`blur(${card.blur * this.pxScale}px)`);
+    if (card.item.kind === KIND.glance) {
+      filters.push(
+        `drop-shadow(0 ${GLANCE.shadowY * this.pxScale}px ${GLANCE.shadowRadius * this.pxScale}px rgba(0, 0, 0, ${GLANCE.shadowOpacity}))`,
+      );
+    }
+    if (filters.length) ctx.filter = filters.join(" ");
+    this.paint(card);
+    ctx.restore();
+  }
+
+  paint(card) {
+    switch (card.item.kind) {
+      case KIND.banner: this.drawBanner(card); break;
+      case KIND.assistant: this.drawPanel(card); break;
+      case KIND.widget: this.drawWidget(card); break;
+      default: this.drawGlance(card); break;
+    }
+  }
+
+  // MARK: Shared pieces
+
+  drawGlass(rect, radius, shade) {
+    const { ctx } = this;
+    const shape = roundedPath(rect, radius);
+    // The card's own depth: one shade, deepening gently downwards, so the top edge catches the
+    // light and the bottom settles back into the backdrop.
+    const body = ctx.createLinearGradient(rect.x + rect.width / 2, rect.y, rect.x + rect.width / 2, rect.y + rect.height);
+    body.addColorStop(0, this.black(shade - LOOK.glassLift));
+    body.addColorStop(1, this.black(shade + LOOK.glassLift));
+    ctx.fillStyle = body;
+    ctx.fill(shape);
+    // One sheen, lit at the top edge and clear by 38%: the same gradient as the app's own glass.
+    const sheen = ctx.createLinearGradient(rect.x + rect.width / 2, rect.y, rect.x + rect.width / 2, rect.y + rect.height);
+    sheen.addColorStop(0, this.grey(LOOK.sheenTop));
+    sheen.addColorStop(LOOK.sheenFall, this.grey(0));
+    ctx.fillStyle = sheen;
+    ctx.fill(shape);
+    this.drawRim(rect, radius);
+  }
+
+  drawRim(rect, radius) {
+    const { ctx } = this;
+    const edge = inset(rect, LOOK.rimInset);
+    const path = roundedPath(edge, radius - LOOK.rimInset);
+    const down = ctx.createLinearGradient(rect.x + rect.width / 2, rect.y, rect.x + rect.width / 2, rect.y + rect.height);
+    down.addColorStop(0, this.white(LOOK.rimDown[0]));
+    down.addColorStop(0.5, this.white(LOOK.rimDown[1]));
+    down.addColorStop(1, this.white(LOOK.rimDown[2]));
+    ctx.strokeStyle = down;
+    ctx.lineWidth = LOOK.rimWidth;
+    ctx.stroke(path);
+    const across = ctx.createLinearGradient(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    for (const [stop, amount] of LOOK.rimAcross) across.addColorStop(stop, this.white(amount));
+    ctx.strokeStyle = across;
+    ctx.stroke(path);
+  }
+
+  label(text, size, weight, opacity, x, y, align = "left", baseline = "middle") {
+    const { ctx } = this;
+    ctx.save();
+    ctx.font = this.font(size, weight);
+    ctx.fillStyle = this.white(opacity);
+    ctx.textAlign = align;
+    ctx.textBaseline = baseline;
+    ctx.fillText(String(text), x, y);
+    ctx.restore();
+  }
+
+  labelWidth(text, size, weight) {
+    const { ctx } = this;
+    ctx.save();
+    ctx.font = this.font(size, weight);
+    const width = ctx.measureText(String(text)).width;
+    ctx.restore();
+    return width;
+  }
+
+  clock(seconds) {
+    const whole = Math.max(0, Math.trunc(seconds));
+    return `${Math.trunc(whole / BANNER.secondsPerMinute)}:${String(whole % BANNER.secondsPerMinute).padStart(2, "0")}`;
+  }
+
+  drawSymbol(name, size, opacity, age, centre) {
+    return drawSymbol(this.ctx, name, size, opacity, age, centre, this.motion, this.whiteHex);
+  }
+
+  // The item's glyph: its app symbol until a sung word brings a picture of its own.
+  glyphOf(item) {
+    let picture = null;
+    for (const word of item.words) {
+      if (word.start > this.position) continue;
+      const name = this.pictureFor(word.text);
+      if (name) picture = { name, at: word.start };
+    }
+    return picture || { name: item.icon, at: -Infinity };
+  }
+
+  // Stanza resolves word pictures when it builds the plan; here the shared word -> icon table is
+  // asked at draw time, so a picture that arrives late appears without rebuilding the song.
+  pictureFor(text) {
+    if (this.pictures === undefined) this.pictures = new Map();
+    let name = this.pictures.get(text);
+    if (name === undefined) {
+      name = this.pictureLookup(text);
+      this.pictures.set(text, name);
+    }
+    return name;
+  }
+
+  drawGlyph(card, size, opacity, centre) {
+    const icon = this.glyphOf(card.item);
+    const age = Number.isFinite(icon.at) ? this.position - icon.at : card.age;
+    drawSymbol(this.ctx, icon.name, size, opacity, age, centre, this.motion, this.whiteHex);
+  }
+
+  // MARK: Words
+
+  // Sung words only: each rises into place, pops, leans and sharpens; words not yet sung are not
+  // drawn. Once nothing in a layout moves any more, whole rows are drawn as plain text.
+  drawWords(layout, origin) {
+    const { ctx } = this;
+    const middle = layout.type.lineHeight / 2;
+    if (!(this.position < layout.until)) {
+      ctx.save();
+      ctx.font = this.fontFor(layout.type);
+      ctx.fillStyle = this.white(wordTone(0));
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      for (const row of layout.rows) ctx.fillText(row.text, origin.x, origin.y + row.y + middle);
+      ctx.restore();
+      return;
+    }
+    const rise = REVEAL.riseShare * layout.type.lineHeight;
+    for (const word of layout.words) {
+      if (word.start <= this.position) this.drawWord(word, layout.type, origin, rise);
+    }
+  }
+
+  drawWord(word, type, origin, rise) {
+    const { ctx } = this;
+    const age = this.position - word.start;
+    const gain = word.isLong ? REVEAL.longGain : 1;
+    const wobble = this.motion * Math.exp(-age / REVEAL.wobbleDecay) * Math.cos(REVEAL.wobbleOmega * age);
+    // The word being sung sits a touch larger and higher, and is the brightest word in its line;
+    // there is no highlight colour. The tone is kept when the motion is not.
+    const holding = Math.min(age / REVEAL.liftAttack, 1)
+      * (1 - smooth((this.position - word.end) * REVEAL.liftRelease));
+    const active = holding * this.motion;
+    const drop = rise * (1 - springValue(SPRINGS.word, age)) - REVEAL.lift * active;
+    const scale = (1 + REVEAL.pop * gain * active) * Math.max(REVEAL.minScale, 1 - REVEAL.wobbleDip * gain * wobble);
+    const lean = word.sign * REVEAL.leanDegrees * wobble
+      * Math.min(REVEAL.leanFullWidth / Math.max(word.width, 1), 1)
+      * (word.isLong ? REVEAL.longLean : 1);
+    ctx.save();
+    if (age < REVEAL.fadeWindow) {
+      ctx.globalAlpha *= Math.min(age / REVEAL.fadeIn, 1);
+      ctx.filter = `blur(${REVEAL.blur * (1 - age / REVEAL.fadeWindow) * this.pxScale}px)`;
+    }
+    // Scaled from its left edge so the words after it never shift; leans about its own middle.
+    ctx.translate(origin.x + word.x, origin.y + word.y + type.lineHeight / 2 + drop);
+    ctx.scale(scale, scale);
+    ctx.translate(word.width / 2, 0);
+    ctx.rotate((lean * Math.PI) / 180);
+    ctx.font = this.fontFor(type);
+    ctx.fillStyle = this.white(wordTone(holding));
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(word.text, 0, 0);
+    ctx.restore();
+  }
+
+  // MARK: Banner
+
+  drawBanner(card) {
+    const item = card.item;
+    this.drawGlass(card.rect, card.radius, LOOK.bannerShade);
+    if (!(card.content > LOOK.drawFloor)) return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.clip(roundedPath(card.rect, card.radius));
+    ctx.globalAlpha *= card.content;
+    ctx.translate(card.rect.x, card.rect.y);
+    const fit = card.rect.width / METRICS.bannerWidth;
+    ctx.scale(fit, fit);
+    this.drawIconTile(card);
+    const headY = item.body.words.length === 0
+      ? (item.size.height - item.head.type.lineHeight) / 2
+      : METRICS.bannerHeadY;
+    this.drawWords(item.head, { x: METRICS.bannerTextX, y: headY });
+    this.drawWords(item.body, { x: METRICS.bannerTextX, y: METRICS.bannerBodyY });
+    if (item.head.size.width <= METRICS.bannerHeadFit) {
+      const since = this.position - item.end;
+      const minutes = Math.max(1, Math.trunc((since + BANNER.minuteRounding) / BANNER.secondsPerMinute));
+      const label = since < BANNER.recent ? "now" : `${minutes}m ago`;
+      this.label(label, BANNER.timeSize, 400, LOOK.timeOpacity, BANNER.timeX, headY + item.head.type.lineHeight / 2, "right", "middle");
+    }
+    ctx.restore();
+  }
+
+  drawIconTile(card) {
+    const { ctx } = this;
+    const item = card.item;
+    const side = BANNER.tileSide;
+    const tile = {
+      x: BANNER.tileX,
+      y: (item.size.height - side) / 2,
+      width: side,
+      height: side,
+    };
+    const top = tile.y;
+    const bottom = tile.y + side;
+    const gradient = ctx.createLinearGradient(tile.x + side / 2, top, tile.x + side / 2, bottom);
+    gradient.addColorStop(0, mixHex(item.tint, "#ffffff", BANNER.tileLighten));
+    gradient.addColorStop(1, mixHex(item.tint, "#000000", BANNER.tileDarken));
+    ctx.fillStyle = gradient;
+    ctx.fill(roundedPath(tile, BANNER.tileRadius));
+    const rim = roundedPath(inset(tile, BANNER.tileRimInset), BANNER.tileRimRadius);
+    const rimGradient = ctx.createLinearGradient(tile.x + side / 2, top, tile.x + side / 2, bottom);
+    rimGradient.addColorStop(0, this.white(BANNER.tileRimTop));
+    rimGradient.addColorStop(1, this.white(BANNER.tileRimBottom));
+    ctx.strokeStyle = rimGradient;
+    ctx.lineWidth = BANNER.tileRimWidth;
+    ctx.stroke(rim);
+    this.drawGlyph(card, BANNER.glyphSize, 1, { x: tile.x + side / 2, y: tile.y + side / 2 });
+  }
+
+  // MARK: Assistant panel and pill
+
+  rainbow(rect, seed) {
+    const { ctx } = this;
+    const angle = PANEL.spin * this.position + 2 * Math.PI * seededUnit(seed, SALTS.rainbowPhase);
+    if (typeof ctx.createConicGradient !== "function") {
+      const fallback = ctx.createLinearGradient(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+      TABLES.rainbow.forEach((colour, index) => fallback.addColorStop(index / TABLES.rainbow.length, colour));
+      fallback.addColorStop(1, TABLES.rainbow[0]);
+      return fallback;
+    }
+    const gradient = ctx.createConicGradient(angle, rect.x + rect.width / 2, rect.y + rect.height / 2);
+    TABLES.rainbow.forEach((colour, index) => gradient.addColorStop(index / TABLES.rainbow.length, colour));
+    gradient.addColorStop(1, TABLES.rainbow[0]);
+    return gradient;
+  }
+
+  // How brightly the rainbow shines: it pulses with every word and fades out after the line.
+  glowLevel(item) {
+    let pulse = 0;
+    for (const word of item.words) {
+      const age = this.position - word.start;
+      if (!(age >= 0 && age <= PANEL.glowWindow)) continue;
+      pulse += (word.isLong ? PANEL.glowLongGain : 1) * Math.exp(-age / PANEL.glowDecay) * (1 - Math.exp(-age / ATTACK));
+    }
+    const fade = 1 - smooth((this.position - item.end - PANEL.glowFadeDelay) / PANEL.glowFadeLength);
+    return fade * (PANEL.glowFloor + (1 - PANEL.glowFloor) * Math.min(1, pulse));
+  }
+
+  drawPanel(card) {
+    const { ctx } = this;
+    const item = card.item;
+    const shape = roundedPath(card.rect, card.radius);
+    const colours = this.rainbow(card.rect, item.seed);
+    const glow = this.glowLevel(item);
+    const outer = PANEL.outerGlow;
+    const inner = PANEL.innerGlow;
+    const glows = glow > LOOK.drawFloor;
+    // The glow is gone a few seconds after the line, long before the panel leaves; its blurred
+    // strokes go with it.
+    if (glows) {
+      ctx.save();
+      ctx.globalAlpha *= Math.min(1, glow * outer.opacity);
+      ctx.filter = `blur(${outer.blur * this.pxScale}px)`;
+      ctx.strokeStyle = colours;
+      ctx.lineWidth = outer.width;
+      ctx.stroke(shape);
+      ctx.restore();
+    }
+    this.drawGlass(card.rect, card.radius, LOOK.panelShade);
+    if (glows) {
+      ctx.save();
+      ctx.clip(shape);
+      ctx.globalAlpha *= Math.min(1, glow * inner.opacity);
+      ctx.filter = `blur(${inner.blur * this.pxScale}px)`;
+      ctx.strokeStyle = colours;
+      ctx.lineWidth = inner.width;
+      ctx.stroke(shape);
+      ctx.restore();
+      const rim = roundedPath(inset(card.rect, PANEL.rimInset), card.radius - PANEL.rimInset);
+      ctx.save();
+      ctx.globalAlpha *= Math.min(1, PANEL.rimGain * glow);
+      ctx.strokeStyle = colours;
+      ctx.lineWidth = PANEL.rimWidth;
+      ctx.stroke(rim);
+      ctx.restore();
+    }
+    const padding = METRICS.panelPadding;
+    // Anchored where the panel will rest, so the text is uncovered rather than dragged along
+    // while the panel grows.
+    if (1 - card.handoff > 0) {
+      ctx.save();
+      ctx.clip(shape);
+      ctx.globalAlpha *= Math.min(Math.max(1 - card.handoff, 0), 1);
+      this.drawWords(item.body, { x: card.rest.x + padding, y: card.rest.y + padding });
+      ctx.restore();
+    }
+    if (card.handoff > 0) {
+      ctx.save();
+      ctx.globalAlpha *= Math.min(card.handoff, 1);
+      this.drawBars({ x: card.rect.x + card.rect.width / 2, y: card.rect.y + METRICS.pillHeight / 2 });
+      ctx.restore();
+    }
+  }
+
+  drawBars(centre) {
+    const { ctx } = this;
+    for (let index = 0; index < PANEL.barCount; index++) {
+      // NotifyPanel.barCount / 2 is integer division in the source: 7 / 2 = 3.
+      const offset = index - 3;
+      const swing = Math.abs(Math.sin(PANEL.barPhase * index + PANEL.barSpeed * this.position));
+      const height = PANEL.barMin + PANEL.barGain * (1 - Math.abs(offset) / PANEL.barFalloff) * swing;
+      const bar = {
+        x: centre.x + offset * PANEL.barPitch - PANEL.barWidth / 2,
+        y: centre.y - height / 2,
+        width: PANEL.barWidth,
+        height,
+      };
+      ctx.fillStyle = TABLES.rainbow[index % PANEL.barCount];
+      ctx.fill(roundedPath(bar, PANEL.barWidth / 2));
+    }
+  }
+
+  drawPill(pill) {
+    const { ctx } = this;
+    const size = { width: METRICS.pillWidth, height: METRICS.pillHeight };
+    const rect = {
+      x: (METRICS.columnWidth - size.width) / 2,
+      y: pill.top,
+      width: size.width,
+      height: size.height,
+    };
+    const scale = springValue(SPRINGS.pill, pill.age);
+    ctx.save();
+    ctx.globalAlpha *= Math.min(pill.age / PANEL.pillFade, 1);
+    ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    ctx.scale(scale, scale);
+    ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
+    const capsule = roundedPath(rect, size.height / 2);
+    const colours = this.rainbow(rect, pill.seed);
+    const glow = PANEL.pillGlow;
+    ctx.save();
+    ctx.globalAlpha *= glow.opacity;
+    ctx.filter = `blur(${glow.blur * this.pxScale}px)`;
+    ctx.strokeStyle = colours;
+    ctx.lineWidth = glow.width;
+    ctx.stroke(capsule);
+    ctx.restore();
+    ctx.fillStyle = this.black(PANEL.pillShade);
+    ctx.fill(capsule);
+    ctx.fillStyle = this.grey(PANEL.pillSheen);
+    ctx.fill(capsule);
+    const rim = roundedPath(inset(rect, PANEL.rimInset), size.height / 2);
+    ctx.strokeStyle = colours;
+    ctx.lineWidth = PANEL.rimWidth;
+    ctx.stroke(rim);
+    this.drawBars({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+    ctx.restore();
+  }
+
+  // MARK: Widget
+
+  drawWidget(card) {
+    const { ctx } = this;
+    const item = card.item;
+    const design = { width: METRICS.widgetWidth, height: METRICS.widgetHeight };
+    ctx.save();
+    ctx.fillStyle = this.black(LOOK.widgetShade);
+    ctx.fill(roundedPath(card.rect, card.radius));
+    ctx.clip(roundedPath(card.rect, card.radius));
+    ctx.translate(card.rect.x, card.rect.y);
+    const fit = card.rect.width / design.width;
+    ctx.scale(fit, fit);
+    this.drawBlobs(item);
+    const gloss = ctx.createLinearGradient(0, 0, 0, design.height);
+    gloss.addColorStop(0, this.grey(WIDGET.glossTop));
+    gloss.addColorStop(1, this.grey(WIDGET.glossBottom));
+    ctx.fillStyle = gloss;
+    ctx.fillRect(0, 0, design.width, design.height);
+    this.drawWidgetHeader(card);
+    const track = WIDGET.track;
+    ctx.fillStyle = this.white(WIDGET.trackOpacity);
+    ctx.fill(roundedPath(track, track.height / 2));
+    const filled = { ...track, width: track.width * this.lineProgress(item) };
+    ctx.fillStyle = this.white(WIDGET.fillOpacity);
+    ctx.fill(roundedPath(filled, filled.height / 2));
+    this.drawWords(item.body, { x: METRICS.widgetTextX, y: WIDGET.textBottom - item.body.size.height });
+    ctx.restore();
+    this.drawRim(card.rect, card.radius);
+  }
+
+  // Soft colour blobs that bloom one after another over the line: the album's colours, or a few
+  // tints from the style's own table.
+  drawBlobs(item) {
+    const { ctx } = this;
+    const palette = this.widgetPalette(item.seed);
+    const shift = Math.trunc(seededUnit(item.seed, SALTS.blobOrder) * palette.length);
+    const duration = Math.max(WIDGET.blobMinDuration, item.end - item.start);
+    palette.forEach((colour, index) => {
+      const spot = WIDGET.blobSpots[index % WIDGET.blobSpots.length];
+      const delay = WIDGET.blobDelay
+        + (WIDGET.blobSpread * duration * index) / (Math.max(palette.length, 2) - 1);
+      const bloom = smooth((this.position - item.start - delay) / WIDGET.blobBloom);
+      if (!(bloom > 0)) return;
+      const radius = spot[2] * METRICS.widgetHeight * (WIDGET.blobSmall + (1 - WIDGET.blobSmall) * bloom);
+      const centre = { x: spot[0] * METRICS.widgetWidth, y: spot[1] * METRICS.widgetHeight };
+      const gradient = ctx.createRadialGradient(centre.x, centre.y, 0, centre.x, centre.y, radius);
+      gradient.addColorStop(0, this.colour(colour, WIDGET.blobCore * bloom));
+      gradient.addColorStop(WIDGET.blobMidStop, this.colour(colour, WIDGET.blobMid * bloom));
+      gradient.addColorStop(1, this.colour(colour, 0));
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(centre.x, centre.y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  widgetPalette(seed) {
+    if (this.palette.length) return this.palette;
+    const tints = TABLES.tints;
+    const first = Math.trunc(seededUnit(seed, SALTS.paletteStart) * tints.length);
+    return WIDGET.fallbackSteps.map((step) => mixHex(tints[(first + step) % tints.length], "#ffffff", WIDGET.fallbackLighten));
+  }
+
+  drawWidgetHeader(card) {
+    const { ctx } = this;
+    this.drawGlyph(card, WIDGET.glyphSize, WIDGET.glyphOpacity, WIDGET.glyphCentre);
+    const time = this.clock(this.position);
+    const timeWidth = this.labelWidth(time, WIDGET.headerSize, 500);
+    this.label(time, WIDGET.headerSize, 500, WIDGET.timeOpacity, WIDGET.timeCorner.x, WIDGET.timeCorner.y, "right", "top");
+    // The title gives way to the time: it is cut off where the time begins.
+    const room = WIDGET.titleClip;
+    const clip = { x: room.x, y: room.y, width: Math.max(0, room.width - timeWidth), height: room.height };
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(clip.x, clip.y, clip.width, clip.height);
+    ctx.clip();
+    this.label(
+      this.title || WIDGET.titleFallback,
+      WIDGET.headerSize,
+      600,
+      WIDGET.titleOpacity,
+      WIDGET.titleOrigin.x,
+      WIDGET.titleOrigin.y,
+      "left",
+      "top",
+    );
+    ctx.restore();
+  }
+
+  // How far through this line the song is (not through the track): the mean progress of its words.
+  lineProgress(item) {
+    if (!(this.position < item.end + WIDGET.progressTail) || !item.words.length) return 1;
+    let total = 0;
+    for (const word of item.words) {
+      total += smooth((this.position - word.start) / Math.max(word.end - word.start, WIDGET.progressMinWord));
+    }
+    return total / item.words.length;
+  }
+
+  // MARK: Glance
+
+  drawGlance(card) {
+    const { ctx } = this;
+    const item = card.item;
+    ctx.save();
+    ctx.translate(card.rect.x, card.rect.y);
+    const fit = card.rect.width / METRICS.glanceWidth;
+    ctx.scale(fit, fit);
+    this.drawSymbol(TABLES.glanceSymbol, GLANCE.captionSize, LOOK.secondary, null, GLANCE.noteCentre);
+    ctx.fillStyle = this.white(LOOK.secondary);
+    ctx.fillRect(GLANCE.divider.x, GLANCE.divider.y, GLANCE.divider.width, GLANCE.divider.height);
+    this.label(GLANCE.caption, GLANCE.captionSize, 800, LOOK.secondary, GLANCE.captionOrigin.x, GLANCE.captionOrigin.y, "left", "top");
+    const rows = [
+      [this.title || GLANCE.untitled, GLANCE.primary],
+      [this.artist, LOOK.secondary],
+      [this.clock(this.position), LOOK.secondary],
+    ].filter(([text]) => text);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(GLANCE.rowsClip.x, GLANCE.rowsClip.y, GLANCE.rowsClip.width, GLANCE.rowsClip.height);
+    ctx.clip();
+    rows.forEach(([text, opacity], index) => {
+      this.label(
+        text,
+        GLANCE.rowSize,
+        500,
+        opacity,
+        GLANCE.rowsOrigin.x,
+        GLANCE.rowsOrigin.y + GLANCE.rowPitch * index,
+        "left",
+        "top",
+      );
+    });
+    ctx.restore();
+    this.drawCountdown(item);
+    this.drawSongGauge();
+    ctx.restore();
+  }
+
+  drawDisc(centre) {
+    const { ctx } = this;
+    ctx.beginPath();
+    ctx.arc(centre.x, centre.y, GLANCE.discSide / 2, 0, Math.PI * 2);
+    ctx.fillStyle = GLANCE.discShade;
+    ctx.fill();
+  }
+
+  drawArc(centre, from, sweep, opacity, radius = GLANCE.arcRadius, width = GLANCE.arcWidth) {
+    if (!(sweep > 0)) return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(centre.x, centre.y, radius, (from * Math.PI) / 180, ((from + sweep) * Math.PI) / 180, false);
+    ctx.strokeStyle = this.white(opacity);
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // A ring that fills as the silence runs out, with the seconds left until the next line.
+  drawCountdown(item) {
+    const centre = GLANCE.countdownCentre;
+    const elapsed = Math.min(Math.max((this.position - item.start) / Math.max(item.end - item.start, GLANCE.minSpan), 0), 1);
+    this.drawDisc(centre);
+    this.drawArc(centre, GLANCE.top, GLANCE.turn, GLANCE.trackOpacity);
+    this.drawArc(centre, GLANCE.top, GLANCE.turn * elapsed, GLANCE.arcOpacity);
+    if (!(this.position < item.end)) {
+      this.drawSymbol(TABLES.glanceSymbol, GLANCE.noteSize, 1, this.position - item.end, centre);
+      return;
+    }
+    const seconds = Math.ceil(item.end - this.position);
+    this.label(seconds, GLANCE.countdownSize, 600, 1, centre.x, centre.y, "center", "middle");
+  }
+
+  // How far through the song's lyrics the playback is.
+  drawSongGauge() {
+    const centre = GLANCE.songCentre;
+    const length = this.feed.plan.length;
+    const progress = length > 0 ? Math.min(Math.max(this.position / length, 0), 1) : 0;
+    this.drawDisc(centre);
+    this.drawArc(centre, GLANCE.sweepStart, GLANCE.sweep, GLANCE.trackOpacity);
+    this.drawArc(centre, GLANCE.sweepStart, GLANCE.sweep * progress, GLANCE.arcOpacity);
+    this.label(Math.trunc(progress * 100) + "%", GLANCE.percentSize, 600, 1, centre.x, centre.y - GLANCE.percentRise, "center", "middle");
+    this.drawSymbol(TABLES.glanceSymbol, GLANCE.smallNote, 1, null, { x: centre.x, y: centre.y + GLANCE.smallNoteDrop });
+  }
+}
+
+// MARK: Entry
+
+export function paintFeed(ctx, feed, options) {
+  const painter = new NotifyPainter(ctx, feed, options);
+  painter.pictureLookup = options.pictureFor || (() => null);
+  painter.draw();
+}

@@ -32,11 +32,11 @@ test('cycling the same display repeatedly walks every view', async () => {
   c.setDisplays(displays());
   c.setMonitors(monitorsMsg());
   const seen = [];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 13; i++) {
     await c.cycleView(3);
     seen.push(views(c)['AUS2489-401af5']);
   }
-  assert.deepEqual(seen, ['constellation', 'ribbon', 'neon', 'cascade', 'lens', 'aura', 'glass', 'liquid', 'album_art', 'off', 'kinetic', 'bubbles']);
+  assert.deepEqual(seen, ['constellation', 'ribbon', 'neon', 'cascade', 'lens', 'aura', 'glass', 'notifications', 'liquid', 'album_art', 'off', 'kinetic', 'bubbles']);
   assert.equal(c.getEnabledDisplays().length, 3);
 });
 
