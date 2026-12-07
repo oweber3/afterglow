@@ -36,7 +36,7 @@
 // Retina laptop GPU a steady 30 beats a 60 that drops frames. Each view calls followQuality(ag)
 // once; gates made by frameGate() then change rate when the setting changes.
 
-import { BALANCED_FPS, renderQuality } from "./quality.js";
+import { BALANCED_FPS, onPowerChange, renderQuality } from "./quality.js";
 import { startVisibleLoop } from "./visibility.js";
 
 export const DEFAULT_FPS = 60;
@@ -141,10 +141,14 @@ export function setRenderQuality(level) {
 }
 
 // Keep the frame cap in step with the Quality setting: now, and on every settings message.
+// A power change (charger, heat: quality.js) is not a settings message, but Auto may now resolve
+// differently: the settings are announced again, so this cap and every view's own settings handler
+// (effect layer scales) pick up the new level at once.
 export function followQuality(ag) {
   const apply = () => setRenderQuality(renderQuality(ag.settings));
   apply();
   ag.on("settings", apply);
+  onPowerChange(() => { if (typeof ag._emit === "function") ag._emit("settings", ag.settings); });
 }
 
 let explicitCap = null;

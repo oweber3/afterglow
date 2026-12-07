@@ -221,6 +221,26 @@ test("followQuality reads the setting now and on every settings message", () => 
   assert.equal(g.fps(), 60);
 });
 
+test("followQuality announces the settings again when the app reports a power change", () => {
+  let fire = null, report = { onBattery: false, hot: false };
+  const had = Object.prototype.hasOwnProperty.call(globalThis, "afterglow");
+  const saved = globalThis.afterglow;
+  globalThis.afterglow = { power: { get: () => report, onChange: (fn) => { fire = fn; return () => {}; } } };
+  try {
+    const emitted = [];
+    const ag = { settings: { render_quality: "auto" }, on: () => {}, _emit: (type, s) => emitted.push([type, s]) };
+    followQuality(ag);
+    assert.equal(typeof fire, "function", "subscribed to the power bridge");
+    report = { onBattery: true, hot: false };
+    fire(report);
+    assert.equal(emitted.length, 1);
+    assert.equal(emitted[0][0], "settings");
+    assert.equal(emitted[0][1], ag.settings);
+  } finally {
+    if (had) globalThis.afterglow = saved; else delete globalThis.afterglow;
+  }
+});
+
 test("every view follows the Quality setting", () => {
   const dir = new URL("../web/views/", import.meta.url);
   for (const v of dirQ(dir).filter((d) => !d.startsWith("."))) {
