@@ -510,6 +510,44 @@ export function sanitizePatch(patch) {
   return { settings: Object.keys(out).length ? out : null, rejected };
 }
 
+// The options a look may change: its own (the shared list's, named after its folder:
+// "kinetic_colour", "bubbles_background", ...), leaving out the retired ones, and the lyric
+// options every view follows (the size as its own entry of lyrics_text_scale_views).
+const RETIRED_OPTIONS = new Set(Object.entries(VIEW_OPTION_SPECS).filter(([, spec]) => spec.retired === true).map(([key]) => key));
+// Album's list also carries these two motion switches (they belong to no view's folder; Settings
+// shows them in Album's panel, so its options are what may set them).
+const MOTION_OPTIONS = ["motion_artwork", "motion_backgrounds"];
+const FOLLOWED_OPTIONS = [...Object.keys(LYRIC_OPTION_NAMES), TEXT_SCALE_VIEWS_KEY];
+export function viewOptionKeys(view) {
+  const info = viewInfo(view);
+  if (!info) return [];
+  const own = Object.keys(OPTION_ROWS).filter((key) => key.startsWith(`${info.folder}_`) && !RETIRED_OPTIONS.has(key));
+  return [...own, ...(info.folder === "album" ? MOTION_OPTIONS : []), ...FOLLOWED_OPTIONS];
+}
+
+// Check one look's option change (the home window's Customise popover sends it, so it is not
+// trusted): keys of another look's options, and anything unknown, are dropped, and the rest is
+// checked as any other setting (RULES). Returns the settings to save, or null if nothing is left.
+export function viewOptionPatch(view, patch) {
+  const info = viewInfo(view);
+  if (!info || !patch || typeof patch !== "object" || Array.isArray(patch)) return null;
+  const allowed = new Set(viewOptionKeys(view));
+  const checked = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (!allowed.has(key)) continue;
+    if (key !== TEXT_SCALE_VIEWS_KEY) {
+      checked[key] = value;
+      continue;
+    }
+    // Only this look's own size: {"kinetic": 1.2} (null puts it back to the shared one).
+    if (value && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, info.folder)) {
+      checked[key] = { [info.folder]: value[info.folder] };
+    }
+  }
+  const { settings } = sanitizePatch(checked);
+  return settings;
+}
+
 function sanitizeMonitors(value, rejected) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     rejected.push("monitors");

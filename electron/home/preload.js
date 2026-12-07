@@ -14,7 +14,9 @@ contextBridge.exposeInMainWorld('afterglowHome', {
   ready() {
     ipcRenderer.send('home:ready');
   },
-  // 'toggleFullScreen' | 'openSettings' | 'quit' | 'setView' ({number, view})
+  // 'toggleFullScreen' | 'openSettings' ({view}: open that look's options in Settings)
+  // | 'quit' | 'setView' ({number, view})
+  // | 'setViewOptions' ({view, patch}: one of that look's options changed in Customise)
   // | 'finishSetup' ({fullScreen}) | 'runSetup' | 'update' (the update note's button)
   // | 'control' ({command, ms?}) | 'songTiming' ({key, direction}) | 'toggleFloating'
   // | 'whatsNew' (show the whole history) | 'whatsNewSeen' ({id}: the What's new dialog closed)
