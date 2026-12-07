@@ -128,10 +128,10 @@ test('main.js forwards the checked view and the new setViewOptions action', () =
   assert.match(preload, /'setViewOptions' \(\{view, patch\}/);
 });
 
-test('the settings page shows the look it is sent, on its Screens page', () => {
+test('the settings page shows the look it is sent, on its Looks page', () => {
   const js = read('settings', 'renderer', 'settings.mjs');
   assert.match(js, /case "open_view": openOnView\(msg\.view\); return;/);
-  assert.match(js, /function openOnView\(view\) \{\s*if \(!viewInfo\(view\)\) return;\s*if \(page !== "screens"\) showPage\("screens"\);\s*pickView\(view, \{ scroll: true \}\);/);
+  assert.match(js, /function openOnView\(view\) \{\s*if \(!viewInfo\(view\)\) return;\s*if \(page !== "screens"\) showPage\("screens"\);\s*pickView\(view\);/);
   assert.match(js, /const top = \$\("view-panel"\)\.getBoundingClientRect\(\)\.top/);
   assert.match(js, /app\.scrollTo\(\{ top: Math\.max\(0, Math\.round\(top - bar - 8\)\)/);
   assert.match(js, /renderViewPanel\(eff, live\);\s*scrollViewPanel\(\);/, "the panel is brought into view again once its rows arrive");

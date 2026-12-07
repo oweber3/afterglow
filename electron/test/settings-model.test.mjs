@@ -625,7 +625,9 @@ test("settings page: Screens, Appearance, Glow, Lights, General; the lyric optio
   for (const m of tabs) assert.ok(m[1] === m[2] && m[2] === m[3]);
   const page = (name) => html.slice(html.indexOf(`data-page="${name}" aria-labelledby`), html.indexOf("</section>", html.indexOf(`data-page="${name}" aria-labelledby`)));
   for (const id of ["lyrics-font-select", "lyrics-align", "accent-mode", "accent-color", "offset", "offset-reset", "pv-appearance"]) assert.ok(page("appearance").includes(`id="${id}"`), id);
-  for (const id of ["all-monitors", "mons", "hero-screen", "hero-use", "rail", "view-panel", "vp-rows", "vp-use"]) assert.ok(page("screens").includes(`id="${id}"`), id);
+  for (const id of ["hero-screen", "hero-dots", "hero-note", "view-panel", "vp-rows"]) assert.ok(page("screens").includes(`id="${id}"`), id);
+  // which look goes on which screen is chosen on the home window, not here
+  for (const id of ["all-monitors", "mons", "hero-use", "rail", "vp-use"]) assert.ok(!html.includes(`id="${id}"`), id);
   for (const id of ["glow-on", "glow-style", "glow-preset", "glow-border", "glow-brightness", "glow-beat", "pv-glow"]) assert.ok(page("glow").includes(`id="${id}"`), id);
   for (const id of ["lights-search", "lights-bridges", "lights-manual-form", "lights-cancel", "lights-forget", "lights-targets", "lights-enabled", "lights-source", "lights-color", "lights-brightness", "lights-speed", "lights-dim"]) assert.ok(page("lights").includes(`id="${id}"`), id);
   for (const id of ["reduced-motion", "startup", "start-full-screen", "close-quits", "update-check", "auto-update"]) assert.ok(page("general").includes(`id="${id}"`), id);

@@ -6,7 +6,7 @@
   (the in-screen quick panel reads the same list). A new look option also goes in that file's "options" (its
   values, label and default; then run `node electron/settings/renderer/viewoptions.mjs --write`); its "group"
   puts it under a heading. Other new keys need their row in OPTION_ROWS in model.mjs.
-  The page builds the view's panel under "All views" from that; nothing here.
+  The page builds the look's panel on the Looks page from that; nothing here.
 
   Anything else: paste ONE row into its group below (a .group holds rows; one .setting is one row:
   label and one line of help on the left, the control on the right, stacked when the window is narrow):
@@ -65,37 +65,19 @@
           <p class="hero-desc" id="hero-desc"></p>
         </div>
         <div class="hero-actions">
-          <button type="button" class="btn primary" id="hero-use">Use on Display 1</button>
           <span class="hero-note" id="hero-note"></span>
         </div>
       </div>
     </div>
-    <div class="dots" id="hero-dots" role="group" aria-label="Pick a view"></div>
+    <div class="dots look-names" id="hero-dots" role="group" aria-label="Pick a look"></div>
 
     <div class="content">
-      <div class="sec">
-        <h2 id="h-monitors">Monitors</h2>
-        <label class="inl">All monitors <input type="checkbox" role="switch" class="switch" id="all-monitors"></label>
-      </div>
-      <div class="mons" id="mons" role="group" aria-labelledby="h-monitors"></div>
-      <p id="no-monitors" class="hint" hidden>Waiting for the backend to list your monitors…</p>
-      <p class="tip" id="mons-tip">Pick a monitor, then a view for it. The power button turns a monitor on or off.</p>
-
-      <div class="sec rail-head">
-        <h2 id="h-views">All views</h2>
-        <span class="sub">Pick one to play it above, with a made-up demo song</span>
-      </div>
-      <div class="rail" id="rail" role="group" aria-labelledby="h-views"></div>
 
       <div class="view-panel" id="view-panel" aria-labelledby="vp-title">
         <div class="vp-head">
           <div>
             <h3 id="vp-title"></h3>
             <small id="vp-follows"></small>
-          </div>
-          <div class="vp-actions">
-            <span class="on-screens" id="vp-on"></span>
-            <button type="button" class="btn" id="vp-use">Use on Display 1</button>
           </div>
         </div>
         <div class="vp-rows" id="vp-rows"></div>
@@ -109,7 +91,7 @@
     <div class="content">
       <div class="setcol">
         <h2 class="page-title" id="h-appearance">Appearance</h2>
-        <p class="page-sub">Lyric options for all screens. Each view's lyric size and own options are under Screens › All views.</p>
+        <p class="page-sub">Lyric options for all screens. Each look's lyric size and own options are on the Looks page.</p>
 
         <h3 class="group-title first" id="h-lyrics">Lyrics — all screens</h3>
         <div class="group" role="group" aria-labelledby="h-lyrics">
@@ -409,7 +391,7 @@
 </div>
 
 <nav class="tabs" role="tablist" aria-label="Settings pages">
-  <button type="button" role="tab" id="tab-screens" data-page="screens" aria-controls="page-screens" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M9 20h6"/></svg>Screens</button>
+  <button type="button" role="tab" id="tab-screens" data-page="screens" aria-controls="page-screens" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 20h10"/><path d="M8 10h8"/></svg>Looks</button>
   <button type="button" role="tab" id="tab-appearance" data-page="appearance" aria-controls="page-appearance" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18L11 5h2l6 13M8 13h8"/></svg>Appearance</button>
   <button type="button" role="tab" id="tab-glow" data-page="glow" aria-controls="page-glow" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><rect x="8" y="8" width="8" height="8" rx="1.5"/></svg>Glow</button>
   <button type="button" role="tab" id="tab-lights" data-page="lights" aria-controls="page-lights" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg>Lights</button>
