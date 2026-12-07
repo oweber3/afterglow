@@ -72,6 +72,24 @@ test("Liquid: same keys, values and defaults", async () => {
   assert.equal(readOptions({ liquid_melt: false }, "?melt=on").melt, true, "the URL still wins");
 });
 
+test("Map: same keys, values and defaults", async () => {
+  const { SETTING_KEYS, DEFAULTS, readOptions } = await view("map");
+  assert.deepEqual(keysOf("map"), ["map_fills_display", "map_tilted"]);
+  assert.deepEqual(keysOf("map"), Object.values(SETTING_KEYS));
+  assert.deepEqual(LIST.views.map.lyrics, ["lyrics_text_scale"]);
+  for (const [name, key] of Object.entries(SETTING_KEYS)) {
+    assert.equal(LIST.options[key].kind, "toggle");
+    assert.equal(LIST.options[key].default, DEFAULTS[name], key);
+  }
+  assert.deepEqual(readOptions(undefined), { ...DEFAULTS });
+  assert.deepEqual(readOptions({ map_fills_display: true, map_tilted: false }), {
+    fillsDisplay: true, tilted: false, units: null,
+  });
+  assert.deepEqual(readOptions({}, "?fills=1&3d=0"), {
+    fillsDisplay: true, tilted: false, units: null,
+  });
+});
+
 test("Aura: same keys, values and defaults", async () => {
   const { DRIFT_VALUES, INTENSITY_VALUES, SOFTNESS_VALUES, auraOptions } = await view("aura");
   assert.deepEqual(keysOf("aura").sort(), ["aura_card", "aura_drift", "aura_intensity", "aura_pulse", "aura_softness"]);

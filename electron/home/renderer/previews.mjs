@@ -15,6 +15,8 @@ const PARTS = {
   glass: [["gc", 1]],
   notifications: [["b", 3]],
   liquid: [["l", 4]],
+  map: [["route", 1]],
+  eclipse: [["esc", 1], ["l hi", 1], ["l", 1]],
   neon: [["n", 1], ["l", 1]],
   ribbon: [["band", 1]],
   off: [["off", 1]],

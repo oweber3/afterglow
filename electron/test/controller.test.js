@@ -32,11 +32,11 @@ test('cycling the same display repeatedly walks every view', async () => {
   c.setDisplays(displays());
   c.setMonitors(monitorsMsg());
   const seen = [];
-  for (let i = 0; i < 13; i++) {
+  for (let i = 0; i < 15; i++) {
     await c.cycleView(3);
     seen.push(views(c)['AUS2489-401af5']);
   }
-  assert.deepEqual(seen, ['constellation', 'ribbon', 'neon', 'cascade', 'lens', 'aura', 'glass', 'notifications', 'liquid', 'album_art', 'off', 'kinetic', 'bubbles']);
+  assert.deepEqual(seen, ['constellation', 'ribbon', 'neon', 'cascade', 'lens', 'aura', 'glass', 'notifications', 'liquid', 'map', 'eclipse', 'album_art', 'off', 'kinetic', 'bubbles']);
   assert.equal(c.getEnabledDisplays().length, 3);
 });
 
@@ -162,7 +162,7 @@ test('defaults are replaced when a monitors message arrives, and not re-applied 
   assert.equal(c.getLayout().source, 'backend');
 });
 
-test('getEnabledDisplays returns monitor id, display, bounds and view', () => {
+test('getEnabledDisplays returns monitor id, display, bounds, view and the main screen', () => {
   const c = new Controller({ persist: 'memory' });
   const ds = displays();
   ds[0].electron = { id: 1, marker: 'electron display' };
@@ -173,10 +173,22 @@ test('getEnabledDisplays returns monitor id, display, bounds and view', () => {
     monitorId: 'ACR1202-2e552a',
     number: 2,
     name: 'XV275U F5',
+    primary: true,
     display: { id: 1, marker: 'electron display' },
     bounds: { x: 0, y: 0, width: 2560, height: 1440 },
     view: 'kinetic',
   });
+  // the display's own word is the main screen's (Eclipse's lyrics screen, lib/suite.js);
+  // the monitors message's is the fallback when the display has none
+  const ds2 = displays();
+  ds2[2].primary = true; // Electron calls the portrait screen the main one
+  delete ds2[1].primary; // this one has no word: the backend's stands
+  const c2 = new Controller({ persist: 'memory' });
+  c2.setDisplays(ds2);
+  c2.setMonitors(monitorsMsg());
+  const byId = (id) => c2.getEnabledDisplays().find((d) => d.monitorId === id).primary;
+  assert.equal(byId('AUS2489-401af5'), true, 'the screen Electron calls the main one');
+  assert.equal(byId('GSM5CE4-863495'), false, 'the backend says so and the display does not');
 });
 
 test('change is emitted only when something changes', () => {

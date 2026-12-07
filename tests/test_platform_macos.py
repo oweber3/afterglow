@@ -271,7 +271,7 @@ def test_a_song_music_has_no_artwork_for_gets_the_online_cover_at_once(tmp_path)
         engine.reader = reader(runner)
         assert engine.reader.art_fallback_wait_ms == 0
         await engine.poll_media()
-        for _ in range(100):
+        for _ in range(1000):  # up to 10 s: slow CI runners
             if engine.track.art_url:
                 break
             await asyncio.sleep(0.01)

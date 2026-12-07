@@ -129,10 +129,12 @@ export const HOME_LOOKS = [
   ["bubbles", "Bubbles", "Words rise in small spheres of light.", "#ffb23a", "#e2723c", "#c9473f"],
   ["cascade", "Cascade", "The line falls into place, one word at a time.", "#b98cff", "#7a5cff", "#4f6bff"],
   ["constellation", "Constellation", "Words come out one by one, like stars.", "#cfd9ff", "#7f8fd0", "#6a6fc0"],
+  ["eclipse", "Eclipse", "Album-coloured space with an eclipse that can cross between your screens.", "#ff8a5c", "#c2452d", "#2a0906"],
   ["glass", "Glass", "Light bends through every word as it lands.", "#8fe8f2", "#4fb9d0", "#5a8be0"],
   ["kinetic", "Kinetic", "Big, bold words that land on the beat.", "#ff7a4d", "#ff4d3d", "#ffb23a"],
   ["lens", "Lens", "One word at a time, held in the light.", "#ffd166", "#e8a03a", "#e86a3a"],
   ["liquid", "Liquid", "Words drift out of the dark and settle.", "#7ce6c8", "#37a99b", "#4fb0e0"],
+  ["map", "Map", "The song walks you across a city at night.", "#9cc4ff", "#5a86d6", "#7a6cf0"],
   ["neon", "Neon", "A thin, hot current runs through every word.", "#ff5f9e", "#c23a86", "#9b57ff"],
   ["ribbon", "Ribbon", "The line unspools like one long thread of light.", "#ffa06b", "#ff7a52", "#ff4f7a"],
 ].map(([view, name, description, colour, ember, violet]) => ({

@@ -793,6 +793,37 @@ def test_chain_equal_rank_keeps_the_earlier_provider(tmp_path):
     assert run_chain([a, b], tmp_path).source == "a" and b.calls == 1
 
 
+def bleeped(source, word=True):
+    line = {"start_ms": 0, "end_ms": 1000, "text": "**** the made-up lanterns"}
+    return lyrics.LyricsResult(STATUS_SYNCED, [line], None, word, source, 0.9)
+
+
+def test_chain_skips_bleeped_word_sync_for_uncensored_word_sync(tmp_path):
+    a, b = FakeProvider("a", bleeped("a")), FakeProvider("b", synced("b", word=True))
+    res = run_chain([a, b], tmp_path)
+    assert res.source == "b" and b.calls == 1
+
+
+def test_chain_keeps_bleeped_word_sync_over_uncensored_line_sync(tmp_path):
+    a, b = FakeProvider("a", bleeped("a")), FakeProvider("b", synced("b"))
+    assert run_chain([a, b], tmp_path).source == "a"
+
+
+def test_chain_keeps_bleeped_find_when_nothing_better(tmp_path):
+    a, b = FakeProvider("a", bleeped("a")), FakeProvider("b")
+    assert run_chain([a, b], tmp_path).source == "a"
+
+
+def test_chain_clean_edit_stops_at_bleeped_word_sync(tmp_path):
+    a, b = FakeProvider("a", bleeped("a")), FakeProvider("b", synced("b", word=True))
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(FakeLrclib())) as client:
+            return await fetch_lyrics("Paper Lanterns", "Made Up Band", "Imaginary (Clean)", 215000,
+                                      cache_dir=tmp_path, client=client, providers=[a, b])
+    assert asyncio.run(go()).source == "a" and b.calls == 0
+
+
 def test_chain_failed_provider_means_not_found_is_not_cached(tmp_path):
     res = run_chain([FakeProvider("a", fail=True), FakeProvider("b")], tmp_path)
     assert res.status == STATUS_NOT_FOUND and list(tmp_path.glob("*.json")) == []

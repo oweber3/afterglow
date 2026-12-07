@@ -124,7 +124,7 @@ test("mountQuickPanel without a DOM is a harmless no-op", () => {
   p.open(); p.toggle(); p.close(); p.destroy();
 });
 
-test("every view mounts the panel with its own background", () => {
+test("every view mounts the panel and lists its background first when it has one", () => {
   // floating/ is the floating lyrics window's page, not a per-monitor view: no quick panel.
   const views = readdirSync(new URL("web/views/", root)).filter((v) => v !== "floating");
   assert.ok(views.length >= 8);
@@ -132,8 +132,8 @@ test("every view mounts the panel with its own background", () => {
     const src = readFileSync(new URL(`web/views/${v}/${v}.js`, root), "utf8");
     assert.match(src, /mountQuickPanel\(ag,/, v);
     assert.match(src, new RegExp(`viewQuickOptions\\("${v}"\\)`), v);
-    // Aura's colour fields are its background: it has no background option
-    if (v === "aura") continue;
+    // Aura, Map and Eclipse draw their own backgrounds.
+    if (v === "aura" || v === "map" || v === "eclipse") continue;
     assert.equal(viewQuickOptions(v).find((g) => g.place === "look").options[0].key, `${v}_background`, `${v}: its background first`);
   }
 });
@@ -176,6 +176,7 @@ test("each view's panel: Lyrics, Look, its other groups, then All views", () => 
   assert.deepEqual(titles("lens"), ["Lyrics", "Look", "Song card", "All views"]);
   assert.deepEqual(titles("aura"), ["Lyrics", "Look", "Colours", "Song card", "All views"]);
   assert.deepEqual(titles("glass"), ["Lyrics", "Look", "Lyric card", "Song card", "All views"]);
+  assert.deepEqual(titles("map"), ["Lyrics", "Look"], "Map keeps its own Apple Maps colours and type");
   for (const v of Object.keys(VIEW_OPTIONS.views)) {
     const g = viewQuickOptions(v);
     const places = g.map((x) => x.place);
@@ -200,6 +201,8 @@ test("pinned and grouped: Look holds the background and three pinned options, th
     glass: ["glass_surface", "glass_rotation", "glass_tilt"],
     notifications: ["notifications_background"],
     liquid: ["liquid_background", "liquid_highlight", "liquid_melt"],
+    map: ["map_fills_display", "map_tilted"],
+    eclipse: ["eclipse_flow"],
   };
   assert.deepEqual(Object.keys(PINS).sort(), Object.keys(VIEW_OPTIONS.views).sort());
   for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {
