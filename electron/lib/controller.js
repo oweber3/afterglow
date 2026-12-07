@@ -64,12 +64,15 @@ class Controller extends EventEmitter {
     return this.layout;
   }
 
-  // For the window manager and the overlay.
+  // For the window manager and the overlay. primary: the screen the OS calls the main
+  // one, as Electron knows it (Eclipse's lyrics screen, lib/suite.js); the backend's word
+  // is the fallback when the display match has none.
   getEnabledDisplays() {
     return enabledEntries(this.layout).map((e) => ({
       monitorId: e.id,
       number: e.number,
       name: e.name,
+      primary: typeof e.display.primary === 'boolean' ? e.display.primary : Boolean(e.primary),
       display: e.display.electron || e.display,
       bounds: { ...e.display.bounds },
       view: e.view,

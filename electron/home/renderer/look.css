@@ -127,6 +127,15 @@ img[data-logo]:not([src]) { visibility: hidden; }
   content: ""; position: absolute; right: 0; bottom: 0; transform: translate(50%, 50%);
   width: max(4px, 10cqmin); aspect-ratio: 1; border-radius: var(--ag-radius-circle); background: currentColor;
 }
+/* eclipse: a black disc with a lit ring, the sung line low and the next one under it */
+.pv-eclipse .in { justify-content: flex-end; gap: 3cqmin; padding: 0 12% 16cqmin; }
+.pv-eclipse .esc {
+  position: absolute; top: 34%; left: 50%; width: 40cqmin; aspect-ratio: 1; transform: translate(-50%, -50%);
+  border-radius: var(--ag-radius-circle); background: var(--ag-black);
+  box-shadow: inset 0 0 0 max(2px, 3cqmin) var(--ag-home-accent), 0 0 14cqmin var(--ag-home-accent);
+}
+.pv-eclipse .l { width: 62%; }
+.pv-eclipse .l.hi { width: 80%; }
 /* constellation: stars around a line */
 .pv-constellation .d { position: absolute; width: max(2px, 3.5cqmin); height: max(2px, 3.5cqmin); border-radius: var(--ag-radius-circle); background: var(--ag-white); }
 .pv-constellation .d:nth-child(1) { left: 18%; top: 24%; }

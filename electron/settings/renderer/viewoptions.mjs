@@ -104,6 +104,7 @@ export const VIEW_OPTION_SPECS = Object.freeze({
   "liquid_melt": {"kind":"toggle","label":"Melt","help":"The line sags, drips and drains away at its end","default":true},
   "map_fills_display": {"kind":"toggle","label":"Fill display","help":"Use the whole display for the map","default":false},
   "map_tilted": {"kind":"toggle","label":"3D map","help":"Tilt the city as you follow the route","default":true},
+  "eclipse_flow": {"kind":"choice","label":"Flow across screens","help":"Let the eclipse cross between screens that sit side by side","values":[["auto","Automatic"],["on","On"],["off","Off"]],"default":"auto"},
 });
 
 // `node electron/settings/renderer/viewoptions.mjs --write`: copy the list again (Node only;

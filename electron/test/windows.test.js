@@ -98,3 +98,80 @@ test('the glow overlay keeps running under other windows', () => {
     assert.equal(windowOptions(DISPLAY.bounds, platform).webPreferences.backgroundThrottling, false, platform);
   }
 });
+
+// -- Eclipse: each of its windows is told the whole suite (lib/suite.js) -----------------
+
+// A screen showing Eclipse: what Controller.getEnabledDisplays() hands the window manager.
+function screen(id, name, bounds, primary) {
+  return { monitorId: id, number: 1, name, bounds, primary, display: { id, primary, bounds }, view: 'eclipse' };
+}
+
+const DESK = screen('desk', 'XV275U F5', { x: 0, y: 0, width: 2560, height: 1440 }, true);
+const TALL = screen('tall', 'VG249Q3A', { x: 2560, y: -240, width: 1080, height: 1920 }, false);
+
+function openSuite(wanted, platform = 'win32') {
+  FakeWin.all = [];
+  const wm = new WindowManager({ baseUrl: 'http://127.0.0.1:8805', platform, log: () => {} });
+  wm.reconcile(wanted);
+  return { wm, wins: FakeWin.all };
+}
+
+// The suite one Eclipse window was opened with.
+const suiteOf = (win) => JSON.parse(new URL(win.loaded.at(-1)).searchParams.get('suite'));
+
+test('one Eclipse screen is told it is the lyrics screen, alone', () => {
+  const { wins } = openSuite([DESK]);
+  const url = new URL(wins[0].loaded[0]);
+  assert.equal(url.pathname, '/views/eclipse/');
+  assert.equal(url.searchParams.get('monitor'), 'desk');
+  assert.deepEqual(suiteOf(wins[0]), {
+    v: 1, me: 'desk',
+    screens: [{ id: 'desk', role: 'lyrics', x: 0, y: 0, w: 2560, h: 1440, tv: false }],
+  });
+});
+
+test('two Eclipse screens get their own role, and each is told both', () => {
+  const { wins } = openSuite([DESK, TALL]);
+  assert.equal(wins.length, 2);
+  const [desk, tall] = wins;
+  const deskSuite = suiteOf(desk);
+  assert.deepEqual(deskSuite, { ...suiteOf(tall), me: 'desk' }, 'the same screens, only me differs');
+  assert.deepEqual(deskSuite.screens.map((s) => [s.id, s.role]), [['desk', 'lyrics'], ['tall', 'cover']]);
+  assert.equal(suiteOf(tall).me, 'tall');
+});
+
+test('a window not showing Eclipse gets no suite parameter', () => {
+  const { wins } = openSuite([DESK, { ...TALL, view: 'kinetic' }]);
+  const kinetic = wins.find((w) => w.loaded[0].includes('/views/kinetic/'));
+  assert.equal(new URL(kinetic.loaded[0]).searchParams.has('suite'), false);
+  assert.equal(new URL(kinetic.loaded[0]).searchParams.get('monitor'), 'tall');
+});
+
+test('an Eclipse window reloads only when its suite data changes', () => {
+  const { wm, wins } = openSuite([DESK, TALL]);
+  const [desk, tall] = wins;
+  wm.reconcile([DESK, TALL]);
+  assert.equal(desk.loaded.length, 1, 'nothing changed: no reload');
+  assert.equal(tall.loaded.length, 1);
+
+  // a screen that joins the suite changes what every Eclipse window is told
+  const third = screen('third', 'LG ULTRAGEAR', { x: -1920, y: 0, width: 1920, height: 1080 }, false);
+  wm.reconcile([DESK, TALL, third]);
+  assert.equal(desk.loaded.length, 2);
+  assert.equal(tall.loaded.length, 2, 'the cover screen is told about the new space screen');
+  assert.deepEqual(suiteOf(desk).screens.map((s) => [s.id, s.role]), [['third', 'space'], ['desk', 'lyrics'], ['tall', 'cover']]);
+
+  // and a screen renamed to a TV is a different suite too
+  wm.reconcile([DESK, { ...TALL, name: 'Sony BRAVIA' }, third]);
+  assert.equal(desk.loaded.length, 3);
+  assert.deepEqual(suiteOf(tall).screens.map((s) => s.tv), [false, false, true]);
+});
+
+test('a window not showing Eclipse keeps its URL while the suite changes around it', () => {
+  const kinetic = { ...TALL, view: 'kinetic' };
+  const { wm, wins } = openSuite([DESK, kinetic]);
+  const [desk, window] = wins;
+  wm.reconcile([DESK, kinetic, screen('third', 'LG ULTRAGEAR', { x: -1920, y: 0, width: 1920, height: 1080 }, false)]);
+  assert.equal(desk.loaded.length, 2, 'the Eclipse window is told about the new screen');
+  assert.equal(window.loaded.length, 1, 'the Kinetic window is not');
+});
