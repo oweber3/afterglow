@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Afterglow - Map</title>
+  <link rel="stylesheet" href="../../shared/tokens.css">
+  <link rel="stylesheet" href="map.css">
+</head>
+<body>
+  <main id="map" aria-label="Lyrics">
+    <!-- One canvas: the city, the route, the pins, the puck, the turn banner and the arrival card,
+         drawn a frame at a time from the playback position (map.js, stage.js, draw.js). -->
+    <canvas id="stage" aria-hidden="true"></canvas>
+    <p id="status" class="status" hidden></p>
+    <p id="current-text" class="visually-hidden" aria-live="polite">Nothing playing</p>
+  </main>
+  <script type="module" src="map.js"></script>
+</body>
+</html>
