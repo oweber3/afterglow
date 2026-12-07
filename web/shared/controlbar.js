@@ -2,6 +2,7 @@
 // `afterglow:idle` event) and fades out when idle. Pure helpers are exported at
 // the top so they can be unit-tested in Node without a browser.
 import { accentFor, controlBarPrefs, CONTROLBAR_HIDE_MS } from "./prefs.js";
+import { frameGate } from "./framecap.js";
 import { loadUITokens } from "./tokens.js";
 // Each view's display name (the one list, shared with the settings window and the quick panel).
 import VIEW_OPTIONS from "./data/viewoptions.json" with { type: "json" };
@@ -448,6 +449,24 @@ export function progressFraction(positionMs, durationMs) {
   if (typeof positionMs !== "number" || !Number.isFinite(positionMs)) return 0;
   if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) return 0;
   return clamp01(positionMs / durationMs);
+}
+
+// The least movement of the progress line worth a redraw: half a device pixel, in CSS pixels. The
+// bar sits on blurred glass, so every change of what it covers is a redraw; a step smaller than the
+// screen can show draws the same pixels again. (devicePixelRatio 2 -> 0.25 CSS px.)
+export function progressStep(devicePixelRatio = 1) {
+  const d = typeof devicePixelRatio === "number" && Number.isFinite(devicePixelRatio) && devicePixelRatio > 0
+    ? devicePixelRatio
+    : 1;
+  return 0.5 / d;
+}
+
+// Whether the progress line moved far enough to be worth writing: `last` and `next` are the thumb's
+// offset in CSS pixels along the bar (NaN before the first write, after a resize or a new song,
+// which always writes), `step` is progressStep().
+export function progressMoved(last, next, step = progressStep()) {
+  if (!Number.isFinite(last) || !Number.isFinite(next)) return true;
+  return Math.abs(next - last) >= step;
 }
 
 // Play/Pause button icon key and accessible label.
@@ -1012,11 +1031,16 @@ export function mountControlBar(ag, options = {}) {
   let lastTotal = "";
   let lastFill = "";
   let lastThumb = "";
+  let lastFillX = NaN;   // the thumb offset drawn last, in CSS pixels (NaN: draw the next one)
   let lastShuffle = "";
   let lastRepeat = "";
 
   const rAF = win.requestAnimationFrame?.bind(win) || globalThis.requestAnimationFrame;
   const cAF = win.cancelAnimationFrame?.bind(win) || globalThis.cancelAnimationFrame;
+  // The bar's own frame gate: the page's cap (30 fps at Balanced, shared/framecap.js), so the
+  // blurred glass is not redrawn for a line that moved a fraction of a pixel.
+  const gate = frameGate();
+  const deviceDpr = () => (typeof win.devicePixelRatio === "number" && win.devicePixelRatio > 0 ? win.devicePixelRatio : 1);
 
   const currentControls = () => (ag.playback && typeof ag.playback.controls === "object" ? ag.playback.controls : null);
   const flagsNow = () => visibleButtons(currentControls(), !!ag.track);
@@ -1030,6 +1054,7 @@ export function mountControlBar(ag, options = {}) {
   function measureBar() {
     barW = trackEl.clientWidth || 0;
     lastThumb = "";
+    lastFillX = NaN;   // a new width: the thumb goes to its new offset, however small the step
   }
   // a new track width: the thumb moves to its new pixel offset now (paused, no loop would)
   function remeasure() {
@@ -1118,7 +1143,9 @@ export function mountControlBar(ag, options = {}) {
     return true;
   }
 
-  function renderProgress(now = Date.now()) {
+  // `exact`: write the fill and thumb even for a move smaller than half a device pixel (a seek, a
+  // pause, a resize, a drag). The frame loop leaves those out: the same pixels would be redrawn.
+  function renderProgress(now = Date.now(), exact = true) {
     const dur = trackDur();
     const liveMs = liveNow();
     if (!drag.active) settlePending(now);
@@ -1134,13 +1161,15 @@ export function mountControlBar(ag, options = {}) {
       totalEl.textContent = totStr;
     }
     const f = drag.active ? clamp01(drag.frac) : progressFraction(pos, dur);
+    if (!barW && !resizeObs) measureBar();
+    const x = f * barW;
+    if (!exact && !progressMoved(lastFillX, x, progressStep(deviceDpr()))) return;
+    lastFillX = x;
     const fStr = `scaleX(${f.toFixed(4)})`;
     if (fStr !== lastFill) {
       lastFill = fStr;
       fillEl.style.transform = fStr;
     }
-    if (!barW && !resizeObs) measureBar();
-    const x = f * barW;
     const tStr = `translate3d(${x.toFixed(1)}px,0,0)`;
     if (tStr !== lastThumb) {
       lastThumb = tStr;
@@ -1158,12 +1187,15 @@ export function mountControlBar(ag, options = {}) {
   // Paused, or the bar up for its settings and view buttons alone, it is drawn once and left.
   const loopWanted = () => doc.visibilityState !== "hidden" && visible && !progressWrap.hidden &&
     (drag.active || !!(ag.playback && ag.playback.playing));
-  function tick() {
+  function tick(now) {
     if (!loopWanted()) {
       rafId = 0;
       return;
     }
-    renderProgress(Date.now());
+    // A drag follows the pointer on every frame; otherwise the page's cap (30 fps at Balanced)
+    // paces the redraw, and the fill and thumb move only once they are half a device pixel on.
+    const due = gate(typeof now === "number" ? now : Date.now());
+    if (due || drag.active) renderProgress(Date.now(), drag.active);
     rafId = rAF(tick);
   }
 
@@ -1649,6 +1681,7 @@ export function mountControlBar(ag, options = {}) {
         lastTotal = "";
         lastFill = "";
         lastThumb = "";
+        lastFillX = NaN;
       }
       syncAccent();
       placeTop();

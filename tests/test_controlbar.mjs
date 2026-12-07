@@ -5,6 +5,8 @@ import {
   visibleButtons,
   seekMsFromFraction,
   progressFraction,
+  progressStep,
+  progressMoved,
   playPauseMeta,
   isBarShown,
   isEditableOrControlTarget,
@@ -12,6 +14,7 @@ import {
   confirmsSeek,
   mountControlBar,
 } from "../web/shared/controlbar.js";
+import { setRenderQuality } from "../web/shared/framecap.js";
 
 // ---- Pure helper tests ----
 
@@ -64,6 +67,36 @@ test("progressFraction clamps position / duration into [0, 1]", () => {
   assert.equal(progressFraction(-500, 100000), 0);
   assert.equal(progressFraction(50000, 0), 0);
   assert.equal(progressFraction(50000, null), 0);
+});
+
+test("progressStep is half a device pixel, in CSS pixels", () => {
+  assert.equal(progressStep(1), 0.5);
+  assert.equal(progressStep(2), 0.25);
+  assert.equal(progressStep(3), 0.5 / 3);
+  assert.equal(progressStep(1.5), 0.5 / 1.5);
+  // a ratio that makes no sense: one device pixel per CSS pixel
+  assert.equal(progressStep(0), 0.5);
+  assert.equal(progressStep(-2), 0.5);
+  assert.equal(progressStep(Number.NaN), 0.5);
+  assert.equal(progressStep(Infinity), 0.5);
+  assert.equal(progressStep("2"), 0.5);
+  assert.equal(progressStep(undefined), 0.5);
+});
+
+test("progressMoved asks for a redraw once the line moved half a device pixel", () => {
+  assert.equal(progressMoved(10, 10.25, 0.25), true);
+  assert.equal(progressMoved(10, 10.24, 0.25), false, "a quarter pixel at 2x is not worth a write");
+  assert.equal(progressMoved(10, 9.75, 0.25), true, "backwards counts too");
+  assert.equal(progressMoved(10, 9.76, 0.25), false);
+  assert.equal(progressMoved(10, 10, 0.25), false);
+  // nothing drawn yet (a resize, a new song): always write
+  assert.equal(progressMoved(Number.NaN, 10, 0.25), true);
+  assert.equal(progressMoved(10, Number.NaN, 0.25), true);
+  // the default step: half a CSS pixel at 1x
+  assert.equal(progressMoved(0, 0.5), true);
+  assert.equal(progressMoved(0, 0.49), false);
+  // a whole CSS pixel is a visible step on any screen
+  assert.equal(progressMoved(0, 1, progressStep(4)), true);
 });
 
 test("playPauseMeta switches icon and label by playing state", () => {
@@ -203,7 +236,25 @@ function findByClass(root, cls) {
   return null;
 }
 
-function setupEnv({ reducedMedia = false, initialCursorIdle = false } = {}) {
+// Count the style writes on a fake element (its `style` keeps them in a proxy): how often the bar
+// really redraws its fill and thumb, not just how many frames it looked at.
+function countStyleWrites(el) {
+  const writes = { count: 0 };
+  const target = el.style;
+  el.style = new Proxy(target, {
+    set(t, k, v) { writes.count++; return Reflect.set(t, k, v); },
+    get(t, k) { return Reflect.get(t, k); },
+  });
+  return writes;
+}
+
+// The thumb's offset along the bar, in CSS pixels, from its transform.
+function thumbOffset(el) {
+  const m = /translate3d\((-?[\d.]+)px/.exec(el.style.transform || "");
+  return m ? Number(m[1]) : Number.NaN;
+}
+
+function setupEnv({ reducedMedia = false, initialCursorIdle = false, dpr = 1 } = {}) {
   let rafSeq = 0;
   const rafCallbacks = new Map();
   let mqListener = null;
@@ -234,6 +285,7 @@ function setupEnv({ reducedMedia = false, initialCursorIdle = false } = {}) {
   Object.assign(winEmitter, {
     document: doc,
     location: { search: "" },
+    devicePixelRatio: dpr,
     matchMedia: () => mq,
     requestAnimationFrame: (fn) => { const id = ++rafSeq; rafCallbacks.set(id, fn); return id; },
     cancelAnimationFrame: (id) => { rafCallbacks.delete(id); },
@@ -263,10 +315,14 @@ function setupEnv({ reducedMedia = false, initialCursorIdle = false } = {}) {
     controlsSent,
   };
 
-  const stepRaf = () => {
+  // One animation frame: the callbacks get a timestamp, 60 a second unless given (the bar's frame
+  // gate reads it, so a frame needs a time just like in a browser).
+  let clock = 0;
+  const stepRaf = (now = (clock += 1000 / 60)) => {
     const entries = [...rafCallbacks.entries()];
     rafCallbacks.clear();
-    for (const [, fn] of entries) fn();
+    for (const [, fn] of entries) fn(now);
+    return now;
   };
 
   return { win: winEmitter, doc, styles, ag, mq, rafCallbacks, stepRaf };
@@ -1224,6 +1280,105 @@ test("the progress loop runs only while the progress shows and the song plays", 
   s.ag.emit("track", { track: null });
   s.stepRaf();
   assert.equal(s.rafCallbacks.size, 0, "song gone, settings button still up: no loop");
+  barApi.destroy();
+});
+
+test("the progress line is redrawn only when it moves half a device pixel", () => {
+  const s = setupEnv({ dpr: 2 });
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  const trackEl = findByClass(root, "ag-cb-track");
+  const fillEl = findByClass(root, "ag-cb-fill");
+  const thumbEl = findByClass(root, "ag-cb-thumb");
+  // a 400 CSS px bar on a 2x screen: half a device pixel is 0.25 px
+  trackEl.setRect({ left: 0, width: 400, top: 0, height: 4 });
+  s.win.dispatchEvent({ type: "resize" });
+  s.ag.setLivePos(0);
+  s.ag.emit("track", { track: { id: "t1", duration_ms: 180000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: { play_pause: true, seek: true } });
+  assert.equal(thumbEl.style.transform, "translate3d(0.0px,0,0)", "a 3 minute song starts at the left");
+
+  const fillWrites = countStyleWrites(fillEl);
+  const thumbWrites = countStyleWrites(thumbEl);
+  // 2 s of a 3 minute song: 0.037 px a frame, so about one write every 7 frames, not one a frame
+  for (let i = 0; i < 120; i++) {
+    s.ag.setLivePos(i * (1000 / 60));
+    s.stepRaf(1000 + i * (1000 / 60));
+    const want = (i * (1000 / 60) / 180000) * 400;
+    const drawn = thumbOffset(thumbEl);
+    assert.ok(Number.isFinite(drawn), "the thumb has been drawn");
+    // half a device pixel of allowed lag, plus the 0.1 px the transform string itself rounds to
+    assert.ok(Math.abs(drawn - want) < 0.3, `draws ${drawn} for ${want}: within half a device pixel`);
+  }
+  assert.ok(fillWrites.count >= 4, `the fill still follows the song (${fillWrites.count} writes)`);
+  assert.ok(fillWrites.count <= 24, `the fill is not rewritten every frame (${fillWrites.count} writes in 2 s)`);
+  assert.ok(thumbWrites.count <= 24, `the thumb is not rewritten every frame (${thumbWrites.count} writes in 2 s)`);
+  barApi.destroy();
+});
+
+test("the progress loop follows the page's frame cap: 30 redraws a second at Balanced", () => {
+  // a 20 s song on a 400 px bar: 0.33 px a frame, so every frame would move the line far enough
+  const run = () => {
+    const s = setupEnv({ dpr: 2 });
+    const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+    const root = s.doc.body.children[0];
+    findByClass(root, "ag-cb-track").setRect({ left: 0, width: 400, top: 0, height: 4 });
+    s.win.dispatchEvent({ type: "resize" });
+    s.ag.emit("track", { track: { id: "t1", duration_ms: 20000 } });
+    s.ag.emit("playback", { track_id: "t1", playing: true, controls: { play_pause: true, seek: true } });
+    const thumbWrites = countStyleWrites(findByClass(root, "ag-cb-thumb"));
+    for (let i = 0; i < 120; i++) {
+      s.ag.setLivePos(i * (1000 / 60));
+      s.stepRaf(1000 + i * (1000 / 60));
+    }
+    const count = thumbWrites.count;
+    barApi.destroy();
+    return count;
+  };
+  try {
+    setRenderQuality("full");     // what a view's followQuality() sets from the Quality setting
+    const full = run();
+    setRenderQuality("balanced"); // 30 fps for the whole page (shared/framecap.js)
+    const balanced = run();
+    assert.ok(full >= 110, `Full redraws nearly every frame (${full} in 2 s)`);
+    assert.ok(balanced <= 62, `Balanced stays at 30 a second (${balanced} in 2 s)`);
+    assert.ok(balanced >= 55, `Balanced still follows the song (${balanced} in 2 s)`);
+  } finally {
+    setRenderQuality("full");
+  }
+});
+
+test("dragging the thumb writes every pointer move, however small the step", () => {
+  const s = setupEnv({ dpr: 2 });
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  const trackEl = findByClass(root, "ag-cb-track");
+  const hitEl = findByClass(root, "ag-cb-hit");
+  const elapsedEl = findByClass(root, "ag-cb-elapsed");
+  const thumbEl = findByClass(root, "ag-cb-thumb");
+  trackEl.setRect({ left: 0, width: 400, top: 0, height: 4 });
+  s.win.dispatchEvent({ type: "resize" });
+  s.ag.emit("track", { track: { id: "t1", duration_ms: 180000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: { play_pause: true, seek: true } });
+  s.stepRaf();
+
+  const thumbWrites = countStyleWrites(thumbEl);
+  hitEl.dispatchEvent({ type: "pointerdown", button: 0, pointerId: 1, clientX: 100, preventDefault: () => {} });
+  assert.equal(thumbEl.style.transform, "translate3d(100.0px,0,0)");
+  assert.equal(elapsedEl.textContent, "0:45");
+  // 0.1 CSS px is a fifth of a device pixel: a drag still lands it at once
+  hitEl.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: 100.1 });
+  assert.equal(thumbEl.style.transform, "translate3d(100.1px,0,0)");
+  assert.equal(thumbWrites.count, 2, "the drag wrote both moves");
+
+  // the loop keeps running while the drag holds, even with the song paused
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: { play_pause: true, seek: true } });
+  s.stepRaf();
+  assert.equal(s.rafCallbacks.size, 1, "still drawing while the thumb is held");
+  hitEl.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: 100.1 });
+  assert.deepEqual(s.ag.controlsSent, [{ action: "seek", positionMs: 45045 }]);
+  s.stepRaf();
+  assert.equal(s.rafCallbacks.size, 0, "released and paused: the loop stops");
   barApi.destroy();
 });
 
