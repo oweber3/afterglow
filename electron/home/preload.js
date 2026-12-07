@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('afterglowHome', {
   // | 'control' ({command, ms?}) | 'songTiming' ({key, direction}) | 'toggleFloating'
   // | 'whatsNew' (show the whole history) | 'whatsNewSeen' ({id}: the What's new dialog closed)
   // | 'openRelease' ({version}: "See everything that changed", the GitHub release page)
+  // | 'openPlayer' (open Apple Music) | 'setFavourite' ({view, on}: star or unstar a look)
   action(action, arg) {
     ipcRenderer.send('home:action', { action: String(action), arg: arg === undefined ? null : arg });
   },

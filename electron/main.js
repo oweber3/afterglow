@@ -6,6 +6,7 @@
 
 const os = require('node:os');
 const path = require('node:path');
+const childProcess = require('node:child_process');
 const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell, powerMonitor } = require('electron');
 
 const { Backend, backendLogPath } = require('./lib/backend');
@@ -21,6 +22,8 @@ const power = require('./lib/power');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
 const { screensForHome } = require('./lib/homebridge');
+const favourites = require('./lib/favourites');
+const player = require('./lib/player');
 const displaysApi = require('./displays');
 const overlay = require('./overlay');
 const audioCapture = require('./audio');
@@ -208,6 +211,8 @@ async function start() {
       if (action === 'whatsNew') return actions.showWhatsNew();
       if (action === 'whatsNewSeen') return actions.whatsNewSeen(arg);
       if (action === 'openRelease') return actions.openRelease(arg);
+      if (action === 'openPlayer') return actions.openPlayer();
+      if (action === 'setFavourite') return actions.setFavourite(arg);
       return undefined;
     },
     onClose: onHomeClose,
@@ -476,6 +481,7 @@ function logoUrl() {
 // Everything the home window shows besides the feed's own messages.
 function pushApp() {
   if (!home || !controller || !prefs) return;
+  const p = prefs.get();
   const state = {
     fullScreen,
     backend: backendState,
@@ -484,8 +490,12 @@ function pushApp() {
     introOpen,
     setup: setupOpen,
     // the setup's preferences step (only while it runs: reading the login item isn't free)
-    setupPrefs: setupOpen && settings ? setupPrefsState(settings.loginItemState(), prefs.get()) : undefined,
-    closeQuits: prefs.get().close_quits,
+    setupPrefs: setupOpen && settings ? setupPrefsState(settings.loginItemState(), p) : undefined,
+    closeQuits: p.close_quits,
+    // The looks starred in the page's gallery (lib/favourites.js), and whether this
+    // platform can open Apple Music at all (the page shows the button or not).
+    favourites: [...p.favourite_views],
+    canOpenPlayer: player.canOpenPlayer(process.platform),
     mock: MOCK,
     port: PORT,
     notice,
@@ -679,6 +689,18 @@ const actions = {
   },
   // "Report a problem…" / "Suggest an idea…": the GitHub issue form in the browser.
   feedback: (kind) => shell.openExternal(feedback.issueUrl(kind, { version: app.getVersion(), platform: process.platform })),
+  // "Open Apple Music" in the home window: the app itself (Windows: its Microsoft
+  // Store page when it isn't installed). Logs and never throws (lib/player.js).
+  openPlayer: () => player.openPlayer({ shell, childProcess, log }),
+  // A star on a look in the home window's gallery: { view, on } (checked here: it
+  // comes from a page). Saved with the app's other preferences (lib/appprefs.js).
+  setFavourite: (arg) => {
+    if (shuttingDown || !prefs) return undefined;
+    const done = favourites.applyFavourite(prefs, arg);
+    if (!done || !done.changed) return undefined;
+    pushApp(); // the new list goes to the page at once; the file is written behind
+    return done.saving;
+  },
   quit: () => app.quit(),
 };
 

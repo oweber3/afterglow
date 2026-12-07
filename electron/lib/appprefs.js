@@ -10,6 +10,7 @@
 //     "close_notice_shown": true,   // the one-time "still running in the tray" notice was shown
 //     "auto_update": true,          // "Install updates automatically" (Windows and Mac; default on, lib/updates.js)
 //     "last_seen_version": "0.4.0", // the newest version whose "What's new" was seen (lib/whatsnew.js)
+//     "favourite_views": ["glass"], // the looks starred in the home window (lib/favourites.js)
 //     "floating_lyrics": { ... }    // the floating lyrics window (lib/floating.js lists its fields)
 //   }
 //
@@ -24,6 +25,7 @@
 const fs = require('node:fs');
 const { parseConfigText, editConfigFile } = require('./config');
 const { sanitizeFloating } = require('./floating');
+const { sanitizeFavourites } = require('./favourites');
 
 const SECTION = 'desktop_app';
 const KEYS = ['start_full_screen', 'close_quits', 'intro_seen', 'close_notice_shown', 'setup_done', 'auto_update'];
@@ -32,6 +34,8 @@ const VERSION_KEYS = ['last_seen_version'];
 const isVersion = (v) => typeof v === 'string' && v.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v);
 // Keys holding an object, each with the function that makes any value a full, valid one.
 const OBJECT_KEYS = { floating_lyrics: sanitizeFloating };
+// Keys holding a list, each with the function that keeps the valid entries.
+const LIST_KEYS = { favourite_views: sanitizeFavourites };
 
 // startFullScreenDefault: what "Start in full screen" is when it was never
 // set. A fresh install: false (the home window first). A development copy
@@ -42,6 +46,7 @@ function defaultPrefs({ startFullScreenDefault = false } = {}) {
   return {
     start_full_screen: Boolean(startFullScreenDefault), close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true,
     last_seen_version: null,
+    favourite_views: [],
     floating_lyrics: sanitizeFloating(null),
   };
 }
@@ -55,10 +60,12 @@ function readPrefs(data, defaults = defaultPrefs()) {
   for (const k of KEYS) if (typeof sec[k] === 'boolean') out[k] = sec[k];
   for (const k of VERSION_KEYS) if (isVersion(sec[k])) out[k] = sec[k];
   for (const [k, clean] of Object.entries(OBJECT_KEYS)) out[k] = clean(k in sec ? sec[k] : out[k]);
+  for (const [k, clean] of Object.entries(LIST_KEYS)) out[k] = clean(k in sec ? sec[k] : out[k]);
   return out;
 }
 
-// Only known keys with boolean values (object keys: made valid, whole); null if nothing is left.
+// Only known keys with boolean values (object keys: made valid, whole; list keys:
+// their valid entries only); null if nothing is left.
 function sanitizePrefsPatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
   const out = {};
@@ -66,6 +73,9 @@ function sanitizePrefsPatch(patch) {
   for (const k of VERSION_KEYS) if (isVersion(patch[k])) out[k] = patch[k];
   for (const [k, clean] of Object.entries(OBJECT_KEYS)) {
     if (patch[k] && typeof patch[k] === 'object' && !Array.isArray(patch[k])) out[k] = clean(patch[k]);
+  }
+  for (const [k, clean] of Object.entries(LIST_KEYS)) {
+    if (Array.isArray(patch[k])) out[k] = clean(patch[k]);
   }
   return Object.keys(out).length ? out : null;
 }
@@ -118,4 +128,4 @@ class PrefsStore {
   }
 }
 
-module.exports = { SECTION, KEYS, VERSION_KEYS, OBJECT_KEYS, defaultPrefs, readPrefs, sanitizePrefsPatch, applyPrefsPatch, PrefsStore };
+module.exports = { SECTION, KEYS, VERSION_KEYS, OBJECT_KEYS, LIST_KEYS, defaultPrefs, readPrefs, sanitizePrefsPatch, applyPrefsPatch, PrefsStore };

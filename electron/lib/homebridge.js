@@ -4,12 +4,29 @@
 
 const { monitorsForWindow } = require('./settingsbridge');
 
+// What the user calls a screen: the display's own name (Electron's Display.label,
+// e.g. "DELL U2720Q" or "Built-in Retina Display"), else "Screen N". The
+// backend's own monitor name stays `name` (it names the device, e.g. "Display 1").
+function screenName(entry) {
+  const d = entry.display && entry.display.electron ? entry.display.electron : entry.display;
+  const label = d && typeof d.label === 'string' ? d.label.trim() : '';
+  return label || `Screen ${entry.number}`;
+}
+
+// Is this the main screen? Electron's own answer when the monitor is matched to a
+// display, else the backend's (`monitors` messages carry a primary flag).
+function screenPrimary(entry) {
+  const d = entry.display;
+  if (d && typeof d.primary === 'boolean') return d.primary;
+  return Boolean(entry.primary);
+}
+
 // The monitors as the home window draws them: position and size (physical
 // pixels, for the small picture), number, view, and whether it would show a
 // lyric window. From the backend's `monitors` message with the app's own
 // changes on top; with the built-in defaults (no `monitors` message), from
 // Electron's displays.
-// Returns [{ id, number, name, view, active, x, y, width, height }].
+// Returns [{ id, number, name, displayName, primary, view, active, x, y, width, height }].
 function screensForHome(layout, monitorsMsg) {
   if (!layout || !Array.isArray(layout.entries)) return [];
   const rects = new Map();
@@ -27,6 +44,8 @@ function screensForHome(layout, monitorsMsg) {
       id: e.id,
       number: e.number,
       name: e.name,
+      displayName: screenName(e),
+      primary: screenPrimary(e),
       view: e.view,
       active: Boolean(e.active && e.display),
       x: r.x, y: r.y, width: r.width, height: r.height,
@@ -46,7 +65,13 @@ const BACKEND_STATES = ['starting', 'running', 'restarting', 'failed'];
 //   { type: 'status' | 'track' | 'playback', ... } (feed messages)
 //   { type: 'connection', connected }
 // app: { fullScreen, backend, screens, hotkeys, introOpen, setup, closeQuits,
-//        mock, port, notice, platform, update }   notice: null | 'no-screens'
+//        mock, port, notice, platform, favourites, canOpenPlayer, update }
+//        notice: null | 'no-screens'
+//        screens: [{ id, number, name, displayName, primary, view, active, x, y, width, height }]
+//                 (displayName: what the user calls the display, "Screen 2" when it
+//                 has no name; primary: the main screen; name: the backend's own)
+//        favourites: the starred looks, in the order they were starred (lib/favourites.js)
+//        canOpenPlayer: this platform can open Apple Music (the page shows the button)
 //        update: null | { text, button } (a new version: lib/updates.js updateText)
 //        platform: process.platform ("darwin": Mac wording)
 //        channel: 'stable' | 'dev' (Afterglow Dev: lib/channel.js)
