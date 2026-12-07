@@ -46,6 +46,18 @@
         "to": "web/shared/tokens.css"
       },
       {
+        "from": "../web/shared/liquid-glass.js",
+        "to": "web/shared/liquid-glass.js"
+      },
+      {
+        "from": "../web/shared/liquid-glass.css",
+        "to": "web/shared/liquid-glass.css"
+      },
+      {
+        "from": "../web/shared/quality.js",
+        "to": "web/shared/quality.js"
+      },
+      {
         "from": "../web/shared/logo",
         "to": "web/shared/logo"
       }

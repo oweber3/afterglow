@@ -6,6 +6,7 @@
 
 const os = require('node:os');
 const path = require('node:path');
+const childProcess = require('node:child_process');
 const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell, powerMonitor } = require('electron');
 
 const { Backend, backendLogPath } = require('./lib/backend');
@@ -14,13 +15,15 @@ const { Controller } = require('./lib/controller');
 const { WindowManager } = require('./lib/windows');
 const { physicalRect } = require('./lib/match');
 const { resolvePort, editConfigFile, configPathFor, ensureConfigDir, claimPort } = require('./lib/config');
-const { VIEWS, viewLabel } = require('./lib/views');
+const { VIEWS, viewLabel, lookView } = require('./lib/views');
 const { createTrayIcon, createMenuBarIcon, createAppIcon, logoDataUrl } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed, controlMessage } = require('./lib/settingsbridge');
 const power = require('./lib/power');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
 const { screensForHome } = require('./lib/homebridge');
+const favourites = require('./lib/favourites');
+const player = require('./lib/player');
 const displaysApi = require('./displays');
 const overlay = require('./overlay');
 const audioCapture = require('./audio');
@@ -196,9 +199,10 @@ async function start() {
     log,
     onAction: (action, arg) => {
       if (action === 'toggleFullScreen') return actions.toggleFullScreen();
-      if (action === 'openSettings') return actions.openSettings();
+      if (action === 'openSettings') return actions.openSettings(arg);
       if (action === 'quit') return actions.quit();
       if (action === 'setView') return actions.setViewFromHome(arg);
+      if (action === 'setViewOptions') return actions.setViewOptions(arg);
       if (action === 'finishSetup') return actions.finishSetup(arg);
       if (action === 'runSetup') return actions.runSetup();
       if (action === 'setupPref') return actions.setupPref(arg);
@@ -208,6 +212,8 @@ async function start() {
       if (action === 'whatsNew') return actions.showWhatsNew();
       if (action === 'whatsNewSeen') return actions.whatsNewSeen(arg);
       if (action === 'openRelease') return actions.openRelease(arg);
+      if (action === 'openPlayer') return actions.openPlayer();
+      if (action === 'setFavourite') return actions.setFavourite(arg);
       return undefined;
     },
     onClose: onHomeClose,
@@ -476,6 +482,7 @@ function logoUrl() {
 // Everything the home window shows besides the feed's own messages.
 function pushApp() {
   if (!home || !controller || !prefs) return;
+  const p = prefs.get();
   const state = {
     fullScreen,
     backend: backendState,
@@ -484,8 +491,12 @@ function pushApp() {
     introOpen,
     setup: setupOpen,
     // the setup's preferences step (only while it runs: reading the login item isn't free)
-    setupPrefs: setupOpen && settings ? setupPrefsState(settings.loginItemState(), prefs.get()) : undefined,
-    closeQuits: prefs.get().close_quits,
+    setupPrefs: setupOpen && settings ? setupPrefsState(settings.loginItemState(), p) : undefined,
+    closeQuits: p.close_quits,
+    // The looks starred in the page's gallery (lib/favourites.js), and whether this
+    // platform can open Apple Music at all (the page shows the button or not).
+    favourites: [...p.favourite_views],
+    canOpenPlayer: player.canOpenPlayer(process.platform),
     mock: MOCK,
     port: PORT,
     notice,
@@ -602,13 +613,17 @@ const actions = {
   toggleAll: () => controller && controller.toggleAll(),
   cycle: (n) => controller && controller.cycleView(n),
   setView: (n, view) => controller && controller.setView(n, view),
-  openSettings: () => settings && !shuttingDown && settings.open(),
+  openSettings: (arg) => settings && !shuttingDown && settings.open({ view: lookView(arg && typeof arg === 'object' ? arg.view : null) }),
   // The setup's screens step: { number, view } (checked here: it comes from a page).
   setViewFromHome: (arg) => {
     const a = arg && typeof arg === 'object' ? arg : {};
     if (!Number.isInteger(a.number) || !VIEWS.includes(a.view)) return undefined;
     return controller && controller.showView(a.number, a.view);
   },
+  // A look's own options changed in the home window's Customise popover:
+  // { view, patch } (checked here and again in the settings window, which
+  // saves it the way its own controls do).
+  setViewOptions: (arg) => settings && !shuttingDown && settings.setViewOptions(arg),
   // The setup's last step (or "Skip setup"): { fullScreen } starts full screen.
   finishSetup: (arg) => {
     const start = Boolean(arg && typeof arg === 'object' && arg.fullScreen === true);
@@ -679,6 +694,18 @@ const actions = {
   },
   // "Report a problem…" / "Suggest an idea…": the GitHub issue form in the browser.
   feedback: (kind) => shell.openExternal(feedback.issueUrl(kind, { version: app.getVersion(), platform: process.platform })),
+  // "Open Apple Music" in the home window: the app itself (Windows: its Microsoft
+  // Store page when it isn't installed). Logs and never throws (lib/player.js).
+  openPlayer: () => player.openPlayer({ shell, childProcess, log }),
+  // A star on a look in the home window's gallery: { view, on } (checked here: it
+  // comes from a page). Saved with the app's other preferences (lib/appprefs.js).
+  setFavourite: (arg) => {
+    if (shuttingDown || !prefs) return undefined;
+    const done = favourites.applyFavourite(prefs, arg);
+    if (!done || !done.changed) return undefined;
+    pushApp(); // the new list goes to the page at once; the file is written behind
+    return done.saving;
+  },
   quit: () => app.quit(),
 };
 

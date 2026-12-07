@@ -44,8 +44,15 @@ const FORWARD_TYPES = ['settings', 'monitors', 'status', 'track'];
 //   { type: 'login_item', ...loginItem }
 //   { type: 'app_prefs', prefs }  (lib/appprefs.js)
 //   { type: 'updates', state, text }  (lib/updates.js: Updater state, updateText)
+//   { type: 'open_view', view }  show that look's own options on the Screens page now
 function snapshotMessage({ settings = null, monitors = null, status = null, track = null, connected = false, loginItem = null, mock = false, appPrefs = null, updates = null, previewOrigin = null } = {}) {
   return { type: 'snapshot', settings, monitors, status, track, connected: Boolean(connected), loginItem, mock: Boolean(mock), appPrefs, updates, previewOrigin: loopbackOrigin(previewOrigin) };
+}
+
+// The message that takes the page to a look's options (the home window's "More options in
+// Settings"); view: a checked look (lib/views.js lookView).
+function openViewMessage(view) {
+  return { type: 'open_view', view };
 }
 
 // The updates message for the settings page (null without an updater).
@@ -190,6 +197,7 @@ module.exports = {
   CHANNELS,
   FORWARD_TYPES,
   snapshotMessage,
+  openViewMessage,
   loopbackOrigin,
   updatesMessage,
   connectionMessage,

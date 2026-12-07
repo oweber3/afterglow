@@ -248,14 +248,14 @@ test('view preload power: a listener can stop, and a page can read the value it 
 
 test('prefs: defaults, development default, bad values, patches', () => {
   const FL = { open_on_start: false, click_through: false, font_size: 28, opacity: 0.6, positions: {}, last_monitor: null };
-  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true, last_seen_version: null, floating_lyrics: FL });
+  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true, last_seen_version: null, favourite_views: [], floating_lyrics: FL });
   assert.equal(defaultPrefs({ startFullScreenDefault: true }).start_full_screen, true);
   const d = defaultPrefs({ startFullScreenDefault: true });
   assert.deepEqual(readPrefs({}, d), d);
   assert.deepEqual(readPrefs(null, d), d);
   assert.deepEqual(readPrefs({ desktop_app: 'x' }, d), d);
   assert.deepEqual(readPrefs({ desktop_app: { start_full_screen: false, close_quits: 'yes', intro_seen: true } }, d),
-    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false, setup_done: false, auto_update: true, last_seen_version: null, floating_lyrics: FL });
+    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false, setup_done: false, auto_update: true, last_seen_version: null, favourite_views: [], floating_lyrics: FL });
   assert.equal(readPrefs({ desktop_app: { auto_update: false } }, d).auto_update, false, '"Install updates automatically" turned off');
   assert.equal(readPrefs({ desktop_app: { auto_update: 'no' } }, d).auto_update, true, 'a bad value: on (the default)');
   assert.deepEqual(sanitizePrefsPatch({ auto_update: false }), { auto_update: false });
@@ -329,4 +329,39 @@ test('screensForHome: backend monitors with the app\'s own changes, or the displ
   await c2.toggleAll();
   assert.ok(screensForHome(c2.getLayout(), msg).every((s) => !s.active));
   assert.deepEqual(screensForHome(null, msg), []);
+});
+
+test('screensForHome: each screen carries the display\'s own name and the main screen flag', async () => {
+  // main.js wraps Electron's displays as { ...d, physical, electron }; the label is
+  // what the user sees in the system's display settings.
+  const labelled = displays().map((d) => ({
+    ...d,
+    electron: { ...d, label: d.primary ? 'DELL U2720Q' : d.id === 2 ? 'Built-in Retina Display' : '  ' },
+  }));
+  const c = new Controller({ persist: 'memory' });
+  c.setDisplays(labelled);
+  c.useDefaults();
+  const screens = screensForHome(c.getLayout(), null);
+  // Numbered left to right: the display at x=-2560 first (fixtures.js).
+  assert.deepEqual(screens.map((s) => s.displayName), ['Built-in Retina Display', 'DELL U2720Q', 'Screen 3'], 'a nameless display: "Screen N"');
+  assert.deepEqual(screens.map((s) => s.primary), [false, true, false]);
+  assert.deepEqual(screens.map((s) => s.name), ['Display 1', 'Display 2', 'Display 3'], 'the backend\'s own name stays as it was');
+
+  // From the backend's `monitors` message: the display's name when one is matched,
+  // "Screen N" when not, and the backend's primary flag when no display is known.
+  const msg = monitorsMsg();
+  const c2 = new Controller({ persist: 'memory' });
+  c2.setDisplays([labelled[0]]);
+  c2.setMonitors(msg);
+  const shown = screensForHome(c2.getLayout(), msg);
+  assert.deepEqual(shown.map((s) => s.displayName), ['Screen 1', 'DELL U2720Q', 'Screen 3']);
+  assert.deepEqual(shown.map((s) => s.primary), [false, true, false]);
+
+  const c3 = new Controller({ persist: 'memory' });
+  c3.setDisplays([]);
+  c3.setMonitors(msg);
+  const unmatched = screensForHome(c3.getLayout(), msg);
+  assert.deepEqual(unmatched.map((s) => s.displayName), ['Screen 1', 'Screen 2', 'Screen 3']);
+  assert.deepEqual(unmatched.map((s) => s.primary), [false, true, false], 'the backend\'s primary flag');
+  assert.ok(unmatched.every((s) => typeof s.name === 'string' && s.name.length > 0 && s.active === false));
 });

@@ -82,6 +82,9 @@ export function playLaunch(mode, onFinish) {
   const name = document.getElementById("app-name");
   const word = layer("word").firstElementChild;
   const mark = layer("mark");
+  const screen = document.getElementById("hero-preview");
+  const previewCorona = screen.previousElementSibling;
+  const sample = document.getElementById("sample-tag");
   const dockLogo = logo.cloneNode();
   dockLogo.className = "launch-dock-logo";
   mark.append(dockLogo);
@@ -111,7 +114,25 @@ export function playLaunch(mode, onFinish) {
   animate(layer("disc"), [
     { transform: "translate(0, 0)" }, { transform: discOffset },
   ], launchTime(15), launchTime(195));
-  animate(layer("eclipse"), [{ opacity: 1 }, { opacity: 0 }], handoffStart, flightEnd, "linear");
+  const launchRim = layer("corona").getBoundingClientRect();
+  const stage = screen.getBoundingClientRect();
+  const rimX = launchRim.left - stage.left;
+  const rimY = launchRim.top - stage.top;
+  const shape = "var(--ag-radius-10)";
+  const handoffEnd = launchTime(800);
+  // The flight leaves a ring behind. Its centre and shape become the preview's rim.
+  animate(layer("eclipse"), [{ opacity: 1 }, { opacity: 0 }], flightStart, launchTime(275), "linear");
+  animate(previewCorona, [
+    { opacity: 0, left: `${rimX}px`, top: `${rimY}px`, width: `${launchRim.width}px`, height: `${launchRim.height}px`, borderRadius: "50%" },
+    { opacity: 1, offset: .24 },
+    { opacity: 1, left: "0px", top: "0px", width: "100%", height: "100%", borderRadius: shape },
+  ], flightStart, handoffEnd, landing);
+  animate(screen, [
+    { opacity: 0, clipPath: "inset(calc(50% - 32px) calc(50% - 32px) round 32px)" },
+    { opacity: 1, clipPath: `inset(0px round ${shape})` },
+  ], launchTime(330), handoffEnd, landing);
+  animate(document.getElementById("ambient"), fadeIn, launchTime(400), end);
+  animate(sample, fadeIn, handoffEnd, end);
   animate(dockLogo, [
     { opacity: 0 }, { opacity: 1, offset: between(dockFade, handoffStart, flightEnd) }, { opacity: 0 },
   ], handoffStart, flightEnd, "linear");
@@ -134,7 +155,7 @@ export function playLaunch(mode, onFinish) {
   for (const element of document.querySelectorAll(".titlebar .icon-btn, #mock-note")) {
     animate(element, fadeIn, revealStart, revealEnd);
   }
-  for (const element of document.querySelectorAll("#home, #home-footer, #update-note")) {
+  for (const element of document.querySelectorAll(".look-heading, .look-description, .lyrics-actions, .home-side, #home-footer, #update-note")) {
     animate(element, riseIn, revealStart, revealEnd);
   }
 

@@ -131,7 +131,9 @@ html[data-card="compact"] .hsong > .cardpill {
    newest sent bubble's corner, and the fade at the top (a mask, see below) must not cut it off. */
 .chat {
   position: absolute; left: 50%; transform: translateX(-50%);
-  width: var(--col);
+  /* the mask clips at the box's edges, so the box reaches past the column on both sides: a
+     bubble swinging out on its spring, or its tail, is never cut off at the side */
+  width: calc(var(--col) + 2 * var(--chat-bleed));
   top: var(--head-h); bottom: calc(100% - var(--anchor) - var(--under));
   /* the thread dissolves at the top of the column instead of being cut off: anything that
      slides up out of the chat fades there. The strip starts at the column's own top edge, so a
@@ -143,7 +145,8 @@ html[data-card="compact"] .hsong > .cardpill {
     #000 calc(var(--u) * 5.4), #000 100%);
   -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
 }
-.stack { position: absolute; left: 0; right: 0; top: 0; bottom: var(--under); }
+.chat { --chat-bleed: calc(var(--u) * 8); }
+.stack { position: absolute; left: var(--chat-bleed); right: var(--chat-bleed); top: 0; bottom: var(--under); }
 
 .item {
   position: absolute; left: 0; right: 0; bottom: 0;

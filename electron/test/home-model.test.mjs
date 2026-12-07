@@ -2,7 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  connectionView, playerName, screensHint, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
+  connectionView, playerName, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
+  HOME_LOOKS, screenLook, toggledScreenView, nextLook, galleryLooks, homeRoomMode, screenTitle,
   setupSteps, setupStep, setupBar, setupMusicCopy, setupPrefRows, setupScreensLead, setupViewOptions, setupTips,
   uiAccent, onColour, BRAND_ACCENT, livePosition, formatTime, tileSize,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs,
@@ -107,17 +108,69 @@ test("playerName", () => {
   assert.ok(!isAppleMusic("com.apple.Safari"));
 });
 
-test("button label, screens hint, close note, track line, art url", () => {
-  assert.equal(primaryLabel(false), "Start full screen");
-  assert.equal(primaryLabel(false, 2), "Show lyrics on 2 screens");
-  assert.equal(primaryLabel(false, 1), "Show lyrics on 1 screen");
-  assert.equal(primaryLabel(true, 2), "Stop full screen");
-  const screens = [{ active: true }, { active: true }, { active: false }];
-  assert.equal(screensHint({ screens }), "", "nothing to say: the page shows the Esc tip");
-  assert.match(screensHint({ screens, fullScreen: true }), /Showing lyrics on 2 screens/);
-  assert.match(screensHint({ screens: [{ active: false }] }), /Every screen is off/);
-  assert.match(screensHint({ screens, notice: "no-screens" }), /Every screen is off/);
-  assert.match(screensHint({ screens: [] }), /Looking for your monitors/);
+test("primary label follows the offered screen numbers and lyric state", () => {
+  const screens = [1, 2, 3].map((number) => ({ number, active: true }));
+  const off = { ...screens[1], active: false };
+  assert.equal(primaryLabel(false), "Turn on a screen first");
+  assert.equal(primaryLabel(false, [off]), "Turn on a screen first");
+  assert.equal(primaryLabel(false, screens.slice(0, 1)), "Show lyrics");
+  assert.equal(primaryLabel(true, screens.slice(0, 1)), "Stop lyrics");
+  assert.equal(primaryLabel(false, screens), "Show lyrics on all 3 screens");
+  assert.equal(primaryLabel(false, [screens[0], screens[1], { ...screens[2], active: false }]), "Show lyrics on screens 1 and 2");
+  assert.equal(primaryLabel(true, [screens[2], off, screens[0]]), "Stop lyrics on screens 1 and 3");
+  assert.equal(primaryLabel(false, [off, screens[2]]), "Show lyrics on screen 3");
+});
+
+test("screen switches remember the last look and fall back to the selected look", () => {
+  assert.equal(toggledScreenView({ active: true, view: "neon" }, "glass"), "off");
+  assert.equal(toggledScreenView({ active: false, view: "off" }, "glass", "neon"), "neon");
+  assert.equal(toggledScreenView({ active: false, view: "off" }, "glass"), "glass");
+  assert.equal(toggledScreenView({ active: false, view: "aura" }, "glass"), "aura");
+  assert.equal(toggledScreenView({ active: false, view: "aura" }, "glass", "neon"), "neon");
+  assert.equal(screenLook({ active: true, view: "aura" }, "neon"), "aura");
+  assert.equal(screenLook({ view: "off" }, "ribbon"), "ribbon");
+  assert.equal(screenLook({ view: "missing" }, "off", "floating"), "kinetic");
+});
+
+test("gallery includes the eleven full-screen looks and navigation wraps", () => {
+  assert.equal(HOME_LOOKS.length, 11);
+  for (const look of HOME_LOOKS) {
+    assert.ok(PREVIEW_VIEWS.includes(look.view), look.view);
+    assert.ok(VIEWS.includes(look.view), look.view);
+  }
+  assert.equal(nextLook("ribbon", 1), "album_art");
+  assert.equal(nextLook("album_art", -1), "ribbon");
+  assert.equal(nextLook("constellation", 1), "glass");
+  assert.equal(nextLook("glass", -1), "constellation");
+  assert.equal(nextLook("off", 1), "album_art");
+});
+
+test("favourites use gallery order and navigation stays within the visible looks", () => {
+  const starred = ["ribbon", "floating", "ribbon", "glass"];
+  const visible = galleryLooks(starred, true);
+  assert.deepEqual(visible.map(({ view }) => view), ["glass", "ribbon"]);
+  assert.equal(nextLook("kinetic", 1, visible), "glass");
+  assert.equal(nextLook("kinetic", -1, visible), "ribbon");
+  assert.equal(nextLook("ribbon", 1, visible), "glass");
+  assert.equal(nextLook("glass", -1, galleryLooks([], true)), null);
+  assert.equal(galleryLooks(starred, false), HOME_LOOKS);
+});
+
+test("screen title uses the display label and falls back to the screen number", () => {
+  assert.equal(screenTitle({ displayName: "  Dell U2720Q ", number: 2 }), "Dell U2720Q");
+  assert.equal(screenTitle({ displayName: "", number: 1 }), "Screen 1");
+});
+
+test("room keeps the afterglow when the track goes away and lights up on playback", () => {
+  assert.equal(homeRoomMode("idle", false, false), "idle");
+  assert.equal(homeRoomMode("idle", true, true), "playing");
+  assert.equal(homeRoomMode("playing", true, false), "paused");
+  assert.equal(homeRoomMode("paused", false, false), "ended");
+  assert.equal(homeRoomMode("ended", false, false), "ended");
+  assert.equal(homeRoomMode("ended", true, true), "playing");
+});
+
+test("close note, track line, art url", () => {
   assert.match(closeNote({}), /keeps Afterglow running in the tray/);
   assert.match(closeNote({ closeQuits: true }), /quits/);
   assert.match(closeNote({ platform: "darwin" }), /menu bar/);

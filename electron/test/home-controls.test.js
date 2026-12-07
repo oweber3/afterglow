@@ -38,14 +38,15 @@ test('HomeWindow allows control action and main.js forwards it to the feed', () 
   assert.match(main, /feed\.send\(msg\)/);
 });
 
-test('home page removes the hero state line and exposes playback control elements', () => {
+test('the playback dock exposes transport, seek and timing controls', () => {
   const html = fs.readFileSync(path.join(ROOT, 'home', 'renderer', 'index.html'), 'utf8');
-  assert.ok(!html.includes('id="state"'), 'Playing in Apple Music line removed from hero');
-  assert.ok(!html.includes('id="state-dot"'), 'green dot removed from hero');
-  assert.ok(!html.includes('id="state-title"'));
-  for (const id of ['ctrl-prev', 'ctrl-play', 'ctrl-next', 'controls', 'progress-hit', 'progress-bar', 'bar-fill', 'progress-thumb']) {
-    assert.ok(html.includes(`id="${id}"`), `home HTML has #${id}`);
+  const dock = html.match(/<footer[^>]*id="home-footer"[^>]*>[\s\S]*?<\/footer>/)?.[0];
+  assert.ok(dock);
+  for (const id of ['ctrl-prev', 'ctrl-play', 'ctrl-next', 'controls', 'progress-hit', 'progress-bar', 'bar-fill', 'progress-thumb', 'timing-trigger']) {
+    assert.ok(dock.includes(`id="${id}"`), `the dock has #${id}`);
   }
+  assert.match(dock, /popovertarget="song-timing"/);
+  assert.match(html, /id="song-timing" popover/);
 });
 
 test('home timing buttons send a partial update for the displayed song', () => {

@@ -24,7 +24,7 @@ const FORWARD = ['status', 'track', 'playback', 'settings'];
 const BG = '#07090d'; // the page's background (look.css --bg)
 const LAUNCH_FEED_WAIT_MS = 650;
 const LAUNCH_SHOW_DEADLINE_MS = 2500;
-const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'finishSetup', 'runSetup', 'update', 'control', 'songTiming', 'setupPref', 'toggleFloating', 'whatsNew', 'whatsNewSeen', 'openRelease'];
+const ACTIONS = ['toggleFullScreen', 'openSettings', 'quit', 'setView', 'setViewOptions', 'finishSetup', 'runSetup', 'update', 'control', 'songTiming', 'setupPref', 'toggleFloating', 'whatsNew', 'whatsNewSeen', 'openRelease', 'openPlayer', 'setFavourite'];
 
 class HomeWindow {
   // feed: FeedClient. onAction(action, arg): a button in the page.

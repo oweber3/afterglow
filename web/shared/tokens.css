@@ -103,6 +103,10 @@
   --ag-quick-panel-backdrop: blur(50px) saturate(1.1);
   --ag-shortcut-backdrop: blur(14px);
   --ag-titlebar-backdrop: blur(18px);
+  /* Liquid glass popovers (liquid-glass.css): light enough frost that the bent edges show */
+  --ag-liquid-glass-backdrop: blur(14px) saturate(1.6) brightness(0.9);
+  --ag-liquid-glass-fill: color-mix(in oklab, var(--ag-quick-menu-fill) 58%, transparent);
+  --ag-liquid-glass-edge: linear-gradient(135deg, var(--ag-white-60), var(--ag-white-05) 35%, transparent 60%, var(--ag-white-30));
 
   /* Shared glass rings and shadows */
   --ag-floating-bar-ring: inset 0 0 0 1px var(--ag-white-14);

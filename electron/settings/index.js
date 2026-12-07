@@ -10,9 +10,10 @@
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
-  CHANNELS, FORWARD_TYPES, snapshotMessage, updatesMessage, connectionMessage, setSettingsMessage,
+  CHANNELS, FORWARD_TYPES, snapshotMessage, openViewMessage, updatesMessage, connectionMessage, setSettingsMessage,
   layoutChanges, monitorsForWindow, centredBounds, loginItemSpec, senderAllowed,
 } = require('../lib/settingsbridge');
+const { lookView } = require('../lib/views');
 const { updateText } = require('../lib/updates');
 const { PreviewCache, slotName } = require('./previewcache');
 const { LIGHTS_CHANNELS, subscribeMessage, actionMessage } = require('./lights');
@@ -64,6 +65,8 @@ class SettingsWindow {
     this.last = { settings: null, monitors: null, status: null, track: null };
     this.offs = [];
     this.sanitize = null;
+    this.viewOptionPatch = null;
+    this.pendingView = null; // a look's options to show as soon as the page is ready
     this.previewUrl = null;
     this.snapshots = null;
     this.previewCache = null;
@@ -99,6 +102,7 @@ class SettingsWindow {
     this.app = app;
     import(MODEL_URL).then((m) => {
       this.sanitize = m.sanitizePatch;
+      this.viewOptionPatch = m.viewOptionPatch;
       this.previewUrl = m.previewUrl;
     })
       .catch((err) => this.log(`settings: could not load model.mjs: ${err.message}`));
@@ -165,6 +169,9 @@ class SettingsWindow {
         updates: updatesMessage(this.updater, updateText),
         previewOrigin: this.httpOrigin,
       }), logo: logoUrl(), platform: process.platform, previewActive: this.previewActive(), previewVisible: this.previewVisible(), previews });
+      // A look's options asked for before the page was ready (the home window's Customise popover).
+      this.showView(this.pendingView);
+      this.pendingView = null;
     });
     ipcMain.handle('settings:preview-snapshot', async (ev, request) => {
       if (!fromPage(ev) || ev.senderFrame !== ev.sender.mainFrame || !this.previewVisible()
@@ -239,13 +246,16 @@ class SettingsWindow {
   }
 
   // fromWebContents: centre on that window's display; otherwise on the
-  // display under the mouse pointer (tray, hotkey).
-  open({ fromWebContents = null } = {}) {
+  // display under the mouse pointer (tray, hotkey). view: show that look's
+  // own options on the Screens page (a checked look, or null).
+  open({ fromWebContents = null, view = null } = {}) {
     const { BrowserWindow, screen } = require('electron');
+    const wanted = lookView(view);
     if (this.win && !this.win.isDestroyed()) {
       if (this.win.isMinimized()) this.win.restore();
       this.win.show();
       this.win.focus();
+      this.showView(wanted);
       return this.win;
     }
     let display = null;
@@ -278,6 +288,7 @@ class SettingsWindow {
     });
     this.win = win;
     this.pageReady = false;
+    this.pendingView = wanted;
     this.loadCachedPreviews(); // read while the page loads
     win.setMenu(null);
     const wc = win.webContents;
@@ -322,6 +333,7 @@ class SettingsWindow {
         this.snapshots?.stop();
         this.win = null;
         this.pageReady = false;
+        this.pendingView = null;
       }
     });
     win.loadFile(PAGE).catch((err) => this.log(`settings page failed to load: ${err.message}`));
@@ -345,6 +357,20 @@ class SettingsWindow {
     if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) win.moveTop();
   }
 
+  // Take the page to a look's own options on the Screens page (the home
+  // window's Customise popover). Waits for the page when it is still loading.
+  showView(view) {
+    const wanted = lookView(view);
+    if (!wanted) return false;
+    if (!this.pageReady) {
+      this.pendingView = wanted;
+      return false;
+    }
+    this.send(openViewMessage(wanted));
+    this.pendingView = null;
+    return true;
+  }
+
   apply(patch) {
     if (!this.sanitize) return;
     const msg = setSettingsMessage(patch, this.sanitize);
@@ -355,6 +381,17 @@ class SettingsWindow {
     }
     this.log(`settings: ${JSON.stringify(msg.settings)}`);
     this.controller.noteSent(layoutChanges(msg.settings));
+  }
+
+  // A look's option change from the home window ({ view, patch }): only that
+  // look's options pass (model.mjs viewOptionPatch), then the change is saved
+  // the way the page's own controls save it.
+  setViewOptions(arg) {
+    if (!this.viewOptionPatch || !arg || typeof arg !== 'object') return false;
+    const settings = this.viewOptionPatch(arg.view, arg.patch);
+    if (!settings) return false;
+    this.apply(settings);
+    return true;
   }
 
   // Turn the feed's `lights` topic on or off (the Lights page is open or not).
