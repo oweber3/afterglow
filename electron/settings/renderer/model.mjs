@@ -250,7 +250,8 @@ export const LYRICS_ALIGNS = ["view", "left", "center"];
 export const CONTROLBAR_HIDES = ["fast", "normal", "slow", "never"];
 export const CONTROLBAR_POSITIONS = ["bottom", "top"];
 export const CONTROLBAR_SIZES = ["normal", "compact"];
-// Render quality (web/shared/quality.js): auto picks balanced on a Retina Mac, full elsewhere.
+// Render quality (web/shared/quality.js): auto picks balanced on battery or when the computer
+// is hot, full while it is plugged in and cool.
 export const RENDER_QUALITIES = ["auto", "full", "balanced"];
 // The lyric views that ignore lyrics_align (their layout is their design).
 export const ALIGN_FIXED_VIEWS = ["kinetic", "bubbles", "constellation", "lens", "glass", "liquid", "album_art"];

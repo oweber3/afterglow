@@ -203,6 +203,13 @@ class WindowManager {
     return null;
   }
 
+  // Tell every open view page something (the power state: lib/power.js).
+  broadcast(channel, payload) {
+    for (const { win } of this.wins.values()) {
+      if (!win.isDestroyed()) win.webContents.send(channel, payload);
+    }
+  }
+
   closeAll() {
     for (const { win } of this.wins.values()) {
       if (!win.isDestroyed()) win.destroy();

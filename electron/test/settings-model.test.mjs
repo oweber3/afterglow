@@ -728,4 +728,8 @@ test("render quality: the values, the default, the rules, and the General page's
   assert.deepEqual(radios, RENDER_QUALITIES, "one choice per allowed value, in order");
   assert.ok(js.includes("send({ render_quality: e.target.value })"), "a click sends the setting");
   assert.ok(js.includes("r.value === eff.render_quality"), "the page shows the effective value");
+  assert.ok(
+    general.includes("Auto picks it on battery or when the computer is hot"),
+    "Auto is described as following the power and the heat, not the screen",
+  );
 });

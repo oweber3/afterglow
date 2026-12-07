@@ -40,10 +40,10 @@ function exposedKeys(src, name) {
   return [...body.matchAll(/^ {2}(\w+)[(:]/gm)].map((m) => m[1]).sort();
 }
 
-test('view preload exposes only openSettings, cycleView, exitFullScreen and isDesktopApp', () => {
+test('view preload exposes only the view controls, the app flag and the power state', () => {
   const src = fs.readFileSync(path.join(ROOT, 'viewpreload.js'), 'utf8');
   assert.equal((src.match(/exposeInMainWorld\(/g) || []).length, 1);
-  assert.deepEqual(exposedKeys(src, 'afterglow'), ['cycleView', 'exitFullScreen', 'isDesktopApp', 'openSettings']);
+  assert.deepEqual(exposedKeys(src, 'afterglow'), ['cycleView', 'exitFullScreen', 'isDesktopApp', 'openSettings', 'power']);
   assert.ok(!/require\((?!'electron')/.test(src), 'requires nothing but electron');
 });
 

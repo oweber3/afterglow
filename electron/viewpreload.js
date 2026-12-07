@@ -4,6 +4,10 @@
 //   window.afterglow.openSettings()   open (or focus) the settings window
 //   window.afterglow.cycleView()      next view on this page's monitor
 //   window.afterglow.exitFullScreen() close the lyric windows, back to the home window
+//   window.afterglow.power.get()      { onBattery, hot } this computer's power, or null
+//                                     while the app hasn't said (the views' Quality
+//                                     "Auto" reads it: web/shared/quality.js)
+//   window.afterglow.power.onChange(fn)  fn(state) on every change; returns unsubscribe
 // and adds, without any help from the view itself:
 //   - Esc leaves full screen (back to the home window). A page that uses Esc
 //     for itself keeps it: if, when the key goes down, the page has something
@@ -14,10 +18,38 @@
 //   - Small "Exit full screen" and "Settings" buttons in the top-left corner
 //     that fade in when the mouse moves and hide again with the page's cursor
 //     idle timer (the .cursor-idle class from web/shared/cursor.js), or after 3 s.
-// Channel names: see lib/settingsbridge.js (repeated here: a sandboxed
-// preload can't require local files).
+// Channel names: see lib/settingsbridge.js and lib/power.js (repeated here: a
+// sandboxed preload can't require local files).
 
 const { contextBridge, ipcRenderer } = require('electron');
+
+// -- power (lib/power.js: the main process owns the state and pushes changes) ----------
+
+const POWER_READ = 'afterglow:power-read';
+const POWER_STATE = 'afterglow:power';
+
+let powerState = null; // null: the app hasn't reported yet (a browser, or too early)
+const powerListeners = new Set();
+
+function setPower(report) {
+  const next = report && typeof report === 'object'
+    ? { onBattery: report.onBattery === true, hot: report.hot === true }
+    : null;
+  const same = next === null ? powerState === null
+    : Boolean(powerState) && powerState.onBattery === next.onBattery && powerState.hot === next.hot;
+  powerState = next;
+  if (same) return;
+  for (const fn of [...powerListeners]) {
+    try {
+      fn(next);
+    } catch (err) {
+      console.error(err);
+    }
+  }
+}
+
+ipcRenderer.on(POWER_STATE, (_ev, report) => setPower(report));
+ipcRenderer.send(POWER_READ); // the page asks for the quality before it is made: answer at once
 
 contextBridge.exposeInMainWorld('afterglow', {
   isDesktopApp: true,
@@ -29,6 +61,15 @@ contextBridge.exposeInMainWorld('afterglow', {
   },
   exitFullScreen() {
     ipcRenderer.send('afterglow:exit-full-screen');
+  },
+  power: {
+    // A copy each call: the page can't reach into this context.
+    get: () => (powerState ? { ...powerState } : null),
+    onChange(fn) {
+      if (typeof fn !== 'function') return () => {};
+      powerListeners.add(fn);
+      return () => powerListeners.delete(fn);
+    },
   },
 });
 

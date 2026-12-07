@@ -6,7 +6,7 @@
 
 const os = require('node:os');
 const path = require('node:path');
-const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell } = require('electron');
+const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell, powerMonitor } = require('electron');
 
 const { Backend, backendLogPath } = require('./lib/backend');
 const { FeedClient } = require('./lib/feed');
@@ -17,6 +17,7 @@ const { resolvePort, editConfigFile, configPathFor, ensureConfigDir, claimPort }
 const { VIEWS, viewLabel } = require('./lib/views');
 const { createTrayIcon, createMenuBarIcon, createAppIcon, logoDataUrl } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed, controlMessage } = require('./lib/settingsbridge');
+const power = require('./lib/power');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
 const { screensForHome } = require('./lib/homebridge');
@@ -74,6 +75,7 @@ let flyout = null; // the tray icon's panel (Windows; the Mac menu bar icon open
 let floating = null; // the floating lyrics window (floating/index.js)
 let prefs = null;
 let updater = null; // lib/updates.js
+let powerWatch = null; // lib/power.js: the battery and the heat, for the views' Quality "Auto"
 let shuttingDown = false;
 let backendStopped = false;
 
@@ -266,6 +268,19 @@ async function start() {
     updateTray(layout);
     pushApp();
   });
+
+  // Quality "Auto" follows the computer, not the screen (lib/power.js): the views read
+  // the battery and the heat through their preload (viewpreload.js), so a change pushes
+  // to every open lyric window.
+  powerWatch = power.watchPower({
+    powerMonitor,
+    log,
+    onChange: (snapshot) => {
+      if (shuttingDown || !windows) return;
+      windows.broadcast(power.CHANNELS.state, snapshot);
+    },
+  });
+  powerWatch.start();
 
   listenToViews();
   home.start();
@@ -570,6 +585,12 @@ function listenToViews() {
   ipcMain.on(CHANNELS.viewReady, (ev) => {
     if (fromView(ev)) windows.markViewReady(ev.sender);
   });
+  // A view asks for the power state as it loads (it decides its Quality "Auto" before
+  // the first settings message); changes are pushed to every window (lib/power.js).
+  ipcMain.on(power.CHANNELS.read, (ev) => {
+    if (!fromView(ev)) return;
+    ev.sender.send(power.CHANNELS.state, powerWatch ? powerWatch.state() : null);
+  });
 }
 
 // -- actions -------------------------------------------------------------------
@@ -845,6 +866,7 @@ async function shutdown() {
     updater.beforeQuit(); // Mac: install a downloaded version once Afterglow has quit
     updater.stop();
   }
+  if (powerWatch) powerWatch.stop();
   if (settings) settings.stop();
   if (home) home.stop();
   if (flyout) flyout.stop();

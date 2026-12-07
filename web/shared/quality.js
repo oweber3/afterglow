@@ -4,22 +4,32 @@
 //   "balanced"  soft effect layers (glows, blurs, bloom, haze) drawn at BALANCED_EFFECT_SCALE of
 //               their resolution and stretched up, and ambient/background motion capped at
 //               BALANCED_FPS. Lyrics, text and album art are not meant to change.
-//   "auto"      (the default) balanced on a high-density Mac screen (devicePixelRatio >= 2: a
-//               Retina MacBook draws ~4x the pixels on a laptop GPU), full everywhere else.
+//   "auto"      (the default) follows the computer, not the screen: full while it is plugged in
+//               and cool, balanced on battery or while it is hot (the system reports serious or
+//               critical thermal pressure; the app decides that, with a minute of hysteresis,
+//               in electron/lib/power.js). Without power information - a browser tab, the mock
+//               feed, an older app build - it keeps the older rule: balanced on a high-density
+//               Mac screen (devicePixelRatio >= 2: a Retina MacBook draws ~4x the pixels on a
+//               laptop GPU), full everywhere else.
 //
 // A view only ever sees "full" or "balanced":
 //
 //   import { renderQuality, BALANCED_EFFECT_SCALE, effectScale } from "../../shared/quality.js";
 //   ag.on("settings", (s) => { quality = renderQuality(s); glowCanvasScale = effectScale(quality); });
 //
+// The power comes from the app's preload (window.afterglow.power, electron/viewpreload.js).
+// On a change the frame cap is re-applied at once; a view's own layers take the new scale
+// on their next renderQuality call, which its settings handler can also do on a power
+// change: pass the same function to onPowerChange(apply).
+//
 // For the frame cap of ambient motion see ambientCap() in framecap.js.
 //
-// URL override, for comparing the two on one machine: ?quality=full or ?quality=balanced wins over
-// the setting. Battery power is not detected (the app has no power information yet); resolveQuality
-// takes onBattery so it can be passed once something reports it.
+// URL overrides, for comparing on one machine: ?quality=full or ?quality=balanced wins over
+// the setting.
 //
-// No imports and no DOM in the pure part; a missing or unknown setting means "auto", so an older
-// backend works.
+// No DOM and no imports in the pure part; a missing or unknown setting means "auto", so an
+// older backend works. (renderQuality does import framecap.js, at the moment a power change
+// arrives, to re-apply the cap.)
 
 export const RENDER_QUALITIES = ["auto", "full", "balanced"];
 export const BALANCED_FPS = 30;            // cap for ambient/background motion when balanced
@@ -39,13 +49,73 @@ export function isMacPlatform(platform) {
 }
 
 // Pure: the level to draw at. setting: "auto" | "full" | "balanced" (anything else: auto).
-// env: { dpr, platform, onBattery } (all optional; unknown means "not a reason to go balanced").
+// env: { dpr, platform, onBattery, hot, powerKnown } (all optional). powerKnown: the app
+// reported the power; without it the screen decides, as it always has.
 export function resolveQuality(setting, env = {}) {
   if (setting === "full" || setting === "balanced") return setting;
-  const { dpr = 1, platform = "", onBattery = false } = env || {};
-  if (onBattery === true) return "balanced";
+  const { dpr = 1, platform = "", onBattery = false, hot = false, powerKnown = false } = env || {};
+  if (hot === true) return "balanced";             // heat wins: a hot machine on the charger
+  if (powerKnown === true) return onBattery === true ? "balanced" : "full";
+  if (onBattery === true) return "balanced";       // battery known, heat not
   return isMacPlatform(platform) && Number(dpr) >= HIGH_DPR ? "balanced" : "full";
 }
+
+// Pure: what the app reports ({ onBattery, hot }) as the power part of a resolveQuality env.
+// No report (no app, or it hasn't said yet): power unknown.
+export function powerEnv(report) {
+  if (!report || typeof report !== "object") return { onBattery: false, hot: false, powerKnown: false };
+  return { onBattery: report.onBattery === true, hot: report.hot === true, powerKnown: true };
+}
+
+// What the app reports right now (electron/viewpreload.js), or null.
+export function readPowerReport(g = globalThis) {
+  const power = g && g.afterglow && g.afterglow.power;
+  if (!power || typeof power.get !== "function") return null;
+  try {
+    return power.get();
+  } catch {
+    return null; // a broken bridge is no reason to fail a render
+  }
+}
+
+const powerListeners = new Set();
+let watched = null; // the page's power bridge, once there is one
+
+// Run fn() on every power change the app reports. Returns an unsubscribe function. On a page
+// without the app's preload nothing ever fires (and nothing is lost: there is no power news).
+export function onPowerChange(fn, g = globalThis) {
+  if (typeof fn !== "function") return () => {};
+  powerListeners.add(fn);
+  listenForPower(g);
+  return () => powerListeners.delete(fn);
+}
+
+// Subscribe to the page's power bridge, once. Returns false while there is no bridge yet.
+function listenForPower(g) {
+  const power = g && g.afterglow && g.afterglow.power;
+  if (!power || typeof power.onChange !== "function") return false;
+  if (watched === power) return true;
+  watched = power;
+  try {
+    power.onChange(() => {
+      for (const fn of [...powerListeners]) {
+        try {
+          fn();
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    });
+    return true;
+  } catch (err) {
+    watched = null;
+    console.error(err);
+    return false;
+  }
+}
+
+// What this page last resolved its quality from, so a power change can resolve it again.
+let lastAsk = null;
 
 // Pure: ?quality=full | balanced from a location.search string, else null.
 export function parseQualityOverride(search) {
@@ -55,18 +125,38 @@ export function parseQualityOverride(search) {
   return s === "full" || s === "balanced" ? s : null;
 }
 
-// What this page runs on: devicePixelRatio and the OS platform string.
+// What this page runs on: devicePixelRatio, the OS platform string and the power.
 export function browserEnv(g = globalThis) {
   const nav = g.navigator || {};
   const platform = (nav.userAgentData && nav.userAgentData.platform) || nav.platform || "";
   const dpr = typeof g.devicePixelRatio === "number" && g.devicePixelRatio > 0 ? g.devicePixelRatio : 1;
-  return { dpr, platform, onBattery: false };
+  return { dpr, platform, ...powerEnv(readPowerReport(g)) };
 }
 
 // The level for this page: "full" or "balanced". Call it again when settings arrive; the screen
-// density is read each call, so a window moved to another monitor picks up the new one.
+// density and the power are read each call, so a window moved to another monitor, a charger
+// plugged in or a machine that stopped being hot all pick up the new one.
 export function renderQuality(settings, env = browserEnv(), search = globalThis.location?.search || "") {
-  return parseQualityOverride(search) || resolveQuality(qualitySetting(settings), env);
+  lastAsk = { setting: qualitySetting(settings), search };
+  followPower();
+  return parseQualityOverride(search) || resolveQuality(lastAsk.setting, env);
+}
+
+// A power change is not a settings message, so nothing would re-run. The frame cap is ours to
+// re-apply (framecap.js), which is what the motion in every view follows; a view's own
+// handlers register through onPowerChange() and get the rest at once.
+let following = false;
+
+function followPower() {
+  if (following || !listenForPower(globalThis)) return;
+  following = true;
+  powerListeners.add(reapplyFrameCap);
+}
+
+function reapplyFrameCap() {
+  if (!lastAsk) return;
+  const level = parseQualityOverride(lastAsk.search) || resolveQuality(lastAsk.setting, browserEnv());
+  import("./framecap.js").then((framecap) => framecap.setRenderQuality(level)).catch(() => {});
 }
 
 // Resolution scale for a soft effect layer at a level: 1 (full) or BALANCED_EFFECT_SCALE.

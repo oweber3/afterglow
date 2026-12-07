@@ -128,16 +128,20 @@ function fakeView() {
     },
     addEventListener() {},
   };
+  const pushes = []; // [channel, handler] the preload listens on
   const electron = {
     contextBridge: { exposeInMainWorld: (name, api) => (exposed[name] = api) },
-    ipcRenderer: { send: (ch, arg) => sent.push([ch, arg]) },
+    ipcRenderer: {
+      send: (ch, arg) => sent.push([ch, arg]),
+      on: (ch, fn) => pushes.push([ch, fn]),
+    },
   };
   const ctx = vm.createContext({
     require: (m) => {
       assert.equal(m, 'electron');
       return electron;
     },
-    window, document, setTimeout, clearTimeout, MutationObserver: class { observe() {} },
+    window, document, setTimeout, clearTimeout, MutationObserver: class { observe() {} }, console,
   });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'viewpreload.js'), 'utf8'), ctx);
   const keydown = async (key = 'Escape', mods = {}) => {
@@ -150,7 +154,14 @@ function fakeView() {
     for (const l of listeners.filter((x) => x.type === 'keydown' && !x.capture)) l.fn(e);
     await new Promise((r) => setTimeout(r, 5));
   };
-  return { sent, exposed, page, window, keydown, escapes: () => sent.filter(([ch]) => ch === 'afterglow:escape').map(([, a]) => a) };
+  // The main process pushing the power state (lib/power.js), as the preload would get it.
+  const pushPower = (state, ch = 'afterglow:power') => {
+    for (const [channel, fn] of pushes.filter(([c]) => c === ch)) fn({}, state);
+  };
+  return {
+    sent, exposed, page, window, keydown, pushes, pushPower,
+    escapes: () => sent.filter(([ch]) => ch === 'afterglow:escape').map(([, a]) => a),
+  };
 }
 
 // What main.js does with each report.
@@ -191,6 +202,46 @@ test('view preload API: exitFullScreen sends the exit request', () => {
   assert.equal(v.exposed.afterglow.isDesktopApp, true);
   v.exposed.afterglow.exitFullScreen();
   assert.deepEqual(v.sent.at(-1), ['afterglow:exit-full-screen', undefined]);
+});
+
+test('view preload power: asked for as the page loads, because Quality "Auto" needs it at once', () => {
+  const v = fakeView();
+  assert.deepEqual(v.sent[0], ['afterglow:power-read', undefined], 'the first thing it does');
+  assert.deepEqual(v.pushes.map(([ch]) => ch), ['afterglow:power'], 'and it listens for changes');
+  assert.equal(v.exposed.afterglow.power.get(), null, 'nothing known yet');
+});
+
+test('view preload power: the state the app pushes, and only a real change is announced', () => {
+  const v = fakeView();
+  // The preload builds these objects in its own context, so compare their contents.
+  const plain = (state) => (state ? { ...state } : state);
+  const seen = [];
+  v.exposed.afterglow.power.onChange((state) => seen.push(plain(state)));
+
+  v.pushPower({ onBattery: true, hot: false });
+  assert.deepEqual(plain(v.exposed.afterglow.power.get()), { onBattery: true, hot: false });
+  v.pushPower({ onBattery: true, hot: false }); // the same again
+  assert.deepEqual(seen, [{ onBattery: true, hot: false }], 'announced once');
+
+  v.pushPower({ onBattery: false, hot: true });
+  assert.deepEqual(seen.at(-1), { onBattery: false, hot: true });
+  v.pushPower({ onBattery: 'yes', hot: 1 }); // a bad message from a broken sender
+  assert.deepEqual(plain(v.exposed.afterglow.power.get()), { onBattery: false, hot: false }, 'only true is true');
+  v.pushPower(null); // the app gave up (no powerMonitor)
+  assert.equal(v.exposed.afterglow.power.get(), null);
+  assert.equal(seen.at(-1), null);
+});
+
+test('view preload power: a listener can stop, and a page can read the value it got', () => {
+  const v = fakeView();
+  const seen = [];
+  const off = v.exposed.afterglow.power.onChange((state) => seen.push(state));
+  v.pushPower({ onBattery: true, hot: false });
+  off();
+  v.pushPower({ onBattery: false, hot: false });
+  assert.equal(seen.length, 1, 'only the change it was there for');
+  assert.equal(v.exposed.afterglow.power.get().onBattery, false);
+  assert.equal(typeof v.exposed.afterglow.power.onChange('nope'), 'function', 'a bad listener is ignored, not thrown');
 });
 
 // -- preferences ----------------------------------------------------------------------
