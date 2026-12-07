@@ -40,20 +40,20 @@ def click_track(bpm=120, seconds=8.0, noise=0.01, seed=1):
 
 
 def beat_times(results, hop=HOP):
-    return [i * hop / SR for i, (_, beat) in enumerate(results) if beat]
+    return [i * hop / SR for i, (_, beat, _) in enumerate(results) if beat]
 
 
 # -- silence -----------------------------------------------------------------
 def test_silence_is_zero_and_never_beats():
     results = run(np.zeros(SR * 3, dtype=np.float32))
-    assert all(level == 0.0 for level, _ in results)
-    assert not any(beat for _, beat in results)
+    assert all(level == 0.0 for level, _, _ in results)
+    assert not any(beat for _, beat, _ in results)
 
 
 # -- sine --------------------------------------------------------------------
 def test_sine_level_rises_to_full_and_holds():
     results = run(sine(440, 3.0))
-    levels = [lv for lv, _ in results]
+    levels = [lv for lv, _, _ in results]
     assert all(0.0 <= lv <= 1.0 for lv in levels)
     assert levels[-1] > 0.95
     # Attack is fast: near full within ~150 ms.
@@ -72,12 +72,12 @@ def test_steady_bass_tone_has_no_beats_after_its_onset():
 
 
 def test_quiet_sine_is_normalized_up():
-    levels = [lv for lv, _ in run(sine(440, 3.0, amp=0.05))]
+    levels = [lv for lv, _, _ in run(sine(440, 3.0, amp=0.05))]
     assert levels[-1] > 0.95
 
 
 def test_near_silent_hiss_is_not_stretched_to_full():
-    levels = [lv for lv, _ in run(sine(440, 3.0, amp=0.003))]
+    levels = [lv for lv, _, _ in run(sine(440, 3.0, amp=0.003))]
     assert levels[-1] < 0.2
 
 
@@ -113,7 +113,7 @@ def test_click_track_with_uneven_blocks():
     a, t, times, pos = Analyzer(SR), 0.0, [], 0
     while pos + 1920 <= len(sig):
         n = int(rng.choice([1440, 1920]))
-        _, beat = a.process(sig[pos : pos + n])
+        _, beat, _ = a.process(sig[pos : pos + n])
         pos += n
         if beat:
             times.append(pos / SR)
@@ -149,6 +149,11 @@ def test_beat_detector_band_bins():
 def test_audio_msg_shape():
     m = audio_msg(0.123456, True)
     assert m == {"v": 1, "type": "audio", "level": 0.123, "beat": True}
+    # `spectrum` (added) rides along when the stream passes one, and only then.
+    m = audio_msg(0.123456, True, [0.1234, 1.0, 0.0] * 8)
+    assert m["level"] == 0.123 and m["beat"] is True
+    assert m["spectrum"] == [0.12, 1.0, 0.0] * 8
+    assert m["spectrum"][0] == 0.12  # rounded to two places, as the README says
 
 
 class FakeSource:
@@ -185,7 +190,7 @@ def test_stream_yields_messages_from_source():
     src = FakeSource(list(frames(sine(440, 1.0))))
     msgs = collect(src, 20)
     assert len(msgs) == 20
-    assert all(set(m) == {"v", "type", "level", "beat"} for m in msgs)
+    assert all(set(m) == {"v", "type", "level", "beat", "spectrum"} for m in msgs)
     assert all(m["type"] == "audio" and m["v"] == 1 for m in msgs)
     assert msgs[-1]["level"] > 0.9
     assert src.started and src.stopped
@@ -196,6 +201,7 @@ def test_stream_keeps_yielding_zero_without_device():
     msgs = collect(src, 15)
     assert msgs[3]["level"] > 0
     assert all(m["level"] == 0.0 and m["beat"] is False for m in msgs[5:])
+    assert all(m["spectrum"] == [0.0] * 24 for m in msgs[5:])  # silence: all zeros
     assert src.stopped
 
 
