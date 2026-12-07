@@ -143,9 +143,10 @@ SPREAD_MAX_SPAN_MS = 30_000
 # 9: TTML singer roles and timed backing vocals.
 # 10: words masked with a dash ("b-") count as censored.
 # 11: record the matched duration and retry outdated optional-source checks.
+# 12: an uncensored find from a later provider beats a bleeped one; plural credit labels.
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
-CACHE_VERSION = 11
+CACHE_VERSION = 12
 
 
 # --------------------------------------------------------------------------
@@ -1065,6 +1066,20 @@ def wants_clean(wanted: TrackQuery) -> bool:
     return bool(_CLEAN_MARK.search(wanted.title or "") or _CLEAN_MARK.search(wanted.album or ""))
 
 
+def _fits_edition(result: LyricsResult, want_clean: bool) -> bool:
+    """Bleeped text fits only a clean edit; uncensored text fits any edition."""
+    return want_clean or not is_censored_text(_result_text(result))
+
+
+def _chain_rank(result: LyricsResult | None, want_clean: bool) -> tuple[int, bool]:
+    """Rank across providers: sync quality first, then (at equal quality) text that
+    fits the playing edition, so an explicit track isn't shown bleeped lyrics when
+    another source has the real words."""
+    if result is None:
+        return (0, False)
+    return (result_rank(result), _fits_edition(result, want_clean))
+
+
 def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult | None, int]:
     """Best record as ``(result, kind)`` among those scoring >= MATCH_THRESHOLD.
 
@@ -1355,6 +1370,7 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     stale = cached.result if cached is not None else None
 
     query = TrackQuery(title, artist, album, duration_ms, lang=lang)
+    want_clean = wants_clean(query)
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S), verify=shared_ssl_context())
     had_error = False
@@ -1376,9 +1392,9 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                 checked.add(provider.name)
             else:
                 had_error = True
-            if found is not None and result_rank(found) > result_rank(result):
+            if found is not None and _chain_rank(found, want_clean) > _chain_rank(result, want_clean):
                 result = found
-            if result is not None and result.word_synced:
+            if result is not None and result.word_synced and _fits_edition(result, want_clean):
                 break  # nothing ranks higher
     finally:
         if own_client:
