@@ -18,7 +18,7 @@
 export const OPTIONS = Object.freeze([
   {
     key: "liquid_highlight", param: "highlight", label: "Goo", kind: "color",
-    help: "The colour a word oozes out of the last one in",
+    help: "The color a word oozes out of the last one in",
     values: [{ value: "accent", label: "Accent" }, { value: "white", label: "White" }],
     default: "accent",
   },

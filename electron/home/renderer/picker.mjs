@@ -193,10 +193,10 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     const look = looks.get(selectedView);
     const starred = favourites.includes(selectedView);
     favourite.setAttribute("aria-pressed", String(starred));
-    favourite.setAttribute("aria-label", starred ? `Remove ${look.name} from favourites` : `Add ${look.name} to favourites`);
-    favourite.title = starred ? "Remove from favourites" : "Add to favourites";
+    favourite.setAttribute("aria-label", starred ? `Remove ${look.name} from favorites` : `Add ${look.name} to favorites`);
+    favourite.title = starred ? "Remove from favorites" : "Add to favorites";
     filter.setAttribute("aria-pressed", String(favouritesOnly));
-    filter.title = favouritesOnly ? "Show all looks" : "Show only your favourites";
+    filter.title = favouritesOnly ? "Show all looks" : "Show only your favorites";
     $("favourites-count").textContent = galleryLooks(favourites, true).length;
     const shown = galleryLooks(favourites, favouritesOnly);
     const hasScreen = screens.some(({ id }) => id === selectedId);
@@ -212,7 +212,7 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
       const isFavourite = favourites.includes(view);
       marker.toggleAttribute("hidden", !isFavourite);
       tile.hidden = !shown.includes(looks.get(view));
-      tile.setAttribute("aria-label", `${looks.get(view).name}${isFavourite ? ", favourite" : ""}`);
+      tile.setAttribute("aria-label", `${looks.get(view).name}${isFavourite ? ", favorite" : ""}`);
       tile.setAttribute("aria-checked", String(selected));
       tile.disabled = !hasScreen;
       tile.tabIndex = view === tabStop ? 0 : -1;

@@ -125,7 +125,7 @@ test("the line under the targets says what to do next", () => {
   const h = (o) => targetsHint({ targets: [], selected: [], enabled: false, state: "off", ...o });
   assert.match(h({}), /Turn on Sync lights/);
   assert.match(h({ state: "connecting" }), /Loading/);
-  assert.match(h({ state: "connected" }), /No colour lights/);
+  assert.match(h({ state: "connected" }), /No color lights/);
   assert.match(h({ state: "unreachable" }), /answers again/);
   assert.match(h({ targets, selected: [], enabled: true, state: "connected" }), /Nothing picked yet/);
   assert.match(h({ targets, selected: [], enabled: false, state: "connected" }), /Tick the rooms/);

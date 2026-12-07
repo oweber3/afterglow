@@ -25,7 +25,7 @@ const FADE_MS = 150; // reduced motion: a plain fade
 const SPRING = "cubic-bezier(.16, 1, .3, 1)";
 
 // Labels as the settings window words them (electron/settings/renderer/index.html).
-const BACKGROUND_VALUES = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colours"]];
+const BACKGROUND_VALUES = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colors"]];
 const FONT_VALUES = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"], ["heros", "Helvetica-like"]];
 export const ACCENT_SWATCHES = [
   ["#ff5a5f", "Coral"], ["#ff9f1c", "Amber"], ["#f4d35e", "Gold"], ["#4ade80", "Green"],
@@ -45,7 +45,7 @@ export const OPTIONS = Object.freeze({
   bubbles_song_font: choice("bubbles_song_font", "Song font", FONT_VALUES, "system"),
   lyrics_text_scale: { key: "lyrics_text_scale", label: "Size", kind: "range", min: TEXT_SCALE_MIN, max: TEXT_SCALE_MAX, step: 0.05, default: 1 },
   lyrics_font: choice("lyrics_font", "Lyric font", [["view", "View's own"], ...FONT_VALUES], "view"),
-  lyrics_align: choice("lyrics_align", "Alignment", [["view", "View's own"], ["left", "Left"], ["center", "Centre"]], "view"),
+  lyrics_align: choice("lyrics_align", "Alignment", [["view", "View's own"], ["left", "Left"], ["center", "Center"]], "view"),
   accent_color: { key: "accent_color", label: "Accent", kind: "accent", values: [{ value: "album", label: "Follow the album" }, ...ACCENT_SWATCHES.map(([value, label]) => ({ value, label }))], default: "album" },
 });
 
@@ -178,12 +178,12 @@ export function settingsPatch(option, value) {
   }
 }
 
-// What a dropdown lists for an option and its current value: its values, plus "Your colour" for
+// What a dropdown lists for an option and its current value: its values, plus "Your color" for
 // a colour set elsewhere (the settings window's picker) that is not one of them.
 export function menuItems(option, value) {
   const items = option.values.map((v) => ({ value: v.value, label: v.label }));
   if ((option.kind === "color" || option.kind === "accent") && typeof value === "string" && !items.some((i) => i.value === value)) {
-    items.push({ value, label: "Your colour" });
+    items.push({ value, label: "Your color" });
   }
   return items;
 }
@@ -664,7 +664,7 @@ export function mountQuickPanel(ag, options = {}) {
               custom.remove();
               inputs.splice(inputs.indexOf(custom.firstChild), 1);
             }
-            custom = addChoice(value, "Your colour");
+            custom = addChoice(value, "Your color");
           }
           for (const i of inputs) i.checked = i.value === value;
         },

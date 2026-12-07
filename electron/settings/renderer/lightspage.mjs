@@ -10,9 +10,9 @@ import {
 } from "./lights.mjs";
 
 const SOURCE_NOTES = {
-  album: "The song's colours, spread across your lights",
-  accent: "One colour: your accent colour",
-  fixed: "One colour you pick",
+  album: "The song's colors, spread across your lights",
+  accent: "One color: your accent color",
+  fixed: "One color you pick",
 };
 
 // ctx: { bridge, $, send, sendThrottled, scheduleRender, isConnected(), current() (the settings as shown) }

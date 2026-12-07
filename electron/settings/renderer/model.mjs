@@ -43,7 +43,7 @@ export const VIEW_INFO = [
   { value: "constellation", folder: "constellation", label: "Constellation", family: "lines",
     description: "Each sung word becomes a star, joined to the last one until the line is a constellation." },
   { value: "aura", folder: "aura", label: "Aura", family: "lines",
-    description: "Soft colour fields from the album art drift and breathe behind calm lyrics; the sung word glows." },
+    description: "Soft color fields from the album art drift and breathe behind calm lyrics; the sung word glows." },
   { value: "glass", folder: "glass", label: "Glass", family: "lines",
     description: "The lyrics sit on a glass card that drifts and tilts in 3D, with the song on top; each word lights as it's sung." },
   { value: "liquid", folder: "liquid", label: "Liquid", family: "words",
@@ -51,7 +51,7 @@ export const VIEW_INFO = [
   { value: "map", folder: "map", label: "Map", family: "song",
     description: "The song as a walk across a night-time city: each line is one leg, and the dot moves on as it's sung." },
   { value: "eclipse", folder: "eclipse", label: "Eclipse", family: "song",
-    description: "Album-coloured space with an eclipse that can cross between your screens." },
+    description: "Album-colored space with an eclipse that can cross between your screens." },
   { value: "bubbles", folder: "bubbles", label: "Bubbles", family: "song",
     description: "Lines arrive as chat bubbles under a song or clock header, with a map card when a lyric names a place." },
   { value: "album_art", folder: "album", label: "Album", family: "song",
@@ -283,7 +283,7 @@ export function alignRow(eff) {
 // in-screen quick panel too. The settings page fetches it from the backend and builds its groups
 // with viewGroupsFrom(); OPTION_ROWS says how each key looks here. Every row sends
 // `{ [key]: value }`: a "choice" row one of its option values, a "switch" row true/false.
-export const BACKGROUND_OPTIONS = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colours"]];
+export const BACKGROUND_OPTIONS = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colors"]];
 // A view's background choices, as the page lists them (Album has no "cover").
 export const backgroundOptionsFor = (view) => BACKGROUND_OPTIONS.filter(([v]) => backgroundsFor(view).includes(v));
 export const FONT_OPTIONS = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"], ["heros", "Helvetica-like"]];
@@ -320,7 +320,7 @@ function specRow(spec) {
 }
 // The lyric options for all screens a view can follow (Appearance), as the page names them. The
 // lyric size is each view's own (a slider in its panel here), so it is not one of them.
-export const LYRIC_OPTION_NAMES = { lyrics_font: "font", lyrics_align: "alignment", accent_color: "accent colour" };
+export const LYRIC_OPTION_NAMES = { lyrics_font: "font", lyrics_align: "alignment", accent_color: "accent color" };
 
 const cleanText = (v, max = 160) => (typeof v === "string" && v.length <= max ? v : "");
 

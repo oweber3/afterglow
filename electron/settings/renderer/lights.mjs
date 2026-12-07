@@ -191,7 +191,7 @@ export function selectedCount(selected, targets) {
 export function targetsHint({ targets, selected, enabled, state }) {
   if (!targets.length) {
     if (state === "connecting") return "Loading your rooms and lights…";
-    if (state === "connected") return "No colour lights found on this bridge.";
+    if (state === "connected") return "No color lights found on this bridge.";
     if (state === "unreachable") return "Your rooms and lights show here once the bridge answers again.";
     return "Your rooms and lights show here once Afterglow is connected. Turn on Sync lights below.";
   }
