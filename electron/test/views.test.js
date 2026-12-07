@@ -41,6 +41,12 @@ test('viewUrl builds the HTTP view URL and refuses off and unsafe names', () => 
   assert.equal(viewUrl('http://127.0.0.1:8805', 'neon', 'AUS2489-401af5'), 'http://127.0.0.1:8805/views/neon/?monitor=AUS2489-401af5');
   assert.equal(viewUrl('http://127.0.0.1:8805/', 'album_art', 'a b&c'), 'http://127.0.0.1:8805/views/album/?monitor=a%20b%26c');
   assert.equal(viewUrl('http://127.0.0.1:8805', 'neon', ''), 'http://127.0.0.1:8805/views/neon/');
+  // another parameter, as suite.js builds it for Eclipse's windows, goes after the monitor
+  assert.equal(viewUrl('http://127.0.0.1:8805', 'kinetic', 'm1', 'suite=x'),
+    'http://127.0.0.1:8805/views/kinetic/?monitor=m1&suite=x');
+  assert.equal(viewUrl('http://127.0.0.1:8805', 'kinetic', null, 'suite=x'),
+    'http://127.0.0.1:8805/views/kinetic/?suite=x');
+  assert.equal(viewUrl('http://127.0.0.1:8805', 'kinetic', 'm1', null), 'http://127.0.0.1:8805/views/kinetic/?monitor=m1');
   assert.equal(viewUrl('http://127.0.0.1:8805', 'off', 'X'), null);
   assert.equal(isSafeViewName('Kinetic'), false);
 });
@@ -52,7 +58,7 @@ test('nextView walks the whole cycle, off included, and wraps', () => {
     v = nextView(v);
     seen.push(v);
   }
-  assert.deepEqual(seen, ['kinetic', 'bubbles', 'constellation', 'ribbon', 'neon', 'cascade', 'lens', 'aura', 'glass', 'liquid', 'map', 'album_art', 'off', 'kinetic']);
+  assert.deepEqual(seen, ['kinetic', 'bubbles', 'constellation', 'ribbon', 'neon', 'cascade', 'lens', 'aura', 'glass', 'liquid', 'map', 'eclipse', 'album_art', 'off', 'kinetic']);
 });
 
 test('nextView of an unknown view starts at the first view', () => {

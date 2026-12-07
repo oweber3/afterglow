@@ -169,6 +169,13 @@
         { "key": "map_tilted", "pin": true }
       ],
       "lyrics": ["lyrics_text_scale"]
+    },
+    "eclipse": {
+      "label": "Eclipse",
+      "own": [
+        { "key": "eclipse_flow", "pin": true }
+      ],
+      "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
     }
   },
   "options": {
@@ -270,6 +277,7 @@
     "liquid_highlight": {"kind": "color", "label": "Goo", "help": "The colour a word oozes out of the last one in", "values": [["accent", "Accent"], ["white", "White"]], "default": "accent"},
     "liquid_melt": {"kind": "toggle", "label": "Melt", "help": "The line sags, drips and drains away at its end", "default": true},
     "map_fills_display": {"kind": "toggle", "label": "Fill display", "help": "Use the whole display for the map", "default": false},
-    "map_tilted": {"kind": "toggle", "label": "3D map", "help": "Tilt the city as you follow the route", "default": true}
+    "map_tilted": {"kind": "toggle", "label": "3D map", "help": "Tilt the city as you follow the route", "default": true},
+    "eclipse_flow": {"kind": "choice", "label": "Flow across screens", "help": "Let the eclipse cross between screens that sit side by side", "values": [["auto", "Automatic"], ["on", "On"], ["off", "Off"]], "default": "auto"}
   }
 }

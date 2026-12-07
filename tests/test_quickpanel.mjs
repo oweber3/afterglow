@@ -132,8 +132,8 @@ test("every view mounts the panel and lists its background first when it has one
     const src = readFileSync(new URL(`web/views/${v}/${v}.js`, root), "utf8");
     assert.match(src, /mountQuickPanel\(ag,/, v);
     assert.match(src, new RegExp(`viewQuickOptions\\("${v}"\\)`), v);
-    // Aura and Map draw their own backgrounds.
-    if (v === "aura" || v === "map") continue;
+    // Aura, Map and Eclipse draw their own backgrounds.
+    if (v === "aura" || v === "map" || v === "eclipse") continue;
     assert.equal(viewQuickOptions(v).find((g) => g.place === "look").options[0].key, `${v}_background`, `${v}: its background first`);
   }
 });
@@ -201,6 +201,7 @@ test("pinned and grouped: Look holds the background and three pinned options, th
     glass: ["glass_surface", "glass_rotation", "glass_tilt"],
     liquid: ["liquid_background", "liquid_highlight", "liquid_melt"],
     map: ["map_fills_display", "map_tilted"],
+    eclipse: ["eclipse_flow"],
   };
   assert.deepEqual(Object.keys(PINS).sort(), Object.keys(VIEW_OPTIONS.views).sort());
   for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {

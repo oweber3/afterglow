@@ -20,7 +20,7 @@ PROTOCOL_VERSION = 1
 
 LyricsStatus = Literal["loading", "synced", "plain", "instrumental", "not_found"]
 VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass",
-         "liquid", "map", "album_art", "off")
+         "liquid", "map", "eclipse", "album_art", "off")
 # Transport actions exposed by the platform media readers.
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_MODES = ("none", "track", "list")
@@ -321,9 +321,17 @@ def status_msg(source_app: str | None, track_title: str | None, track_artist: st
                 version=version, connected=True, **extra)
 
 
-def audio_msg(level: float, beat: bool) -> dict[str, Any]:
-    """System audio level (0..1) and beat flag, about 30 per second."""
-    return _msg("audio", level=round(float(level), 3), beat=bool(beat))
+def audio_msg(level: float, beat: bool, spectrum: Iterable[float] | None = None) -> dict[str, Any]:
+    """System audio level (0..1) and beat flag, about 30 per second.
+
+    ``spectrum`` (added): 24 band levels 0..1, lowest frequency first, rounded
+    to two places. Included when passed: `afterglow.audio.audio_stream` always
+    passes one (zeros for silence, no device or paused).
+    """
+    msg = _msg("audio", level=round(float(level), 3), beat=bool(beat))
+    if spectrum is not None:
+        msg["spectrum"] = [round(float(v), 2) for v in spectrum]
+    return msg
 
 
 def monitors_msg(all_enabled: bool, monitors: list[dict[str, Any]]) -> dict[str, Any]:
