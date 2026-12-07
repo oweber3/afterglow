@@ -105,7 +105,7 @@ export const VIEW_OPTION_SPECS = Object.freeze({
   "map_fills_display": {"kind":"toggle","label":"Fill display","help":"Use the whole display for the map","default":false},
   "map_tilted": {"kind":"toggle","label":"3D map","help":"Tilt the city as you follow the route","default":true},
   "eclipse_flow": {"kind":"choice","label":"Flow across screens","help":"Let the eclipse cross between screens that sit side by side","values":[["auto","Automatic"],["on","On"],["off","Off"]],"default":"auto"},
-  "notifications_background": {"kind":"choice","label":"Background","help":"What sits behind the lyrics","values":[["black","Black"],["art","Blurred album art"],["color","Album colours"],["cover","Album cover"]],"default":"black"},
+  "notifications_background": {"kind":"choice","label":"Background","help":"What sits behind the lyrics","values":[["black","Black"],["art","Blurred album art"],["color","Album colors"],["cover","Album cover"]],"default":"black"},
 });
 
 // `node electron/settings/renderer/viewoptions.mjs --write`: copy the list again (Node only;
