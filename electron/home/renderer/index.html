@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' http://127.0.0.1:* data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' http://127.0.0.1:* data:; frame-src http://127.0.0.1:*; connect-src http://127.0.0.1:*">
 <title>Afterglow</title>
 <link rel="stylesheet" href="look.css">
 <link rel="stylesheet" href="home.css">
@@ -25,6 +25,9 @@
     </div>
     <div class="launch-word"><span></span></div>
   </div>
+</template>
+<template id="star-icon">
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="m8 1.9 1.92 3.9 4.3.63-3.11 3.03.73 4.27L8 11.72l-3.84 2.01.73-4.27-3.11-3.03 4.3-.63z"/></svg>
 </template>
 
 <header class="titlebar">
@@ -102,25 +105,29 @@
 </main>
 
 <!--
-  C4 layout: app mark and controls above a full-height preview | screens and looks.
-  The preview and its corona carry the light. Open sections keep the editing controls quiet.
-  The brand's amber, pink and violet light the near-black room when playback is idle.
-  Newsreader names the look and song; Inter keeps the controls and supporting text compact.
-  The only glass surfaces are the title-bar capsule, playback dock and popover.
+  C4 layout: app mark and controls above a lyric preview | screens and looks.
+  Under the preview: look name, star, Customise, arrows, description and lyrics actions.
+  The playback dock spans both columns. The preview can grow to 16:9 on a wide window.
+  Near-black #050507 and paper #f6f0e7 frame the Eclipse gold #ffb23a, rose #ff6281 and violet #9b57ff.
+  Newsreader names the look and song. Inter keeps the controls and supporting text compact.
+  The preview and its corona carry the light. The star and filter stay quiet and the options share one popover.
 -->
 <main class="home" id="home">
   <section class="stage-col" aria-labelledby="look-title">
     <div class="lamp">
       <div class="preview-corona" aria-hidden="true"><i></i><i></i><i></i></div>
-      <!-- Mount the live lyric view and hand off the eclipse intro here in later phases. -->
       <div class="preview-screen" id="hero-preview"></div>
       <span class="sample-tag" id="sample-tag" hidden>Sample lyrics</span>
     </div>
     <div class="look-heading">
-      <h1 id="look-title" aria-live="polite"></h1>
-      <!-- The look's favourite toggle and Customise controls go beside the title. -->
-      <span id="look-favourite" hidden></span>
-      <span id="look-customise" hidden></span>
+      <div class="look-identity">
+        <h1 id="look-title" aria-live="polite"></h1>
+        <button type="button" class="icon-btn" id="look-favourite" aria-pressed="false" aria-label="Favourite look"></button>
+        <button type="button" class="quiet-pill" id="look-customise" popovertarget="customise-popover">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M2 4h7M12 4h2M2 12h2M7 12h7"/><circle cx="10.5" cy="4" r="1.5"/><circle cx="5.5" cy="12" r="1.5"/></svg>
+          Customise
+        </button>
+      </div>
       <div class="look-nav" role="group" aria-label="Browse looks">
         <button type="button" class="icon-btn" id="look-prev" aria-label="Previous look" title="Previous look">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10 3-5 5 5 5"/></svg>
@@ -131,6 +138,11 @@
         </button>
       </div>
     </div>
+    <section class="timing-popover customise-popover" id="customise-popover" popover aria-labelledby="customise-title">
+      <h2 id="customise-title">Customise look</h2>
+      <dl id="customise-options" class="customise-options"></dl>
+      <button type="button" class="quiet-pill" id="customise-settings">Open Settings</button>
+    </section>
     <p class="look-description" id="look-description"></p>
     <div class="lyrics-actions">
       <button type="button" id="primary" class="lyrics-primary" aria-pressed="false" disabled>
@@ -151,10 +163,14 @@
       <button type="button" id="apply-look" class="apply-look"></button>
     </section>
     <section class="looks-sec" aria-labelledby="looks-heading">
-      <h2 id="looks-heading">Looks</h2>
-      <!-- Filter the gallery here when favourites are available. -->
-      <span id="favourites-filter" hidden></span>
+      <div class="gallery-heading">
+        <h2 id="looks-heading">Looks</h2>
+        <button type="button" class="quiet-pill" id="favourites-filter" aria-pressed="false">
+          Favourites <span id="favourites-count"></span>
+        </button>
+      </div>
       <div id="look-grid" class="look-grid" role="radiogroup" aria-labelledby="looks-heading"></div>
+      <p id="favourites-empty" class="favourites-empty" role="status" hidden>Nothing starred yet. Star a look and it will wait for you here.</p>
     </section>
   </aside>
 </main>
@@ -177,8 +193,7 @@
       <p id="idle-title">Starting&hellip;</p>
       <p id="state-detail"></p>
     </div>
-    <!-- The idle dock's player launcher goes here. -->
-    <button type="button" id="open-player" hidden>Open Apple Music</button>
+    <button type="button" class="quiet-pill" id="open-player" hidden>Open Apple Music</button>
   </div>
   <div class="controls" id="controls" role="group" aria-label="Playback controls" hidden>
     <div class="transport">

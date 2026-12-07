@@ -1,10 +1,9 @@
 // Home page. Messages arrive from the main process through the preload
-// bridge (window.afterglowHome); the buttons go back as actions. Pure logic
-// is in model.mjs; the view drawings in previews.mjs; the view picker in picker.mjs.
+// bridge (window.afterglowHome); the buttons go back as actions.
 
 import {
   connectionView, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
-  uiAccent, livePosition, formatTime, tileSize,
+  uiAccent, homeRoomMode, livePosition, formatTime, tileSize,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
   setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips,
@@ -12,22 +11,36 @@ import {
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
 import { createLookPicker } from "./picker.mjs";
+import { createLivePreview } from "./live-preview.mjs";
+import { createCustomise } from "./customise.mjs";
 import { createHomeMotion } from "./motion.mjs";
 import { launchColours, launchMode, playLaunch } from "./launch.mjs";
 import { renderWhatsNew, whatsNewLead } from "./whatsnew.mjs";
 
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
-const renderLookPicker = createLookPicker((number, view) => bridge.action("setView", { number, view }));
+const renderLivePreview = createLivePreview($("hero-preview"), () => bridge.ready());
+const renderCustomise = createCustomise(bridge);
+let selectedLook;
+const renderLookPicker = createLookPicker({
+  setView: (number, view) => bridge.action("setView", { number, view }),
+  setFavourite: (view, on) => bridge.action("setFavourite", { view, on }),
+  onLook: (look) => {
+    selectedLook = look;
+    renderHero();
+  },
+});
 let introTimer = null;
 let launch = null;
 const motion = createHomeMotion(matchMedia("(prefers-reduced-motion: reduce)"), (reduced) => {
   document.body.classList.toggle("is-reduced", reduced);
   if (reduced && introTimer !== null) finishSetupIntro();
   if (reduced) launch?.stop();
+  if (selectedLook) renderHero(reduced);
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) launch?.stop();
+  renderHero();
 });
 
 const state = { app: {}, status: null, track: null, playback: null, settings: null, connected: false };
@@ -74,6 +87,7 @@ bridge.onMessage((msg) => {
       state.settings = msg;
       motion.setSettings(msg);
       renderControls();
+      renderHero();
       return;
     case "track":
       state.track = msg.track || null;
@@ -85,6 +99,7 @@ bridge.onMessage((msg) => {
       renderControls();
       renderProgress();
       renderRoomMode();
+      renderHero();
       updateLaunchColours();
       return;
     case "connection":
@@ -146,6 +161,7 @@ function render(deferDialogs = false) {
   if (showTrack) renderSongMeta(title, artist);
   $("idle-title").textContent = v.title;
   $("state-detail").textContent = v.detail;
+  $("open-player").hidden = !app.canOpenPlayer || !["idle", "nothing", "not-installed"].includes(v.kind);
   renderArt(art);
   renderControls();
   renderProgress();
@@ -157,6 +173,8 @@ function render(deferDialogs = false) {
   renderSetup(art);
 
   if (!app.setup) renderLookPicker(app, art);
+  else $("customise-popover").hidePopover();
+  renderHero();
   const fl = app.floating;
   $("floating-btn").hidden = !fl || app.setup === true;
   if (fl) {
@@ -241,14 +259,25 @@ function renderSongMeta(title, artist) {
 }
 
 function renderRoomMode() {
-  const showTrack = currentConnectionView().showTrack;
-  const playing = state.playback?.playing ?? state.status?.playing;
+  const showTrack = currentConnectionView().showTrack && Boolean(state.track);
+  const playback = state.playback;
+  const playing = (playback?.track_id === state.track?.id ? playback?.playing : undefined) ?? state.status?.playing;
   const colour = launchColours(state.track, showTrack);
-  document.body.dataset.roomMode = showTrack ? (playing === false ? "paused" : "playing") : "idle";
+  document.body.dataset.roomMode = homeRoomMode(document.body.dataset.roomMode, showTrack, playing);
   document.body.classList.toggle("has-track-colour", Boolean(colour));
   if (colour?.secondary) document.body.style.setProperty("--song-secondary", colour.secondary);
   else document.body.style.removeProperty("--song-secondary");
-  $("sample-tag").hidden = showTrack;
+}
+
+function renderHero(reduced = motion.reduced) {
+  if (!selectedLook) return;
+  const { app, connected, settings } = state;
+  const playing = document.body.dataset.roomMode === "playing";
+  $("sample-tag").hidden = playing || !connected;
+  renderLivePreview(selectedLook.view, app.httpOrigin, {
+    visible: connected && !document.hidden && !app.setup, playing, settings, reduced,
+  });
+  renderCustomise(selectedLook, settings, app.httpOrigin);
 }
 
 let ambientAccent;
@@ -846,6 +875,7 @@ for (const direction of ["earlier", "later", "reset"]) {
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
 $("floating-btn").addEventListener("click", () => bridge.action("toggleFloating"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
+$("open-player").addEventListener("click", () => bridge.action("openPlayer"));
 $("open-help").addEventListener("click", () => $("help").showModal());
 $("close-help").addEventListener("click", () => $("help").close());
 $("help").addEventListener("click", (ev) => { // a click on the backdrop closes it
