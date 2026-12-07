@@ -3,12 +3,16 @@
 // home page (home/renderer/model.mjs, previews.mjs).
 
 import {
-  connectionView, trackLine, artUrl, viewLabel, primaryLabel, uiAccent, livePosition, setupViewOptions,
+  connectionView, trackLine, artUrl, viewLabel, primaryLabel, uiAccent, livePosition, HOME_LOOKS, screenTitle,
 } from "../../home/renderer/model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "../../home/renderer/previews.mjs";
 
 const bridge = window.afterglowFlyout;
+// Home's gallery of looks, in its order, then Off; each with its light (home/renderer/model.mjs).
+const LOOKS = new Map(HOME_LOOKS.map((l) => [l.view, l]));
+const CHOICES = [...HOME_LOOKS.map((l) => ({ value: l.view, label: l.name, colour: l.colour })), { value: "off", label: "Off", colour: null }];
+const lookColour = (view) => (LOOKS.get(view) || {}).colour || null;
 const $ = (id) => document.getElementById(id);
 
 const state = { app: {}, status: null, track: null, playback: null, connected: false };
@@ -60,6 +64,8 @@ function render() {
   const { accent, onAccent } = uiAccent(showTrack ? track : null);
   document.documentElement.style.setProperty("--ag-home-accent", accent);
   document.documentElement.style.setProperty("--on-accent", onAccent);
+  // The room's light: the song's colour while one plays, as on Home.
+  document.body.classList.toggle("has-track", showTrack);
 
   $("title").textContent = showTrack ? title : v.title;
   $("sub").textContent = showTrack ? artist : v.detail;
@@ -82,11 +88,13 @@ function render() {
   const full = Boolean(app.fullScreen);
   $("go").classList.toggle("stop", full);
   $("go-title").textContent = primaryLabel(full, screens);
-  $("go-sub").textContent = full
-    ? "Esc on any lyric screen stops it too"
-    : active === 0 && screens.length ? "Every screen is off. Pick a look below." : "";
+  // The shortcut goes in the hint line, so the button's label keeps the whole width.
   const key = (app.hotkeys || []).find((r) => /full screen/i.test(r.label || ""));
-  $("go-key").textContent = key && key.ok ? key.keys : "";
+  const shortcut = key && key.ok ? key.keys : "";
+  $("go-sub").textContent = full
+    ? `${shortcut ? `${shortcut} or ` : ""}Esc on any lyric screen stops it too`
+    : active === 0 && screens.length ? "Every screen is off. Pick a look below."
+    : shortcut ? `Shortcut: ${shortcut}` : "";
 
   renderRows(screens, art);
   const fl = app.floating;
@@ -112,7 +120,7 @@ const CHEVRON = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="tr
 let rowsSig = "";
 function renderRows(screens, art) {
   const sorted = sortMonitors(screens);
-  const sig = JSON.stringify([sorted.map((s) => [s.id, s.number, s.name, s.view, s.active]), art, open]);
+  const sig = JSON.stringify([sorted.map((s) => [s.id, s.number, s.name, s.displayName, s.view, s.active]), art, open]);
   if (sig === rowsSig) return;
   rowsSig = sig;
   const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
@@ -127,6 +135,8 @@ function renderRows(screens, art) {
   }
   for (const s of sorted) {
     const current = s.active ? s.view : "off";
+    const title = screenTitle({ displayName: s.displayName || s.name, number: s.number });
+    const colour = lookColour(s.view);
     // One screen per group: a row, and the looks it opens, so the rows can be split by
     // hairlines and either part can change without touching the other.
     const screen = document.createElement("div");
@@ -136,14 +146,20 @@ function renderRows(screens, art) {
     row.className = `row${s.active ? "" : " off"}`;
     row.dataset.key = `row-${s.number}`;
     row.setAttribute("aria-expanded", String(open === s.number));
-    row.setAttribute("aria-label", `${s.name || `Screen ${s.number}`}: ${s.active ? viewLabel(s.view) : "off"}. Change look`);
+    if (colour) screen.style.setProperty("--look-colour", colour);
+    row.setAttribute("aria-label", `${title}: ${s.active ? viewLabel(s.view) : "off"}. Change look`);
+    const chip = document.createElement("span");
+    chip.className = "chip";
     const name = document.createElement("span");
     name.className = "name";
-    name.textContent = s.name || `Screen ${s.number}`;
+    name.textContent = title;
     const look = document.createElement("span");
     look.className = "look";
-    look.textContent = s.active ? viewLabel(s.view) : "Off";
-    row.append(previewEl(current, { art }), name, look);
+    look.textContent = s.active ? viewLabel(s.view) : colour ? `${viewLabel(s.view)}, off` : "Off";
+    const text = document.createElement("span");
+    text.className = "text";
+    text.append(name, look);
+    row.append(chip, text);
     row.insertAdjacentHTML("beforeend", CHEVRON);
     row.addEventListener("click", () => {
       open = open === s.number ? null : s.number;
@@ -154,16 +170,21 @@ function renderRows(screens, art) {
       const looks = document.createElement("div");
       looks.className = "looks";
       looks.setAttribute("role", "radiogroup");
-      looks.setAttribute("aria-label", `Look for ${s.name || `screen ${s.number}`}`);
-      for (const o of setupViewOptions()) {
+      looks.setAttribute("aria-label", `Look for ${title}`);
+      for (const o of CHOICES) {
         const b = document.createElement("button");
         b.type = "button";
         b.dataset.key = `look-${s.number}-${o.value}`;
         b.setAttribute("role", "radio");
         b.setAttribute("aria-checked", String(o.value === current));
+        if (o.colour) b.style.setProperty("--look-colour", o.colour);
+        const mini = document.createElement("span");
+        mini.className = "mini";
+        mini.append(previewEl(o.value, { art: o.value === "album_art" ? art : null }));
         const label = document.createElement("span");
+        label.className = "caption";
         label.textContent = o.label;
-        b.append(previewEl(o.value, { art }), label);
+        b.append(mini, label);
         b.addEventListener("click", () => {
           if (o.value !== current) bridge.action("setView", { number: s.number, view: o.value });
         });

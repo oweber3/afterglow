@@ -9,8 +9,8 @@
 </head>
 <body>
 <div id="panel" class="panel">
+  <div class="ambient" aria-hidden="true"></div>
   <section class="now" aria-live="polite" aria-label="Now playing">
-    <div class="glow" aria-hidden="true"></div>
     <div class="now-row">
       <div class="art"><img id="art-img" alt="" hidden><img class="ring" data-logo alt=""></div>
       <div class="now-text">
@@ -24,9 +24,8 @@
 
   <div class="go-wrap">
     <button type="button" class="go" id="go" aria-describedby="go-sub">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
       <span class="go-title" id="go-title">Start full screen</span>
-      <span class="go-key" id="go-key"></span>
     </button>
     <p class="go-sub" id="go-sub"></p>
   </div>
@@ -40,6 +39,7 @@
     <img class="logo" src="../../../web/shared/logo/logo-32.png" srcset="../../../web/shared/logo/logo-16.png 1x, ../../../web/shared/logo/logo-32.png 2x" alt="" width="14" height="14">
     <button type="button" class="open" id="open-home">Open Afterglow</button>
     <span class="spacer"></span>
+    <div class="actions">
     <button type="button" class="icon-btn" id="floating" aria-label="Floating lyrics" aria-pressed="false" title="Floating lyrics: a small lyrics window on top of your work" hidden>
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="2"/><path d="M4.5 7h7M5.5 9.5h5"/></svg>
     </button>
@@ -49,6 +49,7 @@
     <button type="button" class="icon-btn" id="quit" aria-label="Quit Afterglow" title="Quit Afterglow">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M8 2v6"/><path d="M4.6 4.2a5 5 0 1 0 6.8 0"/></svg>
     </button>
+    </div>
   </footer>
 </div>
 <script type="module" src="flyout.mjs"></script>
