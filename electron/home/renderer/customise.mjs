@@ -46,6 +46,13 @@ export function customiseControls(group, settings) {
   return out;
 }
 
+// How far along a slider is, for its filled track (room.css .customise-range).
+function fillRange(input) {
+  const min = Number(input.min), max = Number(input.max);
+  const at = max > min ? (Number(input.value) - min) / (max - min) : 0;
+  input.style.setProperty("--fill", `${Math.round(Math.min(1, Math.max(0, at)) * 1000) / 10}%`);
+}
+
 export function createCustomise(bridge) {
   const popover = document.getElementById("customise-popover");
   const title = document.getElementById("customise-title");
@@ -111,7 +118,11 @@ export function createCustomise(bridge) {
       input.id = `customise-${control.id}`;
       input.className = "customise-range";
       Object.assign(input, { min: control.min, max: control.max, step: control.step, value: control.value });
-      input.addEventListener("input", () => sendRange(control, Number(input.value), output, false));
+      fillRange(input);
+      input.addEventListener("input", () => {
+        fillRange(input);
+        sendRange(control, Number(input.value), output, false);
+      });
       input.addEventListener("change", () => sendRange(control, Number(input.value), output, true));
       row.append(label, input);
       Object.assign(entry, { input, output });
@@ -186,7 +197,10 @@ export function createCustomise(bridge) {
         if (!busy) entry.input.checked = control.value === true;
       } else if (!busy) {
         if (String(entry.input.value) !== String(control.value)) entry.input.value = String(control.value);
-        if (entry.output) entry.output.textContent = control.text;
+        if (entry.output) {
+          entry.output.textContent = control.text;
+          fillRange(entry.input);
+        }
       }
     }
   }

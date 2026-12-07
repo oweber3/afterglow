@@ -502,7 +502,23 @@
 .customise-row[data-key="size"] .customise-range { order: 2; }
 .customise-label { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ag-space-8); color: var(--room-muted); }
 .customise-value { color: var(--room-paper); font-variant-numeric: tabular-nums; }
-.customise-range { width: 100%; margin: 0; accent-color: var(--room-paper); }
+.customise-range {
+  appearance: none; width: 100%; height: 18px; margin: 0; background: transparent; cursor: pointer;
+}
+.customise-range::-webkit-slider-runnable-track {
+  height: 4px; border-radius: var(--ag-radius-pill);
+  background: linear-gradient(90deg, var(--room-paper) var(--fill, 50%), var(--ag-slider-track) var(--fill, 50%));
+}
+.customise-range::-webkit-slider-thumb {
+  appearance: none; width: 14px; height: 14px; margin-top: -5px;
+  border-radius: var(--ag-radius-circle); background: var(--room-paper); box-shadow: var(--ag-quick-switch-shadow);
+}
+.customise-range:focus-visible { outline: none; }
+.customise-range:focus-visible::-webkit-slider-thumb { box-shadow: var(--ag-quick-focus-ring); }
+/* a lone last option takes the whole row rather than leaving a gap beside it */
+.customise-row:nth-child(even):last-child { grid-column: 1 / -1; }
+/* the panel covers its button while open; keep the button's focus ring from peeking out */
+body:has(#customise-popover:popover-open) #look-customise { outline: none; }
 /* chips read as one segmented control */
 .customise-chips {
   display: flex; padding: 2px; border-radius: var(--ag-radius-pill);
