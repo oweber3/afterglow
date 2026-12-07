@@ -8,15 +8,12 @@
 </head>
 <body>
 <div id="glow" aria-hidden="true">
-  <!-- two palette slots (cross-fade); their layers are built by overlay.mjs -->
-  <div class="slot" data-slot="0"></div>
-  <div class="slot" data-slot="1"></div>
-  <div id="drift" class="drift idle">
-    <canvas class="de t"></canvas>
-    <canvas class="de b"></canvas>
-    <canvas class="de l"></canvas>
-    <canvas class="de r"></canvas>
-  </div>
+  <!-- Four edge bands (only the border is ever drawn in) and, in each, two
+       palette layers for the cross-fade; their contents are built by overlay.mjs. -->
+  <div class="edge t"><div class="pal" data-slot="0"></div><div class="pal" data-slot="1"></div><canvas class="de t"></canvas></div>
+  <div class="edge r"><div class="pal" data-slot="0"></div><div class="pal" data-slot="1"></div><canvas class="de r"></canvas></div>
+  <div class="edge b"><div class="pal" data-slot="0"></div><div class="pal" data-slot="1"></div><canvas class="de b"></canvas></div>
+  <div class="edge l"><div class="pal" data-slot="0"></div><div class="pal" data-slot="1"></div><canvas class="de l"></canvas></div>
 </div>
 <script type="module" src="overlay.mjs"></script>
 </body>

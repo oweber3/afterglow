@@ -3,6 +3,10 @@
 // layer opacities and comet positions, at most 60 times a second. The frame
 // loop stops while nothing changes (steady glow, reduced motion, faded out).
 //
+// Everything lives in four edge bands (index.html, overlay.css): only the
+// border is ever drawn in, so each band holds just the pieces that fall in it
+// and no composited layer is bigger than that band.
+//
 // URL options (defaults until the settings message says otherwise):
 // ?border=4..8 (core border px), ?motion=reduced, ?style=orbit|pulse|drift.
 //
@@ -14,14 +18,16 @@
 
 import {
   GlowModel, normStyle, edgeHeads, pulseLayers, ringStops, fadeStops, fadeAt, cometAt, layerDepths,
-  glowTone, vivid, mixOklab, driftSample,
+  glowTone, vivid, mixOklab, driftSample, BANDS, SOFT_PIECES, CORNER_BAND, bandBoxes,
 } from "./glow.mjs";
 
 const params = new URLSearchParams(location.search);
 const root = document.documentElement;
 const glow = document.getElementById("glow");
-const driftEl = document.getElementById("drift");
-const slots = [...document.querySelectorAll(".slot")];
+// Four edge bands: the only boxes anything is drawn in.
+const bandEls = Object.fromEntries(BANDS.map((k) => [k, document.querySelector(`.edge.${k}`)]));
+// One palette layer per band per palette slot (two slots: the cross-fade).
+const slots = [0, 1].map((i) => BANDS.map((k) => bandEls[k].querySelector(`.pal[data-slot="${i}"]`)));
 const queryStyle = normStyle(params.get("style")) || "orbit";
 const model = new GlowModel({ style: queryStyle });
 
@@ -91,10 +97,9 @@ function handle(msg) {
 }
 
 // -- layers ----------------------------------------------------------------------------
-// Per slot (two, for the palette cross-fade): the border layers, then the
-// comet layers. Soft layers have four edge strips (.e) and four corner squares
-// (.k); see overlay.css.
-const EDGES = ["t", "r", "b", "l"];
+// Per palette slot (two, for the cross-fade) and per band: the border layers,
+// then the comet layers, holding only the pieces that fall in that band. Soft
+// layers have edge strips (.e) and corner squares (.k); see overlay.css.
 const CORNERS = ["tl", "tr", "br", "bl"];
 const COMETS = 2;           // opposite each other; the second a little dimmer
 const COMET_ALPHA = [1, 0.7];
@@ -104,47 +109,50 @@ const el = (cls, tag = "div") => {
   return e;
 };
 
-const built = slots.map((slot) => {
-  const s = { groups: {}, sprites: { ccore: {}, cglow: {} }, strips: { ccore: {}, cglow: {} }, corners: {} };
-  for (const name of ["flare", "bloom", "halo"]) {
-    const g = el(`grp ${name} mid soft`);
-    for (const e of EDGES) g.appendChild(el(`e ${e}`));
-    for (const k of CORNERS) g.appendChild(el(`k ${k}`));
-    s.groups[name] = g;
-    slot.appendChild(g);
-  }
-  const core = el("grp core");
-  for (const e of EDGES) core.appendChild(el(`e ${e}`));
-  s.groups.core = core;
-  slot.appendChild(core);
-  // Comets: a sprite per comet per edge strip (faint tail -> bright head), slid
-  // along the strip with translate; the glow layer adds a canvas per corner.
-  for (const layer of ["cglow", "ccore"]) {
-    const g = el(layer === "cglow" ? "grp comet cglow mid" : "grp comet ccore");
-    for (const e of EDGES) {
-      const strip = el(`e ${e}`);
-      s.strips[layer][e] = strip;
-      s.sprites[layer][e] = [];
+// Which pieces of each layer fall in which band: the layout tables live in
+// glow.mjs with the band boxes they are tested against.
+const built = slots.map((palByBand) => {
+  const bands = {};
+  BANDS.forEach((band, bi) => {
+    const s = { groups: {}, strips: {}, sprites: {}, corners: {} };
+    for (const name of ["flare", "bloom", "halo"]) {
+      const g = el(`grp ${name} mid soft`);
+      for (const [tag, piece] of SOFT_PIECES[band]) g.appendChild(el(`${tag} ${piece}`));
+      s.groups[name] = g;
+      palByBand[bi].appendChild(g);
+    }
+    const core = el("grp core");
+    core.appendChild(el(`e ${band}`));
+    s.groups.core = core;
+    palByBand[bi].appendChild(core);
+    // Comets: a sprite per comet on the band's strip (faint tail -> bright head),
+    // slid along it with translate; the glow layer adds a canvas per corner.
+    for (const layer of ["cglow", "ccore"]) {
+      const g = el(layer === "cglow" ? "grp comet cglow mid" : "grp comet ccore");
+      const strip = el(`e ${band}`);
+      s.strips[layer] = strip;
+      s.sprites[layer] = [];
       for (let k = 0; k < COMETS; k++) {
         const c = el(`cm k${k}`);
         strip.appendChild(c);
-        s.sprites[layer][e].push(c);
+        s.sprites[layer].push(c);
       }
       g.appendChild(strip);
-    }
-    if (layer === "cglow") {
-      for (const k of CORNERS) {
-        const c = el(`kc ${k} vacant`, "canvas");
-        g.appendChild(c);
-        s.corners[k] = { node: c, ctx: c.getContext("2d"), img: null, active: false };
+      if (layer === "cglow") {
+        for (const k of CORNER_BAND[band]) {
+          const c = el(`kc ${k} vacant`, "canvas");
+          g.appendChild(c);
+          s.corners[k] = { node: c, ctx: c.getContext("2d"), img: null, active: false };
+        }
       }
+      s.groups[layer] = g;
+      palByBand[bi].appendChild(g);
     }
-    s.groups[layer] = g;
-    slot.appendChild(g);
-  }
-  return s;
+    bands[band] = s;
+  });
+  return { bands };
 });
-const groups = (name) => built.map((s) => s.groups[name]);
+const groups = (name) => built.flatMap((s) => BANDS.map((b) => s.bands[b].groups[name]));
 const coreGroups = groups("core");
 const haloGroups = groups("halo");
 const bloomGroups = groups("bloom");
@@ -168,21 +176,26 @@ function measure() {
   const tail = Math.round(0.2 * p);
   const pad = Math.round(Math.max(24, 0.012 * p));
   const d = layerDepths(w, h, shownBorder ?? queryBorder);
-  geo = { w, h, p, tail, pad, ...d };
+  const bands = bandBoxes(w, h, shownBorder ?? queryBorder);
+  geo = { w, h, p, tail, pad, bands, ...d };
   glow.style.setProperty("--cl", `${tail + pad}px`);
   glow.style.setProperty("--hf", `${((tail / (tail + pad)) * 100).toFixed(2)}%`);
+  root.style.setProperty("--hd", `${bands.t.h}px`); // band depth: the deepest layer
+  const cn = Math.ceil(d.bloom / CORNER_SCALE); // soft content: half resolution, scaled up
   for (const s of built) {
-    s.groups.halo.style.setProperty("--w", `${d.halo}px`);
-    s.groups.bloom.style.setProperty("--w", `${d.bloom}px`);
-    s.groups.flare.style.setProperty("--w", `${d.flare}px`);
-    s.groups.cglow.style.setProperty("--w", `${d.bloom}px`);
-    for (const k of CORNERS) {
-      const c = s.corners[k];
-      const n = Math.ceil(d.bloom / CORNER_SCALE); // soft content: half resolution, scaled up
-      c.node.width = c.node.height = n;
-      c.img = c.ctx.createImageData(n, n); // reused every frame
-      c.active = false; // resizing cleared it; hidden until a comet is in it
-      c.node.classList.add("vacant");
+    for (const band of BANDS) {
+      const b = s.bands[band];
+      b.groups.halo.style.setProperty("--w", `${d.halo}px`);
+      b.groups.bloom.style.setProperty("--w", `${d.bloom}px`);
+      b.groups.flare.style.setProperty("--w", `${d.flare}px`);
+      b.groups.cglow.style.setProperty("--w", `${d.bloom}px`);
+      for (const k of Object.keys(b.corners)) {
+        const c = b.corners[k];
+        c.node.width = c.node.height = cn;
+        c.img = c.ctx.createImageData(cn, cn); // reused every frame
+        c.active = false; // resizing cleared it; hidden until a comet is in it
+        c.node.classList.add("vacant");
+      }
     }
   }
   cornerMaps = null;
@@ -207,8 +220,10 @@ function applyLook(i, pal) {
     const { fromDeg, stops } = ringStops(pal, geo.w, geo.h, 200, 48, tone);
     return `conic-gradient(from ${fromDeg}deg at 50% 50%, ${stops.map(([c, deg]) => `${c} ${deg.toFixed(2)}deg`).join(", ")})`;
   };
-  slots[i].style.setProperty("--ring", ring(undefined));
-  slots[i].style.setProperty("--ring-glow", ring(glowTone));
+  for (const s of slots[i]) {
+    s.style.setProperty("--ring", ring(undefined));
+    s.style.setProperty("--ring-glow", ring(glowTone));
+  }
   // Comet sprite: tail end at 0, head at --hf, the light ahead fading out by 100 %.
   const { tail, pad } = geo;
   const len = tail + pad;
@@ -223,7 +238,7 @@ function applyLook(i, pal) {
     const [c, a] = cometAt(o, tail, pad, pal);
     cs.push(`${rgba(c, a)} ${(((tail - o) / len) * 100).toFixed(2)}%`);
   }
-  slots[i].style.setProperty("--comet", cs.join(", "));
+  for (const s of slots[i]) s.style.setProperty("--comet", cs.join(", "));
   // Lookup table for the corners: 1 px steps from `pad` ahead to the tail end,
   // r, g, b (0..255) and alpha (0..1).
   const n = tail + pad + 1;
@@ -251,10 +266,7 @@ const DRIFT_RADIUS = 14;
 const DRIFT_PAD = 24;
 const ALPHA_STR = Array.from({ length: 1001 }, (_, i) => `${(i / 1000).toFixed(3)})`);
 const driftTables = [null, null];
-const driftNodes = {
-  t: driftEl.querySelector(".de.t"), b: driftEl.querySelector(".de.b"),
-  l: driftEl.querySelector(".de.l"), r: driftEl.querySelector(".de.r"),
-};
+const driftNodes = Object.fromEntries(BANDS.map((k) => [k, document.querySelector(`.de.${k}`)]));
 const makeScratch = () => { const c = document.createElement("canvas"); return { c, ctx: c.getContext("2d") }; };
 const driftScratch = {
   h2: makeScratch(), h3: makeScratch(),
@@ -392,7 +404,8 @@ function measureDrift(vw, vh) {
   sizeMip(driftScratch.v2, driftScratch.v3, D + DRIFT_PAD, bhV);
   driftStrips = specs.map((sp) => {
     const node = driftNodes[sp.key];
-    node.style.left = `${sp.x}px`; node.style.top = `${sp.y}px`;
+    // The canvas sits in its band, so its offsets are band-relative.
+    node.style.left = `${sp.x - geo.bands[sp.key].x}px`; node.style.top = `${sp.y - geo.bands[sp.key].y}px`;
     node.style.width = `${sp.w}px`; node.style.height = `${sp.h}px`;
     node.width = Math.max(1, Math.round(sp.w * driftDpr));
     node.height = Math.max(1, Math.round(sp.h * driftDpr));
@@ -505,7 +518,7 @@ function placeSprites(si, layer, heads, inset) {
   const { w, h, tail, pad } = geo;
   const used = { t: false, r: false, b: false, l: false };
   for (let k = 0; k < COMETS; k++) {
-    for (const e of EDGES) {
+    for (const e of BANDS) {
       const len = e === "t" || e === "b" ? w : h;
       const lo = layer === "ccore" && (e === "t" || e === "b") ? 0 : inset; // strip span in edge coordinates
       const hi = len - lo;
@@ -522,15 +535,15 @@ function placeSprites(si, layer, heads, inset) {
       const key = `${si}${layer}${e}${k}`;
       if (lastXform.get(key) === tf) continue;
       lastXform.set(key, tf);
-      built[si].sprites[layer][e][k].style.transform = tf;
+      built[si].bands[e].sprites[layer][k].style.transform = tf;
     }
   }
   // A strip with no comet on it is hidden, so the compositor skips it.
-  for (const e of EDGES) {
+  for (const e of BANDS) {
     const key = `${si}${layer}${e}`;
     if (lastVacant.get(key) === !used[e]) continue;
     lastVacant.set(key, !used[e]);
-    built[si].strips[layer][e].classList.toggle("vacant", !used[e]);
+    built[si].bands[e].strips[layer].classList.toggle("vacant", !used[e]);
   }
 }
 
@@ -578,8 +591,8 @@ function drawCorners(si, phase) {
   const { w, h, p, tail, pad, bloom: d } = geo;
   const table = cometTables[si];
   if (!table) return;
-  for (const k of CORNERS) {
-    const c = built[si].corners[k];
+  for (const band of BANDS) for (const k of CORNER_BAND[band]) {
+    const c = built[si].bands[band].corners[k];
     const sc = CORNER_GEO[k].s(w, h);
     let live = -1;
     let off = 0;
@@ -632,8 +645,9 @@ function placeComets(si, phase) {
 // Opacity is written straight onto the composited layers (not through
 // inherited custom properties, which would restyle every strip), and only when
 // it changes by a visible step (1/255).
-const layers = { vis: [glow], core: coreGroups, halo: haloGroups, bloom: bloomGroups, flare: flareGroups,
-  ccore: groups("ccore"), cglow: groups("cglow"), drift: [driftEl], w0: [slots[0]], w1: [slots[1]] };
+const layers = { vis: [glow], core: coreGroups, halo: haloGroups, bloom: bloomGroups,
+  flare: flareGroups, ccore: groups("ccore"), cglow: groups("cglow"), drift: BANDS.map((k) => driftNodes[k]),
+  w0: slots[0], w1: slots[1] };
 const written = new Map();
 function setOpacity(name, value) {
   const q = Math.round(clamp(value, 0, 1) * 255);
@@ -681,13 +695,18 @@ function render(out) {
   const driftO = clamp(d, 0, 1);
   setOpacity("drift", driftO);
   const driftOn = driftO >= 0.5 / 255;
-  driftEl.classList.toggle("idle", !driftOn);
+  glow.classList.toggle("drift-off", !driftOn);
   setOpacity("w0", out.weights[0]);
   setOpacity("w1", out.weights[1]);
+  // Both palettes on screen: only then do the two palette layers have to add up
+  // (plus-lighter, a layer of its own in each band). With one palette, drawing
+  // it plainly is exactly the same picture.
+  glow.classList.toggle("xfade",
+    !!(out.palettes[0] && out.palettes[1]) && out.weights[0] > 0.001 && out.weights[1] > 0.001);
 
   out.palettes.forEach((pal, i) => {
     if (pal) applyLook(i, pal);
-    slots[i].classList.toggle("empty", !pal || out.weights[i] <= 0.001 || (p + o <= 0.001));
+    glow.classList.toggle(`empty${i}`, !pal || out.weights[i] <= 0.001 || (p + o <= 0.001));
   });
   if (cometsOn) {
     out.palettes.forEach((pal, i) => { if (pal && out.weights[i] > 0.001) placeComets(i, out.phase); });

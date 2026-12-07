@@ -11,7 +11,7 @@ In all three styles the colors cross-fade to the new album's colors when the son
 ## What it does
 
 - **One window per enabled display** (`displays.getEnabledDisplays()`; follows `onEnabledDisplaysChanged`). Each is transparent, frameless, always on top (above the taskbar), ignores the mouse (`setIgnoreMouseEvents(true, {forward: true})`), is left out of the taskbar, and can never take focus (`focusable: false`, shown with `showInactive()`).
-- **Border.** A 6 px line (4 to 8, configurable) drawn as a gradient of `track.palette` that runs continuously around the screen, with a soft glow fading inward. Glow layers: a short halo, a wider bloom, and a widest flare layer that only lights up on beats (pulse). Their depths are whole pixels, scale with the screen (3.4 %, 10 % and 17 % of its shorter side, at least 36, 100 and 160 px) and with the border width (× √(width / 6), so 4 px is a little tighter and 8 px reaches further).
+- **Border.** A 6 px line (4 to 8, configurable) drawn as a gradient of `track.palette` that runs continuously around the screen, with a soft glow fading inward. Glow layers: a short halo, a wider bloom, and a widest flare layer that only lights up on beats (pulse). Their depths are whole pixels, scale with the screen (3.4 %, 10 % and 17 % of its shorter side, at least 36, 100 and 160 px) and with the border width (× √(width / 6), so 4 px is a little tighter and 8 px reaches further). Nothing is ever painted further in than the flare layer, so the page is built as four edge bands (a top and a bottom as deep as that layer, a left and a right that wide and running the full height) and every layer is built inside the band it draws in; see [Cost](#cost). Nothing is ever painted further in than the flare layer, so the page is built as four edge bands (a top and a bottom as deep as that layer, a left and a right that wide and running the full height) and every layer is built inside the band it draws in; see [Cost](#cost).
 - **Finish.**
   - *Colours.* The palette runs evenly along the perimeter (c0 → c1 → c2 → c0, each a third of the way round, measured along the edges rather than by angle, so long and short edges get the same pace), blended in OKLab, ending on the colour it started with (no seam). Each colour is made fit to glow on black: OKLab lightness kept between 0.64 and 0.79 (dark palette entries are lifted, near-whites pulled down so they stay coloured) with at least 0.12 chroma; greys stay grey. The inward glow uses a deeper, more saturated tone of the same colours (lightness 0.58 to 0.72, chroma at least 0.17), so pale palettes glow as colour rather than grey haze.
   - *Falloff.* The glow fades as (1 − t)^2.2 over the layer's depth (20 mask stops, denser near the edge): bright at the line, no visible steps, and zero slope at the inner end so it has no hard inner edge.
@@ -67,9 +67,35 @@ Read from the backend's `settings` message when present. Missing or invalid valu
 
 ## Cost
 
-Paint happens once per palette and screen size. Each frame changes only layer opacity and, in orbit, the `translate` of the comet sprites, plus a small corner canvas (about 72 x 72 px, shown at twice the size) filled while a comet passes that corner; everything else is the GPU's work. Strips and corners with no comet on them are hidden. Updates are capped at 60 per second, even on 144/240 Hz screens. The frame loop stops completely when nothing moves: pulse with a steady glow, reduced motion, or faded out. Orbit always moves while shown.
+Only the border is ever painted, so the page is built as four edge bands (`renderer/index.html`): a top and a bottom band as deep as the deepest glow layer (flare), and a left and a right of that width running the full height. Every layer is built inside the band it draws in, and each layer's box is only as deep as its own layer, so nothing composited is bigger than the strip it lights up. A layer that covers the whole screen but paints only the border still costs the GPU its whole area every frame; that, not the window blending, was the glow's cost (macOS WindowServer CPU did not move with the glow on or off).
 
-Measured on this PC (12 cores, three screens, mock feed with audio at 30 Hz, 10 s runs; "% of one core" as Electron reports it):
+The whole glow's fade stays a single opacity over everything (`#glow`): the layers overlap, so fading each of them on its own would brighten every seam. It is a group, and needs an offscreen surface, only while the glow fades in or out or while `glow_brightness` is below 1; fully shown at the default brightness it costs nothing. Both palettes are drawn plainly while only one of them is on screen, and `plus-lighter` (a layer of its own per band) is switched on only for the 800 ms colour cross-fade, where the two palettes would otherwise dip.
+
+Paint happens once per palette and screen size. Each frame changes only layer opacity and, in orbit, the `translate` of the comet sprites, plus a small corner canvas (about 62 x 62 px, shown at twice the size) filled while a comet passes that corner; everything else is the GPU's work. Strips and corners with no comet on them are hidden. Updates are capped at 60 per second, even on 144/240 Hz screens. The frame loop stops completely when nothing moves: pulse with a steady glow, reduced motion, or faded out. Orbit always moves while shown.
+
+Layer area per frame is what decides the GPU cost. One glow page on a 1920 x 1243 point screen at 2x (3840 x 2486 device px, 9.55 Mpx per full screen), Chromium's compositor layer tree, one palette on screen (a colour cross-fade adds the second palette's layers for 800 ms), counted without the browser's own layers and without the full-screen `#glow` fade container, which paints nothing:
+
+| glow_style | before: full-screen layers of the glow's | before: layer area | after: full-screen | after: layer area |
+|---|---|---|---|---|
+| orbit | 7 | 60.2 Mpx (6.3x the screen) | 1 (paints nothing) | 14.3 Mpx (1.5x) |
+| pulse | 6 | 47.7 Mpx (5.0x) | 1 (paints nothing) | 13.4 Mpx (1.4x) |
+| drift | 2 | 10.3 Mpx (1.1x) | 1 (paints nothing) | 4.5 Mpx (0.5x) |
+
+At the widest border (`glow_border_px` 8) the glow's layer area is 16.7 Mpx (orbit), 15.6 (pulse) and 5.1 (drift); at 4 it is 11.6, 11.0 and 3.8. The layers are more numerous (33 small ones instead of 16 in orbit) but each is only the strip it draws.
+
+What that does to the cost, measured in headless Chromium 159 on this PC (1920 x 1243 points at 2x, the glow page with a stand-in for the preload and a mock feed at 30 Hz with a beat every 500 ms, 3 runs of 6 s, median; software compositing, so CPU stands in for the GPU's per-pixel work; compare before with before and after with after):
+
+| glow_style | before: compositor frames/s | before: CPU, whole browser | after: frames/s | after: CPU, whole browser | CPU per frame |
+|---|---|---|---|---|---|
+| orbit | 18.0 | 102.9 % of one core | 60.0 | 49.2 % | 57.2 -> 8.2 ms |
+| pulse | 31.2 | 118.9 % | 58.4 | 44.4 % | 38.1 -> 7.6 ms |
+| drift | 59.9 | 44.7 % | 60.1 | 43.6 % | 7.5 -> 7.3 ms |
+
+(The GPU process alone: orbit 100.6 % -> 40.1 %, pulse 99.4 % -> 17.7 %, drift 8.8 % -> 6.8 %. The main thread's own per-frame work barely changed: 0.88 -> 0.66 ms per frame in orbit. Drift hardly moves: its cost is its four canvas strips, one paint per frame, which the bands leave alone.)
+
+Before and after screenshots of the page alone (transparent, over mid grey and over black; every style, borders 4/6/8, brightness 1.0 and 0.6, steady, mid colour cross-fade, mid pause-fade, mid style cross-fade, reduced motion) differ by at most 6/255 in the steady and cross-fade looks, 24 of 96 pairs bit for bit identical (all of drift's), and the largest difference anywhere is 25/255 on 0.04 % of the pixels of a mid style cross-fade: 8-bit rounding in the compositing path, with no change of shape, position or colour of the glow.
+
+Measured earlier on this PC (12 cores, three screens), for reference:
 
 | | glow pages | whole app | share of the machine |
 |---|---|---|---|
@@ -78,14 +104,14 @@ Measured on this PC (12 cores, three screens, mock feed with audio at 30 Hz, 10 
 | orbit | 1.2–1.3 % | 6–10 % | 0.5–0.8 % |
 | reduced motion | 0.1 % | 3–5 % | 0.2–0.4 % |
 
-Those figures are from the original overlay. After the glow-polish changes, measured with `tests/perf` (`npm run app`, orbit, three screens, 60 s; % of one core, process CPU time):
+And after the glow-polish changes (`tests/perf`, `npm run app`, orbit, three screens, 60 s; % of one core, process CPU time):
 
 | | each glow page: main thread busy | its renderer process | private MB | GPU process (whole app) |
 |---|---|---|---|---|
 | before | 1.6 % | 4.6 % | 42–46 | 48.8 % |
 | after | 2.0–2.2 % | 5.1–5.3 % | 43–45 | 43.9 % |
 
-The GPU process gained most: the comet glow no longer masks moving sprites (an offscreen pass per strip per frame) and empty strips are hidden. The page itself does a little more per frame: the corner canvases are filled pixel by pixel (at half resolution, into a reused buffer) while a comet passes. An earlier try that restyled a CSS gradient per frame for the corners grew each page to about 100 MB, so don't do that.
+The GPU process gained most there: the comet glow no longer masks moving sprites (an offscreen pass per strip per frame) and empty strips are hidden. The page itself does a little more per frame: the corner canvases are filled pixel by pixel (at half resolution, into a reused buffer) while a comet passes. An earlier try that restyled a CSS gradient per frame for the corners grew each page to about 100 MB, so don't do that.
 
 ## Running it
 
@@ -139,12 +165,13 @@ manager.js           one transparent click-through window per enabled display
 preload.js           bridge: feed messages in, "ready" out
 launch.js            dev launcher: the app + the overlay, with options and diagnostics
 renderer/index.html  the glow page (strict CSP, no network access of its own)
-renderer/overlay.css layers, strips and corners, masks, comet sprites
+renderer/overlay.css edge bands, layers, strips and corners, masks, comet sprites
 renderer/overlay.mjs messages and settings -> model -> layer opacities and comet positions, frame loop
 renderer/glow.mjs    pure logic: smoothing, springs, flare, beat wave and pulse layers, beat push,
                      perimeter positions, colours (OKLab), ring stops, falloff, comet profile, depths,
                      style and color cross-fades, pause fade
-test/                node --test: glow.test.mjs (logic), accent.test.mjs (accent copy matches web/shared/prefs.js), manager.test.js (windows, fake BrowserWindow)
+test/                node --test: glow.test.mjs (logic), accent.test.mjs (accent copy matches web/shared/prefs.js),
+                     bands.test.mjs (the four edge bands and every piece inside its band), manager.test.js (windows, fake BrowserWindow)
 ```
 
 The feed runs once in the main process instead of in each page. That way the page can load from `file://` (the backend refuses WebSocket connections from `file://` pages), all screens share one connection, and the page gets no network access at all.

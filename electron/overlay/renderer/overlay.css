@@ -9,6 +9,16 @@
    Paint happens once per palette and size; per frame only layer opacity and
    the comets' translate change (overlay.mjs), so the compositor does the work.
 
+   Nothing is ever drawn inside the border band, so the page is built as four
+   edge bands (.edge): a top and a bottom band as deep as the deepest layer,
+   and left and right bands of the same width running the full height. Every
+   layer is built inside the band it draws in, so no composited layer is
+   bigger than the band it lights up: a full-screen layer of transparent
+   pixels costs the GPU its whole area every frame. The whole-glow fade and
+   the palette cross-fade are groups on a band, never on a full-screen
+   element: the bands do not overlap where anything is drawn, so scaling each
+   of them is exactly scaling the whole.
+
    Soft layers: four edge strips that fade inward (mask, --fade) plus four
    corner squares whose fade is radial round the layer's inner corner point
    (--rfade). The glow turns each corner on quarter circles that meet the
@@ -17,6 +27,7 @@
 
 :root {
   --bw: 6px;      /* border line width, 4-8 px; layer depths: set from overlay.mjs */
+  --hd: 0px;      /* band depth (the deepest layer, flare): set from overlay.mjs */
 }
 
 html, body {
@@ -29,6 +40,10 @@ html, body {
   user-select: none;
 }
 
+/* The whole glow's fade. Opaque as a rule, so it is no group and needs no
+   offscreen surface; it only becomes one while the glow fades in or out, or at
+   a glow brightness below 1. It has to stay a single group over everything:
+   the layers do overlap, and scaling each of them would brighten the seams. */
 #glow {
   position: fixed;
   inset: 0;
@@ -37,19 +52,39 @@ html, body {
   will-change: opacity;
 }
 #glow.off { visibility: hidden; }
+#glow.empty0 .pal[data-slot="0"], #glow.empty1 .pal[data-slot="1"] { display: none; }
+#glow.drift-off .de { visibility: hidden; }
 
-.slot {
+/* The four edge bands: the only boxes that hold glow content. They are not
+   layers themselves (nothing paints in them directly): they keep every layer
+   down to the border band it lights up. The isolation keeps the palette
+   cross-fade inside a band, where its two layers add up. */
+.edge {
   position: absolute;
-  inset: 0;
-  mix-blend-mode: plus-lighter; /* cross-fade adds up exactly to one layer */
-  will-change: opacity;
-  --ring: conic-gradient(from 200deg at 50% 50%, #e0457b, #7b2cbf, #3a86ff, #e0457b);
+  isolation: isolate;
 }
-.slot[data-slot="1"] { opacity: 0; }
-.slot.empty { display: none; }
+.edge.t { left: 0; top: 0;    width: 100vw; height: var(--hd); }
+.edge.r { right: 0; top: 0;   width: var(--hd); height: 100vh; }
+.edge.b { left: 0; bottom: 0; width: 100vw; height: var(--hd); }
+.edge.l { left: 0; top: 0;    width: var(--hd); height: 100vh; }
 
-.grp { position: absolute; inset: 0; will-change: opacity; }
+/* One palette's layers in a band. Only while both palettes are on screen does
+   this become a layer of its own: plus-lighter adds the two up exactly to one
+   layer, which is what makes the colours cross-fade without dipping. */
+.pal { position: absolute; inset: 0; }
+#glow.xfade .pal {
+  mix-blend-mode: plus-lighter;
+  will-change: opacity;
+}
+
+/* A layer group is only as deep as its own layer (--w) and only as long as the
+   band it sits in, so its box is the strip it draws, not the whole screen. */
+.grp { position: absolute; will-change: opacity; }
 .grp.idle { visibility: hidden; }
+.edge.t .grp { left: 0; top: 0;    width: 100vw; height: var(--w); }
+.edge.b .grp { left: 0; bottom: 0; width: 100vw; height: var(--w); }
+.edge.l .grp { left: 0; top: 0;    width: var(--w); height: 100vh; }
+.edge.r .grp { right: 0; top: 0;   width: var(--w); height: 100vh; }
 .grp.core  { --w: var(--bw); opacity: .85; }
 .grp.halo  { opacity: .6; }
 .grp.bloom { opacity: .25; }
@@ -114,7 +149,6 @@ html, body {
 .kc.bl { left: 0;  bottom: 0; }
 .kc.br { right: 0; bottom: 0; }
 
-/* Drift style: four edge canvas strips along the perimeter (middle of screen untouched). */
-.drift { position: absolute; inset: 0; opacity: 0; will-change: opacity; }
-.drift.idle { visibility: hidden; }
+/* Drift style: four edge canvas strips along the perimeter (middle of screen
+   untouched), one per band, so nothing is a full-screen layer. */
 .de { position: absolute; display: block; }

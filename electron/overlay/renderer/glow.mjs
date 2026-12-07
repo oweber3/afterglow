@@ -785,6 +785,41 @@ export function cometAt(o, tail, pad, palette) {
   return [colour, alpha];
 }
 
+// -- page layout: the border bands ---------------------------------------------------
+// Nothing is ever drawn further in than the deepest layer (flare), so the glow
+// page is built as four edge bands. Every layer is built inside the band it
+// draws in, so no composited layer is bigger than that band: a full-screen layer
+// of transparent pixels still costs the GPU its whole area every frame.
+export const BANDS = Object.freeze(["t", "r", "b", "l"]);
+
+// Which pieces of a layer fall in which band. Soft layers have an edge strip
+// (.e) along each side and a corner square (.k) at each end of the top and
+// bottom ones; the core and comet layers have one strip per band. Each piece
+// exists once: the side bands run the full height (the side strips are as tall
+// as the screen minus twice their depth), so a side strip is always inside its
+// own band.
+export const SOFT_PIECES = Object.freeze({
+  t: Object.freeze([Object.freeze(["e", "t"]), Object.freeze(["k", "tl"]), Object.freeze(["k", "tr"])]),
+  r: Object.freeze([Object.freeze(["e", "r"])]),
+  b: Object.freeze([Object.freeze(["e", "b"]), Object.freeze(["k", "bl"]), Object.freeze(["k", "br"])]),
+  l: Object.freeze([Object.freeze(["e", "l"])]),
+});
+export const CORNER_BAND = Object.freeze({
+  t: Object.freeze(["tl", "tr"]), r: Object.freeze([]), b: Object.freeze(["bl", "br"]), l: Object.freeze([]),
+});
+
+// Each band's box in CSS px. The top and bottom bands are as deep as the deepest
+// layer; the side bands are that wide and run the full height.
+export function bandBoxes(w, h, borderPx = 6) {
+  const d = layerDepths(w, h, borderPx).flare;
+  return {
+    t: { x: 0, y: 0, w, h: d },
+    r: { x: w - d, y: 0, w: d, h },
+    b: { x: 0, y: h - d, w, h: d },
+    l: { x: 0, y: 0, w: d, h },
+  };
+}
+
 // Layer depths in whole px (pieces must abut on whole pixels) for a screen
 // and border width: the glow reaches a little further with a wider border.
 export function layerDepths(w, h, borderPx = 6) {
