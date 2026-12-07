@@ -117,6 +117,16 @@ img[data-logo]:not([src]) { visibility: hidden; }
 .pv-glass .gc::before, .pv-glass .gc::after { content: ""; display: block; height: max(2px, 3.5cqmin); border-radius: var(--ag-radius-9); }
 .pv-glass .gc::before { width: 72%; height: max(3px, 6cqmin); background: var(--ag-home-accent); }
 .pv-glass .gc::after { width: 56%; background: var(--ag-white-22); }
+/* map: a bend in the route and a dot at its end */
+.pv-map .route {
+  position: relative; width: 56%; height: 28%; color: var(--ag-accent-blue);
+  border: max(2px, 4cqmin) solid currentColor; border-top: 0; border-right: 0;
+  border-bottom-left-radius: var(--ag-radius-6); transform: rotate(-18deg);
+}
+.pv-map .route::after {
+  content: ""; position: absolute; right: 0; bottom: 0; transform: translate(50%, 50%);
+  width: max(4px, 10cqmin); aspect-ratio: 1; border-radius: var(--ag-radius-circle); background: currentColor;
+}
 /* constellation: stars around a line */
 .pv-constellation .d { position: absolute; width: max(2px, 3.5cqmin); height: max(2px, 3.5cqmin); border-radius: var(--ag-radius-circle); background: var(--ag-white); }
 .pv-constellation .d:nth-child(1) { left: 18%; top: 24%; }

@@ -261,6 +261,7 @@ test("setup: screens step wording and choices", () => {
   assert.match(setupScreensLead([{ id: "a" }]), /your screen/);
   assert.match(setupScreensLead([{ id: "a" }, { id: "b" }]), /Each monitor/);
   const opts = setupViewOptions().map((o) => o.value);
+  assert.equal(opts[opts.indexOf("liquid") + 1], "map");
   assert.ok(opts.includes("kinetic") && opts.includes("bubbles"));
   assert.equal(opts.at(-1), "off");
 });

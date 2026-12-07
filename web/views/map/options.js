@@ -11,14 +11,13 @@
 //
 //   setting             URL       values                Stanza default
 //   map_fills_display   ?fills=   true | false (1 | 0)  false   the map fills the whole display
-//   map_tilted              ?3d=      true | false (1 | 0)  true    tilt the city, or look straight down
+//   map_tilted          ?3d=      true | false (1 | 0)  true    tilt the city, or look straight down
 //   (none)              ?units=   metric | imperial      Locale.current.measurementSystem
 //
-// The Map brings its own typeface and colours (docs/STYLES.md: "System font, its own colours"),
-// so it has no background, font, highlight or accent option; the lyric size is the one shared
-// option it follows, and the two switches above are the only look options of its own. Pure, so
-// tests/test_stanza_map.mjs runs it in Node.
+// The shared lyric options are listed with the two switches in web/shared/data/viewoptions.json.
+// This module is pure so tests/test_stanza_map.mjs can run it in Node.
 
+export const SETTING_KEYS = Object.freeze({ fillsDisplay: "map_fills_display", tilted: "map_tilted" });
 export const DEFAULTS = Object.freeze({ fillsDisplay: false, tilted: true, units: null });
 
 const SWITCHES = Object.freeze({ "1": true, "0": false, true: true, false: false, on: true, off: false });
@@ -39,8 +38,8 @@ export function readOptions(settings, search = "") {
   try { query = new URLSearchParams(search || ""); } catch { query = new URLSearchParams(); }
   const units = UNIT_SYSTEMS.includes(query.get("units")) ? query.get("units") : null;
   return {
-    fillsDisplay: pickSwitch(query.get("fills"), s.map_fills_display, DEFAULTS.fillsDisplay),
-    tilted: pickSwitch(query.get("3d"), s.map_tilted, DEFAULTS.tilted),
+    fillsDisplay: pickSwitch(query.get("fills"), s[SETTING_KEYS.fillsDisplay], DEFAULTS.fillsDisplay),
+    tilted: pickSwitch(query.get("3d"), s[SETTING_KEYS.tilted], DEFAULTS.tilted),
     units,
   };
 }
