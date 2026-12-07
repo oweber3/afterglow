@@ -272,7 +272,8 @@ class SpectrumBands:
         np.multiply(self._ring, self._window, out=self._frame)
         np.abs(np.fft.rfft(self._frame), out=self._mag)
         self._mag *= self._scale
-        np.add.reduceat(self._mag, self._starts, out=self._sums)
+        # reduceat runs the last band to the end of the array: stop it at 16 kHz
+        np.add.reduceat(self._mag[: self._stops[-1]], self._starts, out=self._sums)
         np.divide(self._sums, self._counts, out=self._db)
         np.maximum(self._db, 1e-12, out=self._db)
         np.log10(self._db, out=self._db)
