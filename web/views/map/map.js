@@ -14,6 +14,8 @@
 // The parts, in the order one frame touches them:
 //   plan.js    the song as one leg per lyric line (MapPlan)
 //   tour.js    the walking route for each leg, from the fixed city (MapTour)
+//   lyricstreets.js  which legs turn onto a street named after their lyric, worked out once per song
+//              (Afterglow's own addition; plan.streets, then tour.js names the road, draw.js paints it)
 //   scene.js   one frame worked out from the playback position (MapScene)
 //   camera.js  the tilted pinhole camera MapKit's picture would have given (MapProjection)
 //   city.js    the ground, drawn here instead of snapshotted (MapCity)

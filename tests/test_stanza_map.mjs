@@ -296,6 +296,27 @@ test("the banner shows each word as it is sung, at its place in the line", () =>
   assert.equal(early.banner.words[0].alpha, 1);
 });
 
+test("a leg named after its lyric reads that street in the banner and on the map", () => {
+  const plan = createPlan([
+    words(0, 1000, ["Walking", "by", "the", "old", "canal"], 900),
+    words(1, 9000, ["Dancing", "in", "the", "kitchen", "light"], 900),
+    words(2, 17000, ["Counting", "the", "dark", "hours"], 900),
+  ]);
+  assert.equal(plan.streets.length, 3);
+  const name = plan.streets[0];
+  assert.match(name, /^Old Canal|^Canal/);
+  assert.equal(plan.streets[1], null, "never two in a row");
+  const tour = createTour(plan);
+  tour.ensure(0);
+  const layout = stageLayout({ width: 1600, height: 900, fillsDisplay: false, tilted: true, scale: FOOTPRINT });
+  const scene = buildScene({
+    plan, roads: tour.roads, position: 3, nowMs: 0, metric: true, layout, heading: tour.heading,
+    textScale: 1, reduceMotion: false, measure,
+  });
+  assert.equal(scene.banner.detail.street, name);
+  assert.ok(Array.isArray(scene.streetLabels));
+});
+
 test("a tilted map draws the route on both sides of the puck", () => {
   const scene = sceneAt(4.4);
   assert.ok(scene.puck, "the puck is visible");

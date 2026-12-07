@@ -161,9 +161,12 @@ export function guidanceFor(plan, roads, leg, walked) {
   if (!road) return { angle: 0, metres: plan.spans[leg] * (1 - walked), street: CITY_NAME };
   const done = walked * road.metres;
   const next = road.bends.find((bend) => bend.at > done);
-  if (next) return { angle: next.angle, metres: next.at - done, street: next.street || CITY_NAME };
+  // A leg named after its lyric (road.lyric, tour.js) reads that street all the way along, not only
+  // up to its first turn.
+  const named = road.lyric ? road.lyric.name : null;
+  if (next) return { angle: next.angle, metres: next.at - done, street: named || next.street || CITY_NAME };
   const last = road.bends.length ? road.bends[road.bends.length - 1].street : null;
-  return { angle: 0, metres: road.metres - done, street: last || road.street || CITY_NAME };
+  return { angle: 0, metres: road.metres - done, street: named || last || road.street || CITY_NAME };
 }
 
 const rounded = (n, near) => Math.max(0, Math.round(n / near) * near);
@@ -247,6 +250,26 @@ function screenRuns(points, camera) {
   return runs;
 }
 
+// The lyric streets of the legs on the map, placed on the screen: where each name is painted along
+// its stretch of route, turned to follow the street (the same turn the grid's own names make, so a
+// name never reads upside down). Only legs with a lyric street cost anything.
+function lyricLabels(roads, leg, camera, fresh) {
+  const labels = [];
+  for (let index = Math.max(0, leg - ROUTE.legsShown); index <= leg; index++) {
+    const lyric = roads[index] && roads[index].lyric;
+    const run = lyric && lyric.run;
+    if (!run) continue;
+    const spot = project(camera, run);
+    const ahead = project(camera, { x: run.x + run.dx * 30, y: run.y + run.dy * 30 });
+    if (!spot || !ahead) continue;
+    let angle = Math.atan2(ahead.y - spot.y, ahead.x - spot.x);
+    while (angle > Math.PI / 2) angle -= Math.PI;
+    while (angle < -Math.PI / 2) angle += Math.PI;
+    labels.push({ name: lyric.name, x: spot.x, y: spot.y, angle, run, alpha: index === leg ? fresh : 1 });
+  }
+  return labels;
+}
+
 // One frame. `roads` is keyed by leg; `measure(text, fontPx)` measures in map points.
 export function buildScene({
   plan, roads, position, nowMs, metric, layout, heading, textScale = 1, reduceMotion = false, measure,
@@ -273,6 +296,7 @@ export function buildScene({
     nodes: [],
     dot: null,
     route: { ahead: [], trail: [], alpha: 1 },
+    streetLabels: [],
     pins: [],
     ring: null,
     puck: null,
@@ -306,6 +330,8 @@ export function buildScene({
     const run = index === leg ? legRoad.stretch(0, walked) : legRoad.points;
     scene.route.trail.push(...screenRuns(run, camera));
   }
+
+  scene.streetLabels = lyricLabels(roads, leg, camera, scene.route.alpha);
 
   // ---- the pins ----
   if (leg > 0 && sinceAnnounced < PIN.previousFade && roads[leg - 1]) {

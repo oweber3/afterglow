@@ -77,7 +77,7 @@ export function stageRect(layout, viewport) {
 function paintGround(ctx, scene, layout, rect) {
   const look = scene.look || NEUTRAL_LOOK;
   if (scene.camera) {
-    paintCity(ctx, scene.camera, rect, layout.unit, look);
+    paintCity(ctx, scene.camera, rect, layout.unit, look, scene.streetLabels);
     return;
   }
   ctx.fillStyle = look.css.ground;
