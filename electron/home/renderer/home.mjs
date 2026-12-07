@@ -16,6 +16,8 @@ import { createCustomise } from "./customise.mjs";
 import { createHomeMotion } from "./motion.mjs";
 import { launchColours, launchMode, playLaunch } from "./launch.mjs";
 import { renderWhatsNew, whatsNewLead } from "./whatsnew.mjs";
+import { liquidGlass } from "../../../web/shared/liquid-glass.js";
+import { qualitySetting, resolveQuality } from "../../../web/shared/quality.js";
 
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
@@ -38,6 +40,12 @@ const motion = createHomeMotion(matchMedia("(prefers-reduced-motion: reduce)"), 
   if (reduced) launch?.stop();
   if (selectedLook) renderHero(reduced);
 });
+// The Customise panel opens out of its button as liquid glass; on Balanced quality it is plain frost.
+const customiseGlass = liquidGlass($("customise-popover"), $("look-customise"));
+function renderGlassQuality(settings) {
+  const quality = resolveQuality(qualitySetting(settings), { dpr: devicePixelRatio, platform: navigator.platform });
+  customiseGlass.setRefraction(quality === "full");
+}
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) launch?.stop();
   renderHero();
@@ -278,6 +286,7 @@ function renderHero(reduced = motion.reduced) {
     visible: connected && !document.hidden && !app.setup, playing, settings, reduced,
   });
   renderCustomise(selectedLook, settings, app.httpOrigin);
+  renderGlassQuality(settings);
 }
 
 let ambientAccent;

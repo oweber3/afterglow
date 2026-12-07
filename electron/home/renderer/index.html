@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="home.css">
 <link rel="stylesheet" href="room.css">
 <link rel="stylesheet" href="launch.css">
+<link rel="stylesheet" href="../../../web/shared/liquid-glass.css">
 </head>
 <body class="home-window awaiting-snapshot">
 <div class="ambient" id="ambient" aria-hidden="true"></div>
@@ -138,10 +139,14 @@
         </button>
       </div>
     </div>
-    <section class="timing-popover customise-popover" id="customise-popover" popover aria-labelledby="customise-title">
-      <h2 id="customise-title">Customise look</h2>
-      <div id="customise-options" class="customise-options"></div>
-      <button type="button" class="quiet-pill" id="customise-settings">More options in Settings</button>
+    <section class="timing-popover customise-popover lg-popover" id="customise-popover" popover aria-labelledby="customise-title">
+      <div class="lg-content customise-content">
+        <header class="customise-head">
+          <h2 id="customise-title">Customise look</h2>
+          <button type="button" class="customise-more" id="customise-settings" title="More options in Settings">All options<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+        </header>
+        <div id="customise-options" class="customise-options"></div>
+      </div>
     </section>
     <p class="look-description" id="look-description"></p>
     <div class="lyrics-actions">

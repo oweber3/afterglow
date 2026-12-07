@@ -1,0 +1,76 @@
+/* Liquid glass popover (liquid-glass.js picks the direction and bends the edges). Needs tokens.css.
+   The page anchors it to its button (position-anchor) and gives .lg-content its width.
+   --lg-from-w/-h/-r: the button's box, which the panel grows out of and shrinks back into.
+   --lg-refract: the edge-bending filter (it frosts too); absent for plain frost. */
+.lg-defs { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+
+.lg-popover {
+  --lg-radius: 22px;
+  --lg-open: linear(0, .009, .035 2.1%, .141 4.4%, .723 12.9%, .938 16.7%, 1.017 19.4%, 1.067, 1.099 24.3%, 1.108 26%, 1.104, 1.088 30.6%, 1.007 38.9%, .986 42.9%, .978 47%, .99 57.8%, 1.002 66.3%, 1.003 74%, 1);
+  --lg-close: linear(0, .02 1.6%, .085 3.6%, .51 11.5%, .8 17.4%, .95 23%, 1.01 28.8%, 1.02 33.6%, 1.005 45%, 1);
+  interpolate-size: allow-keywords;
+  inset: auto;
+  top: anchor(top);
+  left: anchor(left);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  isolation: isolate;
+  color: inherit;
+  width: var(--lg-from-w, auto);
+  height: var(--lg-from-h, auto);
+  border-radius: var(--lg-from-r, var(--lg-radius));
+  background: var(--ag-liquid-glass-fill);
+  backdrop-filter: var(--lg-refract, var(--ag-liquid-glass-backdrop));
+  box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-popover-shadow);
+  transition:
+    width 460ms var(--lg-close), height 480ms var(--lg-close), border-radius 360ms ease,
+    display 480ms allow-discrete, overlay 480ms allow-discrete;
+}
+.lg-popover[data-lg-h="left"] { left: auto; right: anchor(right); }
+.lg-popover:popover-open {
+  width: auto;
+  height: auto;
+  border-radius: var(--lg-radius);
+  transition: width 780ms var(--lg-open), height 820ms var(--lg-open) 30ms, border-radius 420ms ease;
+}
+@starting-style {
+  .lg-popover:popover-open {
+    width: var(--lg-from-w, auto);
+    height: var(--lg-from-h, auto);
+    border-radius: var(--lg-from-r, var(--lg-radius));
+  }
+}
+.lg-popover.lg-plain { backdrop-filter: var(--ag-liquid-glass-backdrop); }
+
+/* The bright rim, strongest top-left and bottom-right */
+.lg-popover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 1.2px;
+  border-radius: inherit;
+  background: var(--ag-liquid-glass-edge);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+.lg-content { overflow-y: auto; scrollbar-width: thin; }
+
+/* The contents drift in once the glass has mostly opened, and leave first */
+.lg-content > * { transition: opacity 120ms ease, filter 160ms ease, translate 160ms ease; }
+.lg-popover:not(:popover-open) .lg-content > * { opacity: 0; filter: blur(6px); }
+.lg-popover:popover-open .lg-content > * {
+  transition: opacity 320ms ease 150ms, filter 360ms ease 150ms, translate 560ms cubic-bezier(.16, 1, .3, 1) 130ms;
+}
+.lg-popover:popover-open .lg-content > :nth-child(2) { transition-delay: 200ms; }
+.lg-popover:popover-open .lg-content > :nth-child(n + 3) { transition-delay: 250ms; }
+@starting-style {
+  .lg-popover:popover-open .lg-content > * { opacity: 0; filter: blur(6px); translate: 0 6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-popover, .lg-popover .lg-content > *, .lg-popover:popover-open, .lg-popover:popover-open .lg-content > * { transition: none; }
+}
+.is-reduced :is(.lg-popover, .lg-popover:popover-open, .lg-popover .lg-content > *, .lg-popover:popover-open .lg-content > *) { transition: none; }

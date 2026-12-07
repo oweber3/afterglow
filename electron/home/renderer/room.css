@@ -176,7 +176,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--ag-space-12);
-  margin-top: var(--ag-space-16);
+  margin-top: var(--ag-space-26);
 }
 .look-identity { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ag-space-4); min-width: 0; }
 #look-title { margin: 0; font: 480 var(--look-title-size)/1.05 var(--room-serif); letter-spacing: -.025em; overflow-wrap: anywhere; }
@@ -459,34 +459,63 @@
 .timing-popover h2 { margin: 0; font-size: var(--ag-text-14); }
 .timing-popover p { margin: var(--ag-space-4) 0 var(--ag-space-12); color: var(--room-muted); font-size: var(--ag-text-12); }
 #look-customise { anchor-name: --customise-anchor; }
-.customise-popover {
-  position-anchor: --customise-anchor;
-  inset: auto;
-  top: calc(anchor(bottom) + var(--ag-space-8));
-  left: anchor(left);
-  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-  width: min(248px, calc(100vw - 2 * var(--ag-space-16)));
+/* Customise: a liquid glass panel (web/shared/liquid-glass.css) that drops out of its button.
+   Two columns so it fits under the button: lyric size across the top, then the look's options. */
+.customise-popover { position-anchor: --customise-anchor; }
+.customise-content {
+  width: min(480px, calc(100vw - 2 * var(--ag-space-16)));
+  padding: var(--ag-space-12) var(--ag-space-16) var(--ag-space-12);
 }
-.customise-options { display: grid; gap: var(--ag-space-10); margin: var(--ag-space-12) 0; font-size: var(--ag-text-12); }
-.customise-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--ag-space-8); }
-.customise-row.wide { grid-template-columns: minmax(0, 1fr); }
+.customise-head { display: flex; align-items: center; justify-content: space-between; gap: var(--ag-space-12); }
+.customise-head h2 { margin: 0; font: 480 var(--ag-text-20)/1.2 var(--room-serif); letter-spacing: -.01em; }
+.customise-more {
+  display: inline-flex; align-items: center; gap: var(--ag-space-2);
+  height: 26px; padding: 0 var(--ag-space-8) 0 var(--ag-space-10);
+  border: 0; border-radius: var(--ag-radius-pill);
+  background: var(--ag-white-08); color: var(--room-muted);
+  font-size: var(--ag-text-12); font-weight: 500; cursor: pointer;
+}
+.customise-more:hover { background: var(--ag-glass-hover); color: var(--room-paper); }
+.customise-options {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ag-space-10) var(--ag-space-16);
+  margin-top: var(--ag-space-10);
+  font-size: var(--ag-text-12);
+}
+.customise-row { display: grid; gap: var(--ag-space-4); align-content: start; min-width: 0; }
+.customise-row:has(.switch) { grid-template-columns: 1fr auto; align-items: center; align-self: end; min-height: 26px; }
+.customise-row[data-key="size"] { grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--ag-space-12); }
+.customise-row[data-key="size"] .customise-label { display: contents; }
+.customise-row[data-key="size"] .customise-value { order: 3; min-width: 4ch; text-align: right; }
+.customise-row[data-key="size"] .customise-range { order: 2; }
 .customise-label { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ag-space-8); color: var(--room-muted); }
 .customise-value { color: var(--room-paper); font-variant-numeric: tabular-nums; }
-.customise-range { width: 100%; accent-color: var(--room-paper); }
-.customise-chips { display: flex; flex-wrap: wrap; gap: var(--ag-space-4); }
-.customise-chips .chip { height: 24px; padding: 0 var(--ag-space-9); font-size: var(--ag-text-12); }
+.customise-range { width: 100%; margin: 0; accent-color: var(--room-paper); }
+/* chips read as one segmented control */
+.customise-chips {
+  display: flex; padding: 2px; border-radius: var(--ag-radius-pill);
+  background: var(--ag-black-28); box-shadow: var(--ag-card-ring);
+}
+.customise-chips .chip {
+  flex: 1 1 0; min-width: 0; height: 22px; padding: 0 var(--ag-space-4);
+  border: 0; background: transparent; color: var(--room-muted);
+  font-size: var(--ag-text-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.customise-chips .chip:hover { background: var(--ag-white-08); color: var(--room-paper); }
+.customise-chips .chip[aria-pressed="true"] { background: var(--room-paper); color: var(--ag-on-white); }
 .customise-select {
+  width: 100%;
   height: 26px;
   padding: 0 var(--ag-space-8);
-  border: 1px solid var(--ag-line);
+  border: 0;
   border-radius: var(--ag-radius-pill);
-  background: var(--ag-control-fill);
-  color: var(--ag-text);
+  background: var(--ag-black-28);
+  box-shadow: var(--ag-card-ring);
+  color: var(--room-paper);
   font-size: var(--ag-text-12);
   color-scheme: dark;
 }
 .customise-row :is(.customise-range, .customise-select, .switch):disabled { opacity: .5; }
-#customise-settings { margin-top: var(--ag-space-8); }
 .timing-nudge { display: flex; gap: var(--ag-space-8); align-items: center; }
 .timing-popover .ctrl-btn { width: auto; }
 .timing-popover .ctrl-btn:disabled { opacity: .45; }
