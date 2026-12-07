@@ -9,7 +9,7 @@ import {
   extractColors, fieldColors, tone, baseColor, warmHue, varyRgb, fieldPose, FIELD_COUNT, idleBreath,
   rgbToHsv, hexToRgb, contrast, FALLBACK, fieldSpriteGeometry,
 } from "../web/views/aura/field.js";
-import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates, LINGER_MS } from "../web/views/aura/stack.js";
+import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates, LINGER_MS, wordLook, fadeToward, WORD_DIM, WORD_FADE_MS } from "../web/views/aura/stack.js";
 import { songFraction } from "../web/views/aura/card.js";
 
 const root = new URL("../", import.meta.url);
@@ -313,4 +313,32 @@ test("the poster has a line for the note", () => {
   assert.ok(html.includes('id="poster-note"'));
   const js = readFileSync(new URL("../web/views/aura/aura.js", import.meta.url), "utf8");
   assert.ok(js.includes("posterNote("));
+});
+
+// ---- Balanced: the loop fades the words (a CSS transition ignores the frame cap) -----------
+test("wordLook: the same targets as aura.css", () => {
+  assert.deepEqual(wordLook("soon", true), { w: WORD_DIM, g: 0 });
+  assert.deepEqual(wordLook("", true), { w: WORD_DIM, g: 0 });
+  assert.deepEqual(wordLook("now", true), { w: 1, g: 1 });
+  assert.deepEqual(wordLook("sung", true), { w: 1, g: 0 });
+  assert.deepEqual(wordLook("now", false), { w: 1, g: 0 }, "off the current line every word is full, unlit");
+  const css = readFileSync(new URL("web/views/aura/aura.css", root), "utf8");
+  assert.match(css, new RegExp(`\\.w \\{ opacity: ${WORD_DIM};`), "the dim word matches the stylesheet");
+});
+
+test("fadeToward: linear, lands exactly, never overshoots", () => {
+  assert.equal(fadeToward(0, 1, 225, 450), 0.5);
+  assert.equal(fadeToward(0.9, 1, 100, 450), 1);
+  assert.equal(fadeToward(1, WORD_DIM, WORD_FADE_MS, WORD_FADE_MS), WORD_DIM);
+  assert.equal(fadeToward(0.5, 0, 50, 0), 0, "no length: jump");
+  assert.equal(fadeToward(0.5, 1, -10, 450), 0.5, "time never runs backwards");
+  let o = 0; for (let i = 0; i < 14; i++) o = fadeToward(o, 1, 1000 / 30, WORD_FADE_MS);
+  assert.equal(o, 1, "a 450 ms fade is done within 14 frames at 30 fps");
+});
+
+test("aura.css: at Balanced the words' fades are not CSS transitions", () => {
+  const css = readFileSync(new URL("web/views/aura/aura.css", root), "utf8");
+  assert.match(css, /html\.art-steps \.w, html\.art-steps \.w > \.gl \{ transition: none; \}/);
+  const still = css.indexOf("html.still .w,"), steps = css.indexOf("html.art-steps .w,");
+  assert.ok(still >= 0 && steps > still, "comes after the still/reduced rule of the same weight, so it wins");
 });

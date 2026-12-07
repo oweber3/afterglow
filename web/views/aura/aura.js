@@ -13,7 +13,7 @@ import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { auraOptions } from "./options.js";
 import { createField, colorsFromImage, fieldColors, tone, baseColor, idleBreath } from "./field.js";
-import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates } from "./stack.js";
+import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates, wordLook, fadeToward, WORD_FADE_MS, GLOW_FADE_MS, QUICK_FADE_MS } from "./stack.js";
 import { createCard, songFraction, posterNote, trackGrainHole, recordAngle } from "./card.js";
 
 autoHideCursor();
@@ -166,7 +166,7 @@ function makeRow(key, line) {
     s.appendChild(document.createTextNode(w.text));
     el.appendChild(s);
     if (i < words.length - 1) el.appendChild(document.createTextNode(" "));
-    return { el: s, state: "" };
+    return { el: s, gl: s.children[1], state: "", wo: 1, go: 0, ws: "", gs: "" };
   });
   stackEl.appendChild(el);
   return { key, el, timings: words, words: spans, y: 0, s: 1, o: 0, h: 0, slot: null, st: "", op: "", cur: false };
@@ -213,6 +213,7 @@ function drawStack(track, lines, pos, dt, red, still) {
       const states = wordStates(r.timings, pos);
       r.words.forEach((w, i) => { if (w.state !== states[i]) { w.el.classList.remove(w.state || "x"); w.el.classList.add(states[i]); w.state = states[i]; } });
     }
+    fadeWords(r, dt, red || still);
     const left = root.classList.contains("left");
     const tf = `translate(${left ? "0" : "-50%"},-50%) translate3d(0,${r.y.toFixed(1)}px,0) scale(${r.s.toFixed(4)})`;
     const op = r.o.toFixed(3);
@@ -220,6 +221,27 @@ function drawStack(track, lines, pos, dt, red, still) {
     if (op !== r.op) { r.el.style.opacity = op; r.op = op; }
   }
   return st;
+}
+// Quality: Balanced. The words' fades are CSS transitions, which run at the screen's rate whatever
+// the frame cap says; with a word lit every moment of a song they kept the page drawing about 50
+// times a second. So at Balanced (html.art-steps turns the transitions off) the loop fades them,
+// at its 30 fps, by the same targets and lengths. At Full the inline values are cleared once.
+function fadeWords(r, dt, quick) {
+  for (const w of r.words) {
+    if (!artSteps) {
+      if (w.ws) { w.el.style.opacity = ""; w.ws = ""; }
+      if (w.gs) { w.gl.style.opacity = ""; w.gs = ""; }
+      const look = wordLook(w.state, r.cur);
+      w.wo = look.w; w.go = look.g;   // where a switch to Balanced starts from
+      continue;
+    }
+    const look = wordLook(w.state, r.cur);
+    w.wo = fadeToward(w.wo, look.w, dt, quick ? QUICK_FADE_MS : WORD_FADE_MS);
+    w.go = fadeToward(w.go, look.g, dt, quick ? QUICK_FADE_MS : GLOW_FADE_MS);
+    const ws = w.wo.toFixed(3), gs = w.go.toFixed(3);
+    if (ws !== w.ws) { w.el.style.opacity = ws; w.ws = ws; }
+    if (gs !== w.gs) { w.gl.style.opacity = gs; w.gs = gs; }
+  }
 }
 function clearStack() {
   for (const r of rows.values()) r.el.remove();

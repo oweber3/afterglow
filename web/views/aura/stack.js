@@ -81,3 +81,24 @@ export function approach(cur, target, dt, tau) {
 export function wordStates(words, pos) {
   return words.map((w) => (pos >= w.end_ms ? "sung" : pos >= w.start_ms ? "now" : "soon"));
 }
+
+// A word's opacity and its glow's (aura.css), as targets: on the current line a word still to come
+// is dim and the word being sung glows; every other word is full and none glows.
+export const WORD_DIM = 0.34;
+export function wordLook(state, cur) {
+  if (!cur) return { w: 1, g: 0 };
+  return { w: state === "sung" || state === "now" ? 1 : WORD_DIM, g: state === "now" ? 1 : 0 };
+}
+
+// The fades aura.css gives those two opacities (ms), and its short ones for a still or reduced motion.
+export const WORD_FADE_MS = 450;
+export const GLOW_FADE_MS = 600;
+export const QUICK_FADE_MS = 120;
+
+// One step of a fade from `cur` toward `target` lasting `ms` from end to end (0 to 1): what the
+// view draws itself at Balanced, where a CSS transition would run at the screen's full rate.
+export function fadeToward(cur, target, dt, ms) {
+  if (!(ms > 0)) return target;
+  const step = Math.max(0, dt) / ms;
+  return cur < target ? Math.min(target, cur + step) : Math.max(target, cur - step);
+}

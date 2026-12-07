@@ -119,6 +119,8 @@ html.still #card-art, html.reduced #card-art { animation: none; }
    the screen's rate. The record is turned by aura.js then (card.js recordAngle), at the same speed;
    on its own layer, so a turn re-draws the record and not the card's glow and shadow around it. */
 html.art-steps #card-art { animation: none; will-change: transform; }
+/* ...and the words' fades (aura.js fadeWords): a transition would also run at the screen's rate. */
+html.art-steps .w, html.art-steps .w > .gl { transition: none; }
 @keyframes spin { to { transform: rotate(1turn); } }
 #card-text { min-width: 0; }
 #card-title, #card-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
