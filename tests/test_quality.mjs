@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   RENDER_QUALITIES, BALANCED_FPS, BALANCED_EFFECT_SCALE, HIGH_DPR, qualitySetting, isMacPlatform,
   resolveQuality, parseQualityOverride, browserEnv, renderQuality, effectScale, effectPixels,
-  powerEnv, readPowerReport, onPowerChange,
+  powerEnv, readPowerReport, onPowerChange, effectsAt1x, searchOf, dprOf,
 } from "../web/shared/quality.js";
 
 test("constants: the values and what balanced means", () => {
@@ -210,6 +210,44 @@ test("effectScale: 0.5 when balanced, 1 otherwise", () => {
   assert.equal(effectScale("full"), 1);
   assert.equal(effectScale("auto"), 1);
   assert.equal(effectScale(undefined), 1);
+});
+
+test("searchOf and dprOf: the page's query string and pixel ratio, safe outside a browser", () => {
+  assert.equal(searchOf({ location: { search: "?a=1" } }), "?a=1");
+  assert.equal(searchOf({ location: {} }), "");
+  assert.equal(searchOf({}), "");
+  assert.equal(dprOf({ devicePixelRatio: 3 }), 3);
+  assert.equal(dprOf({ devicePixelRatio: 0 }), 1);
+  assert.equal(dprOf({ devicePixelRatio: "2" }), 1);
+  assert.equal(dprOf(), 1); // node: no window
+});
+
+test("effectsAt1x: ?effects=1x only", () => {
+  assert.equal(effectsAt1x("?effects=1x"), true);
+  assert.equal(effectsAt1x("?a=1&effects=1X"), true);
+  assert.equal(effectsAt1x("?effects=%201x%20"), true);
+  for (const q of ["", "?effects=", "?effects=2x", "?effects=1", "?effects=half", "?x=1x", undefined]) {
+    assert.equal(effectsAt1x(q), false, String(q));
+  }
+});
+
+test("effectScale with ?effects=1x: one backing pixel per point, never above 1", () => {
+  const mac2x = { devicePixelRatio: 2, location: { search: "?effects=1x" } };
+  const pc1x = { devicePixelRatio: 1, location: { search: "?effects=1x" } };
+  const frac = { devicePixelRatio: 1.5, location: { search: "?effects=1x" } };
+  const off = { devicePixelRatio: 2, location: { search: "?quality=full" } };
+  assert.equal(effectScale("full", mac2x), 0.5, "a Retina screen draws soft effects at 2x: half the pixels there");
+  assert.equal(effectScale("full", pc1x), 1, "already 1x: nothing to gain");
+  assert.equal(effectScale("full", frac), 1 / 1.5);
+  assert.equal(effectScale("full", off), 1, "without the parameter nothing changes");
+  assert.equal(effectScale("full", {}), 1, "a page without a location");
+  assert.equal(effectPixels(2160, effectScale("full", mac2x)), 1080, "a 2160 px effect layer at 1x");
+  // balanced keeps its own scale: it is already below the 1x the override asks for
+  assert.equal(effectScale("balanced", mac2x), BALANCED_EFFECT_SCALE);
+  assert.equal(effectScale("balanced", pc1x), BALANCED_EFFECT_SCALE);
+  assert.equal(effectScale("balanced", { devicePixelRatio: 3, location: { search: "?effects=1x" } }), BALANCED_EFFECT_SCALE);
+  // a screen denser than the one the override was written for still never goes above 1
+  assert.equal(effectScale("full", { devicePixelRatio: 0.8, location: { search: "?effects=1x" } }), 1);
 });
 
 test("effect backing stores round to whole pixels and keep thin layers drawable", () => {

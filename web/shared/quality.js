@@ -25,7 +25,10 @@
 // For the frame cap of ambient motion see ambientCap() in framecap.js.
 //
 // URL overrides, for comparing on one machine: ?quality=full or ?quality=balanced wins over
-// the setting.
+// the setting, and ?effects=1x draws soft effect layers at 1 CSS pixel per point on a
+// high-density screen (effectScale() then returns 1 / devicePixelRatio, never above 1), to
+// see what the screen's own resolution costs. Neither is needed to use Afterglow; without
+// them nothing changes.
 //
 // No DOM and no imports in the pure part; a missing or unknown setting means "auto", so an
 // older backend works. (renderQuality does import framecap.js, at the moment a power change
@@ -117,6 +120,16 @@ function listenForPower(g) {
 // What this page last resolved its quality from, so a power change can resolve it again.
 let lastAsk = null;
 
+// Pure: the page's query string ("" outside a browser).
+export function searchOf(g = globalThis) {
+  return (g && g.location && g.location.search) || "";
+}
+
+// Pure: the page's devicePixelRatio, 1 when it makes no sense.
+export function dprOf(g = globalThis) {
+  return g && typeof g.devicePixelRatio === "number" && g.devicePixelRatio > 0 ? g.devicePixelRatio : 1;
+}
+
 // Pure: ?quality=full | balanced from a location.search string, else null.
 export function parseQualityOverride(search) {
   let raw = null;
@@ -129,14 +142,13 @@ export function parseQualityOverride(search) {
 export function browserEnv(g = globalThis) {
   const nav = g.navigator || {};
   const platform = (nav.userAgentData && nav.userAgentData.platform) || nav.platform || "";
-  const dpr = typeof g.devicePixelRatio === "number" && g.devicePixelRatio > 0 ? g.devicePixelRatio : 1;
-  return { dpr, platform, ...powerEnv(readPowerReport(g)) };
+  return { dpr: dprOf(g), platform, ...powerEnv(readPowerReport(g)) };
 }
 
 // The level for this page: "full" or "balanced". Call it again when settings arrive; the screen
 // density and the power are read each call, so a window moved to another monitor, a charger
 // plugged in or a machine that stopped being hot all pick up the new one.
-export function renderQuality(settings, env = browserEnv(), search = globalThis.location?.search || "") {
+export function renderQuality(settings, env = browserEnv(), search = searchOf()) {
   lastAsk = { setting: qualitySetting(settings), search };
   followPower();
   return parseQualityOverride(search) || resolveQuality(lastAsk.setting, env);
@@ -159,9 +171,21 @@ function reapplyFrameCap() {
   import("./framecap.js").then((framecap) => framecap.setRenderQuality(level)).catch(() => {});
 }
 
-// Resolution scale for a soft effect layer at a level: 1 (full) or BALANCED_EFFECT_SCALE.
-export function effectScale(level) {
-  return level === "balanced" ? BALANCED_EFFECT_SCALE : 1;
+// Resolution scale for a soft effect layer at a level: BALANCED_EFFECT_SCALE when balanced,
+// 1 at full. ?effects=1x makes full obey the screen instead of it: one backing pixel per point
+// (1 / devicePixelRatio), so a Retina screen draws those layers at 1x instead of 2x. Balanced
+// is already below that, so it keeps its own scale.
+export function effectScale(level, g = globalThis) {
+  if (level === "balanced") return BALANCED_EFFECT_SCALE;
+  if (!effectsAt1x(searchOf(g))) return 1;
+  return Math.min(1, 1 / dprOf(g));
+}
+
+// Pure: ?effects=1x from a location.search string.
+export function effectsAt1x(search) {
+  let raw = null;
+  try { raw = new URLSearchParams(search || "").get("effects"); } catch { return false; }
+  return raw !== null && String(raw).trim().toLowerCase() === "1x";
 }
 
 // Canvas backing stores need whole pixels and must stay drawable at small sizes.
