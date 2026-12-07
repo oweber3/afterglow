@@ -3,6 +3,8 @@ import {
 } from "../../settings/renderer/model.mjs";
 
 const percent = (x) => `${Math.round(x * 100)}%`;
+// "view" (the default) keeps each look's own font; without it the box would show blank.
+const FONTS = [["view", "Look's own"], ...FONT_OPTIONS];
 
 // The controls the Customise popover offers for one look: its lyric size, the lyric font when the
 // view follows one, and the options the view keeps up front (the same list the in-screen quick
@@ -22,8 +24,8 @@ export function customiseControls(group, settings) {
   }
   if (group.follows.includes("lyrics_font")) {
     out.push({
-      id: "font", label: "Lyric font", kind: rowControl({ font: true, options: FONT_OPTIONS }),
-      value: values.lyrics_font, options: FONT_OPTIONS,
+      id: "font", label: "Lyric font", kind: rowControl({ font: true, options: FONTS }),
+      value: values.lyrics_font, options: FONTS,
       patch: (value) => ({ lyrics_font: value }),
     });
   }
