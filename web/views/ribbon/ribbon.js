@@ -6,7 +6,7 @@ import { spring } from "./spring.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
 import { effectScale, renderQuality } from "../../shared/quality.js";
 import { createRibbonGlow } from "./glows.js";
-import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont, lyricsAlign, backgroundMode, backgroundsFor } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
@@ -14,6 +14,8 @@ import { OPTIONS, waveAmplitude, HEAD, springFor } from "./options.js";
 import { createOptionStore } from "../../shared/optionstore.js";
 import { mountSongCard, cardShown, songProgress, stepFade, cardWave } from "./songcard.js";
 import { createCardClock } from "../../shared/cardclock.js";
+import { driftDue } from "./clock.js";
+import { createBackdrop } from "../../shared/backdrop.js";
 
 autoHideCursor();
 
@@ -528,10 +530,15 @@ function slideOffset(e, x, D) {
 }
 
 const gate = frameGate();
+let driftAt = -1e9;   // when the backdrop's colour fields last took a pose (clock.js)
 function frame(now) {
   // Paused, only slow ambient motion is left (the lyric position stands still): 30 fps is enough.
   gate.setFps(quietCap(!!(ag.playback && ag.playback.playing)));
   if (!gate(now)) return;
+  // The backdrop's colour fields drift on this view's own clock, at 30 Hz, in a frame the view
+  // draws anyway. A loop of their own wrote on a grid of its own: two 30 Hz grids fill every
+  // frame of a 60 Hz screen (see clock.js).
+  if (driftDue(now, driftAt)) { driftAt = now; backLayer.step(now); }
   if (window.innerWidth !== W || window.innerHeight !== H) resize();
   // Room for the song card whenever it is not off, so the lyrics never jump when it hides.
   const want0 = O.ribbon_card === "off" ? 0 : Math.round(MN * 0.16);
@@ -661,6 +668,18 @@ opts.on(applyOptions);
 applyOptions(opts.values);
 resize();
 
-// ---- background behind the view (settings.ribbon_background: black, art or color) ----
-import { mountBackdrop } from "../../shared/backdrop.js";
-mountBackdrop(ag, "ribbon", { reduced: reduced });
+// ---- background behind the view (settings.ribbon_background: black, art, color or cover) ----
+// Like mountBackdrop (shared/backdrop.js), but its colour fields drift from this view's own frame
+// loop (frame(), above) rather than a second one: one clock, one frame per update.
+const bdStill = params.has("still") && params.get("still") !== "0";
+const bdUrlMode = backgroundsFor("ribbon").includes(params.get("bg")) ? params.get("bg") : null;
+const backLayer = createBackdrop({ still: bdStill, stepped: true });
+const syncBackdrop = () => backLayer.update({
+  mode: bdUrlMode || backgroundMode(ag.settings, "ribbon"), track: ag.track,
+  reduced: reduced(), settings: ag.settings, playing: !(ag.playback && ag.playback.playing === false),
+});
+ag.on("settings", syncBackdrop);
+ag.on("track", syncBackdrop);
+ag.on("playback", syncBackdrop);
+if (mq && mq.addEventListener) mq.addEventListener("change", syncBackdrop);
+syncBackdrop();
