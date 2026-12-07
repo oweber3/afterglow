@@ -206,7 +206,7 @@ export function createCustomise(bridge) {
 
   function paint() {
     if (!look) return;
-    title.textContent = `Customise ${look.name}`;
+    title.textContent = `Customize ${look.name}`;
     const group = groups?.find(({ view }) => view === look.view);
     const controls = customiseControls(group, settings);
     // Rebuild when the controls themselves change (another look, the option list arriving) or

@@ -150,10 +150,14 @@ export function liquidGlass(popover, trigger) {
   popover.addEventListener("toggle", (e) => {
     if (e.newState !== "open") return;
     content.style.removeProperty("max-height");
+    content.style.removeProperty("overflow-y");
     const size = { width: content.offsetWidth, height: content.scrollHeight };
     const where = placement(trigger.getBoundingClientRect(), size, { width: innerWidth, height: innerHeight });
     popover.dataset.lgH = where.h;
-    if (where.maxHeight !== null) content.style.maxHeight = `${where.maxHeight}px`;
+    if (where.maxHeight !== null) {
+      content.style.maxHeight = `${where.maxHeight}px`;
+      content.style.overflowY = "auto";
+    }
     drawMap();
   });
 

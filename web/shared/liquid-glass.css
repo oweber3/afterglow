@@ -61,7 +61,7 @@
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   pointer-events: none;
 }
-.lg-content { overflow-y: auto; scrollbar-width: thin; }
+.lg-content { scrollbar-width: thin; } /* scrolls only when the room below is short (liquid-glass.js) */
 
 /* The contents drift in once the glass has mostly opened, and leave first */
 .lg-content > * { transition: opacity 120ms ease, filter 160ms ease, translate 160ms ease; }
