@@ -3,7 +3,7 @@
 // Adapted from Stanza, the macOS lyric overlay by Harvey Rayhanson (MIT), revision a98885b:
 //   Sources/MapTour.swift  - MapCity (centre, metres per degree, box, the ten start places),
 //                            MapRoad.Signpost, MapRoad's bend rules, MapLegPlan
-//   Sources/MapStyle.swift - Paint (ground, casing, route, ahead), Metrics (legsShown, routeReach)
+//   Sources/MapStyle.swift - Metrics (legsShown, routeReach)
 //   docs/STYLES.md         - the Map entry: "San Francisco", "real street names", "the trail you
 //                            have walked stays on the map"
 // The full MIT notice is in web/shared/third-party/stanza-LICENSE.txt.
@@ -19,7 +19,8 @@
 //     Hickory, Fulton, Gough, Laguna, Buchanan, Webster, Fillmore, Van Ness - in their real
 //     order along the grid, repeating further out;
 //   * blocks 92 m by 108 m holding one to three buildings 9-46 m tall, some cells parks, some
-//     tinted mauve or brick the way MapKit's dark map tints them, hazing towards the horizon.
+//     tinted, hazing towards the horizon. MapKit's navy, slate, mauve and brick are not used: the
+//     ground, roofs, tints and parks come from the song's cover (look.js).
 //
 // The bearings, spacings and name order are designed to read like the reference frame; this is a
 // stand-in city, not a survey, and nothing here is random: every building, park, tree and street
@@ -31,6 +32,7 @@
 // picture is painted into, so tests/test_stanza_map.mjs runs it in Node.
 
 import { project, projectAt, unproject, cameraGround } from "./camera.js";
+import { NEUTRAL_LOOK, uiFont } from "./look.js";
 
 const DEG = Math.PI / 180;
 
@@ -323,13 +325,9 @@ export function routeBetween(from, to) {
 
 // ---- the picture ------------------------------------------------------------------------------
 
-const GROUND = "#212b3d";   // Paint.ground: the dark map's own ground
-const ROOFS = ["#556a86", "#4c6079", "#5f7592", "#47596f", "#6b7c93", "#5a6b80"];
-const TINTS = ["#6b5370", "#5c4a63", "#6f5a6b"];   // the mauve blocks MapKit's dark map tints
-const BRICK = ["#6d4f4a", "#7a5750", "#5f4642"];
-const PARK = "#2f6a48";
-const TREE = "#4d8f5e";
-const EDGE = "#2b3a50";
+// The colours are the song's, not a constant: look.js turns the cover into the ground, the roofs,
+// the tinted blocks, the parks and the street names, once per song, and every function below takes
+// that look. Without one (the tests, a page with no feed yet) the neutral look paints.
 
 // A stable hash of a grid cell and a salt, 0..1. No Math.random anywhere in the style.
 function chance(r, c, salt) {
@@ -340,18 +338,15 @@ function chance(r, c, salt) {
   return (h >>> 0) / 4294967296;
 }
 
-function shade(hex, factor) {
-  const n = parseInt(hex.slice(1), 16);
-  const channel = (shift) => Math.min(255, Math.round(((n >> shift) & 255) * factor));
-  return `rgb(${channel(16)},${channel(8)},${channel(0)})`;
+// A wall: the roof's colour at a share of its brightness.
+function shade(rgb, factor) {
+  return `rgb(${Math.min(255, Math.round(rgb[0] * factor))},${Math.min(255, Math.round(rgb[1] * factor))},${Math.min(255, Math.round(rgb[2] * factor))})`;
 }
 
-function haze(hex, amount) {
-  const n = parseInt(hex.slice(1), 16);
-  const ground = parseInt(GROUND.slice(1), 16);
+// A colour part of the way to the ground, the haze towards the horizon.
+function haze(rgb, amount, ground) {
   const mix = (a, b) => Math.round(a + (b - a) * amount);
-  return `rgb(${mix((n >> 16) & 255, (ground >> 16) & 255)},`
-    + `${mix((n >> 8) & 255, (ground >> 8) & 255)},${mix(n & 255, ground & 255)})`;
+  return `rgb(${mix(rgb[0], ground[0])},${mix(rgb[1], ground[1])},${mix(rgb[2], ground[2])})`;
 }
 
 const inside = (rect, x, y, margin) => x >= rect.x0 - margin && x <= rect.x1 + margin
@@ -385,8 +380,8 @@ function face(ctx, camera, a, b, height, colour) {
 }
 
 // A building: the two (sometimes three) sides the camera can see, farthest first, then its roof.
-function building(ctx, camera, corners, height, roofColour, distance) {
-  const ground = cameraGround(camera);
+function building(ctx, camera, corners, height, roofColour, distance, ground) {
+  const eye = cameraGround(camera);
   const sides = [];
   for (let i = 0; i < 4; i++) {
     const a = corners[i];
@@ -399,8 +394,8 @@ function building(ctx, camera, corners, height, roofColour, distance) {
     const normY = -dx / length;
     const midX = (a.x + b.x) / 2;
     const midY = (a.y + b.y) / 2;
-    if (normX * (ground.x - midX) + normY * (ground.y - midY) <= 0) continue;
-    sides.push({ a, b, depth: Math.hypot(midX - ground.x, midY - ground.y) });
+    if (normX * (eye.x - midX) + normY * (eye.y - midY) <= 0) continue;
+    sides.push({ a, b, depth: Math.hypot(midX - eye.x, midY - eye.y) });
   }
   sides.sort((p, q) => q.depth - p.depth);
   const tone = 1 - Math.min(0.3, Math.max(0, (distance - 900) / 9000));
@@ -412,14 +407,15 @@ function building(ctx, camera, corners, height, roofColour, distance) {
   ctx.moveTo(roof[0].x, roof[0].y);
   for (let i = 1; i < 4; i++) ctx.lineTo(roof[i].x, roof[i].y);
   ctx.closePath();
-  ctx.fillStyle = haze(roofColour, Math.min(0.5, Math.max(0, (distance - 1600) / 8000)));
+  ctx.fillStyle = haze(roofColour, Math.min(0.5, Math.max(0, (distance - 1600) / 8000)), ground);
   ctx.fill();
   ctx.stroke();
 }
 
 // One grid cell: a park, or one to three buildings, all seeded from the cell. `forwardU` is how much
 // of the camera's forward direction runs along a row, so a block's lots can be painted far end first.
-function cell(ctx, camera, r, c, unit, distance, forwardU) {
+function cell(ctx, camera, r, c, unit, distance, forwardU, look) {
+  const colour = look.c;
   const gv0 = r * ROW_SPACING + rowHalf(r);
   const gv1 = (r + 1) * ROW_SPACING - rowHalf(r + 1);
   const gu0 = c * COL_SPACING + colHalf(c);
@@ -435,9 +431,9 @@ function cell(ctx, camera, r, c, unit, distance, forwardU) {
     ctx.moveTo(quad[0].x, quad[0].y);
     for (let i = 1; i < 4; i++) ctx.lineTo(quad[i].x, quad[i].y);
     ctx.closePath();
-    ctx.fillStyle = haze(PARK, far);
+    ctx.fillStyle = haze(colour.park, far, colour.ground);
     ctx.fill();
-    ctx.fillStyle = haze(TREE, far);
+    ctx.fillStyle = haze(colour.tree, far, colour.ground);
     for (let k = 0; k < 7; k++) {
       const gv = gv0 + (gv1 - gv0) * (0.15 + 0.7 * chance(r, c, 11 + k));
       const gu = gu0 + (gu1 - gu0) * (0.15 + 0.7 * chance(r, c, 23 + k));
@@ -451,7 +447,7 @@ function cell(ctx, camera, r, c, unit, distance, forwardU) {
   }
 
   const tint = chance(r, c, 5);
-  const palette = tint < 0.12 ? TINTS : tint < 0.2 ? BRICK : ROOFS;
+  const palette = tint < 0.12 ? colour.tints : tint < 0.2 ? colour.warm : colour.roofs;
   const lots = 1 + Math.floor(chance(r, c, 7) * 3);
   const gap = 4;
   const span = (gu1 - gu0 - gap * (lots - 1)) / lots;
@@ -464,18 +460,18 @@ function cell(ctx, camera, r, c, unit, distance, forwardU) {
     const roof = palette[Math.floor(chance(r, c, 41 + lot) * palette.length) % palette.length];
     building(ctx, camera, [
       at(gv0, start), at(gv0, start + span), at(gv1, start + span), at(gv1, start),
-    ], height, roof, distance);
+    ], height, roof, distance, colour.ground);
   }
 }
 
 // Paint the city into a canvas 2D context, in map points: ground, buildings, street names.
 // `rect` is the area to fill, in map points; `unit` is the layout's design unit.
-export function paintCity(ctx, camera, rect, unit) {
+export function paintCity(ctx, camera, rect, unit, look = NEUTRAL_LOOK) {
   ctx.save();
   ctx.beginPath();
   ctx.rect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
   ctx.clip();
-  ctx.fillStyle = GROUND;
+  ctx.fillStyle = look.css.ground;
   ctx.fillRect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
 
   const quad = groundQuad(camera, rect);
@@ -502,26 +498,26 @@ export function paintCity(ctx, camera, rect, unit) {
   // roof to the other. The ground distance still sets the haze, and settles the ties, where blocks
   // are equally deep: across a row, and under a flat camera, which sees them all at one depth.
   visible.sort((a, b) => (b.depth - a.depth) || (b.distance - a.distance));
-  ctx.strokeStyle = EDGE;
+  ctx.strokeStyle = look.css.edge;
   ctx.lineWidth = 0.8;
   // Which way along a row the camera looks, for the order a block's own lots are painted in.
   const forwardU = ux * Math.sin(camera.heading * DEG) + uy * Math.cos(camera.heading * DEG);
-  for (const item of visible) cell(ctx, camera, item.r, item.c, unit, item.distance, forwardU);
+  for (const item of visible) cell(ctx, camera, item.r, item.c, unit, item.distance, forwardU, look);
 
-  paintStreets(ctx, camera, rect, unit, quad);
+  paintStreets(ctx, camera, rect, unit, quad, look);
   ctx.restore();
 }
 
 // Street names along the grid, as the dark map prints them: small, pale, letter-spaced, turned to
 // follow the street they belong to.
-function paintStreets(ctx, camera, rect, unit, quad) {
+function paintStreets(ctx, camera, rect, unit, quad, look) {
   const size = Math.max(7, 10.5 * unit);
-  ctx.font = `600 ${size.toFixed(2)}px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`;
+  ctx.font = uiFont(600, size.toFixed(2));
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   if ("letterSpacing" in ctx) ctx.letterSpacing = `${(size * 0.1).toFixed(2)}px`;
-  ctx.fillStyle = "rgba(226,235,248,0.5)";
-  ctx.strokeStyle = "rgba(16,22,33,0.6)";
+  ctx.fillStyle = look.css.labelFill;
+  ctx.strokeStyle = look.css.labelHalo;
   ctx.lineWidth = Math.max(2, size * 0.24);
   ctx.lineJoin = "round";
 

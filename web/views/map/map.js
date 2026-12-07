@@ -1,7 +1,8 @@
 // Map: the song as a turn-by-turn walk across a dark city. Every lyric line is one leg of a
 // walk, the lyric sits in the navigation banner with the turn arrow and the street it leads onto,
-// a blue puck moves on as each word is sung, a red pin drops at the end of each leg, the trail
-// behind stays on the map, and the arrival card counts down the song.
+// a glowing puck moves on as each word is sung, a beacon drops at the end of each leg, the trail
+// behind stays on the map, and the arrival card counts down the song. The city, the route, the
+// puck, the pins and the cards take their colour from the current album cover (look.js).
 //
 // Adapted from Stanza, the macOS lyric overlay by Harvey Rayhanson (MIT), revision a98885b:
 //   Sources/MapStyle.swift    - MapStyle, MapTourView, MapSceneView, Metrics, Banner, Eta, Paint
@@ -16,6 +17,7 @@
 //   scene.js   one frame worked out from the playback position (MapScene)
 //   camera.js  the tilted pinhole camera MapKit's picture would have given (MapProjection)
 //   city.js    the ground, drawn here instead of snapshotted (MapCity)
+//   look.js    the cover's colours and the shared tokens, worked out once per song (MapLook)
 //   draw.js    the route, pins, puck, banner and arrival card, in map points
 //   stage.js   the window or the whole display, and the keepsClear mask
 //   map.js     this file: the feed, the canvas, the frame cap and the settings
@@ -26,7 +28,8 @@
 // city is fixed and drawn by us (city.js), the routes come from a graph over that same grid
 // (tour.js), and the arrows and the pin are plain geometry of our own rather than SF Symbols
 // (draw.js). Everything else - the metrics, the colours, the timings, the seeded walk, the
-// camera's averaging and look-ahead, the banner's type and line breaking - is the source's.
+// camera's averaging and look-ahead, the banner's line breaking - is the source's. The colours and
+// the type are Afterglow's: Stanza's are MapKit's and Apple's, which is not what this app looks like.
 //
 // The view opens in Stanza's own default framing: a rounded map window centred in the lyric band,
 // 3D, as in the source's reference frame. `map_fills_display` (or ?fills=1) makes the map the whole
@@ -36,7 +39,8 @@
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startLoop, followQuality } from "../../shared/framecap.js";
-import { textScale } from "../../shared/prefs.js";
+import { lyricsFont, textScale } from "../../shared/prefs.js";
+import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { wordTimings } from "../../shared/timing.js";
@@ -44,6 +48,7 @@ import { createPlan } from "./plan.js";
 import { createTour } from "./tour.js";
 import { buildScene } from "./scene.js";
 import { font } from "./draw.js";
+import { createLookTracker, makeLook, readTheme, setTypeface } from "./look.js";
 import { FOOTPRINT, paintStage, stageLayout } from "./stage.js";
 import { distanceIsMetric, readOptions } from "./options.js";
 
@@ -90,11 +95,37 @@ function updateLook() {
   reduced = motionOverride || !!(motionPreference && motionPreference.matches) || !!ag.settings?.reduced_motion;
 }
 
-ag.on("track", () => { sourceDirty = true; });
+// ---- the look: the cover's colours and the shared type, once per song ----
+
+// A canvas cannot read CSS variables: the tokens it needs are read once, here.
+const computed = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement) : null;
+const theme = readTheme((name) => (computed ? computed.getPropertyValue(name) : ""));
+const tracker = createLookTracker();
+let fontWanted = "";
+
+// The cover's palette (or the fixed accent) as a look; a new one fades in from the old.
+function updateColours() {
+  tracker.set(makeLook(ag.track, ag.settings, theme), performance.now(), reduced);
+}
+
+// lyrics_font: the family to paint with now, and the bundled font loaded for the frames after it.
+function updateFont() {
+  const wanted = lyricsFont(ag.settings);
+  if (wanted === fontWanted) return;
+  fontWanted = wanted;
+  setTypeface(wanted, theme.font);
+  loadLyricsFont(document.fonts, wanted).then(() => {
+    if (fontWanted === wanted) applyLyricsFontVars(wanted, document.documentElement.style); // the status line
+  });
+}
+
+ag.on("track", () => { sourceDirty = true; updateColours(); });
 ag.on("lyrics", () => { sourceDirty = true; });
-ag.on("settings", updateLook);
+ag.on("settings", () => { updateLook(); updateColours(); updateFont(); });
 if (motionPreference && motionPreference.addEventListener) motionPreference.addEventListener("change", updateLook);
 updateLook();
+updateColours();
+updateFont();
 
 // ---- the canvas --------------------------------------------------------------------------------
 
@@ -229,7 +260,9 @@ function render() {
     textScale: textScale(ag.settings, "map"),
     reduceMotion: reduced,
     measure,
+    radii: theme.radii,
   });
+  scene.look = tracker.at(performance.now());
   scene.pixelScale = viewport.dpr; // the pin and puck shadows are drawn in device pixels
 
   if (!paintStage(ctx, { scene, layout, viewport })) return; // faded out after the last word

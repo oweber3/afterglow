@@ -12,7 +12,8 @@
 // Stanza draws the Map into a real window (874 x 468 design units, rounded, hairlined, shadowed)
 // or, with Whole display on, across the whole screen. Afterglow's view is the screen, so:
 //
-//   * window mode keeps Stanza's window exactly - same corner, hairline and shadow - centred in
+//   * window mode keeps Stanza's window - same corner, hairline width and shadow, in the shared
+//     line and black tokens - centred in
 //     the lyric band, with the desktop's black around it;
 //   * whole-display mode is the map across the viewport, thinned out at the top and bottom where
 //     a lock screen keeps its clock and buttons (Metrics.keepsClear). The chrome is never masked,
@@ -29,7 +30,7 @@
 
 import { createLayout } from "./camera.js";
 import { paintCity } from "./city.js";
-import { PAINT } from "./scene.js";
+import { NEUTRAL_LOOK, cssRgba } from "./look.js";
 import { drawChrome, drawWalk, maskKeepsClear, roundedRect } from "./draw.js";
 
 // Layout.bandTop / bandHeight: the band the lyrics live in.
@@ -43,7 +44,6 @@ export const FOOTPRINT = 0.69;
 export const FRAME = Object.freeze({
   corner: 36,
   stroke: 0.6,
-  strokeOpacity: 0.16,
   shadowOpacity: 0.4,
   shadowRadius: 18,
   shadowY: 6,
@@ -73,13 +73,14 @@ export function stageRect(layout, viewport) {
   return { x0: x, y0: y, x1: x + width, y1: y + height };
 }
 
-// The ground, or Stanza's flat ground colour while there is no road to place the streets with.
+// The ground, or the look's flat ground colour while there is no road to place the streets with.
 function paintGround(ctx, scene, layout, rect) {
+  const look = scene.look || NEUTRAL_LOOK;
   if (scene.camera) {
-    paintCity(ctx, scene.camera, rect, layout.unit);
+    paintCity(ctx, scene.camera, rect, layout.unit, look);
     return;
   }
-  ctx.fillStyle = PAINT.ground;
+  ctx.fillStyle = look.css.ground;
   ctx.fillRect(rect.x0, rect.y0, rect.x1 - rect.x0, rect.y1 - rect.y0);
 }
 
@@ -131,10 +132,11 @@ export function paintStage(ctx, { scene, layout, viewport }) {
 
   // The window's shadow, under the map (SwiftUI's .shadow on the clipped map draws its silhouette).
   ctx.save();
-  ctx.shadowColor = `rgba(0, 0, 0, ${FRAME.shadowOpacity})`;
+  const theme = (scene.look || NEUTRAL_LOOK).theme;
+  ctx.shadowColor = cssRgba(theme.black.rgb, FRAME.shadowOpacity);
   ctx.shadowBlur = FRAME.shadowRadius * dpr; // the canvas shadow is in device pixels
   ctx.shadowOffsetY = FRAME.shadowY * dpr;
-  ctx.fillStyle = "#000000";
+  ctx.fillStyle = theme.black.css;
   roundedRect(ctx, rect.x0, rect.y0, w, h, radius);
   ctx.fill();
   ctx.restore();
@@ -148,7 +150,7 @@ export function paintStage(ctx, { scene, layout, viewport }) {
   paintGround(ctx, scene, layout, { x0: 0, y0: 0, x1: w, y1: h });
   drawWalk(ctx, scene);
   drawChrome(ctx, scene);
-  ctx.strokeStyle = `rgba(255, 255, 255, ${FRAME.strokeOpacity})`;
+  ctx.strokeStyle = theme.lineStrong.css;
   ctx.lineWidth = Math.max(1, FRAME.stroke * layout.unit) * 2;
   roundedRect(ctx, 0, 0, w, h, radius);
   ctx.stroke();

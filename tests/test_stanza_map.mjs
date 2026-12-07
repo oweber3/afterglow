@@ -18,6 +18,13 @@ import { BANNER, ETA, buildScene, formatDistance, placeWords, symbolFor } from "
 import { FOOTPRINT, paintStage, stageLayout, stageRect } from "../web/views/map/stage.js";
 import { distanceIsMetric, localeIsMetric, readOptions } from "../web/views/map/options.js";
 import { GRID, paintCity } from "../web/views/map/city.js";
+import {
+  THEME_FALLBACK, THEME_TOKENS, NEUTRAL_LOOK, blendLooks, coverColours, createLookTracker, font, makeLook, parseColor,
+  readTheme, setTypeface, uiFont,
+} from "../web/views/map/look.js";
+import { drawChrome, drawWalk } from "../web/views/map/draw.js";
+import { hexToRgb, rgbToHsv } from "../web/shared/backdrop.js";
+import { readFileSync } from "node:fs";
 
 // A stand-in for canvas text: widths scale with the font size, not the glyphs.
 const measure = (text, size) => String(text).length * size * 0.5;
@@ -359,6 +366,7 @@ function fakeCanvas() {
   const ctx = {
     log,
     createLinearGradient: () => gradient,
+    createRadialGradient: () => gradient,
     measureText: (text) => ({ width: String(text).length * 12 }),
   };
   for (const name of methods) ctx[name] = (...args) => { log.push([name, ...args]); };
@@ -627,4 +635,198 @@ test("the city is Stanza's, with the box its walk turns back toward", () => {
   assert.deepEqual(CITY.centre, { latitude: 37.7749, longitude: -122.4194 });
   assert.equal(CITY.starts.length, 10);
   assert.ok(CITY.box.minX < 0 && CITY.box.maxX > 0);
+});
+
+// --- the cover's colours --------------------------------------------------------------------
+// Made-up covers: a pink and blue and gold one, and a grey one.
+
+const COVER = { color: "#e0457b", palette: ["#e0457b", "#3b6fd9", "#f5b942"] };
+const GREY_COVER = { color: "#9a9a9a", palette: ["#9a9a9a", "#8a8a8a", "#aaaaaa"] };
+
+const rgbOfCss = (text) => parseColor(text).rgb;
+const hsvOfCss = (text) => rgbToHsv(rgbOfCss(text));
+const hueGap = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+
+// The tokens the map reads, from the real tokens.css (custom properties, one level of var()).
+function tokensFromCss() {
+  const css = readFileSync(new URL("../web/shared/tokens.css", import.meta.url), "utf8");
+  const found = new Map();
+  for (const [, name, value] of css.matchAll(/(--ag-[\w-]+)\s*:\s*([^;]+);/g)) found.set(name, value.trim());
+  return (name) => {
+    const value = found.get(name) ?? "";
+    const ref = /^var\((--[\w-]+)\)$/.exec(value);
+    return ref ? found.get(ref[1]) ?? "" : value;
+  };
+}
+
+test("the tokens the map reads exist, and its fallback repeats them", () => {
+  const get = tokensFromCss();
+  for (const [piece, name] of Object.entries(THEME_TOKENS)) assert.ok(get(name), `${piece}: ${name} is not in tokens.css`);
+  assert.deepEqual(readTheme(get), readTheme(), "a canvas that cannot read the tokens gets the same values");
+  for (const piece of Object.keys(THEME_TOKENS)) assert.ok(piece in THEME_FALLBACK);
+  assert.equal(readTheme(get).radii.banner, 22);
+  assert.equal(readTheme(get).radii.arrival, 18);
+  assert.deepEqual(parseColor("rgba(255, 255, 255, 0.12)"), { rgb: [255, 255, 255], a: 0.12 });
+  assert.deepEqual(parseColor("#16100c"), { rgb: [22, 16, 12], a: 1 });
+  assert.equal(parseColor("var(--nothing)"), null);
+});
+
+test("a cover's palette gives a dark, quiet city and an accent-coloured route", () => {
+  const look = makeLook(COVER, {});
+  const ground = hsvOfCss(look.css.ground);
+  assert.ok(ground[2] <= 0.2, `ground is dark (V ${ground[2].toFixed(2)})`);
+  assert.ok(ground[1] <= 0.31, `ground is not saturated (S ${ground[1].toFixed(2)})`);
+  assert.ok(hueGap(ground[0], rgbToHsv(hexToRgb("#3b6fd9"))[0]) < 6, "the ground has the cover's hue");
+  for (const roof of [...look.c.roofs, ...look.c.tints, ...look.c.warm, look.c.park, look.c.tree]) {
+    const [, s, v] = rgbToHsv(roof);
+    assert.ok(v <= 0.42 && s <= 0.4, `a roof stays dark and quiet (S ${s.toFixed(2)} V ${v.toFixed(2)})`);
+  }
+  // the route is the album accent, lifted to be seen on the dark ground
+  const route = hsvOfCss(look.css.accent);
+  assert.ok(hueGap(route[0], rgbToHsv(hexToRgb("#e0457b"))[0]) < 2);
+  assert.ok(route[2] >= 0.62 && route[1] > 0.5, "the route is bright and colourful");
+  assert.ok(route[2] > ground[2] * 3, "the route stands out of the ground");
+  // none of MapKit's or Apple's colours are left
+  const all = JSON.stringify(look);
+  for (const apple of ["10,133,255", "255,69,58", "33,43,61", "0,69,184"]) assert.ok(!all.includes(apple));
+});
+
+test("a different cover gives a different city", () => {
+  const pink = makeLook(COVER, {});
+  const green = makeLook({ color: "#3dcf7a", palette: ["#3dcf7a", "#1f8f9b", "#d6e34a"] }, {});
+  assert.notEqual(pink.css.ground, green.css.ground);
+  assert.notEqual(pink.css.accent, green.css.accent);
+  assert.notEqual(pink.key, green.key);
+});
+
+test("a fixed accent_color changes the route and not the city", () => {
+  const album = makeLook(COVER, { accent_color: "album" });
+  const fixed = makeLook(COVER, { accent_color: "#3dcf7a" });
+  assert.equal(album.css.ground, fixed.css.ground);
+  assert.deepEqual(album.c.roofs, fixed.c.roofs);
+  assert.notEqual(album.css.accent, fixed.css.accent);
+  assert.ok(hueGap(hsvOfCss(fixed.css.accent)[0], rgbToHsv(hexToRgb("#3dcf7a"))[0]) < 2);
+  assert.equal(album.css.accent, makeLook(COVER, undefined).css.accent);
+});
+
+test("a cover with one colour still makes a whole look", () => {
+  assert.equal(coverColours({ color: "#e0457b" }).length, 3);
+  assert.equal(coverColours({ palette: ["#e0457b", "#3b6fd9"] }).length, 3);
+  assert.equal(coverColours({ palette: ["nope"], color: "red" }), null);
+  const look = makeLook({ color: "#e0457b" }, {});
+  assert.ok(hsvOfCss(look.css.ground)[2] <= 0.2);
+});
+
+test("with no art the map is neutral, dark and finite, with Afterglow's own gold route", () => {
+  for (const track of [null, undefined, {}, { palette: [], color: "" }]) {
+    const look = makeLook(track, {});
+    const ground = hsvOfCss(look.css.ground);
+    assert.ok(ground[2] <= 0.2 && ground[1] < 0.1, "a dark, nearly grey ground");
+    assert.equal(look.key, NEUTRAL_LOOK.key);
+    for (const value of look.c.roofs.flat()) assert.ok(Number.isFinite(value));
+    const gold = hsvOfCss(look.css.accent);
+    assert.ok(hueGap(gold[0], rgbToHsv(hexToRgb("#ffb23a"))[0]) < 2, "the route is the shared gold");
+  }
+  // a fixed accent still applies when nothing is playing
+  assert.notEqual(makeLook(null, { accent_color: "#3dcf7a" }).css.accent, NEUTRAL_LOOK.css.accent);
+});
+
+test("a grey cover stays grey instead of being coloured in", () => {
+  const ground = hsvOfCss(makeLook(GREY_COVER, {}).css.ground);
+  assert.ok(ground[1] < 0.05);
+});
+
+test("a new song fades from the old look to the new one, once", () => {
+  const a = makeLook(COVER, {});
+  const b = makeLook({ color: "#3dcf7a", palette: ["#3dcf7a", "#1f8f9b", "#d6e34a"] }, {});
+  assert.equal(blendLooks(a, b, 0), a);
+  assert.equal(blendLooks(a, b, 1), b);
+  const half = blendLooks(a, b, 0.5);
+  for (let i = 0; i < 3; i++) {
+    const lo = Math.min(a.c.ground[i], b.c.ground[i]);
+    const hi = Math.max(a.c.ground[i], b.c.ground[i]);
+    assert.ok(half.c.ground[i] >= lo - 1e-9 && half.c.ground[i] <= hi + 1e-9);
+  }
+  const tracker = createLookTracker(a, { fadeMs: 1000 });
+  assert.equal(tracker.at(0), a);
+  tracker.set(b, 100);
+  const early = tracker.at(200);
+  assert.notEqual(early, a);
+  assert.notEqual(early, b);
+  assert.equal(tracker.at(1100), b);
+  assert.equal(tracker.at(1200), b, "a settled look is the same object every frame");
+  tracker.set(b, 1300);
+  assert.equal(tracker.at(1400), b, "the same look again does not start another fade");
+  tracker.set(a, 2000, true);
+  assert.equal(tracker.at(2001), a, "reduced motion changes at once");
+});
+
+// A canvas that remembers every colour it was given, for what a whole frame painted.
+function colourCanvas() {
+  const ctx = fakeCanvas();
+  ctx.colours = [];
+  ctx.strokes = [];
+  ctx.fonts = [];
+  for (const name of ["fillStyle", "strokeStyle", "shadowColor"]) {
+    let value = "";
+    Object.defineProperty(ctx, name, {
+      get: () => value,
+      set: (v) => { value = v; ctx.colours.push(String(v)); if (name === "strokeStyle") ctx.strokes.push(String(v)); },
+    });
+  }
+  let face = "";
+  Object.defineProperty(ctx, "font", { get: () => face, set: (v) => { face = v; ctx.fonts.push(v); } });
+  return ctx;
+}
+
+test("a frame is painted in the cover's colours, with none of Apple's", () => {
+  const look = makeLook(COVER, {});
+  const layout = stageLayout({ width: 1600, height: 900, fillsDisplay: false, tilted: true, scale: FOOTPRINT });
+  const ctx = colourCanvas();
+  const scene = { ...sceneAt(4.4), look };
+  assert.ok(paintStage(ctx, { scene, layout, viewport: { width: 1600, height: 900, dpr: 1 } }));
+  assert.ok(ctx.colours.includes(look.css.ground), "the ground is the cover's");
+  assert.ok(ctx.strokes.includes(look.css.accent), "the route is the accent");
+  assert.ok(ctx.strokes.includes(look.css.casing));
+  assert.ok(ctx.colours.includes(look.css.card), "the cards are the look's glass");
+  const used = ctx.colours.join(" ");
+  for (const apple of ["#0a85ff", "#0045b8", "#ff453a", "#212b3d", "rgba(10,133,255", "rgba(28,28,30", "rgb(10,133,255)"]) {
+    assert.ok(!used.includes(apple), `${apple} is Apple's`);
+  }
+  // the lyric is the shared text colour and the caption the shared muted one
+  assert.ok(ctx.colours.includes(look.theme.text.css));
+  assert.ok(ctx.colours.includes(look.theme.caption.css));
+});
+
+test("the route, puck and pins follow the accent and nothing else", () => {
+  const scene = sceneAt(4.4);
+  for (const accent of ["#e0457b", "#3dcf7a"]) {
+    const look = makeLook(COVER, { accent_color: accent });
+    const ctx = colourCanvas();
+    drawWalk(ctx, { ...scene, look });
+    assert.ok(ctx.strokes.includes(look.css.accent));
+    assert.ok(ctx.colours.includes(look.css.accent), "the puck and the pin are filled with it");
+  }
+});
+
+test("the cards use the shared radii, and the lyric font follows lyrics_font", () => {
+  const radii = readTheme(tokensFromCss()).radii;
+  const flat = sceneAt(4.4, { radii });
+  assert.equal(flat.banner.corner, radii.banner * flat.layout.unit);
+  assert.equal(flat.arrival.corner, radii.arrival * flat.layout.unit);
+  const before = sceneAt(4.4);
+  assert.equal(before.banner.corner, BANNER.corner * before.layout.unit, "the default is the source's 22");
+
+  setTypeface("view", '"Test Family", sans-serif');
+  assert.equal(font(700, 27), '700 27px "Test Family", sans-serif');
+  setTypeface("serif", '"Test Family", sans-serif');
+  assert.match(font(700, 27), /Afterglow Serif/);
+  assert.match(uiFont(600, 10), /^600 10px "Test Family"/, "street names keep the player family");
+  setTypeface("thin", '"Test Family", sans-serif');
+  assert.match(font(700, 27), /^300 27px/);
+
+  const ctx = colourCanvas();
+  drawChrome(ctx, { ...sceneAt(4.4), look: NEUTRAL_LOOK });
+  assert.ok(ctx.fonts.some((f) => f.startsWith("300 ") && f.includes("Afterglow Clean")));
+  setTypeface("view", undefined);
 });
