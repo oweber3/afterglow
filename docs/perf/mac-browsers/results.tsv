@@ -1,0 +1,11 @@
+view	browser	run	gpu_pct	top15_browser_cpu	top15_windowserver_cpu	top15_procs	top40_browser_cpu	top40_windowserver_cpu	top40_procs	time
+aura	safari	1	39.1	30.6 45.9 3	31.9 47.6 4	22:54:23
+aura	chrome	1	37.3	38.6 45.1 2	46.9 44.5 4	22:55:29
+aura	safari	2	42.8	31.0 46.4 3	33.3 46.8 4	22:56:34
+aura	chrome	2	43.5	44.8 45.4 2	44.9 44.3 4	22:57:40
+album	safari	1	36.0	13.3 41.9 2	15.2 44.5 4	22:58:45
+album	chrome	1	40.4	14.7 20.5 3	17.7 26.6 4	22:59:51
+album	safari	2	30.5	14.1 35.2 3	13.9 34.2 4	23:00:56
+album	chrome	2	29.0	0.0 44.1 0	3.0 46.4 3	23:02:02
+cascade	safari	1	24.8	30.8 45.7 3	29.1 47.5 4	23:03:12
+cascade	chrome	1	39.9	0.0 46.2 0	8.3 36.4 3	23:04:18
