@@ -355,10 +355,10 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 .rail {
   position: relative; /* the cards' offsetLeft is measured from here */
   display: flex;
-  gap: var(--ag-space-12);
+  gap: var(--ag-space-16);
   max-width: 1400px;
   margin: var(--ag-space-14) auto 0;
-  padding: var(--ag-space-12) 0 var(--ag-space-14);
+  padding: var(--ag-space-14) 0 var(--ag-space-16);
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -369,62 +369,85 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 .family {
   flex: none;
   display: flex;
-  gap: var(--ag-space-12);
-}
-.family + .family {
-  padding-left: var(--ag-space-12);
-  border-left: 1px solid var(--ag-line);
+  gap: var(--ag-space-16);
 }
 .family > small {
   writing-mode: vertical-rl;
   transform: rotate(180deg);
   align-self: center;
+  margin-bottom: var(--ag-space-20); /* level with the pictures, above the names */
   font-size: var(--ag-text-11);
   color: var(--room-muted);
+  opacity: .7;
 }
+/* A look: its picture on a small lit screen and its name under it, as on Home's look tiles */
 .card {
-  flex: 0 0 156px;
+  position: relative;
+  flex: 0 0 208px;
   display: flex;
   flex-direction: column;
-  text-align: left;
-  border-radius: var(--ag-radius-16);
-  overflow: hidden;
-  background: var(--ag-glass);
-  box-shadow: inset 0 0 0 1px var(--ag-line), var(--ag-glass-rim);
-  transition: transform 180ms var(--spring), background-color 180ms ease, box-shadow 180ms ease;
-}
-.card:hover {
-  transform: translateY(-3px);
-  background: var(--ag-glass-hover);
-  box-shadow: inset 0 0 0 1px var(--ag-line-strong), var(--ag-glass-rim);
-}
-.card:active { transform: scale(.97); }
-.card[aria-pressed="true"] {
-  background: var(--ag-glass-hover);
-  box-shadow:
-    inset 0 0 0 1.5px color-mix(in oklab, var(--look-colour) 62%, transparent),
-    0 0 22px -8px color-mix(in oklab, var(--look-colour) 70%, transparent),
-    var(--ag-glass-rim);
-}
-.card .screen-frame { height: 88px; width: 100%; border-radius: 0; box-shadow: none; }
-.card .lb {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
   gap: var(--ag-space-8);
-  padding: var(--ag-space-8) var(--ag-space-11);
+  padding: 0;
+  text-align: left;
+  opacity: .9;
+  transition: transform 180ms var(--spring), opacity 160ms ease;
+}
+.card:hover, .card:focus-visible { opacity: 1; transform: translateY(-3px); }
+.card:active { transform: scale(.97); }
+.card:focus-visible { outline: none; }
+.card:focus-visible .screen-frame { outline: 2px solid var(--ag-white); outline-offset: 3px; }
+.card .screen-frame {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--ag-radius-9);
+  background: radial-gradient(74% 88% at 50% 44%, color-mix(in oklab, var(--look-colour) 10%, var(--ag-room-screen)), var(--ag-room-screen) 82%);
+  box-shadow: 0 10px 24px -14px var(--ag-black-80);
+  transition: box-shadow 200ms ease;
+}
+/* glass sheen and rim over the picture */
+.card .screen-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  background: linear-gradient(135deg, var(--ag-white-08), transparent 34%);
+  box-shadow: var(--ag-glass-rim), var(--ag-quick-glass-ring);
+  pointer-events: none;
+}
+.card[aria-pressed="true"] { opacity: 1; }
+.card[aria-pressed="true"] .screen-frame {
+  box-shadow:
+    0 0 0 2px var(--ag-room-screen),
+    0 0 0 3.5px var(--room-paper),
+    0 10px 26px -6px color-mix(in oklab, var(--look-colour) 60%, transparent);
+}
+.card .lb {
+  display: block;
+  padding: 0 var(--ag-space-2);
   font-size: var(--ag-text-12-5);
   font-weight: 500;
   color: var(--room-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .card[aria-pressed="true"] .lb { color: var(--room-paper); font-weight: 600; }
+.card:hover .lb { color: var(--room-paper); }
+/* "On 2": on the picture's corner, like a screen number */
 .tag {
+  position: absolute;
+  top: var(--ag-space-7);
+  left: var(--ag-space-7);
+  z-index: 4;
+  padding: var(--ag-space-2) var(--ag-space-7);
+  border-radius: var(--ag-radius-pill);
+  background: var(--ag-black-55);
+  box-shadow: var(--ag-quick-glass-ring);
   font-size: var(--ag-text-11);
   font-weight: 600;
-  background: var(--room-paper);
-  color: var(--ag-on-white);
-  border-radius: var(--ag-radius-pill);
-  padding: var(--ag-space-2) var(--ag-space-7);
+  color: var(--room-paper);
   white-space: nowrap;
 }
 
@@ -931,8 +954,9 @@ input.check:disabled { opacity: .4; cursor: default; }
   gap: var(--ag-space-4);
   padding: var(--ag-space-5);
   border-radius: var(--ag-radius-bar);
-  background: var(--glass-surface);
-  box-shadow: var(--glass-ring);
+  /* Near-solid, so the rows scrolling under it don't show through (no blur: it sits over live previews) */
+  background: var(--ag-glass-sheen) color-mix(in oklab, var(--ag-canvas) 94%, var(--look-colour));
+  box-shadow: var(--glass-ring), 0 -12px 30px -10px var(--ag-black-80);
 }
 .tabs button {
   display: flex;
