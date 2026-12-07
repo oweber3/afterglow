@@ -7,10 +7,12 @@ import { spring, bloom } from "./spring.js";
 import { createStarGlows } from "./glows.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
 import { effectScale, renderQuality } from "../../shared/quality.js";
-import { textScale, accentFor, lyricsFont } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont, backgroundMode, backgroundsFor } from "../../shared/prefs.js";
+import { ambientDue } from "./ambient.js";
 import { loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
+import { createBackdrop } from "../../shared/backdrop.js";
 import { readOptions, themeColors, STAR_SIZE, SKY_COUNT, SKY_MAX, LINGER_MS, STAR_POINTS } from "./options.js";
 import { mountCard, cardReserve } from "./card.js";
 
@@ -466,10 +468,19 @@ function camera(idleT, still) {
 }
 
 const gate = frameGate();
+let ambientAt = -1e9;   // performance.now() when the background's fields last took a new pose
 function frame(now) {
   // Paused, only slow ambient motion is left (the lyric position stands still): 30 fps is enough.
   gate.setFps(quietCap(!!(ag.playback && ag.playback.playing)));
   if (!gate(now)) return;
+  // One slow clock (ambient.js) for the background's drifting fields: they take their new pose in
+  // this frame, at 30 Hz. The background has no loop of its own (createBackdrop({ stepped: true }),
+  // at the end of this file), so the view writes the screen once a frame instead of twice: two
+  // 30 Hz grids of their own land on different frames of a 60 Hz screen, and the compositor then
+  // paints the screen twice as often for the same picture. The poses are the same as before, and
+  // so is their rate.
+  const ambient = ambientDue(now, ambientAt);
+  if (ambient) ambientAt = now;
   const reduced = reducedMotion();
   const still = reduced;   // no drift, twinkle or shimmer (the sky always moves otherwise)
   const idleT = STILL ? 20000 : now;
@@ -524,9 +535,27 @@ function frame(now) {
   }
 
   if (message) drawMessage(message[0], message[1]);
+  if (ambient) backLayer.step(now);
 }
 startVisibleLoop(frame);
 
-// ---- background behind the view (settings.constellation_background: black, art or color) ----
-import { mountBackdrop } from "../../shared/backdrop.js";
-mountBackdrop(ag, "constellation", { reduced: reducedMotion });
+// ---- background behind the view (settings.constellation_background: black, art, color or cover) ----
+// Like mountBackdrop (shared/backdrop.js), but stepped: the colour fields drift from this view's
+// own frame loop (frame(), above) rather than from a second loop of their own, so the view writes
+// every frame it draws and no more.
+const bdStill = params.has("still") && params.get("still") !== "0";
+const bdBg = params.get("bg");
+const bdUrlMode = backgroundsFor("constellation").includes(bdBg) ? bdBg : null;
+const backLayer = createBackdrop({ still: bdStill, stepped: true });
+function syncBackLayer() {
+  backLayer.update({
+    mode: bdUrlMode || backgroundMode(ag.settings, "constellation"),
+    track: ag.track, reduced: reducedMotion(), settings: ag.settings,
+    playing: !(ag.playback && ag.playback.playing === false),
+  });
+}
+ag.on("settings", syncBackLayer);
+ag.on("track", syncBackLayer);
+ag.on("playback", syncBackLayer);
+if (mq && mq.addEventListener) mq.addEventListener("change", syncBackLayer);
+syncBackLayer();
