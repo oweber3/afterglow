@@ -8,6 +8,7 @@ const PARTS = {
   bubbles: [["b", 3]],
   cascade: [["l", 4]],
   constellation: [["d", 5], ["l hi", 1]],
+  floating: [["l", 3]],
   kinetic: [["k", 2]],
   lens: [["l", 1], ["w", 1]],
   aura: [["glow", 2], ["l hi", 1]],

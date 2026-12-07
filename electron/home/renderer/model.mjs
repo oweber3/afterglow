@@ -122,23 +122,54 @@ export function connectionView({ backend = "running", connected = false, status 
   };
 }
 
-// The short line beside the big button, or "" when there is nothing to say
-// (the page then shows the Esc tip).
-//   fullScreen: lyric windows showing; screens: [{active, ...}]; notice: null | 'no-screens'
-export function screensHint({ fullScreen = false, screens = [], notice = null } = {}) {
-  const n = screens.filter((s) => s.active).length;
-  if (notice === "no-screens" || (screens.length && n === 0)) return "Every screen is off. Pick a look for one first.";
-  if (!screens.length) return "Looking for your monitors…";
-  if (fullScreen) return `Showing lyrics on ${countScreens(n)}.`;
-  return "";
+// The approved gallery order and each look's light. Floating is preview-only
+// until it is available as a screen view through the shared view contract.
+export const HOME_LOOKS = [
+  ["album_art", "Album", "Sleeve notes for the song you are hearing.", "#f0d9b5", "#c99a63", "#a5764a"],
+  ["aura", "Aura", "Each word arrives in its own soft haze.", "#ff9fb0", "#e05f8a", "#b25fd0"],
+  ["bubbles", "Bubbles", "Words rise in small spheres of light.", "#ffb23a", "#e2723c", "#c9473f"],
+  ["cascade", "Cascade", "The line falls into place, one word at a time.", "#b98cff", "#7a5cff", "#4f6bff"],
+  ["constellation", "Constellation", "Words come out one by one, like stars.", "#cfd9ff", "#7f8fd0", "#6a6fc0"],
+  ["floating", "Floating", "Words rise slowly, then let go.", "#9fc2ff", "#6f8fe0", "#7a78e8"],
+  ["glass", "Glass", "Light bends through every word as it lands.", "#8fe8f2", "#4fb9d0", "#5a8be0"],
+  ["kinetic", "Kinetic", "Big, bold words that land on the beat.", "#ff7a4d", "#ff4d3d", "#ffb23a"],
+  ["lens", "Lens", "One word at a time, held in the light.", "#ffd166", "#e8a03a", "#e86a3a"],
+  ["liquid", "Liquid", "Words drift out of the dark and settle.", "#7ce6c8", "#37a99b", "#4fb0e0"],
+  ["neon", "Neon", "A thin, hot current runs through every word.", "#ff5f9e", "#c23a86", "#9b57ff"],
+  ["ribbon", "Ribbon", "The line unspools like one long thread of light.", "#ffa06b", "#ff7a52", "#ff4f7a"],
+].map(([view, name, description, colour, ember, violet]) => ({
+  view, name, description, colour, ember, violet,
+  assignable: VIEW_CHOICES.some((choice) => choice.value === view),
+}));
+
+const assignableViews = HOME_LOOKS.filter((look) => look.assignable).map((look) => look.view);
+
+export function screenLook(screen, rememberedView, fallbackView = "kinetic") {
+  const configured = screen?.view;
+  const candidates = screen?.active ? [configured, rememberedView, fallbackView] : [rememberedView, configured, fallbackView];
+  return candidates.find((view) => assignableViews.includes(view)) ?? "kinetic";
 }
 
-const countScreens = (n) => (n === 1 ? "1 screen" : `${n} screens`);
+export function toggledScreenView(screen, selectedView, rememberedView) {
+  return screen.active ? "off" : screenLook(screen, rememberedView, selectedView);
+}
 
-// The big button. active: how many screens would show lyrics.
-export function primaryLabel(fullScreen, active = 0) {
-  if (fullScreen) return "Stop full screen";
-  return active > 0 ? `Show lyrics on ${countScreens(active)}` : "Start full screen";
+export function nextLook(view, direction) {
+  const index = assignableViews.indexOf(view);
+  const start = index === -1 && direction < 0 ? 0 : index;
+  return assignableViews[(start + direction + assignableViews.length) % assignableViews.length];
+}
+
+const screenNumbers = new Intl.ListFormat("en", { type: "conjunction" });
+
+export function primaryLabel(fullScreen, screens = []) {
+  const targets = screens.filter((screen) => screen.active).map((screen) => screen.number).sort((a, b) => a - b);
+  if (!targets.length) return "Turn on a screen first";
+  const verb = fullScreen ? "Stop lyrics" : "Show lyrics";
+  if (screens.length === 1) return verb;
+  if (targets.length === screens.length) return `${verb} on all ${targets.length} screens`;
+  if (targets.length === 1) return `${verb} on screen ${targets[0]}`;
+  return `${verb} on screens ${screenNumbers.format(targets.map(String))}`;
 }
 
 // Where the app keeps running with no window: the tray (Windows) or the menu bar (Mac).
