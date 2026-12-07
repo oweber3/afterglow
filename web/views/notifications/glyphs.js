@@ -94,7 +94,7 @@ function fallbackSymbol() {
 }
 
 // Built on the first miss, not at import: Path2D lives in a page, not in Node, and the painter
-// module has to import in both (tests/test_stanza_notifications.mjs parses it).
+// module has to import in both (tests/test_notifications.mjs parses it).
 const FALLBACK_NAMES = new Set(["music"]);
 let fallbacks = null;
 

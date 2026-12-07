@@ -1,4 +1,4 @@
-// Run: node --test tests/test_stanza_notifications.mjs
+// Run: node --test tests/test_notifications.mjs
 // The Notifications view's plan and feed, ported from Stanza's Sources/NotificationsPlan.swift and
 // NotificationsFeed.swift (MIT, revision a98885b). The painting is canvas-only, so only the tone it
 // gives a lyric word is checked here; these are the rules, timings and geometry the drawing
