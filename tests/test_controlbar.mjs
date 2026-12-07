@@ -1245,3 +1245,14 @@ test("compact drops the time text, top flips the pop-ups, and the defaults stay 
   // the bar's own rule is unchanged: bottom 4vh, centred
   assert.match(src, /\.ag-cb \{[^}]*left: 50%;\n  bottom: 4vh;/);
 });
+
+test("a hidden player bar is visibility: hidden, so its backdrop blur costs nothing", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../web/shared/controlbar.js", import.meta.url), "utf8");
+  const base = css.match(/\n\.ag-cb \{[^}]*\}/)[0];
+  assert.match(base, /visibility: hidden;/);
+  assert.match(base, /transition:[^;]*visibility 200ms/);
+  assert.match(css, /\.ag-cb\.ag-cb-visible \{[^}]*visibility: visible;/);
+  // every transition list on the bar itself carries visibility, so no fade is cut short
+  for (const t of css.match(/^\s+transition: opacity 200ms ease[^;]*;/gm)) assert.match(t, /visibility 200ms/, t);
+});

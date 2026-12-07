@@ -70,16 +70,20 @@ const CSS = `
   user-select: none;
   -webkit-user-select: none;
   opacity: 0;
+  /* hidden, not just transparent: an invisible bar would still pay for its backdrop blur on every
+     frame of the view behind it (a full extra pass on the GPU). visibility switches discretely and
+     stays visible for the whole fade in either direction, so the fades look exactly as before. */
+  visibility: hidden;
   pointer-events: none;
   transform: translate3d(-50%, 0.8vmin, 0);
-  transition: opacity 200ms ease, transform 200ms ease;
+  transition: opacity 200ms ease, transform 200ms ease, visibility 200ms;
   will-change: opacity, transform;
 }
 /* at the top of the screen instead of the bottom (controlbar_position) */
 .ag-cb.ag-cb-top {
   bottom: auto;
   top: var(--ag-cb-top, 4vh);
-  transition: opacity 200ms ease, transform 200ms ease, top 200ms ease;
+  transition: opacity 200ms ease, transform 200ms ease, top 200ms ease, visibility 200ms;
 }
 .ag-cb.ag-cb-top:not(.ag-cb-visible):not(.ag-cb-reduced) { transform: translate3d(-50%, -0.8vmin, 0); }
 /* smaller, without the time text (controlbar_size) */
@@ -96,20 +100,21 @@ const CSS = `
 .ag-cb [hidden] { display: none !important; }
 .ag-cb.ag-cb-visible {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
   transform: translate3d(-50%, 0, 0);
 }
 .ag-cb.ag-cb-reduced,
 .ag-cb.ag-cb-reduced.ag-cb-top {
   transform: translate3d(-50%, 0, 0);
-  transition: opacity 200ms ease;
+  transition: opacity 200ms ease, visibility 200ms;
 }
 @media (prefers-reduced-motion: reduce) {
   .ag-cb,
   .ag-cb.ag-cb-top,
   .ag-cb.ag-cb-top:not(.ag-cb-visible) {
     transform: translate3d(-50%, 0, 0);
-    transition: opacity 200ms ease;
+    transition: opacity 200ms ease, visibility 200ms;
   }
 }
 .ag-cb-buttons {
