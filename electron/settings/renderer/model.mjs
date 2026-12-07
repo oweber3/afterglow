@@ -15,6 +15,7 @@ export const VIEW_CHOICES = [
   { value: "lens", label: "Lens" },
   { value: "aura", label: "Aura" },
   { value: "glass", label: "Glass" },
+  { value: "liquid", label: "Liquid" },
 ];
 // Every view the backend accepts (the picker offers all but "off").
 export const VIEWS = [...VIEW_CHOICES.map((v) => v.value), "off"];
@@ -43,6 +44,8 @@ export const VIEW_INFO = [
     description: "Soft colour fields from the album art drift and breathe behind calm lyrics; the sung word glows." },
   { value: "glass", folder: "glass", label: "Glass", family: "lines",
     description: "The lyrics sit on a glass card that drifts and tilts in 3D, with the song on top; each word lights as it's sung." },
+  { value: "liquid", folder: "liquid", label: "Liquid", family: "words",
+    description: "Words flow into one another and the line melts away after it is sung." },
   { value: "bubbles", folder: "bubbles", label: "Bubbles", family: "song",
     description: "Lines arrive as chat bubbles under a song or clock header, with a map card when a lyric names a place." },
   { value: "album_art", folder: "album", label: "Album", family: "song",
@@ -250,11 +253,11 @@ export const CONTROLBAR_SIZES = ["normal", "compact"];
 // Render quality (web/shared/quality.js): auto picks balanced on a Retina Mac, full elsewhere.
 export const RENDER_QUALITIES = ["auto", "full", "balanced"];
 // The lyric views that ignore lyrics_align (their layout is their design).
-export const ALIGN_FIXED_VIEWS = ["kinetic", "bubbles", "constellation", "lens", "glass", "album_art"];
+export const ALIGN_FIXED_VIEWS = ["kinetic", "bubbles", "constellation", "lens", "glass", "liquid", "album_art"];
 
 // The Alignment row: off (with a note) when every screen showing lyrics shows a view that keeps
 // its own layout, so the choice would change nothing anyone sees. eff: the flat state.
-export const ALIGN_NOTE = "Bubbles, Kinetic, Constellation, Lens, Glass and Album always keep their own";
+export const ALIGN_NOTE = "Bubbles, Kinetic, Constellation, Lens, Glass, Liquid and Album always keep their own";
 export function alignRow(eff) {
   const shown = [];
   for (const [k, v] of Object.entries(eff || {})) {
@@ -263,7 +266,7 @@ export function alignRow(eff) {
     shown.push(v);
   }
   if (eff && eff.all_monitors_enabled !== false && shown.length && shown.every((v) => ALIGN_FIXED_VIEWS.includes(v))) {
-    return { disabled: true, note: "Your screens show Bubbles, Kinetic, Constellation, Lens, Glass or Album, which keep their own layout" };
+    return { disabled: true, note: "Your screens show Bubbles, Kinetic, Constellation, Lens, Glass, Liquid or Album, which keep their own layout" };
   }
   return { disabled: false, note: ALIGN_NOTE };
 }

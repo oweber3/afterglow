@@ -19,7 +19,8 @@ from .viewoptions import VIEW_OPTION_DEFAULTS
 PROTOCOL_VERSION = 1
 
 LyricsStatus = Literal["loading", "synced", "plain", "instrumental", "not_found"]
-VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "album_art", "off")
+VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass",
+         "liquid", "album_art", "off")
 # Transport actions exposed by the platform media readers.
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_MODES = ("none", "track", "list")

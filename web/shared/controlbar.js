@@ -500,7 +500,7 @@ export function confirmsSeek(pending, msg, now = Date.now(), tolerance = 1500, o
 }
 
 // The hotkey cycle (VIEWS in afterglow/protocol.py without "off"); tests/test_controlbar.mjs keeps it equal.
-export const VIEW_CYCLE = ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "album_art"];
+export const VIEW_CYCLE = ["kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "liquid", "album_art"];
 
 // The view after `current` in the cycle (the first one when `current` is not in it).
 export function nextViewName(current, order = VIEW_CYCLE) {

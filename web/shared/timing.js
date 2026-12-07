@@ -260,3 +260,14 @@ export function timingAt(lines, posMs) {
     wordProgress: w.progress,
   };
 }
+
+// Plain (unsynced) lyrics: each line gets an even share of the song, at most `maxMs`.
+export function plainTimeline(texts, durationMs, maxMs = 6000) {
+  const count = texts.length;
+  if (!count) return { interval: maxMs, lines: [] };
+  const interval = Math.min(maxMs, (Number(durationMs) > 0 ? durationMs : Infinity) / count);
+  return {
+    interval,
+    lines: texts.map((text, index) => ({ text, start_ms: index * interval, end_ms: (index + 1) * interval })),
+  };
+}

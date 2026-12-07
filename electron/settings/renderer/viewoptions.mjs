@@ -95,6 +95,9 @@ export const VIEW_OPTION_SPECS = Object.freeze({
   "glass_tilt": {"kind":"choice","label":"Tilt","help":"How far the card leans back","values":[["flat","Flat"],["slight","Slight"],["medium","Medium"],["steep","Steep"]],"default":"slight"},
   "lens_text": {"kind":"choice","label":"Text","help":"Glowing lit words, or plain text with no glow","values":[["glow","Glow"],["plain","Plain"]],"default":"glow"},
   "lens_accent_words": {"kind":"toggle","label":"Highlight random words","help":"A few words, picked at random, sit in a colour box","default":true},
+  "liquid_background": {"kind":"choice","label":"Background","help":"What sits behind the lyrics","values":[["black","Black"],["art","Blurred album art"],["color","Album colours"],["cover","Album cover"]],"default":"black"},
+  "liquid_highlight": {"kind":"color","label":"Goo","help":"The colour a word oozes out of the last one in","values":[["accent","Accent"],["white","White"]],"default":"accent"},
+  "liquid_melt": {"kind":"toggle","label":"Melt","help":"The line sags, drips and drains away at its end","default":true},
 });
 
 // `node electron/settings/renderer/viewoptions.mjs --write`: copy the list again (Node only;

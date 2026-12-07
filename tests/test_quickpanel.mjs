@@ -197,6 +197,7 @@ test("pinned and grouped: Look holds the background and three pinned options, th
     lens: ["lens_highlight", "lens_text", "lens_accent_words"],
     aura: ["aura_intensity", "aura_softness", "aura_drift"],
     glass: ["glass_surface", "glass_rotation", "glass_tilt"],
+    liquid: ["liquid_background", "liquid_highlight", "liquid_melt"],
   };
   assert.deepEqual(Object.keys(PINS).sort(), Object.keys(VIEW_OPTIONS.views).sort());
   for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {

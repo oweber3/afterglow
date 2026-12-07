@@ -621,7 +621,7 @@ def test_lyric_size_per_view(tmp_path):
     for bad in ({}, [], "1.2", None, {"bubbles": 1.6}, {"bubbles": 0.7}, {"bubbles": "1"}, {"bubbles": True},
                 {"album_art": 1.0}, {"floating": 1.0}, {"__proto__": 1.0}, {"bubbles": 1.1, "nope": 1.0}):
         assert v("lyrics_text_scale_views", bad)[0] is False, bad
-    assert set(VIEW_NAMES) == {"album", "bubbles", "cascade", "constellation", "kinetic", "lens", "neon", "ribbon", "aura", "glass"}
+    assert set(VIEW_NAMES) == {"album", "bubbles", "cascade", "constellation", "kinetic", "lens", "neon", "ribbon", "aura", "glass", "liquid"}
     # set_settings merges: other views keep their size, null removes one (it then follows lyrics_text_scale)
     assert cfg.apply_settings({"lyrics_text_scale_views": {"bubbles": 1.15, "neon": 0.9}}) == []
     assert cfg.apply_settings({"lyrics_text_scale_views": {"neon": None, "album": 1.25}}) == []
