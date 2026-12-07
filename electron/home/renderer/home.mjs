@@ -3,7 +3,7 @@
 // is in model.mjs; the view drawings in previews.mjs; the view picker in picker.mjs.
 
 import {
-  connectionView, screensHint, primaryLabel, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
+  connectionView, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
   uiAccent, livePosition, formatTime, tileSize,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
@@ -11,13 +11,14 @@ import {
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
-import { openPicker, closePicker } from "./picker.mjs";
+import { createLookPicker } from "./picker.mjs";
 import { createHomeMotion } from "./motion.mjs";
 import { launchColours, launchMode, playLaunch } from "./launch.mjs";
 import { renderWhatsNew, whatsNewLead } from "./whatsnew.mjs";
 
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
+const renderLookPicker = createLookPicker((number, view) => bridge.action("setView", { number, view }));
 let introTimer = null;
 let launch = null;
 const motion = createHomeMotion(matchMedia("(prefers-reduced-motion: reduce)"), (reduced) => {
@@ -83,6 +84,7 @@ bridge.onMessage((msg) => {
       if (msg && msg.reason === "seek" && !(pendingSeek && pendingSeek.held)) pendingSeek = null;
       renderControls();
       renderProgress();
+      renderRoomMode();
       updateLaunchColours();
       return;
     case "connection":
@@ -137,13 +139,12 @@ function render(deferDialogs = false) {
   const showTrack = Boolean(v.showTrack && title);
   const art = v.showTrack ? artUrl(track, app.httpOrigin) : null;
 
-  // the album's colour (Afterglow's amber with no song)
-  const { accent } = uiAccent(showTrack ? track : null);
-  renderAmbient(accent);
-
-  // now playing: the song big; with no song, the state big
-  renderSongMeta(showTrack ? title : v.title, showTrack ? artist : "",
-    showTrack && title === track?.title ? track.album : "", showTrack);
+  renderAmbient(uiAccent(showTrack ? track : null).accent);
+  renderRoomMode();
+  $("now-playing").hidden = !showTrack;
+  $("dock-status").hidden = showTrack;
+  if (showTrack) renderSongMeta(title, artist);
+  $("idle-title").textContent = v.title;
   $("state-detail").textContent = v.detail;
   renderArt(art);
   renderControls();
@@ -155,20 +156,11 @@ function render(deferDialogs = false) {
 
   renderSetup(art);
 
-  // screens and the big button
-  const screens = app.screens || [];
-  renderTiles($("tiles"), screens, art);
-  const active = screens.filter((s) => s.active).length;
-  $("primary-label").textContent = primaryLabel(Boolean(app.fullScreen), active);
-  $("primary").classList.toggle("stop", Boolean(app.fullScreen));
-  const hint = screensHint({ fullScreen: Boolean(app.fullScreen), screens, notice: app.notice || null });
-  $("screens-hint").textContent = hint;
-  $("esc-tip").hidden = Boolean(hint);
-  // floating lyrics: open or close it (also Ctrl+Alt+L and the tray)
+  if (!app.setup) renderLookPicker(app, art);
   const fl = app.floating;
   $("floating-btn").hidden = !fl || app.setup === true;
   if (fl) {
-    $("floating-btn").textContent = fl.open ? "Close floating lyrics" : "Floating lyrics";
+    $("floating-label").textContent = fl.open ? "Close floating lyrics" : "Floating lyrics";
     $("floating-btn").setAttribute("aria-pressed", String(Boolean(fl.open)));
   }
 
@@ -236,24 +228,27 @@ function crossfadeText(el, update, shift, duration) {
 }
 
 let songMetaSig = "";
-function renderSongMeta(title, artist, album, showTrack) {
-  const sig = JSON.stringify([title, artist, album, showTrack]);
+function renderSongMeta(title, artist) {
+  const sig = JSON.stringify([title, artist]);
   if (sig === songMetaSig) return;
   const update = () => {
     $("hero-title").textContent = title;
-    $("hero-title").classList.toggle("quiet", !showTrack);
-    const el = $("hero-byline");
-    el.textContent = artist;
-    if (album) {
-      const a = document.createElement("span");
-      a.className = "album";
-      a.textContent = `${artist ? " · " : ""}${album}`;
-      el.append(a);
-    }
+    $("hero-byline").textContent = artist;
   };
   if (songMetaSig && !state.app.setup) crossfadeText($("song-meta"), update, 6, 440);
   else update();
   songMetaSig = sig;
+}
+
+function renderRoomMode() {
+  const showTrack = currentConnectionView().showTrack;
+  const playing = state.playback?.playing ?? state.status?.playing;
+  const colour = launchColours(state.track, showTrack);
+  document.body.dataset.roomMode = showTrack ? (playing === false ? "paused" : "playing") : "idle";
+  document.body.classList.toggle("has-track-colour", Boolean(colour));
+  if (colour?.secondary) document.body.style.setProperty("--song-secondary", colour.secondary);
+  else document.body.style.removeProperty("--song-secondary");
+  $("sample-tag").hidden = showTrack;
 }
 
 let ambientAccent;
@@ -342,7 +337,8 @@ function renderControls() {
   const key = state.track?.song_key;
   const showTiming = Boolean(currentConnectionView().showTrack && key && state.settings);
   const ms = state.settings?.song_offsets_ms?.[key] || 0;
-  $("song-timing").hidden = !showTiming;
+  $("timing-trigger").hidden = !showTiming;
+  if (!showTiming) $("song-timing").hidePopover();
   const timing = $("timing-value");
   const value = `${ms > 0 ? "+" : ""}${(ms / 1000).toFixed(1)} s`;
   if (timing.textContent !== value) {
@@ -363,7 +359,7 @@ function renderControls() {
   $("ctrl-prev").hidden = !f.previous;
   $("ctrl-play").hidden = !f.play_pause;
   $("ctrl-next").hidden = !f.next;
-  $("controls").hidden = !showTiming && !f.previous && !f.play_pause && !f.next;
+  $("controls").hidden = !f.previous && !f.play_pause && !f.next;
 
   const playing = Boolean(state.playback && state.playback.playing);
   if (playing !== lastPlaying) {
@@ -430,11 +426,8 @@ function renderProgress(now = Date.now()) {
   ticker = { reduced, id: reduced ? setTimeout(frame, 500) : requestAnimationFrame(frame) };
 }
 
-// -- the screens: a drawing of each one's look, and a button to change it -----------------
+// -- previews for the setup desk -------------------------------------------------------
 
-const CHEVRON = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
-
-const tiles = new Map();
 const previewState = new WeakMap();
 
 function renderPreview(slot, view, art, animate = true) {
@@ -456,89 +449,6 @@ function renderPreview(slot, view, art, animate = true) {
   ], 420, { fill: "backwards" });
 }
 
-let tilesSig = "";
-function renderTiles(box, screens, art) {
-  const sorted = sortMonitors(screens);
-  const sig = JSON.stringify([sorted.map((s) => [s.id, s.number, s.name, s.view, s.active, s.width, s.height]), art]);
-  if (tilesSig === sig) return;
-  tilesSig = sig;
-  const focused = document.activeElement;
-  const nextTiles = new Map();
-  if (!sorted.length) {
-    closePicker({ instant: true });
-    tiles.clear();
-    const p = document.createElement("p");
-    p.className = "empty";
-    p.textContent = "Looking for your monitors…";
-    box.replaceChildren(p);
-    return;
-  }
-  box.querySelector(".empty")?.remove();
-  for (const s of sorted) {
-    const view = s.active ? s.view : "off";
-    const entry = tiles.get(s.id) || makeTile();
-    const { tile, slot, button, label, number } = entry;
-    const index = nextTiles.size;
-    if (button.getAttribute("aria-expanded") === "true" && (view !== entry.view || box.children[index] !== tile)) {
-      closePicker({ instant: true, restoreFocus: true });
-    }
-    entry.screen = s;
-    entry.art = art;
-    entry.view = view;
-    const size = tileSize(s, 96);
-    slot.style.setProperty("--preview-ratio", String(size.width / size.height));
-    renderPreview(slot, view, art, !state.app.setup);
-    tile.classList.toggle("off", !s.active);
-    button.classList.toggle("off", !s.active);
-    button.dataset.number = String(s.number);
-    button.setAttribute("aria-label", `Screen ${s.number}, ${s.name || "monitor"}: ${s.active ? viewLabel(s.view) : "off"}. Change look`);
-    button.title = s.name || `Monitor ${s.number}`;
-    number.textContent = String(s.number);
-    label.textContent = s.active ? viewLabel(s.view) : "Off";
-    if (box.children[index] !== tile) box.insertBefore(tile, box.children[index] || null);
-    nextTiles.set(s.id, entry);
-  }
-  for (const [id, { tile, button }] of tiles) {
-    if (nextTiles.has(id)) continue;
-    if (button.getAttribute("aria-expanded") === "true") closePicker({ instant: true });
-    tile.remove();
-  }
-  tiles.clear();
-  for (const [id, entry] of nextTiles) tiles.set(id, entry);
-  if (box.contains(focused) && document.activeElement !== focused) focused.focus();
-}
-
-function makeTile() {
-  const tile = document.createElement("div");
-  tile.className = "tile";
-  const slot = document.createElement("div");
-  slot.className = "preview-slot";
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "screen-btn";
-  button.setAttribute("aria-haspopup", "menu");
-  button.setAttribute("aria-expanded", "false");
-  const number = document.createElement("span");
-  number.className = "num";
-  const label = document.createElement("span");
-  label.className = "look-name";
-  button.append(number, label);
-  button.insertAdjacentHTML("beforeend", CHEVRON);
-  tile.append(slot, button);
-  const entry = { tile, slot, button, label, number };
-  button.addEventListener("click", () => {
-    const { screen, art } = entry;
-    openPicker(button, {
-      current: screen.active ? screen.view : "off",
-      art,
-      label: `screen ${screen.number}`,
-      onPick: (view) => bridge.action("setView", { number: screen.number, view }),
-      homeMotion: motion,
-    });
-  });
-  return entry;
-}
-
 // -- first-time setup ---------------------------------------------------------------
 
 function renderSetup(art) {
@@ -546,7 +456,7 @@ function renderSetup(art) {
   const on = app.setup === true;
   const opened = on && !setupShown;
   if (opened) {
-    closePicker({ instant: true });
+    $("song-timing").hidePopover();
     step = 1;
     stepName = "welcome";
   }
@@ -774,7 +684,6 @@ function renderTips(platform) {
 }
 
 function go(delta) {
-  closePicker();
   const steps = setupSteps(state.app.setupPrefs);
   step = setupStep(step, delta, steps.length);
   stepName = steps[step - 1];
@@ -961,8 +870,6 @@ $("whatsnew").addEventListener("close",() => bridge.action("whatsNewSeen", { id:
 $("quit").addEventListener("click", () => bridge.action("quit"));
 $("run-setup").addEventListener("click", () => { $("help").close(); bridge.action("runSetup"); });
 $("update-button").addEventListener("click", () => bridge.action("update"));
-addEventListener("resize", () => closePicker({ instant: true, restoreFocus: true }));
-$("home").addEventListener("scroll", () => closePicker({ instant: true, restoreFocus: true }));
 
 render();
 bridge.ready();

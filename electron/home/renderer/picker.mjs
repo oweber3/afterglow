@@ -1,152 +1,225 @@
-// The view picker: a popover under (or above) a screen's button, listing every view
-// with its drawing. Keep it in the top layer until the closing fade finishes.
-
+import { HOME_LOOKS, nextLook, primaryLabel, screenLook, toggledScreenView } from "./model.mjs";
 import { previewEl } from "./previews.mjs";
-import { setupViewOptions } from "./model.mjs";
+import { sortMonitors } from "../../settings/renderer/model.mjs";
 
-const CHECK = '<svg class="check" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 7.4l2.6 2.6L11 4.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const looks = new Map(HOME_LOOKS.map((look) => [look.view, look]));
 
-let box = null;
-let anchor = null;
-let motion = null;
-let animations = [];
+export function createLookPicker(setView) {
+  const $ = (id) => document.getElementById(id);
+  const grid = $("look-grid");
+  const screenRows = $("screen-rows");
+  const rows = new Map();
+  const rememberedLooks = new Map();
+  const tiles = new Map();
+  let screens = [];
+  let selectedId;
+  let selectedView = "kinetic";
+  let lastArt;
+  let previewView;
+  let previewArt;
+  let screenSignature;
+  let revealSelection = false;
 
-function ensureBox() {
-  if (box) return box;
-  box = document.createElement("div");
-  box.className = "picker";
-  box.setAttribute("popover", "manual");
-  box.setAttribute("role", "menu");
-  document.addEventListener("pointerdown", (ev) => {
-    if (anchor && !anchor.contains(ev.target) && !box.contains(ev.target)) closePicker();
-  });
-  document.addEventListener("keydown", (ev) => {
-    if (anchor && ev.key === "Escape") {
-      ev.preventDefault();
-      closePicker({ restoreFocus: true });
-    }
-  });
-  document.addEventListener("focusin", (ev) => {
-    if (anchor && !anchor.contains(ev.target) && !box.contains(ev.target)) closePicker();
-  });
-  box.addEventListener("keydown", (ev) => {
-    if (ev.key === "Tab") {
-      closePicker({ restoreFocus: true });
+  for (const look of HOME_LOOKS) {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "look-tile";
+    tile.setAttribute("role", "radio");
+    tile.style.setProperty("--look-colour", look.colour);
+    const mini = document.createElement("span");
+    mini.className = "look-mini";
+    const caption = document.createElement("span");
+    caption.className = "look-caption";
+    caption.textContent = look.name;
+    tile.append(mini, caption);
+    if (!look.assignable) tile.title = "Preview only";
+    tile.addEventListener("click", () => chooseLook(look.view));
+    grid.append(tile);
+    tiles.set(look.view, { tile, mini });
+  }
+
+  function chooseLook(view, moveFocus = false) {
+    const screen = screens.find((item) => item.id === selectedId);
+    if (!screen || !looks.get(view)?.assignable) return;
+    const tile = tiles.get(view).tile;
+    if (moveFocus) tile.focus({ preventScroll: true });
+    revealSelection = true;
+    if (screen.active && screen.view === view) {
+      tile.scrollIntoView({ block: "center" });
+      revealSelection = false;
       return;
     }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(ev.key)) return;
-    const items = [...box.querySelectorAll("button")];
-    const i = items.indexOf(document.activeElement);
-    const next = ev.key === "Home" ? items[0] : ev.key === "End" ? items.at(-1)
-      : items[(i + (ev.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
-    if (next) next.focus();
-    ev.preventDefault();
-  });
-  document.body.append(box);
-  return box;
-}
+    setView(screen.number, view);
+  }
 
-// Open the picker for one screen. button: the screen's button (the picker sits by it);
-// current: its view; art: the cover's URL; label: "Screen 1"; onPick(view).
-export function openPicker(button, { current, art = null, label = "", onPick, homeMotion }) {
-  const el = ensureBox();
-  if (anchor === button) {
-    closePicker({ restoreFocus: true });
-    return;
+  function stepLook(direction, moveFocus = false) {
+    chooseLook(nextLook(selectedView, direction), moveFocus);
   }
-  closePicker({ instant: true });
-  motion = homeMotion;
-  el.replaceChildren();
-  el.setAttribute("aria-label", label ? `Look for ${label}` : "Look");
-  for (const o of setupViewOptions()) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.setAttribute("role", "menuitemradio");
-    b.setAttribute("aria-checked", String(o.value === current));
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = o.label;
-    b.append(previewEl(o.value, { art }), name);
-    b.insertAdjacentHTML("beforeend", CHECK);
-    b.addEventListener("click", () => {
-      closePicker({ restoreFocus: true });
-      if (o.value !== current) onPick(o.value);
-    });
-    el.append(b);
-  }
-  anchor = button;
-  button.setAttribute("aria-expanded", "true");
-  el.inert = false;
-  el.style.maxHeight = "";
-  el.showPopover();
-  const { left, top, below, clip, maxHeight } = pickerPlacement(
-    button.getBoundingClientRect(), el.offsetWidth, el.offsetHeight, innerWidth, innerHeight,
-  );
-  el.style.left = `${left}px`;
-  el.style.top = `${top}px`;
-  el.style.maxHeight = `${maxHeight}px`;
-  const radius = getComputedStyle(el).borderTopLeftRadius;
-  animations.push(motion.animate(el, [
-    { clipPath: clip, opacity: 0 },
-    { clipPath: `inset(0px round ${radius})`, opacity: 1 },
-  ], 520, { fill: "backwards" }));
-  if (!motion.reduced) {
-    const items = [...el.children];
-    for (const [i, item] of (below ? items : items.reverse()).entries()) {
-      animations.push(motion.animate(item, [
-        { opacity: 0, transform: `translateY(${below ? -5 : 6}px)` },
-        { opacity: 1, transform: "translateY(0)" },
-      ], 250, { delay: 45 + i * 18, fill: "backwards" }));
+
+  $("look-prev").addEventListener("click", () => stepLook(-1));
+  $("look-next").addEventListener("click", () => stepLook(1));
+
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if ($("home").offsetParent === null || document.querySelector("dialog[open], :popover-open")) return;
+    const target = event.target;
+    if (target.closest?.("#progress-hit, #screen-rows, input, select, textarea, [contenteditable]")) return;
+    const inGrid = grid.contains(target);
+    const previous = event.key === "ArrowLeft" || (inGrid && event.key === "ArrowUp");
+    const next = event.key === "ArrowRight" || (inGrid && event.key === "ArrowDown");
+    const direction = previous ? -1 : next ? 1 : 0;
+    if (direction) {
+      event.preventDefault();
+      stepLook(direction, inGrid);
     }
-  }
-  const on = el.querySelector('[aria-checked="true"]') || el.querySelector("button");
-  if (on) on.focus();
-}
+  });
 
-// Start the reveal at the edge nearest the trigger, even when the menu has to
-// move sideways or scroll to fit inside the window.
-export function pickerPlacement(button, width, height, viewportWidth, viewportHeight) {
-  const pad = 8, gap = 6;
-  const left = Math.max(pad, Math.min(button.left, viewportWidth - width - pad));
-  const aboveRoom = button.top - gap - pad;
-  const belowRoom = viewportHeight - pad - button.bottom - gap;
-  const below = belowRoom >= height || belowRoom > aboveRoom;
-  const maxHeight = Math.max(0, below ? belowRoom : aboveRoom);
-  const visibleHeight = Math.min(height, maxHeight);
-  const top = below ? button.bottom + gap : button.top - gap - visibleHeight;
-  const pillHeight = Math.min(visibleHeight, button.bottom - button.top);
-  const pillLeft = Math.max(0, Math.min(width - 24, button.left - left));
-  const pillRight = Math.min(width, Math.max(pillLeft + 24, button.right - left));
-  const space = visibleHeight - pillHeight;
-  const clip = `inset(${below ? 0 : space}px ${width - pillRight}px ${below ? space : 0}px ${pillLeft}px round ${pillHeight / 2}px)`;
-  return { left, top, below, clip, maxHeight };
-}
+  $("apply-look").addEventListener("click", () => {
+    for (const screen of screens) {
+      if (screen.active) {
+        if (screen.view !== selectedView) setView(screen.number, selectedView);
+      } else {
+        rememberedLooks.set(screen.id, selectedView);
+      }
+    }
+    paintRows();
+  });
 
-export function closePicker({ instant = false, restoreFocus = false } = {}) {
-  if (!box?.matches(":popover-open") || (!anchor && !instant)) return;
-  const button = anchor;
-  const opacity = getComputedStyle(box).opacity;
-  anchor = null;
-  button?.setAttribute("aria-expanded", "false");
-  if (restoreFocus) button?.focus({ preventScroll: true });
-  box.inert = true;
-  if (instant) {
-    for (const animation of animations) animation.cancel();
-    animations = [];
-    box.hidePopover();
-    return;
+  function makeRow(id) {
+    const row = document.createElement("div");
+    row.className = "screen-row";
+    row.innerHTML = `
+      <button type="button" class="screen-select" aria-pressed="false">
+        <span class="screen-chip" aria-hidden="true"></span>
+        <span class="screen-text">
+          <span class="screen-number"></span>
+          <!-- Replace the numbered label here when real monitor names ship. -->
+          <span class="screen-name" hidden></span>
+          <span class="screen-look"></span>
+        </span>
+      </button>
+      <button type="button" class="screen-switch" role="switch" aria-checked="false">
+        <span class="switch-track" aria-hidden="true"></span>
+      </button>`;
+    const select = row.querySelector(".screen-select");
+    const toggle = row.querySelector(".screen-switch");
+    select.addEventListener("click", () => {
+      if (selectedId === id) return;
+      selectedId = id;
+      revealSelection = true;
+      paintSelection();
+    });
+    toggle.addEventListener("click", () => {
+      const screen = screens.find((item) => item.id === id);
+      setView(screen.number, toggledScreenView(screen, selectedView, rememberedLooks.get(id)));
+    });
+    return {
+      row, select, toggle,
+      title: row.querySelector(".screen-number"),
+      name: row.querySelector(".screen-name"),
+      subtitle: row.querySelector(".screen-look"),
+    };
   }
-  // Freeze the opening shape and stagger if the user dismisses mid-reveal.
-  // The close itself always animates opacity alone.
-  for (const animation of animations) {
-    if (animation.playState === "running") animation.pause();
+
+  function paintRows() {
+    const connectedIds = new Set(screens.map((screen) => screen.id));
+    for (const [id, entry] of rows) {
+      if (connectedIds.has(id)) continue;
+      entry.row.remove();
+      rows.delete(id);
+    }
+
+    screens.forEach((screen, index) => {
+      const { id, number, active } = screen;
+      if (!rows.has(id)) rows.set(id, makeRow(id));
+      const entry = rows.get(id);
+      const look = looks.get(screenLook(screen, rememberedLooks.get(id), selectedView));
+      entry.row.style.setProperty("--look-colour", look.colour);
+      entry.select.setAttribute("aria-pressed", String(id === selectedId));
+      entry.toggle.setAttribute("aria-checked", String(active));
+      entry.title.textContent = `Screen ${number}`;
+      entry.name.id = `screen-${number}-name`;
+      entry.subtitle.textContent = active ? look.name : `${look.name}, off`;
+      entry.toggle.setAttribute("aria-label", `Show lyrics on screen ${number}`);
+      entry.toggle.title = `Turn screen ${number} ${active ? "off" : "on"}`;
+      if (screenRows.children[index] !== entry.row) {
+        screenRows.insertBefore(entry.row, screenRows.children[index] ?? null);
+      }
+    });
+
+    const sameLook = screens.every((screen) => screenLook(screen, rememberedLooks.get(screen.id), selectedView) === selectedView);
+    const name = looks.get(selectedView).name;
+    $("apply-look").disabled = sameLook;
+    $("apply-look").textContent = sameLook ? `All screens use ${name}` : `Use ${name} on all screens`;
   }
-  const fade = motion.animate(box, [{ opacity }, { opacity: 0 }], 140, { easing: "ease-in" });
-  animations.push(fade);
-  fade.onfinish = () => {
-    if (animations.at(-1) !== fade) return;
-    box.hidePopover();
-    for (const animation of animations) animation.cancel();
-    animations = [];
+
+  function paintSelection() {
+    const screen = screens.find((item) => item.id === selectedId);
+    selectedView = screenLook(screen, rememberedLooks.get(selectedId));
+    const look = looks.get(selectedView);
+    $("screens-sec").hidden = screens.length < 2;
+    $("looks-heading").textContent = screens.length > 1 ? `Screen ${screen.number} looks` : "Looks";
+    $("look-title").textContent = look.name;
+    $("look-description").textContent = look.description;
+    const index = HOME_LOOKS.indexOf(look);
+    $("look-count").textContent = `${index + 1} of ${HOME_LOOKS.length}`;
+    $("look-prev").disabled = !screen;
+    $("look-next").disabled = !screen;
+    document.body.style.setProperty("--look-colour", look.colour);
+    document.body.style.setProperty("--look-ember", look.ember);
+    document.body.style.setProperty("--look-violet", look.violet);
+    const art = look.view === "album_art" ? lastArt : null;
+    if (look.view !== previewView || art !== previewArt) {
+      $("hero-preview").replaceChildren(previewEl(look.view, { art }));
+      previewView = look.view;
+      previewArt = art;
+    }
+
+    for (const [view, { tile }] of tiles) {
+      const selected = view === selectedView;
+      tile.setAttribute("aria-checked", String(selected));
+      tile.disabled = !screen || !looks.get(view).assignable;
+      tile.tabIndex = selected ? 0 : -1;
+    }
+    if (revealSelection) {
+      tiles.get(selectedView).tile.scrollIntoView({ block: "center" });
+      revealSelection = false;
+    }
+    paintRows();
+  }
+
+  return function render({ screens: nextScreens = [], fullScreen }, art) {
+    const sorted = sortMonitors(nextScreens);
+    const signature = JSON.stringify([sorted.map(({ id, number, view, active }) => [id, number, view, active]), fullScreen, art]);
+    if (signature === screenSignature) return;
+    screenSignature = signature;
+    const previousViews = new Map(screens.map(({ id, view }) => [id, view]));
+    for (const screen of sorted) {
+      if (looks.get(screen.view)?.assignable && (screen.active || screen.view !== previousViews.get(screen.id))) {
+        rememberedLooks.set(screen.id, screen.view);
+      }
+    }
+    screens = sorted;
+    if (!screens.some((screen) => screen.id === selectedId) && screens.length) {
+      selectedId = screens[0].id;
+      revealSelection = true;
+    }
+    updateArt(art);
+    paintSelection();
+    const primary = $("primary");
+    primary.disabled = !screens.some((screen) => screen.active);
+    primary.setAttribute("aria-pressed", String(Boolean(fullScreen) && !primary.disabled));
+    $("live-dot").hidden = primary.getAttribute("aria-pressed") !== "true";
+    $("primary-label").textContent = primaryLabel(fullScreen, screens);
   };
+
+  function updateArt(art) {
+    if (art === lastArt) return;
+    for (const [view, { mini }] of tiles) {
+      if (!mini.firstChild || view === "album_art") {
+        mini.replaceChildren(previewEl(view, { art: view === "album_art" ? art : null }));
+      }
+    }
+    lastArt = art;
+  }
 }
