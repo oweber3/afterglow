@@ -1,0 +1,80 @@
+/* The Map view's page.
+ *
+ * The map is painted on one canvas that fills the view. Its colours come from the album cover
+ * (look.js reads them, and the shared tokens, into the canvas), so the page behind it is the
+ * shared black. Window framing, rounding, the hairline and the shadow are drawn on the canvas
+ * itself (stage.js), not here, because they scale with the style's unit.
+ *
+ * No CSS animation lives here: every frame is a function of the playback position, as in the
+ * source, so ?still=1 and a paused song need nothing special. The player bar, the settings panel
+ * and the hidden live region come from web/shared.
+ */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ag-black);
+  color: var(--ag-white);
+  font-family: var(--lyrics-font, var(--ag-font-player));
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#map {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--ag-black);
+}
+
+/* The canvas is sized in device pixels by map.js (one CSS pixel is one map point). */
+#stage {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Only while there is no walk to draw: nothing playing, no lyrics, or lyrics on their way.
+   Stanza draws nothing at all without timed words; Afterglow keeps a quiet line on the black
+   rather than an empty page. */
+.status {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: min(80vw, 34ch);
+  text-align: center;
+  font-size: clamp(13px, 1.5vmin, 19px);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--ag-white-50);
+  pointer-events: none;
+}
+
+.status[hidden] {
+  display: none;
+}
+
+/* The line being sung, for a screen reader (glass keeps the same region). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
