@@ -726,11 +726,14 @@ export function createBackdrop({ still = false, stepped = false } = {}) {
 // given; a view with its own ?bg= handling decides it there), the track, and reduced motion
 // (`reduced()`, re-read on every settings message and on the OS setting changing). Otherwise
 // ?bg= overrides the mode. ?still=1 freezes the drift.
-export function mountBackdrop(ag, view, { reduced = () => false, modeFor = null } = {}) {
+// `stepped`: no drift loop of its own; the view calls the returned layer's step(now) from its own
+// frame loop on a 30 Hz clock, so the drift lands in frames the view draws anyway (one clock, not
+// two out of phase: see createBackdrop and the Album view).
+export function mountBackdrop(ag, view, { reduced = () => false, modeFor = null, stepped = false } = {}) {
   const qs = new URLSearchParams(location.search);
   const still = qs.has("still") && qs.get("still") !== "0";
   const urlMode = backgroundsFor(view).includes(qs.get("bg")) ? qs.get("bg") : null;
-  const bd = createBackdrop({ still });
+  const bd = createBackdrop({ still, stepped });
   const pick = () => (modeFor ? modeFor(ag.settings) : urlMode || backgroundMode(ag.settings, view));
   const sync = () => bd.update({
     mode: pick(), track: ag.track, reduced: reduced(), settings: ag.settings,

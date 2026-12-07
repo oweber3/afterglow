@@ -153,3 +153,11 @@ test("createBackdrop: `stepped` hands the drift to the caller's loop instead of 
   // the layer's own loop starts and re-arms only through wantLoop(), which is false when stepped
   assert.match(js, /function loop\(now\) \{\s*raf = 0;\s*if \(!wantLoop\(\)\) return;\s*raf = requestAnimationFrame\(loop\);/);
 });
+
+test("mountBackdrop: passes `stepped` on, so a view keeps its wiring and steps the drift itself", () => {
+  const js = readFileSync(new URL("../web/shared/backdrop.js", import.meta.url), "utf8");
+  assert.match(js, /export function mountBackdrop\(ag, view, \{ reduced = \(\) => false, modeFor = null, stepped = false \} = \{\}\)/);
+  const body = js.slice(js.indexOf("export function mountBackdrop("));
+  assert.match(body, /createBackdrop\(\{ still, stepped \}\)/);
+  assert.match(body, /return bd;/, "the layer (with step) goes back to the view");
+});
