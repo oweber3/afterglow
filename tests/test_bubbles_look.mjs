@@ -24,12 +24,13 @@ test("every option is well formed, with a unique key and URL parameter", () => {
       assert.equal(typeof o.default, "boolean");
     }
   }
-  assert.equal(OPTIONS.length, 4);
+  assert.equal(OPTIONS.length, 8);
 });
 
 test("defaults keep today's look", () => {
   assert.deepEqual(readOptions({}, params("")), {
     card: "row", album: false, theme: "classic", bounce: "normal",
+    duet: true, backing: false, stamp: false, pause: false,
   });
   assert.deepEqual(readOptions(undefined, undefined), readOptions({}, params("")));
 });
