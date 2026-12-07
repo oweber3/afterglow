@@ -7,7 +7,7 @@ Measured 7 December 2026 on the M2 MacBook Air, macOS 27.2.1, with the built-in 
 | Aura, Full, AC | 33.7 | 75.9 | Full screen, glow on. |
 | Aura fully covered, same Space | — | — | Not measured. Finder was constrained to bounds 0,38–1920,1163 on the 1920×1243 display; the alternate accessibility resize was denied. Full coverage was not established. |
 | Aura, Auto, battery | 35.5 | 88.8 | `pmset` reported battery before and after sampling. Auto was selected; its resolved quality was not observed. |
-| Kinetic, album colours, Balanced, AC | — | — | Configured but not measured; awaiting charger reconnection. |
+| Kinetic, album colours, Balanced, AC | 27.0 | 80.4 | Full screen, glow on; AC confirmed before and after sampling. |
 
 The single battery run did not show the expected CPU reduction compared with the Full-quality AC run. These are single runs with different songs and system activity, and the app's resolved Auto quality was not verified, so they do not establish why. No conclusion about the cover fix can be drawn without an entirely covering same-Space window.
 
