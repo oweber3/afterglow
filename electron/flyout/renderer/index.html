@@ -23,16 +23,17 @@
   </section>
 
   <div class="go-wrap">
-    <button type="button" class="go" id="go">
+    <button type="button" class="go" id="go" aria-describedby="go-sub">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-      <span class="go-text"><span class="go-title" id="go-title">Start full screen</span><span class="go-sub" id="go-sub"></span></span>
+      <span class="go-title" id="go-title">Start full screen</span>
       <span class="go-key" id="go-key"></span>
     </button>
+    <p class="go-sub" id="go-sub"></p>
   </div>
 
   <section class="screens" aria-labelledby="h-screens">
     <h2 id="h-screens">Screens</h2>
-    <div id="rows"></div>
+    <div id="rows" class="group"></div>
   </section>
 
   <footer class="foot">
