@@ -81,7 +81,7 @@ function render() {
   const active = screens.filter((s) => s.active).length;
   const full = Boolean(app.fullScreen);
   $("go").classList.toggle("stop", full);
-  $("go-title").textContent = primaryLabel(full, active);
+  $("go-title").textContent = primaryLabel(full, screens);
   $("go-sub").textContent = full
     ? "Esc on any lyric screen stops it too"
     : active === 0 && screens.length ? "Every screen is off. Pick a look below." : "";
