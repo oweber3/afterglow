@@ -23,8 +23,8 @@ import { mountBackdrop } from "../../shared/backdrop.js";
 import { createPlanCache, itemText, KIND, lyricsSignature, TABLES } from "./plan.js";
 import { buildFeed } from "./feed.js";
 import { createTextMetrics, systemFamily } from "./metrics.js";
-import { paintFeed } from "./paint.js";
-import { frameKey } from "./cache.js";
+import { frameLabels, paintFeed } from "./paint.js";
+import { createPaintedKey, frameKey } from "./cache.js";
 import { loadWordPictures, onGlyphsChanged, preloadSymbols, wordPicture } from "./glyphs.js";
 
 autoHideCursor();
@@ -76,6 +76,19 @@ let height = 1;
 let dpr = 1;
 let quality = renderQuality(ag.settings);
 
+// The picture on the canvas, by the key of the frame that drew it: a frame whose key is already
+// there is not drawn again. Assigning canvas.width or canvas.height takes that picture away, so
+// resize() forgets it, and the next tick draws even if its key has not changed.
+const NO_FRAME = "-";     // nothing on the canvas: no lines, or the last one has faded
+const painted = createPaintedKey();
+
+// Everything the painter takes from outside the feed — the song, its colours, the font, the shared
+// white — and the canvas and settings it draws into. The frame key carries this number instead of
+// all of it: a long song's lyrics are tens of thousands of characters, and the loop would rebuild
+// that string on every tick. It changes when a plan is rebuilt or the canvas is, not sixty times a
+// second.
+let revision = 0;
+
 function capFor(level) {
   return Math.min(window.devicePixelRatio || 1, level === "balanced" ? 1.5 : 2);
 }
@@ -90,6 +103,12 @@ function resize() {
   const backingHeight = Math.max(1, Math.round(height * dpr));
   if (canvas.width !== backingWidth) canvas.width = backingWidth;
   if (canvas.height !== backingHeight) canvas.height = backingHeight;
+  // Setting either of those wipes the backing store and the picture with it: what was drawn there is
+  // gone, so the next tick draws again even when its frame key is the one it drew last time. (A
+  // round trip through another quality — Full, Balanced, Full between two ticks — used to leave a
+  // paused song blank for that reason.)
+  painted.forget();
+  revision += 1;
 }
 
 resize();
@@ -102,7 +121,6 @@ ag.on("settings", resize);
 let source = { status: "idle", track: null, lines: [] };
 let sourceDirty = true;
 let plan = null;
-let look = "";           // what the painter takes from outside the feed: song, colours, font
 let lastSpoken = "";
 
 // Unsynced lyrics: each line gets an even share of the song, and its words are estimated inside
@@ -160,10 +178,8 @@ ag.on("lyrics", () => { sourceDirty = true; });
 
 // No frame is drawn twice. The view is a pure function of the playback position, so between lines,
 // while the song is paused and once the last glow has faded the picture on the canvas is the same
-// one as last time: cache.js says so from the values the painter would draw, and the loop spends
-// nothing on it.
-const EMPTY = "-";        // nothing on the canvas: no lines, or the last one has faded
-let painted = "";         // the last frame drawn (cache.js frameKey)
+// one as last time: cache.js says so from the values the painter would draw (and the labels it
+// prints, which change at their own boundaries), and the loop spends nothing on it.
 let opacityWritten = "";  // the canvas's own style: touched only when a value really changes
 let filterWritten = "";
 
@@ -201,24 +217,16 @@ function setMotionBlur(pixels) {
   canvas.style.filter = filter;
 }
 
-// Everything the painter draws that does not come from the feed: the song and its colours, the
-// shared white, the font the plan's widths were measured with.
-function lookOf(signature) {
-  const track = ag.track;
-  const palette = track && Array.isArray(track.palette) ? track.palette.join("") : "";
-  return `${signature}|${track?.title || ""}|${track?.artist || ""}|${palette}|${white}|${metrics.font(15, 400)}`;
-}
-
 // A symbol or a word picture that arrives after the frame was drawn needs it drawn again.
-onGlyphsChanged(() => { painted = ""; });
+onGlyphsChanged(() => { painted.forget(); });
 
 // Nothing on the canvas: cleared once, then left alone.
 function drawNothing() {
   setOpacity(0);
   setMotionBlur(0);
   speak(statusLine());
-  if (painted === EMPTY) return;
-  painted = EMPTY;
+  if (painted.holds(NO_FRAME)) return;
+  painted.hold(NO_FRAME);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 }
@@ -240,9 +248,10 @@ startLoop(() => {
 
   const position = ag.livePositionMs() / 1000;
   if (!plan) {
-    const signature = lyricsSignature(source.lines);
-    plan = plans.plan(source.lines, signature, { measure: metrics.measure });
-    look = lookOf(signature);
+    // A new song, and with it a new look: the painter's outside-the-feed values are in the frame key
+    // as this number, so it has to move.
+    plan = plans.plan(source.lines, lyricsSignature(source.lines), { measure: metrics.measure });
+    revision += 1;
   }
 
   const scale = textScale(ag.settings, "notifications") * FOOTPRINT;
@@ -263,9 +272,9 @@ startLoop(() => {
   setOpacity(feed.presence);
   setMotionBlur(feed.blur * feed.scale);
 
-  const frame = frameKey(feed, { position, state: look, size: `${width}x${height}@${dpr}` });
-  if (frame === painted) return;
-  painted = frame;
+  const frame = frameKey(feed, { position, revision, labels: frameLabels(feed, position) });
+  if (painted.holds(frame)) return;
+  painted.hold(frame);
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);

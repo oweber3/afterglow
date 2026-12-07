@@ -78,11 +78,17 @@ function rectKey(rect) {
 }
 
 // The state of one frame as a string: two frames with the same key draw the same picture, so the
-// second one need not be drawn. `state` carries whatever the painter takes from outside the feed
-// (the song, its colours, the font), `size` the canvas it draws into.
-export function frameKey(feed, { position = 0, state = "", size = "", still = stillFrame(feed, position) } = {}) {
-  if (!feed) return `${state}|${size}|empty`;
-  const parts = [state, size];
+// second one need not be drawn.
+//
+// The key holds what moves with the playback and nothing that does not. The song, its colours, the
+// font and the canvas a frame is drawn with are the same on every frame of it and can be tens of
+// thousands of characters long (a long song's lyrics), so `revision` stands for them instead: a
+// small number the view bumps when any of them changes. `labels` carries the words and numbers the
+// painter prints, which change at their own boundaries rather than at a step of the position (see
+// frameLabels in paint.js).
+export function frameKey(feed, { position = 0, revision = 0, labels = "", still = stillFrame(feed, position) } = {}) {
+  if (!feed) return `${revision}|empty`;
+  const parts = [revision, labels];
   parts.push(quantise(feed.presence, STEPS.alpha), quantise(feed.scale, STEPS.unit));
   parts.push(quantise(feed.origin.x, STEPS.geometry), quantise(feed.origin.y, STEPS.geometry));
   parts.push(quantise(feed.blur, STEPS.alpha), quantise(feed.motion, STEPS.unit));
@@ -113,6 +119,25 @@ export function frameKey(feed, { position = 0, state = "", size = "", still = st
     ? `${quantise(feed.pill.top, STEPS.geometry)},${quantise(feed.pill.age, STEPS.alpha)}`
     : "nopill");
   return parts.join("|");
+}
+
+// MARK: The picture on the canvas
+
+// The canvas holds one picture at a time, and the loop draws the next frame only when its key is not
+// the one already there. Two things take that picture away while its key stays the same: assigning
+// canvas.width or canvas.height, which wipes the backing store, and a symbol or word picture that
+// arrives after the frame was drawn. A key that was forgotten must be drawn again even if it comes
+// back unchanged.
+export function createPaintedKey() {
+  let key = "";
+  let held = false;
+  return {
+    // Whether the frame with this key is the one on the canvas already.
+    holds(candidate) { return held && candidate === key; },
+    hold(candidate) { key = String(candidate); held = true; },
+    // The canvas no longer shows that picture: draw the next frame, whichever key it has.
+    forget() { held = false; },
+  };
 }
 
 // MARK: Caches
@@ -206,52 +231,98 @@ export function inset(rect, amount) {
 
 // The soft shadow the pile sits on, as the CSS drop-shadow it replaces put it there: 6 px down, an
 // 18 px blur, 28% black, cast from the cards' own glass.
+//
+// The two blurs are the same Gaussian, in the units each API measures it in. A CSS filter
+// drop-shadow's blur value is the shadow's standard deviation; a canvas shadow's blur is twice its
+// sigma and in device pixels, because a canvas shadow ignores the transform (measured in Chromium:
+// an 18 px drop-shadow is sigma 18 and this shows it to within 1/255 at 1x, 1.5x and 2x, where the
+// older blur * dpr was a stop narrower).
 export const PILE_SHADOW = Object.freeze({
   opacity: 0.28, offsetY: 6, blur: 18, glass: 0.54,
 });
 
+// The canvas shadow that draws the CSS one: the CSS blur is the sigma, in device pixels, and a canvas
+// shadow's blur is twice its sigma.
+export function shadowPixels(shadow = PILE_SHADOW, dpr = 1) {
+  const density = dpr > 0 ? dpr : 1;
+  const sigma = shadow.blur * density;
+  return { sigma, blur: 2 * sigma, offsetY: shadow.offsetY * density };
+}
+
+// What one card or pill adds to the pile's own alpha: how much of it is drawn at all (a card that is
+// still arriving is part way there), and the glass the CSS filter's shadow was cast from.
+export function shapeAlpha(shape, shadow = PILE_SHADOW) {
+  const alpha = Number(shape && shape.alpha);
+  const drawn = Number.isFinite(alpha) ? alpha : 1;
+  return Math.min(Math.max(drawn, 0), 1) * shadow.glass;
+}
+
 // The pile's shadow, drawn inside the canvas. A CSS drop-shadow on the canvas made the compositor run
 // a filter over the whole element after every frame it drew, and the element was as large as the
-// window. One shadowed fill of the cards' own outlines is the same halo, in the same raster as the
-// cards, and Skia blurs the mask itself: nothing is copied, stretched or layered.
+// window. Skia blurs a mask itself, so this is no copy of the window either: one shadowed fill of the
+// pile's own outlines, in the same raster as the cards.
 //
-// The fill is clipped to the outside of the pile, so the fill's own paint never lands on a card; its
-// alpha is the glass's, because a canvas shadow is cast from the fill's alpha and the CSS shadow was
-// cast from the cards' own. Blur and offset are in device pixels: a canvas shadow ignores the
-// transform, exactly as a canvas filter does.
-export function drawPileShadow(ctx, { shapes: pile, blur, offsetY, opacity }) {
-  if (!pile.length || !(blur > 0)) return;
-  const key = pile.map((shape) => [
-    quantise(shape.rect.x, STEPS.geometry), quantise(shape.rect.y, STEPS.geometry),
-    quantise(shape.rect.width, STEPS.geometry), quantise(shape.rect.height, STEPS.geometry),
-    quantise(shape.radius, STEPS.geometry),
-  ].join(",")).join(";");
-  const paths = outlines.get(key, () => {
-    const inside = new Path2D();
-    const outside = new Path2D();
-    outside.rect(-8192, -8192, 16384, 16384);
-    for (const shape of pile) {
-      addRoundedRect(inside, shape.rect, shape.radius);
-      addRoundedRect(outside, shape.rect, shape.radius);
-    }
-    return { inside, outside };
-  });
+// The shadow is cast from the pile's own alpha, one fill per alpha, so a card (or the lift's pill)
+// that is still arriving casts the shadow of what it shows, and cards at one alpha are one fill whose
+// shadow counts their overlap once — an even-odd clip around the pile used to let two stacked cards'
+// overlap through twice. What the blur drops on the cards is taken back off them, because the CSS
+// shadow fell behind the glass and not on it.
+//
+// Blur and drop are in device pixels, as a canvas shadow measures them (see shadowPixels).
+export function drawPileShadow(ctx, { shapes: pile, transform, device, shadow = PILE_SHADOW }) {
+  if (!pile || !pile.length || !device) return;
+  const dpr = device.dpr > 0 ? device.dpr : 1;
+  const scale = transform && transform.scale > 0 ? transform.scale : 1;
+  // One fill per alpha, the pile's own: a shape still arriving brings its own.
+  const groups = new Map();
+  for (const shape of pile) {
+    const alpha = shapeAlpha(shape, shadow);
+    if (!(alpha > 0)) continue;
+    const key = quantise(alpha, STEPS.alpha);
+    const group = groups.get(key);
+    if (group) group.push(shape);
+    else groups.set(key, [shape]);
+  }
+  if (!groups.size) return;
+  const pixels = shadowPixels(shadow, dpr);
   ctx.save();
-  // Inside the pile, the CSS shadow showed through the glass as its own alpha on the cards' alpha;
-  // that much is dark enough to be seen, so it is laid under the glass rather than left out.
-  ctx.clip(paths.inside);
-  ctx.fillStyle = `rgba(0, 0, 0, ${(opacity * PILE_SHADOW.glass).toFixed(3)})`;
-  ctx.fill(paths.inside);
-  ctx.restore();
-  ctx.save();
-  ctx.clip(paths.outside, "evenodd");
-  ctx.shadowColor = `rgba(0, 0, 0, ${opacity})`;
-  ctx.shadowBlur = blur;
-  ctx.shadowOffsetY = offsetY;
-  ctx.fillStyle = `rgba(0, 0, 0, ${PILE_SHADOW.glass})`;
-  ctx.fill(paths.inside);
+  ctx.translate(transform ? transform.x : 0, transform ? transform.y : 0);
+  ctx.scale(scale, scale);
+  // The shadow, thrown from each fill of the pile: the same halo CSS drew behind the element.
+  for (const [key, group] of groups) {
+    ctx.save();
+    ctx.shadowColor = `rgba(0, 0, 0, ${shadow.opacity})`;
+    ctx.shadowBlur = pixels.blur;
+    ctx.shadowOffsetY = pixels.offsetY;
+    ctx.fillStyle = `rgba(0, 0, 0, ${(key * STEPS.alpha).toFixed(3)})`;
+    ctx.fill(pilePath(group, "cast"));
+    ctx.restore();
+  }
+  const pileOutline = pilePath(pile, "outline");
+  // The shadow fell behind the glass, not on it: take back what landed on the cards…
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.fillStyle = "#000000";
+  ctx.fill(pileOutline);
+  ctx.globalCompositeOperation = "source-over";
+  // …and lay the shade it made under the glass.
+  ctx.fillStyle = `rgba(0, 0, 0, ${(shadow.opacity * shadow.glass).toFixed(3)})`;
+  ctx.fill(pileOutline);
   ctx.restore();
 }
 
-// The pile's outline, by geometry: a settled stack asks for the same two paths every frame.
-const outlines = new BoundedCache(8);
+// The pile's outline, by geometry: a settled stack asks for the same path every frame, and the
+// panel's rim turns for seconds over an unchanged pile.
+const outlines = new BoundedCache(12);
+
+function pilePath(shapes, kind) {
+  const key = kind + ":" + shapes.map((shape) => [
+    quantise(shape.rect.x, STEPS.geometry), quantise(shape.rect.y, STEPS.geometry),
+    quantise(shape.rect.width, STEPS.geometry), quantise(shape.rect.height, STEPS.geometry),
+    quantise(shape.radius, STEPS.geometry), quantise(shapeAlpha(shape), STEPS.alpha),
+  ].join(",")).join(";");
+  return outlines.get(key, () => {
+    const path = new Path2D();
+    for (const shape of shapes) addRoundedRect(path, shape.rect, shape.radius);
+    return path;
+  });
+}

@@ -11,7 +11,7 @@
 
 import { ATTACK, KIND, METRICS, SALTS, SPRINGS, TABLES, seededUnit, smooth, springValue } from "./plan.js";
 import { drawSymbol } from "./glyphs.js";
-import { addRoundedRect, drawPileShadow, inset, PILE_SHADOW, roundedPath } from "./cache.js";
+import { addRoundedRect, drawPileShadow, inset, roundedPath } from "./cache.js";
 
 // MARK: Constants (NotificationsStyle.swift: NotifyLook, NotifyReveal, NotifyBanner, ...)
 
@@ -112,6 +112,112 @@ const GLANCE = Object.freeze({
 // built out of them; `addRoundedRect` stays exported here, where the painting is.
 export { addRoundedRect } from "./cache.js";
 
+// MARK: The pill
+
+// Where the "listening" pill rests: the middle of the column, under the pile.
+export function pillRect(pill) {
+  return {
+    x: (METRICS.columnWidth - METRICS.pillWidth) / 2,
+    y: pill.top,
+    width: METRICS.pillWidth,
+    height: METRICS.pillHeight,
+  };
+}
+
+// The pill as the pile's shadow sees it: the spring it arrives on shrinks it about its middle and it
+// fades in over the first fraction of that, so a pill that has just appeared casts no shadow yet.
+export function pillShape(pill) {
+  const rest = pillRect(pill);
+  const scale = springValue(SPRINGS.pill, pill.age);
+  const width = rest.width * scale;
+  const height = rest.height * scale;
+  return {
+    rect: {
+      x: rest.x + (rest.width - width) / 2,
+      y: rest.y + (rest.height - height) / 2,
+      width,
+      height,
+    },
+    radius: height / 2,
+    alpha: Math.min(Math.max(pill.age / PANEL.pillFade, 0), 1),
+  };
+}
+
+// MARK: Room for a filtered draw
+
+// How far a blurred draw spreads past the box it is drawn in, in design units: a canvas filter's
+// blur is measured in CSS pixels, and a design unit is `detail` device pixels of the screen's.
+export function blurReach(blur, pxScale, detail) {
+  return (blur * pxScale) / Math.max(detail, 0.01);
+}
+
+// The room a card's filtered draws need inside its clip: the widest of the card's own arrival blur, a
+// glance's drop shadow and an assistant panel's rainbow halo. The halo (drawRing) reaches much
+// further than the blur of a panel that is nearly arrived gets, and a clip narrower than it cuts the
+// halo off until the blur is gone.
+export function cardClipReach(card, pxScale, detail) {
+  let reach = 0;
+  if (card.blur > LOOK.blurFloor) reach = 3 * card.blur * pxScale;
+  if (card.item.kind === KIND.glance) {
+    reach = Math.max(reach, 3 * GLANCE.shadowRadius * pxScale + GLANCE.shadowY * pxScale);
+  }
+  if (card.item.kind === KIND.assistant) {
+    const halo = PANEL.outerGlow;
+    reach = Math.max(reach, halo.width + 3 * blurReach(halo.blur, pxScale, detail));
+  }
+  return reach;
+}
+
+// MARK: The numbers on the cards
+
+// What the cards print changes at its own boundaries — a clock at each whole second, a countdown
+// when its fraction of a second runs out, the age stamp every ten minutes — and not at the steps of
+// the playback position a frame key carries. The key asks for these too (frameLabels), so a paused
+// seek that only moves a clock still draws.
+
+export function clockText(seconds) {
+  const whole = Math.max(0, Math.trunc(seconds));
+  return `${Math.trunc(whole / BANNER.secondsPerMinute)}:${String(whole % BANNER.secondsPerMinute).padStart(2, "0")}`;
+}
+
+// "now" while the line is recent, then a stamp that steps up every ten minutes.
+export function ageText(since) {
+  if (since < BANNER.recent) return "now";
+  return `${Math.max(1, Math.trunc((since + BANNER.minuteRounding) / BANNER.secondsPerMinute))}m ago`;
+}
+
+// The seconds a glance counts down until the next line.
+export function countdownText(item, position) {
+  return String(Math.ceil(item.end - position));
+}
+
+// The song gauge's percentage.
+export function percentText(progress) {
+  return `${Math.trunc(progress * 100)}%`;
+}
+
+// Every label the frame prints, as one short string for the frame key: the clock the widget and the
+// glance show, the seconds a glance counts down, the gauge's percentage and a banner's age stamp.
+export function frameLabels(feed, position) {
+  if (!feed) return "";
+  const labels = [];
+  for (const slot of feed.slots) {
+    for (const card of slot.cards) {
+      const item = card.item;
+      if (item.kind === KIND.widget) {
+        labels.push(clockText(position));
+      } else if (item.kind === KIND.glance) {
+        const length = feed.plan.length;
+        const progress = length > 0 ? Math.min(Math.max(position / length, 0), 1) : 0;
+        labels.push(clockText(position), countdownText(item, position), percentText(progress));
+      } else {
+        labels.push(ageText(position - item.end));
+      }
+    }
+  }
+  return labels.join(",");
+}
+
 // MARK: Colour helpers
 
 const HEX = /^#?([0-9a-f]{6})$/i;
@@ -187,25 +293,19 @@ class NotifyPainter {
     for (const slot of this.feed.slots) {
       for (const card of slot.cards) {
         if (!(card.alpha > LOOK.drawFloor)) continue;
-        pile.push({ rect: card.rect, radius: card.radius, opacity: card.alpha });
+        pile.push({ rect: card.rect, radius: card.radius, alpha: card.alpha });
       }
     }
     if (this.feed.pill) {
-      const pill = this.pillRect(this.feed.pill);
-      pile.push({ rect: pill, radius: pill.height / 2, opacity: 1 });
+      const pill = pillShape(this.feed.pill);
+      if (pill.alpha > 0) pile.push(pill);
     }
     if (!pile.length) return;
-    const { ctx } = this;
-    ctx.save();
-    ctx.translate(this.feed.origin.x, this.feed.origin.y);
-    ctx.scale(this.feed.scale, this.feed.scale);
-    drawPileShadow(ctx, {
+    drawPileShadow(this.ctx, {
       shapes: pile,
-      blur: PILE_SHADOW.blur * this.device.dpr,
-      offsetY: PILE_SHADOW.offsetY * this.device.dpr,
-      opacity: PILE_SHADOW.opacity,
+      transform: { x: this.feed.origin.x, y: this.feed.origin.y, scale: this.feed.scale },
+      device: this.device,
     });
-    ctx.restore();
   }
 
   // The band's top edge dissolves, as the CSS mask-image it replaces did. A mask was a second
@@ -290,20 +390,16 @@ class NotifyPainter {
     }
     ctx.globalAlpha *= Math.min(Math.max(card.alpha, 0), 1);
     const filters = [];
-    let reach = 0;
-    if (card.blur > LOOK.blurFloor) {
-      filters.push(`blur(${card.blur * this.pxScale}px)`);
-      reach = 3 * card.blur * this.pxScale;
-    }
+    if (card.blur > LOOK.blurFloor) filters.push(`blur(${card.blur * this.pxScale}px)`);
     if (card.item.kind === KIND.glance) {
       filters.push(
         `drop-shadow(0 ${GLANCE.shadowY * this.pxScale}px ${GLANCE.shadowRadius * this.pxScale}px rgba(0, 0, 0, ${GLANCE.shadowOpacity}))`,
       );
-      reach = Math.max(reach, 3 * GLANCE.shadowRadius * this.pxScale + GLANCE.shadowY * this.pxScale);
     }
     if (filters.length) {
       // A filtered draw is a saveLayer, and an unclipped one is as big as the canvas: keep it on
-      // the card, with room for the blur and the shadow to fade out.
+      // the card, with room for every effect drawn inside it to fade out.
+      const reach = cardClipReach(card, this.pxScale, this.detail);
       ctx.beginPath();
       ctx.rect(card.rect.x - reach, card.rect.y - reach, card.rect.width + 2 * reach, card.rect.height + 2 * reach);
       ctx.clip();
@@ -380,9 +476,10 @@ class NotifyPainter {
     return width;
   }
 
+  // What the widget's header and the glance's third row print, from the one definition the frame
+  // key reads too.
   clock(seconds) {
-    const whole = Math.max(0, Math.trunc(seconds));
-    return `${Math.trunc(whole / BANNER.secondsPerMinute)}:${String(whole % BANNER.secondsPerMinute).padStart(2, "0")}`;
+    return clockText(seconds);
   }
 
   drawSymbol(name, size, opacity, age, centre) {
@@ -506,10 +603,7 @@ class NotifyPainter {
     this.drawWords(item.head, { x: METRICS.bannerTextX, y: headY });
     this.drawWords(item.body, { x: METRICS.bannerTextX, y: METRICS.bannerBodyY });
     if (item.head.size.width <= METRICS.bannerHeadFit) {
-      const since = this.position - item.end;
-      const minutes = Math.max(1, Math.trunc((since + BANNER.minuteRounding) / BANNER.secondsPerMinute));
-      const label = since < BANNER.recent ? "now" : `${minutes}m ago`;
-      this.label(label, BANNER.timeSize, 400, LOOK.timeOpacity, BANNER.timeX, headY + item.head.type.lineHeight / 2, "right", "middle");
+      this.label(ageText(this.position - item.end), BANNER.timeSize, 400, LOOK.timeOpacity, BANNER.timeX, headY + item.head.type.lineHeight / 2, "right", "middle");
     }
     ctx.restore();
   }
@@ -585,11 +679,9 @@ class NotifyPainter {
     ctx.restore();
   }
 
-  // A canvas filter's blur is measured in device pixels, so how far it spreads in design units is
-  // that value over the device pixels a design unit is drawn at.
+  // How far a blurred draw spreads in design units, from its blur in CSS pixels.
   reachOf(blur) {
-    const blurPixels = blur * this.pxScale;
-    return blurPixels / Math.max(this.detail, 0.01);
+    return blurReach(blur, this.pxScale, this.detail);
   }
 
   // How brightly the rainbow shines: it pulses with every word and fades out after the line.
@@ -669,19 +761,9 @@ class NotifyPainter {
     }
   }
 
-  // Where the "listening" pill sits: the middle of the column, under the pile.
-  pillRect(pill) {
-    return {
-      x: (METRICS.columnWidth - METRICS.pillWidth) / 2,
-      y: pill.top,
-      width: METRICS.pillWidth,
-      height: METRICS.pillHeight,
-    };
-  }
-
   drawPill(pill) {
     const { ctx } = this;
-    const rect = this.pillRect(pill);
+    const rect = pillRect(pill);
     const scale = springValue(SPRINGS.pill, pill.age);
     ctx.save();
     ctx.globalAlpha *= Math.min(pill.age / PANEL.pillFade, 1);
@@ -878,8 +960,7 @@ class NotifyPainter {
       this.drawSymbol(TABLES.glanceSymbol, GLANCE.noteSize, 1, this.position - item.end, centre);
       return;
     }
-    const seconds = Math.ceil(item.end - this.position);
-    this.label(seconds, GLANCE.countdownSize, 600, 1, centre.x, centre.y, "center", "middle");
+    this.label(countdownText(item, this.position), GLANCE.countdownSize, 600, 1, centre.x, centre.y, "center", "middle");
   }
 
   // How far through the song's lyrics the playback is.
@@ -890,7 +971,7 @@ class NotifyPainter {
     this.drawDisc(centre);
     this.drawArc(centre, GLANCE.sweepStart, GLANCE.sweep, GLANCE.trackOpacity);
     this.drawArc(centre, GLANCE.sweepStart, GLANCE.sweep * progress, GLANCE.arcOpacity);
-    this.label(Math.trunc(progress * 100) + "%", GLANCE.percentSize, 600, 1, centre.x, centre.y - GLANCE.percentRise, "center", "middle");
+    this.label(percentText(progress), GLANCE.percentSize, 600, 1, centre.x, centre.y - GLANCE.percentRise, "center", "middle");
     this.drawSymbol(TABLES.glanceSymbol, GLANCE.smallNote, 1, null, { x: centre.x, y: centre.y + GLANCE.smallNoteDrop });
   }
 }

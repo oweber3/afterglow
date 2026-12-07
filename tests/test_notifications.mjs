@@ -470,7 +470,7 @@ test("two frames of one still picture have one key", async () => {
   assert.notEqual(frameKey(feed, { position: 5.9 }), frameKey(feed, { position: 6.1 }),
     "the next second is a new frame");
   // Nothing in the feed at all: one key for the empty canvas.
-  assert.equal(frameKey(null, { state: "a", size: "b" }), frameKey(null, { state: "a", size: "b" }));
+  assert.equal(frameKey(null, { revision: 2 }), frameKey(null, { revision: 2 }));
 });
 
 test("a frame that moves carries its position, to a fifth of a frame", async () => {
@@ -541,11 +541,162 @@ test("the cache keeps its lid on and forgets the oldest first", async () => {
   assert.ok(new BoundedCache(0).limit >= 1, "a cache with no room still holds one");
 });
 
-test("the pile's shadow keeps the CSS drop-shadow's colour, blur and drop", async () => {
-  const { PILE_SHADOW } = await import("../web/views/notifications/cache.js");
+// --- a wipe of the canvas is not a frame already drawn ------------------------------------
+
+test("setting the canvas's size wipes the picture, so the same key draws again", async () => {
+  const { createPaintedKey } = await import("../web/views/notifications/cache.js");
+  const painted = createPaintedKey();
+  const paused = "1|0:12|same-picture";   // the key of a paused frame
+  assert.equal(painted.holds(paused), false, "nothing on the canvas yet");
+  painted.hold(paused);
+  assert.equal(painted.holds(paused), true, "the frame on the canvas is not drawn twice");
+
+  // Full -> Balanced -> Full between two ticks: each resize sets canvas.width and canvas.height, and
+  // setting either wipes the backing store. The key itself comes back unchanged, so the picture was
+  // lost unless the view forgets that it was drawn.
+  const canvas = { width: 2560, height: 1600 };
+  const resize = (dpr) => {
+    canvas.width = Math.round(2560 * dpr / 2);
+    painted.forget();
+  };
+  resize(1.5);
+  resize(2);
+  assert.equal(canvas.width, 2560, "the round trip ends where it began");
+  assert.equal(painted.holds(paused), false, "the paint is gone: the frame draws again");
+  painted.hold(paused);
+  assert.equal(painted.holds(paused), true);
+  // A symbol that arrives after the frame was drawn asks for one more frame the same way.
+  painted.forget();
+  assert.equal(painted.holds(paused), false);
+});
+
+// --- the clock, and the other labels, tick on their own ----------------------------------
+
+test("the clock's second is a new frame even where the position step cannot see it", async () => {
+  const { frameKey, quantise, STEPS } = await import("../web/views/notifications/cache.js");
+  const paint = await import("../web/views/notifications/paint.js");
+  // A widget whose words have all arrived: a frame that is not still (its bar fills, its blobs
+  // bloom), so it draws on every tick, and the only thing that changes between 1.999 s and 2.000 s
+  // is the clock in its header.
+  const feed = settledBanner({
+    item: { kind: KIND.widget, start: 0, end: 5, head: { until: 2 }, body: { until: 2 } },
+    card: { rect: { x: 0, y: 0, width: 350, height: 164 }, radius: 28 },
+  });
+  assert.equal(quantise(1.999, STEPS.position), quantise(2, STEPS.position),
+    "a fifth of a second of playback is one step: the position cannot tell the two apart");
+  assert.equal(paint.clockText(1.999), "0:01");
+  assert.equal(paint.clockText(2), "0:02");
+  assert.notEqual(
+    frameKey(feed, { position: 1.999, labels: paint.frameLabels(feed, 1.999) }),
+    frameKey(feed, { position: 2, labels: paint.frameLabels(feed, 2) }),
+    "the clock crossed a second: a new frame",
+  );
+});
+
+test("a countdown and an age stamp change inside one position step too", async () => {
+  const paint = await import("../web/views/notifications/paint.js");
+  const { quantise, STEPS } = await import("../web/views/notifications/cache.js");
+  const glance = { kind: KIND.glance, start: 0, end: 5 };
+  assert.equal(quantise(3.999, STEPS.position), quantise(4, STEPS.position), "one step");
+  assert.equal(paint.countdownText(glance, 3.999), "2");
+  assert.equal(paint.countdownText(glance, 4), "1", "the last second of the silence");
+  assert.equal(quantise(49.999, STEPS.position), quantise(50, STEPS.position), "one step");
+  assert.equal(paint.ageText(49.999), "now");
+  assert.equal(paint.ageText(50), "1m ago", "the age stamp steps up");
+  assert.equal(paint.ageText(110), "2m ago");
+  assert.equal(paint.percentText(0.46), "46%");
+  // A glance's rows show the same clock the widget's header does.
+  const feed = settledBanner({ item: { kind: KIND.glance, start: 0, end: 200 } });
+  assert.ok(paint.frameLabels(feed, 61.5).includes("1:01"));
+});
+
+test("the key of a long song is not the song", async () => {
+  const { frameKey } = await import("../web/views/notifications/cache.js");
+  const paint = await import("../web/views/notifications/paint.js");
+  const { lyricsSignature } = await import("../web/views/notifications/plan.js");
+  // Two thousand words: tens of thousands of characters of lyrics, which the key used to carry on
+  // every tick (43k for a song this size).
+  const lines = scriptLyrics(Array.from({ length: 40 }, (_, line) => [
+    1 + 10 * line,
+    Array.from({ length: 50 }, (_, word) => `w${line}x${word}`),
+  ]));
+  assert.ok(lyricsSignature(lines).length > 20000, String(lyricsSignature(lines).length));
+  const plan = buildPlan(lines, { measure });
+  const feed = buildFeed({
+    plan, position: 100, canvas: { width: 1440, height: 900 }, band: 504, scale: 1.08, reduceMotion: false,
+  });
+  assert.ok(feed, "the long song draws");
+  const key = frameKey(feed, { position: 100, revision: 7, labels: paint.frameLabels(feed, 100) });
+  assert.ok(key.length < 400, `the frame key is ${key.length} characters`);
+  // The song stands in the key as a number, and a new song is a new frame.
+  assert.ok(key.startsWith("7|"));
+  assert.notEqual(frameKey(feed, { position: 100, revision: 8 }), frameKey(feed, { position: 100, revision: 7 }));
+});
+
+// --- the pile's shadow is the CSS drop-shadow's -------------------------------------------
+
+test("the pile's shadow keeps the CSS drop-shadow's colour, drop and blur, in device pixels", async () => {
+  const { PILE_SHADOW, shadowPixels } = await import("../web/views/notifications/cache.js");
   // filterFor() used to put drop-shadow(0 6px 18px rgba(0, 0, 0, 0.28)) on the canvas.
   assert.equal(PILE_SHADOW.opacity, 0.28);
   assert.equal(PILE_SHADOW.offsetY, 6);
   assert.equal(PILE_SHADOW.blur, 18);
   assert.ok(PILE_SHADOW.glass > 0 && PILE_SHADOW.glass < 1, "cast from the cards' own glass");
+  // A CSS filter drop-shadow's blur value is the shadow's sigma; a canvas shadow's blur is twice its
+  // sigma, in device pixels, because a canvas shadow ignores the transform. 36 * dpr reproduces the
+  // CSS shadow in Chromium to within 1/255 at 1x, 1.5x and 2x; the old 18 * dpr was a stop narrow.
+  for (const dpr of [1, 1.5, 2]) {
+    const pixels = shadowPixels(PILE_SHADOW, dpr);
+    assert.equal(pixels.sigma, 18 * dpr, `sigma at ${dpr}x`);
+    assert.equal(pixels.blur, 36 * dpr, `2 * sigma at ${dpr}x`);
+    assert.equal(pixels.offsetY, 6 * dpr, `the drop is device pixels at ${dpr}x`);
+  }
+  assert.equal(shadowPixels(PILE_SHADOW, 0).blur, 36, "no density falls back to 1");
+});
+
+test("a card, and the pill, cast the shadow of what they show", async () => {
+  const { PILE_SHADOW, shapeAlpha } = await import("../web/views/notifications/cache.js");
+  const paint = await import("../web/views/notifications/paint.js");
+  assert.equal(shapeAlpha({ alpha: 0 }), 0, "an invisible card casts nothing");
+  assert.equal(shapeAlpha({ alpha: 1 }), PILE_SHADOW.glass, "a settled one casts the glass");
+  assert.ok(shapeAlpha({ alpha: 0.5 }) < PILE_SHADOW.glass, "a card still arriving casts part of it");
+  assert.equal(shapeAlpha({ alpha: 0.5 }), PILE_SHADOW.glass / 2);
+  assert.equal(shapeAlpha({ alpha: 3 }), PILE_SHADOW.glass, "clamped above");
+  assert.equal(shapeAlpha({}), PILE_SHADOW.glass, "a shape with no alpha of its own is drawn whole");
+
+  const rest = { top: 100, age: 10, seed: 1 };
+  const started = paint.pillShape({ ...rest, age: 0 });
+  assert.equal(started.alpha, 0, "a pill that has just appeared is not on screen");
+  assert.equal(started.rect.width, 0, "and has no size yet");
+  const settled = paint.pillShape(rest);
+  assert.equal(settled.alpha, 1);
+  assert.deepEqual(settled.rect, paint.pillRect(rest), "at rest it is where the pill is painted");
+  assert.equal(settled.radius, METRICS.pillHeight / 2);
+  const arriving = paint.pillShape({ ...rest, age: 0.04 });
+  assert.ok(arriving.alpha > 0 && arriving.alpha < 1, String(arriving.alpha));
+  assert.ok(arriving.rect.width > 0 && arriving.rect.width < METRICS.pillWidth, "smaller than at rest");
+  assert.ok(Math.abs(arriving.rect.x + arriving.rect.width / 2
+    - (paint.pillRect(rest).x + METRICS.pillWidth / 2)) < 1e-9, "shrinking about its middle");
+});
+
+// --- the assistant panel's halo -----------------------------------------------------------
+
+test("an arriving panel's clip holds its halo, not just the blur it still has", async () => {
+  const paint = await import("../web/views/notifications/paint.js");
+  const panel = (blur) => ({ blur, item: { kind: KIND.assistant } });
+  // 135 ms into a panel's arrival its own blur is nearly gone (a fraction of a design unit of room),
+  // while its rainbow halo still reaches 41: the clip has to hold the widest thing drawn in it, or
+  // the halo is cut off until the blur passes its threshold.
+  assert.equal(+paint.cardClipReach(panel(0.14), 1, 1).toFixed(2), 41);
+  assert.equal(paint.cardClipReach(panel(0), 1, 1), 41, "even with no blur left at all");
+  assert.ok(paint.cardClipReach(panel(0.14), 1, 1) > 40 * 3 * 0.14, "far more than its own blur needs");
+  // On a 2x screen a design unit is two device pixels, so the halo's ring clip is half the units.
+  assert.equal(+paint.cardClipReach(panel(0), 1, 2).toFixed(2), 23);
+  // A card's own arrival blur wins when it is the widest thing in the card.
+  assert.equal(paint.cardClipReach({ blur: 4, item: { kind: KIND.banner } }, 4, 8), 48);
+  // And each kind keeps room for its own effects, or none when it draws nothing outside itself.
+  assert.ok(paint.cardClipReach({ blur: 0, item: { kind: KIND.glance } }, 2, 2) > 0);
+  assert.equal(paint.cardClipReach({ blur: 0, item: { kind: KIND.banner } }, 2, 2), 0);
+  assert.equal(paint.cardClipReach({ blur: 0.01, item: { kind: KIND.widget } }, 2, 2), 0,
+    "under the blur floor a card draws no filter at all");
 });
