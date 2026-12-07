@@ -504,7 +504,7 @@ test("each view's options: one group per view, each with its own options and not
     if (g.view !== "aura" && g.view !== "map") assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
   }
   assert.deepEqual(of("map"), ["map_fills_display", "map_tilted"]);
-  assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "map").follows, ["lyrics_font", "accent_color"]);
+  assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "map").follows, []);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "album_art").follows, []);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "neon").follows, ["lyrics_font", "lyrics_align", "accent_color"]);
   for (const g of VIEW_GROUPS) assert.equal(g.textScale, true, `${g.label}: a lyric size of its own`);

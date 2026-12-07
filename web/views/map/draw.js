@@ -7,20 +7,17 @@
 // The full MIT notice is in web/shared/third-party/stanza-LICENSE.txt.
 //
 // Stanza's arrows and its map-pin glyph are Apple SF Symbols. No Apple asset is used or copied
-// here: the four arrows are drawn as plain geometry of our own (a shaft and a head), and the end
-// pin is a beacon of our own (a diamond on a stem), at the source's sizes and places.
-//
-// The colours are not the source's either (Apple's blue puck and red pin, iOS's cards): every one
-// comes from scene.look (look.js), the song's cover and Afterglow's tokens. The puck is an eclipse,
-// a dark disc with the accent glowing round its rim, after the Afterglow mark.
+// here: the four arrows and the pin are drawn as plain geometry of our own (a shaft and a head, a
+// balloon on a point), at the source's sizes and places.
 //
 // Everything is drawn in map points; the caller sets the canvas transform to the device pixels.
 
 import { ROUTE, PUCK, PIN, PAINT, formatDistance } from "./scene.js";
-import { NEUTRAL_LOOK, cssRgba, font, uiFont } from "./look.js";
 
-// The banner and the cards are measured in exactly the font they are painted in (lyrics_font).
-export { font };
+const SYSTEM = '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif';
+// The style's own typeface: the system's, as the source uses (docs/STYLES.md: "System font, its
+// own colours"). Exported so the banner is measured in exactly the font it is painted in.
+export const font = (weight, px) => `${weight} ${px}px ${SYSTEM}`;
 
 // Metrics.keepsClear: whole-display mode thins the map out top and bottom, where the lock screen
 // keeps its clock and buttons. Only the map is thinned; the banner carries the lyric.
@@ -72,49 +69,51 @@ function run(ctx, points) {
 export function drawWalk(ctx, scene) {
   if (!scene.camera) return;
   const unit = scene.layout.unit;
-  const look = scene.look || NEUTRAL_LOOK;
   ctx.save();
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
+  ctx.lineCap = "square";
+  ctx.lineJoin = "miter";
+  ctx.miterLimit = 2.5;
 
   // the leg ahead, faint until it has been announced
   if (scene.route.ahead.length && scene.route.alpha > 0.004) {
-    ctx.strokeStyle = cssRgba(look.c.ahead, ROUTE.aheadOpacity * scene.route.alpha);
+    ctx.strokeStyle = `rgba(140,194,255,${(ROUTE.aheadOpacity * scene.route.alpha).toFixed(3)})`;
     ctx.lineWidth = ROUTE.aheadWidth * unit;
     for (const points of scene.route.ahead) run(ctx, points);
   }
 
   // the trail: a dark casing and the route over it, for every leg walked so far
   if (scene.route.trail.length) {
-    ctx.strokeStyle = look.css.casing;
+    ctx.strokeStyle = PAINT.casing;
     ctx.lineWidth = ROUTE.casingWidth * unit;
     for (const points of scene.route.trail) run(ctx, points);
-    ctx.strokeStyle = look.css.accent;
+    ctx.strokeStyle = PAINT.route;
     ctx.lineWidth = ROUTE.routeWidth * unit;
     for (const points of scene.route.trail) run(ctx, points);
   }
 
-  if (scene.streetLabels && scene.streetLabels.length) drawStreetLabels(ctx, scene.streetLabels, unit, look);
+  if (scene.streetLabels && scene.streetLabels.length) drawStreetLabels(ctx, scene.streetLabels, unit);
 
-  for (const pin of scene.pins) drawPin(ctx, pin, unit, scene.pixelScale || 1, look);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const pin of scene.pins) drawPin(ctx, pin, unit, scene.pixelScale || 1);
   if (scene.ring) {
-    ctx.strokeStyle = cssRgba(look.c.accent, scene.ring.alpha);
+    ctx.strokeStyle = `rgba(255,255,255,${scene.ring.alpha.toFixed(3)})`;
     ctx.lineWidth = scene.ring.width;
     ctx.beginPath();
     ctx.ellipse(scene.ring.x, scene.ring.y, scene.ring.radius, scene.ring.radius * scene.ring.flatten, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
-  if (scene.puck) drawPuck(ctx, scene.puck, unit, scene.pixelScale || 1, look);
+  if (scene.puck) drawPuck(ctx, scene.puck, unit, scene.pixelScale || 1);
   ctx.restore();
 }
 
 // The streets named after the lyric, painted on the route they turn onto: the grid's street names'
 // own size, spacing and colours, a little stronger and over the route, which would hide a name
 // painted beneath it (city.js leaves the grid's names off these stretches).
-function drawStreetLabels(ctx, labels, unit, look) {
+function drawStreetLabels(ctx, labels, unit) {
   const size = Math.max(7, 10.5 * unit);
   ctx.save();
-  ctx.font = uiFont(700, size.toFixed(2));
+  ctx.font = font(700, size.toFixed(2));
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   if ("letterSpacing" in ctx) ctx.letterSpacing = `${(size * 0.1).toFixed(2)}px`;
@@ -125,8 +124,9 @@ function drawStreetLabels(ctx, labels, unit, look) {
     ctx.save();
     ctx.translate(label.x, label.y);
     ctx.rotate(label.angle);
-    ctx.strokeStyle = cssRgba(look.c.labelHalo, 0.85 * label.alpha);
-    ctx.fillStyle = cssRgba(look.c.labelFill, 0.95 * label.alpha);
+    // the grid's street-name colours (city.js), stronger
+    ctx.strokeStyle = `rgba(16,22,33,${(0.85 * label.alpha).toFixed(3)})`;
+    ctx.fillStyle = `rgba(226,235,248,${(0.95 * label.alpha).toFixed(3)})`;
     ctx.strokeText(label.name, 0, 0);
     ctx.fillText(label.name, 0, 0);
     ctx.restore();
@@ -134,55 +134,48 @@ function drawStreetLabels(ctx, labels, unit, look) {
   ctx.restore();
 }
 
-// The walker: an eclipse. The accent glows round a dark disc that sits a little up and to the left
-// of centre, so the glow is a crescent that is fullest at the lower right.
-function drawPuck(ctx, puck, unit, pixelScale, look) {
-  const theme = look.theme;
-  const halo = ctx.createRadialGradient(puck.x, puck.y, puck.disc * 0.5, puck.x, puck.y, puck.halo);
-  halo.addColorStop(0, cssRgba(look.c.accent, PUCK.haloOpacity * 1.6));
-  halo.addColorStop(1, cssRgba(look.c.accent, 0));
-  ctx.fillStyle = halo;
+function drawPuck(ctx, puck, unit, pixelScale) {
+  ctx.fillStyle = `rgba(10,133,255,${PUCK.haloOpacity})`;
   disc(ctx, puck.x, puck.y, puck.halo);
   ctx.fill();
   ctx.save();
-  ctx.shadowColor = cssRgba(theme.black.rgb, PUCK.shadowOpacity);
+  ctx.shadowColor = `rgba(0,0,0,${PUCK.shadowOpacity})`;
   ctx.shadowBlur = PUCK.shadowRadius * unit * pixelScale;
   ctx.shadowOffsetY = PUCK.shadowY * unit * pixelScale;
-  ctx.fillStyle = look.css.accent;
+  ctx.fillStyle = "#ffffff";
   disc(ctx, puck.x, puck.y, puck.disc);
   ctx.fill();
   ctx.restore();
-  ctx.fillStyle = theme.ink.css;
-  const bite = puck.core * 0.22;
-  disc(ctx, puck.x - bite, puck.y - bite, puck.core);
+  ctx.fillStyle = PAINT.route;
+  disc(ctx, puck.x, puck.y, puck.core);
   ctx.fill();
 }
 
-// The end pin: a beacon. The tip sits on the spot; a short stem carries a rounded diamond. The
-// stem and the diamond wind the same way, so filling both as one path unions them.
+// Pin.shape: a balloon on a point. The tip sits on the spot; the balloon is `size` across.
+// The tip and the balloon wind the same way, so filling both as one path unions them.
 function pinPath(ctx, size) {
-  const stem = PIN.stemWidth * size;
-  roundedRect(ctx, -stem / 2, -PIN.stemHeight * size, stem, PIN.stemHeight * size, stem / 2);
-  ctx.save();
-  ctx.translate(0, PIN.headY * size);
-  ctx.rotate(Math.PI / 4);
-  const half = PIN.headHalf * size;
-  roundedRect(ctx, -half, -half, half * 2, half * 2, PIN.headRound * size);
-  ctx.restore();
+  ctx.beginPath();
+  ctx.moveTo(0.2 * size, -0.37 * size);
+  ctx.lineTo(0, 0);
+  ctx.lineTo(-0.2 * size, -0.37 * size);
+  ctx.closePath();
+  ctx.moveTo(-0.5 * size, -0.8 * size);
+  ctx.arc(0, -0.8 * size, 0.5 * size, Math.PI, 0, false);
+  ctx.arc(0, -0.8 * size, 0.5 * size, 0, Math.PI, false);
+  ctx.closePath();
 }
 
-function drawPin(ctx, pin, unit, pixelScale, look) {
+function drawPin(ctx, pin, unit, pixelScale) {
   if (!(pin.scale > 0) || !(pin.opacity > 0)) return;
   const size = PIN.size;
   const scale = unit * pin.scale;
-  const black = look.theme.black.rgb;
   ctx.save();
   ctx.globalAlpha = pin.opacity;
   ctx.translate(pin.x, pin.y);
   ctx.scale(scale, scale);
 
   // the shadow the pin throws on the ground, before the pin is lifted by its hop
-  ctx.fillStyle = cssRgba(black, PIN.groundShadowOpacity);
+  ctx.fillStyle = `rgba(0,0,0,${PIN.groundShadowOpacity})`;
   ctx.beginPath();
   ctx.ellipse(PIN.groundShadow.x + PIN.groundShadow.w / 2, PIN.groundShadow.y + PIN.groundShadow.h / 2,
     PIN.groundShadow.w / 2, PIN.groundShadow.h / 2, 0, 0, Math.PI * 2);
@@ -190,34 +183,39 @@ function drawPin(ctx, pin, unit, pixelScale, look) {
 
   if (pin.lift) ctx.translate(0, -pin.lift / scale);
   ctx.save();
-  ctx.shadowColor = cssRgba(black, PIN.shadowOpacity);
+  ctx.shadowColor = `rgba(0,0,0,${PIN.shadowOpacity})`;
   ctx.shadowBlur = PIN.shadowRadius * scale * pixelScale;
   ctx.shadowOffsetY = PIN.shadowY * scale * pixelScale;
   pinPath(ctx, size);
-  ctx.fillStyle = look.css.accent;
+  ctx.fillStyle = PAINT.pin;
   ctx.fill();
   ctx.restore();
 
-  // a soft light over the top of the diamond
+  // gloss over the top of the balloon
   ctx.save();
   pinPath(ctx, size);
   ctx.clip();
-  const top = (PIN.headY - PIN.headHalf * Math.SQRT2) * size;
-  const gloss = ctx.createLinearGradient(0, top, 0, PIN.headY * size);
-  gloss.addColorStop(0, cssRgba(look.theme.text.rgb, PIN.glossOpacity));
-  gloss.addColorStop(1, cssRgba(look.theme.text.rgb, 0));
+  const gloss = ctx.createLinearGradient(0, PIN.glossTop, 0, PIN.glossBottom);
+  gloss.addColorStop(0, `rgba(255,255,255,${PIN.glossOpacity})`);
+  gloss.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = gloss;
-  ctx.fillRect(-size, top, 2 * size, size);
+  ctx.fillRect(-size, -1.4 * size, 2 * size, 1.4 * size);
   ctx.restore();
 
-  // the lens in the diamond: the dark of the eclipse, with a glint of the accent in it
-  ctx.fillStyle = look.theme.ink.css;
+  // the glyph in the balloon: a small pin, drawn rather than taken from a symbol font
+  ctx.fillStyle = "#ffffff";
   ctx.beginPath();
-  ctx.arc(0, PIN.headY * size, PIN.lensRadius * size, 0, Math.PI * 2);
+  ctx.arc(0, PIN.glyphY, PIN.glyphSize * 0.29, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = look.css.accent;
   ctx.beginPath();
-  ctx.arc(PIN.lensRadius * size * 0.3, PIN.headY * size + PIN.lensRadius * size * 0.3, PIN.lensRadius * size * 0.3, 0, Math.PI * 2);
+  ctx.moveTo(-PIN.glyphSize * 0.16, PIN.glyphY + PIN.glyphSize * 0.2);
+  ctx.lineTo(0, PIN.glyphY + PIN.glyphSize * 0.62);
+  ctx.lineTo(PIN.glyphSize * 0.16, PIN.glyphY + PIN.glyphSize * 0.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = PAINT.pin;
+  ctx.beginPath();
+  ctx.arc(0, PIN.glyphY, PIN.glyphSize * 0.12, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -225,15 +223,15 @@ function drawPin(ctx, pin, unit, pixelScale, look) {
 // ---- the turn arrows ---------------------------------------------------------------------------
 
 // The four turn arrows of the banner, drawn at the source's 30-unit size: a shaft and a head.
-function drawArrow(ctx, kind, size, colour) {
+function drawArrow(ctx, kind, size) {
   const half = size / 2;
   const stroke = size * 0.115;
   const head = size * 0.34;
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.strokeStyle = colour;
-  ctx.fillStyle = colour;
+  ctx.strokeStyle = "#ffffff";
+  ctx.fillStyle = "#ffffff";
   ctx.lineWidth = stroke;
   const shaft = (from, to) => {
     ctx.beginPath();
@@ -290,53 +288,30 @@ function fitText(ctx, text, maxWidth) {
   return `${cut}…`;
 }
 
-// A card is Afterglow's glass, as far as a canvas can draw it: a darker, more opaque fill than a
-// bar (the map is busy behind it; there is no blur to calm it), tinted a little by the cover, a
-// faint sheen over the top third, the shared hairline and a lit top edge.
-function drawCard(ctx, card, corner, unit, look) {
-  const theme = look.theme;
+// A card is a fill and a hairline, nothing else (MapScene.drawCard); the shadow in the source
+// belongs to map's window, not to the cards.
+function drawCard(ctx, card, corner, unit) {
   roundedRect(ctx, card.x, card.y, card.w, card.h, corner);
-  ctx.fillStyle = look.css.card;
+  ctx.fillStyle = PAINT.card;
   ctx.fill();
-
-  ctx.save();
+  ctx.strokeStyle = PAINT.hairline;
+  ctx.lineWidth = Math.max(0.6, PAINT.hairlineWidth * unit);
   roundedRect(ctx, card.x, card.y, card.w, card.h, corner);
-  ctx.clip();
-  const sheen = ctx.createLinearGradient(0, card.y, 0, card.y + card.h * 0.38);
-  sheen.addColorStop(0, theme.sheen.css);
-  sheen.addColorStop(1, cssRgba(theme.sheen.rgb, 0));
-  ctx.fillStyle = sheen;
-  ctx.fillRect(card.x, card.y, card.w, card.h * 0.38);
-  ctx.restore();
-
-  const hairline = Math.max(0.6, PAINT.hairlineWidth * unit);
-  ctx.strokeStyle = theme.line.css;
-  ctx.lineWidth = hairline;
-  roundedRect(ctx, card.x, card.y, card.w, card.h, corner);
-  ctx.stroke();
-
-  const inset = Math.min(corner, card.w / 2);
-  ctx.strokeStyle = theme.rim.css;
-  ctx.lineWidth = hairline;
-  ctx.beginPath();
-  ctx.moveTo(card.x + inset, card.y + hairline / 2);
-  ctx.lineTo(card.x + card.w - inset, card.y + hairline / 2);
   ctx.stroke();
 }
 
 export function drawChrome(ctx, scene) {
   const unit = scene.layout.unit;
-  const look = scene.look || NEUTRAL_LOOK;
-  if (scene.banner) drawBanner(ctx, scene, unit, look);
-  if (scene.arrival) drawArrivalCard(ctx, scene, unit, look);
+  if (scene.banner) drawBanner(ctx, scene, unit);
+  if (scene.arrival) drawArrivalCard(ctx, scene, unit);
 }
 
-function drawBanner(ctx, scene, unit, look) {
+function drawBanner(ctx, scene, unit) {
   const banner = scene.banner;
-  drawCard(ctx, banner.card, banner.corner, unit, look);
+  drawCard(ctx, banner.card, banner.corner, unit);
   ctx.save();
   ctx.translate(banner.arrow.x, banner.arrow.y);
-  drawArrow(ctx, banner.arrow.kind, banner.arrow.size, look.css.accent);
+  drawArrow(ctx, banner.arrow.kind, banner.arrow.size);
   ctx.restore();
 
   ctx.save();
@@ -350,7 +325,7 @@ function drawBanner(ctx, scene, unit, look) {
     ctx.scale(word.scale, word.scale);
     ctx.rotate(word.rotate);
     ctx.font = font(700, word.size);
-    ctx.fillStyle = look.theme.text.css;
+    ctx.fillStyle = "#ffffff";
     ctx.fillText(word.text, 0, 0);
     ctx.restore();
   }
@@ -363,7 +338,7 @@ function drawBanner(ctx, scene, unit, look) {
   ctx.textBaseline = "middle";
   const middle = detail.y + detail.height / 2;
   ctx.font = font(600, detail.size);
-  ctx.fillStyle = look.theme.text.css;
+  ctx.fillStyle = "#ffffff";
   const distance = formatDistance(detail.distance, scene.metric);
   ctx.fillText(distance, detail.x, middle);
   const taken = ctx.measureText(distance).width + detail.space;
@@ -372,26 +347,26 @@ function drawBanner(ctx, scene, unit, look) {
     ctx.beginPath();
     ctx.rect(detail.x + taken, detail.y, room, detail.height);
     ctx.clip();
-    ctx.fillStyle = look.theme.caption.css;
+    ctx.fillStyle = PAINT.caption;
     ctx.fillText(fitText(ctx, detail.street, room), detail.x + taken, middle);
   }
   ctx.restore();
 }
 
-function drawArrivalCard(ctx, scene, unit, look) {
+function drawArrivalCard(ctx, scene, unit) {
   const arrival = scene.arrival;
   const card = arrival.card;
-  drawCard(ctx, card, arrival.corner, unit, look);
+  drawCard(ctx, card, arrival.corner, unit);
   ctx.save();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   arrival.columns.forEach((column, index) => {
     const x = card.x + (card.w * (index + 0.5)) / arrival.columns.length;
     ctx.font = font(700, arrival.valueSize);
-    ctx.fillStyle = look.theme.text.css;
+    ctx.fillStyle = "#ffffff";
     ctx.fillText(column.value, x, card.y + arrival.valueY);
     ctx.font = font(500, arrival.captionSize);
-    ctx.fillStyle = look.theme.caption.css;
+    ctx.fillStyle = PAINT.caption;
     ctx.fillText(column.caption, x, card.y + arrival.captionY);
   });
   ctx.restore();

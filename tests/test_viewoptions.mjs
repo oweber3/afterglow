@@ -76,7 +76,7 @@ test("Map: same keys, values and defaults", async () => {
   const { SETTING_KEYS, DEFAULTS, readOptions } = await view("map");
   assert.deepEqual(keysOf("map"), ["map_fills_display", "map_tilted"]);
   assert.deepEqual(keysOf("map"), Object.values(SETTING_KEYS));
-  assert.deepEqual(LIST.views.map.lyrics, ["lyrics_text_scale", "lyrics_font", "accent_color"]);
+  assert.deepEqual(LIST.views.map.lyrics, ["lyrics_text_scale"]);
   for (const [name, key] of Object.entries(SETTING_KEYS)) {
     assert.equal(LIST.options[key].kind, "toggle");
     assert.equal(LIST.options[key].default, DEFAULTS[name], key);
