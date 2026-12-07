@@ -72,7 +72,7 @@ export function createLyrics(host, template, status) {
   function fitLayer(layer) {
     const size = fit(layer.current, height * .085 * scale);
     fit(layer.next, size * .48);
-    layer.el.style.setProperty("--lyric-pitch", Math.min(height * .094, size * 1.12) + "px");
+    layer.el.style.setProperty("--lyric-pitch", size * 1.12 + "px");  // follows the line size, so big text never touches the next line
   }
 
   function clear() {
