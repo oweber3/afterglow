@@ -34,6 +34,7 @@ import {
   BAND_HEIGHT, BAND_TOP, FOOTPRINT, LINGER_MS, METRICS,
   buildScene, crispAt, dripsOf, flowAt, flowingAt, meltAt, rgbOf, smooth,
 } from "./stanza.js";
+import { createWidthCache } from "./cache.js";
 import { highlightFor, readOptions } from "./options.js";
 
 const $ = (id) => document.getElementById(id);
@@ -89,7 +90,7 @@ let colours = { highlight: [255, 255, 255], text: [255, 255, 255] };
 // ---- the font: measuring the words and the baseline ------------------------------------------
 
 const measurer = document.createElement("canvas").getContext("2d");
-const widthCache = new Map();   // "<font>|<text>" -> width at 100 px
+const widthCache = createWidthCache();   // "<direction>|<font>|<text>" -> width at 100 px
 let fontSpec = "";
 let spaceAt100 = 0;
 let ascent = 0.95;              // of the em, from the measured font
@@ -109,26 +110,28 @@ function measureFont() {
   widthCache.clear();
   fontFor.size = 0;   // the canvas font string is stale too
   measurer.font = fontSpec;
+  measurer.direction = "ltr";
   spaceAt100 = measurer.measureText(" ").width;
   const box = measurer.measureText("Hxg");
   ascent = (box.fontBoundingBoxAscent || 95) / 100;
   descent = (box.fontBoundingBoxDescent || 24) / 100;
 }
 
-// Stanza measures every word at 100 pt and scales the result to the size it needs.
-function widthAt100(text) {
-  const key = `${fontSpec}|${text}`;
+// Stanza measures every word at 100 pt and scales the result to the size it needs, in the line's
+// own direction (a right-to-left line shapes differently, and may be a hair wider).
+function widthAt100(text, direction) {
+  const key = `${direction}|${fontSpec}|${text}`;
   let value = widthCache.get(key);
   if (value === undefined) {
     measurer.font = fontSpec;
-    value = measurer.measureText(text).width;
-    widthCache.set(key, value);
+    measurer.direction = direction;
+    value = widthCache.set(key, measurer.measureText(text).width);
   }
   return value;
 }
 
 const measure = {
-  width: (text, size) => (widthAt100(text) * size) / METRICS.measuringSize,
+  width: (text, size, direction = "ltr") => (widthAt100(text, direction) * size) / METRICS.measuringSize,
   space: (size) => (spaceAt100 * size) / METRICS.measuringSize,
 };
 

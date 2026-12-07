@@ -11,6 +11,7 @@ import {
   balancedRows, buildScene, crispAt, dripsOf, easeOut, flowAt, flowingAt, meltAt, rgbOf,
   rowRanges, seededUnit, smooth, unit,
 } from "../web/views/liquid/stanza.js";
+import { WIDTH_CACHE_LIMIT, createWidthCache } from "../web/views/liquid/cache.js";
 import {
   DEFAULTS, HIGHLIGHTS, MIN_CONTRAST, SETTING_KEYS, contrastOnBlack, highlightFor, readOptions,
   songHighlight,
@@ -341,6 +342,26 @@ test("a drip's fall is its own: nothing has moved at the very start of the melt"
   const drop = scene.words[0];
   const early = dripsOf(drop, 0, 0.01, scene.fontSize);
   for (const drip of early) assert.ok(drip.y - drip.top < scene.fontSize * METRICS.dripFall * 0.01);
+});
+
+// --- the width cache ---------------------------------------------------------------------------
+
+test("the width cache empties itself instead of growing all day", () => {
+  assert.equal(WIDTH_CACHE_LIMIT, 2000);
+  const cache = createWidthCache(3);
+  cache.set("a", 1);
+  cache.set("b", 2);
+  cache.set("c", 3);
+  assert.equal(cache.size, 3);
+  assert.equal(cache.get("a"), 1);
+  cache.set("d", 4);
+  assert.equal(cache.size, 1, "past the limit it starts again");
+  assert.equal(cache.get("a"), undefined);
+  assert.equal(cache.get("d"), 4);
+  assert.equal(cache.set("d", 5), 5, "set returns the width it kept");
+  cache.clear();
+  assert.equal(cache.size, 0);
+  assert.equal(cache.get("d"), undefined);
 });
 
 // --- colours ---------------------------------------------------------------------------------
