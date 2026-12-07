@@ -127,6 +127,10 @@ function renderRows(screens, art) {
   }
   for (const s of sorted) {
     const current = s.active ? s.view : "off";
+    // One screen per group: a row, and the looks it opens, so the rows can be split by
+    // hairlines and either part can change without touching the other.
+    const screen = document.createElement("div");
+    screen.className = "screen";
     const row = document.createElement("button");
     row.type = "button";
     row.className = `row${s.active ? "" : " off"}`;
@@ -145,7 +149,7 @@ function renderRows(screens, art) {
       open = open === s.number ? null : s.number;
       render();
     });
-    box.append(row);
+    screen.append(row);
     if (open === s.number) {
       const looks = document.createElement("div");
       looks.className = "looks";
@@ -165,8 +169,9 @@ function renderRows(screens, art) {
         });
         looks.append(b);
       }
-      box.append(looks);
+      screen.append(looks);
     }
+    box.append(screen);
   }
   if (focused) {
     const again = box.querySelector(`[data-key="${focused}"]`);
