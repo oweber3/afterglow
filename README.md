@@ -725,6 +725,7 @@ About 30 per second, from system audio loopback (whatever plays on the default o
 
 - `level`: 0..1, smoothed and normalized to recent loudness. 0 in silence or when there is no output device.
 - `beat`: `true` on the frame where a low-end (kick/bass) onset is detected; at most one every 250 ms.
+- `spectrum` (added): 24 levels from 0 to 1, lowest frequency first, on log-spaced bands from 40 Hz to 16 kHz, each smoothed with a fast rise and a slower fall. For meters that follow the music (the Eclipse cover's bars) instead of the overall loudness. All zeros in silence, with no output device, and in the level-0 message when capture pauses. A client without it (an older backend) uses `level`.
 - Capture runs only while at least one client is connected **and** a song is loaded (`track` is not `null`); when nothing is loaded it is released and no `audio` messages are sent. It does not run at all when `audio_enabled` is `false` in `config.json`. If capture fails, the backend logs it once and carries on without audio.
 - Frames are not queued: a client that can't keep up skips frames instead of falling behind.
 - On a Mac the backend can't hear system audio itself: the desktop app captures it and sends it in on `/audio-in` (next section). The analysis and these messages are the same as on Windows.

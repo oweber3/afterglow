@@ -1,12 +1,14 @@
-"""System audio level and beat detection from WASAPI loopback.
+"""System audio level, beat detection and spectrum from WASAPI loopback.
 
-Produces ``{"v": 1, "type": "audio", "level": 0..1, "beat": bool}`` at about
-30 Hz (README: "audio"). The server (``server.AudioPump``) runs
-``audio_stream()`` while at least one client is connected.
+Produces ``{"v": 1, "type": "audio", "level": 0..1, "beat": bool,
+"spectrum": [0..1] * 24}`` at about 30 Hz (README: "audio"). The server
+(``server.AudioPump``) runs ``audio_stream()`` while at least one client is
+connected.
 
 Layout:
-- ``LevelMeter`` / ``BeatDetector`` / ``Analyzer``: pure signal analysis on
-  numpy sample arrays. No audio device needed (the tests use these directly).
+- ``LevelMeter`` / ``BeatDetector`` / ``SpectrumBands`` / ``Analyzer``: pure
+  signal analysis on numpy sample arrays. No audio device needed (the tests use
+  these directly).
 - ``LoopbackCapture``: a background thread recording the default output
   device's loopback. Follows the default device when it changes and survives
   it disappearing (``read()`` returns None while there is no device).
@@ -69,6 +71,21 @@ BEAT_HISTORY_S = 1.5  # window for the adaptive threshold
 BEAT_STD_K = 1.0  # threshold = median + K * std of recent flux
 BEAT_MIN_FLUX = 0.08  # absolute floor so noise never triggers
 LOG_GAIN = 100.0  # log compression of magnitudes (makes flux volume-tolerant)
+
+# Spectrum
+SPECTRUM_BANDS = 24
+SPECTRUM_N = 2048  # FFT size: the most recent ~43 ms at 48 kHz
+SPECTRUM_LOW_HZ = 40.0
+SPECTRUM_HIGH_HZ = 16_000.0
+SPECTRUM_RANGE_DB = 30.0  # a band this far below its own recent peak reads 0
+SPECTRUM_FLOOR_DB = -60.0  # quieter than this is silence, not a band
+SPECTRUM_REF_DECAY_DB_S = 8.0  # a band's peak falls this fast
+SPECTRUM_TILT_DB_PER_OCT = 1.5  # per octave away from 1 kHz (see SpectrumBands)
+SPECTRUM_TILT_LIMIT_DB = 6.0
+SPECTRUM_RISE_S = 0.03  # fast rise, so a hit shows at once
+SPECTRUM_FALL_S = 0.20  # slower fall, so the bars bounce instead of flickering
+SPECTRUM_SILENCE = 0.005  # below this a band reads exactly 0 (as NOISE_GATE)
+SILENT_SPECTRUM = (0.0,) * SPECTRUM_BANDS  # silence, no device, paused
 
 # Capture
 DEVICE_CHECK_S = 2.0  # how often to look for a new default output device
@@ -187,22 +204,113 @@ class BeatDetector:
         return False
 
 
+class SpectrumBands:
+    """How much of the most recent ~43 ms sits in each of 24 log-spaced bands.
+
+    40 Hz to 16 kHz, lowest first, each 0..1, for the views' level meters (the
+    Eclipse cover screen draws one bar per band). Per tick:
+
+    - The last ``SPECTRUM_N`` samples get one Hann-windowed FFT. Each band's
+      bins are averaged into one magnitude, the averages are turned into dB and
+      the band's own adaptive peak is followed (it jumps up at once, then
+      ``SPECTRUM_REF_DECAY_DB_S`` a second, like LevelMeter's ``peak``). The
+      level is where the band sits in the ``SPECTRUM_RANGE_DB`` below that
+      peak, so a quiet song fills the meter as much as a loud one; below
+      ``SPECTRUM_FLOOR_DB`` it is silence and reads 0.
+    - A light upper tilt (``SPECTRUM_TILT_DB_PER_OCT``) lifts the treble, whose
+      bands would otherwise sit near 0 in most music.
+    - Each band is smoothed with a fast rise and a slower fall, so the bars
+      bounce with the music instead of flickering at the frame rate.
+
+    Arrays are allocated once: a tick allocates nothing but numpy's FFT output.
+    """
+
+    def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
+        self.sample_rate = sample_rate
+        self.n = SPECTRUM_N
+        self._ring = np.zeros(self.n, dtype=np.float32)
+        self._frame = np.zeros(self.n, dtype=np.float32)  # windowed copy, reused
+        self._window = np.hanning(self.n).astype(np.float32)
+        self._scale = 2.0 / float(self._window.sum())  # |X| -> sine amplitude
+        freqs = np.fft.rfftfreq(self.n, 1.0 / sample_rate)
+        edge = np.geomspace(SPECTRUM_LOW_HZ, min(SPECTRUM_HIGH_HZ, sample_rate / 2), SPECTRUM_BANDS + 1)
+        # One bin range per band, each at least one bin wide: the lowest bands
+        # are narrower than the ~23 Hz between bins, so they borrow the next one.
+        starts = np.searchsorted(freqs, edge[:-1]).astype(np.intp)
+        starts[0] = max(1, int(starts[0]))  # skip DC
+        for i in range(1, SPECTRUM_BANDS):
+            starts[i] = max(starts[i], starts[i - 1] + 1)
+        stops = np.empty_like(starts)
+        stops[:-1] = starts[1:]
+        stops[-1] = max(int(starts[-1]) + 1, int(np.searchsorted(freqs, edge[-1])))
+        self._starts, self._stops = starts, np.minimum(stops, freqs.size)
+        self._counts = (self._stops - self._starts).astype(np.float64)
+        centres = np.maximum(freqs[self._starts], 1.0)
+        self._tilt = np.clip(SPECTRUM_TILT_DB_PER_OCT * np.log2(centres / 1000.0),
+                             -SPECTRUM_TILT_LIMIT_DB, SPECTRUM_TILT_LIMIT_DB)
+        self._mag = np.zeros(freqs.size, dtype=np.float64)
+        self._sums = np.zeros(SPECTRUM_BANDS, dtype=np.float64)
+        self._db = np.zeros(SPECTRUM_BANDS, dtype=np.float64)
+        self._ref = np.full(SPECTRUM_BANDS, SPECTRUM_FLOOR_DB, dtype=np.float64)
+        self._vals: list[float] = [0.0] * SPECTRUM_BANDS
+
+    def reset(self) -> None:
+        self.__init__(self.sample_rate)
+
+    def _push(self, mono: np.ndarray) -> None:
+        k = mono.size
+        if k >= self.n:
+            self._ring[:] = mono[-self.n :]
+        else:
+            self._ring[:-k] = self._ring[k:]
+            self._ring[-k:] = mono
+
+    def process(self, mono: np.ndarray, dt: float) -> list[float]:
+        if mono.size == 0 or dt <= 0:
+            return self._vals
+        self._push(mono)
+        np.multiply(self._ring, self._window, out=self._frame)
+        np.abs(np.fft.rfft(self._frame), out=self._mag)
+        self._mag *= self._scale
+        np.add.reduceat(self._mag, self._starts, out=self._sums)
+        np.divide(self._sums, self._counts, out=self._db)
+        np.maximum(self._db, 1e-12, out=self._db)
+        np.log10(self._db, out=self._db)
+        self._db *= 20.0
+        self._db += self._tilt
+        ref, vals = self._ref, self._vals
+        fall = SPECTRUM_REF_DECAY_DB_S * dt
+        rise_coef, fall_coef = _coef(dt, SPECTRUM_RISE_S), _coef(dt, SPECTRUM_FALL_S)
+        for i in range(SPECTRUM_BANDS):
+            db = float(self._db[i])
+            peak = db if db > ref[i] else max(SPECTRUM_FLOOR_DB, ref[i] - fall)
+            ref[i] = peak
+            target = 0.0 if db < SPECTRUM_FLOOR_DB else 1.0 + (db - peak) / SPECTRUM_RANGE_DB
+            target = min(1.0, max(0.0, target))
+            v = vals[i] + (target - vals[i]) * (rise_coef if target > vals[i] else fall_coef)
+            vals[i] = 0.0 if v < SPECTRUM_SILENCE else v
+        return vals
+
+
 class Analyzer:
-    """Level + beat for one tick's worth of new samples."""
+    """Level + beat + spectrum for one tick's worth of new samples."""
 
     def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
         self.sample_rate = sample_rate
         self.level = LevelMeter()
         self.beat = BeatDetector(sample_rate)
+        self.spectrum = SpectrumBands(sample_rate)
 
     def reset(self) -> None:
         self.level.reset()
         self.beat.reset()
+        self.spectrum.reset()
 
-    def process(self, samples: np.ndarray) -> tuple[float, bool]:
+    def process(self, samples: np.ndarray) -> tuple[float, bool, list[float]]:
         mono = to_mono(samples)
         dt = mono.size / self.sample_rate
-        return self.level.process(mono, dt), self.beat.process(mono)
+        return (self.level.process(mono, dt), self.beat.process(mono),
+                self.spectrum.process(mono, dt))
 
 
 # -- capture -----------------------------------------------------------------
@@ -259,7 +367,7 @@ async def audio_stream(fps: float = FPS, source: Source | None = None,
                     src.stop()
                     running = False
                     analyzer.reset()
-                    yield audio_msg(0.0, False)
+                    yield audio_msg(0.0, False, SILENT_SPECTRUM)
                 await asyncio.sleep(IDLE_POLL_S)
                 next_t = loop.time()
                 continue
@@ -276,14 +384,14 @@ async def audio_stream(fps: float = FPS, source: Source | None = None,
             block = src.read()
             if block is None:  # no device: level 0, start fresh when it returns
                 analyzer.reset()
-                yield audio_msg(0.0, False)
+                yield audio_msg(0.0, False, SILENT_SPECTRUM)
                 continue
             if block.size == 0:  # device present but sending nothing: silence
                 block = silence
             elif block.size > max_block:
                 block = block[-max_block:]
-            level, beat = analyzer.process(block)
-            yield audio_msg(level, beat)
+            level, beat, spectrum = analyzer.process(block)
+            yield audio_msg(level, beat, spectrum)
     finally:
         src.stop()
 

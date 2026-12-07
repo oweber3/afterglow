@@ -54,6 +54,7 @@ WEB_DIR = ROOT / "web"
 ART_NAME = re.compile(r"^[0-9a-f]{12}\.jpg$")
 STATUSES = ("loading", "synced", "plain", "instrumental", "not_found")
 AUDIO_HZ = 30
+AUDIO_BANDS = 24  # `spectrum` in the audio message: as many bands as the backend sends
 BEAT_EVERY_MS = 500
 HEARTBEAT_MS = 2000
 MAX_OFFSET_MS = 10000
@@ -500,6 +501,21 @@ def art_jpeg(track_id: str) -> bytes | None:
         Image.new("RGB", (600, 600), spec["color"]).save(buf, "JPEG", quality=90)
         _art_cache[track_id] = buf.getvalue()
     return _art_cache[track_id]
+
+
+def fake_spectrum(elapsed_ms: float, since_beat_ms: float) -> list[float]:
+    """A made-up 24-band spectrum (bass first) that moves like a song: a kick
+    on the low bands at every beat, a slow swell that rolls across the middle
+    and shimmer on top, each band out of phase with its neighbours."""
+    spectrum = []
+    kick = math.exp(-since_beat_ms / 160.0)
+    for i in range(AUDIO_BANDS):
+        swell = .5 + .5 * math.sin(elapsed_ms / 520.0 - i * .42)
+        shimmer = .5 + .5 * math.sin(elapsed_ms / 210.0 + i * 1.1)
+        value = .08 + .52 * swell * math.exp(-i / 14.0) + .70 * kick * math.exp(-i / 4.0)
+        value += .30 * shimmer * (i / AUDIO_BANDS) ** 1.5
+        spectrum.append(round(max(0.0, min(1.0, value)), 2))
+    return spectrum
 
 
 def now_ms() -> int:
@@ -952,9 +968,11 @@ class Hub:
         await self.send_all([msg])
 
     def audio_msg(self, elapsed_ms: float) -> dict[str, Any]:
-        """Fake loopback: silent when paused; otherwise a pulse on every beat."""
+        """Fake loopback: silent when paused; otherwise a pulse on every beat
+        and a `spectrum` that moves."""
         if not self.state.is_playing:
-            return {"v": 1, "type": "audio", "level": 0.0, "beat": False}
+            return {"v": 1, "type": "audio", "level": 0.0, "beat": False,
+                    "spectrum": [0.0] * AUDIO_BANDS}
         n = int(elapsed_ms // BEAT_EVERY_MS)
         beat = n != self._beat_n
         if beat:
@@ -962,7 +980,8 @@ class Hub:
             self._last_beat_at = elapsed_ms
         since = elapsed_ms - self._last_beat_at
         level = 0.25 + 0.12 * math.sin(elapsed_ms / 700.0) + 0.55 * math.exp(-since / 140.0)
-        return {"v": 1, "type": "audio", "level": round(max(0.0, min(1.0, level)), 3), "beat": beat}
+        return {"v": 1, "type": "audio", "level": round(max(0.0, min(1.0, level)), 3),
+                "beat": beat, "spectrum": fake_spectrum(elapsed_ms, since)}
 
     async def run(self) -> None:
         t0 = time.monotonic()
