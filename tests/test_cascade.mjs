@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { wordTimings } from "../web/shared/timing.js";
 import {
+  driftDue,
+  DRIFT_STEP_MS,
   DROP_MS,
   FADE_MS,
   ROW_EXIT_STAGGER_MS,
@@ -290,4 +292,47 @@ test("cascade: the glow, ripples, head and shimmer leave the page while invisibl
   for (const cls of ["tok-glow off", "u-shimmer off", "u-head off", "u-ripple off", "u-ripple last off"]) {
     assert.ok(js.includes(`"${cls}"`), cls);
   }
+});
+
+// --- one clock: the backdrop's drift steps in the view's own frames --------------------------
+
+test("driftDue: every other 60 Hz frame, every frame at 30 fps", () => {
+  assert.equal(DRIFT_STEP_MS, 1000 / 30);
+  const hits = (frames, step) => {
+    const out = [];
+    let last = -1e9;
+    for (let i = 0; i < frames; i++) {
+      const now = i * step;
+      if (driftDue(now, last)) { out.push(now); last = now; }
+    }
+    return out;
+  };
+  // 60 Hz: half the frames, evenly — the drift moves at 30 Hz where the view draws at 60
+  const at60 = hits(24, 1000 / 60);
+  assert.equal(at60.length, 12);
+  for (let i = 1; i < at60.length; i++) assert.ok(Math.abs(at60[i] - at60[i - 1] - 1000 / 30) < 0.01);
+  // 30 fps (Balanced, and any loop the cap slows down): every frame, so no frame is drawn for nothing
+  assert.equal(hits(12, 1000 / 30).length, 12);
+  // a dropped frame steps once, later, never twice in a row; time never runs backwards
+  assert.equal(driftDue(50, 0), true);
+  assert.equal(driftDue(16, 0), false);
+  assert.equal(driftDue(0, 50), false);
+});
+
+test("cascade: the backdrop drifts in the view's frame loop, not in a loop of its own", async () => {
+  const { readFileSync } = await import("node:fs");
+  const js = readFileSync(new URL("../web/views/cascade/cascade.js", import.meta.url), "utf8");
+  assert.match(js, /createBackdrop\(\{ still: STILL, stepped: true \}\)/);
+  assert.match(js, /if \(driftDue\(now, driftAt\)\) \{/);
+  assert.match(js, /backLayer\.step\(now\)/);
+  assert.doesNotMatch(js, /mountBackdrop[,(]/, "a second requestAnimationFrame loop draws other frames too");
+  // ...and it keeps the wiring mountBackdrop gives every view: the setting or ?bg=, the track, playback
+  assert.match(js, /mode: bdUrlMode \|\| backgroundMode\(ag\.settings, "cascade"\)/);
+  assert.match(js, /ag\.on\("playback", syncBackLayer\)/);
+});
+
+test("cascade: paused, the view draws at the quiet cap like its siblings", async () => {
+  const { readFileSync } = await import("node:fs");
+  const js = readFileSync(new URL("../web/views/cascade/cascade.js", import.meta.url), "utf8");
+  assert.match(js, /gate\.setFps\(quietCap\(!!\(ag\.playback && ag\.playback\.playing\)\)\)/);
 });

@@ -22,6 +22,17 @@ export const GAP_FADE_MS = 240;         // line fade-out when entering a gap
 export const SHIMMER_MS = 340;          // row-completion underline shimmer
 export const RIPPLE_MS = 280;           // landing ripple light pulse duration
 
+// The backdrop's colour fields fill the screen, so every change to them costs a full-screen
+// composite, and they drift slowly: the view steps them at 30 Hz, every other frame at 60. Their
+// own loop used to do the same 30 times a second on a grid of its own, which put the writes on
+// other frames than the view's and made the screen draw about twice as often for the same picture.
+export const DRIFT_STEP_MS = 1000 / 30;
+// true when the drift should take its new pose at `now` (ms) after last doing so at `lastAt`. The
+// 4 ms slack keeps a 60 Hz loop with a little jitter at exactly every other frame.
+export function driftDue(now, lastAt) {
+  return now - lastAt >= DRIFT_STEP_MS - 4;
+}
+
 // Closed-form underdamped spring: 0 -> 1 with slight overshoot.
 // Defaults: stiffness 300, damping 20, mass 1.
 export function spring(tMs, stiffness = 300, damping = 20, mass = 1) {

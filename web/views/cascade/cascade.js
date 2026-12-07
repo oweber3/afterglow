@@ -2,13 +2,15 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { wordTimings, hasLyricText } from "../../shared/timing.js";
-import { frameGate, followQuality } from "../../shared/framecap.js";
-import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
+import { frameGate, followQuality, quietCap } from "../../shared/framecap.js";
+import { textScale, accentFor, lyricsFont, lyricsAlign, backgroundMode, backgroundsFor } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
+import { createBackdrop } from "../../shared/backdrop.js";
 import {
   clamp01,
+  driftDue,
   DROP_MS,
   lerp,
   SHIMMER_MS,
@@ -776,8 +778,11 @@ let lastTrackKey = "";
 let lastFrameNow = performance.now();
 
 const gate = frameGate();
+let driftAt = -1e9;   // performance.now() of the last step of the backdrop's drifting fields
 function frame(now) {
   now = now || performance.now();
+  // Paused, only slow ambient motion is left (the lyric position stands still): 30 fps is enough.
+  gate.setFps(quietCap(!!(ag.playback && ag.playback.playing)));
   if (!gate(now)) return;
   const dt = Math.min(100, Math.max(0, now - lastFrameNow));
   lastFrameNow = now;
@@ -868,6 +873,15 @@ function frame(now) {
   }
   song.setSuppressed(!!track && !synced);
   if (track) song.setProgress(songProgress(ag.positionMs(), track.duration_ms));
+
+  // The backdrop's drifting colour fields (backdrop.js, below), stepped here on a 30 Hz clock of
+  // this view's own: their writes then land in frames the view draws anyway. Driven by a loop of
+  // their own they land in other frames, and the screen is drawn twice as often for the same
+  // picture (see the top of shared/backdrop.js, and the Album view).
+  if (driftDue(now, driftAt)) {
+    driftAt = now;
+    backLayer.step(now);
+  }
 }
 let cardTrack;
 
@@ -890,5 +904,23 @@ window.addEventListener("keydown", (e) => {
 });
 
 // ---- background behind the view (settings.cascade_background: black, art or color) ----
-import { mountBackdrop } from "../../shared/backdrop.js";
-mountBackdrop(ag, "cascade", { reduced: reduced });
+// Not mountBackdrop (shared/backdrop.js): the colour fields' drift is stepped from this view's own
+// frame loop (frame(), above) instead of a second rAF loop, so the page draws one frame per update
+// rather than one for the view and one for the backdrop. Same wiring: the setting (or ?bg=), the
+// track, playback and reduced motion.
+const bdUrlMode = backgroundsFor("cascade").includes(params.get("bg")) ? params.get("bg") : null;
+const backLayer = createBackdrop({ still: STILL, stepped: true });
+function syncBackLayer() {
+  backLayer.update({
+    mode: bdUrlMode || backgroundMode(ag.settings, "cascade"),
+    track: ag.track,
+    reduced: reduced(),
+    settings: ag.settings,
+    playing: !(ag.playback && ag.playback.playing === false),
+  });
+}
+ag.on("settings", syncBackLayer);
+ag.on("track", syncBackLayer);
+ag.on("playback", syncBackLayer);
+if (mq && mq.addEventListener) mq.addEventListener("change", syncBackLayer);
+syncBackLayer();
