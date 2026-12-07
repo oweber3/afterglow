@@ -543,6 +543,78 @@ body:has(#customise-popover:popover-open) #look-customise { outline: none; }
   font-size: var(--ag-text-12);
   color-scheme: dark;
 }
+/* The dropdown list is liquid glass too: a styleable select (Chromium's base-select) whose list
+   starts as the box itself and springs down out of it, its choices arriving one by one. */
+.customise-select, .customise-select::picker(select) { appearance: base-select; }
+.customise-select { display: flex; align-items: center; cursor: pointer; }
+.customise-select:hover { background: var(--ag-white-08); }
+.customise-select:focus-visible { outline: none; box-shadow: var(--ag-card-hover-ring); }
+.customise-select::picker-icon { color: var(--room-muted); transition: rotate 300ms var(--room-ease); }
+.customise-select:open::picker-icon { rotate: 180deg; }
+.customise-select::picker(select) {
+  interpolate-size: allow-keywords;
+  /* always drops down: from the box's top to just above the window's bottom edge, at most;
+     a list longer than that scrolls */
+  inset: anchor(top) auto var(--ag-space-8) anchor(left);
+  align-self: start;
+  position-try-fallbacks: none;
+  width: anchor-size(width);
+  height: anchor-size(height);
+  max-height: min(100%, 240px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  overflow-y: auto;
+  scrollbar-width: none; /* no bar flashing while it grows; a long list still scrolls by wheel and keys */
+  background: var(--ag-liquid-glass-fill);
+  backdrop-filter: var(--ag-liquid-glass-backdrop);
+  box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), 0 0 0 transparent;
+  color: var(--room-paper);
+  opacity: 0;
+  transition:
+    height 420ms var(--lg-close), border-radius 420ms var(--lg-close), box-shadow 300ms ease,
+    opacity 200ms ease-in 160ms, display 420ms allow-discrete, overlay 420ms allow-discrete;
+}
+.customise-select:open::picker(select) {
+  height: auto;
+  border-radius: var(--ag-radius-14);
+  box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-popover-shadow);
+  opacity: 1;
+  transition: height 680ms var(--lg-open), border-radius 680ms var(--lg-open), box-shadow 500ms ease, opacity 120ms ease;
+}
+@starting-style {
+  .customise-select:open::picker(select) {
+    height: anchor-size(height);
+    border-radius: 13px;
+    box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), 0 0 0 transparent;
+    opacity: 0;
+  }
+}
+.customise-select option {
+  display: flex; align-items: center; gap: var(--ag-space-6);
+  min-height: 28px; padding: 0 var(--ag-space-10);
+  font-size: var(--ag-text-12); color: var(--room-paper); background: transparent;
+  cursor: pointer;
+}
+.customise-select option:first-child { margin-top: var(--ag-space-4); }
+.customise-select option:last-child { margin-bottom: var(--ag-space-4); }
+.customise-select option:is(:hover, :focus-visible) { background: var(--ag-white-08); outline: none; }
+.customise-select option:checked { font-weight: 600; }
+.customise-select option::checkmark { color: var(--room-paper); }
+.customise-select option { transition: opacity 100ms ease, translate 100ms ease; }
+.customise-select:not(:open) option { opacity: 0; }
+.customise-select:open option {
+  transition: opacity 300ms ease calc(120ms + var(--opt-i, 0) * 35ms), translate 500ms cubic-bezier(.16, 1, .3, 1) calc(100ms + var(--opt-i, 0) * 35ms);
+}
+@starting-style { .customise-select:open option { opacity: 0; translate: 0 -4px; } }
+.customise-select option:nth-child(2) { --opt-i: 1; }
+.customise-select option:nth-child(3) { --opt-i: 2; }
+.customise-select option:nth-child(4) { --opt-i: 3; }
+.customise-select option:nth-child(5) { --opt-i: 4; }
+.customise-select option:nth-child(6) { --opt-i: 5; }
+.customise-select option:nth-child(n + 7) { --opt-i: 6; }
+.is-reduced .customise-select :is(option), .is-reduced .customise-select::picker(select) { transition: none; }
 .customise-row :is(.customise-range, .customise-select, .switch):disabled { opacity: .5; }
 .timing-nudge { display: flex; gap: var(--ag-space-8); align-items: center; }
 .timing-popover .ctrl-btn { width: auto; }
