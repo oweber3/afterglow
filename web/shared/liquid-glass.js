@@ -124,13 +124,25 @@ export function liquidGlass(popover, trigger) {
 
   new ResizeObserver(drawMap).observe(content);
 
+  // While the panel grows or shrinks it frosts with the plain (compositor) blur; the edge bending
+  // re-renders the backdrop through an SVG filter every frame, so it only joins once still.
+  let settle = null;
+  function moving() {
+    popover.classList.add("lg-moving");
+    clearTimeout(settle);
+    settle = setTimeout(() => popover.classList.remove("lg-moving"), 900);
+  }
+
   // Before it shows: start as the button.
   popover.addEventListener("beforetoggle", (e) => {
+    moving();
     if (e.newState !== "open") return;
     const t = trigger.getBoundingClientRect();
     popover.style.setProperty("--lg-from-w", `${Math.round(t.width)}px`);
     popover.style.setProperty("--lg-from-h", `${Math.round(t.height)}px`);
-    popover.style.setProperty("--lg-from-r", `${Math.round(radius(trigger))}px`);
+    // A pill's radius is "999px"; start from the radius it actually shows (half its height), or
+    // the corners stay fully round while the panel grows.
+    popover.style.setProperty("--lg-from-r", `${Math.round(Math.min(radius(trigger), t.height / 2))}px`);
   });
 
   // Once shown (still the button's size, so a change of direction can't jump): measure the full
@@ -143,6 +155,21 @@ export function liquidGlass(popover, trigger) {
     popover.dataset.lgH = where.h;
     if (where.maxHeight !== null) content.style.maxHeight = `${where.maxHeight}px`;
     drawMap();
+  });
+
+  // Close like a menu: a click on the title area (data-lg-close) or where the button sits, as
+  // well as outside (the popover's own light dismiss). A click into an iframe (a live preview)
+  // never reaches this document, so the window losing focus to one closes it too.
+  popover.addEventListener("click", (e) => {
+    if (e.target.closest("button, input, select, textarea, a, label")) return;
+    const t = trigger.getBoundingClientRect();
+    const onButton = e.clientX >= t.left && e.clientX <= t.right && e.clientY >= t.top && e.clientY <= t.bottom;
+    if (onButton || e.target.closest("[data-lg-close]")) popover.hidePopover();
+  });
+  addEventListener("blur", () => {
+    setTimeout(() => {
+      if (document.activeElement?.tagName === "IFRAME" && popover.matches(":popover-open")) popover.hidePopover();
+    }, 0);
   });
 
   applyRefraction();

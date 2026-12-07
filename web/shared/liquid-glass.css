@@ -23,9 +23,11 @@
   border-radius: var(--lg-from-r, var(--lg-radius));
   background: var(--ag-liquid-glass-fill);
   backdrop-filter: var(--lg-refract, var(--ag-liquid-glass-backdrop));
-  box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-popover-shadow);
+  /* as small as the button, it casts no more shadow than the button; the drop shadow grows with it */
+  box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), 0 0 0 transparent;
   transition:
-    width 460ms var(--lg-close), height 480ms var(--lg-close), border-radius 360ms ease,
+    width 460ms var(--lg-close), height 480ms var(--lg-close), border-radius 460ms var(--lg-close),
+    box-shadow 300ms ease,
     display 480ms allow-discrete, overlay 480ms allow-discrete;
 }
 .lg-popover[data-lg-h="left"] { left: auto; right: anchor(right); }
@@ -33,16 +35,19 @@
   width: auto;
   height: auto;
   border-radius: var(--lg-radius);
-  transition: width 780ms var(--lg-open), height 820ms var(--lg-open) 30ms, border-radius 420ms ease;
+  box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-popover-shadow);
+  transition: width 780ms var(--lg-open), height 820ms var(--lg-open) 30ms, border-radius 780ms var(--lg-open),
+    box-shadow 600ms ease;
 }
 @starting-style {
   .lg-popover:popover-open {
     width: var(--lg-from-w, auto);
     height: var(--lg-from-h, auto);
     border-radius: var(--lg-from-r, var(--lg-radius));
+    box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), 0 0 0 transparent;
   }
 }
-.lg-popover.lg-plain { backdrop-filter: var(--ag-liquid-glass-backdrop); }
+.lg-popover:is(.lg-plain, .lg-moving) { backdrop-filter: var(--ag-liquid-glass-backdrop); }
 
 /* The bright rim, strongest top-left and bottom-right */
 .lg-popover::before {
