@@ -8,9 +8,10 @@ import test from "node:test";
 
 import {
   BAND_HEIGHT, BAND_TOP, FOOTPRINT, LINGER_MS, METRICS, SALT,
-  balancedRows, buildScene, crispAt, dripsOf, easeOut, flowAt, flowingAt, meltAt, rgbOf,
-  rowRanges, seededUnit, smooth, unit,
+  balancedRows, baseDirection, buildScene, crispAt, dripsOf, easeOut, flowAt, flowingAt, meltAt,
+  rgbOf, rowRanges, seededUnit, smooth, unit,
 } from "../web/views/liquid/stanza.js";
+import { PLAIN_LINE_MS, plainLineAt, plainLineWords, plainLines } from "../web/views/liquid/lines.js";
 import { WIDTH_CACHE_LIMIT, createWidthCache } from "../web/views/liquid/cache.js";
 import {
   DEFAULTS, HIGHLIGHTS, MIN_CONTRAST, SETTING_KEYS, contrastOnBlack, highlightFor, readOptions,
@@ -195,6 +196,90 @@ test("a long line on a small screen steps the type down until it fits", () => {
   assert.ok(big.fontSize <= 900 * METRICS.fontSize * 1.1 + 1e-9);
 });
 
+// --- direction ---------------------------------------------------------------------------------
+
+test("a line is laid out in its own direction: its first strong character decides", () => {
+  assert.equal(baseDirection("Paint the quiet harbour"), "ltr");
+  assert.equal(baseDirection("שלום לכולם"), "rtl");
+  assert.equal(baseDirection("مرحبا بكم"), "rtl");
+  assert.equal(baseDirection("123 שלום"), "rtl", "digits are weak: they are skipped");
+  assert.equal(baseDirection("hello שלום"), "ltr", "the first strong character wins");
+  assert.equal(baseDirection("… — 42"), "ltr", "nothing strong at all");
+  assert.equal(baseDirection(""), "ltr");
+  assert.equal(baseDirection(undefined), "ltr");
+});
+
+test("a right-to-left line runs from its right edge, and its words flow out of their right", () => {
+  const words = [
+    { text: "שלום", start: 1, end: 1.4 },
+    { text: "לכולם", start: 1.4, end: 1.8 },
+  ];
+  const scene = sceneOf(words);
+  assert.equal(scene.direction, "rtl");
+  const [first, second] = scene.words;
+  assert.ok(first.rect.x > second.rect.x, "the first word is the rightmost");
+  assert.ok(close(first.rect.x, second.rect.x + second.rect.width + scene.space), "one space between them");
+  const block = blockOf(scene.words.map((drop) => drop.rect));
+  assert.ok(close((block.left + block.right) / 2, 720), "still centred across the screen");
+  // The thread comes out of the first word's left edge: the end a right-to-left line is read to.
+  assert.ok(close(second.source.x, first.rect.x + scene.fontSize * METRICS.sourceInset));
+
+  const across = sceneOf(line(["hello", "world"], 1, 0.4));
+  assert.equal(across.direction, "ltr");
+  assert.ok(across.words[1].rect.x > across.words[0].rect.x, "left to right, as before");
+  assert.ok(close(across.words[1].source.x,
+    across.words[0].rect.x + across.words[0].rect.width - across.fontSize * METRICS.sourceInset));
+});
+
+test("the words are measured in the line's direction", () => {
+  const seen = [];
+  const recording = {
+    width: (text, size, direction) => {
+      seen.push(direction);
+      return String(text).length * size * 0.55;
+    },
+    space: (size) => size * 0.3,
+  };
+  sceneOf(line(["Paint", "the"]), { measure: recording });
+  assert.ok(seen.length > 0);
+  assert.ok(seen.every((direction) => direction === "ltr"), "a left-to-right line measures left to right");
+  seen.length = 0;
+  sceneOf(line(["שלום", "לכולם"]), { measure: recording });
+  assert.ok(seen.length > 0);
+  assert.ok(seen.every((direction) => direction === "rtl"), "and a right-to-left one measures right to left");
+});
+
+test("a word too long for any row is broken into its characters, so a line always fits", () => {
+  // A line of CJK has no spaces: the whole line is one word, and it used to run off the screen once
+  // the shrink steps ran out.
+  const text = "夜の海に灯りがともる静かな港で君を待つ";
+  const canvas = { width: 620, height: 300 };
+  const band = 300 * BAND_HEIGHT;
+  const limit = Math.min(canvas.width * METRICS.rowWidth * 1.1, canvas.width * METRICS.widestRow);
+  const fits = (scene) => {
+    assert.ok(scene.fontSize > 0);
+    assert.ok(scene.rows.length <= METRICS.maxRows);
+    assert.ok(scene.rows.length * scene.fontSize * METRICS.lineHeight <= band * METRICS.maxBlock);
+    for (const [first, last] of scene.rows) {
+      let width = scene.space * Math.max(0, last - first - 1);
+      for (let index = first; index < last; index += 1) width += scene.words[index].rect.width;
+      assert.ok(width <= limit + 1e-9, `${width} > ${limit}`);
+    }
+    const block = blockOf(scene.words.map((drop) => drop.rect));
+    assert.ok(block.left >= -1e-9 && block.right <= canvas.width + 1e-9,
+      `inside the screen: ${block.left}..${block.right}`);
+  };
+
+  const short = sceneOf([{ text, start: 1, end: 6 }], { canvas, band });
+  assert.equal(short.words.length, 1, "one word: the type simply shrinks to fit");
+  fits(short);
+
+  const long = sceneOf([{ text: text.repeat(5), start: 1, end: 6 }], { canvas, band });
+  assert.ok(long.words.length > 1, "broken into characters the rows can wrap");
+  assert.equal(long.words.map((drop) => drop.text).join(""), text.repeat(5), "the same line, in order");
+  fits(long);
+});
+
 test("a word flows out of the one before it, and one that begins a row swells in place", () => {
   const words = line(VERSE);
   const scene = sceneOf(words);
@@ -343,6 +428,80 @@ test("a drip's fall is its own: nothing has moved at the very start of the melt"
   const early = dripsOf(drop, 0, 0.01, scene.fontSize);
   for (const drip of early) assert.ok(drip.y - drip.top < scene.fontSize * METRICS.dripFall * 0.01);
 });
+
+// --- lyrics without timing (plain) ---------------------------------------------------------------
+
+const PLAIN = Array.from({ length: 28 }, (_, index) => `a made up line, number ${index}`);
+
+test("plain lyrics: a line at a time, no gaps between them, the last one held to the end", () => {
+  assert.equal(PLAIN_LINE_MS, 6000);
+  const duration = 210_000;   // 3:30, where the per-line cap leaves the timeline short
+  const lines = plainLines(PLAIN, duration);
+  assert.equal(lines.length, PLAIN.length);
+  lines.forEach((entry, index) => {
+    assert.equal(entry.text, PLAIN[index]);
+    assert.equal(entry.start_ms, index * PLAIN_LINE_MS);
+    if (index < lines.length - 1) assert.equal(entry.end_ms, lines[index + 1].start_ms, "no gap between lines");
+  });
+  assert.equal(lines[lines.length - 1].end_ms, duration, "the last line is held to the end of the song");
+
+  // A song short enough to give every line an even share: the same, ending with the track.
+  const short = plainLines(["one", "two", "three"], 9_000);
+  assert.deepEqual(short.map((entry) => [entry.start_ms, entry.end_ms]), [[0, 3000], [3000, 6000], [6000, 9000]]);
+  assert.deepEqual(plainLines([], 9_000), [], "nothing to show");
+});
+
+test("plain lyrics: the screen never goes blank, from the first line to the last", () => {
+  const duration = 210_000;
+  const lines = plainLines(PLAIN, duration);
+  assert.equal(plainLineAt(lines, -1), null, "nothing before the song starts");
+  for (let position = 0; position <= duration; position += 250) {
+    const shown = plainLineAt(lines, position);
+    assert.ok(shown, `no line at ${position}`);
+    assert.equal(shown.index, Math.min(lines.length - 1, Math.floor(position / PLAIN_LINE_MS)), String(position));
+  }
+  // Where the old timeline ran out (28 x 6 s = 168 s) the last line is still there, to the end.
+  assert.equal(plainLineAt(lines, 168_000).index, lines.length - 1);
+  assert.equal(plainLineAt(lines, duration).index, lines.length - 1);
+  assert.equal(plainLineAt(lines, duration + 5_000).index, lines.length - 1, "held past the end too");
+  assert.equal(plainLineAt([], 0), null);
+  assert.equal(plainLineAt(undefined, 0), null);
+});
+
+test("a plain line is shown whole: every word arrives with the line, and nothing melts", () => {
+  const [line] = plainLines(["Paint the quiet harbour"], 20_000);
+  const words = plainLineWords(line);
+  assert.deepEqual(words.map((word) => word.text), ["Paint", "the", "quiet", "harbour"]);
+  assert.ok(words.every((word) => word.start === 0 && word.end === 20), "the line's own window, no word timing");
+
+  const scene = sceneOf(words, { plain: true, nextStart: line.end_ms / 1000 });
+  assert.equal(scene.plain, true);
+  assert.equal(scene.meltStart, Infinity, "nothing is known about when the line ends: it never melts");
+  assert.equal(scene.meltEnd, Infinity);
+  assert.equal(meltAt(scene, 19), 0);
+
+  for (const drop of scene.words) {
+    assert.equal(drop.source, null, "no word is pulled out of the one before it");
+    assert.equal(drop.flowStart, words[0].start, "no word flows in on its own");
+    assert.ok(close(drop.firmStart, words[0].start + METRICS.firstFirm));
+  }
+  assert.equal(flowingAt(scene, words[0].start).length, scene.words.length, "they all arrive at once");
+  assert.deepEqual(flowingAt(scene, words[0].start + 1), [], "and none is still flowing a second later");
+
+  // The same words with word timing melt at the end of their line, as every synced line does.
+  const timed = sceneOf(wordTimedLine(words), { nextStart: line.end_ms / 1000 });
+  assert.equal(timed.plain, false);
+  assert.ok(Number.isFinite(timed.meltStart), "a timed line still drains away");
+});
+
+// The words of a plain line spread over the line, as the counted-word estimate does.
+function wordTimedLine(words) {
+  return words.map((word, index) => ({
+    text: word.text,
+    start: 1 + index * 0.4,
+    end: 1 + index * 0.4 + 0.35,
+  }));
+}
 
 // --- the width cache ---------------------------------------------------------------------------
 

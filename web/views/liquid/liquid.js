@@ -29,11 +29,12 @@ import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont, lyricsFamily, ly
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountBackdrop } from "../../shared/backdrop.js";
-import { lineIndexAt, plainTimeline, wordTimings } from "../../shared/timing.js";
+import { lineIndexAt, wordTimings } from "../../shared/timing.js";
 import {
   BAND_HEIGHT, BAND_TOP, FOOTPRINT, LINGER_MS, METRICS,
   buildScene, crispAt, dripsOf, flowAt, flowingAt, meltAt, rgbOf, smooth,
 } from "./stanza.js";
+import { plainLineAt, plainLineWords, plainLines } from "./lines.js";
 import { createWidthCache } from "./cache.js";
 import { highlightFor, readOptions } from "./options.js";
 
@@ -78,10 +79,11 @@ let reduced = false;
 let source = { status: "idle" };
 let sourceDirty = true;
 let measureDirty = true;
-let scene = null;      // the line on screen: stanza.js buildScene()
-let sceneKey = "";     // which line, which words, how big, in which font
-let frameKey = "";     // sceneKey plus the position: the frame to draw
-let painted = false;   // whether the canvas still holds a frame
+let scene = null;        // the line on screen: stanza.js buildScene()
+let sceneIndex = -1;     // which line it was built for
+let sceneDirty = true;   // the source, the look, the font or the size changed: build it again
+let drawnIndex = -1;     // the line the canvas holds (-1 for none)
+let drawnMs = NaN;       // and the position it was drawn for, in ms
 let statusKey = "";
 let view = { width: 0, height: 0 };
 let pixelRatio = 1;
@@ -165,14 +167,16 @@ function updateLook() {
   reduced = motionOverride || motionPreference.matches || !!ag.settings?.reduced_motion;
   root.classList.toggle("reduced", reduced);
   measureDirty = true;
-  sceneKey = "";
-  frameKey = "";
+  sceneDirty = true;
 }
 
 // ---- the goo layer ----------------------------------------------------------------------------
 // GraphicsContext.addFilter(.blur) then .alphaThreshold(min: 0.5, color:): shapes are drawn once
 // into a layer, blurred as a whole, and every pixel left at half opacity or more becomes solid in
-// the goo's colour. Canvas 2D has no alpha threshold, so the cut is done on the blurred pixels.
+// the goo's colour. Canvas 2D has no alpha threshold of its own, so the layer is cut with a small
+// SVG filter (`filter: url(#goo-cut)`, index.html): the blur and a hard cut on the alpha channel
+// are one draw on the GPU, with no pixels read back on the CPU. A canvas that will not take an
+// SVG filter draws the blurred layer in the goo's colour instead: soft goo, without the cut.
 
 const layers = (() => {
   const shapes = document.createElement("canvas");
@@ -255,6 +259,9 @@ function shadowed(layer, on) {
 
 // The canvas font string for one size, kept until the size or the lyric font changes.
 const fontFor = { size: 0, spec: "" };
+// The line's base direction, set for every scene it draws: an Arabic or Hebrew line shapes from
+// the right, and the measurement that laid it out must agree (stanza.js baseDirection).
+let textDirection = "ltr";
 
 function setText(layer, size) {
   if (size !== fontFor.size) {
@@ -264,6 +271,7 @@ function setText(layer, size) {
   layer.font = fontFor.spec;
   layer.textAlign = "left";
   layer.textBaseline = "alphabetic";
+  if (layer.direction !== textDirection) layer.direction = textDirection;
 }
 
 // The word's text, thickened by drawing it a few times around its place (`swell` of the full
@@ -418,8 +426,8 @@ function drawLiquid(position) {
 
   ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  painted = false;
   if (!scene) return;
+  textDirection = scene.direction;
 
   ctx.save();
   ctx.beginPath();
@@ -475,13 +483,11 @@ function drawLiquid(position) {
   }
 
   ctx.restore();
-  painted = true;
 }
 
 function clearCanvas() {
   ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   ctx.clearRect(0, 0, view.width, view.height);
-  painted = false;
 }
 
 // ---- what there is to show ---------------------------------------------------------------------
@@ -499,11 +505,9 @@ function readSource() {
     });
     if (lines.some((line) => line.words.length)) return { track, status: "synced", lines };
   } else if (lyrics.status === "plain") {
+    // Lyrics without timing: a line at a time, shown whole, never word by word (lines.js).
     const texts = (lyrics.plain || "").split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
-    if (texts.length) {
-      const { lines } = plainTimeline(texts, track.duration_ms);
-      return { track, status: "plain", lines: lines.map((line) => ({ ...line, words: wordTimings(line) })) };
-    }
+    if (texts.length) return { track, status: "plain", lines: plainLines(texts, track.duration_ms) };
   } else if (lyrics.status === "loading" || lyrics.status === "instrumental") {
     return { track, status: lyrics.status };
   }
@@ -523,21 +527,21 @@ function lineAt(positionMs) {
   return { index, line };
 }
 
-function sceneKeyFor(shown) {
-  const next = source.lines[shown.index + 1];
-  return [
-    shown.index,
-    shown.line.words.map((word) => `${word.text}@${word.start_ms}-${word.end_ms}`).join("/"),
-    next ? (next.words[0] ? next.words[0].start_ms : next.start_ms) : "end",
-    view.width, view.height, viewScale().toFixed(4), fontSpec, options.melt ? "melt" : "held",
-  ].join("|");
+// The line on screen at positionMs, or null in a gap. Unsynced lyrics are a line at a time with no
+// gaps and no word timing, so they use their own timeline (lines.js).
+function shownAt(positionMs) {
+  if (!source.lines) return null;
+  return source.status === "plain" ? plainLineAt(source.lines, positionMs) : lineAt(positionMs);
 }
 
 function buildFor(shown) {
+  const plain = source.status === "plain";
   const next = source.lines[shown.index + 1];
-  const nextStart = next ? (next.words[0] ? next.words[0].start_ms : next.start_ms) / 1000 : Infinity;
+  // A synced line's melt ends when the next line's first word starts, not when its line does.
+  const nextStart = next ? (next.words?.[0] ? next.words[0].start_ms : next.start_ms) / 1000 : Infinity;
   return buildScene({
-    words: shown.line.words.map((word) => ({ text: word.text, start: word.start_ms / 1000, end: word.end_ms / 1000 })),
+    words: plain ? plainLineWords(shown.line)
+      : shown.line.words.map((word) => ({ text: word.text, start: word.start_ms / 1000, end: word.end_ms / 1000 })),
     canvas: { width: view.width, height: view.height },
     band: view.height * BAND_HEIGHT,
     scale: viewScale(),
@@ -547,6 +551,7 @@ function buildFor(shown) {
     offsetY: view.height * BAND_TOP,
     lineIndex: shown.index,
     meltAllowed: options.melt,
+    plain,
   });
 }
 
@@ -578,47 +583,55 @@ function hideStatus() {
 
 // ---- every frame -------------------------------------------------------------------------------
 
+// Only cheap checks run unless something changed: the line on screen, or the position the frame is
+// drawn for. A paused song holds the frame it has (nothing is drawn at all), and so does a long
+// instrumental between two lines.
 startLoop(() => {
   if (sourceDirty) {
     source = readSource();
     sourceDirty = false;
     measureDirty = true;
-    sceneKey = "";
-    frameKey = "";
+    sceneDirty = true;
   }
   if (measureDirty) {
     measureFont();
     measureDirty = false;
-    frameKey = "";
+    sceneDirty = true;
   }
 
   const positionMs = ag.livePositionMs();
-  const shown = lineAt(positionMs);
+  const shown = shownAt(positionMs);
+  const index = shown ? shown.index : -1;
+  const ms = Math.round(positionMs);
+  if (!sceneDirty && index === drawnIndex && ms === drawnMs) return;
+  drawnIndex = index;
+  drawnMs = ms;
+  const rebuild = sceneDirty;
+  sceneDirty = false;
+
   if (!shown) {
     // Nothing before the first line and nothing in a gap: only a song without lyrics has a note.
-    sceneKey = "";
-    frameKey = "";
-    if (scene || painted) {
+    if (scene) {
       scene = null;
+      sceneIndex = -1;
       clearCanvas();
     }
-    if (source.lines) hideStatus();
-    else showStatus();
+    if (source.lines) {
+      hideStatus();
+      // Nothing is painted, so nothing is read out (a gap in the lyrics).
+      if (currentText.textContent !== "") currentText.textContent = "";
+    } else {
+      showStatus();
+    }
     return;
   }
 
   hideStatus();
-  const key = sceneKeyFor(shown);
-  if (key !== sceneKey) {
-    sceneKey = key;
-    frameKey = "";
+  if (rebuild || index !== sceneIndex) {
     scene = buildFor(shown);
+    sceneIndex = index;
     currentText.textContent = shown.line.text || "";
   }
-  // The whole picture is a function of the position, so an unchanged position draws nothing.
-  const next = `${key}|${Math.round(positionMs)}`;
-  if (next === frameKey) return;
-  frameKey = next;
   drawLiquid(positionMs / 1000);
 });
 
@@ -646,14 +659,14 @@ ag.on("settings", () => {
     applyLyricsFontVars(wanted, root.style);
     fontSpec = "";      // the family may have only just arrived: measure it again
     measureDirty = true;
-    frameKey = "";
+    sceneDirty = true;
   });
 });
 if (document.fonts) {
   document.fonts.addEventListener("loadingdone", () => {
     fontSpec = "";
     measureDirty = true;
-    frameKey = "";
+    sceneDirty = true;
   });
 }
 
@@ -665,8 +678,7 @@ function resize() {
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   measureDirty = true;
-  sceneKey = "";
-  frameKey = "";
+  sceneDirty = true;
 }
 window.addEventListener("resize", resize);
 new ResizeObserver(resize).observe(document.documentElement);

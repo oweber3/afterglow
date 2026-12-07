@@ -114,6 +114,25 @@ export function rgbOf(css) {
   return [channel(parts[0]), channel(parts[1]), channel(parts[2])];
 }
 
+// ---- text direction ------------------------------------------------------------------------------
+
+// The scripts written right to left (Unicode scripts, so a plain regex does not need a table).
+const RIGHT_TO_LEFT = /[\p{Script=Adlam}\p{Script=Arabic}\p{Script=Hanifi_Rohingya}\p{Script=Hebrew}\p{Script=Mandaic}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Yezidi}]/u;
+const LETTER = /\p{L}/u;
+
+/**
+ * A line's base direction, as the browser resolves it (UAX #9 rules P2 and P3): the first letter
+ * with a strong direction decides, and everything weaker — digits, punctuation, spaces — is skipped.
+ * A line with no strong character at all reads left to right, as the default does.
+ */
+export function baseDirection(text) {
+  for (const character of String(text || "")) {
+    if (!LETTER.test(character)) continue;
+    return RIGHT_TO_LEFT.test(character) ? "rtl" : "ltr";
+  }
+  return "ltr";
+}
+
 // ---- wrapping: rows(_:space:limit:) and balancedRows(_:space:limit:) -----------------------------
 
 // Breaks widths into rows no wider than `limit`, greedily: [start, end) ranges.
@@ -166,71 +185,121 @@ export function balancedRows(widths, space, limit) {
  * canvas     { width, height } of the screen, in CSS pixels
  * band       the lyric band's height (height * BAND_HEIGHT)
  * scale      Size times LyricStyle.footprint
- * measure    { width(text, px), space(px) }, the font's advance widths
+ * measure    { width(text, px, direction), space(px) }, the font's advance widths
  * nextStart  when the next line starts, in seconds (Infinity for the last line)
  * offsetX/Y  where the band's top-left sits on the screen (BAND_TOP * height for y)
  * meltAllowed  Afterglow's Melt option: false draws no melt at all
+ * plain      lyrics without word timing: the whole line arrives together and is never melted
  */
 export function buildScene({
   words, canvas, band, scale = 1, measure, nextStart = Infinity, offsetX = 0, offsetY = 0,
-  lineIndex = 0, meltAllowed = true,
+  lineIndex = 0, meltAllowed = true, plain = false,
 }) {
   const M = METRICS;
   if (!words.length) return null;
 
-  // The size: start at the screen's own figure and step down 10% until the line fits.
-  const reference = words.map((word) => measure.width(word.text, M.measuringSize));
-  const referenceSpace = measure.space(M.measuringSize);
-  const limit = Math.min(canvas.width * M.rowWidth * scale, canvas.width * M.widestRow);
-  let size = canvas.height * M.fontSize * scale;
-  let rows = [[0, words.length]];
-  for (let attempt = 0; attempt < M.shrinkTries; attempt += 1) {
-    const ratio = size / M.measuringSize;
-    const fitted = balancedRows(reference.map((width) => width * ratio), referenceSpace * ratio, limit);
-    if (fitted && fitted.length * size * M.lineHeight <= band * M.maxBlock) {
-      rows = fitted;
-      break;
-    }
-    size *= M.shrinkStep;
-  }
+  // A line is laid out in its own direction: an Arabic or Hebrew line reads from the right.
+  const direction = baseDirection(words.map((word) => word.text).join(" "));
 
-  const widths = words.map((word) => measure.width(word.text, size));
+  const limit = Math.min(canvas.width * M.rowWidth * scale, canvas.width * M.widestRow);
+  const referenceSpace = measure.space(M.measuringSize);
+  const startSize = canvas.height * M.fontSize * scale;
+
+  // A word is one unit of the layout, but a word no row can hold at any size — a long word without
+  // spaces, or a whole line of CJK, which has none — is laid out as its characters instead, so a
+  // line always fits the screen rather than running past its edge.
+  const units = words.map((word, index) => ({ text: word.text, word: index }));
+  const characters = words.flatMap((word, index) => Array.from(word.text).map((text) => ({ text, word: index })));
+
+  // Stanza measures every word at 100 pt and scales the result to the size it needs.
+  const reference = new Map();
+  const referenceWidth = (text) => {
+    let width = reference.get(text);
+    if (width === undefined) {
+      width = measure.width(text, M.measuringSize, direction);
+      reference.set(text, width);
+    }
+    return width;
+  };
+  const rowsAt = (list, size) => {
+    const ratio = size / M.measuringSize;
+    const fitted = balancedRows(list.map((unit) => referenceWidth(unit.text) * ratio), referenceSpace * ratio, limit);
+    return fitted && fitted.length * size * M.lineHeight <= band * M.maxBlock ? fitted : null;
+  };
+  // The size: start at the screen's own figure and step down 10% until the line fits.
+  const fit = (list, fromSize) => {
+    let size = fromSize;
+    for (let attempt = 0; attempt < M.shrinkTries; attempt += 1) {
+      const fitted = rowsAt(list, size);
+      if (fitted) return { size, rows: fitted };
+      size *= M.shrinkStep;
+    }
+    return null;
+  };
+
+  let laid = units;
+  let fitted = fit(units, startSize);
+  if (!fitted) {
+    // Even the smallest of those steps leaves a word wider than a row: break the line into
+    // characters and fit those. Should a line of very many characters still not fit, keep shrinking
+    // rather than draw past the edge of the screen.
+    laid = characters;
+    fitted = fit(characters, startSize);
+    for (let size = startSize * M.shrinkStep ** M.shrinkTries; !fitted && size >= 1; size *= M.shrinkStep) {
+      const rows = rowsAt(characters, size);
+      if (rows) fitted = { size, rows };
+    }
+  }
+  const size = fitted ? fitted.size : 1;
+  const rows = fitted ? fitted.rows : [[0, laid.length]];
+
+  const widths = laid.map((unit) => measure.width(unit.text, size, direction));
   const space = measure.space(size);
   const lineHeight = size * M.lineHeight;
   const top = band / 2 - (lineHeight * rows.length) / 2;
 
-  const rects = words.map(() => ({ x: 0, y: 0, width: 0, height: 0 }));
+  const rects = laid.map(() => ({ x: 0, y: 0, width: 0, height: 0 }));
   rows.forEach(([first, last], rowIndex) => {
-    let rowWidth = 0;
+    let rowWidth = space * Math.max(0, last - first - 1);
     for (let index = first; index < last; index += 1) rowWidth += widths[index];
-    rowWidth += space * Math.max(0, last - first - 1);
-    let x = canvas.width / 2 - rowWidth / 2;
+    // A right-to-left line starts at its row's right edge, so its first word is the rightmost one.
+    let x = canvas.width / 2 + (direction === "rtl" ? rowWidth / 2 : -rowWidth / 2);
     for (let index = first; index < last; index += 1) {
+      if (direction === "rtl") x -= widths[index];
       rects[index] = {
         x: x + offsetX,
         y: top + lineHeight * rowIndex + offsetY,
         width: widths[index],
         height: lineHeight,
       };
-      x += widths[index] + space;
+      x += direction === "rtl" ? -space : widths[index] + space;
     }
   });
 
   // Each word flows out of the end of the one before it, except one that begins a row: that one
-  // swells up in place from its middle.
+  // swells up in place from its middle. Lyrics without timing have nothing to flow from and nothing
+  // to flow to: the whole line arrives together.
   const rowStarts = new Set(rows.map(([first]) => first));
-  const drops = words.map((word, index) => {
+  const drops = laid.map((unit, index) => {
     const rect = rects[index];
-    const base = { index, text: word.text, start: word.start, end: word.end, rect };
+    const word = words[unit.word];
+    const base = { index, text: unit.text, start: word.start, end: word.end, rect };
+    if (plain) {
+      return { ...base, source: null, flowStart: word.start, firmStart: word.start + M.firstFirm, plain: true };
+    }
     if (index === 0) {
       return { ...base, source: null, flowStart: word.start, firmStart: word.start + M.firstFirm };
     }
-    const gap = word.start - words[index - 1].start;
+    const gap = word.start - words[laid[index - 1].word].start;
     const flow = Math.min(M.longestFlow, Math.max(M.shortestFlow, gap * M.flowShare));
     const before = rects[index - 1];
     const source = rowStarts.has(index)
       ? null
-      : { x: before.x + before.width - size * M.sourceInset, y: before.y + before.height / 2 + size * M.sourceDrop };
+      : {
+        // From the previous word's own end: its left edge in a right-to-left line.
+        x: direction === "rtl" ? before.x + size * M.sourceInset : before.x + before.width - size * M.sourceInset,
+        y: before.y + before.height / 2 + size * M.sourceDrop,
+      };
     return {
       ...base,
       source,
@@ -256,11 +325,13 @@ export function buildScene({
 
   // The line is gone at the earlier of its linger running out and the next line starting; the melt
   // must be over by then, and never starts before the last word has been sung and has firmed.
+  // Lyrics without timing never melt: nothing is known about when the line is sung, so it is held
+  // whole until the next one replaces it.
   const lastEnd = words[words.length - 1].end;
   const vanish = Math.min(lastEnd + LINGER_MS / 1000, nextStart) - M.vanishMargin;
   const firmed = Math.max(drops[drops.length - 1].firmStart + M.firmTime, lastEnd);
   const meltStart = Math.max(firmed, vanish - M.meltTime);
-  const melting = meltAllowed && vanish - meltStart >= M.shortestMelt;
+  const melting = meltAllowed && !plain && vanish - meltStart >= M.shortestMelt;
 
   return {
     lineIndex,
@@ -270,6 +341,8 @@ export function buildScene({
     lineHeight,
     space,
     frame,
+    direction,
+    plain,
     meltStart: melting ? meltStart : Infinity,
     meltEnd: melting ? vanish : Infinity,
   };
