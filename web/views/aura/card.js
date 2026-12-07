@@ -20,6 +20,17 @@ export function songFraction(positionMs, durationMs) {
   return Math.min(1, Math.max(0, positionMs / durationMs));
 }
 
+// One turn of the record takes this long (aura.css `spin`: 24s linear, once round).
+export const RECORD_TURN_MS = 24000;
+
+// The record's angle in degrees at `ms` of turning, 0..360. The CSS animation (aura.css) turns it
+// at the screen's rate; a view drawing at a shorter frame cap turns it itself with this, so the
+// record keeps its speed and only the number of steps changes.
+export function recordAngle(ms) {
+  const t = Number.isFinite(ms) ? ((ms % RECORD_TURN_MS) + RECORD_TURN_MS) % RECORD_TURN_MS : 0;
+  return (t / RECORD_TURN_MS) * 360;
+}
+
 export function createCard(doc) {
   const el = doc.getElementById("card");
   const art = doc.getElementById("card-art");

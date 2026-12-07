@@ -31,8 +31,38 @@ test("the card has no backdrop blur; the grain is cut out under it instead", () 
   assert.match(css, /#grain \{[^}]*mask-composite: exclude/);
 });
 
+// ---- the record, and what it costs to turn it ------------------------------------------------
+
+const { RECORD_TURN_MS, recordAngle } = await import("../web/views/aura/card.js");
+
+test("the record: one turn in 24 seconds, the speed the CSS animation uses", () => {
+  assert.equal(RECORD_TURN_MS, 24000);
+  assert.equal(recordAngle(0), 0);
+  assert.equal(recordAngle(6000), 90);
+  assert.equal(recordAngle(12000), 180);
+  assert.ok(Math.abs(recordAngle(24000)) < 1e-9, "a whole turn is back to the start");
+  assert.ok(Math.abs(recordAngle(-6000) - 270) < 1e-9, "before the start it wraps the other way");
+  assert.equal(recordAngle(NaN), 0);
+  // 15 degrees a second, as the CSS animation turns it
+  assert.ok(Math.abs(recordAngle(1000) - 15) < 1e-9);
+});
+
+test("the record turns on its own layer, and the frame cap turns it when Balanced", () => {
+  const art = css.slice(css.indexOf("#card-art {"), css.indexOf("}", css.indexOf("#card-art {")));
+  assert.match(art, /animation: spin 24s linear infinite;/, "Full keeps the CSS animation");
+  assert.doesNotMatch(art, /will-change/, "Full's record is composited by its animation already");
+  assert.match(css, /html\.art-steps #card-art \{ animation: none; will-change: transform; \}/,
+    "Balanced turns it from the loop, on its own layer");
+  assert.match(css, /html\.paused #card-art \{ animation-play-state: paused; \}/, "a paused song holds its angle");
+  assert.match(css, /html\.still #card-art, html\.reduced #card-art \{ animation: none; \}/);
+
+  const js = readFileSync(new URL("../web/views/aura/aura.js", import.meta.url), "utf8");
+  assert.match(js, /const steps = renderQuality\(ag\.settings\) === "balanced"/);
+  assert.match(js, /root\.classList\.toggle\("art-steps", steps\)/);
+  assert.match(js, /artEl\.style\.rotate = recordAngle\(artMs\)\.toFixed\(2\) \+ "deg"/, "the loop turns it at its own rate");
+});
+
 test("the pause mark's dots are still while the mark is hidden", () => {
-  // Three compositor animations used to run every frame behind lyrics, where the dots are invisible.
   assert.match(css, /#rest:not\(\.on\) span \{ animation-play-state: paused; \}/);
   const js = readFileSync(new URL("../web/views/aura/aura.js", import.meta.url), "utf8");
   assert.match(js, /classList\.toggle\("on", on\)/, "the mark still comes and goes the same way");

@@ -14,7 +14,7 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { auraOptions } from "./options.js";
 import { createField, colorsFromImage, fieldColors, tone, baseColor, idleBreath } from "./field.js";
 import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates } from "./stack.js";
-import { createCard, songFraction, posterNote, trackGrainHole } from "./card.js";
+import { createCard, songFraction, posterNote, trackGrainHole, recordAngle } from "./card.js";
 
 autoHideCursor();
 
@@ -49,11 +49,23 @@ let opt = auraOptions(ag.settings, location.search);
 let fieldScale = 1;
 let ts = 1;
 let fontWanted = "view";
+const artEl = document.getElementById("card-art");
+let artSteps = false;   // Balanced: the loop turns the record, so it turns 30 times a second
+let artMs = 0;          // how long it has been turning
 const rows = new Map(); // line key -> {el, words: [{el, state}], y, s, o, h, slot}
 const remeasure = () => { for (const r of rows.values()) r.h = 0; };
 function applySettings() {
   opt = auraOptions(ag.settings, location.search);
   fieldScale = effectScale(renderQuality(ag.settings));
+  // Quality: Balanced draws ambient motion at 30 fps. A CSS animation runs at the screen's rate
+  // whatever the frame cap says, so the record is turned here then (recordAngle keeps its speed).
+  const steps = renderQuality(ag.settings) === "balanced";
+  if (steps !== artSteps) {
+    artSteps = steps;
+    root.classList.toggle("art-steps", steps);
+    artMs = 0;
+    artEl.style.rotate = "";
+  }
   const v = textScale(ag.settings, "aura");
   if (v !== ts) { ts = v; root.style.setProperty("--ts", String(ts)); remeasure(); }
   const left = lyricsAlign(ag.settings) === "left";
@@ -240,6 +252,17 @@ function frame(now) {
   const track = ag.track;
   root.classList.toggle("paused", !playing);
   syncColors();
+
+  // the record, when the frame cap turns it (Quality: Balanced). Turned while the song plays and
+  // holds its angle while it is paused, as the CSS animation does; no motion at all when still.
+  if (artSteps) {
+    if (STILL || red) {
+      if (artMs) { artMs = 0; artEl.style.rotate = ""; }
+    } else if (playing && dt > 0) {
+      artMs += dt;
+      artEl.style.rotate = recordAngle(artMs).toFixed(2) + "deg";
+    }
+  }
 
   // colour fields
   if (fieldGate(now)) {
