@@ -108,8 +108,14 @@ BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
 # backend (web/shared/data/viewoptions.json, read by afterglow/viewoptions.py).
 # lyrics_text_scale_views: the lyric size per view ({"bubbles": 1.15}); a set_settings patch merges
 # into it (None removes a view), as in the backend.
+# motion_artwork / motion_backgrounds and lyrics_kpoe / lyrics_netease are the backend's four
+# switches for the optional sources (unofficial motion artwork, the extra lyric providers). The
+# mock has no such source, so they are plain settings to look at: the backend sends them in every
+# `settings` message, so the mock does too (tests/test_settings_parity.mjs keeps the lists equal).
 LOOK_DEFAULTS = {"bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
-                 "bubbles_map_moments": True, "lyrics_text_scale_views": {}, **VIEW_OPTION_DEFAULTS}
+                 "bubbles_map_moments": True, "lyrics_text_scale_views": {},
+                 "motion_artwork": True, "motion_backgrounds": True,
+                 "lyrics_kpoe": True, "lyrics_netease": True, **VIEW_OPTION_DEFAULTS}
 TEXT_SCALE_RANGE = (0.75, 1.5)
 HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 # Made-up "motion artwork" (the real backend's optional, unofficial feature):
@@ -451,8 +457,11 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
     if key == "lyrics_offset_ms":
         n = _number(value)
         return (False, None) if n is None else (True, max(-MAX_OFFSET_MS, min(MAX_OFFSET_MS, int(round(n)))))
+    # The backend's _BOOL_KEYS, the four switches for its optional sources included
+    # (tests/test_settings_parity.mjs keeps the two lists together).
     if key in ("reduced_motion", "glow_enabled", "all_monitors_enabled", "bubbles_place_card",
-               "bubbles_map_moments"):
+               "bubbles_map_moments", "motion_artwork", "motion_backgrounds",
+               "lyrics_kpoe", "lyrics_netease"):
         return isinstance(value, bool), value
     if key == "glow_style":
         return value in GLOW_STYLES, value

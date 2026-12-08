@@ -1,6 +1,11 @@
 'use strict';
 
-const { BrowserWindow } = require('electron');
+// Electron's BrowserWindow is asked for when a capture window is first made, not when this file
+// loads: everything else here (the size checks, the cache) runs without the package, so the tests
+// need no Electron for it. `new PreviewSnapshot({ BrowserWindow })` uses one of the caller's.
+function browserWindow() {
+  return require('electron').BrowserWindow;
+}
 
 const CAPTURE_DEADLINE_MS = 10_000;
 
@@ -11,6 +16,10 @@ class PreviewSnapshot {
   cancelCapture = null;
   idleTimer = null;
   images = new Map();
+
+  constructor({ BrowserWindow = null } = {}) {
+    this.BrowserWindow = BrowserWindow;
+  }
 
   async capture(url, { width, height, settings, clear }) {
     if (!url || !Number.isInteger(width) || !Number.isInteger(height)
@@ -29,7 +38,8 @@ class PreviewSnapshot {
     let win = this.win;
     try {
       if (!win) {
-        win = new BrowserWindow({
+        const WindowClass = this.BrowserWindow || browserWindow();
+        win = new WindowClass({
           width, height, useContentSize: true, show: false, frame: false, transparent: true, focusable: false,
           webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true, spellcheck: false },
         });

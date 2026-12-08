@@ -73,8 +73,24 @@ def recv_until(ws, pred, timeout=5):
             return m
 
 
+# The mock keeps streaming audio to a client that is closing, so the sync client's close
+# handshake can wait its whole 10 s default for the reply: with this file's connections that was
+# minutes of nothing. How a test's client says goodbye is not what any of these tests is about.
+CLOSE_TIMEOUT_S = 0.25
+
+
+def open_ws(mock):
+    """A view's connection to the mock feed."""
+    return connect(f"ws://127.0.0.1:{mock}/ws", close_timeout=CLOSE_TIMEOUT_S)
+
+
+# One HTTP client for /mock/control and /mock/state: httpx's module-level post() builds a fresh
+# client (and connection) per call, ~0.25 s each, which added up to ~10 s a run.
+HTTP = httpx.Client(timeout=10)
+
+
 def test_connect_order_and_shapes(mock):
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         first = [recv(ws) for _ in range(6)]
         assert [m["type"] for m in first] == ["track", "lyrics", "playback", "settings", "monitors", "status"]
         assert all(m["v"] == 1 for m in first)
@@ -125,7 +141,7 @@ def test_duet_track_message():
 
 
 def test_audio_30hz_with_beats(mock):
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         for _ in range(5):
             recv(ws)
         audio, beats = [], 0
@@ -141,7 +157,7 @@ def test_audio_30hz_with_beats(mock):
 
 
 def test_audio_arrives_within_a_second(mock):
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         for _ in range(5):
             recv(ws)
         t0 = time.time()
@@ -151,7 +167,7 @@ def test_audio_arrives_within_a_second(mock):
 
 
 def test_set_offset_roundtrip_and_ignored_messages(mock):
-    with connect(f"ws://127.0.0.1:{mock}/ws") as a, connect(f"ws://127.0.0.1:{mock}/ws") as b:
+    with open_ws(mock) as a, open_ws(mock) as b:
         for _ in range(5):
             recv(a); recv(b)
         a.send(json.dumps({"v": 1, "type": "subscribe", "topics": ["debug"]}))
@@ -171,35 +187,35 @@ def test_set_offset_roundtrip_and_ignored_messages(mock):
                 assert m["lyrics_offset_ms"] == 10000
                 break
         a.send(json.dumps({"v": 1, "type": "set_offset", "lyrics_offset_ms": 0}))
-    with connect(f"ws://127.0.0.1:{mock}/ws") as c:  # still alive after bad input
+    with open_ws(mock) as c:  # still alive after bad input
         assert recv(c)["type"] == "track"
 
 
 def test_art_is_a_jpeg(mock):
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         art_url = recv(ws)["track"]["art_url"]
-    r = httpx.get(f"http://127.0.0.1:{mock}{art_url}")
+    r = HTTP.get(f"http://127.0.0.1:{mock}{art_url}")
     assert r.status_code == 200
     assert r.headers["content-type"] == "image/jpeg"
     assert r.content[:3] == b"\xff\xd8\xff"
-    assert httpx.get(f"http://127.0.0.1:{mock}/art/000000000000.jpg").status_code == 404
-    assert httpx.get(f"http://127.0.0.1:{mock}/art/../feed.py").status_code == 404
+    assert HTTP.get(f"http://127.0.0.1:{mock}/art/000000000000.jpg").status_code == 404
+    assert HTTP.get(f"http://127.0.0.1:{mock}/art/../feed.py").status_code == 404
 
 
 def test_serves_web_dir(mock):
     base = f"http://127.0.0.1:{mock}"
-    r = httpx.get(f"{base}/shared/client.js")
+    r = HTTP.get(f"{base}/shared/client.js")
     assert r.status_code == 200 and "AfterglowClient" in r.text
-    assert httpx.get(f"{base}/shared/timing.js").status_code == 200
-    assert httpx.get(f"{base}/", follow_redirects=False).status_code in (302, 307)
+    assert HTTP.get(f"{base}/shared/timing.js").status_code == 200
+    assert HTTP.get(f"{base}/", follow_redirects=False).status_code in (302, 307)
 
 
 def test_control_endpoint(mock):
     base = f"http://127.0.0.1:{mock}"
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         for _ in range(5):
             recv(ws)
-        r = httpx.post(f"{base}/mock/control", json={
+        r = HTTP.post(f"{base}/mock/control", json={
             "track": 2, "position_ms": 40000, "playing": False, "lyrics_status": "plain"})
         assert r.status_code == 200
         body = r.json()
@@ -216,12 +232,12 @@ def test_control_endpoint(mock):
         assert "Chicago" in lyrics["plain"]
         assert playback["position_ms"] == 40000
         # a late joiner gets the same state
-        with connect(f"ws://127.0.0.1:{mock}/ws") as late:
+        with open_ws(mock) as late:
             msgs = [recv(late) for _ in range(3)]
             assert msgs[2]["position_ms"] == 40000 and msgs[2]["playing"] is False
         # every lyrics status
         for status in ("loading", "synced", "instrumental", "not_found"):
-            httpx.post(f"{base}/mock/control", json={"lyrics_status": status})
+            HTTP.post(f"{base}/mock/control", json={"lyrics_status": status})
             while True:
                 m = recv(ws)
                 if m["type"] == "lyrics":
@@ -229,35 +245,35 @@ def test_control_endpoint(mock):
                     assert bool(m["lines"]) == (status == "synced")
                     break
         # nothing playing
-        httpx.post(f"{base}/mock/control", json={"track": None})
+        HTTP.post(f"{base}/mock/control", json={"track": None})
         assert recv_until(ws, lambda m: m["type"] == "track")["track"] is None
         assert recv_until(ws, lambda m: m["type"] == "lyrics")["track_id"] is None
         pb = recv_until(ws, lambda m: m["type"] == "playback" and m["track_id"] is None)
         assert pb["playing"] is False
         # back to a track, playing
-        httpx.post(f"{base}/mock/control", json={"track": 0, "position_ms": 1000, "playing": True})
-        assert httpx.get(f"{base}/mock/state").json()["playing"] is True
+        HTTP.post(f"{base}/mock/control", json={"track": 0, "position_ms": 1000, "playing": True})
+        assert HTTP.get(f"{base}/mock/state").json()["playing"] is True
 
 
 def test_control_reduced_motion(mock):
     base = f"http://127.0.0.1:{mock}"
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         for _ in range(5):
             recv(ws)
-        r = httpx.post(f"{base}/mock/control", json={"reduced_motion": True})
+        r = HTTP.post(f"{base}/mock/control", json={"reduced_motion": True})
         assert r.status_code == 200 and r.json()["reduced_motion"] is True
         m = recv_until(ws, lambda m: m["type"] == "settings")
         assert m["reduced_motion"] is True and m["lyrics_offset_ms"] == 0
-        with connect(f"ws://127.0.0.1:{mock}/ws") as late:
+        with open_ws(mock) as late:
             assert [recv(late) for _ in range(4)][3]["reduced_motion"] is True
-        httpx.post(f"{base}/mock/control", json={"reduced_motion": False})
+        HTTP.post(f"{base}/mock/control", json={"reduced_motion": False})
         assert recv_until(ws, lambda m: m["type"] == "settings")["reduced_motion"] is False
 
 
 def test_playback_controls_over_websocket(mock):
     base = f"http://127.0.0.1:{mock}"
-    httpx.post(f"{base}/mock/control", json={"track": 1, "position_ms": 5000, "playing": True})
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    HTTP.post(f"{base}/mock/control", json={"track": 1, "position_ms": 5000, "playing": True})
+    with open_ws(mock) as ws:
         for _ in range(6):
             recv(ws)
 
@@ -279,7 +295,7 @@ def test_playback_controls_over_websocket(mock):
         assert playback(lambda m: m["playing"] is False)
         send(action="seek", position_ms=10_000_000)  # clamped to the track
         assert playback(lambda m: m["position_ms"] >= 69_000)["position_ms"] == 70_000
-        tids = [t["id"] for t in httpx.get(f"{base}/mock/state").json()["tracks"]]
+        tids = [t["id"] for t in HTTP.get(f"{base}/mock/state").json()["tracks"]]
         send(action="next")
         assert recv_until(ws, lambda m: m["type"] == "track")["track"]["id"] == tids[2]
         send(action="previous")
@@ -293,7 +309,7 @@ def test_playback_controls_over_websocket(mock):
         send(action="seek")  # no position: ignored
 
         # Unsupported buttons: reported false and ignored.
-        r = httpx.post(f"{base}/mock/control", json={"controls": {"next": False, "seek": False}})
+        r = HTTP.post(f"{base}/mock/control", json={"controls": {"next": False, "seek": False}})
         assert r.status_code == 200 and r.json()["controls"]["next"] is False
         pb = playback(lambda m: m["controls"]["next"] is False)
         assert pb["controls"]["seek"] is False and pb["controls"]["play_pause"] is True
@@ -302,20 +318,20 @@ def test_playback_controls_over_websocket(mock):
         send(action="shuffle")  # supported: proves the two above were skipped, in order
         pb = playback(lambda m: m["shuffle"] is False)
         assert pb["track_id"] == tids[1] and pb["position_ms"] < 20_000
-        httpx.post(f"{base}/mock/control", json={"controls": {a: True for a in CONTROLS}})
+        HTTP.post(f"{base}/mock/control", json={"controls": {a: True for a in CONTROLS}})
 
         # Nothing playing: no controls, null state.
-        httpx.post(f"{base}/mock/control", json={"track": None})
+        HTTP.post(f"{base}/mock/control", json={"track": None})
         pb = playback(lambda m: m["track_id"] is None)
         assert pb["controls"] == {a: False for a in CONTROLS}
         assert pb["shuffle"] is None and pb["repeat"] is None
-        httpx.post(f"{base}/mock/control", json={"track": 0, "position_ms": 1000, "playing": True})
+        HTTP.post(f"{base}/mock/control", json={"track": 0, "position_ms": 1000, "playing": True})
 
 
 def test_playback_rate_and_reason(mock):
     base = f"http://127.0.0.1:{mock}"
-    httpx.post(f"{base}/mock/control", json={"track": 1, "position_ms": 5000, "playing": True})
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    HTTP.post(f"{base}/mock/control", json={"track": 1, "position_ms": 5000, "playing": True})
+    with open_ws(mock) as ws:
         first = [recv(ws) for _ in range(6)]
         assert (first[2]["rate"], first[2]["reason"]) == (1.0, "")  # on connect: no reason
 
@@ -336,12 +352,12 @@ def test_playback_rate_and_reason(mock):
         assert (pb["reason"], pb["rate"]) == ("seek", 1.0)
         pb = playback(lambda m: True)  # the next one is a heartbeat
         assert (pb["reason"], pb["rate"]) == ("", 1.0)
-        httpx.post(f"{base}/mock/control", json={"position_ms": 10_000})
+        HTTP.post(f"{base}/mock/control", json={"position_ms": 10_000})
         assert playback(lambda m: m["position_ms"] < 12_000)["reason"] == "seek"
-        httpx.post(f"{base}/mock/control", json={"track": 0})
+        HTTP.post(f"{base}/mock/control", json={"track": 0})
         pb = playback(lambda m: m["track_id"] != first[2]["track_id"])
         assert pb["reason"] == ""  # a track change
-    httpx.post(f"{base}/mock/control", json={"track": 0, "position_ms": 1000, "playing": True})
+    HTTP.post(f"{base}/mock/control", json={"track": 0, "position_ms": 1000, "playing": True})
 
 
 def test_reason_logic_without_server():
@@ -369,8 +385,8 @@ def test_reason_logic_without_server():
 
 def test_set_settings_and_status(mock):
     base = f"http://127.0.0.1:{mock}"
-    httpx.post(f"{base}/mock/control", json={"track": 0, "playing": True})
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws, connect(f"ws://127.0.0.1:{mock}/ws") as other:
+    HTTP.post(f"{base}/mock/control", json={"track": 0, "playing": True})
+    with open_ws(mock) as ws, open_ws(mock) as other:
         for _ in range(6):
             recv(ws); recv(other)
         ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {
@@ -388,24 +404,62 @@ def test_set_settings_and_status(mock):
         ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {"all_monitors_enabled": False}}))
         m = recv_until(ws, lambda m: m["type"] == "monitors")
         assert m["all_enabled"] is False and not any(x["active"] for x in m["monitors"])
-        # status follows the track, at most once a second
-        httpx.post(f"{base}/mock/control", json={"track": 2})
-        t0 = time.time()
+        # status follows the track, and two changes in a row reach us as one message whose state
+        # is the last one. No clock reading here: how long it takes is the machine's business,
+        # and the "at most one a second, folded" rule is checked exactly on a fake clock below.
+        HTTP.post(f"{base}/mock/control", json={"track": 2})
         st = recv_until(ws, lambda m: m["type"] == "status" and m["track_title"] == "Slow Cartography",
-                        timeout=3)
-        t1 = time.time()
-        assert t1 - t0 < 1.5 and st["lyrics_status"] == "synced"
-        httpx.post(f"{base}/mock/control", json={"lyrics_status": "plain"})
-        httpx.post(f"{base}/mock/control", json={"lyrics_status": "instrumental"})
-        st2 = recv_until(ws, lambda m: m["type"] == "status", timeout=3)
-        assert st2["lyrics_status"] == "instrumental"  # the in-between change was folded in
-        assert time.time() - t1 >= 0.8  # not sooner than a second after the last one
+                        timeout=5)
+        assert st["lyrics_status"] == "synced"
+        HTTP.post(f"{base}/mock/control", json={"lyrics_status": "plain"})
+        HTTP.post(f"{base}/mock/control", json={"lyrics_status": "instrumental"})
+        st2 = recv_until(ws, lambda m: m["type"] == "status" and m["lyrics_status"] == "instrumental",
+                         timeout=5)
+        assert st2["track_title"] == "Slow Cartography"
         # back to defaults for the other tests
         ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {
             "glow_style": "orbit", "glow_brightness": 1, "all_monitors_enabled": True,
             "monitors": {"AUS2489-401af5": {"view": "bubbles", "enabled": True}}}}))
         recv_until(ws, lambda m: m["type"] == "monitors")
-        httpx.post(f"{base}/mock/control", json={"track": 0, "lyrics_status": "auto"})
+        HTTP.post(f"{base}/mock/control", json={"track": 0, "lyrics_status": "auto"})
+
+
+def test_status_is_sent_at_most_once_a_second_and_folds_the_changes_in_between():
+    """The whole `status` rule, on a clock we hand it: one message per second at most, and the
+    message that goes out carries the state as it is then (a change that came and went inside
+    that second is never seen). Deterministic, so a busy machine cannot decide the result."""
+    sys.path.insert(0, str(ROOT / "mock"))
+    import asyncio
+
+    import feed
+
+    async def go():
+        hub = feed.Hub(feed.State(track=0))
+        sent = []
+
+        async def send_all(msgs, topic=None):
+            sent.append(msgs[0])
+
+        hub.send_all = send_all  # what goes on the wire
+        hub.state.set_lyrics_status("plain")
+        await hub.maybe_send_status(1000)
+        assert [m["lyrics_status"] for m in sent] == ["plain"]  # nothing sent before: at once
+        await hub.maybe_send_status(1900)  # unchanged, and not a second later yet
+        assert len(sent) == 1
+        hub.state.set_lyrics_status("instrumental")
+        await hub.maybe_send_status(1950)  # changed, but the second is not up
+        assert len(sent) == 1
+        await hub.maybe_send_status(2000)  # now, carrying the state as it is at 2000
+        assert [m["lyrics_status"] for m in sent] == ["plain", "instrumental"]
+        await hub.maybe_send_status(4000)  # nothing changed since: nothing more, however long
+        assert len(sent) == 2
+        hub.state.set_track(2)
+        await hub.maybe_send_status(2900)
+        assert len(sent) == 2, "a track change waits for the second too"
+        await hub.maybe_send_status(3000)
+        assert (sent[-1]["track_title"], sent[-1]["lyrics_status"]) == ("Slow Cartography", "synced")
+
+    asyncio.run(go())
 
 
 def test_mock_control_logic_without_server():
@@ -458,15 +512,15 @@ def test_control_rejects_bad_input(mock):
                 {"source_app": ""}, {"source_app": 5}, {"apple_music_open": "yes"},
                 {"apple_music_installed": 1}, {"disconnect_ms": -1}, {"disconnect_ms": 10**9},
                 {"disconnect_ms": True}):
-        assert httpx.post(f"{base}/mock/control", json=bad).status_code == 400, bad
-    assert httpx.post(f"{base}/mock/control", content="{nope").status_code == 400
+        assert HTTP.post(f"{base}/mock/control", json=bad).status_code == 400, bad
+    assert HTTP.post(f"{base}/mock/control", content="{nope").status_code == 400
 
 
 def test_start_flags_and_stdin_not_a_terminal():
     proc, port = start("--track", "1", "--position", "20000", "--paused",
                        "--lyrics-status", "instrumental", "--offset", "300", "--reduced-motion")
     try:
-        with connect(f"ws://127.0.0.1:{port}/ws") as ws:
+        with open_ws(port) as ws:
             msgs = [recv(ws) for _ in range(5)]
         assert msgs[0]["track"]["title"] == "Neon Weather"
         assert msgs[1]["status"] == "instrumental"
@@ -482,7 +536,7 @@ def test_start_flags_and_stdin_not_a_terminal():
 def test_start_with_no_track():
     proc, port = start("--track", "none")
     try:
-        with connect(f"ws://127.0.0.1:{port}/ws") as ws:
+        with open_ws(port) as ws:
             msgs = [recv(ws) for _ in range(5)]
         assert msgs[0]["track"] is None and msgs[1]["status"] == "not_found"
     finally:
@@ -513,13 +567,13 @@ def test_playback_ticks_and_keys_logic():
 
 
 def test_web_dir_is_served_no_cache(mock):
-    r = httpx.get(f"http://127.0.0.1:{mock}/views/album/album.js")
+    r = HTTP.get(f"http://127.0.0.1:{mock}/views/album/album.js")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
 
 
 def test_bubbles_options_settings_and_control(mock):
     base = f"http://127.0.0.1:{mock}"
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         first = [recv(ws) for _ in range(6)]
         s = first[3]
         assert (s["bubbles_header"], s["bubbles_background"]) == ("song", "black")
@@ -527,19 +581,19 @@ def test_bubbles_options_settings_and_control(mock):
             "bubbles_header": "both", "bubbles_background": "sparkly"}}))
         s = recv_until(ws, lambda m: m["type"] == "settings")
         assert (s["bubbles_header"], s["bubbles_background"]) == ("both", "black")  # bad value rejected
-        r = httpx.post(f"{base}/mock/control", json={"bubbles_header": "clock", "bubbles_background": "art"})
+        r = HTTP.post(f"{base}/mock/control", json={"bubbles_header": "clock", "bubbles_background": "art"})
         assert r.status_code == 200
         assert (r.json()["bubbles_header"], r.json()["bubbles_background"]) == ("clock", "art")
         s = recv_until(ws, lambda m: m["type"] == "settings")
         assert (s["bubbles_header"], s["bubbles_background"]) == ("clock", "art")
         for bad in ({"bubbles_header": "title"}, {"bubbles_background": True}):
-            assert httpx.post(f"{base}/mock/control", json=bad).status_code == 400, bad
-        httpx.post(f"{base}/mock/control", json={"bubbles_header": "song", "bubbles_background": "black"})
+            assert HTTP.post(f"{base}/mock/control", json=bad).status_code == 400, bad
+        HTTP.post(f"{base}/mock/control", json={"bubbles_header": "song", "bubbles_background": "black"})
 
 
 def test_lyric_style_settings_and_control(mock):
     base = f"http://127.0.0.1:{mock}"
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         first = [recv(ws) for _ in range(6)]
         s = first[3]
         assert (s["lyrics_font"], s["lyrics_align"]) == ("view", "view")
@@ -547,14 +601,14 @@ def test_lyric_style_settings_and_control(mock):
             "lyrics_font": "serif", "lyrics_align": "right"}}))
         s = recv_until(ws, lambda m: m["type"] == "settings")
         assert (s["lyrics_font"], s["lyrics_align"]) == ("serif", "view")  # bad value rejected
-        r = httpx.post(f"{base}/mock/control", json={"lyrics_font": "condensed", "lyrics_align": "left"})
+        r = HTTP.post(f"{base}/mock/control", json={"lyrics_font": "condensed", "lyrics_align": "left"})
         assert r.status_code == 200
         assert (r.json()["lyrics_font"], r.json()["lyrics_align"]) == ("condensed", "left")
         s = recv_until(ws, lambda m: m["type"] == "settings")
         assert (s["lyrics_font"], s["lyrics_align"]) == ("condensed", "left")
         for bad in ({"lyrics_font": "comic"}, {"lyrics_align": True}):
-            assert httpx.post(f"{base}/mock/control", json=bad).status_code == 400, bad
-        httpx.post(f"{base}/mock/control", json={"lyrics_font": "view", "lyrics_align": "view"})
+            assert HTTP.post(f"{base}/mock/control", json=bad).status_code == 400, bad
+        HTTP.post(f"{base}/mock/control", json={"lyrics_font": "view", "lyrics_align": "view"})
 
 
 def test_bubbles_options_logic_without_server():
@@ -575,27 +629,27 @@ def test_motion_field_and_video(mock):
     import shutil
 
     base = f"http://127.0.0.1:{mock}"
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         assert "motion" not in recv(ws)["track"]  # off by default
-        r = httpx.post(f"{base}/mock/control", json={"motion": True})
+        r = HTTP.post(f"{base}/mock/control", json={"motion": True})
         if shutil.which("ffmpeg") is None:
             assert r.status_code == 400 and "ffmpeg" in r.json()["error"]
             pytest.skip("ffmpeg not on PATH")
         assert r.status_code == 200 and r.json()["motion"] is True
         t = recv_until(ws, lambda m: m["type"] == "track")["track"]
         assert t["motion"] == {"square": "/motion/mock-square.mp4", "tall": "/motion/mock-tall.mp4"}
-        v = httpx.get(base + t["motion"]["square"], headers={"Range": "bytes=0-99"})
+        v = HTTP.get(base + t["motion"]["square"], headers={"Range": "bytes=0-99"})
         assert v.status_code == 206 and len(v.content) == 100 and v.content[4:8] == b"ftyp"
-        assert httpx.get(f"{base}/motion/../feed.py").status_code == 404
-        assert httpx.get(f"{base}/motion/other.mp4").status_code == 404
-        assert httpx.post(f"{base}/mock/control", json={"motion": "yes"}).status_code == 400
-        httpx.post(f"{base}/mock/control", json={"motion": False})
+        assert HTTP.get(f"{base}/motion/../feed.py").status_code == 404
+        assert HTTP.get(f"{base}/motion/other.mp4").status_code == 404
+        assert HTTP.post(f"{base}/mock/control", json={"motion": "yes"}).status_code == 400
+        HTTP.post(f"{base}/mock/control", json={"motion": False})
         assert "motion" not in recv_until(ws, lambda m: m["type"] == "track")["track"]
 
 
 def test_look_options_settings_and_control(mock):
     base = f"http://127.0.0.1:{mock}"
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         first = [recv(ws) for _ in range(6)]
         s = first[3]
         assert (s["bubbles_place_card"], s["lyrics_text_scale"], s["accent_color"]) == (True, 1.0, "album")
@@ -607,9 +661,9 @@ def test_look_options_settings_and_control(mock):
             "lyrics_text_scale": 2, "accent_color": "blue", "bubbles_place_card": "no"}}))
         s = recv_until(ws, lambda m: m["type"] == "settings")
         assert (s["bubbles_place_card"], s["lyrics_text_scale"], s["accent_color"]) == (False, 1.2, "#336699")
-        st = httpx.get(f"{base}/mock/state").json()
+        st = HTTP.get(f"{base}/mock/state").json()
         assert (st["bubbles_place_card"], st["lyrics_text_scale"], st["accent_color"]) == (False, 1.2, "#336699")
-        r = httpx.post(f"{base}/mock/control", json={"lyrics_text_scale": 0.8, "accent_color": "album",
+        r = HTTP.post(f"{base}/mock/control", json={"lyrics_text_scale": 0.8, "accent_color": "album",
                                                       "bubbles_place_card": True})
         assert r.status_code == 200
         assert (r.json()["lyrics_text_scale"], r.json()["accent_color"], r.json()["bubbles_place_card"]) == (0.8, "album", True)
@@ -617,8 +671,8 @@ def test_look_options_settings_and_control(mock):
         assert (s["bubbles_place_card"], s["lyrics_text_scale"], s["accent_color"]) == (True, 0.8, "album")
         for bad in ({"lyrics_text_scale": 1.6}, {"lyrics_text_scale": "1"}, {"accent_color": "#FFF"},
                     {"bubbles_place_card": 1}):
-            assert httpx.post(f"{base}/mock/control", json=bad).status_code == 400, bad
-        httpx.post(f"{base}/mock/control", json={"lyrics_text_scale": 1.0})
+            assert HTTP.post(f"{base}/mock/control", json=bad).status_code == 400, bad
+        HTTP.post(f"{base}/mock/control", json={"lyrics_text_scale": 1.0})
 
 
 def test_look_options_logic_without_server():
@@ -664,11 +718,11 @@ def test_connection_states_for_the_home_window(mock):
     """status.playing / apple_music_open / apple_music_installed and the player's
     app id can be set, so the desktop app's home window can show each state."""
     base = f"http://127.0.0.1:{mock}"
-    httpx.post(f"{base}/mock/control", json={"track": 0, "playing": True})
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    HTTP.post(f"{base}/mock/control", json={"track": 0, "playing": True})
+    with open_ws(mock) as ws:
         for _ in range(6):
             recv(ws)
-        r = httpx.post(f"{base}/mock/control", json={
+        r = HTTP.post(f"{base}/mock/control", json={
             "source_app": "Spotify.exe", "apple_music_open": False, "apple_music_installed": True,
             "playing": False})
         assert r.status_code == 200
@@ -679,11 +733,11 @@ def test_connection_states_for_the_home_window(mock):
         assert t["track"]["source_app"] == "Spotify.exe"
         st = recv_until(ws, lambda m: m["type"] == "status" and m["source_app"] == "Spotify.exe", timeout=3)
         assert st["playing"] is False and st["apple_music_open"] is False and st["apple_music_installed"] is True
-        httpx.post(f"{base}/mock/control", json={"track": None})
+        HTTP.post(f"{base}/mock/control", json={"track": None})
         st = recv_until(ws, lambda m: m["type"] == "status" and m["track_title"] is None, timeout=3)
         assert st["source_app"] is None and st["playing"] is False
         # back to defaults for the other tests
-        httpx.post(f"{base}/mock/control", json={
+        HTTP.post(f"{base}/mock/control", json={
             "track": 0, "playing": True, "source_app": "Mock Feed", "apple_music_open": None,
             "apple_music_installed": None})
 
@@ -694,10 +748,10 @@ def test_audio_and_permission_states_for_the_home_window(mock):
     line about audio it can't capture (AG20)."""
     base = f"http://127.0.0.1:{mock}"
     reason = "macOS hasn't allowed Afterglow to record system audio."
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         for _ in range(6):
             recv(ws)
-        r = httpx.post(f"{base}/mock/control",
+        r = HTTP.post(f"{base}/mock/control",
                        json={"apple_music_permission": "denied", "audio_reason": reason})
         assert r.status_code == 200
         assert r.json()["apple_music_permission"] == "denied" and r.json()["audio_reason"] == reason
@@ -706,10 +760,10 @@ def test_audio_and_permission_states_for_the_home_window(mock):
         assert st["audio_reason"] == reason
         assert st["audio"] == "unavailable"  # the notice needs both
         # Bad values are refused, like every other switch.
-        assert httpx.post(f"{base}/mock/control",
+        assert HTTP.post(f"{base}/mock/control",
                           json={"apple_music_permission": "maybe"}).status_code == 400
         # back to the defaults for the other tests
-        httpx.post(f"{base}/mock/control", json={"apple_music_permission": None, "audio_reason": None})
+        HTTP.post(f"{base}/mock/control", json={"apple_music_permission": None, "audio_reason": None})
         st = recv_until(ws, lambda m: m["type"] == "status" and m["apple_music_permission"] is None,
                         timeout=3)
         assert st["audio_reason"] is None
@@ -717,22 +771,22 @@ def test_audio_and_permission_states_for_the_home_window(mock):
 
 def test_disconnect_drops_clients_and_refuses_new_ones_for_a_while(mock):
     base = f"http://127.0.0.1:{mock}"
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         recv(ws)
-        assert httpx.post(f"{base}/mock/control", json={"disconnect_ms": 800}).status_code == 200
+        assert HTTP.post(f"{base}/mock/control", json={"disconnect_ms": 800}).status_code == 200
         with pytest.raises(Exception):  # closed by the mock
             for _ in range(200):
                 recv(ws, timeout=2)
     with pytest.raises(Exception):  # refused while "offline"
-        with connect(f"ws://127.0.0.1:{mock}/ws", open_timeout=2) as ws:
+        with open_ws(mock) as ws:
             recv(ws, timeout=2)
     time.sleep(1.0)
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:  # back
+    with open_ws(mock) as ws:  # back
         assert recv(ws)["type"] == "track"
 
 
 def test_health_identifies_the_mock_as_afterglow(mock):
-    r = httpx.get(f"http://127.0.0.1:{mock}/health")
+    r = HTTP.get(f"http://127.0.0.1:{mock}/health")
     assert r.status_code == 200 and r.json() == {"app": "afterglow", "mock": True}
 
 
@@ -754,10 +808,10 @@ def test_view_backgrounds_logic_without_server():
 
 def test_view_backgrounds_over_control(mock):
     base = f"http://127.0.0.1:{mock}"
-    r = httpx.post(f"{base}/mock/control", json={"constellation_background": "color"})
+    r = HTTP.post(f"{base}/mock/control", json={"constellation_background": "color"})
     assert r.status_code == 200 and r.json()["constellation_background"] == "color"
-    assert httpx.post(f"{base}/mock/control", json={"constellation_background": "rainbow"}).status_code == 400
-    httpx.post(f"{base}/mock/control", json={"constellation_background": "black"})
+    assert HTTP.post(f"{base}/mock/control", json={"constellation_background": "rainbow"}).status_code == 400
+    HTTP.post(f"{base}/mock/control", json={"constellation_background": "black"})
 
 
 def test_view_look_options_logic_without_server():
@@ -780,15 +834,15 @@ def test_view_look_options_logic_without_server():
 
 def test_view_look_options_over_control(mock):
     base = f"http://127.0.0.1:{mock}"
-    r = httpx.post(f"{base}/mock/control", json={"kinetic_card": "always"})
+    r = HTTP.post(f"{base}/mock/control", json={"kinetic_card": "always"})
     assert r.status_code == 200 and r.json()["kinetic_card"] == "always"
-    assert httpx.post(f"{base}/mock/control", json={"kinetic_card": "sometimes"}).status_code == 400
-    httpx.post(f"{base}/mock/control", json={"kinetic_card": "off"})
+    assert HTTP.post(f"{base}/mock/control", json={"kinetic_card": "sometimes"}).status_code == 400
+    HTTP.post(f"{base}/mock/control", json={"kinetic_card": "off"})
 
 
 def test_lyrics_extra_setting(mock):
     base = f"http://127.0.0.1:{mock}"
-    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+    with open_ws(mock) as ws:
         first = [recv(ws) for _ in range(6)]
         assert first[1]["translation_lang"] is None and first[1]["roman_lang"] is None
         assert first[3]["lyrics_extra"] == "off"
@@ -798,8 +852,8 @@ def test_lyrics_extra_setting(mock):
         s = recv_until(ws, lambda m: m["type"] == "settings")
         assert s["lyrics_extra"] == "translation"
 
-        r = httpx.post(f"{base}/mock/control", json={"lyrics_extra": "roman"})
+        r = HTTP.post(f"{base}/mock/control", json={"lyrics_extra": "roman"})
         assert r.status_code == 200 and r.json()["lyrics_extra"] == "roman"
 
-        assert httpx.post(f"{base}/mock/control", json={"lyrics_extra": "both"}).status_code == 400
-        httpx.post(f"{base}/mock/control", json={"track": 0, "lyrics_extra": "off"})
+        assert HTTP.post(f"{base}/mock/control", json={"lyrics_extra": "both"}).status_code == 400
+        HTTP.post(f"{base}/mock/control", json={"track": 0, "lyrics_extra": "off"})

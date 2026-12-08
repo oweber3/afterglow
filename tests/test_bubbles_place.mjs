@@ -201,9 +201,26 @@ test("maps stay exactly as they were drawn (a fingerprint of the generated data)
 });
 
 test("a dense map is quick to make (it was a long frame when a place card appeared)", () => {
+  // The work a map does is what must not grow, and that is counted, not timed: every street
+  // and block of a dense map, which was 3 ms warm and 25 ms cold before the grid was made
+  // faster. Counting is what makes this test say the same thing on a loaded machine or a
+  // CI runner; the time below is only a backstop with a wide margin.
+  const streetCount = (s) => s.regions.reduce((n, r) => n + r.streets.length, 0);
+  const blockCount = (s) => s.regions.reduce((n, r) => n + r.blocks.length, 0);
+  const dense = P.mapSpec("Springfield", "neighborhood", 2.8);
+  // 1099 streets and 1441 blocks today: a halved grid step would quadruple them.
+  assert.ok(streetCount(dense) < 1500, `${streetCount(dense)} streets`);
+  assert.ok(blockCount(dense) < 4000, `${blockCount(dense)} blocks`);
+
+  // Time: the best of a few batches. A busy machine stretches single samples and sometimes a
+  // whole batch, but hardly every map of every batch. About 1 ms here; 8 ms is 8x that, and
+  // still under the 25 ms the old cold path took.
   P.mapSpec("warm-up", "neighborhood", 2.8);
-  const t0 = performance.now();
-  for (let i = 0; i < 20; i++) P.mapSpec("Street " + i, "neighborhood", 2.8);
-  const each = (performance.now() - t0) / 20;
-  assert.ok(each < 8, `${each.toFixed(2)} ms per map`);   // about 0.5 ms; it was about 3 ms warm, 25 ms cold
+  let best = Infinity;
+  for (let batch = 0; batch < 5; batch++) {
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) P.mapSpec("Street " + i, "neighborhood", 2.8);
+    best = Math.min(best, (performance.now() - t0) / 20);
+  }
+  assert.ok(best < 8, `${best.toFixed(2)} ms per map (best of 5 batches)`);
 });
