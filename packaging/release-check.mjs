@@ -34,11 +34,15 @@
 // draft's *own* latest-mac.json and latest.yml back through the asset API (drafts
 // need the asset API with a token), checks every required file with those, compares
 // each of GitHub's assets — size, and the digest when the API returns one — with the
-// file built here (--local), then PATCHes draft=false and reads the release back to
-// see that GitHub says published. A PATCH GitHub accepted but did not apply is
-// retried like a failed one; the draft is left alone if any file is wrong, and the
-// recovery run (release.yml's promote_tag input) uses the same command without
-// --local. Publishing a draft that already went through is a pass, not an error.
+// file built here (--local), or in promote mode (without --local) downloads the Mac
+// zip(s) and Windows installer from the draft and checks their SHA-512 against the
+// manifests (and GitHub's digest when present) plus checks the current latest release
+// so an older draft is published with make_latest=false instead of moving latest
+// backward, then PATCHes draft=false and reads the release back to see that GitHub
+// says published. A PATCH GitHub accepted but did not apply is retried like a failed
+// one; the draft is left alone if any file is wrong, and the recovery run
+// (release.yml's promote_tag input) uses the same command without --local.
+// Publishing a draft that already went through is a pass, not an error.
 //
 // release checks the published release GitHub calls the newest: `gh release view
 // --json ...` or the REST list, and the release for this version must carry every
@@ -74,7 +78,7 @@ import { createRequire } from "node:module";
 import { FINAL_NAME, checkLatestYml, readLatestYml, sha512Base64 } from "./updater-files.mjs";
 
 // The app's updater: the manifest is checked with the parser the app uses.
-const { MAC_ZIPS, MAC_MANIFEST, parseMacManifest } = createRequire(import.meta.url)("../electron/lib/updates.js");
+const { MAC_ZIPS, MAC_MANIFEST, parseMacManifest, parseVersion, isNewer } = createRequire(import.meta.url)("../electron/lib/updates.js");
 
 // Every release carries these, under exactly these names (CLAUDE.md): the site's
 // download buttons link to the .exe and the .dmg, electron-updater reads
@@ -450,15 +454,118 @@ export function checkDraft({ release, version, localDir = null, manifestText, ym
   return problems;
 }
 
+// Downloads a draft asset through the API (with auth) and computes its byte length,
+// SHA-512 (for latest-mac.json / latest.yml) and SHA-256 (for GitHub's digest).
+async function fetchAssetHashes({ fetchFn, asset, token = null, timeoutMs = 5 * 60 * 1000 } = {}) {
+  const name = asset && asset.name ? asset.name : "asset";
+  const failed = (why) => ({ bytes: 0, sha512: null, sha256: null, problem: `could not download the draft's ${name}: ${why}` });
+  if (!asset || !asset.url) return failed("the draft lists it without a URL to read it");
+  let response;
+  try {
+    response = await fetchFn(asset.url, { headers: apiHeaders(token, "application/octet-stream"), signal: AbortSignal.timeout(timeoutMs) });
+  } catch (err) {
+    return failed(err && err.message ? err.message : String(err));
+  }
+  if (response.status === 404) return failed("GitHub has no file for it");
+  if (response.status !== 200) return failed(`GitHub answered ${response.status}`);
+  const h512 = createHash("sha512");
+  const h256 = createHash("sha256");
+  let bytes = 0;
+  try {
+    if (response.body && typeof response.body.getReader === "function") {
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.length;
+        h512.update(value);
+        h256.update(value);
+      }
+    } else if (typeof response.arrayBuffer === "function") {
+      const buf = Buffer.from(await response.arrayBuffer());
+      bytes = buf.length;
+      h512.update(buf);
+      h256.update(buf);
+    } else {
+      return failed("response has no body");
+    }
+  } catch (err) {
+    return failed(err && err.message ? err.message : String(err));
+  }
+  if (Number.isSafeInteger(asset.size) && bytes !== asset.size) {
+    return failed(`downloaded ${bytes} bytes, expected ${asset.size}`);
+  }
+  return { bytes, sha512: h512.digest("base64"), sha256: h256.digest("hex"), problem: null };
+}
+
+// In promote mode (no --local folder), verify the draft's own Mac zip(s) and Windows
+// installer by downloading them from the draft's asset API and checking their SHA-512
+// against latest-mac.json / latest.yml (and GitHub's digest when present).
+async function verifyDraftAssets({ fetchFn, release, manifestText, ymlText, version, token = null, timeoutMs = 5 * 60 * 1000 } = {}) {
+  const assets = release && Array.isArray(release.assets) ? release.assets : [];
+  const manifest = JSON.parse(manifestText);
+  const read = parseMacManifest(manifest, version, MAC_ZIPS);
+  const ymlInfo = readLatestYml(String(ymlText ?? ""));
+  const targets = [
+    ...(read ? read.files.map((f) => ({ name: f.name, expectedSha512: f.sha512, source: MAC_MANIFEST })) : []),
+    { name: FINAL_NAME, expectedSha512: ymlInfo.sha512, source: "latest.yml" },
+  ];
+  const problems = [];
+  for (const { name, expectedSha512, source } of targets) {
+    const asset = assets.find((a) => a && a.name === name);
+    const got = await fetchAssetHashes({ fetchFn, asset, token, timeoutMs });
+    if (got.problem) return { problems: [], problem: got.problem };
+    if (got.sha512 !== expectedSha512) {
+      problems.push(`the draft's ${name} does not match the SHA-512 in ${source}`);
+    }
+    const digest = assetDigest(asset);
+    if (digest && got.sha256 !== digest) {
+      problems.push(`the draft's ${name} does not match GitHub's digest`);
+    }
+  }
+  return { problems, problem: null };
+}
+
+// Current latest published release tag on GitHub: { tag, problem }. 404 is confirmed
+// none (first release); any other failure is a problem so promote never guesses and
+// moves latest backward.
+async function fetchLatestRelease({ fetchFn, repo, token = null, timeoutMs = 20000 } = {}) {
+  let response;
+  try {
+    response = await fetchFn(`${API}/repos/${repo}/releases/latest`, {
+      headers: apiHeaders(token),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    return { tag: null, problem: `could not ask GitHub for the current latest release (${err && err.message ? err.message : err})` };
+  }
+  if (response.status === 404) return { tag: null, problem: null };
+  if (response.status !== 200) return { tag: null, problem: `GitHub answered ${response.status} for the current latest release` };
+  let json;
+  try {
+    json = await response.json();
+  } catch {
+    return { tag: null, problem: "the current latest release on GitHub is not JSON" };
+  }
+  const tag = json && typeof json.tag_name === "string" ? json.tag_name.trim() : "";
+  if (!tag || !parseVersion(tag)) {
+    return { tag: null, problem: "the current latest release on GitHub has no usable tag" };
+  }
+  return { tag, problem: null };
+}
+
 // What release.yml's publish job does, and its promote_tag recovery run: find the
-// draft, check it the way checkDraft describes, and PATCH it to published, reading it
-// back to see that GitHub agrees. One attempt is one round trip; a release GitHub
-// accepted but did not apply (or a build still uploading) is retried with a growing
-// pause. A release that is already published and complete is a pass, not an error, so
-// re-running the job changes nothing.
+// draft, check it the way checkDraft describes (plus in promote mode downloading and
+// verifying the draft's binary hashes and checking whether a newer release is already
+// latest), and PATCH it to published, reading it back to see that GitHub agrees. One
+// attempt is one round trip; a release GitHub accepted but did not apply (or a build
+// still uploading) is retried with a growing pause. A release that is already
+// published and complete is a pass, not an error, so re-running the job changes
+// nothing.
 export async function publishDraftRelease({
   fetchFn, repo, version, token = null, localDir = null,
-  attempts = 5, delayMs = 2000, timeoutMs = 20000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  attempts = 5, delayMs = 2000, timeoutMs = 20000, downloadTimeoutMs = 5 * 60 * 1000,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 } = {}) {
   const tag = `v${version}`;
   let problems = [];
@@ -487,8 +594,30 @@ export async function publishDraftRelease({
       problem = null;
       continue;
     }
+    let isLatest = true;
+    if (!localDir) {
+      const verified = await verifyDraftAssets({
+        fetchFn, release, manifestText: manifests.manifestText, ymlText: manifests.ymlText,
+        version, token, timeoutMs: downloadTimeoutMs,
+      });
+      if (verified.problem) {
+        problem = verified.problem;
+        continue;
+      }
+      if (verified.problems.length) {
+        problems = verified.problems;
+        problem = null;
+        continue;
+      }
+      const latest = await fetchLatestRelease({ fetchFn, repo, token, timeoutMs });
+      if (latest.problem) {
+        problem = latest.problem;
+        continue;
+      }
+      isLatest = !(latest.tag && isNewer(latest.tag, version));
+    }
     if (release.isDraft === false) {
-      return { ok: true, alreadyPublished: true, published: false, attempts: attempt, problems: [], problem: null };
+      return { ok: true, alreadyPublished: true, published: false, isLatest, attempts: attempt, problems: [], problem: null };
     }
     if (!release.id) {
       problem = `GitHub did not say which release ${tag} is, so it cannot be published`;
@@ -499,7 +628,7 @@ export async function publishDraftRelease({
       patched = await fetchFn(`${API}/repos/${repo}/releases/${release.id}`, {
         method: "PATCH",
         headers: { ...apiHeaders(token), "Content-Type": "application/json" },
-        body: JSON.stringify({ draft: false }),
+        body: JSON.stringify(isLatest ? { draft: false } : { draft: false, make_latest: "false" }),
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
@@ -516,13 +645,13 @@ export async function publishDraftRelease({
       continue;
     }
     if (confirmed.json && confirmed.json.draft === false) {
-      return { ok: true, alreadyPublished: false, published: true, attempts: attempt, problems: [], problem: null };
+      return { ok: true, alreadyPublished: false, published: true, isLatest, attempts: attempt, problems: [], problem: null };
     }
     problem = `GitHub accepted publishing ${tag}, but still shows it as a draft`;
   }
   // A read that failed says nothing about the files (they may be fine), so only one of
   // the two is reported: the last problems found with the files, or why the attempt failed.
-  return { ok: false, alreadyPublished: false, published: false, attempts: lastAttempt, problems: problem ? [] : problems, problem };
+  return { ok: false, alreadyPublished: false, published: false, isLatest: false, attempts: lastAttempt, problems: problem ? [] : problems, problem };
 }
 
 // -- Afterglow Dev: which build is newer ----------------------------------------
@@ -732,12 +861,12 @@ async function publish(args) {
     return 1;
   }
   if (result.alreadyPublished) {
-    append(process.env.GITHUB_OUTPUT, "published=false\n");
+    append(process.env.GITHUB_OUTPUT, `published=false\nis_latest=${result.isLatest ? "true" : "false"}\n`);
     console.log(`v${version} is already published with every file: nothing to do`);
     return 0;
   }
-  append(process.env.GITHUB_OUTPUT, "published=true\n");
-  console.log(`v${version} is published (attempt ${result.attempts})`);
+  append(process.env.GITHUB_OUTPUT, `published=true\nis_latest=${result.isLatest ? "true" : "false"}\n`);
+  console.log(`v${version} is published (attempt ${result.attempts})${result.isLatest ? "" : " with make_latest=false (a newer release is already latest)"}`);
   return 0;
 }
 
@@ -802,6 +931,19 @@ export function fixedIssues(text) {
   return [...numbers].sort((a, b) => a - b);
 }
 
+// The previous v* tag in `tag`'s own ancestry (empty string if none, e.g. the
+// first release). Using ancestry rather than globally sorting all v* tags avoids
+// picking a newer release when promoting or releasing an older tag.
+export function previousReleaseTag(tag, { cwd } = {}) {
+  try {
+    return execFileSync("git", ["describe", "--tags", "--abbrev=0", "--match", "v*", `${tag}^`], {
+      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1024 * 1024,
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
 // The release's word on the issues it fixed. A courtesy, not a check: the release is
 // already published by the time this runs, so a comment that cannot be posted is a
 // warning on the run, never a failed release.
@@ -814,16 +956,7 @@ async function comments(args) {
   }
   const tag = `v${version}`;
   const git = (gitArgs) => execFileSync("git", gitArgs, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  let previous = "";
-  try {
-    previous = git(["tag", "--list", "v*", "--sort=-v:refname"])
-      .split(/\r?\n/)
-      .map((one) => one.trim())
-      .filter((one) => one && one !== tag)[0] || "";
-  } catch (err) {
-    console.error(`::warning::could not list the tags, so the issues ${tag} fixes are not commented on (${err && err.message ? err.message : err})`);
-    return 0;
-  }
+  const previous = previousReleaseTag(tag);
   let log = "";
   try {
     log = git(["log", "--format=%B", previous ? `${previous}..${tag}` : tag]);

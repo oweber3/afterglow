@@ -54,8 +54,11 @@
 #                 tagged a complete draft but could not make GitHub publish it leaves
 #                 a tag, a draft and nothing for a later run to do; instead of deleting
 #                 the tag, run this workflow with promote_tag=v<version> and it checks
-#                 that draft again and publishes it (release-check.mjs publish without
-#                 a local folder, so nothing is compared with a build on this machine).
+#                 that draft again (downloading its zip and installer to verify their
+#                 sha512 against latest-mac.json / latest.yml and GitHub's digest),
+#                 publishes it with make_latest=false if a newer release is already
+#                 latest, verifies it is published with all files, and prints a notice
+#                 if the optional Intel Mac files are not attached.
 #
 # Nothing is committed back: the version lives in the tag; the builds stamp it
 # into electron/package.json on GitHub's machine only.
@@ -314,6 +317,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EXPECTED: ${{ needs.version.outputs.version }}
+          AFTERGLOW_NEXT_VERSION_FILE: next-version.txt
         run: |
           # No `tee` here either: its exit status would be lost. A real publish is
           # checked on GitHub in the next step, not in this log. It creates the
@@ -441,9 +445,10 @@ jobs:
     # that tagged and uploaded a complete draft but could not make GitHub publish it
     # leaves a tag, a draft, and nothing for a later run to do — semantic-release then
     # finds no new commits, so the tag cannot just be pushed again. Deleting the tag is
-    # not needed either: this finds the draft for that tag, checks the same files with
-    # the same command (release-check.mjs publish, without a local folder: nothing is
-    # compared with a build on this machine) and publishes it.
+    # not needed either: this finds the draft for that tag, downloads and verifies its
+    # manifests and binaries (release-check.mjs publish, without --local), publishes
+    # it (using make_latest=false if a newer release is already latest), and verifies
+    # the published release.
     if: github.event_name == 'workflow_dispatch' && inputs.promote_tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -474,25 +479,34 @@ jobs:
           esac
       - name: The draft for that tag, checked, then published
         id: publish
-        # VERSION comes from the step above (GITHUB_ENV). No --local: the files were
-        # checked against the build when they were uploaded, and that build is not on
-        # this machine; what is checked here is the release GitHub has.
+        # VERSION comes from the step above (GITHUB_ENV). No --local: the build is not
+        # on this machine, so publish downloads the draft's Mac zip(s) and Windows
+        # installer via the asset API and verifies their SHA-512 against the draft's
+        # manifests (and GitHub's digest when present), and checks /releases/latest so
+        # a stale draft publishes with make_latest=false.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node packaging/release-check.mjs publish "$VERSION"
-      - name: It is the newest published release
-        # What the site's buttons and both updaters resolve to (`gh release view`
-        # without a tag is /releases/latest), with the manifest read from the release
-        # itself. GitHub may need a moment after the PATCH.
+      - name: The published release on GitHub has every file
+        # When promoting the newest release, check /releases/latest (`gh release view`
+        # without a tag); when promoting an older draft (is_latest=false), check the
+        # promoted tag directly so the newer release stays latest. GitHub may need a
+        # moment after the PATCH.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IS_LATEST: ${{ steps.publish.outputs.is_latest }}
         run: |
           mkdir -p release-check
           ready=0
           for attempt in 1 2 3 4 5; do
             if [ "$attempt" -gt 1 ]; then sleep 5; fi
             rm -f release-check/release.json release-check/latest-mac.json
-            if ! gh release view --json tagName,isDraft,isPrerelease,assets > release-check/release.json; then
+            if [ "$IS_LATEST" = "false" ]; then
+              if ! gh release view "v$VERSION" --json tagName,isDraft,isPrerelease,assets > release-check/release.json; then
+                echo "attempt $attempt: no release to read yet"
+                continue
+              fi
+            elif ! gh release view --json tagName,isDraft,isPrerelease,assets > release-check/release.json; then
               echo "attempt $attempt: no release to read yet"
               continue
             fi
@@ -507,8 +521,15 @@ jobs:
           done
           if [ -f release-check/result.log ]; then cat release-check/result.log; fi
           if [ "$ready" -ne 1 ]; then
-            echo "::error::v$VERSION was published but is not the newest published release with every file (above). Look at Releases on GitHub; nothing is deleted by this run."
+            if [ "$IS_LATEST" = "false" ]; then
+              echo "::error::v$VERSION was published (with make_latest=false), but did not pass the release check above. Look at Releases on GitHub; nothing is deleted by this run."
+            else
+              echo "::error::v$VERSION was published but is not the newest published release with every file (above). Look at Releases on GitHub; nothing is deleted by this run."
+            fi
             exit 1
+          fi
+          if ! grep -q '"Afterglow-Mac-Intel\.dmg"' release-check/release.json; then
+            echo "::notice::v$VERSION does not have the optional Intel Mac files (Afterglow-Mac-Intel.dmg, Afterglow-Mac-Intel.zip). Promote skips attaching them: attach the mac-intel artifact from the original release run by hand (packaging/updater-files.mjs --mac-intel + gh release upload) if needed."
           fi
       - name: The release comments on the issues its commits fixed
         if: steps.publish.outputs.published == 'true'

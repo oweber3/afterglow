@@ -28,14 +28,12 @@ function versionFile(env = process.env) {
   return file || null;
 }
 
-// Writes `version` to the file. A plugin that cannot say which version it picked has
-// to fail the release (semantic-release then exits non-zero, which the workflow
-// notices) rather than leave the run guessing.
+// Writes `version` to the file. When AFTERGLOW_NEXT_VERSION_FILE is unset, the plugin
+// is a no-op so a missing env can never block a real release; when it is set, failing
+// to write fails the release (semantic-release then exits non-zero).
 function writeVersion(version, { env = process.env, logger = console } = {}) {
   const file = versionFile(env);
-  if (!file) {
-    throw new Error(`${FILE_ENV} is not set, so the next version has nowhere to be written`);
-  }
+  if (!file) return;
   try {
     writeFileSync(file, `${version}\n`);
   } catch (err) {
@@ -52,6 +50,7 @@ module.exports = {
     writeVersion(NONE, context);
   },
   verifyRelease(pluginConfig, context = {}) {
+    if (!versionFile(context.env)) return;
     const version = context.nextRelease && context.nextRelease.version;
     if (!version) throw new Error("semantic-release named no next version in verifyRelease");
     writeVersion(String(version), context);

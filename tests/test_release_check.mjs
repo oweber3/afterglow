@@ -13,8 +13,8 @@ import { createRequire } from "node:module";
 
 import {
   REQUIRED_ASSETS, readVersionFile, decideNextVersion, checkLocalFiles, checkRelease, readRelease,
-  compareAssets, checkDraftLatestYml, checkDraft, fetchDraftManifests, publishDraftRelease, fixedIssues,
-  devRun, compareDevBuilds, fetchLiveDevYml, decideDevPublish,
+  compareAssets, checkDraftLatestYml, checkDraft, fetchDraftManifests, publishDraftRelease,
+  previousReleaseTag, fixedIssues, devRun, compareDevBuilds, fetchLiveDevYml, decideDevPublish,
 } from "../packaging/release-check.mjs";
 import { prepare, prepareMac, MAC_MANIFEST, FINAL_NAME } from "../packaging/updater-files.mjs";
 
@@ -179,15 +179,24 @@ test("semrel-version: verifyRelease writes the version, verifyConditions says no
     assert.deepEqual(decideNextVersion({ text: readFileSync(file, "utf8") }), { ok: true, version: "0.4.1", problem: null });
     assert.ok(logged.some((line) => line.includes("0.4.1")), "says what it wrote");
 
-    // A plugin that cannot say which version is coming fails the release: semantic-release
-    // then exits non-zero, which the workflow notices.
+    // A plugin that cannot say which version is coming fails the release when the output
+    // file is configured; when AFTERGLOW_NEXT_VERSION_FILE is unset, the plugin is a no-op
+    // so a missing env can never block a real release.
     assert.throws(
       () => semrelVersion.verifyRelease({}, { nextRelease: {}, env: { [semrelVersion.FILE_ENV]: file }, logger: { log() {} } }),
       /named no next version/,
     );
-    assert.throws(
+    assert.doesNotThrow(
       () => semrelVersion.verifyConditions({}, { env: {}, logger: { log() {} } }),
-      /AFTERGLOW_NEXT_VERSION_FILE is not set/,
+      "unset env must be a no-op in verifyConditions",
+    );
+    assert.doesNotThrow(
+      () => semrelVersion.verifyRelease({}, { nextRelease: { version: "0.4.1" }, env: { [semrelVersion.FILE_ENV]: "   " }, logger: { log() {} } }),
+      "blank env must be a no-op in verifyRelease",
+    );
+    assert.doesNotThrow(
+      () => semrelVersion.verifyRelease({}, { nextRelease: {}, env: {}, logger: { log() {} } }),
+      "unset env must be a no-op even without nextRelease",
     );
     assert.throws(
       () => semrelVersion.verifyRelease({}, { nextRelease: { version: "0.4.1" }, env: { [semrelVersion.FILE_ENV]: join(dir, "nope", "version.txt") }, logger: { log() {} } }),
@@ -508,17 +517,21 @@ function githubStub(dir, {
   patchStatuses = [200],
   size = {},
   digest = {},
+  bytes = {},
   without = [],
   manifestText = null,
   ymlText = null,
+  latestTag = null,
+  latestStatus = null,
 } = {}) {
+  const assetBytes = (name) => (bytes[name] !== undefined ? Buffer.from(bytes[name]) : readFileSync(join(dir, name)));
   const assets = REQUIRED_ASSETS.filter((name) => !without.includes(name)).map((name) => {
-    const built = join(dir, name);
+    const content = assetBytes(name);
     return {
       name,
-      size: size[name] !== undefined ? size[name] : statSync(built).size,
+      size: size[name] !== undefined ? size[name] : content.length,
       url: assetUrl(name),
-      ...(digest[name] === null ? {} : { digest: digest[name] || `sha256:${createHash("sha256").update(readFileSync(built)).digest("hex")}` }),
+      ...(digest[name] === null ? {} : { digest: digest[name] || `sha256:${createHash("sha256").update(content).digest("hex")}` }),
     };
   });
   const release = { id: 4242, tag_name: "v1.2.3", draft, prerelease: false, assets };
@@ -529,6 +542,11 @@ function githubStub(dir, {
     const method = options.method || "GET";
     calls.push({ url: asked, method, opts: options });
     if (asked === RELEASE_LIST) return reply(200, [{ ...release, draft: state.draft }]);
+    if (asked === `${API}/repos/${REPO}/releases/latest`) {
+      if (latestStatus !== null && latestStatus !== 200) return reply(latestStatus, {});
+      if (latestTag) return reply(200, { tag_name: latestTag, draft: false, prerelease: false });
+      return reply(404, { message: "Not Found" });
+    }
     if (asked === `${API}/repos/${REPO}/releases/4242` && method === "PATCH") {
       const status = patchStatuses[Math.min(state.patches, patchStatuses.length - 1)];
       state.patches += 1;
@@ -538,6 +556,9 @@ function githubStub(dir, {
     if (asked === `${API}/repos/${REPO}/releases/4242`) return reply(200, { id: 4242, tag_name: "v1.2.3", draft: state.draft, prerelease: false });
     if (asked === assetUrl(MAC_MANIFEST)) return reply(200, manifestText === null ? readFileSync(join(dir, MAC_MANIFEST), "utf8") : manifestText);
     if (asked === assetUrl("latest.yml")) return reply(200, ymlText === null ? readFileSync(join(dir, "latest.yml"), "utf8") : ymlText);
+    for (const a of assets) {
+      if (asked === assetUrl(a.name)) return reply(200, assetBytes(a.name));
+    }
     throw new Error(`no fake for ${method} ${asked}`);
   };
   return { fetchFn, calls, state, release };
@@ -552,7 +573,7 @@ test("publish: the draft's own files are read through the API, then it is publis
   try {
     const stub = githubStub(dir);
     const result = await publish(stub, dir);
-    assert.deepEqual(result, { ok: true, alreadyPublished: false, published: true, attempts: 1, problems: [], problem: null });
+    assert.deepEqual(result, { ok: true, alreadyPublished: false, published: true, isLatest: true, attempts: 1, problems: [], problem: null });
 
     // The manifests are read from the draft, not from the folder that was uploaded: a
     // draft's files are not on /releases/download, only the asset API has them.
@@ -630,7 +651,7 @@ test("publish: a PATCH that failed, or that GitHub did not apply, is retried wit
     const flaky = githubStub(dir, { patchStatuses: [500, 200] });
     const sleeps = [];
     const result = await publish(flaky, dir, { sleep: async (ms) => { sleeps.push(ms); } });
-    assert.deepEqual(result, { ok: true, alreadyPublished: false, published: true, attempts: 2, problems: [], problem: null });
+    assert.deepEqual(result, { ok: true, alreadyPublished: false, published: true, isLatest: true, attempts: 2, problems: [], problem: null });
     assert.deepEqual(sleeps, [2000], "waited before trying again");
     assert.equal(flaky.calls.filter((c) => c.method === "PATCH").length, 2);
 
@@ -653,7 +674,7 @@ test("publish: nothing to do, nothing on GitHub, and nothing read are told apart
   try {
     // Published and complete: a re-run changes nothing, and says so.
     const published = githubStub(dir, { draft: false });
-    assert.deepEqual(await publish(published, dir), { ok: true, alreadyPublished: true, published: false, attempts: 1, problems: [], problem: null });
+    assert.deepEqual(await publish(published, dir), { ok: true, alreadyPublished: true, published: false, isLatest: true, attempts: 1, problems: [], problem: null });
     assert.equal(published.calls.filter((c) => c.method === "PATCH").length, 0, "a published release is not touched");
 
     // No release for that version: semantic-release uploaded nothing.
@@ -686,10 +707,17 @@ test("publish: the recovery run checks the draft without a folder to compare it 
   const dir = releaseFolder();
   try {
     // promote_tag: the build is not on this machine, so nothing is compared with it. The
-    // release still has to be complete and its own manifests have to agree with it.
+    // release still has to be complete, its manifests have to agree with the downloaded
+    // binaries (sha512 + digest), and auth headers are sent to the asset API.
     const stub = githubStub(dir);
-    const result = await publishDraftRelease({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
-    assert.deepEqual(result, { ok: true, alreadyPublished: false, published: true, attempts: 1, problems: [], problem: null });
+    const result = await publishDraftRelease({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", token: "tok", sleep: () => {} });
+    assert.deepEqual(result, { ok: true, alreadyPublished: false, published: true, isLatest: true, attempts: 1, problems: [], problem: null });
+    const zipRead = stub.calls.find((c) => c.url === assetUrl("Afterglow-Mac.zip"));
+    const exeRead = stub.calls.find((c) => c.url === assetUrl("Afterglow-Setup.exe"));
+    assert.ok(zipRead && exeRead, "downloads the Mac zip and Windows installer from the draft");
+    assert.equal(zipRead.opts.headers.Authorization, "Bearer tok");
+    assert.equal(zipRead.opts.headers.Accept, "application/octet-stream");
+    assert.equal(exeRead.opts.headers.Authorization, "Bearer tok");
 
     // A wrong size on GitHub is still wrong, even without the file to compare it with:
     // latest.yml has to name the size the release has.
@@ -697,6 +725,81 @@ test("publish: the recovery run checks the draft without a folder to compare it 
     const mismatch = await publishDraftRelease({ fetchFn: githubStub(dir, { ymlText: yml }).fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
     assert.equal(mismatch.ok, false);
     assert.ok(mismatch.problems.some((p) => /latest\.yml says Afterglow-Setup\.exe is 10 bytes, the draft has 4096/.test(p)), mismatch.problems.join(" / "));
+
+    // Same size as latest-mac.json says, but different bytes: must fail in promote mode.
+    const wrongZip = githubStub(dir, { bytes: { "Afterglow-Mac.zip": Buffer.alloc(1234, 9) } });
+    const zipMismatch = await publishDraftRelease({ fetchFn: wrongZip.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
+    assert.equal(zipMismatch.ok, false);
+    assert.ok(zipMismatch.problems.some((p) => /Afterglow-Mac\.zip.*SHA-512|SHA-512.*Afterglow-Mac\.zip/i.test(p)), zipMismatch.problems.join(" / "));
+    assert.equal(wrongZip.calls.filter((c) => c.method === "PATCH").length, 0);
+
+    // Same size as latest.yml says, but different installer bytes: must fail in promote mode.
+    const wrongExe = githubStub(dir, { bytes: { "Afterglow-Setup.exe": Buffer.alloc(4096, 9) } });
+    const exeMismatch = await publishDraftRelease({ fetchFn: wrongExe.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
+    assert.equal(exeMismatch.ok, false);
+    assert.ok(exeMismatch.problems.some((p) => /Afterglow-Setup\.exe.*SHA-512|SHA-512.*Afterglow-Setup\.exe/i.test(p)), exeMismatch.problems.join(" / "));
+    assert.equal(wrongExe.calls.filter((c) => c.method === "PATCH").length, 0);
+
+    // Matching sha512, but GitHub's digest disagrees with the downloaded asset bytes: must fail.
+    const badDigest = githubStub(dir, { digest: { "Afterglow-Mac.zip": `sha256:${"0".repeat(64)}` } });
+    const digestMismatch = await publishDraftRelease({ fetchFn: badDigest.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
+    assert.equal(digestMismatch.ok, false);
+    assert.ok(digestMismatch.problems.some((p) => /Afterglow-Mac\.zip.*digest/i.test(p)), digestMismatch.problems.join(" / "));
+
+    // Absent digest is still allowed when sha512 matches.
+    const noDigest = githubStub(dir, { digest: Object.fromEntries(REQUIRED_ASSETS.map((n) => [n, null])) });
+    assert.equal((await publishDraftRelease({ fetchFn: noDigest.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} })).ok, true);
+
+    // Streaming response.body (the path real fetch takes) hashes across chunks accurately.
+    const base = githubStub(dir);
+    const streamFetch = async (url, opts) => {
+      const res = await base.fetchFn(url, opts);
+      if (String(url) === assetUrl("Afterglow-Mac.zip")) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        const mid = Math.floor(buf.length / 2);
+        return {
+          status: res.status,
+          ok: res.ok,
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(buf.subarray(0, mid));
+              controller.enqueue(buf.subarray(mid));
+              controller.close();
+            },
+          }),
+        };
+      }
+      return res;
+    };
+    assert.equal((await publishDraftRelease({ fetchFn: streamFetch, repo: REPO, version: "1.2.3", sleep: () => {} })).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("publish: promoting a stale draft uses make_latest=false when a newer release is already latest", async () => {
+  const dir = releaseFolder();
+  try {
+    // Newer release (v1.2.4) is already latest -> promote v1.2.3 with make_latest="false".
+    const stale = githubStub(dir, { latestTag: "v1.2.4" });
+    const staleResult = await publishDraftRelease({ fetchFn: stale.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
+    assert.deepEqual(staleResult, { ok: true, alreadyPublished: false, published: true, isLatest: false, attempts: 1, problems: [], problem: null });
+    const stalePatch = stale.calls.find((c) => c.method === "PATCH");
+    assert.deepEqual(JSON.parse(stalePatch.opts.body), { draft: false, make_latest: "false" });
+
+    // Older release (v1.2.2) is latest -> promote v1.2.3 as latest normally.
+    const newer = githubStub(dir, { latestTag: "v1.2.2" });
+    const newerResult = await publishDraftRelease({ fetchFn: newer.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
+    assert.deepEqual(newerResult, { ok: true, alreadyPublished: false, published: true, isLatest: true, attempts: 1, problems: [], problem: null });
+    const newerPatch = newer.calls.find((c) => c.method === "PATCH");
+    assert.deepEqual(JSON.parse(newerPatch.opts.body), { draft: false });
+
+    // Reading /releases/latest failed -> must not risk moving latest backward.
+    const errLatest = githubStub(dir, { latestStatus: 500 });
+    const failed = await publishDraftRelease({ fetchFn: errLatest.fetchFn, repo: REPO, version: "1.2.3", attempts: 2, delayMs: 1, sleep: () => {} });
+    assert.equal(failed.ok, false);
+    assert.match(failed.problem, /latest release/);
+    assert.equal(errLatest.calls.filter((c) => c.method === "PATCH").length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -778,6 +881,39 @@ test("comments: the issues a release's commits say they close", () => {
   assert.deepEqual(fixedIssues(null), []);
 });
 
+test("comments: previousReleaseTag picks the previous v* tag in ancestry, not globally highest", () => {
+  const repo = mkdtempSync(join(tmpdir(), "afterglow-comments-git-"));
+  const git = (args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  try {
+    git(["init"]);
+    git(["config", "user.email", "test@example.com"]);
+    git(["config", "user.name", "Test"]);
+    writeFileSync(join(repo, "a.txt"), "1\n");
+    git(["add", "."]);
+    git(["commit", "-m", "fix: first\n\nCloses #1"]);
+    git(["tag", "v0.1.0"]);
+
+    writeFileSync(join(repo, "a.txt"), "2\n");
+    git(["add", "."]);
+    git(["commit", "-m", "fix: second\n\nCloses #2"]);
+    git(["tag", "v0.2.0"]);
+    git(["tag", "dev-build"]);
+
+    writeFileSync(join(repo, "a.txt"), "3\n");
+    git(["add", "."]);
+    git(["commit", "-m", "feat: third\n\nCloses #3"]);
+    git(["tag", "v0.3.0"]);
+
+    assert.equal(previousReleaseTag("v0.3.0", { cwd: repo }), "v0.2.0");
+    assert.equal(previousReleaseTag("v0.2.0", { cwd: repo }), "v0.1.0");
+    assert.equal(previousReleaseTag("v0.1.0", { cwd: repo }), "");
+    const log = git(["log", "--format=%B", `${previousReleaseTag("v0.2.0", { cwd: repo })}..v0.2.0`]);
+    assert.deepEqual(fixedIssues(log), [2]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("comments: the command takes a version, and nothing else", () => {
   assert.equal(cli(["comments"]).code, 2);
   assert.equal(cli(["comments", "1.2"]).code, 2);
@@ -792,12 +928,19 @@ const reply = (status, body) => ({
   status,
   ok: status >= 200 && status < 300,
   async json() {
-    if (body && typeof body === "object") return body;
+    if (body && typeof body === "object" && !Buffer.isBuffer(body) && !(body instanceof Uint8Array)) return body;
     throw new Error("not JSON");
   },
   async text() {
     if (typeof body === "string") return body;
     throw new Error("no text");
+  },
+  async arrayBuffer() {
+    if (Buffer.isBuffer(body) || body instanceof Uint8Array) {
+      return body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
+    }
+    if (typeof body === "string") return Buffer.from(body, "utf8").buffer;
+    throw new Error("no bytes");
   },
 });
 
@@ -919,6 +1062,8 @@ test("release.yml: nothing is tagged for a version the builds do not carry", () 
   assert.match(publish, /AFTERGLOW_NEXT_VERSION_FILE: next-version\.txt/);
   assert.match(publish, /release-check\.mjs next-version "\$AFTERGLOW_NEXT_VERSION_FILE" --exit-status "\$status" --expect "\$EXPECTED"/);
   assert.ok(publish.indexOf("--expect") < publish.indexOf("semantic-release > release.log"), "checked before the real run tags anything");
+  const realPublish = publish.slice(publish.indexOf("- name: Publish"), publish.indexOf("- name: The draft"));
+  assert.match(realPublish, /AFTERGLOW_NEXT_VERSION_FILE: next-version\.txt/, "Publish step also sets AFTERGLOW_NEXT_VERSION_FILE");
 });
 
 test("release.yml: every file is checked locally, then the draft's own files are read, then it is published", () => {
@@ -981,7 +1126,11 @@ test("release.yml: a draft that could not be published is recovered with promote
   assert.match(promote, /::error::promote_tag has to be a release tag/);
   // The same check and the same command, without a folder to compare with.
   assert.match(promote, /run: node packaging\/release-check\.mjs publish "\$VERSION"/);
-  assert.match(promote, /release-check\.mjs release release-check\/release\.json "\$VERSION" --manifest release-check\/latest-mac\.json/, "and it is read back as the newest published release");
+  assert.match(promote, /steps\.publish\.outputs\.is_latest/);
+  assert.match(promote, /gh release view "v\$VERSION" --json tagName,isDraft,isPrerelease,assets/);
+  assert.match(promote, /gh release view --json tagName,isDraft,isPrerelease,assets/);
+  assert.match(promote, /release-check\.mjs release release-check\/release\.json "\$VERSION" --manifest release-check\/latest-mac\.json/, "and it is read back as the published release");
+  assert.match(promote, /::notice::.*Intel/);
   assert.match(promote, /release-check\.mjs comments "\$VERSION"/);
   // A normal push does not run the recovery; a recovery does not build or test anything.
   assert.match(wf, /if: github\.ref == 'refs\/heads\/main' && inputs\.promote_tag == ''/);

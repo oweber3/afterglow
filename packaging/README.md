@@ -160,11 +160,19 @@ release, and the upload is fine. Publish it by hand instead:
 1. GitHub > **Actions** > **Release** > **Run workflow**, branch `main`.
 2. In `promote_tag`, the tag of that release: `v` and its version, for example
    `v0.4.1`. Leave it empty for a normal release run.
-3. **Run workflow**. The `promote` job finds that draft, checks the same files
-   (the build is not on the machine that runs it, so nothing is compared with a
-   local folder: they were checked when they were uploaded), publishes it,
-   checks it is the newest published release, and comments on the issues it
-   fixes. Running it on a release that is already published changes nothing.
+3. **Run workflow**. The `promote` job finds that draft, checks the same files,
+   downloads the draft's Mac zip(s) and Windows installer through the asset API
+   to verify their SHA-512 against `latest-mac.json` and `latest.yml` (and
+   GitHub's `digest` when present), and checks GitHub's current latest release:
+   if a newer release is already published, it publishes with `make_latest=false`
+   (so `latest` never moves backward) and checks that tag directly instead of
+   `/releases/latest`; otherwise it publishes normally and checks it is the
+   newest published release. It then comments on the issues the commits since
+   the previous `v*` tag in its ancestry say they fix, and prints a notice if
+   the optional Intel Mac files are not attached (`promote` skips attaching them,
+   so attach the original run's `mac-intel` artifact with
+   `packaging/updater-files.mjs --mac-intel` and `gh release upload` if needed).
+   Running it on a release that is already published changes nothing.
 
 A draft whose *files* are wrong is the other case, and the failing step says
 which file: delete that draft release and the tag on GitHub, then run the
