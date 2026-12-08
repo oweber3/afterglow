@@ -20,6 +20,9 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 WEB = Path(os.environ.get("AFTERGLOW_WEB_DIR") or ROOT / "web")
+# The licenses of everything the backend ships with (tools/build_notices.py writes it).
+# It lands at the root of the frozen folder, _internal\THIRD-PARTY-NOTICES.txt.
+NOTICES = ROOT / "THIRD-PARTY-NOTICES.txt"
 MAC = sys.platform == "darwin"
 ICON = ROOT / "electron" / "build" / "icon.ico"
 
@@ -36,7 +39,7 @@ if MAC:
 a = Analysis(
     [str(ROOT / "electron" / "backend_guard.py")],
     pathex=[str(ROOT)],
-    datas=[(str(WEB), "web")] + collect_data_files("soundcard"),
+    datas=[(str(WEB), "web"), (str(NOTICES), ".")] + collect_data_files("soundcard"),
     hiddenimports=hidden,
     excludes=["tkinter", "pytest", "IPython", "matplotlib", "test", "unittest.test"]
     + (["winrt"] if MAC else []),

@@ -38,6 +38,10 @@
         "to": "backend"
       },
       {
+        "from": "../THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
+      },
+      {
         "from": "../web/shared/client.js",
         "to": "web/shared/client.js"
       },

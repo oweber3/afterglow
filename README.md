@@ -860,3 +860,9 @@ Afterglow runs on macOS 13 or later with the Music app, from a disk image (`Afte
 8. ✅ Home window, Start/Stop full screen, settings window, text size, accent colour and glow presets
 9. ✅ Windows installer (`packaging\build.ps1`)
 10. Mac port: backend, desktop app, system audio and a Mac installer done; more multi-display checks still to do (see [docs/mac-port.md](docs/mac-port.md))
+
+## License
+
+Afterglow is MIT licensed: see [LICENSE](LICENSE). You can use, change and share it, including in your own and in commercial projects, as long as the copyright notice and the permission notice stay with it; there is no warranty.
+
+The third-party software Afterglow ships is listed with its license in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which is generated from the dependency lists by `tools/build_notices.py` and installed next to the app. The Map view's place data comes from [GeoNames](https://www.geonames.org) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
