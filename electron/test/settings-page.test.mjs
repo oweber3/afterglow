@@ -42,6 +42,24 @@ test("the tab bar has its own strip at the bottom: nothing scrolls under it", ()
   assert.ok(barH >= 56, "the bar is still tall enough for its labels");
 });
 
+// AG22: the page that fades out during a tab switch is fixed to the window (it must not jump
+// when the incoming page resets the scroll), so it has to be told where the room ends: it used
+// to run to the window's bottom edge and paint over the tab bar's strip.
+test("the page leaving on a tab switch is clipped to the room above the tab bar", () => {
+  const leaving = rule(css, ".page.is-leaving");
+  assert.equal(prop(leaving, "position"), "fixed", "still fixed, so the switch does not move it");
+  assert.equal(prop(leaving, "bottom"), "var(--tabs-h)", "it ends where the tab bar's strip begins");
+  assert.equal(prop(leaving, "overflow"), "hidden", "nothing inside it spills past that edge");
+  assert.match(js, /prevEl\.style\.top = /, "its top is the scroll position it had, set by the page");
+  // The same line as the room it is clipped to: in an 800 px tall window the leaving page's
+  // bottom edge is the scroll area's, which is the tab bar's top edge.
+  const tabsH = px(prop(rule(css, ":root"), "--tabs-h"));
+  const barH = px(prop(rule(css, ".tabs"), "height"));
+  const barBottom = length(prop(rule(css, ".tabs"), "bottom"));
+  assert.equal(prop(rule(css, ".app"), "height"), "calc(100% - var(--tabs-h))", "the room the pages scroll in");
+  assert.equal(800 - tabsH, 800 - barBottom - barH, "the leaving page stops at the bar, never over it");
+});
+
 // AG51: every tab has the same column geometry, so switching tabs does not jump.
 test("one page width on every tab: the columns do not jump when you switch", () => {
   assert.match(prop(rule(css, ":root"), "--page-w") || "", /^\d+px$/, "one width, in a token");
@@ -58,6 +76,94 @@ test("one page width on every tab: the columns do not jump when you switch", () 
   assert.ok(!/max-width: 860px/.test(css), "the plain pages' own narrower width is gone");
 });
 
+// -- the page's geometry, as the browser works it out ---------------------------------------
+// The numbers below are read from the CSS (and the tokens it uses), then summed the way layout
+// does: a centred content box capped at --page-w, less its side padding, then the column a row
+// sits in. Checking the declaration alone missed 732 px rows on a 1280 px window, so this test
+// asks what width the rows really get.
+
+const tokenPx = (name) => {
+  const value = prop(rule(tokens, ":root"), name);
+  assert.ok(value, `tokens.css has ${name}`);
+  return px(value);
+};
+// "var(--x)" or "46px" -> a number of px.
+function length(value) {
+  const text = String(value).trim();
+  const local = /^var\((--[\w-]+)\)$/.exec(text);
+  if (!local) return px(text);
+  const own = prop(rule(css, ":root"), local[1]);
+  return own ? px(own) : tokenPx(local[1]);
+}
+// A track list's tracks: split on the spaces outside their parentheses.
+function tracks(value) {
+  const out = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of String(value)) {
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    if (/\s/.test(ch) && depth === 0) {
+      if (cur) out.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+// The widest a track can be: var(--col-w) and minmax(0, var(--col-w)) are both --col-w.
+function trackMax(track) {
+  const m = /^minmax\((.+),\s*(.+)\)$/.exec(track.trim());
+  return length(m ? m[2] : track);
+}
+const splitRule = () => rule(css, ".page.split .content");
+const pageW = () => length("var(--page-w)");
+const colW = () => length("var(--col-w)");
+const padX = () => length(tracks(prop(rule(css, ".content"), "padding"))[1]);
+const splitGap = () => length(prop(splitRule(), "gap"));
+// The width at which a split page stacks its two columns (the narrow-window rule).
+function stackAt() {
+  const m = /@media \(max-width: (\d+)px\) \{\s*\.page\.split \.content \{ grid-template-columns: 1fr;/.exec(css);
+  assert.ok(m, "a narrow window stacks a split page's settings and preview");
+  return Number(m[1]);
+}
+// A row's width on a page at a window width.
+function rowWidth(kind, windowW) {
+  const inner = Math.min(windowW, pageW()) - 2 * padX();
+  if (windowW <= stackAt()) return Math.min(colW(), inner); // one column: the rows' own cap
+  if (kind === "plain") return Math.min(colW(), inner);
+  return Math.min(trackMax(tracks(prop(splitRule(), "grid-template-columns"))[0]), inner - splitGap());
+}
+
+// AG51: the widths the review measured: Appearance and Glow put their rows in a 732 px column
+// at 1280 wide (an 858 px one at 950, where they stack) while General and Lights had 760.
+test("one row width on every tab, wide and narrow: the rows the browser lays out", () => {
+  assert.equal(pageW(), 1280, "one page width");
+  assert.equal(colW(), 760, "one row width");
+  assert.equal(padX(), 46, "the page's side padding, from the shared spacing token");
+  // A stacked split page keeps its rows in the one column rather than the whole window.
+  assert.equal(prop(rule(css, ".page.split .content > *"), "max-width"), "var(--col-w)",
+    "stacked, a split page's rows are still the one row width");
+  assert.equal(prop(splitRule(), "grid-template-columns"), "minmax(0, var(--col-w)) minmax(0, 1fr)",
+    "side by side, the settings column is the one row width and the preview takes the rest");
+  assert.ok(950 <= stackAt(), "a 950 px window stacks them, as the review saw");
+  assert.ok(1280 > stackAt(), "a 1280 px window keeps the preview beside the settings");
+  for (const width of [1280, 950]) {
+    const plain = rowWidth("plain", width);
+    const split = rowWidth("split", width);
+    assert.equal(plain, 760, `${width} px: a plain page's row is the one row width`);
+    assert.equal(split, plain, `${width} px: a split page's rows are a plain page's width`);
+  }
+  // What the old layout gave: one shared column plus the preview's minimum, and the whole inner
+  // width when stacked. Neither is the row width, which is the bug this test is for.
+  const inner = Math.min(1280, pageW()) - 2 * padX();
+  assert.equal(inner, 1188, "the content box at 1280 wide");
+  assert.equal(rowWidth("split", 1280), 760, "not the 732 px the first column used to get");
+  assert.equal(rowWidth("split", 950), 760, "not the 858 px a stacked page used to get");
+});
+
 // AG51: the look arrows read as disabled. Nothing in Settings set that state before, so they
 // never showed it; the Looks page's no-screens state is what dims them now.
 test("the look arrows read as disabled", () => {
@@ -68,6 +174,14 @@ test("the look arrows read as disabled", () => {
   assert.match(css, /\.nav:hover:not\(:disabled\)/, "the hover lift leaves the disabled arrows alone");
   assert.match(js, /\$\("hero-prev"\)\.disabled = none/, "the page disables them while there is no screen");
   assert.match(js, /\$\("hero-next"\)\.disabled = none/);
+});
+
+// The arrows step through looks, and a reader hears that: they said "Previous view" and
+// "Next view", the word the page never uses for them.
+test("the look arrows are announced as looks", () => {
+  assert.match(html, /id="hero-prev"[^>]*aria-label="Previous look"/, "the left arrow names a look");
+  assert.match(html, /id="hero-next"[^>]*aria-label="Next look"/, "so does the right one");
+  assert.doesNotMatch(html, /aria-label="(Previous|Next) view"/, "no reader says view for a look");
 });
 
 // AG69: the owner's decision: white on-state with a dark thumb, not the look's colour.

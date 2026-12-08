@@ -157,6 +157,11 @@ export const GLOW_STYLES = ["orbit", "pulse", "drift"];
 // The slider's range; the backend itself accepts ±10000.
 export const OFFSET_SLIDER = { min: -2000, max: 2000, step: 50 };
 export const OFFSET_LIMIT_MS = 10000;
+// The slider's step attribute. "any" keeps a stored value the 50 ms steps do not land on (4020,
+// from the quick panel or an earlier version) exact: the thumb sits where the seconds say,
+// instead of snapping to 4000 while the text reads 4.02 and the next press writing 3.95. The
+// keys still move it in OFFSET_SLIDER.step (offsetStep); a drag sends where it lands.
+export const OFFSET_SLIDER_STEP_ATTR = "any";
 
 // The slider's range for one stored value: ±2 s, or the whole ±10 s the backend keeps when it
 // holds a bigger value (the quick panel or an earlier version can leave one). The thumb then
@@ -168,8 +173,24 @@ export function offsetSliderRange(ms) {
   return {
     min: roomy ? -OFFSET_LIMIT_MS : OFFSET_SLIDER.min,
     max: roomy ? OFFSET_LIMIT_MS : OFFSET_SLIDER.max,
-    step: OFFSET_SLIDER.step,
+    step: OFFSET_SLIDER_STEP_ATTR,
   };
+}
+
+// One key press on the timing slider: OFFSET_SLIDER.step from the value on show. A stored value
+// between steps moves to the nearest step in the direction pressed first (4020: Left 4000,
+// Right 4050), so the first press never jumps past what the text says. null when there is
+// nothing to move to (already at that end of the range).
+export function offsetStep(value, delta, { min, max, step } = OFFSET_SLIDER) {
+  const n = Math.round(Number(value) || 0);
+  if (!Number.isFinite(delta) || delta === 0 || !(step > 0)) return null;
+  const down = delta < 0;
+  const onStep = Math.abs(n % step) < 1e-6;
+  const moved = onStep
+    ? n + (down ? -step : step)
+    : (down ? Math.floor(n / step) : Math.ceil(n / step)) * step;
+  const next = Math.max(min, Math.min(max, moved));
+  return next === n ? null : next;
 }
 
 export const DEFAULTS = Object.freeze({
@@ -829,9 +850,12 @@ export function updatesView(msg) {
   };
 }
 
-// Esc in the Settings window. Electron's before-input-event runs before the page, so the page
-// reports what it did and the window closes only when nothing was open: a dropdown it closed
-// (menuOpen), or another handler that already used the key (defaultPrevented).
-export function escapeHandled({ menuOpen = false, defaultPrevented = false } = {}) {
+// Esc in the Settings window. The page sees the key first and reports what it did; the window
+// closes only when nothing was open: a dropdown it closed (menuOpen), or another handler that
+// already used the key (defaultPrevented). A key the system is using (an IME cancelling a
+// composition) and an auto-repeat of one held down are never a fresh Esc: nothing to close, and
+// the window stays open.
+export function escapeHandled({ menuOpen = false, defaultPrevented = false, repeat = false, composing = false } = {}) {
+  if (repeat || composing) return true;
   return Boolean(menuOpen || defaultPrevented);
 }

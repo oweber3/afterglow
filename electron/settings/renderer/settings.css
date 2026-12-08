@@ -123,11 +123,16 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 
 /* Pages */
 .page { position: relative; z-index: 2; }
+/* The page fading out during a tab switch is fixed to the window (it must not jump when the
+   scrolling page is reset), so it is told where the room ends: the tab bar's strip is not
+   painted over, and its content is clipped to the part of the room the pages scroll in. */
 .page.is-leaving {
   position: fixed;
   left: 0;
   right: 0;
   top: 0;
+  bottom: var(--tabs-h);
+  overflow: hidden;
   z-index: 1;
   pointer-events: none;
 }
@@ -505,14 +510,18 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 /* Shared page headers, headings, and liquid-glass groups */
 .page.plain .content { max-width: var(--page-w); padding-top: var(--ag-space-18); }
 .page.plain .content > * { max-width: var(--col-w); }
+/* A split page puts its settings in the one row width (--col-w) and the live preview beside
+   them, so its rows are as wide as a plain page's, whatever the window's size. The preview
+   takes what is left; at 1218 px and below (the rule further down) both stack in that column. */
 .page.split .content {
   max-width: var(--page-w);
   padding-top: var(--ag-space-18);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(360px, 32vw, 460px);
+  grid-template-columns: minmax(0, var(--col-w)) minmax(0, 1fr);
   gap: var(--ag-space-46);
   align-items: start;
 }
+.page.split .content > * { max-width: var(--col-w); }
 .page-title {
   margin: 0;
   font: 480 var(--ag-text-34)/1.05 var(--room-serif);
@@ -1038,8 +1047,10 @@ body.is-reduced .pvscreen .ring::before {
   .pvscreen .ring, .pvscreen .ring::before { animation: none !important; }
 }
 
-/* Narrow windows */
-@media (max-width: 1000px) {
+/* Narrow windows: a split page's settings and its preview stack in one column. At 1218 px and
+   below there is no room for the row width (760) and a usable preview (320) side by side, next
+   to the page's own 46 px padding either side; above it, --col-w is what a row gets. */
+@media (max-width: 1218px) {
   .page.split .content { grid-template-columns: 1fr; gap: var(--ag-space-12); }
   .pvcol { position: static; order: -1; padding-top: 0; }
   .pvscreen { max-height: 34vh; width: auto; }

@@ -296,3 +296,62 @@ test('settings window: Esc reaches the page, which says whether it used the key'
   assert.match(preload, /escape\(handled\)/, 'the bridge the page calls');
   assert.ok(preload.includes("ipcRenderer.send('settings:escape'"), 'the same channel as the main process');
 });
+
+// AG23: a page that reported ready and then hung would keep the window open for ever: Esc is
+// not taken from the page (it must reach it, and native controls), so the main process waits a
+// short while for the page's answer and closes the window itself when none comes.
+test('settings window: Esc closes the window when the page never answers', (t) => {
+  const { SettingsWindow, ESCAPE_WAIT_MS } = require('../settings');
+  assert.ok(ESCAPE_WAIT_MS > 0 && ESCAPE_WAIT_MS <= 500, 'a short wait, not a hang');
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let closed = 0;
+  const w = new SettingsWindow({
+    feed: { on() {}, removeListener() {}, send: () => true },
+    controller: { on() {}, removeListener() {} },
+    httpOrigin: 'http://127.0.0.1:1',
+  });
+  w.win = { isDestroyed: () => false, close: () => { closed += 1; }, destroy() {} };
+
+  w.waitForEscapeReply();
+  t.mock.timers.tick(ESCAPE_WAIT_MS - 1);
+  assert.equal(closed, 0, 'the page still has time to answer');
+  t.mock.timers.tick(1);
+  assert.equal(closed, 1, 'no answer: the window closes anyway');
+
+  // The page's answer, or its reload, cancels the wait: Esc does not close it later on.
+  w.waitForEscapeReply();
+  w.clearEscapeWait();
+  t.mock.timers.tick(ESCAPE_WAIT_MS * 2);
+  assert.equal(closed, 1, 'an answered Esc leaves the window open');
+
+  w.waitForEscapeReply();
+  w.closeWindow();
+  t.mock.timers.tick(ESCAPE_WAIT_MS * 2);
+  assert.equal(closed, 2, 'closing the window stops waiting for it');
+  w.stop();
+});
+
+// AG23: the fallback only applies to a page that cannot take the key, so readiness has to come
+// back off when the page goes away (a crash) or reloads, and a held-down Esc is not a second Esc.
+test('settings window: a crashed or reloading page gives Esc back to the main process', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'settings', 'index.js'), 'utf8');
+  const handler = (event) => {
+    const start = src.indexOf(`wc.on('${event}'`);
+    assert.ok(start >= 0, `the ${event} handler is there`);
+    const end = src.indexOf('\n    });', start);
+    assert.ok(end > start, `the ${event} handler ends`);
+    return src.slice(start, end);
+  };
+  assert.match(handler('render-process-gone'), /this\.pageReady = false;/,
+    'a crashed page is not the one that takes Esc');
+  assert.match(handler('render-process-gone'), /clearEscapeWait\(\)/, 'nor does its answer still count');
+  assert.match(handler('did-start-navigation'), /this\.pageReady = false;/,
+    'a page that is loading cannot take Esc either');
+  assert.match(handler('did-start-navigation'), /clearEscapeWait\(\)/);
+  assert.match(src, /if \(input\.isAutoRepeat \|\| input\.isComposing\) return;/,
+    'a held-down Esc and an IME\'s Esc are not the fallback\'s');
+  assert.match(src, /else this\.waitForEscapeReply\(\);/, 'a ready page gets the wait, not the close');
+  assert.match(src, /on\(ESCAPE, \(ev, arg\) => \{\s*if \(!fromPage\(ev\)\) return;\s*this\.clearEscapeWait\(\)/,
+    'the page\'s answer is what cancels the wait');
+});

@@ -235,9 +235,10 @@ export function createSelectController({ doc, win, menuEl, scrollRoot, motion })
     else if (e.key === "Tab") {
       e.preventDefault();
       close({ focus: true });
-    } else if (e.key === "Escape") {
+    } else if (e.key === "Escape" && !e.isComposing) {
+      // No stopPropagation: the key still reaches the page, which tells the main process it was
+      // used (settings.mjs) and so that the window stays open.
       e.preventDefault();
-      e.stopPropagation();
       close({ focus: true });
     }
   });
@@ -248,7 +249,9 @@ export function createSelectController({ doc, win, menuEl, scrollRoot, motion })
     close();
   });
   doc.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !menuEl.hidden) {
+    // An IME cancels its composition with Esc, and a list already fading out is closed: neither
+    // is the page's Esc to report.
+    if (e.key === "Escape" && !e.isComposing && !menuEl.inert && !menuEl.hidden) {
       e.preventDefault();
       close({ focus: true });
     }
@@ -262,6 +265,7 @@ export function createSelectController({ doc, win, menuEl, scrollRoot, motion })
     getValue: (btn) => states.get(btn)?.value,
     open,
     close,
-    isOpen: () => !menuEl.hidden,
+    // A list fading out is closed already: its Esc has been used, so the next one is the page's.
+    isOpen: () => !menuEl.hidden && !menuEl.inert,
   };
 }

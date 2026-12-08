@@ -37,6 +37,10 @@ const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).h
 // the only two places that name it.
 const ESCAPE = 'settings:escape';
 
+// How long the page gets to answer an Esc before the window closes anyway. A page that reported
+// ready but then hung would otherwise keep the window open for ever (the key is not taken here).
+const ESCAPE_WAIT_MS = 300;
+
 // Esc closes the Settings window only when the page had nothing open to close. A page that
 // never loaded (or crashed) cannot take the key at all, so that counts as nothing open.
 function escapeClosesWindow({ pageReady = false, handled = false } = {}) {
@@ -72,6 +76,7 @@ class SettingsWindow {
     this.updater = updater;
     this.win = null;
     this.pageReady = false;
+    this.escapeTimer = null; // the wait for the page's answer to an Esc (waitForEscapeReply)
     this.last = { settings: null, monitors: null, status: null, track: null };
     this.offs = [];
     this.sanitize = null;
@@ -207,6 +212,7 @@ class SettingsWindow {
     // Esc, once the page has had it: it says whether it closed something (ESCAPE).
     on(ESCAPE, (ev, arg) => {
       if (!fromPage(ev)) return;
+      this.clearEscapeWait(); // the page answered: it is not hung
       if (escapeClosesWindow({ pageReady: this.pageReady, handled: Boolean(arg && arg.handled) })) this.closeWindow();
     });
     ipcMain.handle(CHANNELS.appPrefs, async (ev, patch) => {
@@ -313,22 +319,32 @@ class SettingsWindow {
     wc.on('did-start-navigation', (ev, _url, isInPlace, isMainFrame) => {
       if (mainFrameReload(ev, isInPlace, isMainFrame)) {
         this.pageReady = false;
+        this.clearEscapeWait(); // the page that was going to answer is gone
         this.setLightsTopic(false);
         this.snapshots?.stop();
       }
     });
     // Esc: the page takes it first (it closes an open dropdown, then reports back on ESCAPE).
     // This handler is only for a page that cannot take it: it never loaded, or it crashed.
-    // Taking the key here with preventDefault would close the window with a dropdown open.
+    // Taking the key here with preventDefault would close the window with a dropdown open, and
+    // take it from a native control the system is using it for (an IME cancelling a composition).
     wc.on('before-input-event', (_ev, input) => {
       if (input.type !== 'keyDown' || input.key !== 'Escape' || input.alt || input.control || input.shift || input.meta) return;
+      // A key the system is using (an IME cancelling a composition), or one held down (the first
+      // press is the one that counts), is not a fresh Esc: neither closes the window.
+      if (input.isAutoRepeat || input.isComposing) return;
       if (!this.pageReady) this.closeWindow();
+      else this.waitForEscapeReply();
     });
     wc.on('console-message', (ev) => {
       if (ev && ev.level === 'error') this.log(`settings page error: ${ev.message}`);
     });
     wc.on('render-process-gone', (_ev, details) => {
       this.log(`settings page crashed (${details.reason}); reloading`);
+      // The crash took the page's ability to answer Esc with it: until it has loaded again, an
+      // Esc is the main process's to close the window with.
+      this.pageReady = false;
+      this.clearEscapeWait();
       if (!win.isDestroyed()) win.loadFile(PAGE).catch(() => {});
     });
     const previewActivity = () => {
@@ -347,6 +363,7 @@ class SettingsWindow {
       if (this.win === win) {
         this.setLightsTopic(false);
         this.snapshots?.stop();
+        this.clearEscapeWait();
         this.win = null;
         this.pageReady = false;
         this.pendingView = null;
@@ -483,8 +500,28 @@ class SettingsWindow {
     return state;
   }
 
+  // Esc the page has to answer (before-input-event): a page that hung after loading would hold
+  // the window open for ever, so it closes anyway when no answer arrives in ESCAPE_WAIT_MS. The
+  // page's own answer comes first: the ESCAPE channel clears this wait.
+  waitForEscapeReply() {
+    this.clearEscapeWait();
+    this.escapeTimer = setTimeout(() => {
+      this.escapeTimer = null;
+      this.log('settings: Esc went unanswered; closing the window');
+      this.closeWindow();
+    }, ESCAPE_WAIT_MS);
+    if (this.escapeTimer && typeof this.escapeTimer.unref === 'function') this.escapeTimer.unref();
+  }
+
+  clearEscapeWait() {
+    if (!this.escapeTimer) return;
+    clearTimeout(this.escapeTimer);
+    this.escapeTimer = null;
+  }
+
   // Esc with nothing open (or a page that could not take the key): close the window.
   closeWindow() {
+    this.clearEscapeWait();
     if (this.win && !this.win.isDestroyed()) this.win.close();
   }
 
@@ -498,9 +535,10 @@ class SettingsWindow {
     }
     this.setLightsTopic(false);
     this.snapshots?.stop();
+    this.clearEscapeWait();
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
     this.win = null;
   }
 }
 
-module.exports = { SettingsWindow, PAGE, PRELOAD, mainFrameReload, escapeClosesWindow };
+module.exports = { SettingsWindow, PAGE, PRELOAD, mainFrameReload, escapeClosesWindow, ESCAPE_WAIT_MS };

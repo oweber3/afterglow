@@ -10,7 +10,7 @@
 // "screens") shows one look at a time and its own options.
 
 import {
-  offsetSliderRange, DEFAULTS, PendingEdits, flattenState, sortMonitors,
+  offsetSliderRange, offsetStep, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
   viewLabel, formatOffset, percent, accentColor, monitorOn, hasScreens, escapeHandled,
   FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
@@ -570,8 +570,9 @@ function renderTheme(eff) {
 }
 
 function renderAppearance(eff, live) {
-  // Lyrics timing. The slider's range grows to hold the stored value, so its thumb is where
-  // the seconds say: the first move nudges from there and never sends a clamped number.
+  // Lyrics timing. The slider's range grows to hold the stored value, and its step is "any", so
+  // the thumb sits exactly where the seconds say (4.02 s, not the 4.00 the 50 ms steps would
+  // snap it to): the keys move it in those steps from there (offset.addEventListener keydown).
   const off = $("offset");
   const range = offsetSliderRange(eff.lyrics_offset_ms);
   setRangeAttrs(off, range);
@@ -696,12 +697,13 @@ function setRange(el, value, disabled) {
   if (String(el.value) !== String(value)) el.value = value;
 }
 // A slider's range (min, max, step), written only when it changes, and never under a thumb
-// the user is holding: a slider that grows while dragged jumps.
+// the user is holding: a slider that grows while dragged jumps. The step is compared as text:
+// the timing slider's is "any", which no number equals.
 function setRangeAttrs(el, { min, max, step }) {
   if (dragging === el) return;
   if (Number(el.min) !== min) el.min = String(min);
   if (Number(el.max) !== max) el.max = String(max);
-  if (Number(el.step) !== step) el.step = String(step);
+  if (String(el.step) !== String(step)) el.step = String(step);
 }
 let dragging = null;
 const lightsPage = createLightsPage({
@@ -1330,6 +1332,22 @@ function renderGlowColor(eff) {
 const offset = $("offset");
 offset.addEventListener("input", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }));
 offset.addEventListener("change", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }, true));
+// The slider's step is "any" (renderAppearance), so a stored value between the 50 ms steps keeps
+// its thumb where the seconds say; the keys move it in those steps, from the value on show:
+// 4020 goes to 4000 on Left and 4050 on Right, never to a value the text did not name.
+offset.addEventListener("keydown", (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const step = e.key === "ArrowLeft" || e.key === "ArrowDown" ? -OFFSET_SLIDER.step
+    : e.key === "ArrowRight" || e.key === "ArrowUp" ? OFFSET_SLIDER.step : 0;
+  if (!step) return;
+  const range = { min: Number(offset.min), max: Number(offset.max), step: OFFSET_SLIDER.step };
+  const next = offsetStep(Number(offset.value), step, range);
+  if (next === null) return; // already at that end of the range
+  e.preventDefault();
+  offset.value = String(next);
+  paintRange(offset);
+  sendThrottled("offset", { lyrics_offset_ms: next }, true);
+});
 $("offset-reset").addEventListener("click", () => send({ lyrics_offset_ms: 0 }));
 
 $("glow-on").addEventListener("change", (e) => send({ glow_enabled: e.target.checked }));
@@ -1432,13 +1450,18 @@ $("update-action").addEventListener("click", () => updatesAction("act"));
 // -- Esc -----------------------------------------------------------------------------------
 // Electron's before-input-event sees the key before this page, and used to close the whole
 // window with a dropdown open. Now the page closes what is open and says whether it did; the
-// main process closes Settings only when it did not (settings/index.js).
+// main process closes Settings only when it did not, and only if this page answers at all
+// (settings/index.js).
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  // A key the system is using is not ours: an IME cancels its composition with Esc, and a
+  // held-down Esc only repeats, so neither closes the window (or a dropdown) a second time.
+  const composing = e.isComposing === true || e.keyCode === 229;
+  const repeat = e.repeat === true;
   const menuOpen = selects.isOpen();
   // An open dropdown closes itself and prevents the default (select.mjs): don't close it twice.
-  if (menuOpen && !e.defaultPrevented) selects.close({ focus: true });
-  bridge.escape(escapeHandled({ menuOpen, defaultPrevented: e.defaultPrevented }));
+  if (menuOpen && !e.defaultPrevented && !composing && !repeat) selects.close({ focus: true });
+  bridge.escape(escapeHandled({ menuOpen, defaultPrevented: e.defaultPrevented, repeat, composing }));
 });
 
 // -- tab bar: one page at a time (the last one shown is remembered) ----------------
