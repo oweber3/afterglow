@@ -19,7 +19,7 @@ TIMEOUT_S = 0.75
 # stuck call no longer disables the volume for every player until the backend
 # restarts (AG17). At most this many stuck workers are kept: with the audio
 # service completely wedged, one thread per retry would be a leak. A worker
-# that finally returns is dropped from the count.
+# that finally returns ends and frees its slot at once.
 MAX_STUCK_WORKERS = 2
 
 
@@ -42,14 +42,16 @@ class SessionVolume:
     starts a thread per poll. A COM call that doesn't return within TIMEOUT_S
     is abandoned together with its thread (at most MAX_STUCK_WORKERS of them)
     and the next operation gets a fresh worker: before that, one hung call made
-    every read and write fail until the backend restarted (AG17). A worker that
-    finally answers is dropped from the count and ends.
+    every read and write fail until the backend restarted (AG17). An abandoned
+    worker serves nothing more: a sentinel on its own queue ends it as soon as
+    its call returns, so its slot is free again. A worker left waiting for work
+    it will never get would have held its slot for good.
     """
 
     def __init__(self, operation: Callable[[str, float | None, threading.Event], float | None]
                  | None = None) -> None:
         self._operation = operation or _session_volume
-        self._jobs: queue.SimpleQueue | None = None
+        self._jobs: queue.SimpleQueue | None = None  # the live worker's own queue
         self._worker: threading.Thread | None = None
         self._stuck: list[threading.Thread] = []  # abandoned workers, maybe still in a COM call
 
@@ -88,20 +90,21 @@ class SessionVolume:
 
     def _abandon_worker(self) -> None:
         """Stop waiting for the live worker: it is stuck in a call that may never
-        return. The next operation starts its own thread."""
-        worker, self._worker = self._worker, None
-        self._jobs = None
+        return. Its queue gets a sentinel, so it ends as soon as the call does
+        instead of waiting for work nobody will send it. The next operation
+        starts its own thread."""
+        worker, jobs, self._worker, self._jobs = self._worker, self._jobs, None, None
+        if jobs is not None:
+            jobs.put(None)
         if worker is not None and worker.is_alive():
             self._stuck.append(worker)
             log.debug("the audio service didn't answer: abandoning its worker thread")
 
     def _work(self, jobs: queue.SimpleQueue) -> None:
-        """A worker thread: run the jobs of its queue, unless it is abandoned."""
+        """A worker thread: run the jobs of its own queue until it is abandoned."""
         while True:
-            if self._jobs is not jobs:  # abandoned: no one waits for this thread
-                return
             job = jobs.get()
-            if job is None:  # shut down (nothing sends this: the thread is a daemon)
+            if job is None:  # abandoned after a timeout: this thread is done
                 return
             source, level, cancelled, work = job
             try:

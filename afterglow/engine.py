@@ -419,12 +419,23 @@ class Engine:
         while True:
             level, self._volume_pending = self._volume_pending, None
             self._volume_pending_failed = False
-            if level is not None and time.monotonic() - self._volume_pending_at > VOLUME_PENDING_TTL_S:
-                log.debug("dropping a volume drag %.0f s old: the player never took it",
-                          time.monotonic() - self._volume_pending_at)
+            if level is not None and self._drag_expired():
                 level = None
-            if level is not None and retry and not await self._drag_still_wanted(source):
-                return
+            if level is not None and retry:
+                wanted = await self._drag_still_wanted(source)
+                if wanted is False:
+                    return  # a change made in the mixer wins: the drag is dropped
+                if wanted is None:
+                    # The level couldn't be read (still stuck): writing it now
+                    # would overwrite whatever the user did in the mixer
+                    # meanwhile, so the drag waits, unless it is too old.
+                    if not self._drag_expired():
+                        self._hold_drag(level)
+                    return
+                if self._drag_expired():
+                    # Reading the level took time too: the drag can go stale
+                    # while it runs (AG17).
+                    return
             retry = False
             try:
                 result = await self.reader.volume(source, level)
@@ -434,9 +445,7 @@ class Engine:
                 # and try the requested level again on the next poll instead of
                 # dropping the drag.
                 log.debug("volume operation failed: %r", exc)
-                if level is not None and self._volume_pending is None:
-                    self._volume_pending = level
-                    self._volume_pending_failed = True
+                self._hold_drag(level)
                 return
             volume = P.clamp_volume(result)
             if volume is not None:
@@ -449,14 +458,30 @@ class Engine:
             if self._volume_pending is None:
                 return
 
-    async def _drag_still_wanted(self, source: str) -> bool:
-        """Whether a drag the last pass couldn't send should still be sent: not
-        if the player's volume changed meanwhile (AG17)."""
+    def _drag_expired(self) -> bool:
+        """Whether a waiting drag is too old to send any more: sent later it
+        would undo a change the user made in the Windows mixer meanwhile (AG17)."""
+        age = time.monotonic() - self._volume_pending_at
+        if age <= VOLUME_PENDING_TTL_S:
+            return False
+        log.debug("dropping a volume drag %.0f s old: the player never took it", age)
+        return True
+
+    def _hold_drag(self, level: float | None) -> None:
+        """Keep a drag the player couldn't take for the next poll."""
+        if level is not None and self._volume_pending is None:
+            self._volume_pending = level
+            self._volume_pending_failed = True
+
+    async def _drag_still_wanted(self, source: str) -> bool | None:
+        """Whether a drag the last pass couldn't send should still be sent: False
+        if the player's volume changed meanwhile, None when it couldn't be read
+        (a failed read is no reason to write) (AG17)."""
         try:
             seen = P.clamp_volume(await self.reader.volume(source, None))
-        except Exception as exc:  # still stuck: try sending the drag itself
+        except Exception as exc:  # still stuck: the drag waits for the next poll
             log.debug("could not read the volume before retrying a drag: %r", exc)
-            return True
+            return None
         if seen is None or self._volume is None:
             return True  # nothing to compare: send it
         seen = round(seen, 2)

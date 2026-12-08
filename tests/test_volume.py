@@ -154,6 +154,79 @@ def test_stuck_volume_workers_are_bounded(monkeypatch):
     asyncio.run(asyncio.wait_for(go(), 5))
 
 
+def test_an_abandoned_worker_that_answered_just_in_time_still_ends(monkeypatch):
+    """A call that answers just as its caller gives up leaves the worker waiting
+    for work nobody will send. It used to wait for good and keep a stuck slot,
+    so two late answers rejected every later request, for every player, without
+    reaching Core Audio (AG17)."""
+    from afterglow.platform.windows import volume
+
+    async def go():
+        calls = []
+
+        def operation(source, level, cancelled):
+            calls.append((source, level))
+            return 0.6 if level is None else level
+
+        backend = volume.SessionVolume(operation)
+        monkeypatch.setattr(volume, "MAX_STUCK_WORKERS", 1)
+        assert await backend("player.exe", None) == 0.6
+        worker = backend._worker
+        time.sleep(0.05)  # it is between calls now: waiting on its own queue
+        backend._abandon_worker()  # what a timeout that races the answer does
+        for _ in range(200):
+            if not worker.is_alive():
+                break
+            await asyncio.sleep(0.01)
+        assert backend._stuck_count() == 0  # its slot is free again
+        assert await backend("player.exe", 0.3) == 0.3  # Core Audio is reached
+        assert calls == [("player.exe", None), ("player.exe", 0.3)]
+
+    asyncio.run(asyncio.wait_for(go(), 5))
+
+
+def test_a_stuck_worker_that_answers_frees_its_slot(monkeypatch):
+    """Two hung calls fail fast: no third thread on a wedged service. As soon as
+    one of them answers, its slot is free and the volume works again (AG17)."""
+    from afterglow.platform.windows import volume
+
+    async def go():
+        gates = []
+        calls = []
+
+        def operation(source, level, cancelled):
+            calls.append((source, level))
+            if source == "stuck.exe":
+                gate = threading.Event()
+                gates.append(gate)
+                gate.wait(3)  # a COM call that doesn't return
+                return None
+            return 0.6 if level is None else level
+
+        backend = volume.SessionVolume(operation)
+        monkeypatch.setattr(volume, "TIMEOUT_S", 0.15)  # room for a slow thread start
+        try:
+            for _ in range(volume.MAX_STUCK_WORKERS):
+                with pytest.raises(volume.VolumeOperationFailed):
+                    await backend("stuck.exe", None)
+            reached = len(calls)
+            with pytest.raises(volume.VolumeOperationFailed, match="still stuck"):
+                await backend("player.exe", None)  # no third thread on a wedged service
+            assert len(calls) == reached  # it never reached Core Audio
+            gates[0].set()  # the audio service answers one of them
+            for _ in range(200):
+                if backend._stuck_count() < volume.MAX_STUCK_WORKERS:
+                    break
+                await asyncio.sleep(0.01)
+            assert backend._stuck_count() == volume.MAX_STUCK_WORKERS - 1
+            assert await backend("player.exe", None) == 0.6  # Core Audio again
+        finally:
+            for gate in gates:
+                gate.set()
+
+    asyncio.run(asyncio.wait_for(go(), 5))
+
+
 def _com_failure():
     """The error a wedged or restarting audio service raises."""
     import comtypes
@@ -541,6 +614,113 @@ def test_a_fresh_drag_is_still_sent_after_the_player_recovers(tmp_path, monkeypa
             assert state["level"] == 0.2
         finally:
             release.set()
+            engine._cancel_lyrics()
+            engine._cancel_art()
+
+    asyncio.run(asyncio.wait_for(go(), 10))
+
+
+def test_a_drag_is_not_written_when_the_volume_cannot_be_read_first(tmp_path, monkeypatch):
+    """A retried drag whose preflight read failed was sent anyway, undoing a
+    change the user made in the Windows mixer meanwhile (AG17)."""
+    from afterglow.platform.windows import volume
+
+    async def go():
+        monkeypatch.setattr(volume, "TIMEOUT_S", 0.25)
+        state = {"level": 0.8, "writes_fail": False, "reads_fail": False}
+        writes = []
+
+        def operation(source, level, cancelled):
+            if level is None:
+                if state["reads_fail"]:
+                    raise volume.VolumeOperationFailed("the audio service is stuck")
+                return state["level"]
+            writes.append(level)
+            if state["writes_fail"]:
+                raise volume.VolumeOperationFailed("the audio service is stuck")
+            state["level"] = level
+            return level
+
+        engine = _drag_engine(tmp_path, operation)
+
+        async def poll():
+            engine._volume_at -= 1
+            await engine.poll_media()
+            await engine._volume_task
+
+        try:
+            await poll()
+            assert engine._volume == 0.8
+            # The drag arrives while the audio service is wedged: the send fails.
+            state["writes_fail"] = True
+            await engine.request_control("volume", level=0.5)
+            assert engine._volume_pending == 0.5
+            # The user moves the Windows mixer, and the read before the retry fails.
+            state["writes_fail"], state["reads_fail"], state["level"] = False, True, 0.2
+            await poll()
+            assert writes == [0.5]  # the failed try, and no write over the mixer's 0.2
+            assert engine._volume == 0.8
+            assert engine._volume_pending == 0.5  # still fresh: it waits a poll more
+            # Readable again: the mixer's change wins and the waiting drag goes.
+            state["reads_fail"] = False
+            await poll()
+            assert writes == [0.5]
+            assert engine._volume_pending is None
+            assert engine._volume == 0.2
+        finally:
+            engine._cancel_lyrics()
+            engine._cancel_art()
+
+    asyncio.run(asyncio.wait_for(go(), 10))
+
+
+def test_a_drag_is_dropped_when_it_goes_stale_while_the_volume_is_read(tmp_path, monkeypatch):
+    """The age check ran before the preflight read, so a drag that went stale
+    while the level was being read was written over the mixer's change (AG17)."""
+    import afterglow.engine as engine_mod
+    from afterglow.platform.windows import volume
+
+    async def go():
+        monkeypatch.setattr(volume, "TIMEOUT_S", 0.25)
+        monkeypatch.setattr(engine_mod, "VOLUME_PENDING_TTL_S", 0.05)
+        state = {"level": 0.8, "writes_fail": False, "reads_fail": False, "slow": False}
+        writes = []
+
+        def operation(source, level, cancelled):
+            if state["slow"]:
+                time.sleep(0.1)  # the audio service takes longer than the TTL
+            if level is None:
+                if state["reads_fail"]:
+                    raise volume.VolumeOperationFailed("the audio service is stuck")
+                return state["level"]
+            writes.append(level)
+            if state["writes_fail"]:
+                raise volume.VolumeOperationFailed("the audio service is stuck")
+            state["level"] = level
+            return level
+
+        engine = _drag_engine(tmp_path, operation)
+
+        async def poll():
+            engine._volume_at -= 1
+            await engine.poll_media()
+            await engine._volume_task
+
+        try:
+            await poll()
+            assert engine._volume == 0.8
+            state["writes_fail"] = True  # the drag the player couldn't take
+            await engine.request_control("volume", level=0.8)
+            assert engine._volume_pending == 0.8
+            state["writes_fail"] = False
+            state["level"] = 0.2  # the user moved the Windows mixer
+            state["reads_fail"] = state["slow"] = True  # the preflight read is slow, then fails
+            engine._volume_pending_at = time.monotonic()  # the retry starts at once
+            await poll()
+            assert writes == [0.8]  # only the try that failed
+            assert engine._volume_pending is None  # too old by the time it failed
+            assert engine._volume == 0.8
+        finally:
             engine._cancel_lyrics()
             engine._cancel_art()
 

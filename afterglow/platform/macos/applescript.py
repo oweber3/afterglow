@@ -153,11 +153,11 @@ class ScriptRunner:
         if self._lock is None:
             self._lock = asyncio.Lock()
         async with self._lock:
-            proc = await self._start()
-            assert proc.stdin is not None and proc.stdout is not None
             self._next_id += 1
             rid = self._next_id
             try:
+                proc = await self._start()
+                assert proc.stdin is not None and proc.stdout is not None
                 proc.stdin.write((json.dumps({"id": rid, "source": source, "cache": cache}) + "\n").encode())
                 await proc.stdin.drain()
                 while True:
@@ -172,8 +172,9 @@ class ScriptRunner:
                 await self.close()
                 raise ScriptError(ERR_TIMEOUT, f"script host: {e!r}") from None
             except (ConnectionError, OSError, ValueError) as e:
-                # The helper died, or wrote something unreadable: not Music being
-                # busy, so the reader can say which of the two it was (AG19).
+                # The helper couldn't be started (its interpreter is gone), died,
+                # or wrote something unreadable: not Music being busy, so the
+                # reader can say which of the two it was (AG19).
                 log.warning("AppleScript helper failed (%r); restarting it", e)
                 await self.close()
                 raise ScriptError(ERR_HOST_FAILED, f"script host: {e!r}", host_failed=True) from None

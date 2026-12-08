@@ -390,6 +390,26 @@ def test_a_helper_that_exits_is_told_apart_from_music_timing_out():
     assert "helper failed" in asyncio.run(reason(A.ERR_HOST_FAILED, host_failed=True))
 
 
+def test_a_helper_that_cannot_be_started_is_a_failed_helper():
+    """A helper that won't launch (its interpreter or module is gone) raised a
+    bare OSError out of the runner, past the reader: the engine's grace never
+    saw it, so the song it shows was never cleared (AG19)."""
+    async def go():
+        missing = str(Path(__file__).with_name("no-such-script-host"))
+        runner = A.ScriptRunner(command=[missing])
+        try:
+            with pytest.raises(A.ScriptError) as caught:
+                await runner.run("return 1")
+            assert caught.value.number == A.ERR_HOST_FAILED
+            assert caught.value.host_failed is True
+            with pytest.raises(MediaReadError, match="helper failed"):
+                await M.MediaReader(run=runner.run, is_running=lambda: True).read()
+        finally:
+            await runner.close()
+
+    asyncio.run(go())
+
+
 def test_a_song_music_has_no_cover_for_is_asked_once(tmp_path):
     """Music won't add a cover to a streamed song later, so asking again every
     five seconds only re-read and re-compiled the artwork script (AG56)."""
