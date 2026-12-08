@@ -2,7 +2,8 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { frameGate, followQuality } from "../../shared/framecap.js";
-import { timingAt, wordTimings, splitWords, hasLyricText } from "../../shared/timing.js";
+import { timingAt, wordTimings, splitWords } from "../../shared/timing.js";
+import { lyricsId, mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { cardFontSize, splitLongWord, MIN_SCALE } from "./cardfit.js";
@@ -40,6 +41,9 @@ const stageEl = document.getElementById("stage");
 const washEl = document.getElementById("wash");
 const cardEl = document.getElementById("card");
 const songCard = mountSongCard(document.body);
+// The status line: one short message whenever there is no sign to show, so the wall is never blank
+// (shared/lyricstatus.js).
+const status = mountStatus(document);
 
 const IN_LEAD_MS = 120;     // new outline starts fading in this long before its line starts
 const IN_MS = 180;
@@ -326,6 +330,23 @@ let washV = 0, lastNow = 0;
 const cardClock = createCardClock();
 let cardSince = 0, redShown = null;
 
+// What there is to read, and what to say when there is nothing: worked out when the song, its
+// lyrics or the connection change, not once a frame.
+let seenTrack = null, seenLyrics = null, seenConnected = null;
+let linesNow = null;
+let linesId = "";   // which words these are, for the sign cache (shared/lyricstatus.js lyricsId)
+let statusNow = { kind: "", text: "" };
+function readSource() {
+  if (seenTrack === ag.track && seenLyrics === ag.lyrics && seenConnected === ag.connected) return;
+  seenTrack = ag.track;
+  seenLyrics = ag.lyrics;
+  seenConnected = ag.connected;
+  // Timed lines, or plain lyrics on an even share of the song: untimed lyrics are read as text.
+  linesNow = timedLines(ag.track, ag.lyrics, ag.syncedLines);
+  linesId = lyricsId(ag.track, ag.lyrics);
+  statusNow = statusOf({ connected: ag.connected, track: ag.track, lyrics: ag.lyrics, syncedLines: ag.syncedLines });
+}
+
 const gate = frameGate();
 // The backdrop's drifting colour fields (shared/backdrop.js, `stepped`): posed here on this view's
 // own 30 Hz clock, so they land in a frame the view draws anyway. On a loop of their own they land
@@ -343,13 +364,14 @@ function frame(now) {
   const want = O.neon_card === "off" ? 0 : Math.round(Math.min(window.innerWidth, window.innerHeight) * 0.15);
   if (want !== reserve) reserve = want;
 
-  const lyr = ag.lyrics;
-  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
+  readSource();
+  const reading = !!linesNow;
   for (const l of lines.values()) l.used = false;
   let lit = 0;
+  let drawn = false;   // a sign of this song is on screen (its outline alone is enough)
 
-  if (synced) {
-    const ls = ag.syncedLines;
+  if (reading) {
+    const ls = linesNow;
     const pos = ag.livePositionMs();
     const red = reduced();
     const t = timingAt(ls, pos);
@@ -376,7 +398,9 @@ function frame(now) {
       else off = offEnv(f);
       if (f >= offMs || off <= 0) continue;
       const env = (red ? inP : smooth(inP)) * off;
-      const key = track.id + "|" + k;
+      // The signs are kept per song AND per lyrics message: a plain lyric upgraded to a synced one
+      // for the same song gives its lines new word timing, so they must not reuse the old signs.
+      const key = linesId + "|" + k;
       let ln = lines.get(key);
       if (!ln) {
         ln = makeLine(key, wordTimings(line).map((w) => w.text), k);
@@ -384,6 +408,9 @@ function frame(now) {
         lines.set(key, ln);
       }
       ln.used = true;
+      // The sign is on screen from its first flicker of an outline: that is what the dots must not
+      // be drawn over, so the test is the sign's own opacity, not how many tubes are lit yet.
+      if (env > 0.001) drawn = true;
       lit = Math.max(lit, drawLine(ln, ln.timings, pos, env, red));
     }
   }
@@ -401,14 +428,20 @@ function frame(now) {
   if (washV < 0.002) washV = 0;
   if (setOpacity(washState, "op", Math.min(1, washV))) washEl.style.opacity = washState.op;
 
-  showCard(track, !!track && !synced);
+  showCard(track, !!track && !reading);
+  // The status line, so the wall is never blank: what there is to say, or the dots of a gap
+  // between two signs. The dots stand there exactly while no sign is on the wall - before the song's
+  // first one, in a gap, and in the moment before the next sign's outline flickers on - and never
+  // over one that is: an outline coming in is already the next line.
+  const blank = reading && !drawn;
+  status.set(statusAt(statusNow, { reading, blank }));
 
   // The song card at the top (Song card options), timed from when this song appeared.
   // "At start" counts from when timed lyrics first show for this song (they may come late).
-  const tid = track && synced ? track.id : null;
+  const tid = track && reading ? track.id : null;
   if (tid) cardSince = cardClock.at(tid, ag.positionMs(), now);  // a new song, or this one again
   songCard.update(track, {
-    shown: cardShown(O.neon_card, STILL ? 0 : now - cardSince, synced, !!track),
+    shown: cardShown(O.neon_card, STILL ? 0 : now - cardSince, reading, !!track),
     frame: "tube", place: O.neon_card_place,   // the retired Card frame: always the tube
   });
 }

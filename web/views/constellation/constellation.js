@@ -2,7 +2,8 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 // Constellation view: each word of the current line becomes a 4-point star.
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { currentLine, currentWord, hasLyricText } from "../../shared/timing.js";
+import { currentLine, currentWord } from "../../shared/timing.js";
+import { GAP, mountStatus, statusWords, timedLines } from "../../shared/lyricstatus.js";
 import { spring, bloom } from "./spring.js";
 import { createStarGlows } from "./glows.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
@@ -36,6 +37,10 @@ followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/fra
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("constellation"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Constellation", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: [".cs-plate"] }) });
+// What this look has to say is painted on the canvas, where a screen reader cannot read it: the same
+// words go to a status line of its own, mounted with no pixels of its own (the canvas shows them
+// already, so the page shows them once) and announced as they change (visible = announced).
+const status = mountStatus(document, { visuallyHidden: true });
 
 let W = 1, H = 1, VMIN = 1, dpr = 1, glowScale = 1;
 function resize() {
@@ -496,22 +501,25 @@ function frame(now) {
   ctx.restore();
 
   const track = ag.track, lyr = ag.lyrics;
+  // Timed lines, or plain lyrics laid out on an even share of the song: untimed lyrics are read as
+  // text, as in every look.
+  const lines = timedLines(track, lyr, ag.syncedLines);
   // the song card shows the title: then the message is only the status
   const titled = (sub) => (opt.card !== "off" ? [sub, null] : [track.title, sub]);
   let message = null;
+  let spokenLine = "";
 
-  if (!track) message = ["Nothing playing", null];
-  else if (!lyr || lyr.track_id !== track.id || lyr.status === "loading") message = titled("Loading lyrics");
-  else if (lyr.status === "instrumental") message = titled("Instrumental");
-  else if (lyr.status === "not_found") message = titled("No lyrics found");
-  else if (lyr.status === "plain") message = titled("Lyrics aren't synced for this song");
-  else if (lyr.status === "synced" && !hasLyricText(ag.syncedLines)) message = titled("No lyrics found");
-  else if (lyr.status === "synced") {
+  if (!lines) {
+    const kind = !track ? "idle" : (!lyr || lyr.track_id !== track.id || lyr.status === "loading" ? "loading" : lyr.status);
+    // One wording for every look (shared/lyricstatus.js).
+    const text = statusWords(kind, ag.connected);
+    message = track ? titled(text) : [text, null];
+  } else {
     // Everything below is a pure function of the lyric position (seek-safe).
     const pos = ag.livePositionMs();
-    const lines = ag.syncedLines;
     const ci = currentLine(lines, pos).index;
     const tail = LINGER_MS[opt.linger] ?? LINGER_MS.normal;
+    let hasLine = false;
     ctx.save();
     ctx.translate(W / 2 + cam.dx, H / 2 + cam.dy);
     ctx.scale(cam.z, cam.z);
@@ -530,11 +538,18 @@ function frame(now) {
       const lineKey = `${track.id}|${line.start_ms}|${line.text}`;
       const items = layoutFor(lineKey, cw.words);
       drawConstellation(items, cw.index, pos - cw.word.start_ms, colors, starA, lineAlpha / starA, idleT, reduced, !still && !STILL);
+      if (lineAlpha > 0.003) {
+        hasLine = true;
+        spokenLine = line.text.trim();
+      }
     }
     ctx.restore();
+    if (!hasLine) message = [GAP, null];
   }
 
   if (message) drawMessage(message[0], message[1]);
+  // The words on the canvas, in words: the whole message or the active line, never a summary of it.
+  status.set(message ? [message[0], message[1]].filter(Boolean).join(". ") : spokenLine);
   if (ambient) backLayer.step(now);
 }
 startVisibleLoop(frame);

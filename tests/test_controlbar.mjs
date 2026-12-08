@@ -13,6 +13,8 @@ import {
   barPositionMs,
   confirmsSeek,
   mountControlBar,
+  needsKeyboardReveal,
+  sliderAriaUnit,
 } from "../web/shared/controlbar.js";
 import { setRenderQuality } from "../web/shared/framecap.js";
 
@@ -1406,11 +1408,362 @@ test("compact drops the time text, top flips the pop-ups, and the defaults stay 
 
 test("a hidden player bar is visibility: hidden, so its backdrop blur costs nothing", async () => {
   const { readFileSync } = await import("node:fs");
-  const css = readFileSync(new URL("../web/shared/controlbar.js", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../web/shared/controlbar.js", import.meta.url), "utf8");
+  const css = src.match(/const CSS = `([\s\S]*?)`;/)[1];
   const base = css.match(/\n\.ag-cb \{[^}]*\}/)[0];
   assert.match(base, /visibility: hidden;/);
   assert.match(base, /transition:[^;]*visibility 200ms/);
   assert.match(css, /\.ag-cb\.ag-cb-visible \{[^}]*visibility: visible;/);
-  // every transition list on the bar itself carries visibility, so no fade is cut short
-  for (const t of css.match(/^\s+transition: opacity 200ms ease[^;]*;/gm)) assert.match(t, /visibility 200ms/, t);
+  // every fade of the bar carries visibility, so no fade is cut short — but the keyboard's reveal,
+  // which must switch visibility in the same task as the key press (its own test follows)
+  const fades = [...css.matchAll(/(?:^|\n)([^\n{}][^{}\n]*)\{([^}]*transition: opacity 200ms ease[^}]*)\}/g)];
+  assert.ok(fades.length >= 3, `the bar's own fade rules (${fades.length})`);
+  for (const [, selector, body] of fades) {
+    const sel = selector.trim();
+    if (sel.includes("ag-cb-keyboard")) continue;
+    assert.match(body, /visibility 200ms/, `${sel} keeps visibility through the fade`);
+  }
+});
+
+test("the keyboard's reveal reaches the bar at once: visibility does not fade for it", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../web/shared/controlbar.js", import.meta.url), "utf8");
+  const css = src.match(/const CSS = `([\s\S]*?)`;/)[1];
+  const rule = (sel) => {
+    const m = css.match(new RegExp("(?:^|\\n)" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{([^}]*)\\}"));
+    assert.ok(m, "rule " + sel);
+    return m[1];
+  };
+  // A visibility transition still reads hidden at its start, and the browser picks the next focus
+  // target in the same task as the key: the keyboard's reveal leaves visibility out, and fades only
+  // the opacity (the top bar keeps its slide).
+  for (const sel of [".ag-cb.ag-cb-visible.ag-cb-keyboard", ".ag-cb.ag-cb-top.ag-cb-visible.ag-cb-keyboard"]) {
+    const body = rule(sel);
+    assert.doesNotMatch(body, /visibility/, sel + " switches visibility at once");
+    assert.match(body, /transition: opacity 200ms ease/);
+  }
+  assert.match(rule(".ag-cb.ag-cb-top.ag-cb-visible.ag-cb-keyboard"), /top 200ms/);
+});
+
+// ---- keyboard access to the player bar (AG04, AG05) ----
+
+test("a keyboard-only start reaches the hidden player bar with Tab and keeps it while focused", () => {
+  const s = playingEnv();
+  // the mouse has gone idle: the bar is away, and it is visibility: hidden, so Tab can't land in it
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), false);
+  assert.equal(s.root.getAttribute("aria-hidden"), "true");
+
+  // the first Tab brings it up, before the browser picks the next focus target
+  let prevented = 0;
+  s.win.dispatchEvent({ type: "keydown", key: "Tab", code: "Tab", target: s.doc.body, preventDefault() { prevented++; } });
+  assert.equal(prevented, 0, "Tab still moves focus: the bar only makes itself reachable");
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true, "Tab shows the bar");
+  assert.equal(s.root.getAttribute("aria-hidden"), null);
+
+  // the cursor's idle timer does not take it away again: the keyboard is using it
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true);
+
+  // focus arrives on the play button: the bar stays up while the keyboard is inside it
+  const playBtn = findByClass(s.root, "ag-cb-play");
+  s.root.dispatchEvent({ type: "focusin", target: playBtn });
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true);
+
+  // Space keeps working: one toggle from the page, and none on top of it from a focused bar button
+  const sent = s.ag.controlsSent.length;
+  s.win.dispatchEvent({ type: "keydown", key: " ", code: "Space", target: s.doc.body, preventDefault() {} });
+  assert.deepEqual(s.ag.controlsSent.slice(sent), [{ action: "play_pause", positionMs: undefined }]);
+  s.win.dispatchEvent({ type: "keydown", key: " ", code: "Space", target: playBtn, preventDefault() {} });
+  assert.equal(s.ag.controlsSent.length, sent + 1, "the button's own Space is the button's");
+
+  // Tab onwards, out of the bar: back to the mouse's rules, so the bar goes with the idle cursor
+  s.root.dispatchEvent({ type: "focusout", target: playBtn, relatedTarget: null });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), false);
+
+  // a Tab reveal ends as soon as the mouse moves again
+  s.win.dispatchEvent({ type: "keydown", key: "Tab", code: "Tab", target: s.doc.body });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true);
+  s.win.dispatchEvent({ type: "mousemove" });
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true, "the mouse is driving now");
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), false, "it hides with the idle cursor again");
+
+  // a focus that moves inside the bar is not a way out of it
+  s.ag.emit("track", { track: { id: "t2", duration_ms: 100000 } });
+  s.ag.emit("playback", { track_id: "t2", playing: true, controls: { previous: true, play_pause: true, next: true, seek: true } });
+  const nextBtn = findByClass(s.root, "ag-cb-next");
+  s.root.dispatchEvent({ type: "focusin", target: playBtn });
+  s.root.dispatchEvent({ type: "focusout", target: playBtn, relatedTarget: nextBtn });
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true, "Tab between two bar buttons keeps the bar up");
+
+  s.bar.destroy();
+  assert.equal(s.win.totalListeners(), 0);
+});
+
+test("the progress control is a keyboard seek slider with its values announced", () => {
+  const s = playingEnv();
+  const hit = findByClass(s.root, "ag-cb-hit");
+  assert.equal(hit.getAttribute("role"), "slider", "a seek control, not a plain progress bar");
+  assert.equal(hit.getAttribute("tabindex"), "0", "reachable with Tab");
+  assert.equal(hit.getAttribute("aria-valuemin"), "0");
+  assert.equal(hit.getAttribute("aria-valuemax"), "100", "3:45 later: the song's whole length");
+
+  s.ag.setLivePos(83000);
+  s.ag.emit("playback", { ...s.ag.playback, playing: false });
+  assert.equal(hit.getAttribute("aria-valuenow"), "83");
+  assert.equal(hit.getAttribute("aria-valuetext"), "1:23 of 1:40");
+
+  const seekTo = () => s.ag.controlsSent.filter((c) => c.action === "seek").at(-1)?.positionMs;
+  const press = (key) => {
+    let prevented = 0;
+    hit.dispatchEvent({ type: "keydown", key, preventDefault() { prevented++; } });
+    return prevented;
+  };
+
+  assert.equal(press("ArrowRight"), 1);
+  assert.equal(seekTo(), 88000, "5 s on, the views' own step");
+  assert.equal(hit.getAttribute("aria-valuetext"), "1:28 of 1:40", "the announcement follows at once");
+  assert.equal(press("ArrowLeft"), 1);
+  assert.equal(seekTo(), 83000);
+  assert.equal(press("ArrowDown"), 1);
+  assert.equal(seekTo(), 78000);
+  assert.equal(press("ArrowUp"), 1);
+  assert.equal(seekTo(), 83000);
+  assert.equal(press("PageUp"), 1);
+  assert.equal(seekTo(), 100000, "30 s on, clamped to the end");
+  assert.equal(press("PageDown"), 1);
+  assert.equal(seekTo(), 70000);
+  assert.equal(press("Home"), 1);
+  assert.equal(seekTo(), 0);
+  assert.equal(press("End"), 1);
+  assert.equal(seekTo(), 100000);
+
+  // a key the slider does not use is left to the view
+  assert.equal(press("ArrowUp"), 1, "still a seek key");
+  assert.equal(press("b"), 0);
+  assert.equal(press("Escape"), 0);
+  let ctrl = 0;
+  hit.dispatchEvent({ type: "keydown", key: "ArrowRight", ctrlKey: true, preventDefault() { ctrl++; } });
+  assert.equal(ctrl, 0, "a modifier combination is not the slider's");
+
+  // Space still plays and pauses from the slider itself
+  const sentBefore = s.ag.controlsSent.length;
+  assert.equal(press(" "), 1);
+  assert.deepEqual(s.ag.controlsSent.slice(sentBefore), [{ action: "play_pause", positionMs: undefined }]);
+  hit.dispatchEvent({ type: "keydown", key: " ", repeat: true, preventDefault() {} });
+  assert.equal(s.ag.controlsSent.length, sentBefore + 1, "a held Space toggles once");
+
+  // a player that cannot seek: a plain progress bar, no stop in the tab order, no keys
+  s.ag.emit("playback", { ...s.ag.playback, controls: { ...s.ag.playback.controls, seek: false } });
+  assert.equal(hit.getAttribute("role"), "progressbar");
+  assert.equal(hit.getAttribute("tabindex"), null);
+  const before = s.ag.controlsSent.length;
+  assert.equal(press("ArrowRight"), 0);
+  assert.equal(s.ag.controlsSent.length, before);
+
+  s.bar.destroy();
+});
+
+test("the seek slider draws a keyboard focus ring and shows the thumb while focused", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../web/shared/controlbar.js", import.meta.url), "utf8");
+  const rule = (sel) => {
+    const m = src.match(new RegExp("(?:^|\\n)" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{([^}]*)\\}"));
+    assert.ok(m, "rule " + sel);
+    return m[1];
+  };
+  const focus = rule(".ag-cb-progress.ag-cb-seekable .ag-cb-hit:focus-visible");
+  assert.match(focus, /outline: 2px solid var\(--ag-cb-accent\)/, "a visible ring over the lyrics");
+  assert.match(focus, /outline-offset: 2px/);
+  assert.doesNotMatch(focus, /outline:\s*none/, "the ring is not suppressed");
+  const thumb = rule(".ag-cb-progress.ag-cb-seekable .ag-cb-hit:focus-visible .ag-cb-thumb");
+  assert.match(thumb, /opacity: 1/, "the thumb marks where the keyboard is");
+});
+
+
+// ---- the keyboard's way in, Space on the corner buttons, and the progress values (AG04, AG24, AG05) ----
+
+test("Tab's reveal is marked as the keyboard's, and the mouse takes the mark off again", () => {
+  const s = playingEnv();
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: true } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), false);
+  assert.equal(s.root.classList.contains("ag-cb-keyboard"), false);
+
+  s.win.dispatchEvent({ type: "keydown", key: "Tab", code: "Tab", target: s.doc.body });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true, "the Tab press brings the bar up");
+  assert.equal(s.root.classList.contains("ag-cb-keyboard"), true, "and marks it as the keyboard's reveal");
+
+  // the mouse takes over: the bar is the mouse's again, with the ordinary fade
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  s.win.dispatchEvent({ type: "mousemove" });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true);
+  assert.equal(s.root.classList.contains("ag-cb-keyboard"), false);
+
+  // nothing to show (no track, no buttons of its own): the mark does not stay on the bar
+  const empty = setupEnv();
+  const emptyBar = mountControlBar(empty.ag, { document: empty.doc, window: empty.win });
+  const emptyRoot = empty.doc.body.children[0];
+  empty.win.dispatchEvent({ type: "keydown", key: "Tab", code: "Tab", target: empty.doc.body });
+  assert.equal(emptyRoot.classList.contains("ag-cb-visible"), false);
+  assert.equal(emptyRoot.classList.contains("ag-cb-keyboard"), false);
+  emptyBar.destroy();
+
+  s.bar.destroy();
+  assert.equal(s.win.totalListeners(), 0);
+});
+
+test("needsKeyboardReveal: Tab needs the bar fully on screen, not just shown", () => {
+  assert.equal(needsKeyboardReveal({ visible: false }), true, "a hidden bar is the keyboard's to reveal");
+  assert.equal(needsKeyboardReveal({ visible: true }), false, "a shown bar with nothing to read: no mark");
+  assert.equal(needsKeyboardReveal({ visible: true, visibility: "hidden" }), true, "on its way in");
+  assert.equal(needsKeyboardReveal({ visible: true, visibility: "visible" }), false, "settled");
+  assert.equal(needsKeyboardReveal({ visible: true, visibility: "visible", transitioning: true }), true,
+    "a visibility transition still running is not settled either");
+  assert.equal(needsKeyboardReveal({ visible: false, visibility: "visible", transitioning: true }), true);
+});
+
+test("a bar the pointer has just woken still lets Tab in", () => {
+  // The pointer wakes an idle bar and Tab goes down in the same frame: the bar's own class says it is
+  // up, while the browser, its visibility still on its way in, would step over it when it picks the
+  // next focus target before the next frame.
+  const s = playingEnv();
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true);
+  assert.equal(s.root.classList.contains("ag-cb-keyboard"), false);
+
+  // the fade's first frame: the bar is shown, the browser still computes nothing of it
+  s.win.getComputedStyle = () => ({ visibility: "hidden" });
+  s.win.dispatchEvent({ type: "keydown", key: "Tab", code: "Tab", target: s.doc.body });
+  assert.equal(s.root.classList.contains("ag-cb-keyboard"), true, "the Tab press takes the visibility transition off");
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true, "and leaves the bar up");
+
+  // a visibility transition still running counts the same, whatever the computed style says
+  const fading = playingEnv();
+  fading.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  fading.win.getComputedStyle = () => ({ visibility: "visible" });
+  fading.root.getAnimations = () => [{ transitionProperty: "visibility", playState: "running" }];
+  fading.win.dispatchEvent({ type: "keydown", key: "Tab", code: "Tab", target: fading.doc.body });
+  assert.equal(fading.root.classList.contains("ag-cb-keyboard"), true, "a transition in progress is not settled");
+
+  // a bar really on screen needs no mark: Tab is an ordinary move, and the mouse keeps the bar
+  const settled = playingEnv();
+  settled.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  settled.win.getComputedStyle = () => ({ visibility: "visible" });
+  settled.root.getAnimations = () => [{ transitionProperty: "visibility", playState: "finished" }];
+  settled.win.dispatchEvent({ type: "keydown", key: "Tab", code: "Tab", target: settled.doc.body });
+  assert.equal(settled.root.classList.contains("ag-cb-keyboard"), false, "a settled bar is reachable anyway");
+
+  for (const env of [s, fading, settled]) {
+    env.bar.destroy();
+    assert.equal(env.win.totalListeners(), 0);
+  }
+});
+
+test("a key from the app's corner buttons is the buttons': their shadow host is a control", () => {
+  // electron/viewpreload.js: a host div, a closed shadow root, the pills inside. A closed root hides
+  // its nodes from an event's path, so the page is left with the host, which carries the marker.
+  const host = { tagName: "DIV", getAttribute: (k) => (k === "data-afterglow-chrome" ? "corner-controls" : null), closest: () => null };
+  const lyrics = { tagName: "DIV", getAttribute: () => null, closest: () => null };
+  const body = { tagName: "BODY", getAttribute: () => null, closest: () => null };
+  const pill = { tagName: "BUTTON", getAttribute: () => null };
+  const key = (target, path) => ({ type: "keydown", key: " ", code: "Space", target, composedPath: () => path });
+
+  assert.equal(isEditableOrControlTarget(key(host, [host, {}, {}])), true, "Space belongs to the focused pill");
+  // an open shadow root, or any other control in the path, names its button
+  assert.equal(isEditableOrControlTarget(key(host, [pill, host, {}, {}])), true);
+  assert.equal(isEditableOrControlTarget(key(lyrics, [lyrics, body, {}, {}])), false, "over the lyrics Space plays and pauses");
+  const dialog = { tagName: "DIV", getAttribute: (k) => (k === "role" ? "dialog" : null) };
+  assert.equal(isEditableOrControlTarget(key(lyrics, [lyrics, dialog, {}, {}])), true, "a panel above the key is a control");
+  // no path on the event: the target's own ancestors are walked, as before
+  assert.equal(isEditableOrControlTarget({ target: { tagName: "SPAN", parentNode: pill } }), true);
+  assert.equal(isEditableOrControlTarget({ target: lyrics }), false);
+  // the marked host alone is a control; a plain element is not
+  assert.equal(isEditableOrControlTarget(host), true);
+  assert.equal(isEditableOrControlTarget(lyrics), false);
+});
+
+test("Space on a focused corner button leaves the page's shortcut alone", () => {
+  const s = playingEnv();
+  const sent = s.ag.controlsSent.length;
+  // the host the key comes out of, shaped as the app makes it
+  const host = { tagName: "DIV", getAttribute: (k) => (k === "data-afterglow-chrome" ? "corner-controls" : null), closest: () => null };
+  const path = () => [host, s.doc.documentElement, s.doc, s.win];
+  let prevented = 0;
+  s.win.dispatchEvent({ type: "keydown", key: " ", code: "Space", target: host, composedPath: path, preventDefault() { prevented++; } });
+  s.win.dispatchEvent({ type: "keyup", key: " ", code: "Space", target: host, composedPath: path, preventDefault() { prevented++; } });
+  assert.equal(prevented, 0, "the press is the button's: no preventDefault, so it activates");
+  assert.equal(s.ag.controlsSent.length, sent, "and the song does not pause");
+  s.bar.destroy();
+});
+
+test("the progress values a screen reader hears agree with the times on screen", async () => {
+  const { sliderAriaValues } = await import("../web/shared/controlbar.js");
+  assert.deepEqual(sliderAriaValues(83000, 100000), { now: 83, max: 100, text: "1:23 of 1:40" });
+  assert.deepEqual(sliderAriaValues(83500, 100000), { now: 83, max: 100, text: "1:23 of 1:40" }, "floored in both");
+  assert.deepEqual(sliderAriaValues(0, 100000), { now: 0, max: 100, text: "0:00 of 1:40" });
+  assert.deepEqual(sliderAriaValues(100000, 100000), { now: 100, max: 100, text: "1:40 of 1:40" });
+  // a length that is not a whole second floors the same way
+  assert.deepEqual(sliderAriaValues(83500, 100500), { now: 83, max: 100, text: "1:23 of 1:40" });
+  assert.deepEqual(sliderAriaValues(-500, 100000), { now: 0, max: 100, text: "0:00 of 1:40" });
+  assert.deepEqual(sliderAriaValues(Number.NaN, 100000), { now: 0, max: 100, text: "0:00 of 1:40" });
+  // a position past the end never passes the maximum
+  assert.deepEqual(sliderAriaValues(105000, 100000), { now: 100, max: 100, text: "1:40 of 1:40" });
+  // no length: indeterminate, never a positive value under a maximum of 0
+  for (const unknown of [0, null, undefined, Number.NaN, -1000, "100"]) {
+    assert.deepEqual(sliderAriaValues(25000, unknown), { now: null, max: null, text: "0:25" }, String(unknown));
+  }
+  // a song keeps whole seconds; a clip shorter than one gets a finer scale, so it still has a
+  // maximum to be a fraction of (a maximum of 0 says nothing, and a clip can be 0:00 long)
+  assert.equal(sliderAriaUnit(100000), 1000);
+  assert.equal(sliderAriaUnit(1000), 1000, "exactly a second is still whole seconds");
+  assert.equal(sliderAriaUnit(900), 100, "under a second: tenths");
+  assert.equal(sliderAriaUnit(90), 10, "under a tenth: hundredths");
+  assert.equal(sliderAriaUnit(9), 1, "and a clip under a hundredth: milliseconds");
+  for (const dur of [100000, 2500, 1000, 999, 500, 99, 40, 9, 5, 1]) {
+    const v = sliderAriaValues(0, dur);
+    assert.ok(v.max >= 1, `a maximum of at least 1 (${dur} ms gave ${v.max})`);
+    assert.ok(sliderAriaValues(dur, dur).now === v.max, `the end is the maximum (${dur} ms)`);
+    assert.ok(sliderAriaValues(dur / 2, dur).now <= v.max, `never past the maximum (${dur} ms)`);
+  }
+  assert.deepEqual(sliderAriaValues(450, 900), { now: 4, max: 9, text: "0:00 of 0:00" });
+  assert.deepEqual(sliderAriaValues(900, 900), { now: 9, max: 9, text: "0:00 of 0:00" }, "the end of the clip");
+  assert.deepEqual(sliderAriaValues(40, 40), { now: 4, max: 4, text: "0:00 of 0:00" });
+});
+
+test("the seek slider's value and its text agree, and an unknown length has no value at all", () => {
+  const s = playingEnv();
+  const hit = findByClass(s.root, "ag-cb-hit");
+  s.ag.setLivePos(83500);
+  s.ag.emit("playback", { ...s.ag.playback, playing: false });
+  assert.equal(hit.getAttribute("aria-valuenow"), "83", "the value the text says: 1:23");
+  assert.equal(hit.getAttribute("aria-valuetext"), "1:23 of 1:40");
+  assert.equal(hit.getAttribute("aria-valuemax"), "100");
+
+  // a stream, or a player that reports no length: an indeterminate progress bar
+  s.ag.setLivePos(25000);
+  s.ag.emit("track", { track: { id: "t2", title: "B" } });
+  assert.equal(hit.getAttribute("role"), "progressbar");
+  assert.equal(hit.getAttribute("aria-valuenow"), null, "no value...");
+  assert.equal(hit.getAttribute("aria-valuemax"), null, "...and no maximum of 0 under it");
+  assert.equal(hit.getAttribute("aria-valuetext"), "0:25", "only the position the bar shows");
+
+  // the length comes back: the values do too, on the same scale
+  s.ag.emit("track", { track: { id: "t3", title: "C", duration_ms: 200500 } });
+  assert.equal(hit.getAttribute("aria-valuemax"), "200");
+  assert.equal(hit.getAttribute("aria-valuenow"), "25");
+  assert.equal(hit.getAttribute("aria-valuetext"), "0:25 of 3:20");
+
+  // a clip under a second: the times can only say 0:00, but the slider still has a scale to be a
+  // fraction of, and its value is on that same scale
+  s.ag.emit("track", { track: { id: "t4", title: "D", duration_ms: 900 } });
+  s.ag.setLivePos(450);
+  s.ag.emit("playback", { ...s.ag.playback, playing: false });
+  assert.equal(hit.getAttribute("aria-valuemax"), "9", "tenths of a second, not a maximum of 0");
+  assert.equal(hit.getAttribute("aria-valuenow"), "4");
+  assert.equal(hit.getAttribute("aria-valuetext"), "0:00 of 0:00");
+  s.bar.destroy();
 });

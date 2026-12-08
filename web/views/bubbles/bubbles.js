@@ -1,7 +1,8 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { currentLine, wordTimings, hasLyricText } from "../../shared/timing.js";
+import { currentLine, wordTimings } from "../../shared/timing.js";
+import { statusWords, timedLines } from "../../shared/lyricstatus.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
 import { effectScale, renderQuality } from "../../shared/quality.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
@@ -22,7 +23,6 @@ autoHideCursor();
 const portrait = () => innerHeight > innerWidth;
 let opts = null;   // look options (options.js), read when the settings change
 const maxVisible = () => visibleCount(portrait());   // bubbles on screen, newest included
-const DOTS_LEAD_MS = 3000;      // intro dots only if the first line is further away than this
 const RANK_OPACITY = [1, 0.72, 0.46, 0.22];
 
 const $ = (id) => document.getElementById(id);
@@ -281,28 +281,41 @@ function cardPlanOf(lines) {
 }
 
 // ---- state -> wanted items --------------------------------------------------
-// Pure function of the position. Returns {wanted: [{key, kind, idx, side}] newest first,
-// caption, current}.
-function computeWanted(pos) {
+// The lines of the song on screen: timed, or plain lyrics laid out on an even share of it, as in
+// every look (shared/lyricstatus.js). Kept until the song or its lyrics message changes: the plain
+// timeline is built anew on each call, and the caches below compare it by identity.
+let srcTrack, srcLyrics, srcLines = null;
+function sourceLines() {
+  if (ag.track === srcTrack && ag.lyrics === srcLyrics) return srcLines;
+  srcTrack = ag.track;
+  srcLyrics = ag.lyrics;
+  srcLines = timedLines(ag.track, ag.lyrics, ag.syncedLines);
+  return srcLines;
+}
+
+// Pure function of the position and of those lines. Returns {wanted: [{key, kind, idx, side}]
+// newest first, caption, current}.
+function computeWanted(pos, lines = sourceLines()) {
   const t = ag.track;
-  if (!t) return { wanted: [], caption: "Nothing playing", synced: false };
+  if (!t) return { wanted: [], caption: statusWords("idle", ag.connected), synced: false };
   const ly = ag.lyrics;
-  if (!ly || ly.track_id !== t.id || ly.status === "loading") {
-    return { wanted: [{ key: "dots", kind: "dots", side: 0 }], caption: "", synced: false };
+  if (!lines) {
+    const kind = !ly || ly.track_id !== t.id || ly.status === "loading" ? "loading" : ly.status;
+    // The other side is typing while the lyrics are on their way; the caption says so in the
+    // shared wording, and why when there are none at all.
+    const typing = kind === "loading" ? [{ key: "dots", kind: "dots", side: 0 }] : [];
+    return { wanted: typing, caption: statusWords(kind, ag.connected), synced: false };
   }
-  if (ly.status === "instrumental") return { wanted: [], caption: "Instrumental", synced: false };
-  if (ly.status === "not_found") return { wanted: [], caption: "No lyrics found", synced: false };
-  if (ly.status === "plain") return { wanted: [], caption: "These lyrics aren’t timed", synced: false };
-  const lines = ag.syncedLines;
-  if (!hasLyricText(lines)) return { wanted: [], caption: "No lyrics found", synced: false };
 
   const m = metaOf(lines);
   const cl = currentLine(lines, pos);
   const wanted = [];
   let dotsSide = null, dotsSince = 0;
-  if (cl.index < 0) {   // intro: dots from the start of the song when the first line is far off
+  if (cl.index < 0) {   // intro: the other side is typing until the first line arrives
+    // However near that line is: a song that opens a second in is still a song with nothing to
+    // read yet, and the dots are what stands there (a thread with no message on it is blank).
     const first = m.real[0];
-    if (first !== undefined && pos >= 0 && lines[first].start_ms > DOTS_LEAD_MS) dotsSide = m.side.get(first);
+    if (first !== undefined && pos >= 0) dotsSide = m.side.get(first);
   } else if (cl.gap && pos < cl.line.end_ms) {
     const next = m.real.find((i) => i > cl.index);
     if (next !== undefined) dotsSide = m.side.get(next);
@@ -327,7 +340,7 @@ function stepsOfLines(lines) {
   const key = maxVisible() + "|" + (opts && opts.backing ? 1 : 0);
   if (stepsFor === lines && stepsKey === key) return steps;
   stepsFor = lines; stepsKey = key;
-  const sig = (p) => computeWanted(p).wanted.map((w) => w.key).join();
+  const sig = (p) => computeWanted(p, lines).wanted.map((w) => w.key).join();
   const cand = [0];
   for (const line of lines) {
     cand.push(line.start_ms);
@@ -1083,11 +1096,12 @@ function frame(now) {
     });
   }
   const pos = ag.livePositionMs();
-  const lines = ag.syncedLines;
-  const S = computeWanted(pos);
+  // One timeline for the whole frame: the items are picked out of the lines the frame draws.
+  const lines = sourceLines();
+  const S = computeWanted(pos, lines);
   if (S.caption !== capShown) {
     capShown = S.caption;
-    if (S.caption) caption.textContent = S.caption;
+    caption.textContent = S.caption;
     caption.classList.toggle("on", !!S.caption);
   }
 

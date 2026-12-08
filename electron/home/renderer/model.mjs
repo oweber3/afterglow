@@ -71,6 +71,17 @@ export function connectionView({ backend = "running", connected = false, status 
       detail: "",
     };
   }
+  // macOS asked once whether Afterglow may control Music, and the answer was
+  // no: nothing can be read at all, so say how to allow it. It recovers by
+  // itself once it is allowed (the backend keeps asking Music).
+  if (status.apple_music_permission === "denied") {
+    return {
+      kind: "no-music-permission", tone: "warn", showTrack: false,
+      title: "Afterglow can't see what's playing",
+      detail: "macOS hasn't let Afterglow control Music. Allow Afterglow under System Settings > "
+        + "Privacy & Security > Automation, then reopen Afterglow if it stays like this.",
+    };
+  }
   const installed = status.apple_music_installed;
   if (status.track_title) {
     const source = status.source_app;
@@ -208,6 +219,16 @@ export function howHints(platform = "win32") {
       ? "Afterglow keeps running in the menu bar (the ring icon at the top right of the screen). Click it for the same actions, and to quit."
       : "Afterglow keeps running in the tray (the icon at the bottom right of the taskbar). Click it for quick controls; right-click it for every action, and to quit.",
   };
+}
+
+// Why the glow can't follow the beat, when the backend says so (`status.audio`
+// is "unavailable" and `status.audio_reason` explains it in words): macOS
+// refusing system audio, or a capture that failed. "" when there is nothing to
+// say (audio works, or an older backend).
+export function audioNotice(status) {
+  if (!status || status.audio !== "unavailable") return "";
+  const reason = status.audio_reason;
+  return typeof reason === "string" && reason.trim() ? reason : "";
 }
 
 // Track line: "Title — Artist".

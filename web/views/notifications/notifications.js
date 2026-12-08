@@ -16,6 +16,9 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { followQuality, startLoop } from "../../shared/framecap.js";
 import { renderQuality } from "../../shared/quality.js";
 import { wordTimings } from "../../shared/timing.js";
+import {
+  GAP, plainLineWords, plainLines, STATUS, statusLine as joinStatus, statusOf,
+} from "../../shared/lyricstatus.js";
 import { textScale } from "../../shared/prefs.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, quickOptions, viewQuickOptions } from "../../shared/quickpanel.js";
@@ -46,13 +49,8 @@ const reduced = () => params.get("motion") === "reduced"
   || !!(motionPreference && motionPreference.matches);
 
 // Notifications draws its own type and colours, as the source does; the only shared look settings
-// it follows are the lyric size, Reduce Motion, Quality and the background behind it.
-const STATUS_TEXT = {
-  idle: "Nothing playing",
-  loading: "Loading lyrics…",
-  instrumental: "Instrumental",
-  not_found: "Lyrics unavailable",
-};
+// it follows are the lyric size, Reduce Motion, Quality and the background behind it. The words it
+// says when it has no line to draw come from shared/lyricstatus.js, as they do in every look.
 const FOOTPRINT = 1.08;   // LyricStyle.notifications.footprint (Sources/OverlayView.swift)
 
 const canvas = document.getElementById("feed");
@@ -122,22 +120,22 @@ let source = { status: "idle", track: null, lines: [] };
 let sourceDirty = true;
 let plan = null;
 let lastSpoken = "";
+let spokenShown = null;   // whether the announce line is on screen too
+let glanceItem = null;
+let glanceTrack = null;
+let glanceSpoken = "";
 
-// Unsynced lyrics: each line gets an even share of the song, and its words are estimated inside
-// that share, so word-by-word delivery still works.
-function plainLines(texts, durationMs) {
-  const share = Number.isFinite(durationMs) && durationMs > 0
-    ? durationMs / texts.length / 1000
-    : 4;
-  return texts.map((text, index) => {
-    const start = index * share;
-    const line = { text, start_ms: start * 1000, end_ms: (start + share * 0.82) * 1000 };
-    return wordTimings(line, { leadMs: 0 }).map((word) => ({
-      text: word.text,
-      start: word.start_ms / 1000,
-      end: word.end_ms / 1000,
-    }));
-  }).filter((line) => line.length);
+// Unsynced lyrics: each line gets an even share of the song (shared/lyricstatus.js plainLines: the
+// whole of it, so the feed lasts as long as the song does, with the last line held to its end), and
+// its words are estimated inside that share, so word-by-word delivery still works. The last word of
+// a line is held to the end of the line, so a three-line lyric over 48 s does not run out of feed at
+// 47 s.
+function plainWordLines(texts, durationMs) {
+  return plainLines(texts, durationMs, { hold: false }).map((line) => plainLineWords(line).map((word) => ({
+    text: word.text,
+    start: word.start_ms / 1000,
+    end: word.end_ms / 1000,
+  }))).filter((line) => line.length);
 }
 
 function readSource() {
@@ -161,7 +159,7 @@ function readSource() {
 
   if (lyrics.status === "plain") {
     const texts = String(lyrics.plain || "").split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
-    const lines = plainLines(texts, track.duration_ms);
+    const lines = plainWordLines(texts, track.duration_ms);
     return { status: lines.length ? "plain" : "not_found", track, lines };
   }
 
@@ -183,19 +181,44 @@ ag.on("lyrics", () => { sourceDirty = true; });
 let opacityWritten = "";  // the canvas's own style: touched only when a value really changes
 let filterWritten = "";
 
-function speak(text) {
-  if (!text || text === lastSpoken) return;
-  lastSpoken = text;
-  currentText.textContent = text;
+// The little line this view has to say. It is announced, and while there is no feed on the canvas
+// it is shown too: a look never goes blank, and what is on screen is what a screen reader hears.
+function speak(text, shown = false) {
+  if (text && text !== lastSpoken) {
+    lastSpoken = text;
+    currentText.textContent = text;
+  }
+  if (shown !== spokenShown) {
+    spokenShown = shown;
+    currentText.classList.toggle("shown", shown);
+  }
+}
+
+// What to say about the song when there is no line to draw: the wording every look shares
+// (shared/lyricstatus.js), so a missing lyric reads the same here as it does in the others.
+function statusText() {
+  if (source.lines.length) return "";
+  const shared = statusOf({
+    connected: ag.connected,
+    track: source.track,
+    lyrics: ag.lyrics,
+    syncedLines: ag.syncedLines,
+  });
+  return shared.text || STATUS.unavailable;
 }
 
 function statusLine() {
-  if (source.lines.length) {
-    return [source.track?.title, source.track?.artist].filter(Boolean).join(". ");
-  }
-  return [source.track?.title, source.track?.artist, STATUS_TEXT[source.status] || STATUS_TEXT.not_found]
-    .filter(Boolean)
-    .join(". ");
+  return joinStatus({
+    title: source.track?.title,
+    artist: source.track?.artist,
+    text: source.lines.length ? "" : statusText(),
+  });
+}
+
+// What the empty canvas shows: a gap between two lines is the dots (as in the other looks), and
+// with no lyric to show at all it is the status line, which says why.
+function nothingText() {
+  return source.lines.length ? GAP : statusLine();
 }
 
 // The canvas is one composited layer (will-change: opacity in notifications.css), so writing its
@@ -220,18 +243,41 @@ function setMotionBlur(pixels) {
 // A symbol or a word picture that arrives after the frame was drawn needs it drawn again.
 onGlyphsChanged(() => { painted.forget(); });
 
+// The glance row announcement: "Now playing — <title>. <artist>" plus the remaining silence once
+// when the glance appears, never re-announced every second as the countdown ticks down.
+function glanceText(item, position) {
+  if (item !== glanceItem || ag.track !== glanceTrack) {
+    glanceItem = item;
+    glanceTrack = ag.track;
+    const who = joinStatus({ title: ag.track?.title, artist: ag.track?.artist });
+    const head = who ? `Now playing — ${who}` : "Now playing";
+    const left = Math.ceil(item.end - position);
+    const tail = left > 0 ? `Next lyric in ${left} ${left === 1 ? "second" : "seconds"}` : "";
+    glanceSpoken = tail ? `${head}. ${tail}` : head;
+  }
+  return glanceSpoken;
+}
+
 // Nothing on the canvas: cleared once, then left alone.
 function drawNothing() {
   setOpacity(0);
   setMotionBlur(0);
-  speak(statusLine());
+  glanceItem = null;
+  speak(nothingText(), true);   // shown as well as announced: the canvas is empty here
   if (painted.holds(NO_FRAME)) return;
   painted.hold(NO_FRAME);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 }
 
-startLoop(() => {
+// The backdrop's colour fields (shared/backdrop.js, `stepped`) take their pose in this view's own
+// loop, on its 30 Hz clock: a frame the view draws anyway. On a loop of their own they land in
+// other frames, and the page is drawn twice as often for the same picture (see backdrop.js).
+const DRIFT_STEP_MS = 1000 / 30;
+let driftAt = -Infinity;
+
+startLoop((now) => {
+  if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backdrop.step(now); }
   // Moved to a screen of another density? The cap follows Quality, so compare against it.
   if (Math.min(window.devicePixelRatio || 1, capFor(quality)) !== dpr) resize();
 
@@ -293,9 +339,20 @@ startLoop(() => {
     pictureFor: wordPicture,
   });
 
+  // The words the canvas has on it, for the live region. A lyric item carries its whole line, which
+  // is announced once, as the line starts (Map's #current-text announces its line the same way);
+  // a glance row names the song and how long until the next lyric once when it appears.
   const current = feed.plan.currentIndex(position);
   const item = current === null ? null : feed.plan.items[current];
-  speak(item && item.kind !== KIND.glance ? itemText(item) : (ag.track?.title || STATUS_TEXT.instrumental));
+  if (item && item.kind === KIND.glance) {
+    speak(glanceText(item, position), false);
+  } else {
+    glanceItem = null;
+    speak(
+      item ? itemText(item) : joinStatus({ title: ag.track?.title, artist: ag.track?.artist }),
+      false,
+    );
+  }
 });
 
 // ---- lyric offset, as in the other views ----------------------------------------------------
@@ -306,4 +363,5 @@ window.addEventListener("keydown", (event) => {
 });
 
 // Background behind the view (settings.notifications_background: black, art, colour or cover).
-mountBackdrop(ag, "notifications", { reduced: () => reduced() });
+// Stepped from the loop above, never on an animation loop of its own.
+const backdrop = mountBackdrop(ag, "notifications", { reduced: () => reduced(), stepped: true });

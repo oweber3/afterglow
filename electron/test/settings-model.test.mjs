@@ -323,9 +323,9 @@ test("monitor switch and view picker patches", () => {
 test("labels", () => {
   assert.equal(viewLabel("album_art"), "Album");
   assert.equal(viewLabel("off"), "Off");
-  assert.equal(formatOffset(0), "0 ms");
-  assert.equal(formatOffset(250), "+250 ms");
-  assert.equal(formatOffset(-1500), "−1500 ms");
+  assert.equal(formatOffset(0), "0.00 s");
+  assert.equal(formatOffset(250), "+0.25 s");
+  assert.equal(formatOffset(-1500), "−1.50 s");
   assert.equal(percent(0.35), "35%");
   assert.equal(prettySourceApp("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"), "Apple Music");
   assert.equal(prettySourceApp("com.apple.Music"), "Apple Music");  // macOS
@@ -742,4 +742,242 @@ test("render quality: the values, the default, the rules, and the General page's
     general.includes("Auto picks it on battery or when the computer is hot"),
     "Auto is described as following the power and the heat, not the screen",
   );
+});
+
+// -- Lyrics timing (AG40): the slider fits a stored value, and the value is read in seconds -----
+
+test("Lyrics timing: a stored value outside the slider's range widens the range, so no move writes a clamped value", async () => {
+  const { offsetSliderRange, OFFSET_SLIDER, OFFSET_LIMIT_MS, OFFSET_SLIDER_STEP_ATTR } = await import("../settings/renderer/model.mjs");
+  assert.deepEqual(OFFSET_SLIDER, { min: -2000, max: 2000, step: 50 }, "±2 s unless a stored value needs more");
+  // The slider's own step is "any": a stored value between the 50 ms steps keeps its thumb and
+  // its reading (4.02 s), instead of snapping to 4.00 under text that says otherwise.
+  assert.equal(OFFSET_SLIDER_STEP_ATTR, "any");
+  for (const ms of [0, 50, 250, -1500, 2000, -2000]) {
+    assert.deepEqual(offsetSliderRange(ms), { ...OFFSET_SLIDER, step: "any" }, `a value inside the range leaves it alone: ${ms}`);
+  }
+  // The backend keeps ±10 s: a value it saved opens the slider up to that whole range, so the
+  // thumb sits at the value the text shows and there is room to nudge it either way.
+  const roomy = { min: -OFFSET_LIMIT_MS, max: OFFSET_LIMIT_MS, step: "any" };
+  assert.deepEqual(offsetSliderRange(5000), roomy);
+  assert.deepEqual(offsetSliderRange(-7500), roomy);
+  assert.deepEqual(offsetSliderRange(OFFSET_LIMIT_MS), roomy);
+  assert.deepEqual(offsetSliderRange(-2001), roomy, "just past the default opens it");
+  for (const ms of [-10000, -3700, -2001, 0, 2001, 4095, 10000]) {
+    const r = offsetSliderRange(ms);
+    assert.ok(r.min <= ms && ms <= r.max, `${ms} fits in ${r.min}..${r.max}`);
+    assert.equal(r.step, OFFSET_SLIDER_STEP_ATTR, "the value is kept whole, not on a 50 ms step");
+  }
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /offsetSliderRange\(ms\)/, "the page sets the slider's range from the stored value, in whole ms");
+});
+
+// AG40: 4020 ms read "+4.02 s" with a thumb at 4.00, and one Left press wrote 3.95. The keys
+// now move from the value on show, in 50 ms steps.
+test("Lyrics timing: the keys move from the exact stored value in 50 ms steps", async () => {
+  const { offsetStep, offsetSliderRange, OFFSET_SLIDER } = await import("../settings/renderer/model.mjs");
+  // 4020 ms: the slider holds it whole (4000..10000 range, no step), so the thumb is at 4.02.
+  assert.equal(offsetSliderRange(4020).step, "any");
+  const roomy = { min: -10000, max: 10000, step: 50 };
+  assert.equal(offsetStep(4020, -50, roomy), 4000, "the first Left lands on the step below the stored value");
+  assert.equal(offsetStep(4020, 50, roomy), 4050, "the first Right lands on the step above it");
+  assert.equal(offsetStep(4000, -50, roomy), 3950, "a value already on a step moves one step");
+  assert.equal(offsetStep(3950, 50, roomy), 4000);
+  assert.equal(offsetStep(-4020, -50, roomy), -4050, "the same below zero");
+  assert.equal(offsetStep(-4020, 50, roomy), -4000);
+  assert.equal(offsetStep(-4000, 50, roomy), -3950);
+  // The ends of the range leave nothing to move to.
+  assert.equal(offsetStep(2000, 50, OFFSET_SLIDER), null, "no move past +2 s");
+  assert.equal(offsetStep(-2000, -50, OFFSET_SLIDER), null, "no move past −2 s");
+  assert.equal(offsetStep(2000, -50, OFFSET_SLIDER), 1950, "and back in again");
+  assert.equal(offsetStep(1990, 50, OFFSET_SLIDER), 2000, "a near miss lands on the range's end");
+  assert.equal(offsetStep(undefined, -50, OFFSET_SLIDER), -50, "no value reads as 0");
+  assert.equal(offsetStep(4000, 0, OFFSET_SLIDER), null, "no direction, no move");
+
+  const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
+  assert.match(html, /<input type="range" id="offset" min="-2000" max="2000" step="any"/,
+    "the timing slider keeps a value between the steps exact");
+  assert.doesNotMatch(html, /id="offset"[^>]*step="50"/, "no 50 ms step to snap 4.02 to 4.00");
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /offset\.addEventListener\("keydown"/, "the page moves the slider with the keys itself");
+  assert.match(js, /offsetStep\(Number\(offset\.value\), step, range\)/, "each press steps from the value on show");
+  assert.match(js, /sendThrottled\("offset", \{ lyrics_offset_ms: next \}, true\)/, "and saves the value it moved to");
+});
+
+test("Lyrics timing is shown in seconds", async () => {
+  const { formatOffset } = await import("../settings/renderer/model.mjs");
+  assert.equal(formatOffset(0), "0.00 s");
+  assert.equal(formatOffset(0.4), "0.00 s");
+  assert.equal(formatOffset(-0.4), "0.00 s");
+  assert.equal(formatOffset(1), "+0.001 s", "small non-zero values never show as signed zero");
+  assert.equal(formatOffset(-1), "−0.001 s");
+  assert.equal(formatOffset(4), "+0.004 s");
+  assert.equal(formatOffset(-4), "−0.004 s");
+  assert.equal(formatOffset(9), "+0.009 s");
+  assert.equal(formatOffset(-9), "−0.009 s");
+  assert.equal(formatOffset(10), "+0.01 s");
+  assert.equal(formatOffset(-10), "−0.01 s");
+  assert.equal(formatOffset(50), "+0.05 s", "every 50 ms step reads as a different value");
+  assert.equal(formatOffset(250), "+0.25 s");
+  assert.equal(formatOffset(2000), "+2.00 s");
+  assert.equal(formatOffset(2001), "+2.001 s", "a millisecond past 2 s is not 2.00 s again");
+  assert.equal(formatOffset(-2001), "−2.001 s");
+  assert.equal(formatOffset(2010), "+2.01 s", "a zero in the third decimal keeps the short form");
+  assert.equal(formatOffset(4020), "+4.02 s");
+  assert.equal(formatOffset(-1500), "−1.50 s");
+  assert.equal(formatOffset(10000), "+10.00 s");
+  assert.equal(formatOffset(undefined), "0.00 s");
+  const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
+  assert.match(html, />Lyrics timing</, "the row is called Lyrics timing");
+  assert.doesNotMatch(html, /Lyrics offset/, "not Lyrics offset");
+  assert.match(html, /<output id="offset-value" for="offset">0\.00 s</, "the value reads in seconds before the first snapshot");
+});
+
+// AG40: the slider's number is milliseconds, and that is what a screen reader read out ("4020")
+// while the text beside it said "+4.02 s". The value announced is now the label on screen, kept
+// up to date by the same function on every render, and a pointer's fraction is rounded away.
+test("Lyrics timing: a screen reader hears the seconds the page shows", async () => {
+  const { paintOffsetLabel, offsetMs, formatOffset } = await import("../settings/renderer/model.mjs");
+  const input = { attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } };
+  const output = { textContent: "" };
+  for (const ms of [4020, 2001, 2000, 0, 4, -4, -1500, 50, 10000]) {
+    const label = paintOffsetLabel(input, output, ms);
+    assert.equal(label, formatOffset(ms), `${ms} ms reads as ${formatOffset(ms)}`);
+    assert.equal(input.attrs["aria-valuetext"], label, "and that is what is announced");
+    assert.equal(output.textContent, label, "the text beside the slider says the same thing");
+  }
+  paintOffsetLabel(input, output, 4);
+  assert.equal(input.attrs["aria-valuetext"], "+0.004 s", "small non-zero values announce 3 decimals");
+  assert.equal(output.textContent, "+0.004 s");
+  paintOffsetLabel(input, output, 2001);
+  assert.equal(input.attrs["aria-valuetext"], "+2.001 s", "and a millisecond past 2 s is announced too");
+  assert.equal(output.textContent, "+2.001 s");
+  paintOffsetLabel(input, output, 2000);
+  assert.equal(input.attrs["aria-valuetext"], "+2.00 s", "while 2 s itself keeps two decimals");
+  paintOffsetLabel(input, output, 10000);
+  assert.equal(input.attrs["aria-valuetext"], "+10.00 s", "every change keeps both in step");
+  // A pointer between the 50 ms steps lands on a fraction: whole milliseconds are what is shown,
+  // saved and announced.
+  assert.equal(offsetMs(4017.6), 4018);
+  assert.equal(offsetMs(-4017.4), -4017);
+  assert.equal(offsetMs("4020"), 4020);
+  assert.equal(offsetMs(undefined), 0, "no value reads as no offset");
+  assert.equal(offsetMs(""), 0);
+  assert.equal(offsetMs(NaN), 0);
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /paintOffsetLabel\(off, \$\("offset-value"\), ms\)/,
+    "the page paints both from the one label");
+  assert.match(js, /lyrics_offset_ms: offsetMs\(offset\.value\)/,
+    "and a drag or a click sends whole milliseconds");
+});
+
+// -- Esc, and no screens ------------------------------------------------------------------
+
+test("Esc: the page owns the key, closes an open dropdown first, and asks main to close only when nothing is open", async () => {
+  const { escapeHandled, freshEscape, handleEscapeKey } = await import("../settings/renderer/model.mjs");
+  assert.equal(escapeHandled({ menuOpen: true }), true, "a dropdown is open: the page closes it");
+  assert.equal(escapeHandled({ defaultPrevented: true }), true, "another handler already used the key");
+  assert.equal(escapeHandled({ menuOpen: false, defaultPrevented: false }), false, "nothing open: the window closes");
+  assert.equal(escapeHandled({}), false);
+  assert.equal(escapeHandled(), false);
+
+  // Dropdown open (not yet prevented): handleEscapeKey closes it and does NOT request window close.
+  let closedMenu = 0;
+  let requestedClose = 0;
+  assert.equal(handleEscapeKey(
+    { key: "Escape", defaultPrevented: false },
+    { isOpen: () => true, close: () => { closedMenu += 1; }, requestClose: () => { requestedClose += 1; } },
+  ), false);
+  assert.equal(closedMenu, 1);
+  assert.equal(requestedClose, 0);
+
+  // Dropdown already closed by select.mjs (defaultPrevented: true): does not close twice or close window.
+  assert.equal(handleEscapeKey(
+    { key: "Escape", defaultPrevented: true },
+    { isOpen: () => false, close: () => { closedMenu += 1; }, requestClose: () => { requestedClose += 1; } },
+  ), false);
+  assert.equal(closedMenu, 1);
+  assert.equal(requestedClose, 0);
+
+  // Nothing open: requests close promptly.
+  assert.equal(handleEscapeKey(
+    { key: "Escape", defaultPrevented: false },
+    { isOpen: () => false, close: () => { closedMenu += 1; }, requestClose: () => { requestedClose += 1; } },
+  ), true);
+  assert.equal(requestedClose, 1);
+
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /handleEscapeKey\(/, "the page delegates Esc to handleEscapeKey");
+  assert.match(js, /bridge\.escape\(\)/, "and asks main to close via the bridge with no sequence number");
+  assert.doesNotMatch(js, /escapePress|escape_press/, "no sequence-number protocol on the page");
+
+  // The page answers every fresh Esc it saw, so main keeps the window open for it: the dropdown
+  // path closes the list in select.mjs (defaultPrevented), not through handleEscapeKey's close.
+  assert.equal(freshEscape({ key: "Escape" }), true, "a plain Esc is the one press both sides act on");
+  assert.equal(freshEscape({ key: "Escape", repeat: true }), false, "a held-down key is not");
+  assert.equal(freshEscape({ key: "Escape", isComposing: true }), false, "an IME's Esc is not");
+  assert.equal(freshEscape({ key: "Escape", keyCode: 229 }), false);
+  assert.equal(freshEscape({ key: "Escape", shiftKey: true }), false, "a modified Esc is not");
+  assert.equal(freshEscape({ key: "Enter" }), false);
+  assert.equal(freshEscape(null), false);
+  assert.match(js, /const fresh = freshEscape\(e\);/, "the page checks the press it answers");
+  assert.match(js, /if \(fresh\) bridge\.escapeHandled\(\);/, "and answers it, whichever handler used it");
+});
+
+// AG23: a held-down Esc closes the dropdown, and the repeats that follow must not close Settings;
+// an Esc an IME uses to cancel a composition is not the window's either.
+test("Esc: a held-down key, an IME's key, and modified Esc never close the window", async () => {
+  const { escapeHandled, handleEscapeKey } = await import("../settings/renderer/model.mjs");
+  assert.equal(escapeHandled({ repeat: true }), true, "a repeat: the first press did what Esc does");
+  assert.equal(escapeHandled({ repeat: true, menuOpen: false }), true);
+  assert.equal(escapeHandled({ menuOpen: true, repeat: true }), true);
+  assert.equal(escapeHandled({ composing: true }), true, "the IME is using the key");
+  assert.equal(escapeHandled({ composing: true, menuOpen: true }), true);
+
+  let closedMenu = 0;
+  let requestedClose = 0;
+  const hooks = { isOpen: () => true, close: () => { closedMenu += 1; }, requestClose: () => { requestedClose += 1; } };
+  for (const e of [
+    { key: "Escape", repeat: true },
+    { key: "Escape", isComposing: true },
+    { key: "Escape", keyCode: 229 },
+    { key: "Escape", altKey: true },
+    { key: "Escape", ctrlKey: true },
+    { key: "Escape", metaKey: true },
+    { key: "Escape", shiftKey: true },
+    { key: "Enter" },
+  ]) {
+    assert.equal(handleEscapeKey(e, hooks), false);
+    assert.equal(handleEscapeKey(e, { ...hooks, isOpen: () => false }), false);
+  }
+  assert.equal(closedMenu, 0, "neither closes a dropdown");
+  assert.equal(requestedClose, 0, "nor requests closing the window");
+
+  const select = fs.readFileSync(new URL("../settings/renderer/select.mjs", import.meta.url), "utf8");
+  assert.equal((select.match(/closesMenu\(e\) &&|closesMenu\(e\)\)/g) || []).length, 2,
+    "both of the list's Esc handlers use the one check");
+  assert.match(select, /export function closesMenu\(e\) \{/,
+    "which leaves a repeat and an IME's Esc to the control they belong to");
+  assert.match(select, /e\.preventDefault\(\);\s*close\(\{ focus: true \}\);\s*\}\s*\}\);/,
+    "the Esc that closes a dropdown prevents default so the page leaves the window open");
+  assert.match(select, /isOpen: \(\) => !menuEl\.hidden && !menuEl\.inert/,
+    "a list fading out is closed: the next Esc is the page's, and closes the window");
+});
+
+test("Looks with no screens: a dedicated empty state, not a carousel over nothing", async () => {
+  const { hasScreens } = await import("../settings/renderer/model.mjs");
+  assert.equal(hasScreens([]), false);
+  assert.equal(hasScreens(null), false);
+  assert.equal(hasScreens(undefined), false);
+  assert.equal(hasScreens(monitorsMsg().monitors), true);
+  const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="hero-empty"[^>]*hidden/, "the empty state is there, hidden until it is needed");
+  assert.match(html, /No screens found/);
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /hasScreens\(mons\)/, "the page asks the model whether there is a screen");
+  assert.match(js, /classList\.toggle\("empty", none\)/, "the carousel's screen and caption give way");
+  for (const id of ["rail", "view-panel"]) {
+    assert.ok(js.includes(`$("${id}").hidden = none`), `the ${id} is hidden while there is no screen`);
+  }
+  assert.match(js, /\$\("hero-empty"\)\.hidden = !none/, "the empty state shows");
+  assert.match(js, /\$\("hero-prev"\)\.disabled = none/, "and the arrows have nothing to point at");
 });

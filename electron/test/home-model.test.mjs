@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   connectionView, playerName, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
+  audioNotice,
   HOME_LOOKS, screenLook, toggledScreenView, nextLook, galleryLooks, homeRoomMode, screenTitle,
   setupSteps, setupStep, setupBar, setupMusicCopy, setupPrefRows, setupScreensLead, setupViewOptions, setupTips,
   uiAccent, onColour, BRAND_ACCENT, livePosition, formatTime, tileSize,
@@ -183,6 +184,28 @@ test("close note, track line, art url", () => {
   assert.equal(artUrl({ art_url: null }, "http://127.0.0.1:8912"), null);
   assert.equal(artUrl({ art_url: "/art/abc.jpg" }, null), null);
   assert.equal(artUrl(null, "http://x"), null);
+});
+
+test("macOS refusing Music control: the card says how to allow it (AG03)", () => {
+  const denied = view({ status: status({ track_title: null, track_artist: null, playing: false,
+    apple_music_open: true, apple_music_permission: "denied" }) });
+  assert.equal(denied.kind, "no-music-permission");
+  assert.equal(denied.tone, "warn");
+  assert.equal(denied.showTrack, false);
+  assert.match(denied.title, /can't see what's playing/);
+  assert.match(denied.detail, /System Settings > Privacy & Security > Automation/);
+  // An allowed read, or an older backend without the field: the usual card.
+  assert.equal(view({ status: status({ apple_music_permission: null }) }).kind, "playing");
+  assert.equal(view({ status: status() }).kind, "playing");
+});
+
+test("system audio that can't be recorded: the backend's explanation (AG20)", () => {
+  const reason = "macOS hasn't allowed Afterglow to record system audio, so the glow can't follow the beat.";
+  assert.equal(audioNotice(status({ audio: "unavailable", audio_reason: reason })), reason);
+  assert.equal(audioNotice(status({ audio: "unavailable", audio_reason: null })), "");
+  assert.equal(audioNotice(status({ audio: "on", audio_reason: reason })), "", "nothing to say while it works");
+  assert.equal(audioNotice(null), "");
+  assert.equal(audioNotice(status({ audio: "unavailable", audio_reason: "   " })), "");
 });
 
 test("Mac wording: menu bar instead of the tray, no Windows or Microsoft Store", () => {

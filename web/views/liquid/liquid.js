@@ -30,6 +30,7 @@ import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountBackdrop } from "../../shared/backdrop.js";
 import { lineIndexAt, wordTimings } from "../../shared/timing.js";
+import { GAP, statusWords } from "../../shared/lyricstatus.js";
 import {
   BAND_HEIGHT, BAND_TOP, FOOTPRINT, LINGER_MS, METRICS,
   buildScene, crispAt, dripsOf, flowAt, flowingAt, meltAt, rgbOf, smooth,
@@ -67,12 +68,6 @@ const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 const motionOverride = params.get("motion") === "reduced";
 autoHideCursor();
 
-const STATUS_TEXT = {
-  idle: "Nothing playing",
-  loading: "Loading lyrics…",
-  instrumental: "Instrumental",
-  not_found: "Lyrics unavailable",
-};
 
 let options = readOptions(undefined, location.search);
 let reduced = false;
@@ -564,21 +559,37 @@ function addText(className, text) {
 
 function showStatus() {
   const track = source.track;
-  const key = [source.status, track?.title, track?.artist].join("\n");
+  // The wording is part of the key: it follows the connection ("Waiting for Afterglow…" becomes
+  // "Nothing playing"), so a page that was told the app is up says so (AG32).
+  const words = statusWords(source.status, ag.connected);
+  const key = [words, track?.title, track?.artist].join("\n");
   if (!statusBox.hidden && key === statusKey) return;
   statusKey = key;
   statusBox.hidden = false;
   statusBox.replaceChildren();
   if (track?.title) addText("status-title", track.title);
   if (track?.artist) addText("status-artist", track.artist);
-  addText("status-text", STATUS_TEXT[source.status] || STATUS_TEXT.not_found);
-  currentText.textContent = [track?.title, track?.artist, STATUS_TEXT[source.status]].filter(Boolean).join(". ");
+  addText("status-text", words);
+  const spoken = [track?.title, track?.artist, words].filter(Boolean).join(". ");
+  if (currentText.textContent !== spoken) currentText.textContent = spoken;
 }
 
 function hideStatus() {
   if (statusBox.hidden) return;
   statusBox.hidden = true;
   statusKey = "";
+}
+
+// A gap between two lines of a song whose lyrics are known: nothing is poured (the canvas keeps the
+// goo of the last line until it melts away), and the dots say the song is still going rather than
+// leaving the screen empty. Before the first line it is the same picture.
+function showGap() {
+  const key = "gap|";
+  if (!statusBox.hidden && key === statusKey) return;
+  statusKey = key;
+  statusBox.hidden = false;
+  statusBox.replaceChildren();
+  addText("status-text gap", GAP);
 }
 
 // ---- every frame -------------------------------------------------------------------------------
@@ -623,9 +634,9 @@ startLoop((now) => {
       clearCanvas();
     }
     if (source.lines) {
-      hideStatus();
-      // Nothing is painted, so nothing is read out (a gap in the lyrics).
-      if (currentText.textContent !== "") currentText.textContent = "";
+      // A gap between two lines (or the intro before the first one): the dots, never a blank page.
+      showGap();
+      if (currentText.textContent !== GAP) currentText.textContent = GAP;
     } else {
       showStatus();
     }
@@ -636,7 +647,8 @@ startLoop((now) => {
   if (rebuild || index !== sceneIndex) {
     scene = buildFor(shown);
     sceneIndex = index;
-    currentText.textContent = shown.line.text || "";
+    const spoken = shown.line.text || "";
+    if (currentText.textContent !== spoken) currentText.textContent = spoken;
   }
   drawLiquid(positionMs / 1000);
 });
@@ -648,6 +660,9 @@ ag.on("track", () => {
   updateLook();
 });
 ag.on("lyrics", () => { sourceDirty = true; });
+// A connection change changes what there is to say when no song is playing (Waiting for
+// Afterglow…), and the note is built with the source (AG32).
+ag.on("status", () => { sourceDirty = true; });
 ag.on("settings", () => {
   sourceDirty = true;
   updateLook();
