@@ -354,8 +354,16 @@ function createFakeSettingsEnv() {
 
   const handlers = new Map();
   const listeners = new Map();
+  const opened = []; // every path the page asked the main process to open (shell.openPath)
   const fakeElectron = {
     BrowserWindow: FakeWin,
+    shell: {
+      openPath: async (file) => {
+        opened.push(file);
+        return fs.existsSync(file) ? '' : 'The file could not be found.';
+      },
+      openExternal: async () => true,
+    },
     screen: {
       getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
       getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
@@ -406,6 +414,8 @@ function createFakeSettingsEnv() {
     sw,
     FakeWin,
     ipcMain: fakeElectron.ipcMain,
+    handlers,
+    opened,
     cleanup: () => {
       try { sw.stop(); } finally { restoreLoader(); }
     },
@@ -662,4 +672,67 @@ test('settings window: page-owned Escape (dropdown open stays open even with slo
   pressEsc();
   assert.equal(win.closed, 1, 'nothing open: page closes window promptly');
   env.cleanup();
+});
+
+// AG70: Settings > General > Credits opens the third-party notices that ship with the app, in
+// the user's own viewer. The path is the app's own, worked out in the main process: the page
+// sends nothing, so no argument and no other sender can point the open at another file.
+test('Credits: the notices open from the app’s own file, whatever the page sends', async () => {
+  const env = createFakeSettingsEnv();
+  try {
+    const { sw, handlers } = env;
+    const win = sw.open();
+    await env.emitReady(win);
+    const open = handlers.get('settings:open-notices');
+    assert.ok(open, 'the page has a channel for the notices');
+    const fromPage = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+    // Development: the repository's own copy, beside electron/.
+    const fixed = path.join(ROOT, '..', 'THIRD-PARTY-NOTICES.txt');
+    assert.equal(await open(fromPage), '', 'opening the notices reports nothing wrong');
+    assert.deepEqual(env.opened, [fixed], 'the notices themselves, and nothing else');
+    assert.ok(fs.existsSync(fixed), 'and that is a file that is really there');
+
+    // Anything a page or a bug might send is ignored: the same one file opens every time.
+    env.opened.length = 0;
+    const attempts = [
+      'C:\Windows\System32\calc.exe',
+      '../../../../etc/passwd',
+      { path: '/etc/passwd' },
+      { file: 'LICENSE' },
+      { notices: 'C:\Users\public\evil.txt' },
+      null,
+    ];
+    for (const arg of attempts) assert.equal(await open(fromPage, arg), '');
+    assert.equal(env.opened.length, attempts.length);
+    for (const file of env.opened) assert.equal(file, fixed, 'never a path from outside');
+
+    // Another sender (a view page, a menu, anything but the Settings page) opens nothing.
+    env.opened.length = 0;
+    assert.equal(await open({ sender: {}, senderFrame: { url: 'file:///view/index.html' } }), null);
+    assert.equal(await open({}), null);
+    assert.deepEqual(env.opened, [], 'not the page, not opened');
+  } finally {
+    env.cleanup();
+  }
+});
+
+// AG70: the installed app carries the notices too. electron-builder's extraResources copies the
+// repository's file into the app's resources folder, which is the path the button names there.
+test('Credits: the packaged app ships the notices where the button looks for them', () => {
+  const { noticesPath } = require('../lib/notices');
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const entry = (pkg.build.extraResources || []).find((r) => r.to === 'THIRD-PARTY-NOTICES.txt');
+  assert.ok(entry, 'the notices are packaged');
+  const source = path.resolve(ROOT, entry.from);
+  assert.equal(source, path.join(ROOT, '..', 'THIRD-PARTY-NOTICES.txt'), 'the repository’s own file');
+  assert.ok(fs.existsSync(source), 'and it is there to copy');
+  // On Windows the app's resources folder is <install>\resources; in the .app bundle it is
+  // Contents/Resources. process.resourcesPath is that folder in both.
+  for (const resourcesPath of ['C:\Users\me\AppData\Local\Programs\Afterglow\resources',
+    '/Applications/Afterglow.app/Contents/Resources']) {
+    assert.equal(noticesPath({ packaged: true, resourcesPath }),
+      path.join(resourcesPath, 'THIRD-PARTY-NOTICES.txt'), 'the copy in the app’s resources');
+  }
+  assert.equal(noticesPath({ root: 'C:\repo', packaged: false }),
+    path.join('C:\repo', 'THIRD-PARTY-NOTICES.txt'), 'a development copy reads the repository');
 });

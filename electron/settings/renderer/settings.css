@@ -612,6 +612,9 @@ fieldset.setting > legend.text { float: left; padding: 0; }
   font-size: var(--ag-text-12);
   color: var(--room-muted);
 }
+/* Credits (General): the notice that did not open, under the row whose button asked for it. */
+.setting .text .notices-error { color: var(--ag-error); }
+.setting .text .notices-error:empty { display: none; }
 .setting.disabled { opacity: .48; }
 .control { display: flex; flex-direction: column; align-items: flex-end; gap: var(--ag-space-10); min-width: 0; }
 .control.end { flex-direction: row; justify-content: flex-end; align-items: center; gap: var(--ag-space-12); }

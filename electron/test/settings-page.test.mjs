@@ -290,3 +290,37 @@ test("the design guide records the room's tokens and the switch treatment", () =
   assert.match(design, /settings\.css/, "which file holds the room's own values");
   assert.match(design, /40 × 24|40px × 24px/, "the switch's size");
 });
+
+// AG70: the owner's decision is that Afterglow is MIT licensed and ships one notices file, so
+// Settings names both licenses a user could otherwise miss and offers the file itself. The
+// GeoNames line is the one that lived only in the shipped data (places.json's meta.attribution,
+// tools/build_places.py:30).
+test("Credits names Afterglow's license and the map data's, and offers the notices file", () => {
+  const general = html.slice(html.indexOf('data-page="general"'), html.indexOf('</section>', html.indexOf('data-page="general"')));
+  assert.match(general, /<h3 class="group-title" id="h-credits">Credits<\/h3>/, 'a Credits area on the General page');
+  assert.match(general, /<div class="group" role="group" aria-labelledby="h-credits">/, 'one group, named by it');
+  // Afterglow's own license, in the words of its LICENSE.
+  assert.match(general, /MIT licen[sc]e/, "Afterglow's MIT license");
+  assert.match(general, /Copyright \(c\) 2026 Owen Weber/, 'and who holds it');
+  assert.match(read("../../LICENSE"), /MIT License\r?\n\r?\nCopyright \(c\) 2026 Owen Weber/, 'the same line as LICENSE');
+  // GeoNames, which the data file credits and no page showed.
+  assert.match(general, /GeoNames/, 'the map data is credited');
+  assert.match(general, /CC BY 4\.0/, 'under the license it is used under');
+  assert.match(read("../../web/shared/data/places.json").slice(0, 600), /City and country data from GeoNames/, 'the same source as the data file');
+  // The button opens the notices: a real button, so Enter and Space work, and it says what it
+  // does without the small text beside it.
+  assert.match(general, /<button type="button" id="open-notices" class="btn small"[^>]*>Open third-party notices<\/button>/, 'one clear button');
+  assert.match(general, /aria-describedby="notices-note"/, 'it points at the note beside it');
+  assert.match(general, /<small id="notices-note">Every app, font and library/, 'which says what the file holds');
+  // What went wrong is said beside the button, in the room's own error colour, and only then.
+  assert.match(general, /<small id="notices-error" class="notices-error" role="status"><\/small>/, 'an empty status for what goes wrong');
+  const error = rule(css, '.setting .text .notices-error');
+  assert.equal(prop(error, 'color'), 'var(--ag-error)', 'the colour a failed save already uses');
+  assert.ok(/:empty \{ display: none; \}/.test(css), 'nothing shows while it is empty');
+  // Wired: the page asks the bridge, the bridge asks the main process, which opens its own file.
+  assert.match(js, /\$\("open-notices"\)\.addEventListener\("click", async \(\) => \{/, 'the page listens for it');
+  assert.match(js, /await bridge\.openNotices\(\)/, 'through the preload bridge');
+  const preload = read("../settings/preload.js");
+  assert.match(preload, /openNotices\(\) \{\r?\n\s*return ipcRenderer\.invoke\('settings:open-notices'\);/, 'which names no path');
+  assert.doesNotMatch(preload, /openPath|openExternal/, 'the page has no shell of its own');
+});

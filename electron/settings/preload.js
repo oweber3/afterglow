@@ -52,4 +52,10 @@ contextBridge.exposeInMainWorld('afterglowSettings', {
   updates(action) {
     return ipcRenderer.invoke('settings:updates', { action: String(action) });
   },
+  // Credits (General): the third-party notices that ship with the app, opened by the main
+  // process in the user's own viewer. The page names no path: the app's one file is all it can
+  // open. Resolves to '' when it opened, or to what went wrong.
+  openNotices() {
+    return ipcRenderer.invoke('settings:open-notices');
+  },
 });

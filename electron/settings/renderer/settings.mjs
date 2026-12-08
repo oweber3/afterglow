@@ -1455,6 +1455,19 @@ async function updatesAction(action) {
 $("update-check").addEventListener("click", () => updatesAction("check"));
 $("update-action").addEventListener("click", () => updatesAction("act"));
 
+// Credits (General): the notices file that ships with the app, opened in the user's viewer. The
+// page names no path wherever it is clicked from: the main process opens its own file
+// (settings/index.js, lib/notices.js) and answers with what went wrong, or ''.
+const noticesError = $("notices-error");
+$("open-notices").addEventListener("click", async () => {
+  noticesError.textContent = "";
+  let error = true;
+  try {
+    error = await bridge.openNotices();
+  } catch { /* no bridge to the main process: the note below says so */ }
+  if (error) noticesError.textContent = "Could not open the notices file. Try again, or open THIRD-PARTY-NOTICES.txt in the folder Afterglow is installed in.";
+});
+
 // -- Esc -----------------------------------------------------------------------------------
 // While the page is ready and responsive it owns Esc: an open dropdown closes first, and only
 // a fresh Esc with nothing open asks the main process to close the window. Every fresh Esc the
