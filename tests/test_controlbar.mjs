@@ -759,6 +759,35 @@ test("paused: a seek the player never reports leaves the bar when it runs out", 
   t.mock.timers.tick(5000);
 });
 
+test("playing: a pause freezes a seek that is still waiting for the player", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 300000 });
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  const ctl = { play_pause: true, seek: true };
+  s.ag.setLivePos(30000);
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 120000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: ctl });
+  const elapsed = findByClass(root, "ag-cb-elapsed");
+  assert.equal(barApi.seek(90000), true);
+  assert.equal(barApi.positionMs(), 90000);
+  t.mock.timers.tick(1000);
+  assert.equal(barApi.positionMs(), 91000, "playing: the held seek counts on with the song");
+  // the pause arrives with no reported position: the seek is still the player's to apply
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: ctl });
+  assert.equal(barApi.positionMs(), 91000, "frozen where the pause found it");
+  assert.equal(elapsed.textContent, "1:31", "and the bar says so at once");
+  t.mock.timers.tick(300);
+  assert.equal(barApi.positionMs(), 91000, "a paused song does not move, held seek or not");
+  assert.equal(elapsed.textContent, "1:31");
+  // the player's report lands: the live position again
+  s.ag.setLivePos(91100);
+  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", position_ms: 91100, controls: ctl });
+  assert.equal(barApi.positionMs(), 91100);
+  barApi.destroy();
+  t.mock.timers.tick(5000);
+});
+
 test("a player that can seek but reports no duration still takes key and lyric-line seeks", () => {
   const s = setupEnv();
   const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });

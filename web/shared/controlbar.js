@@ -1205,6 +1205,13 @@ export function mountControlBar(ag, options = {}) {
       clearPending();
     }
   }
+  // A pause freezes the position the bar shows where the pause found it (AG64): a seek still waiting
+  // for the player's report stops counting on, instead of running ahead of a song that stopped.
+  function freezePending(now) {
+    if (!pendingSeek || !pendingSeek.playing) return;
+    pendingSeek = { ms: barPositionMs(liveNow(), trackDur(), null, pendingSeek, now), at: now, playing: false };
+    if (visible && !progressWrap.hidden) renderProgress(now);
+  }
   // a seek report: the newest seek's clears it; an older seek's only takes that one off the list
   function onSeekReport(msg) {
     if (!pendingSeek) return;
@@ -1390,11 +1397,14 @@ export function mountControlBar(ag, options = {}) {
 
     const playing = !!(ag.playback && ag.playback.playing);
     if (playing !== lastPlaying) {
+      const was = lastPlaying;
       lastPlaying = playing;
       const meta = playPauseMeta(playing);
       playBtn.innerHTML = ICONS[meta.icon];
       playBtn.title = meta.label;
       playBtn.setAttribute("aria-label", meta.label);
+      // the song stopped: the position the bar shows stops with it, held seek or not
+      if (was && !playing) freezePending(Date.now());
     }
 
     if (f.shuffle) {
