@@ -53,12 +53,17 @@
   <!-- ===== Screens ===== -->
   <section class="page" data-page="screens" aria-labelledby="tab-screens" id="page-screens" role="tabpanel">
     <div class="hero" id="hero" role="region" aria-roledescription="carousel" aria-label="Views">
-      <button type="button" class="nav prev" id="hero-prev" aria-label="Previous view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button type="button" class="nav prev" id="hero-prev" aria-label="Previous look"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="hero-lamp">
         <div class="hero-corona" aria-hidden="true"><i></i><i></i><i></i></div>
         <div class="hero-screen screen-frame" id="hero-screen"></div>
       </div>
-      <button type="button" class="nav next" id="hero-next" aria-label="Next view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <button type="button" class="nav next" id="hero-next" aria-label="Next look"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <!-- No screens: the screen and the caption give way to this (settings.mjs, .hero.empty) -->
+      <div class="hero-empty" id="hero-empty" role="status" hidden>
+        <h2>No screens found</h2>
+        <p>Afterglow shows the lyrics on the screens it finds. Plug a screen in, or turn a mirror back on, then open Settings again.</p>
+      </div>
       <div class="hero-caption">
         <div class="hero-text">
           <h2 class="hero-title" id="hero-title" aria-live="polite"></h2>
@@ -154,11 +159,11 @@
         <h3 class="group-title" id="h-timing">Timing</h3>
         <div class="group" role="group" aria-labelledby="h-timing">
           <div class="setting">
-            <label for="offset" class="text">Lyrics offset<small id="offset-hint">If lyrics run late or early. Plus shows them earlier</small></label>
+            <label for="offset" class="text">Lyrics timing<small id="offset-hint">In seconds. Plus shows the lyrics earlier, minus later</small></label>
             <div class="control slider">
-              <input type="range" id="offset" min="-2000" max="2000" step="50" aria-describedby="offset-hint">
-              <output id="offset-value" for="offset">0 ms</output>
-              <button type="button" id="offset-reset" class="btn small" aria-label="Reset offset">Reset</button>
+              <input type="range" id="offset" min="-2000" max="2000" step="any" aria-describedby="offset-hint">
+              <output id="offset-value" for="offset">0.00 s</output>
+              <button type="button" id="offset-reset" class="btn small" aria-label="Reset lyrics timing">Reset</button>
             </div>
           </div>
         </div>

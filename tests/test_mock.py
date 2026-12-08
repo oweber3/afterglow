@@ -85,7 +85,8 @@ def test_connect_order_and_shapes(mock):
         assert status == {"v": 1, "type": "status", "source_app": "Mock Feed",
                           "track_title": track["track"]["title"], "track_artist": track["track"]["artist"],
                           "lyrics_status": "synced", "audio": "on", "version": "mock", "connected": True,
-                          "playing": True, "apple_music_open": None, "apple_music_installed": None}
+                          "playing": True, "apple_music_open": None, "apple_music_installed": None,
+                          "apple_music_permission": None, "audio_reason": None}
         t = track["track"]
         assert len(t["id"]) == 12 and t["art_url"] == f"/art/{t['id']}.jpg"
         assert len(t["palette"]) == 3 and t["palette"][0] == t["color"]
@@ -685,6 +686,33 @@ def test_connection_states_for_the_home_window(mock):
         httpx.post(f"{base}/mock/control", json={
             "track": 0, "playing": True, "source_app": "Mock Feed", "apple_music_open": None,
             "apple_music_installed": None})
+
+
+def test_audio_and_permission_states_for_the_home_window(mock):
+    """status.apple_music_permission and status.audio_reason are null unless
+    asked for, so the mock can show the home window's refused-Music card and its
+    line about audio it can't capture (AG20)."""
+    base = f"http://127.0.0.1:{mock}"
+    reason = "macOS hasn't allowed Afterglow to record system audio."
+    with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
+        for _ in range(6):
+            recv(ws)
+        r = httpx.post(f"{base}/mock/control",
+                       json={"apple_music_permission": "denied", "audio_reason": reason})
+        assert r.status_code == 200
+        assert r.json()["apple_music_permission"] == "denied" and r.json()["audio_reason"] == reason
+        st = recv_until(ws, lambda m: m["type"] == "status" and m["apple_music_permission"] == "denied",
+                        timeout=3)
+        assert st["audio_reason"] == reason
+        assert st["audio"] == "unavailable"  # the notice needs both
+        # Bad values are refused, like every other switch.
+        assert httpx.post(f"{base}/mock/control",
+                          json={"apple_music_permission": "maybe"}).status_code == 400
+        # back to the defaults for the other tests
+        httpx.post(f"{base}/mock/control", json={"apple_music_permission": None, "audio_reason": None})
+        st = recv_until(ws, lambda m: m["type"] == "status" and m["apple_music_permission"] is None,
+                        timeout=3)
+        assert st["audio_reason"] is None
 
 
 def test_disconnect_drops_clients_and_refuses_new_ones_for_a_while(mock):

@@ -506,6 +506,10 @@ class State:
         self.source_app = MOCK_SOURCE_APP
         self.apple_music_open: bool | None = None
         self.apple_music_installed: bool | None = None
+        # "denied" when macOS refused control of Music (set it to see the home
+        # window's wording), and why audio can't be captured.
+        self.apple_music_permission: str | None = None
+        self.audio_reason: str | None = None
         self.offline_until = 0.0  # time.monotonic(): refuse WebSocket clients until then
         self.dirty: set[str] = set()
         self.set_position(position_ms)
@@ -735,10 +739,15 @@ class State:
         s = self.spec
         return {"v": 1, "type": "status", "source_app": self.source_app if s else None,
                 "track_title": s["title"] if s else None, "track_artist": s["artist"] if s else None,
-                "lyrics_status": self.effective_status(), "audio": "on", "version": VERSION,
+                "lyrics_status": self.effective_status(),
+                # A reason for the user means audio can't be captured: the home
+                # window shows it in the dock.
+                "audio": "unavailable" if self.audio_reason else "on", "version": VERSION,
                 "connected": True, "playing": self.is_playing,
                 "apple_music_open": self.apple_music_open,
-                "apple_music_installed": self.apple_music_installed}
+                "apple_music_installed": self.apple_music_installed,
+                "apple_music_permission": self.apple_music_permission,
+                "audio_reason": self.audio_reason}
 
     def snapshot(self) -> list[dict[str, Any]]:
         """What every client gets on connect, in the order the README promises."""
@@ -754,6 +763,8 @@ class State:
             "motion": self.motion, "source_app": self.source_app,
             "apple_music_open": self.apple_music_open,
             "apple_music_installed": self.apple_music_installed,
+            "apple_music_permission": self.apple_music_permission,
+            "audio_reason": self.audio_reason,
             **self.glow, **self.bubbles, **self.look,
             "tracks": [{"index": i, "id": t["id"], "title": t["title"],
                         "duration_ms": t["duration_ms"], "word_synced": word_synced(t)}
@@ -977,6 +988,16 @@ def parse_control(body: Any) -> tuple[dict[str, Any] | None, str | None]:
             if body[key] is not None and not isinstance(body[key], bool):
                 return None, f"{key} must be true, false or null"
             out[key] = body[key]
+    if "apple_music_permission" in body:
+        v = body["apple_music_permission"]
+        if v not in (None, "denied"):
+            return None, 'apple_music_permission must be "denied" or null'
+        out["apple_music_permission"] = v
+    if "audio_reason" in body:
+        v = body["audio_reason"]
+        if v is not None and (not isinstance(v, str) or len(v) > 500):
+            return None, "audio_reason must be a string or null"
+        out["audio_reason"] = None if v is None else (v.strip() or None)
     if "disconnect_ms" in body:
         v = body["disconnect_ms"]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= MAX_DISCONNECT_MS:
@@ -1087,7 +1108,8 @@ def create_app(state: State, *, lights_fail: bool = False) -> FastAPI:
             state.source_app = changes["source_app"]
             if state.spec is not None:
                 state.dirty.add("track")  # as the backend: the track now comes from another player
-        for key in ("apple_music_open", "apple_music_installed"):
+        for key in ("apple_music_open", "apple_music_installed", "apple_music_permission",
+                    "audio_reason"):
             if key in changes:
                 setattr(state, key, changes[key])  # goes out with the next `status`
         await hub.flush()  # messages are out before the reply

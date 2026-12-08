@@ -402,3 +402,7 @@ html.ag-bd #stage { background: transparent; }
 
 /* word highlight: colour = the gradient word without its glow; none = the plain lyric colour */
 .hl-color .tok-glow, .hl-none .tok-glow, .hl-none .tok-lit { display: none; }
+
+/* The shared status line (web/shared/lyricstatus.js): below the title card, which already names the
+   song while its lyrics load, and the one thing on screen when nothing is playing. */
+.ag-status { --ag-status-top: 62%; }

@@ -19,6 +19,7 @@ import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountBackdrop } from "../../shared/backdrop.js";
 import { splitWords, wordTimings } from "../../shared/timing.js";
+import { statusWords } from "../../shared/lyricstatus.js";
 import { highlightFor, readOptions } from "./options.js";
 import {
   ROLL_MS, anchorLine, driftKeyframes, driftPlan, driftPose, lineOpacity, lineRole, lineScale,
@@ -48,12 +49,6 @@ const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 const motionOverride = params.get("motion") === "reduced";
 autoHideCursor();
 
-const STATUS_TEXT = {
-  idle: "Nothing playing",
-  loading: "Loading lyrics…",
-  instrumental: "Instrumental",
-  not_found: "Lyrics unavailable",
-};
 const EASE_SINE = "cubic-bezier(0.37, 0, 0.63, 1)";
 const EASE_ROLL = "cubic-bezier(0.22, 0.8, 0.24, 1)";
 
@@ -197,6 +192,9 @@ ag.on("track", () => {
   updateLook();
 });
 ag.on("lyrics", () => { sourceDirty = true; });
+// The connection changes the wording when there is no song (Waiting for Afterglow…), and the
+// status line is built with the source: re-read it when the app connects or drops (AG32).
+ag.on("status", () => { sourceDirty = true; });
 ag.on("settings", updateLook);
 ag.on("playback", (msg) => {
   seeked ||= msg.reason === "seek";
@@ -278,8 +276,8 @@ function buildScene(src) {
     // The song card already names the song; without it, the message does.
     if (song.hidden && title) addText(statusBox, "status-title", title);
     if (song.hidden && artist) addText(statusBox, "status-artist", artist);
-    addText(statusBox, "status-text", STATUS_TEXT[src.status] || STATUS_TEXT.not_found);
-    currentText.textContent = [title, artist, STATUS_TEXT[src.status]].filter(Boolean).join(". ");
+    addText(statusBox, "status-text", statusWords(src.status, ag.connected));
+    currentText.textContent = [title, artist, statusWords(src.status, ag.connected)].filter(Boolean).join(". ");
   }
   if (!reduced) lyricsArea.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: "ease-out" });
 }

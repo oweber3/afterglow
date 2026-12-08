@@ -2,7 +2,7 @@
 // bridge (window.afterglowHome); the buttons go back as actions.
 
 import {
-  connectionView, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
+  connectionView, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace, audioNotice,
   uiAccent, homeRoomMode, livePosition, formatTime,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
@@ -140,6 +140,29 @@ bridge.onMessage((msg) => {
   updateLaunchColours();
 });
 
+// The dock's own line about audio the backend can't capture (macOS refusing
+// system audio: the glow can't follow the beat). Home shows the backend's own
+// words (status.audio_reason), which name the System Settings switch to flip.
+// It gets a row of its own in the dock (room.css: a full-width flex item), so
+// the controls keep their whole line on a narrow window (AG20).
+let audioNoteEl = null;
+let audioNoteRow = null;
+function renderAudioNote(status) {
+  if (!audioNoteEl) {
+    audioNoteRow = document.createElement("div");
+    audioNoteRow.id = "audio-note-row";
+    audioNoteRow.className = "dock-note-row";
+    audioNoteEl = document.createElement("p");
+    audioNoteEl.id = "audio-note";
+    audioNoteEl.setAttribute("role", "status");
+    audioNoteRow.append(audioNoteEl);
+    $("home-footer").append(audioNoteRow);
+  }
+  const text = audioNotice(status);
+  if (audioNoteEl.textContent !== text) audioNoteEl.textContent = text;
+  audioNoteRow.hidden = !text;
+}
+
 function updateLaunchColours() {
   if (!launch?.setColours) return;
   const { connected, playback, status, track } = state;
@@ -169,6 +192,7 @@ function render(deferDialogs = false) {
   if (showTrack) renderSongMeta(title, artist);
   $("idle-title").textContent = v.title;
   $("state-detail").textContent = v.detail;
+  renderAudioNote(status);
   $("open-player").hidden = !app.canOpenPlayer || !["idle", "nothing", "not-installed"].includes(v.kind);
   renderArt(art);
   renderControls();

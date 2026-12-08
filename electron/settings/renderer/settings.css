@@ -11,6 +11,29 @@
   --spring: cubic-bezier(.16, 1, .3, 1);
   --glass-surface: var(--ag-glass-sheen) var(--ag-floating-bar-fill);
   --glass-ring: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-floating-bar-shadow);
+  /* One page width on every tab, so the content does not jump when you switch, and one row
+     width: a plain page's rows and the looks panel keep to the same column the split pages
+     put their settings in, with the preview to the right of it. */
+  --page-w: 1280px;
+  --col-w: 760px;
+  /* The live preview beside a split page's settings: the narrowest it may get, and the gap
+     between the two columns. A row is --row-w, which is --col-w or what the preview leaves of
+     the page, whichever is less (see the rule below). */
+  --pv-w: 320px;
+  --split-gap: var(--ag-space-46);
+  --row-w: var(--col-w);
+  /* The tab bar's strip at the bottom of the window: the bar itself plus the gap under it.
+     The page scrolls above it (see .app), so no row is ever hidden behind the bar. */
+  --tabs-h: 78px;
+}
+
+/* Side by side, from 1000 px up: a row gets what a split page's settings column gets, --col-w
+   or the room left once the preview and the gap are taken, whichever is less. The percentages
+   here are of the content box, so a plain page's rows, the looks panel and a split page's
+   settings column all come out the same width at the same window width. Below 1000 px the
+   columns stack (the narrow-window rule at the end of this file) and a row is --col-w again. */
+@media (width >= 1000px) {
+  :root { --row-w: min(var(--col-w), max(0px, 100% - var(--pv-w) - var(--split-gap))); }
 }
 
 * { box-sizing: border-box; }
@@ -45,9 +68,14 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 
 .app {
   position: relative;
-  height: 100%;
+  /* The tab bar's strip is below this, not over it: the page scrolls above the bar, so a
+     row is never hidden behind it at the top of the page or anywhere else. */
+  height: calc(100% - var(--tabs-h));
   overflow-y: auto;
   overflow-x: hidden;
+  /* The scroll bar's gutter is always there, so a page that scrolls and one that does not are
+     the same width: switching tabs never shifts the columns sideways. */
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--ag-line-strong) transparent;
 }
@@ -110,19 +138,24 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 
 /* Pages */
 .page { position: relative; z-index: 2; }
+/* The page fading out during a tab switch is fixed to the window (it must not jump when the
+   scrolling page is reset), so it is told where the room ends: the tab bar's strip is not
+   painted over, and its content is clipped to the part of the room the pages scroll in. */
 .page.is-leaving {
   position: fixed;
   left: 0;
   right: 0;
   top: 0;
+  bottom: var(--tabs-h);
+  overflow: hidden;
   z-index: 1;
   pointer-events: none;
 }
 
 .content {
   position: relative;
-  padding: var(--ag-space-8) var(--ag-space-46) 110px;
-  max-width: 1320px;
+  padding: var(--ag-space-8) var(--ag-space-46) var(--ag-space-36);
+  max-width: var(--page-w);
   margin: 0 auto;
 }
 .sec {
@@ -245,10 +278,23 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 }
 .screen-frame .ph.drawn { --ag-home-accent: var(--ag-ambient-accent); }
 
+/* No screens: the carousel's screen and caption give way to one note between the arrows, which
+   keep their place and dim (renderHero in settings.mjs sets .empty). */
+.hero.empty { padding-top: var(--ag-space-28); padding-bottom: var(--ag-space-28); }
+.hero.empty .hero-lamp,
+.hero.empty .hero-caption { display: none; }
+.hero-empty { max-width: 420px; justify-self: center; text-align: center; }
+.hero-empty h2 {
+  margin: 0 0 var(--ag-space-6);
+  font: 480 var(--ag-text-24)/1.1 var(--room-serif);
+  letter-spacing: -.02em;
+  color: var(--room-paper);
+}
+.hero-empty p { margin: 0; font-size: var(--ag-text-13); color: var(--ag-muted); }
+
 /* Hero carousel: the look on a lit screen, as on the home window's stage */
 /* The Looks page (page "screens"): one look on a lit screen, its options under it, as wide */
 .page[data-page="screens"] { --hero-h: clamp(240px, 42vh, 540px); }
-.page[data-page="screens"] .content { max-width: calc(var(--hero-h) * 16 / 9 + 2 * var(--ag-space-46)); }
 .hero {
   position: relative;
   display: grid;
@@ -345,8 +391,16 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
   transition: background-color 150ms ease, color 150ms ease, transform 140ms var(--spring);
 }
 .nav svg { width: 18px; height: 18px; }
-.nav:hover { background: var(--ag-glass-hover); color: var(--ag-white); }
-.nav:active { transform: scale(.97); }
+.nav:hover:not(:disabled) { background: var(--ag-glass-hover); color: var(--ag-white); }
+.nav:active:not(:disabled) { transform: scale(.97); }
+/* Nothing to step to (no screen): the arrow stays in place, plainly greyed out. */
+.nav:disabled {
+  opacity: .3;
+  color: var(--ag-white-30);
+  box-shadow: inset 0 0 0 1px var(--ag-white-08);
+  cursor: default;
+  pointer-events: none;
+}
 .nav.prev { grid-column: 1; justify-self: end; }
 .nav.next { grid-column: 3; justify-self: start; }
 
@@ -356,7 +410,7 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
   position: relative; /* the cards' offsetLeft is measured from here */
   display: flex;
   gap: var(--ag-space-16);
-  max-width: 1400px;
+  max-width: var(--page-w);
   margin: var(--ag-space-14) auto 0;
   padding: var(--ag-space-14) 0 var(--ag-space-16);
   overflow-x: auto;
@@ -451,8 +505,10 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
   white-space: nowrap;
 }
 
-/* Selected view's settings panel */
-.view-panel { position: relative; margin-top: var(--ag-space-18); }
+/* Selected view's settings panel. Its rows keep the one row width (--row-w), like the rows of
+   every other tab, however wide the window is. */
+.view-panel { position: relative; margin-top: var(--ag-space-18); max-width: var(--row-w); }
+.vp-head, .vp-rows { max-width: var(--col-w); }
 .vp-head {
   display: flex;
   justify-content: space-between;
@@ -467,15 +523,22 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 .vp-rows > .group + .group { margin-top: var(--ag-space-12); }
 
 /* Shared page headers, headings, and liquid-glass groups */
-.page.plain .content { max-width: 860px; padding-top: var(--ag-space-18); }
+.page.plain .content { max-width: var(--page-w); padding-top: var(--ag-space-18); }
+.page.plain .content > * { max-width: var(--row-w); }
+/* A split page puts its settings in the one row width (--row-w) and the live preview beside
+   them, so its rows are as wide as a plain page's, whatever the window's size. The preview
+   takes what is left; below 1000 px (the rule further down) both stack in that column. */
 .page.split .content {
-  max-width: 1320px;
+  max-width: var(--page-w);
   padding-top: var(--ag-space-18);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(360px, 32vw, 460px);
-  gap: var(--ag-space-46);
+  grid-template-columns: minmax(0, var(--row-w)) minmax(0, 1fr);
+  gap: var(--split-gap);
   align-items: start;
 }
+/* The settings column keeps the widest row width: a --row-w here would be a percentage of the
+   column itself, taking the preview off the rows a second time. */
+.page.split .content > * { max-width: var(--col-w); }
 .page-title {
   margin: 0;
   font: 480 var(--ag-text-34)/1.05 var(--room-serif);
@@ -628,11 +691,11 @@ input.switch::after, input[role="switch"]::after {
   transition: transform 240ms var(--spring), background-color 180ms ease;
 }
 input.switch:checked, input[role="switch"]:checked {
-  background: color-mix(in oklab, var(--look-colour) 78%, var(--ag-white));
-  box-shadow: var(--ag-glass-rim), 0 0 14px -2px color-mix(in oklab, var(--look-colour) 60%, transparent);
+  background: var(--ag-switch-on);
+  box-shadow: var(--ag-glass-rim);
 }
 input.switch:checked::after, input[role="switch"]:checked::after {
-  background: var(--ag-room-screen);
+  background: var(--ag-control-ink); /* the same dark thumb as the quick panel's switch */
   box-shadow: none;
   transform: translateX(16px);
 }
@@ -947,7 +1010,10 @@ input.check:disabled { opacity: .4; cursor: default; }
 .tabs {
   position: fixed;
   left: 50%;
+  /* 62px tall, 16px above the window's edge: --tabs-h (78px) is that strip, which the page
+     leaves free (see .app), so the bar never sits over a row. */
   bottom: var(--ag-space-16);
+  height: 62px;
   transform: translateX(-50%);
   z-index: 40;
   display: flex;
@@ -998,8 +1064,11 @@ body.is-reduced .pvscreen .ring::before {
   .pvscreen .ring, .pvscreen .ring::before { animation: none !important; }
 }
 
-/* Narrow windows */
-@media (max-width: 1000px) {
+/* Narrow windows: a split page's settings and its preview stack in one column. Below 1000 px
+   there is no room for a usable row (the preview keeps its 320 px) and the page's own 46 px
+   padding either side; from 1000 px up they sit side by side, and the rows take the width the
+   split column has (--row-w). */
+@media (width < 1000px) {
   .page.split .content { grid-template-columns: 1fr; gap: var(--ag-space-12); }
   .pvcol { position: static; order: -1; padding-top: 0; }
   .pvscreen { max-height: 34vh; width: auto; }
@@ -1007,7 +1076,7 @@ body.is-reduced .pvscreen .ring::before {
 @media (max-width: 900px) {
   .titlebar { padding: 0 146px 0 var(--ag-space-18); }
   body.mac .titlebar { padding: 0 var(--ag-space-18) 0 84px; }
-  .content { padding: var(--ag-space-6) var(--ag-space-20) 110px; }
+  .content { padding: var(--ag-space-6) var(--ag-space-20) var(--ag-space-24); }
   .hero { gap: var(--ag-space-14) var(--ag-space-10); padding: var(--ag-space-4) var(--ag-space-8); }
   .hero-caption { flex-direction: column; align-items: flex-start; gap: var(--ag-space-10); }
   .hero-actions { align-items: center; flex-direction: row; flex-wrap: wrap; }

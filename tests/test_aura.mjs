@@ -293,19 +293,36 @@ test("aura: the sung word's glow fades by opacity, never by a text-shadow transi
   assert.match(src, /setAttribute\("aria-hidden", "true"\)/, "screen readers read each word once");
 });
 
-test("posterNote: why there are no timed lyrics, under the song (as the other views say it)", async () => {
+test("posterNote: the shared wording, and an empty screen names itself (AG33, AG34)", async () => {
   const { posterNote } = await import("../web/views/aura/card.js");
-  const track = { id: "a" };
+  const { STATUS } = await import("../web/shared/lyricstatus.js");
+  const track = { id: "a", duration_ms: 60000 };
   const lines = [{ start_ms: 0, text: "Paper boats at noon" }];
-  assert.equal(posterNote(track, null, null), "Loading lyrics");
-  assert.equal(posterNote(track, { track_id: "b", status: "synced" }, lines), "Loading lyrics", "lyrics of the last song");
-  assert.equal(posterNote(track, { track_id: "a", status: "loading" }, null), "Loading lyrics");
-  assert.equal(posterNote(track, { track_id: "a", status: "instrumental" }, null), "Instrumental");
-  assert.equal(posterNote(track, { track_id: "a", status: "not_found" }, null), "Lyrics unavailable");
-  assert.equal(posterNote(track, { track_id: "a", status: "plain" }, null), "Lyrics aren't synced for this song");
-  assert.equal(posterNote(track, { track_id: "a", status: "synced" }, [{ start_ms: 0, text: " " }]), "Lyrics unavailable");
+  assert.equal(posterNote(track, null, null), STATUS.loading);
+  assert.equal(posterNote(track, { track_id: "b", status: "synced" }, lines), STATUS.loading, "lyrics of the last song");
+  assert.equal(posterNote(track, { track_id: "a", status: "loading" }, null), STATUS.loading);
+  assert.equal(posterNote(track, { track_id: "a", status: "instrumental" }, null), STATUS.instrumental);
+  assert.ok(!/lyrics/i.test(posterNote(track, { track_id: "a", status: "instrumental" }, null)),
+    "an instrumental is not missing lyrics");
+  assert.equal(posterNote(track, { track_id: "a", status: "not_found" }, null), STATUS.unavailable);
+  assert.equal(posterNote(track, { track_id: "a", status: "synced" }, [{ start_ms: 0, text: " " }]), STATUS.unavailable);
   assert.equal(posterNote(track, { track_id: "a", status: "synced" }, lines), "", "timed lyrics: no note");
-  assert.equal(posterNote(null, null, null), "");
+  // Untimed lyrics are read as text, so there is nothing to explain either (AG34).
+  assert.equal(posterNote(track, { track_id: "a", status: "plain", plain: "Paper boats at noon" }, null), "");
+  // Nothing playing at all: the poster is the only thing on screen, so it says so (AG33).
+  assert.equal(posterNote(null, null, null), STATUS.idle);
+  assert.equal(posterNote(null, null, null, false), STATUS.waiting, "the app is not there");
+});
+
+test("a screen with no lyric shows the poster, and the poster without a song shows only its note", () => {
+  const js = readFileSync(new URL("../web/views/aura/aura.js", import.meta.url), "utf8");
+  // Untimed lyrics go through the same rows as timed ones.
+  assert.match(js, /const lines = timedLines\(track, lyr, ag\.syncedLines\)/);
+  assert.match(js, /drawStack\(track, lines, /);
+  // The poster is up whenever there is no lyric to read, including with nothing playing.
+  assert.match(js, /setPoster\(track, !reading, reading \? "" : posterNote/);
+  assert.match(js, /posterTitle\.textContent = track \? track\.title \|\| "" : ""/,
+    "no song: no title, just the note");
 });
 
 test("the poster has a line for the note", () => {

@@ -24,6 +24,15 @@ contextBridge.exposeInMainWorld('afterglowSettings', {
   stopSnapshots() {
     ipcRenderer.send('settings:stop-snapshots');
   },
+  // Esc with nothing open on the page: ask the main process to close the window.
+  escape() {
+    ipcRenderer.send('settings:escape');
+  },
+  // Esc the page used itself (a dropdown closed, or another handler took the key): the press is
+  // answered, so the window stays open even if the page hangs afterwards.
+  escapeHandled() {
+    ipcRenderer.send('settings:escape-handled');
+  },
   setLaunchAtStartup(on) {
     return ipcRenderer.invoke('settings:login-item', { openAtLogin: Boolean(on) });
   },
