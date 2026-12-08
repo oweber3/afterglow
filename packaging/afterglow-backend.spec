@@ -12,11 +12,19 @@
 #
 # AFTERGLOW_WEB_DIR: the web folder to bundle (build.ps1 passes a copy holding only the
 # files tracked by git); default: the repo's web\.
+#
+# Only the files the app serves are bundled: webdata.py next to this spec lists
+# them (it leaves out the development test page and the two app icons that no
+# page loads), so web\ can hold a debug page a developer runs from the repo
+# without it shipping.
 import os
 import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+sys.path.insert(0, str(SPECPATH))  # webdata.py, beside this spec
+import webdata  # noqa: E402
 
 ROOT = Path(SPECPATH).resolve().parent
 WEB = Path(os.environ.get("AFTERGLOW_WEB_DIR") or ROOT / "web")
@@ -36,7 +44,7 @@ if MAC:
 a = Analysis(
     [str(ROOT / "electron" / "backend_guard.py")],
     pathex=[str(ROOT)],
-    datas=[(str(WEB), "web")] + collect_data_files("soundcard"),
+    datas=webdata.datas(WEB) + collect_data_files("soundcard"),
     hiddenimports=hidden,
     excludes=["tkinter", "pytest", "IPython", "matplotlib", "test", "unittest.test"]
     + (["winrt"] if MAC else []),
