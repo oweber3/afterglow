@@ -8,10 +8,6 @@
 //
 //   currentLine(lines, posMs) -> { index, line, progress, gap }
 //   currentWord(line, posMs)  -> { index, word, progress, words }
-//
-// Lines that start at the same moment are shown together: currentLine's `line`
-// joins them (singleLineAt), so a look that shows one line at a time shows all
-// of them, one space apart.
 
 const LETTER = /[\p{L}\p{N}]/gu;
 
@@ -202,9 +198,6 @@ export function hasLyricText(lines) {
 
 // Index of the latest line with start_ms <= posMs, or -1 before the first
 // line (or for an empty/missing array). Lines must be sorted by start_ms.
-// Lines that start at the same moment are one moment in the song: the latest
-// of them is reported here, and singleLineAt joins them for the looks that
-// show one line at a time.
 export function lineIndexAt(lines, posMs) {
   if (!lines || !lines.length) return -1;
   let lo = 0, hi = lines.length - 1, ans = -1;
@@ -215,43 +208,17 @@ export function lineIndexAt(lines, posMs) {
   return ans;
 }
 
-// The line to show at `index` for a look that shows one line at a time. Lines
-// that start at the same moment are shown together (the owner's decision):
-// they are joined into one line, their texts one space apart, starting at the
-// shared time and ending where the last of them ends. No word timing is
-// carried over (two lines' words interleave in time, so their order is not the
-// joined text's), so wordTimings estimates it as it does for a plain line.
-// Returns lines[index] itself when no other line starts with it, so the
-// ordinary song pays nothing for it.
-export function singleLineAt(lines, index) {
-  const line = lines && lines[index];
-  if (!line) return null;
-  let first = index, last = index;
-  while (first > 0 && lines[first - 1] && lines[first - 1].start_ms === line.start_ms) first--;
-  while (last + 1 < lines.length && lines[last + 1] && lines[last + 1].start_ms === line.start_ms) last++;
-  if (first === last) return line;
-  const group = lines.slice(first, last + 1);
-  const text = group.map((l) => (typeof l.text === "string" ? l.text.trim() : "")).filter(Boolean).join(" ");
-  const ends = group.map((l) => l.end_ms).filter((v) => Number.isFinite(v));
-  const sung = group.map((l) => l.sung_end_ms).filter((v) => Number.isFinite(v));
-  const joined = { start_ms: line.start_ms, end_ms: ends.length ? Math.max(...ends) : line.end_ms, text };
-  if (sung.length) joined.sung_end_ms = Math.max(...sung);
-  return joined;
-}
-
 // The line active at posMs.
 //   index     latest started line; -1 before the first line or when there are
 //             no lines. After the last line ends it stays on the last line
 //             (progress 1), so a view can decide to fade it.
-//   line      that line object or null. Lines that start together are one line
-//             here (singleLineAt), so a look that shows one line at a time
-//             shows all of them.
+//   line      that line object or null
 //   progress  0..1 through the line (1 once it has ended; 0 when index is -1)
 //   gap       true when the line is an instrumental gap (text "")
 export function currentLine(lines, posMs) {
   const index = lineIndexAt(lines, posMs);
   if (index < 0) return { index: -1, line: null, progress: 0, gap: false };
-  const line = singleLineAt(lines, index);
+  const line = lines[index];
   return {
     index,
     line,
