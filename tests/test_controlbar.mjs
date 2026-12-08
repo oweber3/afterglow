@@ -13,6 +13,8 @@ import {
   barPositionMs,
   confirmsSeek,
   mountControlBar,
+  needsKeyboardReveal,
+  sliderAriaUnit,
 } from "../web/shared/controlbar.js";
 import { setRenderQuality } from "../web/shared/framecap.js";
 
@@ -1614,6 +1616,53 @@ test("Tab's reveal is marked as the keyboard's, and the mouse takes the mark off
   assert.equal(s.win.totalListeners(), 0);
 });
 
+test("needsKeyboardReveal: Tab needs the bar fully on screen, not just shown", () => {
+  assert.equal(needsKeyboardReveal({ visible: false }), true, "a hidden bar is the keyboard's to reveal");
+  assert.equal(needsKeyboardReveal({ visible: true }), false, "a shown bar with nothing to read: no mark");
+  assert.equal(needsKeyboardReveal({ visible: true, visibility: "hidden" }), true, "on its way in");
+  assert.equal(needsKeyboardReveal({ visible: true, visibility: "visible" }), false, "settled");
+  assert.equal(needsKeyboardReveal({ visible: true, visibility: "visible", transitioning: true }), true,
+    "a visibility transition still running is not settled either");
+  assert.equal(needsKeyboardReveal({ visible: false, visibility: "visible", transitioning: true }), true);
+});
+
+test("a bar the pointer has just woken still lets Tab in", () => {
+  // The pointer wakes an idle bar and Tab goes down in the same frame: the bar's own class says it is
+  // up, while the browser, its visibility still on its way in, would step over it when it picks the
+  // next focus target before the next frame.
+  const s = playingEnv();
+  s.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true);
+  assert.equal(s.root.classList.contains("ag-cb-keyboard"), false);
+
+  // the fade's first frame: the bar is shown, the browser still computes nothing of it
+  s.win.getComputedStyle = () => ({ visibility: "hidden" });
+  s.win.dispatchEvent({ type: "keydown", key: "Tab", code: "Tab", target: s.doc.body });
+  assert.equal(s.root.classList.contains("ag-cb-keyboard"), true, "the Tab press takes the visibility transition off");
+  assert.equal(s.root.classList.contains("ag-cb-visible"), true, "and leaves the bar up");
+
+  // a visibility transition still running counts the same, whatever the computed style says
+  const fading = playingEnv();
+  fading.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  fading.win.getComputedStyle = () => ({ visibility: "visible" });
+  fading.root.getAnimations = () => [{ transitionProperty: "visibility", playState: "running" }];
+  fading.win.dispatchEvent({ type: "keydown", key: "Tab", code: "Tab", target: fading.doc.body });
+  assert.equal(fading.root.classList.contains("ag-cb-keyboard"), true, "a transition in progress is not settled");
+
+  // a bar really on screen needs no mark: Tab is an ordinary move, and the mouse keeps the bar
+  const settled = playingEnv();
+  settled.win.dispatchEvent({ type: "afterglow:idle", detail: { idle: false } });
+  settled.win.getComputedStyle = () => ({ visibility: "visible" });
+  settled.root.getAnimations = () => [{ transitionProperty: "visibility", playState: "finished" }];
+  settled.win.dispatchEvent({ type: "keydown", key: "Tab", code: "Tab", target: settled.doc.body });
+  assert.equal(settled.root.classList.contains("ag-cb-keyboard"), false, "a settled bar is reachable anyway");
+
+  for (const env of [s, fading, settled]) {
+    env.bar.destroy();
+    assert.equal(env.win.totalListeners(), 0);
+  }
+});
+
 test("a key from the app's corner buttons is the buttons': their shadow host is a control", () => {
   // electron/viewpreload.js: a host div, a closed shadow root, the pills inside. A closed root hides
   // its nodes from an event's path, so the page is left with the host, which carries the marker.
@@ -1667,6 +1716,22 @@ test("the progress values a screen reader hears agree with the times on screen",
   for (const unknown of [0, null, undefined, Number.NaN, -1000, "100"]) {
     assert.deepEqual(sliderAriaValues(25000, unknown), { now: null, max: null, text: "0:25" }, String(unknown));
   }
+  // a song keeps whole seconds; a clip shorter than one gets a finer scale, so it still has a
+  // maximum to be a fraction of (a maximum of 0 says nothing, and a clip can be 0:00 long)
+  assert.equal(sliderAriaUnit(100000), 1000);
+  assert.equal(sliderAriaUnit(1000), 1000, "exactly a second is still whole seconds");
+  assert.equal(sliderAriaUnit(900), 100, "under a second: tenths");
+  assert.equal(sliderAriaUnit(90), 10, "under a tenth: hundredths");
+  assert.equal(sliderAriaUnit(9), 1, "and a clip under a hundredth: milliseconds");
+  for (const dur of [100000, 2500, 1000, 999, 500, 99, 40, 9, 5, 1]) {
+    const v = sliderAriaValues(0, dur);
+    assert.ok(v.max >= 1, `a maximum of at least 1 (${dur} ms gave ${v.max})`);
+    assert.ok(sliderAriaValues(dur, dur).now === v.max, `the end is the maximum (${dur} ms)`);
+    assert.ok(sliderAriaValues(dur / 2, dur).now <= v.max, `never past the maximum (${dur} ms)`);
+  }
+  assert.deepEqual(sliderAriaValues(450, 900), { now: 4, max: 9, text: "0:00 of 0:00" });
+  assert.deepEqual(sliderAriaValues(900, 900), { now: 9, max: 9, text: "0:00 of 0:00" }, "the end of the clip");
+  assert.deepEqual(sliderAriaValues(40, 40), { now: 4, max: 4, text: "0:00 of 0:00" });
 });
 
 test("the seek slider's value and its text agree, and an unknown length has no value at all", () => {
@@ -1691,5 +1756,14 @@ test("the seek slider's value and its text agree, and an unknown length has no v
   assert.equal(hit.getAttribute("aria-valuemax"), "200");
   assert.equal(hit.getAttribute("aria-valuenow"), "25");
   assert.equal(hit.getAttribute("aria-valuetext"), "0:25 of 3:20");
+
+  // a clip under a second: the times can only say 0:00, but the slider still has a scale to be a
+  // fraction of, and its value is on that same scale
+  s.ag.emit("track", { track: { id: "t4", title: "D", duration_ms: 900 } });
+  s.ag.setLivePos(450);
+  s.ag.emit("playback", { ...s.ag.playback, playing: false });
+  assert.equal(hit.getAttribute("aria-valuemax"), "9", "tenths of a second, not a maximum of 0");
+  assert.equal(hit.getAttribute("aria-valuenow"), "4");
+  assert.equal(hit.getAttribute("aria-valuetext"), "0:00 of 0:00");
   s.bar.destroy();
 });

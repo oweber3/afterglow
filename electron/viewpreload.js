@@ -20,9 +20,11 @@
 //     idle timer (the .cursor-idle class from web/shared/cursor.js), or after 3 s.
 //     Opacity leaves them in the tab order, so they also come up when the
 //     keyboard's focus is in them and stay up while it is (a click focuses one
-//     too, and that must not keep it on screen); their focus ring is the
-//     browser's own (no outline: none). Their host carries
-//     data-afterglow-chrome, so the page can tell a control from the lyrics.
+//     too, and that must not keep it on screen: the pointer ends the keyboard's
+//     hold, and a hidden control takes the focus back to the page, so Space is
+//     the player's again); their focus ring is the browser's own (no
+//     outline: none). Their host carries data-afterglow-chrome, so the page can
+//     tell a control from the lyrics.
 // Channel names: see lib/settingsbridge.js and lib/power.js (repeated here: a
 // sandboxed preload can't require local files).
 
@@ -155,6 +157,13 @@ function addExitControl() {
     visible = v;
     host.style.opacity = v ? '1' : '0';
     host.style.pointerEvents = v ? 'auto' : 'none';
+    // Gone from the screen, gone from the keyboard too: the focus a click left on a pill would keep
+    // the page's Space with that button (pressing a control nobody can see) instead of the song.
+    if (!v) dropFocus();
+  }
+  function dropFocus() {
+    const active = root.activeElement;
+    if (active && typeof active.blur === 'function') active.blur();
   }
   function arm() {
     clearTimeout(timer);
@@ -172,7 +181,14 @@ function addExitControl() {
   // click long since made.
   let lastInput = 'pointer';
   window.addEventListener('keydown', () => { lastInput = 'keyboard'; }, true);
-  window.addEventListener('pointerdown', () => { lastInput = 'pointer'; }, { capture: true, passive: true });
+  window.addEventListener('pointerdown', () => {
+    lastInput = 'pointer';
+    // The keyboard's hold ends where the pointer takes over: Tab to a pill, then click the other one,
+    // and the control must go with the mouse again instead of staying up for that old Tab.
+    if (!focused) return;
+    focused = false;
+    arm();
+  }, { capture: true, passive: true });
   root.addEventListener('focusin', () => {
     if (lastInput !== 'keyboard') return;
     focused = true;

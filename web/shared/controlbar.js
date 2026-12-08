@@ -514,6 +514,19 @@ export function isBarShown({ idle, hovering, dragging, hasControls, hasTrack, hi
   return active || !!hovering || !!dragging || !!holding || !!focused || !!keyboard;
 }
 
+// Whether a Tab press needs the bar marked as the keyboard's reveal (which drops the visibility
+// transition, so the bar is in the tab order in the very task the key goes down). `visible`: the bar
+// is shown; `visibility`: its computed visibility (null when it cannot be read); `transitioning`: a
+// visibility transition is still running. A bar that is not fully on screen is not reachable yet:
+// woken by the pointer in the same frame, it is `visible` while the browser still computes nothing
+// of it, and, picking the next focus target before the next frame, the browser steps over the bar
+// and lands on whatever comes after it (the app's corner buttons).
+export function needsKeyboardReveal({ visible, visibility = null, transitioning = false }) {
+  if (!visible) return true;
+  if (transitioning) return true;
+  return visibility !== null && visibility !== "visible";
+}
+
 // Where the bar's top edge goes when it sits at the top of the screen: 4% down, or just under the
 // view's own top elements (song card, header, sign) that it would otherwise cover. `rects` are the
 // elements' {left, right, top, bottom}; only those across the bar's width and in the upper part of the
@@ -650,18 +663,27 @@ export function barPositionMs(liveMs, durationMs, dragFraction = null, pendingSe
   return clampPos(live);
 }
 
-// What a screen reader is given for the progress control: the position in whole seconds, and the
-// position and length as text. Both come from here, with formatTime's floor, so "1:23" is 83 in the
-// value and in the text, never 84 beside 1:23. Without a known length there is no value and no
-// maximum (an indeterminate progress bar): a positive value under a maximum of 0 says nothing true.
+// What a screen reader is given for the progress control: the position, and the position and length
+// as text. Both come from here, with formatTime's floor, so "1:23" is 83 in the value and in the
+// text, never 84 beside 1:23. The value's scale is whole seconds for a song and a finer one for a
+// clip shorter than that (0:00 long, and a maximum of 0 would say nothing): tenths, hundredths, then
+// milliseconds, whichever first makes a maximum of at least 1, with the value on the same scale.
+// Without a known length there is no value and no maximum (an indeterminate progress bar): a positive
+// value under a maximum of 0 says nothing true.
+const ARIA_UNITS_MS = [1000, 100, 10, 1];
+export function sliderAriaUnit(durationMs) {
+  for (const unit of ARIA_UNITS_MS) if (durationMs / unit >= 1) return unit;
+  return 1;
+}
 export function sliderAriaValues(posMs, durationMs) {
   const pos = typeof posMs === "number" && Number.isFinite(posMs) ? Math.max(0, posMs) : 0;
   if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) {
     return { now: null, max: null, text: formatTime(pos) };
   }
-  const max = Math.floor(durationMs / 1000);
-  const shown = Math.min(pos, max * 1000); // never past the end: the value stays within the maximum
-  return { now: Math.floor(shown / 1000), max, text: `${formatTime(shown)} of ${formatTime(durationMs)}` };
+  const unit = sliderAriaUnit(durationMs);
+  const max = Math.max(1, Math.floor(durationMs / unit));
+  const shown = Math.min(pos, max * unit); // never past the end: the value stays within the maximum
+  return { now: Math.floor(shown / unit), max, text: `${formatTime(shown)} of ${formatTime(durationMs)}` };
 }
 
 // The roles that make a node a control of its own: a key pressed there is the control's.
@@ -1786,12 +1808,34 @@ export function mountControlBar(ag, options = {}) {
     e.preventDefault();
   }
 
+  // What the browser itself makes of the bar's visibility just now: the bar can be shown (`visible`)
+  // while the fade's visibility transition has not finished, and the keyboard must still get in then.
+  function visibilityNow() {
+    let visibility = null;
+    if (typeof win.getComputedStyle === "function") {
+      try {
+        const cs = win.getComputedStyle(root);
+        if (cs && typeof cs.visibility === "string") visibility = cs.visibility;
+      } catch { visibility = null; }
+    }
+    let transitioning = false;
+    if (typeof root.getAnimations === "function") {
+      try {
+        transitioning = root.getAnimations().some((a) =>
+          !!a && a.transitionProperty === "visibility" && a.playState !== "finished");
+      } catch { transitioning = false; }
+    }
+    return { visibility, transitioning };
+  }
+
   // ---- keyboard access to the bar (it hides with the mouse) ----
   // Tab shows the bar before the browser moves focus, so its buttons are in the tab order the
-  // moment they are needed; the reveal ends as soon as the mouse is used again.
+  // moment they are needed; the reveal ends as soon as the mouse is used again. A bar the pointer
+  // has only just woken is not shown yet: its visibility is still on its way in.
   function onTabKey(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key !== "Tab" || visible) return;
+    if (e.key !== "Tab") return;
+    if (!needsKeyboardReveal({ visible, ...visibilityNow() })) return;
     tabRevealed = true;
     syncVisibility();
     if (!visible) {

@@ -41,12 +41,7 @@ async function loadChromium() {
 
 // A lyric view with the player bar on it, and the desktop app's corner buttons shaped as
 // electron/viewpreload.js makes them: a host div, a closed shadow root, real buttons inside.
-const HARNESS = `<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><title>player bar</title></head>
-<body>
-<p>the lyrics</p>
-<script type="module">
+const BAR_SETUP = `
 import { mountControlBar } from "/shared/controlbar.js";
 
 const sent = [];
@@ -61,7 +56,14 @@ const ag = {
 window.__sent = sent;
 window.__clicks = 0;
 window.__bar = mountControlBar(ag, { window, document });
+`;
 
+const HARNESS = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>player bar</title></head>
+<body>
+<p>the lyrics</p>
+<script type="module">${BAR_SETUP}
 const chrome = document.createElement("div");
 chrome.id = "corner-controls";
 // as electron/viewpreload.js marks it: a closed shadow root hides its buttons from the event's path,
@@ -90,12 +92,39 @@ window.__ready = true;
 </body>
 </html>`;
 
+// The real electron/viewpreload.js in a page of its own: its corner control, its closed shadow root
+// and its timers, with `require('electron')` standing in for the app's IPC (there is no preload in a
+// plain browser, so the page provides the one thing the file asks for).
+const CORNER_HARNESS = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>corner controls</title></head>
+<body>
+<p>the lyrics</p>
+<button id="page-button">a page button</button>
+<script>
+  window.__ipc = [];
+  window.require = (name) => {
+    if (name !== "electron") throw new Error("unexpected require: " + name);
+    return {
+      contextBridge: { exposeInMainWorld() {} },
+      ipcRenderer: { on() {}, send(channel, payload) { window.__ipc.push({ channel, payload }); } },
+    };
+  };
+</script>
+<script src="/electron/viewpreload.js"></script>
+<script type="module">${BAR_SETUP}
+window.__ready = true;
+</script>
+</body>
+</html>`;
+
 // The bar's state as the browser sees it, plus where the keyboard's focus went.
 const STATE = () => {
   const bar = document.querySelector(".ag-cb");
   const active = document.activeElement;
   return {
     visible: bar.classList.contains("ag-cb-visible"),
+    keyboard: bar.classList.contains("ag-cb-keyboard"),
     visibility: getComputedStyle(bar).visibility,
     inside: bar.contains(active),
     active: active ? String(active.id || active.className || active.tagName) : null,
@@ -110,9 +139,21 @@ async function startBrowser() {
 
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, "http://afterglow");
-    if (pathname === "/harness.html") {
+    if (pathname === "/harness.html" || pathname === "/corner.html") {
       res.writeHead(200, { "content-type": "text/html" });
-      res.end(HARNESS);
+      res.end(pathname === "/corner.html" ? CORNER_HARNESS : HARNESS);
+      return;
+    }
+    // the app's own corner control, loaded by the page as a plain script
+    if (pathname === "/electron/viewpreload.js") {
+      try {
+        const body = await readFile(path.join(ROOT, "electron", "viewpreload.js"));
+        res.writeHead(200, { "content-type": "text/javascript" });
+        res.end(body);
+      } catch {
+        res.writeHead(404);
+        res.end();
+      }
       return;
     }
     const file = path.join(WEB, pathname);
@@ -141,18 +182,26 @@ async function startBrowser() {
     return { skip: `Playwright's Chromium is not installed (npx playwright install chromium): ${String(err.message).split("\n")[0]}` };
   }
 
-  const page = await browser.newPage();
-  const errors = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-  page.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
-  await page.goto(`${base}/harness.html`);
-  await page.waitForFunction(() => window.__ready === true, null, { timeout: 20000 });
+  async function openPage(url, ready) {
+    const p = await browser.newPage();
+    const errors = [];
+    p.on("pageerror", (err) => errors.push(err.message));
+    p.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+    await p.goto(`${base}${url}`);
+    await p.waitForFunction(ready, null, { timeout: 20000 });
+    return { page: p, errors };
+  }
+
+  const main = await openPage("/harness.html", () => window.__ready === true);
+  const corner = await openPage("/corner.html", () => window.__ready === true);
 
   return {
     skip: false,
-    page,
-    errors,
-    state: () => page.evaluate(STATE),
+    page: main.page,
+    corner: corner.page,
+    errors: main.errors,
+    allErrors: () => [...main.errors, ...corner.errors],
+    state: () => main.page.evaluate(STATE),
     async close() {
       await browser.close();
       await new Promise((resolve) => server.close(resolve));
@@ -162,6 +211,12 @@ async function startBrowser() {
 
 const env = await startBrowser();
 after(async () => { if (env.close) await env.close(); });
+if (env.skip) {
+  // A suite that skips in silence is a suite nobody notices is not running (the workflow installs no
+  // Playwright yet): say why, in full, and how to make it run.
+  console.warn(`test_controlbar_browser.mjs: the browser tests did not run.\n  ${env.skip}\n` +
+    "  To run them: cd tests/visual && npm install && npx playwright install chromium");
+}
 
 test("the first Tab from the page body lands in the hidden player bar", { skip: env.skip }, async () => {
   const { page, state } = env;
@@ -226,4 +281,129 @@ test("Space on a corner button is the button's, not the page's", { skip: env.ski
   await page.keyboard.press("Space");
   assert.deepEqual(await page.evaluate(() => window.__sent.slice()), ["play_pause"]);
   assert.deepEqual(env.errors, []);
+});
+
+test("a bar the pointer has just woken still takes the Tab key", { skip: env.skip }, async () => {
+  const { page, state } = env;
+  await page.evaluate(() => {
+    document.activeElement?.blur?.();
+    window.dispatchEvent(new CustomEvent("afterglow:idle", { detail: { idle: true } }));
+  });
+  await page.waitForFunction(HIDDEN, null, { timeout: 10000 });
+  // The fade's visibility held back, the way its first frame behaves: the bar is up (its class is on)
+  // while the browser still computes nothing of it. The real fade lasts 200 ms, too short to time a
+  // Tab press into it from here.
+  await page.evaluate(() => {
+    const style = document.createElement("style");
+    style.id = "__held-visibility";
+    style.textContent = ".ag-cb { transition: opacity 200ms ease, transform 200ms ease, visibility 0s linear 4s; }";
+    document.head.append(style);
+  });
+  try {
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent("afterglow:idle", { detail: { idle: false } }));
+    });
+    const rising = await page.evaluate(() => {
+      const bar = document.querySelector(".ag-cb");
+      return { visible: bar.classList.contains("ag-cb-visible"), visibility: getComputedStyle(bar).visibility };
+    });
+    assert.equal(rising.visible, true, "the pointer has woken the bar");
+    assert.notEqual(rising.visibility, "visible", "…and the browser has not caught up with it yet");
+
+    // Where the tab order begins: a click over the lyrics, as a viewer's hand would, so the next Tab
+    // is the first thing after it whatever earlier tests left behind.
+    await page.mouse.click(60, 220);
+    await page.keyboard.press("Tab");
+
+    const afterTab = await state();
+    assert.equal(afterTab.inside, true, `focus went to ${afterTab.active}, not into the bar`);
+    assert.match(afterTab.active, /ag-cb-prev/, "the bar's first button, in page order");
+    assert.equal(afterTab.visibility, "visible", "and the bar is on screen by the time the key is done");
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await page.evaluate(() => {
+      document.getElementById("__held-visibility")?.remove();
+      document.activeElement?.blur?.();
+      // in case the key never got in and the reveal is still holding the bar up, as the mouse ends it
+      window.dispatchEvent(new MouseEvent("mousemove"));
+      window.dispatchEvent(new CustomEvent("afterglow:idle", { detail: { idle: true } }));
+    });
+    await page.waitForFunction(HIDDEN, null, { timeout: 10000 });
+  }
+});
+
+// ---- the app's corner control, electron/viewpreload.js itself (AG05) ----
+// The first pill sits at the host's own top-left corner: the host has no padding and no border, and
+// the pills are its first children, so a click there is a click on the Exit pill whatever the
+// platform's font measures its text to.
+
+const FIRST_PILL = () => {
+  const r = document.getElementById("afterglow-exit-host").getBoundingClientRect();
+  return { x: r.left + 8, y: r.top + 8 };
+};
+
+const CORNER_HOST = "document.getElementById('afterglow-exit-host')";
+
+// The player bar comes up at once in a page with no cursor to go idle, and its buttons sit in the
+// tab order before the corner pills: the keyboard walks past them, as it would in the app.
+async function tabToPill(page) {
+  for (let press = 0; press < 12; press++) {
+    await page.keyboard.press("Tab");
+    const at = await page.evaluate(() => document.activeElement?.id || null);
+    if (at === "afterglow-exit-host") return;
+  }
+  assert.fail("the keyboard never reached the app's corner pills");
+}
+
+test("a click ends the keyboard's hold on the corner control", { skip: env.skip }, async () => {
+  const { corner } = env;
+  await corner.waitForFunction(`!!${CORNER_HOST}`);
+  // The keyboard reaches a pill, and the control stays up for it past the mouse's 3 s.
+  await tabToPill(corner);
+  const held = await corner.evaluate(() => ({
+    active: document.activeElement?.id || document.activeElement?.tagName,
+    opacity: document.getElementById("afterglow-exit-host").style.opacity,
+  }));
+  assert.equal(held.active, "afterglow-exit-host", "the keyboard is on a pill");
+  assert.equal(held.opacity, "1", "the control comes up for it");
+
+  // A click on that pill, then the pointer away: the control is the mouse's again and goes again,
+  // instead of staying up for a Tab long since left behind.
+  const at = await corner.evaluate(FIRST_PILL);
+  await corner.mouse.move(at.x, at.y);
+  await corner.mouse.down();
+  await corner.mouse.up();
+  await corner.mouse.move(420, 420);
+  await corner.waitForFunction(
+    () => document.getElementById("afterglow-exit-host").style.opacity === "0",
+    null,
+    { timeout: 10000 },
+  );
+  assert.deepEqual(env.allErrors(), []);
+});
+
+test("a hidden corner control gives the keyboard back to the page", { skip: env.skip }, async () => {
+  const { corner } = env;
+  await corner.waitForFunction(`!!${CORNER_HOST}`);
+  // Pointer only: the mouse brings the control up and the click focuses a pill.
+  const at = await corner.evaluate(FIRST_PILL);
+  await corner.mouse.move(at.x, at.y);
+  await corner.mouse.down();
+  await corner.mouse.up();
+  await corner.mouse.move(420, 420);
+  await corner.waitForFunction(
+    () => document.getElementById("afterglow-exit-host").style.opacity === "0",
+    null,
+    { timeout: 10000 },
+  );
+  assert.equal(await corner.evaluate(() => document.activeElement === document.body), true,
+    "the pill the mouse focused gave the page its focus back");
+
+  // Space is the player's again: the hidden button must not be pressed by it.
+  const before = await corner.evaluate(() => ({ sent: window.__sent.length, ipc: window.__ipc.length }));
+  await corner.keyboard.press("Space");
+  const after = await corner.evaluate(() => ({ sent: window.__sent.slice(), ipc: window.__ipc.length }));
+  assert.deepEqual(after.sent.slice(before.sent), ["play_pause"], "Space plays and pauses");
+  assert.equal(after.ipc, before.ipc, "and the hidden pill is not clicked");
+  assert.deepEqual(env.allErrors(), []);
 });

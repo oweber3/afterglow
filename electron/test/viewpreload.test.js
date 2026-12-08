@@ -54,6 +54,11 @@ function makeElement(tagName) {
       for (let n = node; n; n = n.parentNode) if (n === el) return true;
       return false;
     },
+    blurCalled: 0,
+    blur() {
+      el.blurCalled++;
+      if (el.parentNode && el.parentNode.activeElement === el) el.parentNode.activeElement = null;
+    },
     attachShadow() {
       const root = makeElement('#shadow-root');
       root.host = el;
@@ -191,6 +196,49 @@ test('a click focuses a pill without keeping the corner control on screen', () =
   assert.equal(s.host.style.opacity, '1');
   s.runTimers();
   assert.equal(s.host.style.opacity, '1', 'the keyboard holds it past the 3 s hide');
+});
+
+test('a click ends the keyboard’s hold on the corner control', () => {
+  const s = loadPreload();
+  const [exit, settings] = s.buttons;
+  // Tab reaches Exit and the keyboard holds the control up…
+  s.window.dispatch('keydown', { key: 'Tab', target: exit });
+  s.shadow.dispatch('focusin', { target: exit });
+  s.runTimers();
+  assert.equal(s.host.style.opacity, '1', 'the keyboard holds it up');
+
+  // …then the mouse clicks the other pill: the control is the pointer's again, and goes with it.
+  s.window.dispatch('pointerdown', { target: settings });
+  s.shadow.dispatch('focusout', { target: exit, relatedTarget: settings });
+  s.shadow.dispatch('focusin', { target: settings });
+  settings.dispatch('mouseleave'); // the pointer leaves the pill
+  assert.equal(s.pendingTimers(), 1, 'the mouse’s 3 s hide is armed');
+  s.runTimers();
+  assert.equal(s.host.style.opacity, '0', 'the old Tab does not keep it on screen');
+});
+
+test('a hidden corner control gives the keyboard back to the page', () => {
+  const s = loadPreload();
+  const [exit, settings] = s.buttons;
+  // Pointer only: the mouse brings the control up, and the click on a pill focuses it.
+  s.window.dispatch('mousemove');
+  s.window.dispatch('pointerdown', { target: settings });
+  s.shadow.dispatch('focusin', { target: settings });
+  s.shadow.activeElement = settings;
+  assert.equal(s.host.style.opacity, '1', 'a click does not hold it up, but the mouse has it up');
+
+  settings.dispatch('mouseleave');
+  s.runTimers();
+  assert.equal(s.host.style.opacity, '0', 'the 3 s hide still takes it');
+  assert.equal(settings.blurCalled, 1, 'and the pill loses the focus the click gave it');
+  assert.equal(s.shadow.activeElement, null, 'so the page has it again: Space plays and pauses');
+
+  // The keyboard’s own focus is left alone: the control only hides once focus is out of it.
+  s.window.dispatch('keydown', { key: 'Tab', target: exit });
+  s.shadow.dispatch('focusin', { target: exit });
+  s.shadow.activeElement = exit;
+  s.runTimers();
+  assert.equal(exit.blurCalled, 0, 'a pill the keyboard is on keeps its focus');
 });
 
 test('the corner control still fades in with the mouse and reports its clicks once', () => {
