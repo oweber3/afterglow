@@ -1799,3 +1799,143 @@ test("eclipse: keeps last plain line at exact track end (with lead) and past 30m
     view.restore();
   }
 });
+
+// ==== round 5 (P2 fixes) ====================================================================
+
+// --- Floating: the dots where no line is, and every line read once -------------------------
+
+/** The two places Floating writes a line: its main line, and the smaller one under it. */
+function floatingText(view) {
+  return { cur: textIn(view, "#cur"), next: textIn(view, "#next") };
+}
+
+test("floating: a gap and the outro after the last line show the dots, not the coming line", async () => {
+  const view = await boot("floating");
+  try {
+    assert.equal(view.error, null, `floating booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "settings", lyrics_offset_ms: 0 });
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...SYNced });
+
+    // A line: it is the main line, with the one after it underneath (the gap line is skipped).
+    send(view, playback(TRACK.id, 2500));
+    step(view, 3);
+    assert.deepEqual(floatingText(view), { cur: "Paper lanterns drift", next: "Copper evening falls" },
+      "a line, and the next one");
+
+    // The instrumental line between the two sung ones: the dots, not the lyric that comes next.
+    send(view, playback(TRACK.id, 8000));
+    step(view, 3);
+    const gap = floatingText(view);
+    assert.equal(gap.cur, "…", `a gap shows the dots: ${JSON.stringify(gap)}`);
+    assert.ok(!/Copper|evening|falls/.test(gap.cur), `and not the coming lyric: ${JSON.stringify(gap)}`);
+
+    // Sung to its end: the dots take the window, because the song has nothing more to say.
+    send(view, playback(TRACK.id, 25000));
+    step(view, 3);
+    const outro = floatingText(view);
+    assert.equal(outro.cur, "…", `the outro keeps the dots: ${JSON.stringify(outro)}`);
+    assert.equal(outro.next, "", "with no line under them");
+
+    // And they stay, a moment and a dozen seconds later, until the track changes.
+    for (const pos of [30000, 40000, 47000]) {
+      send(view, playback(TRACK.id, pos));
+      step(view, 3);
+      assert.equal(floatingText(view).cur, "…", `still the dots at ${pos} ms of 48 s`);
+    }
+  } finally {
+    view.restore();
+  }
+});
+
+test("floating: each line is announced once as it changes, and so are the dots", async () => {
+  const view = await boot("floating");
+  try {
+    assert.equal(view.error, null, `floating booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "settings", lyrics_offset_ms: 0 });
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...SYNced });
+
+    // Before the first line: the dots, in the shared polite region outside #text (aria-live="off").
+    send(view, playback(TRACK.id, 200));
+    step(view, 3);
+    const el = byClass(view, "ag-status")[0];
+    assert.ok(el, "Floating mounts the shared status line");
+    assert.equal(el.getAttribute("aria-live"), "polite", "it is a polite live region");
+    assert.equal(el.textContent, "…", "the wait before the first line is the dots");
+    const log = trackWrites(el);
+
+    // The first line starts: its whole text, once.
+    send(view, playback(TRACK.id, 2500));
+    step(view, 3);
+    assert.equal(log.text, "Paper lanterns drift", "the line is what is announced");
+    assert.equal(log.writes, 1, `announced once as it starts: ${log.writes}`);
+    step(view, 5);
+    assert.equal(log.writes, 1, "no per-word and no per-frame chatter");
+
+    // The instrumental gap: the dots, once, as Constellation says them.
+    send(view, playback(TRACK.id, 8000));
+    step(view, 3);
+    assert.equal(log.text, "…", "the gap is announced as the dots");
+    assert.equal(log.writes, 2, `once, not once a frame: ${log.writes}`);
+    step(view, 5);
+    assert.equal(log.writes, 2, "and not again while the gap stands");
+
+    // The next line, then the song's last: one announcement each, as each starts.
+    send(view, playback(TRACK.id, 13000));
+    step(view, 3);
+    assert.equal(log.text, "Copper evening falls", "the second line");
+    assert.equal(log.writes, 3, "announced once");
+    send(view, playback(TRACK.id, 17000));
+    step(view, 3);
+    assert.equal(log.text, "Quiet boats go home", "the last line");
+    assert.equal(log.writes, 4, "announced once");
+    step(view, 5);
+    assert.equal(log.writes, 4, "and not again while the line holds");
+
+    // The outro: the dots once, and they hold until the track changes.
+    send(view, playback(TRACK.id, 25000));
+    step(view, 3);
+    assert.equal(log.text, "…", "the outro is the dots");
+    assert.equal(log.writes, 5, "announced once");
+    step(view, 6);
+    assert.equal(log.writes, 5, "no chatter after the last line");
+  } finally {
+    view.restore();
+  }
+});
+
+test("floating: an untimed (plain) lyric's lines are announced once each, as they change", async () => {
+  const view = await boot("floating");
+  try {
+    assert.equal(view.error, null, `floating booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "settings", lyrics_offset_ms: 0 });
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...PLAIN });
+    // Three plain lines over 48 s: the first one is on screen a second in.
+    send(view, playback(TRACK.id, 1000));
+    step(view, 3);
+    assert.equal(floatingText(view).cur, "Paper lanterns drift", "the first plain line is drawn as text");
+    const log = trackWrites(byClass(view, "ag-status")[0]);
+    assert.equal(log.text, "Paper lanterns drift", "and it is what a screen reader hears");
+
+    send(view, playback(TRACK.id, 20000));
+    step(view, 3);
+    assert.equal(floatingText(view).cur, "Copper evening falls", "the second plain line");
+    assert.equal(log.text, "Copper evening falls", "announced");
+    assert.equal(log.writes, 1, `once: ${log.writes}`);
+    step(view, 5);
+    assert.equal(log.writes, 1, "no per-frame chatter");
+
+    send(view, playback(TRACK.id, 40000));
+    step(view, 3);
+    assert.equal(floatingText(view).cur, "Quiet boats go home", "the last plain line");
+    assert.equal(log.text, "Quiet boats go home", "announced");
+    assert.equal(log.writes, 2, "once");
+  } finally {
+    view.restore();
+  }
+});

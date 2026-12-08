@@ -2,6 +2,8 @@
 // next line, on a soft backing in a see-through window (electron/floating/). Opened on its
 // own in a browser it works too, with ?size=28&opacity=0.6&clickthrough=1 for previews.
 // Not a per-monitor view: no quick panel, no view options (tests/test_quickpanel.mjs skips it).
+// A window with no line to draw - a gap between two lines, the wait for the first, the outro
+// after the last - shows the shared dots (…) until the song moves on, never a blank window.
 //
 // Low cost: renders at most 60 times a second (shared/framecap.js), only while the song
 // plays and the window is visible, and touches the page only when something changed.
@@ -11,8 +13,8 @@ import { accentFor, lyricsFont } from "../../shared/prefs.js";
 import { lyricsFamily } from "../../shared/fonts.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
-import { frameAt, nextTextLine, renderKey, stateFromSearch, cleanState } from "./model.js";
-import { mountStatus, statusLine, statusOf } from "../../shared/lyricstatus.js";
+import { frameAt, renderKey, stateFromSearch, cleanState } from "./model.js";
+import { GAP, mountStatus, statusLine, statusOf } from "../../shared/lyricstatus.js";
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -20,8 +22,9 @@ const body = document.body;
 const bridge = window.afterglowFloating || null; // the desktop app's preload
 const ag = createClient(); // ?demo=1: the built-in demo song, no backend needed
 followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
-// #text has aria-live="off" so word-by-word spans never chatter; visible status changes are
-// announced once via the shared polite status element outside #text.
+// #text has aria-live="off" so word-by-word spans never chatter; what the window shows - a line,
+// the dots of a gap, a status message - is announced once, as it changes, through the shared polite
+// status element outside #text.
 const status = mountStatus(document, { visuallyHidden: true });
 
 // -- settings from the app ---------------------------------------------------------
@@ -107,8 +110,16 @@ function textOf(lines, i) {
   return i >= 0 && lines[i] ? lines[i].text.trim() : "";
 }
 
+// The main line as one piece of plain text - a status message, the song's title, the dots of a
+// gap. The words of the line before go first (replaceChildren, as Glass and Liquid clear a line):
+// a span left behind would still be on the page under the new words.
+function plainLine(text) {
+  cur.replaceChildren();
+  if (text) cur.append(text);
+}
+
 function buildLine(line) {
-  cur.textContent = "";
+  cur.replaceChildren();
   words = [];
   litIndex = -2;
   lastP = -1;
@@ -180,33 +191,33 @@ function render() {
     next.className = "line next";
     if (f.mode === "empty") {
       const emptyText = statusOf({ connected: ag.connected }).text;
-      cur.textContent = emptyText;
+      plainLine(emptyText);
       cur.classList.add("title");
       next.textContent = "";
       words = [];
       status.set(emptyText);
     } else if (f.mode === "title") {
-      cur.textContent = track.title || "";
+      plainLine(track.title || "");
       cur.classList.add("title");
       next.classList.add("sub");
       next.textContent = [track.artist, f.note].filter(Boolean).join(" · ");
       words = [];
       status.set(statusLine({ title: track.title, artist: track.artist, text: f.note }));
     } else {
-      status.set("");
       const lines = f.lines;
       if (f.current >= 0) {
         buildLine(lines[f.current]);
         next.textContent = textOf(lines, f.next);
-      } else if (f.next >= 0) {
-        // before the first line and in a gap: the coming line, not lit yet
-        buildLine(lines[f.next]);
-        cur.classList.add("coming");
-        next.textContent = textOf(lines, nextTextLine(lines, f.next + 1));
+        // The line the window is showing, said once as it starts: never one announcement a word.
+        status.set(textOf(lines, f.current));
       } else {
-        cur.textContent = "";
+        // No line to draw: a gap between two lines, the wait for the song's first, or the outro
+        // after its last. The dots hold the window until the song moves on, and the same dots are
+        // what a screen reader hears (Constellation's gap).
+        plainLine(GAP);
         words = [];
         next.textContent = "";
+        status.set(GAP);
       }
     }
     refit();
