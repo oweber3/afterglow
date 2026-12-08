@@ -143,13 +143,32 @@ def test_parse_lrc_empty():
 
 def test_parse_lrc_hour_timestamps():
     # Long files (a live set, an audiobook chapter) write hours: [h:mm:ss.xx].
-    lrc = ("[0:59:50.00]made-up first line\n[1:00:05.50]made-up second line\n"
-           "[1:02:10]made-up last line")
+    # A dot fraction with a first field of one or more is what makes it one.
+    lrc = "[1:00:05.50]made-up first line\n[1:02:03.45]made-up last line"
     lines = parse_lrc(lrc, None)
-    assert [l["start_ms"] for l in lines] == [3_590_000, 3_605_500, 3_730_000]
-    assert [l["text"] for l in lines] == ["made-up first line", "made-up second line",
-                                          "made-up last line"]
-    assert lines[1]["end_ms"] == 3_730_000
+    assert [l["start_ms"] for l in lines] == [3_605_500, 3_723_450]
+    assert [l["text"] for l in lines] == ["made-up first line", "made-up last line"]
+    assert lines[0]["end_ms"] == 3_723_450
+
+
+def test_parse_lrc_three_fields_without_a_leading_hour_stay_mm_ss_cc():
+    # "[00:03:50]" is how files have always written 3.50 s (mm:ss:cc), and
+    # "[1:02:10]" is ambiguous without a dot fraction: both keep that meaning.
+    lines = parse_lrc("[00:03:50]first\n[0:59:50.00]second\n[1:02:10]third", None)
+    assert [l["start_ms"] for l in lines] == [3_500, 59_500, 62_100]
+    # A dot fraction on two fields is still tenths/hundredths/milliseconds.
+    assert parse_lrc("[00:03.5]x", None)[0]["start_ms"] == 3_500
+    assert parse_lrc("[00:03.50]x", None)[0]["start_ms"] == 3_500
+    assert parse_lrc("[03:50.500]x", None)[0]["start_ms"] == 230_500
+
+
+def test_parse_lrc_three_fields_without_a_dot_stay_mm_ss_cc():
+    # "Song [1:02:10]" is minutes, seconds and centiseconds: without a dot it is
+    # not an hour stamp, and a two-field dot fraction keeps its old meaning.
+    lines = parse_lrc("[1:02:10]first\n[03:50.500]second", None)
+    assert [l["start_ms"] for l in lines] == [62_100, 230_500]
+    assert parse_lrc("[00:03.5]x", None)[0]["start_ms"] == 3_500
+    assert parse_lrc("[00:03.50]x", None)[0]["start_ms"] == 3_500
 
 
 # ------------------------------------------------------------ title cleaning
@@ -479,15 +498,49 @@ def test_cache_keys_keep_editions_and_symbol_titles_apart():
     clean = lyrics.cache_key("Paper Lanterns (Clean)", "Made Up Band", "Imaginary", with_edition=True)
     explicit = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Imaginary", with_edition=True)
     assert clean != explicit
-    # A title or album *named* Clean is not an edition: it shares the ordinary key.
-    assert lyrics.cache_key("Clean", "Made Up Band", "Imaginary", with_edition=True) == \
-        lyrics.cache_key("Clean", "Made Up Band", "Imaginary")
     # The per-song offset key stays album-less and edition-less.
     assert lyrics.cache_key("Paper Lanterns (Clean)", "Made Up Band") == "made up band\npaper lanterns"
     # Two titles (or artists) of only symbols are different songs.
     assert lyrics.cache_key("!!!", "Made Up Band", with_edition=True) != \
         lyrics.cache_key("???", "Made Up Band", with_edition=True)
-    assert lyrics.cache_key("Paper Lanterns", "!!!") != lyrics.cache_key("Paper Lanterns", "???")
+    assert lyrics.cache_key("Paper Lanterns", "!!!", with_edition=True) != \
+        lyrics.cache_key("Paper Lanterns", "???", with_edition=True)
+
+
+def test_an_album_named_clean_is_not_the_clean_edition():
+    # The album and the edition are separate fields, so the album "Clean" cannot
+    # pass for the clean edit's marker: the clean edit of a song with no album
+    # and the ordinary file on an album called "Clean" are two entries.
+    assert lyrics.cache_key("Paper Lanterns (Clean)", "Made Up Band", with_edition=True) != \
+        lyrics.cache_key("Paper Lanterns", "Made Up Band", "Clean", with_edition=True)
+    explicit = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Imaginary", with_edition=True)
+    album_clean = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Clean", with_edition=True)
+    clean_edit = lyrics.cache_key("Paper Lanterns (Clean)", "Made Up Band", "Imaginary",
+                                  with_edition=True)
+    clean_on_clean = lyrics.cache_key("Paper Lanterns (Clean)", "Made Up Band", "Clean",
+                                      with_edition=True)
+    assert len({explicit, album_clean, clean_edit, clean_on_clean}) == 4
+    # A song (or album) called "Clean" gets the ordinary entry, not an edition one.
+    assert lyrics.cache_key("Clean", "Made Up Band", "Imaginary", with_edition=True) == \
+        explicit.replace("paper lanterns", "clean")
+
+
+def test_the_song_key_timing_nudges_are_saved_under_does_not_change():
+    # track.song_key (protocol.py) is cache_key(title, artist): every saved
+    # timing nudge is filed under it, so it must keep meaning exactly what it
+    # always did, symbol-only titles and artists included.
+    from afterglow import protocol as P
+
+    def song_key(title, artist):
+        return P.Track("abc", title, artist, "Imaginary", 215_000, None, "#ffffff",
+                       ["#ffffff"] * 3, "app").to_dict()["song_key"]
+
+    assert song_key("Paper Lanterns", "Made Up Band") == "made up band\npaper lanterns"
+    assert song_key("!!!", "Made Up Band") == "made up band\n"
+    assert song_key("Paper Lanterns", "!!!") == "\npaper lanterns"
+    # The lyrics cache is private and can tell such songs apart.
+    assert lyrics.cache_key("!!!", "Made Up Band", with_edition=True) == "made up band\n!!!"
+    assert lyrics.cache_key("Paper Lanterns", "!!!", with_edition=True) == "!!!\npaper lanterns"
 
 
 def test_cache_files_nobody_touched_for_months_are_deleted(tmp_path, monkeypatch):
@@ -513,6 +566,86 @@ def test_cache_pruning_waits_a_day_between_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(lyrics, "_last_prune", now)  # pruned a moment ago
     run_fetch(FakeLrclib(get=record()), tmp_path)
     assert old.exists()
+
+
+def test_reading_a_cache_entry_counts_as_using_it(tmp_path, monkeypatch):
+    now = time.time()
+    assert run_fetch(FakeLrclib(get=record()), tmp_path).status == STATUS_SYNCED
+    (path,) = tmp_path.glob("*.json")
+    # Written and then untouched for longer than the cache keeps anything.
+    os.utime(path, (now - lyrics.CACHE_MAX_AGE_S - 60,) * 2)
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(offline, tmp_path).status == STATUS_SYNCED and offline.requests == []
+    assert now <= path.stat().st_mtime  # the read touched it
+    # A prune run afterwards keeps a song that is played every day.
+    monkeypatch.setattr(lyrics, "_last_prune", 0.0)
+    run_fetch(FakeLrclib(get=record(id=3, trackName="Other Song", artistName="Made Up Band")),
+              tmp_path, title="Other Song")
+    assert path.exists()
+
+
+def test_pruning_keeps_a_file_that_changed_after_the_listing(tmp_path, monkeypatch):
+    now = time.time()
+    old = tmp_path / "old.json"
+    old.write_text("{}", encoding="utf-8")
+    os.utime(old, (now - lyrics.CACHE_MAX_AGE_S - 60,) * 2)
+    monkeypatch.setattr(lyrics, "_last_prune", 0.0)
+    real_stat = Path.stat
+    seen = 0
+
+    def stat(self, *args, **kwargs):
+        nonlocal seen
+        result = real_stat(self, *args, **kwargs)
+        if self == old:
+            seen += 1
+            if seen == 2:  # a read or a write landed between the two lookups
+                os.utime(self, (now, now))
+                result = real_stat(self)
+        return result
+
+    monkeypatch.setattr(Path, "stat", stat)
+    lyrics._prune_cache(tmp_path, now)
+    assert seen >= 2 and old.exists()
+
+
+def test_a_legacy_entry_is_not_promoted_when_it_no_longer_fits_today_s_rules(tmp_path):
+    # A v12 entry can hold a clean (bleeped) file filed for the explicit track.
+    write_v1_entry(tmp_path, v=12, lines=[{"start_ms": 1000, "end_ms": 2000,
+                                          "text": "**** the made-up lanterns"}])
+    (path,) = tmp_path.glob("*.json")
+    nothing = FakeLrclib(get=None, search=[])
+    res = run_fetch(nothing, tmp_path, album="")
+    assert "****" in res.lines[0]["text"]  # shown: it is all there is
+    assert nothing.requests  # it was looked up again
+    # ... but it is not promoted to this version's cache for the explicit edit,
+    # so the next explicit lookup asks again instead of reusing a clean file.
+    assert json.loads(path.read_text(encoding="utf-8"))["v"] == 12
+
+
+def test_a_legacy_entry_with_nothing_to_sing_is_a_miss(tmp_path):
+    write_v1_entry(tmp_path, v=12, lines=[{"start_ms": 1000, "end_ms": 2000, "text": "♪"}])
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(offline, tmp_path, album="").status == STATUS_NOT_FOUND
+    (path,) = tmp_path.glob("*.json")
+    assert json.loads(path.read_text(encoding="utf-8"))["v"] == 12
+
+
+def test_a_synced_file_with_only_placeholders_is_not_cached(tmp_path):
+    fake = FakeLrclib(get=record(syncedLyrics="[00:01.00]\u200b\n[00:02.00]♪", plainLyrics=None))
+    res = run_fetch(fake, tmp_path)
+    assert res.status == STATUS_SYNCED  # it is what was found ...
+    assert list(tmp_path.glob("*.json")) == []  # ... but not saved as an answer
+    again = FakeLrclib(get=record())
+    assert run_fetch(again, tmp_path).lines[0]["text"] == "First made-up line"
+    assert again.requests
+
+
+def test_sung_parentheticals_are_lyrics_and_stage_tags_are_not():
+    for text in ("(Oh!)", "(yeah!)", "(ooh la la)", "Oh!", "[Chorus] la la"):
+        assert lyrics._is_sung_text(text), text
+    for text in ("[Chorus]", "(instrumental)", "[Guitar solo]", "[Verse 2]", "[Bridge]",
+                 "♪", "♪ ♪", "\u200b", "...", "—", ""):
+        assert not lyrics._is_sung_text(text), text
 
 
 def test_not_found_cached_for_24h_only(tmp_path):
@@ -702,6 +835,20 @@ def test_parse_enhanced_lrc_hour_timestamps():
     assert lines[0]["sung_end_ms"] == 3_602_000
 
 
+def test_parse_enhanced_lrc_word_tags_keep_the_older_three_field_meaning():
+    # The line stamp says 1.00 s; the word tags are in the mm:ss:cc form files
+    # have always used, so they are 1.50 s and 3.50 s, not minutes and seconds.
+    lines = lyrics.parse_enhanced_lrc("[00:01.00]<00:01.50>Glowing <00:03.50>made-up <00:04.00>",
+                                      6_000)
+    assert lines[0]["start_ms"] == 1_000 and lines[0]["text"] == "Glowing made-up"
+    assert lines[0]["words"] == [{"text": "Glowing", "start_ms": 1_500, "end_ms": 3_500},
+                                 {"text": "made-up", "start_ms": 3_500, "end_ms": 4_000}]
+    assert lines[0]["sung_end_ms"] == 4_000
+    # Hour tags in the unambiguous form still work.
+    hour = lyrics.parse_enhanced_lrc("[1:00:00.00]<1:00:00.50>Glowing <1:00:02.00>", 3_700_000)
+    assert hour[0]["words"] == [{"text": "Glowing", "start_ms": 3_600_500, "end_ms": 3_602_000}]
+
+
 # ----------------------------------------------------------------- matching
 
 def test_score_candidate():
@@ -730,14 +877,63 @@ def test_a_fragment_title_is_not_the_song_without_a_duration():
     wanted = TrackQuery("Run", "Made Up Band", "Imaginary")
     # "Runaway" holds "Run" letter by letter, and the artist and album agree:
     # without a duration, nothing says the candidate is the same recording.
-    assert score_candidate(wanted, TrackQuery("Runaway", "Made Up Band", "Imaginary", 200000)) == 0
-    assert score_candidate(wanted, TrackQuery("Runaway", "", "Imaginary", 200000)) == 0
+    # The strict title rule is LRCLIB's, so it takes strict_title.
+    assert score_candidate(wanted, TrackQuery("Runaway", "Made Up Band", "Imaginary", 200000),
+                           strict_title=True) == 0
+    assert score_candidate(wanted, TrackQuery("Runaway", "", "Imaginary", 200000),
+                           strict_title=True) == 0
     # Whole words added, catalog tags, or a spelling slip still agree.
     for title in ("Run (Live)", "Run - Remastered 2011", "Run (feat. Guest)", "Runn"):
-        assert score_candidate(wanted, TrackQuery(title, "Made Up Band", "Imaginary", 200000)) > 0, title
+        assert score_candidate(wanted, TrackQuery(title, "Made Up Band", "Imaginary", 200000),
+                               strict_title=True) > 0, title
     # With the player's duration, the duration has the final say.
     assert score_candidate(TrackQuery("Run", "Made Up Band", "Imaginary", 200000),
-                           TrackQuery("Runaway", "Made Up Band", "Imaginary", 200000)) > 0
+                           TrackQuery("Runaway", "Made Up Band", "Imaginary", 200000),
+                           strict_title=True) > 0
+
+
+def test_only_lrclib_gets_the_strict_title_rule():
+    # AMLL, KPoe, NetEase and the cover/motion-art lookups share score_candidate
+    # without strict_title: their titles match as loosely as they always have.
+    from afterglow.lyrics import TrackQuery, score_candidate
+    wanted = TrackQuery("Run", "Made Up Band", "Imaginary")
+    fragment = TrackQuery("Runaway", "Made Up Band", "Imaginary", 200000)
+    assert score_candidate(wanted, fragment) > 0
+    assert score_candidate(wanted, fragment, strict_title=True) == 0
+
+
+def test_the_strict_title_rule_ignores_accents_and_apostrophes():
+    from afterglow.lyrics import _title_agrees
+    assert _title_agrees("Été Bleu", "Ete Bleu")
+    assert _title_agrees("I'm Still Here", "Im Still Here")
+    assert _title_agrees("Don’t Wait", "Dont Wait")
+    assert not _title_agrees("Été Bleu", "Hiver Bleu")
+
+
+def test_the_strict_title_rule_keeps_numbered_parts_apart():
+    from afterglow.lyrics import _title_agrees
+    for a, b in (("Made Up Song, Pt. 1", "Made Up Song, Pt. 2"),
+                 ("Made Up Song (Part 1)", "Made Up Song (Part 2)"),
+                 ("Made Up Song, Vol. 1", "Made Up Song, Vol. 2")):
+        assert not _title_agrees(a, b), (a, b)
+    assert _title_agrees("Made Up Song, Pt. 1", "Made Up Song, Part 1")
+    assert _title_agrees("Made Up Song, Vol. 2", "Made Up Song, Volume 2")
+    # A numbered part is a recording of its own: the plain title is not it.
+    assert not _title_agrees("Made Up Song, Pt. 1", "Made Up Song")
+    assert not _title_agrees("Made Up Song", "Made Up Song, Pt. 2")
+
+
+def test_the_strict_title_rule_keeps_its_old_qualifier_behavior():
+    from afterglow.lyrics import _title_agrees
+    # A recording qualifier is not a different song (as score_candidate always
+    # had it), nor is a catalog tag.
+    for other in ("Paper Lanterns (Live)", "Paper Lanterns (Acoustic)",
+                  "Paper Lanterns - Remix", "Paper Lanterns - Remastered 2011",
+                  "Paper Lanterns [Explicit]"):
+        assert _title_agrees("Paper Lanterns", other), other
+    # A title of only symbols is its own name, and matches itself exactly.
+    assert _title_agrees("!!!", "!!!")
+    assert not _title_agrees("!!!", "???")
 
 
 def test_a_fragment_title_from_search_is_not_used(tmp_path):
@@ -965,9 +1161,52 @@ def test_the_chain_stops_at_its_overall_deadline(monkeypatch, tmp_path):
     assert res.status == STATUS_NOT_FOUND
     # Two requests fit in the budget, the third is never asked.
     assert first.calls == 1 and second.calls == 1 and third.calls == 0
-    assert elapsed < 0.55  # 0.6 s without the deadline
+    # The whole lookup is bounded by the deadline, not by three requests (the
+    # margin is half the budget again, so a loaded machine cannot decide this).
+    assert elapsed < 0.6
     # A lookup that ran out of time is not remembered as a miss.
     assert list(tmp_path.glob("*.json")) == []
+
+
+class FakeClock:
+    """A stand-in for the time module, so a test can spend the lookup's budget
+    without waiting for it."""
+
+    def __init__(self, start: float = 1_000_000.0) -> None:
+        self.now = start
+
+    def time(self) -> float:
+        return self.now
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+class BudgetProvider:
+    """A provider that spends a share of the lookup's budget, doing nothing else."""
+
+    def __init__(self, name, clock, spend, result=None):
+        self.name, self.clock, self.spend, self.result = name, clock, spend, result
+        self.calls = 0
+
+    async def fetch(self, query, client):
+        self.calls += 1
+        self.clock.now += self.spend
+        return self.result
+
+
+def test_no_provider_is_started_once_the_budget_is_spent(monkeypatch, tmp_path):
+    # No real time at all: the clock says two requests left 1 ms of the 1 s
+    # budget, which is not enough to start a third one.
+    clock = FakeClock()
+    monkeypatch.setattr(lyrics, "time", clock)
+    monkeypatch.setattr(lyrics, "CHAIN_DEADLINE_S", 1.0)
+    first, second = BudgetProvider("a", clock, 0.4995), BudgetProvider("b", clock, 0.4995)
+    third = BudgetProvider("c", clock, 0.4995)
+    res = run_chain((first, second, third), tmp_path)
+    assert res.status == STATUS_NOT_FOUND
+    assert (first.calls, second.calls, third.calls) == (1, 1, 0)
+    assert list(tmp_path.glob("*.json")) == []  # out of time: not a miss
 
 
 def test_a_find_before_the_deadline_is_still_used(monkeypatch, tmp_path):
@@ -978,6 +1217,62 @@ def test_a_find_before_the_deadline_is_still_used(monkeypatch, tmp_path):
     elapsed = time.monotonic() - started
     assert res.status == STATUS_SYNCED and res.source == "lrclib"
     assert never.calls == 1 and elapsed < 1.0
+
+
+class SlowSearch:
+    """LRCLIB that answers /api/get at once and never answers /api/search."""
+
+    def __init__(self):
+        self.paths: list[str] = []
+
+    async def __call__(self, request):
+        self.paths.append(request.url.path)
+        if request.url.path.endswith("/api/get"):
+            return httpx.Response(200, json=record())
+        await asyncio.sleep(30)
+        return httpx.Response(200, json=[])
+
+
+def test_a_slow_search_keeps_the_answer_api_get_already_gave(monkeypatch, tmp_path):
+    monkeypatch.setattr(lyrics, "CHAIN_DEADLINE_S", 0.3)
+    fake = SlowSearch()
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+            return await fetch_lyrics("Paper Lanterns", "Made Up Band", "Imaginary", 215000,
+                                      cache_dir=tmp_path, client=client,
+                                      providers=[lyrics.LrclibProvider()])
+
+    res = asyncio.run(go())
+    # The search ran out of the lookup's time, but the answer /api/get gave is
+    # in hand: it is used, instead of answering "not found".
+    assert res.status == STATUS_SYNCED and res.source == "lrclib"
+    assert res.lines[0]["text"] == "First made-up line"
+    assert fake.paths == ["/api/get", "/api/search"]
+    # Its search never finished, so the answer is not saved as final.
+    assert list(tmp_path.glob("*.json")) == []
+
+
+def test_a_track_change_still_cancels_the_lookup(tmp_path):
+    async def go():
+        started = asyncio.Event()
+
+        class Hanging:
+            async def __call__(self, request):
+                started.set()
+                await asyncio.sleep(30)
+                return httpx.Response(200, json=record())
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(Hanging())) as client:
+            task = asyncio.create_task(
+                fetch_lyrics("Paper Lanterns", "Made Up Band", "Imaginary", 215000,
+                             cache_dir=tmp_path, client=client))
+            await asyncio.wait_for(started.wait(), 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    asyncio.run(go())
 
 
 def test_chain_prefers_word_synced_from_a_later_provider(tmp_path):
@@ -1739,11 +2034,19 @@ def test_a_song_or_album_named_clean_is_not_the_clean_edit():
                   lyrics.TrackQuery("Paper Lanterns", "Made Up Band", "Clean")):
         assert not lyrics.wants_clean(query)
     for title in ("Paper Lanterns (Clean)", "Paper Lanterns [Clean]",
-                  "Paper Lanterns - Clean", "Paper Lanterns - 2011 Clean Version",
-                  "Paper Lanterns (Clean Album)"):
+                  "Paper Lanterns - Clean", "Paper Lanterns - Clean Version",
+                  "Paper Lanterns - 2011 Clean Version", "Paper Lanterns (Clean Album)"):
         assert lyrics.wants_clean(lyrics.TrackQuery(title, "Made Up Band")), title
     assert lyrics.wants_clean(lyrics.TrackQuery("Paper Lanterns", "Made Up Band",
                                                "Imaginary (Clean Version)"))
+
+
+def test_an_ordinary_subtitle_is_not_an_edition_note():
+    # After a dash the note has to be about the clean edit itself: a song whose
+    # subtitle happens to end in the word is the ordinary file.
+    for title in ("Paper Lanterns - Keep It Clean", "Paper Lanterns - Clean Slate",
+                  "Paper Lanterns - Clean Hands"):
+        assert not lyrics.wants_clean(lyrics.TrackQuery(title, "Made Up Band")), title
 
 
 def test_a_song_named_clean_gets_the_uncensored_lyrics():
@@ -1822,7 +2125,7 @@ def test_censorship_detection_ignores_translation_and_roman():
 
 
 def test_cache_preserves_translations_and_re_fetches_older_version(tmp_path):
-    key = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Imaginary")
+    key = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Imaginary", with_edition=True)
     path = lyrics._cache_path(tmp_path, key)
     # v7 entry (before translations): treated as stale so it re-fetches once.
     path.write_text(json.dumps({
@@ -1991,7 +2294,7 @@ def test_provider_recheck_keeps_the_cached_match_duration(tmp_path):
 
 
 def test_pre_fix_cache_check_does_not_hide_a_provider_word_upgrade(tmp_path):
-    key = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Imaginary")
+    key = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Imaginary", with_edition=True)
     file = lyrics._cache_path(tmp_path, key)
     old = synced("lrclib", word=True)
     file.write_text(json.dumps({"v": 10, "key": key, "kpoe_checked": True, **old.to_dict()}),

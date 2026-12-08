@@ -26,6 +26,18 @@ test("hasLyricText: placeholder and zero-width text is not lyrics", () => {
   assert.equal(hasLyricText([{ start_ms: 0, text: "\u200bPaper boats" }]), true);
 });
 
+test("hasLyricText: a sung interjection in brackets counts, a stage tag does not", () => {
+  // "(Oh!)" is sung; "[Chorus]" and the other stage directions are not, the same
+  // rule as afterglow/lyrics.py's _is_sung_text.
+  for (const text of ["(Oh!)", "(yeah!)", "(ooh la la)", "Oh!"]) {
+    assert.equal(hasLyricText([{ start_ms: 0, text }]), true, JSON.stringify(text));
+  }
+  for (const text of ["[Chorus]", "[Verse 2]", "[Bridge]", "(instrumental)", "[Guitar solo]", "(Intro)"]) {
+    assert.equal(hasLyricText([{ start_ms: 0, text }]), false, JSON.stringify(text));
+  }
+  assert.equal(hasLyricText([{ start_ms: 0, text: "[Chorus]" }, { start_ms: 8000, text: "(Oh!)" }]), true);
+});
+
 // --- album: cover that fails to load ------------------------------------------
 
 function fakeImg() {
