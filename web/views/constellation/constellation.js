@@ -16,11 +16,13 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { createBackdrop } from "../../shared/backdrop.js";
 import { readOptions, themeColors, STAR_SIZE, SKY_COUNT, SKY_MAX, LINGER_MS, STAR_POINTS } from "./options.js";
 import { mountCard, cardReserve } from "./card.js";
+import { layoutLine, rng } from "./walk.js";
 
 autoHideCursor();
 
 const FADE_MS = 400;        // an old line fading out (lyric time)
 const LINE_DRAW_MS = 200;   // a link drawing itself from the previous node
+const SETTLED_MS = 2000;    // long past any arrival: a star drawn at rest (walk.js ran out of sky)
 const GHOST_A = 0.16;       // constellation_ghost: the previous line's stars and links, faint
 const params = new URLSearchParams(location.search);
 // Look options (options.js): read at start and on every settings message, applied live.
@@ -58,21 +60,6 @@ window.addEventListener("keydown", (e) => {
 });
 
 // ---------- helpers ----------
-function hash(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return h >>> 0;
-}
-function rng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 function rgba(hex, a) {
@@ -123,149 +110,6 @@ const baseFont = () => VMIN * 0.052 * ts;   // the view's lyric size sets the wo
 let cardTop = 0;   // px the card keeps free, set by applyLook()
 const padTop = () => Math.min(H * 0.4, Math.max(H * 0.1, cardTop));
 
-// proper intersection of segments ab and cd (shared endpoints do not count)
-function segCross(a, b, c, d) {
-  const o = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-  const d1 = o(c, d, a), d2 = o(c, d, b), d3 = o(a, b, c), d4 = o(a, b, d);
-  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
-}
-// does segment ab touch the rectangle (Liang-Barsky)
-function segHitsRect(a, b, x0, y0, x1, y1) {
-  let t0 = 0, t1 = 1;
-  const dx = b.x - a.x, dy = b.y - a.y;
-  const P = [-dx, dx, -dy, dy], Q = [a.x - x0, x1 - a.x, a.y - y0, y1 - a.y];
-  for (let i = 0; i < 4; i++) {
-    if (P[i] === 0) { if (Q[i] < 0) return false; continue; }
-    const t = Q[i] / P[i];
-    if (P[i] < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
-    else { if (t < t0) return false; if (t < t1) t1 = t; }
-  }
-  return true;
-}
-// Cost of link items[j-1] -> items[j] (nodes up to j must be placed): 10 per crossing
-// of an earlier link, 1 per other node's star/label box it passes through.
-function linkCost(items, j, R, labelH) {
-  const a = items[j - 1], b = items[j];
-  let cost = 0;
-  for (let k = 1; k < j - 1; k++) if (segCross(a, b, items[k - 1], items[k])) cost += 10;
-  for (let m = 0; m <= j; m++) {
-    if (m === j - 1 || m === j) continue;
-    const it = items[m];
-    if (segHitsRect(a, b, it.x - it.hw, it.y - R * 1.1, it.x + it.hw, it.y + R * 1.25 + labelH * 1.1)) cost += 1;
-  }
-  return cost;
-}
-function layoutCost(items, R, labelH) {
-  let c = 0;
-  for (let j = 1; j < items.length; j++) {
-    // later nodes' boxes matter too: check against all nodes
-    const a = items[j - 1], b = items[j];
-    for (let k = 1; k < j - 1; k++) if (segCross(a, b, items[k - 1], items[k])) c += 10;
-    for (let m = 0; m < items.length; m++) {
-      if (m === j - 1 || m === j) continue;
-      const it = items[m];
-      if (segHitsRect(a, b, it.x - it.hw, it.y - R * 1.1, it.x + it.hw, it.y + R * 1.25 + labelH * 1.1)) c += 1;
-    }
-  }
-  return c;
-}
-
-function walkOnce(seedStr, words) {
-  const r = rng(hash(seedStr));
-  const R = baseR(), fs = baseFont();
-  ctx.font = font(700, fs * 1.1);
-  const items = words.map((w) => {
-    const tw = ctx.measureText(w.text).width;
-    return { text: w.text, hw: Math.max(tw / 2, R * 1.3) };
-  });
-  const labelH = fs * 1.5;
-  // room under a star for the current word's label (its star is 1.75 R, the label 1.25 fs)
-  const below = R * 2.3 + VMIN * 0.01 + fs * 1.45;
-  const padX = W * 0.1, padY = H * 0.1, padT = padTop();
-  const placed = [];
-  let ang = r() * Math.PI * 2, px = 0, py = 0;
-  const bounds = (it) => ({
-    x0: padX + it.hw, x1: Math.max(padX + it.hw, W - padX - it.hw),
-    y0: padT + R * 1.4, y1: Math.max(padT + R * 1.4, H - padY - below),
-  });
-  const overlaps = (x, y, it) => {
-    const g = VMIN * 0.015;
-    for (const p of placed) {
-      if (Math.abs(x - p.x) < it.hw + p.hw + g && Math.abs(y - p.y) < R * 2.8 + labelH + g) return true;
-    }
-    return false;
-  };
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i], b = bounds(it);
-    let pos = null, posAng = ang;
-    if (i === 0) {
-      pos = {
-        x: b.x0 + (b.x1 - b.x0) * (0.2 + r() * 0.6),
-        y: b.y0 + (b.y1 - b.y0) * (0.2 + r() * 0.6),
-      };
-    } else {
-      const dist0 = VMIN * (0.3 + r() * 0.3);
-      const wide = W > H;
-      const costAt = (x, y) => { it.x = x; it.y = y; return linkCost(items, i, R, labelH); };
-      let bestC = Infinity;
-      // seeded candidates around the walk direction: first clean one wins, else fewest crossings
-      for (let k = 0; k < 60; k++) {
-        const a = ang + (r() - 0.5) * (1.8 + k * 0.15);
-        const d = dist0 * (1 + k * 0.02);
-        const x = px + Math.cos(a) * d * (wide ? 1.7 : 0.7);
-        const y = py + Math.sin(a) * d * (wide ? 0.7 : 1.7);
-        if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) continue;
-        if (overlaps(x, y, it)) continue;
-        const c = costAt(x, y);
-        if (c < bestC) { pos = { x, y }; bestC = c; posAng = a; }
-        if (c === 0) break;
-      }
-      if (!pos || bestC > 0) { // fallback: any free spot; fewest crossings, then nearest the previous word
-        let nearD = Infinity;
-        for (let k = 0; k < 120; k++) {
-          const x = b.x0 + (b.x1 - b.x0) * r(), y = b.y0 + (b.y1 - b.y0) * r();
-          if (overlaps(x, y, it)) continue;
-          const c = costAt(x, y), d = Math.hypot(x - px, y - py);
-          if (c < bestC || (c === bestC && d < nearD)) { pos = { x, y }; bestC = c; nearD = d; posAng = Math.atan2(y - py, x - px); }
-        }
-      }
-      if (!pos) pos = { x: b.x0 + (b.x1 - b.x0) * r(), y: b.y0 + (b.y1 - b.y0) * r() };
-      ang = posAng;
-    }
-    it.x = pos.x; it.y = pos.y; px = pos.x; py = pos.y;
-    placed.push(it);
-  }
-  // Fit: stretch (never shrink) the walk so its box, labels included, is centred
-  // and fills the middle ~80% of the viewport. Stretching only grows distances,
-  // so no overlaps appear; per-axis scaling keeps link crossings as they were.
-  const maxHw = Math.max(...items.map((i) => i.hw));
-  const fit = (key, lo, hi) => {
-    const vals = items.map((i) => i[key]);
-    const mn = Math.min(...vals), mx = Math.max(...vals);
-    const span = mx - mn, tgt = hi - lo;
-    if (span < 1 || tgt <= span) {
-      const off = (lo + hi) / 2 - (mn + mx) / 2;
-      for (const i of items) i[key] += off;
-    } else {
-      for (const i of items) i[key] = lo + ((i[key] - mn) / span) * tgt;
-    }
-  };
-  fit("x", W * 0.1 + maxHw, W * 0.9 - maxHw);
-  fit("y", padT + R * 1.4, H * 0.9 - below);
-  return { items, cost: layoutCost(items, R, labelH) };
-}
-
-// Up to 16 seeded walks; the first with no crossings wins, else the fewest.
-// Deterministic per line and viewport.
-function layoutLine(seedStr, words) {
-  let best = null;
-  for (let a = 0; a < 16; a++) {
-    const res = walkOnce(a === 0 ? seedStr : `${seedStr}#${a}`, words);
-    if (!best || res.cost < best.cost) best = res;
-    if (res.cost === 0) break;
-  }
-  return best.items;
-}
 
 // ---------- drawing ----------
 // A star with `points` spikes (4 or 6), or a round dot (0).
@@ -434,10 +278,18 @@ function layoutFor(lineKey, words) {
   let items = layouts.get(key);
   if (!items) {
     if (layouts.size > 24) layouts.delete(layouts.keys().next().value);
-    items = layoutLine(lineKey, words);
+    items = layoutLine(lineKey, words, walkFrame());
     layouts.set(key, items);
   }
   return items;
+}
+
+// What the walk needs from the view: a star's radius, the labels' size, and each word's width at it.
+// The canvas measures in the font the labels are drawn in, so the walk knows how wide they are.
+function walkFrame() {
+  const R = baseR(), fs = baseFont();
+  ctx.font = font(700, fs * 1.1);
+  return { measure: (text) => ctx.measureText(text).width, R, fs, W, H, padT: padTop() };
 }
 
 // ---------- look options and the song card ----------
@@ -537,7 +389,10 @@ function frame(now) {
       if (cw.index < 0) continue;
       const lineKey = `${track.id}|${line.start_ms}|${line.text}`;
       const items = layoutFor(lineKey, cw.words);
-      drawConstellation(items, cw.index, pos - cw.word.start_ms, colors, starA, lineAlpha / starA, idleT, reduced, !still && !STILL);
+      // A line with more words than the sky holds keeps the stars that fit (walk.js): once the
+      // words run past them the last star rests where it is rather than blooming for each one.
+      const age = cw.index < items.length ? pos - cw.word.start_ms : SETTLED_MS;
+      drawConstellation(items, cw.index, age, colors, starA, lineAlpha / starA, idleT, reduced, !still && !STILL);
       if (lineAlpha > 0.003) {
         hasLine = true;
         spokenLine = line.text.trim();
