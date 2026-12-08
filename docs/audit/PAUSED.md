@@ -1,85 +1,56 @@
-# Audit fixes: paused 2026-12-07
+# Audit fixes: paused 2026-12-08
 
-The owner paused the audit fix work on the laptop to save usage. This branch,
-`fix/audit-batch-1`, is everything that was finished: five batches, each
-reviewed with no P1/P2 left and tested together here. Merge it into `develop`
-like any other branch.
+The owner paused the audit work on the laptop again to save cost. Batch 1
+(player-keyboard, site, media, settings, lyric-states) is already in `develop`.
 
-## Merged here (done)
+Process used: DeepSeek fixers, one Codex GPT-6.1 Terra (high) review per round,
+accept when no P1/P2 remain, lead re-runs all three suites before pushing.
 
-| Branch | Rows |
-|---|---|
-| fix/player-keyboard | player keyboard and control bar rows |
-| fix/site | website rows |
-| fix/media | AG56, AG57 and the media rows |
-| fix/settings | Settings Escape and window rows |
-| fix/lyric-states | AG06, AG33-AG36 (every look shows a message, "…" in gaps) |
+## Ready to merge (reviewed, no P1/P2, suites passed; on GitHub)
 
-The single branches are also on GitHub (except fix/lyric-states, which is only
-here).
+| Branch | Head | Rows | Merge notes |
+|---|---|---|---|
+| fix/lyrics-matching | ec9d627 | AG13-15, AG46, AG62, AG63 | |
+| fix/licensing | 0cfe3e4 | AG21 notices | |
+| fix/home-looks | 9f73f99 | AG07, AG50-52 | base 983b2e0; touches electron/main.js |
+| fix/credits | 3dc3eb4 | AG70 | contains home-looks + licensing + develop; merge after them (or instead of them) |
+| fix/shared-controls | 7336174 | AG64, AG65 | AG47 was reverted out of it on purpose |
+| fix/tests | 4c05770 | AG76, AG78, AG79 | pytest ~80 s now |
+| fix/docs | d393391 | AG12, AG48, AG66-68, AG72 | merge AFTER fix/windows-lifecycle: it documents next-launch updates and uninstall removing a pending update |
 
-## Started but not finished
+## Not finished (pushed as-is, NOT merge-ready)
 
-Work on these is on the laptop only, in T3 worktrees under
-`C:/Users/pecka/.t3/worktrees/afterglow/`. Fixers were stopped mid-round, so
-uncommitted edits there are partial; review before reusing them.
+Uncommitted edits from the stopped fixers stay only in the laptop's T3 worktrees.
 
-| Branch | Last commit | State |
+| Branch | Head | Left to do (last Terra review) |
 |---|---|---|
-| fix/lyrics-matching | 6aaa783 | AG13-15, AG46, AG62, AG63. Round 5 fixed bracketed medleys. Left: `Silver - Live at Wembley / Gold` still matches `Silver` (P2, old bug); nested `(Live at X [Y])` and two place notes no longer match (P3s from round 5). |
-| fix/licensing | fa7fec2 | AG21 notices. Left (P2): add StdUtils' Apache Base64 notice to THIRD-PARTY-NOTICES.txt. |
-| fix/release | 3bdef32 | AG08, AG09, AG74, AG75. Round 5 was never finished or reviewed. Afterward, CLAUDE.md's release-recovery sentence must describe the draft/promote_tag flow. |
-| fix/home-looks | none | AG07, AG50-AG52. Its first pass was never committed. |
-| fix/windows-lifecycle | none | AG02, AG10, AG11, AG41, AG73. Its first pass was never committed. |
+| fix/windows-lifecycle | d063366 | AG02/10/11/41/73 + uninstall cleanup. Round 3 needed: (1) keep the failed-attempt record until a launch confirms the new version (marker deleted at spawn today, updates.js ~917); (2) Windows Restart now: check the installer exists before shutdown, listen for electron-updater `error`, watchdog if the app does not quit (~925); (3) hash and spawn a private mkdtemp copy of the installer (~863-910); (4) Mac must also install on next launch, not in beforeQuit (~593), and drop the Mac-only "installs when Afterglow quits" text in settings.mjs. |
+| fix/release | 4defeaa | AG08/09/74/75. Round 7 needed: attach-intel manifest swap must keep the old latest-mac.json on GitHub (rename to .previous, rename .incoming in, verify, then delete), re-read after uncertain API results, start-of-run repair from .previous/.incoming; same temp-name approach for the Intel zip; docs must not over-claim. Do one real dry run of the asset rename on GitHub. |
+| fix/long-lyrics-a | 492a983 | AG25-28. Round 3 needed: Map/Bubbles windows pick rows from the last started word, so words sharing one timestamp skip rows (use time-based line progress); a long backing vocal can push Bubbles' main sung row out of view; round the clipped bubble's top edge. |
+| fix/long-lyrics-b | 706a305 | AG29-31. Round 3 needed: the same shared-timestamp row/page skipping in Constellation (constellation.js ~401, fade measured from page change), Notifications windowRows (plan.js ~383, incl. split long words) and Liquid scrollAt partial groups (stanza.js ~376); Ribbon should cap the lift only when a row above exists. Ideally one time-based progress helper shared with long-lyrics-a. |
+| fix/packaging-hardening | d602584 | AG81, AG82. Round 2 needed: CSP is skipped for `/Views/...` on Windows (case-insensitive paths, server.py ~65): decide by the resolved file, test mixed case and encoded paths; optional IPv6 ws source. |
+| fix/desktop-a11y | (none) | AG37-39, AG53-55, based on fix/credits. First pass was stopped; edits only in the laptop worktree. |
+| fix/corner-cursor | (none) | Owner bug: over the corner capsule (looks grid + gear) in every look the cursor flickers between pointer and arrow. Suspects: idle-cursor class (web/shared/cursor.js), a drag region, hover changing the hit area. First pass was stopped. |
 
 ## Not started
 
-- Desktop lifecycle: AG42-AG44
-- Desktop accessibility and copy: AG37-AG39, AG53-AG55
-- Docs: AG12, AG48, AG66, AG67, AG68, AG72
-- Long lyrics: AG25-AG31 (after lyric-states)
-- Look performance: AG58-AG61
-- Look polish: AG80
-- Shared controls: AG64, AG65
-- Other: AG47
-- Tests: AG76-AG79
-- Packaging: AG81
-- Hardening: AG82
-- Settings Credits: AG70
-
-The owner's answers to the "waiting" items are in the lead's notes: MIT license;
-lyric-state messages as above; updates install on next launch; keep timing
-nudges per song; leave titles out of logs; KPoe and NetEase listed on the
-privacy page and kept on.
+- AG47: lines with equal start times shown together in every look (Kinetic shows both at once, Floating model.js:36, Neon neon.js:389, Ribbon ribbon.js:604, Constellation constellation.js:529, Bubbles active bubble bubbles.js:334). After both long-lyrics branches.
+- Look performance AG58-61 and look polish AG80 (after the long-lyrics branches).
+- AG77 visual baselines and a CI job (also install Playwright + Chromium so the browser tests run in CI).
 
 ## Follow-ups (P3, not blocking)
 
-- player-keyboard:
-  - sub-second clips read "0:00 of 0:00" (controlbar.js:686)
-  - corner timer can blur a button between Space down and up (viewpreload.js:183)
-  - CI must install Playwright and Chromium so tests/test_controlbar_browser.mjs runs
-- lyric-states:
-  - Map repaints each minute while paused (map.js:262)
-  - back-to-back identical lines are read out once (shared status dedupe)
-  - stale `frameAt` comment (floating/model.js:14)
-  - unused `.cur.coming` (floating.css:76, 163)
-- media:
-  - artwork late retry is used up by a timeout (engine.py:998)
-  - a closed WinRT thumbnail stream skips the online fallback (engine.py:1089)
-  - same-duration skip can pair the old title with the new position (windows/media.py:124)
-  - an abandoned volume worker can take a live request (volume.py:128)
-- settings:
-  - escapePending should be a counter (settings/index.js:221)
-  - a finite stall can close the window after the page recovered (index.js:533)
-- site: reel briefly blank on a slow poster load with reduced motion (style.css:391)
-- lyrics-matching:
-  - "(Chorus girl)" hidden as a stage word (lyrics.py:1108)
-  - "(Keep It Clean)" treated as the clean edition (lyrics.py:1277)
-  - prune race (lyrics.py:828)
-- licensing:
-  - the offline manifest test checks headings, not bodies (test_notices.py:405)
-  - not inventoried: NSIS zlib/libpng, RHash, BLAKE2, PyInstaller bootloader zlib
-- tests:
-  - test_lights_govee binds a fixed UDP port and fails if suites run at once
-  - one unexplained test_lyrics cache failure
-  - test_mock status timing (AG76)
+- player-keyboard: sub-second clips read "0:00 of 0:00" (controlbar.js:686); corner timer can blur a button between Space down/up (viewpreload.js:183).
+- lyric-states: Map repaints each minute while paused (map.js:262); back-to-back identical lines read out once; stale frameAt comment (floating/model.js:14); unused `.cur.coming` (floating.css).
+- media: artwork late retry used up by a timeout (engine.py:998); closed WinRT thumbnail stream skips online fallback (engine.py:1089); same-duration skip pairs old title with new position (windows/media.py:124); abandoned volume worker can take a live request (volume.py:128).
+- settings: escapePending should be a counter (settings/index.js:221); a finite stall can close the window after recovery (index.js:533).
+- site: reel briefly blank on slow poster load with reduced motion (style.css:391).
+- lyrics-matching: "(Chorus girl)" hidden as a stage word; "(Keep It Clean)" as clean edition; prune race (lyrics.py:828); `Silver - Live at Wembley/London` rejected without duration (lyrics.py:411).
+- licensing: offline manifest test; NSIS zlib/libpng, RHash, BLAKE2, PyInstaller bootloader zlib not inventoried.
+- credits: notices-open error names the install folder, real path is resources/ (settings.mjs:1468); copyright duplicated in settings HTML and LICENSE.
+- home-looks: none left after credits.
+- docs: older British spellings at README.md:533/543 and electron/README.md:78/82; lyrics_font row could mention the floating window.
+- tests: lyrics_extra has no UI control (add or retire); mock/Hub WebSocket close handshake while streaming; test_drift.py ~10 s; main.js Escape/recovery wiring untested.
+- packaging-hardening requests: README Security/HTTP/Test page notes; electron/package.json extraResources copies two build icons (~465 KB).
+- release: PR comment coverage; updater-files.mjs --mac-intel CLI now unused.
+- Release highlights: add a packaging/highlights.json entry before the next release.
