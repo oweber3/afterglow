@@ -18,16 +18,24 @@ against the pins, per platform:
     builds rather than a later, differently licensed text;
   * the web views' license files (Lucide and Feather, Stanza) and the LaTeX Project
     Public License TeX Gyre Heros points at are reproduced in full;
+  * the Windows installer's StdUtils plug-in is listed with the plug-in's notice, its own
+    header as electron-builder ships it, its author's clarification and the LGPL in full;
+  * the native libraries a wheel compiles in without a text of its own (LibYAML in PyYAML,
+    PyO3 in watchfiles) are listed under the package that carries them, and the npm package
+    that publishes no license file at all (lazy-val) carries the MIT text it needs;
+  * every declared license file name recorded in licenses/declared-files.json is reproduced,
+    which needs no wheel cache: a text dropped from the file fails on CI as well;
   * every text in licenses/ and in web/ is in the file, and every pinned package, npm
     package and section is there too;
   * the file is installed with the app (the frozen backend's spec and electron-builder's
     extraResources).
 
 Nothing here needs network: the npm side is read from electron/package-lock.json, and the
-generator's own tests use a synthetic wheel. The last two tests compare the file against
-what the generator writes, and check every declared wheel license file; both need the
-pinned wheels in the generator's cache (or electron/node_modules), and say so and skip
-where they are not, which is the case on a fresh checkout and on CI.
+generator's own tests use a synthetic wheel. One test compares the file against what the
+generator writes, and it needs the pinned wheels in the generator's cache (or
+electron/node_modules); it says so and skips where they are not, which is the case on a
+fresh checkout and on CI. The license files the wheels declare are checked against the
+committed licenses/declared-files.json instead, so that check runs everywhere.
 """
 from __future__ import annotations
 
@@ -54,7 +62,12 @@ if str(ROOT) not in sys.path:
 import tools.build_notices as notices  # noqa: E402  (the generator, for its pins and lock)
 
 # "  name version | license | source": the name may hold spaces, the version never does.
-ENTRY = re.compile(r"^  (.+) \| (.+) \| (\S+)$")
+# Exactly two spaces of indent: a bundled component's line is indented four, under its
+# package, and is not an entry of its own.
+ENTRY = re.compile(r"^  (?! )(.+) \| (.+) \| (\S+)$")
+# "    Bundled: name version | license | source": a library the package compiles in, whose
+# own license texts follow it.
+COMPONENT = re.compile(r"^    Bundled: (.+) (\S*) \| (.+) \| (\S+)$")
 BLOCK_OPEN = re.compile(r"^  ~~~ (.+) ~~~$")
 BLOCK_CLOSE = "  ~~~"
 # A license file one platform carries and another does not is fenced as
@@ -83,6 +96,7 @@ def parse(text: str) -> tuple[list[dict], list[str]]:
     entries: list[dict] = []
     loose: list[str] = []
     current: dict | None = None
+    component: dict | None = None
     block: list[str] | None = None
     label = ""
     # Split on newlines alone: a form feed inside a license text is a page break, not a
@@ -90,10 +104,12 @@ def parse(text: str) -> tuple[list[dict], list[str]]:
     for line in text.split("\n"):
         if block is not None:
             if line == BLOCK_CLOSE:
-                target = current["texts"] if current is not None else loose
                 found = PLATFORM_LABEL.match(label)
                 platform, name = (found.group(1), found.group(2)) if found else (None, label)
-                target.append((platform, name, "\n".join(block)))
+                body = (platform, name, "\n".join(block))
+                (current["texts"] if current is not None else loose).append(body)
+                if component is not None:  # a bundled component's own license file
+                    component["texts"].append(body)
                 block = None
             else:
                 block.append(line)
@@ -103,16 +119,30 @@ def parse(text: str) -> tuple[list[dict], list[str]]:
             block = []
             label = opened.group(1)
             continue
+        bundled = COMPONENT.match(line)
+        if bundled and current is not None:
+            name, version, license_, url = bundled.groups()
+            component = {
+                "name": name,
+                "version": version,
+                "license": license_,
+                "url": url,
+                "texts": [],
+            }
+            current["components"].append(component)
+            continue
         found = ENTRY.match(line)
         if found and not line.startswith("  - "):
             head, license_, url = found.groups()
             name, _, version = head.rpartition(" ")
+            component = None
             current = {
                 "name": name,
                 "version": version,
                 "license": license_,
                 "url": url,
                 "texts": [],
+                "components": [],
                 "note": "",
             }
             entries.append(current)
@@ -293,11 +323,9 @@ def test_every_entry_reproduces_its_license_files():
             continue
         key = normal(entry["name"])
         # Two entries carry no text of their own, and both say why: Chromium and Node.js
-        # ship theirs as Electron's LICENSES.chromium.html, and lazy-val publishes no
-        # license file at all. Anything else has to reproduce a text.
+        # ship theirs as Electron's LICENSES.chromium.html. Everything else, an npm package
+        # that publishes no license file included, has to reproduce a text.
         if key in EXTERNAL and "LICENSES.chromium.html" in entry["note"]:
-            continue
-        if "publishes no license file" in entry["note"]:
             continue
         missing.append(entry["name"])
     assert not missing, f"no license text for: {', '.join(missing)}"
@@ -334,7 +362,7 @@ def test_every_declared_wheel_license_file_is_reproduced():
     for target, package in pinned_wheels():
         wheel = notices.cached_wheel(target, package["name"], package["version"])
         assert wheel is not None  # pinned_wheels() checked
-        message, files = notices.wheel_texts(wheel)
+        message, files, _ = notices.wheel_texts(wheel)
         installed = bodies(packages[notices.norm(package["name"])], target.platform)
         reproduced = "\n".join(installed)
         for value in message.get_all("License-File") or []:
@@ -352,6 +380,70 @@ def test_every_declared_wheel_license_file_is_reproduced():
     windows = {name: body for platform, name, body in numpy["texts"] if platform in (None, "Windows")}
     assert dragon4 in windows, f"dragon4's license file is missing: {sorted(windows)[:3]}"
     assert "dragon4" in windows[dragon4].lower()
+
+
+def test_the_notices_carry_every_declared_license_file_the_manifest_records():
+    """P3: the declared-License-File check, without the wheel cache CI does not have.
+
+    licenses/declared-files.json is written by the generator from the same wheel metadata,
+    so the committed file can be checked against it on any machine. Deleting a declared
+    text's entry, or its heading, fails here whether or not the wheels are cached.
+    """
+    manifest = json.loads(read(LICENSES / "declared-files.json"))
+    assert "build_notices.py" in " ".join(manifest["_provenance"]), "how to regenerate it"
+    packages = manifest["packages"]
+    assert len(packages) >= 40, f"{len(packages)} packages: is the manifest half-written?"
+    entries = listed()
+    missing: list[str] = []
+    for key, record in packages.items():
+        entry = entries.get(key)
+        assert entry is not None, f"{record['name']} is in the manifest but not in the notices"
+        assert entry["version"] == record["version"], (
+            f"{record['name']}: the notices say {entry['version']}, the manifest {record['version']}"
+        )
+        assert record["declared"], f"{record['name']}: no declared license file recorded"
+        for name in record["declared"]:
+            if name not in labels(entry):
+                missing.append(f"{record['name']} {record['version']}: {name}")
+    assert not missing, (
+        "the notices do not carry the license files these wheels declare: " + ", ".join(missing)
+    )
+    # The one the old name-only rule dropped is declared, recorded, and reproduced.
+    assert "licenses/numpy/_core/src/multiarray/dragon4_LICENSE.txt" in packages["numpy"]["declared"]
+    assert packages["numpy"]["version"] == notices.python_pins()["numpy"]["version"]
+
+
+def test_the_native_libraries_the_wheels_compile_in_are_listed_under_their_package():
+    """P2: LibYAML is inside PyYAML's extension module, and PyO3 inside watchfiles'.
+
+    Neither wheel carries a text for the library it compiles in, so the notices take them
+    from licenses/, and BUNDLED in the generator says which package carries which.
+    """
+    assert set(notices.BUNDLED) <= set(notices.python_pins()), (
+        "a bundled library is filed under a package that is not pinned"
+    )
+    text = read(NOTICES)
+    entries = listed()
+    for key, components in notices.BUNDLED.items():
+        entry = entries[key]
+        assert len(entry["components"]) == len(components), (
+            f"{key}: {len(entry['components'])} bundled components listed, {len(components)} expected"
+        )
+        for (name, version, license_, url, folder, _), listed_ in zip(components, entry["components"]):
+            assert listed_["name"] == name and listed_["version"] == version, listed_
+            assert listed_["license"] == license_ and listed_["url"] == url, listed_
+            assert f"Bundled: {name} {version} | {license_} | {url}" in text, (name, version)
+            directory = LICENSES / folder
+            assert directory.is_dir(), f"{name}: {directory} is missing"
+            for path in sorted(directory.iterdir()):
+                if not path.is_file():
+                    continue
+                label = f"{name} {path.name}"
+                assert label in labels(listed_), f"{name}: {label} is not filed under {key}"
+                assert read(path).strip("\n") in "\n".join(bodies(listed_)), path
+    assert "LibYAML 0.2.6" in text and "PyO3 0.29.0" in text
+    # Both packages still carry their own texts: the components are in addition to them.
+    assert labels(entries["pyyaml"]) and labels(entries["watchfiles"])
 
 
 def test_the_notices_carry_every_text_in_licenses_and_the_web_views():
@@ -400,6 +492,19 @@ def test_the_markdown_license_files_are_reproduced():
     assert "The MIT License (MIT)" in "\n".join(bodies(entries["ms"]))
 
 
+def test_lazy_val_carries_its_mit_text_though_it_publishes_no_license_file():
+    """P2: electron-updater pulls in lazy-val, which publishes no license file anywhere."""
+    entry = listed()["lazy-val"]
+    assert entry["license"] == "MIT"
+    assert entry["texts"], "lazy-val has no license text"
+    body = "\n".join(bodies(entry))
+    assert "The MIT License (MIT)" in body
+    assert "Vladimir Krivosheev" in body, "the copyright holder its package.json's author gives"
+    assert "publishes no license file" in entry["note"], "the entry says where the text is from"
+    assert read(LICENSES / "lazy-val" / "LICENSE.txt").strip("\n") in body
+    assert set(notices.NPM_FALLBACKS) == {"lazy-val"}, "the one npm package with no text of its own"
+
+
 def test_the_apps_file_list_keeps_license_files():
     """The Markdown exclusion drops LICENSE.md; the patterns after it put them back."""
     patterns = json.loads(read(ROOT / "electron" / "package.json"))["build"]["files"]
@@ -421,21 +526,63 @@ def test_electron_license_file_is_named_as_it_ships():
     assert "LICENSES.chromium.html" in text, "Chromium's notices ship with Electron"
 
 
+def test_the_windows_installer_lists_the_stdutils_plugin_with_its_notice_and_the_lgpl():
+    """P2: the one-click installer embeds StdUtils, and the file never said so."""
+    nsis = json.loads(read(ROOT / "electron" / "package.json"))["build"]["nsis"]
+    assert nsis["oneClick"] is True and nsis["runAfterFinish"] is True, (
+        "the installer this entry is about: one click, no options, and it starts Afterglow"
+    )
+    entry = listed()["stdutils"]
+    assert entry["license"] == "LGPL-2.1", entry["license"]
+    assert entry["url"] == "https://github.com/lordmulder/stdutils"
+    assert {"StdUtils.nsh", "NOTICE.txt", "LGPL-2.1.txt"} <= set(labels(entry)), labels(entry)
+
+    body = "\n".join(bodies(entry))
+    text = " ".join(body.split())
+    assert "Copyright (C) 2004-2018 LoRd_MuldeR" in text, "the plug-in's own copyright line"
+    # MuldeR's clarification is what lets the installer carry the plug-in verbatim.
+    assert "considered a \"work that uses the Library\"" in text
+    assert "they do not represent a derivative of the Library" in text
+    # The LGPL, in full, not a link to it.
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" in text
+    assert "Version 2.1, February 1999" in text
+    for name in ("NOTICE.txt", "LGPL-2.1.txt"):
+        committed = read(LICENSES / "StdUtils" / name).strip("\n")
+        assert committed in body, f"licenses/StdUtils/{name} is not reproduced in full"
+
+
+def test_the_stdutils_notice_is_the_header_electron_builder_ships():
+    """The header is read from electron-builder's own resources, not retyped."""
+    if not notices.STDUTILS_NSH.is_file():
+        pytest.skip("electron/node_modules is missing here: run npm ci in electron/")
+    header: list[str] = []
+    for line in read(notices.STDUTILS_NSH).split("\n"):
+        if not line.startswith("#"):
+            break
+        header.append(line)
+    assert header, f"{notices.STDUTILS_NSH} has no header comment"
+    entry = listed()["stdutils"]
+    assert "\n".join(header).strip("\n") in bodies(entry), (
+        "the notices carry a StdUtils.nsh header that is not the one electron-builder ships"
+    )
+
+
 def test_the_notices_keep_the_sections_the_generator_writes():
     text = read(NOTICES)
     for section in (
         "1. Afterglow",
         "2. The desktop app",
-        "3. npm packages the app runs",
-        "4. Fonts in the Settings window",
-        "5. Icons and ported styles in the web views",
-        "6. The bundled backend",
-        "6.1 Windows",
-        "6.2 macOS",
-        "7. Python packages in the backend",
-        "8. Build tooling",
-        "9. Map data: GeoNames",
-        "10. What ships, and how this file is made",
+        "3. The Windows installer",
+        "4. npm packages the app runs",
+        "5. Fonts in the Settings window",
+        "6. Icons and ported styles in the web views",
+        "7. The bundled backend",
+        "7.1 Windows",
+        "7.2 macOS",
+        "8. Python packages in the backend",
+        "9. Build tooling",
+        "10. Map data: GeoNames",
+        "11. What ships, and how this file is made",
     ):
         assert section in text, section
     assert "GPL-2.0-or-later WITH Bootloader-exception" in text, "PyInstaller's bootloader"
@@ -473,8 +620,8 @@ def test_the_c_library_versions_are_the_ones_cpython_links():
         assert packages[normal(name)]["version"] == recorded["windows"][key]
         assert recorded["macos"].get(key, recorded["windows"][key]) == recorded["windows"][key]
     # One section per platform, and each says its own version.
-    windows = read(NOTICES).split("6.1 Windows", 1)[1].split("6.2 macOS", 1)[0]
-    macos = read(NOTICES).split("6.2 macOS", 1)[1].split("7. Python packages", 1)[0]
+    windows = read(NOTICES).split("7.1 Windows", 1)[1].split("7.2 macOS", 1)[0]
+    macos = read(NOTICES).split("7.2 macOS", 1)[1].split("8. Python packages", 1)[0]
     assert f"XZ Utils {recorded['windows']['xz']}" in windows
     assert f"XZ Utils {recorded['macos']['xz']}" in macos
     assert f"libffi {recorded['windows']['libffi']}" in windows
@@ -544,8 +691,19 @@ def test_the_repository_keeps_the_texts_a_machine_cannot_read():
         assert folder in readme, f"licenses/README.md does not say where {folder} came from"
     for folder in ("pyobjc", "PyInstaller", "MSVC-runtime", "GeoNames"):
         assert (LICENSES / folder).is_dir(), folder
+    # The four the review found missing: each is a text no wheel or tarball carries.
+    for folder in ("StdUtils", "lazy-val", "pyo3", "libyaml"):
+        assert (LICENSES / folder).is_dir(), folder
+        assert folder in readme, f"licenses/README.md does not say where {folder} came from"
+    assert (LICENSES / "StdUtils" / "LGPL-2.1.txt").is_file()
+    assert (LICENSES / "StdUtils" / "NOTICE.txt").is_file()
+    assert (LICENSES / "lazy-val" / "LICENSE.txt").is_file()
+    assert (LICENSES / "pyo3" / "LICENSE-MIT").is_file()
+    assert (LICENSES / "pyo3" / "LICENSE-APACHE").is_file()
+    assert (LICENSES / "libyaml" / "LICENSE.txt").is_file()
     assert (LICENSES / "LPPL-1.3c.txt").is_file()
     assert (LICENSES / "CPython" / "externals.json").is_file()
+    assert (LICENSES / "declared-files.json").is_file(), "the cache-independent manifest"
 
 
 def test_license_is_mit_and_the_readme_says_so():
@@ -592,7 +750,8 @@ def test_the_generator_takes_the_license_files_a_wheel_declares(tmp_path):
             "vendor/dragon4_LICENSE.txt": "Copyright (c) dragon4 authors\n" + "y" * 200,
         },
     )
-    message, files = notices.wheel_texts(wheel)
+    message, files, declared = notices.wheel_texts(wheel)
+    assert declared == ["licenses/LICENSE", "licenses/vendor/dragon4_LICENSE.txt"], declared
     assert notices.license_of(message) == "MIT"
     assert notices.url_of(message) == "https://example.com/example"
     found = dict(files)
@@ -610,6 +769,28 @@ def test_the_generator_refuses_a_wheel_that_drops_a_declared_license_file(tmp_pa
         notices.wheel_texts(wheel)
     message = str(refused.value)
     assert "missing_LICENSE.txt" in message and "declares" in message
+
+
+def test_the_generator_refuses_an_npm_package_with_no_text_and_no_fallback(tmp_path, monkeypatch):
+    """A package that ships no license file at all has to have a fallback text."""
+    (tmp_path / "package.json").write_text(
+        '{"name": "example", "version": "1.0.0", "license": "MIT"}', encoding="utf-8"
+    )
+    assert notices.npm_license_texts(tmp_path) == []
+    monkeypatch.setattr(notices, "NPM_FALLBACKS", {})
+    with pytest.raises(SystemExit) as refused:
+        notices.npm_texts("example", tmp_path)
+    message = str(refused.value)
+    assert "example" in message and "NPM_FALLBACKS" in message
+    # With an entry, the same package gets the text from licenses/ instead.
+    monkeypatch.setattr(
+        notices,
+        "NPM_FALLBACKS",
+        {"example": ("MIT", "https://example.com", "lazy-val", "the fallback's note")},
+    )
+    files, note = notices.npm_texts("example", tmp_path)
+    assert files and "The MIT License (MIT)" in files[0][1]
+    assert note == "the fallback's note"
 
 
 def test_the_generator_labels_only_the_files_that_differ():

@@ -28,6 +28,14 @@ libXdmcp; its Windows wheels do not). So the license texts are collected per pla
     versions are recorded in licenses/CPython/externals.json (from PCbuild/get_externals.bat
     and Mac/BuildScript/build-installer.py at the pinned CPython tag) and their texts sit in
     licenses/, one folder each, with their provenance in licenses/README.md;
+  * a few wheels compile a library whose own license file no artifact carries (PyYAML's
+    LibYAML, watchfiles' PyO3), and one npm package publishes none at all (lazy-val): their
+    texts are in licenses/ as well, and BUNDLED and NPM_FALLBACKS below say which package
+    each one ships in. An npm production package that ends up with neither a license file
+    of its own nor a fallback stops the generator;
+  * the Windows installer's NSIS plug-in is read from electron-builder's own resources
+    (electron/node_modules/app-builder-lib/templates/nsis/include/StdUtils.nsh), because
+    that file's header is the plug-in's notice as electron-builder ships it;
   * the apps' npm packages are read from electron/package-lock.json and electron/node_modules,
     and the web views' own license files from web/.
 
@@ -42,6 +50,15 @@ Reads, and downloads only the pinned wheels into a cache:
   licenses/                             texts no wheel carries (CPython's C libraries, LPPL)
   web/                                  the web views' license files
   licenses/CPython/externals.json       the C library versions the pinned CPython links
+
+and writes, beside itself:
+
+  licenses/declared-files.json          the license files each pinned wheel's metadata
+                                        declares (License-File), per package and version.
+                                        The tests check the committed notices carry every
+                                        name in it, which they can do without the wheel
+                                        cache: CI has no wheels, and a text dropped from the
+                                        notices still fails there.
 
 Versions come from the pins, never from what happens to be installed: the app ships the
 pinned versions, so the notices must name them. The wheel cache (default:
@@ -85,6 +102,9 @@ WEB_FOLDER = REPO / "web"
 # License texts of the components no installed package or wheel can provide: see
 # licenses/README.md for where each one comes from.
 LICENSES = REPO / "licenses"
+# The license files the pinned wheels declare, written beside the notices: the tests read
+# it instead of a wheel, so they can check the committed file on a machine with no cache.
+MANIFEST = LICENSES / "declared-files.json"
 # The CPython both builds freeze. The Mac builders (python.org's installer) and the
 # Windows one (PCbuild) are pinned to the same release, and .github/workflows/release.yml
 # pins the Python its runners install to this exact version, so the notices and the
@@ -98,7 +118,7 @@ WINDOWS_PINS = "packaging/requirements-build.txt"
 MAC_PINS = "packaging/requirements-build-mac.txt"
 
 # PyInstaller and its own dependencies: they run on the machine that builds the app.
-# Only PyInstaller's bootloader is compiled into what ships (section 8).
+# Only PyInstaller's bootloader is compiled into what ships (section 9).
 BUILD_ONLY = {
     "altgraph",
     "macholib",
@@ -242,6 +262,63 @@ VENDORED = {
     ),
 }
 
+# Libraries a wheel compiles in, in front of the Python package's own code, whose license
+# file no artifact carries: the wheel's license files cover the Python code, and these are
+# the C or Rust code inside the same extension module. (A wheel that does carry its bundled
+# libraries' texts, like NumPy's and Pillow's, needs nothing here: those are wheel files,
+# and the generator prints them with the rest.) Per package key, what it compiles in:
+# (name, version, license, source URL, folder in licenses/, what it is and where the version
+# comes from).
+BUNDLED = {
+    "pyyaml": (
+        (
+            "LibYAML",
+            "0.2.6",
+            "MIT",
+            "https://github.com/yaml/libyaml",
+            "libyaml",
+            "PyYAML's _yaml extension module is a thin binding around LibYAML's C parser and "
+            "emitter, and the Windows and macOS wheels compile that library in. The version "
+            "is PyYAML 6.0.4's: the workflow that builds its release wheels clones LibYAML at "
+            "that ref (.github/workflows/ci.yaml's LIBYAML_REF).",
+        ),
+    ),
+    "watchfiles": (
+        (
+            "PyO3",
+            "0.29.0",
+            "MIT OR Apache-2.0",
+            "https://github.com/PyO3/pyo3",
+            "pyo3",
+            "watchfiles' extension module is Rust, built with PyO3, the Rust bindings to "
+            "CPython, so PyO3's machine code is in the library that ships. The version is "
+            "watchfiles 1.3.0's: its Cargo.lock pins pyo3 0.29.0.",
+        ),
+    ),
+}
+
+# npm production packages whose published tarball carries no license file and whose
+# repository carries none either: (license, source URL, folder in licenses/, note). A
+# production package that leaves the lock with no text and no entry here stops the
+# generator, so a package cannot ship in the app with nothing said about its license.
+NPM_FALLBACKS = {
+    "lazy-val": (
+        "MIT",
+        "https://github.com/develar/lazy-val",
+        "lazy-val",
+        "lazy-val publishes no license file, in the tarball or in its repository: the MIT "
+        "text below is the license its package.json names (\"license\": \"MIT\"), with the "
+        "copyright holder its author field gives. Upstream states no year, so neither does "
+        "the notice.",
+    ),
+}
+
+# The StdUtils plug-in's header, in electron-builder's NSIS resources: electron-builder
+# writes this file into the script it compiles into Afterglow-Setup.exe, and the plug-in it
+# calls is the one its NSIS build carries. Its header comment is the plug-in's notice, so
+# the generator reproduces that text rather than a copy somebody retyped.
+STDUTILS_NSH = ELECTRON / "node_modules" / "app-builder-lib" / "templates" / "nsis" / "include" / "StdUtils.nsh"
+
 # The web fonts shipped in electron/settings/renderer/fonts (and in web/shared/fonts):
 # each one's license file sits next to it. (name, license, URL)
 FONTS = (
@@ -345,6 +422,18 @@ TARGET_BY_KEY = {target.key: target for target in TARGETS}
 
 
 @dataclass
+class Component:
+    """A library a package's wheel compiles in, whose own text no wheel carries."""
+
+    name: str
+    version: str
+    license: str
+    url: str
+    files: list[tuple[str, str]] = field(default_factory=list)  # (file name, full text)
+    note: str | None = None
+
+
+@dataclass
 class Entry:
     """One line of the notices, and the license files it is filed with."""
 
@@ -358,9 +447,13 @@ class Entry:
     # file is in `files`, printed once for all platforms.
     platform_files: list[tuple[str, str, str]] = field(default_factory=list)
     note: str | None = None
+    # Native code the package compiles in, listed under it, each with its own texts.
+    components: list[Component] = field(default_factory=list)
 
     def text_count(self) -> int:
-        return len(self.files) + len(self.platform_files)
+        return len(self.files) + len(self.platform_files) + sum(
+            len(component.files) for component in self.components
+        )
 
 
 def norm(name: str) -> str:
@@ -530,14 +623,18 @@ def wheel_metadata(wheel: Path) -> tuple[email.message.Message, str]:
     raise SystemExit(f"{wheel.name}: no .dist-info/METADATA, so its license metadata is unreadable")
 
 
-def wheel_texts(wheel: Path) -> tuple[email.message.Message, list[tuple[str, str]]]:
-    """Every license file the wheel carries, in full, once each.
+def wheel_texts(wheel: Path) -> tuple[email.message.Message, list[tuple[str, str]], list[str]]:
+    """Every license file the wheel carries, in full, once each, and the declared ones.
 
     Three sources, because packages disagree about how to ship them: the files the
     metadata declares (Core Metadata's License-File), everything under
     *.dist-info/licenses/ (where PEP 639 puts them), and any LICENSE / COPYING / NOTICE
     file anywhere in the wheel. Declaring a file the wheel does not carry is an error:
     that is how a package ends up in the notices without its text.
+
+    The third value is the label of each declared file, in the metadata's order: the
+    notices must carry every one of them under the name the wheel declares, and
+    licenses/declared-files.json records them so a test can check that without the wheel.
     """
     with zipfile.ZipFile(wheel) as archive:
         names = [name for name in archive.namelist() if not name.endswith("/")]
@@ -552,6 +649,7 @@ def wheel_texts(wheel: Path) -> tuple[email.message.Message, list[tuple[str, str
         declared = [value.strip() for value in message.get_all("License-File") or [] if value.strip()]
         licenses = dist_info + "licenses/"
         found: dict[str, str] = {}
+        declared_labels: list[str] = []
 
         def take(path: str) -> None:
             text = as_text(archive.read(path))
@@ -562,6 +660,7 @@ def wheel_texts(wheel: Path) -> tuple[email.message.Message, list[tuple[str, str
             for candidate in (licenses + value, value, dist_info + value):
                 if candidate in names:
                     take(candidate)
+                    declared_labels.append(label_of(candidate))
                     break
             else:
                 raise SystemExit(
@@ -585,7 +684,7 @@ def wheel_texts(wheel: Path) -> tuple[email.message.Message, list[tuple[str, str
             continue
         seen.add(digest)
         files.append((label, text))
-    return message, files
+    return message, files, declared_labels
 
 
 def license_of(metadata: email.message.Message) -> str:
@@ -689,18 +788,29 @@ def split_by_platform(
     return shared, differing
 
 
-def python_entry(key: str, package: dict, offline: bool) -> Entry:
+def python_entry(key: str, package: dict, offline: bool) -> tuple[Entry, list[str]]:
+    """One package's entry, and the license files its wheels declare (License-File)."""
     per_target: dict[str, list[tuple[str, str]]] = {}
     metadata: list[tuple[str, str]] = []
+    declared: list[str] = []
     for target in package["targets"]:
         wheel = fetch_wheel(target, package["name"], package["version"], offline)
-        message, files = wheel_texts(wheel)
+        message, files, declared_here = wheel_texts(wheel)
         version = (message.get("Version") or "").strip()
         if version and version not in {package["version"], _wheel_version(package["version"])}:
             raise SystemExit(
                 f"{package['name']}: the pin says {package['version']} but the wheel "
                 f"{wheel.name} is {version}. Its license files belong to that version."
             )
+        kept = {label for label, _ in files}
+        dropped = [label for label in declared_here if label not in kept]
+        if dropped:
+            raise SystemExit(
+                f"{package['name']}: {wheel.name} declares {', '.join(dropped)}, whose text "
+                "another file in the wheel repeats word for word, so the notices would not "
+                "carry it under the name the wheel declares. Give it its own heading."
+            )
+        declared.extend(label for label in declared_here if label not in declared)
         per_target[target.key] = files
         metadata.append((license_of(message), url_of(message)))
 
@@ -721,33 +831,48 @@ def python_entry(key: str, package: dict, offline: bool) -> Entry:
         fallback_license, fallback_url, folder, note = vendored
         license_, url = license_ or fallback_license, url or fallback_url
         files = vendored_texts(folder)
-        return Entry(package["name"], package["version"], license_, url, files, note=note)
+        return Entry(package["name"], package["version"], license_, url, files, note=note), declared
 
     shared, differing = split_by_platform(per_target)
     if not differing:
-        return Entry(package["name"], package["version"], license_, url, shared)
-    return Entry(
-        package["name"],
-        package["version"],
-        license_,
-        url,
-        shared,
-        differing,
-        note=(
-            "The Windows and macOS wheels of this release bundle different libraries, so "
-            "the files marked [Windows] or [macOS] differ between the two builds; both are "
-            "below, and the rest are the same on each."
+        return Entry(package["name"], package["version"], license_, url, shared), declared
+    return (
+        Entry(
+            package["name"],
+            package["version"],
+            license_,
+            url,
+            shared,
+            differing,
+            note=(
+                "The Windows and macOS wheels of this release bundle different libraries, so "
+                "the files marked [Windows] or [macOS] differ between the two builds; both are "
+                "below, and the rest are the same on each."
+            ),
         ),
+        declared,
     )
 
 
-def python_entries(offline: bool) -> tuple[list[Entry], list[Entry]]:
-    """(what ships, build tooling) for every pinned Python package, in name order."""
+def bundled_components(key: str) -> list[Component]:
+    """The native libraries a pinned package's wheel compiles in, from BUNDLED."""
+    return [
+        Component(name, version, license_, url, vendored_texts(folder), note)
+        for name, version, license_, url, folder, note in BUNDLED.get(key, ())
+    ]
+
+
+def python_entries(offline: bool) -> tuple[list[Entry], list[Entry], dict[str, list[str]]]:
+    """(what ships, build tooling, declared license files) for every pinned package."""
     shipped, tooling = [], []
+    declared: dict[str, list[str]] = {}
     for key, package in sorted(python_pins().items()):
-        entry = python_entry(key, package, offline)
+        entry, labels = python_entry(key, package, offline)
+        entry.components = bundled_components(key)
+        if labels:
+            declared[key] = labels
         (tooling if key in BUILD_ONLY else shipped).append(entry)
-    return shipped, tooling
+    return shipped, tooling, declared
 
 
 # --- the C libraries the bundled CPython links ------------------------------------------------
@@ -944,6 +1069,28 @@ def npm_license_texts(directory: Path) -> list[tuple[str, str]]:
     ]
 
 
+def npm_texts(name: str, directory: Path) -> tuple[list[tuple[str, str]], str | None]:
+    """A package's license files, or the fallback text licenses/ holds for it.
+
+    npm packages are published from a folder that often leaves the license file out, and a
+    few publish none in their repository either: lazy-val is one. Those get their text from
+    licenses/ (NPM_FALLBACKS says which folder, and why). A package that has neither is an
+    error rather than an entry with no text, so nothing ships with its license unstated.
+    """
+    files = npm_license_texts(directory)
+    if files:
+        return files, None
+    fallback = NPM_FALLBACKS.get(norm(name))
+    if fallback is None:
+        raise SystemExit(
+            f"{name} publishes no license file (as {directory.name}) and licenses/ has no "
+            "text for it. Put its text in licenses/ and add it to NPM_FALLBACKS in "
+            "tools/build_notices.py, so the notices can carry it."
+        )
+    _, _, folder, note = fallback
+    return vendored_texts(folder), note
+
+
 def npm_entries() -> list[Entry]:
     entries = []
     for package in npm_pinned():
@@ -963,15 +1110,19 @@ def npm_entries() -> list[Entry]:
                 f"{installed} is installed, so the license file here belongs to {installed}. "
                 "Run npm ci in electron/."
             )
-        files = npm_license_texts(directory)
-        note = None
-        if not files:
-            note = (
-                "This package publishes no license file; its package.json declares "
-                f"{npm_license(data) or 'no license'}."
-            )
+        files, note = npm_texts(package["name"], directory)
+        # A package that publishes no text also tends to leave the license or the URL out
+        # of its package.json: the fallback that carries its text carries those too.
+        fallback_license, fallback_url = NPM_FALLBACKS.get(norm(package["name"]), ("", ""))[:2]
         entries.append(
-            Entry(package["name"], package["version"], npm_license(data), npm_url(data), files, note=note)
+            Entry(
+                package["name"],
+                package["version"],
+                npm_license(data) or fallback_license,
+                npm_url(data) or fallback_url,
+                files,
+                note=note,
+            )
         )
     return entries
 
@@ -1030,6 +1181,68 @@ def electron_entries() -> list[Entry]:
     return [electron, chromium, node]
 
 
+def stdutils_header() -> str:
+    """The plug-in's own notice: the header comment of the .nsh electron-builder ships."""
+    if not STDUTILS_NSH.is_file():
+        raise SystemExit(
+            f"{STDUTILS_NSH} is missing: its header is the StdUtils plug-in's notice, as "
+            "electron-builder writes it into the installer script. Run npm ci in electron/ "
+            "(see this file's docstring)."
+        )
+    header: list[str] = []
+    for line in read_text(STDUTILS_NSH).split("\n"):
+        if not line.startswith("#"):
+            break
+        header.append(line)
+    text = "\n".join(header).strip("\n")
+    if "StdUtils" not in text or "Lesser General Public" not in text:
+        raise SystemExit(
+            f"{STDUTILS_NSH}: its header no longer says what StdUtils is and which license it "
+            "is under. Read it and update licenses/StdUtils/ and tools/build_notices.py."
+        )
+    return text
+
+
+def installer_entries() -> list[Entry]:
+    """The Windows installer's own third-party code: the StdUtils plug-in NSIS embeds.
+
+    The .dmg is made by electron-builder with macOS's tools, so only the Windows build has
+    a component of its own. StdUtils is called from the one-click installer's script to
+    start Afterglow when the installer finishes (electron/package.json's nsis options), and
+    its author's clarification to the LGPL is what lets the installer carry it verbatim.
+    """
+    texts = dict(vendored_texts("StdUtils"))
+    files = [("StdUtils.nsh", stdutils_header())]
+    for label in ("NOTICE.txt", "LGPL-2.1.txt"):
+        if label not in texts:
+            raise SystemExit(
+                f"licenses/StdUtils/{label} is missing: it is the plug-in's "
+                f"{'notice' if label == 'NOTICE.txt' else 'license'}."
+            )
+        files.append((label, texts[label]))
+    return [
+        Entry(
+            "StdUtils",
+            "-",
+            "LGPL-2.1",
+            "https://github.com/lordmulder/stdutils",
+            files,
+            note=(
+                "The NSIS plug-in Afterglow-Setup.exe carries: electron-builder's installer "
+                "script calls it (StdUtils.ExecShellAsUser, from its StartApp macro) to open "
+                "the installed Afterglow as the logged-in user when the installer finishes. "
+                "Its notice, "
+                "the header of the .nsh file electron-builder writes into that script, and "
+                "the GNU Lesser General Public License 2.1 in full are below, with the "
+                "clarification the plug-in's author adds to it: an installer that embeds the "
+                "plug-in verbatim, through the NSIS plug-in interface, is \"a work that uses "
+                "the Library\" and not a derivative of it. The plug-in reports its own "
+                "version at build time (StdUtils.GetLibVersion), so none is named here."
+            ),
+        )
+    ]
+
+
 def font_entries() -> list[Entry]:
     """The shipped web fonts, each with the license file that ships beside it."""
     entries = []
@@ -1058,7 +1271,7 @@ def web_entries() -> list[Entry]:
 
     The views are plain files, not packages, so the list of them is a table. Anything in
     web/ that looks like a license and is not in the table (and is not a font's own file,
-    which section 4 already carries) stops the generator: a new license cannot arrive in
+    which section 5 already carries) stops the generator: a new license cannot arrive in
     the app unnoticed.
     """
     if not WEB_FOLDER.is_dir():
@@ -1074,7 +1287,7 @@ def web_entries() -> list[Entry]:
         if not path.is_file() or not WEB_LICENSE_FILE.search(path.name):
             continue
         if read_text(path) in covered:
-            continue  # a copy of a font's own license file, already in section 4
+            continue  # a copy of a font's own license file, already in section 5
         relative = path.relative_to(REPO).as_posix()
         known = WEB_NOTICES.get(relative)
         if known is None:
@@ -1129,6 +1342,29 @@ def license_block(stream: list[str], label: str, text: str) -> None:
     stream.append("")
 
 
+def bundled(stream: list[str], component: Component) -> None:
+    """A library the package compiles in, filed under the package that carries it."""
+    if not component.license or not component.url or not component.files:
+        raise SystemExit(
+            f"{component.name}: a bundled component needs a license, a source URL and its "
+            "text: add it to BUNDLED in tools/build_notices.py and its text to licenses/."
+        )
+    if stream and stream[-1] != "":
+        stream.append("")
+    stream.append(
+        f"    Bundled: {component.name} {component.version or '-'} | {component.license} | "
+        f"{component.url}"
+    )
+    if component.note:
+        wrapped = textwrap.wrap(
+            component.note, WIDTH - 6, break_long_words=False, break_on_hyphens=False
+        )
+        stream.extend("      " + line for line in wrapped)
+    stream.append("")
+    for label, text in component.files:
+        license_block(stream, f"{component.name} {label}", text)
+
+
 def entry(stream: list[str], item: Entry) -> None:
     if not item.license or not item.url:
         raise SystemExit(
@@ -1146,6 +1382,8 @@ def entry(stream: list[str], item: Entry) -> None:
         license_block(stream, label, text)
     for platform, label, text in item.platform_files:
         license_block(stream, f"[{platform}] {label}", text)
+    for component in item.components:
+        bundled(stream, component)
 
 
 def afterglow_text() -> str:
@@ -1161,17 +1399,17 @@ def geonames_attribution() -> str:
     return ATTRIBUTION
 
 
-def build(offline: bool = False) -> str:
+def build(offline: bool = False) -> tuple[str, dict]:
     stream: list[str] = []
     heading(stream, "Afterglow third-party notices")
     paragraph(
         stream,
         "Afterglow is MIT licensed. It ships with other people's software: the desktop app "
         "runs Electron, and Chromium inside it, and draws its windows in five web fonts and "
-        "Lucide's icons; three of its views are ports of Stanza's styles; the backend is a "
-        "frozen CPython with the Python packages below; the Map view draws place data from "
-        "GeoNames. Everything that ships, and the tools that put it together, is listed here "
-        "with its license.",
+        "Lucide's icons; three of its views are ports of Stanza's styles; the Windows "
+        "installer embeds the StdUtils NSIS plug-in; the backend is a frozen CPython with "
+        "the Python packages below; the Map view draws place data from GeoNames. Everything "
+        "that ships, and the tools that put it together, is listed here with its license.",
     )
     paragraph(
         stream,
@@ -1229,7 +1467,30 @@ def build(offline: bool = False) -> str:
     for item in electron_entries():
         entry(stream, item)
 
-    heading(stream, "3. npm packages the app runs")
+    heading(stream, "3. The Windows installer: NSIS and its StdUtils plug-in")
+    paragraph(
+        stream,
+        "The Windows build ships as Afterglow-Setup.exe, an installer NSIS (Nullsoft "
+        "Scriptable Install System) makes out of electron-builder's script. It is one click, "
+        "with no options to choose, and it starts Afterglow when it finishes "
+        "(electron/package.json's nsis options: oneClick and runAfterFinish), so the "
+        "installer itself carries third-party code of its own. That code is the StdUtils "
+        "plug-in, which the script calls to start the app as the logged-in user rather than "
+        "as the installer (StdUtils.ExecShellAsUser), and it is licensed under the GNU "
+        "Lesser General Public License 2.1: its notice, its own header as electron-builder "
+        "ships it, the author's clarification that embedding it in an installer is "
+        "permitted, and the license in full follow.",
+    )
+    paragraph(
+        stream,
+        "This section is Windows-only by nature. The Mac builds have no installer program: "
+        "packaging/build.sh and electron-builder put the .app in a .dmg with macOS's own "
+        "tools, so no third-party installer code runs on a Mac.",
+    )
+    for item in installer_entries():
+        entry(stream, item)
+
+    heading(stream, "4. npm packages the app runs")
     paragraph(
         stream,
         "The production dependencies of electron/package.json and everything they install: "
@@ -1248,7 +1509,7 @@ def build(offline: bool = False) -> str:
     for item in npm_entries():
         entry(stream, item)
 
-    heading(stream, "4. Fonts in the Settings window")
+    heading(stream, "5. Fonts in the Settings window")
     paragraph(
         stream,
         "The Settings window's typefaces are five web fonts, shipped as woff2 files in "
@@ -1260,7 +1521,7 @@ def build(offline: bool = False) -> str:
     for item in font_entries():
         entry(stream, item)
 
-    heading(stream, "5. Icons and ported styles in the web views")
+    heading(stream, "6. Icons and ported styles in the web views")
     paragraph(
         stream,
         "The views are plain JavaScript and CSS, not packages, and two pieces of other "
@@ -1273,7 +1534,7 @@ def build(offline: bool = False) -> str:
     for item in web_entries():
         entry(stream, item)
 
-    heading(stream, "6. The bundled backend: CPython and the libraries it links")
+    heading(stream, "7. The bundled backend: CPython and the libraries it links")
     paragraph(
         stream,
         f"The installer's backend is CPython {CPYTHON}, frozen by PyInstaller "
@@ -1305,7 +1566,7 @@ def build(offline: bool = False) -> str:
         ),
     )
 
-    heading(stream, f"6.1 Windows: CPython {CPYTHON} as PCbuild builds it")
+    heading(stream, f"7.1 Windows: CPython {CPYTHON} as PCbuild builds it")
     paragraph(
         stream,
         "PCbuild's CPython fetches and compiles the libraries in this section, and "
@@ -1317,7 +1578,7 @@ def build(offline: bool = False) -> str:
     for item in runtime_entries("windows"):
         entry(stream, item)
 
-    heading(stream, f"6.2 macOS: CPython {CPYTHON} as python.org builds it")
+    heading(stream, f"7.2 macOS: CPython {CPYTHON} as python.org builds it")
     paragraph(
         stream,
         "The python.org installer builds its own OpenSSL, XZ Utils and SQLite and links them "
@@ -1331,8 +1592,8 @@ def build(offline: bool = False) -> str:
     for item in runtime_entries("macos"):
         entry(stream, item)
 
-    heading(stream, "7. Python packages in the backend")
-    shipped, tooling = python_entries(offline)
+    heading(stream, "8. Python packages in the backend")
+    shipped, tooling, declared = python_entries(offline)
     paragraph(
         stream,
         "The pinned packages the installer builds the backend from (packaging/"
@@ -1352,10 +1613,18 @@ def build(offline: bool = False) -> str:
         "a Mac. Those files are reproduced in full below, per platform where they differ, so "
         "the components each wheel bundles are covered.",
     )
+    paragraph(
+        stream,
+        "Two wheels compile a library in front of their own code and carry no license file "
+        "for it: PyYAML's _yaml extension module is LibYAML, and watchfiles' is written in "
+        "Rust with PyO3. Those are listed under the package that carries them, on a line "
+        "beginning \"Bundled:\", with their own licenses in full; their versions and the "
+        "record of where each text came from are in licenses/, not in a wheel.",
+    )
     for item in shipped:
         entry(stream, item)
 
-    heading(stream, "8. Build tooling: PyInstaller and what it needs")
+    heading(stream, "9. Build tooling: PyInstaller and what it needs")
     paragraph(
         stream,
         "These run on the machine that builds the installer and are not shipped, except for "
@@ -1375,7 +1644,7 @@ def build(offline: bool = False) -> str:
     for item in tooling:
         entry(stream, item)
 
-    heading(stream, "9. Map data: GeoNames")
+    heading(stream, "10. Map data: GeoNames")
     paragraph(
         stream,
         "The Map view matches place names in the lyrics against a list of cities, states, "
@@ -1426,7 +1695,7 @@ def build(offline: bool = False) -> str:
         "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.",
     )
 
-    heading(stream, "10. What ships, and how this file is made")
+    heading(stream, "11. What ships, and how this file is made")
     paragraph(
         stream,
         "The installed app carries this file twice: next to the frozen backend "
@@ -1449,7 +1718,35 @@ def build(offline: bool = False) -> str:
 
     while stream and stream[-1] == "":
         stream.pop()
-    return "\n".join(stream) + "\n"
+    return "\n".join(stream) + "\n", declared_files(declared)
+
+
+def declared_files(declared: dict[str, list[str]]) -> dict:
+    """licenses/declared-files.json: the license files each pinned wheel declares.
+
+    A record of what the generator was told to reproduce, written beside the notices so a
+    test can check the committed file without a wheel cache: CI has no wheels, and a text
+    that goes missing from the notices must still fail there.
+    """
+    pins = python_pins()
+    return {
+        "_provenance": [
+            "The license files each pinned wheel's metadata declares (Core Metadata's "
+            "License-File), per package and version, as the notices reproduce them.",
+            "Written by tools/build_notices.py beside THIRD-PARTY-NOTICES.txt; "
+            "tests/test_notices.py checks that the committed notices carry every name here, "
+            "which needs no wheel cache.",
+            "Regenerate with: python tools/build_notices.py",
+        ],
+        "packages": {
+            key: {
+                "name": pins[key]["name"],
+                "version": pins[key]["version"],
+                "declared": sorted(labels),
+            }
+            for key, labels in sorted(declared.items())
+        },
+    }
 
 
 def main(argv=None) -> int:
@@ -1470,13 +1767,18 @@ def main(argv=None) -> int:
     if args.refresh_externals:
         return refresh_externals()
 
-    text = build(offline=args.offline)
+    text, manifest = build(offline=args.offline)
     if str(args.out) == "-":
         sys.stdout.reconfigure(encoding="utf-8")  # copyright names are not all ASCII
         sys.stdout.write(text)
         return 0
     args.out.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {args.out} ({len(text.splitlines())} lines, {len(text) // 1024} kB)")
+    if args.out == DEFAULT_OUT:
+        # The manifest describes the file just written, so it is rewritten with it and only
+        # then: --out elsewhere says nothing about what the repository should keep.
+        MANIFEST.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+        print(f"wrote {MANIFEST} ({len(manifest['packages'])} packages' declared license files)")
     return 0
 
 

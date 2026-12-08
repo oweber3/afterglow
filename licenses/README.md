@@ -4,16 +4,26 @@ and the records that say which versions those components are.
 `tools/build_notices.py` takes every Python package's license text out of the wheel
 itself: it downloads the pinned wheel for each platform that installs the package
 (Windows amd64, macOS arm64, macOS x86_64) and reads the files the wheel declares and
-carries. Nothing about a Python package belongs here, with one exception noted below.
+carries. What lives here is what no wheel, tarball or repository carries.
 
-Two kinds of component are not in any wheel:
+Three kinds of component are not in any wheel:
 
   * the C libraries CPython links and PyInstaller freezes with it (OpenSSL, zlib,
     bzip2, XZ Utils, SQLite, Expat, libffi, mpdecimal) and the Microsoft runtime: they
     are compiled into Python's own DLLs and extension modules, and ship no license file
     of their own;
-  * the LaTeX Project Public License that the TeX Gyre Heros font is used under, which
-    its GUST notice points at, and which the font's folder does not carry.
+  * the native libraries a wheel compiles in front of its own code, which its license
+    files do not cover: LibYAML inside PyYAML's _yaml extension module, and PyO3 inside
+    watchfiles'. The generator lists them under the package that carries them, on a
+    line beginning "Bundled:", from BUNDLED in tools/build_notices.py;
+  * the LaTeX Project Public License that the TeX Gyre Heros font is used under (which
+    its GUST notice points at, and which the font's folder does not carry), and the
+    StdUtils NSIS plug-in that Afterglow-Setup.exe embeds.
+
+One npm package is in the same position: lazy-val publishes no license file at all, in
+its tarball or in its repository, so its MIT text is written out here too (NPM_FALLBACKS
+in tools/build_notices.py). The generator stops if another npm production package turns
+up with no text of its own and no fallback here.
 
 For those, this folder holds the text of the release that ships. The generator inlines
 these files verbatim, so the notices come out the same whichever machine generated them.
@@ -22,6 +32,11 @@ these files verbatim, so the notices come out the same whichever machine generat
 the pinned CPython links, per platform, derived from that CPython release's own build
 files by `tools/build_notices.py --refresh-externals`. The notices print their versions
 from it, so a CPython bump is one command and a diff, not a table edited by hand.
+
+`declared-files.json` is the other record: the license files each pinned wheel's metadata
+declares (License-File), per package and version, which the generator writes beside the
+notices. tests/test_notices.py checks that the committed notices carry every name in it,
+and it needs no wheel cache, so a text dropped from the notices fails on CI as well.
 
 Provenance: version, where the text came from.
   CPython/LICENSE.txt                CPython 3.12.10, python.org Windows install
@@ -62,6 +77,38 @@ Provenance: version, where the text came from.
                                      the license the TeX Gyre Heros font is used under
                                      (its GUST-FONT-LICENSE.txt states the request GUST
                                      adds to it, and ships beside the font)
+  StdUtils/NOTICE.txt                the StdUtils plug-in's notice: the License section
+                                     of https://muldersoft.com/docs/stdutils_readme.html
+                                     (Copyright (C) 2004-2018 LoRd_MuldeR), including the
+                                     clarification its author adds to the LGPL 2.1 that
+                                     an installer embedding the plug-in verbatim is "a
+                                     work that uses the Library". Word for word, wrapped
+                                     to 78 columns. The plug-in's own header, which the
+                                     notices carry before this text, is read at build
+                                     time from electron-builder's own copy
+                                     (templates/nsis/include/StdUtils.nsh), so it cannot
+                                     drift from the plug-in the installer stamps in.
+  StdUtils/LGPL-2.1.txt              the GNU Lesser General Public License 2.1, from
+                                     https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt
+  lazy-val/LICENSE.txt               the MIT text, with the copyright holder lazy-val's
+                                     published package.json gives (Vladimir Krivosheev,
+                                     its author): the package has no license file to copy,
+                                     in the tarball (lazy-val 1.0.5) or in
+                                     https://github.com/develar/lazy-val. Upstream states
+                                     no year, so none is invented here.
+  pyo3/LICENSE-MIT                   PyO3 0.29.0, LICENSE-MIT at
+                                     https://raw.githubusercontent.com/PyO3/pyo3/v0.29.0/LICENSE-MIT
+                                     The version is watchfiles 1.3.0's: its Cargo.lock
+                                     pins pyo3 0.29.0, and PyYAML and it are the only
+                                     wheels here that compile Rust or a C library in.
+  pyo3/LICENSE-APACHE                PyO3 0.29.0, LICENSE-APACHE at the same tag
+                                     (PyO3 is MIT OR Apache-2.0: both texts ship, and a
+                                     user takes either)
+  libyaml/LICENSE.txt                LibYAML 0.2.6, License at
+                                     https://raw.githubusercontent.com/yaml/libyaml/0.2.6/License
+                                     The version is PyYAML 6.0.4's: the workflow that
+                                     builds its release wheels clones LibYAML at that ref
+                                     (ci.yaml, LIBYAML_REF), and the wheel compiles it in.
   PyInstaller/hooks-APACHE-2.0.txt   Apache-2.0, the license PyInstaller's runtime hooks
                                      (pyi_rth_*.py, compiled into the frozen backend)
                                      are under;
