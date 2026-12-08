@@ -376,8 +376,14 @@ class Engine:
             try:
                 result = await self.reader.volume(source, level)
             except Exception as exc:
+                # A timeout or a failed operation says nothing about whether the
+                # player has a volume: keep the slider (and the level it shows),
+                # and try the requested level again on the next poll instead of
+                # dropping the drag.
                 log.debug("volume operation failed: %r", exc)
-                result = None
+                if level is not None and self._volume_pending is None:
+                    self._volume_pending = level
+                return
             volume = P.clamp_volume(result)
             if volume is not None:
                 volume = round(volume, 2)

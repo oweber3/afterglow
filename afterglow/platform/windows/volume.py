@@ -9,42 +9,81 @@ import ctypes
 from ctypes import wintypes
 import logging
 import ntpath
+import queue
 import threading
 
 log = logging.getLogger(__name__)
 TIMEOUT_S = 0.75
 
 
+class VolumeOperationFailed(RuntimeError):
+    """A volume operation that couldn't run or finish: a timeout, a busy audio
+    service, a COM failure. Unlike None (the player has no audio session, so no
+    volume at all), it says nothing about whether the player has a volume, so
+    the caller keeps the level it shows and the slider stays."""
+
+
 class SessionVolume:
+    """One player's volume through Core Audio, run on a single worker thread.
+
+    ``__call__`` returns the level, or None when the player has no matching
+    audio session (no volume to control). It raises VolumeOperationFailed when
+    the operation failed, timed out, or couldn't start yet: a transient
+    problem, not a missing volume.
+
+    One daemon thread serves every operation, so polling the volume no longer
+    starts a thread per poll. A COM call can hang for good, so at most one
+    operation runs at a time: a call made while one is still running fails
+    rather than stacking another thread on it.
+    """
+
     def __init__(self, operation: Callable[[str, float | None, threading.Event], float | None]
                  | None = None) -> None:
         self._operation = operation or _session_volume
-        self._work: Future[float | None] | None = None
+        self._jobs: queue.SimpleQueue | None = None
+        self._worker: threading.Thread | None = None
+        self._busy = False  # an operation the worker hasn't finished
 
     async def __call__(self, source: str, level: float | None) -> float | None:
-        # Keep at most one worker, even if a COM call never returns. A daemon
-        # also lets the process exit without waiting on a hung audio service.
-        if self._work is not None and not self._work.done():
-            return None
-        work: Future[float | None] = Future()
+        if self._busy:
+            raise VolumeOperationFailed("the previous volume operation hasn't finished")
+        jobs = self._jobs
+        if jobs is None or self._worker is None or not self._worker.is_alive():
+            jobs = self._jobs = queue.SimpleQueue()
+            self._worker = threading.Thread(target=self._work, args=(jobs,), daemon=True,
+                                            name="afterglow-session-volume")
+            self._worker.start()
+        # (level, failure): a result rather than an exception, so an operation
+        # that finishes after its caller gave up is not an unretrieved exception.
+        work: Future[tuple[float | None, str | None]] = Future()
         cancelled = threading.Event()
-
-        def run() -> None:
-            try:
-                result = self._operation(source, level, cancelled)
-            except Exception as exc:
-                log.debug("Windows session volume unavailable: %r", exc)
-                result = None
-            work.set_result(result)
-
-        threading.Thread(target=run, name="afterglow-session-volume", daemon=True).start()
-        self._work = work
+        self._busy = True
+        jobs.put((source, level, cancelled, work))
         try:
-            return await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(work)), TIMEOUT_S)
+            # Shield: a cancelled poll must not cancel the worker's operation.
+            result, failure = await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(work)), TIMEOUT_S)
         except TimeoutError:
-            return None
+            raise VolumeOperationFailed(f"the audio service didn't answer in {TIMEOUT_S} s") from None
         finally:
             cancelled.set()
+        if failure is not None:
+            raise VolumeOperationFailed(failure)
+        return result
+
+    def _work(self, jobs: queue.SimpleQueue) -> None:
+        """The worker thread: run one operation per job, forever."""
+        while True:
+            job = jobs.get()
+            if job is None:  # shut down (nothing sends this: the thread is a daemon)
+                return
+            source, level, cancelled, work = job
+            try:
+                work.set_result((self._operation(source, level, cancelled), None))
+            except Exception as exc:  # noqa: BLE001 - one bad call must not end the thread
+                log.debug("Windows session volume unavailable: %r", exc)
+                work.set_result((None, repr(exc)))
+            finally:
+                self._busy = False
 
 
 def same_app(source: str, app_id: str) -> bool:

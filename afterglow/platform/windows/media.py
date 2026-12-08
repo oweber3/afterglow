@@ -9,6 +9,7 @@ slider was found.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -40,6 +41,13 @@ APPLE_MUSIC_MARKER = "applemusic"
 # package family ("AppleInc.AppleMusicWin_<publisher hash>").
 APPLE_MUSIC_PACKAGE_PREFIX = "appleinc.applemusicwin_"
 MAX_ART_BYTES = 20 * 1024 * 1024
+# The session's media properties (title, artist, album, cover) cost one async
+# WinRT round trip per read, while the timeline and playback info are cheap local
+# properties. The engine polls four times a second and the properties change
+# with the track, so they are reused for this long, and read at once when the
+# position jumps back (a new track, or a seek).
+PROPS_INTERVAL_MS = 1000
+PROPS_BACKWARD_MS = 1000
 
 # Windows.Media.MediaPlaybackAutoRepeatMode values. Plain ints work, so the
 # winrt-Windows.Media package that holds the enum isn't needed.
@@ -145,6 +153,10 @@ class MediaReader:
         # For players that don't timestamp their reports: when the reported
         # position last changed.
         self._pos_seen: tuple[str, str, str, str, int, int] | None = None
+        # The last full metadata read: (session and timeline it belongs to,
+        # monotonic ms when it was read, the position read then, the properties).
+        # See PROPS_INTERVAL_MS.
+        self._props: tuple[tuple[str, int, int], float, int, Any] | None = None
         # Did Apple Music have a media session at the last read()? None until
         # the first read. (Apple Music registers one while it is open with a
         # song loaded, playing or paused.)
@@ -168,6 +180,15 @@ class MediaReader:
 
     async def start(self) -> None:
         self._mgr = await SessionManager.request_async()
+        self._props = None  # a different manager reports its own sessions
+
+    def _release(self, error: BaseException) -> None:
+        """Drop the session manager after a WinRT failure (it can go bad after
+        sleep, or when a player updates) so the next read asks for a fresh one
+        instead of failing for the rest of the session."""
+        log.debug("releasing the media session manager: %r", error)
+        self._mgr = None
+        self._props = None
 
     def _pick_session(self) -> Session | None:
         assert self._mgr is not None
@@ -176,14 +197,25 @@ class MediaReader:
     async def read(self) -> MediaSnapshot | None:
         if self._mgr is None:
             await self.start()
+        try:
+            return await self._read()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # a stale manager fails every read: start over
+            self._release(e)
+            raise
+
+    async def _read(self) -> MediaSnapshot | None:
         session = self._pick_session()
         self.apple_music_open = session is not None and is_apple_music(session.source_app_user_model_id)
         if session is None:
             return None
         now = int(time.time() * 1000)
-        props = await session.try_get_media_properties_async()
         timeline = session.get_timeline_properties()
         info = session.get_playback_info()
+        props = None
+        if timeline is not None:
+            props = await self._media_properties(session, timeline)
         # Apple Music now and then gives no timeline for one poll, mid-song.
         # Skip that poll; the engine waits a grace period before "nothing playing".
         if props is None or timeline is None or not (props.title or "").strip():
@@ -217,6 +249,25 @@ class MediaReader:
             shuffle=shuffle,
             repeat=repeat,
         )
+
+    async def _media_properties(self, session: Session, timeline: Any) -> Any:
+        """The session's media properties: the title, artist, album and cover
+        in one async WinRT round trip. Read again only when they can have
+        changed (see PROPS_INTERVAL_MS)."""
+        position = max(0, _ms(timeline.position))
+        key = (session.source_app_user_model_id or "", _ms(timeline.start_time), _ms(timeline.end_time))
+        last = self._props
+        if last is not None:
+            last_key, read_at, last_position, props = last
+            # The same track, nothing that says it changed (a jump back to the
+            # start is a new track or a seek), and the read not too old.
+            if (last_key == key and position + PROPS_BACKWARD_MS >= last_position
+                    and time.monotonic() * 1000 - read_at < PROPS_INTERVAL_MS):
+                self._props = (last_key, read_at, position, props)
+                return props
+        props = await session.try_get_media_properties_async()
+        self._props = (key, time.monotonic() * 1000, position, props)
+        return props
 
     async def control(self, action: str, position_ms: int | None = None) -> bool:
         """Ask the current session to do `action` (one of CONTROL_ACTIONS).

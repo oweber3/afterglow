@@ -158,7 +158,10 @@ class FakeManager:
         return self.session
 
 
-def test_untimestamped_position_is_not_reused_across_tracks():
+def test_untimestamped_position_is_not_reused_across_tracks(monkeypatch):
+    # Read the media properties on every poll (AG57 reuses them for a second):
+    # this is about the stamp of a player that gives no time of its own.
+    monkeypatch.setattr(media_mod, "PROPS_INTERVAL_MS", 0)
     session = FakeSession()
     session.updated = None  # this player gives no last-updated time
     session.position_ms = 0
@@ -195,6 +198,82 @@ def test_a_poll_without_a_timeline_is_skipped_not_a_crash():
     missing, back = asyncio.run(go())
     assert missing is None
     assert back is not None and back.position_ms == session.position_ms
+
+
+def test_a_winrt_failure_releases_its_session_manager(monkeypatch):
+    """A manager that has gone bad fails every read (seen after sleep):
+    release it so the next read asks for a fresh one instead of failing for the
+    rest of the run (AG18)."""
+    session = FakeSession()
+    reader = MediaReader()
+    reader._mgr = FakeManager(session)
+
+    def boom():
+        raise OSError("the media session went away")
+
+    session.get_timeline_properties = boom
+
+    async def go():
+        with pytest.raises(OSError):
+            await reader.read()
+        assert reader._mgr is None
+        del session.get_timeline_properties  # a healthy session again
+        started = []
+
+        async def start():
+            started.append(True)
+            reader._mgr = FakeManager(session)
+
+        monkeypatch.setattr(reader, "start", start)
+        snap = await reader.read()
+        assert started == [True] and snap is not None and snap.title == "Paper Lanterns"
+
+    asyncio.run(go())
+
+
+def test_media_properties_are_not_reread_on_every_poll(monkeypatch):
+    """The full metadata read is one WinRT round trip; the timeline and the
+    playback info are cheap local properties, so the properties are reused
+    while the track stands and read at once when it changes (AG57)."""
+    session = FakeSession()
+    reads = []
+    titles = ["Paper Lanterns"]
+
+    async def counted():
+        reads.append(len(titles))
+        return SimpleNamespace(title=titles[-1], artist="The Quiet Engines",
+                               album_title="Static Gardens", thumbnail=None)
+
+    def timeline():
+        return SimpleNamespace(start_time=timedelta(0), end_time=timedelta(milliseconds=DURATION_MS),
+                               position=timedelta(milliseconds=session.position_ms),
+                               last_updated_time=session.updated)
+
+    session.try_get_media_properties_async = counted
+    session.get_timeline_properties = timeline
+    reader = MediaReader()
+    reader._mgr = FakeManager(session)
+
+    async def go():
+        await reader.read()
+        assert len(reads) == 1  # the first read has nothing to reuse
+        for _ in range(3):  # the four polls a second the engine does
+            session.position_ms += 250
+            await reader.read()
+        assert len(reads) == 1  # ... and one metadata read, not four
+        # A new track: its position starts over, so the properties are re-read
+        # in the same poll that first sees it (no stale title or cover).
+        titles.append("Another Song")
+        session.position_ms = 0
+        snap = await reader.read()
+        assert snap.title == "Another Song" and len(reads) == 2
+        # Long-lived track: the properties are refreshed now and then anyway.
+        monkeypatch.setattr(media_mod, "PROPS_INTERVAL_MS", 0)
+        session.position_ms += 250
+        snap = await reader.read()
+        assert snap.title == "Another Song" and len(reads) == 3
+
+    asyncio.run(go())
 
 
 def make(tmp_path, session):

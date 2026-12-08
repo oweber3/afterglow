@@ -1,6 +1,9 @@
 import asyncio
 import threading
+import time
 from types import SimpleNamespace
+
+import pytest
 
 from afterglow.config import Config
 from afterglow.engine import Engine
@@ -96,13 +99,103 @@ def test_stuck_volume_worker_times_out_without_starting_another(monkeypatch):
         backend = volume.SessionVolume(stuck)
         monkeypatch.setattr(volume, "TIMEOUT_S", 0.05)
         try:
-            assert await backend("player.exe", None) is None
-            assert await backend("player.exe", 0.5) is None
+            with pytest.raises(volume.VolumeOperationFailed):
+                await backend("player.exe", None)
+            with pytest.raises(volume.VolumeOperationFailed):
+                await backend("player.exe", 0.5)
             assert len(attempts) == 1 and attempts[0].is_set()
         finally:
             release.set()
 
     asyncio.run(asyncio.wait_for(go(), 2))
+
+
+def test_a_timed_out_volume_is_not_reported_as_no_volume(tmp_path, monkeypatch):
+    """A Windows timeout and a player without volume support must not look the
+    same: the slider disappeared and later drags were dropped (AG17)."""
+    from afterglow.platform.windows import volume
+
+    async def go():
+        release = threading.Event()
+        calls = []
+
+        def slow(source, level, cancelled):
+            calls.append(level)
+            if len(calls) == 2:  # the poll after the first: the audio service hangs
+                release.wait(3)
+                return None
+            return level if level is not None else 0.6
+
+        async def read():
+            return MediaSnapshot("player.exe", "Song", "", "", None, 0, 0, True, None)
+
+        async def read_thumbnail(thumbnail):
+            return None
+
+        async def broadcast(msg, _topic):
+            sent.append(msg)
+
+        async def lyrics(*args, **kwargs):
+            return SimpleNamespace(status="not_found", lines=[], plain=None)
+
+        sent = []
+        monkeypatch.setattr(volume, "TIMEOUT_S", 0.05)
+        engine = Engine(Config(tmp_path / "config.json"), broadcast, tmp_path, lyrics_fetcher=lyrics)
+        engine.reader = SimpleNamespace(read=read, read_thumbnail=read_thumbnail,
+                                        volume=volume.SessionVolume(slow))
+        try:
+            await engine.poll_media()  # the first read: 0.6
+            await engine._volume_task
+            assert engine._volume == 0.6
+            engine._volume_at -= 1  # the next poll's read is due
+            await engine.poll_media()
+            await engine._volume_task  # times out: not "this player has no volume"
+            assert engine._volume == 0.6
+            msg = engine._playback(0)
+            assert msg["controls"]["volume"] is True and msg["volume"] == 0.6
+            release.set()
+            await asyncio.sleep(0.05)  # the stuck operation finishes and frees the worker
+            engine._volume_at -= 1
+            task = engine.request_control("volume", level=0.2)
+            assert task is not None  # the drag is not dropped
+            await task
+            assert calls == [None, None, 0.2]
+            assert engine._volume == 0.2
+        finally:
+            release.set()
+
+    asyncio.run(asyncio.wait_for(go(), 5))
+
+
+def test_no_volume_support_still_clears_the_slider(tmp_path):
+    """None stays "this player has no volume": the slider goes away."""
+    async def go():
+        async def read():
+            return MediaSnapshot("player.exe", "Song", "", "", None, 0, 0, True, None)
+
+        async def read_thumbnail(thumbnail):
+            return None
+
+        async def volume(source, level):
+            return None
+
+        async def broadcast(msg, _topic):
+            sent.append(msg)
+
+        async def lyrics(*args, **kwargs):
+            return SimpleNamespace(status="not_found", lines=[], plain=None)
+
+        sent = []
+        engine = Engine(Config(tmp_path / "config.json"), broadcast, tmp_path, lyrics_fetcher=lyrics)
+        engine.reader = SimpleNamespace(read=read, read_thumbnail=read_thumbnail, volume=volume)
+        engine._volume = 0.4
+        await engine.poll_media()
+        await engine._volume_task
+        await engine.poll_media()
+        assert engine._volume is None
+        assert engine._playback(0)["controls"]["volume"] is False
+
+    asyncio.run(asyncio.wait_for(go(), 5))
 
 
 def test_mock_volume_echo():
