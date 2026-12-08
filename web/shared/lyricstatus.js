@@ -17,7 +17,7 @@
 // Pure apart from mountStatus, which builds the status line a look without one of its own can use
 // (ribbon, kinetic, neon). Tokens come from web/shared/tokens.css.
 
-import { hasLyricText, plainTimeline } from "./timing.js";
+import { hasLyricText, plainTimeline, wordTimings } from "./timing.js";
 
 // The one wording. Keep these short: they are read at a glance and announced.
 export const STATUS = Object.freeze({
@@ -45,7 +45,7 @@ export function timedLines(track, lyrics, syncedLines = null) {
   if (!track || !lyrics || lyrics.track_id !== track.id) return null;
   if (lyrics.status === "synced") return hasLyricText(syncedLines) ? syncedLines : null;
   if (lyrics.status === "plain") {
-    const { lines } = plainTimeline(plainText(lyrics.plain), track.duration_ms, plainShare(track.duration_ms));
+    const lines = plainLines(plainText(lyrics.plain), track.duration_ms);
     return lines.length ? lines : null;
   }
   return null;
@@ -60,6 +60,37 @@ const PLAIN_LINE_MAX_MS = 6000;
 // The share of the song one plain line gets, as plainTimeline's cap.
 export function plainShare(durationMs) {
   return Number(durationMs) > 0 ? Infinity : PLAIN_LINE_MAX_MS;
+}
+
+// With no duration to spread over, the song's last plain line is held this long after its own turn:
+// however long the song turns out to be, a look has a line to read (Eclipse used to empty out after
+// three lines, eighteen seconds in).
+const PLAIN_HOLD_MS = 30 * 60 * 1000;
+
+// A song's untimed (plain) lyrics as the lines every look draws: one printed line at a time, each on
+// an even share of the song (plainTimeline, which also keeps a minimum slot so a dense lyric can be
+// read), and the last line held to the end of the track - or, with no duration to spread over, from
+// its own turn on. A look that follows the words rather than the line (map, notifications) keeps the
+// hold with plainLineWords.
+export function plainLines(texts, durationMs) {
+  const { lines } = plainTimeline(texts, durationMs, plainShare(durationMs));
+  if (!lines.length) return lines;
+  const last = lines[lines.length - 1];
+  const held = Number(durationMs) > 0
+    ? Math.max(last.end_ms, Number(durationMs))
+    : last.start_ms + PLAIN_HOLD_MS;
+  return [...lines.slice(0, -1), { ...last, end_ms: held }];
+}
+
+// The words of one plain line, for a look that walks them word by word (map, notifications): the
+// shared estimate inside the line, with its last word held to the end of the line's share of the
+// song. Without that hold a three-line lyric over 48 s has sung its last word by 47 s, and those
+// looks show their dots while the song still has a second to run.
+export function plainLineWords(line) {
+  const words = wordTimings(line, { leadMs: 0 });
+  if (!words.length) return words;
+  const last = words[words.length - 1];
+  return [...words.slice(0, -1), { ...last, end_ms: Math.max(last.end_ms, line.end_ms) }];
 }
 
 // A short identity for a lyrics message, for the caches a look keeps of a song's words: a plain
@@ -131,6 +162,13 @@ const CSS = `
 .ag-status.on { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .ag-status { transition: none; } }
 html.still .ag-status, html.reduced .ag-status { transition: none; }
+/* A look that paints its own words on a canvas (constellation) mounts this line for the screen
+   reader alone: the same text is on screen already, so the page shows it once, and it is still
+   announced. */
+.ag-status.sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 `;
 
 function addStyle(doc) {
@@ -144,10 +182,12 @@ function addStyle(doc) {
 // A look's status line: one element, visible exactly while there is something to say, and a live
 // region of its own, so the words on screen are the words announced. set("") hides it.
 // Where it sits: its own --ag-status-top (a look's stylesheet may set it).
-export function mountStatus(doc = document, { className = "" } = {}) {
+// `visuallyHidden` gives the same element with no pixels of its own, for a look that paints the
+// words on a canvas (constellation): the words are on screen once, and still announced.
+export function mountStatus(doc = document, { className = "", visuallyHidden = false } = {}) {
   addStyle(doc);
   const el = doc.createElement("p");
-  el.className = className ? `ag-status ${className}` : "ag-status";
+  el.className = ["ag-status", visuallyHidden ? "sr" : "", className].filter(Boolean).join(" ");
   el.setAttribute("role", "status");
   let shown = "";
   (doc.body || doc.documentElement).append(el);

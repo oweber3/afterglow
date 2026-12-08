@@ -63,6 +63,7 @@ const FADE_MS = 120;          // reduced motion
 const SETTLED = 1e6;
 // Slot 0 = current word, 1..3 = earlier words. y in vmin, scale relative to the 24vmin current word.
 let BASE_Y = POSITION_Y.middle;
+let drawn = 0;   // how much of a word of this song is on screen this frame (0 = nothing drawn)
 const SLOTS = [
   { y: 0, s: 1, o: 1 },
   { y: -18, s: 7 / 24, o: 0.62 },
@@ -222,6 +223,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
   let y = (BASE_Y + p.y) * vmin * ts;
   let op = p.o * historyFade(slot, O.kinetic_history);
   let blur = moveBlur * blurPx;
+  let enter = 0;   // the word's own share of that: 0 until it starts entering
 
   if (row.letters) {
     // Letters carry the enter animation, staggered.
@@ -232,6 +234,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
         : `translate(${(en.x * driftPx).toFixed(2)}px,${(en.y * driftPx).toFixed(2)}px) scale(${en.sc.toFixed(4)})`;
       const o = en.op >= 1 ? "" : en.op.toFixed(3);
       const f = en.blur > 0.01 ? `blur(${(en.blur * blurPx).toFixed(2)}px)` : "";
+      enter = Math.max(enter, en.op);
       if (st !== L.st) { L.el.style.transform = st; L.st = st; }
       if (o !== L.op) { L.el.style.opacity = o; L.op = o; }
       if (f !== L.fl) { L.el.style.filter = f; L.fl = f; }
@@ -242,6 +245,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
     x += en.x * driftPx;
     y += en.y * driftPx;
     op *= en.op;
+    enter = en.op;
     blur += en.blur * blurPx;
   }
 
@@ -252,6 +256,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
       y += Math.pow(u, 1.5) * 14 * vmin;
       op *= 1 - u;
     }
+    enter *= 1 - clamp01(fall / (red ? FADE_MS : FALL_MS));
   }
   // Lighten the tint toward white once the word is no longer the current one.
   const tn = (0.5 * clamp01(slot)).toFixed(3);
@@ -288,6 +293,10 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
     if (ist !== row.ist) { row.icon.style.transform = ist; row.ist = ist; }
     if (ios !== row.iop) { row.icon.style.opacity = ios; row.iop = ios; }
   }
+  // How much of this word is on screen: the slot's brightness, the word's entrance and its fall,
+  // all multiplied together. The status line asks this, because a row that exists with nothing
+  // drawn in it (a song paused on the very timestamp its word starts at) is not a word on screen.
+  return enter * op;
 }
 
 function getRow(key, text) {
@@ -309,7 +318,8 @@ function drawLine(song, lineIdx, words, w, pos, red, fall, settled) {
     const moving = !(red || i === w);
     const slot = moving ? w - i - 1 + sp : w - i;
     const e = settled ? SETTLED : pos - words[i].start_ms;
-    drawRow(row, slot, e, fall, red, moving ? mb : 0);
+    const visible = drawRow(row, slot, e, fall, red, moving ? mb : 0);
+    if (visible > drawn) drawn = visible;
   }
 }
 
@@ -368,7 +378,7 @@ function frame(now) {
 
   readSource();
   const reading = !!linesNow;
-  let shown = false;   // a word of this song's lyrics is on screen
+  drawn = 0;   // a word of this song's lyrics is on screen
   for (const r of rows.values()) r.used = false;
 
   if (reading) {
@@ -401,7 +411,6 @@ function frame(now) {
     }
     if (active && !activeDrawn) drawLine(linesId, t.lineIndex, t.words, t.wordIndex, pos, red, -1, false);
     // A gap between two lines has no word on screen: the status line shows the dots instead (below).
-    shown = rows.size > 0;
   }
   for (const [key, r] of rows) {
     if (!r.used) { r.el.remove(); rows.delete(key); }
@@ -412,8 +421,10 @@ function frame(now) {
   showCard(track, !!track && !reading);
   // The status line, so the screen is never blank: what there is to say, or the dots of a gap
   // between two lines. Before the song's first line, and between its calls, no word is on screen:
-  // the dots stand there too (with the song card off, they are the only thing that does).
-  status.set(statusAt(statusNow, { reading, blank: !shown }));
+  // the dots stand there too (with the song card off, they are the only thing that does). What
+  // counts is a word actually drawn, not a row that exists: paused on the timestamp a word starts
+  // at, its row is there with an opacity of 0, and the screen would be empty with nothing said.
+  status.set(statusAt(statusNow, { reading, blank: !(drawn > 0.01) }));
 
   // The song card at the top (Song card option), timed from when this song appeared.
   // "At start" counts from when timed lyrics first show for this song (they may come late).

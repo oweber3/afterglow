@@ -3,7 +3,7 @@ import { startVisibleLoop } from "../../shared/visibility.js";
 // Constellation view: each word of the current line becomes a 4-point star.
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { currentLine, currentWord } from "../../shared/timing.js";
-import { statusWords, timedLines } from "../../shared/lyricstatus.js";
+import { mountStatus, statusWords, timedLines } from "../../shared/lyricstatus.js";
 import { spring, bloom } from "./spring.js";
 import { createStarGlows } from "./glows.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
@@ -37,6 +37,10 @@ followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/fra
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("constellation"); // web/shared/data/viewoptions.json
 mountQuickPanel(ag, { title: "Constellation", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: [".cs-plate"] }) });
+// What this look has to say is painted on the canvas, where a screen reader cannot read it: the same
+// words go to a status line of its own, mounted with no pixels of its own (the canvas shows them
+// already, so the page shows them once) and announced as they change (visible = announced).
+const status = mountStatus(document, { visuallyHidden: true });
 
 let W = 1, H = 1, VMIN = 1, dpr = 1, glowScale = 1;
 function resize() {
@@ -537,6 +541,8 @@ function frame(now) {
   }
 
   if (message) drawMessage(message[0], message[1]);
+  // The words on the canvas, in words: the whole message, never a summary of it.
+  status.set(message ? [message[0], message[1]].filter(Boolean).join(". ") : "");
   if (ambient) backLayer.step(now);
 }
 startVisibleLoop(frame);

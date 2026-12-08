@@ -23,7 +23,6 @@ autoHideCursor();
 const portrait = () => innerHeight > innerWidth;
 let opts = null;   // look options (options.js), read when the settings change
 const maxVisible = () => visibleCount(portrait());   // bubbles on screen, newest included
-const DOTS_LEAD_MS = 3000;      // intro dots only if the first line is further away than this
 const RANK_OPACITY = [1, 0.72, 0.46, 0.22];
 
 const $ = (id) => document.getElementById(id);
@@ -312,9 +311,11 @@ function computeWanted(pos, lines = sourceLines()) {
   const cl = currentLine(lines, pos);
   const wanted = [];
   let dotsSide = null, dotsSince = 0;
-  if (cl.index < 0) {   // intro: dots from the start of the song when the first line is far off
+  if (cl.index < 0) {   // intro: the other side is typing until the first line arrives
+    // However near that line is: a song that opens a second in is still a song with nothing to
+    // read yet, and the dots are what stands there (a thread with no message on it is blank).
     const first = m.real[0];
-    if (first !== undefined && pos >= 0 && lines[first].start_ms > DOTS_LEAD_MS) dotsSide = m.side.get(first);
+    if (first !== undefined && pos >= 0) dotsSide = m.side.get(first);
   } else if (cl.gap && pos < cl.line.end_ms) {
     const next = m.real.find((i) => i > cl.index);
     if (next !== undefined) dotsSide = m.side.get(next);

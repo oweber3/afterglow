@@ -671,9 +671,11 @@ class NotifyPainter {
     return gradient;
   }
 
-  // Where the rainbow stands: a slow turn with the song, and a start of its own per item.
+  // Where the rainbow stands: a slow turn with the song, and a start of its own per item. With
+  // Reduce Motion it does not turn: the rim keeps the item's own phase and stands still.
   rainbowAngle(seed) {
-    return PANEL.spin * this.position + 2 * Math.PI * seededUnit(seed, SALTS.rainbowPhase);
+    const phase = 2 * Math.PI * seededUnit(seed, SALTS.rainbowPhase);
+    return (this.motion > 0 ? PANEL.spin * this.position : 0) + phase;
   }
 
   // A blurred rainbow ring around a shape: the panel's glow, the pill's. A blurred stroke is a
@@ -703,8 +705,11 @@ class NotifyPainter {
     return blurReach(blur, this.pxScale, this.detail);
   }
 
-  // How brightly the rainbow shines: it pulses with every word and fades out after the line.
+  // How brightly the rainbow shines: it pulses with every word and fades out after the line. With
+  // Reduce Motion it does not: the rim stands at full strength for as long as the panel is there, so
+  // the panel is one picture from its first frame to its last (Reduce Motion is instant).
   glowLevel(item) {
+    if (!this.motion) return 1;
     let pulse = 0;
     for (const word of item.words) {
       const age = this.position - word.start;

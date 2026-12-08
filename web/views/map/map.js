@@ -41,8 +41,8 @@ import { startLoop, followQuality } from "../../shared/framecap.js";
 import { textScale } from "../../shared/prefs.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
-import { plainTimeline, wordTimings } from "../../shared/timing.js";
-import { GAP, plainShare, STATUS, statusOf } from "../../shared/lyricstatus.js";
+import { wordTimings } from "../../shared/timing.js";
+import { plainLines, plainLineWords, GAP, STATUS, statusOf } from "../../shared/lyricstatus.js";
 import { createPlan } from "./plan.js";
 import { frameKey } from "./frame.js";
 import { createTour } from "./tour.js";
@@ -142,14 +142,14 @@ function layoutFor() {
 // ---- what there is to show ---------------------------------------------------------------------
 
 // Plain (unsynced) lyrics: each line gets an even share of the song (shared/lyricstatus.js
-// plainShare: the whole song, so the walk lasts as long as the song does); the words inside it are
-// spread over that share by the shared estimate, which is Stanza's "interpolated" lyric tier - the
-// map needs a word to walk to.
+// plainLines: the whole song, so the walk lasts as long as the song does, and the last line held to
+// its end); the words inside it are spread over that share by the shared estimate, which is
+// Stanza's "interpolated" lyric tier - the map needs a word to walk to - and the last one is held to
+// the end of the line too, so the walk does not stop before the song does.
 function plainWords(texts, durationMs) {
-  const { lines } = plainTimeline(texts, durationMs, plainShare(durationMs));
   const out = [];
-  for (const line of lines) {
-    const words = wordTimings(line);
+  for (const line of plainLines(texts, durationMs)) {
+    const words = plainLineWords(line);
     if (words.length) out.push(words);
   }
   return out;

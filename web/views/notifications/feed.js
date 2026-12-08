@@ -252,6 +252,9 @@ class NotifyStage {
   }
 
   echoes(age, stackAge, isNewest) {
+    // An echo is a ring that grows and fades out of the card: with Reduce Motion nothing travels, so
+    // there is no ring at all (the card is where it lands from its first frame).
+    if (!this.motion) return [];
     const sources = [
       { strength: MOTION.echoArrival, age },
       { strength: MOTION.echoStack, age: stackAge },

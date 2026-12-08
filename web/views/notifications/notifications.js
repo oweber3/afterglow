@@ -15,8 +15,10 @@ import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the 
 import { autoHideCursor } from "../../shared/cursor.js";
 import { followQuality, startLoop } from "../../shared/framecap.js";
 import { renderQuality } from "../../shared/quality.js";
-import { plainTimeline, wordTimings } from "../../shared/timing.js";
-import { GAP, plainShare, STATUS, statusLine as joinStatus, statusOf } from "../../shared/lyricstatus.js";
+import { wordTimings } from "../../shared/timing.js";
+import {
+  GAP, plainLineWords, plainLines, STATUS, statusLine as joinStatus, statusOf,
+} from "../../shared/lyricstatus.js";
 import { textScale } from "../../shared/prefs.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, quickOptions, viewQuickOptions } from "../../shared/quickpanel.js";
@@ -120,12 +122,13 @@ let plan = null;
 let lastSpoken = "";
 let spokenShown = null;   // whether the announce line is on screen too
 
-// Unsynced lyrics: each line gets an even share of the song (shared/lyricstatus.js plainShare: the
-// whole of it, so the feed lasts as long as the song does), and its words are estimated inside that
-// share, so word-by-word delivery still works.
-function plainLines(texts, durationMs) {
-  const { lines } = plainTimeline(texts, durationMs, plainShare(durationMs));
-  return lines.map((line) => wordTimings(line, { leadMs: 0 }).map((word) => ({
+// Unsynced lyrics: each line gets an even share of the song (shared/lyricstatus.js plainLines: the
+// whole of it, so the feed lasts as long as the song does, with the last line held to its end), and
+// its words are estimated inside that share, so word-by-word delivery still works. The last word of
+// a line is held to the end of the line, so a three-line lyric over 48 s does not run out of feed at
+// 47 s.
+function plainWordLines(texts, durationMs) {
+  return plainLines(texts, durationMs).map((line) => plainLineWords(line).map((word) => ({
     text: word.text,
     start: word.start_ms / 1000,
     end: word.end_ms / 1000,
@@ -153,7 +156,7 @@ function readSource() {
 
   if (lyrics.status === "plain") {
     const texts = String(lyrics.plain || "").split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
-    const lines = plainLines(texts, track.duration_ms);
+    const lines = plainWordLines(texts, track.duration_ms);
     return { status: lines.length ? "plain" : "not_found", track, lines };
   }
 
@@ -317,9 +320,17 @@ startLoop((now) => {
     pictureFor: wordPicture,
   });
 
+  // The words the canvas has on it, for the live region. A lyric item carries its whole line, which
+  // is announced once, as the line starts (Map's #current-text announces its line the same way);
+  // a glance row is not a line but the song it names, so the song and its artist are what is heard.
   const current = feed.plan.currentIndex(position);
   const item = current === null ? null : feed.plan.items[current];
-  speak(item && item.kind !== KIND.glance ? itemText(item) : (ag.track?.title || STATUS.instrumental), false);
+  speak(
+    item && item.kind !== KIND.glance
+      ? itemText(item)
+      : joinStatus({ title: ag.track?.title, artist: ag.track?.artist }),
+    false,
+  );
 });
 
 // ---- lyric offset, as in the other views ----------------------------------------------------

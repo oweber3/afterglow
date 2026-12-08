@@ -368,6 +368,7 @@ function frame(now) {
   const reading = !!linesNow;
   for (const l of lines.values()) l.used = false;
   let lit = 0;
+  let drawn = false;   // a sign of this song is on screen (its outline alone is enough)
 
   if (reading) {
     const ls = linesNow;
@@ -407,6 +408,9 @@ function frame(now) {
         lines.set(key, ln);
       }
       ln.used = true;
+      // The sign is on screen from its first flicker of an outline: that is what the dots must not
+      // be drawn over, so the test is the sign's own opacity, not how many tubes are lit yet.
+      if (env > 0.001) drawn = true;
       lit = Math.max(lit, drawLine(ln, ln.timings, pos, env, red));
     }
   }
@@ -426,8 +430,10 @@ function frame(now) {
 
   showCard(track, !!track && !reading);
   // The status line, so the wall is never blank: what there is to say, or the dots of a gap
-  // between two signs (not before the song's first one).
-  const blank = reading && !(lit > 0) && ag.livePositionMs() >= linesNow[0].start_ms;
+  // between two signs. The dots stand there exactly while no sign is on the wall - before the song's
+  // first one, in a gap, and in the moment before the next sign's outline flickers on - and never
+  // over one that is: an outline coming in is already the next line.
+  const blank = reading && !drawn;
   status.set(statusAt(statusNow, { reading, blank }));
 
   // The song card at the top (Song card options), timed from when this song appeared.

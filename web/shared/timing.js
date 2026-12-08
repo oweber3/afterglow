@@ -261,11 +261,19 @@ export function timingAt(lines, posMs) {
   };
 }
 
-// Plain (unsynced) lyrics: each line gets an even share of the song, at most `maxMs`.
+// The shortest time one line of untimed (plain) lyrics is on screen. A song of many short lines -
+// 400 of them in 12 s is 30 ms each - would flash them past faster than anything can be read, so
+// each line keeps a slot it can be read in, and the words run past the end of the track instead.
+// The owner's rule: a look always has a line to draw while the song is on.
+export const MIN_PLAIN_LINE_MS = 2500;
+
+// Plain (unsynced) lyrics: each line gets an even share of the song, at most `maxMs`, and at least
+// MIN_PLAIN_LINE_MS.
 export function plainTimeline(texts, durationMs, maxMs = 6000) {
   const count = texts.length;
   if (!count) return { interval: maxMs, lines: [] };
-  const interval = Math.min(maxMs, (Number(durationMs) > 0 ? durationMs : Infinity) / count);
+  const share = (Number(durationMs) > 0 ? durationMs : Infinity) / count;
+  const interval = Math.max(MIN_PLAIN_LINE_MS, Math.min(maxMs, share));
   return {
     interval,
     lines: texts.map((text, index) => ({ text, start_ms: index * interval, end_ms: (index + 1) * interval })),

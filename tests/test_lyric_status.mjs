@@ -12,7 +12,7 @@ import {
   GAP, STATUS, lyricsId, mountStatus, plainShare, plainText, statusAt, statusLine, statusOf,
   statusWords, timedLines,
 } from "../web/shared/lyricstatus.js";
-import { currentLine, hasLyricText } from "../web/shared/timing.js";
+import { MIN_PLAIN_LINE_MS, currentLine, hasLyricText } from "../web/shared/timing.js";
 
 const track = { id: "abc123abc123", title: "Paper Lanterns", artist: "The Tidepools", duration_ms: 48000 };
 const syncedLines = [
@@ -106,11 +106,12 @@ test("a plain lyric has a line to show at every moment of its song (Eclipse's em
     assert.ok(index >= 0 && line && line.text, `${at} ms has a line`);
   }
   assert.equal(currentLine(lines, track.duration_ms - 1).index, 2, "the last line ends the song");
-  // A short song with many plain lines is no different: the share shrinks, the coverage does not.
+  // A song shorter than its plain lines' slots is not the other way round: each line keeps
+  // MIN_PLAIN_LINE_MS to be read in, so six of them run past a 9 s song instead of flashing by in it.
   const short = { ...track, duration_ms: 9000 };
   const many = timedLines(short, { ...plain, plain: ["one", "two", "three", "four", "five", "six"].join("\n") }, []);
-  assert.equal(many.at(-1).end_ms, 9000, "the last line ends with the song");
-  assert.ok(currentLine(many, 8999).line, "and there is a line at the very end");
+  assert.equal(many.at(-1).end_ms, MIN_PLAIN_LINE_MS * 6, "the last line runs past the song");
+  assert.ok(currentLine(many, 8999).line, "and there is a line at the very end of it");
 });
 
 // --- which words are these: the caches a look keeps of them ----------------------

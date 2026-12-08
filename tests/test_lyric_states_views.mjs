@@ -18,6 +18,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { LYRICS_LEAD_MS } from "../web/shared/client.js";   // the built-in lyric lead: live = song + 80 ms
 
 // ---- a stand-in DOM, window and backend ---------------------------------------------------
 
@@ -37,7 +38,16 @@ function makeStyle() {
 
 // Every value set on a canvas context is recorded as well as every call: a filter, an alpha and a
 // scale are how a painting moves, so a test can see them.
+// save() and restore() keep the drawing state, as a canvas does: a view's alpha, filter and type
+// carry from one frame to the next, so a look that sets one inside a save() must not still have it
+// two frames later. (Without that, two frames that draw the same picture read as different ones.)
+const KEPT_STATE = ["filter", "globalAlpha", "font", "fillStyle", "strokeStyle", "lineWidth",
+  "textAlign", "textBaseline", "globalCompositeOperation", "shadowBlur", "shadowColor",
+  "shadowOffsetX", "shadowOffsetY", "lineCap", "lineJoin", "imageSmoothingEnabled",
+  "imageSmoothingQuality", "lineDashOffset", "direction", "letterSpacing", "wordSpacing"];
+
 function makeContext(ops) {
+  const kept = [];   // the drawing state as save() left it, newest last
   const ctx = {
     canvas: null, filter: "", globalAlpha: 1, font: "", fillStyle: "", strokeStyle: "", lineWidth: 1,
     textAlign: "left", textBaseline: "alphabetic", globalCompositeOperation: "source-over",
@@ -45,7 +55,7 @@ function makeContext(ops) {
     lineJoin: "miter", miterLimit: 10, imageSmoothingEnabled: true, imageSmoothingQuality: "low",
     lineDashOffset: 0, direction: "ltr", letterSpacing: "0px", wordSpacing: "0px",
   };
-  const methods = ["save", "restore", "translate", "scale", "rotate", "setTransform", "resetTransform",
+  const methods = ["translate", "scale", "rotate", "setTransform", "resetTransform",
     "transform", "beginPath", "closePath", "moveTo", "lineTo", "arc", "arcTo", "ellipse", "rect",
     "roundRect", "clip", "fill", "stroke", "fillRect", "strokeRect", "clearRect", "fillText",
     "strokeText", "drawImage", "putImageData", "createLinearGradient", "createRadialGradient",
@@ -65,6 +75,19 @@ function makeContext(ops) {
       return undefined;
     };
   }
+  // The state goes back without being recorded: a restore() is the canvas putting a value back, not
+  // the view setting one.
+  ctx.save = () => {
+    ops.push(["save"]);
+    const snapshot = {};
+    for (const key of KEPT_STATE) snapshot[key] = ctx[key];
+    kept.push(snapshot);
+  };
+  ctx.restore = () => {
+    ops.push(["restore"]);
+    const snapshot = kept.pop();
+    if (snapshot) for (const key of KEPT_STATE) ctx[key] = snapshot[key];
+  };
   return new Proxy(ctx, {
     set(target, key, value) {
       if (key in target) ops.push([`set:${String(key)}`, value]);
@@ -1125,6 +1148,338 @@ test("ribbon: a plain lyric upgraded to a synced one draws the new words", async
     const text = letters();
     assert.match(text, /Coppereveningfalls/, "the synced words are laid out");
     assert.ok(!/Paperlanterns/.test(text), `the layout for the plain lyric is gone: ${text}`);
+  } finally {
+    view.restore();
+  }
+});
+
+// ==== round 3 ==============================================================================
+// A re-review of the lyric states found four places still wrong, each with the frame or the number
+// behind it: a look that still moves with Reduce Motion, plain lyrics that run out before their song
+// does, synced playback that goes blank between lines, and words on screen that nobody announces.
+// Every test below boots the view itself and runs its frames, as the ones above do.
+
+// ---- a canvas drawing, as values a comparison can hold -------------------------------------
+
+/** The calls a canvas recorded, with numbers rounded and shapes named rather than identified. */
+function drawingOps(ops) {
+  return ops.map((op) => op.map((value) => {
+    if (typeof value === "number") return Number(value.toFixed(6));
+    if (value && typeof value === "object") return "shape";
+    return value;
+  }));
+}
+
+/** What the canvas a look draws its band into added since `from`, as a comparable drawing. */
+function frameOps(view, selector, from) {
+  const canvas = selectAll(view.env.body, selector)[0];
+  assert.ok(canvas, `${selector} is on the page`);
+  return drawingOps(canvas.ops.slice(from));
+}
+
+/** How much the canvas a look draws its band into has recorded so far. */
+function opsCount(view, selector) {
+  const canvas = selectAll(view.env.body, selector)[0];
+  return canvas ? canvas.ops.length : 0;
+}
+
+/** The line Eclipse is drawing right now (its words, in order), or "" when it draws none. */
+function eclipseLine(view) {
+  return textIn(view, ".lyric-current");
+}
+
+/** The opacity Neon gave each of its signs (a sign's outline alone is a line on the wall). */
+function signOpacity(view) {
+  return selectAll(view.env.body, ".sign").map((el) => Number(el.style.opacity || 0));
+}
+
+// The song's words for the reduced-motion frame: a short first line (a banner), then a line that asks
+// a question - the assistant panel with the rainbow rim (plan.js kindFor). The panel starts two
+// seconds in, on its own, with no listening capsule before it.
+const QUESTION = {
+  track_id: TRACK.id, status: "synced", word_synced: true, source: "mock",
+  lines: [
+    {
+      start_ms: 500, end_ms: 1200, text: "Oh",
+      words: [{ text: "Oh", start_ms: 500, end_ms: 1200 }],
+    },
+    {
+      start_ms: 2000, end_ms: 6000, text: "Where did you go?",
+      words: [
+        { text: "Where", start_ms: 2000, end_ms: 3000 },
+        { text: "did", start_ms: 3000, end_ms: 3800 },
+        { text: "you", start_ms: 3800, end_ms: 4800 },
+        { text: "go?", start_ms: 4800, end_ms: 6000 },
+      ],
+    },
+  ],
+  plain: null,
+};
+
+// --- 1. Reduce Motion: the band is one still picture ---------------------------------------
+
+test("notifications: with Reduce Motion the band paints the same picture a moment later", async () => {
+  // Three frames, 200 ms apart, all inside the panel's first word: without Reduce Motion the arrival
+  // echo is growing out of the card and the rim is turning with the song, so they differ.
+  const frames = async (search) => {
+    const view = await boot("notifications", { search });
+    try {
+      assert.equal(view.error, null, `notifications booted: ${view.error && view.error.message}`);
+      connect(view);
+      send(view, { type: "settings", lyrics_offset_ms: 0 });
+      send(view, { type: "track", track: TRACK });
+      send(view, { type: "lyrics", ...QUESTION });
+      // One frame at a position, as the canvas drew it: the mark is taken before the frame runs, so
+      // each drawing is exactly what that position painted.
+      const at = (positionMs) => {
+        send(view, playback(TRACK.id, positionMs));
+        const mark = opsCount(view, "#feed");
+        step(view, 1);
+        return frameOps(view, "#feed", mark);
+      };
+      at(2050);                         // the panel arrives, and that frame is the one to beat
+      const first = at(2100);
+      assert.ok(first.length > 0, "the panel was painted");
+      return { first, second: at(2300), third: at(2500) };
+    } finally {
+      view.restore();
+    }
+  };
+
+  const still = await frames("?motion=reduced");
+  assert.deepEqual(still.second, still.first, "Reduce Motion: the second frame is the first one");
+  assert.deepEqual(still.third, still.first, "and the third is too");
+
+  const moving = await frames("");
+  assert.notDeepEqual(moving.second, moving.first, "without Reduce Motion the same frames move");
+});
+
+// --- 2. Plain lyrics: the last line is held, a slot is never too short ---------------------
+
+test("map: three plain lines over 48 s still have their last one at 47 s", async () => {
+  const view = await boot("map");
+  try {
+    assert.equal(view.error, null, `map booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...PLAIN });
+    // The last line's share of the song is 32 s - 48 s: near its end the walk is still walking.
+    send(view, playback(TRACK.id, 47000));
+    step(view, 4);
+    const note = box(view, "status");
+    assert.equal(note.shown, false, `the walk, not the dots: ${JSON.stringify(note)}`);
+    assert.match(box(view, "current-text").text, /Quiet boats go home/, "the last line's words are on the map");
+  } finally {
+    view.restore();
+  }
+});
+
+test("notifications: three plain lines over 48 s still have their last one at 47 s", async () => {
+  const view = await boot("notifications");
+  try {
+    assert.equal(view.error, null, `notifications booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...PLAIN });
+    send(view, playback(TRACK.id, 47000));
+    step(view, 4);
+    const el = selectAll(view.env.body, "#current-text")[0];
+    assert.ok(!el.classSet.has("shown"), `the feed, not the dots: ${el.textContent}`);
+    assert.equal(el.textContent, "Quiet boats go home", "the last line is the one on screen");
+  } finally {
+    view.restore();
+  }
+});
+
+test("eclipse: with no duration to spread over, a plain lyric still has its last line", async () => {
+  const view = await boot("eclipse");
+  try {
+    assert.equal(view.error, null, `eclipse booted: ${view.error && view.error.message}`);
+    connect(view);
+    // A song whose duration never arrives: three plain lines, six seconds each. A minute in, the
+    // last one is what the screen shows, not an empty page.
+    send(view, { type: "track", track: { ...TRACK, duration_ms: undefined } });
+    send(view, { type: "lyrics", ...PLAIN });
+    send(view, playback(TRACK.id, 60000));
+    step(view, 3);
+    assert.equal(eclipseLine(view), "Quiet boats go home", "the last plain line is held");
+    assert.equal(box(view, "lyric-status").shown, false, "and no note is over it");
+  } finally {
+    view.restore();
+  }
+});
+
+test("eclipse: 400 plain lines in a 12 s song keep a slot each, and run past the song", async () => {
+  const texts = Array.from({ length: 400 }, (_, index) => `Made up line ${index + 1}`);
+  const view = await boot("eclipse");
+  try {
+    assert.equal(view.error, null, `eclipse booted: ${view.error && view.error.message}`);
+    connect(view);
+    // 12 s over 400 lines is 30 ms a line. Each one keeps 2.5 s, so at the end of the song (12 s)
+    // the fifth line is on screen, not the four hundredth.
+    send(view, { type: "track", track: { ...TRACK, duration_ms: 12000 } });
+    send(view, { type: "lyrics", ...PLAIN, plain: texts.join("\n") });
+    send(view, playback(TRACK.id, 11900));
+    step(view, 3);
+    assert.equal(eclipseLine(view), "Made up line 5", "the fifth line, on a 2.5 s slot each");
+  } finally {
+    view.restore();
+  }
+});
+
+// --- 3. Synced playback: a look is never empty while a line is drawn or due -----------------
+
+test("neon: with the song card off, the wait before the first line shows the dots", async () => {
+  const view = await boot("neon");
+  try {
+    assert.equal(view.error, null, `neon booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "settings", lyrics_offset_ms: 0, neon_card: "off" });
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...SYNced });
+    // 200 ms in, the first line is 800 ms away: no sign is on the wall and the card is off.
+    send(view, playback(TRACK.id, 200));
+    step(view, 3);
+    assert.deepEqual(signOpacity(view), [], "no sign is on the wall yet");
+    assert.deepEqual(mountedStatus(view), { text: "…", shown: true }, "so the dots stand there");
+  } finally {
+    view.restore();
+  }
+});
+
+test("neon: the dots are not drawn over the sign that is already coming in", async () => {
+  const view = await boot("neon");
+  try {
+    assert.equal(view.error, null, `neon booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "settings", lyrics_offset_ms: 0, neon_card: "off" });
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...SYNced });
+    // 100 ms before the third line starts, inside its 120 ms lead: its outline is on the wall and
+    // its words are not lit yet, which is what used to leave the dots on top of it.
+    send(view, playback(TRACK.id, 11900));
+    step(view, 3);
+    const opacities = signOpacity(view);
+    assert.ok(opacities.some((o) => o > 0), `the next sign's outline is on the wall: ${opacities}`);
+    assert.deepEqual(mountedStatus(view), { text: "", shown: false }, "and the dots are not over it");
+  } finally {
+    view.restore();
+  }
+});
+
+test("bubbles: a song that opens a second in still shows the typing dots", async () => {
+  const view = await boot("bubbles");
+  try {
+    assert.equal(view.error, null, `bubbles booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...SYNced });
+    // 200 ms in, the first line is 1 s away: too near for the old three-second rule, and a thread
+    // with nothing in it is a blank screen.
+    send(view, playback(TRACK.id, 200));
+    step(view, 4);
+    assert.ok(byClass(view, "dots").length > 0, "the other side is typing");
+    const caption = selectAll(view.env.body, "#caption")[0];
+    assert.equal(caption.textContent, "", "and no note is over the thread");
+  } finally {
+    view.restore();
+  }
+});
+
+test("kinetic: paused exactly where a word starts, the dots stand in for it", async () => {
+  const view = await boot("kinetic");
+  try {
+    assert.equal(view.error, null, `kinetic booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "settings", lyrics_offset_ms: 0, kinetic_card: "off" });
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...SYNced });
+    // The clock stops on the very timestamp the first word starts at: its row exists, with an
+    // opacity of 0, so nothing is drawn yet. (The view reads the song's position plus the built-in
+    // lyric lead, so the song stands 80 ms behind the word to put the view exactly on it.)
+    send(view, playback(TRACK.id, 1000 - LYRICS_LEAD_MS));
+    step(view, 3);
+    assert.deepEqual(mountedStatus(view), { text: "…", shown: true }, "the dots, while no word is drawn");
+
+    // 100 ms later the word is drawn, and the dots go.
+    send(view, playback(TRACK.id, 1100 - LYRICS_LEAD_MS));
+    step(view, 3);
+    assert.deepEqual(mountedStatus(view), { text: "", shown: false }, "a word is on screen");
+    assert.match(textIn(view, "#words"), /Paper|lanterns/, "and it is the line's first word");
+  } finally {
+    view.restore();
+  }
+});
+
+// --- 4. Visible = announced ---------------------------------------------------------------
+
+test("notifications: the line is announced as it starts, and the note on screen is announced", async () => {
+  const view = await boot("notifications");
+  try {
+    assert.equal(view.error, null, `notifications booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...SYNced });
+    // Before the first line: the dots, on the page and in the live region, as the same words.
+    send(view, playback(TRACK.id, 200));
+    step(view, 3);
+    const el = selectAll(view.env.body, "#current-text")[0];
+    assert.equal(el.textContent, "…", "the dots are announced");
+    assert.ok(el.classSet.has("shown"), "and they are the words on screen");
+
+    // The line starts: its whole text is announced, once, and it is the canvas that draws it, one
+    // word at a time (the live region carries the line, the way Map's does).
+    let writes = 0;
+    let text = el.textContent;
+    Object.defineProperty(el, "textContent", {
+      configurable: true,
+      get: () => text,
+      set: (value) => { writes += 1; text = String(value); },
+    });
+    send(view, playback(TRACK.id, 1200));
+    step(view, 3);
+    assert.equal(text, "Paper lanterns drift", "the line is what is announced");
+    assert.ok(!el.classSet.has("shown"), "and it is the canvas that shows it");
+    assert.equal(writes, 1, `announced once, not once a frame: ${writes}`);
+    step(view, 4);
+    assert.equal(writes, 1, "and not again while the line stands");
+
+    // A card that is not a line - the glance row of a long silence - draws the song it names, so the
+    // song and its artist are what is announced, not the title alone.
+    send(view, playback(TRACK.id, 8000));
+    step(view, 3);
+    assert.equal(text, "Paper Lanterns. The Tidepools", "the glance row's words are announced");
+    assert.ok(!el.classSet.has("shown"), "the canvas draws them, so the line itself stays off the page");
+
+    // A note on screen is a note announced: the same element, the same words. With the lyric gone
+    // (an instrumental, in the app's shared wording) the canvas has nothing to draw, and what it
+    // says is what it announces.
+    send(view, { type: "lyrics", track_id: TRACK.id, status: "instrumental", source: "mock", lines: [], plain: null });
+    step(view, 3);
+    assert.equal(text, "Paper Lanterns. The Tidepools. Instrumental", "the note is announced");
+    assert.ok(el.classSet.has("shown"), "and it is the words on screen");
+  } finally {
+    view.restore();
+  }
+});
+
+test("constellation: the words it paints are on the page for a screen reader", async () => {
+  const view = await boot("constellation");
+  try {
+    assert.equal(view.error, null, `constellation booted: ${view.error && view.error.message}`);
+    assert.ok(mountedStatus(view), "the shared status line is mounted");
+    step(view, 3);
+    assert.deepEqual(mountedStatus(view), { text: "Waiting for Afterglow…", shown: true }, "the words the canvas paints, in the DOM");
+
+    connect(view);
+    step(view, 3);
+    assert.equal(mountedStatus(view).text, "Nothing playing", "and they follow the connection");
+
+    // A song with no lyrics: the canvas says why, and so does the page.
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", track_id: TRACK.id, status: "instrumental", source: "mock", lines: [], plain: null });
+    step(view, 3);
+    assert.equal(mountedStatus(view).text, "Paper Lanterns. Instrumental", "the canvas message, in the DOM");
   } finally {
     view.restore();
   }
