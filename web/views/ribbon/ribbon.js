@@ -12,6 +12,7 @@ import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont } from "../../sha
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { OPTIONS, waveAmplitude, HEAD, springFor } from "./options.js";
+import { rowFit, rowGap } from "./rows.js";
 import { createOptionStore } from "../../shared/optionstore.js";
 import { mountSongCard, cardShown, songProgress, stepFade, cardWave } from "./songcard.js";
 import { createCardClock } from "../../shared/cardclock.js";
@@ -183,7 +184,7 @@ function planLine(texts) {
     let maxW = 0;
     for (const r of rows) maxW = Math.max(maxW, r.reduce((a, i) => a + ww[i], 0) + SPACE * (r.length - 1));
     const fsW = (100 * baseL * 0.94) / maxW;
-    const fsH = (0.86 * (H - reserve) - 2 * A) / ((cnt - 1) * 1.5 + 1.25);
+    const fsH = (0.86 * (H - reserve) - 2 * A) / rowFit(cnt);   // rows.js: ink, lift and air a row needs
     const fs = ts < 1 ? Math.min(fsW, fsH, fsMax) * ts : Math.min(fsW, fsH, fsMax * ts);
     const score = fs * (1 - 0.12 * (cnt - 1));
     if (!best || score > best.score + 1e-6) best = { rows, fs, score };
@@ -288,15 +289,6 @@ function placeLetters(L, off) {
   }
 }
 
-// Distance between curves. Portrait spreads rows so a 3-row line fills the middle ~60% of the height.
-function rowGap(n, fs) {
-  if (n < 2) return fs * 1.5;
-  if (!portrait) return fs * 1.5;
-  const target = Math.min(0.78, 0.2 + 0.13 * n) * (H - reserve);
-  const g = (target - 2 * A - 1.25 * fs) / (n - 1);
-  return Math.max(1.5 * fs, Math.min(3.2 * fs, g));
-}
-
 // The layout of one line, kept by the words it was laid out for: a plain lyric upgraded to a
 // synced one for the same song has new word timing, so it must not reuse the old layout.
 function lineLayout(song, idx, line) {
@@ -306,7 +298,7 @@ function lineLayout(song, idx, line) {
   const timings = wordTimings(line);
   const plan = planLine(timings.map((w) => w.text));
   const n = plan.rows.length;
-  const gap = rowGap(n, plan.fs);
+  const gap = rowGap(n, plan.fs, { portrait, H, reserve, A });
   const mid = reserve + (portrait ? 0.48 : 0.5) * (H - reserve);   // below the song card
   const rowsSpec = plan.rows.map((ids, r) => ({
     words: ids.map((i) => timings[i].text),
