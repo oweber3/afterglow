@@ -19,8 +19,11 @@ Chain
     NetEase, AMLL, then LRCLIB; see ``default_providers``). A later provider's result
     replaces an earlier one only if it ranks higher (word-synced > line-synced
     > plain / instrumental), so a word-synced result beats a line-synced one
-    from an earlier provider. It stops at the first word-synced result. The
-    chosen result (with its ``source``) is cached per song.
+    from an earlier provider. It stops at the first word-synced result, and
+    stops asking providers once the whole lookup has taken CHAIN_DEADLINE_S,
+    keeping what a provider had already found (an LRCLIB answer is usable
+    before its optional search has finished). The chosen result (with its
+    ``source``) is cached per song.
 
 ``fetch_lyrics`` never raises for network or parse problems. A lookup that
 failed because of an error (as opposed to the providers really having no
@@ -41,7 +44,8 @@ import statistics
 import tempfile
 import time
 import unicodedata
-from dataclasses import dataclass, field
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 from pathlib import Path
 from typing import Any, Iterable, Protocol
@@ -60,6 +64,13 @@ _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 LRCLIB_URL = "https://lrclib.net/api"
 USER_AGENT = "Afterglow"
 REQUEST_TIMEOUT_S = 8.0
+# One lookup's limit across the whole provider chain. Every request has its own
+# timeout, but they add up (LRCLIB alone can make six, AMLL has its own budget),
+# and the app shows "loading" until the chain answers.
+CHAIN_DEADLINE_S = 20.0
+# No provider is asked with less than this much of the budget left: no request
+# answers that fast, and starting one only delays the answer by its own timeout.
+CHAIN_MIN_S = 0.01
 
 _ssl_context: ssl.SSLContext | None = None
 
@@ -87,12 +98,32 @@ SOURCE_NETEASE = "netease"
 NOT_FOUND_TTL_S = 24 * 60 * 60
 # A not-found answer is only remembered for lookups with at least this duration.
 MIN_CACHEABLE_DURATION_MS = 30_000
+# Plain and instrumental answers are looked up again after this long: a provider
+# can gain timed lyrics for a song later, and a lookup without a duration can
+# only have found the plain text. The old answer is kept if the lookup finds
+# nothing (see _cache_read).
+PLAIN_REFRESH_S = 7 * 24 * 60 * 60
+# Cache files nobody has written or read for this long are deleted, and so are
+# leftover temp files. Checked at most once a day per process.
+CACHE_MAX_AGE_S = 90 * 24 * 60 * 60
+CACHE_PRUNE_INTERVAL_S = 24 * 60 * 60
 # Matching (score_candidate). When the player reports a duration, a candidate
 # must be within this of it.
 DURATION_TOLERANCE_MS = 2000
 MIN_TITLE_SIMILARITY = 0.6
 MIN_ARTIST_SIMILARITY = 0.5
 MATCH_THRESHOLD = 0.5
+# Without a duration to confirm a match, two titles are one song only when they
+# agree once catalog tags are ignored, when one is the other with whole words
+# added that name a recording of it ("Song" / "Song (Live)"), or when they differ
+# by a letter or two ("Paper Lantern" / "Paper Lanterns"). A title that is only
+# part of the other at letter level ("Run" / "Runaway") is a different song, and
+# so is one with a word of its own added ("Silver" / "Silver Lantern").
+SAME_TITLE_SIMILARITY = 0.85
+# A title that differs only in its accents or apostrophes ("Été" / "Ete"): the
+# same song, but a hair under the exact spelling, so the exact one wins a tie
+# between two catalog entries (see _similarity).
+FOLDED_SIMILARITY = 0.99
 # Used for the last line when neither the player nor the provider gives a duration.
 DEFAULT_LAST_LINE_MS = 5000
 # Word-synced files have no empty (gap) lines. A silence of at least this long
@@ -144,9 +175,15 @@ SPREAD_MAX_SPAN_MS = 30_000
 # 10: words masked with a dash ("b-") count as censored.
 # 11: record the matched duration and retry outdated optional-source checks.
 # 12: an uncensored find from a later provider beats a bleeped one; plural credit labels.
+# 13: clean edits get their own cache entry, symbol-only titles no longer share one,
+#     and a synced entry with no lines counts as a miss.
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
-CACHE_VERSION = 12
+CACHE_VERSION = 13
+# The cache version whose key layout _legacy_cache_key reproduces, for entries
+# written before the album and the clean edit had fields of their own. Version
+# 12 kept it, and so did 11 before it.
+LEGACY_CACHE_VERSION = 12
 
 
 # --------------------------------------------------------------------------
@@ -242,6 +279,12 @@ def result_rank(result: LyricsResult | None) -> int:
 
 _NOT_FOUND = LyricsResult()
 
+# The result a provider already had when the part of its work that followed ran
+# out of the lookup's time (see LrclibProvider and fetch_lyrics). Per task, so
+# two lookups at once cannot see each other's answers.
+_obtained: ContextVar[LyricsResult | None] = ContextVar("afterglow_lyrics_obtained",
+                                                        default=None)
+
 
 def default_cache_dir() -> Path:
     return plat.cache_dir("lyrics")
@@ -276,11 +319,24 @@ def _normalize(text: str) -> str:
 
 
 def _similarity(a: str, b: str) -> float:
+    """How alike two strings are, 0..1, ignoring accents and apostrophes as well
+    as case and punctuation: a catalog and a player often spell one song apart
+    ("Été" / "Ete", "L'été" / "Lete"), and the bare letters alone would leave
+    those under every rule below. The exact spelling still scores higher
+    (FOLDED_SIMILARITY for the rest), so it wins a tie between two entries that
+    fold alike, as "Lete" and "L'été" do: picking the first of those would hand
+    a song the art of another. Pure."""
+    a_raw, b_raw = a, b
     a, b = _normalize(a), _normalize(b)
     if not a or not b:
         return 0.0
     if a == b:
         return 1.0
+    a, b = _normalize(_fold(a_raw)), _normalize(_fold(b_raw))
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return FOLDED_SIMILARITY
     ratio = difflib.SequenceMatcher(None, a, b).ratio()
     # "A & B" vs "A", or "Song" vs "Song live": containment counts as close.
     if a in b or b in a:
@@ -297,20 +353,211 @@ def _same_title(wanted: str, candidate: str) -> bool:
     return bool(title) and title == normalize_title(candidate)
 
 
-def score_candidate(wanted: TrackQuery, candidate: TrackQuery) -> float:
+def _fold(text: str) -> str:
+    """Text without accents ("Été" -> "Ete") or apostrophes ("I'm" -> "Im"),
+    the two spellings a catalog and a player often disagree on."""
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    stripped = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return stripped.replace("'", "").replace("’", "").replace("‘", "")
+
+
+# "Pt. 1", "Part 2", "Vol. 3": a numbered part is a recording of its own.
+_PART_MARKER = re.compile(r"\b(pt|part|vol|volume)\b\.?\s*(\d{1,3})\b", re.IGNORECASE)
+_PART_KINDS = {"pt": "part", "part": "part", "vol": "volume", "volume": "volume"}
+
+
+def _part_of(title: str) -> tuple[str, str] | None:
+    """The numbered part a title names ("Song, Pt. 2" -> ("part", "2")), or None."""
+    match = _PART_MARKER.search(_fold(clean_title(title)))
+    if not match:
+        return None
+    return _PART_KINDS[match.group(1).casefold()], match.group(2)
+
+
+def _title_words(title: str) -> list[tuple[str, int]]:
+    """A title's core words (see ``_title_core``), each with the part of the
+    title it sits in: 0 for the title itself, and a number of its own for each
+    bracket and for each further title of a medley ("A (Live) / B"). A place
+    note ends with its part, so the part a word came from has to travel with it.
+    A nested bracket closes back into the bracket that holds it, and a slash
+    outside them ends the part before it. Pure."""
+    text = unicodedata.normalize("NFKC", _PART_MARKER.sub(" ", _fold(clean_title(title))))
+    words: list[tuple[str, int]] = []
+    part: list[str] = []
+
+    def flush(group: int) -> None:
+        words.extend((word, group) for word in _normalize("".join(part)).split())
+        part.clear()
+
+    group = 0  # the part the words being read sit in, 0 outside every bracket
+    parts = 0
+    open_parts: list[int] = []  # the part each open bracket was opened in, innermost last
+    for char in text:
+        if char in "([":
+            flush(group)
+            open_parts.append(group)
+            if len(open_parts) == 1:
+                # Only the outermost bracket starts a part: a bracket inside it
+                # belongs to the note the outer one holds ("A (Live at [B])").
+                parts += 1
+                group = parts
+        elif char in ")]":
+            flush(group)
+            # Closing a nested bracket goes back to the part it was opened in.
+            group = open_parts.pop() if open_parts else 0
+        elif char == "/" and not open_parts:
+            # A slash between two titles is a medley ("A / B", "A/B", "A - Live
+            # at Wembley / B"), so the part before it ends there and the place
+            # note stops at the slash. Inside a bracket a slash names a second
+            # place ("A (Live at Wembley / London)"), not another song.
+            flush(group)
+            parts += 1
+            group = parts
+        else:
+            part.append(char)
+    flush(group)
+    return words
+
+
+def _title_core(title: str) -> str:
+    """A title's words, without its numbered part, accents or apostrophes."""
+    return " ".join(word for word, _ in _title_words(title))
+
+
+def _symbols_of(title: str) -> str:
+    """A title made only of symbols ("!!!"), which has no words to compare."""
+    return _squash(unicodedata.normalize("NFKC", _fold(clean_title(title))).casefold())
+
+
+# Words that name a recording of a song, never another song: "Song (Live)",
+# "Song - 2011 Remaster", "Song (Acoustic Mix)". One title adding words around
+# the other is the same song only when every added word is one of these (or a
+# year, or a guest credit), which is what keeps "Silver" and "Silver Lantern"
+# apart in a catalog as deep as LRCLIB's.
+_RECORDING_WORDS = frozenset({
+    "acoustic", "alternate", "anniversary", "bonus", "clean", "demo", "digital",
+    "edit", "explicit", "extended", "instrumental", "live", "mix", "mixed", "mono",
+    "original", "radio", "recorded", "recording", "remaster", "remastered", "remix",
+    "remixed", "session", "sessions", "single", "stereo", "take", "unplugged", "version",
+})
+# The small words a version note is written with ("the", "and").
+_GLUE_WORDS = frozenset({"a", "an", "and", "or", "the"})
+# What a guest credit starts with: the name after it is not a title word.
+_GUEST_WORDS = frozenset({"feat", "featured", "featuring", "ft", "with"})
+# A recording named by where (or when) it was made: "Live at Wembley",
+# "Recorded at the Roundhouse", "Live in 1985", "Sessions from the Barn". The
+# words after the place lead are a place, so anything may follow them there, up
+# to the end of the part the note sits in.
+_PLACE_MARKERS = frozenset({"live", "recorded", "recording", "session", "sessions",
+                            "unplugged"})
+_PLACE_LEADS = frozenset({"at", "from", "in", "on"})
+# Every word a version or recording note is made of.
+_NOTE_WORDS = _RECORDING_WORDS | _PLACE_MARKERS
+_TITLE_YEAR = re.compile(r"^(?:19|20)\d{2}$")
+
+
+def _qualifier_words(words: list[tuple[str, int]]) -> bool:
+    """True when ``words`` (each with the part of the title it sits in, see
+    ``_title_words``) only name a version or recording of a song (a qualifier, a
+    year, a guest credit, or the place a recording was made), not another song.
+    Pure."""
+    rest = list(words)
+    while rest and rest[0][0] in _GLUE_WORDS:
+        rest = rest[1:]
+    if not rest:
+        return False
+    if rest[0][0] in _GUEST_WORDS:
+        return True
+    # "Live at Wembley": what follows the place lead is that place, up to the
+    # end of the part the note sits in. Outside it those words are title words
+    # of their own, so "Song (Live at Wembley) / Other" stays a medley rather
+    # than becoming a recording of "Song". Every note goes, so a recording that
+    # names two places ("Song (Live at Wembley) (Live in London)") is the song.
+    kept: list[tuple[str, int]] = []
+    note: int | None = None  # the part whose place note is being left out
+    for index, (word, group) in enumerate(rest):
+        if note is not None:
+            if group == note:
+                continue
+            note = None
+        if index and word in _PLACE_LEADS and rest[index - 1][0] in _PLACE_MARKERS:
+            note = group
+            continue
+        kept.append((word, group))
+    rest = kept
+    if not any(word in _NOTE_WORDS or _TITLE_YEAR.match(word) for word, _ in rest):
+        return False
+    return all(word in _NOTE_WORDS or word in _GLUE_WORDS or _TITLE_YEAR.match(word)
+               for word, _ in rest)
+
+
+def _extra_words(inner: list[tuple[str, int]],
+                 outer: list[tuple[str, int]]) -> list[tuple[str, int]] | None:
+    """The words ``outer`` adds around ``inner`` (whole words, each with the part
+    of the title it sits in), or None when it does not contain it. Pure."""
+    if len(inner) > len(outer):
+        return None
+    wanted = [word for word, _ in inner]
+    for start in range(len(outer) - len(inner) + 1):
+        if [word for word, _ in outer[start:start + len(inner)]] == wanted:
+            return outer[:start] + outer[start + len(inner):]
+    return None
+
+
+def _title_agrees(wanted: str, candidate: str) -> bool:
+    """Whether two titles can name one song when no duration confirms it.
+
+    The strict rule, for LRCLIB alone (see ``score_candidate``): its catalog is
+    deep enough that a near miss is usually another recording. True when the
+    titles agree once accents, apostrophes and catalog tags are ignored, when
+    one is the other with nothing but recording qualifiers added ("Song" /
+    "Song (Live)", "Song" / "Song - 2011 Remaster", see ``_qualifier_words``),
+    or when they differ only by spelling (SAME_TITLE_SIMILARITY). "Run" and
+    "Runaway" do not agree: the shorter one is only part of the longer, letter by
+    letter. "Silver" and "Silver Lantern" do not agree either: the added word
+    names another song, and so does anything a place note leaves outside its
+    part: another bracket, or a medley's slash ("Silver" / "Silver - Live at
+    Wembley / Gold"). Neither do two numbered parts ("Pt. 1" / "Pt. 2"). A title
+    of only symbols ("!!!") agrees with itself. Pure.
+    """
+    if _part_of(wanted) != _part_of(candidate):
+        return False
+    a, b = _title_core(wanted), _title_core(candidate)
+    if not a or not b:
+        # Nothing to compare but the symbols themselves.
+        symbols = _symbols_of(wanted)
+        return bool(symbols) and symbols == _symbols_of(candidate)
+    if a == b:
+        return True
+    inner, outer = sorted((_title_words(wanted), _title_words(candidate)), key=len)
+    extra = _extra_words(inner, outer)
+    if extra is not None and _qualifier_words(extra):
+        return True
+    return difflib.SequenceMatcher(None, a, b).ratio() >= SAME_TITLE_SIMILARITY
+
+
+def score_candidate(wanted: TrackQuery, candidate: TrackQuery, *,
+                    strict_title: bool = False) -> float:
     """How well a provider's candidate matches the wanted song, 0..1.
 
-    0 (rejected) when the title or artist is too different, or when the
-    wanted duration is known and the candidate's is unknown or more than
-    DURATION_TOLERANCE_MS away. Otherwise a weighted mix: title 0.45 (noise
-    like "(feat. X)" ignored), artist 0.35, album 0.1 and duration 0.1 (each
-    0.5 when unknown on either side). Use a candidate only if the score is
-    at least MATCH_THRESHOLD. Pure.
+    0 (rejected) when the title or artist is too different, when the wanted
+    duration is known and the candidate's is unknown or more than
+    DURATION_TOLERANCE_MS away, or, without a duration and with
+    ``strict_title``, when the titles are not alike enough for one song (see
+    ``_title_agrees``: "Run" must not match "Runaway"). Only the LRCLIB provider
+    asks for the strict rule; the others (AMLL, KPoe, NetEase, and the cover and
+    motion-art lookups) match titles loosely, as they always have. Otherwise a
+    weighted mix: title 0.45 (noise like "(feat. X)" ignored), artist 0.35,
+    album 0.1 and duration 0.1 (each 0.5 when unknown on either side). Use a
+    candidate only if the score is at least MATCH_THRESHOLD. Pure.
     """
     title_sim = max(_similarity(wanted.title, candidate.title),
                     _similarity(clean_title(wanted.title), clean_title(candidate.title)))
-    artist_sim = _similarity(wanted.artist, candidate.artist)
+    artist_sim = (_similarity(wanted.artist, candidate.artist)
+                  if wanted.artist and candidate.artist else 0.5)
     if title_sim < MIN_TITLE_SIMILARITY or artist_sim < MIN_ARTIST_SIMILARITY:
+        return 0.0
+    if strict_title and not wanted.duration_ms and not _title_agrees(wanted.title, candidate.title):
         return 0.0
     if wanted.duration_ms:
         if not candidate.duration_ms:
@@ -326,11 +573,52 @@ def score_candidate(wanted: TrackQuery, candidate: TrackQuery) -> float:
     return 0.45 * title_sim + 0.35 * artist_sim + 0.1 * album_score + 0.1 * duration_score
 
 
-def cache_key(title: str, artist: str, album: str = "") -> str:
+def cache_key(title: str, artist: str, album: str = "", *,
+              with_edition: bool = False) -> str:
+    """The cache entry a song belongs to.
+
+    Without ``with_edition`` this is the public per-song offset key
+    (``track.song_key`` in protocol.py), where the app files every saved timing
+    nudge: it must keep meaning exactly what it always did, symbols and all.
+    The lyrics cache asks for the fields it needs on top: the album and, for the
+    clean edit, a separate edition field (the clean and explicit edits of one
+    album share their titles and album, and must not share their lyrics).
+    """
+    if not with_edition:
+        return _normalize(artist) + "\n" + _normalize(clean_title(title))
+    key = _key_text(artist) + "\n" + _key_text(clean_title(title))
+    album_text = _squash(unicodedata.normalize("NFKC", album).casefold())
+    if album_text:
+        # Its own field: an album *named* "Clean" is not the clean edit.
+        key += "\nalbum:" + album_text
+    if _clean_edition(title, album):
+        key += "\nedition:clean"
+    return key
+
+
+def _legacy_cache_key(title: str, artist: str, album: str = "") -> str:
+    """The key an older cache version (v12 and before) filed this song under.
+
+    Version 13 gave the album and the clean edit their own fields
+    (``album:`` / ``edition:clean``), so an entry from an older version sits
+    under a key this version never computes. Reading that key too costs one
+    lookup, while missing it offline would cost the lyrics of every song looked
+    up before the upgrade. This is that version's key function, word for word:
+    the bare album, and no edit marker at all (version 12 filed the clean edit
+    of a song under the same key as the explicit one). Pure.
+    """
     key = _normalize(artist) + "\n" + _normalize(clean_title(title))
-    # Keep the album-less key for older caches and the public per-song offset.
-    edition = _squash(unicodedata.normalize("NFKC", album).casefold())
-    return key + "\n" + edition if edition else key
+    legacy_album = _squash(unicodedata.normalize("NFKC", album).casefold())
+    return key + "\n" + legacy_album if legacy_album else key
+
+
+def _key_text(text: str) -> str:
+    """Normalized text for the lyrics cache key, keeping titles and artists made
+    only of symbols ("!!!", "???") apart: those normalize to nothing, and two
+    such names are different songs."""
+    normalized = _normalize(text)
+    return normalized or _squash(unicodedata.normalize("NFKC", text or "").casefold())
+
 
 
 def _squash(text: str) -> str:
@@ -418,17 +706,48 @@ def _whole_words(texts: list[str], starts: list[int], ends: list[int]) -> list[d
 # LRC parsers (plain LRC and enhanced LRC with <mm:ss.xx> word tags)
 # --------------------------------------------------------------------------
 
-_TIMESTAMP = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
-_WORD_TAG = re.compile(r"<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>")
-_WORD_TAG_PARTS = re.compile(r"<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>")
+# A time inside a stamp: mm:ss[.xx], or an hour stamp "[h:mm:ss.xx]" as long
+# files write them. Three colon fields are ambiguous: "[00:03:50]" has always
+# meant 3.50 s (mm:ss:cc) in the files people have, so three fields are an hour
+# stamp only when a dot fraction leaves no doubt ("[1:02:03.45]", and with the
+# two-digit middle field an hour stamp writes, "[0:02:03.45]" too). Two
+# alternatives, one set of named groups; see _stamp_ms.
+_TIME = (
+    r"(?:(?P<hours>\d{1,3}):(?P<hmin>\d{1,3}):(?P<hsec>\d{1,2})(?:\.(?P<hfrac>\d{1,3}))?"
+    r"|(?P<minutes>\d{1,3}):(?P<seconds>\d{1,2})(?:[.:](?P<fraction>\d{1,3}))?)"
+)
+_TIMESTAMP = re.compile(r"\[" + _TIME + r"\]")
+_WORD_TAG = re.compile(r"<" + _TIME + r">")
 
 
-def _timestamp_ms(minutes: str, seconds: str, fraction: str | None) -> int:
+def _stamp_ms(match: re.Match[str]) -> int:
+    """Milliseconds from a ``_TIME`` match.
+
+    ``[1:02:03.45]`` is an hour stamp: a dot fraction and three fields, as
+    mm:ss:cc is written without a dot. A two-digit middle field settles a zero
+    hour too, so ``[0:02:03.45]`` is 2 min 3.45 s, not 2.03 s. Any other three
+    colon fields keep the older meaning, mm:ss:cc, so ``[00:03:50]`` still
+    times 3.50 s.
+    """
+    groups = match.groupdict()
+    hour_stamp = (groups["hours"] is not None and groups["hfrac"] is not None
+                  and (len(groups["hmin"]) == 2 or int(groups["hours"]) >= 1))
+    if hour_stamp:
+        hours, minutes, seconds, fraction = (groups["hours"], groups["hmin"],
+                                             groups["hsec"], groups["hfrac"])
+    elif groups["hours"] is not None:
+        # A leading zero without a dot fraction, or a one-digit middle field: mm:ss:cc.
+        # A fourth field on such a malformed stamp is dropped so the line keeps a
+        # usable time.
+        hours, minutes, seconds, fraction = None, groups["hours"], groups["hmin"], groups["hsec"]
+    else:
+        hours, minutes, seconds, fraction = (None, groups["minutes"], groups["seconds"],
+                                             groups["fraction"])
     ms = 0
     if fraction:
         # "5" = tenths, "50" = hundredths, "500" = milliseconds.
         ms = int(fraction.ljust(3, "0"))
-    return (int(minutes) * 60 + int(seconds)) * 1000 + ms
+    return ((int(hours or 0) * 3600) + int(minutes) * 60 + int(seconds)) * 1000 + ms
 
 
 def _lrc_entries(lrc: str) -> list[tuple[int, int, str]]:
@@ -443,7 +762,7 @@ def _lrc_entries(lrc: str) -> list[tuple[int, int, str]]:
             m = _TIMESTAMP.match(raw, pos)
             if not m:
                 break
-            stamps.append(_timestamp_ms(m.group(1), m.group(2), m.group(3)))
+            stamps.append(_stamp_ms(m))
             pos = m.end()
             while pos < len(raw) and raw[pos] == " ":
                 pos += 1
@@ -471,7 +790,9 @@ def _line_ends(starts: list[int], duration_ms: int | None,
 def parse_lrc(lrc: str, duration_ms: int | None = None) -> list[dict[str, Any]]:
     """Parse LRC text into ``[{start_ms, end_ms, text}]``.
 
-    Handles ``[mm:ss.xx]`` and ``[mm:ss.xxx]``, several timestamps on one line,
+    Handles ``[mm:ss.xx]``, ``[mm:ss.xxx]`` and hour stamps ``[h:mm:ss.xx]``
+    (the unambiguous form: ``[1:02:03.45]``; a bare ``[00:03:50]`` keeps its
+    older meaning, 3.50 s, see ``_stamp_ms``), several timestamps on one line,
     and ignores metadata tags such as ``[ar:Artist]`` and inline word tags.
     Empty lines are kept (text ""). ``end_ms`` is the next line's start; the
     last line ends at ``duration_ms`` (or a few seconds after it starts if
@@ -488,14 +809,15 @@ def _tagged_words(raw: str, start: int, shift: int) -> tuple[list[dict[str, Any]
     or None if it has no word tags. Text before the first tag starts with the
     line; a final tag with no text after it is the sung end. ``shift`` moves
     the tags for a repeat of the line under another timestamp."""
-    parts = _WORD_TAG_PARTS.split(raw)
-    if len(parts) == 1:
+    tags = list(_WORD_TAG.finditer(raw))
+    if not tags:
         return None
     segs: list[tuple[str, int]] = []
-    if parts[0].strip():
-        segs.append((parts[0], start))
-    for i in range(1, len(parts), 4):
-        segs.append((parts[i + 3], _timestamp_ms(parts[i], parts[i + 1], parts[i + 2]) + shift))
+    if raw[:tags[0].start()].strip():
+        segs.append((raw[:tags[0].start()], start))
+    for i, tag in enumerate(tags):
+        after = tags[i + 1].start() if i + 1 < len(tags) else len(raw)
+        segs.append((raw[tag.end():after], _stamp_ms(tag) + shift))
     sung_end = None
     if segs and not segs[-1][0].strip():
         sung_end = segs.pop()[1]
@@ -646,6 +968,41 @@ def _cache_path(cache_dir: Path, key: str) -> Path:
     return cache_dir / (hashlib.sha1(key.encode("utf-8")).hexdigest()[:20] + ".json")
 
 
+# When this process last pruned the cache (see _prune_cache), from time.time().
+_last_prune = 0.0
+
+
+def _prune_cache(cache_dir: Path, now: float) -> None:
+    """Delete cache files and leftover temp files nobody has touched for a long
+    time, at most once per CACHE_PRUNE_INTERVAL_S. Every new song adds one file,
+    so an old cache would otherwise grow forever. Reading an entry counts as
+    touching it (see _cache_read). Never raises."""
+    global _last_prune
+    if now - _last_prune < CACHE_PRUNE_INTERVAL_S:
+        return
+    _last_prune = now
+    for suffix, max_age in (("*.json", CACHE_MAX_AGE_S), ("*.tmp", CACHE_PRUNE_INTERVAL_S)):
+        try:
+            found = list(cache_dir.glob(suffix))
+        except OSError:
+            continue
+        for path in found:
+            try:
+                before = path.stat().st_mtime
+            except OSError:
+                continue  # gone already, or in use on another machine
+            if now - before <= max_age:
+                continue
+            try:
+                # Look again right before deleting: a read or a write since the
+                # listing above must not cost the file.
+                if path.stat().st_mtime != before:
+                    continue
+                path.unlink()
+            except OSError:
+                pass  # gone already, or in use on another machine
+
+
 @dataclass(frozen=True)
 class _CachedLyrics:
     result: LyricsResult
@@ -653,13 +1010,28 @@ class _CachedLyrics:
     current: bool
     needs_provider_check: bool
     checked_sources: frozenset[str]
+    # The cache version that wrote the entry: the legacy path reads only the
+    # layout it reproduces.
+    version: int
+
+
+def _touch(path: Path, now: float) -> None:
+    """Mark a cache file as read just now, so pruning keeps a song that is played
+    every day while it drops one nobody has opened for months. Never raises."""
+    try:
+        os.utime(path, (now, now))
+    except OSError:
+        pass
 
 
 def _cache_read(cache_dir: Path, key: str, now: float,
                 duration_ms: int | None = None, *,
                 check_kpoe: bool = False,
                 check_netease: bool = False) -> _CachedLyrics | None:
-    """Read a cache hit, marking it for refresh when its version or provider checks are outdated."""
+    """Read a cache hit, marking it for refresh when its version or provider checks are
+    outdated, or when a plain or instrumental answer has waited PLAIN_REFRESH_S for
+    timed lyrics that a provider may have added since. A hit counts as a use for
+    pruning (its mtime moves to ``now``)."""
     path = _cache_path(cache_dir, key)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -684,13 +1056,20 @@ def _cache_read(cache_dir: Path, key: str, now: float,
         if status == STATUS_NOT_FOUND:
             if not current or needs_kpoe or needs_netease or now - float(data["saved_at"]) > NOT_FOUND_TTL_S:
                 return None
-            return _CachedLyrics(LyricsResult(STATUS_NOT_FOUND), stored_duration, True, False, checked)
+            _touch(path, now)
+            return _CachedLyrics(LyricsResult(STATUS_NOT_FOUND), stored_duration, True, False,
+                                 checked, version)
         if status not in (STATUS_SYNCED, STATUS_PLAIN, STATUS_INSTRUMENTAL):
             return None
         lines = data.get("lines") or []
         plain = data.get("plain")
         source = data.get("source")
         if not isinstance(lines, list) or not (plain is None or isinstance(plain, str)):
+            return None
+        # A synced entry with nothing to draw (no lines, or only placeholders
+        # and zero-width text) is a broken file, not an answer: look the song up
+        # again instead of showing an empty screen.
+        if status == STATUS_SYNCED and not _has_sung_line(lines):
             return None
         score = data.get("score")
         tlang = data.get("translation_lang")
@@ -711,8 +1090,14 @@ def _cache_read(cache_dir: Path, key: str, now: float,
             translation_lang=tlang if isinstance(tlang, str) and tlang else None,
             roman_lang=rlang if isinstance(rlang, str) and rlang else None,
         )
-        return _CachedLyrics(result, stored_duration, current and not needs_provider_check,
-                             needs_provider_check, checked)
+        # Untimed text can gain timing later: look it up again once it is old,
+        # and keep it if that lookup finds nothing better (see fetch_lyrics).
+        aged = (status in (STATUS_PLAIN, STATUS_INSTRUMENTAL)
+                and now - float(data["saved_at"]) > PLAIN_REFRESH_S)
+        _touch(path, now)
+        return _CachedLyrics(result, stored_duration,
+                             current and not needs_provider_check and not aged,
+                             needs_provider_check, checked, version)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         return None
 
@@ -721,6 +1106,11 @@ def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float,
                  duration_ms: int | None = None, *,
                  kpoe_checked: bool = False,
                  netease_checked: bool = False) -> None:
+    """Save a result, unless a synced one has nothing to draw (no lines, or only
+    placeholders and zero-width text): that would be stored as an answer and read
+    back as an empty screen, so it is looked up again next time."""
+    if result.status == STATUS_SYNCED and not _has_sung_line(result.lines):
+        return
     payload = {"v": CACHE_VERSION, "key": key, "saved_at": now, **result.to_dict()}
     if kpoe_checked:
         payload["kpoe_checked"] = True
@@ -744,6 +1134,7 @@ def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float,
                 os.unlink(tmp_name)
             except OSError:
                 pass
+    _prune_cache(cache_dir, now)
 
 
 # --------------------------------------------------------------------------
@@ -802,7 +1193,8 @@ def _optimistic_kind(record: dict[str, Any]) -> int:
     return 0
 
 
-_LRC_TAG = re.compile(r"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]|<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
+_LRC_TAG = re.compile(r"\[(?:\d{1,3}:)?\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]"
+                      r"|<(?:\d{1,3}:)?\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>")
 
 
 def _record_to_result(record: Any, duration_ms: int | None,
@@ -821,7 +1213,18 @@ def _record_to_result(record: Any, duration_ms: int | None,
         duration_ms = _record_duration_ms(record)
 
     def usable(lines: list[dict[str, Any]] | None) -> bool:
+        """The lines can be drawn: valid timing, and something sung in them.
+
+        A timed file of placeholders ("♪") or stage directions is no synced
+        answer, exactly like one of empty lines: the app would draw an empty
+        screen. The record's plain text (or its next representation) is used
+        instead, and only a record with neither is no lyrics at all.
+        """
         if not lines:
+            return False
+        if not _has_sung_line(lines):
+            log.info("lyrics: skipping LRCLIB record %s: nothing sung in its timed lines",
+                     record.get("id"))
             return False
         problem = timing_problem(lines, duration_ms)
         if problem:
@@ -852,7 +1255,7 @@ def _record_to_result(record: Any, duration_ms: int | None,
         if usable(lines):
             return LyricsResult(STATUS_SYNCED, lines, None, True, SOURCE_LRCLIB), _KIND_ENHANCED
         lines = parse_lrc(synced, duration_ms)
-        if any(line["text"] for line in lines) and usable(lines):
+        if usable(lines):
             return LyricsResult(STATUS_SYNCED, lines, None, False, SOURCE_LRCLIB), _KIND_LINE
     if censored_words:
         # The uncensored text had no usable timing: the clean edit beats plain text or nothing.
@@ -873,16 +1276,38 @@ class SyncCompleteness:
     max_gap_ms: int
 
 
-# A line that is only a placeholder ("♪", "...", "(Instrumental)", "[Guitar solo]")
-# is not lyrics: it must not make a record look more complete than one that
-# leaves the instrumental part empty.
-_BRACKET_TAG_RE = re.compile(r"^\s*[\(\[][^\)\]]*[\)\]]\s*$")
+# A line that is only a placeholder ("♪", "...", a zero-width space pasted
+# from a lyrics site) or a stage direction ("(Instrumental)", "[Guitar solo]") is
+# not lyrics: it must not make a record look more complete than one that leaves
+# the instrumental part empty, and it must not be what a synced file is saved
+# for. A bracketed *sung* interjection ("(Oh!)", "(yeah!)") is lyrics.
+_SUNG_CHAR = re.compile(r"[^\W_]")
+_BRACKET_TAG_RE = re.compile(r"^\s*[\(\[]([^\)\]]*)[\)\]]\s*$")
+_STAGE_WORDS = frozenset({
+    "intro", "outro", "chorus", "verse", "bridge", "hook", "refrain", "interlude",
+    "instrumental", "solo", "riff", "fill", "breakdown", "sample", "skit", "spoken",
+    "silence", "music", "noise",
+})
 
 
 def _is_sung_text(text: str) -> bool:
-    """True when ``text`` holds actual lyrics: some letter or digit, and not
-    just a bracketed tag such as "(Instrumental)" or "[Bridge]"."""
-    return bool(re.search(r"[^\W_]", text)) and not _BRACKET_TAG_RE.match(text)
+    """True when ``text`` holds actual lyrics: some letter or digit, and not just
+    a placeholder or a stage direction such as "(Instrumental)" or "[Bridge]".
+    The same rule as hasLyricText in web/shared/timing.js, so the app and the
+    backend agree on what counts as words to sing."""
+    if not _SUNG_CHAR.search(text):
+        return False
+    tag = _BRACKET_TAG_RE.match(text)
+    if tag is None:
+        return True
+    words = re.findall(r"[^\W\d_]+", tag.group(1).casefold())
+    return not any(word in _STAGE_WORDS for word in words)
+
+
+def _has_sung_line(lines: Iterable[Any]) -> bool:
+    """True when at least one of ``lines`` has something sung in it."""
+    return any(isinstance(line, dict) and _is_sung_text(str(line.get("text") or ""))
+               for line in lines)
 
 
 def measure_completeness(lines: Iterable[dict[str, Any]]) -> SyncCompleteness:
@@ -1034,7 +1459,16 @@ def _timing_outliers(results: list[LyricsResult]) -> set[int]:
 # Masked words ("f***", "s**t", "n****", "****") and bracketed bleeps.
 _MASKED_WORD = re.compile(
     r"(?<!\*)\b[^\W\d_]{1,2}\*+[^\W\d_]*|\*{3,}|[\(\[]\s*(?:censored|bleep(?:ed)?|beep)\s*[\)\]]", re.IGNORECASE)
-_CLEAN_MARK = re.compile(r"(?<!un)\bclean\b", re.IGNORECASE)
+_CLEAN_MARK = re.compile(
+    # "Song (Clean)", "Song [Clean Version]", "Song (Clean Album)".
+    r"[\(\[](?:[^\)\]]*?)\bclean\b(?:\s+(?:version|edit|edition|album|mix|single)\b)*\s*[\)\]]"
+    # "Song - Clean", "Song - Clean Version", "Song - 2011 Clean Edit": after a
+    # dash only the clean edit itself counts, so an ordinary subtitle such as
+    # "Song - Keep It Clean" or "Song - Clean Slate" is not an edition note.
+    r"|\s[-–—]\s(?:\d{4}\s+)?clean(?:\s+(?:version|edit|edition|album|mix|single)\b)*\s*$"
+    # "Clean Version" on its own, as the album "… Clean Edition" writes it.
+    r"|\bclean\s+(?:version|edit|edition|album|mix|single)\b",
+    re.IGNORECASE)
 
 
 # A word cut to its first letter and a dash ("b-", "n—"), another way clean transcriptions mask
@@ -1061,9 +1495,18 @@ def _result_text(result: LyricsResult) -> str:
     return "\n".join(str(line.get("text") or "") for line in result.lines)
 
 
+def _clean_edition(title: str, album: str) -> bool:
+    """The metadata marks the clean edit of a song, in its title or its album."""
+    return bool(_CLEAN_MARK.search(title or "") or _CLEAN_MARK.search(album or ""))
+
+
 def wants_clean(wanted: TrackQuery) -> bool:
-    """The playing track is marked as the clean edit (title or album)."""
-    return bool(_CLEAN_MARK.search(wanted.title or "") or _CLEAN_MARK.search(wanted.album or ""))
+    """The playing track is marked as the clean edit (title or album).
+
+    Only a real edition note counts: a song called "Clean" or an album called
+    "Clean" plays the ordinary file.
+    """
+    return _clean_edition(wanted.title, wanted.album)
 
 
 def _fits_edition(result: LyricsResult, want_clean: bool) -> bool:
@@ -1083,10 +1526,12 @@ def _chain_rank(result: LyricsResult | None, want_clean: bool) -> tuple[int, boo
 def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult | None, int]:
     """Best record as ``(result, kind)`` among those scoring >= MATCH_THRESHOLD.
 
-    Ranks by ``(kind, score, -order)``, except that synced candidates that are
-    clear completeness outliers (much later first line, much earlier last line,
-    or much larger gap than the other same-duration matching synced candidates)
-    or timing outliers are passed over when another synced candidate remains.
+    Only LRCLIB candidates come through here, so the strict title rule applies
+    without a duration (``score_candidate(..., strict_title=True)``). Ranks by
+    ``(kind, score, -order)``, except that synced candidates that are clear
+    completeness outliers (much later first line, much earlier last line, or
+    much larger gap than the other same-duration matching synced candidates) or
+    timing outliers are passed over when another synced candidate remains.
     """
     candidates: list[tuple[int, float, int, dict[str, Any], LyricsResult]] = []
     for i, rec in enumerate(_dedupe_records(records)):
@@ -1094,7 +1539,7 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
             continue
         if not _optimistic_kind(rec):
             continue
-        score = score_candidate(wanted, _record_candidate(rec))
+        score = score_candidate(wanted, _record_candidate(rec), strict_title=True)
         if score < MATCH_THRESHOLD:
             continue
         result, kind = _record_to_result(rec, wanted.duration_ms, wants_clean(wanted))
@@ -1241,6 +1686,11 @@ class LrclibProvider:
         found, found_kind = _pick_best([record], query)
         if found and found.status == STATUS_INSTRUMENTAL:
             return found
+        if found:
+            # An answer is in hand before the optional search below. Tell the
+            # chain, so a search that runs out of the lookup's time still leaves
+            # this one usable (see fetch_lyrics).
+            _obtained.set(replace(found, complete=found_kind == _KIND_WORD_FILE))
 
         searches: list[dict[str, Any]] = [{"track_name": title, "artist_name": query.artist}]
         if not found:
@@ -1346,9 +1796,17 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     ``AFTERGLOW_LYRICS_SOURCES`` environment variable names).
 
     A cache entry written by an older cache version (before word sync, or
-    before the AMLL provider) is looked up again once; if that lookup fails
-    the old entry is still used. When an album is known, only entries for
-    that album are used. An old album-less cache cannot identify the edition.
+    before the AMLL provider) is looked up again once; if that lookup fails the
+    old entry is still used, but what no longer fits today's rules is neither
+    shown nor saved (a synced file with nothing to draw is a miss, and a clean
+    file is not promoted to the explicit edition's entry). An entry filed under
+    the older key layout (before the album and the clean edit had fields of
+    their own, see ``_legacy_cache_key``) is read too, and saved under the
+    current key. A plain or instrumental find is looked up again after
+    PLAIN_REFRESH_S, likewise. When an album is known, only entries for that
+    album are used, and the clean edit of a song keeps its own entry next to the
+    explicit one. The whole lookup stops asking providers after CHAIN_DEADLINE_S,
+    and keeps what a provider had found before it ran out.
     """
     title = (title or "").strip()
     artist = (artist or "").strip()
@@ -1358,34 +1816,73 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
         return LyricsResult(STATUS_NOT_FOUND)
 
     directory = Path(cache_dir) if cache_dir is not None else default_cache_dir()
-    key = cache_key(title, artist, album)
+    key = cache_key(title, artist, album, with_edition=True)
     now = time.time()
     chain = default_providers(lyrics_kpoe=lyrics_kpoe, lyrics_netease=lyrics_netease) if providers is None else tuple(providers)
     check_kpoe = lyrics_kpoe and any(provider.name == SOURCE_KPOE for provider in chain)
     check_netease = lyrics_netease and any(provider.name == SOURCE_NETEASE for provider in chain)
+    query = TrackQuery(title, artist, album, duration_ms, lang=lang)
+    want_clean = wants_clean(query)
     cached = None if refresh else _cache_read(
         directory, key, now, duration_ms, check_kpoe=check_kpoe, check_netease=check_netease)
     if cached is not None and cached.current:
         return cached.result
+    # Nothing under this version's key: an entry from before version 13 (an album,
+    # or the clean edit, as a bare field) is filed under the old layout. Use it
+    # when it still passes today's rules, and file it under the current key so
+    # the next lookup finds it there; offline, it is the answer.
+    migrated = False
+    if cached is None and not refresh:
+        legacy_key = _legacy_cache_key(title, artist, album)
+        if legacy_key != key:
+            legacy = _cache_read(directory, legacy_key, now, duration_ms,
+                                 check_kpoe=check_kpoe, check_netease=check_netease)
+            # Only the old layout: an entry this version wrote belongs to the
+            # song its own key names, and reading it from here would hand its
+            # lyrics to another song whose old key happens to look the same.
+            if (legacy is not None and legacy.version <= LEGACY_CACHE_VERSION
+                    and _fits_edition(legacy.result, want_clean)):
+                cached, migrated = legacy, True
     stale = cached.result if cached is not None else None
 
-    query = TrackQuery(title, artist, album, duration_ms, lang=lang)
-    want_clean = wants_clean(query)
     own_client = client is None
     http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S), verify=shared_ssl_context())
     had_error = False
     checked = set(cached.checked_sources) if cached is not None else set()
     result: LyricsResult | None = None
+    # Each provider has its own request timeouts, which can add up to a long
+    # "loading": stop asking once the whole lookup has taken CHAIN_DEADLINE_S,
+    # and keep whatever was found by then.
+    deadline = time.monotonic() + CHAIN_DEADLINE_S
     try:
         for provider in chain:
+            name = getattr(provider, "name", "?")
+            remaining = deadline - time.monotonic()
+            if remaining <= CHAIN_MIN_S:
+                log.warning("lyrics: %s not asked: the lookup took its %ss", name,
+                            CHAIN_DEADLINE_S)
+                had_error = True
+                break
+            found: LyricsResult | None = None
             try:
-                found = await provider.fetch(query, http)
+                _obtained.set(None)  # a fresh slot for this provider's answer
+                async with asyncio.timeout(remaining):
+                    found = await provider.fetch(query, http)
+            except TimeoutError:
+                # The lookup's own limit, or a provider that let its timeout out.
+                # Whatever it found before the part that ran out is still an
+                # answer: a /api/get hit, with the optional search unfinished.
+                found = _obtained.get()
+                log.warning("lyrics provider %s ran out of the lookup's time", name)
+                had_error = True
+                if found is None:
+                    continue
             except LookupFailed as exc:
-                log.warning("lyrics provider %s failed: %s", getattr(provider, "name", "?"), exc)
+                log.warning("lyrics provider %s failed: %s", name, exc)
                 had_error = True
                 continue
             except Exception:  # a broken provider must not break the chain
-                log.exception("lyrics provider %s crashed", getattr(provider, "name", "?"))
+                log.exception("lyrics provider %s crashed", name)
                 had_error = True
                 continue
             if found is None or found.complete:
@@ -1414,12 +1911,19 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                          netease_checked=netease_checked)
         return result
     if cached is not None:
-        if not had_error:  # keep the old find, as current
+        # Keep the old find, as current. A migrated one is saved even when the
+        # providers failed: it passed today's rules already, and under the
+        # current key the next lookup (offline or not) finds it again.
+        if not had_error or migrated:
             # Older entries lack a duration. Record the duration of this recheck
             # so the fallback cannot also be reused for another recording.
             retained_duration = cached.duration_ms or duration_ms
-            _cache_write(directory, key, cached.result, now, retained_duration,
-                         kpoe_checked=kpoe_checked, netease_checked=netease_checked)
+            if _fits_edition(cached.result, want_clean):
+                # Only what still passes today's rules is promoted to this
+                # version: a clean (bleeped) file must not become the explicit
+                # edition's answer.
+                _cache_write(directory, key, cached.result, now, retained_duration,
+                             kpoe_checked=kpoe_checked, netease_checked=netease_checked)
         return cached.result
     # A retry never overwrites an earlier find. Without a plausible duration
     # the miss may just be a placeholder from the player: don't remember it.
