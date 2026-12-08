@@ -50,10 +50,17 @@
 #                 Afterglow-Mac-Intel.zip to the release, then replaces
 #                 latest-mac.json with one that also lists the Intel zip (the zip
 #                 first, so no Mac reads an entry for a file not there yet; Intel
-#                 Macs wait a few hours for it), and reads the release back with that
-#                 manifest and compares both Intel files with the ones it built. If
-#                 the Intel build fails, the release stays without those files, Intel
-#                 Macs offer the download page, and the run shows the failed job.
+#                 Macs wait a few hours for it). Replacing that manifest is the one
+#                 the release cannot afford to lose: the asset API has no update in
+#                 place, so release-check.mjs attach-intel uploads the new one under
+#                 another name, keeps the published one as the way back, and swaps them
+#                 by name — a swap that still fails puts the old bytes back, rather than
+#                 leaving installed Apple Silicon apps with no manifest to look for
+#                 updates in. It then reads the release back with that manifest and
+#                 compares both Intel files with the ones it built, in a step that runs
+#                 whether the upload did or not. If the Intel build fails, the release
+#                 stays without those files, Intel Macs offer the download page, and the
+#                 run shows the failed job.
 #   promote       by hand only (promote_tag below): the recovery path. A run that
 #                 tagged a complete draft but could not make GitHub publish it leaves
 #                 a tag, a draft and nothing for a later run to do; instead of deleting
@@ -348,11 +355,14 @@ jobs:
         # draft in the release list (asked by tag, a draft can be a 404), downloads the
         # draft's own latest-mac.json and latest.yml through the asset API (a draft's
         # files are not on /releases/download), checks all six required files with
-        # them, compares GitHub's sizes — and digests, when the API returns them — with
-        # the files validated above, then PATCHes draft=false and reads the release back
-        # to see that GitHub says published. A PATCH GitHub accepted but did not apply,
-        # or a build still uploading, is retried with a growing pause. It fails, with
-        # what is missing and what to do about it, rather than leave a draft behind.
+        # them, requires the draft's own SHA256SUMS.txt to be this build's record of
+        # those files (the promote_tag run checks a release with nothing else), compares
+        # GitHub's sizes — and digests, when the API returns them, the downloaded bytes
+        # when it does not — with the files validated above, then PATCHes draft=false and
+        # reads the release back to see that GitHub says published. A PATCH GitHub
+        # accepted but did not apply, or a build still uploading, is retried with a
+        # growing pause. It fails, with what is missing and what to do about it, rather
+        # than leave a draft behind.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -437,40 +447,32 @@ jobs:
         with:
           name: mac-intel
           path: release-files
-      - name: Add the Intel Mac files to the release
-        # The zip goes up before the manifest that names it. Replacing
-        # latest-mac.json leaves it missing for a moment: the Mac app treats
-        # that as "check again later", not as an error it shows.
+      - name: Add the Intel Mac files, and the manifest that names them
+        # release-check.mjs attach-intel, not a `gh release upload --clobber` of the
+        # manifest: replacing that file means deleting it first, and a delete whose
+        # upload then failed would leave the published release with no Mac manifest at
+        # all, which is no updates for every installed Apple Silicon app. The command
+        # uploads the two Intel files first (so no Mac reads an entry for a file that is
+        # not there yet), then puts the new manifest up under another name, keeps the
+        # published one as the way back, swaps them by name, and uploads the old bytes
+        # again if the swap fails. It reads the release back either way.
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          mv "release-files/Afterglow-$VERSION-x64.dmg" release-files/Afterglow-Mac-Intel.dmg
-          gh release download "v$VERSION" --pattern latest-mac.json --dir release-files --clobber --repo "$GITHUB_REPOSITORY"
-          node packaging/updater-files.mjs --mac-intel release-files "$VERSION"
-          gh release upload "v$VERSION" release-files/Afterglow-Mac-Intel.dmg release-files/Afterglow-Mac-Intel.zip --clobber --repo "$GITHUB_REPOSITORY"
-          gh release upload "v$VERSION" release-files/latest-mac.json --clobber --repo "$GITHUB_REPOSITORY"
+        run: node packaging/release-check.mjs attach-intel release-files "$VERSION"
 
       - name: The release has the Intel files, and a manifest that names them
-        # The upload is not the word for it: what a Mac downloads is. The published
-        # release is read back with the manifest this job just replaced — that checks
-        # the Intel zip is there at the size the manifest says, and that the six
-        # required files are all still there — and both Intel files are compared with
-        # the ones built here, byte for byte (`cmp`), since no manifest names the disk
-        # image. Nothing is deleted if this fails: the GitHub release keeps what it has.
+        # Whether or not the step above managed it: the job's report is what the release
+        # actually has. The published release is read back with the manifest it carries —
+        # the Intel zip there at the size it says, the six required files all still
+        # there, and the manifest naming the zip — and both Intel files are compared with
+        # the ones built here, byte for byte, since no manifest names the disk image.
+        # Nothing is deleted if this fails: the GitHub release keeps what it has.
+        if: ${{ !cancelled() }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          mkdir -p release-check
-          gh release view "v$VERSION" --json tagName,isDraft,isPrerelease,assets --repo "$GITHUB_REPOSITORY" > release-check/release.json
-          gh release download "v$VERSION" --pattern latest-mac.json --dir release-check --clobber --repo "$GITHUB_REPOSITORY"
-          node packaging/release-check.mjs release release-check/release.json "$VERSION" --manifest release-check/latest-mac.json
-          for f in Afterglow-Mac-Intel.dmg Afterglow-Mac-Intel.zip; do
-            gh release download "v$VERSION" --pattern "$f" --dir release-check --clobber --repo "$GITHUB_REPOSITORY"
-            cmp "release-check/$f" "release-files/$f"
-          done
-          echo "v$VERSION has Afterglow-Mac-Intel.dmg and Afterglow-Mac-Intel.zip, byte for byte what this run built, and latest-mac.json on it lists the zip"
+        run: node packaging/release-check.mjs attach-intel release-files "$VERSION" --check
 
   promote:
     # Recovery, by hand only (Actions > Release > Run workflow, promote_tag set): a run
@@ -567,7 +569,7 @@ jobs:
           # Both, not just the disk image: attach-intel uploads the two together, and a
           # release with one of them is one a Mac may find half there.
           if ! grep -q '"Afterglow-Mac-Intel\.dmg"' release-check/release.json || ! grep -q '"Afterglow-Mac-Intel\.zip"' release-check/release.json; then
-            echo "::notice::v$VERSION does not have both optional Intel Mac files (Afterglow-Mac-Intel.dmg and Afterglow-Mac-Intel.zip). Promote skips attaching them: attach the mac-intel artifact from the original release run by hand (packaging/updater-files.mjs --mac-intel + gh release upload) if needed."
+            echo "::notice::v$VERSION does not have both optional Intel Mac files (Afterglow-Mac-Intel.dmg and Afterglow-Mac-Intel.zip). Promote skips attaching them: attach the mac-intel artifact from the original release run by hand (node packaging/release-check.mjs attach-intel <that folder> $VERSION) if needed."
           fi
       - name: The release comments on the issues and pull requests its commits fixed
         if: steps.publish.outputs.published == 'true'

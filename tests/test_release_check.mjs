@@ -3,7 +3,7 @@
 // (packaging/semrel-version.cjs), and the workflows that run them.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, unlinkSync, renameSync, statSync } from "node:fs";
+import { mkdtempSync, existsSync, writeFileSync, readFileSync, rmSync, unlinkSync, renameSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -15,12 +15,15 @@ import {
   REQUIRED_ASSETS, SUMS_NAME, sumsText, writeSums, parseSums, readVersionFile, decideNextVersion,
   checkLocalFiles, checkRelease, readRelease,
   compareAssets, checkDraftLatestYml, checkDraft, fetchDraftManifests, publishDraftRelease,
+  attachIntel, checkIntel,
   previousReleaseTag, fixedNumbers, postComment, devRun, compareDevBuilds, fetchLiveDevYml, decideDevPublish,
 } from "../packaging/release-check.mjs";
 import { prepare, prepareMac, MAC_MANIFEST, FINAL_NAME } from "../packaging/updater-files.mjs";
 
 const require = createRequire(import.meta.url);
 const semrelVersion = require("../packaging/semrel-version.cjs");
+// The parser the Mac app reads latest-mac.json with.
+const { parseMacManifest } = require("../electron/lib/updates.js");
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(join(ROOT, p), "utf8").replace(/\r\n/g, "\n");
@@ -679,9 +682,26 @@ test("publish: GitHub's size and digest for each file have to be the file this r
     assert.equal(byDigest.ok, false);
     assert.ok(byDigest.problems.some((p) => /GitHub's digest for Afterglow-Mac\.dmg is not the file built here/.test(p)), byDigest.problems.join(" / "));
 
-    // GitHub without digests (an older API) must not fail anything: sizes are still checked.
+    // GitHub without digests (an older API) must not fail anything by itself: sizes are
+    // still checked.
     const noDigest = githubStub(dir, { digest: Object.fromEntries(REQUIRED_ASSETS.map((name) => [name, null])) });
     assert.equal((await publish(noDigest, dir)).ok, true);
+
+    // And a file GitHub gave no digest for is downloaded and hashed here, never taken on
+    // its size: another build's upload of exactly this length is what the digest would
+    // have caught, so the bytes are what catches it instead.
+    const sameSize = githubStub(dir, {
+      digest: Object.fromEntries(REQUIRED_ASSETS.map((name) => [name, null])),
+      bytes: { "Afterglow-Mac.zip": Buffer.alloc(1234, 9) },
+    });
+    const hashed = await publish(sameSize, dir);
+    assert.equal(hashed.ok, false);
+    assert.ok(
+      hashed.problems.some((p) => /the draft's Afterglow-Mac\.zip is not the file built here: GitHub returned no digest for it/.test(p)),
+      hashed.problems.join(" / "),
+    );
+    assert.equal(sameSize.calls.filter((c) => c.method === "PATCH").length, 0, "and that draft stays one");
+    assert.ok(sameSize.calls.some((c) => c.url === assetUrl("Afterglow-Mac.zip")), "downloaded to hash it");
 
     // The manifest uploaded can name the right zip with another build's hash.
     const manifest = JSON.parse(readFileSync(join(dir, MAC_MANIFEST), "utf8"));
@@ -955,6 +975,57 @@ test("publish: the draft's latest.yml has to describe the installer the draft ha
   }
 });
 
+test("publish: the draft's SHA256SUMS.txt is required, and has to be this build's record", async () => {
+  const dir = releaseFolder();
+  try {
+    // A draft with every file but no SHA256SUMS.txt used to publish, and the promote_tag
+    // run then had nothing to check this release with: the normal path requires it, since
+    // it is the release's own record of the files it carries (the disk image included).
+    const noSums = githubStub(dir, { without: [SUMS_NAME] });
+    const missing = await publish(noSums, dir, { attempts: 1 });
+    assert.equal(missing.ok, false);
+    assert.ok(missing.problems.some((p) => /the draft has no SHA256SUMS\.txt/.test(p)), missing.problems.join(" / "));
+    assert.equal(noSums.calls.filter((c) => c.method === "PATCH").length, 0);
+
+    // Read from the draft, through the asset API: the folder's own copy says nothing
+    // about what was uploaded — and nothing else is read once the record is missing.
+    const reads = noSums.calls.filter((c) => c.method === "GET" && c.url.startsWith(`${API}/repos/${REPO}/releases/assets/`));
+    assert.deepEqual(reads.map((c) => c.url), [assetUrl(MAC_MANIFEST), assetUrl("latest.yml")]);
+
+    // One line that is not this build's file: the promote run would check the release
+    // against another build's hashes.
+    const installer = sha256(join(dir, "Afterglow-Setup.exe"));
+    const foreign = githubStub(dir, { sums: sumsText(dir).text.replace(installer, "0".repeat(64)) });
+    const wrong = await publish(foreign, dir, { attempts: 1 });
+    assert.equal(wrong.ok, false);
+    assert.ok(
+      wrong.problems.some((p) => /SHA256SUMS\.txt has a SHA-256 the Afterglow-Setup\.exe built here does not have/.test(p)),
+      wrong.problems.join(" / "),
+    );
+    assert.equal(foreign.calls.filter((c) => c.method === "PATCH").length, 0, "and it stays a draft");
+
+    // A record that leaves a file out checks nothing for it.
+    const partial = githubStub(dir, { sums: `${installer}  ${FINAL_NAME}\n` });
+    const cut = await publish(partial, dir, { attempts: 1 });
+    assert.equal(cut.ok, false);
+    assert.ok(
+      cut.problems.some((p) => /does not list Afterglow-Setup\.exe\.blockmap, so the release would carry no record of that file/.test(p)),
+      cut.problems.join(" / "),
+    );
+
+    // A line that is not a hash and a name is a failure, not a check that passes.
+    const garbage = githubStub(dir, { sums: "not a sums file\n" });
+    const unreadable = await publish(garbage, dir, { attempts: 1 });
+    assert.equal(unreadable.ok, false);
+    assert.ok(unreadable.problems.some((p) => /not a SHA-256 and a file name/.test(p)), unreadable.problems.join(" / "));
+
+    // The folder's own record, uploaded with it, is the one that passes.
+    assert.equal((await publish(githubStub(dir), dir)).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("publish: the command takes a version and a folder, and nothing else", () => {
   const dir = mkdtempSync(join(tmpdir(), "afterglow-release-check-"));
   try {
@@ -971,6 +1042,210 @@ test("publish: the command takes a version and a folder, and nothing else", () =
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// -- the Intel files, added to the published release -----------------------------
+
+const UPLOADS = "https://uploads.github.com";
+const INTEL_DMG = "Afterglow-Mac-Intel.dmg";
+const INTEL_ZIP = "Afterglow-Mac-Intel.zip";
+const INCOMING = `${MAC_MANIFEST}.incoming`;
+const TAG_URL = `${API}/repos/${REPO}/releases/tags/v1.2.3`;
+
+// The published release attach-intel finds, and a fetch that answers for all of it: the
+// release by tag, the asset downloads, the uploads (which add to it, as GitHub's do), the
+// delete and the rename the swap needs. Each part can be broken on its own, and the
+// release's state is what a test reads afterwards — what a Mac would get.
+function intelStub(dir, {
+  manifest = null, // the latest-mac.json the release carries, when the folder's has moved on
+  failUpload = [], // asset names whose upload answers 500
+  failDelete = [], // asset names whose delete answers 500
+  failRename = false, // the rename that gives the new manifest its name answers 500
+  draft = false,
+} = {}) {
+  // The published release's files, as they are before this runs: the manifest on it is
+  // the Apple Silicon one (attach-intel adds the Intel zip to it), and the Intel files are
+  // there when an earlier run of this test put them in the folder.
+  const textNames = new Set([MAC_MANIFEST, SUMS_NAME, "latest.yml"]);
+  let nextId = 500;
+  const seeded = [...REQUIRED_ASSETS, SUMS_NAME, INTEL_DMG, INTEL_ZIP];
+  const assets = seeded
+    .filter((name) => name === SUMS_NAME || name === MAC_MANIFEST || existsSync(join(dir, name)))
+    .map((name) => {
+      const bytes = name === MAC_MANIFEST && manifest !== null
+        ? Buffer.from(manifest)
+        : name === SUMS_NAME ? Buffer.from(sumsText(dir).text) : readFileSync(join(dir, name));
+      nextId += 1;
+      return { id: nextId, name, url: `${API}/repos/${REPO}/releases/assets/${nextId}`, bytes };
+    });
+  const publicAsset = (one) => ({ id: one.id, name: one.name, size: one.bytes.length, url: one.url });
+  const byName = (name) => assets.find((a) => a.name === name) || null;
+  const calls = [];
+  const fetchFn = async (url, options = {}) => {
+    const asked = String(url);
+    const method = options.method || "GET";
+    calls.push({ url: asked, method, opts: options });
+    if (asked === TAG_URL) {
+      return reply(200, { id: 4242, tag_name: "v1.2.3", draft, prerelease: false, assets: assets.map(publicAsset) });
+    }
+    if (method === "POST" && asked.startsWith(`${UPLOADS}/repos/${REPO}/releases/4242/assets?name=`)) {
+      const name = decodeURIComponent(asked.slice(asked.indexOf("name=") + "name=".length));
+      if (failUpload.includes(name)) return reply(500, {});
+      // GitHub answers 422 for a name that is taken: this caller deletes first.
+      const taken = byName(name);
+      if (taken) assets.splice(assets.indexOf(taken), 1);
+      nextId += 1;
+      const one = { id: nextId, name, url: `${API}/repos/${REPO}/releases/assets/${nextId}`, bytes: Buffer.from(options.body) };
+      assets.push(one);
+      return reply(201, publicAsset(one));
+    }
+    const found = assets.find((a) => a.url === asked);
+    if (!found) throw new Error(`no fake for ${method} ${asked}`);
+    if (method === "DELETE") {
+      if (failDelete.includes(found.name)) return reply(500, {});
+      assets.splice(assets.indexOf(found), 1);
+      return reply(204, {});
+    }
+    if (method === "PATCH") {
+      if (failRename) return reply(500, {});
+      found.name = JSON.parse(options.body).name;
+      return reply(200, publicAsset(found));
+    }
+    return reply(200, textNames.has(found.name) ? found.bytes.toString("utf8") : found.bytes);
+  };
+  return {
+    fetchFn, calls, assets, byName,
+    names: () => assets.map((a) => a.name).sort(),
+    at: (url, method = "GET") => calls.findIndex((c) => c.url === url && c.method === method),
+  };
+}
+
+// The mac-intel artifact's two files, in the folder the release is published from (the
+// names the build gives them: attach-intel renames them).
+function addIntelFiles(dir, version = "1.2.3") {
+  writeFileSync(join(dir, `Afterglow-${version}-x64-mac.zip`), Buffer.alloc(4321, 5));
+  writeFileSync(join(dir, `Afterglow-${version}-x64.dmg`), Buffer.alloc(6000, 6));
+}
+
+test("attach-intel: the Intel files go up, and latest-mac.json is never deleted before its replacement is there", async () => {
+  const dir = releaseFolder();
+  try {
+    addIntelFiles(dir);
+    const before = readFileSync(join(dir, MAC_MANIFEST), "utf8");
+    const stub = intelStub(dir, { manifest: before });
+    const publishedUrl = stub.byName(MAC_MANIFEST).url;
+    const result = await attachIntel({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", dir });
+    assert.deepEqual(result, { ok: true, problems: [], problem: null, restored: false });
+
+    // The files first, then the manifest that names the zip: a Mac never reads an entry
+    // for a file that is not on the release yet.
+    const dmg = stub.at(`${UPLOADS}/repos/${REPO}/releases/4242/assets?name=${INTEL_DMG}`, "POST");
+    const zip = stub.at(`${UPLOADS}/repos/${REPO}/releases/4242/assets?name=${INTEL_ZIP}`, "POST");
+    const incoming = stub.at(`${UPLOADS}/repos/${REPO}/releases/4242/assets?name=${INCOMING}`, "POST");
+    const deleted = stub.at(publishedUrl, "DELETE");
+    const renamed = stub.calls.findIndex((c) => c.method === "PATCH" && c.url.startsWith(`${API}/repos/${REPO}/releases/assets/`));
+    assert.ok(dmg > 0 && zip > dmg, "both Intel files are uploaded");
+    assert.ok(incoming > zip, "then the new manifest, before anything is deleted");
+    assert.ok(deleted > incoming, "the published manifest is deleted only once its replacement is on the release");
+    assert.ok(renamed > deleted, "and the replacement is renamed into its place after that");
+    assert.deepEqual(JSON.parse(stub.calls[renamed].opts.body), { name: MAC_MANIFEST });
+
+    // What a Mac gets: one latest-mac.json, naming both zips at the sizes on the release.
+    assert.deepEqual(stub.names(), [...REQUIRED_ASSETS, SUMS_NAME, INTEL_DMG, INTEL_ZIP].sort());
+    const manifest = JSON.parse(stub.byName(MAC_MANIFEST).bytes.toString("utf8"));
+    const read = parseMacManifest(manifest, "1.2.3");
+    assert.deepEqual(read.files.map((f) => [f.arch, f.name]), [["arm64", "Afterglow-Mac.zip"], ["x64", INTEL_ZIP]]);
+    assert.equal(stub.byName(INTEL_ZIP).bytes.length, 4321, "the zip the build made");
+    assert.equal(stub.byName(INTEL_DMG).bytes.length, 6000);
+    assert.equal(manifest.files.find((f) => f.arch === "arm64").sha512, JSON.parse(before).files[0].sha512, "the Apple Silicon entry is untouched");
+
+    // The way back is on disk as well, for the day the API is not enough.
+    assert.equal(readFileSync(join(dir, `${MAC_MANIFEST}.backup`), "utf8"), before);
+
+    // The job's last step: the same read back, with both Intel files hashed against the
+    // ones built here (no manifest names the disk image).
+    assert.deepEqual(await checkIntel({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", dir }), { ok: true, problems: [], problem: null });
+    const otherDmg = intelStub(dir);
+    assert.equal(otherDmg.byName(INTEL_DMG).bytes.length, 6000, "the release has the disk image this run made");
+    otherDmg.byName(INTEL_DMG).bytes = Buffer.alloc(6000, 7);
+    const swapped = await checkIntel({ fetchFn: otherDmg.fetchFn, repo: REPO, version: "1.2.3", dir });
+    assert.equal(swapped.ok, false);
+    assert.ok(swapped.problems.some((p) => /the release's Afterglow-Mac-Intel\.dmg is not the file built here/.test(p)), swapped.problems.join(" / "));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("attach-intel: a swap that failed puts the old manifest back, and the release is read back either way", async () => {
+  const dir = releaseFolder();
+  try {
+    addIntelFiles(dir);
+    const published = readFileSync(join(dir, MAC_MANIFEST), "utf8");
+
+    // The rename that gives the new manifest its name fails: the published name is empty
+    // at that moment, which is exactly the state that must never be left behind.
+    const stub = intelStub(dir, { manifest: published, failRename: true });
+    const result = await attachIntel({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", dir });
+    assert.equal(result.ok, false);
+    assert.equal(result.restored, true, "the old bytes are uploaded again");
+    assert.equal(stub.byName(MAC_MANIFEST).bytes.toString("utf8"), published, "byte for byte what the release had");
+    assert.equal(stub.names().includes(INCOMING), false, "and nothing is left waiting under another name");
+    // The read-back ran on the state that resulted, not on what was meant to happen.
+    assert.ok(result.problems.some((p) => /the release's latest-mac\.json is not the one this run made/.test(p)), result.problems.join(" / "));
+    assert.ok(result.problems.some((p) => /latest-mac\.json names no Intel zip/.test(p)), result.problems.join(" / "));
+    assert.match(result.problems.join(" / "), /run this job again/);
+
+    // When even that fails, the run says where the bytes are and how to put them back.
+    const worse = intelStub(dir, { manifest: published, failRename: true, failUpload: [MAC_MANIFEST] });
+    const lost = await attachIntel({ fetchFn: worse.fetchFn, repo: REPO, version: "1.2.3", dir });
+    assert.equal(lost.ok, false);
+    assert.equal(lost.restored, false);
+    assert.equal(worse.byName(MAC_MANIFEST), null, "nothing there to read");
+    assert.ok(lost.problems.some((p) => /upload .*latest-mac\.json\.backup as latest-mac\.json by hand/.test(p)), lost.problems.join(" / "));
+    assert.ok(lost.problems.some((p) => /the release has no latest-mac\.json: installed Apple Silicon apps have nothing/.test(p)), lost.problems.join(" / "));
+
+    // A failed upload of the new manifest costs nothing: nothing was deleted, so the
+    // release still has the manifest it had, and the read-back says so.
+    const clean = intelStub(dir, { manifest: published, failUpload: [INCOMING] });
+    const keptUrl = clean.byName(MAC_MANIFEST).url;
+    const pull = await attachIntel({ fetchFn: clean.fetchFn, repo: REPO, version: "1.2.3", dir });
+    assert.equal(pull.ok, false);
+    assert.equal(pull.restored, false);
+    assert.equal(clean.at(keptUrl, "DELETE"), -1, "the published manifest is never deleted for an upload that did not happen");
+    assert.equal(clean.byName(MAC_MANIFEST).bytes.toString("utf8"), published);
+    assert.ok(pull.problems.some((p) => /is not the one this run made/.test(p)), pull.problems.join(" / "));
+
+    // The Intel files went up before any of that, since the manifest can name them.
+    assert.equal(clean.names().includes(INTEL_DMG), true);
+
+    // A failed upload of the Intel zip leaves half of it on the release, and the read-back
+    // says which half rather than the run guessing.
+    const half = intelStub(dir, { manifest: published, failUpload: [INTEL_ZIP] });
+    const partial = await attachIntel({ fetchFn: half.fetchFn, repo: REPO, version: "1.2.3", dir });
+    assert.equal(partial.ok, false);
+    assert.match(partial.problem, /could not upload Afterglow-Mac-Intel\.zip/);
+    assert.ok(partial.problems.some((p) => /the release has no Afterglow-Mac-Intel\.zip/.test(p)), partial.problems.join(" / "));
+    assert.equal(half.byName(INTEL_DMG) !== null, true, "the disk image is there, the zip is not");
+    assert.equal(half.byName(MAC_MANIFEST).bytes.toString("utf8"), published, "and the manifest still names only the Apple Silicon zip");
+
+    // A draft has no Apple Silicon apps reading it: the Intel files wait for it to be
+    // published, and nothing is touched.
+    const draft = intelStub(dir, { manifest: published, draft: true });
+    const early = await attachIntel({ fetchFn: draft.fetchFn, repo: REPO, version: "1.2.3", dir });
+    assert.equal(early.ok, false);
+    assert.ok(early.problems.some((p) => /is a draft/.test(p)), early.problems.join(" / "));
+    assert.equal(draft.calls.some((c) => c.method !== "GET"), false, "nothing is uploaded to a draft");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("attach-intel: the command takes a folder, a version and --check, and nothing else", () => {
+  assert.equal(cli(["attach-intel"]).code, 2, "a folder");
+  assert.equal(cli(["attach-intel", "release-files"]).code, 2, "a version");
+  assert.equal(cli(["attach-intel", "release-files", "1.2"]).code, 2);
+  assert.equal(cli(["attach-intel", "release-files", "1.2.3", "extra"]).code, 2);
+  assert.equal(cli(["attach-intel", "release-files", "1.2.3", "--repo", "nope"]).code, 2, "a repo, not a word");
 });
 
 // -- the comments after publishing -----------------------------------------------
@@ -1331,19 +1606,21 @@ test("release.yml: a draft that could not be published is recovered with promote
 test("release.yml: the Intel files are read back from the release, not just uploaded", () => {
   const wf = read(".github/workflows/release.yml");
   const intel = wf.slice(wf.indexOf("  attach-intel:"), wf.indexOf("  promote:"));
-  const upload = intel.indexOf('gh release upload "v$VERSION" release-files/Afterglow-Mac-Intel.dmg release-files/Afterglow-Mac-Intel.zip');
-  const manifest = intel.indexOf('gh release upload "v$VERSION" release-files/latest-mac.json');
-  assert.ok(upload > 0 && upload < manifest, "the files first, then the manifest that names the zip");
-  // The upload is not the word for it: what a Mac downloads is. The release is read
-  // back with the manifest this job just replaced (the Intel zip at the size it says,
-  // and the six required files still there), and both Intel files are compared with
-  // the ones built here, byte for byte: no manifest names the disk image.
-  const readBack = intel.indexOf('gh release view "v$VERSION" --json tagName,isDraft,isPrerelease,assets');
-  assert.ok(readBack > manifest, "after the manifest replaced");
-  assert.ok(intel.indexOf('gh release download "v$VERSION" --pattern latest-mac.json --dir release-check') > manifest);
-  assert.match(intel, /release-check\.mjs release release-check\/release\.json "\$VERSION" --manifest release-check\/latest-mac\.json/);
-  assert.match(intel, /for f in Afterglow-Mac-Intel\.dmg Afterglow-Mac-Intel\.zip; do/);
-  assert.match(intel, /cmp "release-check\/\$f" "release-files\/\$f"/);
+  // One command does the whole thing, so what a release is left with is tested and not
+  // shell: the two files, then the manifest swapped without a gap (never a
+  // `gh release upload --clobber`, which deletes the published manifest first and would
+  // leave installed Apple Silicon apps with nothing to check for updates against).
+  const upload = intel.indexOf('attach-intel release-files "$VERSION"');
+  assert.ok(upload > 0, "the job runs the script");
+  assert.doesNotMatch(intel, /gh release upload .*latest-mac\.json/, "a --clobber upload deletes the published manifest before it puts one back");
+  assert.doesNotMatch(intel, /updater-files\.mjs --mac-intel/, "the swap lives in the script, where it can be tested");
+  // The upload is not the word for it: what a Mac downloads is. The release is read back
+  // from GitHub by the same command in --check, in a step that runs whether the upload
+  // did or not, so the run reports what the release has rather than what it meant to do.
+  const checkAt = intel.indexOf('attach-intel release-files "$VERSION" --check');
+  assert.ok(checkAt > upload, "after the upload, off the release itself");
+  const step = intel.slice(intel.lastIndexOf("- name:", checkAt), checkAt);
+  assert.match(step, /if: \$\{\{ !cancelled\(\) \}\}/, "and it runs even when the upload step failed");
 });
 
 test("dev-build.yml: the Windows job compares with the build on the prerelease too", () => {

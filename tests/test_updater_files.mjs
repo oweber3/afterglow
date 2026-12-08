@@ -129,8 +129,13 @@ test("release: an Intel Mac build, added to the release as Afterglow-Mac-Intel.d
   const attach = wf.slice(wf.indexOf("  attach-intel:"));
   assert.match(attach, /needs: \[version, build-mac-intel, publish\]/);
   assert.match(attach, /needs\.publish\.result == 'success' && needs\.build-mac-intel\.result == 'success'/);
-  assert.match(attach, /mv "release-files\/Afterglow-\$VERSION-x64\.dmg" release-files\/Afterglow-Mac-Intel\.dmg/);
-  assert.match(attach, /gh release upload "v\$VERSION" release-files\/Afterglow-Mac-Intel\.dmg/);
+  // The two files go up under the names a release carries, and the manifest that names
+  // the zip is replaced without ever leaving the release without one: that is
+  // packaging/release-check.mjs attach-intel, not shell (the asset API deletes an asset
+  // before it can upload its replacement, which is what `gh release upload --clobber`
+  // does to a published latest-mac.json).
+  assert.match(attach, /release-check\.mjs attach-intel release-files "\$VERSION"/);
+  assert.doesNotMatch(attach, /(^|\n)\s+gh release upload/, "nothing is uploaded with --clobber inline");
 
   const manual = read(".github/workflows/mac-build.yml");
   assert.match(manual, /^on:\s*\n\s+workflow_dispatch:/m);
@@ -219,11 +224,15 @@ test("attach-intel: the Intel zip is added to the published latest-mac.json", ()
 test("release: attach-intel uploads the Intel zip before the manifest that names it", () => {
   const wf = read(".github/workflows/release.yml").replace(/\r\n/g, "\n");
   const attach = wf.slice(wf.indexOf("  attach-intel:"));
-  const order = ["gh release download", "updater-files.mjs --mac-intel", "release-files/Afterglow-Mac-Intel.zip --clobber", "release-files/latest-mac.json --clobber"];
+  // The order lives in the script, where it can be tested (tests/test_release_check.mjs:
+  // both Intel files, then the manifest that names the zip). The job hands it the folder
+  // and the version, once to attach and once to read the release back.
+  const order = ['run: node packaging/release-check.mjs attach-intel release-files "$VERSION"', 'attach-intel release-files "$VERSION" --check'];
   const at = order.map((s) => attach.indexOf(s));
   assert.ok(at.every((i) => i > 0), at.join(","));
-  assert.deepEqual([...at].sort((a, b) => a - b), at, "download, add, zip up, then manifest");
-  assert.match(attach, /uses: actions\/checkout@v5/, "needs packaging/updater-files.mjs");
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "attached, then read back");
+  assert.match(attach, /uses: actions\/checkout@v5/, "needs packaging/release-check.mjs");
+  assert.doesNotMatch(attach, /(^|\n)\s+gh release upload/, "a --clobber upload of the manifest deletes it before it puts one back");
   const publish = wf.slice(wf.indexOf("  publish:"), wf.indexOf("  attach-intel:"));
   assert.doesNotMatch(publish, /mac-intel/, "publish never has the Intel files");
 });

@@ -128,9 +128,12 @@ that changed; without it the updater downloads the whole installer).
   **`latest-mac.json`** (version, and each zip's CPU, name, size and SHA-512,
   checked with the app's own parser). Publishing carries the Apple Silicon zip
   (required) and a `latest-mac.json` listing only it; release.yml's
-  attach-intel job then uploads `Afterglow-Mac-Intel.zip` and only after that
-  replaces `latest-mac.json` with one that lists it too (`updater-files.mjs
-  --mac-intel`). An Intel Mac that finds no Intel entry waits for it for three
+  attach-intel job then uploads `Afterglow-Mac-Intel.dmg` and
+  `Afterglow-Mac-Intel.zip`, and only after that replaces `latest-mac.json` with
+  one that lists the Intel zip too — `release-check.mjs attach-intel`, which uploads
+  the new manifest under another name first, keeps the published one as the way
+  back, and puts it back if the swap fails, so the release is never left without a
+  manifest. An Intel Mac that finds no Intel entry waits for it for three
   hours after publishing, then (the Intel build failed) offers "Open download
   page" for that version. The Mac app asks GitHub's API for the latest release,
   then reads `latest-mac.json` from it; missing for a moment (being replaced)
@@ -182,12 +185,14 @@ release, and the upload is fine. Publish it by hand instead:
    commits since the previous `v*` tag in its ancestry say they fix, and prints a
    notice if the optional Intel Mac files are not attached (`promote` skips
    attaching them, so attach the original run's `mac-intel` artifact with
-   `packaging/updater-files.mjs --mac-intel` and `gh release upload` if needed).
+   `node packaging/release-check.mjs attach-intel <that folder> <version>` if needed).
    Running it on a release that is already published changes nothing.
 
 A draft with no `SHA256SUMS.txt` cannot be promoted at all (nothing would vouch for
-its disk image): that is a draft from before the file existed, and the way out is
-the one below, deleting the draft and the tag and running the release again.
+its disk image), and the normal run does not publish one without it: the draft's own
+copy has to list those files' hashes. That leaves a draft from before the file
+existed, and the way out is the one below, deleting the draft and the tag and
+running the release again.
 
 A draft whose *files* are wrong is the other case, and the failing step says
 which file: delete that draft release and the tag on GitHub, then run the
