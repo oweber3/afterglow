@@ -68,29 +68,29 @@ export function plainShare(durationMs) {
 const PLAIN_HOLD_MS = 30 * 60 * 1000;
 
 // A song's untimed (plain) lyrics as the lines every look draws: one printed line at a time, each on
-// an even share of the song (plainTimeline, which also keeps a minimum slot so a dense lyric can be
-// read), and the last line held to the end of the track - or, with no duration to spread over, from
-// its own turn on. A look that follows the words rather than the line (map, notifications) keeps the
-// hold with plainLineWords.
-export function plainLines(texts, durationMs) {
+// an even share of the song (plainTimeline). By default (`hold: true`) the last plain line has no
+// end time (Infinity) so it stays visible until the track changes, even at the exact end of the
+// song with lyric lead or past any fallback hold when duration is unknown. Looks that need a finite
+// song duration for word/gauge planning (map, notifications) pass `{ hold: false }`.
+export function plainLines(texts, durationMs, { hold = true } = {}) {
   const { lines } = plainTimeline(texts, durationMs, plainShare(durationMs));
   if (!lines.length) return lines;
   const last = lines[lines.length - 1];
-  const held = Number(durationMs) > 0
-    ? Math.max(last.end_ms, Number(durationMs))
-    : last.start_ms + PLAIN_HOLD_MS;
-  return [...lines.slice(0, -1), { ...last, end_ms: held }];
+  const end = hold
+    ? Infinity
+    : (Number(durationMs) > 0 ? Math.max(last.end_ms, Number(durationMs)) : last.start_ms + PLAIN_HOLD_MS);
+  return [...lines.slice(0, -1), { ...last, end_ms: end }];
 }
 
 // The words of one plain line, for a look that walks them word by word (map, notifications): the
-// shared estimate inside the line, with its last word held to the end of the line's share of the
-// song. Without that hold a three-line lyric over 48 s has sung its last word by 47 s, and those
-// looks show their dots while the song still has a second to run.
+// shared estimate inside the line, with its last word held to the end of the line's finite share
+// of the song.
 export function plainLineWords(line) {
   const words = wordTimings(line, { leadMs: 0 });
   if (!words.length) return words;
   const last = words[words.length - 1];
-  return [...words.slice(0, -1), { ...last, end_ms: Math.max(last.end_ms, line.end_ms) }];
+  const end = Number.isFinite(line.end_ms) ? Math.max(last.end_ms, line.end_ms) : last.end_ms;
+  return [...words.slice(0, -1), { ...last, end_ms: end }];
 }
 
 // A short identity for a lyrics message, for the caches a look keeps of a song's words: a plain
@@ -189,6 +189,7 @@ export function mountStatus(doc = document, { className = "", visuallyHidden = f
   const el = doc.createElement("p");
   el.className = ["ag-status", visuallyHidden ? "sr" : "", className].filter(Boolean).join(" ");
   el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
   let shown = "";
   (doc.body || doc.documentElement).append(el);
   return {

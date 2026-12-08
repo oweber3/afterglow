@@ -570,7 +570,8 @@ function showStatus() {
   if (track?.title) addText("status-title", track.title);
   if (track?.artist) addText("status-artist", track.artist);
   addText("status-text", words);
-  currentText.textContent = [track?.title, track?.artist, words].filter(Boolean).join(". ");
+  const spoken = [track?.title, track?.artist, words].filter(Boolean).join(". ");
+  if (currentText.textContent !== spoken) currentText.textContent = spoken;
 }
 
 function hideStatus() {
@@ -646,7 +647,8 @@ startLoop((now) => {
   if (rebuild || index !== sceneIndex) {
     scene = buildFor(shown);
     sceneIndex = index;
-    currentText.textContent = shown.line.text || "";
+    const spoken = shown.line.text || "";
+    if (currentText.textContent !== spoken) currentText.textContent = spoken;
   }
   drawLiquid(positionMs / 1000);
 });

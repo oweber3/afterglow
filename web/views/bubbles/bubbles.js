@@ -1101,7 +1101,7 @@ function frame(now) {
   const S = computeWanted(pos, lines);
   if (S.caption !== capShown) {
     capShown = S.caption;
-    if (S.caption) caption.textContent = S.caption;
+    caption.textContent = S.caption;
     caption.classList.toggle("on", !!S.caption);
   }
 

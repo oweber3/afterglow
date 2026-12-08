@@ -121,6 +121,9 @@ let sourceDirty = true;
 let plan = null;
 let lastSpoken = "";
 let spokenShown = null;   // whether the announce line is on screen too
+let glanceItem = null;
+let glanceTrack = null;
+let glanceSpoken = "";
 
 // Unsynced lyrics: each line gets an even share of the song (shared/lyricstatus.js plainLines: the
 // whole of it, so the feed lasts as long as the song does, with the last line held to its end), and
@@ -128,7 +131,7 @@ let spokenShown = null;   // whether the announce line is on screen too
 // a line is held to the end of the line, so a three-line lyric over 48 s does not run out of feed at
 // 47 s.
 function plainWordLines(texts, durationMs) {
-  return plainLines(texts, durationMs).map((line) => plainLineWords(line).map((word) => ({
+  return plainLines(texts, durationMs, { hold: false }).map((line) => plainLineWords(line).map((word) => ({
     text: word.text,
     start: word.start_ms / 1000,
     end: word.end_ms / 1000,
@@ -240,10 +243,26 @@ function setMotionBlur(pixels) {
 // A symbol or a word picture that arrives after the frame was drawn needs it drawn again.
 onGlyphsChanged(() => { painted.forget(); });
 
+// The glance row announcement: "Now playing — <title>. <artist>" plus the remaining silence once
+// when the glance appears, never re-announced every second as the countdown ticks down.
+function glanceText(item, position) {
+  if (item !== glanceItem || ag.track !== glanceTrack) {
+    glanceItem = item;
+    glanceTrack = ag.track;
+    const who = joinStatus({ title: ag.track?.title, artist: ag.track?.artist });
+    const head = who ? `Now playing — ${who}` : "Now playing";
+    const left = Math.ceil(item.end - position);
+    const tail = left > 0 ? `Next lyric in ${left} ${left === 1 ? "second" : "seconds"}` : "";
+    glanceSpoken = tail ? `${head}. ${tail}` : head;
+  }
+  return glanceSpoken;
+}
+
 // Nothing on the canvas: cleared once, then left alone.
 function drawNothing() {
   setOpacity(0);
   setMotionBlur(0);
+  glanceItem = null;
   speak(nothingText(), true);   // shown as well as announced: the canvas is empty here
   if (painted.holds(NO_FRAME)) return;
   painted.hold(NO_FRAME);
@@ -322,15 +341,18 @@ startLoop((now) => {
 
   // The words the canvas has on it, for the live region. A lyric item carries its whole line, which
   // is announced once, as the line starts (Map's #current-text announces its line the same way);
-  // a glance row is not a line but the song it names, so the song and its artist are what is heard.
+  // a glance row names the song and how long until the next lyric once when it appears.
   const current = feed.plan.currentIndex(position);
   const item = current === null ? null : feed.plan.items[current];
-  speak(
-    item && item.kind !== KIND.glance
-      ? itemText(item)
-      : joinStatus({ title: ag.track?.title, artist: ag.track?.artist }),
-    false,
-  );
+  if (item && item.kind === KIND.glance) {
+    speak(glanceText(item, position), false);
+  } else {
+    glanceItem = null;
+    speak(
+      item ? itemText(item) : joinStatus({ title: ag.track?.title, artist: ag.track?.artist }),
+      false,
+    );
+  }
 });
 
 // ---- lyric offset, as in the other views ----------------------------------------------------

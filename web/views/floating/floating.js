@@ -12,7 +12,7 @@ import { lyricsFamily } from "../../shared/fonts.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { frameAt, nextTextLine, renderKey, stateFromSearch, cleanState } from "./model.js";
-import { statusOf } from "../../shared/lyricstatus.js";
+import { mountStatus, statusLine, statusOf } from "../../shared/lyricstatus.js";
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -20,6 +20,9 @@ const body = document.body;
 const bridge = window.afterglowFloating || null; // the desktop app's preload
 const ag = createClient(); // ?demo=1: the built-in demo song, no backend needed
 followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
+// #text has aria-live="off" so word-by-word spans never chatter; visible status changes are
+// announced once via the shared polite status element outside #text.
+const status = mountStatus(document, { visuallyHidden: true });
 
 // -- settings from the app ---------------------------------------------------------
 
@@ -176,17 +179,21 @@ function render() {
     cur.className = "line cur";
     next.className = "line next";
     if (f.mode === "empty") {
-      cur.textContent = statusOf({ connected: ag.connected }).text;
+      const emptyText = statusOf({ connected: ag.connected }).text;
+      cur.textContent = emptyText;
       cur.classList.add("title");
       next.textContent = "";
       words = [];
+      status.set(emptyText);
     } else if (f.mode === "title") {
       cur.textContent = track.title || "";
       cur.classList.add("title");
       next.classList.add("sub");
       next.textContent = [track.artist, f.note].filter(Boolean).join(" · ");
       words = [];
+      status.set(statusLine({ title: track.title, artist: track.artist, text: f.note }));
     } else {
+      status.set("");
       const lines = f.lines;
       if (f.current >= 0) {
         buildLine(lines[f.current]);

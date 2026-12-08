@@ -43,11 +43,12 @@ function makeStyle() {
 // two frames later. (Without that, two frames that draw the same picture read as different ones.)
 const KEPT_STATE = ["filter", "globalAlpha", "font", "fillStyle", "strokeStyle", "lineWidth",
   "textAlign", "textBaseline", "globalCompositeOperation", "shadowBlur", "shadowColor",
-  "shadowOffsetX", "shadowOffsetY", "lineCap", "lineJoin", "imageSmoothingEnabled",
+  "shadowOffsetX", "shadowOffsetY", "lineCap", "lineJoin", "miterLimit", "imageSmoothingEnabled",
   "imageSmoothingQuality", "lineDashOffset", "direction", "letterSpacing", "wordSpacing"];
 
 function makeContext(ops) {
   const kept = [];   // the drawing state as save() left it, newest last
+  let lineDash = [];
   const ctx = {
     canvas: null, filter: "", globalAlpha: 1, font: "", fillStyle: "", strokeStyle: "", lineWidth: 1,
     textAlign: "left", textBaseline: "alphabetic", globalCompositeOperation: "source-over",
@@ -65,6 +66,8 @@ function makeContext(ops) {
   for (const name of methods) {
     ctx[name] = (...args) => {
       ops.push([name, ...args]);
+      if (name === "setLineDash") { lineDash = Array.isArray(args[0]) ? [...args[0]] : []; return undefined; }
+      if (name === "getLineDash") return [...lineDash];
       if (name === "measureText") {
         return { width: String(args[0] ?? "").length * 8, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 2 };
       }
@@ -79,14 +82,17 @@ function makeContext(ops) {
   // the view setting one.
   ctx.save = () => {
     ops.push(["save"]);
-    const snapshot = {};
+    const snapshot = { __lineDash: [...lineDash] };
     for (const key of KEPT_STATE) snapshot[key] = ctx[key];
     kept.push(snapshot);
   };
   ctx.restore = () => {
     ops.push(["restore"]);
     const snapshot = kept.pop();
-    if (snapshot) for (const key of KEPT_STATE) ctx[key] = snapshot[key];
+    if (snapshot) {
+      lineDash = snapshot.__lineDash;
+      for (const key of KEPT_STATE) ctx[key] = snapshot[key];
+    }
   };
   return new Proxy(ctx, {
     set(target, key, value) {
@@ -124,10 +130,22 @@ function makeGL(ops) {
   });
 }
 
-// A 2D path, as a canvas would take it: a view builds one for each rounded rect it fills.
+// A 2D path, as a canvas would take it: records its geometry so frame comparisons see Path2D differences.
 class FakePath {
-  rect() {} moveTo() {} lineTo() {} arc() {} arcTo() {} ellipse() {} closePath() {}
-  bezierCurveTo() {} quadraticCurveTo() {} addPath() {}
+  constructor(d) {
+    this.ops = d === undefined ? [] : [["d", String(d)]];
+  }
+  rect(...args) { this.ops.push(["rect", ...args]); }
+  roundRect(...args) { this.ops.push(["roundRect", ...args]); }
+  moveTo(...args) { this.ops.push(["moveTo", ...args]); }
+  lineTo(...args) { this.ops.push(["lineTo", ...args]); }
+  arc(...args) { this.ops.push(["arc", ...args]); }
+  arcTo(...args) { this.ops.push(["arcTo", ...args]); }
+  ellipse(...args) { this.ops.push(["ellipse", ...args]); }
+  closePath() { this.ops.push(["closePath"]); }
+  bezierCurveTo(...args) { this.ops.push(["bezierCurveTo", ...args]); }
+  quadraticCurveTo(...args) { this.ops.push(["quadraticCurveTo", ...args]); }
+  addPath(path, transform) { this.ops.push(["addPath", path, transform]); }
 }
 
 class El {
@@ -1161,13 +1179,17 @@ test("ribbon: a plain lyric upgraded to a synced one draws the new words", async
 
 // ---- a canvas drawing, as values a comparison can hold -------------------------------------
 
-/** The calls a canvas recorded, with numbers rounded and shapes named rather than identified. */
+function normValue(value) {
+  if (typeof value === "number") return Number(value.toFixed(6));
+  if (value instanceof FakePath) return ["Path2D", drawingOps(value.ops)];
+  if (Array.isArray(value)) return value.map(normValue);
+  if (value && typeof value === "object") return "shape";
+  return value;
+}
+
+/** The calls a canvas recorded, with numbers rounded and Path2D geometry preserved. */
 function drawingOps(ops) {
-  return ops.map((op) => op.map((value) => {
-    if (typeof value === "number") return Number(value.toFixed(6));
-    if (value && typeof value === "object") return "shape";
-    return value;
-  }));
+  return ops.map((op) => op.map(normValue));
 }
 
 /** What the canvas a look draws its band into added since `from`, as a comparable drawing. */
@@ -1309,19 +1331,19 @@ test("eclipse: with no duration to spread over, a plain lyric still has its last
   }
 });
 
-test("eclipse: 400 plain lines in a 12 s song keep a slot each, and run past the song", async () => {
+test("eclipse: 400 plain lines in a 12 s song spread evenly so every line is reachable", async () => {
   const texts = Array.from({ length: 400 }, (_, index) => `Made up line ${index + 1}`);
   const view = await boot("eclipse");
   try {
     assert.equal(view.error, null, `eclipse booted: ${view.error && view.error.message}`);
     connect(view);
-    // 12 s over 400 lines is 30 ms a line. Each one keeps 2.5 s, so at the end of the song (12 s)
-    // the fifth line is on screen, not the four hundredth.
+    // 12 s over 400 lines is 30 ms a line: dense plain lyrics spread evenly over the duration
+    // rather than clamping to 2.5 s per line, so the 400th line is reachable before the track ends.
     send(view, { type: "track", track: { ...TRACK, duration_ms: 12000 } });
     send(view, { type: "lyrics", ...PLAIN, plain: texts.join("\n") });
-    send(view, playback(TRACK.id, 11900));
+    send(view, playback(TRACK.id, 11980));
     step(view, 3);
-    assert.equal(eclipseLine(view), "Made up line 5", "the fifth line, on a 2.5 s slot each");
+    assert.equal(eclipseLine(view), "Made up line 400", "the four hundredth line is reachable at track end");
   } finally {
     view.restore();
   }
@@ -1445,11 +1467,18 @@ test("notifications: the line is announced as it starts, and the note on screen 
     assert.equal(writes, 1, "and not again while the line stands");
 
     // A card that is not a line - the glance row of a long silence - draws the song it names, so the
-    // song and its artist are what is announced, not the title alone.
+    // song, its artist, and the gap countdown are announced once when the glance appears.
     send(view, playback(TRACK.id, 8000));
     step(view, 3);
-    assert.equal(text, "Paper Lanterns. The Tidepools", "the glance row's words are announced");
+    assert.equal(text, "Now playing — Paper Lanterns. The Tidepools. Next lyric in 4 seconds",
+      "the glance row's words and gap context are announced");
     assert.ok(!el.classSet.has("shown"), "the canvas draws them, so the line itself stays off the page");
+    const glanceWrites = writes;
+    send(view, playback(TRACK.id, 9000));
+    step(view, 3);
+    send(view, playback(TRACK.id, 10000));
+    step(view, 3);
+    assert.equal(writes, glanceWrites, "the glance countdown does not re-announce every second");
 
     // A note on screen is a note announced: the same element, the same words. With the lyric gone
     // (an instrumental, in the app's shared wording) the canvas has nothing to draw, and what it
@@ -1480,6 +1509,292 @@ test("constellation: the words it paints are on the page for a screen reader", a
     send(view, { type: "lyrics", track_id: TRACK.id, status: "instrumental", source: "mock", lines: [], plain: null });
     step(view, 3);
     assert.equal(mountedStatus(view).text, "Paper Lanterns. Instrumental", "the canvas message, in the DOM");
+  } finally {
+    view.restore();
+  }
+});
+
+// ==== round 4 (P2 fixes) ====================================================================
+
+// --- 1. Notifications Reduce Motion: widget blobs, glance ring, capsule bars, harness ---
+
+test("harness: save() and restore() restore all canvas state including miterLimit", () => {
+  const ops = [];
+  const ctx = makeContext(ops);
+  ctx.miterLimit = 4;
+  ctx.save();
+  ctx.miterLimit = 2;
+  ctx.globalAlpha = 0.25;
+  ctx.restore();
+  assert.equal(ctx.miterLimit, 4, "miterLimit is restored");
+  assert.equal(ctx.globalAlpha, 1, "globalAlpha is restored");
+});
+
+test("notifications: with Reduce Motion widget, glance and listening capsule are static within a second", async () => {
+  // Song with: widget first line (2+ words), long silence -> glance + listening capsule -> assistant panel.
+  const RICH = {
+    track_id: TRACK.id, status: "synced", word_synced: true, source: "mock",
+    lines: [
+      {
+        start_ms: 1000, end_ms: 4000, text: "Paper lanterns",
+        words: [
+          { text: "Paper", start_ms: 1000, end_ms: 2500 },
+          { text: "lanterns", start_ms: 2500, end_ms: 4000 },
+        ],
+      },
+      {
+        start_ms: 16000, end_ms: 20000, text: "Where did you go?",
+        words: [
+          { text: "Where", start_ms: 16000, end_ms: 17000 },
+          { text: "did", start_ms: 17000, end_ms: 18000 },
+          { text: "you", start_ms: 18000, end_ms: 19000 },
+          { text: "go?", start_ms: 19000, end_ms: 20000 },
+        ],
+      },
+    ],
+    plain: null,
+  };
+
+  const capture = async (search, positions) => {
+    const view = await boot("notifications", { search });
+    try {
+      assert.equal(view.error, null, `notifications booted: ${view.error && view.error.message}`);
+      connect(view);
+      send(view, { type: "settings", lyrics_offset_ms: 0 });
+      send(view, { type: "track", track: TRACK });
+      send(view, { type: "lyrics", ...RICH });
+      return positions.map((pos) => {
+        send(view, playback(TRACK.id, pos));
+        const mark = opsCount(view, "#feed");
+        step(view, 1);
+        return frameOps(view, "#feed", mark);
+      });
+    } finally {
+      view.restore();
+    }
+  };
+
+  // Widget during a sung word (same second 0:01, inside "Paper" [1000..2500]).
+  const stillWidget = await capture("?motion=reduced", [1100, 1400]);
+  assert.ok(stillWidget[0].length > 0, "widget painted");
+  assert.deepEqual(stillWidget[1], stillWidget[0], "widget is static with Reduce Motion");
+  const movingWidget = await capture("", [1100, 1400]);
+  assert.notDeepEqual(movingWidget[1], movingWidget[0], "widget moves without Reduce Motion");
+
+  // Glance countdown ring during silence (200 ms apart within 0:06; jumps only on the next second).
+  const stillGlance = await capture("?motion=reduced", [6050, 6250, 7050]);
+  assert.ok(stillGlance[0].length > 0, "glance painted");
+  assert.deepEqual(stillGlance[1], stillGlance[0], "glance ring does not sweep within a second");
+  assert.notDeepEqual(stillGlance[2], stillGlance[0], "glance ring may jump per displayed second");
+  const movingGlance = await capture("", [6050, 6250]);
+  assert.notDeepEqual(movingGlance[1], movingGlance[0], "glance ring sweeps without Reduce Motion");
+
+  // Listening capsule bars before assistant panel (panel starts at 16000, lead up to 2.4s -> pill visible at 14100..14400).
+  const stillPill = await capture("?motion=reduced", [14100, 14300]);
+  assert.ok(stillPill[0].length > 0, "capsule painted");
+  assert.deepEqual(stillPill[1], stillPill[0], "listening capsule bars are static with Reduce Motion");
+  const movingPill = await capture("", [14100, 14300]);
+  assert.notDeepEqual(movingPill[1], movingPill[0], "listening capsule bars move without Reduce Motion");
+});
+
+// --- 2. Constellation: dots before first line and in gaps, announces timed lyrics ---
+
+test("constellation: card off shows dots before first line and in gaps, and announces timed lyrics", async () => {
+  const view = await boot("constellation");
+  try {
+    assert.equal(view.error, null, `constellation booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "settings", lyrics_offset_ms: 0, constellation_card: "off" });
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...SYNced });
+
+    const canvasTextsSince = (mark) => selectAll(view.env.body, "#c")[0].ops
+      .slice(mark)
+      .filter((op) => op[0] === "fillText")
+      .map((op) => String(op[1]));
+
+    // Before the first line: dots on canvas and announced.
+    send(view, playback(TRACK.id, 200));
+    let mark = opsCount(view, "#c");
+    step(view, 3);
+    assert.ok(canvasTextsSince(mark).includes("…"), "dots painted before the first line");
+    assert.deepEqual(mountedStatus(view), { text: "…", shown: true }, "dots announced before the first line");
+
+    // Timed lyric starts: announced once in the status region.
+    const statusEl = byClass(view, "ag-status")[0];
+    let writes = 0;
+    let statusText = statusEl.textContent;
+    Object.defineProperty(statusEl, "textContent", {
+      configurable: true,
+      get: () => statusText,
+      set: (value) => { writes += 1; statusText = String(value); },
+    });
+    send(view, playback(TRACK.id, 1200));
+    step(view, 3);
+    assert.equal(statusText, "Paper lanterns drift", "timed lyric is announced");
+    assert.equal(writes, 1, "announced once when line starts");
+    step(view, 4);
+    assert.equal(writes, 1, "no per-frame chatter while line holds");
+
+    // Inside an instrumental gap (after previous line fades): dots on canvas and announced.
+    send(view, playback(TRACK.id, 8000));
+    mark = opsCount(view, "#c");
+    step(view, 3);
+    assert.ok(canvasTextsSince(mark).includes("…"), "dots painted in instrumental gap");
+    assert.equal(statusText, "…", "dots announced in instrumental gap");
+  } finally {
+    view.restore();
+  }
+});
+
+// --- 3. Announcements: Bubbles, Album, Liquid, Floating ---
+
+function trackWrites(el) {
+  let text = el.textContent;
+  let writes = 0;
+  Object.defineProperty(el, "textContent", {
+    configurable: true,
+    get: () => text,
+    set: (value) => { writes += 1; text = String(value); },
+  });
+  return { get text() { return text; }, get writes() { return writes; } };
+}
+
+test("bubbles: #caption is a polite live region and announces status changes once", async () => {
+  const view = await boot("bubbles");
+  try {
+    assert.equal(view.error, null, `bubbles booted: ${view.error && view.error.message}`);
+    const caption = selectAll(view.env.body, "#caption")[0];
+    assert.ok(caption, "#caption exists");
+    assert.equal(caption.getAttribute("role"), "status");
+    assert.equal(caption.getAttribute("aria-live"), "polite");
+    const log = trackWrites(caption);
+    step(view, 3);
+    assert.equal(log.text, "Waiting for Afterglow…");
+    const first = log.writes;
+    assert.equal(first, 1);
+    step(view, 5);
+    assert.equal(log.writes, first, "no per-frame writes");
+    connect(view);
+    step(view, 3);
+    assert.equal(log.text, "Nothing playing");
+    assert.equal(log.writes, first + 1, "updated once on reconnect");
+  } finally {
+    view.restore();
+  }
+});
+
+test("album: #idle and #lyrNote are polite live regions and announce status changes once", async () => {
+  const view = await boot("album");
+  try {
+    assert.equal(view.error, null, `album booted: ${view.error && view.error.message}`);
+    const idle = selectAll(view.env.body, "#idle")[0];
+    const note = selectAll(view.env.body, "#lyrNote")[0];
+    assert.ok(idle && note, "#idle and #lyrNote exist");
+    assert.equal(idle.getAttribute("role"), "status");
+    assert.equal(idle.getAttribute("aria-live"), "polite");
+    assert.equal(note.getAttribute("role"), "status");
+    assert.equal(note.getAttribute("aria-live"), "polite");
+    step(view, 2);
+    assert.equal(idle.textContent, "Waiting for Afterglow…");
+    const log = trackWrites(idle);
+    connect(view);
+    step(view, 3);
+    assert.equal(log.text, "Nothing playing");
+    assert.equal(log.writes, 1, "updated once on reconnect");
+    step(view, 5);
+    assert.equal(log.writes, 1, "no per-frame chatter");
+  } finally {
+    view.restore();
+  }
+});
+
+test("liquid: live region announces visible status changes once without per-frame chatter", async () => {
+  const view = await boot("liquid");
+  try {
+    assert.equal(view.error, null, `liquid booted: ${view.error && view.error.message}`);
+    const live = selectAll(view.env.body, "#current-text")[0];
+    assert.ok(live, "Liquid has a #current-text live region");
+    assert.equal(live.getAttribute("role"), "status");
+    assert.equal(live.getAttribute("aria-live"), "polite");
+    const statusBox = selectAll(view.env.body, "#status")[0];
+    assert.equal(statusBox.getAttribute("aria-hidden"), "true", "visual #status does not double-announce");
+    step(view, 2);
+    assert.equal(live.textContent, "Waiting for Afterglow…");
+    const log = trackWrites(live);
+    connect(view);
+    step(view, 3);
+    assert.equal(log.text, "Nothing playing");
+    assert.equal(log.writes, 1, "updated once on reconnect");
+    step(view, 5);
+    assert.equal(log.writes, 1, "no per-frame chatter");
+  } finally {
+    view.restore();
+  }
+});
+
+test("floating: status is announced via a live region not under aria-live='off'", async () => {
+  const view = await boot("floating");
+  try {
+    assert.equal(view.error, null, `floating booted: ${view.error && view.error.message}`);
+    const st = byClass(view, "ag-status")[0];
+    assert.ok(st, "Floating mounts a live status element");
+    assert.equal(st.getAttribute("role"), "status");
+    assert.equal(st.getAttribute("aria-live"), "polite");
+    // Ensure it does not sit under aria-live="off".
+    for (let node = st.parentNode; node; node = node.parentNode) {
+      assert.notEqual(node.getAttribute("aria-live"), "off", "status must not sit under aria-live=off");
+    }
+    step(view, 2);
+    assert.equal(st.textContent, "Waiting for Afterglow…");
+    const log = trackWrites(st);
+    connect(view);
+    step(view, 3);
+    assert.equal(log.text, "Nothing playing");
+    assert.equal(log.writes, 1, "announced once on reconnect");
+    step(view, 5);
+    assert.equal(log.writes, 1, "no per-frame chatter");
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", track_id: TRACK.id, status: "instrumental", source: "mock", lines: [], plain: null });
+    step(view, 3);
+    assert.equal(log.text, "Paper Lanterns. The Tidepools. Instrumental");
+  } finally {
+    view.restore();
+  }
+});
+
+// --- 6. Eclipse end of plain lyrics: track end (48s/48s) and unknown duration past 30m ---
+
+test("eclipse: keeps last plain line at exact track end (with lead) and past 30m with unknown duration", async () => {
+  const view = await boot("eclipse");
+  try {
+    assert.equal(view.error, null, `eclipse booted: ${view.error && view.error.message}`);
+    connect(view);
+    send(view, { type: "settings", lyrics_offset_ms: 150 });
+    send(view, { type: "track", track: TRACK });
+    send(view, { type: "lyrics", ...PLAIN });
+    send(view, playback(TRACK.id, 48000));
+    step(view, 3);
+    assert.equal(eclipseLine(view), "Quiet boats go home", "last plain line stays visible at 48s of 48s");
+    assert.equal(box(view, "lyric-status").shown, false);
+
+    // Unknown duration far past the old 30-minute hold.
+    const unknown = { ...TRACK, id: "trk000000002", duration_ms: undefined };
+    send(view, { type: "track", track: unknown });
+    send(view, { type: "lyrics", ...PLAIN, track_id: unknown.id });
+    send(view, playback(unknown.id, 60 * 60 * 1000));
+    step(view, 3);
+    assert.equal(eclipseLine(view), "Quiet boats go home", "last plain line stays visible past 30m when duration is unknown");
+    assert.equal(box(view, "lyric-status").shown, false);
+
+    // If somehow nothing is drawable (e.g., past the last synced line), show dots rather than blank.
+    const syncedTrack = { ...TRACK, id: "trk000000003" };
+    send(view, { type: "track", track: syncedTrack });
+    send(view, { type: "lyrics", ...SYNced, track_id: syncedTrack.id });
+    send(view, playback(syncedTrack.id, 30000));
+    step(view, 3);
+    assert.equal(selectAll(view.env.body, ".lyric-layer.on").length, 0, "no active lyric layer left");
+    assert.deepEqual(box(view, "lyric-status"), { text: "…", shown: true }, "shows dots when nothing is drawable");
   } finally {
     view.restore();
   }

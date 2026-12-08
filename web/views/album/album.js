@@ -134,7 +134,8 @@ function showTrack(t) {
   if (!t) {
     body.classList.add("idle");
     // The note is the shared wording, so an idle screen reads the same here as in every look.
-    if (els.idle) els.idle.textContent = statusWords("idle", ag.connected);
+    const nextIdle = statusWords("idle", ag.connected);
+    if (els.idle && els.idle.textContent !== nextIdle) els.idle.textContent = nextIdle;
     body.classList.remove("paused");
     shownId = null;
     setExpanded(false);
@@ -295,8 +296,9 @@ function updateLyrics(force) {
     els.scroll.textContent = text;
     needMeasure = true;
   } else if (mode === "note") {
-    els.note.textContent = note;
+    if (els.note.textContent !== note) els.note.textContent = note;
   }
+  if (mode !== "note" && els.note.textContent) els.note.textContent = "";
 }
 
 els.scroll.addEventListener("click", (e) => {

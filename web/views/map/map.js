@@ -148,7 +148,7 @@ function layoutFor() {
 // the end of the line too, so the walk does not stop before the song does.
 function plainWords(texts, durationMs) {
   const out = [];
-  for (const line of plainLines(texts, durationMs)) {
+  for (const line of plainLines(texts, durationMs, { hold: false })) {
     const words = plainLineWords(line);
     if (words.length) out.push(words);
   }

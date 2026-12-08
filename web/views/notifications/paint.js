@@ -559,9 +559,10 @@ class NotifyPainter {
     const moving = this.motion > 0;
     const wobble = moving ? this.motion * Math.exp(-age / REVEAL.wobbleDecay) * Math.cos(REVEAL.wobbleOmega * age) : 0;
     // The word being sung sits a touch larger and higher, and is the brightest word in its line;
-    // there is no highlight colour. The tone is kept when the motion is not.
-    const holding = Math.min(age / REVEAL.liftAttack, 1)
-      * (1 - smooth((this.position - word.end) * REVEAL.liftRelease));
+    // there is no highlight colour. The tone is kept when the motion is not (switching instantly).
+    const holding = moving
+      ? Math.min(age / REVEAL.liftAttack, 1) * (1 - smooth((this.position - word.end) * REVEAL.liftRelease))
+      : (this.position <= word.end ? 1 : 0);
     const active = moving ? holding * this.motion : 0;
     const drop = moving ? rise * (1 - springValue(SPRINGS.word, age)) - REVEAL.lift * active : 0;
     const scale = moving
@@ -772,7 +773,7 @@ class NotifyPainter {
     for (let index = 0; index < PANEL.barCount; index++) {
       // NotifyPanel.barCount / 2 is integer division in the source: 7 / 2 = 3.
       const offset = index - 3;
-      const swing = Math.abs(Math.sin(PANEL.barPhase * index + PANEL.barSpeed * this.position));
+      const swing = Math.abs(Math.sin(PANEL.barPhase * index + (this.motion > 0 ? PANEL.barSpeed * this.position : 0)));
       const height = PANEL.barMin + PANEL.barGain * (1 - Math.abs(offset) / PANEL.barFalloff) * swing;
       const bar = {
         x: centre.x + offset * PANEL.barPitch - PANEL.barWidth / 2,
@@ -856,7 +857,9 @@ class NotifyPainter {
       const spot = WIDGET.blobSpots[index % WIDGET.blobSpots.length];
       const delay = WIDGET.blobDelay
         + (WIDGET.blobSpread * duration * index) / (Math.max(palette.length, 2) - 1);
-      const bloom = smooth((this.position - item.start - delay) / WIDGET.blobBloom);
+      const bloom = this.motion > 0
+        ? smooth((this.position - item.start - delay) / WIDGET.blobBloom)
+        : 1;
       if (!(bloom > 0)) return;
       const radius = spot[2] * METRICS.widgetHeight * (WIDGET.blobSmall + (1 - WIDGET.blobSmall) * bloom);
       const centre = { x: spot[0] * METRICS.widgetWidth, y: spot[1] * METRICS.widgetHeight };
@@ -909,7 +912,11 @@ class NotifyPainter {
     if (!(this.position < item.end + WIDGET.progressTail) || !item.words.length) return 1;
     let total = 0;
     for (const word of item.words) {
-      total += smooth((this.position - word.start) / Math.max(word.end - word.start, WIDGET.progressMinWord));
+      if (this.motion > 0) {
+        total += smooth((this.position - word.start) / Math.max(word.end - word.start, WIDGET.progressMinWord));
+      } else {
+        total += this.position >= word.start ? 1 : 0;
+      }
     }
     return total / item.words.length;
   }
@@ -976,9 +983,14 @@ class NotifyPainter {
   }
 
   // A ring that fills as the silence runs out, with the seconds left until the next line.
+  // With Reduce Motion it jumps per displayed second rather than sweeping continuously.
   drawCountdown(item) {
     const centre = GLANCE.countdownCentre;
-    const elapsed = Math.min(Math.max((this.position - item.start) / Math.max(item.end - item.start, GLANCE.minSpan), 0), 1);
+    const span = Math.max(item.end - item.start, GLANCE.minSpan);
+    const pos = this.motion > 0
+      ? this.position
+      : (this.position < item.end ? item.end - Math.ceil(item.end - this.position) : item.end);
+    const elapsed = Math.min(Math.max((pos - item.start) / span, 0), 1);
     this.drawDisc(centre);
     this.drawArc(centre, GLANCE.top, GLANCE.turn, GLANCE.trackOpacity);
     this.drawArc(centre, GLANCE.top, GLANCE.turn * elapsed, GLANCE.arcOpacity);
@@ -990,10 +1002,12 @@ class NotifyPainter {
   }
 
   // How far through the song's lyrics the playback is.
+  // With Reduce Motion it steps per displayed second so nothing sweeps mid-second.
   drawSongGauge() {
     const centre = GLANCE.songCentre;
     const length = this.feed.plan.length;
-    const progress = length > 0 ? Math.min(Math.max(this.position / length, 0), 1) : 0;
+    const pos = this.motion > 0 ? this.position : Math.floor(this.position);
+    const progress = length > 0 ? Math.min(Math.max(pos / length, 0), 1) : 0;
     this.drawDisc(centre);
     this.drawArc(centre, GLANCE.sweepStart, GLANCE.sweep, GLANCE.trackOpacity);
     this.drawArc(centre, GLANCE.sweepStart, GLANCE.sweep * progress, GLANCE.arcOpacity);

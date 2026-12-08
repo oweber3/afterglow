@@ -89,7 +89,7 @@ test("timedLines: the song's own timed lines, or plain lyrics on an even share o
   assert.deepEqual(lines.map((l) => l.text), ["Folded light", "Copper evenings", "Humming home"]);
   // 48 s over three lines: the whole song is covered, line after line, so the last one is still on
   // screen at the end of it (it used to run out at 6 s a line, two thirds of the way through).
-  assert.deepEqual(lines.map((l) => [l.start_ms, l.end_ms]), [[0, 16000], [16000, 32000], [32000, 48000]]);
+  assert.deepEqual(lines.map((l) => [l.start_ms, l.end_ms]), [[0, 16000], [16000, 32000], [32000, Infinity]]);
   assert.ok(hasLyricText(lines), "a look's timed path can draw them");
   // A song with no duration to spread over keeps the old six-second share.
   assert.equal(plainShare(48000), Infinity);
@@ -106,12 +106,16 @@ test("a plain lyric has a line to show at every moment of its song (Eclipse's em
     assert.ok(index >= 0 && line && line.text, `${at} ms has a line`);
   }
   assert.equal(currentLine(lines, track.duration_ms - 1).index, 2, "the last line ends the song");
-  // A song shorter than its plain lines' slots is not the other way round: each line keeps
-  // MIN_PLAIN_LINE_MS to be read in, so six of them run past a 9 s song instead of flashing by in it.
+  assert.equal(currentLine(lines, track.duration_ms).index, 2, "and stays active at exact track end");
+  // When lines * 2.5 s exceeds duration, plain lyrics spread evenly over the duration (no minimum)
+  // so every line stays reachable and nothing is scheduled past track end.
   const short = { ...track, duration_ms: 9000 };
   const many = timedLines(short, { ...plain, plain: ["one", "two", "three", "four", "five", "six"].join("\n") }, []);
-  assert.equal(many.at(-1).end_ms, MIN_PLAIN_LINE_MS * 6, "the last line runs past the song");
-  assert.ok(currentLine(many, 8999).line, "and there is a line at the very end of it");
+  assert.equal(many[0].end_ms, 1500, "spread evenly when 2.5 s per line does not fit");
+  assert.equal(many.at(-1).start_ms, 7500, "sixth line starts inside track duration");
+  assert.equal(many.at(-1).end_ms, Infinity, "last plain line is held until the track changes");
+  assert.equal(currentLine(many, 8999).line.text, "six", "last line is reachable before track end");
+  assert.ok(MIN_PLAIN_LINE_MS === 2500);
 });
 
 // --- which words are these: the caches a look keeps of them ----------------------
