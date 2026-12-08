@@ -77,6 +77,16 @@ test("one page width on every tab: the columns do not jump when you switch", () 
   assert.ok(!/max-width: 860px/.test(css), "the plain pages' own narrower width is gone");
 });
 
+// Only a split page has a preview to make room for: the other tabs center their column.
+test("Looks, Lights and General center their rows; only Appearance and Glow sit left", () => {
+  assert.equal(prop(rule(css, ".page.plain .content > *"), "margin-inline"), "auto",
+    "a plain page's rows are centered");
+  assert.equal(prop(rule(css, ".view-panel"), "margin"), "var(--ag-space-18) auto 0",
+    "the looks panel is centered under the rail");
+  assert.equal(prop(rule(css, ".page.split .content > *"), "margin-inline"), null,
+    "a split page's settings keep to the left of the preview");
+});
+
 // -- the page's geometry, as the browser works it out ---------------------------------------
 // The numbers below are read from the CSS (and the tokens it uses), then summed the way layout
 // does: a centred content box capped at --page-w, less its side padding, then the column a row

@@ -506,8 +506,9 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 }
 
 /* Selected view's settings panel. Its rows keep the one row width (--row-w), like the rows of
-   every other tab, however wide the window is. */
-.view-panel { position: relative; margin-top: var(--ag-space-18); max-width: var(--row-w); }
+   every other tab, however wide the window is, centered under the looks: only a split page
+   pushes its settings to the left, to make room for its preview. */
+.view-panel { position: relative; margin: var(--ag-space-18) auto 0; max-width: var(--row-w); }
 .vp-head, .vp-rows { max-width: var(--col-w); }
 .vp-head {
   display: flex;
@@ -524,7 +525,8 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 
 /* Shared page headers, headings, and liquid-glass groups */
 .page.plain .content { max-width: var(--page-w); padding-top: var(--ag-space-18); }
-.page.plain .content > * { max-width: var(--row-w); }
+/* No preview on a plain page, so its column sits in the middle of the window. */
+.page.plain .content > * { max-width: var(--row-w); margin-inline: auto; }
 /* A split page puts its settings in the one row width (--row-w) and the live preview beside
    them, so its rows are as wide as a plain page's, whatever the window's size. The preview
    takes what is left; below 1000 px (the rule further down) both stack in that column. */
