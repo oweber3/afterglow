@@ -374,7 +374,7 @@ export function createBackdrop({ still = false, stepped = false } = {}) {
     if (k === "") {
       el.style.background = "#000";
     } else if (k.startsWith("pools|")) {
-      renderPoolsScene(el, {
+      s.ready = renderPoolsScene(el, {
         track,
         quality,
         still,

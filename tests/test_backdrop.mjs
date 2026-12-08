@@ -101,13 +101,13 @@ test("sceneKey: cover is its own scene, following the picture like art", () => {
   assert.equal(sceneKey("cover", t), sceneKey("cover", { ...t, palette: ["#111111"] }));
 });
 
-test("sceneKey: pools is its own scene, following palette/color/palette_sides", () => {
+test("sceneKey: pools is its own scene, following art_url and palette/color", () => {
   assert.ok(BACKGROUNDS.includes("pools"));
   const t = { id: "a", art_url: "/art/a.jpg", palette: ["#ff0000", "#00ff00", "#0000ff"] };
   assert.equal(sceneKey("pools", null), "");
   assert.equal(sceneKey("pools", t).split("|")[0], "pools");
   assert.notEqual(sceneKey("pools", t), sceneKey("color", t));
-  assert.equal(sceneKey("pools", t), sceneKey("pools", { ...t, art_url: "/art/b.jpg" }));
+  assert.notEqual(sceneKey("pools", t), sceneKey("pools", { ...t, art_url: "/art/b.jpg" }));
   assert.notEqual(sceneKey("pools", t), sceneKey("pools", { ...t, palette: ["#112233"] }));
 });
 
