@@ -951,6 +951,12 @@ test('main.js: the Mac updater is wired, and a ready update installs when Afterg
 
 // -- AG02: Windows downloaded updates install on NEXT LAUNCH, not on quit ----------
 
+// electron-updater's answer to checkForUpdates() for a release that publishes
+// `fileName` with that SHA-512 (what latest.yml carries).
+function releaseCheck(fileName, sha, version = '1.5.0') {
+  return { isUpdateAvailable: true, updateInfo: { version, files: [{ url: fileName, sha512: sha, size: 1 }] } };
+}
+
 test('AG02: Windows downloads verify and install on next launch before the backend starts; Restart now still works', async () => {
   const cacheDir = tmp('win-pending');
   const pendingDir = path.join(cacheDir, 'pending');
@@ -960,8 +966,9 @@ test('AG02: Windows downloads verify and install on next launch before the backe
   const exeSha = sha512(exeBytes);
   const spawned = [];
 
-  function makeFakeAu() {
+  function makeFakeAu(checked = null) {
     const au = fakeAutoUpdater();
+    au.checkResult = checked;
     au.downloadedUpdateHelper = { cacheDir };
     au.downloadUpdate = async () => {
       au.calls.push('download');
@@ -1013,9 +1020,10 @@ test('AG02: Windows downloads verify and install on next launch before the backe
     await u1.setAutoInstall(true);
     assert.ok(fs.existsSync(marker));
 
-    // Next launch on 1.4.0: verified pending update installs before backend starts.
+    // Next launch on 1.4.0: the pending update installs, once the release's own
+    // metadata (fetched now) says the same SHA-512 as the file on disk.
     const eng2 = electronUpdaterEngine({
-      autoUpdater: fakeAutoUpdater(),
+      autoUpdater: makeFakeAu(releaseCheck(exeName, exeSha)),
       cacheDir,
       spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; },
       verifySignature: async () => null,
@@ -1081,6 +1089,220 @@ test('AG02: Windows downloads verify and install on next launch before the backe
     startFn.indexOf('updater.installPending()') > 0 && startFn.indexOf('updater.installPending()') < startFn.indexOf('new Backend('),
     'pending update installs before backend starts',
   );
+});
+
+// -- AG02: what runs at the next start is the file the release publishes ------------
+
+// A Windows updater cache as the last session left it: pending/update-info.json,
+// the installer, and the marker saying to run it at the next start.
+function winCache(name, { version = '1.6.0', fileName = 'Afterglow-Setup-1.6.0.exe', bytes = Buffer.from('MZ-installer'), attempts = undefined } = {}) {
+  const cacheDir = tmp(name);
+  const pendingDir = path.join(cacheDir, 'pending');
+  fs.mkdirSync(pendingDir, { recursive: true });
+  fs.writeFileSync(path.join(pendingDir, fileName), bytes);
+  const sha = sha512(bytes);
+  fs.writeFileSync(path.join(pendingDir, 'update-info.json'), JSON.stringify({ fileName, sha512: sha }));
+  const marker = path.join(cacheDir, updates.PENDING_INSTALL_FILE);
+  fs.writeFileSync(marker, JSON.stringify({ version, fileName, sha512: sha, channel: 'stable', ...(attempts === undefined ? {} : { attempts }) }));
+  return { cacheDir, pendingDir, fileName, bytes, sha, marker, done: () => fs.rmSync(cacheDir, { recursive: true, force: true }) };
+}
+
+// electron-updater whose download hands back the installer it "already has" in
+// fileDir, reporting cacheDir as its cache (where the marker goes). The real one
+// reuses pending/ the same way, after checking it against latest.yml.
+function fakeDownloadingAu({ cacheDir, fileDir = cacheDir, fileName, version = '1.6.0', bytes = Buffer.from('MZ-installer') }) {
+  const au = fakeAutoUpdater();
+  const sha = sha512(bytes);
+  au.checkResult = releaseCheck(fileName, sha, version);
+  au.downloadUpdate = async () => {
+    const dir = path.join(fileDir, 'pending');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, fileName);
+    fs.writeFileSync(file, bytes);
+    fs.writeFileSync(path.join(dir, 'update-info.json'), JSON.stringify({ fileName, sha512: sha }));
+    au.downloadedUpdateHelper = {
+      cacheDir,
+      file,
+      versionInfo: { version },
+      downloadedFileInfo: { fileName, sha512: sha, isAdminRightsRequired: false },
+    };
+    au.emit('update-downloaded', { version, downloadedFile: file, sha512: sha });
+    return [file];
+  };
+  return au;
+}
+
+test('AG02: a cached installer that is not the file the release publishes is never run', async () => {
+  const c = winCache('win-tampered');
+  const spawned = [];
+  const logs = [];
+  try {
+    // The marker, update-info.json and the installer all agree with each other,
+    // in a folder anyone can write to. Only the release says which bytes it has,
+    // and it says another file.
+    const au = fakeAutoUpdater();
+    au.checkResult = releaseCheck(c.fileName, sha512(Buffer.from('the real installer, elsewhere')), '1.6.0');
+    const eng = electronUpdaterEngine({
+      autoUpdater: au,
+      cacheDir: c.cacheDir,
+      spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; },
+      // This build is unsigned: null is "not checked", never "verified".
+      verifySignature: async () => null,
+      log: (m) => logs.push(m),
+    });
+    assert.equal(await eng.installPending({ currentVersion: '1.5.0' }), false);
+    assert.deepEqual(spawned, [], 'nothing was run');
+    assert.ok(fs.existsSync(c.marker), 'the marker stays, so a later launch can try again');
+    assert.ok(logs.some((m) => /not the file the release publishes/.test(m)), logs.join('\n'));
+
+    // Offline (or rate limited): can't confirm it, so don't run it this launch.
+    const offline = fakeAutoUpdater();
+    offline.checkForUpdates = async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); };
+    const engOffline = electronUpdaterEngine({
+      autoUpdater: offline,
+      cacheDir: c.cacheDir,
+      spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; },
+      log: (m) => logs.push(m),
+    });
+    assert.equal(await engOffline.installPending({ currentVersion: '1.5.0' }), false);
+    assert.deepEqual(spawned, []);
+    assert.ok(fs.existsSync(c.marker), 'still waiting for the next launch');
+    assert.ok(logs.some((m) => /could not check the pending update against the release/.test(m)));
+
+    // A release that doesn't list the file at all.
+    const other = fakeAutoUpdater();
+    other.checkResult = releaseCheck('Afterglow-Setup-1.9.0.exe', c.sha, '1.9.0');
+    const engOther = electronUpdaterEngine({ autoUpdater: other, cacheDir: c.cacheDir, spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; } });
+    assert.equal(await engOther.installPending({ currentVersion: '1.5.0' }), false);
+    assert.deepEqual(spawned, []);
+    assert.ok(fs.existsSync(c.marker));
+
+    // The same cache, the same bytes, and the release now agrees: it installs.
+    const ok = fakeAutoUpdater();
+    ok.checkResult = releaseCheck(c.fileName, c.sha, '1.6.0');
+    const engOk = electronUpdaterEngine({ autoUpdater: ok, cacheDir: c.cacheDir, spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; } });
+    assert.equal(await engOk.installPending({ currentVersion: '1.5.0' }), true);
+    assert.deepEqual(spawned, [[path.join(c.pendingDir, c.fileName), ['--updated', '/S', '--force-run']]]);
+  } finally {
+    c.done();
+  }
+});
+
+test('AG02: an install tried once is not tried again, and Restart now is what is offered', async () => {
+  const c = winCache('win-attempts', { attempts: 1 });
+  const spawned = [];
+  const logs = [];
+  try {
+    // The last launch ran the installer for 1.6.0 and Afterglow is still 1.5.
+    const eng = electronUpdaterEngine({
+      autoUpdater: fakeDownloadingAu({ cacheDir: c.cacheDir, fileName: c.fileName, version: '1.6.0', bytes: c.bytes }),
+      cacheDir: c.cacheDir,
+      spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; },
+      log: (m) => logs.push(m),
+    });
+    assert.equal(await eng.installPending({ currentVersion: '1.5.0' }), false);
+    assert.deepEqual(spawned, [], 'no second attempt');
+    assert.equal(fs.existsSync(c.marker), false, 'the marker is dropped after the one attempt');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(c.cacheDir, updates.FAILED_INSTALL_FILE), 'utf8')), { version: '1.6.0' });
+    assert.ok(logs.some((m) => /did not install on the last try/.test(m)));
+
+    // Later in the same launch the check finds 1.6.0 again: it is downloaded
+    // (from the cache) but never armed for the next start, so it can't loop.
+    const engine = electronUpdaterEngine({
+      autoUpdater: fakeDownloadingAu({ cacheDir: c.cacheDir, fileName: c.fileName, version: '1.6.0', bytes: c.bytes }),
+      cacheDir: c.cacheDir,
+      spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; },
+    });
+    const u = new Updater({ mode: 'install', currentVersion: '1.5.0', engine, timers: fakeTimers() });
+    await u.check();
+    await u.downloading;
+    assert.equal(u.getState().status, 'ready');
+    assert.equal(u.getState().installOnQuit, false, 'not promised for the next start');
+    assert.equal(updateText(u.getState()).line, 'Version 1.6.0 is ready. Click Restart now to install it.');
+    assert.equal(updateText(u.getState()).action, 'install');
+    assert.equal(fs.existsSync(c.marker), false, 'no marker for a version that already failed');
+    assert.deepEqual(spawned, []);
+  } finally {
+    c.done();
+  }
+});
+
+test('AG02: a pending-update marker that cannot be written is not announced as installing at the next start', async () => {
+  const base = tmp('win-marker-write');
+  const downloads = path.join(base, 'downloads');
+  const cacheDir = path.join(base, 'cache-is-a-file');
+  fs.writeFileSync(cacheDir, 'not a folder');
+  const logs = [];
+  try {
+    const engine = electronUpdaterEngine({
+      autoUpdater: fakeDownloadingAu({ cacheDir, fileDir: downloads, fileName: 'Afterglow-Setup-1.6.0.exe', version: '1.6.0' }),
+      cacheDir,
+      spawn: async () => true,
+      log: (m) => logs.push(m),
+    });
+    const u = new Updater({ mode: 'install', currentVersion: '1.5.0', engine, timers: fakeTimers() });
+    await u.check();
+    await u.downloading;
+    assert.equal(u.getState().status, 'ready');
+    assert.equal(u.getState().installOnQuit, false);
+    assert.equal(updateText(u.getState()).line, 'Version 1.6.0 is ready. Click Restart now to install it.');
+    assert.ok(logs.some((m) => /could not record the pending update/.test(m)), logs.join('\n'));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// -- Restart now: a handoff that fails must not leave the app with nothing open ------
+
+test('a Restart now handoff that fails calls onInstallFailure (main.js starts a fresh copy)', async () => {
+  const failures = [];
+  let prepared = 0;
+  const engine = fakeEngine({ check: { available: true, version: '1.5.0' } });
+  engine.install = () => { throw new Error('quitAndInstall failed'); };
+  const u = new Updater({
+    mode: 'install', currentVersion: '1.4.0', engine, timers: fakeTimers(),
+    beforeInstall: async () => { prepared += 1; },
+    onInstallFailure: (err) => failures.push(err.message),
+  });
+  await u.check();
+  await u.downloading;
+  assert.equal(u.act(), 'install');
+  await tick();
+  assert.equal(prepared, 1, 'everything was stopped for the handoff first');
+  assert.deepEqual(failures, ['quitAndInstall failed']);
+  assert.equal(u.installing, false, 'not stuck: Restart now can be pressed again');
+
+  // The Mac script rejects instead of throwing: the same path.
+  const asyncEngine = fakeEngine({ check: { available: true, version: '1.5.0' } });
+  asyncEngine.install = async () => { throw new Error('spawn EACCES'); };
+  const asyncFailures = [];
+  const u2 = new Updater({ mode: 'install', currentVersion: '1.4.0', engine: asyncEngine, timers: fakeTimers(), onInstallFailure: (err) => asyncFailures.push(err.message) });
+  await u2.check();
+  await u2.downloading;
+  assert.equal(u2.act(), 'install');
+  await tick();
+  assert.deepEqual(asyncFailures, ['spawn EACCES']);
+
+  // A recovery that itself throws is logged, not swallowed into a rejection.
+  const logs = [];
+  const u3 = new Updater({
+    mode: 'install', currentVersion: '1.4.0', engine: fakeEngine({ check: { available: true, version: '1.5.0' } }), timers: fakeTimers(),
+    log: (m) => logs.push(m),
+    onInstallFailure: () => { throw new Error('relaunch refused'); },
+  });
+  u3.engine.install = () => { throw new Error('no installer'); };
+  await u3.check();
+  await u3.downloading;
+  u3.act();
+  await tick();
+  assert.ok(logs.some((m) => /could not recover from the failed install: relaunch refused/.test(m)), logs.join('\n'));
+
+  const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  assert.match(main, /onInstallFailure:\s*restartAfterFailedUpdate/);
+  const recover = main.slice(main.indexOf('function restartAfterFailedUpdate'), main.indexOf('async function shutdown()'));
+  assert.ok(recover.includes('app.relaunch()'), 'starts a fresh copy');
+  assert.ok(recover.includes('app.exit(0)'));
+  assert.ok(recover.indexOf('notify(') > 0 && recover.indexOf('notify(') < recover.indexOf('app.exit(0)'), 'and says so first');
 });
 
 // -- AG10: explicit Restart now awaits backend stop (and Hue cleanup) before installing --

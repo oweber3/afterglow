@@ -605,11 +605,27 @@ function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workD
 // resources/app-update.yml, written by electron-builder). The updater only
 // downloads or installs when Updater says so. autoInstallOnAppQuit stays off
 // so Windows shutdown/sign-out never interrupts NSIS mid-install; instead, a
-// verified pending download installs on the next launch before the backend
-// starts (or at once with "Restart now" after stopping the backend).
+// pending download installs on the next launch before the backend starts (or at
+// once with "Restart now" after stopping the backend). What is "verified" there
+// is the release's own metadata, fetched at that moment: the marker, the update
+// info and the installer all live in a folder the user can write, and the build
+// is unsigned (so electron-updater's publisher check answers null, which proves
+// nothing). One attempt per version: a marker that survives one is dropped and
+// the version is offered with Restart now instead, so a failed install can't
+// keep running on every launch.
 // prerelease: Afterglow Dev, whose versions are X.Y.Z-dev.N and which reads
 // dev.yml from the dev-build prerelease (generic provider; packaging/dev-config.mjs).
 const PENDING_INSTALL_FILE = 'pending-install.json';
+// Next to the marker: the version whose install was tried and did not happen.
+// It is not armed for startup again, so a broken installer can't run every launch.
+const FAILED_INSTALL_FILE = 'install-failed.json';
+// One startup may run the installer. A marker that still says a newer version is
+// pending after that means it did not install (it failed, or a UAC prompt was
+// dismissed): stop there and offer Restart now instead.
+const MAX_INSTALL_ATTEMPTS = 1;
+// How long a startup waits for the release's own metadata before leaving the
+// pending update for the next launch.
+const PENDING_VERIFY_TIMEOUT_MS = 20 * 1000;
 
 function electronUpdaterEngine({
   autoUpdater,
@@ -641,21 +657,102 @@ function electronUpdaterEngine({
     return helper && helper.cacheDir ? helper.cacheDir : null;
   };
 
+  const readJson = async (file) => {
+    try {
+      return JSON.parse(await fs.promises.readFile(file, 'utf8'));
+    } catch {
+      return null;
+    }
+  };
+
+  // The version whose install was tried and did not happen, or null.
+  const failedVersion = async (dir) => {
+    const note = await readJson(path.join(dir, FAILED_INSTALL_FILE));
+    return note && parseVersion(note.version) ? String(note.version) : null;
+  };
+
+  const noteFailedInstall = async (dir, version) => {
+    try {
+      await fs.promises.writeFile(path.join(dir, FAILED_INSTALL_FILE), `${JSON.stringify({ version })}\n`, 'utf8');
+    } catch (err) {
+      log(`updates: could not record that version ${version} did not install (${err.message})`);
+    }
+  };
+
+  // Removing it can fail (a locked or read-only folder); that is logged, never
+  // hidden, and the attempt count in it is what still stops a second install.
+  const dropMarker = async (marker) => {
+    try {
+      await fs.promises.rm(marker, { force: true });
+      return true;
+    } catch (err) {
+      log(`updates: could not remove the pending update marker (${err.message})`);
+      return false;
+    }
+  };
+
+  // The marker is what makes the next launch install this version, and it carries
+  // the number of installs already tried for it, so one that survives an attempt
+  // can never cause a second. Resolves true when the marker now says what was
+  // asked for, false when it does not: the settings text then offers Restart now
+  // instead of promising the next start.
   const syncPendingMarker = async () => {
-    const dir = await resolveCacheDir();
-    if (!dir) return;
+    const dir = await resolveCacheDir().catch(() => null);
+    if (!dir) return false;
     const marker = path.join(dir, PENDING_INSTALL_FILE);
     if (!armedForNextLaunch || !downloaded) {
-      await fs.promises.rm(marker, { force: true }).catch(() => {});
-      return;
+      await dropMarker(marker);
+      return true;
     }
-    await fs.promises.mkdir(dir, { recursive: true });
-    await fs.promises.writeFile(marker, JSON.stringify(downloaded, null, 2) + '\n', 'utf8');
+    const { version } = downloaded;
+    const previous = await readJson(marker);
+    const same = previous && previous.version === version && previous.sha512 === downloaded.sha512;
+    const attempts = same && Number.isSafeInteger(previous.attempts) && previous.attempts > 0 ? previous.attempts : 0;
+    const failed = (await failedVersion(dir)) === version;
+    if (failed || attempts >= MAX_INSTALL_ATTEMPTS) {
+      if (!failed) await noteFailedInstall(dir, version);
+      log(`updates: version ${version} did not install last time; it will not be installed on startup again (Restart now still tries)`);
+      await dropMarker(marker);
+      return false;
+    }
+    try {
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.writeFile(marker, JSON.stringify({ ...downloaded, attempts }, null, 2) + '\n', 'utf8');
+      return true;
+    } catch (err) {
+      log(`updates: could not record the pending update (${err.message})`);
+      return false;
+    }
   };
 
   const clearPendingFiles = async (dir) => {
-    await fs.promises.rm(path.join(dir, PENDING_INSTALL_FILE), { force: true }).catch(() => {});
+    await dropMarker(path.join(dir, PENDING_INSTALL_FILE));
     await fs.promises.rm(path.join(dir, 'pending'), { recursive: true, force: true }).catch(() => {});
+  };
+
+  // The SHA-512 the release publishes for `fileName` right now: electron-updater
+  // fetches and reads latest.yml (dev.yml for Afterglow Dev). null when the
+  // release doesn't list that file. Rejects when the check can't be made at all.
+  const publishedSha512 = async (fileName) => {
+    let timer = null;
+    const limit = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('the release did not answer in time')), PENDING_VERIFY_TIMEOUT_MS);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+    });
+    let r;
+    try {
+      r = await Promise.race([autoUpdater.checkForUpdates(), limit]);
+    } finally {
+      clearTimeout(timer);
+    }
+    const info = r && r.updateInfo;
+    if (!info || typeof info !== 'object') return null;
+    const files = Array.isArray(info.files) ? info.files : [];
+    const listed = files.find((f) => f && typeof f.url === 'string' && path.basename(f.url) === fileName);
+    if (listed && typeof listed.sha512 === 'string' && listed.sha512) return listed.sha512;
+    if (typeof info.path === 'string' && path.basename(info.path) === fileName
+        && typeof info.sha512 === 'string' && info.sha512) return info.sha512;
+    return null;
   };
 
   return {
@@ -687,16 +784,24 @@ function electronUpdaterEngine({
       }
     },
     // Never enable autoInstallOnAppQuit on Windows: record the next-launch
-    // intent instead. Returns a promise for the marker on disk, so "ready"
-    // means the update really installs the next time Afterglow starts.
+    // intent instead. Resolves true when the marker now matches the setting, and
+    // false when it does not (it could not be written, or this version already
+    // failed to install): the user is then offered Restart now instead.
     setInstallOnQuit(on) {
       autoUpdater.autoInstallOnAppQuit = false;
       armedForNextLaunch = Boolean(on);
-      return syncPendingMarker().catch((err) => log(`updates: could not record pending update (${err.message})`));
+      return syncPendingMarker();
     },
+    // Runs at startup, before the backend starts: installs the update an earlier
+    // session downloaded, but only while the release still publishes that file.
     async installPending({ currentVersion } = {}) {
       const dir = await resolveCacheDir().catch(() => null);
       if (!dir) return false;
+      // A note about a version that is installed now (or older) says nothing.
+      const stale = await failedVersion(dir);
+      if (stale && !isNewer(stale, currentVersion)) {
+        await fs.promises.rm(path.join(dir, FAILED_INSTALL_FILE), { force: true }).catch(() => {});
+      }
       const marker = path.join(dir, PENDING_INSTALL_FILE);
       let meta;
       try {
@@ -717,6 +822,17 @@ function electronUpdaterEngine({
       if (!isNewer(meta.version, currentVersion)) {
         // Already on (or past) the pending version: clean up leftover installer files.
         await clearPendingFiles(dir);
+        return false;
+      }
+      // An install was tried for this version and Afterglow is still the old
+      // copy: it did not happen. Never run it again by itself (Restart now still
+      // does), so a broken installer can't keep the app from starting. The
+      // download is kept, so Restart now needs no second download.
+      const attempts = Number.isSafeInteger(meta.attempts) && meta.attempts > 0 ? meta.attempts : 0;
+      if (attempts >= MAX_INSTALL_ATTEMPTS) {
+        log(`updates: version ${meta.version} did not install on the last try; offering Restart now instead`);
+        await noteFailedInstall(dir, meta.version);
+        await dropMarker(marker);
         return false;
       }
       const pendingDir = path.join(dir, 'pending');
@@ -740,11 +856,15 @@ function electronUpdaterEngine({
         return false;
       }
       const exePath = path.join(pendingDir, meta.fileName);
+      let actualSha;
       try {
         const st = await fs.promises.lstat(exePath);
         if (!st.isFile()) throw new Error('not a regular file');
-        const actualSha = await hashFileSha512(exePath);
+        actualSha = await hashFileSha512(exePath);
         if (actualSha !== meta.sha512) throw new Error('SHA-512 mismatch');
+        // The installed build is unsigned and app-update.yml has no publisher, so
+        // autoUpdater.verifySignature() answers null, which means "not checked",
+        // never "verified". A reason it does give still refuses the file.
         const checkSig = verifySignature || (typeof autoUpdater.verifySignature === 'function' ? (f) => autoUpdater.verifySignature(f) : null);
         if (checkSig) {
           const sigResult = await checkSig(exePath);
@@ -755,6 +875,33 @@ function electronUpdaterEngine({
         await clearPendingFiles(dir);
         return false;
       }
+      // Everything checked so far is in a folder the user can write to: the
+      // marker, the update info and the installer could all have been replaced
+      // together. Only the release's own metadata says which bytes it publishes,
+      // so ask it now, and leave the update for the next launch when it can't say.
+      let published;
+      try {
+        published = await publishedSha512(meta.fileName);
+      } catch (err) {
+        log(`updates: could not check the pending update against the release (${err.message}); trying again at the next launch`);
+        return false;
+      }
+      if (!published) {
+        log(`updates: the release does not publish ${meta.fileName}; not installing it`);
+        return false;
+      }
+      if (published !== actualSha) {
+        log('updates: the downloaded update is not the file the release publishes; not installing it');
+        return false;
+      }
+      // Record the attempt before anything runs: a marker still here at the next
+      // launch then stops a second try, whatever became of the installer.
+      try {
+        await fs.promises.writeFile(marker, JSON.stringify({ ...meta, attempts: attempts + 1 }, null, 2) + '\n', 'utf8');
+      } catch (err) {
+        log(`updates: could not record the install attempt (${err.message}); not installing this time`);
+        return false;
+      }
       const args = ['--updated', '/S', '--force-run'];
       const admin = meta.isAdminRightsRequired === true || updateInfo.isAdminRightsRequired === true;
       const cmd = admin && process.resourcesPath ? path.join(process.resourcesPath, 'elevate.exe') : exePath;
@@ -763,10 +910,11 @@ function electronUpdaterEngine({
         await spawn(cmd, cmdArgs);
       } catch (err) {
         log(`updates: could not launch pending installer (${err.message})`);
-        await fs.promises.rm(marker, { force: true }).catch(() => {});
+        await noteFailedInstall(dir, meta.version);
+        await dropMarker(marker);
         return false;
       }
-      await fs.promises.rm(marker, { force: true }).catch(() => {});
+      await dropMarker(marker);
       log(`updates: installing pending version ${meta.version} on launch`);
       return true;
     },
@@ -796,13 +944,16 @@ function initialState({ mode, currentVersion, autoInstall, reason = null, instal
 class Updater extends EventEmitter {
   // reason: a Mac copy that can't replace itself (mode 'notify'): why (MAC_REASONS key).
   // beforeInstall: optional async hook awaited before engine.install() on explicit "Restart now".
-  constructor({ mode, currentVersion, engine = null, autoInstall = true, reason = null, log = () => {}, timers = { setTimeout, clearTimeout }, beforeInstall = null }) {
+  // onInstallFailure: called when that handoff fails after everything was already
+  // stopped for it (main.js starts a fresh copy: nothing is left on screen).
+  constructor({ mode, currentVersion, engine = null, autoInstall = true, reason = null, log = () => {}, timers = { setTimeout, clearTimeout }, beforeInstall = null, onInstallFailure = null }) {
     super();
     this.engine = mode === 'off' ? null : engine;
     this.reason = mode === 'notify' ? reason : null;
     this.log = log;
     this.timers = timers;
     this.beforeInstall = beforeInstall;
+    this.onInstallFailure = onInstallFailure;
     this.timer = null;
     this.checking = null; // the check under way
     this.manualPending = false; // the user is waiting for it
@@ -929,10 +1080,14 @@ class Updater extends EventEmitter {
         const p = pct === null ? null : Math.max(0, Math.min(100, Math.round(pct)));
         if (p !== null && p !== this.state.progress && this.state.status === 'downloading') this.set({ progress: p });
       });
-      const onQuit = this.wantInstallOnQuit();
-      await this.engine.setInstallOnQuit(onQuit);
+      const wanted = this.wantInstallOnQuit();
+      // The engine answers false when it could not record it (Windows: the
+      // marker could not be written, or this version already failed to install):
+      // the note then offers Restart now instead of promising the next start.
+      const recorded = await this.engine.setInstallOnQuit(wanted);
+      const onQuit = wanted && recorded !== false;
       const when = this.state.installOn === 'launch' ? '; it installs the next time Afterglow starts' : '; it installs when Afterglow quits';
-      this.log(`updates: version ${this.state.version} downloaded${onQuit ? when : ''}`);
+      this.log(`updates: version ${this.state.version} downloaded${onQuit ? when : wanted ? '; Restart now installs it' : ''}`);
       this.set({ status: 'ready', progress: 100, error: null, installOnQuit: onQuit });
     } catch (err) {
       this.log(`updates: download failed: ${err && err.message ? err.message : err}`);
@@ -955,22 +1110,17 @@ class Updater extends EventEmitter {
       if (this.installing) return 'install';
       this.installing = true;
       this.log(`updates: restarting to install version ${this.state.version}`);
-      if (typeof this.beforeInstall === 'function') {
-        // The backend must be gone (and its lights back) before the installer
-        // takes the app away; handing off early is what breaks the install.
-        Promise.resolve(this.beforeInstall()).then(
-          () => this.engine.install(),
-          (err) => {
-            this.installing = false;
-            this.log(`updates: could not prepare restart: ${err && err.message ? err.message : err}`);
-          },
-        ).catch((err) => {
-          this.installing = false;
-          this.log(`updates: could not start the installer: ${err && err.message ? err.message : err}`);
-        });
-      } else {
-        this.engine.install();
-      }
+      // Async, so a handoff that throws (the Mac script, quitAndInstall) rejects
+      // here and reaches installFailed() instead of vanishing in a callback.
+      const handoff = (async () => {
+        if (typeof this.beforeInstall === 'function') {
+          // The backend must be gone (and its lights back) before the installer
+          // takes the app away; handing off early is what breaks the install.
+          await this.beforeInstall();
+        }
+        await this.engine.install();
+      })();
+      handoff.catch((err) => this.installFailed(err));
       return 'install';
     }
     if (status === 'available' && (mode === 'notify' || manual)) {
@@ -982,6 +1132,20 @@ class Updater extends EventEmitter {
       return 'download';
     }
     return null;
+  }
+
+  // The Restart now handoff failed. Everything was already stopped for it, so
+  // the app must not be left running with nothing open: onInstallFailure has
+  // main.js start a fresh copy and tell the user.
+  installFailed(err) {
+    this.installing = false;
+    this.log(`updates: could not start the installer: ${err && err.message ? err.message : err}`);
+    if (typeof this.onInstallFailure !== 'function') return;
+    try {
+      this.onInstallFailure(err);
+    } catch (hookErr) {
+      this.log(`updates: could not recover from the failed install: ${hookErr && hookErr.message ? hookErr.message : hookErr}`);
+    }
   }
 
   // Afterglow is quitting (main.js shutdown). The Mac engine installs a
@@ -1005,8 +1169,13 @@ class Updater extends EventEmitter {
     // While downloading the flag stays on (see runDownload); it is applied when done.
     let recorded;
     if (this.state.status !== 'downloading') {
-      recorded = this.engine.setInstallOnQuit(this.wantInstallOnQuit());
-      this.set({ installOnQuit: this.wantInstallOnQuit() });
+      const wanted = this.wantInstallOnQuit();
+      recorded = Promise.resolve(this.engine.setInstallOnQuit(wanted)).then((ok) => {
+        // Not recorded (Windows): say Restart now rather than promise the next start.
+        if (wanted && ok === false) this.set({ installOnQuit: false });
+        return ok;
+      });
+      this.set({ installOnQuit: wanted });
     }
     if (auto && this.state.status === 'available') this.download();
     return recorded;
@@ -1071,6 +1240,7 @@ module.exports = {
   REPO, RELEASES_URL, LATEST_API_URL, FIRST_CHECK_MS, CHECK_EVERY_MS, CHECK_TIMEOUT_MS,
   MAC_MANIFEST, MAC_ZIPS, MAC_REASONS, MAX_UPDATE_BYTES, MAC_TOOLS, INTEL_GRACE_MS,
   DEV_TAG, DEV_DOWNLOAD_URL, DEV_PAGE_URL, MAC_DEV_MANIFEST, MAC_DEV_ZIPS, PENDING_INSTALL_FILE, channelOfVersion, checkDevBuild,
+  FAILED_INSTALL_FILE, MAX_INSTALL_ATTEMPTS, PENDING_VERIFY_TIMEOUT_MS,
   updateMode, parseVersion, isNewer, parseLatestRelease, releasePageEngine, electronUpdaterEngine,
   releaseAssetUrl, parseMacManifest, macBundlePath, macInstallBlocker, shQuote, macSwapScript,
   parseDesignatedRequirement, isStableRequirement, macUpdateEngine, execRun, spawnDetached, spawnInstaller,

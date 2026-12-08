@@ -581,7 +581,7 @@ function createUpdater(p) {
   } catch (err) {
     log(`updates: could not start the updater (${err.message})`);
   }
-  return new updates.Updater({ mode: engine ? mode : 'off', currentVersion, engine, autoInstall: p.auto_update, beforeInstall: stopForUpdate, reason, log });
+  return new updates.Updater({ mode: engine ? mode : 'off', currentVersion, engine, autoInstall: p.auto_update, beforeInstall: stopForUpdate, onInstallFailure: restartAfterFailedUpdate, reason, log });
 }
 
 // The home window's note: only when there is something to do.
@@ -929,6 +929,22 @@ async function stopForUpdate() {
   installingUpdate = true;
   await shutdown();
   backendStopped = true;
+}
+
+// Restart now stopped the windows, the tray and the backend, and then the
+// installer handoff failed: the app would sit there with nothing open. Start a
+// fresh copy (which checks for updates as usual) and say what happened.
+function restartAfterFailedUpdate(err) {
+  log(`updates: the update did not install (${err && err.message ? err.message : err}); starting Afterglow again`);
+  shuttingDown = false;
+  installingUpdate = false;
+  notify('Afterglow updates', `Afterglow couldn't install the update. It is still on version ${app.getVersion()}.`);
+  try {
+    app.relaunch();
+  } catch (relaunchErr) {
+    log(`could not start Afterglow again: ${relaunchErr.message}`);
+  }
+  app.exit(0);
 }
 
 async function shutdown() {
