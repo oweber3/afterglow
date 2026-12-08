@@ -289,6 +289,26 @@ test('AG11: a mock feed already on the port is reused by the mock app (it has no
   await assert.rejects(real.start(), (err) => err.code === 'PORT_IN_USE');
 });
 
+test('AG11: a source backend started by hand (run.ps1) has no code stamp and is still reused', async (t) => {
+  const port = await freePort();
+  let healthBody = { app: 'afterglow', version: '0.1.0', build: 'source:0.1.0:c:\\repo' };
+  const server = http.createServer((q, r) => (q.url === '/health' ? r.end(JSON.stringify(healthBody)) : r.end('ok')));
+  await new Promise((r) => server.listen(port, '127.0.0.1', r));
+  t.after(() => server.close());
+
+  const own = 'source:0.1.0:c:\\repo:1700000000000';
+  const app = new Backend({ root: process.cwd(), port, command: 'does-not-exist', buildId: own, log: () => {} });
+  assert.deepEqual(await app.start(), { reused: true }, 'the same tree; how old it is cannot be told from here');
+
+  // A backend this app left running from an older tree does carry a stamp: refused.
+  healthBody = { app: 'afterglow', version: '0.1.0', build: 'source:0.1.0:c:\\repo:1600000000000' };
+  await assert.rejects(app.start(), (err) => err.code === 'PORT_IN_USE' && /another or older Afterglow backend/.test(err.message));
+
+  // Another folder (or version): refused too.
+  healthBody = { app: 'afterglow', version: '0.1.0', build: 'source:0.1.0:d:\\other' };
+  await assert.rejects(app.start(), (err) => err.code === 'PORT_IN_USE');
+});
+
 test('AG11: spawned backend receives AFTERGLOW_BUILD_ID and computeBuildId distinguishes packaged vs source', async () => {
   const fs = require('node:fs');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afterglow-buildid-'));
@@ -323,6 +343,49 @@ test('AG11: spawned backend receives AFTERGLOW_BUILD_ID and computeBuildId disti
   assert.deepEqual(await b.start(), { reused: false });
   assert.equal((await probeDetails(port)).build, 'custom-build-42');
   await b.stop(3000);
+});
+
+// -- AG11: a changed .py file under afterglow/ is a different development build ------
+
+test('AG11: the source build id follows the newest .py file, so a stale dev backend is told apart', () => {
+  const fs = require('node:fs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'afterglow-buildid-mtime-'));
+  const stamp = (id) => Number(id.slice(id.lastIndexOf(':') + 1));
+  try {
+    fs.mkdirSync(path.join(root, 'afterglow', 'lights'), { recursive: true });
+    const files = [
+      path.join(root, 'afterglow', '__init__.py'),
+      path.join(root, 'afterglow', 'server.py'),
+      path.join(root, 'afterglow', 'lights', 'model.py'),
+    ];
+    fs.writeFileSync(files[0], '__version__ = "1.2.3"\n');
+    fs.writeFileSync(files[1], 'print("hi")\n');
+    fs.writeFileSync(files[2], 'x = 1\n');
+    const old = new Date('2024-01-01T00:00:00Z');
+    for (const f of files) fs.utimesSync(f, old, old);
+    const before = computeBuildId({ root, packaged: false, platform: 'win32' });
+    assert.equal(before, computeBuildId({ root, packaged: false, platform: 'win32' }), 'the same tree gives the same id');
+    assert.match(before, /^source:1\.2\.3:/, 'still starts with the version');
+    assert.equal(stamp(before), old.getTime(), 'the newest .py file, anywhere under afterglow/');
+
+    // An editor save or a git checkout of one file: a different build.
+    const newer = new Date('2024-06-01T00:00:00Z');
+    fs.utimesSync(files[2], newer, newer);
+    const after = computeBuildId({ root, packaged: false, platform: 'win32' });
+    assert.notEqual(after, before, 'a backend left running from the old tree is not reused');
+    assert.equal(stamp(after), newer.getTime());
+
+    // Bytecode caches and files that aren't Python don't count.
+    const pycache = path.join(root, 'afterglow', '__pycache__');
+    fs.mkdirSync(pycache);
+    fs.writeFileSync(path.join(pycache, 'server.cpython-312.pyc'), 'x');
+    fs.writeFileSync(path.join(root, 'afterglow', 'notes.txt'), 'x');
+    const later = new Date('2025-01-01T00:00:00Z');
+    for (const f of [path.join(pycache, 'server.cpython-312.pyc'), path.join(root, 'afterglow', 'notes.txt')]) fs.utimesSync(f, later, later);
+    assert.equal(computeBuildId({ root, packaged: false, platform: 'win32' }), after);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // -- AG73: non-HTTP port occupants and quarantine guidance ----------------------------

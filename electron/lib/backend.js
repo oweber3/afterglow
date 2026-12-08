@@ -164,6 +164,37 @@ function readBackendVersion(root) {
   return '0.1.0';
 }
 
+// The newest modification time of the .py files under `dir` (afterglow/), in ms:
+// 0 when there are none or it can't be read.
+function newestPyMtimeMs(dir) {
+  let newest = 0;
+  const entries = (d) => {
+    try {
+      return fs.readdirSync(d, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+  };
+  const walk = (d) => {
+    for (const entry of entries(d)) {
+      const p = path.join(d, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== '__pycache__') walk(p);
+        continue;
+      }
+      if (!entry.name.endsWith('.py')) continue;
+      try {
+        const st = fs.statSync(p);
+        if (st.mtimeMs > newest) newest = st.mtimeMs;
+      } catch {
+        // a file that went away while walking: not this build's business
+      }
+    }
+  };
+  walk(dir);
+  return newest;
+}
+
 function computeBuildId({ root, mock = false, packaged = false, resourcesPath = process.resourcesPath, platform = process.platform, appVersion = null } = {}) {
   if (mock) return 'mock';
   if (packaged) {
@@ -179,7 +210,13 @@ function computeBuildId({ root, mock = false, packaged = false, resourcesPath = 
   }
   const resolved = path.resolve(root || '.');
   const norm = platform === 'win32' ? resolved.toLowerCase() : resolved;
-  return `source:${readBackendVersion(resolved)}:${norm}`;
+  // The folder and the version stay the same while the code in it changes, so a
+  // backend left running from an older copy of the tree looked like this build.
+  // Its newest .py file does change (an editor save, a git checkout): that tells
+  // them apart, and a stale one is reported instead of reused. A backend started
+  // by hand (run.ps1) has no id of this kind, so it is only reused while nothing
+  // in afterglow/ changed since.
+  return `source:${readBackendVersion(resolved)}:${norm}:${Math.trunc(newestPyMtimeMs(path.join(resolved, 'afterglow')))}`;
 }
 
 function missingPackagedError(command, platform = process.platform) {
@@ -249,12 +286,22 @@ class Backend {
 
   // An Afterglow on the port is ours only if it is the same kind (mock feed or
   // backend) and the same build. The mock feed has no build id of its own: its
-  // suffix ("mock") is the identity.
+  // suffix ("mock") is the identity. A source build the app started answers with
+  // the folder, the version and the newest .py file, so a backend left running
+  // from an older copy of the tree is refused; one started by hand (run.ps1)
+  // answers without that stamp and can't be compared further, so it is reused
+  // (electron/README.md).
   matchesExpected(found) {
     if (!found || found.status !== 'afterglow') return false;
     if (Boolean(found.mock) !== Boolean(this.mock)) return false;
-    if (!this.mock && this.buildId && found.build !== this.buildId) return false;
-    return true;
+    if (this.mock || !this.buildId) return true;
+    const own = String(this.buildId);
+    if (found.build === own) return true;
+    if (own.startsWith('source:')) {
+      const plain = own.replace(/:\d+$/, '');
+      if (plain !== own && found.build === plain) return true;
+    }
+    return false;
   }
 
   // Start (or reuse a server already answering on the port) and wait until ready.
