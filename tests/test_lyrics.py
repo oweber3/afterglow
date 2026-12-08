@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import time
+import unicodedata
 from pathlib import Path
 
 import httpx
@@ -969,12 +970,31 @@ def test_whole_words_that_name_another_song_are_not_the_same_title():
         assert _title_agrees("Silver", other), other
 
 
+def test_a_recording_named_by_its_place_is_still_the_song():
+    from afterglow.lyrics import _title_agrees
+    # A live recording says where (or when) it was made. The words after the
+    # place are a place, not title words, so they may be anything: LRCLIB lists
+    # "Silver (Live at Wembley)" with the album version, same artist, same
+    # album, and a player without a duration must still match it.
+    for other in ("Silver (Live at Wembley)", "Silver - Live at Wembley",
+                  "Silver (Live from Abbey Road)", "Silver (Live in 1985)",
+                  "Silver (live in Paris)", "Silver (Recorded at the Roundhouse)",
+                  "Silver (Sessions from the Barn)", "Silver (Live at Wembley, 1985)"):
+        assert _title_agrees("Silver", other), other
+    # A word of its own is another song, whether or not a note sits next to it.
+    for other in ("Silver Lantern", "Silver Demo Tape", "Silver (Demo Tape)",
+                  "Silver Studio", "Silver at Wembley"):
+        assert not _title_agrees("Silver", other), other
+
+
 def test_score_candidate_folds_accents_and_apostrophes():
     from afterglow.lyrics import TrackQuery, score_candidate
     # A catalog and a player spell these apart. The raw letters alone sit under
-    # MIN_TITLE_SIMILARITY, so the folded comparison has to come first.
-    assert lyrics._similarity("Été", "Ete") == 1.0
-    assert lyrics._similarity("L’été", "Lete") == 1.0
+    # MIN_TITLE_SIMILARITY, so the folded comparison has to come first. It
+    # scores just under an exact match, so the exact spelling wins a tie.
+    assert lyrics._similarity("Été", "Ete") == lyrics.FOLDED_SIMILARITY
+    assert lyrics._similarity("L’été", "Lete") == lyrics.FOLDED_SIMILARITY
+    assert lyrics._similarity("Lete", "Lete") == 1.0
     for wanted_title, candidate_title in (("Été", "Ete"), ("Ete", "Été"),
                                           ("L’été", "Lete"), ("Lete", "L’été")):
         wanted = TrackQuery(wanted_title, "Made Up Band", "Imaginary")
@@ -984,6 +1004,25 @@ def test_score_candidate_folds_accents_and_apostrophes():
     assert score_candidate(TrackQuery("Été", "Made Up Band", "Imaginary"),
                            TrackQuery("Hiver", "Made Up Band", "Imaginary", 200000),
                            strict_title=True) == 0
+
+
+def test_the_exact_spelling_wins_a_tie_between_two_catalog_entries():
+    # "Lete" and "L'été" fold to the same letters, so both score as the song:
+    # a plain tie lets the cover lookup keep whichever comes first in Apple's
+    # results, and the wrong artist's art with it. The exact spelling must win.
+    from afterglow.coverlookup import best_match
+
+    def entry(title, artwork):
+        return {"trackName": title, "artistName": "Made Up Band",
+                "collectionName": "Imaginary", "trackTimeMillis": 200000,
+                "artworkUrl100": artwork}
+
+    exact = entry("Lete", "https://example.invalid/exact.jpg")
+    folded = entry("L’été", "https://example.invalid/folded.jpg")
+    assert lyrics._similarity("Lete", "L’été") < lyrics._similarity("Lete", "Lete")
+    for order in ((folded, exact), (exact, folded)):
+        best = best_match(list(order), "Lete", "Made Up Band", "Imaginary", 200000)
+        assert best is not None and best["artworkUrl100"].endswith("exact.jpg"), order
 
 
 def test_a_fragment_title_from_search_is_not_used(tmp_path):
@@ -1014,6 +1053,18 @@ def test_a_title_with_a_word_of_its_own_is_not_the_song_without_a_duration(tmp_p
 def test_a_recording_qualifier_matches_without_a_duration(tmp_path):
     for i, title in enumerate(("Silver (Live)", "Silver - 2011 Remaster",
                                "Silver (feat. Made Up Guest)")):
+        hit = record(id=2, trackName=title, duration=200,
+                     syncedLyrics="[00:01.00]made-up line")
+        res = run_fetch(FakeLrclib(search=[hit]), tmp_path / str(i), title="Silver",
+                        duration_ms=None)
+        assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "made-up line", title
+
+
+def test_a_live_at_place_recording_matches_without_a_duration(tmp_path):
+    # The player knows no duration, so only the titles can agree: a recording
+    # that names where it was made is a recording of the song.
+    for i, title in enumerate(("Silver (Live at Wembley)", "Silver - Live at Wembley",
+                               "Silver (Live in 1985)", "Silver (Recorded at the Roundhouse)")):
         hit = record(id=2, trackName=title, duration=200,
                      syncedLyrics="[00:01.00]made-up line")
         res = run_fetch(FakeLrclib(search=[hit]), tmp_path / str(i), title="Silver",
@@ -1182,10 +1233,38 @@ def test_legacy_cache_cannot_supply_lyrics_for_a_known_album(tmp_path):
     assert run_fetch(offline, tmp_path, album="").lines[0]["text"] == "old made-up line"
 
 
-def write_old_layout_entry(tmp_path, album, duration_ms=215000, **body):
-    """A cache entry as version 12 wrote it: the album (and the clean edit) as
-    bare fields, under the key layout version 13 no longer computes."""
-    key = lyrics._legacy_cache_key("Paper Lanterns", "Made Up Band", album)
+def v12_cache_key(title, artist, album=""):
+    """The key cache version 12 computed, copied from it word for word.
+
+    Version 12's key was the normalized artist and title, then the bare album,
+    and no field for the clean edit. Written out here, not taken from this
+    version's helper, so these tests check the old layout itself."""
+    key = lyrics._normalize(artist) + "\n" + lyrics._normalize(clean_title(title))
+    edition = lyrics._squash(unicodedata.normalize("NFKC", album).casefold())
+    return key + "\n" + edition if edition else key
+
+
+def test_the_old_key_layout_is_reproduced_as_version_12_wrote_it():
+    # Literal keys, so a change to the helper cannot quietly "fix" the fixtures.
+    assert v12_cache_key("Paper Lanterns", "Made Up Band", "Imaginary") \
+        == "made up band\npaper lanterns\nimaginary"
+    assert v12_cache_key("Paper Lanterns", "Made Up Band", "") \
+        == "made up band\npaper lanterns"
+    # The clean edit had no field: it shared the explicit track's key.
+    assert v12_cache_key("Silver (Clean)", "Made Up Band", "Imaginary") \
+        == "made up band\nsilver\nimaginary"
+    # And that is what the migration reads, for both album cases.
+    for title, album in (("Paper Lanterns", "Imaginary"), ("Paper Lanterns", ""),
+                         ("Silver (Clean)", "Imaginary"), ("Silver (Clean)", "")):
+        assert lyrics._legacy_cache_key(title, "Made Up Band", album) \
+            == v12_cache_key(title, "Made Up Band", album), (title, album)
+
+
+def write_old_layout_entry(tmp_path, album, duration_ms=215000, title="Paper Lanterns",
+                           artist="Made Up Band", **body):
+    """A cache entry as version 12 wrote it: under the key version 13 no longer
+    computes (see v12_cache_key)."""
+    key = v12_cache_key(title, artist, album)
     data = {"v": 12, "key": key, "saved_at": time.time(), "status": "synced",
             "lines": [{"start_ms": 1000, "end_ms": 2000, "text": "old made-up line"}],
             "plain": None, "duration_ms": duration_ms, **body}
@@ -1229,6 +1308,52 @@ def test_an_old_layout_entry_with_nothing_to_sing_is_a_miss(tmp_path):
                            lines=[{"start_ms": 1000, "end_ms": 2000, "text": "♪"}])
     offline = FakeLrclib(fail=httpx.ConnectError("offline"))
     assert run_fetch(offline, tmp_path).status == STATUS_NOT_FOUND
+
+
+def test_a_clean_edition_from_the_old_layout_still_plays_offline(tmp_path):
+    # Version 12 had no field for the clean edit: it filed "Silver (Clean)" on
+    # the album under the same key as the explicit track, the album and nothing
+    # more. Offline, that entry is the clean edit's only lyrics.
+    bleeped = [{"start_ms": 1000, "end_ms": 2000, "text": "**** the made-up silver line"}]
+    key = write_old_layout_entry(tmp_path, "Imaginary", title="Silver (Clean)", lines=bleeped)
+    assert key == "made up band\nsilver\nimaginary"
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    res = run_fetch(offline, tmp_path, title="Silver (Clean)")
+    assert res.status == STATUS_SYNCED and res.lines[0]["text"] == bleeped[0]["text"]
+    # Bleeped text fits the clean edit, so it is filed under the clean edit's own
+    # key, where the next lookup (offline too) finds it without asking anyone.
+    clean_key = lyrics.cache_key("Silver (Clean)", "Made Up Band", "Imaginary", with_edition=True)
+    stored = json.loads(lyrics._cache_path(tmp_path, clean_key).read_text(encoding="utf-8"))
+    assert stored["v"] == lyrics.CACHE_VERSION and stored["status"] == STATUS_SYNCED
+    again = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(again, tmp_path, title="Silver (Clean)").to_dict() == res.to_dict()
+    assert again.requests == []
+
+
+def test_an_old_layout_clean_entry_is_not_the_explicit_edition_s_lyrics(tmp_path):
+    # The same old entry, asked for by the explicit track: bleeped words do not
+    # fit it (see _fits_edition), so it is neither shown nor promoted.
+    write_old_layout_entry(tmp_path, "Imaginary", title="Silver (Clean)",
+                           lines=[{"start_ms": 1000, "end_ms": 2000,
+                                   "text": "**** the made-up silver line"}])
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(offline, tmp_path, title="Silver").status == STATUS_NOT_FOUND
+    explicit_key = lyrics.cache_key("Silver", "Made Up Band", "Imaginary", with_edition=True)
+    assert not lyrics._cache_path(tmp_path, explicit_key).exists()
+
+
+def test_an_entry_this_version_wrote_is_not_read_through_the_old_layout(tmp_path):
+    # A version 13 entry names the album in a field of its own, so its key is
+    # not the old layout's. Reading one from the old path would hand its lyrics
+    # to another song whose old key happens to look the same.
+    key = "made up band\nsilver\nimaginary"
+    data = {"v": lyrics.CACHE_VERSION, "key": key, "saved_at": time.time(),
+            "status": "synced", "duration_ms": 200000, "plain": None,
+            "lines": [{"start_ms": 1000, "end_ms": 2000, "text": "another song's line"}]}
+    lyrics._cache_path(tmp_path, key).write_text(json.dumps(data), encoding="utf-8")
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(offline, tmp_path, title="Silver", duration_ms=200000).status \
+        == STATUS_NOT_FOUND
 
 
 # ------------------------------------------------------------------ chain

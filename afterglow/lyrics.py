@@ -120,6 +120,10 @@ MATCH_THRESHOLD = 0.5
 # part of the other at letter level ("Run" / "Runaway") is a different song, and
 # so is one with a word of its own added ("Silver" / "Silver Lantern").
 SAME_TITLE_SIMILARITY = 0.85
+# A title that differs only in its accents or apostrophes ("Été" / "Ete"): the
+# same song, but a hair under the exact spelling, so the exact one wins a tie
+# between two catalog entries (see _similarity).
+FOLDED_SIMILARITY = 0.99
 # Used for the last line when neither the player nor the provider gives a duration.
 DEFAULT_LAST_LINE_MS = 5000
 # Word-synced files have no empty (gap) lines. A silence of at least this long
@@ -176,6 +180,10 @@ SPREAD_MAX_SPAN_MS = 30_000
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
 CACHE_VERSION = 13
+# The cache version whose key layout _legacy_cache_key reproduces, for entries
+# written before the album and the clean edit had fields of their own. Version
+# 12 kept it, and so did 11 before it.
+LEGACY_CACHE_VERSION = 12
 
 
 # --------------------------------------------------------------------------
@@ -314,12 +322,21 @@ def _similarity(a: str, b: str) -> float:
     """How alike two strings are, 0..1, ignoring accents and apostrophes as well
     as case and punctuation: a catalog and a player often spell one song apart
     ("Été" / "Ete", "L'été" / "Lete"), and the bare letters alone would leave
-    those under every rule below."""
-    a, b = _normalize(_fold(a)), _normalize(_fold(b))
+    those under every rule below. The exact spelling still scores higher
+    (FOLDED_SIMILARITY for the rest), so it wins a tie between two entries that
+    fold alike, as "Lete" and "L'été" do: picking the first of those would hand
+    a song the art of another. Pure."""
+    a_raw, b_raw = a, b
+    a, b = _normalize(a), _normalize(b)
     if not a or not b:
         return 0.0
     if a == b:
         return 1.0
+    a, b = _normalize(_fold(a_raw)), _normalize(_fold(b_raw))
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return FOLDED_SIMILARITY
     ratio = difflib.SequenceMatcher(None, a, b).ratio()
     # "A & B" vs "A", or "Song" vs "Song live": containment counts as close.
     if a in b or b in a:
@@ -375,19 +392,28 @@ def _symbols_of(title: str) -> str:
 _RECORDING_WORDS = frozenset({
     "acoustic", "alternate", "anniversary", "bonus", "clean", "demo", "digital",
     "edit", "explicit", "extended", "instrumental", "live", "mix", "mixed", "mono",
-    "original", "radio", "remaster", "remastered", "remix", "remixed", "session",
-    "sessions", "single", "stereo", "take", "unplugged", "version",
+    "original", "radio", "recorded", "recording", "remaster", "remastered", "remix",
+    "remixed", "session", "sessions", "single", "stereo", "take", "unplugged", "version",
 })
 # The small words a version note is written with ("the", "and").
 _GLUE_WORDS = frozenset({"a", "an", "and", "or", "the"})
 # What a guest credit starts with: the name after it is not a title word.
 _GUEST_WORDS = frozenset({"feat", "featured", "featuring", "ft", "with"})
+# A recording named by where (or when) it was made: "Live at Wembley",
+# "Recorded at the Roundhouse", "Live in 1985", "Sessions from the Barn". The
+# words after the place lead are a place, so anything may follow them.
+_PLACE_MARKERS = frozenset({"live", "recorded", "recording", "session", "sessions",
+                            "unplugged"})
+_PLACE_LEADS = frozenset({"at", "from", "in", "on"})
+# Every word a version or recording note is made of.
+_NOTE_WORDS = _RECORDING_WORDS | _PLACE_MARKERS
 _TITLE_YEAR = re.compile(r"^(?:19|20)\d{2}$")
 
 
 def _qualifier_words(words: list[str]) -> bool:
     """True when ``words`` only name a version or recording of a song (a
-    qualifier, a year, a guest credit), not another song. Pure."""
+    qualifier, a year, a guest credit, or the place a recording was made), not
+    another song. Pure."""
     rest = list(words)
     while rest and rest[0] in _GLUE_WORDS:
         rest = rest[1:]
@@ -395,9 +421,14 @@ def _qualifier_words(words: list[str]) -> bool:
         return False
     if rest[0] in _GUEST_WORDS:
         return True
-    if not any(word in _RECORDING_WORDS or _TITLE_YEAR.match(word) for word in rest):
+    for index, word in enumerate(rest):
+        # "Live at Wembley": what follows the place is a place, not a title word.
+        if index and word in _PLACE_LEADS and rest[index - 1] in _PLACE_MARKERS:
+            rest = rest[:index]
+            break
+    if not any(word in _NOTE_WORDS or _TITLE_YEAR.match(word) for word in rest):
         return False
-    return all(word in _RECORDING_WORDS or word in _GLUE_WORDS or _TITLE_YEAR.match(word)
+    return all(word in _NOTE_WORDS or word in _GLUE_WORDS or _TITLE_YEAR.match(word)
                for word in rest)
 
 
@@ -502,24 +533,20 @@ def cache_key(title: str, artist: str, album: str = "", *,
     return key
 
 
-def _legacy_cache_key(title: str, artist: str, album: str = "", *,
-                      with_edition: bool = True) -> str:
+def _legacy_cache_key(title: str, artist: str, album: str = "") -> str:
     """The key an older cache version (v12 and before) filed this song under.
 
     Version 13 gave the album and the clean edit their own fields
     (``album:`` / ``edition:clean``), so an entry from an older version sits
     under a key this version never computes. Reading that key too costs one
     lookup, while missing it offline would cost the lyrics of every song looked
-    up before the upgrade. The old layout was the bare album and a bare
-    ``clean`` marker. Pure.
+    up before the upgrade. This is that version's key function, word for word:
+    the bare album, and no edit marker at all (version 12 filed the clean edit
+    of a song under the same key as the explicit one). Pure.
     """
-    key = _key_text(artist) + "\n" + _key_text(clean_title(title))
+    key = _normalize(artist) + "\n" + _normalize(clean_title(title))
     legacy_album = _squash(unicodedata.normalize("NFKC", album).casefold())
-    if legacy_album:
-        key += "\n" + legacy_album
-    if with_edition and _clean_edition(title, album):
-        key += "\nclean"
-    return key
+    return key + "\n" + legacy_album if legacy_album else key
 
 
 def _key_text(text: str) -> str:
@@ -920,6 +947,9 @@ class _CachedLyrics:
     current: bool
     needs_provider_check: bool
     checked_sources: frozenset[str]
+    # The cache version that wrote the entry: the legacy path reads only the
+    # layout it reproduces.
+    version: int
 
 
 def _touch(path: Path, now: float) -> None:
@@ -964,7 +994,8 @@ def _cache_read(cache_dir: Path, key: str, now: float,
             if not current or needs_kpoe or needs_netease or now - float(data["saved_at"]) > NOT_FOUND_TTL_S:
                 return None
             _touch(path, now)
-            return _CachedLyrics(LyricsResult(STATUS_NOT_FOUND), stored_duration, True, False, checked)
+            return _CachedLyrics(LyricsResult(STATUS_NOT_FOUND), stored_duration, True, False,
+                                 checked, version)
         if status not in (STATUS_SYNCED, STATUS_PLAIN, STATUS_INSTRUMENTAL):
             return None
         lines = data.get("lines") or []
@@ -1003,7 +1034,7 @@ def _cache_read(cache_dir: Path, key: str, now: float,
         _touch(path, now)
         return _CachedLyrics(result, stored_duration,
                              current and not needs_provider_check and not aged,
-                             needs_provider_check, checked)
+                             needs_provider_check, checked, version)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         return None
 
@@ -1743,7 +1774,11 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
         if legacy_key != key:
             legacy = _cache_read(directory, legacy_key, now, duration_ms,
                                  check_kpoe=check_kpoe, check_netease=check_netease)
-            if legacy is not None and _fits_edition(legacy.result, want_clean):
+            # Only the old layout: an entry this version wrote belongs to the
+            # song its own key names, and reading it from here would hand its
+            # lyrics to another song whose old key happens to look the same.
+            if (legacy is not None and legacy.version <= LEGACY_CACHE_VERSION
+                    and _fits_edition(legacy.result, want_clean)):
                 cached, migrated = legacy, True
     stale = cached.result if cached is not None else None
 
