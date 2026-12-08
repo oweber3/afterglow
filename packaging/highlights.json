@@ -1,4 +1,12 @@
 {
+  "1.2.1": [
+    "The keyboard reaches the player bar and its corner buttons, and the progress bar seeks with the arrow keys",
+    "Every look shows the same message when a song has no lyrics, and … during instrumental breaks",
+    "The volume and lyrics recover when Apple Music or Windows audio stops answering",
+    "Settings closes on the first Esc and lays out cleanly at 150% scaling",
+    "Reduce Motion now really holds every look still",
+    "The app and website now use US English spelling"
+  ],
   "1.2.0": [
     "A redesigned Home window: live lyric previews, favourite looks and a Customize panel",
     "Three new looks: Map, a walk across a city; Notifications; and Eclipse, across all your screens",
