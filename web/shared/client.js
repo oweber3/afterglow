@@ -228,13 +228,14 @@ export class AfterglowClient {
 
   // Set the shared lyrics offset (ms, clamped to +-10000) for every screen.
   // Positive shows lyrics earlier. The new value is applied locally at once and
-  // confirmed by the server's settings message.
+  // confirmed by the server's settings message. Returns the offset now in
+  // effect: the new one when it was sent, the unchanged current one when the
+  // socket was not open (so a view's "Lyrics offset +150 ms" says what is on).
   setOffset(ms) {
     const value = Math.round(clamp(Number(ms) || 0, -MAX_OFFSET_MS, MAX_OFFSET_MS));
-    if (this._send({ type: "set_offset", lyrics_offset_ms: value })) {
-      this.settings = { ...this.settings, lyrics_offset_ms: value };
-      this._g = null;
-    }
+    if (!this._send({ type: "set_offset", lyrics_offset_ms: value })) return this.lyricsOffsetMs;
+    this.settings = { ...this.settings, lyrics_offset_ms: value };
+    this._g = null;
     return value;
   }
 
