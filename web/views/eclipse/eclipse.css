@@ -54,7 +54,16 @@ p, h1 { margin: 0; }
   font-weight: var(--lyrics-wr, 500);
   opacity: .58;
 }
-.lyric-current > span, .lyric-next > span { flex: none; white-space: pre; }
+/* A line is set on one row while it fits. From the readable minimum down it wraps onto more rows
+   instead of shrinking further (text.js), so the span may shrink under the width its text wants;
+   a line with no spaces at all breaks between letters. */
+.lyric-current > span, .lyric-next > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
 #lyric-status {
   top: 70%;
   color: var(--ag-room-ash);

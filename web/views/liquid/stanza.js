@@ -17,6 +17,8 @@
 export const METRICS = Object.freeze({
   // Type (fractions of the screen) and rows
   fontSize: 0.088, rowWidth: 0.5, widestRow: 0.92, lineHeight: 1.2, maxRows: 3,
+  // The smallest the line is set in, at which it wraps into more rows instead of shrinking further.
+  minSize: 0.022,
   maxBlock: 0.9, measuringSize: 100, shrinkStep: 0.9, shrinkTries: 14, balanceStep: 1.03,
   margin: 0.7, dripRoom: 2.4, // of the font size, around and below the block
 
@@ -154,14 +156,14 @@ export function rowRanges(widths, space, limit) {
   return result;
 }
 
-// As few rows as fit (at most Metrics.maxRows), then evened out so a line does not end in a lone
-// short word. null when the words cannot fit; [] for no words.
-export function balancedRows(widths, space, limit) {
+// As few rows as fit (at most `maxRows`), then evened out so a line does not end in a lone short
+// word. null when the words cannot fit; [] for no words.
+export function balancedRows(widths, space, limit, maxRows = METRICS.maxRows) {
   if (!widths.length) return [];
   const widest = Math.max(...widths);
   if (widest > limit) return null;
   const greedy = rowRanges(widths, space, limit);
-  if (greedy.length > METRICS.maxRows) return null;
+  if (greedy.length > maxRows) return null;
   const total = widths.reduce((sum, width) => sum + width, 0) + space * Math.max(0, widths.length - 1);
   let target = Math.max(widest, total / greedy.length);
   // The source grows `target` by Metrics.balanceStep until the rows stop splitting; the count is
@@ -221,37 +223,54 @@ export function buildScene({
     }
     return width;
   };
-  const rowsAt = (list, size) => {
+  const rowsAt = (list, size, maxRows = M.maxRows) => {
     const ratio = size / M.measuringSize;
-    const fitted = balancedRows(list.map((unit) => referenceWidth(unit.text) * ratio), referenceSpace * ratio, limit);
+    const fitted = balancedRows(list.map((unit) => referenceWidth(unit.text) * ratio), referenceSpace * ratio, limit, maxRows);
     return fitted && fitted.length * size * M.lineHeight <= band * M.maxBlock ? fitted : null;
   };
-  // The size: start at the screen's own figure and step down 10% until the line fits.
+  // The smallest the line is set in: past it a long line wraps instead of shrinking further, and a
+  // line longer than the band holds shows only the rows that fit.
+  const floor = Math.max(1, canvas.height * M.minSize * scale);
+  // The rows the band can hold at a size: the source's three, or every row that fits at the floor.
+  const rowCap = (size) => Math.max(M.maxRows, Math.floor((band * M.maxBlock) / (size * M.lineHeight)));
+  // The size: start at the screen's own figure and step down 10% until the line fits, and never
+  // under the floor. There the line wraps into as many rows as the band holds rather than shrinking.
   const fit = (list, fromSize) => {
-    let size = fromSize;
-    for (let attempt = 0; attempt < M.shrinkTries; attempt += 1) {
+    let size = Math.max(fromSize, floor);
+    for (let attempt = 0; attempt < M.shrinkTries && size > floor; attempt += 1) {
       const fitted = rowsAt(list, size);
       if (fitted) return { size, rows: fitted };
-      size *= M.shrinkStep;
+      size = Math.max(floor, size * M.shrinkStep);
     }
-    return null;
+    const fitted = rowsAt(list, floor, rowCap(floor));
+    return fitted ? { size: floor, rows: fitted } : null;
+  };
+  // A line too long for the band even at the floor and one character a row: its first rows, and
+  // nothing past them, so it never draws out of the band.
+  const squeeze = (list) => {
+    const ratio = floor / M.measuringSize;
+    const widths = list.map((unit) => referenceWidth(unit.text) * ratio);
+    const space = referenceSpace * ratio;
+    const cap = rowCap(floor);
+    const rows = balancedRows(widths, space, limit, cap) || rowRanges(widths, space, limit).slice(0, cap);
+    return { rows, shown: rows.length ? rows[rows.length - 1][1] : 0 };
   };
 
   let laid = units;
   let fitted = fit(units, startSize);
   if (!fitted) {
     // Even the smallest of those steps leaves a word wider than a row: break the line into
-    // characters and fit those. Should a line of very many characters still not fit, keep shrinking
-    // rather than draw past the edge of the screen.
+    // characters and fit those.
     laid = characters;
     fitted = fit(characters, startSize);
-    for (let size = startSize * M.shrinkStep ** M.shrinkTries; !fitted && size >= 1; size *= M.shrinkStep) {
-      const rows = rowsAt(characters, size);
-      if (rows) fitted = { size, rows };
-    }
   }
-  const size = fitted ? fitted.size : 1;
-  const rows = fitted ? fitted.rows : [[0, laid.length]];
+  if (!fitted) {
+    const tight = squeeze(characters);
+    laid = characters.slice(0, tight.shown);
+    fitted = { size: floor, rows: tight.rows };
+  }
+  const size = fitted.size;
+  const rows = fitted.rows;
 
   const widths = laid.map((unit) => measure.width(unit.text, size, direction));
   const space = measure.space(size);
