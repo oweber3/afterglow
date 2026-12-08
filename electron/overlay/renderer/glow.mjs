@@ -890,7 +890,7 @@ const EDGE_DIRS = Object.freeze({ t: "to right", r: "to bottom", b: "to left", l
 // Linear-gradient stops for an oversized, gently drifting ambient edge strip.
 // Endpoints are padded inside [padPct, 100 - padPct] so CSS translate3d drift
 // never creates a seam against the fixed corner squares at `inset`.
-export function ambientEdgeStops(source, edge, w, h, inset = 0, n = 24, tone = vivid, padPct = 7.5) {
+export function ambientEdgeStops(source, edge, w, h, inset = 0, n = 32, tone = vivid, padPct = 21) {
   const dir = EDGE_DIRS[edge];
   if (!dir) throw new Error(`unknown edge ${edge}`);
   const isHoriz = edge === "t" || edge === "b";

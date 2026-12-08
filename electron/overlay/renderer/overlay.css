@@ -67,6 +67,9 @@ html, body {
 .edge.r { right: 0; top: 0;   width: var(--hd); height: 100vh; }
 .edge.b { left: 0; bottom: 0; width: 100vw; height: var(--hd); }
 .edge.l { left: 0; top: 0;    width: var(--hd); height: 100vh; }
+/* Side bands sit above top/bottom so corner squares (in t/b for shallower layers)
+   never paint over deeper/inner side strips at the bottom-right corner. */
+.edge.l, .edge.r { z-index: 1; }
 
 /* One palette's layers in a band. Only while both palettes are on screen does
    this become a layer of its own: plus-lighter adds the two up exactly to one
@@ -122,38 +125,75 @@ html, body {
 .soft .k.tr { right: 0; top: 0;    background-position: 100% 0;    mask-image: radial-gradient(circle var(--w) at 0 100%,    var(--rfade)); }
 .soft .k.bl { left: 0;  bottom: 0; background-position: 0 100%;    mask-image: radial-gradient(circle var(--w) at 100% 0,    var(--rfade)); }
 .soft .k.br { right: 0; bottom: 0; background-position: 100% 100%; mask-image: radial-gradient(circle var(--w) at 0 0,       var(--rfade)); }
-.amb .breath { position: absolute; inset: 0; }
-.amb .e { background: none; overflow: hidden; }
+.amb .e { background: none; overflow: hidden; isolation: isolate; }
 .amb .sh { position: absolute; background-image: var(--amb-e); background-repeat: no-repeat; background-size: 100% 100%; }
-.amb .e.t .sh, .amb .e.b .sh { left: -4%; top: 0; width: 108%; height: 100%; }
-.amb .e.l .sh, .amb .e.r .sh { left: 0; top: -4%; width: 100%; height: 108%; }
-.amb.soft .k { background-image: var(--ring-amb-glow, var(--ring-glow, var(--ring))); }
+.amb .e.t .sh, .amb .e.b .sh { left: -14%; top: 0; width: 128%; height: 100%; }
+.amb .e.l .sh, .amb .e.r .sh { left: 0; top: -14%; width: 100%; height: 128%; }
+.amb.soft .k { background-image: var(--ring-amb-glow, var(--ring-glow, var(--ring))); filter: brightness(0.78); }
 
-/* Ambient motion: compositor-driven edge drift (oversized gradient strip slid with
-   translate3d, endpoints padded so corners stay seamless) and slow out-of-phase breathing. */
-.edge.t .amb .sh { animation: amb-drift-x 24s ease-in-out 0s    infinite; }
-.edge.b .amb .sh { animation: amb-drift-x 26s ease-in-out -15s  infinite; }
-.edge.r .amb .sh { animation: amb-drift-y 29s ease-in-out -7s   infinite; }
-.edge.l .amb .sh { animation: amb-drift-y 31s ease-in-out -21s  infinite; }
+/* Per-edge brightness modulation (pools of light + breathing), tapered smoothly
+   to the shared 0.78 corner brightness at both ends of each edge so seams stay invisible. */
+.amb .mod { position: absolute; inset: 0; background: rgb(199, 199, 199); mix-blend-mode: multiply; isolation: isolate; }
+.amb .taper { position: absolute; inset: 0; overflow: hidden; background: rgb(140, 140, 140); }
+.amb .e.t .taper, .amb .e.b .taper { mask-image: linear-gradient(to right,  transparent 0%, #000 14%, #000 86%, transparent 100%); }
+.amb .e.l .taper, .amb .e.r .taper { mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%); }
+.amb .breath { position: absolute; inset: 0; }
+.amb .pool { position: absolute; }
+.amb .e.t .pool, .amb .e.b .pool {
+  left: 0; top: 0; width: 200%; height: 100%;
+  background-image: linear-gradient(to right,
+    rgba(255,255,255, 0.14) 0%, rgba(255,255,255, 1) 13%, rgba(255,255,255, 0.22) 27%, rgba(255,255,255, 0.92) 39%,
+    rgba(255,255,255, 0.14) 50%, rgba(255,255,255, 1) 63%, rgba(255,255,255, 0.22) 77%, rgba(255,255,255, 0.92) 89%,
+    rgba(255,255,255, 0.14) 100%);
+}
+.amb .e.l .pool, .amb .e.r .pool {
+  left: 0; top: 0; width: 100%; height: 200%;
+  background-image: linear-gradient(to bottom,
+    rgba(255,255,255, 0.14) 0%, rgba(255,255,255, 1) 13%, rgba(255,255,255, 0.22) 27%, rgba(255,255,255, 0.92) 39%,
+    rgba(255,255,255, 0.14) 50%, rgba(255,255,255, 1) 63%, rgba(255,255,255, 0.22) 77%, rgba(255,255,255, 0.92) 89%,
+    rgba(255,255,255, 0.14) 100%);
+}
 
-.edge.t .amb.halo .breath  { animation: amb-breath-halo  7.4s ease-in-out 0s     infinite; }
-.edge.r .amb.halo .breath  { animation: amb-breath-halo  8.3s ease-in-out -2.7s  infinite; }
-.edge.b .amb.halo .breath  { animation: amb-breath-halo  6.9s ease-in-out -4.8s  infinite; }
-.edge.l .amb.halo .breath  { animation: amb-breath-halo  9.1s ease-in-out -1.5s  infinite; }
-.edge.t .amb.bloom .breath { animation: amb-breath-bloom 7.4s ease-in-out -0.9s  infinite; }
-.edge.r .amb.bloom .breath { animation: amb-breath-bloom 8.3s ease-in-out -3.6s  infinite; }
-.edge.b .amb.bloom .breath { animation: amb-breath-bloom 6.9s ease-in-out -5.7s  infinite; }
-.edge.l .amb.bloom .breath { animation: amb-breath-bloom 9.1s ease-in-out -2.4s  infinite; }
+/* Ambient motion: compositor-driven edge color drift (±12%), traveling pools of light
+   (17–23 s/pass, distinct speeds/directions per edge), and out-of-phase breathing (6.9–9.1 s). */
+.edge.t .amb .sh { animation: amb-drift-x 22s ease-in-out 0s    infinite; }
+.edge.b .amb .sh { animation: amb-drift-x 24s ease-in-out -13s  infinite; }
+.edge.r .amb .sh { animation: amb-drift-y 27s ease-in-out -6s   infinite; }
+.edge.l .amb .sh { animation: amb-drift-y 29s ease-in-out -19s  infinite; }
 
-@keyframes amb-drift-x { 0%, 100% { transform: translate3d(-3%, 0, 0); } 50% { transform: translate3d(3%, 0, 0); } }
-@keyframes amb-drift-y { 0%, 100% { transform: translate3d(0, -3%, 0); } 50% { transform: translate3d(0, 3%, 0); } }
-@keyframes amb-breath-halo  { 0%, 100% { opacity: 1; } 50% { opacity: 0.80; } }
-@keyframes amb-breath-bloom { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
+.edge.t .amb .pool { animation: amb-pool-fwd-x 17s linear 0s   infinite; }
+.edge.b .amb .pool { animation: amb-pool-rev-x 19s linear -5s  infinite; }
+.edge.r .amb .pool { animation: amb-pool-fwd-y 21s linear -9s  infinite; }
+.edge.l .amb .pool { animation: amb-pool-rev-y 23s linear -14s infinite; }
 
-#glow.off .amb .breath, #glow.off .amb .sh,
-#glow .grp.amb.idle .breath, #glow .grp.amb.idle .sh { animation-play-state: paused; }
-#glow.reduced .amb .breath, #glow.reduced .amb .sh { animation: none; }
+.edge.t .amb.halo .breath  { animation: amb-breath 7.4s ease-in-out 0s     infinite; }
+.edge.r .amb.halo .breath  { animation: amb-breath 8.3s ease-in-out -2.7s  infinite; }
+.edge.b .amb.halo .breath  { animation: amb-breath 6.9s ease-in-out -4.8s  infinite; }
+.edge.l .amb.halo .breath  { animation: amb-breath 9.1s ease-in-out -1.5s  infinite; }
+.edge.t .amb.bloom .breath { animation: amb-breath 7.4s ease-in-out -0.9s  infinite; }
+.edge.r .amb.bloom .breath { animation: amb-breath 8.3s ease-in-out -3.6s  infinite; }
+.edge.b .amb.bloom .breath { animation: amb-breath 6.9s ease-in-out -5.7s  infinite; }
+.edge.l .amb.bloom .breath { animation: amb-breath 9.1s ease-in-out -2.4s  infinite; }
+.edge.t .amb.core .breath  { animation: amb-breath-core 7.4s ease-in-out 0s    infinite; }
+.edge.r .amb.core .breath  { animation: amb-breath-core 8.3s ease-in-out -2.7s infinite; }
+.edge.b .amb.core .breath  { animation: amb-breath-core 6.9s ease-in-out -4.8s infinite; }
+.edge.l .amb.core .breath  { animation: amb-breath-core 9.1s ease-in-out -1.5s infinite; }
+
+@keyframes amb-drift-x { 0%, 100% { transform: translate3d(-9.375%, 0, 0); } 50% { transform: translate3d(9.375%, 0, 0); } }
+@keyframes amb-drift-y { 0%, 100% { transform: translate3d(0, -9.375%, 0); } 50% { transform: translate3d(0, 9.375%, 0); } }
+@keyframes amb-pool-fwd-x { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
+@keyframes amb-pool-rev-x { from { transform: translate3d(-50%, 0, 0); } to { transform: translate3d(0, 0, 0); } }
+@keyframes amb-pool-fwd-y { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, -50%, 0); } }
+@keyframes amb-pool-rev-y { from { transform: translate3d(0, -50%, 0); } to { transform: translate3d(0, 0, 0); } }
+@keyframes amb-breath      { 0%, 100% { opacity: 1; } 50% { opacity: 0.12; } }
+@keyframes amb-breath-core { 0%, 100% { opacity: 1; } 50% { opacity: 0.50; } }
+
+#glow.off .amb .breath, #glow.off .amb .pool, #glow.off .amb .sh,
+#glow .grp.amb.idle .breath, #glow .grp.amb.idle .pool, #glow .grp.amb.idle .sh { animation-play-state: paused; }
+#glow.reduced .amb .breath, #glow.reduced .amb .pool, #glow.reduced .amb .sh { animation: none; }
 #glow.reduced .amb .sh { transform: translate3d(0, 0, 0); }
+#glow.reduced .amb .mod { display: none; }
+#glow.reduced .amb.soft .k { filter: none; }
 
 /* Orbit comets: sprites slid along the strips with translate (overlay.mjs).
    On the border line they run round the corners on the core strips. The

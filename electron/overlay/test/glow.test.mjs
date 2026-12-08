@@ -865,7 +865,7 @@ test("ambientColorAt & ambientRingStops: places each side's colors on the matchi
   const g = ambientRingStops(SIDES_A, w, h, 200, 96, glowTone);
   assert.ok(g.stops.some(([c]) => c === glowTone("#ff0000")));
 
-  // ambientEdgeStops: linear gradient along each edge, padded inside [7.5%, 92.5%] so endpoints match corners
+  // ambientEdgeStops: linear gradient along each edge, padded inside [21%, 79%] so endpoints match corners
   const GRAD_SIDES = {
     top: ["#ff0000", "#ff4400", "#ff8800", "#ffcc00", "#ffff00", "#88ff00"],
     right: ["#00ff00", "#00ff44", "#00ff88", "#00ffcc", "#00ffff", "#0088ff"],
@@ -873,13 +873,13 @@ test("ambientColorAt & ambientRingStops: places each side's colors on the matchi
     left: ["#ff0044", "#ff2222", "#ff4400", "#ff6600", "#ff8800", "#ffaa00"],
   };
   const inset = 144;
-  const topEdge = ambientEdgeStops(GRAD_SIDES, "t", w, h, inset, 24, glowTone);
+  const topEdge = ambientEdgeStops(GRAD_SIDES, "t", w, h, inset, 32, glowTone);
   assert.equal(topEdge.dir, "to right");
-  assert.equal(topEdge.stops.length, 25);
-  assert.equal(topEdge.stops[0][1], 7.5);
-  assert.equal(topEdge.stops[24][1], 92.5);
+  assert.equal(topEdge.stops.length, 33);
+  assert.equal(topEdge.stops[0][1], 21);
+  assert.equal(topEdge.stops[32][1], 79);
   assert.equal(topEdge.stops[0][0], ambientColorAt(GRAD_SIDES, inset, w, h, glowTone));
-  assert.equal(topEdge.stops[24][0], ambientColorAt(GRAD_SIDES, w - inset, w, h, glowTone));
+  assert.equal(topEdge.stops[32][0], ambientColorAt(GRAD_SIDES, w - inset, w, h, glowTone));
 
   const botEdge = ambientEdgeStops(GRAD_SIDES, "b", w, h, inset, 24, glowTone);
   assert.equal(botEdge.dir, "to left");

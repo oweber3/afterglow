@@ -126,21 +126,32 @@ const built = slots.map((palByBand) => {
     core.appendChild(el(`e ${band}`));
     s.groups.core = core;
     palByBand[bi].appendChild(core);
+    const makeEdgeMod = () => {
+      const mod = el("mod");
+      const taper = el("taper");
+      const breath = el("breath");
+      breath.appendChild(el("pool"));
+      taper.appendChild(breath);
+      mod.appendChild(taper);
+      return mod;
+    };
     for (const [key, cls] of [["abloom", "grp amb bloom mid soft"], ["ahalo", "grp amb halo mid soft"]]) {
       const g = el(cls);
-      const breath = el("breath");
       for (const [tag, piece] of SOFT_PIECES[band]) {
         const node = el(`${tag} ${piece}`);
-        if (tag === "e") node.appendChild(el("sh"));
-        breath.appendChild(node);
+        if (tag === "e") {
+          node.appendChild(el("sh"));
+          node.appendChild(makeEdgeMod());
+        }
+        g.appendChild(node);
       }
-      g.appendChild(breath);
       s.groups[key] = g;
       palByBand[bi].appendChild(g);
     }
     const acore = el("grp amb core");
     const coreStrip = el(`e ${band}`);
     coreStrip.appendChild(el("sh"));
+    coreStrip.appendChild(makeEdgeMod());
     acore.appendChild(coreStrip);
     s.groups.acore = acore;
     palByBand[bi].appendChild(acore);
@@ -257,7 +268,7 @@ function applyLook(i, pal, sides = null) {
   const ambGlow = ambRing(glowTone);
   const ambSrc = sides || pal;
   const edgeGrad = (edge, inset, tone) => {
-    const { dir, stops } = ambientEdgeStops(ambSrc, edge, geo.w, geo.h, inset, 24, tone);
+    const { dir, stops } = ambientEdgeStops(ambSrc, edge, geo.w, geo.h, inset, 32, tone, 21);
     return `linear-gradient(${dir}, ${stops.map(([c, p]) => `${c} ${p.toFixed(2)}%`).join(", ")})`;
   };
   for (const s of slots[i]) {
