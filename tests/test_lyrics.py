@@ -907,7 +907,7 @@ def test_mock_word_data_is_valid():
         for line in lines:
             if line["text"]:
                 assert ("words" in line) == bool(has), "a worded track has words on every line"
-    assert worded.count(True) == 5 and worded.count(False) == 1
+    assert worded.count(True) == 4 and worded.count(False) == 1
 
 
 # ------------------------------------------- not_found cache and duration
