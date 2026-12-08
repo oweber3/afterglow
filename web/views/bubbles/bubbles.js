@@ -395,8 +395,8 @@ function makeItem(w, lines) {
     key: w.key, kind: w.kind, idx: w.idx, side: w.side, duet: w.duet,
     el, h: 0, bw: 0, bh: 0, born: performance.now(),
     bubEl: null, wordEls: [], wt: null, cardEl: null, rings: [], hl: null,
-    stamp: null, receipt: null,
-    lastT: "", lastO: "", lastS: "", lastW: "", lastC: "", lastF: "", lastB: "", lastH: "", lastRec: "", lastStamp: "",
+    stamp: null, receipt: null, winOn: false,
+    lastT: "", lastO: "", lastS: "", lastW: "", lastC: "", lastF: "", lastB: "", lastH: "", lastRec: "", lastStamp: "", lastClip: "",
   };
   if (w.kind === "dots") {
     const b = document.createElement("div");
@@ -539,14 +539,23 @@ function rankOpacity(rank, n) {
   return 1 - (0.78 * rank) / (n - 1); // newest 1 -> oldest 0.22
 }
 
+// The thread's own top fade is `--u` * FADE_VMIN tall (bubbles.css, .chat's mask-image): a lyric
+// drawn into it is dimmed and then gone. So the thread's usable room stops below it, and a bubble
+// taller than that shows a window of itself (motion.js bubbleWindow) rather than losing its first
+// rows. Half the thread at most, so the fade can never leave a thread with no room at all.
+const FADE_VMIN = 5.4;
+function threadRoom() {
+  return Math.max(0, stack.clientHeight - Math.min(FADE_VMIN * unit, stack.clientHeight * 0.5));
+}
+
 // Resting layout of the items that fit: key -> {y (px, negative = up), op, rank, kind, fit}
-function layoutOf(wanted) {
+function layoutOf(wanted, room) {
   const gap = unit * 1.2;
   const nMax = maxVisible();
   const out = new Map();
   const keys = wanted.map((w) => w.key);
   const heights = wanted.map((w) => (items.get(w.key) || { h: 0 }).h);
-  for (const { key, rank, y, fit } of M.threadLayout(keys, heights, stack.clientHeight, gap)) {
+  for (const { key, rank, y, fit } of M.threadLayout(keys, heights, room, gap)) {
     const op = rankOpacity(rank, nMax);
     // over album art, see-through bubbles lose their contrast: fade older ones less
     out.set(key, { y, op: bgShown !== "black" ? 0.5 + 0.5 * op : op, rank, kind: wanted[rank].kind, fit });
@@ -559,6 +568,7 @@ function drawStack(S, pos, lines, now, rd) {
   // the thread: base layout plus the springs of every change still settling
   let tr;
   const keep = new Set();
+  const room = threadRoom();
   if (S.synced) {
     const st = stepsOfLines(lines);
     let K = -1;
@@ -573,13 +583,13 @@ function drawStack(S, pos, lines, now, rd) {
     for (const w of baseW) keep.add(w.key);
     for (const ws of stepW) for (const w of ws) keep.add(w.key);
     const active = [];
-    for (let k = j; k <= K; k++) active.push({ T: st[k].T, s: st[k].s, L: layoutOf(stepW[k - j]) });
-    tr = M.blendStack(pos, layoutOf(baseW), active, rd);
+    for (let k = j; k <= K; k++) active.push({ T: st[k].T, s: st[k].s, L: layoutOf(stepW[k - j], room) });
+    tr = M.blendStack(pos, layoutOf(baseW, room), active, rd);
   } else {
     // loading dots: no lyric time, they rise in by wall clock
     ensure(S.wanted, lines);
     tr = new Map();
-    for (const [k, v] of layoutOf(S.wanted)) {
+    for (const [k, v] of layoutOf(S.wanted, room)) {
       keep.add(k);
       tr.set(k, { y: v.y, op: v.op, fit: v.fit, enterT: null, wall: true, gone: false });
     }
@@ -630,6 +640,21 @@ function drawStack(S, pos, lines, now, rd) {
     // scales, words and all, about the bottom anchor it sits on, so it is never drawn into the
     // header instead of on the thread.
     sx *= t.fit || 1; sy *= t.fit || 1;
+    // And one too tall even for that shows a window of itself, the room under the thread's fade,
+    // slid to the word being sung (motion.js bubbleWindow).
+    const win = M.bubbleWindow({
+      h: it.h, bh: it.bh, rows: it.rows, sung: M.sungIndexOf(it.wt, pos), room, fit: t.fit || 1,
+    });
+    if (win.clip > 0) {
+      if (!it.winOn) { it.winOn = true; it.bubEl.classList.add("win"); }
+      const top = `${win.clip.toFixed(1)}px`;
+      if (top !== it.lastClip) { it.bubEl.style.setProperty("--win-top", top); it.lastClip = top; }
+    } else if (it.winOn) {
+      it.winOn = false;
+      it.bubEl.classList.remove("win");
+      it.bubEl.style.removeProperty("--win-top");
+      it.lastClip = "";
+    }
     const tf = `translate3d(0,${y.toFixed(1)}px,0)` + (sx !== 1 || sy !== 1 ? ` scale(${sx.toFixed(4)},${sy.toFixed(4)})` : "");
     if (tf !== it.lastT) { it.el.style.transform = tf; it.lastT = tf; }
     const o = Math.max(0, op).toFixed(3);
@@ -649,7 +674,7 @@ function drawStack(S, pos, lines, now, rd) {
     if (it.kind === "line") {
       if (it.background) drawBackgroundVocal(it, pos);
       drawBubble(it, pos, key === activeKey && !rd, rd);
-      drawWords(it, pos, rd);
+      drawWords(it, pos, rd, win);
       drawCard(it, cardE, rd, pos, now);
       drawRings(it, pos, rd);
       drawStamp(it, cardE);
@@ -806,16 +831,24 @@ function bubbleBump(it, pos) {
   return [Math.max(-0.8, Math.min(1.6, B)), Math.max(-1.6, Math.min(1.6, T))];
 }
 
-function drawWords(it, pos, rd) {
+// win: a windowed bubble's window (motion.js bubbleWindow) - the px cut off its top and the px its
+// words are slid down by so the word being sung is one of the rows it shows. A line that fits shows
+// every row, and no window is passed at all.
+function drawWords(it, pos, rd, win = null) {
   if (it.lastW === "done" && pos > it.end) return;
   const w = it.wordEls;
   const n = w.length;
   const st = [];
+  const scroll = win ? win.scroll : 0;
+  // The window keeps the bubble's own box: a row slid past its bottom is not drawn, whatever the
+  // tail's room below the box leaves visible.
+  const past = (i) => (win && win.clip > 0 ? it.rows[i] + scroll >= it.bh - 0.5 : false);
   let sig = "";
   if (rd) {
     const o = clamp01((pos - it.start) / FADE_MS);
-    sig = o.toFixed(3);
-    for (let i = 0; i < n; i++) st.push([o, "", ""]);
+    const at = scroll ? `translate3d(0,${scroll.toFixed(2)}px,0)` : "";
+    sig = o.toFixed(3) + at;
+    for (let i = 0; i < n; i++) st.push([past(i) ? 0 : o, at, ""]);
   } else {
     const S = [];
     for (let i = 0; i < n; i++) S.push(wordState(it, i, pos));
@@ -828,9 +861,10 @@ function drawWords(it, pos, rd) {
         dx += (i < j ? 0.5 : -0.5) * extra;
       }
       const v = S[j];
-      const tf = `translate3d(${dx.toFixed(1)}px,${v.hop.toFixed(2)}px,0) scale(${v.sc.toFixed(3)})`;
-      st.push([v.op, tf, v.bl > 0.05 ? `blur(${v.bl.toFixed(2)}px)` : ""]);
-      sig += v.op.toFixed(3) + tf + st[j][2] + "|";
+      const tf = `translate3d(${dx.toFixed(1)}px,${(v.hop + scroll).toFixed(2)}px,0) scale(${v.sc.toFixed(3)})`;
+      const op = past(j) ? 0 : v.op;
+      st.push([op, tf, v.bl > 0.05 ? `blur(${v.bl.toFixed(2)}px)` : ""]);
+      sig += op.toFixed(3) + tf + st[j][2] + "|";
     }
   }
   const last = it.wt[n - 1];

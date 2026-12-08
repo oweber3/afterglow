@@ -266,6 +266,22 @@ test("stackPlacement: a line far too tall is still fully inside the window", () 
   assert.ok((8000 * fitted.fit) / 2 <= up + 1e-6);
 });
 
+// AG26: the two slots waiting off the screen are invisible (SLOT_LOOK opacity 0), so a long line in
+// one of them must not shrink the line being read: only the slots in sight are part of the fit.
+test("stackPlacement: a long line out of sight leaves the line being read its size", () => {
+  const up = 700, down = 600, gap = 20, row = 60;
+  const inSight = { 0: 900, "-1": 300, 1: 300 };
+  const waiting = { ...inSight, "-2": 4000, 2: 4000 };
+  const plain = stackPlacement(inSight, gap, row, up, down);
+  const withFar = stackPlacement(waiting, gap, row, up, down);
+  assert.ok(plain.fit < 1, "the lines in sight already need a little shrinking");
+  assert.equal(withFar.fit, plain.fit, "the one two lines ahead changes nothing");
+  for (const slot of [-1, 0, 1]) assert.equal(withFar.y[slot], plain.y[slot], `slot ${slot} keeps its place`);
+  // once that line is where the reader sees it, it counts (and the view eases the change, aura.js)
+  const arriving = stackPlacement({ ...inSight, 1: 4000 }, gap, row, up, down);
+  assert.ok(arriving.fit < plain.fit, `the line below, on screen, is part of the fit: ${arriving.fit}`);
+});
+
 test("approach: eases toward the target, snaps with no time constant", () => {
   assert.equal(approach(0, 10, 100, 0), 10);
   const a = approach(0, 10, 100, 100);

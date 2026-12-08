@@ -78,12 +78,16 @@ export function slotOffsets(heights, gap, row) {
 // takes a one-row line's room, as slotOffsets has it. Scaling the offsets and the lines' sizes by
 // the same factor keeps the gaps between them. With room to spare the factor is 1 and the stack is
 // exactly as slotOffsets lays it out.
+// Only the slots the view can see count: the two waiting outside (opacity 0) are already off the
+// screen, so a long line there must not shrink the line being read. When one of them comes in, the
+// view eases the factor with the rest of the stack (aura.js approach), so nothing jumps.
 export function stackPlacement(heights, gap, row, up, down) {
   const y = slotOffsets(heights, gap, row);
   let above = 0;
   let below = 0;
   for (const key of Object.keys(heights)) {
     const slot = Number(key);
+    if (!(SLOT_LOOK[slot].o > 0)) continue;   // off the screen: it never makes the stack shrink
     const h = (heights[key] || row) * SLOT_LOOK[slot].s;
     above = Math.max(above, h / 2 - y[slot]);
     below = Math.max(below, h / 2 + y[slot]);

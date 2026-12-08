@@ -32,8 +32,9 @@ export function stepsOf(times) {
 // Which bubbles of the thread are on screen, newest first. keys and heights run in the same order;
 // y is px up from the thread's bottom anchor, fit the shrink a bubble needs to sit in the thread at
 // all. The newest bubble is never dropped: a line longer than the whole thread shrinks to fit it
-// (never below MIN_FIT, where the thread's own bounds have the rest), and it is the older bubbles
-// that leave first. `rank` is the bubble's place in keys.
+// (never below MIN_FIT), and it is the older bubbles that leave first. Past MIN_FIT the bubble keeps
+// that size and shows a window of its content (bubbleWindow). `rank` is the bubble's place in keys.
+// `room` is the thread's usable height: what is left of it under the fade at its top (bubbles.css).
 export const MIN_FIT = 0.3;
 export function threadLayout(keys, heights, room, gap) {
   const out = [];
@@ -50,16 +51,45 @@ export function threadLayout(keys, heights, room, gap) {
   return out;
 }
 
+// The window a bubble too tall even for MIN_FIT shows. The thread has `room` px on screen for the
+// item, so `room / fit` of the item's own px are in view and the rest of the bubble's content is cut
+// away; the words slide so the one being sung is one of the rows in the window, with the rows before
+// it for context. h and bh are the item's and the bubble's heights, rows the words' tops in the
+// bubble, sung the word being sung. Returns the px cut off the bubble's top (clip) and the px its
+// words are slid down by (scroll); a bubble that fits is left alone.
+export function bubbleWindow({ h, bh, rows, sung, room, fit = 1 }) {
+  if (!(room > 0) || !(fit > 0) || !(bh > 0)) return { clip: 0, scroll: 0 };
+  const above = Math.max(0, h - bh);          // the stamp and the place card over the bubble
+  const band = room / fit - above;            // the bubble's own px that fit under the thread's fade
+  const clip = bh - band;
+  // Nothing of the bubble fits (a window is all its stamp and card leave): leave it to the thread's
+  // own fade rather than clipping the line away entirely.
+  if (!(clip > 0) || clip >= bh) return { clip: 0, scroll: 0 };
+  const row = rows && rows.length ? rows[Math.min(Math.max(0, sung | 0), rows.length - 1)] : 0;
+  return { clip, scroll: Math.min(clip, Math.max(0, clip - Math.max(0, row || 0))) };
+}
+
+// Which word of a line is being sung, as an index into its timings: the last one that has started,
+// or the first before the line begins (wt is wordTimings' [{text, start_ms, end_ms}]).
+export function sungIndexOf(wt, pos) {
+  let at = 0;
+  if (!wt) return at;
+  for (let index = 0; index < wt.length; index++) if (wt[index].start_ms <= pos) at = index;
+  return at;
+}
+
 // The thread at `pos`. base: Map key -> {y, op, rank, kind} (layout before the first active
 // step). steps: [{T, s, L}] (L: layout once that step is reached), every s <= pos.
 // Each change adds its own spring on top of the unfinished ones, so fast lines blend
 // instead of snapping. Returns Map key -> {y, op, enterT, gone, exitAt, morph}.
 // y is px (negative = up from the anchor). An item that leaves keeps moving with the
 // stack; a typing-dots bubble replaced by the line it announced morphs instead.
+// fit (the shrink a tall line needs) springs with y, so a line that starts or stops needing it
+// grows into its size instead of snapping.
 export function blendStack(pos, base, steps, reduced = false) {
   const tr = new Map();
   for (const [k, v] of base) {
-    tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, fit: v.fit || 1, enterT: null, gone: false, exitAt: null, morph: null });
+    tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, fit: v.fit || 1, fitTo: v.fit || 1, enterT: null, gone: false, exitAt: null, morph: null });
   }
   let prev = base;
   for (const st of steps) {
@@ -80,7 +110,7 @@ export function blendStack(pos, base, steps, reduced = false) {
       if (v && !t.gone) {
         t.y += (v.y - t.ty) * sp; t.ty = v.y;
         t.op += (v.op - t.to) * so; t.to = v.op;
-        t.fit = v.fit || 1;
+        t.fit += ((v.fit || 1) - t.fitTo) * sp; t.fitTo = v.fit || 1;
       } else if (!v) {
         if (!t.gone) {
           t.gone = true;
@@ -90,13 +120,13 @@ export function blendStack(pos, base, steps, reduced = false) {
         if (t.morph) continue;
         t.y += shift * sp; t.ty += shift;
       } else { // came back (only after odd seeks): treat as new
-        tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, fit: v.fit || 1, enterT: st.T, gone: false, exitAt: null, morph: null });
+        tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, fit: v.fit || 1, fitTo: v.fit || 1, enterT: st.T, gone: false, exitAt: null, morph: null });
       }
     }
     for (const [k, v] of L) {
       if (!tr.has(k)) {
-        tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, fit: v.fit || 1, enterT: st.T, gone: false, exitAt: null,
-          morph: k === newBottom ? dots : null });
+        tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, fit: v.fit || 1, fitTo: v.fit || 1, enterT: st.T,
+          gone: false, exitAt: null, morph: k === newBottom ? dots : null });
       }
     }
     prev = L;

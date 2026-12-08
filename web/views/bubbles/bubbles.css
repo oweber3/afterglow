@@ -170,6 +170,14 @@ html[data-card="compact"] .hsong > .cardpill {
 .s1 .bubble { --bubble-fill: var(--me-bg, var(--blue)); --tail-fill: var(--me-tail, var(--blue)); color: var(--me-ink, #fff); }
 /* Paint the rounded body over the tail, so a faded message has no overlap seam. */
 .bubble::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--bubble-fill); z-index: -1; pointer-events: none; }
+/* A line too tall for the thread keeps a readable size and shows a window of its bubble instead of
+   losing its first rows (bubbles.js, motion.js bubbleWindow): --win-top is the px cut off its top,
+   so what is drawn is the part of the line that sits below the thread's fade. The cut reaches past
+   the bubble on the other three sides, so its tail and the ring that leaves it are still whole. */
+.bubble.win {
+  --win-bleed: calc(var(--u) * -1.4 * var(--k) * var(--ts));
+  clip-path: inset(var(--win-top, 0px) var(--win-bleed) var(--win-bleed) var(--win-bleed));
+}
 .bubble .tail { position: absolute; bottom: calc(var(--u) * -1.3 * var(--k) * var(--ts)); width: calc(var(--u) * 4.5 * var(--k) * var(--ts)); height: calc(var(--u) * 3.1 * var(--k) * var(--ts)); overflow: visible; pointer-events: none; z-index: -2; }
 .s0 .tail { left: 0; }
 .s1 .tail { right: 0; }

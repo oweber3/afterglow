@@ -14,7 +14,9 @@ import { createPlan } from "../web/views/map/plan.js";
 import { createTour, TOUR_RULES } from "../web/views/map/tour.js";
 import { routeBetween } from "../web/views/map/city.js";
 import { createCamera, createLayout, project, unproject } from "../web/views/map/camera.js";
-import { BANNER, ETA, buildScene, fitBannerRows, formatDistance, placeWords, symbolFor } from "../web/views/map/scene.js";
+import {
+  BANNER, ETA, buildScene, firstRow, fitBannerRows, formatDistance, placeWords, sungWordIndex, symbolFor,
+} from "../web/views/map/scene.js";
 import { FOOTPRINT, paintStage, stageLayout, stageRect } from "../web/views/map/stage.js";
 import { distanceIsMetric, localeIsMetric, readOptions } from "../web/views/map/options.js";
 import { GRID, paintCity } from "../web/views/map/city.js";
@@ -686,6 +688,40 @@ test("a long line keeps the turn banner above the arrival card", () => {
   assert.ok(scene.banner.words.length > 0, "the line is still read in the banner");
   for (const word of scene.banner.words) {
     assert.ok(word.y > card.y && word.y < card.y + card.h, `"${word.text}" is inside the card, at ${word.y}`);
+  }
+});
+
+// AG27: the rows the card has are a window on a long line, and the window pages with the singing, so
+// the end of a line that wraps many times is read too (it used to be cut off at the rows that fit).
+test("firstRow: the window follows the row being sung and stops at the card's last rows", () => {
+  assert.equal(firstRow(3, 5, 2), 0, "a line that fits is never scrolled");
+  assert.equal(firstRow(20, 5, 0), 0, "the line starts at its first row");
+  assert.equal(firstRow(20, 5, 3), 2, "one row of what was just sung above the row being sung");
+  assert.equal(firstRow(20, 5, 19), 15, "never scrolled past the last rows the card holds");
+  for (let total = 1; total < 40; total++) {
+    for (let rows = 1; rows <= total; rows++) {
+      for (let sung = 0; sung < total; sung++) {
+        const first = firstRow(total, rows, sung);
+        assert.ok(first >= 0 && first + rows <= total, `${total} rows of ${rows}, sung ${sung}: window ${first}`);
+        assert.ok(sung >= first && sung < first + rows, `${total} rows of ${rows}: sung ${sung} is off ${first}`);
+      }
+    }
+  }
+  assert.equal(sungWordIndex([{ start: 5 }, { start: 9 }], 2), 0, "before the line: its first word");
+  assert.equal(sungWordIndex([{ start: 5 }, { start: 9 }], 9.5), 1);
+});
+
+test("a long line keeps the word being sung drawn at any point in it", () => {
+  const texts = Array.from({ length: 240 }, (_, index) => `made${index}up`);
+  const fits = sceneForLine(texts).banner;   // the whole line, laid out once
+  assert.ok(fits.rows < texts.length, "the line is far longer than the card: it pages");
+  for (const index of [0, 1, 40, 130, 200, 239]) {
+    const position = 1 + 0.3 * index + 0.1;   // that word is being sung
+    const { banner, arrival } = sceneForLine(texts, position);
+    const word = banner.words.find((each) => each.text === texts[index]);
+    assert.ok(word, `"${texts[index]}" is drawn while it is sung (row window ${banner.first}..${banner.first + banner.rows - 1})`);
+    assert.ok(word.y > banner.card.y && word.y < banner.card.y + banner.card.h, `and inside the card, at ${word.y}`);
+    assert.ok(banner.card.y + banner.card.h <= arrival.card.y, "the card stays above the arrival card");
   }
 });
 

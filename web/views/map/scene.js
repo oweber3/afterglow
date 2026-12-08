@@ -167,10 +167,30 @@ export function placeWords(widths, space, limit) {
 
 const rowsOf = (spots) => (spots.length ? spots[spots.length - 1].row : 0) + 1;
 
+// Banner.window: the row a card with room for `rows` of them starts at, given the row being sung.
+// A line that fits shows every row; one that wraps taller pages a row at a time with the singing,
+// so the word being sung is always one of the rows drawn, with the row before it for context and
+// the rest of the line waiting below. Never scrolled past the last row the card can hold.
+export function firstRow(total, rows, sung) {
+  if (total <= rows) return 0;
+  const latest = Math.max(0, sung - rows + 1);    // the last window that still holds the sung row
+  const earliest = Math.min(sung, total - rows);  // the first, never past the card's last rows
+  return Math.min(Math.max(sung - 1, latest), earliest);
+}
+
+// The word being sung: the last one that has started, or the first of the line before it begins.
+// The whole line is drawn from this one word's row (Banner.window).
+export function sungWordIndex(words, position) {
+  let at = 0;
+  for (let index = 0; index < words.length; index++) if (words[index].start <= position) at = index;
+  return at;
+}
+
 // Banner.rows in the room there is: a lyric row per `rowHeight`, the padding and the detail line
 // taken out of `room` by the caller. A line that wraps into more rows than fit has its text shrunk
-// in small steps (never below `floor` of its size), and a line still too long at that size keeps
-// the rows that do fit. Either way the card stays above the arrival card, never over it.
+// in small steps (never below `floor` of its size), and a line still too long at that size keeps a
+// window of `rows` rows, paged with the singing (firstRow). Either way the card stays above the
+// arrival card, never over it, and every word is inside the window at some point in the line.
 export function fitBannerRows({
   widths, fontSize, space, limit, room, shrink = BANNER.rowShrink, floor = BANNER.rowFloor, tries = BANNER.rowTries,
 }) {
@@ -469,8 +489,8 @@ function buildBanner({ plan, leg, position, layout, unit, textScale, reduceMotio
   const widths = words.map((word) => measure(word.text, fontSize));
   const limit = Math.max(1, width - 2 * pad - gutter);
   // The rows have the room between the top of the card and the arrival card: a line longer than
-  // that (a whole phrase on one line) shrinks, then keeps the rows that fit, so the card never
-  // grows over the arrival card.
+  // that (a whole phrase on one line) shrinks, then shows a window of the rows that fit, so the
+  // card never grows over the arrival card.
   const room = layout.size.height - 2 * layout.margin - ETA.height * unit - BANNER.cardGap * unit
     - 2 * pad - (BANNER.detailGap + BANNER.detailHeight) * unit;
   const fit = fitBannerRows({ widths, fontSize, space: BANNER.wordSpace, limit, room });
@@ -479,6 +499,10 @@ function buildBanner({ plan, leg, position, layout, unit, textScale, reduceMotio
   const rowHeight = fit.rowHeight;
   const size = fit.fontSize;
   const drawnWidths = fit.scale === 1 ? widths : widths.map((w) => w * fit.scale);
+  // The window of rows the card shows: a line that wraps taller than the card scrolls a row at a
+  // time with the word being sung, so the end of a long line is not lost off the card.
+  const total = rowsOf(spots);
+  const first = firstRow(total, rows, spots[sungWordIndex(words, position)].row);
   const card = {
     x: layout.margin,
     y: layout.margin,
@@ -490,14 +514,15 @@ function buildBanner({ plan, leg, position, layout, unit, textScale, reduceMotio
   const rise = rowHeight * BANNER.popRise;
   const drawn = [];
   for (let index = 0; index < words.length; index++) {
-    if (spots[index].row >= rows) continue;   // rows the card has no room for are not drawn
+    const row = spots[index].row;
+    if (row < first || row >= first + rows) continue;   // rows outside the card's window
     const age = position - words[index].start;
     if (age < 0) {
       // not sung yet: shown faintly in its place, with no pop (it pops when it is sung)
       drawn.push({
         text: words[index].text,
         x: left + spots[index].x + drawnWidths[index] / 2,
-        y: top + (spots[index].row + 0.5) * rowHeight,
+        y: top + (row - first + 0.5) * rowHeight,
         size,
         alpha: BANNER.ahead,
         scale: 1,
@@ -519,7 +544,7 @@ function buildBanner({ plan, leg, position, layout, unit, textScale, reduceMotio
     drawn.push({
       text: words[index].text,
       x: left + spots[index].x + drawnWidths[index] / 2,
-      y: top + (spots[index].row + 0.5) * rowHeight,
+      y: top + (row - first + 0.5) * rowHeight,
       size,
       alpha: BANNER.ahead + (1 - BANNER.ahead) * Math.min(1, age / BANNER.fadeIn),
       scale,
@@ -532,6 +557,7 @@ function buildBanner({ plan, leg, position, layout, unit, textScale, reduceMotio
     corner: BANNER.corner * unit,
     fontSize: size,
     rows,
+    first,
     arrow: {
       kind: symbolFor(guidance.angle),
       size: BANNER.arrowSize * arrowScale,

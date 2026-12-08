@@ -112,6 +112,8 @@ const setArt = (url) => art.set(url);
 function fillTitle(titleEl, artistEl, t) {
   const s = splitTitle(t.title, t.artist);
   titleEl.textContent = s.title;
+  // A long title is clamped to two lines (album.css): the tooltip carries the rest of it.
+  if (titleEl.title !== s.title) titleEl.title = s.title;
   artistEl.textContent = s.artist;
   if (s.featured) {
     const f = document.createElement("span");
