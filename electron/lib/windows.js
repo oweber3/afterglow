@@ -72,9 +72,11 @@ class WindowManager {
       }
       if (!sameBounds(cur.bounds, w.bounds)) {
         cur.bounds = { ...w.bounds };
-        this.place(cur.win, cur.bounds);
-        this.log(`moved ${w.name} window to ${fmt(cur.bounds)}`);
-        this.onShown();
+        if (cur.shown) {
+          this.place(cur.win, cur.bounds);
+          this.log(`moved ${w.name} window to ${fmt(cur.bounds)}`);
+          this.onShown();
+        }
       }
       if (cur.url !== url) {
         cur.url = url;
@@ -127,7 +129,7 @@ class WindowManager {
         preload: PRELOAD,
       },
     });
-    const entry = { win, url, bounds, ready: false, primary: isPrimary(w.display) };
+    const entry = { win, url, bounds, ready: false, shown: false, primary: isPrimary(w.display) };
     this.wins.set(w.monitorId, entry);
 
     const wc = win.webContents;
@@ -161,6 +163,7 @@ class WindowManager {
     });
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
+      entry.shown = true;
       this.place(win, entry.bounds);
       // Focus goes to the primary display's window, or the first one if none is there.
       const primaryHasOne = [...this.wins.values()].some((e) => e.primary);
@@ -188,6 +191,10 @@ class WindowManager {
   }
 
   // Put the window on its display, then make it full screen there.
+  // On Windows, an existing full-screen window keeps its full-screen state when
+  // its bounds change (display metrics / DPI / arrangement): exiting and
+  // re-entering full screen causes visible flicker and races with the OS
+  // transition.
   // macOS: "simple" full screen (the window covers its display, menu bar and
   // Dock hide while Afterglow is in front), not native full screen, which
   // would move every window into a Space of its own with a slide animation.
@@ -198,9 +205,8 @@ class WindowManager {
       win.setSimpleFullScreen(true);
       return;
     }
-    if (win.isFullScreen()) win.setFullScreen(false);
     win.setBounds(bounds);
-    win.setFullScreen(true);
+    if (!win.isFullScreen()) win.setFullScreen(true);
   }
 
   // The monitor id whose window this is (for IPC from view pages), or null.

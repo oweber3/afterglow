@@ -32,6 +32,9 @@ class FakeWin extends EventEmitter {
     this.webContents = new FakeWebContents();
     this.loaded = [];
     this.destroyed = false;
+    this.fullScreen = false;
+    this.simpleFullScreen = false;
+    this.calls = [];
     FakeWin.all.push(this);
   }
 
@@ -41,11 +44,11 @@ class FakeWin extends EventEmitter {
   show() {}
   showInactive() {}
   focus() {}
-  setBounds() {}
-  setFullScreen() {}
-  isFullScreen() { return false; }
-  isSimpleFullScreen() { return false; }
-  setSimpleFullScreen() {}
+  setBounds(b) { this.calls.push(['bounds', b]); }
+  setFullScreen(v) { this.fullScreen = Boolean(v); this.calls.push(['full', Boolean(v)]); }
+  isFullScreen() { return this.fullScreen; }
+  isSimpleFullScreen() { return this.simpleFullScreen; }
+  setSimpleFullScreen(v) { this.simpleFullScreen = Boolean(v); this.calls.push(['simple', Boolean(v)]); }
 }
 
 // lib/windows.js requires electron at load; give it the fake window class.
@@ -145,6 +148,32 @@ test('a window not showing Eclipse gets no suite parameter', () => {
   const kinetic = wins.find((w) => w.loaded[0].includes('/views/kinetic/'));
   assert.equal(new URL(kinetic.loaded[0]).searchParams.has('suite'), false);
   assert.equal(new URL(kinetic.loaded[0]).searchParams.get('monitor'), 'tall');
+});
+
+test('AG41: display-metrics bounds changes update a Windows fullscreen window without leaving full screen', () => {
+  const { wm, wins } = openSuite([{ ...DESK, view: 'kinetic' }], 'win32');
+  const win = wins[0];
+  win.emit('ready-to-show');
+  assert.deepEqual(win.calls, [['bounds', DESK.bounds], ['full', true]]);
+  assert.equal(win.isFullScreen(), true);
+
+  // Display metrics / DPI scale change updates bounds: must not toggle setFullScreen(false).
+  const scaled = { x: 0, y: 0, width: 2048, height: 1152 };
+  wm.reconcile([{ ...DESK, view: 'kinetic', bounds: scaled }]);
+  assert.deepEqual(win.calls.slice(2), [['bounds', scaled]]);
+  assert.equal(win.isFullScreen(), true);
+  assert.equal(win.calls.some(([kind, val]) => kind === 'full' && val === false), false);
+});
+
+test('AG41: bounds changes before ready-to-show wait and place once with the latest bounds', () => {
+  const { wm, wins } = openSuite([{ ...DESK, view: 'kinetic' }], 'win32');
+  const win = wins[0];
+  const updated = { x: 0, y: 0, width: 1920, height: 1080 };
+  wm.reconcile([{ ...DESK, view: 'kinetic', bounds: updated }]);
+  assert.deepEqual(win.calls, [], 'not placed before ready-to-show');
+
+  win.emit('ready-to-show');
+  assert.deepEqual(win.calls, [['bounds', updated], ['full', true]]);
 });
 
 test('an Eclipse window reloads only when its suite data changes', () => {
