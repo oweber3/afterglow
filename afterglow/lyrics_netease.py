@@ -14,7 +14,7 @@ from .lyrics import (
     LookupFailed,
     LyricsResult,
     TrackQuery,
-    _is_credit_line,
+    _edge_drops,
     _ms,
     _same_title,
     _squash,
@@ -24,6 +24,9 @@ from .lyrics import (
     score_candidate,
     timing_problem,
 )
+
+# No song to compare with while parsing: the "Artist - Title" check waits for fetch_lyrics.
+_NO_QUERY = TrackQuery("", "")
 
 # cloudsearch/pc: the older /api/search/get often answers repeated requests with unrelated songs.
 SEARCH_URL = "https://music.163.com/api/cloudsearch/pc"
@@ -121,7 +124,10 @@ def _parse_yrc(yrc_text: str, duration_ms: int | None, score: float) -> LyricsRe
         sung_end = max(line_start + line_dur, max(t["end_ms"] for t in tokens))
         rows.append((start, text, sung_end, tokens))
 
-    rows = [row for idx, row in enumerate(rows) if not (idx < 10 and _is_credit_line(row[1]))]
+    # Same edge filter as every source gets later, run here too so a credit block
+    # ("Samples：…" and the citation lines after it) goes before timing checks.
+    drop = _edge_drops([row[1] for row in rows], _NO_QUERY)
+    rows = [row for idx, row in enumerate(rows) if idx not in drop]
     evenly_filled = _is_evenly_filled(rows)
     lines = assemble_word_lines(rows, duration_ms, require_words=False)
     if not lines or timing_problem(lines, duration_ms):
@@ -136,8 +142,8 @@ def _parse_yrc(yrc_text: str, duration_ms: int | None, score: float) -> LyricsRe
 
 def _parse_lrc(lrc_text: str, duration_ms: int | None, score: float) -> LyricsResult | None:
     lines = parse_lrc(lrc_text, duration_ms)
-    lines = [line for idx, line in enumerate(lines)
-             if not (idx < 10 and line["text"] and _is_credit_line(line["text"]))]
+    drop = _edge_drops([line["text"] for line in lines], _NO_QUERY)
+    lines = [line for idx, line in enumerate(lines) if idx not in drop]
     if not any(line["text"] for line in lines) or timing_problem(lines, duration_ms):
         return None
     return LyricsResult(STATUS_SYNCED, lines, word_synced=False, source=SOURCE_NETEASE, score=score)
