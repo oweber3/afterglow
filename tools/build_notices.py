@@ -35,7 +35,9 @@ libXdmcp; its Windows wheels do not). So the license texts are collected per pla
     of its own nor a fallback stops the generator;
   * the Windows installer's NSIS plug-in is read from electron-builder's own resources
     (electron/node_modules/app-builder-lib/templates/nsis/include/StdUtils.nsh), because
-    that file's header is the plug-in's notice as electron-builder ships it;
+    that file's header is the plug-in's notice as electron-builder ships it; the notice of
+    the Apache-origin Base64 code the plug-in embeds is in licenses/StdUtils/, which no
+    binary of the plug-in carries;
   * the apps' npm packages are read from electron/package-lock.json and electron/node_modules,
     and the web views' own license files from web/.
 
@@ -54,9 +56,11 @@ Reads, and downloads only the pinned wheels into a cache:
 and writes, beside itself:
 
   licenses/declared-files.json          the license files each pinned wheel's metadata
-                                        declares (License-File), per package and version.
-                                        The tests check the committed notices carry every
-                                        name in it, which they can do without the wheel
+                                        declares (License-File), per package and version,
+                                        with the SHA-256 of each text the platforms carry
+                                        for it. The tests check that the committed notices
+                                        carry every name in it, and that their bodies have
+                                        those hashes, which they can do without the wheel
                                         cache: CI has no wheels, and a text dropped from the
                                         notices still fails there.
 
@@ -103,7 +107,8 @@ WEB_FOLDER = REPO / "web"
 # licenses/README.md for where each one comes from.
 LICENSES = REPO / "licenses"
 # The license files the pinned wheels declare, written beside the notices: the tests read
-# it instead of a wheel, so they can check the committed file on a machine with no cache.
+# it instead of a wheel, so they can check the committed file on a machine with no cache,
+# text and all.
 MANIFEST = LICENSES / "declared-files.json"
 # The CPython both builds freeze. The Mac builders (python.org's installer) and the
 # Windows one (PCbuild) are pinned to the same release, and .github/workflows/release.yml
@@ -788,11 +793,11 @@ def split_by_platform(
     return shared, differing
 
 
-def python_entry(key: str, package: dict, offline: bool) -> tuple[Entry, list[str]]:
-    """One package's entry, and the license files its wheels declare (License-File)."""
+def python_entry(key: str, package: dict, offline: bool) -> tuple[Entry, dict[str, set[str]]]:
+    """One package's entry, and the texts of each license file its wheels declare."""
     per_target: dict[str, list[tuple[str, str]]] = {}
     metadata: list[tuple[str, str]] = []
-    declared: list[str] = []
+    declared: dict[str, set[str]] = {}
     for target in package["targets"]:
         wheel = fetch_wheel(target, package["name"], package["version"], offline)
         message, files, declared_here = wheel_texts(wheel)
@@ -810,7 +815,11 @@ def python_entry(key: str, package: dict, offline: bool) -> tuple[Entry, list[st
                 "another file in the wheel repeats word for word, so the notices would not "
                 "carry it under the name the wheel declares. Give it its own heading."
             )
-        declared.extend(label for label in declared_here if label not in declared)
+        carried = dict(files)
+        for label in declared_here:
+            # A declared file may differ per platform (NumPy's licenses/LICENSE.txt does):
+            # the notices print each distinct text, so the manifest records each one.
+            declared.setdefault(label, set()).add(carried[label])
         per_target[target.key] = files
         metadata.append((license_of(message), url_of(message)))
 
@@ -862,15 +871,15 @@ def bundled_components(key: str) -> list[Component]:
     ]
 
 
-def python_entries(offline: bool) -> tuple[list[Entry], list[Entry], dict[str, list[str]]]:
+def python_entries(offline: bool) -> tuple[list[Entry], list[Entry], dict[str, dict[str, set[str]]]]:
     """(what ships, build tooling, declared license files) for every pinned package."""
     shipped, tooling = [], []
-    declared: dict[str, list[str]] = {}
+    declared: dict[str, dict[str, set[str]]] = {}
     for key, package in sorted(python_pins().items()):
-        entry, labels = python_entry(key, package, offline)
+        entry, texts = python_entry(key, package, offline)
         entry.components = bundled_components(key)
-        if labels:
-            declared[key] = labels
+        if texts:
+            declared[key] = texts
         (tooling if key in BUILD_ONLY else shipped).append(entry)
     return shipped, tooling, declared
 
@@ -1213,12 +1222,16 @@ def installer_entries() -> list[Entry]:
     """
     texts = dict(vendored_texts("StdUtils"))
     files = [("StdUtils.nsh", stdutils_header())]
-    for label in ("NOTICE.txt", "LGPL-2.1.txt"):
+    # The plug-in's own notice, then the notice of the Base64 code it embeds, then the
+    # license the plug-in is under.
+    wanted = {
+        "NOTICE.txt": "the plug-in's notice",
+        "Base64-NOTICE.txt": "the notice of the Base64 encoder/decoder it embeds",
+        "LGPL-2.1.txt": "the license it is under",
+    }
+    for label, what in wanted.items():
         if label not in texts:
-            raise SystemExit(
-                f"licenses/StdUtils/{label} is missing: it is the plug-in's "
-                f"{'notice' if label == 'NOTICE.txt' else 'license'}."
-            )
+            raise SystemExit(f"licenses/StdUtils/{label} is missing: it is {what}.")
         files.append((label, texts[label]))
     return [
         Entry(
@@ -1236,8 +1249,12 @@ def installer_entries() -> list[Entry]:
                 "the GNU Lesser General Public License 2.1 in full are below, with the "
                 "clarification the plug-in's author adds to it: an installer that embeds the "
                 "plug-in verbatim, through the NSIS plug-in interface, is \"a work that uses "
-                "the Library\" and not a derivative of it. The plug-in reports its own "
-                "version at build time (StdUtils.GetLibVersion), so none is named here."
+                "the Library\" and not a derivative of it. The plug-in also embeds a Base64 "
+                "encoder/decoder that began in the Apache HTTP server project, and those "
+                "terms require a binary distribution to reproduce that code's copyright "
+                "notice, conditions and disclaimer: they are below too, as the plug-in's "
+                "author reproduces them. The plug-in reports its own version at build time "
+                "(StdUtils.GetLibVersion), so none is named here."
             ),
         )
     ]
@@ -1478,8 +1495,9 @@ def build(offline: bool = False) -> tuple[str, dict]:
         "plug-in, which the script calls to start the app as the logged-in user rather than "
         "as the installer (StdUtils.ExecShellAsUser), and it is licensed under the GNU "
         "Lesser General Public License 2.1: its notice, its own header as electron-builder "
-        "ships it, the author's clarification that embedding it in an installer is "
-        "permitted, and the license in full follow.",
+        "ships it, the notice of the Base64 encoder/decoder it embeds, which came from the "
+        "Apache HTTP server project, the author's clarification that embedding it in an "
+        "installer is permitted, and the license in full follow.",
     )
     paragraph(
         stream,
@@ -1721,30 +1739,39 @@ def build(offline: bool = False) -> tuple[str, dict]:
     return "\n".join(stream) + "\n", declared_files(declared)
 
 
-def declared_files(declared: dict[str, list[str]]) -> dict:
+def declared_files(declared: dict[str, dict[str, set[str]]]) -> dict:
     """licenses/declared-files.json: the license files each pinned wheel declares.
 
     A record of what the generator was told to reproduce, written beside the notices so a
     test can check the committed file without a wheel cache: CI has no wheels, and a text
-    that goes missing from the notices must still fail there.
+    that goes missing from the notices must still fail there. Each name carries the SHA-256
+    of every text the platforms' wheels carry for it, so the test checks the bodies the
+    notices reproduce and not only their headings.
     """
     pins = python_pins()
     return {
         "_provenance": [
             "The license files each pinned wheel's metadata declares (Core Metadata's "
-            "License-File), per package and version, as the notices reproduce them.",
+            "License-File), per package and version, with the SHA-256 of each text the "
+            "platforms' wheels carry for it, as the notices reproduce them.",
             "Written by tools/build_notices.py beside THIRD-PARTY-NOTICES.txt; "
             "tests/test_notices.py checks that the committed notices carry every name here, "
-            "which needs no wheel cache.",
+            "and that each name's texts have the hashes recorded here, which needs no wheel "
+            "cache.",
             "Regenerate with: python tools/build_notices.py",
         ],
         "packages": {
             key: {
                 "name": pins[key]["name"],
                 "version": pins[key]["version"],
-                "declared": sorted(labels),
+                "declared": {
+                    name: sorted(
+                        hashlib.sha256(text.encode("utf-8")).hexdigest() for text in bodies
+                    )
+                    for name, bodies in sorted(texts.items())
+                },
             }
-            for key, labels in sorted(declared.items())
+            for key, texts in sorted(declared.items())
         },
     }
 

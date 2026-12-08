@@ -19,12 +19,14 @@ against the pins, per platform:
   * the web views' license files (Lucide and Feather, Stanza) and the LaTeX Project
     Public License TeX Gyre Heros points at are reproduced in full;
   * the Windows installer's StdUtils plug-in is listed with the plug-in's notice, its own
-    header as electron-builder ships it, its author's clarification and the LGPL in full;
+    header as electron-builder ships it, the notice of the Apache-origin Base64 code it
+    embeds, its author's clarification and the LGPL in full;
   * the native libraries a wheel compiles in without a text of its own (LibYAML in PyYAML,
     PyO3 in watchfiles) are listed under the package that carries them, and the npm package
     that publishes no license file at all (lazy-val) carries the MIT text it needs;
-  * every declared license file name recorded in licenses/declared-files.json is reproduced,
-    which needs no wheel cache: a text dropped from the file fails on CI as well;
+  * every declared license file recorded in licenses/declared-files.json is reproduced with
+    the body its recorded SHA-256 describes, which needs no wheel cache: a text dropped from
+    the file, or altered in it, fails on CI as well;
   * every text in licenses/ and in web/ is in the file, and every pinned package, npm
     package and section is there too;
   * the file is installed with the app (the frozen backend's spec and electron-builder's
@@ -39,6 +41,7 @@ committed licenses/declared-files.json instead, so that check runs everywhere.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -387,7 +390,10 @@ def test_the_notices_carry_every_declared_license_file_the_manifest_records():
 
     licenses/declared-files.json is written by the generator from the same wheel metadata,
     so the committed file can be checked against it on any machine. Deleting a declared
-    text's entry, or its heading, fails here whether or not the wheels are cached.
+    text's entry, or its heading, or a line of its body, fails here whether or not the
+    wheels are cached: the manifest records the SHA-256 of every text the platforms carry
+    for each declared file, and a declared file a platform's wheel carries a different text
+    of (NumPy's licenses/LICENSE.txt) has a hash per text.
     """
     manifest = json.loads(read(LICENSES / "declared-files.json"))
     assert "build_notices.py" in " ".join(manifest["_provenance"]), "how to regenerate it"
@@ -395,6 +401,7 @@ def test_the_notices_carry_every_declared_license_file_the_manifest_records():
     assert len(packages) >= 40, f"{len(packages)} packages: is the manifest half-written?"
     entries = listed()
     missing: list[str] = []
+    altered: list[str] = []
     for key, record in packages.items():
         entry = entries.get(key)
         assert entry is not None, f"{record['name']} is in the manifest but not in the notices"
@@ -402,15 +409,29 @@ def test_the_notices_carry_every_declared_license_file_the_manifest_records():
             f"{record['name']}: the notices say {entry['version']}, the manifest {record['version']}"
         )
         assert record["declared"], f"{record['name']}: no declared license file recorded"
-        for name in record["declared"]:
+        for name, digests in record["declared"].items():
             if name not in labels(entry):
                 missing.append(f"{record['name']} {record['version']}: {name}")
+                continue
+            reproduced = {
+                hashlib.sha256(body.encode("utf-8")).hexdigest()
+                for _, label, body in entry["texts"]
+                if label == name
+            }
+            if reproduced != set(digests):
+                altered.append(f"{record['name']} {record['version']}: {name}")
     assert not missing, (
         "the notices do not carry the license files these wheels declare: " + ", ".join(missing)
+    )
+    assert not altered, (
+        "the notices reproduce a different text for these declared license files: "
+        + ", ".join(altered)
     )
     # The one the old name-only rule dropped is declared, recorded, and reproduced.
     assert "licenses/numpy/_core/src/multiarray/dragon4_LICENSE.txt" in packages["numpy"]["declared"]
     assert packages["numpy"]["version"] == notices.python_pins()["numpy"]["version"]
+    # The one whose Windows and macOS wheels carry different texts has a hash for each.
+    assert len(packages["numpy"]["declared"]["licenses/LICENSE.txt"]) > 1
 
 
 def test_the_native_libraries_the_wheels_compile_in_are_listed_under_their_package():
@@ -546,9 +567,36 @@ def test_the_windows_installer_lists_the_stdutils_plugin_with_its_notice_and_the
     # The LGPL, in full, not a link to it.
     assert "GNU LESSER GENERAL PUBLIC LICENSE" in text
     assert "Version 2.1, February 1999" in text
-    for name in ("NOTICE.txt", "LGPL-2.1.txt"):
+    for name in ("NOTICE.txt", "Base64-NOTICE.txt", "LGPL-2.1.txt"):
         committed = read(LICENSES / "StdUtils" / name).strip("\n")
         assert committed in body, f"licenses/StdUtils/{name} is not reproduced in full"
+
+
+def test_the_stdutils_base64_component_carries_the_apache_notice():
+    """P2: the Base64 code inside the plug-in came from Apache, and its terms want the text.
+
+    The plug-in's author reproduces the copyright notice, conditions and disclaimer that the
+    code's binary distributions must carry in the Acknowledgment section of
+    https://muldersoft.com/docs/stdutils_readme.html; StdUtils.nsh's header, which the
+    notices quote, has none of them. So they ship from licenses/StdUtils/Base64-NOTICE.txt.
+    """
+    entry = listed()["stdutils"]
+    assert "Base64-NOTICE.txt" in labels(entry), labels(entry)
+    committed = read(LICENSES / "StdUtils" / "Base64-NOTICE.txt").strip("\n")
+    body = "\n".join(bodies(entry))
+    assert committed in body, "licenses/StdUtils/Base64-NOTICE.txt is not reproduced in full"
+
+    text = " ".join(body.split())
+    assert "Copyright (c) 1995-1999 The Apache Group. All rights reserved." in text
+    assert "Redistributions of source code must retain the above copyright" in text
+    assert "Redistributions in binary form must reproduce the above copyright" in text
+    assert "THIS SOFTWARE IS PROVIDED BY THE APACHE GROUP ``AS IS'' AND ANY" in text
+    assert "THIS SOFTWARE" in text and "OF THE POSSIBILITY OF SUCH DAMAGE." in text
+    # The terms that make it a binary distribution's problem, spelled out in the entry.
+    assert "require a binary distribution to reproduce" in " ".join(entry["note"].split())
+    # Not the LGPL's text under another name, and not the plug-in's own notice.
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" not in committed
+    assert "LoRd_MuldeR" not in committed
 
 
 def test_the_stdutils_notice_is_the_header_electron_builder_ships():

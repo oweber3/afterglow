@@ -18,7 +18,8 @@ Three kinds of component are not in any wheel:
     line beginning "Bundled:", from BUNDLED in tools/build_notices.py;
   * the LaTeX Project Public License that the TeX Gyre Heros font is used under (which
     its GUST notice points at, and which the font's folder does not carry), and the
-    StdUtils NSIS plug-in that Afterglow-Setup.exe embeds.
+    StdUtils NSIS plug-in that Afterglow-Setup.exe embeds, with the notice of the
+    Apache-origin Base64 encoder/decoder that plug-in in turn embeds.
 
 One npm package is in the same position: lazy-val publishes no license file at all, in
 its tarball or in its repository, so its MIT text is written out here too (NPM_FALLBACKS
@@ -34,9 +35,11 @@ files by `tools/build_notices.py --refresh-externals`. The notices print their v
 from it, so a CPython bump is one command and a diff, not a table edited by hand.
 
 `declared-files.json` is the other record: the license files each pinned wheel's metadata
-declares (License-File), per package and version, which the generator writes beside the
-notices. tests/test_notices.py checks that the committed notices carry every name in it,
-and it needs no wheel cache, so a text dropped from the notices fails on CI as well.
+declares (License-File), per package and version, with the SHA-256 of every text the
+platforms' wheels carry for it, which the generator writes beside the notices.
+tests/test_notices.py checks that the committed notices carry every name in it and that
+each one's body has the hash recorded here, and it needs no wheel cache, so a text dropped
+from the notices, or altered in them, fails on CI as well.
 
 Provenance: version, where the text came from.
   CPython/LICENSE.txt                CPython 3.12.10, python.org Windows install
@@ -88,6 +91,14 @@ Provenance: version, where the text came from.
                                      time from electron-builder's own copy
                                      (templates/nsis/include/StdUtils.nsh), so it cannot
                                      drift from the plug-in the installer stamps in.
+  StdUtils/Base64-NOTICE.txt         the copyright notice, conditions and disclaimer of the
+                                     Base64 encoder/decoder inside the plug-in, which began
+                                     in the Apache HTTP server project: the Acknowledgment
+                                     section of
+                                     https://muldersoft.com/docs/stdutils_readme.html, line
+                                     for line as its author reproduces them. Those terms
+                                     require a binary distribution to reproduce them, and
+                                     the plug-in's .nsh header does not carry them.
   StdUtils/LGPL-2.1.txt              the GNU Lesser General Public License 2.1, from
                                      https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt
   lazy-val/LICENSE.txt               the MIT text, with the copyright holder lazy-val's

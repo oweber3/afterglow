@@ -1,352 +1,488 @@
 {
   "_provenance": [
-    "The license files each pinned wheel's metadata declares (Core Metadata's License-File), per package and version, as the notices reproduce them.",
-    "Written by tools/build_notices.py beside THIRD-PARTY-NOTICES.txt; tests/test_notices.py checks that the committed notices carry every name here, which needs no wheel cache.",
+    "The license files each pinned wheel's metadata declares (Core Metadata's License-File), per package and version, with the SHA-256 of each text the platforms' wheels carry for it, as the notices reproduce them.",
+    "Written by tools/build_notices.py beside THIRD-PARTY-NOTICES.txt; tests/test_notices.py checks that the committed notices carry every name here, and that each name's texts have the hashes recorded here, which needs no wheel cache.",
     "Regenerate with: python tools/build_notices.py"
   ],
   "packages": {
     "altgraph": {
       "name": "altgraph",
       "version": "0.17.5",
-      "declared": [
-        "LICENSE"
-      ]
+      "declared": {
+        "LICENSE": [
+          "6aedd24b2bb1c39278030dc031ac338a0b1ba5c748f8c55109b0e2024cf52575"
+        ]
+      }
     },
     "annotated-doc": {
       "name": "annotated-doc",
       "version": "0.0.7",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "0da972615f052c4194b41eebdc4d92e5aefa4b28b042dd9c339d17b8afded80b"
+        ]
+      }
     },
     "annotated-types": {
       "name": "annotated-types",
       "version": "0.8.0",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "619f08e5fe77001f2624ab447ca8a4a9cbb25d3d354204442ff36a3f670022ed"
+        ]
+      }
     },
     "anyio": {
       "name": "anyio",
       "version": "4.16.0",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "727146bee6c92475f37f23dec9d100f190e0690d8f6b248a5b00d40c47f44281"
+        ]
+      }
     },
     "certifi": {
       "name": "certifi",
       "version": "2026.11.20",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "b5ca961ec84fc51985a066eca8200d6717145311fecfcd9fe4a4e73fb7c4eb02"
+        ]
+      }
     },
     "cffi": {
       "name": "cffi",
       "version": "2.1.1",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "5e2a79a5ccf5bdb3e5077d8faba9a28787ed04f7a2a5551914e4d40bfd298750"
+        ]
+      }
     },
     "click": {
       "name": "click",
       "version": "8.5.1",
-      "declared": [
-        "licenses/LICENSE.txt"
-      ]
+      "declared": {
+        "licenses/LICENSE.txt": [
+          "ddab6a3a953e6a77e6de4e3734faf968605584b745f891e5adcc614f6b8b1321"
+        ]
+      }
     },
     "colorama": {
       "name": "colorama",
       "version": "0.4.6",
-      "declared": [
-        "licenses/LICENSE.txt"
-      ]
+      "declared": {
+        "licenses/LICENSE.txt": [
+          "77f8a85bf994bd02d124fdd6afb44768c4fd6f361844f992cc1c81f4f6bba74f"
+        ]
+      }
     },
     "comtypes": {
       "name": "comtypes",
       "version": "1.5.0",
-      "declared": [
-        "licenses/LICENSE.txt"
-      ]
+      "declared": {
+        "licenses/LICENSE.txt": [
+          "eadefe081c2e5eaec76a1bd205f4422ffdda0a1c6cf790f88ab157a0e652086d"
+        ]
+      }
     },
     "fastapi": {
       "name": "fastapi",
       "version": "0.165.0",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "4fdd12f6fa914baa8ffafa142f101cbf012ce79f30451a3a747b99ae381c3942"
+        ]
+      }
     },
     "h11": {
       "name": "h11",
       "version": "0.16.0",
-      "declared": [
-        "licenses/LICENSE.txt"
-      ]
+      "declared": {
+        "licenses/LICENSE.txt": [
+          "48f8b5c76770011956b463dc1b489e833358f748ec3f31059c742e1a8ae834b6"
+        ]
+      }
     },
     "httpcore": {
       "name": "httpcore",
       "version": "1.0.9",
-      "declared": [
-        "licenses/LICENSE.md"
-      ]
+      "declared": {
+        "licenses/LICENSE.md": [
+          "c9f9a11bf419f955263439b635761f684761be04012f3efb26207fdb6179df51"
+        ]
+      }
     },
     "httptools": {
       "name": "httptools",
       "version": "0.9.0",
-      "declared": [
-        "licenses/LICENSE",
-        "licenses/vendor/http-parser/LICENSE-MIT",
-        "licenses/vendor/llhttp/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "f4c4ead59af266e5f42e4074e133875eb4220a1a9fa5e7a83d8267da90108251"
+        ],
+        "licenses/vendor/http-parser/LICENSE-MIT": [
+          "644abee60d2d53988afd5fda79b500a6cf04804419b82c8bdd2ed167583686a0"
+        ],
+        "licenses/vendor/llhttp/LICENSE": [
+          "4740998d02849f27c5e0e3a2b4f92944b999a0b2e8a2dddf3c72e317bf081d47"
+        ]
+      }
     },
     "httpx": {
       "name": "httpx",
       "version": "0.29.0",
-      "declared": [
-        "licenses/LICENSE.md"
-      ]
+      "declared": {
+        "licenses/LICENSE.md": [
+          "905cb29d64ac2cba4b77e698a6db4f007102f0f67537e382206a95fe2166d8f2"
+        ]
+      }
     },
     "idna": {
       "name": "idna",
       "version": "3.20",
-      "declared": [
-        "licenses/LICENSE.md"
-      ]
+      "declared": {
+        "licenses/LICENSE.md": [
+          "1f41ff4262ed8bf9bc8d7feaf86716b85dad6d3f7a5337eee62ac9a3abc3e42c"
+        ]
+      }
     },
     "macholib": {
       "name": "macholib",
       "version": "1.16.4",
-      "declared": [
-        "LICENSE"
-      ]
+      "declared": {
+        "LICENSE": [
+          "5584285723baac3023c145c533edbbee6f36b21baeeba059378a6f3d744ec389"
+        ]
+      }
     },
     "numpy": {
       "name": "numpy",
       "version": "2.5.5",
-      "declared": [
-        "licenses/LICENSE.txt",
-        "licenses/numpy/_core/include/numpy/libdivide/LICENSE.txt",
-        "licenses/numpy/_core/src/common/pythoncapi-compat/COPYING",
-        "licenses/numpy/_core/src/highway/LICENSE",
-        "licenses/numpy/_core/src/multiarray/dragon4_LICENSE.txt",
-        "licenses/numpy/_core/src/npysort/x86-simd-sort/LICENSE.md",
-        "licenses/numpy/_core/src/umath/svml/LICENSE",
-        "licenses/numpy/fft/pocketfft/LICENSE.md",
-        "licenses/numpy/linalg/lapack_lite/LICENSE.txt",
-        "licenses/numpy/ma/LICENSE",
-        "licenses/numpy/random/LICENSE.md",
-        "licenses/numpy/random/src/distributions/LICENSE.md",
-        "licenses/numpy/random/src/mt19937/LICENSE.md",
-        "licenses/numpy/random/src/pcg64/LICENSE.md",
-        "licenses/numpy/random/src/philox/LICENSE.md",
-        "licenses/numpy/random/src/sfc64/LICENSE.md",
-        "licenses/numpy/random/src/splitmix64/LICENSE.md"
-      ]
+      "declared": {
+        "licenses/LICENSE.txt": [
+          "8dd56240f773dc9683f8a841ffcf3d3033f25295e65f50265c88b73ec8cfb030",
+          "9120d7091cd3cce3ad9cea1f1b90a8fdbfdedecf3d46f3e43ddb7109b1102393"
+        ],
+        "licenses/numpy/_core/include/numpy/libdivide/LICENSE.txt": [
+          "a905745898fa91efe26197879ba1b874ebbc369f89a7ac77a0311e9400a60091"
+        ],
+        "licenses/numpy/_core/src/common/pythoncapi-compat/COPYING": [
+          "77da5699114f301c212a178a1be505d5a38809f6a8f04b6c6458bdfd3a1e867c"
+        ],
+        "licenses/numpy/_core/src/highway/LICENSE": [
+          "e340270d4f64384569a91d546acb5b094d69ce47f0c015db77abb74dc6f815af"
+        ],
+        "licenses/numpy/_core/src/multiarray/dragon4_LICENSE.txt": [
+          "10b923ec82d196f0ef0bdfd3d66037374c8bcc59695de8497fa3215d20b346d3"
+        ],
+        "licenses/numpy/_core/src/npysort/x86-simd-sort/LICENSE.md": [
+          "eb69249e31598fb6fc6a9401670676d423076afb57730c7e1d5476b5288bf3f3"
+        ],
+        "licenses/numpy/_core/src/umath/svml/LICENSE": [
+          "a646829968cf88f9597ba02682571a060f3a8dd2e2dcc45290e67b088663c392"
+        ],
+        "licenses/numpy/fft/pocketfft/LICENSE.md": [
+          "1ddacf662e1c462a709c9e6623d37e46c2d5111e16a1a0ac8b7b6138c8485a7d"
+        ],
+        "licenses/numpy/linalg/lapack_lite/LICENSE.txt": [
+          "d44b3a69c83be87d012fd33208676688b7150f728689162fc937089ab49df0db"
+        ],
+        "licenses/numpy/ma/LICENSE": [
+          "05f3b88351988ecfad10abe92c0c50e5875c6452d5009a0084cc291551ffcca6"
+        ],
+        "licenses/numpy/random/LICENSE.md": [
+          "e9fe34ee16e7ea9e4f5c9f12f17c61ead931dda48c8fb69ec2f983bc4e682d2b"
+        ],
+        "licenses/numpy/random/src/distributions/LICENSE.md": [
+          "469778be8f33d54e1bcaab28c281cc472916d2d273f835e55bc487d30503face"
+        ],
+        "licenses/numpy/random/src/mt19937/LICENSE.md": [
+          "0e111337b25494a773106695f0e799f642b8567aaacca4f116a74a8177179156"
+        ],
+        "licenses/numpy/random/src/pcg64/LICENSE.md": [
+          "ca0b1a204ec948cee248ad7bcd59588ca7b89b6b1230cbf6caac850a39633761"
+        ],
+        "licenses/numpy/random/src/philox/LICENSE.md": [
+          "edc1d4988fb0481dac5e8280701a081cb71279fc3306c5f4ff94b128a30cc354"
+        ],
+        "licenses/numpy/random/src/sfc64/LICENSE.md": [
+          "da48c5d4b1ae92c5b44f096b499f28eab7145aed0d30d3bf808166191388d950"
+        ],
+        "licenses/numpy/random/src/splitmix64/LICENSE.md": [
+          "268b0ca06759d31ea3ca68dd35f20e877916e927b1c2a835e4592a3c4354b1f9"
+        ]
+      }
     },
     "opentelemetry-api": {
       "name": "opentelemetry-api",
       "version": "1.45.3",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1"
+        ]
+      }
     },
     "packaging": {
       "name": "packaging",
       "version": "26.4",
-      "declared": [
-        "licenses/LICENSE",
-        "licenses/LICENSE.APACHE",
-        "licenses/LICENSE.BSD"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "e4dce5f35b25e78e3cfce568d20f4125821bfd61bce2d008f28656c4b576bd35"
+        ],
+        "licenses/LICENSE.APACHE": [
+          "59899c6091b540582ed617e8eeaac4919dc985ccfc35459ee9752b699be5205b"
+        ],
+        "licenses/LICENSE.BSD": [
+          "afceb0fbc62baddb3de56e9d74074536f84847d493ff0ce736adafcd497c0f46"
+        ]
+      }
     },
     "pefile": {
       "name": "pefile",
       "version": "2024.8.26",
-      "declared": [
-        "LICENSE"
-      ]
+      "declared": {
+        "LICENSE": [
+          "d79c2b7f75de76042dd415655923fe474cba16aa0effb022fa356665aba0cc0d"
+        ]
+      }
     },
     "pillow": {
       "name": "pillow",
       "version": "13.0.0",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "62b280c1bcf9ab52ab601801c0561be70141de2774da018317c3b8ff49b00cf8",
+          "f83a1dd7d88d884f3c9a2c9199ddfa310789de0d5058d075a23a2135ef788deb"
+        ]
+      }
     },
     "psutil": {
       "name": "psutil",
       "version": "7.2.2",
-      "declared": [
-        "LICENSE"
-      ]
+      "declared": {
+        "LICENSE": [
+          "7ce01ad04dc2b07baad09c399b9f56506c650ae43b6229e72439901337253e1c"
+        ]
+      }
     },
     "pycaw": {
       "name": "pycaw",
       "version": "20260927",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "627c1ddf0eecdc9107e163c208c2f4a960bc9f8a02d6b8be4e3b8b9e95ff844d"
+        ]
+      }
     },
     "pycparser": {
       "name": "pycparser",
       "version": "3.12",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "b84ad822516fa281c25c26c090a12b709e58c2b54841c46eb637d86246237360"
+        ]
+      }
     },
     "pydantic": {
       "name": "pydantic",
       "version": "2.14.4",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "a6e03ffe53de82c00b0ae02c6267c0aab2d0ceb781bac88da09044592c312861"
+        ]
+      }
     },
     "pydantic-core": {
       "name": "pydantic_core",
       "version": "2.50.5",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "9fdfea2efa6070205b3857ead97b9092729dd900821122691f2a840952846236"
+        ]
+      }
     },
     "pyinstaller": {
       "name": "pyinstaller",
       "version": "6.22.3",
-      "declared": [
-        "licenses/COPYING.txt"
-      ]
+      "declared": {
+        "licenses/COPYING.txt": [
+          "11ec72d544b0ecf0831c8615adcb74ac17fbd3688513f55af8367d3d98b0022c"
+        ]
+      }
     },
     "pyinstaller-hooks-contrib": {
       "name": "pyinstaller-hooks-contrib",
       "version": "2026.10",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "e0f26791e2ae4726a8b7e8cde0e1fb4ccb0eabfe1be921781f6cf2db918612b3"
+        ]
+      }
     },
     "pyobjc-framework-cocoa": {
       "name": "pyobjc-framework-Cocoa",
       "version": "13.1",
-      "declared": [
-        "licenses/LICENSE.txt"
-      ]
+      "declared": {
+        "licenses/LICENSE.txt": [
+          "96b56b39f85adac5f10715c114e986b89982a58a07d5431d874db068150e76f8"
+        ]
+      }
     },
     "pyobjc-framework-quartz": {
       "name": "pyobjc-framework-Quartz",
       "version": "13.1",
-      "declared": [
-        "licenses/LICENSE.txt"
-      ]
+      "declared": {
+        "licenses/LICENSE.txt": [
+          "96b56b39f85adac5f10715c114e986b89982a58a07d5431d874db068150e76f8"
+        ]
+      }
     },
     "python-dotenv": {
       "name": "python-dotenv",
       "version": "1.2.4",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "fde3e7daace4862aa9684694522c113b03fb9d26faaea99c1569388320cbde63"
+        ]
+      }
     },
     "pyyaml": {
       "name": "pyyaml",
       "version": "6.0.4",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "d387564cc3a28ec35ea44a033c74dae724dbd31457fdbba30f1ee2f7090c4e40"
+        ]
+      }
     },
     "setuptools": {
       "name": "setuptools",
       "version": "84.2.1",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "dc0589ce4ab317782b1bfe5b24d1a3528eed3c028be8f197c516997c777cdd0c"
+        ]
+      }
     },
     "soundcard": {
       "name": "soundcard",
       "version": "0.4.6",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "362ab778e6cf207adb03fb7da13359e9a8e45ad9eee4d05f1d375777e1d188a2"
+        ]
+      }
     },
     "starlette": {
       "name": "starlette",
       "version": "1.10.0",
-      "declared": [
-        "licenses/LICENSE.md"
-      ]
+      "declared": {
+        "licenses/LICENSE.md": [
+          "9ff10c70ada8ec3fe583ac56f9e01bc1dc1e27c17342a7b231c582f1a6c790a9"
+        ]
+      }
     },
     "typing-extensions": {
       "name": "typing_extensions",
       "version": "4.16.0",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "0e700f6605c5b82ecda8eba25e24577f7ea7a9842266777093f8756216cabe1e"
+        ]
+      }
     },
     "typing-inspection": {
       "name": "typing-inspection",
       "version": "0.4.5",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "0f6507c2474c267de7e7f67cd22e87ee626e2a632c4fd8ba106dd5c71fcc121c"
+        ]
+      }
     },
     "uvicorn": {
       "name": "uvicorn",
       "version": "0.55.0",
-      "declared": [
-        "licenses/LICENSE.md"
-      ]
+      "declared": {
+        "licenses/LICENSE.md": [
+          "14bf3f378ebae6974a82821c98a7ed8f4b29e84f0766f112b87edeeecb37405b"
+        ]
+      }
     },
     "uvloop": {
       "name": "uvloop",
       "version": "0.23.0",
-      "declared": [
-        "licenses/LICENSE-APACHE",
-        "licenses/LICENSE-MIT"
-      ]
+      "declared": {
+        "licenses/LICENSE-APACHE": [
+          "8a64ed9070ceaa93b89a60fdb2fcf15680a57d750bc39f61ced788f5c8248764"
+        ],
+        "licenses/LICENSE-MIT": [
+          "5cb0b69e4d41bd3e7f614fad24406c551fcd77a9690aad6fe332b62de027b943"
+        ]
+      }
     },
     "watchfiles": {
       "name": "watchfiles",
       "version": "1.3.0",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "a8ac6a4f13b29061f672080cd491c0e8c675768621afd8df5d1fd4db851f54f2"
+        ]
+      }
     },
     "websockets": {
       "name": "websockets",
       "version": "17.4",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "b4802610e0210758f0027d0c792e40e13219e00464b427247bad04d8cc82c1b9"
+        ]
+      }
     },
     "winrt-runtime": {
       "name": "winrt-runtime",
       "version": "4.2.1",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"
+        ]
+      }
     },
     "winrt-windows-foundation": {
       "name": "winrt-Windows.Foundation",
       "version": "4!10.0.28000.2957",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"
+        ]
+      }
     },
     "winrt-windows-foundation-collections": {
       "name": "winrt-Windows.Foundation.Collections",
       "version": "4!10.0.28000.2957",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"
+        ]
+      }
     },
     "winrt-windows-media-control": {
       "name": "winrt-Windows.Media.Control",
       "version": "4!10.0.28000.2957",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"
+        ]
+      }
     },
     "winrt-windows-storage-streams": {
       "name": "winrt-Windows.Storage.Streams",
       "version": "4!10.0.28000.2957",
-      "declared": [
-        "licenses/LICENSE"
-      ]
+      "declared": {
+        "licenses/LICENSE": [
+          "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"
+        ]
+      }
     }
   }
 }
