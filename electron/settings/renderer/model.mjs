@@ -771,13 +771,16 @@ export function viewLabel(view) {
   return c ? c.label : String(view ?? "–");
 }
 
-// The lyrics timing in seconds: two decimal places normally, three below 0.01 s so small
-// non-zero values (like 4 ms) never read as signed zero ("+0.00 s").
+// The lyrics timing in seconds: two decimals, and a third when the value needs one (2001 ms reads
+// 2.001 s, 2000 ms 2.00 s, 4 ms 0.004 s), so every whole millisecond reads as its own value and a
+// small non-zero one never shows as signed zero ("+0.00 s"). A value with nothing in the third
+// decimal keeps the short form: the slider's 50 ms steps read "+0.25 s", not "+0.250 s".
 export function formatOffset(ms) {
   const n = Math.round(Number(ms) || 0);
   if (n === 0) return "0.00 s";
-  const decimals = Math.abs(n) < 10 ? 3 : 2;
-  return `${n > 0 ? "+" : "−"}${(Math.abs(n) / 1000).toFixed(decimals)} s`;
+  const abs = Math.abs(n);
+  const decimals = abs % 10 === 0 ? 2 : 3;
+  return `${n > 0 ? "+" : "−"}${(abs / 1000).toFixed(decimals)} s`;
 }
 
 // The timing slider as it reads on screen and to a screen reader: one label, the seconds, in both
@@ -879,15 +882,22 @@ export function escapeHandled({ menuOpen = false, defaultPrevented = false, repe
   return Boolean(menuOpen || defaultPrevented);
 }
 
+// A fresh, unmodified Esc: the only press the page and the main process act on. A held-down key
+// only repeats (the first press did what Esc does), an IME cancels its composition with Esc (the
+// key arrives with isComposing set or keyCode 229), and a modified Esc belongs to whoever asked
+// for it.
+export function freshEscape(e) {
+  if (!e || e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+  return !(e.repeat === true || e.isComposing === true || e.keyCode === 229);
+}
+
 // Page-owned Escape handler: closes an open dropdown/popover first, otherwise asks main to
 // close the window. Repeats, IME composition keys, and modified Escape are ignored.
 export function handleEscapeKey(e, { isOpen, close, requestClose }) {
-  if (!e || e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
-  const composing = e.isComposing === true || e.keyCode === 229;
-  const repeat = e.repeat === true;
+  if (!freshEscape(e)) return false;
   const menuOpen = Boolean(isOpen());
-  if (menuOpen && !e.defaultPrevented && !composing && !repeat) close();
-  if (!escapeHandled({ menuOpen, defaultPrevented: Boolean(e.defaultPrevented), repeat, composing })) {
+  if (menuOpen && !e.defaultPrevented) close();
+  if (!escapeHandled({ menuOpen, defaultPrevented: Boolean(e.defaultPrevented) })) {
     requestClose();
     return true;
   }

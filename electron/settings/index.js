@@ -33,9 +33,12 @@ const PRELOAD = path.join(__dirname, 'preload.js');
 const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).href;
 
 // The page owns Esc while ready and responsive; it calls this channel when nothing was open to
-// close. Not in lib/settingsbridge.js's CHANNELS, which another session owns; this file and
-// preload.js are the only two places that name it.
+// close, and the one below for an Esc it used itself (a dropdown closed, or another handler took
+// the key), which is the page's answer that it got the press. Not in lib/settingsbridge.js's
+// CHANNELS, which another session owns; this file and preload.js are the only two places that
+// name them.
 const ESCAPE = 'settings:escape';
+const ESCAPE_HANDLED = 'settings:escape-handled';
 
 // Main closes the Settings window on Esc itself only when the page cannot take the key: it has
 // not reported ready yet (or is reloading/crashed), or Electron reports it unresponsive.
@@ -73,6 +76,7 @@ class SettingsWindow {
     this.win = null;
     this.pageReady = false;
     this.rendererHung = false; // Electron says the page stopped answering
+    this.escapePending = false; // an Esc the page owns and has not answered yet
     this.last = { settings: null, monitors: null, status: null, track: null };
     this.offs = [];
     this.sanitize = null;
@@ -209,7 +213,12 @@ class SettingsWindow {
     // Esc with nothing open on the page: close the window.
     on(ESCAPE, (ev) => {
       if (!fromPage(ev)) return;
+      this.escapePending = false;
       this.closeWindow();
+    });
+    // The page took an Esc itself (it closed a dropdown): the press is answered.
+    on(ESCAPE_HANDLED, (ev) => {
+      if (fromPage(ev)) this.escapePending = false;
     });
     ipcMain.handle(CHANNELS.appPrefs, async (ev, patch) => {
       if (!this.prefs) return null;
@@ -306,6 +315,7 @@ class SettingsWindow {
     this.win = win;
     this.pageReady = false;
     this.rendererHung = false;
+    this.escapePending = false;
     this.pendingView = wanted;
     this.loadCachedPreviews(); // read while the page loads
     win.setMenu(null);
@@ -317,6 +327,7 @@ class SettingsWindow {
       if (mainFrameReload(ev, isInPlace, isMainFrame)) {
         this.pageReady = false;
         this.rendererHung = false;
+        this.escapePending = false; // the old page's unanswered Esc is gone with it
         this.setLightsTopic(false);
         this.snapshots?.stop();
       }
@@ -344,6 +355,7 @@ class SettingsWindow {
       // Esc is the main process's to close the window with.
       this.pageReady = false;
       this.rendererHung = false;
+      this.escapePending = false;
       if (!win.isDestroyed()) win.loadFile(PAGE).catch(() => {});
     });
     const previewActivity = () => {
@@ -365,6 +377,7 @@ class SettingsWindow {
         this.win = null;
         this.pageReady = false;
         this.rendererHung = false;
+        this.escapePending = false;
         this.pendingView = null;
       }
     });
@@ -504,12 +517,20 @@ class SettingsWindow {
   pressEscape() {
     if (mainClosesOnEscape({ pageReady: this.pageReady, rendererHung: this.rendererHung })) {
       this.closeWindow();
+      return;
     }
+    // The page owns this press, so the answer comes from it (ESCAPE_HANDLED, or ESCAPE to close).
+    // Remembered until then: a page stuck at this moment is a dead key no longer, because
+    // Electron's 'unresponsive' (it arrives seconds later) closes the window on this press.
+    this.escapePending = true;
   }
 
   rendererUnresponsive() {
     this.rendererHung = true;
     this.log('settings: the page stopped responding');
+    // Esc pressed just before Electron noticed (the page never answered): close without making
+    // the user press it again.
+    if (this.escapePending) this.closeWindow();
   }
 
   rendererResponding() {
@@ -536,4 +557,4 @@ class SettingsWindow {
   }
 }
 
-module.exports = { SettingsWindow, PAGE, PRELOAD, ESCAPE, mainFrameReload, mainClosesOnEscape };
+module.exports = { SettingsWindow, PAGE, PRELOAD, ESCAPE, ESCAPE_HANDLED, mainFrameReload, mainClosesOnEscape };

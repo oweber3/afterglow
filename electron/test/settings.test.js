@@ -290,6 +290,7 @@ test('settings window: mainClosesOnEscape decision', () => {
     'no sequence numbers or reply watchdog timer remain');
   const preload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
   assert.match(preload, /escape\(\) \{\s*ipcRenderer\.send\('settings:escape'\);/, 'the bridge sends settings:escape with no sequence');
+  assert.match(preload, /escapeHandled\(\) \{\s*ipcRenderer\.send\('settings:escape-handled'\);/, 'and settings:escape-handled for an Esc the page used itself');
 });
 
 // Harness that loads SettingsWindow against a fake Electron (BrowserWindow, ipcMain, app, screen)
@@ -403,6 +404,9 @@ function createFakeSettingsEnv() {
     emitEscapeIpc: (win, sender = win.webContents) => {
       fakeElectron.ipcMain.emitIpc('settings:escape', { sender, senderFrame: win.webContents.mainFrame });
     },
+    emitEscapeHandledIpc: (win, sender = win.webContents) => {
+      fakeElectron.ipcMain.emitIpc('settings:escape-handled', { sender, senderFrame: win.webContents.mainFrame });
+    },
     fireBeforeInput: (win, over = {}) => {
       let prevented = false;
       win.webContents.emit('before-input-event', { preventDefault: () => { prevented = true; } }, {
@@ -471,6 +475,68 @@ test('settings window: main closes on Escape when not ready, after reload/crash,
   win.emit('responsive');
   fireBeforeInput(win);
   assert.equal(win.closed, 0, 'responsive again: main stops closing');
+  env.cleanup();
+});
+
+// A page that hangs after taking Esc used to swallow the press: Electron says 'unresponsive' only
+// about 16 s later, so the window waited for a second Esc. Main now keeps the press it handed to
+// the page, and the page answers every fresh Esc it sees: settings:escape-handled when the page
+// used it itself (a dropdown closed), settings:escape when nothing was open and main closes.
+test('settings window: an Esc the hung page never answered closes on unresponsive, a dropdown Esc answers and does not', async () => {
+  const env = createFakeSettingsEnv();
+  const { sw, fireBeforeInput, emitReady, emitEscapeIpc, emitEscapeHandledIpc } = env;
+
+  // (a) Hung page: the press lands before Electron knows, the page never answers, and that one
+  // press closes the window when the word arrives.
+  let win = sw.open();
+  await emitReady(win);
+  fireBeforeInput(win);
+  assert.equal(win.closed, 0, 'ready: the page owns the press');
+  win.emit('unresponsive');
+  assert.equal(win.closed, 1, 'the unanswered Esc closes without a second press');
+
+  // (b) A dropdown Esc: the page answered, so a later 'unresponsive' closes nothing on its own.
+  win = sw.open();
+  await emitReady(win);
+  fireBeforeInput(win);
+  assert.equal(win.closed, 0);
+  emitEscapeHandledIpc(win);
+  win.emit('unresponsive');
+  assert.equal(win.closed, 0, 'the page answered: nothing is owed');
+  fireBeforeInput(win);
+  assert.equal(win.closed, 1, 'a fresh Esc on the hung page still closes');
+
+  // (c) Nothing open: the page asks main to close and the window closes at once, as before.
+  win = sw.open();
+  await emitReady(win);
+  fireBeforeInput(win);
+  emitEscapeIpc(win);
+  assert.equal(win.closed, 1, 'nothing open: closes promptly');
+
+  // (d) Only the page answers for its own press.
+  win = sw.open();
+  await emitReady(win);
+  fireBeforeInput(win);
+  emitEscapeHandledIpc(win, { bogus: true });
+  win.emit('unresponsive');
+  assert.equal(win.closed, 1, 'another sender cannot answer the Esc');
+
+  // (e) A reload or a crash drops a press the old page never answered.
+  win = sw.open();
+  await emitReady(win);
+  fireBeforeInput(win);
+  win.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+  await emitReady(win);
+  win.emit('unresponsive');
+  assert.equal(win.closed, 0, 'reload: no owed Esc survives it');
+
+  win = sw.open();
+  await emitReady(win);
+  fireBeforeInput(win);
+  win.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+  await emitReady(win);
+  win.emit('unresponsive');
+  assert.equal(win.closed, 0, 'crash: no owed Esc survives it');
   env.cleanup();
 });
 

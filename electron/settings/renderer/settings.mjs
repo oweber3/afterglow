@@ -11,7 +11,7 @@
 
 import {
   offsetSliderRange, offsetStep, offsetMs, paintOffsetLabel, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
-  viewLabel, percent, accentColor, monitorOn, hasScreens, handleEscapeKey,
+  viewLabel, percent, accentColor, monitorOn, hasScreens, handleEscapeKey, freshEscape,
   FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
   displayName, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
@@ -1454,13 +1454,16 @@ $("update-action").addEventListener("click", () => updatesAction("act"));
 
 // -- Esc -----------------------------------------------------------------------------------
 // While the page is ready and responsive it owns Esc: an open dropdown closes first, and only
-// a fresh Esc with nothing open asks the main process to close the window.
+// a fresh Esc with nothing open asks the main process to close the window. Every fresh Esc the
+// page sees is answered, whichever handler used it, so main knows the page is not stuck on it.
 document.addEventListener("keydown", (e) => {
+  const fresh = freshEscape(e);
   handleEscapeKey(e, {
     isOpen: () => selects.isOpen(),
     close: () => selects.close({ focus: true }),
     requestClose: () => bridge.escape(),
   });
+  if (fresh) bridge.escapeHandled();
 });
 
 // -- tab bar: one page at a time (the last one shown is remembered) ----------------

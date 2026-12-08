@@ -819,6 +819,10 @@ test("Lyrics timing is shown in seconds", async () => {
   assert.equal(formatOffset(50), "+0.05 s", "every 50 ms step reads as a different value");
   assert.equal(formatOffset(250), "+0.25 s");
   assert.equal(formatOffset(2000), "+2.00 s");
+  assert.equal(formatOffset(2001), "+2.001 s", "a millisecond past 2 s is not 2.00 s again");
+  assert.equal(formatOffset(-2001), "−2.001 s");
+  assert.equal(formatOffset(2010), "+2.01 s", "a zero in the third decimal keeps the short form");
+  assert.equal(formatOffset(4020), "+4.02 s");
   assert.equal(formatOffset(-1500), "−1.50 s");
   assert.equal(formatOffset(10000), "+10.00 s");
   assert.equal(formatOffset(undefined), "0.00 s");
@@ -835,7 +839,7 @@ test("Lyrics timing: a screen reader hears the seconds the page shows", async ()
   const { paintOffsetLabel, offsetMs, formatOffset } = await import("../settings/renderer/model.mjs");
   const input = { attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } };
   const output = { textContent: "" };
-  for (const ms of [4020, 0, 4, -4, -1500, 50, 10000]) {
+  for (const ms of [4020, 2001, 2000, 0, 4, -4, -1500, 50, 10000]) {
     const label = paintOffsetLabel(input, output, ms);
     assert.equal(label, formatOffset(ms), `${ms} ms reads as ${formatOffset(ms)}`);
     assert.equal(input.attrs["aria-valuetext"], label, "and that is what is announced");
@@ -844,6 +848,11 @@ test("Lyrics timing: a screen reader hears the seconds the page shows", async ()
   paintOffsetLabel(input, output, 4);
   assert.equal(input.attrs["aria-valuetext"], "+0.004 s", "small non-zero values announce 3 decimals");
   assert.equal(output.textContent, "+0.004 s");
+  paintOffsetLabel(input, output, 2001);
+  assert.equal(input.attrs["aria-valuetext"], "+2.001 s", "and a millisecond past 2 s is announced too");
+  assert.equal(output.textContent, "+2.001 s");
+  paintOffsetLabel(input, output, 2000);
+  assert.equal(input.attrs["aria-valuetext"], "+2.00 s", "while 2 s itself keeps two decimals");
   paintOffsetLabel(input, output, 10000);
   assert.equal(input.attrs["aria-valuetext"], "+10.00 s", "every change keeps both in step");
   // A pointer between the 50 ms steps lands on a fraction: whole milliseconds are what is shown,
@@ -864,7 +873,7 @@ test("Lyrics timing: a screen reader hears the seconds the page shows", async ()
 // -- Esc, and no screens ------------------------------------------------------------------
 
 test("Esc: the page owns the key, closes an open dropdown first, and asks main to close only when nothing is open", async () => {
-  const { escapeHandled, handleEscapeKey } = await import("../settings/renderer/model.mjs");
+  const { escapeHandled, freshEscape, handleEscapeKey } = await import("../settings/renderer/model.mjs");
   assert.equal(escapeHandled({ menuOpen: true }), true, "a dropdown is open: the page closes it");
   assert.equal(escapeHandled({ defaultPrevented: true }), true, "another handler already used the key");
   assert.equal(escapeHandled({ menuOpen: false, defaultPrevented: false }), false, "nothing open: the window closes");
@@ -900,6 +909,18 @@ test("Esc: the page owns the key, closes an open dropdown first, and asks main t
   assert.match(js, /handleEscapeKey\(/, "the page delegates Esc to handleEscapeKey");
   assert.match(js, /bridge\.escape\(\)/, "and asks main to close via the bridge with no sequence number");
   assert.doesNotMatch(js, /escapePress|escape_press/, "no sequence-number protocol on the page");
+
+  // The page answers every fresh Esc it saw, so main keeps the window open for it: the dropdown
+  // path closes the list in select.mjs (defaultPrevented), not through handleEscapeKey's close.
+  assert.equal(freshEscape({ key: "Escape" }), true, "a plain Esc is the one press both sides act on");
+  assert.equal(freshEscape({ key: "Escape", repeat: true }), false, "a held-down key is not");
+  assert.equal(freshEscape({ key: "Escape", isComposing: true }), false, "an IME's Esc is not");
+  assert.equal(freshEscape({ key: "Escape", keyCode: 229 }), false);
+  assert.equal(freshEscape({ key: "Escape", shiftKey: true }), false, "a modified Esc is not");
+  assert.equal(freshEscape({ key: "Enter" }), false);
+  assert.equal(freshEscape(null), false);
+  assert.match(js, /const fresh = freshEscape\(e\);/, "the page checks the press it answers");
+  assert.match(js, /if \(fresh\) bridge\.escapeHandled\(\);/, "and answers it, whichever handler used it");
 });
 
 // AG23: a held-down Esc closes the dropdown, and the repeats that follow must not close Settings;
