@@ -3,6 +3,7 @@
 // "Starting…"), and draw the snapshot it then gets.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 // An element that accepts anything the page does to it.
 function fakeElement(id = "") {
@@ -94,4 +95,21 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
   const text = (screen) => screen.children[0].children[1].children.map((el) => el.textContent);
   assert.deepEqual(text(rows[0]), ["LG ULTRAGEAR", "Aura"]);
   assert.deepEqual(text(rows[1]), ["Screen 2", "Map, off"]);
+});
+
+test("the screens list fades its bottom edge while a look row is cut off below", () => {
+  const read = (file) => readFileSync(new URL(`../flyout/renderer/${file}`, import.meta.url), "utf8");
+  const css = read("flyout.css");
+  const page = read("index.html");
+  const js = read("flyout.mjs");
+  // The list the page reaches, the room under its last row, and the cue itself.
+  assert.match(page, /<section class="screens" id="screens"/, "an id the page can find it by");
+  assert.match(css, /\.screens \{[^}]*scroll-padding-block-end: var\(--ag-space-18\)/);
+  assert.match(css, /\.screens\.has-more \{\s*-webkit-mask-image: linear-gradient\(var\(--ag-black\)/, "in tokens, not a raw colour");
+  assert.match(css, /\.screens\.has-more \{[^}]*var\(--ag-space-24\)/, "the fade covers the last row's height");
+  // Set from the real measurement (Home's hasMoreBelow), on scroll and whenever the rows change.
+  assert.match(js, /const scroller = \$\("screens"\)/);
+  assert.match(js, /classList\.toggle\("has-more", hasMoreBelow\(scroller\)\)/);
+  assert.match(js, /scroller\.addEventListener\("scroll", syncScrollCue/);
+  assert.match(js, /syncScrollCue\(\);\r?\n\}/, "once the rows are built");
 });
