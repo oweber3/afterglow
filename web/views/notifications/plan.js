@@ -343,12 +343,10 @@ function widgetText(line, long, measure) {
     // wider than its column: one unbroken word wider than a row, which the wrap never breaks.
     if (layout.size.height <= RULES.widgetMaxTextHeight && layout.size.width <= METRICS.widgetTextWidth) return layout;
   }
-  return clampToBlock(widgetType(RULES.widgetSizes[RULES.widgetSizes.length - 1]), line, long, measure);
+  return wholeLine(widgetType(RULES.widgetSizes[RULES.widgetSizes.length - 1]), line, long, measure);
 }
 
-// MARK: The last resort for a line no widget size holds
-
-const ELLIPSIS = "…";
+// MARK: A line taller than the widget's text block
 
 // A measured line with every word wider than a row broken into its characters: the widget's wrap
 // only breaks between words, so one long word would otherwise draw past the column. The pieces of a
@@ -371,38 +369,37 @@ export function splitWide(measured, limit, measure) {
   return { type, words, widths, gaps };
 }
 
-// The smallest widget size, its long words broken up, and only the rows its text block holds: the
-// last kept row is shortened until an ellipsis fits after it. An extreme line therefore never draws
-// past the column or under the card's header, however many letters it has.
-function clampToBlock(type, line, long, measure) {
+// The smallest widget size, its long words broken up, and every row the line makes: the widget shows
+// the rows that hold the word being sung (`windowRows`), so a line taller than the block scrolls
+// with the song instead of ending in an ellipsis it would keep for the line's whole life.
+function wholeLine(type, line, long, measure) {
   const limit = METRICS.widgetTextWidth;
-  const rows = Math.max(1, Math.floor(RULES.widgetMaxTextHeight / type.lineHeight));
   const measured = splitWide(measuredLine(line, type, measure), limit, measure);
-  const full = layoutLine(measured, limit, long);
-  if (full.rows.length <= rows && full.size.width <= limit) return full;
-  const shown = full.words.filter((word) => word.y < rows * type.lineHeight);
-  const ellipsisWidth = measure(ELLIPSIS, type);
-  const shortened = (word) => word.x + word.width + ellipsisWidth > limit;
-  // A character of the smallest size is a fraction of the column, so the first row almost always
-  // keeps a word; a single word that fills the column outright is drawn whole, with nothing after it.
-  let kept = shown.length;
-  while (kept > 1 && shortened(shown[kept - 1])) kept -= 1;
-  if (kept === 1 && shortened(shown[0])) {
-    return layoutLine({
-      type,
-      words: measured.words.slice(0, 1),
-      widths: measured.widths.slice(0, 1),
-      gaps: measured.gaps.slice(0, 1),
-    }, limit, long);
+  return layoutLine(measured, limit, long);
+}
+
+// The row of a layout the song has reached: the row of its newest word, or the first row before any
+// of them is sung.
+function sungRow(layout, position) {
+  const lineHeight = layout.type.lineHeight;
+  let row = 0;
+  for (const word of layout.words) {
+    if (word.start > position) continue;
+    row = Math.round(word.y / lineHeight);
   }
-  const end = measured.words.length ? measured.words[measured.words.length - 1].end : 0;
-  const trimmed = {
-    type,
-    words: measured.words.slice(0, kept).concat({ text: ELLIPSIS, start: end, end, joined: true }),
-    widths: measured.widths.slice(0, kept).concat(ellipsisWidth),
-    gaps: measured.gaps.slice(0, kept).concat(0),
-  };
-  return layoutLine(trimmed, limit, long);
+  return row;
+}
+
+// The window of rows a text block of `blockHeight` shows at `position`: the rows that hold the word
+// being sung, as many as the block takes. A layout the block holds in full is shown whole; a taller
+// one scrolls a row at a time, and `above` and `below` say which edge cuts it.
+export function windowRows(layout, blockHeight, position) {
+  const total = layout.rows.length;
+  const fits = Math.floor(blockHeight / layout.type.lineHeight);
+  const count = Math.max(1, Math.min(total, fits));
+  if (total <= count) return { first: 0, count: total, above: false, below: false };
+  const first = Math.min(Math.max(sungRow(layout, position) - count + 1, 0), total - count);
+  return { first, count, above: first > 0, below: first + count < total };
 }
 
 export function fitLine(line, kind, measure) {

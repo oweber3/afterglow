@@ -266,13 +266,15 @@ test("a long line shrinks the widget's text and stays inside its text column", (
   assert.equal(fit.body.words.length, 8, "every word is kept");
   assert.equal(fit.size.width, METRICS.widgetWidth);
   assert.equal(fit.size.height, METRICS.widgetHeight);
-  // Past even the smallest size the smallest is used, and the block is clamped to the rows it holds:
-  // a line this long ends in an ellipsis rather than under the widget's header (AG30).
+  // Past even the smallest size the smallest is used, and every row the line makes is kept: the
+  // widget shows the window of rows the sung word is in (AG33), so the tail is shown in its turn
+  // rather than cut off with an ellipsis for the line's whole life.
   const long_ = fitLine(scriptLyrics([[1, VERSE.concat(VERSE, VERSE)]])[0], KIND.widget, measure);
   assert.equal(long_.body.type.size, RULES.widgetSizes[RULES.widgetSizes.length - 1]);
-  assert.ok(long_.body.size.height <= RULES.widgetMaxTextHeight, "inside the text block");
-  assert.equal(long_.body.rows.at(-1).text.endsWith("…"), true, "the cut is shown");
-  assert.ok(long_.body.words.length >= 20, "only the tail of the line is lost");
+  assert.ok(long_.body.rows.length > Math.floor(RULES.widgetMaxTextHeight / long_.body.type.lineHeight),
+    "more rows than the block holds, all kept");
+  assert.deepEqual(long_.body.words.map((word) => word.text), VERSE.concat(VERSE, VERSE), "the whole line");
+  assert.equal(long_.body.rows.some((row) => row.text.endsWith("…")), false, "and no ellipsis in it");
 });
 
 test("a short widget line uses the largest size", () => {

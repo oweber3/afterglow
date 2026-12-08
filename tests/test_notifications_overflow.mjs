@@ -1,12 +1,14 @@
 // Run: node --test tests/test_notifications_overflow.mjs
-// A Notifications widget line nothing else can hold (AG30): the word wrap only breaks between
-// words, and the text block only holds so many rows, so an extreme line is broken up, clamped to
-// the rows that fit and ended with an ellipsis — never drawn past its column or under the header.
+// A Notifications widget line the text block cannot hold (AG30, AG33): the word wrap only breaks
+// between words, so an extreme line is broken into its characters and set at the smallest size. It
+// keeps every row: the widget shows the window of rows that holds the word being sung, moving it as
+// the song goes, and a line's tail is never traded for an ellipsis it would keep for its whole life.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
 import {
-  KIND, METRICS, RULES, fitLine, itemText, measuredLine, splitWide, widgetType,
+  KIND, METRICS, RULES, buildPlan, fitLine, itemText, measuredLine, splitWide, widgetType, windowRows,
 } from "../web/views/notifications/plan.js";
 
 // A deterministic stand-in for canvas text: widths scale with the font size, not the glyphs.
@@ -19,6 +21,10 @@ const MANY = Array.from({ length: 40 }, (_, index) => `lantern${index}`);
 
 const wordsOf = (parts) => parts.map((text, index) => ({ text, start: 1 + index * 0.4, end: 1.35 + index * 0.4 }));
 
+const rowsInBlock = () => Math.max(1, Math.floor(RULES.widgetMaxTextHeight / widgetType(RULES.widgetSizes.at(-1)).lineHeight));
+
+const rowOf = (layout, word) => Math.round(word.y / layout.type.lineHeight);
+
 const inBlock = (layout) => {
   assert.ok(layout.size.height <= RULES.widgetMaxTextHeight,
     `${layout.size.height} > ${RULES.widgetMaxTextHeight}`);
@@ -29,6 +35,8 @@ const inBlock = (layout) => {
     assert.ok(word.y + layout.type.lineHeight <= RULES.widgetMaxTextHeight + 1e-9, "every row inside the block");
   }
 };
+
+const painter = () => readFileSync(new URL("../web/views/notifications/paint.js", import.meta.url), "utf8");
 
 test("a word wider than the column is measured as its characters, with no spaces between them", () => {
   const type = widgetType(16);
@@ -59,49 +67,73 @@ test("a line with a word no row can hold still fits the widget's column", () => 
   assert.equal(itemText({ words: fit.body.words }).indexOf(" "), -1, "and read back as one word");
 });
 
-test("a line longer than the block is clamped, and its last row says so with an ellipsis", () => {
+test("a line taller than the block keeps every word, and nothing is cut off with an ellipsis", () => {
   const fit = fitLine(wordsOf(MANY), KIND.widget, measure);
-  inBlock(fit.body);
-  assert.ok(fit.body.words.length < MANY.length + 1, "the tail is not drawn");
-  assert.equal(fit.body.rows.at(-1).text.endsWith("…"), true, "the cut is shown");
-  assert.equal(itemText({ words: fit.body.words }).endsWith("…"), true, "in the words a screen reader reads too");
-  const shown = fit.body.words.slice(0, -1).map((word) => word.text);
-  assert.deepEqual(shown, MANY.slice(0, shown.length), "and only the tail is lost");
-  // Four rows of these eight-letter words: a dozen or so, not the whole line.
-  assert.ok(shown.length >= 10, `the block still says something: ${shown.length} of ${MANY.length}`);
+  assert.equal(fit.body.type.size, RULES.widgetSizes[RULES.widgetSizes.length - 1], "the smallest size");
+  assert.ok(fit.body.rows.length > rowsInBlock(), `taller than the block: ${fit.body.rows.length} rows`);
+  assert.ok(fit.body.size.width <= METRICS.widgetTextWidth + 1e-9, "and no wider than its column");
+  assert.deepEqual(fit.body.words.map((word) => word.text), MANY, "every word of the line, in order");
+  for (const row of fit.body.rows) assert.equal(row.text.endsWith("…"), false, `no ellipsis: "${row.text}"`);
+  assert.equal(itemText({ words: fit.body.words }), MANY.join(" "), "and the text read back is the whole line");
 });
 
-test("a long word and a long line together still stay inside the column and the block", () => {
-  for (const parts of [
-    [`${UNSHATTERED}${UNSHATTERED}${UNSHATTERED}`, ...MANY.slice(0, 6)],
-    MANY.slice(0, 20),
-    [`a`.repeat(120)],
-    [`supercalifragilisticexpialidocious`.repeat(4), "and", "then", "some"],
-  ]) {
-    const fit = fitLine(wordsOf(parts), KIND.widget, measure);
-    inBlock(fit.body);
-    assert.ok(fit.body.rows.length >= 1);
-    for (const row of fit.body.rows) assert.ok(row.text.length > 0, "no empty rows");
+test("the window of rows follows the word being sung, so a late word is shown at its time", () => {
+  const fit = fitLine(wordsOf(MANY), KIND.widget, measure);
+  const layout = fit.body;
+  const rows = rowsInBlock();
+  const window = (position) => windowRows(layout, RULES.widgetMaxTextHeight, position);
+  const holds = (seen, word) => rowOf(layout, word) >= seen.first && rowOf(layout, word) < seen.first + seen.count;
+
+  const opening = window(0);
+  assert.deepEqual([opening.first, opening.count], [0, rows], "the block starts at the top of the line");
+  assert.equal(opening.above, false, "nothing is hidden above it");
+  assert.equal(opening.below, true, "the rest of the line is below");
+
+  // Every word of the line is inside the window at the moment it is sung.
+  for (const word of layout.words) {
+    assert.ok(holds(window(word.start + 0.01), word), `${word.text} is on screen at ${word.start.toFixed(2)} s`);
   }
+
+  const late = layout.words.at(-1);
+  const end = window(late.end);
+  assert.deepEqual([end.first, end.count], [layout.rows.length - rows, rows], "the last rows, at the end");
+  assert.equal(end.above, true, "the top of the line has given way");
+  assert.equal(end.below, false);
+  assert.ok(window(late.end).first > opening.first, "the window moved as the song went on");
 });
 
-test("the plan's own item carries the clamped words, and reads back the same", async () => {
-  const { buildPlan } = await import("../web/views/notifications/plan.js");
-  const line = wordsOf(MANY);
-  const plan = buildPlan([line], { measure });
+test("the window never grows past the block, and a line that fits is shown whole", () => {
+  const long = fitLine(wordsOf(MANY), KIND.widget, measure).body;
+  for (const position of [-5, 0, 3, 7.5, 20, 100]) {
+    const seen = windowRows(long, RULES.widgetMaxTextHeight, position);
+    assert.ok(seen.count <= rowsInBlock() && seen.count >= 1, `${seen.count} rows`);
+    assert.ok(seen.first >= 0 && seen.first + seen.count <= long.rows.length, "inside the layout");
+  }
+  const short = fitLine(wordsOf(["hold", "on"]), KIND.widget, measure).body;
+  assert.deepEqual(windowRows(short, RULES.widgetMaxTextHeight, 1.2),
+    { first: 0, count: short.rows.length, above: false, below: false }, "a short line is shown whole");
+});
+
+test("the plan's own item carries the whole line, which is what a screen reader reads", async () => {
+  const plan = buildPlan([wordsOf(MANY)], { measure });
   assert.equal(plan.items[0].kind, KIND.widget, "a song's first long line is a widget");
   const item = plan.items[0];
   assert.deepEqual(item.words, item.head.words.concat(item.body.words));
-  assert.equal(itemText(item).endsWith("…"), true);
-  assert.equal(itemText(item), item.words.map((word, index) => (index > 0 && !word.joined ? " " : "") + word.text).join(""));
+  assert.equal(itemText(item), MANY.join(" "), "the whole line, not the window the screen shows");
+  // The view says exactly that, and the painter shows a window of the same layout.
+  const js = readFileSync(new URL("../web/views/notifications/notifications.js", import.meta.url), "utf8");
+  assert.match(js, /speak\(\s*item \? itemText\(item\)/, "the live region carries the whole line");
+  const paint = painter();
+  assert.match(paint, /windowRows\(item\.body, RULES\.widgetMaxTextHeight, this\.position\)/,
+    "the widget draws the rows the sung word is in");
+  assert.match(paint, /this\.drawWords\(item\.body, \{ x: METRICS\.widgetTextX, y: top \}, view\)/,
+    "and only those");
 });
 
-test("every row is drawn with the text the plan gave it, ellipsis and all", () => {
-  // The painter draws a settled layout's rows as plain strings (paint.js drawWords), so what the
-  // plan puts in a row is what the widget shows.
+test("every row the plan keeps is a row of the line, drawn when its words are sung", () => {
   const fit = fitLine(wordsOf(MANY), KIND.widget, measure);
   const drawn = fit.body.rows.map((row) => row.text);
-  assert.equal(drawn.length, fit.body.size.height / fit.body.type.lineHeight);
+  assert.equal(drawn.length, fit.body.size.height / fit.body.type.lineHeight, "the rows are the layout");
   assert.ok(drawn.every((text) => text.length > 0));
-  assert.equal(drawn.at(-1).endsWith("…"), true);
+  assert.equal(drawn.join(" ").split(/\s+/).join(" "), MANY.join(" "), "and together they are the whole line");
 });
