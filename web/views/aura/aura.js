@@ -4,7 +4,8 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { wordTimings, hasLyricText } from "../../shared/timing.js";
+import { wordTimings } from "../../shared/timing.js";
+import { timedLines } from "../../shared/lyricstatus.js";
 import { frameGate, createGate, quietCap, frameCap, followQuality } from "../../shared/framecap.js";
 import { effectScale, renderQuality } from "../../shared/quality.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
@@ -250,12 +251,16 @@ function clearStack() {
 
 let restOn = false, posterOn = false, posterKey = "", posterNoteText = "";
 function setRest(on) { if (on !== restOn) { restOn = on; restEl.classList.toggle("on", on); } }
+// The poster: the song when it has no lyric to read, and with nothing playing just its note, so the
+// screen is never blank ("Nothing playing", "Waiting for Afterglow…").
 function setPoster(track, on, note = "") {
-  if (on && track) {
-    const k = (track.title || "") + "\n" + (track.artist || "");
-    if (k !== posterKey) { posterKey = k; posterTitle.textContent = track.title || ""; posterArtist.textContent = track.artist || ""; }
-    if (note !== posterNoteText) { posterNoteText = note; posterNoteEl.textContent = note; }
+  const k = track ? (track.title || "") + "\n" + (track.artist || "") : "";
+  if (on && k !== posterKey) {
+    posterKey = k;
+    posterTitle.textContent = track ? track.title || "" : "";
+    posterArtist.textContent = track ? track.artist || "" : "";
   }
+  if (note !== posterNoteText) { posterNoteText = note; posterNoteEl.textContent = note; }
   if (on !== posterOn) { posterOn = on; poster.classList.toggle("on", on); }
 }
 
@@ -302,16 +307,19 @@ function frame(now) {
   // lyrics
   if (track && track.id !== lastTrackId) { lastTrackId = track.id; clearStack(); }
   const lyr = ag.lyrics;
-  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
-  if (synced) {
-    const st = drawStack(track, ag.syncedLines, ag.livePositionMs(), dt, red || STILL, STILL);
+  // Timed lines, or plain lyrics laid out on an even share of the song: untimed lyrics are read as
+  // text, as in every look (shared/lyricstatus.js).
+  const lines = timedLines(track, lyr, ag.syncedLines);
+  const reading = !!lines;
+  if (reading) {
+    const st = drawStack(track, lines, ag.livePositionMs(), dt, red || STILL, STILL);
     setRest(st.rest && st.current < 0);
   } else {
     if (rows.size) clearStack();
     setRest(false);
   }
-  setPoster(track, !!track && !synced, synced ? "" : posterNote(track, lyr, ag.syncedLines));
-  card.update(track, opt.card && synced, songFraction(ag.positionMs(), track && track.duration_ms));
+  setPoster(track, !reading, reading ? "" : posterNote(track, lyr, ag.syncedLines, ag.connected));
+  card.update(track, opt.card && reading, songFraction(ag.positionMs(), track && track.duration_ms));
   grainHole.tick(now);
 }
 applySettings();

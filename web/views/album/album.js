@@ -16,6 +16,7 @@ import {
 import { createArtSwap } from "./artswap.js";
 import { canvasBlurWorks, glowBaker } from "./glowbake.js";
 import { hasLyricText } from "../../shared/timing.js";
+import { STATUS, statusWords } from "../../shared/lyricstatus.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountControlBar, isEditableOrControlTarget } from "../../shared/controlbar.js";
 import { createBackdrop } from "../../shared/backdrop.js";
@@ -49,7 +50,7 @@ followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/fra
 const els = {
   artA: $("artA"), artB: $("artB"), artPh: $("artPh"),
   title: $("title"), artist: $("artist"), album: $("album"), info: $("info"),
-  lyr: $("lyr"), scroll: $("lyrScroll"), note: $("lyrNote"),
+  lyr: $("lyr"), scroll: $("lyrScroll"), note: $("lyrNote"), idle: $("idle"),
 };
 
 const HEX = /^#[0-9a-f]{3,8}$/i;
@@ -132,6 +133,9 @@ function setText(t) {
 function showTrack(t) {
   if (!t) {
     body.classList.add("idle");
+    // The note is the shared wording, so an idle screen reads the same here as in every look.
+    const nextIdle = statusWords("idle", ag.connected);
+    if (els.idle && els.idle.textContent !== nextIdle) els.idle.textContent = nextIdle;
     body.classList.remove("paused");
     shownId = null;
     setExpanded(false);
@@ -258,7 +262,9 @@ function updateLyrics(force) {
   else if (t) {
     mode = "note";
     const st = ok ? l.status : "loading";
-    note = st === "loading" ? "Looking for lyrics" : st === "instrumental" ? "Instrumental" : "No lyrics for this song";
+    // The shared wording (shared/lyricstatus.js), and a plain lyric with no text to show is a
+    // missing lyric, not a note about timing.
+    note = statusWords(st, ag.connected) || STATUS.unavailable;
   }
   const key = (ok ? l.track_id : "") + "|" + mode + "|" + (mode === "synced" ? ls.length : text.length) + "|" + note;
   // A replacement message can have the same length with new text or timings.
@@ -290,8 +296,9 @@ function updateLyrics(force) {
     els.scroll.textContent = text;
     needMeasure = true;
   } else if (mode === "note") {
-    els.note.textContent = note;
+    if (els.note.textContent !== note) els.note.textContent = note;
   }
+  if (mode !== "note" && els.note.textContent) els.note.textContent = "";
 }
 
 els.scroll.addEventListener("click", (e) => {
@@ -986,6 +993,14 @@ ag.on("playback", () => {
   motionPlayState();
 });
 ag.on("lyrics", () => updateLyrics(false));
+// A connection change changes the idle note (Waiting for Afterglow…) and a note about a song with
+// no lyric, so both are set again (AG32).
+function syncConnection() {
+  if (!ag.track) showTrack(null);
+  else updateLyrics(false);
+}
+ag.on("status", syncConnection);
+syncConnection();   // nothing played yet: the note says so from the first frame, not a blank album
 
 // idle: the expanded cover's corner button fades out with the cursor (the bar hides itself)
 addEventListener("afterglow:idle", (e) => body.classList.toggle("ui-idle", !!(e.detail && e.detail.idle)));
