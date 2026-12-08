@@ -16,6 +16,16 @@ test("hasLyricText: only lines with non-blank text count", () => {
   assert.equal(hasLyricText([{ start_ms: 0, text: "灯りの下で" }]), true);
 });
 
+test("hasLyricText: placeholder and zero-width text is not lyrics", () => {
+  // Something to sing: a letter or a digit. A note glyph, dots, a zero-width
+  // space pasted from a lyrics site, or a bracketed stage direction is not.
+  for (const text of ["♪", "♪ ♪", "...", "—", "\u200b", "\u200b\u200b ", "[Guitar solo]", "(Instrumental)"]) {
+    assert.equal(hasLyricText([{ start_ms: 0, text }]), false, JSON.stringify(text));
+  }
+  assert.equal(hasLyricText([{ start_ms: 0, text: "♪" }, { start_ms: 4000, text: "Paper boats at noon" }]), true);
+  assert.equal(hasLyricText([{ start_ms: 0, text: "\u200bPaper boats" }]), true);
+});
+
 // --- album: cover that fails to load ------------------------------------------
 
 function fakeImg() {

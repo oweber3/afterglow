@@ -189,11 +189,23 @@ function withAdlib(timing, adlib) {
   return timing;
 }
 
+// A line with something sung in it: some letter or digit, and not only a
+// bracketed tag such as "(Instrumental)" or "[Guitar solo]". Placeholder text
+// ("♪", "...", a zero-width space pasted from a lyrics site) has neither, and
+// must not count as lyrics. The same rule as afterglow/lyrics.py's
+// _is_sung_text, so both ends agree on what "has lyrics" means.
+const SUNG = /[\p{L}\p{N}]/u;
+const BRACKET_TAG = /^\s*[([][^)\]]*[)\]]\s*$/;
+
+function hasSungText(text) {
+  return typeof text === "string" && SUNG.test(text) && !BRACKET_TAG.test(text);
+}
+
 // True when at least one line has words to show. "synced" lyrics whose lines
 // are all blank (or no lines at all) have nothing to draw: views treat them
 // like lyrics without timing and show the song's title instead of a blank screen.
 export function hasLyricText(lines) {
-  return Array.isArray(lines) && lines.some((l) => !!l && typeof l.text === "string" && l.text.trim() !== "");
+  return Array.isArray(lines) && lines.some((l) => !!l && hasSungText(l.text));
 }
 
 // Index of the latest line with start_ms <= posMs, or -1 before the first

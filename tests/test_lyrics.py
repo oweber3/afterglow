@@ -141,6 +141,17 @@ def test_parse_lrc_empty():
     assert parse_lrc("[ar:X]", 1000) == []
 
 
+def test_parse_lrc_hour_timestamps():
+    # Long files (a live set, an audiobook chapter) write hours: [h:mm:ss.xx].
+    lrc = ("[0:59:50.00]made-up first line\n[1:00:05.50]made-up second line\n"
+           "[1:02:10]made-up last line")
+    lines = parse_lrc(lrc, None)
+    assert [l["start_ms"] for l in lines] == [3_590_000, 3_605_500, 3_730_000]
+    assert [l["text"] for l in lines] == ["made-up first line", "made-up second line",
+                                          "made-up last line"]
+    assert lines[1]["end_ms"] == 3_730_000
+
+
 # ------------------------------------------------------------ title cleaning
 
 def test_clean_title():
@@ -406,6 +417,104 @@ def test_a_cached_miss_does_not_hide_a_find_on_another_album(tmp_path):
     assert run_fetch(found, tmp_path, album="Paper Annex").status == STATUS_SYNCED
 
 
+def age_entry(directory, seconds):
+    """Move the (only) cache entry's save time back by `seconds`."""
+    (path,) = directory.glob("*.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["saved_at"] = time.time() - seconds
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_aged_plain_entry_is_looked_up_again_for_timed_lyrics(tmp_path):
+    plain = FakeLrclib(get=record(syncedLyrics=None, plainLyrics="First made-up line"))
+    assert run_fetch(plain, tmp_path).status == STATUS_PLAIN
+    synced = FakeLrclib(get=record())
+    # Within PLAIN_REFRESH_S the entry is fresh: no requests at all.
+    assert run_fetch(synced, tmp_path).status == STATUS_PLAIN and synced.requests == []
+    # After it, the providers are asked again and the timing surfaces.
+    age_entry(tmp_path, lyrics.PLAIN_REFRESH_S + 60)
+    assert run_fetch(synced, tmp_path).status == STATUS_SYNCED
+    assert synced.paths == ["/api/get", "/api/search"]
+    # The timed answer is what the cache keeps now.
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(offline, tmp_path).status == STATUS_SYNCED and offline.requests == []
+
+
+def test_aged_instrumental_entry_is_looked_up_again(tmp_path):
+    assert run_fetch(FakeLrclib(get=record(instrumental=True)), tmp_path).status == STATUS_INSTRUMENTAL
+    age_entry(tmp_path, lyrics.PLAIN_REFRESH_S + 60)
+    assert run_fetch(FakeLrclib(get=record()), tmp_path).status == STATUS_SYNCED
+
+
+def test_aged_plain_entry_is_kept_when_the_lookup_finds_nothing(tmp_path):
+    plain = record(syncedLyrics=None, plainLyrics="First made-up line")
+    assert run_fetch(FakeLrclib(get=plain), tmp_path).status == STATUS_PLAIN
+    age_entry(tmp_path, lyrics.PLAIN_REFRESH_S + 60)
+    nothing = FakeLrclib(get=None, search=[])
+    res = run_fetch(nothing, tmp_path)
+    assert res.status == STATUS_PLAIN and res.plain == "First made-up line"
+    assert nothing.requests  # it did look again
+
+
+def test_a_cached_synced_entry_without_lines_is_looked_up_again(tmp_path):
+    key = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Imaginary", with_edition=True)
+    path = lyrics._cache_path(tmp_path, key)
+
+    def write(lines):
+        path.write_text(json.dumps({"v": lyrics.CACHE_VERSION, "key": key,
+                                    "saved_at": time.time(), "status": "synced",
+                                    "lines": lines, "plain": None, "word_synced": False,
+                                    "source": "lrclib", "score": 0.9, "duration_ms": 215000}),
+                        encoding="utf-8")
+
+    for lines in ([], [{"start_ms": 1000, "end_ms": 2000, "text": ""}], ["oops"]):
+        write(lines)
+        fake = FakeLrclib(get=record())
+        res = run_fetch(fake, tmp_path)
+        assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "First made-up line"
+        assert fake.requests
+
+
+def test_cache_keys_keep_editions_and_symbol_titles_apart():
+    clean = lyrics.cache_key("Paper Lanterns (Clean)", "Made Up Band", "Imaginary", with_edition=True)
+    explicit = lyrics.cache_key("Paper Lanterns", "Made Up Band", "Imaginary", with_edition=True)
+    assert clean != explicit
+    # A title or album *named* Clean is not an edition: it shares the ordinary key.
+    assert lyrics.cache_key("Clean", "Made Up Band", "Imaginary", with_edition=True) == \
+        lyrics.cache_key("Clean", "Made Up Band", "Imaginary")
+    # The per-song offset key stays album-less and edition-less.
+    assert lyrics.cache_key("Paper Lanterns (Clean)", "Made Up Band") == "made up band\npaper lanterns"
+    # Two titles (or artists) of only symbols are different songs.
+    assert lyrics.cache_key("!!!", "Made Up Band", with_edition=True) != \
+        lyrics.cache_key("???", "Made Up Band", with_edition=True)
+    assert lyrics.cache_key("Paper Lanterns", "!!!") != lyrics.cache_key("Paper Lanterns", "???")
+
+
+def test_cache_files_nobody_touched_for_months_are_deleted(tmp_path, monkeypatch):
+    now = time.time()
+    old = tmp_path / "old.json"
+    old.write_text("{}", encoding="utf-8")
+    os.utime(old, (now - lyrics.CACHE_MAX_AGE_S - 60,) * 2)
+    leftover = tmp_path / "leftover.tmp"
+    leftover.write_text("{}", encoding="utf-8")
+    os.utime(leftover, (now - lyrics.CACHE_PRUNE_INTERVAL_S - 60,) * 2)
+    kept = tmp_path / "kept.json"
+    kept.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(lyrics, "_last_prune", 0.0)
+    run_fetch(FakeLrclib(get=record()), tmp_path)
+    assert not old.exists() and not leftover.exists() and kept.exists()
+
+
+def test_cache_pruning_waits_a_day_between_runs(tmp_path, monkeypatch):
+    now = time.time()
+    old = tmp_path / "old.json"
+    old.write_text("{}", encoding="utf-8")
+    os.utime(old, (now - lyrics.CACHE_MAX_AGE_S - 60,) * 2)
+    monkeypatch.setattr(lyrics, "_last_prune", now)  # pruned a moment ago
+    run_fetch(FakeLrclib(get=record()), tmp_path)
+    assert old.exists()
+
+
 def test_not_found_cached_for_24h_only(tmp_path):
     fake = FakeLrclib(get=None, search=[])
     assert run_fetch(fake, tmp_path).status == STATUS_NOT_FOUND
@@ -584,6 +693,15 @@ def test_parse_enhanced_lrc():
                                                 "text": "Paper moon rising"}
 
 
+def test_parse_enhanced_lrc_hour_timestamps():
+    lines = lyrics.parse_enhanced_lrc(
+        "[1:00:00.00]<1:00:00.50>Glowing <1:00:01.00>made-up <1:00:02.00>", 3_700_000)
+    assert lines[0]["start_ms"] == 3_600_000 and lines[0]["text"] == "Glowing made-up"
+    assert lines[0]["words"] == [{"text": "Glowing", "start_ms": 3_600_500, "end_ms": 3_601_000},
+                                 {"text": "made-up", "start_ms": 3_601_000, "end_ms": 3_602_000}]
+    assert lines[0]["sung_end_ms"] == 3_602_000
+
+
 # ----------------------------------------------------------------- matching
 
 def test_score_candidate():
@@ -605,6 +723,55 @@ def test_score_candidate():
     loose = TrackQuery("Paper Lanterns", "Made Up Band")
     assert score_candidate(loose, TrackQuery("Paper Lanterns", "Made Up Band", "", 300000)) \
         >= MATCH_THRESHOLD
+
+
+def test_a_fragment_title_is_not_the_song_without_a_duration():
+    from afterglow.lyrics import TrackQuery, score_candidate
+    wanted = TrackQuery("Run", "Made Up Band", "Imaginary")
+    # "Runaway" holds "Run" letter by letter, and the artist and album agree:
+    # without a duration, nothing says the candidate is the same recording.
+    assert score_candidate(wanted, TrackQuery("Runaway", "Made Up Band", "Imaginary", 200000)) == 0
+    assert score_candidate(wanted, TrackQuery("Runaway", "", "Imaginary", 200000)) == 0
+    # Whole words added, catalog tags, or a spelling slip still agree.
+    for title in ("Run (Live)", "Run - Remastered 2011", "Run (feat. Guest)", "Runn"):
+        assert score_candidate(wanted, TrackQuery(title, "Made Up Band", "Imaginary", 200000)) > 0, title
+    # With the player's duration, the duration has the final say.
+    assert score_candidate(TrackQuery("Run", "Made Up Band", "Imaginary", 200000),
+                           TrackQuery("Runaway", "Made Up Band", "Imaginary", 200000)) > 0
+
+
+def test_a_fragment_title_from_search_is_not_used(tmp_path):
+    fake = FakeLrclib(search=[record(id=2, trackName="Runaway", duration=200,
+                                     syncedLyrics="[00:01.00]made-up runaway line")])
+    res = run_fetch(fake, tmp_path, title="Run", duration_ms=None)
+    assert res.status == STATUS_NOT_FOUND and res.lines == []
+    assert fake.paths == ["/api/get", "/api/search", "/api/search"]
+
+
+def test_catalog_tags_still_match_from_search_without_a_duration(tmp_path):
+    for i, title in enumerate(("Run (feat. Guest)", "Run - Remastered 2011", "RUN [Explicit]")):
+        fake = FakeLrclib(search=[record(id=2, trackName=title, duration=200,
+                                         syncedLyrics="[00:01.00]made-up line")])
+        res = run_fetch(fake, tmp_path / str(i), title="Run", duration_ms=None)
+        assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "made-up line", title
+
+
+def test_a_candidate_matches_when_the_player_has_no_artist():
+    from afterglow.lyrics import MATCH_THRESHOLD, TrackQuery, score_candidate
+    wanted = TrackQuery("Paper Lanterns", "", "Imaginary", 215000)
+    # An empty artist is unknown metadata, not a different artist.
+    assert score_candidate(wanted, TrackQuery("Paper Lanterns", "Made Up Band", "Imaginary",
+                                             215000)) >= MATCH_THRESHOLD
+    assert score_candidate(wanted, TrackQuery("Paper Lanterns", "", "Imaginary", 215000)) \
+        >= MATCH_THRESHOLD
+    # The title still decides.
+    assert score_candidate(wanted, TrackQuery("Glass Rivers", "", "Imaginary", 215000)) == 0
+
+
+def test_a_lookup_without_artist_metadata_still_finds_lyrics(tmp_path):
+    fake = FakeLrclib(get=record())
+    res = run_fetch(fake, tmp_path, artist="")
+    assert res.status == STATUS_SYNCED and res.lines[0]["text"] == "First made-up line"
 
 
 # --------------------------------------------------------- preference order
@@ -775,6 +942,42 @@ def run_chain(providers, tmp_path):
             return await fetch_lyrics("Paper Lanterns", "Made Up Band", "Imaginary", 215000,
                                       cache_dir=tmp_path, client=client, providers=providers)
     return asyncio.run(go())
+
+
+class SlowProvider:
+    """A provider whose request takes `wait` seconds, whatever its own timeouts say."""
+
+    def __init__(self, name, wait, result=None):
+        self.name, self.wait, self.result, self.calls = name, wait, result, 0
+
+    async def fetch(self, query, client):
+        self.calls += 1
+        await asyncio.sleep(self.wait)
+        return self.result
+
+
+def test_the_chain_stops_at_its_overall_deadline(monkeypatch, tmp_path):
+    monkeypatch.setattr(lyrics, "CHAIN_DEADLINE_S", 0.3)
+    first, second, third = (SlowProvider(name, 0.2) for name in ("a", "b", "c"))
+    started = time.monotonic()
+    res = run_chain((first, second, third), tmp_path)
+    elapsed = time.monotonic() - started
+    assert res.status == STATUS_NOT_FOUND
+    # Two requests fit in the budget, the third is never asked.
+    assert first.calls == 1 and second.calls == 1 and third.calls == 0
+    assert elapsed < 0.55  # 0.6 s without the deadline
+    # A lookup that ran out of time is not remembered as a miss.
+    assert list(tmp_path.glob("*.json")) == []
+
+
+def test_a_find_before_the_deadline_is_still_used(monkeypatch, tmp_path):
+    monkeypatch.setattr(lyrics, "CHAIN_DEADLINE_S", 0.4)
+    found, never = SlowProvider("lrclib", 0, synced("lrclib")), SlowProvider("amll", 5)
+    started = time.monotonic()
+    res = run_chain((found, never), tmp_path)
+    elapsed = time.monotonic() - started
+    assert res.status == STATUS_SYNCED and res.source == "lrclib"
+    assert never.calls == 1 and elapsed < 1.0
 
 
 def test_chain_prefers_word_synced_from_a_later_provider(tmp_path):
@@ -1528,6 +1731,42 @@ def test_only_censored_file_is_still_used():
 
 def test_only_uncensored_file_used_for_clean_track():
     assert "damn" in _pick(_pair()[1:], title="Paper Lanterns (Clean)").lines[0]["text"]
+
+
+def test_a_song_or_album_named_clean_is_not_the_clean_edit():
+    for query in (lyrics.TrackQuery("Clean", "Made Up Band"),
+                  lyrics.TrackQuery("Clean Slate", "Made Up Band"),
+                  lyrics.TrackQuery("Paper Lanterns", "Made Up Band", "Clean")):
+        assert not lyrics.wants_clean(query)
+    for title in ("Paper Lanterns (Clean)", "Paper Lanterns [Clean]",
+                  "Paper Lanterns - Clean", "Paper Lanterns - 2011 Clean Version",
+                  "Paper Lanterns (Clean Album)"):
+        assert lyrics.wants_clean(lyrics.TrackQuery(title, "Made Up Band")), title
+    assert lyrics.wants_clean(lyrics.TrackQuery("Paper Lanterns", "Made Up Band",
+                                               "Imaginary (Clean Version)"))
+
+
+def test_a_song_named_clean_gets_the_uncensored_lyrics():
+    for title in ("Clean", "Clean Slate"):
+        recs = [record(id=1, trackName=title, syncedLyrics=_CLEANED, plainLyrics=None),
+                record(id=2, trackName=title, syncedLyrics=_EXPLICIT, plainLyrics=None)]
+        assert "d***" not in _pick(recs, title=title).lines[0]["text"], title
+    # The clean edit, marked in brackets after the same word, still gets the bleeped file.
+    recs = [record(id=1, trackName="Clean (Clean)", syncedLyrics=_CLEANED, plainLyrics=None),
+            record(id=2, trackName="Clean (Clean)", syncedLyrics=_EXPLICIT, plainLyrics=None)]
+    assert "d***" in _pick(recs, title="Clean (Clean)").lines[0]["text"]
+
+
+def test_clean_and_explicit_editions_of_one_album_keep_their_own_lyrics(tmp_path):
+    clean = FakeLrclib(get=record(syncedLyrics=_CLEANED, plainLyrics=None))
+    explicit = FakeLrclib(get=record(syncedLyrics=_EXPLICIT, plainLyrics=None))
+    assert "d***" in run_fetch(clean, tmp_path, title="Paper Lanterns (Clean)").lines[0]["text"]
+    # Same song, album and duration: the explicit edition must not reuse the clean file.
+    assert "d***" not in run_fetch(explicit, tmp_path, title="Paper Lanterns").lines[0]["text"]
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert "d***" in run_fetch(offline, tmp_path, title="Paper Lanterns (Clean)").lines[0]["text"]
+    assert "d***" not in run_fetch(offline, tmp_path, title="Paper Lanterns").lines[0]["text"]
+    assert offline.requests == []
 
 
 def test_censored_plain_loses_to_uncensored_plain_even_if_better_kind():
