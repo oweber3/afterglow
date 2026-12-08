@@ -323,9 +323,9 @@ test("monitor switch and view picker patches", () => {
 test("labels", () => {
   assert.equal(viewLabel("album_art"), "Album");
   assert.equal(viewLabel("off"), "Off");
-  assert.equal(formatOffset(0), "0 ms");
-  assert.equal(formatOffset(250), "+250 ms");
-  assert.equal(formatOffset(-1500), "−1500 ms");
+  assert.equal(formatOffset(0), "0.00 s");
+  assert.equal(formatOffset(250), "+0.25 s");
+  assert.equal(formatOffset(-1500), "−1.50 s");
   assert.equal(percent(0.35), "35%");
   assert.equal(prettySourceApp("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"), "Apple Music");
   assert.equal(prettySourceApp("com.apple.Music"), "Apple Music");  // macOS
@@ -742,4 +742,77 @@ test("render quality: the values, the default, the rules, and the General page's
     general.includes("Auto picks it on battery or when the computer is hot"),
     "Auto is described as following the power and the heat, not the screen",
   );
+});
+
+// -- Lyrics timing (AG40): the slider fits a stored value, and the value is read in seconds -----
+
+test("Lyrics timing: a stored value outside the slider's range widens the range, so no move writes a clamped value", async () => {
+  const { offsetSliderRange, OFFSET_SLIDER, OFFSET_LIMIT_MS } = await import("../settings/renderer/model.mjs");
+  assert.deepEqual(OFFSET_SLIDER, { min: -2000, max: 2000, step: 50 }, "±2 s unless a stored value needs more");
+  for (const ms of [0, 50, 250, -1500, 2000, -2000]) {
+    assert.deepEqual(offsetSliderRange(ms), OFFSET_SLIDER, `a value inside the range leaves it alone: ${ms}`);
+  }
+  // The backend keeps ±10 s: a value it saved opens the slider up to that whole range, so the
+  // thumb sits at the value the text shows and there is room to nudge it either way.
+  const roomy = { min: -OFFSET_LIMIT_MS, max: OFFSET_LIMIT_MS, step: 50 };
+  assert.deepEqual(offsetSliderRange(5000), roomy);
+  assert.deepEqual(offsetSliderRange(-7500), roomy);
+  assert.deepEqual(offsetSliderRange(OFFSET_LIMIT_MS), roomy);
+  assert.deepEqual(offsetSliderRange(-2001), roomy, "just past the default opens it");
+  for (const ms of [-10000, -3700, -2001, 0, 2001, 4095, 10000]) {
+    const r = offsetSliderRange(ms);
+    assert.ok(r.min <= ms && ms <= r.max, `${ms} fits in ${r.min}..${r.max}`);
+    assert.equal(r.step, OFFSET_SLIDER.step, "the same 50 ms steps");
+  }
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /offsetSliderRange\(eff\.lyrics_offset_ms\)/, "the page sets the slider's range from the stored value");
+});
+
+test("Lyrics timing is shown in seconds", async () => {
+  const { formatOffset } = await import("../settings/renderer/model.mjs");
+  assert.equal(formatOffset(0), "0.00 s");
+  assert.equal(formatOffset(50), "+0.05 s", "every 50 ms step reads as a different value");
+  assert.equal(formatOffset(250), "+0.25 s");
+  assert.equal(formatOffset(2000), "+2.00 s");
+  assert.equal(formatOffset(-1500), "−1.50 s");
+  assert.equal(formatOffset(10000), "+10.00 s");
+  assert.equal(formatOffset(undefined), "0.00 s");
+  const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
+  assert.match(html, />Lyrics timing</, "the row is called Lyrics timing");
+  assert.doesNotMatch(html, /Lyrics offset/, "not Lyrics offset");
+  assert.match(html, /<output id="offset-value" for="offset">0\.00 s</, "the value reads in seconds before the first snapshot");
+});
+
+// -- Esc, and no screens ------------------------------------------------------------------
+
+test("Esc: the page takes the key first, and only an unhandled Esc closes the window", async () => {
+  const { escapeHandled } = await import("../settings/renderer/model.mjs");
+  assert.equal(escapeHandled({ menuOpen: true }), true, "a dropdown is open: the page closes it");
+  assert.equal(escapeHandled({ defaultPrevented: true }), true, "another handler already used the key");
+  assert.equal(escapeHandled({ menuOpen: false, defaultPrevented: false }), false, "nothing open: the window closes");
+  assert.equal(escapeHandled({}), false);
+  assert.equal(escapeHandled(), false);
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /escapeHandled\(\{ menuOpen, defaultPrevented: e\.defaultPrevented \}\)/, "the page decides, then reports");
+  assert.match(js, /const menuOpen = selects\.isOpen\(\);/, "an open dropdown is what it closes");
+  assert.match(js, /bridge\.escape\(/, "the main process closes the window only when the page did not take the key");
+});
+
+test("Looks with no screens: a dedicated empty state, not a carousel over nothing", async () => {
+  const { hasScreens } = await import("../settings/renderer/model.mjs");
+  assert.equal(hasScreens([]), false);
+  assert.equal(hasScreens(null), false);
+  assert.equal(hasScreens(undefined), false);
+  assert.equal(hasScreens(monitorsMsg().monitors), true);
+  const html = fs.readFileSync(new URL("../settings/renderer/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="hero-empty"[^>]*hidden/, "the empty state is there, hidden until it is needed");
+  assert.match(html, /No screens found/);
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /hasScreens\(mons\)/, "the page asks the model whether there is a screen");
+  assert.match(js, /classList\.toggle\("empty", none\)/, "the carousel's screen and caption give way");
+  for (const id of ["rail", "view-panel"]) {
+    assert.ok(js.includes(`$("${id}").hidden = none`), `the ${id} is hidden while there is no screen`);
+  }
+  assert.match(js, /\$\("hero-empty"\)\.hidden = !none/, "the empty state shows");
+  assert.match(js, /\$\("hero-prev"\)\.disabled = none/, "and the arrows have nothing to point at");
 });

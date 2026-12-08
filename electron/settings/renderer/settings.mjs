@@ -10,8 +10,8 @@
 // "screens") shows one look at a time and its own options.
 
 import {
-  OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
-  viewLabel, formatOffset, percent, accentColor, monitorOn,
+  offsetSliderRange, DEFAULTS, PendingEdits, flattenState, sortMonitors,
+  viewLabel, formatOffset, percent, accentColor, monitorOn, hasScreens, escapeHandled,
   FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
   displayName, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
@@ -570,9 +570,12 @@ function renderTheme(eff) {
 }
 
 function renderAppearance(eff, live) {
-  // Lyrics offset
+  // Lyrics timing. The slider's range grows to hold the stored value, so its thumb is where
+  // the seconds say: the first move nudges from there and never sends a clamped number.
   const off = $("offset");
-  setRange(off, Math.max(OFFSET_SLIDER.min, Math.min(OFFSET_SLIDER.max, eff.lyrics_offset_ms)), !live);
+  const range = offsetSliderRange(eff.lyrics_offset_ms);
+  setRangeAttrs(off, range);
+  setRange(off, Math.max(range.min, Math.min(range.max, eff.lyrics_offset_ms)), !live);
   $("offset-value").textContent = formatOffset(eff.lyrics_offset_ms);
   $("offset-reset").disabled = !live || eff.lyrics_offset_ms === 0;
 
@@ -692,6 +695,14 @@ function setRange(el, value, disabled) {
   if (dragging === el) return;
   if (String(el.value) !== String(value)) el.value = value;
 }
+// A slider's range (min, max, step), written only when it changes, and never under a thumb
+// the user is holding: a slider that grows while dragged jumps.
+function setRangeAttrs(el, { min, max, step }) {
+  if (dragging === el) return;
+  if (Number(el.min) !== min) el.min = String(min);
+  if (Number(el.max) !== max) el.max = String(max);
+  if (Number(el.step) !== step) el.step = String(step);
+}
 let dragging = null;
 const lightsPage = createLightsPage({
   bridge, $, send, sendThrottled, scheduleRender, current: effective, isConnected: () => server.connected, animateReveal,
@@ -790,7 +801,7 @@ function scrollViewPanel(waiting = false) {
 $("hero-prev").addEventListener("click", () => stepView(-1));
 $("hero-next").addEventListener("click", () => stepView(1));
 $("hero").addEventListener("keydown", (e) => {
-  if (e.target.matches("input, textarea")) return;
+  if (e.target.matches("input, textarea") || $("hero-prev").disabled) return; // no screen: nothing to step to
   if (e.key === "ArrowLeft") { e.preventDefault(); stepView(-1); }
   else if (e.key === "ArrowRight") { e.preventDefault(); stepView(1); }
 });
@@ -798,6 +809,16 @@ $("hero").addEventListener("keydown", (e) => {
 let lastHeroView = null;
 function renderHero(eff) {
   const mons = monitorsList();
+  // No screen (with the monitors known: before they arrive nothing is, and the page is inert):
+  // the looks' screen and caption give way to one note, the rail and the panel go with them,
+  // and the arrows stay where they are, dimmed: there is nothing to point at.
+  const none = server.monitors ? !hasScreens(mons) : false;
+  $("hero-empty").hidden = !none;
+  $("hero").classList.toggle("empty", none);
+  $("rail").hidden = none;
+  $("view-panel").hidden = none;
+  $("hero-prev").disabled = none;
+  $("hero-next").disabled = none;
   const sel = mons.find((m) => m.id === selectedId);
   if (!heroViewChosen && sel) {
     const v = monView(eff, sel);
@@ -1407,6 +1428,18 @@ async function updatesAction(action) {
 }
 $("update-check").addEventListener("click", () => updatesAction("check"));
 $("update-action").addEventListener("click", () => updatesAction("act"));
+
+// -- Esc -----------------------------------------------------------------------------------
+// Electron's before-input-event sees the key before this page, and used to close the whole
+// window with a dropdown open. Now the page closes what is open and says whether it did; the
+// main process closes Settings only when it did not (settings/index.js).
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const menuOpen = selects.isOpen();
+  // An open dropdown closes itself and prevents the default (select.mjs): don't close it twice.
+  if (menuOpen && !e.defaultPrevented) selects.close({ focus: true });
+  bridge.escape(escapeHandled({ menuOpen, defaultPrevented: e.defaultPrevented }));
+});
 
 // -- tab bar: one page at a time (the last one shown is remembered) ----------------
 const PAGE_KEY = "afterglow.settings.page";

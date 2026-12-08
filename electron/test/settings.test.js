@@ -273,3 +273,26 @@ test('settings window: previews pause when the window is hidden, minimised or no
   assert.match(page, /PREVIEW_FPS = 30\b/, 'the live preview is capped at 30 fps');
   assert.match(page, /liveSlot\?\.unload\(\)/, 'one live preview at a time');
 });
+
+// AG23: Electron's before-input-event runs before the page, so Esc has to reach the page
+// first (it closes an open dropdown) and only close the window when nothing was open.
+test('settings window: Esc reaches the page, which says whether it used the key', () => {
+  const { escapeClosesWindow } = require('../settings');
+  assert.equal(escapeClosesWindow({ pageReady: true, handled: true }), false, 'a dropdown was open: the page took it');
+  assert.equal(escapeClosesWindow({ pageReady: true, handled: false }), true, 'nothing open: the window closes');
+  assert.equal(escapeClosesWindow({ pageReady: false, handled: false }), true, 'no page to take it (still loading)');
+  assert.equal(escapeClosesWindow({ pageReady: false, handled: true }), true, 'no page: nothing to handle it');
+  assert.equal(escapeClosesWindow({}), true);
+
+  const src = fs.readFileSync(path.join(ROOT, 'settings', 'index.js'), 'utf8');
+  assert.match(src, /wc\.on\('before-input-event'/, 'still the first to see the key');
+  assert.doesNotMatch(src, /before-input-event[\s\S]{0,400}?ev\.preventDefault\(\);\s*win\.close\(\)/,
+    'the main process no longer takes Esc and closes before the page sees it');
+  assert.match(src, /if \(!this\.pageReady\) this\.closeWindow\(\)/, 'only a page that never loaded is closed from here');
+  assert.match(src, /escapeClosesWindow\(\{ pageReady: this\.pageReady, handled:/, 'the page has the last word');
+  assert.ok(src.includes("'settings:escape'"), 'the page reports back on this channel');
+
+  const preload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
+  assert.match(preload, /escape\(handled\)/, 'the bridge the page calls');
+  assert.ok(preload.includes("ipcRenderer.send('settings:escape'"), 'the same channel as the main process');
+});

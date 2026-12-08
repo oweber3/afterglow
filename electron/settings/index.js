@@ -32,6 +32,17 @@ const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).href;
 
+// The page takes Esc itself and reports back here (preload.js: escape). Not in
+// lib/settingsbridge.js's CHANNELS, which another session owns; this file and preload.js are
+// the only two places that name it.
+const ESCAPE = 'settings:escape';
+
+// Esc closes the Settings window only when the page had nothing open to close. A page that
+// never loaded (or crashed) cannot take the key at all, so that counts as nothing open.
+function escapeClosesWindow({ pageReady = false, handled = false } = {}) {
+  return !(pageReady === true && handled === true);
+}
+
 // did-start-navigation: true for a new document in the main frame (the page reloading), false for
 // a preview iframe or a same-document change. Newer Electron passes one details object, older
 // separate arguments.
@@ -193,6 +204,11 @@ class SettingsWindow {
     on('settings:stop-snapshots', (ev) => {
       if (fromPage(ev) && ev.senderFrame === ev.sender.mainFrame) this.snapshots?.stop();
     });
+    // Esc, once the page has had it: it says whether it closed something (ESCAPE).
+    on(ESCAPE, (ev, arg) => {
+      if (!fromPage(ev)) return;
+      if (escapeClosesWindow({ pageReady: this.pageReady, handled: Boolean(arg && arg.handled) })) this.closeWindow();
+    });
     ipcMain.handle(CHANNELS.appPrefs, async (ev, patch) => {
       if (!this.prefs) return null;
       if (!fromPage(ev)) return this.prefs.get();
@@ -301,11 +317,12 @@ class SettingsWindow {
         this.snapshots?.stop();
       }
     });
-    wc.on('before-input-event', (ev, input) => {
-      if (input.type === 'keyDown' && input.key === 'Escape' && !input.alt && !input.control && !input.shift && !input.meta) {
-        ev.preventDefault();
-        win.close();
-      }
+    // Esc: the page takes it first (it closes an open dropdown, then reports back on ESCAPE).
+    // This handler is only for a page that cannot take it: it never loaded, or it crashed.
+    // Taking the key here with preventDefault would close the window with a dropdown open.
+    wc.on('before-input-event', (_ev, input) => {
+      if (input.type !== 'keyDown' || input.key !== 'Escape' || input.alt || input.control || input.shift || input.meta) return;
+      if (!this.pageReady) this.closeWindow();
     });
     wc.on('console-message', (ev) => {
       if (ev && ev.level === 'error') this.log(`settings page error: ${ev.message}`);
@@ -466,6 +483,11 @@ class SettingsWindow {
     return state;
   }
 
+  // Esc with nothing open (or a page that could not take the key): close the window.
+  closeWindow() {
+    if (this.win && !this.win.isDestroyed()) this.win.close();
+  }
+
   stop() {
     for (const off of this.offs.splice(0)) {
       try {
@@ -481,4 +503,4 @@ class SettingsWindow {
   }
 }
 
-module.exports = { SettingsWindow, PAGE, PRELOAD, mainFrameReload };
+module.exports = { SettingsWindow, PAGE, PRELOAD, mainFrameReload, escapeClosesWindow };

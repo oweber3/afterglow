@@ -158,6 +158,20 @@ export const GLOW_STYLES = ["orbit", "pulse", "drift"];
 export const OFFSET_SLIDER = { min: -2000, max: 2000, step: 50 };
 export const OFFSET_LIMIT_MS = 10000;
 
+// The slider's range for one stored value: ±2 s, or the whole ±10 s the backend keeps when it
+// holds a bigger value (the quick panel or an earlier version can leave one). The thumb then
+// sits at the value the text shows, with room either side, so the first move nudges from there
+// and never sends a clamped number.
+export function offsetSliderRange(ms) {
+  const n = Math.round(Number(ms) || 0);
+  const roomy = Math.abs(n) > OFFSET_SLIDER.max;
+  return {
+    min: roomy ? -OFFSET_LIMIT_MS : OFFSET_SLIDER.min,
+    max: roomy ? OFFSET_LIMIT_MS : OFFSET_SLIDER.max,
+    step: OFFSET_SLIDER.step,
+  };
+}
+
 export const DEFAULTS = Object.freeze({
   lyrics_offset_ms: 0,
   lyrics_kpoe: true,
@@ -409,6 +423,9 @@ export function groupSummary(group, eff) {
   }
   return parts.join(" · ");
 }
+
+// The Looks page has nothing to show on when there is no screen: its own empty state then.
+export const hasScreens = (monitors) => Array.isArray(monitors) && monitors.length > 0;
 
 // "On screen 2", "On screen 1 and 3", "On screen 1, 2 and 3"; "" for none.
 export function onScreensLabel(nums) {
@@ -725,10 +742,12 @@ export function viewLabel(view) {
   return c ? c.label : String(view ?? "–");
 }
 
+// The lyrics timing in seconds, to two places: every 50 ms step reads as its own value
+// ("+0.05 s"), which milliseconds-steps never did past ±2 s.
 export function formatOffset(ms) {
   const n = Math.round(Number(ms) || 0);
-  if (n === 0) return "0 ms";
-  return `${n > 0 ? "+" : "−"}${Math.abs(n)} ms`;
+  if (n === 0) return "0.00 s";
+  return `${n > 0 ? "+" : "−"}${(Math.abs(n) / 1000).toFixed(2)} s`;
 }
 
 export const percent = (x) => `${Math.round((Number(x) || 0) * 100)}%`;
@@ -808,4 +827,11 @@ export function updatesView(msg) {
     // Hidden only for a Mac copy that can't replace itself (mode "notify": the disk image, a read-only folder; see lib/updates.js); a development copy shows it greyed out.
     showAutoInstall: state.mode !== "notify",
   };
+}
+
+// Esc in the Settings window. Electron's before-input-event runs before the page, so the page
+// reports what it did and the window closes only when nothing was open: a dropdown it closed
+// (menuOpen), or another handler that already used the key (defaultPrevented).
+export function escapeHandled({ menuOpen = false, defaultPrevented = false } = {}) {
+  return Boolean(menuOpen || defaultPrevented);
 }

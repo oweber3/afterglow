@@ -24,6 +24,11 @@ contextBridge.exposeInMainWorld('afterglowSettings', {
   stopSnapshots() {
     ipcRenderer.send('settings:stop-snapshots');
   },
+  // Esc, after the page has closed what it had open: false closes the window (see
+  // settings/index.js, which no longer closes it before the page sees the key).
+  escape(handled) {
+    ipcRenderer.send('settings:escape', { handled: Boolean(handled) });
+  },
   setLaunchAtStartup(on) {
     return ipcRenderer.invoke('settings:login-item', { openAtLogin: Boolean(on) });
   },
