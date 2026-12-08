@@ -6,6 +6,8 @@
   --rule: #d2d2d7;
   --blue: #0066cc;
   --pill: #0071e3;
+  /* Hover darkens the primary button: white on #0077ed measured 4.3:1, under the 4.5:1 minimum */
+  --pill-hover: #005ecb;
   --accent: #ff9f1c;
   --on-dark: #f5f5f7;
   --on-dark-dim: #a1a1a6;
@@ -53,7 +55,7 @@ a:hover { text-decoration: underline; }
 .menu a { color: rgba(255, 255, 255, .8); font-size: .8rem; letter-spacing: -0.01em; }
 .menu a:hover { color: #fff; text-decoration: none; }
 .menu a.menu-cta { color: #fff; background: var(--pill); padding: 4px 12px; border-radius: 999px; }
-.menu a.menu-cta:hover { background: #0077ed; }
+.menu a.menu-cta:hover { background: var(--pill-hover); }
 .menu-toggle { display: none; }
 
 /* ---------- Bands ---------- */
@@ -119,7 +121,7 @@ h2, h3, .what { text-wrap: balance; }
   display: inline-block; padding: 12px 24px; border-radius: 999px;
   background: var(--pill); color: #fff; font-weight: 500; font-size: 1.05rem;
 }
-.pill:hover { background: #0077ed; text-decoration: none; }
+.pill:hover { background: var(--pill-hover); text-decoration: none; }
 .more { font-size: 1.05rem; }
 .dark .more { color: #2997ff; }
 .more::after { content: " ›"; }
@@ -222,9 +224,10 @@ code { font: .88em ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; co
 
 /* ---------- Download ---------- */
 .platforms { margin: 48px auto 0; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-.platform { background: var(--grey); display: flex; flex-direction: column; align-items: flex-start; }
+/* Both tiles have the same five rows: title, description, the download buttons, then the two notes.
+   The spare height goes to the button row, so Windows' button and the Mac's two sit level. */
+.platform { background: var(--grey); display: grid; grid-template-rows: auto auto 1fr auto auto; align-items: start; justify-items: start; }
 .platform h3 { margin-top: 0; font-size: 1.8rem; }
-.platform > p:not(.small) { flex: 1; }
 .platform .pill { margin-top: 22px; }
 .platform .pills { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
 .platform .pills .pill { margin-top: 0; max-width: 100%; }
@@ -269,6 +272,14 @@ code { font: .88em ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; co
 .foot a:hover { text-decoration: underline; }
 .foot-mark { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--ink); letter-spacing: -0.02em; }
 .foot-mark img { border-radius: 4px; }
+
+/* ---------- Tablets: the narrow range above the phone layout ----------
+   Three privacy columns squeeze sentences into a tall stack, so they take the whole width.
+   The reel's four tabs would cut their labels, so they go two by two with the words intact. */
+@media (max-width: 980px) {
+  .trio { grid-template-columns: 1fr; }
+  .reel-tabs { grid-template-columns: repeat(2, 1fr); }
+}
 
 /* ---------- Narrow screens ---------- */
 @media (max-width: 760px) {

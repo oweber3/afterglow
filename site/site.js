@@ -174,10 +174,11 @@
 })();
 
 // "With your music": one real recording at a time. One video per clip, stacked; the shown one fades in
-// over the others. All of them load once the section first scrolls near, so a tab switches at once
-// (a quick fade on a click, a slow one when a clip ends and the next comes on). Each tab's bar fills
-// as its clip plays, drawn every frame. Paused off screen. With reduced motion the stills stay and
-// the tabs switch the still.
+// over the others (a quick fade on a click, a slow one when a clip ends and the next comes on). Each
+// clip is fetched only when its tab is shown and the section is on screen, so the page never downloads
+// all four: the still under the videos covers the wait. Each tab's bar fills as its clip plays, drawn
+// every frame. Paused and left alone off screen. With reduced motion the stills stay and the tabs
+// switch the still.
 (function () {
   var sec = document.getElementById("real");
   if (!sec) return;
@@ -188,7 +189,7 @@
   var probe = document.createElement("video");
   var ext = probe.canPlayType('video/webm; codecs="vp9"') === "probably" ? ".webm" : probe.canPlayType("video/mp4") ? ".mp4" : "";
   var motion = !still && !!ext && "IntersectionObserver" in window;
-  var i = 0, seen = false, raf = 0, vids = [], cleanup = null;
+  var i = 0, raf = 0, vids = [], loaded = [], cleanup = null, started = false, inView = false;
 
   function bar(k) { return tabs[k].querySelector(".reel-bar"); }
   function mark(k) {
@@ -212,6 +213,17 @@
   function run() { if (!raf) raf = requestAnimationFrame(tick); }
   function play(v) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
 
+  // A tab's clip, fetched the first time that tab is shown (it has no source before then).
+  function load(k) {
+    var v = vids[k];
+    if (!v || loaded[k]) return v;
+    loaded[k] = true;
+    v.preload = "auto";
+    v.src = v.getAttribute("data-src");
+    v.load();
+    return v;
+  }
+
   function show(k, quick) {
     var was = i;
     i = k;
@@ -219,7 +231,7 @@
     // the still under the videos always matches, so a clip still loading shows its own picture
     poster.src = "video/real/" + tabs[k].getAttribute("data-clip") + ".webp";
     if (!motion) return;
-    var v = vids[k];
+    var v = load(k);
     clearTimeout(cleanup);
     v.style.transitionDuration = quick ? ".25s" : "";
     v.style.zIndex = 2;
@@ -240,24 +252,22 @@
       v.muted = true; v.defaultMuted = true; v.playsInline = true; v.preload = "none";
       v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); v.setAttribute("aria-hidden", "true");
       v.setAttribute("data-src", "video/real/" + b.getAttribute("data-clip") + ext);
-      v.addEventListener("ended", function () { if (k === i) { bar(k).style.setProperty("--p", 1); show((i + 1) % tabs.length, false); } });
+      v.addEventListener("ended", function () {
+        if (k !== i) return;
+        bar(k).style.setProperty("--p", 1);
+        // Only while it is on screen: off screen the clip is paused, so the next one is never queued up.
+        if (inView) show((i + 1) % tabs.length, false);
+      });
       v.addEventListener("playing", run);
       screen.appendChild(v);
       return v;
     });
   }
-  function loadAll() {
-    vids.forEach(function (v, k) {
-      v.preload = "auto";
-      v.src = v.getAttribute("data-src");
-      if (k !== i) v.load();
-    });
-  }
 
   tabs.forEach(function (b, k) {
     b.addEventListener("click", function () {
-      if (motion && !seen) { seen = true; loadAll(); }
-      else if (k === i) return; // already showing
+      if (k === i) return; // already showing
+      started = true;
       show(k, true);
     });
     b.addEventListener("keydown", function (e) {
@@ -273,10 +283,12 @@
   if (motion) {
     new IntersectionObserver(function (es) {
       es.forEach(function (e) {
+        inView = e.isIntersecting;
         if (e.isIntersecting) {
-          if (!seen) { seen = true; loadAll(); show(i, false); }
+          // The first time it is near the screen, only the clip it is showing is fetched.
+          if (!started) { started = true; show(i, false); }
           else play(vids[i]);
-        } else if (seen) vids[i].pause();
+        } else if (started) vids[i].pause();
       });
     }, { rootMargin: "200px 0px", threshold: 0.25 }).observe(screen);
   }

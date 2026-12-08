@@ -188,3 +188,44 @@ test("every 'With your music' tab has its clip in both formats and a still, each
     }
   }
 });
+
+test("the primary buttons keep white text at 4.5:1, hover included", () => {
+  const channel = (value) => {
+    const v = value / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+  };
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const token = (name) => {
+    const m = new RegExp(`--${name}: (#[0-9a-fA-F]{6})`).exec(css);
+    assert.ok(m, `--${name} is a token`);
+    return m[1];
+  };
+  for (const state of ["pill", "pill-hover"]) {
+    const ratio = contrast(token(state), "#ffffff");
+    assert.ok(ratio >= 4.5, `--${state} under white text: ${ratio.toFixed(2)}:1`);
+  }
+  // Hover uses the token, so it cannot drift below the minimum on its own.
+  assert.doesNotMatch(css, /background: #0077ed/);
+});
+
+test("the tablet range keeps the privacy tiles wide and the reel labels whole", () => {
+  const breakpoints = [...css.matchAll(/@media \(max-width: (\d+)px\) \{([\s\S]*?)\n\}/g)]
+    .map((m) => ({ width: Number(m[1]), body: m[2] }));
+  const widest = (re) => Math.max(0, ...breakpoints.filter((m) => re.test(m.body)).map((m) => m.width));
+  // Three privacy columns above the phone layout squeeze sentences into a tall stack.
+  assert.ok(widest(/\.trio \{[^}]*grid-template-columns: 1fr/) > 760, "the privacy tiles go full width");
+  // Four reel tabs above the phone layout cut their labels ("Metro Boomin") with an ellipsis.
+  assert.ok(widest(/\.reel-tabs \{[^}]*repeat\(2, 1fr\)/) > 760, "the reel goes two by two");
+});
+
+test("the download tiles share their rows, so the buttons line up", () => {
+  assert.match(css, /\.platform \{[^}]*display: grid;[^}]*grid-template-rows: auto auto 1fr auto auto;/);
+  assert.doesNotMatch(css, /\.platform > p:not\(\.small\)/);
+});
