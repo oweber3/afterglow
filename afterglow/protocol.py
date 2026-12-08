@@ -297,7 +297,9 @@ _OMIT: Any = object()  # status_msg: an added field that was not passed is left 
 def status_msg(source_app: str | None, track_title: str | None, track_artist: str | None,
                lyrics_status: str, audio: str, version: str, *, playing: Any = _OMIT,
                apple_music_open: Any = _OMIT,
-               apple_music_installed: Any = _OMIT) -> dict[str, Any]:
+               apple_music_installed: Any = _OMIT,
+               apple_music_permission: Any = _OMIT,
+               audio_reason: Any = _OMIT) -> dict[str, Any]:
     """For the settings and home windows. `audio`: "on" | "off" (config) | "unavailable" (failed).
 
     Carries `connected: true` as well: web/shared/client.js reports its own
@@ -308,6 +310,12 @@ def status_msg(source_app: str | None, track_title: str | None, track_artist: st
     (Apple Music has a media session: it is open with a song loaded; None =
     not known yet) and `apple_music_installed` (None = can't tell). Each is
     included when passed (the engine always passes all three).
+
+    Added later: `apple_music_permission` ("denied" when macOS refused
+    Afterglow control of Music; None otherwise, and on Windows, which has no
+    such prompt) and `audio_reason` (why `audio` is "unavailable", in words for
+    the user; None when audio works). Included when passed: the engine always
+    passes both.
     """
     extra: dict[str, Any] = {}
     if playing is not _OMIT:
@@ -316,6 +324,10 @@ def status_msg(source_app: str | None, track_title: str | None, track_artist: st
                        ("apple_music_installed", apple_music_installed)):
         if value is not _OMIT:
             extra[key] = None if value is None else bool(value)
+    if apple_music_permission is not _OMIT:
+        extra["apple_music_permission"] = None if apple_music_permission is None else str(apple_music_permission)
+    if audio_reason is not _OMIT:
+        extra["audio_reason"] = None if audio_reason is None else str(audio_reason)
     return _msg("status", source_app=source_app, track_title=track_title,
                 track_artist=track_artist, lyrics_status=lyrics_status, audio=audio,
                 version=version, connected=True, **extra)

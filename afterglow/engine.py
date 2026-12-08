@@ -24,7 +24,7 @@ from .config import Config
 from .lights.model import Playback
 from .lyrics import DURATION_TOLERANCE_MS, fetch_lyrics
 from . import platform as plat
-from .platform.base import MediaSnapshot, no_controls
+from .platform.base import MediaReadError, MediaSnapshot, no_controls
 from .trackinfo import split_artist_album, track_id
 
 log = logging.getLogger(__name__)
@@ -186,6 +186,9 @@ class Engine:
         self._art_source: str | None = None
         self._player_art_hash: str | None = None  # the current track's cover from the player
         self._art_none_logged = False  # "the player has no cover" logged for this track
+        # The current song the player has no cover for at all (the reader says
+        # a missing one is final): asking again every few seconds is pointless.
+        self._art_final_for: str | None = None
         # Lookup key (track id|duration) -> time.monotonic() before which it isn't
         # looked up again (it found nothing); survives track changes, like the
         # finder's own memory of the miss.
@@ -220,6 +223,9 @@ class Engine:
         self._jump_reason = ""  # reason for the next reasonless playback message after a clock jump
         # "on" | "off" | "unavailable"; server.create_app wires in the audio pump.
         self.audio_state: Callable[[], str] = lambda: "on" if self.config.audio_enabled else "off"
+        # Why `audio_state()` is "unavailable", in words for the user (None when
+        # audio works). server.create_app wires it to the pump and the app feed.
+        self.audio_reason: Callable[[], str | None] = lambda: None
         self._last_status: dict[str, Any] | None = None
         self._last_status_sent_ms = 0
         # status.apple_music_installed: (value, when it was looked up)
@@ -253,6 +259,8 @@ class Engine:
             playing=bool(t) and bool(self.clock.playing),
             apple_music_open=getattr(self.reader, "apple_music_open", None),
             apple_music_installed=self._apple_music_installed(),
+            apple_music_permission="denied" if getattr(self.reader, "permission_denied", False) else None,
+            audio_reason=self.audio_reason(),
         )
 
     def _apple_music_installed(self) -> bool | None:
@@ -505,7 +513,13 @@ class Engine:
 
     # -- media ---------------------------------------------------------------
     async def poll_media(self) -> None:
-        snap = await self.reader.read()
+        try:
+            snap = await self.reader.read()
+        except MediaReadError as e:
+            # The player couldn't be read this time (its AppleScript timed out,
+            # say): that is not "nothing playing", so keep what is shown (AG19).
+            log.debug("media read failed: %s", e)
+            return
         now = now_ms()
         jump = self.wall_watch.check()
         if jump:
@@ -893,6 +907,8 @@ class Engine:
         """Check the cover in the background (one check at a time)."""
         if self.track is None or (self._art_task is not None and not self._art_task.done()):
             return
+        if self._art_final_for == self.track.id:
+            return  # the player has no cover for this song, and won't add one
         if not keep_schedule:
             fast = now - self._track_started_ms < ART_FAST_WINDOW_MS
             self._next_art_check_ms = now + (ART_FAST_INTERVAL_MS if fast else ART_SLOW_INTERVAL_MS)
@@ -941,6 +957,8 @@ class Engine:
                 fresh = await asyncio.wait_for(self.reader.read(), deadline - time.monotonic())
             except asyncio.TimeoutError:
                 return
+            except MediaReadError:
+                return
             if fresh is None or self.track is None or self.track.id != tid:
                 return
             artist, album = split_artist_album(fresh.artist, fresh.album)
@@ -960,6 +978,7 @@ class Engine:
         self._art_source = None
         self._player_art_hash = None
         self._art_none_logged = False
+        self._art_final_for = None
 
     async def _art_job(self, snap: MediaSnapshot, tid: str) -> None:
         try:
@@ -983,6 +1002,11 @@ class Engine:
         if self.track is None or self.track.id != tid:
             return False
         if not data:
+            if getattr(self.reader, "art_missing_is_final", False):
+                # This reader never has a cover for this song (Music's "no
+                # artwork" for a streamed song lasts): ask it once, not every
+                # few seconds for the rest of the song (AG56).
+                self._art_final_for = tid
             self._player_gave_no_art(tid)
             return False
         digest = hashlib.sha1(data).hexdigest()[:12]

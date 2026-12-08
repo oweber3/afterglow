@@ -37,6 +37,11 @@ AUDIO_LOAD_TIMEOUT_S = 15.0
 STDIN_PROBE_S = 0.5
 # A client whose send takes longer than this has stopped reading.
 SEND_TIMEOUT_S = 2.0
+# A failed audio stream is retried after this wait, doubled per failure up to
+# the maximum: a transient failure must not disable the beat effects until the
+# backend restarts (AG16).
+AUDIO_RETRY_MIN_S = 2.0
+AUDIO_RETRY_MAX_S = 30.0
 
 
 class NoCacheStaticFiles(StaticFiles):
@@ -238,8 +243,10 @@ class AudioPump:
     """Runs the audio stream while at least one client is connected and
     audio is enabled, and broadcasts its frames.
 
-    A failure of the stream is logged once; the server then carries on
-    without audio.
+    A failed stream is logged once and retried after a growing wait: a
+    transient failure (a driver restarting, a busy device) used to disable the
+    beat effects until the backend restarted (AG16). While it is failing,
+    `status.audio` is "unavailable" and `status.audio_reason` says why.
     """
 
     def __init__(self, hub: Hub, enabled: Callable[[], bool],
@@ -254,7 +261,9 @@ class AudioPump:
         self.enabled = enabled
         self.stream_factory = stream_factory
         self.active = active
-        self.failed = False
+        self.failed = False  # the last attempt failed
+        self.reason: str | None = None  # why, in the user's words (status.audio_reason)
+        self._retry_delay = AUDIO_RETRY_MIN_S
         self._task: asyncio.Task[None] | None = None
 
     @property
@@ -263,7 +272,7 @@ class AudioPump:
 
     def update(self) -> None:
         """Start or stop to match the clients and the config."""
-        want = bool(self.hub.clients) and self.enabled() and not self.failed
+        want = bool(self.hub.clients) and self.enabled()
         if want and not self.running:
             self._task = asyncio.create_task(self._run(), name="afterglow-audio")
         elif not want and self.running:
@@ -279,26 +288,47 @@ class AudioPump:
                 await task
 
     async def _run(self) -> None:
-        try:
-            if self.stream_factory is None:
-                self.stream_factory = await load_audio_stream()
-            log.info("audio: started")
-            if self.active is not None and _accepts_active(self.stream_factory):
-                stream_gen = self.stream_factory(active=self.active)
-            else:
-                stream_gen = self.stream_factory()
-            async with contextlib.aclosing(stream_gen) as stream:
-                async for msg in stream:
-                    self.hub.send_stream(msg)
-        except asyncio.CancelledError:
-            log.info("audio: stopped")
-            raise
-        except AudioUnavailable as e:
-            self.failed = True
-            log.error("audio unavailable: %s; continuing without audio", e)
-        except Exception:
-            self.failed = True
-            log.exception("audio capture failed; continuing without audio")
+        while True:
+            try:
+                await self._stream()
+                return  # the stream ended on its own; the next update() restarts it
+            except asyncio.CancelledError:
+                log.info("audio: stopped")
+                raise
+            except AudioUnavailable as e:
+                self._fail(f"audio unavailable: {e}",
+                           f"Afterglow can't record system audio ({e}), so the glow can't follow the beat.")
+            except Exception:
+                self._fail("audio capture failed",
+                           "Recording system audio failed, so the glow can't follow the beat.")
+            await asyncio.sleep(self._retry_delay)
+            self._retry_delay = min(AUDIO_RETRY_MAX_S, self._retry_delay * 2)
+
+    def _fail(self, message: str, reason: str) -> None:
+        """One failed attempt: logged the first time in a row (a retry every
+        few seconds must not fill the log), with the reason for the user."""
+        if not self.failed:
+            log.error("%s; retrying (audio stays unavailable until it works)", message, exc_info=True)
+        else:
+            log.debug("%s (retrying)", message)
+        self.failed = True
+        self.reason = reason
+
+    async def _stream(self) -> None:
+        if self.stream_factory is None:
+            self.stream_factory = await load_audio_stream()
+        if self.active is not None and _accepts_active(self.stream_factory):
+            stream_gen = self.stream_factory(active=self.active)
+        else:
+            stream_gen = self.stream_factory()
+        async with contextlib.aclosing(stream_gen) as stream:
+            async for msg in stream:
+                if self.failed:
+                    self.failed = False
+                    self.reason = None
+                    self._retry_delay = AUDIO_RETRY_MIN_S
+                    log.info("audio: running again")
+                self.hub.send_stream(msg)
 
 
 def _accepts_active(factory: Any) -> bool:
@@ -334,7 +364,27 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
             return "unavailable"
         return "on"
 
+    def audio_reason() -> str | None:
+        """Why `status.audio` is "unavailable", in the user's words (AG20): the
+        log and the docs had the only explanation of a Mac that gives no system
+        audio."""
+        if audio_state() != "unavailable":
+            return None
+        if fed_by_app:
+            if feed.state == "denied":
+                return ("macOS hasn't allowed Afterglow to record system audio, so the glow can't follow the "
+                        'beat. Allow Afterglow under System Settings > Privacy & Security > Screen & System '
+                        'Audio Recording ("System Audio Recording Only"), then reopen Afterglow.')
+            if feed.state == "failed":
+                return ("Recording system audio failed, so the glow can't follow the beat. "
+                        "Reopen Afterglow to try again.")
+            if not feed.connected:
+                return ("System audio comes from the Afterglow app, which isn't connected, so the glow can't "
+                        "follow the beat. Start Afterglow from the app rather than the command line.")
+        return pump.reason or "Afterglow can't record system audio, so the glow can't follow the beat."
+
     engine.audio_state = audio_state
+    engine.audio_reason = audio_reason
     lights = LightsController(engine.config, engine.art_dir.parent,
                               lambda msg: hub.broadcast(msg, "lights"), lights_connector)
     hub.lights = lights

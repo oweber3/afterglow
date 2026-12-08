@@ -7,7 +7,8 @@ engine and the server can import this module on any computer.
   afterglow/smtc.py, which still re-exports it).
 - ``MediaReader``: the interface the engine needs from a platform's player
   reader: ``read()``, ``control()``, ``read_thumbnail()`` and the
-  ``apple_music_open`` attribute.
+  ``apple_music_open`` attribute. ``read()`` raises ``MediaReadError`` when the
+  player couldn't be read at all (a timeout): that is not "nothing playing".
 - ``NullMediaReader`` / ``NoAudio``: what a platform without an implementation
   yet gets, so the backend starts and simply reports "nothing playing" and
   "no audio device" (as the default source, NoAudio makes
@@ -87,6 +88,12 @@ class NullMediaReader:
 
 class AudioUnavailable(RuntimeError):
     """Audio can't be captured in this process (afterglow.server stops trying)."""
+
+
+class MediaReadError(RuntimeError):
+    """This read failed: the player said nothing about what it is doing (an
+    AppleScript timeout, a helper that had to be restarted). The engine keeps
+    what it shows instead of reading it as "nothing playing"."""
 
 
 class NoAudio:

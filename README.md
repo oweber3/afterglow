@@ -596,17 +596,20 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 { "v": 1, "type": "status", "source_app": "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App",
   "track_title": "Song", "track_artist": "Artist", "lyrics_status": "synced",
   "audio": "on", "version": "0.1.0", "connected": true,
-  "playing": true, "apple_music_open": true, "apple_music_installed": true }
+  "playing": true, "apple_music_open": true, "apple_music_installed": true,
+  "apple_music_permission": null, "audio_reason": null }
 ```
 
 - `playing` (added): the followed track is playing (`false` when paused or nothing is playing).
 - `apple_music_open` (added): Apple Music has a Windows media session right now (it is open with a song loaded, playing or paused). The backend always follows Apple Music's session when there is one, so `false` with a track means another player is being followed. `null` until the first read. On a Mac: the Music app is running (with or without a song); only Music is followed there.
 - `apple_music_installed` (added): Apple Music for Windows is installed for this user, judged by its package data folder under `%LOCALAPPDATA%\Packages` (read-only, no admin rights or account; checked once a minute). `null` when it can't tell. Best effort: a leftover folder can make it say `true`. On a Mac: the Music app is present.
+- `apple_music_permission` (added): `"denied"` when macOS refused Afterglow control of Music (the Automation prompt was answered no, or never answered), `null` otherwise and always on Windows, which has no such prompt. The reader keeps asking Music, so lyrics recover once it is allowed; the home window says so and where to allow it.
+- `audio_reason` (added): why `audio` is `unavailable`, in words for the user (on a Mac usually "macOS hasn't allowed Afterglow to record system audio... allow it under System Settings > Privacy & Security > Screen & System Audio Recording"), `null` when audio works or is switched off. The home window shows it under the song.
 - On a Mac `source_app` is the Music app's bundle id, `"com.apple.Music"`.
 
 - `source_app`, `track_title`, `track_artist`: `null` when nothing is playing.
 - `lyrics_status`: as in `lyrics`.
-- `audio`: `on`, `off` (`audio_enabled` is `false`) or `unavailable` (capture failed or the audio library could not load; on a Mac also while the desktop app isn't sending audio or macOS refused it).
+- `audio`: `on`, `off` (`audio_enabled` is `false`) or `unavailable` (capture failed or the audio library could not load; on a Mac also while the desktop app isn't sending audio or macOS refused it). A failure is retried after a growing wait, so it becomes `on` again by itself once the capture works.
 - `version`: the backend's version.
 - `connected` is always `true`. `web/shared/client.js` reports its own connection changes as a `status` event shaped `{connected}`, and this message arrives through the same event; the field keeps listeners that only read `connected` correct. To tell the two apart, check `msg.type === "status"`.
 

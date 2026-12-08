@@ -2,7 +2,7 @@
 // bridge (window.afterglowHome); the buttons go back as actions.
 
 import {
-  connectionView, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
+  connectionView, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace, audioNotice,
   uiAccent, homeRoomMode, livePosition, formatTime, tileSize,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
@@ -140,6 +140,24 @@ bridge.onMessage((msg) => {
   updateLaunchColours();
 });
 
+// The dock's small line about audio the backend can't capture (macOS refusing
+// system audio: the glow can't follow the beat). Home shows the backend's own
+// words (status.audio_reason), which name the System Settings switch to flip.
+let audioNoteEl = null;
+function renderAudioNote(status) {
+  if (!audioNoteEl) {
+    audioNoteEl = document.createElement("p");
+    audioNoteEl.id = "audio-note";
+    audioNoteEl.className = "note";
+    audioNoteEl.setAttribute("role", "status");
+    audioNoteEl.hidden = true;
+    $("home-footer").append(audioNoteEl);
+  }
+  const text = audioNotice(status);
+  if (audioNoteEl.textContent !== text) audioNoteEl.textContent = text;
+  audioNoteEl.hidden = !text;
+}
+
 function updateLaunchColours() {
   if (!launch?.setColours) return;
   const { connected, playback, status, track } = state;
@@ -169,6 +187,7 @@ function render(deferDialogs = false) {
   if (showTrack) renderSongMeta(title, artist);
   $("idle-title").textContent = v.title;
   $("state-detail").textContent = v.detail;
+  renderAudioNote(status);
   $("open-player").hidden = !app.canOpenPlayer || !["idle", "nothing", "not-installed"].includes(v.kind);
   renderArt(art);
   renderControls();

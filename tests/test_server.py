@@ -140,7 +140,10 @@ def test_audio_enabled_hot_reload(tmp_path):
             assert wait_until(lambda: audio.stops == 1)
 
 
-def test_capture_failure_never_takes_the_server_down(tmp_path, caplog):
+def test_capture_failure_never_takes_the_server_down(tmp_path, caplog, monkeypatch):
+    from afterglow import server as S
+
+    monkeypatch.setattr(S, "AUDIO_RETRY_MIN_S", 3600.0)  # one attempt during the test
     audio = FakeAudio(fail=True)
     app, _ = make_app(tmp_path, audio)
     with caplog.at_level(logging.ERROR, logger="afterglow.server"):
@@ -152,8 +155,88 @@ def test_capture_failure_never_takes_the_server_down(tmp_path, caplog):
             with client.websocket_connect("/ws") as ws:  # still serving, no retry storm
                 assert [recv(ws)["type"] for _ in range(6)][0] == "track"
             assert client.get("/shared/client.js").status_code == 200
-    assert audio.starts == 1
+    # A new client is a fresh attempt (the second still fails, so nothing runs on):
+    # the failure is no longer latched for the lifetime of the backend (AG16).
+    assert audio.starts == 2
+    # Logged once at error level; the retry's own line is a debug one.
     assert len([r for r in caplog.records if "audio capture failed" in r.getMessage()]) == 1
+    assert app.state.audio.reason and "beat" in app.state.audio.reason  # the user is told why
+
+
+def test_a_failed_audio_stream_is_retried_with_a_growing_wait(monkeypatch, caplog):
+    """A transient capture failure used to disable the beat effects until the
+    backend restarted (AG16)."""
+    from afterglow import server as S
+
+    monkeypatch.setattr(S, "AUDIO_RETRY_MIN_S", 0.02)
+    monkeypatch.setattr(S, "AUDIO_RETRY_MAX_S", 0.05)
+
+    async def go():
+        attempts = []
+        sent = []
+
+        async def factory():
+            attempts.append(len(attempts))
+            if len(attempts) == 1:
+                raise RuntimeError("the device went away")
+            yield audio_msg(0.5, True)
+
+        hub = Hub()
+        hub.send_stream = sent.append  # what the pump broadcasts with
+        pump = S.AudioPump(hub, lambda: True, factory)
+        assert pump._retry_delay == S.AUDIO_RETRY_MIN_S
+        with caplog.at_level(logging.ERROR, logger="afterglow.server"):
+            task = asyncio.create_task(pump._run())
+            try:
+                for _ in range(300):
+                    if len(attempts) >= 2 and not pump.failed:
+                        break
+                    await asyncio.sleep(0.01)
+            finally:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        assert len(attempts) >= 2  # it tried again, without a restart
+        assert pump.failed is False and pump.reason is None  # and it works again
+        assert sent and sent[0]["type"] == "audio"
+        # One error line for the failure; the retry says nothing at error level.
+        assert len([r for r in caplog.records if "audio capture failed" in r.getMessage()]) == 1
+
+    asyncio.run(asyncio.wait_for(go(), 5))
+
+
+def test_missing_system_audio_says_why_in_the_status(tmp_path):
+    """The Mac refusing (or failing) system audio was explained only in the log
+    and the docs (AG20)."""
+    from afterglow.audiofeed import AppAudioFeed
+
+    feed = AppAudioFeed()
+    handle = feed.attach(lambda on: None)  # the desktop app is connected
+    feed.set_state("denied")
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"audio_enabled": True}))
+    hub = Hub()
+
+    async def broadcast(msg, topic=None):
+        await hub.broadcast(msg, topic)
+
+    engine = Engine(Config(path), broadcast, cache_dir=tmp_path / "cache")
+    create_app(engine, hub, "127.0.0.1", 8765, audio_from_app=True, audio_feed=feed)
+    assert engine.audio_state() == "unavailable"
+    st = engine._status_msg()
+    assert "Screen & System Audio Recording" in st["audio_reason"]
+    assert "System Settings" in st["audio_reason"]
+    feed.set_state("failed")
+    assert "failed" in engine._status_msg()["audio_reason"]
+    feed.set_state("capturing")
+    assert engine.audio_state() == "on" and engine._status_msg()["audio_reason"] is None
+    feed.detach(handle)  # no app: the reason names the app
+    assert engine.audio_state() == "unavailable"
+    assert "Afterglow app" in engine._status_msg()["audio_reason"]
+    engine.config.data["audio_enabled"] = False
+    assert engine.audio_state() == "off" and engine._status_msg()["audio_reason"] is None
 
 
 def test_audio_module_is_loaded_off_the_event_loop(monkeypatch):
