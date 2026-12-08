@@ -499,12 +499,25 @@ def test_audio_capture_is_active_only_while_a_track_is_loaded(tmp_path):
     assert captured["active"]() is True
 
 
-def test_health_identifies_afterglow(tmp_path):
-    # The desktop app reuses a server on its port only if it answers this.
+def test_health_identifies_afterglow(tmp_path, monkeypatch):
+    from afterglow import __version__
+
+    # The desktop app reuses a server on its port only if its app and build match.
+    monkeypatch.delenv("AFTERGLOW_BUILD_ID", raising=False)
     app, _ = make_app(tmp_path, FakeAudio(), audio_enabled=False)
     with TestClient(app) as client:
         r = client.get("/health")
-        assert r.status_code == 200 and r.json() == {"app": "afterglow"}
+        body = r.json()
+        assert r.status_code == 200
+        assert body["app"] == "afterglow"
+        assert body["version"] == __version__
+        assert isinstance(body["build"], str) and body["build"].startswith(f"source:{__version__}:")
+
+    monkeypatch.setenv("AFTERGLOW_BUILD_ID", "packaged:0.9.0:123")
+    with TestClient(app) as client:
+        r = client.get("/health")
+        assert r.status_code == 200
+        assert r.json() == {"app": "afterglow", "version": __version__, "build": "packaged:0.9.0:123"}
 
 
 # -- origin check: only this backend's own pages (plus clients with no Origin) --

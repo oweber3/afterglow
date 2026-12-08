@@ -10,6 +10,7 @@
 
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { configPathFor } = require('./config');
@@ -80,25 +81,63 @@ async function httpAnswers(port, timeoutMs = 1000) {
   return (await probe(port, timeoutMs)) !== 'none';
 }
 
-// What listens on 127.0.0.1:port: 'afterglow' (an Afterglow backend or the
-// mock feed: GET /health answers {"app": "afterglow"}), 'other' (some other
-// program answers HTTP there) or 'none' (nothing answers).
-async function probe(port, timeoutMs = 1000) {
+function isConnRefused(err) {
+  const c = err && err.cause;
+  if (!c) return false;
+  if (c.code === 'ECONNREFUSED') return true;
+  return Array.isArray(c.errors) && c.errors.length > 0 && c.errors.every((e) => e && e.code === 'ECONNREFUSED');
+}
+
+function tcpListening(port, timeoutMs = 400) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    let settled = false;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(result);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(true));
+    socket.once('error', (err) => done(Boolean(err && err.code !== 'ECONNREFUSED')));
+  });
+}
+
+// What listens on 127.0.0.1:port:
+//   { status: 'afterglow', version, build, mock } | { status: 'other' } | { status: 'none' }
+async function probeDetails(port, timeoutMs = 1000) {
   let res;
   try {
     res = await fetch(`http://127.0.0.1:${port}/health`, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
-  } catch {
-    return 'none';
+  } catch (err) {
+    if (!isConnRefused(err) && await tcpListening(port, Math.min(timeoutMs, 400))) {
+      return { status: 'other' };
+    }
+    return { status: 'none' };
   }
   try {
-    if (!res.ok) return 'other';
+    if (!res.ok) return { status: 'other' };
     const body = await res.json();
-    return body && body.app === 'afterglow' ? 'afterglow' : 'other';
+    if (!body || body.app !== 'afterglow') return { status: 'other' };
+    return {
+      status: 'afterglow',
+      version: typeof body.version === 'string' ? body.version : null,
+      build: typeof body.build === 'string' ? body.build : null,
+      mock: body.mock === true,
+    };
   } catch {
-    return 'other';
+    return { status: 'other' };
   } finally {
     try { await res.body?.cancel(); } catch { /* already read */ }
   }
+}
+
+// What listens on 127.0.0.1:port: 'afterglow', 'other' (some other HTTP or TCP
+// program holds the port) or 'none' (nothing answers).
+async function probe(port, timeoutMs = 1000) {
+  return (await probeDetails(port, timeoutMs)).status;
 }
 
 function portInUseError(port) {
@@ -106,6 +145,64 @@ function portInUseError(port) {
   err.code = 'PORT_IN_USE';
   return err;
 }
+
+function backendConflictError(port, found = {}) {
+  const what = found.mock ? 'the Afterglow mock feed' : 'another or older Afterglow backend';
+  const err = new Error(`Port ${port} is already in use by ${what}, so Afterglow can't start. Close the other copy (or restart your computer) and open Afterglow again.`);
+  err.code = 'PORT_IN_USE';
+  return err;
+}
+
+function readBackendVersion(root) {
+  try {
+    const text = fs.readFileSync(path.join(root, 'afterglow', '__init__.py'), 'utf8');
+    const m = /__version__\s*=\s*["']([^"']+)["']/.exec(text);
+    if (m) return m[1];
+  } catch {
+    // fallback
+  }
+  return '0.1.0';
+}
+
+function computeBuildId({ root, mock = false, packaged = false, resourcesPath = process.resourcesPath, platform = process.platform, appVersion = null } = {}) {
+  if (mock) return 'mock';
+  if (packaged) {
+    const exe = bundledBackendPath(resourcesPath || '', platform);
+    let stamp = '';
+    try {
+      const st = fs.statSync(exe);
+      stamp = `:${Math.trunc(st.mtimeMs)}:${st.size}`;
+    } catch {
+      // missing exe is reported clearly on start()
+    }
+    return `packaged:${appVersion || 'unknown'}${stamp}`;
+  }
+  const resolved = path.resolve(root || '.');
+  const norm = platform === 'win32' ? resolved.toLowerCase() : resolved;
+  return `source:${readBackendVersion(resolved)}:${norm}`;
+}
+
+function missingPackagedError(command, platform = process.platform) {
+  if (platform === 'darwin') {
+    return new Error(`Afterglow's backend is missing (${command}). Reinstall Afterglow, or move Afterglow.app to Applications if macOS blocked it.`);
+  }
+  return new Error(`Afterglow's backend is missing (${command}). Reinstall Afterglow, or check Windows Security protection history (or your antivirus quarantine) in case it was quarantined.`);
+}
+
+function quarantineBlockedError(command, platform = process.platform, detail = '') {
+  const why = detail ? ` (${detail})` : '';
+  if (platform === 'darwin') {
+    return new Error(`Afterglow could not start its backend (${command})${why}. macOS Gatekeeper or quarantine may be blocking it. Move Afterglow.app to Applications, then open System Settings > Privacy & Security and allow Afterglow (or Ctrl-click Afterglow.app and choose Open).`);
+  }
+  if (platform === 'win32') {
+    return new Error(`Afterglow could not start its backend (${command})${why}. Windows Security or your antivirus may have quarantined or blocked it. Check protection history / quarantine and allow it, or reinstall Afterglow.`);
+  }
+  return new Error(`Afterglow could not start its backend (${command})${why}. Check file permissions or reinstall Afterglow.`);
+}
+
+const PORT_BIND_ERROR_RE = /error while attempting to bind on address|address already in use|WinError 10048|EADDRINUSE|could not start the server on .*is the port already in use/i;
+const BLOCKED_SPAWN_CODES = new Set(['EACCES', 'EPERM', 'ENOEXEC', 'UNKNOWN']);
+const QUARANTINE_TEXT_RE = /quarantine|operation not permitted|access is denied|blocked by/i;
 
 class Backend {
   // command/args override the Python command (tests).
@@ -116,12 +213,14 @@ class Backend {
   constructor({
     root, mock = false, port, command, args, log = console.log, readyTimeoutMs = 30000, onUnexpectedExit = null,
     packaged = isPackaged(), resourcesPath = process.resourcesPath, configPath = null, logFile = null,
+    buildId = null, platform = process.platform,
   }) {
-    const cmd = backendCommand({ root, mock, port, packaged, resourcesPath, configPath });
+    const cmd = backendCommand({ root, mock, port, packaged, resourcesPath, configPath, platform });
     this.root = root;
     this.port = port;
     this.mock = mock;
     this.packaged = packaged;
+    this.platform = platform;
     this.command = command || cmd.command;
     this.args = args || cmd.args;
     this.cwd = command ? root : cmd.cwd;
@@ -134,22 +233,43 @@ class Backend {
     this.exited = null; // promise, resolves with the exit code
     this.tail = [];
     this.logFile = logFile; // the backend also writes its log here (AFTERGLOW_LOG_FILE), or null
+    this.buildId = buildId;
   }
 
-  // The backend's environment: this process's, plus the log file when there is one.
+  // The backend's environment: this process's, plus the log file and build id when set.
   spawnEnv(base = process.env) {
-    return { ...base, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', ...(this.logFile ? { AFTERGLOW_LOG_FILE: this.logFile } : {}) };
+    return {
+      ...base,
+      PYTHONUNBUFFERED: '1',
+      PYTHONIOENCODING: 'utf-8',
+      ...(this.logFile ? { AFTERGLOW_LOG_FILE: this.logFile } : {}),
+      ...(this.buildId ? { AFTERGLOW_BUILD_ID: this.buildId } : {}),
+    };
+  }
+
+  // An Afterglow on the port is ours only if it is the same kind (mock feed or
+  // backend) and the same build. The mock feed has no build id of its own: its
+  // suffix ("mock") is the identity.
+  matchesExpected(found) {
+    if (!found || found.status !== 'afterglow') return false;
+    if (Boolean(found.mock) !== Boolean(this.mock)) return false;
+    if (!this.mock && this.buildId && found.build !== this.buildId) return false;
+    return true;
   }
 
   // Start (or reuse a server already answering on the port) and wait until ready.
   async start() {
     this.stopping = false; // an earlier timed-out start() calls stop(), which sets it
-    const found = await probe(this.port);
-    if (found === 'afterglow') {
+    const found = await probeDetails(this.port);
+    if (found.status === 'afterglow') {
+      if (!this.matchesExpected(found)) {
+        this.log(`port ${this.port} answers with a different Afterglow build (got ${found.build || (found.mock ? 'mock' : 'unknown')}, expected ${this.buildId || (this.mock ? 'mock' : 'real')})`);
+        throw backendConflictError(this.port, found);
+      }
       this.log(`an Afterglow ${this.mock ? 'feed' : 'backend'} already answers on port ${this.port}; using it (it will not be stopped on quit)`);
       return { reused: true };
     }
-    if (found === 'other') {
+    if (found.status === 'other') {
       this.log(`port ${this.port} answers but is not Afterglow`);
       throw portInUseError(this.port);
     }
@@ -157,9 +277,9 @@ class Backend {
       throw new Error(`The mock feed is not part of the installed app. Start it from a development copy first (mock/feed.py --port ${this.port}); the app then uses it.`);
     }
     if (!fs.existsSync(this.command)) {
-      throw new Error(this.packaged
-        ? `Afterglow's backend is missing (${this.command}). Reinstall Afterglow.`
-        : `Python not found at ${this.command}. Create the environment first (run .\\run.ps1 once from the repo root).`);
+      throw this.packaged
+        ? missingPackagedError(this.command, this.platform)
+        : new Error(`Python not found at ${this.command}. Create the environment first (run .\\run.ps1 once from the repo root).`);
     }
     this.child = spawn(this.command, this.args, {
       cwd: this.cwd,
@@ -168,9 +288,11 @@ class Backend {
       env: this.spawnEnv(),
     });
     this.owned = true;
+    let spawnError = null;
     this.exited = new Promise((resolve) => {
       this.child.once('exit', (code, signal) => resolve(code ?? signal));
       this.child.once('error', (err) => {
+        spawnError = err;
         this.tail.push(String(err.message));
         resolve(-1);
       });
@@ -198,9 +320,22 @@ class Backend {
     this.exited.then((c) => (exitCode = c));
     while (Date.now() < deadline) {
       if (exitCode !== undefined) {
+        const text = this.tail.join('\n');
+        if (PORT_BIND_ERROR_RE.test(text)) {
+          throw portInUseError(this.port);
+        }
+        if ((spawnError && BLOCKED_SPAWN_CODES.has(spawnError.code))
+            || (this.packaged && (exitCode === 'SIGKILL' || exitCode === 137 || QUARANTINE_TEXT_RE.test(text)))) {
+          throw quarantineBlockedError(this.command, this.platform, spawnError ? spawnError.message : String(exitCode));
+        }
         throw new Error(`backend exited (code ${exitCode}) before it was ready:\n${this.tail.slice(-8).join('\n')}`);
       }
-      if (await probe(this.port, 500) === 'afterglow') {
+      const ready = await probeDetails(this.port, 500);
+      if (ready.status === 'afterglow') {
+        if (!this.matchesExpected(ready)) {
+          await this.stop();
+          throw backendConflictError(this.port, ready);
+        }
         const child = this.child;
         this.exited.then((code) => {
           if (this.stopping || this.child !== child) return;
@@ -260,4 +395,8 @@ class Backend {
   }
 }
 
-module.exports = { Backend, backendCommand, backendLogPath, pythonPath, httpAnswers, probe, portInUseError, isPackaged, bundledBackendPath, backendExeName, BACKEND_EXE };
+module.exports = {
+  Backend, backendCommand, backendLogPath, pythonPath, httpAnswers, probe, probeDetails,
+  portInUseError, backendConflictError, computeBuildId, missingPackagedError, quarantineBlockedError,
+  isPackaged, bundledBackendPath, backendExeName, BACKEND_EXE,
+};

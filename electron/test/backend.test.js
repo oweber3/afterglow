@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const path = require('node:path');
 const os = require('node:os');
-const { Backend, backendCommand, httpAnswers, probe, isPackaged, bundledBackendPath, backendExeName } = require('../lib/backend');
+const { Backend, backendCommand, httpAnswers, probe, probeDetails, computeBuildId, isPackaged, bundledBackendPath, backendExeName } = require('../lib/backend');
 
 function freePort() {
   return new Promise((resolve) => {
@@ -241,4 +241,168 @@ test('the installed app logs the backend to a per-channel file', () => {
   assert.equal(withFile.spawnEnv({ A: '1' }).AFTERGLOW_LOG_FILE, '/tmp/x/backend.log');
   const without = new Backend({ root: os.tmpdir(), port: 8902, packaged: false });
   assert.equal('AFTERGLOW_LOG_FILE' in without.spawnEnv({ A: '1' }), false);
+});
+
+// -- AG11: backend build identity verification -----------------------------------------
+
+test('AG11: matching buildId is reused; older or different build is treated as a conflict', async (t) => {
+  const port = await freePort();
+  let healthBody = { app: 'afterglow', version: '0.1.0', build: 'packaged:0.4.0:100:200' };
+  const server = http.createServer((q, r) => (q.url === '/health' ? r.end(JSON.stringify(healthBody)) : r.end('ok')));
+  await new Promise((r) => server.listen(port, '127.0.0.1', r));
+  t.after(() => server.close());
+
+  const matching = new Backend({ root: process.cwd(), port, command: 'does-not-exist', buildId: 'packaged:0.4.0:100:200', log: () => {} });
+  assert.deepEqual(await matching.start(), { reused: true });
+
+  // Older backend without build field: refused as conflict.
+  healthBody = { app: 'afterglow' };
+  const older = new Backend({ root: process.cwd(), port, command: 'does-not-exist', buildId: 'packaged:0.4.0:100:200', log: () => {} });
+  await assert.rejects(older.start(), (err) => err.code === 'PORT_IN_USE' && /another or older Afterglow backend/.test(err.message));
+
+  // Different build: refused as conflict.
+  healthBody = { app: 'afterglow', version: '0.1.0', build: 'packaged:0.3.0:99:199' };
+  await assert.rejects(older.start(), (err) => err.code === 'PORT_IN_USE' && /another or older Afterglow backend/.test(err.message));
+
+  // Mock feed on the port when expecting real backend: refused as conflict.
+  healthBody = { app: 'afterglow', mock: true };
+  await assert.rejects(older.start(), (err) => err.code === 'PORT_IN_USE' && /mock feed/.test(err.message));
+});
+
+test('AG11: a mock feed already on the port is reused by the mock app (it has no build id)', async (t) => {
+  const port = await freePort();
+  // Exactly what mock/feed.py answers.
+  const server = http.createServer((q, r) => (q.url === '/health'
+    ? r.end(JSON.stringify({ app: 'afterglow', mock: true }))
+    : r.end('ok')));
+  await new Promise((r) => server.listen(port, '127.0.0.1', r));
+  t.after(() => server.close());
+
+  const mock = new Backend({
+    root: process.cwd(), port, mock: true, command: 'does-not-exist', buildId: 'mock', log: () => {},
+  });
+  assert.deepEqual(await mock.start(), { reused: true });
+
+  // The same feed is a conflict for the real backend (see the test above), and
+  // a real backend is a conflict for the mock app.
+  const real = new Backend({ root: process.cwd(), port, command: 'does-not-exist', buildId: 'source:0.1.0:x', log: () => {} });
+  await assert.rejects(real.start(), (err) => err.code === 'PORT_IN_USE');
+});
+
+test('AG11: spawned backend receives AFTERGLOW_BUILD_ID and computeBuildId distinguishes packaged vs source', async () => {
+  const fs = require('node:fs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afterglow-buildid-'));
+  try {
+    const exe = path.join(tmpDir, 'backend', backendExeName('win32'));
+    fs.mkdirSync(path.dirname(exe), { recursive: true });
+    fs.writeFileSync(exe, 'v1');
+    const id1 = computeBuildId({ root: tmpDir, packaged: true, resourcesPath: tmpDir, platform: 'win32', appVersion: '0.4.0' });
+    const id2 = computeBuildId({ root: tmpDir, packaged: true, resourcesPath: tmpDir, platform: 'win32', appVersion: '0.5.0' });
+    assert.notEqual(id1, id2);
+    assert.equal(computeBuildId({ root: path.resolve(__dirname, '../..'), packaged: false, mock: true }), 'mock');
+    const srcId = computeBuildId({ root: path.resolve(__dirname, '../..'), packaged: false });
+    assert.match(srcId, /^source:0\.1\.0:/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const port = await freePort();
+  const FAKE_WITH_ENV = `
+    const http = require('node:http');
+    const port = Number(process.argv[1]);
+    http.createServer((q, r) => (q.url === '/health' ? r.end(JSON.stringify({ app: 'afterglow', build: process.env.AFTERGLOW_BUILD_ID })) : r.end('ok')))
+      .listen(port, '127.0.0.1');
+    process.stdin.resume();
+    process.stdin.on('end', () => process.exit(0));
+  `;
+  const b = new Backend({
+    root: process.cwd(), port, command: process.execPath, args: ['-e', FAKE_WITH_ENV, String(port)],
+    buildId: 'custom-build-42', log: () => {},
+  });
+  assert.equal(b.spawnEnv({}).AFTERGLOW_BUILD_ID, 'custom-build-42');
+  assert.deepEqual(await b.start(), { reused: false });
+  assert.equal((await probeDetails(port)).build, 'custom-build-42');
+  await b.stop(3000);
+});
+
+// -- AG73: non-HTTP port occupants and quarantine guidance ----------------------------
+
+test('AG73: non-HTTP TCP servers on the port produce a friendly PORT_IN_USE error, not a traceback', async (t) => {
+  const net = require('node:net');
+  // A server that resets or ignores the connection can emit ECONNRESET on its
+  // own socket; that is the port occupant's business, not Afterglow's.
+  const serverFor = (onConn) => {
+    const sockets = new Set();
+    const server = net.createServer((s) => {
+      sockets.add(s);
+      s.on('error', () => {});
+      s.on('close', () => sockets.delete(s));
+      onConn(s);
+    });
+    server.stop = () => {
+      for (const s of sockets) s.destroy();
+      server.close();
+    };
+    return server;
+  };
+  for (const [mode, onConn] of [
+    ['non-HTTP banner', (s) => { s.write('SSH-2.0-fake\r\n'); }],
+    ['immediate close', (s) => { s.end(); }],
+    ['silent socket', () => {}],
+  ]) {
+    const server = serverFor(onConn);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    t.after(() => server.stop());
+    const { port } = server.address();
+    assert.equal(await probe(port, 250), 'other', mode);
+    const b = new Backend({
+      root: process.cwd(), port, command: process.execPath,
+      args: ['-e', FAKE, String(port)], log: () => {},
+    });
+    await assert.rejects(b.start(), (err) => {
+      assert.equal(err.code, 'PORT_IN_USE', mode);
+      assert.match(err.message, new RegExp(`Port ${port} is in use by another program`), mode);
+      return true;
+    });
+    assert.equal(b.child, null, `${mode}: backend was never spawned`);
+  }
+});
+
+test('AG73: an OS port-bind error on startup is turned into a friendly PORT_IN_USE message', async () => {
+  const port = await freePort();
+  const b = new Backend({
+    root: process.cwd(), port, command: process.execPath,
+    args: ['-e', 'console.error("ERROR: [Errno 10048] error while attempting to bind on address (127.0.0.1, 8765)"); process.exit(1)'],
+    log: () => {},
+  });
+  await assert.rejects(b.start(), (err) => err.code === 'PORT_IN_USE' && /Port \d+ is in use by another program/.test(err.message));
+});
+
+test('AG73: missing or blocked packaged backend gives clear quarantine recovery guidance', async () => {
+  const fs = require('node:fs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afterglow-quarantine-'));
+  try {
+    const portWin = await freePort();
+    const missingWin = new Backend({ root: tmpDir, port: portWin, packaged: true, platform: 'win32', resourcesPath: tmpDir, log: () => {} });
+    await assert.rejects(missingWin.start(), /backend is missing[\s\S]*Reinstall Afterglow[\s\S]*quarantine/i);
+
+    const portMac = await freePort();
+    const missingMac = new Backend({ root: tmpDir, port: portMac, packaged: true, platform: 'darwin', resourcesPath: tmpDir, log: () => {} });
+    await assert.rejects(missingMac.start(), /backend is missing[\s\S]*Reinstall Afterglow[\s\S]*Applications/i);
+
+    // Packaged backend killed/blocked by quarantine text or SIGKILL surfaces recovery guidance.
+    const blockedExe = path.join(tmpDir, 'backend', backendExeName('win32'));
+    fs.mkdirSync(path.dirname(blockedExe), { recursive: true });
+    fs.writeFileSync(blockedExe, 'placeholder');
+    const portBlocked = await freePort();
+    const blocked = new Backend({
+      root: tmpDir, port: portBlocked, packaged: true, platform: 'win32', resourcesPath: tmpDir,
+      command: process.execPath,
+      args: ['-e', 'console.error("Operation not permitted: blocked by quarantine"); process.exit(1)'],
+      log: () => {},
+    });
+    await assert.rejects(blocked.start(), /Windows Security or your antivirus may have quarantined or blocked it/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
