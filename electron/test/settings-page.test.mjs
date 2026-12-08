@@ -20,9 +20,10 @@ function rule(source, selector) {
   assert.ok(close > open, `${selector} is one flat rule`);
   return source.slice(open, close);
 }
-// One declaration from a rule body.
+// One declaration from a rule body. The small rules here keep their declarations on the line
+// with the brace, so a `{` or a `;` counts as the start of one, like a line does.
 function prop(body, name) {
-  const m = new RegExp(`(?:^|\\n)\\s*${name}:\\s*([^;]+);`).exec(body);
+  const m = new RegExp(`(?:^|[{;\\n])\\s*${name}:\\s*([^;]+);`).exec(body);
   return m ? m[1].trim() : null;
 }
 const px = (value) => Number(String(value).replace(/px$/, ""));
@@ -69,9 +70,9 @@ test("one page width on every tab: the columns do not jump when you switch", () 
   }
   assert.ok(!/\.page\[data-page="screens"\] \.content \{/.test(css), "the Looks page has no width of its own");
   assert.equal(prop(rule(css, ".rail"), "max-width"), "var(--page-w)", "the looks' rail lines up with the page");
-  assert.equal(prop(rule(css, ".page.plain .content > *"), "max-width"), "var(--col-w)",
-    "a plain page's rows keep to one column");
-  assert.equal(prop(rule(css, ".vp-head, .vp-rows, .view-panel"), "max-width"), "var(--col-w)",
+  assert.equal(prop(rule(css, ".page.plain .content > *"), "max-width"), "var(--row-w)",
+    "a plain page's rows keep to the one row width");
+  assert.equal(prop(rule(css, ".view-panel"), "max-width"), "var(--row-w)",
     "the looks panel keeps the same row width as the other tabs");
   assert.ok(!/max-width: 860px/.test(css), "the plain pages' own narrower width is gone");
 });
@@ -80,20 +81,25 @@ test("one page width on every tab: the columns do not jump when you switch", () 
 // The numbers below are read from the CSS (and the tokens it uses), then summed the way layout
 // does: a centred content box capped at --page-w, less its side padding, then the column a row
 // sits in. Checking the declaration alone missed 732 px rows on a 1280 px window, so this test
-// asks what width the rows really get.
+// asks what width the rows really get. (The scroll bar's gutter is not counted here, since only
+// the browser knows its width; with Electron's own layout at a 1120 px window the rows measure
+// 652 px, which is these numbers less the 10 px thin scroll bar.)
 
-const tokenPx = (name) => {
-  const value = prop(rule(tokens, ":root"), name);
-  assert.ok(value, `tokens.css has ${name}`);
-  return px(value);
-};
-// "var(--x)" or "46px" -> a number of px.
-function length(value) {
+// A token's value: settings.css's own first, then the shared tokens.
+function tokenValue(name) {
+  const own = prop(rule(css, ":root"), name);
+  if (own) return own;
+  const shared = prop(rule(tokens, ":root"), name);
+  assert.ok(shared, `no token ${name}`);
+  return shared;
+}
+// "var(--x)" or "46px" -> a number of px, through a token that points at another one.
+function length(value, seen = []) {
   const text = String(value).trim();
-  const local = /^var\((--[\w-]+)\)$/.exec(text);
-  if (!local) return px(text);
-  const own = prop(rule(css, ":root"), local[1]);
-  return own ? px(own) : tokenPx(local[1]);
+  const ref = /^var\((--[\w-]+)\)$/.exec(text);
+  if (!ref) return px(text);
+  assert.ok(!seen.includes(ref[1]), `${ref[1]} points at itself`);
+  return length(tokenValue(ref[1]), [...seen, ref[1]]);
 }
 // A track list's tracks: split on the spaces outside their parentheses.
 function tracks(value) {
@@ -113,55 +119,91 @@ function tracks(value) {
   if (cur) out.push(cur);
   return out;
 }
-// The widest a track can be: var(--col-w) and minmax(0, var(--col-w)) are both --col-w.
-function trackMax(track) {
-  const m = /^minmax\((.+),\s*(.+)\)$/.exec(track.trim());
-  return length(m ? m[2] : track);
-}
 const splitRule = () => rule(css, ".page.split .content");
 const pageW = () => length("var(--page-w)");
 const colW = () => length("var(--col-w)");
+const pvW = () => length("var(--pv-w)");
 const padX = () => length(tracks(prop(rule(css, ".content"), "padding"))[1]);
 const splitGap = () => length(prop(splitRule(), "gap"));
+// The token a row's width comes from, and the window width from which it follows the split
+// column rather than --col-w (the side-by-side rule).
+function rowToken() {
+  const m = /@media \(min-width: (\d+)px\) \{\s*:root \{ --row-w: ([^;]+);/.exec(css);
+  assert.ok(m, "side by side, the row width follows the split column");
+  return { from: Number(m[1]), formula: m[2].trim() };
+}
+// What --row-w comes to in a content box of this width: the split column's width, --col-w or
+// what the preview and the gap leave, whichever is less.
+const rowAt = (inner) => Math.min(colW(), Math.max(0, inner - pvW() - splitGap()));
 // The width at which a split page stacks its two columns (the narrow-window rule).
 function stackAt() {
   const m = /@media \(max-width: (\d+)px\) \{\s*\.page\.split \.content \{ grid-template-columns: 1fr;/.exec(css);
   assert.ok(m, "a narrow window stacks a split page's settings and preview");
   return Number(m[1]);
 }
-// A row's width on a page at a window width.
-function rowWidth(kind, windowW) {
+// One tab's rows at a window width: the content box, whether the preview sits beside them, and
+// the widths the two columns (and the preview) get.
+function layout(windowW) {
   const inner = Math.min(windowW, pageW()) - 2 * padX();
-  if (windowW <= stackAt()) return Math.min(colW(), inner); // one column: the rows' own cap
-  if (kind === "plain") return Math.min(colW(), inner);
-  return Math.min(trackMax(tracks(prop(splitRule(), "grid-template-columns"))[0]), inner - splitGap());
+  const beside = windowW > stackAt();
+  const row = beside ? Math.min(rowAt(inner), inner - splitGap()) : Math.min(colW(), inner);
+  return { inner, beside, row, preview: beside ? inner - row - splitGap() : inner };
 }
 
 // AG51: the widths the review measured: Appearance and Glow put their rows in a 732 px column
-// at 1280 wide (an 858 px one at 950, where they stack) while General and Lights had 760.
+// at 1280 wide (an 858 px one at 950, where they stack) while General and Lights had 760. A
+// second review found the stack had moved up to 1218 px, so the app's usual 1120 px window put
+// the preview above the controls and pushed them down. Side by side starts at 1000 px again,
+// and the row width is the split column's, so every tab still matches.
 test("one row width on every tab, wide and narrow: the rows the browser lays out", () => {
   assert.equal(pageW(), 1280, "one page width");
-  assert.equal(colW(), 760, "one row width");
+  assert.equal(colW(), 760, "the widest a row gets");
   assert.equal(padX(), 46, "the page's side padding, from the shared spacing token");
-  // A stacked split page keeps its rows in the one column rather than the whole window.
+  assert.equal(pvW(), 320, "the preview keeps its own width beside the rows");
+  assert.equal(splitGap(), 46, "the gap between the two columns");
+  assert.deepEqual(rowToken(), { from: 1000, formula: "min(var(--col-w), max(0px, 100% - var(--pv-w) - var(--split-gap)))" },
+    "side by side, a row is the split column's width: --col-w or what the preview leaves");
+  assert.equal(stackAt(), 999, "below 1000 px the preview stacks above the settings");
+  assert.equal(prop(splitRule(), "grid-template-columns"), "minmax(0, var(--row-w)) minmax(0, 1fr)",
+    "side by side, the settings column is the row width and the preview takes the rest");
+  // A stacked split page keeps its rows in the one column rather than the whole window, and the
+  // settings column is never narrowed to --row-w's own value there: percentages there would be
+  // of the column, so the preview would be taken off the rows a second time.
   assert.equal(prop(rule(css, ".page.split .content > *"), "max-width"), "var(--col-w)",
-    "stacked, a split page's rows are still the one row width");
-  assert.equal(prop(splitRule(), "grid-template-columns"), "minmax(0, var(--col-w)) minmax(0, 1fr)",
-    "side by side, the settings column is the one row width and the preview takes the rest");
-  assert.ok(950 <= stackAt(), "a 950 px window stacks them, as the review saw");
-  assert.ok(1280 > stackAt(), "a 1280 px window keeps the preview beside the settings");
-  for (const width of [1280, 950]) {
-    const plain = rowWidth("plain", width);
-    const split = rowWidth("split", width);
-    assert.equal(plain, 760, `${width} px: a plain page's row is the one row width`);
-    assert.equal(split, plain, `${width} px: a split page's rows are a plain page's width`);
-  }
-  // What the old layout gave: one shared column plus the preview's minimum, and the whole inner
-  // width when stacked. Neither is the row width, which is the bug this test is for.
-  const inner = Math.min(1280, pageW()) - 2 * padX();
-  assert.equal(inner, 1188, "the content box at 1280 wide");
-  assert.equal(rowWidth("split", 1280), 760, "not the 732 px the first column used to get");
-  assert.equal(rowWidth("split", 950), 760, "not the 858 px a stacked page used to get");
+    "a split page's settings column keeps the widest row width");
+
+  // The app's usual window: the preview is beside the controls, not above them, and the rows
+  // are narrower than --col-w so that they can be.
+  const at1120 = layout(1120);
+  assert.equal(at1120.beside, true, "1120 px: the preview sits beside the settings");
+  assert.equal(at1120.row, 662, "1120 px: a row is what the preview leaves of the page");
+  assert.equal(at1120.preview, 320, "1120 px: the preview keeps its 320 px beside them");
+  assert.equal(at1120.row + splitGap() + at1120.preview, at1120.inner, "1120 px: the three fill the page");
+
+  const at1280 = layout(1280);
+  assert.equal(at1280.beside, true, "1280 px: the preview sits beside the settings");
+  assert.equal(at1280.row, 760, "1280 px: a row has the whole --col-w");
+  assert.equal(at1280.preview, 382, "1280 px: the preview takes the rest of the page");
+
+  // Narrow: the preview stacks above the settings and a row is --col-w again (or the page, if
+  // that is narrower), on every tab.
+  const at950 = layout(950);
+  assert.equal(at950.beside, false, "950 px: the preview stacks above the settings");
+  assert.equal(at950.row, 760, "950 px: a stacked page's rows are the one row width");
+
+  // Every tab reads the same token, so plain and split pages cannot drift apart again.
+  assert.equal(prop(rule(css, ".page.plain .content > *"), "max-width"), "var(--row-w)",
+    "a plain page's rows are the row width");
+  assert.equal(prop(rule(css, ".view-panel"), "max-width"), "var(--row-w)",
+    "the looks panel is the row width");
+  assert.equal(prop(rule(css, ".vp-head, .vp-rows"), "max-width"), "var(--col-w)",
+    "and its own rows are capped inside it, not narrowed by the preview again");
+  assert.ok(!/max-width: 860px/.test(css), "the plain pages' own narrower width is gone");
+
+  // What the old layout gave: 732 px rows at 1280 (the preview took the row's width from the
+  // first column), 858 px when stacked at 950, and a preview above the controls at 1120.
+  assert.notEqual(at1280.row, 732, "not the 732 px the first column used to get");
+  assert.equal(at950.row, 760, "not the 858 px a stacked page used to get");
 });
 
 // AG51: the look arrows read as disabled. Nothing in Settings set that state before, so they

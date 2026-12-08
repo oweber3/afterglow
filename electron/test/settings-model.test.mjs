@@ -768,7 +768,7 @@ test("Lyrics timing: a stored value outside the slider's range widens the range,
     assert.equal(r.step, OFFSET_SLIDER_STEP_ATTR, "the value is kept whole, not on a 50 ms step");
   }
   const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
-  assert.match(js, /offsetSliderRange\(eff\.lyrics_offset_ms\)/, "the page sets the slider's range from the stored value");
+  assert.match(js, /offsetSliderRange\(ms\)/, "the page sets the slider's range from the stored value, in whole ms");
 });
 
 // AG40: 4020 ms read "+4.02 s" with a thumb at 4.00, and one Left press wrote 3.95. The keys
@@ -818,6 +818,35 @@ test("Lyrics timing is shown in seconds", async () => {
   assert.match(html, /<output id="offset-value" for="offset">0\.00 s</, "the value reads in seconds before the first snapshot");
 });
 
+// AG40: the slider's number is milliseconds, and that is what a screen reader read out ("4020")
+// while the text beside it said "+4.02 s". The value announced is now the label on screen, kept
+// up to date by the same function on every render, and a pointer's fraction is rounded away.
+test("Lyrics timing: a screen reader hears the seconds the page shows", async () => {
+  const { paintOffsetLabel, offsetMs, formatOffset } = await import("../settings/renderer/model.mjs");
+  const input = { attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } };
+  const output = { textContent: "" };
+  for (const ms of [4020, 0, -1500, 50, 10000]) {
+    const label = paintOffsetLabel(input, output, ms);
+    assert.equal(label, formatOffset(ms), `4020 ms reads as ${formatOffset(ms)}`);
+    assert.equal(input.attrs["aria-valuetext"], label, "and that is what is announced");
+    assert.equal(output.textContent, label, "the text beside the slider says the same thing");
+  }
+  assert.equal(input.attrs["aria-valuetext"], "+10.00 s", "every change keeps both in step");
+  // A pointer between the 50 ms steps lands on a fraction: whole milliseconds are what is shown,
+  // saved and announced.
+  assert.equal(offsetMs(4017.6), 4018);
+  assert.equal(offsetMs(-4017.4), -4017);
+  assert.equal(offsetMs("4020"), 4020);
+  assert.equal(offsetMs(undefined), 0, "no value reads as no offset");
+  assert.equal(offsetMs(""), 0);
+  assert.equal(offsetMs(NaN), 0);
+  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
+  assert.match(js, /paintOffsetLabel\(off, \$\("offset-value"\), ms\)/,
+    "the page paints both from the one label");
+  assert.match(js, /lyrics_offset_ms: offsetMs\(offset\.value\)/,
+    "and a drag or a click sends whole milliseconds");
+});
+
 // -- Esc, and no screens ------------------------------------------------------------------
 
 test("Esc: the page takes the key first, and only an unhandled Esc closes the window", async () => {
@@ -849,10 +878,15 @@ test("Esc: a held-down key and an IME's key never close the window", async () =>
   assert.match(js, /if \(menuOpen && !e\.defaultPrevented && !composing && !repeat\) selects\.close\(\{ focus: true \}\)/,
     "neither closes a dropdown a second time");
   const select = fs.readFileSync(new URL("../settings/renderer/select.mjs", import.meta.url), "utf8");
-  assert.match(select, /e\.key === "Escape" && !e\.isComposing/, "the list leaves an IME's Esc alone");
+  // The dropdown's own two handlers ask one question: is this a fresh Esc? (settings-select.test.mjs
+  // presses the keys on a stand-in page.)
+  assert.equal((select.match(/closesMenu\(e\) &&|closesMenu\(e\)\)/g) || []).length, 2,
+    "both of the list's Esc handlers use the one check");
+  assert.match(select, /export function closesMenu\(e\) \{/,
+    "which leaves a repeat and an IME's Esc to the control they belong to");
   // The list closes itself but lets the key reach the page: an Esc it swallows would never be
   // reported, and the main process would take it for a hung page and close the window.
-  assert.match(select, /else if \(e\.key === "Escape" && !e\.isComposing\) \{\s*(?:\/\/[^\n]*\n\s*)*e\.preventDefault\(\);\s*close\(\{ focus: true \}\);/,
+  assert.match(select, /e\.preventDefault\(\);\s*close\(\{ focus: true \}\);\s*\}\s*\}\);/,
     "the Esc that closes a dropdown still reaches the page");
   assert.match(select, /isOpen: \(\) => !menuEl\.hidden && !menuEl\.inert/,
     "a list fading out is closed: the next Esc is the page's, and closes the window");

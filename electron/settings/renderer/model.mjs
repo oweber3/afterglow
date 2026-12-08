@@ -193,6 +193,14 @@ export function offsetStep(value, delta, { min, max, step } = OFFSET_SLIDER) {
   return next === n ? null : next;
 }
 
+// The whole milliseconds a slider landed on. Its step is "any", so a pointer between the 50 ms
+// steps gives a fraction (4017.6): the page keeps the number its text names, in whole ms, and so
+// does the backend.
+export function offsetMs(value) {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) ? n : 0;
+}
+
 export const DEFAULTS = Object.freeze({
   lyrics_offset_ms: 0,
   lyrics_kpoe: true,
@@ -769,6 +777,16 @@ export function formatOffset(ms) {
   const n = Math.round(Number(ms) || 0);
   if (n === 0) return "0.00 s";
   return `${n > 0 ? "+" : "−"}${(Math.abs(n) / 1000).toFixed(2)} s`;
+}
+
+// The timing slider as it reads on screen and to a screen reader: one label, the seconds, in both
+// places. The slider's own number is milliseconds (4020), which is neither what the seconds beside
+// it say nor what anyone should hear, so the value announced is the label the page shows.
+export function paintOffsetLabel(input, output, ms) {
+  const label = formatOffset(ms);
+  input.setAttribute("aria-valuetext", label);
+  output.textContent = label;
+  return label;
 }
 
 export const percent = (x) => `${Math.round((Number(x) || 0) * 100)}%`;

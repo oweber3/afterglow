@@ -288,54 +288,140 @@ test('settings window: Esc reaches the page, which says whether it used the key'
   assert.match(src, /wc\.on\('before-input-event'/, 'still the first to see the key');
   assert.doesNotMatch(src, /before-input-event[\s\S]{0,400}?ev\.preventDefault\(\);\s*win\.close\(\)/,
     'the main process no longer takes Esc and closes before the page sees it');
-  assert.match(src, /if \(!this\.pageReady\) this\.closeWindow\(\)/, 'only a page that never loaded is closed from here');
+  assert.match(src, /if \(!this\.pageReady \|\| this\.rendererHung\) this\.closeWindow\(\)/,
+    'only a page that never loaded (or stopped answering) is closed from here');
   assert.match(src, /escapeClosesWindow\(\{ pageReady: this\.pageReady, handled:/, 'the page has the last word');
   assert.ok(src.includes("'settings:escape'"), 'the page reports back on this channel');
 
   const preload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
-  assert.match(preload, /escape\(handled\)/, 'the bridge the page calls');
+  assert.match(preload, /escape\(handled, seq\)/, 'the bridge the page calls, with the press it answers');
   assert.ok(preload.includes("ipcRenderer.send('settings:escape'"), 'the same channel as the main process');
 });
 
-// AG23: a page that reported ready and then hung would keep the window open for ever: Esc is
-// not taken from the page (it must reach it, and native controls), so the main process waits a
-// short while for the page's answer and closes the window itself when none comes.
-test('settings window: Esc closes the window when the page never answers', (t) => {
-  const { SettingsWindow, ESCAPE_WAIT_MS } = require('../settings');
-  assert.ok(ESCAPE_WAIT_MS > 0 && ESCAPE_WAIT_MS <= 500, 'a short wait, not a hang');
-
+// Esc's wait, driven with the test runner's clock: a settings window with a page stood in for.
+function escWindow(t) {
+  const { SettingsWindow } = require('../settings');
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  let closed = 0;
   const w = new SettingsWindow({
     feed: { on() {}, removeListener() {}, send: () => true },
     controller: { on() {}, removeListener() {} },
     httpOrigin: 'http://127.0.0.1:1',
   });
-  w.win = { isDestroyed: () => false, close: () => { closed += 1; }, destroy() {} };
+  const sent = [];
+  const state = { closed: 0 };
+  w.win = {
+    isDestroyed: () => false,
+    close: () => { state.closed += 1; },
+    destroy() {},
+    webContents: { send: (_ch, msg) => sent.push(msg) },
+  };
+  w.pageReady = true;
+  return { w, sent, state };
+}
 
-  w.waitForEscapeReply();
-  t.mock.timers.tick(ESCAPE_WAIT_MS - 1);
-  assert.equal(closed, 0, 'the page still has time to answer');
-  t.mock.timers.tick(1);
-  assert.equal(closed, 1, 'no answer: the window closes anyway');
+// AG23: the wait for the page's answer is not a guess at how long the renderer takes. A page that
+// answers slowly (the review measured 350 ms, with a dropdown open) still has the last word: only
+// a page that never answers is closed for.
+test('settings window: Esc waits for the page, however long it takes', (t) => {
+  const { ESCAPE_GRACE_MS } = require('../settings');
+  assert.ok(ESCAPE_GRACE_MS >= 2000, 'a long grace, not a 300 ms cut-off');
+  const { w, sent, state } = escWindow(t);
 
-  // The page's answer, or its reload, cancels the wait: Esc does not close it later on.
-  w.waitForEscapeReply();
-  w.clearEscapeWait();
-  t.mock.timers.tick(ESCAPE_WAIT_MS * 2);
-  assert.equal(closed, 1, 'an answered Esc leaves the window open');
+  const seq = w.waitForEscapeReply();
+  assert.deepEqual(sent.at(-1), { type: 'escape_press', seq }, 'the page is told which press it answers');
+  for (const ms of [300, 50, 650]) {
+    t.mock.timers.tick(ms);
+    assert.equal(state.closed, 0, `nothing closes at ${ms} ms: the page is only slow`);
+  }
+  assert.equal(w.escapeReply({ handled: true, seq }), true, 'the answer is the one that was waiting');
+  assert.equal(state.closed, 0, 'a dropdown was open: the page used the key and Settings stays');
+  t.mock.timers.tick(ESCAPE_GRACE_MS * 2);
+  assert.equal(state.closed, 0, 'and the wait is over, so nothing closes later on');
 
-  w.waitForEscapeReply();
-  w.closeWindow();
-  t.mock.timers.tick(ESCAPE_WAIT_MS * 2);
-  assert.equal(closed, 2, 'closing the window stops waiting for it');
+  // The same press answered with "nothing open": the window closes, and still not on a timer.
+  const second = w.waitForEscapeReply();
+  t.mock.timers.tick(350);
+  assert.equal(state.closed, 0);
+  assert.equal(w.escapeReply({ handled: false, seq: second }), true);
+  assert.equal(state.closed, 1, 'nothing open: the window closes');
   w.stop();
 });
 
-// AG23: the fallback only applies to a page that cannot take the key, so readiness has to come
-// back off when the page goes away (a crash) or reloads, and a held-down Esc is not a second Esc.
-test('settings window: a crashed or reloading page gives Esc back to the main process', () => {
+// AG23: a page that reported ready and then hung would keep the window open for ever. It gets the
+// grace, and no answer after that closes the window; Electron saying the renderer is unresponsive
+// closes it at once.
+test('settings window: only a page that never answers loses the window', (t) => {
+  const { ESCAPE_GRACE_MS } = require('../settings');
+  const { w, state } = escWindow(t);
+
+  w.waitForEscapeReply();
+  t.mock.timers.tick(ESCAPE_GRACE_MS - 1);
+  assert.equal(state.closed, 0, 'the page still has the grace to answer');
+  t.mock.timers.tick(1);
+  assert.equal(state.closed, 1, 'no answer at all: the window closes anyway');
+
+  // Electron's own word for a hung page: the Esc it was given will never be answered.
+  w.waitForEscapeReply();
+  w.rendererUnresponsive();
+  assert.equal(state.closed, 2, 'an unresponsive page closes the window now, not after the grace');
+  w.rendererResponding();
+  w.waitForEscapeReply();
+  t.mock.timers.tick(ESCAPE_GRACE_MS * 2);
+  assert.equal(state.closed, 3, 'a page that answers again is waited for again');
+
+  // An Esc from the window: a hung page's key closes it at once, and a page that never loaded too.
+  w.rendererUnresponsive();
+  w.pressEscape();
+  assert.equal(state.closed, 4, 'a hung page does not sit on the key');
+  w.rendererResponding();
+  w.pageReady = false;
+  w.pressEscape();
+  assert.equal(state.closed, 5, 'nor does a page that never loaded');
+  w.stop();
+});
+
+// AG23: every press is numbered and the page answers with the number it was given (index.js,
+// preload.js, settings.mjs). A late answer to an earlier press is dropped: it can neither close
+// the window on a press the page was going to use, nor keep one open that it had already closed.
+test('settings window: a late answer to an earlier Esc decides nothing', (t) => {
+  const { ESCAPE_GRACE_MS } = require('../settings');
+  const { w, sent, state } = escWindow(t);
+
+  const first = w.waitForEscapeReply();
+  const second = w.waitForEscapeReply();
+  assert.equal(second, first + 1, 'every press gets its own number');
+  assert.deepEqual(sent.slice(-2).map((m) => m.seq), [first, second], 'and the page is told which one it has');
+
+  // The answer to the first press arrives while the second is waiting: "nothing open" would have
+  // closed the window, but it was not this press's answer.
+  assert.equal(w.escapeReply({ handled: false, seq: first }), false, 'the stale answer is dropped');
+  assert.equal(state.closed, 0, 'so an Esc the page was still going to use cannot close Settings');
+  // The page then answers the press that is waiting: a dropdown was open, so the window stays.
+  assert.equal(w.escapeReply({ handled: true, seq: second }), true);
+  assert.equal(state.closed, 0);
+  // Its own answer still closes the window when nothing was open.
+  const third = w.waitForEscapeReply();
+  assert.equal(w.escapeReply({ handled: true, seq: second }), false, 'an answer already given is not reused');
+  assert.equal(state.closed, 0);
+  assert.equal(w.escapeReply({ handled: false, seq: third }), true, 'the press that is waiting decides');
+  assert.equal(state.closed, 1);
+  // A page that names no press (one from before this, or a number still on its way) is answering
+  // the press it saw, so it is taken at its word.
+  w.waitForEscapeReply();
+  w.escapeReply({ handled: true });
+  t.mock.timers.tick(ESCAPE_GRACE_MS * 2);
+  assert.equal(state.closed, 1, 'a page that answers keeps the window open');
+  w.stop();
+});
+
+// AG23: the page's answer is wired to the numbered press, the key goes through pressEscape, and a
+// reload or a crash takes the waiting press with it.
+test('settings window: the wait belongs to the page that was asked', () => {
   const src = fs.readFileSync(path.join(ROOT, 'settings', 'index.js'), 'utf8');
+  assert.match(src, /on\(ESCAPE, \(ev, arg\) => \{\s*if \(!fromPage\(ev\)\) return;\s*this\.escapeReply\(arg\);/,
+    'the page\'s answer is what ends the wait');
+  assert.match(src, /win\.on\('unresponsive', \(\) => this\.rendererUnresponsive\(\)\)/, 'Electron says when the page hangs');
+  assert.match(src, /win\.on\('responsive', \(\) => this\.rendererResponding\(\)\)/);
   const handler = (event) => {
     const start = src.indexOf(`wc.on('${event}'`);
     assert.ok(start >= 0, `the ${event} handler is there`);
@@ -346,12 +432,19 @@ test('settings window: a crashed or reloading page gives Esc back to the main pr
   assert.match(handler('render-process-gone'), /this\.pageReady = false;/,
     'a crashed page is not the one that takes Esc');
   assert.match(handler('render-process-gone'), /clearEscapeWait\(\)/, 'nor does its answer still count');
+  assert.match(handler('render-process-gone'), /this\.rendererHung = false;/, 'and it is not a hung page any more');
   assert.match(handler('did-start-navigation'), /this\.pageReady = false;/,
     'a page that is loading cannot take Esc either');
   assert.match(handler('did-start-navigation'), /clearEscapeWait\(\)/);
   assert.match(src, /if \(input\.isAutoRepeat \|\| input\.isComposing\) return;/,
     'a held-down Esc and an IME\'s Esc are not the fallback\'s');
-  assert.match(src, /else this\.waitForEscapeReply\(\);/, 'a ready page gets the wait, not the close');
-  assert.match(src, /on\(ESCAPE, \(ev, arg\) => \{\s*if \(!fromPage\(ev\)\) return;\s*this\.clearEscapeWait\(\)/,
-    'the page\'s answer is what cancels the wait');
+  assert.match(src, /this\.pressEscape\(\);/, 'a ready page gets the press, not the close');
+
+  // The page echoes the number it was given; the preload carries it back.
+  const page = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'settings.mjs'), 'utf8');
+  assert.match(page, /case "escape_press": escapePress = Number\.isInteger\(msg\.seq\) \? msg\.seq : null;/,
+    'the page keeps the number of the press it answers');
+  assert.match(page, /bridge\.escape\(escapeHandled\(\{[^}]*\}\), escapePress\)/, 'and answers with it');
+  const preload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
+  assert.match(preload, /seq: Number\.isInteger\(seq\) \? seq : null/, 'the preload passes it on');
 });

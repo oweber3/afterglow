@@ -35,6 +35,13 @@ export function menuClip(box, anchor, radiusPx = 20) {
   return { below, from: anchorClip(box, pill), full: `inset(0px round ${radiusPx}px)` };
 }
 
+// A fresh Esc is the one that closes a dropdown. A held-down key only repeats (the first press
+// did what Esc does), and an IME cancels its composition with Esc, which reaches the page with
+// isComposing set or keyCode 229: neither is the user asking for the list to close.
+export function closesMenu(e) {
+  return e.key === "Escape" && e.repeat !== true && !(e.isComposing === true || e.keyCode === 229);
+}
+
 export function createSelectController({ doc, win, menuEl, scrollRoot, motion }) {
   const states = new WeakMap();
   let activeBtn = null;
@@ -235,7 +242,7 @@ export function createSelectController({ doc, win, menuEl, scrollRoot, motion })
     else if (e.key === "Tab") {
       e.preventDefault();
       close({ focus: true });
-    } else if (e.key === "Escape" && !e.isComposing) {
+    } else if (closesMenu(e)) {
       // No stopPropagation: the key still reaches the page, which tells the main process it was
       // used (settings.mjs) and so that the window stays open.
       e.preventDefault();
@@ -249,9 +256,9 @@ export function createSelectController({ doc, win, menuEl, scrollRoot, motion })
     close();
   });
   doc.addEventListener("keydown", (e) => {
-    // An IME cancels its composition with Esc, and a list already fading out is closed: neither
-    // is the page's Esc to report.
-    if (e.key === "Escape" && !e.isComposing && !menuEl.inert && !menuEl.hidden) {
+    // A repeat and an IME's Esc leave the list alone, and a list already fading out is closed:
+    // none of them is the page's Esc to close a list.
+    if (closesMenu(e) && !menuEl.inert && !menuEl.hidden) {
       e.preventDefault();
       close({ focus: true });
     }

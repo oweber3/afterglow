@@ -10,8 +10,8 @@
 // "screens") shows one look at a time and its own options.
 
 import {
-  offsetSliderRange, offsetStep, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
-  viewLabel, formatOffset, percent, accentColor, monitorOn, hasScreens, escapeHandled,
+  offsetSliderRange, offsetStep, offsetMs, paintOffsetLabel, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
+  viewLabel, percent, accentColor, monitorOn, hasScreens, escapeHandled,
   FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
   displayName, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
@@ -35,6 +35,7 @@ let heroViewChosen = false; // until the user picks one, the carousel follows th
 let pvMonId = null; // the monitor the Appearance and Glow previews show
 let page = "screens";
 let viewGroups = null; // from web/shared/data/viewoptions.json (fetched from the backend)
+let escapePress = null; // the number the main process gave the last Esc it saw (settings/index.js)
 
 // -- sending -----------------------------------------------------------------------
 
@@ -155,6 +156,8 @@ bridge.onMessage((msg) => {
       else for (const slot of slots.values()) slot.failedKey = null;
       break;
     case "lights": lightsPage.onMessage(msg); return;
+    // The number of the Esc the main process is waiting for an answer to.
+    case "escape_press": escapePress = Number.isInteger(msg.seq) ? msg.seq : null; return;
     case "login_item": server.loginItem = msg; if (page === "general") scheduleRender(); return;
     case "open_view": openOnView(msg.view); return;
     case "updates": server.updates = msg; if (page === "general") scheduleRender(); return;
@@ -573,12 +576,15 @@ function renderAppearance(eff, live) {
   // Lyrics timing. The slider's range grows to hold the stored value, and its step is "any", so
   // the thumb sits exactly where the seconds say (4.02 s, not the 4.00 the 50 ms steps would
   // snap it to): the keys move it in those steps from there (offset.addEventListener keydown).
+  // The label and the value a screen reader announces are the same string, so what is heard is
+  // "+4.02 s", not the slider's own 4020: both follow every change, drags included.
   const off = $("offset");
-  const range = offsetSliderRange(eff.lyrics_offset_ms);
+  const ms = offsetMs(eff.lyrics_offset_ms);
+  const range = offsetSliderRange(ms);
   setRangeAttrs(off, range);
-  setRange(off, Math.max(range.min, Math.min(range.max, eff.lyrics_offset_ms)), !live);
-  $("offset-value").textContent = formatOffset(eff.lyrics_offset_ms);
-  $("offset-reset").disabled = !live || eff.lyrics_offset_ms === 0;
+  setRange(off, Math.max(range.min, Math.min(range.max, ms)), !live);
+  paintOffsetLabel(off, $("offset-value"), ms);
+  $("offset-reset").disabled = !live || ms === 0;
 
   // Accent colour
   const fixed = isHexColor(eff.accent_color);
@@ -1330,8 +1336,10 @@ function renderGlowColor(eff) {
 
 
 const offset = $("offset");
-offset.addEventListener("input", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }));
-offset.addEventListener("change", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }, true));
+// Whole milliseconds: a pointer between the 50 ms steps lands on a fraction (4017.6), and the
+// value saved is the number the seconds beside the slider name.
+offset.addEventListener("input", () => sendThrottled("offset", { lyrics_offset_ms: offsetMs(offset.value) }));
+offset.addEventListener("change", () => sendThrottled("offset", { lyrics_offset_ms: offsetMs(offset.value) }, true));
 // The slider's step is "any" (renderAppearance), so a stored value between the 50 ms steps keeps
 // its thumb where the seconds say; the keys move it in those steps, from the value on show:
 // 4020 goes to 4000 on Left and 4050 on Right, never to a value the text did not name.
@@ -1449,9 +1457,9 @@ $("update-action").addEventListener("click", () => updatesAction("act"));
 
 // -- Esc -----------------------------------------------------------------------------------
 // Electron's before-input-event sees the key before this page, and used to close the whole
-// window with a dropdown open. Now the page closes what is open and says whether it did; the
-// main process closes Settings only when it did not, and only if this page answers at all
-// (settings/index.js).
+// window with a dropdown open. Now the page closes what is open and says whether it did, naming
+// the press it answers (the main process numbers them, so a late answer to an earlier Esc cannot
+// decide a later one); the main process closes Settings only when the page did not use the key.
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   // A key the system is using is not ours: an IME cancels its composition with Esc, and a
@@ -1461,7 +1469,7 @@ document.addEventListener("keydown", (e) => {
   const menuOpen = selects.isOpen();
   // An open dropdown closes itself and prevents the default (select.mjs): don't close it twice.
   if (menuOpen && !e.defaultPrevented && !composing && !repeat) selects.close({ focus: true });
-  bridge.escape(escapeHandled({ menuOpen, defaultPrevented: e.defaultPrevented, repeat, composing }));
+  bridge.escape(escapeHandled({ menuOpen, defaultPrevented: e.defaultPrevented, repeat, composing }), escapePress);
 });
 
 // -- tab bar: one page at a time (the last one shown is remembered) ----------------
