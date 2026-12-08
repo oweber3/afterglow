@@ -17,19 +17,88 @@ const { monitorsMsg, displays } = require('./fixtures');
 const ROOT = path.join(__dirname, '..');
 const loadModel = () => import(pathToFileURL(path.join(ROOT, 'settings', 'renderer', 'model.mjs')).href);
 
-test('preload scripts use the same channel names as the main process', () => {
-  const settingsPreload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
-  for (const ch of [CHANNELS.ready, CHANNELS.msg, CHANNELS.set, CHANNELS.loginItem, CHANNELS.appPrefs, CHANNELS.updates]) {
-    assert.ok(settingsPreload.includes(`'${ch}'`), `settings/preload.js uses ${ch}`);
-  }
-  const viewPreload = fs.readFileSync(path.join(ROOT, 'viewpreload.js'), 'utf8');
-  for (const ch of [CHANNELS.openSettings, CHANNELS.cycleView, CHANNELS.exitFullScreen, CHANNELS.escape, CHANNELS.viewReady]) {
-    assert.ok(viewPreload.includes(`'${ch}'`), `viewpreload.js uses ${ch}`);
-  }
-  const homePreload = fs.readFileSync(path.join(ROOT, 'home', 'preload.js'), 'utf8');
-  for (const ch of [CHANNELS.homeReady, CHANNELS.homeMsg, CHANNELS.homeAction]) {
-    assert.ok(homePreload.includes(`'${ch}'`), `home/preload.js uses ${ch}`);
-  }
+// A sandboxed preload repeats the channel names (it cannot require local files), so the check is
+// behavioral: run it the way Electron does — with only its own `require('electron')` — and follow
+// what it actually sends, listens on and invokes. Every one of those channels must be one the
+// main process registered, and the shared ones must be the constants from lib/settingsbridge.js.
+function runPreload(file, extra = {}) {
+  const { runInNewContext } = require('node:vm');
+  const sent = [];
+  const listened = [];
+  const invoked = [];
+  const exposed = {};
+  const electron = {
+    contextBridge: { exposeInMainWorld: (name, api) => { exposed[name] = api; } },
+    ipcRenderer: {
+      send: (channel, arg) => sent.push([channel, arg]),
+      on: (channel) => listened.push(channel),
+      invoke: (channel, arg) => { invoked.push([channel, arg]); return Promise.resolve(null); },
+    },
+  };
+  runInNewContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), {
+    require: (name) => {
+      assert.equal(name, 'electron', `${file} requires only Electron`);
+      return electron;
+    },
+    setTimeout,
+    clearTimeout,
+    console,
+    ...extra,
+  });
+  return { exposed, sent, listened, invoked };
+}
+
+test('the preloads send, listen and invoke on the channels the main process registered', () => {
+  const env = createFakeSettingsEnv();
+  const registered = env.channels();
+
+  const s = runPreload('settings/preload.js');
+  const api = s.exposed.afterglowSettings;
+  api.onMessage(() => {});
+  api.ready();
+  api.setSettings({ glow_style: 'pulse' });
+  api.previewSnapshot({ view: 'kinetic', width: 320, height: 180, clear: false });
+  api.stopSnapshots();
+  api.escape();
+  api.escapeHandled();
+  api.setLaunchAtStartup(true);
+  api.setAppPrefs({ start_full_screen: false });
+  api.lightsSubscribe(true);
+  api.lightsAction({ action: 'discover' });
+  api.updates('act');
+  assert.deepEqual(s.listened, [CHANNELS.msg], 'the page hears the messages on the one channel');
+  for (const [channel] of s.sent) assert.ok(registered.on.includes(channel), `main listens on ${channel}`);
+  for (const [channel] of s.invoked) assert.ok(registered.handle.includes(channel), `main handles ${channel}`);
+  // (what the preload built lives in its own context: compare it as data)
+  const plain = (rows) => JSON.parse(JSON.stringify(rows));
+  assert.deepEqual(plain(s.sent.slice(0, 2)), [[CHANNELS.ready, null], [CHANNELS.set, { glow_style: 'pulse' }]]);
+  env.cleanup();
+
+  // The home page: HomeWindow registers these, so they are the shared constants.
+  const h = runPreload('home/preload.js');
+  const home = h.exposed.afterglowHome;
+  home.onMessage(() => {});
+  home.ready();
+  home.action('openSettings', { view: 'kinetic' });
+  assert.deepEqual(h.listened, [CHANNELS.homeMsg]);
+  assert.deepEqual(plain(h.sent), [[CHANNELS.homeReady, null],
+    [CHANNELS.homeAction, { action: 'openSettings', arg: { view: 'kinetic' } }]]);
+});
+
+test('the view preload opens Settings, cycles the view and leaves full screen on its channels', () => {
+  // The view preload also builds the page's corner controls: a page without a DOM is enough here.
+  const v = runPreload('viewpreload.js', {
+    window: { addEventListener() {} },
+    document: { documentElement: null, querySelector: () => null, addEventListener() {} },
+    MutationObserver: class { observe() {} },
+  });
+  const view = v.exposed.afterglow;
+  assert.equal(view.isDesktopApp, true);
+  view.openSettings();
+  view.cycleView();
+  view.exitFullScreen();
+  const ours = v.sent.map(([channel]) => channel).filter((c) => c.startsWith('afterglow:') && c !== 'afterglow:power-read');
+  assert.deepEqual(ours, [CHANNELS.openSettings, CHANNELS.cycleView, CHANNELS.exitFullScreen]);
 });
 
 // The object passed to exposeInMainWorld(name, {...}): its top-level keys.
@@ -255,20 +324,58 @@ test('settings window draws its own title bar with the logo', () => {
   assert.doesNotMatch(html, /class="sun"/);
 });
 
+// AG79: no Electron needed here. The module is loaded with require('electron') taken away, the
+// bad requests must be refused before any window is made, and the window class it would make is
+// one the caller can hand in (this stub counts).
 test('preview snapshots: odd sizes or no URL are refused before any window is made', async () => {
-  const { PreviewSnapshot } = require('../settings/snapshot');
-  const snaps = new PreviewSnapshot();
+  const Module = require('node:module');
+  const realLoad = Module._load;
+  const snapshotPath = require.resolve('../settings/snapshot');
   const url = 'http://127.0.0.1:8962/views/kinetic/?demo=1&still=1';
-  for (const [u, width, height] of [[null, 320, 180], [url, 0, 180], [url, 320.5, 180], [url, 5000, 100], [url, 2000, 1500], [url, -1, -1]]) {
-    assert.equal(await snaps.capture(u, { width, height, settings: {}, clear: false }), null);
+  let made = 0;
+  delete require.cache[snapshotPath];
+  Module._load = function load(request, ...rest) {
+    if (request === 'electron') throw new Error('the snapshot module must not need Electron to load');
+    return realLoad.call(this, request, ...rest);
+  };
+  try {
+    const { PreviewSnapshot } = require('../settings/snapshot');
+    assert.equal(typeof PreviewSnapshot, 'function', 'loaded without Electron');
+    const snaps = new PreviewSnapshot({ BrowserWindow: class { constructor() { made += 1; } } });
+    for (const [u, width, height] of [[null, 320, 180], [url, 0, 180], [url, 320.5, 180], [url, 5000, 100], [url, 2000, 1500], [url, -1, -1]]) {
+      assert.equal(await snaps.capture(u, { width, height, settings: {}, clear: false }), null);
+    }
+    assert.equal(made, 0, 'refused before any window was made');
+    assert.equal(snaps.win, null);
+    snaps.stop();
+  } finally {
+    Module._load = realLoad;
+    delete require.cache[snapshotPath];
   }
-  assert.equal(snaps.win, null);
-  snaps.stop();
 });
 
-test('settings window: previews pause when the window is hidden, minimised or not focused', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'settings', 'index.js'), 'utf8');
-  for (const ev of ['show', 'hide', 'focus', 'blur', 'minimize', 'restore']) assert.ok(src.includes(`'${ev}'`), ev);
+test('settings window: previews pause when the window is hidden, minimised or not focused', async () => {
+  const env = createFakeSettingsEnv();
+  const { sw } = env;
+  const win = sw.open();
+  win.emit('ready-to-show');
+  await env.emitReady(win);
+  const activity = () => win.webContents.sent.filter((m) => m.msg?.type === 'preview_activity').at(-1)?.msg;
+  win.emit('focus');
+  assert.deepEqual([activity().active, activity().visible], [true, true], 'in front: the live preview runs');
+  win.isFocused = () => false;
+  win.emit('blur');
+  assert.deepEqual([activity().active, activity().visible], [false, true], 'not focused: it pauses');
+  win.isMinimized = () => true;
+  win.emit('minimize');
+  assert.deepEqual([activity().active, activity().visible], [false, false], 'minimised: nothing shown');
+  win.isMinimized = () => false;
+  win.isFocused = () => true;
+  win.emit('restore');
+  assert.deepEqual([activity().active, activity().visible], [true, true], 'back: it runs again');
+  env.cleanup();
+
+  // The page's side of it cannot run here (no DOM): the cap and one preview at a time are text.
   const page = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'settings.mjs'), 'utf8');
   assert.match(page, /PREVIEW_FPS = 30\b/, 'the live preview is capped at 30 fps');
   assert.match(page, /liveSlot\?\.unload\(\)/, 'one live preview at a time');
@@ -291,6 +398,51 @@ test('settings window: mainClosesOnEscape decision', () => {
   const preload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
   assert.match(preload, /escape\(\) \{\s*ipcRenderer\.send\('settings:escape'\);/, 'the bridge sends settings:escape with no sequence');
   assert.match(preload, /escapeHandled\(\) \{\s*ipcRenderer\.send\('settings:escape-handled'\);/, 'and settings:escape-handled for an Esc the page used itself');
+});
+
+// AG78: a renderer that never asks for its snapshot (the handshake missed: a page that failed
+// to run its first line) must not leave the window invisible. The page is a local file, so the
+// window shows on its own first paint, and Esc still closes it from the main process (that part
+// is covered above); when the page does come back, the snapshot arrives then.
+test('settings window: it appears and stays usable when the page never asks for a snapshot', async () => {
+  const env = createFakeSettingsEnv();
+  const { sw, fireBeforeInput } = env;
+  const win = sw.open();
+  win.emit('ready-to-show');
+  assert.equal(win.shown, 1, 'shown on its own paint, handshake or not');
+  assert.equal(sw.pageReady, false, 'nothing pretends the page is ready');
+  assert.ok(!win.webContents.sent.some((m) => m.msg?.type === 'snapshot'), 'and no snapshot was sent');
+  assert.equal(fireBeforeInput(win), false, 'Esc is main\'s while the page is not ready');
+  assert.equal(win.closed, 1, 'so it closes the window');
+
+  // The same window, its page finally running: the snapshot it missed arrives now.
+  const later = sw.open();
+  later.emit('ready-to-show');
+  await env.emitReady(later);
+  assert.equal(sw.pageReady, true);
+  assert.equal(later.webContents.sent.filter((m) => m.msg?.type === 'snapshot').length, 1);
+  env.cleanup();
+});
+
+// AG78: and when the renderer dies after all that, the main process puts the window back in
+// service on its own: the page is loaded again, and the next ready brings a fresh snapshot.
+test('settings window: a crashed page is loaded again and serves the next snapshot', async () => {
+  const env = createFakeSettingsEnv();
+  const { sw } = env;
+  const win = sw.open();
+  win.emit('ready-to-show');
+  await env.emitReady(win);
+  assert.equal(win.loaded.length, 1);
+  win.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+  assert.equal(sw.pageReady, false);
+  assert.equal(win.loaded.length, 2, 'the page is loaded again');
+  assert.equal(win.shown, 1, 'and the window is still there');
+  win.emit('ready-to-show');
+  await env.emitReady(win);
+  assert.equal(sw.pageReady, true);
+  assert.equal(win.webContents.sent.filter((m) => m.msg?.type === 'snapshot').length, 2,
+    'the page gets a fresh snapshot');
+  env.cleanup();
 });
 
 // Harness that loads SettingsWindow against a fake Electron (BrowserWindow, ipcMain, app, screen)
@@ -327,7 +479,7 @@ function createFakeSettingsEnv() {
     isFocused() { return true; }
     setMenu() {}
     setBounds() {}
-    show() {}
+    show() { this.shown = (this.shown || 0) + 1; }
     focus() {}
     loadFile(p) { this.loaded.push(p); return Promise.resolve(); }
     close() {
@@ -393,6 +545,8 @@ function createFakeSettingsEnv() {
     sw,
     FakeWin,
     ipcMain: fakeElectron.ipcMain,
+    // What the main process listens on and answers: the channels a preload may use.
+    channels: () => ({ on: [...listeners.keys()], handle: [...handlers.keys()] }),
     cleanup: () => {
       try { sw.stop(); } finally { restoreLoader(); }
     },

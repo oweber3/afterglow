@@ -61,11 +61,23 @@ Module._load = realLoad;
 const DISPLAY = { id: 1, primary: true, bounds: { x: 0, y: 0, width: 1512, height: 982 } };
 
 function openWindow(platform) {
+  return managed(platform).win;
+}
+
+// The manager and its one window, with the callbacks main.js gives it.
+function managed(platform, { onExitRequest = () => {} } = {}) {
   FakeWin.all = [];
-  const wm = new WindowManager({ baseUrl: 'http://127.0.0.1:8805', platform, log: () => {} });
+  const wm = new WindowManager({ baseUrl: 'http://127.0.0.1:8805', platform, log: () => {}, onExitRequest });
   wm.reconcile([{ monitorId: 'm1', name: 'Built-in', display: DISPLAY, bounds: DISPLAY.bounds, view: 'kinetic' }]);
   assert.equal(FakeWin.all.length, 1);
-  return FakeWin.all[0];
+  return { wm, win: FakeWin.all[0] };
+}
+
+// A key event on a view window, as Electron delivers it to before-input-event.
+function key(win, over = {}) {
+  win.webContents.emit('before-input-event', {}, {
+    type: 'keyDown', key: 'Escape', alt: false, control: false, shift: false, meta: false, ...over,
+  });
 }
 
 test('a Mac lyric window stops drawing while another window covers it', () => {
@@ -97,6 +109,75 @@ test('the glow overlay keeps running under other windows', () => {
   for (const platform of ['darwin', 'win32']) {
     assert.equal(windowOptions(DISPLAY.bounds, platform).webPreferences.backgroundThrottling, false, platform);
   }
+});
+
+// -- main-process recovery: a view window whose page dies comes back on its own ----------
+
+test('a view window whose page crashed is loaded again, and a failed load is retried', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { win } = managed('win32');
+  const url = win.loaded[0];
+  assert.equal(win.loaded.length, 1);
+
+  // The page itself died: loaded again after the retry delay (not before it, and only once).
+  win.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+  t.mock.timers.tick(1999);
+  assert.equal(win.loaded.length, 1, 'waits for the retry delay');
+  t.mock.timers.tick(1);
+  assert.deepEqual(win.loaded, [url, url], 'the view is back');
+
+  // A load that failed: the same retry, but not for a subframe and not for a load that a newer
+  // one aborted (code -3), which is what a fast view switch looks like.
+  win.webContents.emit('did-fail-load', {}, -2, 'ERR_FAILED', url, false);
+  t.mock.timers.tick(5000);
+  assert.equal(win.loaded.length, 2, 'a subframe failure is not the page');
+  win.webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', url, true);
+  t.mock.timers.tick(5000);
+  assert.equal(win.loaded.length, 2, 'an aborted load was replaced by another');
+  win.webContents.emit('did-fail-load', {}, -2, 'ERR_FAILED', url, true);
+  t.mock.timers.tick(2000);
+  assert.equal(win.loaded.length, 3, 'a main-frame failure is retried');
+
+  // A window that has gone away is not reloaded behind everyone's back.
+  win.destroy();
+  win.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+  t.mock.timers.tick(5000);
+  assert.equal(win.loaded.length, 3);
+});
+
+// -- the Windows Escape routes: who takes an Esc on a view window ------------------------
+
+test('a Windows view window leaves full screen on Esc until its preload is running', () => {
+  const exits = [];
+  const { wm, win } = managed('win32', { onExitRequest: (reason) => exits.push(reason) });
+
+  // Not ready: the view preload is not there to take the key (a load that failed, a backend that
+  // is restarting), so main leaves full screen instead.
+  key(win);
+  assert.deepEqual(exits, ['escape']);
+  // Only a plain Escape keyDown: no modifiers, not keyUp, not the key held down.
+  for (const over of [{ alt: true }, { control: true }, { shift: true }, { meta: true },
+    { type: 'keyUp' }, { key: 'Esc' }]) {
+    key(win, over);
+  }
+  assert.deepEqual(exits, ['escape']);
+
+  // The page is running: its preload owns Esc from here (it decides between closing a popover
+  // and leaving full screen), so main must not do anything with the key twice.
+  wm.markViewReady(win.webContents);
+  key(win);
+  assert.deepEqual(exits, ['escape']);
+
+  // A reload of the page itself takes the preload away again, so main is back in charge.
+  win.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+  key(win);
+  assert.deepEqual(exits, ['escape', 'escape']);
+
+  // Alt+F4 and the window's close button: never an empty screen, back to the home window.
+  let prevented = false;
+  win.emit('close', { preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(exits, ['escape', 'escape', 'close']);
 });
 
 // -- Eclipse: each of its windows is told the whole suite (lib/suite.js) -----------------
