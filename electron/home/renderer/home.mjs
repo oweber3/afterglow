@@ -6,7 +6,7 @@ import {
   uiAccent, homeRoomMode, livePosition, formatTime, tileSize,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
-  setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips,
+  setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips, HOME_LOOKS,
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
@@ -607,6 +607,7 @@ function renderMusicStep(platform) {
 }
 
 // The screens step: each monitor drawn to scale with its look; click one, then pick its look.
+const LOOK_COLOURS = new Map(HOME_LOOKS.map((look) => [look.view, look.colour]));
 let deskPick = null; // the monitor number being changed
 let deskSig = "";
 function renderDesk(screens, art) {
@@ -623,7 +624,7 @@ function renderDesk(screens, art) {
   const looks = $("setup-looks");
   looks.replaceChildren();
   if (!sorted.length) return;
-  const height = sorted.length > 2 ? 96 : 140;
+  const height = sorted.length > 2 ? 64 : 84;
   for (const s of sorted) {
     const view = s.active ? s.view : "off";
     const b = document.createElement("button");
@@ -648,15 +649,26 @@ function renderDesk(screens, art) {
   const picked = sorted.find((s) => s.number === deskPick);
   const current = picked && picked.active ? picked.view : "off";
   looks.setAttribute("aria-label", `Look for screen ${deskPick}`);
+  looks.setAttribute("role", "radiogroup");
+  // Every look as a tile with its drawing, as in Home's gallery.
   for (const o of setupViewOptions()) {
-    const c = document.createElement("button");
-    c.type = "button";
-    c.className = "chip";
-    c.dataset.view = o.value;
-    c.setAttribute("aria-pressed", String(o.value === current));
-    c.textContent = o.label;
-    c.addEventListener("click", () => bridge.action("setView", { number: deskPick, view: o.value }));
-    looks.append(c);
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "look-tile";
+    tile.dataset.view = o.value;
+    tile.setAttribute("role", "radio");
+    tile.setAttribute("aria-checked", String(o.value === current));
+    const colour = LOOK_COLOURS.get(o.value);
+    if (colour) tile.style.setProperty("--look-colour", colour);
+    const mini = document.createElement("span");
+    mini.className = "look-mini";
+    mini.append(previewEl(o.value, { art: o.value === "album_art" ? art : null }));
+    const caption = document.createElement("span");
+    caption.className = "look-caption";
+    caption.textContent = o.label;
+    tile.append(mini, caption);
+    tile.addEventListener("click", () => bridge.action("setView", { number: deskPick, view: o.value }));
+    looks.append(tile);
   }
   if (focused) {
     const again = desk.querySelector(`[data-number="${focused}"]`) || looks.querySelector(`[data-view="${focused}"]`);
