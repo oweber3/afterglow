@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  currentLine, currentWord, wordTimings, wordWeight, lineIndexAt, timingAt, splitWords,
+  currentLine, currentWord, wordTimings, wordWeight, lineIndexAt, timingAt, splitWords, singleLineAt,
   MS_PER_WORD, MS_PER_LETTER, WORD_LEAD_MS, REAL_WORD_LEAD_MS,
   SPREAD_FRACTION, MAX_SPREAD_FACTOR, adlibFlags,
 } from "../web/shared/timing.js";
@@ -98,6 +98,71 @@ test("empty / missing lines array", () => {
 test("zero-length line has progress 1 once reached", () => {
   const z = [{ start_ms: 100, end_ms: 100, text: "x" }];
   assert.equal(currentLine(z, 100).progress, 1);
+});
+
+// ---- lines that start together: shown together, joined as one line ----
+
+// A made-up duet: a lead line and a backing line at the same moment, then a line after.
+const SAME = [
+  { start_ms: 4000, end_ms: 5200, text: "hold the flame" },
+  { start_ms: 4000, end_ms: 4900, text: "(and the rain)" },
+  { start_ms: 6000, end_ms: 7000, text: "after" },
+];
+
+test("a line that starts alone is handed back as itself", () => {
+  assert.equal(singleLineAt(LINES, 0), LINES[0]);
+  assert.equal(singleLineAt(LINES, 2), LINES[2]);
+  assert.equal(singleLineAt(SAME, 2), SAME[2]);
+  assert.equal(singleLineAt([], 0), null);
+  assert.equal(singleLineAt(null, 0), null);
+  assert.equal(currentLine(LINES, 1000).line, LINES[0], "the usual song shows the line itself");
+});
+
+test("lines that start together join into one line", () => {
+  const j = singleLineAt(SAME, 1);
+  assert.equal(j.text, "hold the flame (and the rain)");
+  assert.equal(j.start_ms, 4000);
+  assert.equal(j.end_ms, 5200, "it ends where the last of them ends");
+  assert.equal(j.words, undefined, "no word timing: their words interleave in time");
+  assert.equal(singleLineAt(SAME, 0).text, j.text, "either index of the pair joins the same line");
+  // three at once join all three, whatever index the lookup lands on
+  const three = [
+    { start_ms: 0, end_ms: 900, text: "one" }, { start_ms: 0, end_ms: 800, text: "two" },
+    { start_ms: 0, end_ms: 700, text: "three" }, { start_ms: 900, end_ms: 1000, text: "four" },
+  ];
+  assert.equal(singleLineAt(three, 0).text, "one two three");
+  assert.equal(singleLineAt(three, 2).text, "one two three");
+  assert.equal(singleLineAt(three, 2).end_ms, 900);
+});
+
+test("currentLine shows the simultaneous lines and keeps its index", () => {
+  const r = currentLine(SAME, 4500);
+  assert.equal(r.index, 1, "the latest started line, as ever: index-based looks are unchanged");
+  assert.equal(r.line.text, "hold the flame (and the rain)");
+  near(r.progress, (4500 - 4000) / 1200, 1e-9);   // through the joined line, not the last of the pair
+  assert.equal(r.gap, false);
+  assert.equal(currentLine(SAME, 4000).progress, 0);
+  assert.equal(currentLine(SAME, 5200).progress, 1);
+  assert.equal(currentLine(SAME, 6000).line, SAME[2], "a line after starts alone again");
+});
+
+test("a gap line that starts with a line of words is no gap", () => {
+  const g = [{ start_ms: 0, end_ms: 2000, text: "" }, { start_ms: 0, end_ms: 1500, text: "out of the dark" }];
+  const r = currentLine(g, 500);
+  assert.equal(r.gap, false);
+  assert.equal(r.line.text, "out of the dark");
+  assert.equal(r.line.end_ms, 2000, "the joined line spans both");
+});
+
+test("timingAt walks the words of both simultaneous lines", () => {
+  const t = timingAt(SAME, 4700);
+  assert.equal(t.lineIndex, 1);
+  assert.equal(t.line.text, "hold the flame (and the rain)");
+  assert.deepEqual(t.words.map((w) => w.text), ["hold", "the", "flame", "(and", "the", "rain)"]);
+  assert.ok(t.wordIndex >= 0 && t.wordIndex < t.words.length);
+  assert.equal(t.inLine, true);
+  assert.equal(timingAt(SAME, 5199).inLine, true, "in line until the joined line ends");
+  assert.equal(timingAt(SAME, 5200).inLine, false);
 });
 
 test("currentWord walks the words", () => {
