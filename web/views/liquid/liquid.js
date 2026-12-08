@@ -30,6 +30,7 @@ import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountBackdrop } from "../../shared/backdrop.js";
 import { lineIndexAt, wordTimings } from "../../shared/timing.js";
+import { statusWords } from "../../shared/lyricstatus.js";
 import {
   BAND_HEIGHT, BAND_TOP, FOOTPRINT, LINGER_MS, METRICS,
   buildScene, crispAt, dripsOf, flowAt, flowingAt, meltAt, rgbOf, smooth,
@@ -67,12 +68,6 @@ const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 const motionOverride = params.get("motion") === "reduced";
 autoHideCursor();
 
-const STATUS_TEXT = {
-  idle: "Nothing playing",
-  loading: "Loading lyrics…",
-  instrumental: "Instrumental",
-  not_found: "Lyrics unavailable",
-};
 
 let options = readOptions(undefined, location.search);
 let reduced = false;
@@ -571,8 +566,8 @@ function showStatus() {
   statusBox.replaceChildren();
   if (track?.title) addText("status-title", track.title);
   if (track?.artist) addText("status-artist", track.artist);
-  addText("status-text", STATUS_TEXT[source.status] || STATUS_TEXT.not_found);
-  currentText.textContent = [track?.title, track?.artist, STATUS_TEXT[source.status]].filter(Boolean).join(". ");
+  addText("status-text", statusWords(source.status, ag.connected));
+  currentText.textContent = [track?.title, track?.artist, statusWords(source.status, ag.connected)].filter(Boolean).join(". ");
 }
 
 function hideStatus() {

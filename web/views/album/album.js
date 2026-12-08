@@ -16,6 +16,7 @@ import {
 import { createArtSwap } from "./artswap.js";
 import { canvasBlurWorks, glowBaker } from "./glowbake.js";
 import { hasLyricText } from "../../shared/timing.js";
+import { STATUS, statusWords } from "../../shared/lyricstatus.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountControlBar, isEditableOrControlTarget } from "../../shared/controlbar.js";
 import { createBackdrop } from "../../shared/backdrop.js";
@@ -49,7 +50,7 @@ followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/fra
 const els = {
   artA: $("artA"), artB: $("artB"), artPh: $("artPh"),
   title: $("title"), artist: $("artist"), album: $("album"), info: $("info"),
-  lyr: $("lyr"), scroll: $("lyrScroll"), note: $("lyrNote"),
+  lyr: $("lyr"), scroll: $("lyrScroll"), note: $("lyrNote"), idle: $("idle"),
 };
 
 const HEX = /^#[0-9a-f]{3,8}$/i;
@@ -132,6 +133,8 @@ function setText(t) {
 function showTrack(t) {
   if (!t) {
     body.classList.add("idle");
+    // The note is the shared wording, so an idle screen reads the same here as in every look.
+    if (els.idle) els.idle.textContent = statusWords("idle", ag.connected);
     body.classList.remove("paused");
     shownId = null;
     setExpanded(false);
@@ -258,7 +261,9 @@ function updateLyrics(force) {
   else if (t) {
     mode = "note";
     const st = ok ? l.status : "loading";
-    note = st === "loading" ? "Looking for lyrics" : st === "instrumental" ? "Instrumental" : "No lyrics for this song";
+    // The shared wording (shared/lyricstatus.js), and a plain lyric with no text to show is a
+    // missing lyric, not a note about timing.
+    note = statusWords(st, ag.connected) || STATUS.unavailable;
   }
   const key = (ok ? l.track_id : "") + "|" + mode + "|" + (mode === "synced" ? ls.length : text.length) + "|" + note;
   // A replacement message can have the same length with new text or timings.

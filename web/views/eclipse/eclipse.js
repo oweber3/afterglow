@@ -1,5 +1,6 @@
 import { createClient } from "../../shared/demo.js";
-import { hasLyricText, lineIndexAt } from "../../shared/timing.js";
+import { lineIndexAt } from "../../shared/timing.js";
+import { statusWords, timedLines } from "../../shared/lyricstatus.js";
 import { textScale, lyricsFont } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { dprOf, effectPixels, effectScale, renderQuality } from "../../shared/quality.js";
@@ -141,16 +142,14 @@ function playback() {
 function lyricMessage() {
   const msg = ag.lyrics;
   const status = msg?.track_id === trackId ? msg?.status : "loading";
-  const synced = ag.track && status === "synced" && hasLyricText(ag.syncedLines);
-  lines = synced ? ag.syncedLines : noLines;
+  // Timed lines, or plain lyrics laid out on an even share of the song: untimed lyrics are read as
+  // text, as in every look.
+  const timed = timedLines(ag.track, msg, ag.syncedLines);
+  lines = timed || noLines;
   if (lyrics) {
-    if (!synced) lyrics.clear();
-    const notes = {
-      loading: "Loading lyrics",
-      instrumental: "Instrumental",
-      plain: "Lyrics aren’t synced for this song",
-    };
-    lyrics.setStatus(!ag.track ? "Nothing playing" : synced ? "" : (notes[status] || "Lyrics unavailable"));
+    if (!timed) lyrics.clear();
+    // The shared wording (shared/lyricstatus.js), so every look says the same thing.
+    lyrics.setStatus(statusWords(!ag.track ? "idle" : status, ag.connected));
   }
   sceneDirty = true;
   invalidate();

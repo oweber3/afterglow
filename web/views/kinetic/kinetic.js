@@ -1,7 +1,8 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
+import { timingAt, wordTimings } from "../../shared/timing.js";
+import { mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
 import { loadIconData, iconFor } from "../../shared/icons.js";
 import { spring } from "./spring.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
@@ -44,6 +45,10 @@ const card = document.getElementById("card");
 const cardTitle = document.getElementById("card-title");
 const cardArtist = document.getElementById("card-artist");
 const songCard = mountSongCard(document.body);
+// The status line: one short message whenever there is no word to show, so the screen is never
+// blank - no lyrics, loading, an instrumental, nothing playing, or a long gap between two lines
+// (three dots), as in every look (shared/lyricstatus.js) (AG33).
+const status = mountStatus(document);
 
 const ENTER_DAMPING = 16;     // a bit springier than the default: peak scale about 1.08
 const ICON_DAMPING = 14;
@@ -318,6 +323,21 @@ function showCard(track, on) {
   if (on !== cardOn) { cardOn = on; card.classList.toggle("on", on); }
 }
 
+// What there is to read, and what to say when there is nothing: worked out when the song, its
+// lyrics or the connection change, not once a frame.
+let seenTrack = null, seenLyrics = null, seenConnected = null;
+let linesNow = null;
+let statusNow = { kind: "", text: "" };
+function readSource() {
+  if (seenTrack === ag.track && seenLyrics === ag.lyrics && seenConnected === ag.connected) return;
+  seenTrack = ag.track;
+  seenLyrics = ag.lyrics;
+  seenConnected = ag.connected;
+  // Timed lines, or plain lyrics on an even share of the song: untimed lyrics are read as text.
+  linesNow = timedLines(ag.track, ag.lyrics, ag.syncedLines);
+  statusNow = statusOf({ connected: ag.connected, track: ag.track, lyrics: ag.lyrics, syncedLines: ag.syncedLines });
+}
+
 const gate = frameGate();
 // The backdrop's drifting colour fields (shared/backdrop.js, `stepped`): posed here on this view's
 // own 30 Hz clock, so they land in a frame the view draws anyway. On a loop of their own they land
@@ -342,12 +362,13 @@ function frame(now) {
   driftPx = minDim * (20 / 1440); // about 20 px at 1440p
   blurPx = O.kinetic_blur ? minDim * (8 / 1440) : 0;   // Motion blur off: no blur filters at all
 
-  const lyr = ag.lyrics;
-  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
+  readSource();
+  const reading = !!linesNow;
+  let shown = false;   // a word of this song's lyrics is on screen
   for (const r of rows.values()) r.used = false;
 
-  if (synced) {
-    const lines = ag.syncedLines;
+  if (reading) {
+    const lines = linesNow;
     const pos = ag.livePositionMs();
     const red = reduced();
     const t = timingAt(lines, pos);
@@ -375,23 +396,28 @@ function frame(now) {
       }
     }
     if (active && !activeDrawn) drawLine(track.id, t.lineIndex, t.words, t.wordIndex, pos, red, -1, false);
+    // A gap between two lines has no word on screen: the status line shows the dots instead (below).
+    shown = rows.size > 0;
   }
   for (const [key, r] of rows) {
     if (!r.used) { r.el.remove(); rows.delete(key); }
   }
 
-  // Anything without timed words (loading, plain, instrumental, not_found)
-  // shows a dim title card instead.
-  showCard(track, !!track && !synced);
+  // Anything without words to show (loading, an instrumental, a missing lyric, plain lyrics with
+  // no text at all) shows a dim title card instead.
+  showCard(track, !!track && !reading);
+  // The status line, so the screen is never blank: what there is to say, or the dots of a gap
+  // between two lines (not before the song's first one).
+  status.set(statusAt(statusNow, { reading, blank: !shown && ag.livePositionMs() >= linesNow[0].start_ms }));
 
   // The song card at the top (Song card option), timed from when this song appeared.
   // "At start" counts from when timed lyrics first show for this song (they may come late).
-  const tid = track && synced ? track.id : null;
+  const tid = track && reading ? track.id : null;
   if (tid) cardSince = cardClock.at(tid, ag.positionMs(), now);  // a new song, or this one again
   const red = reduced();
   if (red !== redShown) { redShown = red; document.documentElement.classList.toggle("reduced", red); }
   songCard.update(track, {
-    shown: cardShown(O.kinetic_card, STILL ? 0 : now - cardSince, synced, !!track),
+    shown: cardShown(O.kinetic_card, STILL ? 0 : now - cardSince, reading, !!track),
     place: O.kinetic_card_place, art: O.kinetic_card_art, accent: color,
   });
 }

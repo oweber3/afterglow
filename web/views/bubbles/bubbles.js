@@ -1,7 +1,8 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { currentLine, wordTimings, hasLyricText } from "../../shared/timing.js";
+import { currentLine, wordTimings } from "../../shared/timing.js";
+import { statusWords, timedLines } from "../../shared/lyricstatus.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
 import { effectScale, renderQuality } from "../../shared/quality.js";
 import { findPlace, ready as placesReady } from "../../shared/places.js";
@@ -285,16 +286,18 @@ function cardPlanOf(lines) {
 // caption, current}.
 function computeWanted(pos) {
   const t = ag.track;
-  if (!t) return { wanted: [], caption: "Nothing playing", synced: false };
+  if (!t) return { wanted: [], caption: statusWords("idle", ag.connected), synced: false };
   const ly = ag.lyrics;
-  if (!ly || ly.track_id !== t.id || ly.status === "loading") {
-    return { wanted: [{ key: "dots", kind: "dots", side: 0 }], caption: "", synced: false };
+  // Timed lines, or plain lyrics laid out on an even share of the song: untimed lyrics are read as
+  // bubbles like any others, as in every look (shared/lyricstatus.js).
+  const lines = timedLines(t, ly, ag.syncedLines);
+  if (!lines) {
+    const kind = !ly || ly.track_id !== t.id || ly.status === "loading" ? "loading" : ly.status;
+    // The other side is typing while the lyrics are on their way; the caption says so in the
+    // shared wording, and why when there are none at all.
+    const typing = kind === "loading" ? [{ key: "dots", kind: "dots", side: 0 }] : [];
+    return { wanted: typing, caption: statusWords(kind, ag.connected), synced: false };
   }
-  if (ly.status === "instrumental") return { wanted: [], caption: "Instrumental", synced: false };
-  if (ly.status === "not_found") return { wanted: [], caption: "No lyrics found", synced: false };
-  if (ly.status === "plain") return { wanted: [], caption: "These lyrics aren’t timed", synced: false };
-  const lines = ag.syncedLines;
-  if (!hasLyricText(lines)) return { wanted: [], caption: "No lyrics found", synced: false };
 
   const m = metaOf(lines);
   const cl = currentLine(lines, pos);

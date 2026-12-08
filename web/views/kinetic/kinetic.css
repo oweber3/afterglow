@@ -1,6 +1,11 @@
 @import url("../../shared/fonts.css");   /* the bundled lyric fonts (lyrics_font) */
 @import url("../../shared/tokens.css");  /* shared colours and corners (docs/design.md) */
-:root { --accent: #ffffff; --ts: 1; }
+:root {
+  --accent: #ffffff;
+  --ts: 1;
+  /* The status line (shared/lyricstatus.js) sits under the title card, not on it. */
+  --ag-status-top: 70%;
+}
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
   width: 100%; height: 100%; overflow: hidden; background: #000; color: #fff;

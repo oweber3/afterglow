@@ -41,8 +41,10 @@ import { startLoop, followQuality } from "../../shared/framecap.js";
 import { textScale } from "../../shared/prefs.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
-import { wordTimings } from "../../shared/timing.js";
+import { plainTimeline, wordTimings } from "../../shared/timing.js";
+import { STATUS, statusOf } from "../../shared/lyricstatus.js";
 import { createPlan } from "./plan.js";
+import { frameKey } from "./frame.js";
 import { createTour } from "./tour.js";
 import { buildScene } from "./scene.js";
 import { font } from "./draw.js";
@@ -50,20 +52,12 @@ import { FOOTPRINT, paintStage, stageLayout } from "./stage.js";
 import { distanceIsMetric, readOptions } from "./options.js";
 
 const $ = (id) => document.getElementById(id);
-const SIX_SECONDS = 6000; // the shared plain-lyrics slot, as glass/layout.js plainTimeline uses
-const MAX_DPR = 2;        // the city is drawn every frame; more pixels than this costs without showing
+const MAX_DPR = 2;        // the city is painted on every new frame; more pixels than this costs without showing
 
 const canvas = $("stage");
 const ctx = canvas.getContext("2d", { alpha: true });
 const statusBox = $("status");
 const currentText = $("current-text");
-
-const STATUS_TEXT = {
-  idle: "Nothing playing",
-  loading: "Loading lyrics…",
-  instrumental: "Instrumental",
-  not_found: "Lyrics unavailable",
-};
 
 // ---- the feed ----------------------------------------------------------------------------------
 
@@ -85,6 +79,9 @@ let reduced = false;
 let sourceDirty = true;
 let state = { key: "", plan: null, tour: null, status: "idle", track: null };
 let lastText = null;
+let roadsBuilt = 0;      // legs of the walk whose roads have been made (the tour fills them in ahead)
+let paintedKey = "";     // the frame on the canvas, by the values that decide it (frame.js)
+let repaint = true;      // a resize, a new song or a fresh page: paint even if the key is the same
 
 function updateLook() {
   options = readOptions(ag.settings, location.search);
@@ -113,6 +110,7 @@ function resize() {
   canvas.style.height = `${height}px`;
   // A resized canvas is cleared: draw again now rather than at the next frame, so dragging the
   // window never shows an empty page.
+  repaint = true;
   render();
 }
 
@@ -140,18 +138,18 @@ function layoutFor() {
 
 // ---- what there is to show ---------------------------------------------------------------------
 
-// Plain (unsynced) lyrics: each line gets an even share of the song, at most six seconds; the
-// words inside it are spread over that share by the shared estimate, which is Stanza's
-// "interpolated" lyric tier - the map needs a word to walk to.
+// Plain (unsynced) lyrics: each line gets an even share of the song, at most six seconds
+// (shared/timing.js plainTimeline, the same slot the other looks give a plain line); the words
+// inside it are spread over that share by the shared estimate, which is Stanza's "interpolated"
+// lyric tier - the map needs a word to walk to.
 function plainWords(texts, durationMs) {
-  const interval = Math.min(SIX_SECONDS, Number(durationMs) > 0 ? Number(durationMs) / texts.length : Infinity);
-  const lines = [];
-  texts.forEach((text, index) => {
-    const start = index * interval;
-    const words = wordTimings({ text, start_ms: start, end_ms: start + interval });
-    if (words.length) lines.push(words);
-  });
-  return lines;
+  const { lines } = plainTimeline(texts, durationMs);
+  const out = [];
+  for (const line of lines) {
+    const words = wordTimings(line);
+    if (words.length) out.push(words);
+  }
+  return out;
 }
 
 // The timed words of every line, grouped by line, in the shape plan.js wants.
@@ -180,6 +178,18 @@ function readSource() {
   return { track, status: "not_found" };
 }
 
+// What to say when there is no walk to draw: the wording every look shares (shared/lyricstatus.js),
+// so a missing lyric reads the same here as it does in the others.
+function statusText(source) {
+  const shared = statusOf({
+    connected: ag.connected,
+    track: source.track,
+    lyrics: ag.lyrics,
+    syncedLines: ag.syncedLines,
+  });
+  return shared.text || STATUS.unavailable;
+}
+
 // The plan is pure and seeded from the song itself, so it is made once per song and kept; the
 // tour's roads are built from it as the walk needs them.
 function syncSong() {
@@ -194,7 +204,7 @@ function syncSong() {
     status: source.status,
     track: source.track || null,
   };
-  const message = plan ? "" : STATUS_TEXT[source.status] || STATUS_TEXT.not_found;
+  const message = plan ? "" : statusText(source);
   statusBox.textContent = message;
   statusBox.hidden = !!plan;
   if (!plan) {
@@ -210,16 +220,40 @@ function render() {
   if (!ctx) return;
   if (sourceDirty) {
     sourceDirty = false;
+    repaint = true;
     syncSong();
   }
   if (!state.plan) {
+    // Nothing playing, or no lyrics yet: the page is empty, and an empty page needs clearing once,
+    // not sixty times a second.
+    const empty = `none|${state.key}|${viewport.width}x${viewport.height}@${viewport.dpr}`;
+    if (!repaint && empty === paintedKey) return;
+    repaint = false;
+    paintedKey = empty;
     clearStage();
     return;
   }
 
   const layout = layoutFor();
   const position = ag.livePositionMs() / 1000;
-  state.tour.ensure(state.plan.legAt(position));
+  roadsBuilt += state.tour.ensure(state.plan.legAt(position));
+  // Paused, nothing moves but the arrival card's clock (once a minute): the city is not painted
+  // again until something on screen changes (frame.js).
+  const key = frameKey({
+    song: state.key,
+    position,
+    atMs: ag.nowMs(),
+    metric,
+    reduced,
+    scale: textScale(ag.settings, "map"),
+    layout,
+    width: viewport.width,
+    height: viewport.height,
+    roads: roadsBuilt,
+  });
+  if (!repaint && key === paintedKey) return;
+  repaint = false;
+  paintedKey = key;
   const scene = buildScene({
     plan: state.plan,
     roads: state.tour.roads,

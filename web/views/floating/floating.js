@@ -11,7 +11,8 @@ import { accentFor, lyricsFont } from "../../shared/prefs.js";
 import { lyricsFamily } from "../../shared/fonts.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
-import { frameAt, nextTextLine, stateFromSearch, cleanState } from "./model.js";
+import { frameAt, nextTextLine, renderKey, stateFromSearch, cleanState } from "./model.js";
+import { statusOf } from "../../shared/lyricstatus.js";
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -168,13 +169,14 @@ function applyLook() {
 function render() {
   const track = ag.track;
   const f = frameAt(track, ag.lyrics, ag.livePositionMs());
-  const key = `${f.mode}|${track ? track.id : ""}|${f.current}|${f.next}|${f.status || ""}`;
+  // A reconnect with no track has to redraw too: the key carries the connection (model.js).
+  const key = renderKey(f, track, ag.connected);
   if (key !== shownKey) {
     shownKey = key;
     cur.className = "line cur";
     next.className = "line next";
     if (f.mode === "empty") {
-      cur.textContent = ag.connected ? "Nothing playing" : "Waiting for Afterglow…";
+      cur.textContent = statusOf({ connected: ag.connected }).text;
       cur.classList.add("title");
       next.textContent = "";
       words = [];
@@ -182,11 +184,10 @@ function render() {
       cur.textContent = track.title || "";
       cur.classList.add("title");
       next.classList.add("sub");
-      const why = f.status === "loading" ? "Looking for lyrics…" : f.status === "plain" ? "Lyrics without timing" : "No lyrics for this song";
-      next.textContent = [track.artist, why].filter(Boolean).join(" · ");
+      next.textContent = [track.artist, f.note].filter(Boolean).join(" · ");
       words = [];
     } else {
-      const lines = ag.lyrics.lines;
+      const lines = f.lines;
       if (f.current >= 0) {
         buildLine(lines[f.current]);
         next.textContent = textOf(lines, f.next);

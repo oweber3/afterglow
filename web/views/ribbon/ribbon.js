@@ -1,7 +1,8 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
+import { timingAt, wordTimings } from "../../shared/timing.js";
+import { mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
 import { spring } from "./spring.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
 import { effectScale, renderQuality } from "../../shared/quality.js";
@@ -50,6 +51,9 @@ ag.on("settings", syncGlowScale);
 window.addEventListener("resize", syncGlowScale);
 syncGlowScale();
 const songCard = mountSongCard(rootEl);
+// The status line: one short message whenever there is no lyric to read, so the view is never a
+// blank screen (shared/lyricstatus.js). Its own paper-white words, on this view's type.
+const status = mountStatus(document);
 
 const FONT = '"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif';
 const SLIDE_STIFFNESS = 450;  // line slide: a little quicker than the default spring
@@ -521,6 +525,21 @@ let trackT0 = 0;
 let rootOp = "";
 let stage = "";
 
+// What there is to read, and what to say when there is nothing: worked out when the song, its
+// lyrics or the connection change, not once a frame.
+let seenTrack = null, seenLyrics = null, seenConnected = null;
+let linesNow = null;
+let statusNow = { kind: "", text: "" };
+function readSource() {
+  if (seenTrack === ag.track && seenLyrics === ag.lyrics && seenConnected === ag.connected) return;
+  seenTrack = ag.track;
+  seenLyrics = ag.lyrics;
+  seenConnected = ag.connected;
+  // Timed lines, or plain lyrics on an even share of the song: untimed lyrics are read as text.
+  linesNow = timedLines(ag.track, ag.lyrics, ag.syncedLines);
+  statusNow = statusOf({ connected: ag.connected, track: ag.track, lyrics: ag.lyrics, syncedLines: ag.syncedLines });
+}
+
 function slideOffset(e, x, D) {
   // e: ms since the line started (enter), x: ms since it ended (exit)
   let off = 0;
@@ -547,6 +566,9 @@ function frame(now) {
   ctx.clearRect(0, 0, W, H);
 
   const track = ag.track;
+  readSource();
+  // Nothing playing: no lyrics to draw, and the status line says why (AG33).
+  status.set(statusAt(statusNow, { reading: !!linesNow }));
   if (!track) {
     if (rootOp !== "0") { rootEl.style.opacity = "0"; rootOp = "0"; }
     curTrackId = null;
@@ -564,14 +586,13 @@ function frame(now) {
   const u = MN / 1440;
   const tu = u;   // the trail's line width unit (the retired Trail option: always normal)
   const needed = new Set();
-  const lyr = ag.lyrics;
-  const synced = !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
+  const reading = !!linesNow;
   ctx.globalCompositeOperation = "lighter";
   const idlePhase = STILL || red ? 0.9 : now / 2400;
 
-  if (synced) {
+  if (reading) {
     stage = "synced";
-    const lines = ag.syncedLines;
+    const lines = linesNow;
     const pos = ag.livePositionMs();
     const t = timingAt(lines, pos);
     let maxVis = 0;
@@ -645,8 +666,8 @@ function frame(now) {
 
   // The song card at the top (Song card options), timed from when this song appeared.
   // "At start" counts from when timed lyrics first show for this song (they may come late).
-  if (synced) cardSince = cardClock.at(track.id, ag.positionMs(), now);  // a new song, or this one again
-  const want = cardShown(O.ribbon_card, STILL ? 0 : now - cardSince, synced, true) ? 1 : 0;
+  if (reading) cardSince = cardClock.at(track.id, ag.positionMs(), now);  // a new song, or this one again
+  const want = cardShown(O.ribbon_card, STILL ? 0 : now - cardSince, reading, true) ? 1 : 0;
   cardAlpha = STILL || red ? want : stepFade(cardAlpha, want, cardLast ? now - cardLast : 0);
   cardLast = now;
   const rect = songCard.update(track, { alpha: cardAlpha, place: O.ribbon_card_place, font: fontStyle });

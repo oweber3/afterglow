@@ -1,0 +1,141 @@
+// What a look shows when it has no lyric line to draw: one short status message, worded the same
+// way everywhere, plus the two cases that are not a message at all - a gap inside a song (three
+// dots) and lyrics without timing, which are shown as text on an even share of the song.
+//
+// The owner's rule for every look: a look never goes blank. No lyrics, loading, idle and waiting
+// for the connection each show a short message; an instrumental is not "missing lyrics"; a gap
+// between two lines shows dots; untimed (plain) lyrics are read as text rather than replaced by a
+// note. Whatever is on screen is also what a screen reader is told: a look either shows this text
+// visibly in its own status line or hands the same string to its announce-only element.
+//
+//   import { statusOf } from "../../shared/lyricstatus.js";
+//   const state = statusOf({ connected: ag.connected, track: ag.track, lyrics: ag.lyrics, syncedLines: ag.syncedLines });
+//   statusBox.textContent = state.text;   // "" when there are lines to draw
+//
+//   const lines = timedLines(ag.track, ag.lyrics, ag.syncedLines);   // synced, or plain as text
+//
+// Pure apart from mountStatus, which builds the status line a look without one of its own can use
+// (ribbon, kinetic, neon). Tokens come from web/shared/tokens.css.
+
+import { hasLyricText, plainTimeline } from "./timing.js";
+
+// The one wording. Keep these short: they are read at a glance and announced.
+export const STATUS = Object.freeze({
+  idle: "Nothing playing",
+  waiting: "Waiting for Afterglow…",
+  loading: "Loading lyrics…",
+  instrumental: "Instrumental",
+  unavailable: "Lyrics unavailable",
+});
+
+// A gap between two lyric lines (or a long instrumental stretch between songs' lyrics), as Aura's
+// breathing dots and Glass show it.
+export const GAP = "…";
+
+// The lines of a plain (unsynced) lyric block: one per printed line, blank lines dropped.
+export function plainText(plain) {
+  return String(plain || "").split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
+}
+
+// The lines a look draws for the song it is showing: the timed lines when the song has them, the
+// plain lyrics laid out on an even share of it when they are all it has (untimed lyrics are shown
+// as text, never replaced by a note), or null when there is nothing to draw. Lines are
+// {text, start_ms, end_ms} without word timing: every look estimates the words inside a line.
+export function timedLines(track, lyrics, syncedLines = null) {
+  if (!track || !lyrics || lyrics.track_id !== track.id) return null;
+  if (lyrics.status === "synced") return hasLyricText(syncedLines) ? syncedLines : null;
+  if (lyrics.status === "plain") {
+    const { lines } = plainTimeline(plainText(lyrics.plain), track.duration_ms);
+    return lines.length ? lines : null;
+  }
+  return null;
+}
+
+const state = (kind) => ({ kind, text: STATUS[kind] || "" });
+
+// What to say when there is no line to show: {kind, text}. kind "" means the look has lines to
+// draw (timed or plain), so it shows them and says nothing.
+//   connected  false while the app's backend is not reachable (Waiting for Afterglow…)
+//   track      the song on screen, or null
+//   lyrics     the lyrics message, or null
+//   syncedLines the client's timed lines for the track (ag.syncedLines)
+export function statusOf({ connected = true, track = null, lyrics = null, syncedLines = null } = {}) {
+  if (!track) return state(connected === false ? "waiting" : "idle");
+  if (timedLines(track, lyrics, syncedLines)) return state("");
+  const mine = !!lyrics && lyrics.track_id === track.id;
+  if (!mine || lyrics.status === "loading") return state("loading");
+  if (lyrics.status === "instrumental") return state("instrumental");
+  return state("unavailable");
+}
+
+// The wording for a look that has already worked out its own state, in its own words: "idle",
+// "loading", "instrumental" or "not_found" (its own or the app's), and "" when it has lines to read
+// ("synced", "plain"). A view that reads the messages itself can say this instead of keeping a table.
+export function statusWords(kind, connected = true) {
+  if (kind === "synced" || kind === "plain") return "";
+  if (kind === "idle") return connected === false ? STATUS.waiting : STATUS.idle;
+  if (kind === "loading") return STATUS.loading;
+  if (kind === "instrumental") return STATUS.instrumental;
+  return STATUS.unavailable;
+}
+
+// What a look's status line says at a moment: the state's wording when there is nothing to read,
+// the dots of a gap inside a song, or "" when there is a line on screen. `blank` is the look's own
+// judgement that no line of the song is visible right now (a gap between two lines).
+export function statusAt(state, { reading = false, blank = false } = {}) {
+  if (!reading) return state ? state.text : "";
+  return blank ? GAP : "";
+}
+
+// The line a look announces for a song with no lyric to draw: the song, then the status, as the
+// views have always joined them ("Paper Lanterns. The Tidepools. Instrumental"). The same string is
+// what a look shows, so nothing is announced that cannot be seen.
+export function statusLine({ title = "", artist = "", text = "" } = {}) {
+  return [title, artist, text].map((part) => String(part || "").trim()).filter(Boolean).join(". ");
+}
+
+// ---- the status line a look can mount (DOM) ------------------------------------------------
+
+const CSS = `
+.ag-status {
+  position: fixed; left: 50%; top: var(--ag-status-top, 50%); transform: translate(-50%, -50%);
+  margin: 0; max-width: min(84vw, 26em); z-index: 2;
+  font-family: var(--ag-font-system); font-size: clamp(13px, 1.5vmin, 19px); line-height: 1.3;
+  letter-spacing: 0.01em; text-align: center; text-wrap: balance;
+  color: var(--ag-white-60); opacity: 0; transition: opacity 160ms ease; pointer-events: none;
+}
+.ag-status.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .ag-status { transition: none; } }
+html.still .ag-status, html.reduced .ag-status { transition: none; }
+`;
+
+function addStyle(doc) {
+  if (!doc || doc.getElementById("ag-status-css")) return;
+  const st = doc.createElement("style");
+  st.id = "ag-status-css";
+  st.textContent = CSS;
+  (doc.head || doc.documentElement).appendChild(st);
+}
+
+// A look's status line: one element, visible exactly while there is something to say, and a live
+// region of its own, so the words on screen are the words announced. set("") hides it.
+// Where it sits: its own --ag-status-top (a look's stylesheet may set it).
+export function mountStatus(doc = document, { className = "" } = {}) {
+  addStyle(doc);
+  const el = doc.createElement("p");
+  el.className = className ? `ag-status ${className}` : "ag-status";
+  el.setAttribute("role", "status");
+  let shown = "";
+  (doc.body || doc.documentElement).append(el);
+  return {
+    element: el,
+    set(text) {
+      const next = String(text || "");
+      if (next === shown) return;
+      shown = next;
+      el.textContent = next;
+      el.classList.toggle("on", !!next);
+    },
+    get text() { return shown; },
+  };
+}

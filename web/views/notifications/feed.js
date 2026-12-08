@@ -85,12 +85,21 @@ export function kicksOf(words, position) {
 // MARK: Presence (NotificationsFeed.swift: NotifyFeed.presence)
 
 // The feed fades out after the last line, and dims in a long silence that has no glance row.
-export function presenceOf(plan, current, position) {
+// With reduced motion there is no fade at all: the same change happens where the fade would have
+// finished, in one step (the owner's rule for this look: instant, no arriving or fading motion).
+export function presenceOf(plan, current, position, reduceMotion = false) {
   const sinceEnd = position - plan.items[current].end;
+  const step = (elapsed, length) => elapsed >= length;
   if (current + 1 >= plan.items.length) {
+    if (reduceMotion) return step(sinceEnd, MOTION.lastFadeDelay + MOTION.lastFadeLength) ? 0 : 1;
     return 1 - smooth((sinceEnd - MOTION.lastFadeDelay) / MOTION.lastFadeLength);
   }
   const untilNext = plan.items[current + 1].start - position;
+  if (reduceMotion) {
+    const dimmed = step(sinceEnd, MOTION.idleDelay + MOTION.idleLength)
+      && step(untilNext, MOTION.idleLead + MOTION.idleLeadLength);
+    return dimmed ? 1 - MOTION.idleDim : 1;
+  }
   return 1
     - MOTION.idleDim
       * smooth((sinceEnd - MOTION.idleDelay) / MOTION.idleLength)
@@ -139,7 +148,9 @@ class NotifyStage {
   }
 
   // How far below its resting place the feed still is: every recent arrival starts a full slot down.
+  // With reduced motion an arrival is where it lands at once, so the feed never travels.
   push(time) {
+    if (!this.motion) return 0;
     let total = 0;
     const from = Math.max(0, this.newestSlot - SIZING.pushSlots + 1);
     for (let slot = from; slot <= this.newestSlot; slot++) {
@@ -190,7 +201,7 @@ class NotifyStage {
     }
     const shown = started.length ? started : [this.plan.items[range[0]]];
     const sizes = shown.map((item) => this.sizeOf(item));
-    const settles = shown.slice(1).map((item) => springValue(SPRINGS.stack, this.position - item.start));
+    const settles = shown.slice(1).map((item) => (this.motion ? springValue(SPRINGS.stack, this.position - item.start) : 1));
     // A stack grows by a peek per added banner, plus whatever taller or shorter the new front card is.
     let growth = 0;
     settles.forEach((settled, offset) => {
@@ -258,7 +269,7 @@ class NotifyStage {
   // the pill.
   arrivingCard(item, slot) {
     const age = this.position - item.start;
-    const grown = springValue(SPRINGS.panel, age);
+    const grown = this.motion ? springValue(SPRINGS.panel, age) : 1;
     const radius = this.radiusOf(item);
     if (item.kind === KIND.assistant && item.lead > 0) {
       const size = {
@@ -281,7 +292,7 @@ class NotifyStage {
         alpha: 1,
         blur: 0,
         content: 1,
-        handoff: Math.max(0, 1 - age / MOTION.handoff),
+        handoff: this.motion ? Math.max(0, 1 - age / MOTION.handoff) : 0,
       };
     }
     const scale = lerp(MOTION.arrivalScale, 1, grown);
@@ -298,8 +309,8 @@ class NotifyStage {
       rest: slot,
       radius: radius * scale,
       age,
-      alpha: fadeIn(age),
-      blur: arrivalBlur(age),
+      alpha: this.motion ? fadeIn(age) : 1,
+      blur: this.motion ? arrivalBlur(age) : 0,
       content: 1,
       handoff: 0,
     };
@@ -315,7 +326,7 @@ class NotifyStage {
       width: slot.width,
       height: sizes[frontIndex].height,
     };
-    const front = frontCard(shown[frontIndex], frontRest, settles[frontIndex - 1], this.position);
+    const front = frontCard(shown[frontIndex], frontRest, settles[frontIndex - 1], this.position, this.motion);
     const cards = [front];
     const cutouts = [{ rect: front.rect, radius: front.radius }];
     for (let index = frontIndex - 1; index >= 0; index--) {
@@ -339,10 +350,10 @@ function arrivalBlur(age) {
   return MOTION.arrivalBlur * Math.max(0, 1 - age / MOTION.arrivalBlurLength);
 }
 
-function frontCard(item, rest, settled, position) {
+function frontCard(item, rest, settled, position, motion = 1) {
   const age = position - item.start;
-  const scale = lerp(MOTION.stackEnterScale, 1, settled);
-  const drop = (MOTION.stackEnterShare * rest.height + MOTION.stackEnterExtra) * (1 - settled);
+  const scale = motion ? lerp(MOTION.stackEnterScale, 1, settled) : 1;
+  const drop = motion ? (MOTION.stackEnterShare * rest.height + MOTION.stackEnterExtra) * (1 - settled) : 0;
   const rect = {
     x: rest.x + rest.width / 2 - (rest.width * scale) / 2,
     y: rest.y + rest.height / 2 + drop - (rest.height * scale) / 2,
@@ -355,8 +366,8 @@ function frontCard(item, rest, settled, position) {
     rest,
     radius: METRICS.bannerRadius * scale,
     age,
-    alpha: fadeIn(age),
-    blur: arrivalBlur(age),
+    alpha: motion ? fadeIn(age) : 1,
+    blur: motion ? arrivalBlur(age) : 0,
     content: 1,
     handoff: 0,
     cutouts: [],
@@ -397,7 +408,7 @@ export function buildFeed({ plan, position, canvas, band, scale, reduceMotion })
   if (!(band > 0) || !(canvas.width > 0) || !plan.items.length) return null;
   const current = plan.currentIndex(position);
   if (current === null) return null;
-  const presence = presenceOf(plan, current, position);
+  const presence = presenceOf(plan, current, position, reduceMotion);
   if (presence < MOTION.presenceFloor) return null;
   const stage = new NotifyStage({ plan, current, position, canvas, band, scale, reduceMotion });
   const zoom = stage.zoom;

@@ -2,7 +2,8 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 // Constellation view: each word of the current line becomes a 4-point star.
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { currentLine, currentWord, hasLyricText } from "../../shared/timing.js";
+import { currentLine, currentWord } from "../../shared/timing.js";
+import { statusWords, timedLines } from "../../shared/lyricstatus.js";
 import { spring, bloom } from "./spring.js";
 import { createStarGlows } from "./glows.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
@@ -496,20 +497,21 @@ function frame(now) {
   ctx.restore();
 
   const track = ag.track, lyr = ag.lyrics;
+  // Timed lines, or plain lyrics laid out on an even share of the song: untimed lyrics are read as
+  // text, as in every look.
+  const lines = timedLines(track, lyr, ag.syncedLines);
   // the song card shows the title: then the message is only the status
   const titled = (sub) => (opt.card !== "off" ? [sub, null] : [track.title, sub]);
   let message = null;
 
-  if (!track) message = ["Nothing playing", null];
-  else if (!lyr || lyr.track_id !== track.id || lyr.status === "loading") message = titled("Loading lyrics");
-  else if (lyr.status === "instrumental") message = titled("Instrumental");
-  else if (lyr.status === "not_found") message = titled("No lyrics found");
-  else if (lyr.status === "plain") message = titled("Lyrics aren't synced for this song");
-  else if (lyr.status === "synced" && !hasLyricText(ag.syncedLines)) message = titled("No lyrics found");
-  else if (lyr.status === "synced") {
+  if (!lines) {
+    const kind = !track ? "idle" : (!lyr || lyr.track_id !== track.id || lyr.status === "loading" ? "loading" : lyr.status);
+    // One wording for every look (shared/lyricstatus.js).
+    const text = statusWords(kind, ag.connected);
+    message = track ? titled(text) : [text, null];
+  } else {
     // Everything below is a pure function of the lyric position (seek-safe).
     const pos = ag.livePositionMs();
-    const lines = ag.syncedLines;
     const ci = currentLine(lines, pos).index;
     const tail = LINGER_MS[opt.linger] ?? LINGER_MS.normal;
     ctx.save();

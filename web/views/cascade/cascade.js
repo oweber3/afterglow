@@ -1,7 +1,8 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { wordTimings, hasLyricText } from "../../shared/timing.js";
+import { wordTimings } from "../../shared/timing.js";
+import { timedLines } from "../../shared/lyricstatus.js";
 import { frameGate, followQuality, quietCap } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign, backgroundMode, backgroundsFor } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
@@ -794,12 +795,10 @@ function frame(now) {
   applyColors(track);
 
   const lyr = ag.lyrics;
-  const synced =
-    !!track &&
-    !!lyr &&
-    lyr.track_id === track.id &&
-    lyr.status === "synced" &&
-    hasLyricText(ag.syncedLines);
+  // Timed lines, or plain lyrics laid out on an even share of the song: untimed lyrics are read as
+  // text, as in every look (shared/lyricstatus.js).
+  const lines = timedLines(track, lyr, ag.syncedLines);
+  const synced = !!lines;
 
   const trackKey = (track ? track.id : "") + "|" + (lyr ? `${lyr.track_id}:${lyr.status}` : "");
   if (trackKey !== lastTrackKey) {
@@ -828,7 +827,6 @@ function frame(now) {
   for (const ln of lineCache.values()) ln.used = false;
 
   if (synced) {
-    const lines = ag.syncedLines;
     const pos = ag.livePositionMs();
     const state = computeCascadeState(lines, pos, red);
     const visibleSet = new Set();
