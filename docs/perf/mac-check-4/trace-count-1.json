@@ -1,0 +1,12 @@
+{
+  "start": "2026-12-08T23:02:25.767Z",
+  "end": "2026-12-08T23:02:37.326Z",
+  "counts": {
+    "DrawFrame:I:6055": 600,
+    "DrawFrame:I:6059": 555,
+    "EndActivateToSubmitCompositorFrame:b:6059": 555,
+    "EndActivateToSubmitCompositorFrame:e:6059": 555,
+    "EndActivateToSubmitCompositorFrame:b:6055": 600,
+    "EndActivateToSubmitCompositorFrame:e:6055": 600
+  }
+}

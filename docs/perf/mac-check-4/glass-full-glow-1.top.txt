@@ -1,0 +1,720 @@
+Processes: 770 total, 2 running, 768 sleeping, 3331 threads
+2026/12/08 17:09:59
+Load Avg: 2.05, 2.50, 5.17
+CPU usage: 7.89% user, 17.89% sys, 74.21% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 241748 total, 4157M resident, 520M private, 2714M shared.
+PhysMem: 15G used (2258M wired, 812M compressor), 612M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 753699/498M in, 628541/311M out.
+Disks: 529343/14G read, 314466/5729M written.
+
+PID    COMMAND          %CPU MEM   IDLEW POWER
+10930  Electron Helper  0.0  35M   5     0.0
+6061   Electron Helper  0.0  9025K 373   0.0
+6060   Electron Helper  0.0  36M   7     0.0
+6059   Electron Helper  0.0  42M   1470  0.0
+6058   Python           0.0  43M   147   0.0
+6057   Python           0.0  85M   1807  0.0
+6055   Electron Helper  0.0  154M  790   0.0
+6054   Electron Helper  0.0  9569K 10    0.0
+6053   Electron Helper  0.0  426M  3044  0.0
+6052   Electron         0.0  63M   26    0.0
+2261   Music            0.0  229M  748   0.0
+416    WindowServer     0.0  807M  18834 0.0
+Processes: 770 total, 4 running, 766 sleeping, 3320 threads
+2026/12/08 17:10:00
+Load Avg: 2.05, 2.50, 5.17
+CPU usage: 10.79% user, 8.72% sys, 80.48% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 520M private, 2714M shared.
+PhysMem: 15G used (2273M wired, 812M compressor), 599M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 754156/498M in, 628996/311M out.
+Disks: 529343/14G read, 314466/5729M written.
+
+PID    COMMAND          %CPU MEM   IDLEW  POWER
+416    WindowServer     43.3 807M+ 18857+ 44.2
+6053   Electron Helper  15.9 442M+ 3051+  16.2
+6059   Electron Helper  7.2  42M+  1473+  7.3
+2261   Music            4.8  229M  748    4.8
+6055   Electron Helper  4.4  154M+ 791+   4.4
+6057   Python           4.2  85M   1808+  4.2
+6052   Electron         3.5  63M-  26     3.5
+6060   Electron Helper  2.2  37M+  8+     2.3
+6058   Python           1.4  43M   147    1.4
+6061   Electron Helper  0.7  9025K 373    0.7
+6054   Electron Helper  0.2  9569K 10     0.2
+10930  Electron Helper  0.0  35M   5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3316 threads
+2026/12/08 17:10:01
+Load Avg: 2.05, 2.50, 5.17
+CPU usage: 11.19% user, 7.85% sys, 80.95% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 520M private, 2714M shared.
+PhysMem: 15G used (2317M wired, 812M compressor), 595M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 754619/498M in, 629456/312M out.
+Disks: 529343/14G read, 314468/5729M written.
+
+PID    COMMAND          %CPU MEM   IDLEW  POWER
+416    WindowServer     42.4 807M  18881+ 43.5
+6053   Electron Helper  19.0 448M+ 3058+  19.4
+6059   Electron Helper  8.8  41M-  1476+  8.9
+6055   Electron Helper  5.6  153M- 793+   5.6
+6057   Python           5.0  85M   1809+  5.0
+2261   Music            4.8  229M  749+   4.8
+6052   Electron         4.1  63M+  26     4.1
+6060   Electron Helper  2.7  37M+  8      2.7
+6058   Python           2.0  43M   147    2.0
+6061   Electron Helper  0.8  9025K 373    0.8
+6054   Electron Helper  0.3  9569K 10     0.3
+10930  Electron Helper  0.0  35M   5      0.0
+Processes: 770 total, 2 running, 768 sleeping, 3316 threads
+2026/12/08 17:10:02
+Load Avg: 2.05, 2.50, 5.17
+CPU usage: 10.32% user, 7.86% sys, 81.80% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 520M private, 2714M shared.
+PhysMem: 15G used (2284M wired, 812M compressor), 586M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 755089/498M in, 629925/312M out.
+Disks: 529343/14G read, 314468/5729M written.
+
+PID    COMMAND          %CPU MEM   IDLEW  POWER
+416    WindowServer     42.3 807M  18901+ 43.3
+6053   Electron Helper  18.1 458M+ 3071+  18.7
+6059   Electron Helper  8.4  42M+  1479+  8.5
+6055   Electron Helper  5.7  153M  794+   5.7
+2261   Music            5.2  229M  750+   5.3
+6057   Python           5.1  85M   1811+  5.2
+6052   Electron         4.3  63M-  26     4.3
+6060   Electron Helper  2.7  38M+  8      2.7
+6058   Python           1.2  43M   147    1.2
+6061   Electron Helper  0.9  9025K 374+   0.9
+6054   Electron Helper  0.3  9569K 10     0.3
+10930  Electron Helper  0.0  35M   5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3316 threads
+2026/12/08 17:10:03
+Load Avg: 1.97, 2.47, 5.14
+CPU usage: 10.47% user, 7.85% sys, 81.66% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 520M private, 2714M shared.
+PhysMem: 15G used (2331M wired, 812M compressor), 579M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 755563/499M in, 630396/312M out.
+Disks: 529343/14G read, 314468/5729M written.
+
+PID    COMMAND          %CPU MEM   IDLEW  POWER
+416    WindowServer     42.6 807M+ 18918+ 43.4
+6053   Electron Helper  20.2 465M+ 3077+  20.4
+6059   Electron Helper  8.8  42M+  1482+  8.9
+6055   Electron Helper  5.1  153M  794    5.1
+6057   Python           4.9  85M   1813+  5.0
+2261   Music            4.8  229M  752+   4.9
+6052   Electron         4.1  62M-  26     4.1
+6060   Electron Helper  2.4  38M+  8      2.4
+6058   Python           1.8  43M   147    1.8
+6061   Electron Helper  0.8  9025K 374    0.8
+6054   Electron Helper  0.3  9569K 10     0.3
+10930  Electron Helper  0.0  35M   5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3256 threads
+2026/12/08 17:10:04
+Load Avg: 1.97, 2.47, 5.14
+CPU usage: 11.15% user, 8.6% sys, 80.78% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 520M private, 2714M shared.
+PhysMem: 15G used (2329M wired, 812M compressor), 587M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 756028/499M in, 630858/312M out.
+Disks: 529343/14G read, 314468/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.2 807M   18934+ 43.0
+6053   Electron Helper  21.2 460M-  3080+  21.4
+6059   Electron Helper  11.2 42M+   1487+  11.4
+6057   Python           6.0  85M    1815+  6.1
+6055   Electron Helper  5.6  153M   794    5.6
+2261   Music            5.2  229M-  752    5.2
+6052   Electron         4.7  62M+   26     4.7
+6060   Electron Helper  3.1  38M+   8      3.1
+6058   Python           2.4  43M    147    2.4
+6061   Electron Helper  0.8  9025K  375+   0.8
+6054   Electron Helper  0.3  9553K- 10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3254 threads
+2026/12/08 17:10:06
+Load Avg: 1.97, 2.47, 5.14
+CPU usage: 11.15% user, 8.18% sys, 80.66% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 520M private, 2714M shared.
+PhysMem: 15G used (2285M wired, 812M compressor), 593M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 756850/500M in, 631369/313M out.
+Disks: 529343/14G read, 314468/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     43.0 807M   18948+ 43.7
+6053   Electron Helper  20.0 452M-  3093+  20.6
+6059   Electron Helper  8.7  42M    1493+  9.0
+2261   Music            7.6  230M+  753+   7.7
+6055   Electron Helper  6.4  153M-  794    6.4
+6057   Python           5.5  85M    1822+  5.8
+6052   Electron         4.7  63M+   26     4.7
+6060   Electron Helper  3.2  39M+   8      3.2
+6058   Python           1.6  43M    147    1.6
+6061   Electron Helper  0.8  9025K  375    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3251 threads
+2026/12/08 17:10:07
+Load Avg: 1.97, 2.47, 5.14
+CPU usage: 12.27% user, 8.38% sys, 79.33% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 520M private, 2714M shared.
+PhysMem: 15G used (2315M wired, 812M compressor), 600M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 757318/500M in, 631838/313M out.
+Disks: 529343/14G read, 314472/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.8 807M   18963+ 43.5
+6053   Electron Helper  21.3 447M-  3106+  21.9
+6059   Electron Helper  9.7  42M+   1497+  9.9
+6055   Electron Helper  5.9  153M+  794    5.9
+6057   Python           5.6  85M    1824+  5.7
+2261   Music            5.3  230M-  753    5.3
+6052   Electron         4.4  62M-   26     4.4
+6060   Electron Helper  3.0  39M+   8      3.0
+6058   Python           1.8  43M    147    1.8
+6061   Electron Helper  0.8  9025K  375    0.8
+6054   Electron Helper  0.2  9553K  10     0.2
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3244 threads
+2026/12/08 17:10:08
+Load Avg: 1.97, 2.47, 5.14
+CPU usage: 10.83% user, 7.89% sys, 81.27% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 520M private, 2714M shared.
+PhysMem: 15G used (2262M wired, 812M compressor), 612M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 757803/500M in, 632321/313M out.
+Disks: 529343/14G read, 314472/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.3 807M   18976+ 42.9
+6053   Electron Helper  21.3 435M-  3114+  21.7
+6059   Electron Helper  9.2  42M-   1499+  9.3
+6057   Python           5.8  85M    1827+  6.0
+6055   Electron Helper  5.8  153M   794    5.8
+2261   Music            5.1  230M   754+   5.1
+6052   Electron         4.6  62M+   26     4.6
+6060   Electron Helper  3.1  40M+   8      3.1
+6058   Python           2.1  43M    147    2.1
+6061   Electron Helper  0.8  9025K  375    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 5 running, 765 sleeping, 3255 threads
+2026/12/08 17:10:09
+Load Avg: 1.81, 2.43, 5.11
+CPU usage: 12.14% user, 8.49% sys, 79.36% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 520M private, 2714M shared.
+PhysMem: 15G used (2308M wired, 811M compressor), 603M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 758270/500M in, 632783/313M out.
+Disks: 529350/14G read, 314472/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     43.8 807M-  18984+ 44.2
+6053   Electron Helper  21.4 446M+  3121+  21.7
+6059   Electron Helper  8.9  42M+   1500+  9.0
+2261   Music            5.5  230M+  754    5.5
+6055   Electron Helper  5.4  153M-  794    5.4
+6057   Python           5.3  85M    1830+  5.5
+6052   Electron         4.3  63M+   26     4.3
+6060   Electron Helper  2.8  40M+   8      2.8
+6058   Python           1.4  43M    147    1.4
+6061   Electron Helper  0.8  9025K  376+   0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 2 running, 768 sleeping, 3254 threads
+2026/12/08 17:10:10
+Load Avg: 1.81, 2.43, 5.11
+CPU usage: 10.46% user, 8.32% sys, 81.21% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2714M shared.
+PhysMem: 15G used (2324M wired, 811M compressor), 595M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 758754/501M in, 633266/313M out.
+Disks: 529350/14G read, 314472/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.6 807M   18999+ 43.3
+6053   Electron Helper  20.6 455M+  3122+  20.7
+6059   Electron Helper  8.3  42M-   1500   8.3
+2261   Music            5.4  230M   755+   5.5
+6057   Python           4.8  85M    1832+  4.9
+6055   Electron Helper  4.6  153M   794    4.6
+6052   Electron         3.9  62M-   26     3.9
+6058   Python           2.3  43M+   147    2.3
+6060   Electron Helper  2.3  40M+   8      2.3
+6061   Electron Helper  0.8  9025K  377+   0.9
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3245 threads
+2026/12/08 17:10:11
+Load Avg: 1.81, 2.43, 5.11
+CPU usage: 10.47% user, 8.28% sys, 81.24% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2714M shared.
+PhysMem: 15G used (2286M wired, 811M compressor), 584M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 759245/501M in, 633757/314M out.
+Disks: 529350/14G read, 314472/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.3 807M+  19021+ 43.3
+6053   Electron Helper  18.1 467M+  3126+  18.3
+6059   Electron Helper  8.3  42M+   1504+  8.5
+6055   Electron Helper  5.6  153M+  794    5.6
+6057   Python           5.3  85M    1833+  5.3
+2261   Music            5.0  229M-  756+   5.0
+6052   Electron         4.2  62M+   26     4.2
+6060   Electron Helper  2.9  41M+   8      2.9
+6058   Python           1.7  43M+   147    1.7
+6061   Electron Helper  0.8  9025K  379+   0.9
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 4 running, 766 sleeping, 3237 threads
+2026/12/08 17:10:12
+Load Avg: 1.81, 2.43, 5.11
+CPU usage: 10.60% user, 7.77% sys, 81.62% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2714M shared.
+PhysMem: 15G used (2296M wired, 811M compressor), 610M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 759714/501M in, 634225/314M out.
+Disks: 529350/14G read, 314472/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.4 807M   19036+ 43.1
+6053   Electron Helper  18.7 435M-  3129+  18.9
+6059   Electron Helper  8.4  42M+   1504   8.4
+6055   Electron Helper  5.2  153M+  794    5.2
+2261   Music            5.0  229M   756    5.0
+6057   Python           4.8  85M    1837+  5.0
+6052   Electron         3.9  63M+   26     3.9
+6060   Electron Helper  2.5  41M+   8      2.5
+6058   Python           1.5  43M    148+   1.5
+6061   Electron Helper  0.8  9025K  379    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3258 threads
+2026/12/08 17:10:13
+Load Avg: 1.81, 2.43, 5.11
+CPU usage: 12.28% user, 8.43% sys, 79.27% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2714M shared.
+PhysMem: 15G used (2328M wired, 811M compressor), 588M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 760213/501M in, 634736/314M out.
+Disks: 529351/14G read, 314547/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     41.9 807M-  19053+ 42.7
+6053   Electron Helper  20.7 460M+  3133+  20.9
+6059   Electron Helper  9.9  42M+   1505+  10.0
+6055   Electron Helper  5.4  153M-  794    5.4
+6057   Python           5.2  85M    1840+  5.3
+2261   Music            4.7  229M   758+   4.8
+6052   Electron         4.3  62M-   26     4.3
+6060   Electron Helper  3.0  42M+   8      3.0
+6058   Python           1.5  43M    148    1.5
+6061   Electron Helper  0.7  9025K  379    0.7
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 4 running, 766 sleeping, 3261 threads
+2026/12/08 17:10:14
+Load Avg: 1.98, 2.46, 5.10
+CPU usage: 13.45% user, 10.83% sys, 75.71% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 193 total, 5456K resident, 0B private, 2715M shared.
+PhysMem: 15G used (2291M wired, 811M compressor), 586M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 760679/501M in, 635202/314M out.
+Disks: 529353/14G read, 314554/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     44.2 807M   19065+ 44.8
+6053   Electron Helper  15.8 460M-  3133   15.8
+6059   Electron Helper  7.2  42M-   1505   7.2
+6057   Python           4.9  85M    1841+  4.9
+6055   Electron Helper  4.7  153M+  794    4.7
+2261   Music            4.6  229M-  759+   4.6
+6052   Electron         4.0  62M+   26     4.0
+6060   Electron Helper  2.8  42M+   8      2.8
+6058   Python           1.8  43M    149+   1.8
+6061   Electron Helper  0.7  9025K  379    0.7
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 2 running, 768 sleeping, 3263 threads
+2026/12/08 17:10:15
+Load Avg: 1.98, 2.46, 5.10
+CPU usage: 13.16% user, 7.94% sys, 78.88% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2348M wired, 811M compressor), 572M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 761153/502M in, 635675/315M out.
+Disks: 529353/14G read, 314554/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.3 807M+  19082+ 43.1
+6053   Electron Helper  17.8 482M+  3137+  18.0
+6059   Electron Helper  6.6  42M+   1506+  6.6
+2261   Music            5.1  229M+  762+   5.2
+6057   Python           4.0  85M    1843+  4.1
+6055   Electron Helper  3.9  153M+  794    3.9
+6052   Electron         3.2  63M+   26     3.2
+6060   Electron Helper  2.0  42M+   8      2.0
+6058   Python           1.5  43M    149    1.5
+6061   Electron Helper  0.7  9025K  380+   0.8
+6054   Electron Helper  0.2  9553K  10     0.2
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3262 threads
+2026/12/08 17:10:16
+Load Avg: 1.98, 2.46, 5.10
+CPU usage: 10.82% user, 8.8% sys, 81.9% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2326M wired, 811M compressor), 584M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 761628/502M in, 636154/315M out.
+Disks: 529353/14G read, 314555/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.9 807M   19099+ 43.7
+6053   Electron Helper  19.2 470M-  3143+  19.5
+6059   Electron Helper  8.1  42M+   1508+  8.2
+2261   Music            5.5  229M-  762    5.5
+6055   Electron Helper  4.7  153M+  795+   4.7
+6057   Python           4.6  85M    1846+  4.7
+6052   Electron         3.9  62M-   26     3.9
+6060   Electron Helper  2.3  43M+   8      2.3
+6058   Python           1.6  43M    150+   1.6
+6061   Electron Helper  0.8  9025K  380    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 2 running, 768 sleeping, 3263 threads
+2026/12/08 17:10:17
+Load Avg: 1.98, 2.46, 5.10
+CPU usage: 10.29% user, 7.92% sys, 81.77% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2288M wired, 811M compressor), 586M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 762081/502M in, 636607/315M out.
+Disks: 529353/14G read, 314557/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.5 807M   19123+ 43.6
+6053   Electron Helper  19.0 459M-  3147+  19.2
+6059   Electron Helper  8.0  42M-   1511+  8.2
+6055   Electron Helper  5.9  153M-  796+   5.9
+6057   Python           5.7  85M    1850+  5.8
+2261   Music            5.0  229M+  763+   5.0
+6052   Electron         4.7  62M+   26     4.7
+6060   Electron Helper  3.2  43M+   8      3.2
+6058   Python           1.8  43M    150    1.8
+6061   Electron Helper  0.8  9025K  381+   0.9
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 2 running, 768 sleeping, 3263 threads
+2026/12/08 17:10:18
+Load Avg: 1.90, 2.43, 5.08
+CPU usage: 11.3% user, 7.94% sys, 81.2% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2322M wired, 811M compressor), 590M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 762547/502M in, 637072/315M out.
+Disks: 529353/14G read, 314558/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.9 807M   19132+ 43.3
+6053   Electron Helper  21.6 453M-  3155+  22.0
+6059   Electron Helper  10.1 42M+   1513+  10.2
+6055   Electron Helper  5.9  153M   796    5.9
+6057   Python           5.7  85M    1856+  6.0
+6052   Electron         4.7  63M+   26     4.7
+2261   Music            4.6  229M   763    4.6
+6060   Electron Helper  3.1  44M+   8      3.1
+6058   Python           1.8  43M    150    1.8
+6061   Electron Helper  0.8  9025K  381    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3257 threads
+2026/12/08 17:10:19
+Load Avg: 1.90, 2.43, 5.08
+CPU usage: 10.71% user, 7.89% sys, 81.38% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2256M wired, 811M compressor), 608M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 763012/503M in, 637535/315M out.
+Disks: 529353/14G read, 314558/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.0 807M   19143+ 42.5
+6053   Electron Helper  19.8 435M-  3170+  20.5
+6059   Electron Helper  9.0  42M+   1519+  9.3
+6055   Electron Helper  5.6  153M   797+   5.7
+6057   Python           5.5  85M    1859+  5.6
+2261   Music            5.0  229M   763    5.0
+6052   Electron         4.5  62M-   26     4.5
+6060   Electron Helper  2.8  44M+   8      2.8
+6058   Python           1.7  43M    150    1.7
+6061   Electron Helper  0.8  9025K  381    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3258 threads
+2026/12/08 17:10:20
+Load Avg: 1.90, 2.43, 5.08
+CPU usage: 10.91% user, 8.42% sys, 80.66% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2273M wired, 811M compressor), 602M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 763822/503M in, 638040/316M out.
+Disks: 529353/14G read, 314558/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.5 807M   19153+ 43.0
+6053   Electron Helper  19.7 445M+  3171+  19.7
+6059   Electron Helper  9.7  42M+   1525+  10.0
+2261   Music            8.1  230M+  764+   8.2
+6057   Python           5.5  85M    1860+  5.5
+6055   Electron Helper  5.4  153M+  797    5.4
+6052   Electron         4.1  62M+   26     4.1
+6060   Electron Helper  2.6  45M+   8      2.6
+6058   Python           2.4  43M    151+   2.4
+6061   Electron Helper  0.8  9025K  381    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3259 threads
+2026/12/08 17:10:22
+Load Avg: 1.90, 2.43, 5.08
+CPU usage: 11.6% user, 8.55% sys, 80.38% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2313M wired, 811M compressor), 607M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 764286/504M in, 638504/316M out.
+Disks: 529353/14G read, 314562/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     41.7 807M   19161+ 42.0
+6053   Electron Helper  19.2 444M-  3178+  19.5
+6059   Electron Helper  9.3  42M-   1529+  9.5
+6055   Electron Helper  5.5  147M-  797    5.5
+2261   Music            5.1  230M-  765+   5.2
+6057   Python           5.0  85M    1863+  5.1
+6052   Electron         4.1  63M+   26     4.1
+6060   Electron Helper  2.8  45M+   8      2.8
+6058   Python           1.9  43M    151    1.9
+6061   Electron Helper  0.8  9025K  381    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 2 running, 768 sleeping, 3253 threads
+2026/12/08 17:10:23
+Load Avg: 1.90, 2.43, 5.08
+CPU usage: 10.90% user, 7.81% sys, 81.27% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2321M wired, 811M compressor), 599M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 764741/504M in, 638958/316M out.
+Disks: 529353/14G read, 314562/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.6 807M   19184+ 43.7
+6053   Electron Helper  18.6 453M+  3188+  19.1
+6059   Electron Helper  8.4  42M+   1536+  8.8
+6055   Electron Helper  5.5  147M   798+   5.5
+6057   Python           5.3  85M    1865+  5.4
+2261   Music            5.0  230M   765    5.0
+6052   Electron         4.4  62M-   26     4.4
+6060   Electron Helper  4.3  37M-   8      4.3
+6058   Python           1.6  43M+   151    1.6
+6061   Electron Helper  0.8  9025K  383+   0.9
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 2 running, 768 sleeping, 3247 threads
+2026/12/08 17:10:24
+Load Avg: 1.83, 2.41, 5.06
+CPU usage: 10.71% user, 8.12% sys, 81.15% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2330M wired, 811M compressor), 592M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 765207/504M in, 639424/316M out.
+Disks: 529353/14G read, 314562/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.1 807M   19201+ 42.9
+6053   Electron Helper  21.6 461M+  3203+  22.3
+6059   Electron Helper  9.3  42M    1540+  9.5
+6055   Electron Helper  5.4  147M+  798    5.4
+6057   Python           5.4  85M+   1868+  5.5
+2261   Music            5.0  230M   765    5.0
+6052   Electron         4.3  62M+   26     4.3
+6060   Electron Helper  2.7  37M+   8      2.7
+6058   Python           1.8  43M    151    1.8
+6061   Electron Helper  0.8  9025K  383    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 2 running, 768 sleeping, 3247 threads
+2026/12/08 17:10:25
+Load Avg: 1.83, 2.41, 5.06
+CPU usage: 11.1% user, 8.14% sys, 80.83% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2320M wired, 811M compressor), 594M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 765653/504M in, 639868/317M out.
+Disks: 529353/14G read, 314562/5729M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.3 807M   19217+ 43.1
+6053   Electron Helper  22.2 459M-  3208+  22.4
+6059   Electron Helper  9.5  42M+   1543+  9.6
+6055   Electron Helper  5.8  147M-  799+   5.8
+6057   Python           5.6  85M    1870+  5.7
+2261   Music            4.9  230M   766+   5.0
+6052   Electron         4.8  63M+   26     4.8
+6060   Electron Helper  3.2  38M+   8      3.2
+6058   Python           1.8  43M    151    1.8
+6061   Electron Helper  0.8  9025K  383    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 2 running, 1 stuck, 767 sleeping, 3236 threads
+2026/12/08 17:10:26
+Load Avg: 1.83, 2.41, 5.06
+CPU usage: 10.46% user, 8.44% sys, 81.9% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2279M wired, 811M compressor), 603M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 766118/504M in, 640331/317M out.
+Disks: 529353/14G read, 314799/5733M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.9 807M   19240+ 43.9
+6053   Electron Helper  17.8 449M-  3216+  18.1
+6059   Electron Helper  8.6  42M-   1550+  8.9
+2261   Music            6.1  229M-  767+   6.1
+6057   Python           5.8  85M    1875+  6.1
+6055   Electron Helper  5.4  147M+  799    5.4
+6052   Electron         4.6  62M-   26     4.6
+6060   Electron Helper  3.1  38M+   8      3.1
+6058   Python           2.4  43M    151    2.4
+6061   Electron Helper  0.8  9025K  383    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3236 threads
+2026/12/08 17:10:27
+Load Avg: 1.83, 2.41, 5.06
+CPU usage: 10.66% user, 8.17% sys, 81.16% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2320M wired, 811M compressor), 605M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 766580/505M in, 640792/317M out.
+Disks: 529353/14G read, 314803/5733M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     42.5 807M   19254+ 43.2
+6053   Electron Helper  22.3 451M+  3229+  22.9
+6059   Electron Helper  9.3  42M+   1551+  9.3
+6055   Electron Helper  5.2  147M+  799    5.2
+2261   Music            5.2  229M-  767    5.2
+6057   Python           5.0  85M    1879+  5.2
+6052   Electron         4.1  62M+   26     4.1
+6060   Electron Helper  2.6  38M+   8      2.6
+6058   Python           1.5  43M    151    1.5
+6061   Electron Helper  0.8  9025K  383    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 2 running, 768 sleeping, 3235 threads
+2026/12/08 17:10:28
+Load Avg: 1.83, 2.41, 5.06
+CPU usage: 10.58% user, 8.11% sys, 81.29% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2261M wired, 811M compressor), 616M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 767053/505M in, 641264/317M out.
+Disks: 529353/14G read, 314803/5733M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     43.4 807M-  19273+ 44.3
+6053   Electron Helper  21.0 441M-  3235+  21.3
+6059   Electron Helper  9.7  42M+   1551   9.7
+6055   Electron Helper  5.1  147M+  800+   5.2
+6057   Python           5.0  85M    1883+  5.2
+2261   Music            4.8  229M   769+   4.9
+6052   Electron         4.1  63M+   26     4.1
+6060   Electron Helper  2.5  39M+   8      2.5
+6058   Python           1.9  43M+   151    1.9
+6061   Electron Helper  0.8  9025K  383    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 3 running, 767 sleeping, 3239 threads
+2026/12/08 17:10:29
+Load Avg: 1.85, 2.40, 5.04
+CPU usage: 10.27% user, 8.14% sys, 81.58% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2278M wired, 811M compressor), 608M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 767511/505M in, 641720/317M out.
+Disks: 529353/14G read, 314803/5733M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     43.4 807M   19285+ 44.0
+6053   Electron Helper  20.4 450M+  3244+  20.8
+6059   Electron Helper  8.8  42M    1553+  8.9
+6055   Electron Helper  5.3  147M+  800    5.3
+6057   Python           5.2  85M    1887+  5.4
+2261   Music            4.9  229M-  769    4.9
+6052   Electron         4.2  62M-   27+    4.2
+6060   Electron Helper  2.5  39M+   8      2.5
+6058   Python           1.4  43M    151    1.4
+6061   Electron Helper  0.8  9025K  383    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0
+Processes: 770 total, 2 running, 768 sleeping, 3234 threads
+2026/12/08 17:10:30
+Load Avg: 1.85, 2.40, 5.04
+CPU usage: 10.74% user, 8.14% sys, 81.10% idle
+SharedLibs: 1031M resident, 225M data, 197M linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 2715M shared.
+PhysMem: 15G used (2319M wired, 811M compressor), 606M unused.
+VM: 366T vsize, 57G framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 767982/505M in, 642189/318M out.
+Disks: 529353/14G read, 314803/5733M written.
+
+PID    COMMAND          %CPU MEM    IDLEW  POWER
+416    WindowServer     43.1 807M   19301+ 43.9
+6053   Electron Helper  20.6 452M+  3254+  21.1
+6059   Electron Helper  9.1  42M-   1555+  9.2
+6055   Electron Helper  5.5  147M+  800    5.5
+6057   Python           5.4  85M    1892+  5.7
+2261   Music            4.7  229M   769    4.7
+6052   Electron         4.3  63M+   27     4.3
+6060   Electron Helper  2.9  40M+   8      2.9
+6058   Python           1.8  43M    151    1.8
+6061   Electron Helper  0.8  9025K  383    0.8
+6054   Electron Helper  0.3  9553K  10     0.3
+10930  Electron Helper  0.0  35M    5      0.0

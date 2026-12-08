@@ -1,0 +1,2273 @@
+{
+  "before": {
+    "visibility": "visible",
+    "w": 1920,
+    "h": 1243
+  },
+  "t0": "2026-12-08T23:24:32.410Z",
+  "state": {
+    "visibility": "visible",
+    "frames": 1200,
+    "changes": []
+  },
+  "end": {
+    "visibility": "visible",
+    "frames": 4888,
+    "changes": []
+  },
+  "samples": [
+    {
+      "at": "2026-12-08T23:24:32.413Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 4,
+          "rssKB": 212720,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 23.1,
+          "rssKB": 283728,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7.6,
+          "rssKB": 330368,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 5.5,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 3.2,
+          "rssKB": 77488,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 7.8,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 2.1,
+          "rssKB": 125664,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:33.465Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.2,
+          "rssKB": 212720,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 31.7,
+          "rssKB": 283664,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 5.9,
+          "rssKB": 330368,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1,
+          "rssKB": 77504,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 5.9,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.5,
+          "rssKB": 125664,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:34.516Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.8,
+          "rssKB": 212720,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 29.3,
+          "rssKB": 283664,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.6,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 8.1,
+          "rssKB": 330384,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.7,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1,
+          "rssKB": 77504,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 7,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 2,
+          "rssKB": 125664,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:35.560Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.1,
+          "rssKB": 212720,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 31.2,
+          "rssKB": 283888,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.2,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 8.8,
+          "rssKB": 330416,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 3.8,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 0.9,
+          "rssKB": 77504,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 5.6,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.5,
+          "rssKB": 125664,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:36.609Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.5,
+          "rssKB": 212720,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 24.9,
+          "rssKB": 283888,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 6.7,
+          "rssKB": 330432,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.6,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.3,
+          "rssKB": 77504,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 7.7,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 2.3,
+          "rssKB": 125664,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:37.645Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.1,
+          "rssKB": 212720,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 29.5,
+          "rssKB": 283936,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 6.2,
+          "rssKB": 330432,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.5,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.5,
+          "rssKB": 77504,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6.5,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.5,
+          "rssKB": 125664,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:38.694Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.4,
+          "rssKB": 212768,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 32.5,
+          "rssKB": 283840,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7.7,
+          "rssKB": 330432,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.5,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.7,
+          "rssKB": 77504,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 8,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.8,
+          "rssKB": 125664,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:39.744Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.7,
+          "rssKB": 212848,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 27.1,
+          "rssKB": 285296,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 9.3,
+          "rssKB": 330464,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 5.1,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.5,
+          "rssKB": 77504,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 7.2,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.8,
+          "rssKB": 125664,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:40.797Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 4.8,
+          "rssKB": 212848,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 14.9,
+          "rssKB": 284608,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.4,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 5,
+          "rssKB": 330000,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 6.3,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.3,
+          "rssKB": 77520,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 10.6,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 2.8,
+          "rssKB": 125664,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:41.852Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 4.8,
+          "rssKB": 212848,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 16.5,
+          "rssKB": 284576,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 3.7,
+          "rssKB": 330000,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 5.8,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.2,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 11.4,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 5.8,
+          "rssKB": 125696,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:42.913Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.4,
+          "rssKB": 212864,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 27.5,
+          "rssKB": 284544,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 6.7,
+          "rssKB": 330080,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.7,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 2.1,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 5.9,
+          "rssKB": 132768,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.7,
+          "rssKB": 125696,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:43.961Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.7,
+          "rssKB": 212864,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 32.6,
+          "rssKB": 284576,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.7,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7.5,
+          "rssKB": 330080,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.7,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.5,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6.4,
+          "rssKB": 132768,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.8,
+          "rssKB": 125696,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:45.006Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.7,
+          "rssKB": 212864,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 36.6,
+          "rssKB": 283216,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.5,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7.2,
+          "rssKB": 330032,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.2,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.7,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6.7,
+          "rssKB": 132768,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.7,
+          "rssKB": 125696,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:46.052Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 2.8,
+          "rssKB": 212864,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 33.8,
+          "rssKB": 284368,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.2,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 6.5,
+          "rssKB": 330608,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 3.6,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 0.6,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 5.6,
+          "rssKB": 132768,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.5,
+          "rssKB": 125696,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:47.102Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.2,
+          "rssKB": 212864,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 26.9,
+          "rssKB": 284384,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52784,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 6.4,
+          "rssKB": 330624,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.2,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 0.9,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6.8,
+          "rssKB": 132768,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.7,
+          "rssKB": 125696,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:48.155Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.4,
+          "rssKB": 212832,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 21.9,
+          "rssKB": 284368,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 6.7,
+          "rssKB": 330800,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 5.2,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 2.3,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 8.7,
+          "rssKB": 132736,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 2,
+          "rssKB": 125696,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:49.208Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.2,
+          "rssKB": 212832,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 24.7,
+          "rssKB": 284400,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.2,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7.4,
+          "rssKB": 331136,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.1,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 0.8,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6.8,
+          "rssKB": 132768,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.6,
+          "rssKB": 125696,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:50.259Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.9,
+          "rssKB": 212832,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 25.1,
+          "rssKB": 284416,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7.6,
+          "rssKB": 331136,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 5.4,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.1,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 9.5,
+          "rssKB": 132768,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 2.2,
+          "rssKB": 125696,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:51.311Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 2.8,
+          "rssKB": 212832,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 38,
+          "rssKB": 283568,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 6.9,
+          "rssKB": 331104,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 3.7,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 0.9,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 5.5,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.8,
+          "rssKB": 125632,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:52.355Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.2,
+          "rssKB": 212832,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 34.3,
+          "rssKB": 285296,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 8,
+          "rssKB": 331232,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.1,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 0.9,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6.9,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.7,
+          "rssKB": 125632,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:53.408Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.3,
+          "rssKB": 212832,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 38.7,
+          "rssKB": 285344,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.8,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 6.4,
+          "rssKB": 331232,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.4,
+          "rssKB": 187488,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.7,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 5.4,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.5,
+          "rssKB": 125632,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:54.451Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.2,
+          "rssKB": 212864,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 26.8,
+          "rssKB": 286384,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 10.2,
+          "rssKB": 331232,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.5,
+          "rssKB": 187504,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6.7,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.5,
+          "rssKB": 125632,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:55.499Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.7,
+          "rssKB": 213104,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 34.9,
+          "rssKB": 286304,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.5,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7.8,
+          "rssKB": 331248,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.4,
+          "rssKB": 187504,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.1,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6.7,
+          "rssKB": 132784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.6,
+          "rssKB": 125632,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:56.550Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 2.8,
+          "rssKB": 213376,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 40.9,
+          "rssKB": 286128,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7,
+          "rssKB": 330784,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 3.6,
+          "rssKB": 187504,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.9,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 4.4,
+          "rssKB": 132736,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.5,
+          "rssKB": 125632,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:57.591Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 2.4,
+          "rssKB": 213408,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 39.9,
+          "rssKB": 286144,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.1,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 5.4,
+          "rssKB": 330800,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 3.4,
+          "rssKB": 187504,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 0.7,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 5.2,
+          "rssKB": 132736,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.4,
+          "rssKB": 125648,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:58.644Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3,
+          "rssKB": 213408,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 34,
+          "rssKB": 286400,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7.9,
+          "rssKB": 330832,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4,
+          "rssKB": 187504,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.5,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6,
+          "rssKB": 132768,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.5,
+          "rssKB": 125648,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:24:59.689Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.3,
+          "rssKB": 213408,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 31.7,
+          "rssKB": 285168,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7,
+          "rssKB": 330864,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.2,
+          "rssKB": 187504,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.3,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6.6,
+          "rssKB": 132768,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.7,
+          "rssKB": 125648,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:25:00.734Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.1,
+          "rssKB": 213408,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 34,
+          "rssKB": 284752,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.2,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 6.9,
+          "rssKB": 330976,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.2,
+          "rssKB": 187504,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.3,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 6.8,
+          "rssKB": 132768,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.6,
+          "rssKB": 125648,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:25:01.782Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 3.7,
+          "rssKB": 213408,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 29.6,
+          "rssKB": 283968,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 7.4,
+          "rssKB": 330976,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 4.5,
+          "rssKB": 187504,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1.3,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 7.1,
+          "rssKB": 132736,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 1.7,
+          "rssKB": 125648,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    },
+    {
+      "at": "2026-12-08T23:25:02.832Z",
+      "processes": [
+        {
+          "pid": 6052,
+          "ppid": 5479,
+          "cpu": 4.3,
+          "rssKB": 213408,
+          "type": "main"
+        },
+        {
+          "pid": 6053,
+          "ppid": 6052,
+          "cpu": 32.1,
+          "rssKB": 283776,
+          "type": "gpu"
+        },
+        {
+          "pid": 6054,
+          "ppid": 6052,
+          "cpu": 0.3,
+          "rssKB": 52768,
+          "type": "other"
+        },
+        {
+          "pid": 6055,
+          "ppid": 6052,
+          "cpu": 8.5,
+          "rssKB": 330976,
+          "type": "renderer"
+        },
+        {
+          "pid": 6057,
+          "ppid": 6052,
+          "cpu": 5,
+          "rssKB": 187504,
+          "type": "other"
+        },
+        {
+          "pid": 6058,
+          "ppid": 6057,
+          "cpu": 1,
+          "rssKB": 77536,
+          "type": "other"
+        },
+        {
+          "pid": 6059,
+          "ppid": 6052,
+          "cpu": 7.6,
+          "rssKB": 132736,
+          "type": "renderer"
+        },
+        {
+          "pid": 6060,
+          "ppid": 6052,
+          "cpu": 2.2,
+          "rssKB": 125648,
+          "type": "renderer"
+        },
+        {
+          "pid": 6061,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 42736,
+          "type": "other"
+        },
+        {
+          "pid": 10930,
+          "ppid": 6052,
+          "cpu": 0,
+          "rssKB": 65344,
+          "type": "other"
+        }
+      ]
+    }
+  ],
+  "coverLog": "{\"bounds\":{\"x\":0,\"y\":0,\"width\":1920,\"height\":1243},\"windowBounds\":{\"x\":0,\"y\":38,\"width\":1920,\"height\":1125}}\n",
+  "musicStart": "playing",
+  "musicEnd": "playing"
+}
