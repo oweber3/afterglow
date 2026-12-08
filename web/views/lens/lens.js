@@ -158,6 +158,9 @@ ag.on("track", () => {
   updateLook();
 });
 ag.on("lyrics", () => { sourceDirty = true; });
+// A connection change changes what there is to say when no song is playing (Waiting for
+// Afterglow…), and the card is built with the source (AG32).
+ag.on("status", () => { sourceDirty = true; });
 ag.on("settings", updateLook);
 // lyrics_font: load the font first, then switch and fit the words again (alignment does not
 // apply: every word is centred on the wheel).

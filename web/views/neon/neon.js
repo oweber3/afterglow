@@ -3,7 +3,7 @@ import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { frameGate, followQuality } from "../../shared/framecap.js";
 import { timingAt, wordTimings, splitWords } from "../../shared/timing.js";
-import { mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
+import { lyricsId, mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { cardFontSize, splitLongWord, MIN_SCALE } from "./cardfit.js";
@@ -334,6 +334,7 @@ let cardSince = 0, redShown = null;
 // lyrics or the connection change, not once a frame.
 let seenTrack = null, seenLyrics = null, seenConnected = null;
 let linesNow = null;
+let linesId = "";   // which words these are, for the sign cache (shared/lyricstatus.js lyricsId)
 let statusNow = { kind: "", text: "" };
 function readSource() {
   if (seenTrack === ag.track && seenLyrics === ag.lyrics && seenConnected === ag.connected) return;
@@ -342,6 +343,7 @@ function readSource() {
   seenConnected = ag.connected;
   // Timed lines, or plain lyrics on an even share of the song: untimed lyrics are read as text.
   linesNow = timedLines(ag.track, ag.lyrics, ag.syncedLines);
+  linesId = lyricsId(ag.track, ag.lyrics);
   statusNow = statusOf({ connected: ag.connected, track: ag.track, lyrics: ag.lyrics, syncedLines: ag.syncedLines });
 }
 
@@ -395,7 +397,9 @@ function frame(now) {
       else off = offEnv(f);
       if (f >= offMs || off <= 0) continue;
       const env = (red ? inP : smooth(inP)) * off;
-      const key = track.id + "|" + k;
+      // The signs are kept per song AND per lyrics message: a plain lyric upgraded to a synced one
+      // for the same song gives its lines new word timing, so they must not reuse the old signs.
+      const key = linesId + "|" + k;
       let ln = lines.get(key);
       if (!ln) {
         ln = makeLine(key, wordTimings(line).map((w) => w.text), k);

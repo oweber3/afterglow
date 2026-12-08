@@ -42,11 +42,11 @@ import { textScale } from "../../shared/prefs.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { plainTimeline, wordTimings } from "../../shared/timing.js";
-import { STATUS, statusOf } from "../../shared/lyricstatus.js";
+import { GAP, plainShare, STATUS, statusOf } from "../../shared/lyricstatus.js";
 import { createPlan } from "./plan.js";
 import { frameKey } from "./frame.js";
 import { createTour } from "./tour.js";
-import { buildScene } from "./scene.js";
+import { buildScene, clockLabel } from "./scene.js";
 import { font } from "./draw.js";
 import { FOOTPRINT, paintStage, stageLayout } from "./stage.js";
 import { distanceIsMetric, readOptions } from "./options.js";
@@ -91,6 +91,9 @@ function updateLook() {
 
 ag.on("track", () => { sourceDirty = true; });
 ag.on("lyrics", () => { sourceDirty = true; });
+// With nothing playing the note is about the connection ("Waiting for Afterglow…"), so a
+// connection change re-reads the source too (AG32).
+ag.on("status", () => { sourceDirty = true; });
 ag.on("settings", updateLook);
 if (motionPreference && motionPreference.addEventListener) motionPreference.addEventListener("change", updateLook);
 updateLook();
@@ -138,12 +141,12 @@ function layoutFor() {
 
 // ---- what there is to show ---------------------------------------------------------------------
 
-// Plain (unsynced) lyrics: each line gets an even share of the song, at most six seconds
-// (shared/timing.js plainTimeline, the same slot the other looks give a plain line); the words
-// inside it are spread over that share by the shared estimate, which is Stanza's "interpolated"
-// lyric tier - the map needs a word to walk to.
+// Plain (unsynced) lyrics: each line gets an even share of the song (shared/lyricstatus.js
+// plainShare: the whole song, so the walk lasts as long as the song does); the words inside it are
+// spread over that share by the shared estimate, which is Stanza's "interpolated" lyric tier - the
+// map needs a word to walk to.
 function plainWords(texts, durationMs) {
-  const { lines } = plainTimeline(texts, durationMs);
+  const { lines } = plainTimeline(texts, durationMs, plainShare(durationMs));
   const out = [];
   for (const line of lines) {
     const words = wordTimings(line);
@@ -190,12 +193,27 @@ function statusText(source) {
   return shared.text || STATUS.unavailable;
 }
 
+// The one note on the page: a message about what there is to see, the dots of a gap, or nothing.
+// Shown while no walk is on the canvas (nothing playing, no lyrics, or the map faded out after the
+// last word), so a look never goes blank.
+let shownNote = "";
+function showNote(text) {
+  const next = String(text || "");
+  if (next !== shownNote) {
+    shownNote = next;
+    statusBox.textContent = next;
+  }
+  const hidden = !next;
+  if (statusBox.hidden !== hidden) statusBox.hidden = hidden;
+}
+
 // The plan is pure and seeded from the song itself, so it is made once per song and kept; the
 // tour's roads are built from it as the walk needs them.
 function syncSong() {
   const source = readSource();
   const plan = source.lines ? createPlan(source.lines) : null;
-  const key = plan ? plan.song : `none|${source.status}`;
+  // A song's own key, or nothing playing: what there is to say then follows the connection too.
+  const key = plan ? plan.song : `none|${source.status}|${ag.connected === false ? "off" : "on"}`;
   if (key === state.key) return;
   state = {
     key,
@@ -205,8 +223,7 @@ function syncSong() {
     track: source.track || null,
   };
   const message = plan ? "" : statusText(source);
-  statusBox.textContent = message;
-  statusBox.hidden = !!plan;
+  showNote(message);
   if (!plan) {
     const name = [source.track?.title, source.track?.artist].filter(Boolean).join(". ");
     currentText.textContent = [name, message].filter(Boolean).join(". ");
@@ -239,10 +256,15 @@ function render() {
   roadsBuilt += state.tour.ensure(state.plan.legAt(position));
   // Paused, nothing moves but the arrival card's clock (once a minute): the city is not painted
   // again until something on screen changes (frame.js).
+  // The arrival card's clock prints the hour and minute the song ends at, so that is what the
+  // frame is keyed on: a paused song's clock does not move, and a wall-clock minute that changes
+  // the label not at all is not a new frame (frame.js, AG35).
+  const nowMs = ag.nowMs();
+  const arrival = clockLabel(nowMs + Math.max(0, state.plan.end - position) * 1000);
   const key = frameKey({
     song: state.key,
     position,
-    atMs: ag.nowMs(),
+    arrival,
     metric,
     reduced,
     scale: textScale(ag.settings, "map"),
@@ -268,7 +290,15 @@ function render() {
   });
   scene.pixelScale = viewport.dpr; // the pin and puck shadows are drawn in device pixels
 
-  if (!paintStage(ctx, { scene, layout, viewport })) return; // faded out after the last word
+  if (!paintStage(ctx, { scene, layout, viewport })) {
+    // Faded out after the last word: the map has gone, so the dots say the song is still here
+    // rather than leaving the page empty (AG33).
+    showNote(GAP);
+    if (currentText.textContent !== GAP) currentText.textContent = GAP;
+    lastText = null;
+    return;
+  }
+  showNote("");
 
   const line = scene.plan.lines[scene.leg];
   const text = line ? line.words.map((word) => word.text).join(" ") : "";

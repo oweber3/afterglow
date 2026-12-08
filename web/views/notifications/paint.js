@@ -124,13 +124,24 @@ export function pillRect(pill) {
   };
 }
 
+// The "listening" capsule's arrival: the spring it lands on, and the fade that comes with it. With no
+// motion (Reduce Motion) it is in place at full strength from its first frame: the owner's rule for
+// this look is that it switches, it does not travel.
+export function pillPose(pill, motion = 1) {
+  if (!(motion > 0)) return { scale: 1, alpha: 1 };
+  return {
+    scale: springValue(SPRINGS.pill, pill.age),
+    alpha: Math.min(Math.max(pill.age / PANEL.pillFade, 0), 1),
+  };
+}
+
 // The pill as the pile's shadow sees it: the spring it arrives on shrinks it about its middle and it
 // fades in over the first fraction of that, so a pill that has just appeared casts no shadow yet.
-export function pillShape(pill) {
+export function pillShape(pill, motion = 1) {
   const rest = pillRect(pill);
-  const scale = springValue(SPRINGS.pill, pill.age);
-  const width = rest.width * scale;
-  const height = rest.height * scale;
+  const pose = pillPose(pill, motion);
+  const width = rest.width * pose.scale;
+  const height = rest.height * pose.scale;
   return {
     rect: {
       x: rest.x + (rest.width - width) / 2,
@@ -139,7 +150,7 @@ export function pillShape(pill) {
       height,
     },
     radius: height / 2,
-    alpha: Math.min(Math.max(pill.age / PANEL.pillFade, 0), 1),
+    alpha: pose.alpha,
   };
 }
 
@@ -297,7 +308,7 @@ class NotifyPainter {
       }
     }
     if (this.feed.pill) {
-      const pill = pillShape(this.feed.pill);
+      const pill = pillShape(this.feed.pill, this.motion);
       if (pill.alpha > 0) pile.push(pill);
     }
     if (!pile.length) return;
@@ -542,19 +553,27 @@ class NotifyPainter {
     const { ctx } = this;
     const age = this.position - word.start;
     const gain = word.isLong ? REVEAL.longGain : 1;
-    const wobble = this.motion * Math.exp(-age / REVEAL.wobbleDecay) * Math.cos(REVEAL.wobbleOmega * age);
+    // Reduce Motion switches this look, it does not travel: with no motion a word is drawn where it
+    // lands, at full strength, with no drop, no pop, no lean, no fade and no blur. Only its tone
+    // (which word is being sung) is kept, as a colour is not a movement.
+    const moving = this.motion > 0;
+    const wobble = moving ? this.motion * Math.exp(-age / REVEAL.wobbleDecay) * Math.cos(REVEAL.wobbleOmega * age) : 0;
     // The word being sung sits a touch larger and higher, and is the brightest word in its line;
     // there is no highlight colour. The tone is kept when the motion is not.
     const holding = Math.min(age / REVEAL.liftAttack, 1)
       * (1 - smooth((this.position - word.end) * REVEAL.liftRelease));
-    const active = holding * this.motion;
-    const drop = rise * (1 - springValue(SPRINGS.word, age)) - REVEAL.lift * active;
-    const scale = (1 + REVEAL.pop * gain * active) * Math.max(REVEAL.minScale, 1 - REVEAL.wobbleDip * gain * wobble);
-    const lean = word.sign * REVEAL.leanDegrees * wobble
-      * Math.min(REVEAL.leanFullWidth / Math.max(word.width, 1), 1)
-      * (word.isLong ? REVEAL.longLean : 1);
+    const active = moving ? holding * this.motion : 0;
+    const drop = moving ? rise * (1 - springValue(SPRINGS.word, age)) - REVEAL.lift * active : 0;
+    const scale = moving
+      ? (1 + REVEAL.pop * gain * active) * Math.max(REVEAL.minScale, 1 - REVEAL.wobbleDip * gain * wobble)
+      : 1;
+    const lean = moving
+      ? word.sign * REVEAL.leanDegrees * wobble
+        * Math.min(REVEAL.leanFullWidth / Math.max(word.width, 1), 1)
+        * (word.isLong ? REVEAL.longLean : 1)
+      : 0;
     ctx.save();
-    const fading = age < REVEAL.fadeWindow;
+    const fading = moving && age < REVEAL.fadeWindow;
     if (fading) {
       ctx.globalAlpha *= Math.min(age / REVEAL.fadeIn, 1);
       ctx.filter = `blur(${REVEAL.blur * (1 - age / REVEAL.fadeWindow) * this.pxScale}px)`;
@@ -764,11 +783,13 @@ class NotifyPainter {
   drawPill(pill) {
     const { ctx } = this;
     const rect = pillRect(pill);
-    const scale = springValue(SPRINGS.pill, pill.age);
+    // Reduce Motion: the capsule is in place at full strength from its first frame (no arrival
+    // spring, no fade), as the rest of this look is.
+    const pose = pillPose(pill, this.motion);
     ctx.save();
-    ctx.globalAlpha *= Math.min(pill.age / PANEL.pillFade, 1);
+    if (pose.alpha < 1) ctx.globalAlpha *= pose.alpha;
     ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
-    ctx.scale(scale, scale);
+    ctx.scale(pose.scale, pose.scale);
     ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
     const capsule = roundedPath(rect, rect.height / 2);
     const colours = this.rainbow(rect, pill.seed);

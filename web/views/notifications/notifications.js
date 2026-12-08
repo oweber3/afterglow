@@ -16,7 +16,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { followQuality, startLoop } from "../../shared/framecap.js";
 import { renderQuality } from "../../shared/quality.js";
 import { plainTimeline, wordTimings } from "../../shared/timing.js";
-import { GAP, STATUS, statusLine as joinStatus, statusOf } from "../../shared/lyricstatus.js";
+import { GAP, plainShare, STATUS, statusLine as joinStatus, statusOf } from "../../shared/lyricstatus.js";
 import { textScale } from "../../shared/prefs.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, quickOptions, viewQuickOptions } from "../../shared/quickpanel.js";
@@ -120,11 +120,11 @@ let plan = null;
 let lastSpoken = "";
 let spokenShown = null;   // whether the announce line is on screen too
 
-// Unsynced lyrics: each line gets an even share of the song (shared/timing.js plainTimeline, the
-// same slot every look gives a plain line), and its words are estimated inside that share, so
-// word-by-word delivery still works.
+// Unsynced lyrics: each line gets an even share of the song (shared/lyricstatus.js plainShare: the
+// whole of it, so the feed lasts as long as the song does), and its words are estimated inside that
+// share, so word-by-word delivery still works.
 function plainLines(texts, durationMs) {
-  const { lines } = plainTimeline(texts, durationMs);
+  const { lines } = plainTimeline(texts, durationMs, plainShare(durationMs));
   return lines.map((line) => wordTimings(line, { leadMs: 0 }).map((word) => ({
     text: word.text,
     start: word.start_ms / 1000,

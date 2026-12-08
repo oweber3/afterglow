@@ -192,6 +192,9 @@ ag.on("track", () => {
   updateLook();
 });
 ag.on("lyrics", () => { sourceDirty = true; });
+// The connection changes the wording when there is no song (Waiting for Afterglow…), and the
+// status line is built with the source: re-read it when the app connects or drops (AG32).
+ag.on("status", () => { sourceDirty = true; });
 ag.on("settings", updateLook);
 ag.on("playback", (msg) => {
   seeked ||= msg.reason === "seek";

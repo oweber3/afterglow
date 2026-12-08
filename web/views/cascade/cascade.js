@@ -2,7 +2,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { wordTimings } from "../../shared/timing.js";
-import { timedLines } from "../../shared/lyricstatus.js";
+import { mountStatus, statusOf, timedLines } from "../../shared/lyricstatus.js";
 import { frameGate, followQuality, quietCap } from "../../shared/framecap.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign, backgroundMode, backgroundsFor } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
@@ -56,6 +56,8 @@ mountQuickPanel(ag, { title: "Cascade", groups: QUICK_SETTINGS, bar: mountContro
 
 const params = new URLSearchParams(location.search);
 const STILL = params.has("still") && params.get("still") !== "0";
+// Every look that has no words of its own to show carries the shared status line (AG33).
+const statusLine = mountStatus(document);
 const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 if (STILL) document.documentElement.classList.add("still");
 
@@ -863,6 +865,12 @@ function frame(now) {
   }
 
   drawCard(track, !!track && !synced, red);
+  // The status line, so the screen is never blank: with nothing playing, while the lyrics load and
+  // when there is none, it says so in the shared wording (shared/lyricstatus.js). A song with lines
+  // to draw says nothing here; the lines (and their own idle bob in a gap) are the picture.
+  statusLine.set(statusOf({
+    connected: ag.connected, track, lyrics: lyr, syncedLines: ag.syncedLines,
+  }).text);
 
   // song card: a new face on a new song, hidden while the big title card shows the song
   if (track !== cardTrack) {

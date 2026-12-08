@@ -45,10 +45,34 @@ export function timedLines(track, lyrics, syncedLines = null) {
   if (!track || !lyrics || lyrics.track_id !== track.id) return null;
   if (lyrics.status === "synced") return hasLyricText(syncedLines) ? syncedLines : null;
   if (lyrics.status === "plain") {
-    const { lines } = plainTimeline(plainText(lyrics.plain), track.duration_ms);
+    const { lines } = plainTimeline(plainText(lyrics.plain), track.duration_ms, plainShare(track.duration_ms));
     return lines.length ? lines : null;
   }
   return null;
+}
+
+// The longest a plain (untimed) line may stand. A song with a duration spreads its lines over the
+// whole of it, so the last line is still on screen at the end; six seconds is the fallback for a
+// song with no duration to spread over. Never a cap of its own: a short song's plain lyrics used to
+// run out of time two thirds of the way through, and the looks then had a line to draw no more.
+const PLAIN_LINE_MAX_MS = 6000;
+
+// The share of the song one plain line gets, as plainTimeline's cap.
+export function plainShare(durationMs) {
+  return Number(durationMs) > 0 ? Infinity : PLAIN_LINE_MAX_MS;
+}
+
+// A short identity for a lyrics message, for the caches a look keeps of a song's words: a plain
+// lyric that is upgraded to a synced one (same song, new message) must not be drawn with the words
+// estimated for the other. Everything that decides a word's timing is in it: the status, whether
+// real word timing came with it, where the lyrics came from, and how much text there is.
+export function lyricsId(track, lyrics) {
+  if (!track) return "";
+  const id = String(track.id || "");
+  if (!lyrics || lyrics.track_id !== track.id) return `${id}|none`;
+  const lines = Array.isArray(lyrics.lines) ? lyrics.lines.length : 0;
+  const plain = typeof lyrics.plain === "string" ? lyrics.plain.length : 0;
+  return [id, lyrics.status || "", lyrics.word_synced ? "words" : "lines", lyrics.source || "", lines, plain].join("|");
 }
 
 const state = (kind) => ({ kind, text: STATUS[kind] || "" });

@@ -282,15 +282,24 @@ function cardPlanOf(lines) {
 }
 
 // ---- state -> wanted items --------------------------------------------------
-// Pure function of the position. Returns {wanted: [{key, kind, idx, side}] newest first,
-// caption, current}.
-function computeWanted(pos) {
+// The lines of the song on screen: timed, or plain lyrics laid out on an even share of it, as in
+// every look (shared/lyricstatus.js). Kept until the song or its lyrics message changes: the plain
+// timeline is built anew on each call, and the caches below compare it by identity.
+let srcTrack, srcLyrics, srcLines = null;
+function sourceLines() {
+  if (ag.track === srcTrack && ag.lyrics === srcLyrics) return srcLines;
+  srcTrack = ag.track;
+  srcLyrics = ag.lyrics;
+  srcLines = timedLines(ag.track, ag.lyrics, ag.syncedLines);
+  return srcLines;
+}
+
+// Pure function of the position and of those lines. Returns {wanted: [{key, kind, idx, side}]
+// newest first, caption, current}.
+function computeWanted(pos, lines = sourceLines()) {
   const t = ag.track;
   if (!t) return { wanted: [], caption: statusWords("idle", ag.connected), synced: false };
   const ly = ag.lyrics;
-  // Timed lines, or plain lyrics laid out on an even share of the song: untimed lyrics are read as
-  // bubbles like any others, as in every look (shared/lyricstatus.js).
-  const lines = timedLines(t, ly, ag.syncedLines);
   if (!lines) {
     const kind = !ly || ly.track_id !== t.id || ly.status === "loading" ? "loading" : ly.status;
     // The other side is typing while the lyrics are on their way; the caption says so in the
@@ -330,7 +339,7 @@ function stepsOfLines(lines) {
   const key = maxVisible() + "|" + (opts && opts.backing ? 1 : 0);
   if (stepsFor === lines && stepsKey === key) return steps;
   stepsFor = lines; stepsKey = key;
-  const sig = (p) => computeWanted(p).wanted.map((w) => w.key).join();
+  const sig = (p) => computeWanted(p, lines).wanted.map((w) => w.key).join();
   const cand = [0];
   for (const line of lines) {
     cand.push(line.start_ms);
@@ -1086,8 +1095,9 @@ function frame(now) {
     });
   }
   const pos = ag.livePositionMs();
-  const lines = ag.syncedLines;
-  const S = computeWanted(pos);
+  // One timeline for the whole frame: the items are picked out of the lines the frame draws.
+  const lines = sourceLines();
+  const S = computeWanted(pos, lines);
   if (S.caption !== capShown) {
     capShown = S.caption;
     if (S.caption) caption.textContent = S.caption;

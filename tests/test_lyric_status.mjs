@@ -9,9 +9,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import {
-  GAP, STATUS, mountStatus, plainText, statusAt, statusLine, statusOf, statusWords, timedLines,
+  GAP, STATUS, lyricsId, mountStatus, plainShare, plainText, statusAt, statusLine, statusOf,
+  statusWords, timedLines,
 } from "../web/shared/lyricstatus.js";
-import { hasLyricText } from "../web/shared/timing.js";
+import { currentLine, hasLyricText } from "../web/shared/timing.js";
 
 const track = { id: "abc123abc123", title: "Paper Lanterns", artist: "The Tidepools", duration_ms: 48000 };
 const syncedLines = [
@@ -86,12 +87,56 @@ test("timedLines: the song's own timed lines, or plain lyrics on an even share o
 
   const lines = timedLines(track, plain, []);
   assert.deepEqual(lines.map((l) => l.text), ["Folded light", "Copper evenings", "Humming home"]);
-  // 48 s over three lines: 16 s each, but a plain line is never shown for more than 6 s.
-  assert.equal(lines[0].start_ms, 0);
-  assert.equal(lines[0].end_ms, 6000);
-  assert.equal(lines[1].start_ms, 6000);
-  assert.equal(lines[2].start_ms, 12000);
+  // 48 s over three lines: the whole song is covered, line after line, so the last one is still on
+  // screen at the end of it (it used to run out at 6 s a line, two thirds of the way through).
+  assert.deepEqual(lines.map((l) => [l.start_ms, l.end_ms]), [[0, 16000], [16000, 32000], [32000, 48000]]);
   assert.ok(hasLyricText(lines), "a look's timed path can draw them");
+  // A song with no duration to spread over keeps the old six-second share.
+  assert.equal(plainShare(48000), Infinity);
+  assert.equal(plainShare(undefined), 6000);
+  const unknown = timedLines({ ...track, duration_ms: undefined }, plain, []);
+  assert.deepEqual(unknown.slice(0, 2).map((l) => [l.start_ms, l.end_ms]), [[0, 6000], [6000, 12000]]);
+});
+
+test("a plain lyric has a line to show at every moment of its song (Eclipse's empty end)", () => {
+  const lines = timedLines(track, plain, []);
+  // Every second of the 48 s song lands on a line, including the last one, and nothing is left over.
+  for (let at = 0; at < track.duration_ms; at += 1000) {
+    const { index, line } = currentLine(lines, at);
+    assert.ok(index >= 0 && line && line.text, `${at} ms has a line`);
+  }
+  assert.equal(currentLine(lines, track.duration_ms - 1).index, 2, "the last line ends the song");
+  // A short song with many plain lines is no different: the share shrinks, the coverage does not.
+  const short = { ...track, duration_ms: 9000 };
+  const many = timedLines(short, { ...plain, plain: ["one", "two", "three", "four", "five", "six"].join("\n") }, []);
+  assert.equal(many.at(-1).end_ms, 9000, "the last line ends with the song");
+  assert.ok(currentLine(many, 8999).line, "and there is a line at the very end");
+});
+
+// --- which words are these: the caches a look keeps of them ----------------------
+
+test("lyricsId: a plain lyric and the synced message that upgrades it are different words", () => {
+  const plainId = lyricsId(track, plain);
+  assert.equal(plainId, lyricsId(track, { ...plain }), "the same message is the same words");
+  assert.match(plainId, /^abc123abc123\|plain/);
+  const upgraded = lyricsId(track, {
+    track_id: track.id, status: "synced", source: "mock", word_synced: true,
+    lines: [{ start_ms: 0, end_ms: 4000, text: "Folded light" }], plain: null,
+  });
+  assert.notEqual(upgraded, plainId, "an upgrade is a different set of words");
+  // Every part of the message that decides a timing shows up in the identity.
+  for (const other of [
+    { ...plain, status: "synced" },
+    { ...plain, source: "kpoe" },
+    { ...plain, plain: "one line" },
+    { ...plain, track_id: "somewhere-else" },
+  ]) {
+    assert.notEqual(lyricsId(track, other), plainId, JSON.stringify(other).slice(0, 80));
+  }
+  assert.notEqual(lyricsId(track, { ...plain, word_synced: true }), plainId,
+    "real word timing is part of it: those words are timed differently");
+  assert.equal(lyricsId(null, plain), "", "no song, no words");
+  assert.match(lyricsId(track, null), /abc123abc123\|none/, "a song whose lyrics are not in yet");
 });
 
 // --- what a look's own status line says -------------------------------------------

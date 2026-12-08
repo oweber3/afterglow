@@ -991,6 +991,14 @@ ag.on("playback", () => {
   motionPlayState();
 });
 ag.on("lyrics", () => updateLyrics(false));
+// A connection change changes the idle note (Waiting for Afterglow…) and a note about a song with
+// no lyric, so both are set again (AG32).
+function syncConnection() {
+  if (!ag.track) showTrack(null);
+  else updateLyrics(false);
+}
+ag.on("status", syncConnection);
+syncConnection();   // nothing played yet: the note says so from the first frame, not a blank album
 
 // idle: the expanded cover's corner button fades out with the cursor (the bar hides itself)
 addEventListener("afterglow:idle", (e) => body.classList.toggle("ui-idle", !!(e.detail && e.detail.idle)));

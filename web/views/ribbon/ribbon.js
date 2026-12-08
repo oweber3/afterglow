@@ -2,7 +2,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { timingAt, wordTimings } from "../../shared/timing.js";
-import { mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
+import { lyricsId, mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
 import { spring } from "./spring.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
 import { effectScale, renderQuality } from "../../shared/quality.js";
@@ -297,8 +297,10 @@ function rowGap(n, fs) {
   return Math.max(1.5 * fs, Math.min(3.2 * fs, g));
 }
 
-function lineLayout(trackId, idx, line) {
-  const key = `${trackId}|${idx}|${W}x${H}|${reserve}`;
+// The layout of one line, kept by the words it was laid out for: a plain lyric upgraded to a
+// synced one for the same song has new word timing, so it must not reuse the old layout.
+function lineLayout(song, idx, line) {
+  const key = `${song}|${idx}|${W}x${H}|${reserve}`;
   let L = layouts.get(key);
   if (L) return L;
   const timings = wordTimings(line);
@@ -529,6 +531,7 @@ let stage = "";
 // lyrics or the connection change, not once a frame.
 let seenTrack = null, seenLyrics = null, seenConnected = null;
 let linesNow = null;
+let linesId = "";   // which words these are, for the layout cache (shared/lyricstatus.js lyricsId)
 let statusNow = { kind: "", text: "" };
 function readSource() {
   if (seenTrack === ag.track && seenLyrics === ag.lyrics && seenConnected === ag.connected) return;
@@ -537,6 +540,7 @@ function readSource() {
   seenConnected = ag.connected;
   // Timed lines, or plain lyrics on an even share of the song: untimed lyrics are read as text.
   linesNow = timedLines(ag.track, ag.lyrics, ag.syncedLines);
+  linesId = lyricsId(ag.track, ag.lyrics);
   statusNow = statusOf({ connected: ag.connected, track: ag.track, lyrics: ag.lyrics, syncedLines: ag.syncedLines });
 }
 
@@ -606,7 +610,7 @@ function frame(now) {
       const early = !red && nxt && nxt.text.trim() && nxt.start_ms - line.end_ms < 100 ? EARLY_MS : 0;
       const e = pos - line.start_ms, x = pos - (line.end_ms - early);
       if (e < 0 || x >= (red ? FADE_MS : OUT_MS)) continue;
-      const L = lineLayout(track.id, k, line);
+      const L = lineLayout(linesId, k, line);
       needed.add(L.key);
       let op = clamp01(e / (red ? FADE_MS : IN_FADE_MS));
       if (x > 0) op *= 1 - clamp01(x / (red ? FADE_MS : OUT_FADE_MS));
@@ -635,7 +639,7 @@ function frame(now) {
     // prebuild the next text line so it does not hitch on entry
     const nx = lines[t.lineIndex + 1];
     if (nx && nx.text.trim()) {
-      const NL = lineLayout(track.id, t.lineIndex + 1, nx);
+      const NL = lineLayout(linesId, t.lineIndex + 1, nx);
       needed.add(NL.key);
     }
     for (const [L, litTo, op, hr, hs] of drawn) drawLineTrail(L, litTo, op, tu, hr, hs);

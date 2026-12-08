@@ -204,6 +204,9 @@ options.on(layout);
 ag.on("settings", settings);
 ag.on("track", trackMessage);
 ag.on("lyrics", lyricMessage);
+// The wording follows the connection ("Waiting for Afterglow…"), so a connection change says its
+// piece again (AG32).
+ag.on("status", lyricMessage);
 ag.on("playback", playback);
 if (cover) ag.on("audio", (sample) => cover.setAudio(sample, performance.now()));
 motion.addEventListener("change", settings);

@@ -103,10 +103,10 @@ test("plain (untimed) lyrics are read as text, on an even share of the song", ()
   assert.equal(f.current, 0, "the first line is the one being read");
   assert.equal(f.next, 1);
   assert.ok(f.wordIndex >= 0, "the words inside it are estimated, so the highlight still moves");
-  // 60 s over two lines is 30 s each; a plain line is never shown for more than 6 s (the shared
-  // plain slot), so the second one starts at 6 s and the page is on it at 7 s.
-  assert.equal(f.lines[1].start_ms, 6000);
-  assert.equal(frameAt(sung, plain, 7000).current, 1);
+  // 60 s over two lines is 30 s each (shared/lyricstatus.js spreads a plain lyric over the whole
+  // song, so there is always a line to read), and the page is on the second one at 31 s.
+  assert.equal(f.lines[1].start_ms, 30000);
+  assert.equal(frameAt(sung, plain, 31000).current, 1);
   assert.equal(f.lines[0].start_ms, 0, "the first line starts with the song");
 });
 

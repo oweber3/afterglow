@@ -2,7 +2,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { timingAt, wordTimings } from "../../shared/timing.js";
-import { mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
+import { lyricsId, mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
 import { loadIconData, iconFor } from "../../shared/icons.js";
 import { spring } from "./spring.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
@@ -298,12 +298,14 @@ function getRow(key, text) {
 }
 
 // Draw word w of a line plus up to three earlier words. settled: the line is
-// over (all words at rest in their final slots), only falling away.
-function drawLine(trackId, lineIdx, words, w, pos, red, fall, settled) {
+// over (all words at rest in their final slots), only falling away. `song` identifies the words
+// themselves (shared/lyricstatus.js lyricsId), so a plain lyric upgraded to a synced one for the
+// same song never draws a word the other message estimated.
+function drawLine(song, lineIdx, words, w, pos, red, fall, settled) {
   const sp = red || settled ? 1 : spring(pos - words[w].start_ms, slotSpring.stiffness, slotSpring.damping);
   const mb = red || settled || sp >= 1 ? 0 : 0.5 * 4 * sp * (1 - sp); // motion blur while moving
   for (let i = Math.max(0, w - 3); i <= w; i++) {
-    const row = getRow(`${trackId}|${lineIdx}|${i}`, words[i].text);
+    const row = getRow(`${song}|${lineIdx}|${i}`, words[i].text);
     const moving = !(red || i === w);
     const slot = moving ? w - i - 1 + sp : w - i;
     const e = settled ? SETTLED : pos - words[i].start_ms;
@@ -327,6 +329,7 @@ function showCard(track, on) {
 // lyrics or the connection change, not once a frame.
 let seenTrack = null, seenLyrics = null, seenConnected = null;
 let linesNow = null;
+let linesId = "";   // which words these are, for the row cache (shared/lyricstatus.js lyricsId)
 let statusNow = { kind: "", text: "" };
 function readSource() {
   if (seenTrack === ag.track && seenLyrics === ag.lyrics && seenConnected === ag.connected) return;
@@ -335,6 +338,7 @@ function readSource() {
   seenConnected = ag.connected;
   // Timed lines, or plain lyrics on an even share of the song: untimed lyrics are read as text.
   linesNow = timedLines(ag.track, ag.lyrics, ag.syncedLines);
+  linesId = lyricsId(ag.track, ag.lyrics);
   statusNow = statusOf({ connected: ag.connected, track: ag.track, lyrics: ag.lyrics, syncedLines: ag.syncedLines });
 }
 
@@ -388,14 +392,14 @@ function frame(now) {
       const f = pos - fallStart(k);
       if (f < 0 || f >= dur) continue;
       if (active && k === t.lineIndex) {
-        drawLine(track.id, k, t.words, t.wordIndex, pos, red, f, false);
+        drawLine(linesId, k, t.words, t.wordIndex, pos, red, f, false);
         activeDrawn = true;
       } else if (!active || k !== t.lineIndex) {
         const ws = wordTimings(lines[k]);
-        if (ws.length) drawLine(track.id, k, ws, ws.length - 1, pos, red, f, true);
+        if (ws.length) drawLine(linesId, k, ws, ws.length - 1, pos, red, f, true);
       }
     }
-    if (active && !activeDrawn) drawLine(track.id, t.lineIndex, t.words, t.wordIndex, pos, red, -1, false);
+    if (active && !activeDrawn) drawLine(linesId, t.lineIndex, t.words, t.wordIndex, pos, red, -1, false);
     // A gap between two lines has no word on screen: the status line shows the dots instead (below).
     shown = rows.size > 0;
   }
@@ -407,8 +411,9 @@ function frame(now) {
   // no text at all) shows a dim title card instead.
   showCard(track, !!track && !reading);
   // The status line, so the screen is never blank: what there is to say, or the dots of a gap
-  // between two lines (not before the song's first one).
-  status.set(statusAt(statusNow, { reading, blank: !shown && ag.livePositionMs() >= linesNow[0].start_ms }));
+  // between two lines. Before the song's first line, and between its calls, no word is on screen:
+  // the dots stand there too (with the song card off, they are the only thing that does).
+  status.set(statusAt(statusNow, { reading, blank: !shown }));
 
   // The song card at the top (Song card option), timed from when this song appeared.
   // "At start" counts from when timed lyrics first show for this song (they may come late).
