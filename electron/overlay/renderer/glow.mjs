@@ -397,8 +397,10 @@ export function pulseLayers({ brightness, flare = 0, wave = 0 }, o = DEFAULTS) {
 }
 
 // Ambient look: steady pulse-like rest level with no audio or beat reaction.
-export function ambientLayers(o = DEFAULTS) {
-  return pulseLayers({ brightness: o.steady, flare: 0, wave: 0 }, o);
+// Ambient is still, so it can afford a fuller glow than pulse's quiet rest:
+// a strong halo and a bloom reaching about 10 % of the screen inward.
+export function ambientLayers() {
+  return { core: 1, halo: 0.95, bloom: 0.8 };
 }
 
 export class GlowModel {

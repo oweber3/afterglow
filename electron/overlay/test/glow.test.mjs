@@ -891,8 +891,7 @@ test("ambient: still, ignores audio and beats, stops frame loop even while audio
     assert.equal(out.wakeAtMs, null);
   }
   const al = ambientLayers();
-  const rest = pulseLayers({ brightness: DEFAULTS.steady, flare: 0, wave: 0 });
-  assert.deepEqual(al, rest);
+  assert.deepEqual(al, { core: 1, halo: 0.95, bloom: 0.8 });
 });
 
 test("ambient: 800 ms cross-fade on track/sides change, fixed accent replaces sides, pause and style fades work", () => {
