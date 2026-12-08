@@ -14,7 +14,7 @@ import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { auraOptions } from "./options.js";
 import { createField, colorsFromImage, fieldColors, tone, baseColor, idleBreath } from "./field.js";
-import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates, wordLook, fadeToward, WORD_FADE_MS, GLOW_FADE_MS, QUICK_FADE_MS } from "./stack.js";
+import { stackAt, slotsFor, stackPlacement, SLOT_LOOK, approach, wordStates, wordLook, fadeToward, WORD_FADE_MS, GLOW_FADE_MS, QUICK_FADE_MS } from "./stack.js";
 import { createCard, songFraction, posterNote, trackGrainHole, recordAngle } from "./card.js";
 
 autoHideCursor();
@@ -28,6 +28,8 @@ mountQuickPanel(ag, { title: "Aura", groups: QUICK_SETTINGS, bar: mountControlBa
 const params = new URLSearchParams(location.search);
 const STILL = params.get("still") === "1";
 const LYRIC_VMIN = 9;  // the current line's size in vmin at text size 100% (aura.css --lyric-size)
+const LYRIC_MIDDLE = 0.54;   // where the stack is centred, from the top (aura.css: .line { top: 54% })
+const EDGE = 2;              // vmin kept clear of the top and bottom of the screen by the stack
 const T_STILL = 23; // drift seconds of the frozen picture under ?still=1
 const root = document.documentElement;
 const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
@@ -196,16 +198,19 @@ function drawStack(track, lines, pos, dt, red, still) {
     r.slot = slot;
   }
   const lineRow = 1.16 * LYRIC_VMIN * vmin * ts;
-  const y = slotOffsets(heights, 3.2 * vmin * ts, lineRow);
+  // A very long line wraps taller than the window: the stack shrinks (offsets and sizes together)
+  // until it fits the room above and below its middle, so no word is ever drawn off the screen.
+  const middle = LYRIC_MIDDLE * innerHeight;
+  const { y, fit } = stackPlacement(heights, 3.2 * vmin * ts, lineRow, middle - EDGE * vmin, innerHeight - middle - EDGE * vmin);
   const tau = red ? 0 : 520;
   for (const [key, r] of rows) {
     const gone = !used.has(key);
     const slot = gone ? (r.slot < 0 ? -2 : r.slot > 0 ? 2 : -2) : r.slot;
     const look = SLOT_LOOK[slot];
-    const ty = gone ? r.y : y[slot];
+    const ty = gone ? r.y : y[slot] * fit;
     if (!Number.isFinite(r.y)) r.y = ty;
     r.y = approach(r.y, ty, dt, tau);
-    r.s = approach(r.s, look.s, dt, tau);
+    r.s = approach(r.s, look.s * fit, dt, tau);
     r.o = approach(r.o, gone ? 0 : look.o, dt, still ? 0 : red ? 140 : gone ? 260 : 420);  // a still: no fades
     if (gone && r.o < 0.01) { r.el.remove(); rows.delete(key); continue; }
     const cur = !gone && slot === 0;

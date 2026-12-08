@@ -539,21 +539,17 @@ function rankOpacity(rank, n) {
   return 1 - (0.78 * rank) / (n - 1); // newest 1 -> oldest 0.22
 }
 
-// Resting layout of the items that fit: key -> {y (px, negative = up), op, rank, kind}
+// Resting layout of the items that fit: key -> {y (px, negative = up), op, rank, kind, fit}
 function layoutOf(wanted) {
   const gap = unit * 1.2;
   const nMax = maxVisible();
-  const H = stack.clientHeight;
   const out = new Map();
-  let off = 0;
-  for (let rank = 0; rank < wanted.length; rank++) {
-    const w = wanted[rank];
-    const it = items.get(w.key);
-    if (off + it.h > H + 1) break;   // never into the header
+  const keys = wanted.map((w) => w.key);
+  const heights = wanted.map((w) => (items.get(w.key) || { h: 0 }).h);
+  for (const { key, rank, y, fit } of M.threadLayout(keys, heights, stack.clientHeight, gap)) {
     const op = rankOpacity(rank, nMax);
     // over album art, see-through bubbles lose their contrast: fade older ones less
-    out.set(w.key, { y: -off, op: bgShown !== "black" ? 0.5 + 0.5 * op : op, rank, kind: w.kind });
-    off += it.h + gap;
+    out.set(key, { y, op: bgShown !== "black" ? 0.5 + 0.5 * op : op, rank, kind: wanted[rank].kind, fit });
   }
   return out;
 }
@@ -585,7 +581,7 @@ function drawStack(S, pos, lines, now, rd) {
     tr = new Map();
     for (const [k, v] of layoutOf(S.wanted)) {
       keep.add(k);
-      tr.set(k, { y: v.y, op: v.op, enterT: null, wall: true, gone: false });
+      tr.set(k, { y: v.y, op: v.op, fit: v.fit, enterT: null, wall: true, gone: false });
     }
   }
 
@@ -630,6 +626,10 @@ function drawStack(S, pos, lines, now, rd) {
         blur += ex.blur * unit * 0.35;
       }
     }
+    // A line taller than the thread shrinks to fit it (motion.js threadLayout): the whole bubble
+    // scales, words and all, about the bottom anchor it sits on, so it is never drawn into the
+    // header instead of on the thread.
+    sx *= t.fit || 1; sy *= t.fit || 1;
     const tf = `translate3d(0,${y.toFixed(1)}px,0)` + (sx !== 1 || sy !== 1 ? ` scale(${sx.toFixed(4)},${sy.toFixed(4)})` : "");
     if (tf !== it.lastT) { it.el.style.transform = tf; it.lastT = tf; }
     const o = Math.max(0, op).toFixed(3);

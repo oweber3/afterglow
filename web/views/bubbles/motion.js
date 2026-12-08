@@ -29,6 +29,27 @@ export function stepsOf(times) {
   return times.map((T, k) => ({ T, s: T - leadFor(k ? T - times[k - 1] : Infinity) }));
 }
 
+// Which bubbles of the thread are on screen, newest first. keys and heights run in the same order;
+// y is px up from the thread's bottom anchor, fit the shrink a bubble needs to sit in the thread at
+// all. The newest bubble is never dropped: a line longer than the whole thread shrinks to fit it
+// (never below MIN_FIT, where the thread's own bounds have the rest), and it is the older bubbles
+// that leave first. `rank` is the bubble's place in keys.
+export const MIN_FIT = 0.3;
+export function threadLayout(keys, heights, room, gap) {
+  const out = [];
+  if (!(room > 0)) return out;
+  let off = 0;
+  for (let rank = 0; rank < keys.length; rank++) {
+    const h0 = Math.max(0, heights[rank] || 0);
+    const fit = rank === 0 && h0 > room ? Math.max(MIN_FIT, room / h0) : 1;
+    const h = Math.min(room, h0 * fit);   // at MIN_FIT a huge line takes the thread and no more
+    if (off + h > room + 1) break;        // never into the header
+    out.push({ key: keys[rank], rank, y: -off, fit });
+    off += h + gap;
+  }
+  return out;
+}
+
 // The thread at `pos`. base: Map key -> {y, op, rank, kind} (layout before the first active
 // step). steps: [{T, s, L}] (L: layout once that step is reached), every s <= pos.
 // Each change adds its own spring on top of the unfinished ones, so fast lines blend
@@ -38,7 +59,7 @@ export function stepsOf(times) {
 export function blendStack(pos, base, steps, reduced = false) {
   const tr = new Map();
   for (const [k, v] of base) {
-    tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, enterT: null, gone: false, exitAt: null, morph: null });
+    tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, fit: v.fit || 1, enterT: null, gone: false, exitAt: null, morph: null });
   }
   let prev = base;
   for (const st of steps) {
@@ -59,6 +80,7 @@ export function blendStack(pos, base, steps, reduced = false) {
       if (v && !t.gone) {
         t.y += (v.y - t.ty) * sp; t.ty = v.y;
         t.op += (v.op - t.to) * so; t.to = v.op;
+        t.fit = v.fit || 1;
       } else if (!v) {
         if (!t.gone) {
           t.gone = true;
@@ -68,12 +90,12 @@ export function blendStack(pos, base, steps, reduced = false) {
         if (t.morph) continue;
         t.y += shift * sp; t.ty += shift;
       } else { // came back (only after odd seeks): treat as new
-        tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, enterT: st.T, gone: false, exitAt: null, morph: null });
+        tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, fit: v.fit || 1, enterT: st.T, gone: false, exitAt: null, morph: null });
       }
     }
     for (const [k, v] of L) {
       if (!tr.has(k)) {
-        tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, enterT: st.T, gone: false, exitAt: null,
+        tr.set(k, { y: v.y, ty: v.y, op: v.op, to: v.op, fit: v.fit || 1, enterT: st.T, gone: false, exitAt: null,
           morph: k === newBottom ? dots : null });
       }
     }

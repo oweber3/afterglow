@@ -154,3 +154,44 @@ test("delivered: emphasis rises while sung and settles back to rest", () => {
   assert.ok(M.emphasisOf(1100, 100, 1000) < 1);
   assert.ok(Math.abs(M.emphasisOf(4000, 100, 1000)) < 0.01);
 });
+
+// AG25: a lyric line too long for the thread (a whole phrase on one line) is still there to read:
+// the newest bubble shrinks to fit, and it is the older bubbles that leave first.
+test("threadLayout: the newest bubble is on screen however tall its line", () => {
+  const keys = ["l3", "l2", "l1"], room = 400, gap = 10;
+  const normal = M.threadLayout(keys, [100, 100, 100], room, gap);
+  assert.deepEqual(normal.map((r) => [r.key, r.rank]), [["l3", 0], ["l2", 1], ["l1", 2]]);
+  normal.forEach((r, rank) => assert.ok(Math.abs(r.y + rank * (100 + gap)) < 1e-9, "stacked outward, newest at the anchor"));
+  assert.ok(normal.every((r) => r.fit === 1), "lines that fit are drawn at their own size");
+
+  const tall = M.threadLayout(keys, [900, 100, 100], room, gap);
+  assert.deepEqual(tall.map((r) => r.key), ["l3"], "the older bubbles go first, never the current line");
+  assert.ok(Math.abs(tall[0].y) < 1e-9, "the newest bubble sits at the anchor");
+  assert.ok(Math.abs(tall[0].fit - room / 900) < 1e-9, "shrunk to exactly the thread's height");
+  assert.ok(tall[0].fit * 900 <= room + 1e-9, "and so drawn inside it");
+});
+
+test("threadLayout: a line far too long keeps a readable size and takes the thread", () => {
+  const [only, ...rest] = M.threadLayout(["l1", "l0"], [9000, 100], 400, 10);
+  assert.equal(rest.length, 0);
+  assert.equal(only.key, "l1");
+  assert.equal(only.fit, M.MIN_FIT, "never shrunk past MIN_FIT: the thread's own bounds have the rest");
+});
+
+test("threadLayout: an unmeasured thread lays out nothing rather than a broken fit", () => {
+  assert.deepEqual(M.threadLayout(["l1"], [100], 0, 10), []);
+  assert.deepEqual(M.threadLayout(["l1"], [100], -5, 10), []);
+  assert.deepEqual(M.threadLayout([], [], 400, 10), []);
+});
+
+test("blendStack: the fit travels with the bubble as the thread settles", () => {
+  const base = new Map([["a", { y: 0, op: 1, rank: 0, kind: "line", fit: 0.5 }]]);
+  assert.equal(M.blendStack(0, base, []).get("a").fit, 0.5);
+  const step = { T: 1000, s: 900, L: new Map([
+    ["b", { y: 0, op: 1, rank: 0, kind: "line", fit: 1 }],
+    ["a", { y: -110, op: 0.72, rank: 1, kind: "line", fit: 1 }],
+  ]) };
+  const tr = M.blendStack(3000, base, [step]);
+  assert.equal(tr.get("b").fit, 1);
+  assert.equal(tr.get("a").fit, 1, "a bubble that no longer needs shrinking is drawn at its size");
+});

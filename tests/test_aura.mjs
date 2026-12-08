@@ -9,7 +9,7 @@ import {
   extractColors, fieldColors, tone, baseColor, warmHue, varyRgb, fieldPose, FIELD_COUNT, idleBreath,
   rgbToHsv, hexToRgb, contrast, FALLBACK, fieldSpriteGeometry,
 } from "../web/views/aura/field.js";
-import { stackAt, slotsFor, slotOffsets, SLOT_LOOK, approach, wordStates, LINGER_MS, wordLook, fadeToward, WORD_DIM, WORD_FADE_MS } from "../web/views/aura/stack.js";
+import { stackAt, slotsFor, slotOffsets, stackPlacement, SLOT_LOOK, approach, wordStates, LINGER_MS, wordLook, fadeToward, WORD_DIM, WORD_FADE_MS } from "../web/views/aura/stack.js";
 import { songFraction } from "../web/views/aura/card.js";
 
 const root = new URL("../", import.meta.url);
@@ -228,6 +228,42 @@ test("slotOffsets: stacked outward from the middle without overlap", () => {
   for (const s of [-2, -1, 0, 1, 2]) assert.ok(SLOT_LOOK[s].o >= 0 && SLOT_LOOK[s].o <= 1);
   assert.ok(SLOT_LOOK[0].s === 1 && SLOT_LOOK[0].o === 1);
   assert.ok(SLOT_LOOK[-1].o < SLOT_LOOK[1].o, "the line just sung is fainter than the one coming");
+});
+
+// AG26: a wrapped line taller than the window must not run off it. The stack shrinks as a whole
+// (offsets and sizes together), and with room to spare it is drawn exactly as slotOffsets has it.
+const edges = (heights, gap, row, fit) => Object.keys(heights).map((key) => {
+  const slot = Number(key);
+  const half = ((heights[key] || row) * SLOT_LOOK[slot].s * fit) / 2;
+  const y = slotOffsets(heights, gap, row)[slot] * fit;
+  return { slot, above: half - y, below: half + y };
+});
+
+test("stackPlacement: a line taller than the window shrinks the stack to fit it", () => {
+  const up = 700, down = 600, gap = 20, row = 60;
+  const short = { 0: 120, "-1": 80, 1: 80 };
+  const plain = stackPlacement(short, gap, row, up, down);
+  assert.equal(plain.fit, 1, "a line that fits is not touched");
+  assert.deepEqual(plain.y, slotOffsets(short, gap, row));
+
+  const long = { 0: 3000, "-1": 300, 1: 300 };
+  const fitted = stackPlacement(long, gap, row, up, down);
+  assert.ok(fitted.fit > 0 && fitted.fit < 1, `shrunk, not dropped: ${fitted.fit}`);
+  for (const edge of edges(long, gap, row, fitted.fit)) {
+    assert.ok(edge.above <= up + 1e-6, `slot ${edge.slot} stays below the top: ${edge.above}`);
+    assert.ok(edge.below <= down + 1e-6, `slot ${edge.slot} stays above the bottom: ${edge.below}`);
+  }
+  const tightest = Math.max(...edges(long, gap, row, fitted.fit).map((e) => Math.max(e.above / up, e.below / down)));
+  assert.ok(Math.abs(tightest - 1) < 1e-9, "shrunk exactly as far as the tightest edge needs, no further");
+});
+
+test("stackPlacement: a line far too tall is still fully inside the window", () => {
+  const up = 900, down = 500;
+  const tall = { 0: 8000 };
+  const fitted = stackPlacement(tall, 20, 60, up, down);
+  assert.ok(fitted.fit > 0.05, `still readable: ${fitted.fit}`);
+  assert.ok((8000 * fitted.fit) / 2 <= down + 1e-6, "the current line's lower half stays on the screen");
+  assert.ok((8000 * fitted.fit) / 2 <= up + 1e-6);
 });
 
 test("approach: eases toward the target, snaps with no time constant", () => {
