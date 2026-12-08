@@ -18,6 +18,9 @@
 //   - Small "Exit full screen" and "Settings" buttons in the top-left corner
 //     that fade in when the mouse moves and hide again with the page's cursor
 //     idle timer (the .cursor-idle class from web/shared/cursor.js), or after 3 s.
+//     Opacity leaves them in the tab order, so they also come up when the
+//     keyboard's focus is in them and stay up while it is; their focus ring is
+//     the browser's own (no outline: none).
 // Channel names: see lib/settingsbridge.js and lib/power.js (repeated here: a
 // sandboxed preload can't require local files).
 
@@ -116,11 +119,12 @@ function addExitControl() {
     btn.type = 'button';
     btn.textContent = label;
     btn.title = title;
-    // The app windows' look (settings.css): flat grey, thin border, small corners.
+    // The app windows' look (settings.css): flat grey, thin border, small corners. No
+    // outline: none here: a keyboard focus must keep the browser's ring.
     Object.assign(btn.style, {
       font: '400 12px "Segoe UI", system-ui, sans-serif', color: '#d4d4d4',
       background: 'rgba(30, 30, 30, .92)', border: '1px solid #454545',
-      borderRadius: '3px', padding: '5px 12px', cursor: 'pointer', outline: 'none', marginRight: '6px',
+      borderRadius: '3px', padding: '5px 12px', cursor: 'pointer', marginRight: '6px',
     });
     btn.addEventListener('mouseenter', () => { btn.style.background = '#353535'; btn.style.color = '#f2f2f2'; hovering = true; show(); });
     btn.addEventListener('mouseleave', () => { btn.style.background = 'rgba(30, 30, 30, .92)'; btn.style.color = '#d4d4d4'; hovering = false; arm(); });
@@ -139,6 +143,7 @@ function addExitControl() {
 
   let visible = false;
   let hovering = false;
+  let focused = false;
   let timer = null;
   function setVisible(v) {
     if (visible === v) return;
@@ -148,17 +153,29 @@ function addExitControl() {
   }
   function arm() {
     clearTimeout(timer);
-    if (!hovering) timer = setTimeout(() => setVisible(false), HIDE_AFTER_MS);
+    if (!hovering && !focused) timer = setTimeout(() => setVisible(false), HIDE_AFTER_MS);
   }
   function show() {
     setVisible(true);
     arm();
   }
   window.addEventListener('mousemove', show, { passive: true, capture: true });
-  document.addEventListener('mouseleave', () => { if (!hovering) setVisible(false); });
+  document.addEventListener('mouseleave', () => { if (!hovering && !focused) setVisible(false); });
+  // Tab reaches these buttons while they are transparent: show the control for the keyboard, and
+  // keep it up for as long as focus is inside it.
+  root.addEventListener('focusin', () => {
+    focused = true;
+    clearTimeout(timer);
+    setVisible(true);
+  });
+  root.addEventListener('focusout', (e) => {
+    if (e && e.relatedTarget && root.contains(e.relatedTarget)) return; // the other button
+    focused = false;
+    arm();
+  });
   // Hide together with the cursor when the page's idle timer fires.
   new MutationObserver(() => {
-    if (document.documentElement.classList.contains('cursor-idle') && !hovering) setVisible(false);
+    if (document.documentElement.classList.contains('cursor-idle') && !hovering && !focused) setVisible(false);
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 }
 
