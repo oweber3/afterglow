@@ -225,8 +225,15 @@ code { font: .88em ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; co
 /* ---------- Download ---------- */
 .platforms { margin: 48px auto 0; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 /* Both tiles have the same five rows: title, description, the download buttons, then the two notes.
-   The spare height goes to the button row, so Windows' button and the Mac's two sit level. */
+   Stacked on a phone, the spare height goes to the button row. */
 .platform { background: var(--grey); display: grid; grid-template-rows: auto auto 1fr auto auto; align-items: start; justify-items: start; }
+/* Side by side the two tiles share those five rows (subgrid), so the buttons stay level even when
+   one description wraps to a line more than the other's. Stacked on a phone there is nothing to
+   line up with, so they keep their own rows there. */
+@media (min-width: 761px) {
+  .platforms { grid-template-rows: repeat(5, auto); row-gap: 0; }
+  .platform { grid-row: 1 / -1; grid-template-rows: subgrid; }
+}
 .platform h3 { margin-top: 0; font-size: 1.8rem; }
 .platform .pill { margin-top: 22px; }
 .platform .pills { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
@@ -275,10 +282,9 @@ code { font: .88em ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; co
 
 /* ---------- Tablets: the narrow range above the phone layout ----------
    Three privacy columns squeeze sentences into a tall stack, so they take the whole width.
-   The reel's four tabs would cut their labels, so they go two by two with the words intact. */
+   (The reel's tablet rule lives with the rest of the reel, at the end, so it can win there.) */
 @media (max-width: 980px) {
   .trio { grid-template-columns: 1fr; }
-  .reel-tabs { grid-template-columns: repeat(2, 1fr); }
 }
 
 /* ---------- Narrow screens ---------- */
@@ -362,6 +368,11 @@ code { font: .88em ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; co
 .reel-screen video.on { opacity: 1; }
 
 .reel-tabs { position: relative; margin: 20px auto 0; max-width: 980px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+/* Tablets: four tabs would cut their labels ("Metro Boomin"), so they go two by two with the words
+   intact. It has to come after the four-column rule above: the later rule wins at the same width. */
+@media (max-width: 980px) {
+  .reel-tabs { grid-template-columns: repeat(2, 1fr); }
+}
 .reel-tab {
   font: inherit; color: var(--on-dark-dim); text-align: left; cursor: pointer;
   display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 4px 12px;

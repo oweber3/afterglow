@@ -92,6 +92,37 @@ test("site logo matches the shared Eclipse logo assets", async () => {
 const css = readFileSync(join(root, "style.css"), "utf8");
 const index = readFileSync(join(root, "index.html"), "utf8");
 
+// Every rule for one selector, in file order, with the max-width of the @media block it sits in
+// (null at the top level). These rules all have the same specificity, so the last match wins.
+function rulesFor(text, selector) {
+  const out = [];
+  const clean = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  (function walk(sheet, width) {
+    let i = 0;
+    while (i < sheet.length) {
+      const open = sheet.indexOf("{", i);
+      if (open === -1) break;
+      const head = sheet.slice(i, open).trim();
+      let depth = 1;
+      let j = open + 1;
+      while (j < sheet.length && depth) {
+        if (sheet[j] === "{") depth++;
+        else if (sheet[j] === "}") depth--;
+        j++;
+      }
+      const body = sheet.slice(open + 1, j - 1);
+      if (/^@media\b/.test(head)) {
+        const max = /max-width:\s*(\d+)px/.exec(head);
+        walk(body, max ? Number(max[1]) : width);
+      } else if (!head.startsWith("@")) {
+        for (const one of head.split(",").map((s) => s.trim())) if (one === selector) out.push({ width, body });
+      }
+      i = j;
+    }
+  })(clean, null);
+  return out;
+}
+
 test("animations only move transform and opacity, so they stay off the main thread", () => {
   const blocks = [...css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^}]*\})*)\s*\}/g)];
   assert.ok(blocks.length > 0, "found keyframes");
@@ -215,6 +246,50 @@ test("the data disclosure names every lyric provider that is on by default, and 
   assert.match(text, /on by default/);
 });
 
+// The Sends tile says one thing per provider, and each has to match what the code does: the AMLL
+// index is searched here but the lyric file it fetches is named after the song; NetEase takes the
+// title and artist, then the NetEase id of the song it picked; LRCLIB and KPoe take it all; the
+// Apple catalog takes title and artist, then the ids of what it matched.
+test("each provider in the Sends tile is described by what the code really sends", () => {
+  const sends = /<p class="label">Sends<\/p>\s*<p>([\s\S]*?)<\/p>/.exec(index);
+  const plain = sends[1].replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  const sentences = plain.split(/(?<=\.)\s+/);
+  const about = (name) => sentences.filter((s) => s.includes(name));
+
+  // AMLL: lyrics_amll.py searches its (downloaded) index locally, then fetches raw-lyrics/<file>.ttml.
+  const amllPy = readFileSync(join(repo, "afterglow", "lyrics_amll.py"), "utf8");
+  assert.match(amllPy, /TTML_URL = .*raw-lyrics\/\{\{file\}\}/, "the TTML URL is built from the file name");
+  const amll = about("AMLL TTML DB");
+  assert.equal(amll.length, 1, "one sentence about the AMLL TTML DB");
+  assert.match(amll[0], /download/i, "it says the list is downloaded");
+  assert.match(amll[0], /file[\s\S]*(named after the song|which song)/i, "and that the file request names the song");
+  assert.doesNotMatch(plain, /never sent|song itself|nothing about the song/i, "no claim that no song detail leaves");
+
+  // NetEase: the title and artist go in the search, then lyrics_netease.py asks for the id it picked.
+  const neteasePy = readFileSync(join(repo, "afterglow", "lyrics_netease.py"), "utf8");
+  assert.match(neteasePy, /f"\{query\.title\} \{query\.artist\}"/, "the search is title and artist");
+  assert.match(neteasePy, /\{"id": song_id/, "the lyric request is the NetEase song id");
+  const netease = about("NetEase").find((s) => /ID/i.test(s));
+  assert.ok(netease, "a sentence about the NetEase song ID");
+  assert.match(netease, /title and artist/i, "and that the search takes the title and artist");
+
+  // LRCLIB and KPoe: track_name/artist_name/album_name/duration, title/artist/album/duration.
+  for (const [name, word] of [["LRCLIB", "length"], ["KPoe", "length"]]) {
+    const line = about(name).find((s) => /album/i.test(s));
+    assert.ok(line, `${name}'s sentence names the album`);
+    for (const field of ["title", "artist", word]) assert.match(line, new RegExp(field), `${name}: ${field}`);
+  }
+
+  // The Apple catalog: motion_art.py searches by title and artist, then asks for the song and album
+  // by id.
+  const motionPy = readFileSync(join(repo, "afterglow", "motion_art.py"), "utf8");
+  assert.match(motionPy, /_catalog\(f"\/songs\//, "the catalog is asked for the song by its id");
+  assert.match(motionPy, /_catalog\(f"\/albums\//, "and for the album by its id");
+  const catalog = about("catalog").find((s) => /IDs/.test(s));
+  assert.ok(catalog, "a sentence about the Apple ids");
+  assert.match(catalog, /title and artist/i, "which starts from the title and artist");
+});
+
 test("the FAQ sends people to Settings pages that exist", () => {
   const settings = readFileSync(join(repo, "electron", "settings", "renderer", "index.html"), "utf8");
   const pages = [...settings.matchAll(/<button type="button" role="tab"[^>]*>([\s\S]*?)<\/button>/g)]
@@ -279,16 +354,46 @@ test("the primary buttons keep white text at 4.5:1, hover included", () => {
 });
 
 test("the tablet range keeps the privacy tiles wide and the reel labels whole", () => {
-  const breakpoints = [...css.matchAll(/@media \(max-width: (\d+)px\) \{([\s\S]*?)\n\}/g)]
-    .map((m) => ({ width: Number(m[1]), body: m[2] }));
-  const widest = (re) => Math.max(0, ...breakpoints.filter((m) => re.test(m.body)).map((m) => m.width));
+  // At 800px these rules all match; same specificity, so the last one in the file wins. That is how
+  // the browser picks it, and it is what went wrong when the reel's tablet rule sat above the
+  // four-column rule it was meant to override.
+  const columnRule = (body) => {
+    const m = /grid-template-columns:\s*(repeat\((\d+),|1fr)/.exec(body);
+    return m ? (m[2] ? Number(m[2]) : 1) : null;
+  };
+  const winner = (selector) => rulesFor(css, selector)
+    .filter((rule) => rule.width === null || rule.width >= 800)
+    .filter((rule) => columnRule(rule.body) !== null)
+    .at(-1);
   // Three privacy columns above the phone layout squeeze sentences into a tall stack.
-  assert.ok(widest(/\.trio \{[^}]*grid-template-columns: 1fr/) > 760, "the privacy tiles go full width");
+  const trio = winner(".trio");
+  assert.equal(columnRule(trio.body), 1, "the privacy tiles go full width");
+  assert.ok(trio.width > 760, `the privacy rule is the tablet one, not the phone one (${trio.width})`);
   // Four reel tabs above the phone layout cut their labels ("Metro Boomin") with an ellipsis.
-  assert.ok(widest(/\.reel-tabs \{[^}]*repeat\(2, 1fr\)/) > 760, "the reel goes two by two");
+  const reel = winner(".reel-tabs");
+  assert.equal(columnRule(reel.body), 2, "the reel goes two by two");
+  assert.ok(reel.width > 760, `the reel rule is the tablet one, not the phone one (${reel.width})`);
+  // The wide layout keeps its four.
+  const wide = rulesFor(css, ".reel-tabs").filter((rule) => rule.width === null).at(-1);
+  assert.equal(columnRule(wide.body), 4, "the top-level rule is four columns");
+});
+
+test("the site calls them looks, not views", () => {
+  // The app's word for a lyric screen is a look (Settings → Looks); the page says the same.
+  const plain = index.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  assert.doesNotMatch(plain, /\bviews?\b/i, (/\bviews?\b/i.exec(plain) || [])[0]);
+  // Read out loud, so the alt text and labels say it too.
+  for (const m of index.matchAll(/\s(?:alt|aria-label|data-alt)="([^"]*)"/g)) {
+    assert.doesNotMatch(m[1], /\bviews?\b/i, m[0]);
+  }
 });
 
 test("the download tiles share their rows, so the buttons line up", () => {
   assert.match(css, /\.platform \{[^}]*display: grid;[^}]*grid-template-rows: auto auto 1fr auto auto;/);
   assert.doesNotMatch(css, /\.platform > p:not\(\.small\)/);
+  // Side by side the two tiles' five rows are the parent's five rows (subgrid), so a description
+  // that wraps to a line more in one tile cannot push that tile's buttons down: both start theirs
+  // at the same row. Stacked on a phone there is nothing to line up with, so it is kept off there.
+  assert.match(css, /@media \(min-width: 761px\) \{\s*\.platforms \{[^}]*grid-template-rows: repeat\(5, auto\)/);
+  assert.match(css, /\.platform \{[^}]*grid-row: 1 \/ -1;[^}]*grid-template-rows: subgrid/);
 });

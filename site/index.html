@@ -15,11 +15,11 @@
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://oweber3.github.io/afterglow/img/share.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
   <!-- Every load starts at the top, so the opening plays. A link to a section (#faq) is honoured,
        but a reload always goes back to the top, even when the address still ends in #section. -->
   <script>try { history.scrollRestoration = "manual"; var n = performance.getEntriesByType("navigation")[0]; if (n && n.type === "reload" && location.hash) history.replaceState(null, "", location.pathname + location.search); } catch (e) {}</script>
-  <script src="site.js?v=8" defer></script>
+  <script src="site.js?v=9" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -30,7 +30,7 @@
       <nav class="menu" aria-label="Sections">
         <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="menu-links">Menu</button>
         <ul id="menu-links">
-          <li><a href="#views">Views</a></li>
+          <li><a href="#views">Looks</a></li>
           <li><a href="#features">Features</a></li>
           <li><a href="#privacy">Privacy</a></li>
           <li><a href="#faq">FAQ</a></li>
@@ -57,7 +57,7 @@
         <p class="sub">Afterglow follows Apple Music and fills your screens with the words, the album art and a glow around the edges.</p>
         <p class="actions">
           <a class="pill" href="#download">Download free</a>
-          <a class="more" href="#views">See the views</a>
+          <a class="more" href="#views">See the looks</a>
         </p>
         <p class="platform-line">For Windows 11 and Mac (Apple silicon or Intel).</p>
       </div>
@@ -74,41 +74,41 @@
             <img id="stage-img" src="img/views/kinetic.webp"
                  srcset="img/views/kinetic-800.webp 800w, img/views/kinetic.webp 1600w"
                  sizes="(max-width: 980px) 92vw, 924px" width="1600" height="900" loading="lazy" decoding="async"
-                 alt="Kinetic view: the word “sky” large in orange with a cloud icon, the words before it smaller above.">
+                 alt="Kinetic look: the word “sky” large in orange with a cloud icon, the words before it smaller above.">
           </div>
         </div>
 
-        <div class="picker" role="tablist" aria-label="Lyric views">
+        <div class="picker" role="tablist" aria-label="Lyric looks">
           <button role="tab" id="tab-kinetic" aria-selected="true" aria-controls="stage" data-view="kinetic" data-color="#ff9f1c"
                   data-what="One word at a time, big, with the line stacking up above it."
-                  data-alt="Kinetic view: the word “sky” large in orange with a cloud icon, the words before it smaller above.">Kinetic</button>
+                  data-alt="Kinetic look: the word “sky” large in orange with a cloud icon, the words before it smaller above.">Kinetic</button>
           <button role="tab" id="tab-bubbles" aria-selected="false" aria-controls="stage" data-view="bubbles" data-color="#8a4fff"
                   data-what="The song as a text thread. In a duet each singer gets their own side, and backing vocals tuck in under the line. Name a real place and a map card drops in."
-                  data-alt="Bubbles view: lyrics as chat bubbles, with a map card for Lisbon above the line that names it.">Bubbles</button>
+                  data-alt="Bubbles look: lyrics as chat bubbles, with a map card for Lisbon above the line that names it.">Bubbles</button>
           <button role="tab" id="tab-constellation" aria-selected="false" aria-controls="stage" data-view="constellation" data-color="#2ec4b6"
                   data-what="Every word is a star, joined up as it's sung."
-                  data-alt="Constellation view: each word a star on a night sky, joined by thin lines, the current word glowing teal.">Constellation</button>
+                  data-alt="Constellation look: each word a star on a night sky, joined by thin lines, the current word glowing teal.">Constellation</button>
           <button role="tab" id="tab-ribbon" aria-selected="false" aria-controls="stage" data-view="ribbon" data-color="#ff9f1c"
                   data-what="Lines ride a wave while a spark traces the voice."
-                  data-alt="Ribbon view: a lyric line curving along a wave, a spark of orange light passing over the word being sung.">Ribbon</button>
+                  data-alt="Ribbon look: a lyric line curving along a wave, a spark of orange light passing over the word being sung.">Ribbon</button>
           <button role="tab" id="tab-neon" aria-selected="false" aria-controls="stage" data-view="neon" data-color="#2ec4b6"
                   data-what="Tube lettering that switches on word by word."
-                  data-alt="Neon view: the line in outlined neon letters, the sung words lit teal and the rest still dark.">Neon</button>
+                  data-alt="Neon look: the line in outlined neon letters, the sung words lit teal and the rest still dark.">Neon</button>
           <button role="tab" id="tab-cascade" aria-selected="false" aria-controls="stage" data-view="cascade" data-color="#2ec4b6"
                   data-what="Lines fall away in layers behind the one being sung."
-                  data-alt="Cascade view: the current line large at the top with an underline following the voice, earlier lines fading below.">Cascade</button>
+                  data-alt="Cascade look: the current line large at the top with an underline following the voice, earlier lines fading below.">Cascade</button>
           <button role="tab" id="tab-lens" aria-selected="false" aria-controls="stage" data-view="lens" data-color="#ff9f1c"
                   data-what="One word at a time rolls in on a fish-eye wheel, in a clean Helvetica-style type. Only the word being sung lights up, glowing or plain, and a few words pop in a color box."
-                  data-alt="Lens view: the word “drifting” large and lit orange, the sung word “lanterns” small above it and the next word “on” dim below, on black.">Lens</button>
+                  data-alt="Lens look: the word “drifting” large and lit orange, the sung word “lanterns” small above it and the next word “on” dim below, on black.">Lens</button>
           <button role="tab" id="tab-aura" aria-selected="false" aria-controls="stage" data-view="aura" data-color="#8a4fff"
                   data-what="Soft colors from the album drift and breathe behind big, calm lyrics, the word being sung glowing."
-                  data-alt="Aura view: the line “Paper lanterns drifting on the water” large and white over soft purple and amber colors, the word “the” glowing, the lines before and after it small and faded.">Aura</button>
+                  data-alt="Aura look: the line “Paper lanterns drifting on the water” large and white over soft purple and amber colors, the word “the” glowing, the lines before and after it small and faded.">Aura</button>
           <button role="tab" id="tab-glass" aria-selected="false" aria-controls="stage" data-view="glass" data-color="#ff9f1c"
                   data-what="Your lyrics on a glass card that drifts and tilts in 3D, with the song on top. The word being sung sits on a bright tile."
-                  data-alt="Glass view: a dark glass card tilted in 3D with the song and artist at the top, the line “Paper lanterns drifting on the water” lit, the word “lanterns” on an orange tile and the lines after it dim.">Glass</button>
+                  data-alt="Glass look: a dark glass card tilted in 3D with the song and artist at the top, the line “Paper lanterns drifting on the water” lit, the word “lanterns” on an orange tile and the lines after it dim.">Glass</button>
           <button role="tab" id="tab-album" aria-selected="false" aria-controls="stage" data-view="album" data-color="#ff9f1c"
                   data-what="The cover, full size, with the room lit in its color, and moving when the album has live artwork. Works for every song, lyrics or not."
-                  data-alt="Album view: a large cover with the song title, a progress bar and playback buttons, lit by an orange glow.">Album</button>
+                  data-alt="Album look: a large cover with the song title, a progress bar and playback buttons, lit by an orange glow.">Album</button>
         </div>
         <p class="what" id="view-what" aria-live="off">One word at a time, big, with the line stacking up above it.</p>
         <p class="note">Ten of the fourteen are pictured here, in real screenshots of the app's made-up test songs. The other four — Notifications, Liquid, Map and Eclipse — are in the app too: Settings → Looks shows all fourteen, each with a live preview.</p>
@@ -126,29 +126,29 @@
       <div class="reel-wrap" style="--glow: #c08a55">
         <div class="reel-screen" id="reel-screen" role="tabpanel" aria-labelledby="reel-tab-0">
           <img class="reel-poster" src="video/real/drake-fullscreen-cover.webp" width="800" height="450" loading="lazy" decoding="async"
-               alt="Album view filling the screen with Drake’s Take Care cover, moving, with the song title over it.">
+               alt="Album look filling the screen with Drake’s Take Care cover, moving, with the song title over it.">
         </div>
         <div class="reel-tabs" role="tablist" aria-label="Songs">
           <button type="button" class="reel-tab" role="tab" id="reel-tab-0" aria-selected="true" tabindex="0" aria-controls="reel-screen"
-                  data-clip="drake-fullscreen-cover" data-color="#c08a55" data-alt="Album view filling the screen with Drake’s Take Care cover, moving, with the song title over it.">
+                  data-clip="drake-fullscreen-cover" data-color="#c08a55" data-alt="Album look filling the screen with Drake’s Take Care cover, moving, with the song title over it.">
             <img src="video/real/drake-fullscreen-cover.webp" width="800" height="450" alt="" loading="lazy" decoding="async">
             <span class="reel-label"><strong>Album</strong> Drake</span>
             <i class="reel-bar" aria-hidden="true"></i>
           </button>
           <button type="button" class="reel-tab" role="tab" id="reel-tab-1" aria-selected="false" tabindex="-1" aria-controls="reel-screen"
-                  data-clip="homecoming-bubbles" data-color="#b05cff" data-alt="Bubbles view over Kanye West’s Graduation cover art: lyric chat bubbles and a map card for Chicago.">
+                  data-clip="homecoming-bubbles" data-color="#b05cff" data-alt="Bubbles look over Kanye West’s Graduation cover art: lyric chat bubbles and a map card for Chicago.">
             <img src="video/real/homecoming-bubbles.webp" width="800" height="450" alt="" loading="lazy" decoding="async">
             <span class="reel-label"><strong>Bubbles</strong> Kanye West</span>
             <i class="reel-bar" aria-hidden="true"></i>
           </button>
           <button type="button" class="reel-tab" role="tab" id="reel-tab-2" aria-selected="false" tabindex="-1" aria-controls="reel-screen"
-                  data-clip="trance-glass" data-color="#d9b37a" data-alt="Glass view: a tilted glass card with the lyrics, the word being sung on a bright tile.">
+                  data-clip="trance-glass" data-color="#d9b37a" data-alt="Glass look: a tilted glass card with the lyrics, the word being sung on a bright tile.">
             <img src="video/real/trance-glass.webp" width="800" height="450" alt="" loading="lazy" decoding="async">
             <span class="reel-label"><strong>Glass</strong> Metro Boomin</span>
             <i class="reel-bar" aria-hidden="true"></i>
           </button>
           <button type="button" class="reel-tab" role="tab" id="reel-tab-3" aria-selected="false" tabindex="-1" aria-controls="reel-screen"
-                  data-clip="astroworld-kinetic" data-color="#4f8fd6" data-alt="Kinetic view: one big word at a time over the colors of the ASTROWORLD cover.">
+                  data-clip="astroworld-kinetic" data-color="#4f8fd6" data-alt="Kinetic look: one big word at a time over the colors of the ASTROWORLD cover.">
             <img src="video/real/astroworld-kinetic.webp" width="800" height="450" alt="" loading="lazy" decoding="async">
             <span class="reel-label"><strong>Kinetic</strong> Travis Scott</span>
             <i class="reel-bar" aria-hidden="true"></i>
@@ -177,22 +177,22 @@
           <article class="tile">
             <div class="screens-demo" aria-hidden="true"><img src="img/views/kinetic-480.webp" srcset="img/views/kinetic-480.webp 480w, img/views/kinetic-800.webp 800w" sizes="(max-width: 760px) 38vw, 200px" width="480" height="270" loading="lazy" decoding="async" alt=""><img src="img/views/constellation-480.webp" srcset="img/views/constellation-480.webp 480w, img/views/constellation-800.webp 800w" sizes="(max-width: 760px) 38vw, 200px" width="480" height="270" loading="lazy" decoding="async" alt=""></div>
             <h3>Every screen.</h3>
-            <p>One full-screen window per display, each with its own view, however your screens are arranged. A portrait screen starts on Bubbles.</p>
+            <p>One full-screen window per display, each with its own look, however your screens are arranged. A portrait screen starts on Bubbles.</p>
           </article>
           <article class="tile">
             <div class="keys-demo" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F</kbd></div>
             <h3>Out of the way.</h3>
-            <p>It lives in the tray or the menu bar. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd> starts it (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>F</kbd> on a Mac) and <kbd>Esc</kbd> gets you out. Move the mouse for a glass player bar: play, skip, shuffle, repeat, volume, a seek bar and a button to switch view. Choose where it sits, how big it is and when it hides. It can open when you sign in, and it updates itself.</p>
+            <p>It lives in the tray or the menu bar. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd> starts it (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>F</kbd> on a Mac) and <kbd>Esc</kbd> gets you out. Move the mouse for a glass player bar: play, skip, shuffle, repeat, volume, a seek bar and a button to switch look. Choose where it sits, how big it is and when it hides. It can open when you sign in, and it updates itself.</p>
           </article>
           <article class="tile">
             <div class="swatches" aria-hidden="true"><span style="--c:#ff9f1c"></span><span style="--c:#8a4fff"></span><span style="--c:#2ec4b6"></span><span style="--c:#ff5c8a"></span></div>
             <h3>Yours to tune.</h3>
-            <p>Every view has its own look options, from colors and sizes to how it moves, and a song card made for it. Pick them in Settings or in that view's quick panel. Plus seven lyric fonts, text size and alignment, an accent color that follows the album or stays put, and calmer motion. Behind the lyrics: black, soft album colors, or the album art itself, sharp, which you can drag to frame. When an album has live artwork, it moves.</p>
+            <p>Every look has its own options, from colors and sizes to how it moves, and a song card made for it. Pick them in Settings or in that look's quick panel. Plus seven lyric fonts, text size and alignment, an accent color that follows the album or stays put, and calmer motion. Behind the lyrics: black, soft album colors, or the album art itself, sharp, which you can drag to frame. When an album has live artwork, it moves.</p>
           </article>
           <article class="tile">
             <div class="screens-demo" aria-hidden="true"><img src="img/views/lens-480.webp" srcset="img/views/lens-480.webp 480w, img/views/lens-800.webp 800w" sizes="(max-width: 760px) 38vw, 200px" width="480" height="270" loading="lazy" decoding="async" alt=""><img src="img/views/neon-480.webp" srcset="img/views/neon-480.webp 480w, img/views/neon-800.webp 800w" sizes="(max-width: 760px) 38vw, 200px" width="480" height="270" loading="lazy" decoding="async" alt=""></div>
             <h3>See it before you pick it.</h3>
-            <p>Settings shows every view playing live, so you can try a look and watch it change. The Settings button on any screen opens a small panel with just that view's options.</p>
+            <p>Settings shows every look playing live, so you can try a look and watch it change. The Settings button on any screen opens a small panel with just that look's options.</p>
           </article>
           <article class="tile">
             <div class="keys-demo" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>,</kbd><kbd>.</kbd></div>
@@ -276,7 +276,7 @@
           </article>
           <article class="tile">
             <p class="label">Sends</p>
-            <p>The song's title, artist, album and length go to the lyric databases, to find the words: <a href="https://lrclib.net">LRCLIB</a>, <a href="https://github.com/ibratabian17/LyricsPlus">KPoe (LyricsPlus)</a> and <a href="https://music.163.com">NetEase Cloud Music</a>, which gets the title and artist only. KPoe and NetEase are on by default; each has a switch in Settings → Appearance. The <a href="https://github.com/amll-dev/amll-ttml-db">AMLL TTML DB</a>'s song list is downloaded and searched on your computer, so the song itself is never sent to it. Update checks go to GitHub. For live album art, title and artist also go to Apple's catalog; it's an unofficial lookup, on by default, and one switch in Settings turns it off. When the player has no cover for a song, its title and artist go to Apple's public iTunes search to find one. Philips Hue and Govee lights are controlled over your home network.</p>
+            <p>The song's title, artist, album and length go to <a href="https://lrclib.net">LRCLIB</a> and <a href="https://github.com/ibratabian17/LyricsPlus">KPoe (LyricsPlus)</a>, to find the words. <a href="https://music.163.com">NetEase Cloud Music</a> gets the title and artist to search with, then the ID of the NetEase song it picks. KPoe and NetEase are on by default; each has a switch in Settings → Appearance. The <a href="https://github.com/amll-dev/amll-ttml-db">AMLL TTML DB</a>'s song list is downloaded and searched on your computer, but the lyric file it then fetches from GitHub is named after the song, so that request can show which song it is. Update checks go to GitHub. Live album art is an unofficial setting, on by default, and one switch in Settings turns it off: while it's on, title and artist go to Apple's catalog, which then gets the IDs of the songs and albums it matched. When the player has no cover for a song, its title and artist go to Apple's public iTunes search to find one, and with live album art on, the catalog can be asked for the cover too. Philips Hue and Govee lights are controlled over your home network.</p>
           </article>
           <article class="tile">
             <p class="label">Keeps</p>
@@ -292,7 +292,7 @@
         <h2 id="faq-title">Questions.</h2>
         <details>
           <summary>Why does a song have no lyrics?</summary>
-          <p>Lyrics come from free community databases, and not every song is in them. Pop is well covered; hip-hop less so. The Album view works for every song.</p>
+          <p>Lyrics come from free community databases, and not every song is in them. Pop is well covered; hip-hop less so. The Album look works for every song.</p>
         </details>
         <details>
           <summary>Why are the words a little early or late?</summary>
@@ -319,7 +319,7 @@
           <p>On a Mac, use <kbd>⌃</kbd> <kbd>⌥</kbd> (Control, Option) in place of <kbd>Ctrl</kbd> <kbd>Alt</kbd>.</p>
           <dl class="keys">
             <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>F</kbd></dt><dd>Start or stop full screen</dd>
-            <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Next view on screen 1, 2 or 3</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Next look on screen 1, 2 or 3</dd>
             <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>A</kbd></dt><dd>All screens on or off</dd>
             <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>L</kbd></dt><dd>Open or close floating lyrics</dd>
             <dt><kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd></dt><dd>Floating lyrics: click-through on or off</dd>
