@@ -11,6 +11,8 @@ const STYLE_ID = "afterglow-controlbar-style";
 const PENDING_SEEK_MS = 1500;
 const PENDING_SEEK_SETTLE_MS = 80;
 const PENDING_SEEK_MATCH_MS = 1500;
+const SEEK_KEY_STEP_MS = 5000;   // Arrow keys on the progress slider: the views' own 5 s step
+const SEEK_PAGE_STEP_MS = 30000; // Page Up / Page Down
 const LONG_PRESS_MS = 500;
 const POP_IDLE_MS = 3000;
 const WAKE_THROTTLE_MS = 100;
@@ -104,6 +106,16 @@ const CSS = `
   visibility: visible;
   pointer-events: auto;
   transform: translate3d(-50%, 0, 0);
+}
+/* The keyboard's reveal (Tab): the bar has to be in the tab order in the very task the key goes down,
+   because the browser picks the next focus target before the next frame. A visibility transition
+   still reads hidden at its start, so it is dropped here; the opacity fade (and the top bar's slide)
+   stay. Any mouse activity takes the class off again. */
+.ag-cb.ag-cb-visible.ag-cb-keyboard {
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+.ag-cb.ag-cb-top.ag-cb-visible.ag-cb-keyboard {
+  transition: opacity 200ms ease, transform 200ms ease, top 200ms ease;
 }
 .ag-cb.ag-cb-reduced,
 .ag-cb.ag-cb-reduced.ag-cb-top {
@@ -270,6 +282,15 @@ const CSS = `
   cursor: default;
 }
 .ag-cb-progress.ag-cb-seekable .ag-cb-hit { cursor: pointer; }
+/* the seek slider is a focus stop of its own (Tab): a ring over the lyrics, and the thumb held
+   out while the keyboard is on it, so the position being moved is visible */
+.ag-cb-progress.ag-cb-seekable .ag-cb-hit:focus { outline: none; }
+.ag-cb-progress.ag-cb-seekable .ag-cb-hit:focus-visible {
+  outline: 2px solid var(--ag-cb-accent);
+  outline-offset: 2px;
+  border-radius: var(--ag-radius-pill);
+}
+.ag-cb-progress.ag-cb-seekable .ag-cb-hit:focus-visible .ag-cb-thumb { opacity: 1; }
 .ag-cb-track {
   position: relative;
   width: 100%;
@@ -280,17 +301,20 @@ const CSS = `
   transition: transform 160ms ease;
 }
 .ag-cb-progress.ag-cb-seekable .ag-cb-hit:hover .ag-cb-track,
+.ag-cb-progress.ag-cb-seekable .ag-cb-hit:focus-visible .ag-cb-track,
 .ag-cb-progress.ag-cb-dragging .ag-cb-track {
   transform: scaleY(1.45);
 }
 .ag-cb.ag-cb-reduced .ag-cb-track,
 .ag-cb.ag-cb-reduced .ag-cb-progress.ag-cb-seekable .ag-cb-hit:hover .ag-cb-track,
+.ag-cb.ag-cb-reduced .ag-cb-progress.ag-cb-seekable .ag-cb-hit:focus-visible .ag-cb-track,
 .ag-cb.ag-cb-reduced .ag-cb-progress.ag-cb-dragging .ag-cb-track {
   transform: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .ag-cb-track,
   .ag-cb-progress.ag-cb-seekable .ag-cb-hit:hover .ag-cb-track,
+  .ag-cb-progress.ag-cb-seekable .ag-cb-hit:focus-visible .ag-cb-track,
   .ag-cb-progress.ag-cb-dragging .ag-cb-track { transform: none; }
 }
 .ag-cb-fill {
@@ -478,14 +502,29 @@ export function playPauseMeta(playing) {
 
 // Whether the bar should currently be visible on screen. `hide` is controlbar_hide: "never" keeps it
 // up; "normal" follows the cursor's idle timer; "fast" and "slow" follow `awake` (the bar's own
-// timer, see CONTROLBAR_HIDE_MS) instead. `holding`: a panel or pop-up is open. `hasExtras`: the bar
-// has a button of its own that works without a song (settings, the view switch): with nothing
-// playing, or a player without controls, the bar still shows for those (the transport hidden).
-export function isBarShown({ idle, hovering, dragging, hasControls, hasTrack, hide = "normal", awake = null, holding = false, hasExtras = false }) {
+// timer, see CONTROLBAR_HIDE_MS) instead. `holding`: a panel or pop-up is open. `focused`: the
+// keyboard's focus is in the bar, which holds it up whether or not the cursor is idle. `keyboard`:
+// Tab has just brought it up, before focus lands in it. `hasExtras`: the bar has a button of its own
+// that works without a song (settings, the view switch): with nothing playing, or a player without
+// controls, the bar still shows for those (the transport hidden).
+export function isBarShown({ idle, hovering, dragging, hasControls, hasTrack, hide = "normal", awake = null, holding = false, hasExtras = false, focused = false, keyboard = false }) {
   if ((!hasControls || !hasTrack) && !hasExtras) return false;
   if (hide === "never") return true;
   const active = (hide === "fast" || hide === "slow") && awake !== null ? !!awake : !idle;
-  return active || !!hovering || !!dragging || !!holding;
+  return active || !!hovering || !!dragging || !!holding || !!focused || !!keyboard;
+}
+
+// Whether a Tab press needs the bar marked as the keyboard's reveal (which drops the visibility
+// transition, so the bar is in the tab order in the very task the key goes down). `visible`: the bar
+// is shown; `visibility`: its computed visibility (null when it cannot be read); `transitioning`: a
+// visibility transition is still running. A bar that is not fully on screen is not reachable yet:
+// woken by the pointer in the same frame, it is `visible` while the browser still computes nothing
+// of it, and, picking the next focus target before the next frame, the browser steps over the bar
+// and lands on whatever comes after it (the app's corner buttons).
+export function needsKeyboardReveal({ visible, visibility = null, transitioning = false }) {
+  if (!visible) return true;
+  if (transitioning) return true;
+  return visibility !== null && visibility !== "visible";
 }
 
 // Where the bar's top edge goes when it sits at the top of the screen: 4% down, or just under the
@@ -624,16 +663,69 @@ export function barPositionMs(liveMs, durationMs, dragFraction = null, pendingSe
   return clampPos(live);
 }
 
-// A key pressed on a control (a field, slider, button, menu, or inside the player bar, its pop-ups or
-// a settings panel) belongs to that control, not to the view's own shortcuts.
-export function isEditableOrControlTarget(target) {
-  if (!target || typeof target !== "object") return false;
-  const tag = String(target.tagName || "").toUpperCase();
+// What a screen reader is given for the progress control: the position, and the position and length
+// as text. Both come from here, with formatTime's floor, so "1:23" is 83 in the value and in the
+// text, never 84 beside 1:23. The value's scale is whole seconds for a song and a finer one for a
+// clip shorter than that (0:00 long, and a maximum of 0 would say nothing): tenths, hundredths, then
+// milliseconds, whichever first makes a maximum of at least 1, with the value on the same scale.
+// Without a known length there is no value and no maximum (an indeterminate progress bar): a positive
+// value under a maximum of 0 says nothing true.
+const ARIA_UNITS_MS = [1000, 100, 10, 1];
+export function sliderAriaUnit(durationMs) {
+  for (const unit of ARIA_UNITS_MS) if (durationMs / unit >= 1) return unit;
+  return 1;
+}
+export function sliderAriaValues(posMs, durationMs) {
+  const pos = typeof posMs === "number" && Number.isFinite(posMs) ? Math.max(0, posMs) : 0;
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) {
+    return { now: null, max: null, text: formatTime(pos) };
+  }
+  const unit = sliderAriaUnit(durationMs);
+  const max = Math.max(1, Math.floor(durationMs / unit));
+  const shown = Math.min(pos, max * unit); // never past the end: the value stays within the maximum
+  return { now: Math.floor(shown / unit), max, text: `${formatTime(shown)} of ${formatTime(durationMs)}` };
+}
+
+// The roles that make a node a control of its own: a key pressed there is the control's.
+const CONTROL_ROLES = /^(slider|menu|menuitem|menuitemradio|menuitemcheckbox|button|switch|dialog|textbox|spinbutton)$/;
+
+// One node of a key event's path: a field, a button, a control's role, or the app's own chrome (the
+// host of the corner buttons' closed shadow root: all a key event from their buttons shows the page).
+function isControlNode(node) {
+  if (!node || typeof node !== "object") return false;
+  const tag = String(node.tagName || "").toUpperCase();
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") return true;
-  if (target.isContentEditable) return true;
-  const role = typeof target.getAttribute === "function" ? target.getAttribute("role") : null;
-  if (role && /^(slider|menu|menuitem|menuitemradio|menuitemcheckbox|button|switch|dialog|textbox|spinbutton)$/.test(role)) return true;
-  if (typeof target.closest === "function" && target.closest(".ag-cb, .ag-cb-pop, .ag-qp")) return true;
+  if (node.isContentEditable) return true;
+  if (typeof node.getAttribute !== "function") return false;
+  const role = node.getAttribute("role");
+  if (role && CONTROL_ROLES.test(role)) return true;
+  return node.getAttribute("data-afterglow-chrome") !== null;
+}
+
+// The nodes a key event went through, the target first; through shadow roots too. Without an event's
+// path (a hand-made one), the target's ancestors are walked instead.
+function eventPath(targetOrEvent) {
+  const target = targetOrEvent.target && typeof targetOrEvent.target === "object" ? targetOrEvent.target : targetOrEvent;
+  if (typeof targetOrEvent.composedPath === "function") {
+    let path = null;
+    try { path = targetOrEvent.composedPath(); } catch { path = null; }
+    if (Array.isArray(path) && path.length) return path;
+  }
+  const nodes = [];
+  for (let n = target; n; n = n.parentNode) nodes.push(n);
+  return nodes;
+}
+
+// A key pressed on a control (a field, slider, button, menu, or inside the player bar, its pop-ups, a
+// settings panel or the app's corner buttons) belongs to that control, not to the view's own
+// shortcuts. Takes the event or its target: an event's composed path counts, so a button in a shadow
+// root still does (its key events come out retargeted to the host, but the path names the button).
+export function isEditableOrControlTarget(targetOrEvent) {
+  if (!targetOrEvent || typeof targetOrEvent !== "object") return false;
+  const path = eventPath(targetOrEvent);
+  for (const node of path) if (isControlNode(node)) return true;
+  const target = path[0];
+  if (target && typeof target.closest === "function" && target.closest(".ag-cb, .ag-cb-pop, .ag-qp")) return true;
   return false;
 }
 
@@ -945,7 +1037,7 @@ export function mountControlBar(ag, options = {}) {
 
   const progressWrap = el("div", "ag-cb-progress");
   const elapsedEl = el("span", "ag-cb-time ag-cb-elapsed", { text: "0:00" });
-  const hitEl = el("div", "ag-cb-hit", { "aria-label": "Playback progress" });
+  const hitEl = el("div", "ag-cb-hit", { role: "progressbar", "aria-label": "Playback progress", "aria-valuemin": "0" });
   const trackEl = el("div", "ag-cb-track");
   const fillEl = el("div", "ag-cb-fill");
   const thumbEl = el("div", "ag-cb-thumb");
@@ -986,6 +1078,11 @@ export function mountControlBar(ag, options = {}) {
   let cursorIdle = Boolean(doc.documentElement?.classList?.contains("cursor-idle"));
   let hovering = false;
   let visible = false;
+  // The keyboard's way in: the bar hides with the cursor, and `visibility: hidden` keeps Tab out of
+  // it, so a Tab press brings it up (before the browser picks the next focus target); a focus that
+  // lands in the bar shows it too, and holds it up while it is there.
+  let focusWithin = false;
+  let tabRevealed = false;
   let rafId = 0;
   let barW = 0;
   let trackId = ag.track ? ag.track.id : null;
@@ -1143,6 +1240,39 @@ export function mountControlBar(ag, options = {}) {
     return true;
   }
 
+  // The position the bar shows: a drag in progress, else a seek just asked for (moving on while
+  // playing), else the live one. The seek slider's keys count on from it, as the view's keys do.
+  function shownPositionMs(now = Date.now()) {
+    if (drag.active) return seekMsFromFraction(drag.frac, trackDur()) ?? liveNow();
+    settlePending(now);
+    return barPositionMs(liveNow(), trackDur(), null, pendingSeek, now);
+  }
+
+  // The seek slider's values, as a screen reader announces them: seconds on the player's scale, and
+  // the times exactly as the bar writes them ("1:23 of 3:45"). One place decides both (sliderAriaValues),
+  // so they always agree, and an unknown length is shown as the indeterminate progress bar it is.
+  // Cheap enough for every frame: it writes only when a value really changed.
+  let lastAriaNow = null;
+  let lastAriaMax = null;
+  let lastAriaText = "";
+  function syncSliderAria(pos, dur) {
+    const v = sliderAriaValues(pos, dur);
+    if (v.max !== lastAriaMax) {
+      lastAriaMax = v.max;
+      if (v.max === null) hitEl.removeAttribute("aria-valuemax");
+      else hitEl.setAttribute("aria-valuemax", String(v.max));
+    }
+    if (v.now !== lastAriaNow) {
+      lastAriaNow = v.now;
+      if (v.now === null) hitEl.removeAttribute("aria-valuenow");
+      else hitEl.setAttribute("aria-valuenow", String(v.now));
+    }
+    if (v.text !== lastAriaText) {
+      lastAriaText = v.text;
+      hitEl.setAttribute("aria-valuetext", v.text);
+    }
+  }
+
   // `exact`: write the fill and thumb even for a move smaller than half a device pixel (a seek, a
   // pause, a resize, a drag). The frame loop leaves those out: the same pixels would be redrawn.
   function renderProgress(now = Date.now(), exact = true) {
@@ -1160,6 +1290,7 @@ export function mountControlBar(ag, options = {}) {
       lastTotal = totStr;
       totalEl.textContent = totStr;
     }
+    syncSliderAria(pos, dur);
     const f = drag.active ? clamp01(drag.frac) : progressFraction(pos, dur);
     if (!barW && !resizeObs) measureBar();
     const x = f * barW;
@@ -1227,7 +1358,13 @@ export function mountControlBar(ag, options = {}) {
       awake,
       holding: holds > 0 || openPop !== null || viewSwitch.isOpen(),
       hasExtras: extras,
+      focused: focusWithin,
+      keyboard: tabRevealed,
     });
+    // Set before the visibility below, in the same style recalculation: the browser picks the next
+    // focus target in the same task as the key, so the bar must be reachable then (the class drops
+    // the visibility transition, see the stylesheet).
+    root.classList.toggle("ag-cb-keyboard", tabRevealed);
     if (show === visible) return;
     visible = show;
     root.classList.toggle("ag-cb-visible", show);
@@ -1285,7 +1422,11 @@ export function mountControlBar(ag, options = {}) {
 
     const seekable = canSeekNow();
     progressWrap.classList.toggle("ag-cb-seekable", seekable);
+    // a seek slider is a control of its own: focusable, with the position and length announced.
+    // A player that cannot seek leaves a progress bar, which takes no focus and no keys.
     hitEl.setAttribute("role", seekable ? "slider" : "progressbar");
+    if (seekable) hitEl.setAttribute("tabindex", "0");
+    else hitEl.removeAttribute("tabindex");
     if (!seekable && drag.active) cancelDrag();
     syncExtras();
     syncVisibility();
@@ -1586,6 +1727,31 @@ export function mountControlBar(ag, options = {}) {
   const onPointerCancel = (e) => finishDrag(e, false);
   const onLostCapture = () => { if (drag.active) finishDrag(null, false); };
 
+  // Keys on the seek slider: the views' own 5 s arrows, 30 s for a page, and the ends for Home and
+  // End. Through requestSeek, so the slider and the view's own keys hold the same position. Space
+  // keeps its meaning here too (the slider is no button, so the page-wide shortcut skips it).
+  function onHitKey(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === " " || e.code === "Space") {
+      e.preventDefault();
+      if (!e.repeat && flagsNow().play_pause) ag.control("play_pause");
+      return;
+    }
+    if (!canSeekTo()) return;
+    const dur = trackDur();
+    const pos = shownPositionMs();
+    let to = null;
+    if (e.key === "ArrowLeft" || e.key === "ArrowDown") to = pos - SEEK_KEY_STEP_MS;
+    else if (e.key === "ArrowRight" || e.key === "ArrowUp") to = pos + SEEK_KEY_STEP_MS;
+    else if (e.key === "PageDown") to = pos - SEEK_PAGE_STEP_MS;
+    else if (e.key === "PageUp") to = pos + SEEK_PAGE_STEP_MS;
+    else if (e.key === "Home") to = 0;
+    else if (e.key === "End") to = dur > 0 ? dur : null;
+    if (to === null) return;
+    e.preventDefault();
+    requestSeek(to);
+  }
+
   function onMouseEnter() {
     hovering = true;
     syncVisibility();
@@ -1604,11 +1770,15 @@ export function mountControlBar(ag, options = {}) {
 
   function onIdle(e) {
     cursorIdle = !!(e.detail && e.detail.idle);
-    if (!cursorIdle) wake(true);
+    if (!cursorIdle) {
+      endKeyboardReveal(); // the mouse is driving again
+      wake(true);
+    }
     syncVisibility();
   }
   let lastPlace = 0;
   const onActivity = () => {
+    endKeyboardReveal();
     wake(false);
     // the view's own cards come and go: look again as the mouse moves (not more than 4 times a second)
     if (prefs.position === "top" && visible) {
@@ -1626,7 +1796,7 @@ export function mountControlBar(ag, options = {}) {
   function onKeyDown(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key !== " " && e.code !== "Space") return;
-    if (isEditableOrControlTarget(e.target)) return;
+    if (isEditableOrControlTarget(e)) return;
     e.preventDefault();
     if (!e.repeat && flagsNow().play_pause) ag.control("play_pause");
   }
@@ -1634,8 +1804,62 @@ export function mountControlBar(ag, options = {}) {
   function onKeyUp(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key !== " " && e.code !== "Space") return;
-    if (isEditableOrControlTarget(e.target)) return;
+    if (isEditableOrControlTarget(e)) return;
     e.preventDefault();
+  }
+
+  // What the browser itself makes of the bar's visibility just now: the bar can be shown (`visible`)
+  // while the fade's visibility transition has not finished, and the keyboard must still get in then.
+  function visibilityNow() {
+    let visibility = null;
+    if (typeof win.getComputedStyle === "function") {
+      try {
+        const cs = win.getComputedStyle(root);
+        if (cs && typeof cs.visibility === "string") visibility = cs.visibility;
+      } catch { visibility = null; }
+    }
+    let transitioning = false;
+    if (typeof root.getAnimations === "function") {
+      try {
+        transitioning = root.getAnimations().some((a) =>
+          !!a && a.transitionProperty === "visibility" && a.playState !== "finished");
+      } catch { transitioning = false; }
+    }
+    return { visibility, transitioning };
+  }
+
+  // ---- keyboard access to the bar (it hides with the mouse) ----
+  // Tab shows the bar before the browser moves focus, so its buttons are in the tab order the
+  // moment they are needed; the reveal ends as soon as the mouse is used again. A bar the pointer
+  // has only just woken is not shown yet: its visibility is still on its way in.
+  function onTabKey(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key !== "Tab") return;
+    if (!needsKeyboardReveal({ visible, ...visibilityNow() })) return;
+    tabRevealed = true;
+    syncVisibility();
+    if (!visible) {
+      tabRevealed = false; // nothing to show: no track, no buttons
+      syncVisibility();
+    }
+  }
+  function onBarFocusIn() {
+    tabRevealed = false;
+    if (focusWithin) return;
+    focusWithin = true;
+    syncVisibility();
+  }
+  function onBarFocusOut(e) {
+    if (e && e.relatedTarget && within(e.relatedTarget, root)) return; // another control in the bar
+    if (!focusWithin && !tabRevealed) return;
+    focusWithin = false;
+    tabRevealed = false;
+    syncVisibility();
+  }
+  function endKeyboardReveal() {
+    if (!tabRevealed) return;
+    tabRevealed = false;
+    syncVisibility();
   }
 
   function onMediaChange() { syncReduced(); }
@@ -1650,12 +1874,15 @@ export function mountControlBar(ag, options = {}) {
   volWrap.addEventListener("mouseleave", onPopLeave);
   volWrap.addEventListener("wheel", onVolWheel, { passive: false });
   hitEl.addEventListener("pointerdown", onPointerDown);
+  hitEl.addEventListener("keydown", onHitKey);
   hitEl.addEventListener("pointermove", onPointerMove);
   hitEl.addEventListener("pointerup", onPointerUp);
   hitEl.addEventListener("pointercancel", onPointerCancel);
   hitEl.addEventListener("lostpointercapture", onLostCapture);
   root.addEventListener("mouseenter", onMouseEnter);
   root.addEventListener("mouseleave", onMouseLeave);
+  root.addEventListener("focusin", onBarFocusIn);
+  root.addEventListener("focusout", onBarFocusOut);
   doc.addEventListener("mouseleave", onDocLeave);
   doc.addEventListener("mouseout", onDocLeave);
   doc.addEventListener("visibilitychange", onVisibility);
@@ -1664,6 +1891,8 @@ export function mountControlBar(ag, options = {}) {
   for (const t of ACTIVITY_EVENTS) win.addEventListener(t, onActivity, { passive: true });
   win.addEventListener("keydown", onKeyDown);
   win.addEventListener("keyup", onKeyUp);
+  // capture: the bar is shown before the browser picks what Tab moves to
+  win.addEventListener("keydown", onTabKey, true);
   win.addEventListener("resize", remeasure);
   win.addEventListener("resize", placeTop);
   win.addEventListener("resize", measureSpace);
@@ -1713,9 +1942,7 @@ export function mountControlBar(ag, options = {}) {
     seek(ms) { return canSeekTo() && requestSeek(ms); },
     // The position the bar shows: a seek just asked for (moving on while playing), else the live one.
     positionMs(now = Date.now()) {
-      if (drag.active) return seekMsFromFraction(drag.frac, trackDur()) ?? liveNow();
-      settlePending(now);
-      return barPositionMs(liveNow(), trackDur(), null, pendingSeek, now);
+      return shownPositionMs(now);
     },
     // Look again after the view changed an added button's `hidden` or its own layout (the room the
     // bar takes, where it sits under the view's top elements).
@@ -1768,18 +1995,22 @@ export function mountControlBar(ag, options = {}) {
       win.removeEventListener("afterglow:hold-awake", onHold);
       for (const t of ACTIVITY_EVENTS) win.removeEventListener(t, onActivity);
       hitEl.removeEventListener("pointerdown", onPointerDown);
+      hitEl.removeEventListener("keydown", onHitKey);
       hitEl.removeEventListener("pointermove", onPointerMove);
       hitEl.removeEventListener("pointerup", onPointerUp);
       hitEl.removeEventListener("pointercancel", onPointerCancel);
       hitEl.removeEventListener("lostpointercapture", onLostCapture);
       root.removeEventListener("mouseenter", onMouseEnter);
       root.removeEventListener("mouseleave", onMouseLeave);
+      root.removeEventListener("focusin", onBarFocusIn);
+      root.removeEventListener("focusout", onBarFocusOut);
       doc.removeEventListener("mouseleave", onDocLeave);
       doc.removeEventListener("mouseout", onDocLeave);
       doc.removeEventListener("visibilitychange", onVisibility);
       win.removeEventListener("afterglow:idle", onIdle);
       win.removeEventListener("keydown", onKeyDown);
       win.removeEventListener("keyup", onKeyUp);
+      win.removeEventListener("keydown", onTabKey, true);
       win.removeEventListener("resize", remeasure);
       win.removeEventListener("resize", placeTop);
       win.removeEventListener("resize", measureSpace);
