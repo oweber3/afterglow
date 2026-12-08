@@ -293,14 +293,20 @@ export function setupPrefRows(setupPrefs, platform = "win32") {
 
 // Step 3 (screens): the line under the title. screens: the home window's screens list.
 export function setupScreensLead(screens = []) {
-  if (!screens.length) return "Looking for your monitors…";
-  if (screens.length === 1) return "Afterglow fills your screen with one of these looks. Kinetic is a good place to start.";
-  return "Each screen can show a different look, or none. Bubbles suits a screen turned on its side.";
+  if (!screens.length) return "Looking for your screens…";
+  if (screens.length === 1) return "How your lyrics look on your screen. Kinetic is a good place to start; you can change it any time on Home.";
+  return "It goes on all your screens. On Home you can give each screen its own look later.";
 }
 
-// The screens step's choices for one screen: every view, then Off.
+// The look step's choices: every view (it applies to all screens, so no Off).
 export function setupViewOptions() {
-  return [...VIEW_CHOICES, { value: "off", label: "Off" }];
+  return [...VIEW_CHOICES];
+}
+
+// The look the look step shows: the first screen that is on (screens sorted), else Kinetic.
+export function setupLook(sortedScreens = []) {
+  const on = sortedScreens.find((s) => s && s.active && VIEW_CHOICES.some((c) => c.value === s.view));
+  return on ? on.view : "kinetic";
 }
 
 // The last step: how to get around. [{ keys, text }].

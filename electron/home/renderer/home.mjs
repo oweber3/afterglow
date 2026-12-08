@@ -3,10 +3,10 @@
 
 import {
   connectionView, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace,
-  uiAccent, homeRoomMode, livePosition, formatTime, tileSize,
+  uiAccent, homeRoomMode, livePosition, formatTime,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
-  setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips, HOME_LOOKS,
+  setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips, setupLook, HOME_LOOKS,
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
@@ -464,29 +464,6 @@ function renderProgress(now = Date.now()) {
   ticker = { reduced, id: reduced ? setTimeout(frame, 500) : requestAnimationFrame(frame) };
 }
 
-// -- previews for the setup desk -------------------------------------------------------
-
-const previewState = new WeakMap();
-
-function renderPreview(slot, view, art, animate = true) {
-  const sig = JSON.stringify([view, view === "album_art" ? art : null]);
-  if (previewState.get(slot) === sig) return;
-  previewState.set(slot, sig);
-  const previous = slot.lastElementChild;
-  const next = previewEl(view, { art });
-  if (!previous || !animate) {
-    slot.replaceChildren(next);
-    return;
-  }
-  slot.replaceChildren(previous, next);
-  for (const animation of previous.getAnimations()) animation.cancel();
-  motion.animate(previous, [{ opacity: 1 }, { opacity: 0 }], 140, { easing: "ease-in" }).onfinish = () => previous.remove();
-  motion.animate(next, [
-    { opacity: 0, transform: "scale(.96) translateY(3px)" },
-    { opacity: 1, transform: "scale(1) translateY(0)" },
-  ], 420, { fill: "backwards" });
-}
-
 // -- first-time setup ---------------------------------------------------------------
 
 function renderSetup(art) {
@@ -504,6 +481,7 @@ function renderSetup(art) {
   box.hidden = !on;
   if (!on) {
     if (introTimer !== null) finishSetupIntro();
+    renderSetupPreview(null, state.app.httpOrigin, { visible: false }); // stop the look step's live preview
     return;
   }
 
@@ -606,51 +584,31 @@ function renderMusicStep(platform) {
   note.hidden = !copy.note;
 }
 
-// The screens step: each monitor drawn to scale with its look; click one, then pick its look.
+// The look step: a live preview of the chosen look over every look as a tile. The choice
+// goes on every screen (Home sets screens one by one later).
 const LOOK_COLOURS = new Map(HOME_LOOKS.map((look) => [look.view, look.colour]));
-let deskPick = null; // the monitor number being changed
+const renderSetupPreview = createLivePreview($("setup-preview"), () => bridge.ready());
+let setupChoice = null; // the look just clicked, shown before the screens report it
 let deskSig = "";
 function renderDesk(screens, art) {
   const sorted = sortMonitors(screens);
-  if (!sorted.some((s) => s.number === deskPick)) deskPick = sorted.length ? sorted[0].number : null;
-  const sig = JSON.stringify([sorted.map((s) => [s.number, s.name, s.view, s.active, s.width, s.height]), art, deskPick]);
+  const reported = setupLook(sorted);
+  if (setupChoice && sorted.filter((s) => s.active).every((s) => s.view === setupChoice)) setupChoice = null;
+  const current = setupChoice || reported;
+  const { app, connected, settings } = state;
+  const stage = document.querySelector(".setup-stage");
+  stage.style.setProperty("--look-colour", LOOK_COLOURS.get(current) || "var(--eclipse-gold)");
+  $("setup-preview-name").textContent = viewLabel(current);
+  renderSetupPreview(current, app.httpOrigin, {
+    visible: connected && !document.hidden && stepName === "screens", playing: false, settings, reduced: motion.reduced,
+  });
+
+  const sig = JSON.stringify([current, art]);
   if (sig === deskSig) return;
   deskSig = sig;
-  const desk = $("setup-desk");
-  const previews = new Map([...desk.children].map((b) => [b.dataset.number, b.firstElementChild]));
-  const focused = desk.contains(document.activeElement) ? document.activeElement.dataset.number
-    : $("setup-looks").contains(document.activeElement) ? document.activeElement.dataset.view : null;
-  desk.replaceChildren();
   const looks = $("setup-looks");
+  const focused = looks.contains(document.activeElement) ? document.activeElement.dataset.view : null;
   looks.replaceChildren();
-  if (!sorted.length) return;
-  const height = sorted.length > 2 ? 64 : 84;
-  for (const s of sorted) {
-    const view = s.active ? s.view : "off";
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = `mon${s.number === deskPick ? " on" : ""}`;
-    b.dataset.number = String(s.number);
-    b.setAttribute("aria-pressed", String(s.number === deskPick));
-    b.setAttribute("aria-label", `Screen ${s.number}${s.name ? `, ${s.name}` : ""}: ${s.active ? viewLabel(s.view) : "off"}`);
-    const pv = previews.get(b.dataset.number) || document.createElement("div");
-    pv.className = "preview-slot";
-    const size = tileSize(s, height);
-    pv.style.width = `${size.width}px`;
-    pv.style.height = `${size.height}px`;
-    renderPreview(pv, view, art, stepName === "screens");
-    const label = document.createElement("span");
-    label.className = "lbl";
-    label.textContent = sorted.length > 1 ? `${s.number} · ${s.active ? viewLabel(s.view) : "Off"}` : (s.active ? viewLabel(s.view) : "Off");
-    b.append(pv, label);
-    b.addEventListener("click", () => { deskPick = s.number; deskSig = ""; render(); });
-    desk.append(b);
-  }
-  const picked = sorted.find((s) => s.number === deskPick);
-  const current = picked && picked.active ? picked.view : "off";
-  looks.setAttribute("aria-label", `Look for screen ${deskPick}`);
-  looks.setAttribute("role", "radiogroup");
-  // Every look as a tile with its drawing, as in Home's gallery.
   for (const o of setupViewOptions()) {
     const tile = document.createElement("button");
     tile.type = "button";
@@ -667,13 +625,18 @@ function renderDesk(screens, art) {
     caption.className = "look-caption";
     caption.textContent = o.label;
     tile.append(mini, caption);
-    tile.addEventListener("click", () => bridge.action("setView", { number: deskPick, view: o.value }));
+    tile.addEventListener("click", () => chooseSetupLook(o.value));
     looks.append(tile);
   }
-  if (focused) {
-    const again = desk.querySelector(`[data-number="${focused}"]`) || looks.querySelector(`[data-view="${focused}"]`);
-    if (again) again.focus();
-  }
+  if (focused) looks.querySelector(`[data-view="${focused}"]`)?.focus();
+}
+
+function chooseSetupLook(view) {
+  setupChoice = view;
+  const screens = state.app.screens || [];
+  const on = screens.filter((s) => s.active);
+  for (const s of on.length ? on : screens) bridge.action("setView", { number: s.number, view });
+  render();
 }
 
 let prefsSig = "";

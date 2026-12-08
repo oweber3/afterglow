@@ -71,10 +71,10 @@ body.mac .titlebar { padding-left: 84px; padding-right: var(--ag-space-12); }
   background: var(--ag-white-08); box-shadow: var(--ag-quick-glass-ring); color: var(--ag-white-85);
 }
 .home-window .icon-btn:hover { background: var(--ag-white-17); color: var(--ag-white); }
-.home-window :is(.btn, .icon-btn, .ctrl-btn, .mon, .chip) {
+.home-window :is(.btn, .icon-btn, .ctrl-btn, .chip) {
   transition: transform 140ms var(--spring), filter 160ms ease;
 }
-.home-window :is(.btn, .icon-btn, .ctrl-btn, .mon, .chip):active:not(:disabled) {
+.home-window :is(.btn, .icon-btn, .ctrl-btn, .chip):active:not(:disabled) {
   transform: scale(.96);
 }
 .home-window .btn.main:hover { transform: scale(1.025); }
@@ -214,18 +214,23 @@ main.setup {
 }
 .switch:checked::after { background: var(--room-screen); transform: translateX(16px); }
 
-/* 3: the screens to scale, then the looks */
-.desk { display: flex; align-items: flex-end; justify-content: center; flex-wrap: wrap; gap: var(--ag-space-18); margin-top: var(--ag-space-24); }
-.mon { display: flex; flex-direction: column; align-items: center; gap: var(--ag-space-8); padding: 0; border: 0; background: none; }
-.mon .preview-slot { border-radius: var(--ag-radius-10); box-shadow: var(--ag-glass-rim), var(--ag-quick-glass-ring); }
-.mon:hover .preview-slot { box-shadow: var(--ag-glass-rim), var(--ag-card-hover-ring); }
-.mon.on .preview-slot {
-  box-shadow: 0 0 0 2px var(--room-screen), 0 0 0 3.5px var(--room-paper), 0 10px 26px -6px color-mix(in oklab, var(--room-lamp) 55%, transparent);
+/* 3: a live preview of the chosen look (lit like Home's), then every look as a tile */
+.setup-stage {
+  --corona: conic-gradient(from 205deg, var(--room-violet), var(--room-ember),
+    color-mix(in oklab, var(--look-colour) 58%, var(--ag-white)), var(--look-colour), var(--room-ember), var(--room-violet));
+  position: relative; isolation: isolate; flex: none; width: min(100%, 420px, max(240px, (100vh - 430px) * 16 / 9)); aspect-ratio: 16 / 9; margin: var(--ag-space-20) auto 0;
 }
-.mon .lbl { font: 500 var(--ag-text-12)/1.2 var(--ag-font-home); color: var(--room-muted); }
-.mon.on .lbl { color: var(--room-paper); font-weight: 600; }
-/* every look as a tile (the tile itself is Home's, in room.css) */
-.looks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--ag-space-14) var(--ag-space-10); margin-top: var(--ag-space-22); padding-bottom: var(--ag-space-4); }
+/* the preview stays put; only the tiles scroll under it */
+.step[data-step="screens"]:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.step[data-step="screens"] .looks {
+  flex: 1; min-height: 120px; overflow-y: auto; align-content: start;
+  margin-inline: calc(-1 * var(--ag-space-6)); padding: var(--ag-space-6) var(--ag-space-6) var(--ag-space-16);
+  mask-image: linear-gradient(transparent, #000 var(--ag-space-10), #000 calc(100% - var(--ag-space-20)), transparent);
+}
+@media (max-height: 700px) { .step[data-step="screens"] .lead { display: none; } }
+.looks::-webkit-scrollbar { width: 4px; }
+.looks::-webkit-scrollbar-thumb { background: var(--ag-white-17); border-radius: var(--ag-radius-pill); }
+.looks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--ag-space-14) var(--ag-space-10); margin-top: var(--ag-space-18); }
 .chip {
   height: 30px; padding: 0 var(--ag-space-12); border: 0; border-radius: var(--ag-radius-pill);
   background: var(--ag-glass); box-shadow: var(--ag-glass-rim), var(--ag-glass-card-ring);
@@ -297,8 +302,8 @@ ul.tips kbd, ul.tips .keys b { font: 600 var(--ag-text-12-5) var(--ag-font-mono)
 @keyframes setup-up { from { opacity: 0; transform: translateY(16px); } }
 
 /* Both preferences set this class through the renderer's motion controller. */
-.is-reduced :is(.btn, .icon-btn, .ctrl-btn, .mon, .chip, .switch::after, .segs i, .wn-older summary::after) { transition: none; }
-.is-reduced :is(.btn.main:hover, .btn:active, .icon-btn:active, .ctrl-btn:active, .mon:active, .chip:active) { transform: none; }
+.is-reduced :is(.btn, .icon-btn, .ctrl-btn, .chip, .switch::after, .segs i, .wn-older summary::after) { transition: none; }
+.is-reduced :is(.btn.main:hover, .btn:active, .icon-btn:active, .ctrl-btn:active, .chip:active) { transform: none; }
 .is-reduced dialog.help[open] { animation: dialog-fade 150ms ease backwards; }
 
 /* -- a narrow window -------------------------------------------------------------- */
