@@ -261,7 +261,7 @@ test("setup: preference rows follow what the app can change", () => {
 test("setup: screens step wording and choices", () => {
   assert.match(setupScreensLead([]), /Looking/);
   assert.match(setupScreensLead([{ id: "a" }]), /your screen/);
-  assert.match(setupScreensLead([{ id: "a" }, { id: "b" }]), /Each monitor/);
+  assert.match(setupScreensLead([{ id: "a" }, { id: "b" }]), /Each screen/);
   const opts = setupViewOptions().map((o) => o.value);
   assert.equal(opts[opts.indexOf("liquid") + 1], "map");
   assert.equal(opts[opts.indexOf("map") + 1], "eclipse");
