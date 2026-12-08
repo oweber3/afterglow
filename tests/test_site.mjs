@@ -68,9 +68,11 @@ for (const file of htmlFiles) {
   });
 
   test(`${name}: GitHub links point at this project`, () => {
+    // The community projects Afterglow gets lyrics from have their own pages here.
+    const community = ["amll-dev/", "ibratabian17/"];
     for (const ref of refs(html)) {
       const gh = ref.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)/);
-      if (gh && !gh[1].startsWith("amll-dev/")) assert.equal(gh[1], "oweber3/afterglow", ref);
+      if (gh && !community.some((owner) => gh[1].startsWith(owner))) assert.equal(gh[1], "oweber3/afterglow", ref);
     }
   });
 }
@@ -159,11 +161,72 @@ test("every picker tab describes its view and has alt text for its still", () =>
   }
 });
 
-test("the views heading counts the views in the picker", () => {
-  const words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+// The looks the app offers: the backend's own list, less "off" (not a look) with Album as the
+// web/views/album capture. The site has screenshots and a clip for ten of them.
+const repo = resolve(root, "..");
+const tuple = (text, name) => {
+  const m = new RegExp(`^${name} = \\(([\\s\\S]*?)\\)`, "m").exec(text);
+  assert.ok(m, `${name} in its Python module`);
+  return [...m[1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]);
+};
+const looks = tuple(readFileSync(join(repo, "afterglow", "protocol.py"), "utf8"), "VIEWS")
+  .filter((v) => v !== "off")
+  .map((v) => (v === "album_art" ? { folder: "album", name: "Album" } : { folder: v, name: v[0].toUpperCase() + v.slice(1) }));
+const webViews = readdirSync(join(repo, "web", "views")).filter((f) => statSync(join(repo, "web", "views", f)).isDirectory());
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+
+test("the looks the app ships are the web/views captures, Notifications included", () => {
+  assert.ok(looks.length > 10, `${looks.length} looks`);
+  for (const look of looks) assert.ok(webViews.includes(look.folder), `web/views/${look.folder}`);
+  // Floating lyrics is a small separate window, not a look.
+  assert.deepEqual(webViews.filter((dir) => !looks.some((look) => look.folder === dir)), ["floating"]);
+  assert.ok(looks.some((look) => look.name === "Notifications"), "Notifications is a look");
+});
+
+test("the views heading counts every look the app ships, and names them all", () => {
   const m = /<h2 id="views-title">(\w+) ways to see a song\.<\/h2>/.exec(index);
   assert.ok(m, "views heading");
-  assert.equal(m[1].toLowerCase(), words[pickerViews.length]);
+  assert.equal(m[1].toLowerCase(), NUMBER_WORDS[looks.length], `${looks.length} looks`);
+  for (const look of looks) assert.match(index, new RegExp(`(^|[^\\w-])${look.name}([^\\w-]|$)`), look.name);
+  // The gallery is a subset with its pictures: it never names a look the app does not have.
+  for (const v of pickerViews) assert.ok(looks.some((look) => look.folder === v), v);
+});
+
+test("the data disclosure names every lyric provider that is on by default, and what it sends", () => {
+  const config = readFileSync(join(repo, "afterglow", "config.py"), "utf8");
+  const defaults = /^DEFAULTS: dict\[str, Any\] = \{([\s\S]*?)^\}/m.exec(config);
+  assert.ok(defaults, "DEFAULTS in config.py");
+  const on = [...defaults[1].matchAll(/"lyrics_([a-z]+)": True/g)].map((m) => m[1]);
+  assert.ok(on.length, "optional lyric providers on by default");
+  const sends = /<p class="label">Sends<\/p>\s*<p>([\s\S]*?)<\/p>/.exec(index);
+  assert.ok(sends, "the privacy section's Sends tile");
+  const text = sends[1];
+  // A provider added to config.py fails here until the site names it too.
+  const names = { kpoe: "KPoe", netease: "NetEase" };
+  for (const key of on) {
+    assert.ok(names[key], `add ${key}'s name to this test and to the Sends tile`);
+    assert.ok(text.includes(names[key]), `the Sends tile names ${names[key]}`);
+  }
+  assert.match(text, /LRCLIB/);
+  assert.match(text, /AMLL TTML DB/);
+  // What goes out, for the providers that take it.
+  for (const word of ["title", "artist", "album", "length"]) assert.match(text, new RegExp(word));
+  assert.match(text, /on by default/);
+});
+
+test("the FAQ sends people to Settings pages that exist", () => {
+  const settings = readFileSync(join(repo, "electron", "settings", "renderer", "index.html"), "utf8");
+  const pages = [...settings.matchAll(/<button type="button" role="tab"[^>]*>([\s\S]*?)<\/button>/g)]
+    .map((m) => m[1].replace(/<[^>]*>/g, "").trim());
+  assert.ok(pages.includes("Looks") && pages.includes("General"), `Settings tabs: ${pages.join(", ")}`);
+  for (const m of index.matchAll(/Settings\s*→\s*([A-Z][A-Za-z ]*)/g)) {
+    const before = index.slice(Math.max(0, m.index - 20), m.index);
+    // The Mac's and Windows' own settings, not Afterglow's.
+    if (/System\s*$|Windows:\s*$/.test(before)) continue;
+    const page = m[1].trim().split(/\s+/)[0];
+    assert.ok(pages.includes(page), `Settings → ${page} is not a Settings page (${pages.join(", ")})`);
+  }
 });
 
 test("the keyboard shortcut list has the floating lyrics keys", () => {
