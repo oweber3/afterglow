@@ -375,28 +375,47 @@ def _part_of(title: str) -> tuple[str, str] | None:
 
 
 def _title_words(title: str) -> list[tuple[str, int]]:
-    """A title's core words (see ``_title_core``), each with the bracket it sits
-    in: 0 outside any bracket, 1 for the first bracket, 2 for the second, and so
-    on. A place note ends with its bracket, so the bracket a word came from has
-    to travel with it. Pure."""
+    """A title's core words (see ``_title_core``), each with the part of the
+    title it sits in: 0 for the title itself, and a number of its own for each
+    bracket and for each further title of a medley ("A (Live) / B"). A place
+    note ends with its part, so the part a word came from has to travel with it.
+    A nested bracket closes back into the bracket that holds it, and a slash
+    outside them ends the part before it. Pure."""
     text = unicodedata.normalize("NFKC", _PART_MARKER.sub(" ", _fold(clean_title(title))))
     words: list[tuple[str, int]] = []
     part: list[str] = []
-    group = 0  # the bracket the words being read sit in, 0 outside every bracket
-    brackets = 0
+
+    def flush(group: int) -> None:
+        words.extend((word, group) for word in _normalize("".join(part)).split())
+        part.clear()
+
+    group = 0  # the part the words being read sit in, 0 outside every bracket
+    parts = 0
+    open_parts: list[int] = []  # the part each open bracket was opened in, innermost last
     for char in text:
         if char in "([":
-            words += [(word, group) for word in _normalize("".join(part)).split()]
-            part = []
-            brackets += 1
-            group = brackets
+            flush(group)
+            open_parts.append(group)
+            if len(open_parts) == 1:
+                # Only the outermost bracket starts a part: a bracket inside it
+                # belongs to the note the outer one holds ("A (Live at [B])").
+                parts += 1
+                group = parts
         elif char in ")]":
-            words += [(word, group) for word in _normalize("".join(part)).split()]
-            part = []
-            group = 0
+            flush(group)
+            # Closing a nested bracket goes back to the part it was opened in.
+            group = open_parts.pop() if open_parts else 0
+        elif char == "/" and not open_parts:
+            # A slash between two titles is a medley ("A / B", "A/B", "A - Live
+            # at Wembley / B"), so the part before it ends there and the place
+            # note stops at the slash. Inside a bracket a slash names a second
+            # place ("A (Live at Wembley / London)"), not another song.
+            flush(group)
+            parts += 1
+            group = parts
         else:
             part.append(char)
-    words += [(word, group) for word in _normalize("".join(part)).split()]
+    flush(group)
     return words
 
 
@@ -428,7 +447,7 @@ _GUEST_WORDS = frozenset({"feat", "featured", "featuring", "ft", "with"})
 # A recording named by where (or when) it was made: "Live at Wembley",
 # "Recorded at the Roundhouse", "Live in 1985", "Sessions from the Barn". The
 # words after the place lead are a place, so anything may follow them there, up
-# to the end of the bracket the note sits in.
+# to the end of the part the note sits in.
 _PLACE_MARKERS = frozenset({"live", "recorded", "recording", "session", "sessions",
                             "unplugged"})
 _PLACE_LEADS = frozenset({"at", "from", "in", "on"})
@@ -438,7 +457,7 @@ _TITLE_YEAR = re.compile(r"^(?:19|20)\d{2}$")
 
 
 def _qualifier_words(words: list[tuple[str, int]]) -> bool:
-    """True when ``words`` (each with the bracket it sits in, see
+    """True when ``words`` (each with the part of the title it sits in, see
     ``_title_words``) only name a version or recording of a song (a qualifier, a
     year, a guest credit, or the place a recording was made), not another song.
     Pure."""
@@ -449,18 +468,23 @@ def _qualifier_words(words: list[tuple[str, int]]) -> bool:
         return False
     if rest[0][0] in _GUEST_WORDS:
         return True
-    for index in range(1, len(rest)):
-        word, group = rest[index]
-        if word in _PLACE_LEADS and rest[index - 1][0] in _PLACE_MARKERS:
-            # "Live at Wembley": what follows the place lead is that place, but
-            # only inside the bracket the note sits in. Outside it those words
-            # are title words of their own, so "Song (Live at Wembley) / Other"
-            # stays a medley rather than becoming a recording of "Song".
-            end = index
-            while end < len(rest) and rest[end][1] == group:
-                end += 1
-            rest = rest[:index] + rest[end:]
-            break
+    # "Live at Wembley": what follows the place lead is that place, up to the
+    # end of the part the note sits in. Outside it those words are title words
+    # of their own, so "Song (Live at Wembley) / Other" stays a medley rather
+    # than becoming a recording of "Song". Every note goes, so a recording that
+    # names two places ("Song (Live at Wembley) (Live in London)") is the song.
+    kept: list[tuple[str, int]] = []
+    note: int | None = None  # the part whose place note is being left out
+    for index, (word, group) in enumerate(rest):
+        if note is not None:
+            if group == note:
+                continue
+            note = None
+        if index and word in _PLACE_LEADS and rest[index - 1][0] in _PLACE_MARKERS:
+            note = group
+            continue
+        kept.append((word, group))
+    rest = kept
     if not any(word in _NOTE_WORDS or _TITLE_YEAR.match(word) for word, _ in rest):
         return False
     return all(word in _NOTE_WORDS or word in _GLUE_WORDS or _TITLE_YEAR.match(word)
@@ -469,8 +493,8 @@ def _qualifier_words(words: list[tuple[str, int]]) -> bool:
 
 def _extra_words(inner: list[tuple[str, int]],
                  outer: list[tuple[str, int]]) -> list[tuple[str, int]] | None:
-    """The words ``outer`` adds around ``inner`` (whole words, each with the
-    bracket it sits in), or None when it does not contain it. Pure."""
+    """The words ``outer`` adds around ``inner`` (whole words, each with the part
+    of the title it sits in), or None when it does not contain it. Pure."""
     if len(inner) > len(outer):
         return None
     wanted = [word for word, _ in inner]
@@ -492,9 +516,9 @@ def _title_agrees(wanted: str, candidate: str) -> bool:
     "Runaway" do not agree: the shorter one is only part of the longer, letter by
     letter. "Silver" and "Silver Lantern" do not agree either: the added word
     names another song, and so does anything a place note leaves outside its
-    bracket ("Silver" / "Silver (Live at Wembley) / Gold": a medley). Neither do
-    two numbered parts ("Pt. 1" / "Pt. 2"). A title of only symbols ("!!!")
-    agrees with itself. Pure.
+    part: another bracket, or a medley's slash ("Silver" / "Silver - Live at
+    Wembley / Gold"). Neither do two numbered parts ("Pt. 1" / "Pt. 2"). A title
+    of only symbols ("!!!") agrees with itself. Pure.
     """
     if _part_of(wanted) != _part_of(candidate):
         return False

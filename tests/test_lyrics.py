@@ -1011,6 +1011,56 @@ def test_a_place_note_ends_with_the_bracket_that_holds_it():
                                strict_title=True) > 0, live
 
 
+def test_a_medley_written_with_a_slash_is_not_the_song_that_starts_it():
+    from afterglow.lyrics import TrackQuery, _title_agrees, score_candidate
+    # A slash between two titles is a medley, so it ends a place note the way a
+    # closing bracket does. Without that the note ran on across the slash and
+    # took the medley's second title with it, and a lookup without a duration
+    # accepted "Silver - Live at Wembley / Gold" for "Silver" (score 0.8825).
+    wanted = TrackQuery("Silver", "Made Up Band", "Imaginary")
+    # The bracketed medley already stopped at its bracket; it must keep doing
+    # that now that the slash ends the note too.
+    for medley in ("Silver - Live at Wembley / Gold", "Silver - Live at Wembley/Gold",
+                   "Silver (Live at Wembley) / Gold"):
+        assert not _title_agrees("Silver", medley), medley
+        assert not _title_agrees(medley, "Silver"), medley
+        assert score_candidate(wanted, TrackQuery(medley, "Made Up Band", "Imaginary"),
+                               strict_title=True) == 0, medley
+    # The recording of the song itself is still the song, slash or no slash. A
+    # slash inside a bracket names a second place, not a second song.
+    for live in ("Silver - Live at Wembley", "Silver (Live at Wembley)",
+                 "Silver (Live at Wembley / London)"):
+        assert _title_agrees("Silver", live), live
+        assert score_candidate(wanted, TrackQuery(live, "Made Up Band", "Imaginary"),
+                               strict_title=True) > 0, live
+
+
+def test_a_nested_bracket_is_part_of_the_bracket_that_holds_it():
+    from afterglow.lyrics import TrackQuery, _title_agrees, score_candidate
+    # A bracket inside a place note belongs to the outer one: closing it must go
+    # back to the outer bracket, not to the words outside. It used to end the
+    # note early, so "Silver (Live at Wembley [London])" was another song.
+    wanted = TrackQuery("Silver", "Made Up Band", "Imaginary")
+    for live in ("Silver (Live at Wembley [London])", "Silver [Live at Wembley (London)]"):
+        assert _title_agrees("Silver", live), live
+        assert score_candidate(wanted, TrackQuery(live, "Made Up Band", "Imaginary"),
+                               strict_title=True) > 0, live
+    # And the note still ends with the outer bracket.
+    assert not _title_agrees("Silver", "Silver (Live at Wembley [London]) / Gold")
+
+
+def test_a_recording_that_names_two_places_is_still_the_song():
+    from afterglow.lyrics import TrackQuery, _title_agrees, score_candidate
+    # Only the first place note used to be removed, so the second one's place
+    # words made the title a song of its own.
+    wanted = TrackQuery("Silver", "Made Up Band", "Imaginary")
+    for live in ("Silver (Live at Wembley) (Live at London)",
+                 "Silver (Live at Wembley) - Live in London"):
+        assert _title_agrees("Silver", live), live
+        assert score_candidate(wanted, TrackQuery(live, "Made Up Band", "Imaginary"),
+                               strict_title=True) > 0, live
+
+
 def test_score_candidate_folds_accents_and_apostrophes():
     from afterglow.lyrics import TrackQuery, score_candidate
     # A catalog and a player spell these apart. The raw letters alone sit under
