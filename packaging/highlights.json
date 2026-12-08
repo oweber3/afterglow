@@ -1,4 +1,10 @@
 {
+  "1.3.0": [
+    "A redesigned first-time setup that matches the Home window",
+    "Pick your look in setup from every look at once, with a live preview",
+    "An option to keep the Afterglow window open when the lyrics start",
+    "Settings centers the Looks, Lights and General tabs again"
+  ],
   "1.2.1": [
     "The keyboard reaches the player bar and its corner buttons, and the progress bar seeks with the arrow keys",
     "Every look shows the same message when a song has no lyrics, and … during instrumental breaks",
