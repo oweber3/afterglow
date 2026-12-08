@@ -404,19 +404,24 @@ class PositionClock:
     def _adopt(self, stale: bool, now_ms: int) -> bool:
         """Switch reading and rebuild the estimate from the other reading's
         windows (the start / resume report reads the same either way)."""
-        self._stale_known = True
         if self._stale == stale:
+            self._stale_known = True
             return False
-        self._stale = stale
         alt = list(self._alt)
+        windows = ([self._event_window] if self._event_window is not None else []) + alt
+        if not windows:
+            # Nothing to rebuild the estimate from (a seek back to "0 s" looks
+            # like a late track start). Adopting would leave the clock with no
+            # windows at all, and every report after it would throw until the
+            # track changed: keep this reading, and let the next reports show
+            # which one it is.
+            return False
+        self._stale_known = True
+        self._stale = stale
         self._alt.clear()
         self._pending.clear()
         self._windows.clear()
-        if self._event_window is not None:
-            self._windows.append(self._event_window)
-        self._windows.extend(alt)
-        if not self._windows:
-            return False
+        self._windows.extend(windows)
         before = self._target
         self._target = self._best()
         if abs(self._target - before) >= STEP_MS:
