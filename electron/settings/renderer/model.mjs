@@ -319,7 +319,7 @@ export function alignRow(eff) {
     shown.push(v);
   }
   if (eff && eff.all_monitors_enabled !== false && shown.length && shown.every((v) => ALIGN_FIXED_VIEWS.includes(v))) {
-    return { disabled: true, note: "Your screens show Bubbles, Kinetic, Constellation, Lens, Glass, Liquid, Map, Eclipse or Album, which keep their own layout" };
+    return { disabled: true, note: "Your screens show Bubbles, Kinetic, Constellation, Lens, Glass, Notifications, Liquid, Map, Eclipse or Album, which keep their own layout" };
   }
   return { disabled: false, note: ALIGN_NOTE };
 }

@@ -114,7 +114,12 @@ test("lyric font and alignment: the values, the defaults, and the Alignment row"
   assert.equal(alignRow(flat([["a", "kinetic"], ["b", "off"]])).disabled, true);
   assert.equal(alignRow(flat([["a", "off"]])).disabled, false);
   assert.equal(alignRow(flat([["a", "kinetic"]], { all_monitors_enabled: false })).disabled, false);
-  assert.match(alignRow(flat([["a", "kinetic"]])).note, /Bubbles, Kinetic, Constellation, Lens, Glass, Liquid, Map, Eclipse or Album/);
+  const fixedNote = alignRow(flat([["a", "kinetic"]])).note;
+  assert.match(fixedNote, /Bubbles, Kinetic, Constellation, Lens, Glass, Notifications, Liquid, Map, Eclipse or Album/);
+  // the disabled note names every view ALIGN_NOTE names
+  for (const name of ALIGN_NOTE.replace(/ always keep their own$/, "").split(/, | and /)) {
+    assert.ok(fixedNote.includes(name), `the disabled note names ${name}`);
+  }
   assert.equal(alignRow(flat([["a", "bubbles"]])).disabled, true, "Bubbles keeps its own chat layout");
 });
 
