@@ -25,7 +25,7 @@ const FADE_MS = 150; // reduced motion: a plain fade
 const SPRING = "cubic-bezier(.16, 1, .3, 1)";
 
 // Labels as the settings window words them (electron/settings/renderer/index.html).
-const BACKGROUND_VALUES = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colors"]];
+const BACKGROUND_VALUES = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colors"], ["pools", "Color pools"]];
 const FONT_VALUES = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"], ["heros", "Helvetica-like"]];
 export const ACCENT_SWATCHES = [
   ["#ff5a5f", "Coral"], ["#ff9f1c", "Amber"], ["#f4d35e", "Gold"], ["#4ade80", "Green"],

@@ -15,7 +15,7 @@ const values = (o) => o.values.map((v) => v.value);
 
 test("choices match the backend's allowed values", () => {
   assert.deepEqual(values(backgroundOption("kinetic")).sort(), [...VALID.BACKGROUNDS].sort());
-  assert.deepEqual(values(backgroundOption("album")).sort(), ["art", "black", "color"]);
+  assert.deepEqual(values(backgroundOption("album")).sort(), ["art", "black", "color", "pools"]);
   const label = (o, v) => o.values.find((x) => x.value === v).label;
   assert.equal(label(backgroundOption("lens"), "cover"), "Album art");
   assert.equal(label(backgroundOption("lens"), "art"), "Blurred album art");

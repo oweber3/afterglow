@@ -39,6 +39,7 @@
 import { backgroundMode, backgroundsFor, BACKGROUNDS } from "./prefs.js";
 import { createGate, frameCap } from "./framecap.js";
 import { effectPixels, effectScale, renderQuality } from "./quality.js";
+import { poolsKey, renderPoolsScene } from "./pools.js";
 import {
   dragPan, canPan, easePan, coverRect, cropPosition, albumKey, readPans, rememberPan,
   PAN_CLICK_PX, PAN_RESET_MS, NO_PAN_SELECTOR,
@@ -180,6 +181,7 @@ export function backdropVideo(o) {
 export function sceneKey(mode, track) {
   if (!track || mode === "black" || !BACKGROUNDS.includes(mode)) return "";
   if (mode === "art" || mode === "cover") return mode + "|" + (track.art_url || "") + "|" + (track.art_url ? "" : (track.palette || []).join());
+  if (mode === "pools") return "pools|" + poolsKey(track);
   return "color|" + backdropColors(track).fields.join();
 }
 
@@ -321,6 +323,7 @@ export function createBackdrop({ still = false, stepped = false } = {}) {
   const failed = new Set();  // video URLs that errored (not retried by this page)
   let key = null;            // what the newest scene shows (null: nothing applied yet)
   let scale = 1;
+  let quality = "full";
   let scenes = [];           // [{el, key, fields: [canvas]}], oldest first
   let raf = 0, gate = null, t0 = performance.now();
   const T_STILL = 20000;     // the frozen pose under ?still=1
@@ -370,6 +373,13 @@ export function createBackdrop({ still = false, stepped = false } = {}) {
     const s = { el, key: k, fields: [], ready: null };
     if (k === "") {
       el.style.background = "#000";
+    } else if (k.startsWith("pools|")) {
+      renderPoolsScene(el, {
+        track,
+        quality,
+        still,
+        paused: reduced || document.visibilityState === "hidden",
+      });
     } else if (k.startsWith("color|")) {
       const { base, fields } = backdropColors(track);
       el.style.background = base;
@@ -638,21 +648,29 @@ export function createBackdrop({ still = false, stepped = false } = {}) {
   }
 
   document.addEventListener("visibilitychange", videoPlayState);
+  function syncPoolsMotion() {
+    const paused = still || reduced || document.visibilityState === "hidden";
+    for (const el of root.querySelectorAll(".ag-pools")) el.classList.toggle("is-still", paused);
+  }
   function syncAnimationVisibility() {
     syncLoop();
     syncReset();
+    syncPoolsMotion();
   }
   document.addEventListener("visibilitychange", syncAnimationVisibility);
 
   function apply() {
     const k = sceneKey(mode, track);
-    const nextScale = effectScale(renderQuality(settings));
+    const nextQuality = renderQuality(settings);
+    const nextScale = effectScale(nextQuality);
     const usesEffectCanvas = k.startsWith("art|") || k.startsWith("color|");
-    if (k === key && (!usesEffectCanvas || scale === nextScale)) return;
+    const usesPoolsQuality = k.startsWith("pools|");
+    if (k === key && (!usesEffectCanvas || scale === nextScale) && (!usesPoolsQuality || quality === nextQuality)) return;
     const first = key === null;
     const modeChange = key !== null && key.split("|")[0] !== k.split("|")[0];
     key = k;
     scale = nextScale;
+    quality = nextQuality;
     if (first && k === "") return;           // black from the start: nothing to add
     const s = makeScene(k);
     const ms = still || first ? 0 : reduced ? FADE_REDUCED_MS : modeChange ? FADE_MODE_MS : FADE_TRACK_MS;
@@ -699,6 +717,7 @@ export function createBackdrop({ still = false, stepped = false } = {}) {
       apply();
       syncVideo();
       syncLoop();
+      syncPoolsMotion();
     },
     get mode() { return mode; },
     get element() { return root; },

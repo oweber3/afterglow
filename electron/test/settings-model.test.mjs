@@ -141,7 +141,7 @@ test("view backgrounds: the sharp album art (cover) for every view but Album; la
   }
   assert.deepEqual(sanitizePatch({ bubbles_background: "cover" }).settings, { bubbles_background: "cover" });
   const labels = Object.fromEntries(OPTION_ROWS.kinetic_background.options);
-  assert.deepEqual(labels, { black: "Black", cover: "Album art", art: "Blurred album art", color: "Album colors" });
+  assert.deepEqual(labels, { black: "Black", cover: "Album art", art: "Blurred album art", color: "Album colors", pools: "Color pools" });
   assert.equal(Object.fromEntries(OPTION_ROWS.album_background.options).art, "Blurred album art");
   assert.ok(!OPTION_ROWS.album_background.options.some(([v]) => v === "cover"));
 });

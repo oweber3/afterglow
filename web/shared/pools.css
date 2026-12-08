@@ -1,0 +1,107 @@
+/* Color pools background (shared by every look via web/shared/backdrop.js).
+   Pre-blurred offscreen blob canvases drift on compositor-only CSS transforms. */
+
+.ag-pools {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #06060a;
+  pointer-events: none;
+}
+
+.ag-pools-field {
+  position: absolute;
+  inset: -18%;
+  transform: translateZ(0);
+}
+
+.ag-pools-blob {
+  position: absolute;
+  width: var(--size, 64vmax);
+  height: var(--size, 64vmax);
+  left: var(--x, 50%);
+  top: var(--y, 50%);
+  margin-left: calc(var(--size, 64vmax) * -0.5);
+  margin-top: calc(var(--size, 64vmax) * -0.5);
+  opacity: var(--alpha, 0.9);
+  mix-blend-mode: var(--blend, normal);
+  will-change: transform;
+  animation-name: var(--anim, ag-pool-orbit-a);
+  animation-duration: var(--dur, 16s);
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+  animation-delay: var(--delay, 0s);
+  pointer-events: none;
+}
+
+.ag-pools.is-still .ag-pools-blob {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-pools-blob {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes ag-pool-orbit-a {
+  0%   { transform: translate3d(-14%, -10%, 0) scale(0.86, 1.06) rotate(-14deg); }
+  50%  { transform: translate3d(12%, 8%, 0)   scale(1.16, 0.92) rotate(10deg); }
+  100% { transform: translate3d(-4%, 15%, 0)  scale(1.02, 1.14) rotate(24deg); }
+}
+
+@keyframes ag-pool-orbit-b {
+  0%   { transform: translate3d(13%, -12%, 0) scale(1.10, 0.90) rotate(12deg); }
+  50%  { transform: translate3d(-14%, 6%, 0)  scale(0.88, 1.15) rotate(-14deg); }
+  100% { transform: translate3d(8%, 14%, 0)   scale(1.18, 0.96) rotate(-26deg); }
+}
+
+@keyframes ag-pool-orbit-c {
+  0%   { transform: translate3d(-10%, 12%, 0) scale(0.92, 1.12) rotate(-8deg); }
+  50%  { transform: translate3d(15%, -9%, 0)  scale(1.18, 0.90) rotate(16deg); }
+  100% { transform: translate3d(-12%, -6%, 0) scale(0.88, 1.08) rotate(-18deg); }
+}
+
+@keyframes ag-pool-orbit-d {
+  0%   { transform: translate3d(12%, 10%, 0)   scale(1.12, 0.94) rotate(-16deg); }
+  50%  { transform: translate3d(-12%, -13%, 0) scale(0.90, 1.16) rotate(12deg); }
+  100% { transform: translate3d(6%, -10%, 0)   scale(1.14, 0.98) rotate(22deg); }
+}
+
+/* Soft localized dark cushion behind the lyric band, keeping the outer pools luminous */
+.ag-pools-cushion {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 58% 50% at 50% 52%,
+    rgba(0, 0, 0, 0.32) 0%,
+    rgba(0, 0, 0, 0.14) 40%,
+    rgba(0, 0, 0, 0) 72%);
+}
+
+/* Subtle edge vignette only (no heavy full-screen dark wash) */
+.ag-pools-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 92% 88% at 50% 48%,
+    rgba(0, 0, 0, 0) 48%,
+    rgba(0, 0, 0, 0.28) 100%);
+}
+
+/* Fine pre-rendered film grain overlay to eliminate gradient banding */
+.ag-pools-grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.045;
+  mix-blend-mode: overlay;
+  background-repeat: repeat;
+  background-size: 128px 128px;
+}
+
+.ag-pools.is-balanced .ag-pools-grain {
+  mix-blend-mode: normal;
+  opacity: 0.03;
+}

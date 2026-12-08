@@ -278,12 +278,12 @@
     "glass_tilt": {"kind": "choice", "label": "Tilt", "help": "How far the card leans back", "values": [["flat", "Flat"], ["slight", "Slight"], ["medium", "Medium"], ["steep", "Steep"]], "default": "slight"},
     "lens_text": {"kind": "choice", "label": "Text", "help": "Glowing lit words, or plain text with no glow", "values": [["glow", "Glow"], ["plain", "Plain"]], "default": "glow"},
     "lens_accent_words": {"kind": "toggle", "label": "Highlight random words", "help": "A few words, picked at random, sit in a color box", "default": true},
-    "liquid_background": {"kind": "choice", "label": "Background", "help": "What sits behind the lyrics", "values": [["black", "Black"], ["art", "Blurred album art"], ["color", "Album colors"], ["cover", "Album cover"]], "default": "black"},
+    "liquid_background": {"kind": "choice", "label": "Background", "help": "What sits behind the lyrics; Color pools shows bright pools of the album's colors drifting slowly", "values": [["black", "Black"], ["art", "Blurred album art"], ["color", "Album colors"], ["pools", "Color pools"], ["cover", "Album cover"]], "default": "black"},
     "liquid_highlight": {"kind": "color", "label": "Goo", "help": "The color a word oozes out of the last one in", "values": [["accent", "Accent"], ["white", "White"]], "default": "accent"},
     "liquid_melt": {"kind": "toggle", "label": "Melt", "help": "The line sags, drips and drains away at its end", "default": true},
     "map_fills_display": {"kind": "toggle", "label": "Fill display", "help": "Use the whole display for the map", "default": false},
     "map_tilted": {"kind": "toggle", "label": "3D map", "help": "Tilt the city as you follow the route", "default": true},
     "eclipse_flow": {"kind": "choice", "label": "Flow across screens", "help": "Let the eclipse cross between screens that sit side by side", "values": [["auto", "Automatic"], ["on", "On"], ["off", "Off"]], "default": "auto"},
-    "notifications_background": {"kind": "choice", "label": "Background", "help": "What sits behind the lyrics", "values": [["black", "Black"], ["art", "Blurred album art"], ["color", "Album colors"], ["cover", "Album cover"]], "default": "black"}
+    "notifications_background": {"kind": "choice", "label": "Background", "help": "What sits behind the lyrics; Color pools shows bright pools of the album's colors drifting slowly", "values": [["black", "Black"], ["art", "Blurred album art"], ["color", "Album colors"], ["pools", "Color pools"], ["cover", "Album cover"]], "default": "black"}
   }
 }

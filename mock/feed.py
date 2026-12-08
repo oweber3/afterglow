@@ -73,8 +73,8 @@ GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 
 FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed", "heros")
 # (So are the other views' backgrounds, *_background: black, blurred album art, album colours or the
 # sharp album art, "cover", which the Album view does not have.)
-BACKGROUNDS = ("black", "art", "color", "cover")
-ALBUM_BACKGROUNDS = ("black", "art", "color")
+BACKGROUNDS = ("black", "art", "color", "pools", "cover")
+ALBUM_BACKGROUNDS = ("black", "art", "color", "pools")
 VIEW_BACKGROUND_DEFAULTS = {"kinetic_background": "black", "constellation_background": "black",
                             "ribbon_background": "black", "neon_background": "black",
                             "cascade_background": "black", "album_background": "color",
