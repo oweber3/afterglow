@@ -22,7 +22,7 @@ body:
     id: version
     attributes:
       label: Afterglow version
-      description: The number in the downloaded file's name (.exe or .dmg).
+      description: Settings > General shows it next to Afterglow, under Updates (for example 0.1.0). The downloaded file's name does not include the version.
       placeholder: "0.1.0"
     validations:
       required: true

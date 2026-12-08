@@ -16,6 +16,10 @@
 # A prerelease is never "latest", so the website's download buttons and the normal
 # app's updater (which read the latest release) never see it, and release.yml only
 # looks at v* tags. Nothing is committed back.
+#
+# Neither job goes back over a newer build: a re-run of an older run's job finds
+# the newer dev.yml (Windows, compared by packaging/release-check.mjs) or
+# dev-mac.json (Mac, publish-mac) on the prerelease and leaves it alone.
 name: Dev build
 
 on:
@@ -104,6 +108,18 @@ jobs:
         run: |
           $v = "${{ steps.version.outputs.version }}"
           $notes = "Afterglow Dev $v, built from develop at ${{ github.sha }}. Installs next to Afterglow and updates itself from this page. Not a release."
+          # Never over a newer build (a re-run of an older run's job); the Mac job
+          # compares dev-mac.json the same way. Exit 3: the page already has a
+          # newer Afterglow Dev, so this run's files stay out.
+          gh release download dev-build --pattern dev.yml --dir live --repo $env:GITHUB_REPOSITORY *> $null
+          if (Test-Path live/dev.yml) {
+            node packaging/release-check.mjs dev-publish live/dev.yml $v
+            if ($LASTEXITCODE -eq 3) {
+              Write-Host "The dev-build prerelease already has a newer Afterglow Dev build: $v is not published"
+              exit 0
+            }
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
           gh release view dev-build *> $null
           if ($LASTEXITCODE -ne 0) {
             gh release create dev-build --prerelease --target ${{ github.sha }} --title "Afterglow Dev (latest develop build)" --notes $notes

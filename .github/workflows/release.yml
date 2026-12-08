@@ -3,7 +3,9 @@
 #   tests         every suite, as in tests.yml
 #   version       at the same time: semantic-release (dry run) reads the commit
 #                 messages since the last v* tag: fix/perf -> 0.0.x, feat -> 0.x.0.
-#                 No releasable commits: nothing else runs.
+#                 No releasable commits: nothing else runs. A dry run that fails
+#                 fails the run (packaging/release-check.mjs says "nothing to
+#                 publish" only when semantic-release itself says so).
 #   build         the Windows installer, the Apple Silicon .dmg and the Intel .dmg,
 #                 stamped with that version, while the tests are still running.
 #                 The build scripts write the app's "What's new" from the same
@@ -21,7 +23,11 @@
 #                 (electron-updater reads latest.yml from the latest release;
 #                 packaging/updater-files.mjs renames the files and checks latest.yml
 #                 against the installer), and Afterglow-Mac.zip with latest-mac.json
-#                 (Apple Silicon only) for the Mac app's updater (electron/lib/updates.js)
+#                 (Apple Silicon only) for the Mac app's updater (electron/lib/updates.js).
+#                 Then it reads the release back from GitHub, not from its log
+#                 (packaging/release-check.mjs): the newest published release must
+#                 be this version, not a draft or prerelease, with every one of
+#                 those files, or the run fails and says what is missing.
 #   attach-intel  the Intel build is the slowest, so the release does not wait for
 #                 it: once both exist it adds Afterglow-Mac-Intel.dmg and
 #                 Afterglow-Mac-Intel.zip to the release, then replaces
@@ -75,18 +81,19 @@ jobs:
           fi
       - name: Next version
         id: next
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Never through `tee`: a pipeline hides semantic-release's exit status,
+          # and the empty version it leaves behind skips every build, so a failed
+          # dry run looked like "nothing to publish". The check reads the status
+          # and says "nothing to publish" only when semantic-release says so.
+          status=0
           npx --yes -p semantic-release@24.2.9 -p conventional-changelog-conventionalcommits@8.0.0 \
-            semantic-release --dry-run | tee release-dry-run.log
-          version=$(sed -n 's/.*The next release version is \([0-9][0-9.]*[0-9]\).*/\1/p' release-dry-run.log | head -n 1)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ -n "$version" ]; then
-            echo "Next release: v$version" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No feat/fix/perf commits since the last release: nothing to publish." >> "$GITHUB_STEP_SUMMARY"
-          fi
+            semantic-release --dry-run > release-dry-run.log 2>&1 || status=$?
+          cat release-dry-run.log
+          node packaging/release-check.mjs next-version release-dry-run.log --exit-status "$status"
 
   build-windows:
     needs: version
@@ -244,14 +251,56 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
       - name: Publish
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EXPECTED: ${{ needs.version.outputs.version }}
         run: |
+          # No `tee` here either: its exit status would be lost. A real publish
+          # is checked on GitHub in the next step, not in this log.
+          status=0
           npx --yes -p semantic-release@24.2.9 -p conventional-changelog-conventionalcommits@8.0.0 \
-            semantic-release | tee release.log
-          if ! grep -q "Published release $EXPECTED" release.log; then
-            echo "::error::semantic-release did not publish v$EXPECTED (main may have moved on; the next run releases it)."
+            semantic-release > release.log 2>&1 || status=$?
+          cat release.log
+          if [ "$status" -ne 0 ]; then
+            echo "::error::semantic-release failed (exit $status): v$EXPECTED was not published."
+            exit 1
+          fi
+
+      - name: The release on GitHub has every file, and is published
+        # What the site's download buttons and both updaters resolve to, not a
+        # log line or the local build folder. `gh release view` without a tag is
+        # /releases/latest: the release GitHub calls the newest published one,
+        # which is the one the buttons link to and electron-updater reads.
+        # packaging/release-check.mjs knows the names (CLAUDE.md) and checks the
+        # Mac manifest the app parses; the Intel files come later (attach-intel)
+        # and are not required.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p release-check
+          ready=0
+          for attempt in 1 2 3 4 5 6; do
+            if [ "$attempt" -gt 1 ]; then sleep 10; fi # GitHub's API catching up
+            if ! gh release view --json tagName,isDraft,isPrerelease,assets > release-check/release.json; then
+              echo "attempt $attempt: no release to read yet"
+              continue
+            fi
+            gh release download "v$VERSION" --pattern latest-mac.json --dir release-check --clobber || true
+            if [ -s release-check/latest-mac.json ]; then
+              if node packaging/release-check.mjs release release-check/release.json "$VERSION" --manifest release-check/latest-mac.json > release-check/result.log 2>&1; then ready=1; break; fi
+            elif node packaging/release-check.mjs release release-check/release.json "$VERSION" > release-check/result.log 2>&1; then
+              ready=1; break
+            fi
+            echo "attempt $attempt: not with every file yet (the last one is reported below)"
+          done
+          # Once, not once per attempt: the last check's problems become the
+          # annotations on this run.
+          if [ -f release-check/result.log ]; then cat release-check/result.log; fi
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::v$VERSION is not published with every file (above). If the release is missing or half-made, delete the tag and the release on GitHub and re-run this workflow (\"Releases\" in CLAUDE.md)."
             exit 1
           fi
 

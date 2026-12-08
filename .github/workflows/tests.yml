@@ -41,6 +41,31 @@ jobs:
       - name: pytest
         run: python -m pytest -q
 
+  python-frozen:
+    # The pinned set the Windows installer bundles (packaging/requirements-build.txt,
+    # installed by packaging/build.ps1, so every build bundles the same code): a
+    # version that breaks the app fails here on the next push, not first inside a
+    # release build. Windows only: the set has Windows-only packages (winrt,
+    # pycaw, pywin32-ctypes, pefile). The Mac build pins its own set in
+    # packaging/requirements-build-mac.txt and would need a macOS job like this one.
+    name: Python tests (frozen build set)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/requirements-build.txt
+      - name: Install the frozen set
+        # pytest is the test runner, not something the build bundles.
+        run: |
+          python -m pip install -r packaging/requirements-build.txt
+          python -m pip install pytest
+      - name: pytest
+        run: python -m pytest -q
+
   javascript:
     name: JavaScript and Electron tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

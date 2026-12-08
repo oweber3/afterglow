@@ -101,7 +101,7 @@ test("release: the Windows job uploads the updater files and the release publish
   const version = wf.slice(wf.indexOf("  version:"), wf.indexOf("  build-windows:"));
   assert.doesNotMatch(version, /needs:/);
   assert.match(publish, /node packaging\/updater-files\.mjs release-files "\$VERSION"/);
-  assert.ok(publish.indexOf("updater-files.mjs") < publish.indexOf("semantic-release |"), "checked before anything is published");
+  assert.ok(publish.indexOf("updater-files.mjs") < publish.indexOf("semantic-release"), "checked before anything is published");
 
   const assets = JSON.parse(read(".releaserc.json")).plugins.find((p) => Array.isArray(p) && p[0] === "@semantic-release/github")[1].assets.map((a) => a.path);
   assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml", "release-files/latest-mac.json", "release-files/Afterglow-Mac.zip"]);
