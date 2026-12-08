@@ -1205,6 +1205,36 @@ export function mountControlBar(ag, options = {}) {
       clearPending();
     }
   }
+  // The one-shot redraw at the end of the hold, for a paused bar that draws no frames of its own.
+  // It is armed from `pendingSeek.at`, so it must be armed again whenever the hold starts counting
+  // from a new moment (a seek, a pause that freezes it, a resume that lets it count on): an old
+  // timer left running would fire while the restarted hold is still young, see nothing to settle,
+  // and never come back, leaving the bar on an unconfirmed position for good.
+  function armExpiry(now) {
+    if (expiryTimer !== null) { clearT(expiryTimer); expiryTimer = null; }
+    if (!pendingSeek) return;
+    expiryTimer = setT(() => {
+      expiryTimer = null;
+      const at = Date.now();
+      settlePending(at);
+      if (visible && !progressWrap.hidden) renderProgress(at);
+    }, Math.max(0, pendingSeek.at + PENDING_SEEK_MS + 50 - now));
+  }
+  // A pause freezes the position the bar shows where the pause found it (AG64): a seek still waiting
+  // for the player's report stops counting on, instead of running ahead of a song that stopped.
+  function freezePending(now) {
+    if (!pendingSeek || !pendingSeek.playing) return;
+    pendingSeek = { ms: barPositionMs(liveNow(), trackDur(), null, pendingSeek, now), at: now, playing: false };
+    armExpiry(now);
+    if (visible && !progressWrap.hidden) renderProgress(now);
+  }
+  // A resume lets a held seek count on again from where the pause froze it, so the bar does not stay
+  // stuck behind a song that is moving (its own hold carries on from there, and ends as it should).
+  function thawPending(now) {
+    if (!pendingSeek || pendingSeek.playing) return;
+    pendingSeek = { ms: pendingSeek.ms, at: now, playing: true };
+    armExpiry(now);
+  }
   // a seek report: the newest seek's clears it; an older seek's only takes that one off the list
   function onSeekReport(msg) {
     if (!pendingSeek) return;
@@ -1230,12 +1260,7 @@ export function mountControlBar(ag, options = {}) {
     if (!ag.control("seek", to)) return false;
     if (pendingSeek) olderSeeks = [...olderSeeks, pendingSeek].slice(-8);
     pendingSeek = { ms: to, at: Date.now(), playing: !!(ag.playback && ag.playback.playing) };
-    if (expiryTimer !== null) clearT(expiryTimer);
-    expiryTimer = setT(() => {
-      expiryTimer = null;
-      settlePending(Date.now());
-      if (visible && !progressWrap.hidden) renderProgress(Date.now());
-    }, PENDING_SEEK_MS + 50);
+    armExpiry(pendingSeek.at);
     if (visible) renderProgress(Date.now());
     return true;
   }
@@ -1390,11 +1415,16 @@ export function mountControlBar(ag, options = {}) {
 
     const playing = !!(ag.playback && ag.playback.playing);
     if (playing !== lastPlaying) {
+      const was = lastPlaying;
       lastPlaying = playing;
       const meta = playPauseMeta(playing);
       playBtn.innerHTML = ICONS[meta.icon];
       playBtn.title = meta.label;
       playBtn.setAttribute("aria-label", meta.label);
+      // the song stopped: the position the bar shows stops with it, held seek or not; and when it
+      // starts again, a held seek moves with it again
+      if (was && !playing) freezePending(Date.now());
+      else if (!was && playing) thawPending(Date.now());
     }
 
     if (f.shuffle) {

@@ -759,6 +759,91 @@ test("paused: a seek the player never reports leaves the bar when it runs out", 
   t.mock.timers.tick(5000);
 });
 
+test("playing: a pause freezes a seek that is still waiting for the player", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 300000 });
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  const ctl = { play_pause: true, seek: true };
+  s.ag.setLivePos(30000);
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 120000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: ctl });
+  const elapsed = findByClass(root, "ag-cb-elapsed");
+  assert.equal(barApi.seek(90000), true);
+  assert.equal(barApi.positionMs(), 90000);
+  t.mock.timers.tick(1000);
+  assert.equal(barApi.positionMs(), 91000, "playing: the held seek counts on with the song");
+  // the pause arrives with no reported position: the seek is still the player's to apply
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: ctl });
+  assert.equal(barApi.positionMs(), 91000, "frozen where the pause found it");
+  assert.equal(elapsed.textContent, "1:31", "and the bar says so at once");
+  t.mock.timers.tick(300);
+  assert.equal(barApi.positionMs(), 91000, "a paused song does not move, held seek or not");
+  assert.equal(elapsed.textContent, "1:31");
+  // the player's report lands: the live position again
+  s.ag.setLivePos(91100);
+  s.ag.emit("playback", { track_id: "t1", playing: false, reason: "seek", position_ms: 91100, controls: ctl });
+  assert.equal(barApi.positionMs(), 91100);
+  barApi.destroy();
+  t.mock.timers.tick(5000);
+});
+
+test("playing: a pause during a held seek restarts the wait, so the hold still leaves the bar", (t) => {
+  // The pause moves the hold's clock (pendingSeek.at). A timer left from the original seek would
+  // fire 550ms later, find the restarted hold still young, and never come back: with no frames drawn
+  // while paused, the bar would show the unconfirmed position for good.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 300000 });
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  const ctl = { play_pause: true, seek: true };
+  s.ag.setLivePos(30000);
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 120000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: ctl });
+  const elapsed = findByClass(root, "ag-cb-elapsed");
+  assert.equal(barApi.seek(90000), true);          // the seek's own wait runs out at +1550
+  t.mock.timers.tick(1000);
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: ctl }); // no report, just a pause
+  assert.equal(barApi.positionMs(), 91000, "frozen where the pause found it");
+  assert.equal(elapsed.textContent, "1:31");
+  t.mock.timers.tick(600);                         // past the original wait, not past the new one
+  assert.equal(barApi.positionMs(), 91000, "still held: the wait restarted with the pause");
+  assert.equal(elapsed.textContent, "1:31");
+  t.mock.timers.tick(1000);                        // past the pause's own wait (pause + 1550)
+  assert.equal(barApi.positionMs(), 30000, "the hold ran out: the real position again");
+  assert.equal(elapsed.textContent, "0:30", "and the bar redrew with no frames of its own");
+  barApi.destroy();
+  t.mock.timers.tick(5000);
+});
+
+test("playing: a resume lets a held seek count on again, and its wait still ends", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 400000 });
+  const s = setupEnv();
+  const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
+  const root = s.doc.body.children[0];
+  const ctl = { play_pause: true, seek: true };
+  s.ag.setLivePos(30000);
+  s.ag.emit("track", { track: { id: "t1", title: "A", duration_ms: 120000 } });
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: ctl });
+  const elapsed = findByClass(root, "ag-cb-elapsed");
+  assert.equal(barApi.seek(90000), true);
+  t.mock.timers.tick(1000);
+  s.ag.emit("playback", { track_id: "t1", playing: false, controls: ctl });  // the pause: frozen at 1:31
+  assert.equal(barApi.positionMs(), 91000);
+  t.mock.timers.tick(300);
+  assert.equal(barApi.positionMs(), 91000, "paused: it does not move");
+  // resumed before the player confirmed the seek: the held position moves with the song again
+  s.ag.emit("playback", { track_id: "t1", playing: true, controls: ctl });
+  assert.equal(barApi.positionMs(), 91000, "from where the pause froze it");
+  t.mock.timers.tick(500);
+  assert.equal(barApi.positionMs(), 91500, "resumed: the held seek advances again");
+  assert.equal(elapsed.textContent, "1:31");
+  t.mock.timers.tick(1700);                        // past the resume's own wait (resume + 1550)
+  assert.equal(barApi.positionMs(), 30000, "unreported: the hold ran out at its end");
+  barApi.destroy();
+  t.mock.timers.tick(5000);
+});
+
 test("a player that can seek but reports no duration still takes key and lyric-line seeks", () => {
   const s = setupEnv();
   const barApi = mountControlBar(s.ag, { document: s.doc, window: s.win });
