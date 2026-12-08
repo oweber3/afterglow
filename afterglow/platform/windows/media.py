@@ -23,7 +23,7 @@ from winrt.windows.media.control import (
 from winrt.windows.storage.streams import Buffer, InputStreamOptions
 
 from ...protocol import CONTROL_ACTIONS
-from ..base import MediaSnapshot, no_controls  # noqa: F401  (re-exported: afterglow.smtc is a shim)
+from ..base import MediaReadError, MediaSnapshot, no_controls  # noqa: F401  (re-exported: afterglow.smtc is a shim)
 
 log = logging.getLogger(__name__)
 
@@ -44,10 +44,14 @@ MAX_ART_BYTES = 20 * 1024 * 1024
 # The session's media properties (title, artist, album, cover) cost one async
 # WinRT round trip per read, while the timeline and playback info are cheap local
 # properties. The engine polls four times a second and the properties change
-# with the track, so they are reused for this long, and read at once when the
-# position jumps back (a new track, or a seek).
+# with the track, so they are reused for this long — never across a change that
+# continuous playback can't explain (a jump, the same position reported again
+# with a new timestamp, play/pause), which is how a skipped-to song showed the
+# previous song's title and cover for up to a second (AG57).
 PROPS_INTERVAL_MS = 1000
-PROPS_BACKWARD_MS = 1000
+PROPS_BACKWARD_MS = 1000  # a jump back this far is another song or a seek
+PROPS_FORWARD_MS = 1200  # ahead of what the timeline itself reports: a jump
+PROPS_SAME_MS = 50  # "the same position", for a timeline reported again
 
 # Windows.Media.MediaPlaybackAutoRepeatMode values. Plain ints work, so the
 # winrt-Windows.Media package that holds the enum isn't needed.
@@ -117,6 +121,26 @@ def _epoch_ms(dt: Any, now: int) -> int | None:
     return ms
 
 
+def _continuous(position: int, last_position: int, reported_at: int | None,
+                last_reported_at: int | None) -> bool:
+    """Whether the timeline moved the way playback alone would move it.
+
+    A jump back, a jump ahead of what the timeline's own timestamp says, or the
+    same position reported again at a new time means the song (or the position)
+    changed, so the cached media properties may still describe the previous
+    song (AG57).
+    """
+    moved = position - last_position
+    if moved < -PROPS_BACKWARD_MS:
+        return False
+    advanced = (0 if reported_at is None or last_reported_at is None
+                else max(0, reported_at - last_reported_at))
+    if moved > advanced + PROPS_FORWARD_MS:
+        return False
+    return not (abs(moved) <= PROPS_SAME_MS and reported_at is not None
+                and last_reported_at is not None and reported_at != last_reported_at)
+
+
 def apple_music_installed(local_appdata: str | None = None) -> bool | None:
     """Is Apple Music for Windows installed for this user? None = can't tell.
 
@@ -156,7 +180,7 @@ class MediaReader:
         # The last full metadata read: (session and timeline it belongs to,
         # monotonic ms when it was read, the position read then, the properties).
         # See PROPS_INTERVAL_MS.
-        self._props: tuple[tuple[str, int, int], float, int, Any] | None = None
+        self._props: tuple[tuple[str, int, int, bool], float, int, int | None, Any] | None = None
         # Did Apple Music have a media session at the last read()? None until
         # the first read. (Apple Music registers one while it is open with a
         # song loaded, playing or paused.)
@@ -213,9 +237,11 @@ class MediaReader:
         now = int(time.time() * 1000)
         timeline = session.get_timeline_properties()
         info = session.get_playback_info()
+        playing = info is not None and info.playback_status == Status.PLAYING
+        reported_at = None if timeline is None else _epoch_ms(timeline.last_updated_time, now)
         props = None
         if timeline is not None:
-            props = await self._media_properties(session, timeline)
+            props = await self._media_properties(session, timeline, playing, reported_at)
         # Apple Music now and then gives no timeline for one poll, mid-song.
         # Skip that poll; the engine waits a grace period before "nothing playing".
         if props is None or timeline is None or not (props.title or "").strip():
@@ -229,7 +255,7 @@ class MediaReader:
         duration = _ms(timeline.end_time) - _ms(timeline.start_time)
         position = max(0, _ms(timeline.position))
         app = session.source_app_user_model_id or ""
-        updated_at = _epoch_ms(timeline.last_updated_time, now)
+        updated_at = reported_at
         if updated_at is None:
             key = (app, props.title or "", props.artist or "", props.album_title or "", position)
             if self._pos_seen is None or self._pos_seen[:5] != key:
@@ -243,30 +269,33 @@ class MediaReader:
             duration_ms=duration if duration > 0 else None,
             position_ms=position,
             updated_at_ms=updated_at,
-            playing=info is not None and info.playback_status == Status.PLAYING,
+            playing=playing,
             thumbnail=props.thumbnail,
             controls=controls,
             shuffle=shuffle,
             repeat=repeat,
         )
 
-    async def _media_properties(self, session: Session, timeline: Any) -> Any:
+    async def _media_properties(self, session: Session, timeline: Any, playing: bool,
+                               reported_at: int | None) -> Any:
         """The session's media properties: the title, artist, album and cover
-        in one async WinRT round trip. Read again only when they can have
-        changed (see PROPS_INTERVAL_MS)."""
+        in one async WinRT round trip. Reused while the same timeline keeps
+        moving as playback alone would (see PROPS_INTERVAL_MS): a skip or a
+        jump can leave the same start, end and position, and reusing the old
+        read then showed the previous song with the new timeline (AG57)."""
         position = max(0, _ms(timeline.position))
-        key = (session.source_app_user_model_id or "", _ms(timeline.start_time), _ms(timeline.end_time))
+        key = (session.source_app_user_model_id or "", _ms(timeline.start_time),
+               _ms(timeline.end_time), playing)
+        read_at = time.monotonic() * 1000
         last = self._props
         if last is not None:
-            last_key, read_at, last_position, props = last
-            # The same track, nothing that says it changed (a jump back to the
-            # start is a new track or a seek), and the read not too old.
-            if (last_key == key and position + PROPS_BACKWARD_MS >= last_position
-                    and time.monotonic() * 1000 - read_at < PROPS_INTERVAL_MS):
-                self._props = (last_key, read_at, position, props)
+            last_key, last_read_at, last_position, last_reported_at, props = last
+            if (last_key == key and read_at - last_read_at < PROPS_INTERVAL_MS
+                    and _continuous(position, last_position, reported_at, last_reported_at)):
+                self._props = (last_key, last_read_at, position, reported_at, props)
                 return props
         props = await session.try_get_media_properties_async()
-        self._props = (key, time.monotonic() * 1000, position, props)
+        self._props = (key, read_at, position, reported_at, props)
         return props
 
     async def control(self, action: str, position_ms: int | None = None) -> bool:
@@ -307,6 +336,12 @@ class MediaReader:
 
     @staticmethod
     async def read_thumbnail(thumbnail: Any) -> bytes | None:
+        """The cover, or None when the session has none.
+
+        Raises MediaReadError when reading it failed (a WinRT failure, a stream
+        the player closed): that says nothing about the song having a cover, so
+        the engine keeps asking instead of writing the song off (AG56).
+        """
         if thumbnail is None:
             return None
         try:
@@ -317,6 +352,6 @@ class MediaReader:
             buf = Buffer(size)
             result = await stream.read_async(buf, size, InputStreamOptions.READ_AHEAD)
             return bytes(memoryview(result))[: result.length]
-        except Exception as e:  # any WinRT failure just means "no art yet"
+        except Exception as e:  # any WinRT failure is a failed read, not "no art"
             log.debug("thumbnail read failed: %s", e)
-            return None
+            raise MediaReadError(f"reading the cover failed ({e!r})") from None

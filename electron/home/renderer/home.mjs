@@ -140,22 +140,27 @@ bridge.onMessage((msg) => {
   updateLaunchColours();
 });
 
-// The dock's small line about audio the backend can't capture (macOS refusing
+// The dock's own line about audio the backend can't capture (macOS refusing
 // system audio: the glow can't follow the beat). Home shows the backend's own
 // words (status.audio_reason), which name the System Settings switch to flip.
+// It gets a row of its own in the dock (room.css: a full-width flex item), so
+// the controls keep their whole line on a narrow window (AG20).
 let audioNoteEl = null;
+let audioNoteRow = null;
 function renderAudioNote(status) {
   if (!audioNoteEl) {
+    audioNoteRow = document.createElement("div");
+    audioNoteRow.id = "audio-note-row";
+    audioNoteRow.className = "dock-note-row";
     audioNoteEl = document.createElement("p");
     audioNoteEl.id = "audio-note";
-    audioNoteEl.className = "note";
     audioNoteEl.setAttribute("role", "status");
-    audioNoteEl.hidden = true;
-    $("home-footer").append(audioNoteEl);
+    audioNoteRow.append(audioNoteEl);
+    $("home-footer").append(audioNoteRow);
   }
   const text = audioNotice(status);
   if (audioNoteEl.textContent !== text) audioNoteEl.textContent = text;
-  audioNoteEl.hidden = !text;
+  audioNoteRow.hidden = !text;
 }
 
 function updateLaunchColours() {

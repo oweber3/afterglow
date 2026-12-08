@@ -253,6 +253,9 @@ def test_audio_module_is_loaded_off_the_event_loop(monkeypatch):
             raise AttributeError(name)
 
     monkeypatch.setitem(sys.modules, "afterglow.audio", SlowModule("afterglow.audio"))
+    # The successful load above is remembered (a stuck one is shared, see
+    # AudioImport): this is a fresh attempt to time out on.
+    monkeypatch.setattr(server, "_AUDIO_IMPORT", server.AudioImport())
 
     async def go():
         t0 = time.monotonic()
@@ -274,6 +277,46 @@ def test_audio_module_is_loaded_off_the_event_loop(monkeypatch):
         finally:
             tick_task.cancel()
         assert time.monotonic() - t0 < 1.5 and ticks >= 10
+
+    asyncio.run(go())
+
+
+def test_a_hung_audio_import_keeps_one_thread_however_often_it_is_retried(monkeypatch):
+    """Every retry of a load that hangs started its own thread, so a slow import
+    plus four fault injections left four blocked workers (AG16)."""
+    import pytest
+
+    from afterglow import server as S
+
+    def import_threads() -> set:
+        return {t for t in threading.enumerate() if t.name == "afterglow-audio-import"}
+
+    gate = threading.Event()
+    imports = []
+
+    def hang():
+        imports.append(1)
+        gate.wait(5)  # a DLL or COM load that never returns
+        return "the audio stream factory"
+
+    async def go():
+        before = set(import_threads())  # another test's import may still be running
+        monkeypatch.setattr(S, "stdin_read_pending", lambda *a: False)
+        monkeypatch.setattr(S, "_AUDIO_IMPORT", S.AudioImport(hang))
+        for _ in range(4):  # four timed-out attempts
+            with pytest.raises(S.AudioUnavailable):
+                await S.load_audio_stream(timeout_s=0.05)
+            assert len(imports) == 1  # the same import, waited on again
+            assert len(import_threads() - before) == 1
+        gate.set()  # the stuck import finishes at last
+        for _ in range(200):
+            if not S._AUDIO_IMPORT.loading:
+                break
+            await asyncio.sleep(0.01)
+        # The finished import serves the retry: nothing is imported again.
+        assert await S.load_audio_stream(timeout_s=0.01) == "the audio stream factory"
+        assert len(imports) == 1
+        assert not import_threads() - before  # nothing left blocked
 
     asyncio.run(go())
 

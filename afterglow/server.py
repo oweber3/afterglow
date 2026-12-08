@@ -63,43 +63,115 @@ def stdin_read_pending(timeout_s: float = STDIN_PROBE_S) -> bool:
     return _platform.stdin_read_pending(timeout_s)
 
 
+def import_audio_stream() -> AudioStreamFactory:
+    """The audio module's `audio_stream`. Runs on the import thread only."""
+    from .audio import audio_stream
+
+    return audio_stream
+
+
+class AudioImport:
+    """The one `import afterglow.audio` this process runs.
+
+    Loading the module can hang for good (stdin_read_pending says why). Every
+    attempt used to start its own daemon thread, so a retry left one more
+    thread blocked in the import: four fault injections, four blocked workers
+    (AG16). Every caller now shares the one attempt. A retry while it is still
+    running waits on it instead of starting another, and the factory a stuck
+    import eventually returns serves every call from then on.
+
+    A failed import is not remembered: the next call tries again (the thread is
+    gone, so that starts a new, harmless one).
+    """
+
+    def __init__(self, importer: Callable[[], AudioStreamFactory] | None = None) -> None:
+        """`importer`: what to run on the thread (the real import by default;
+        tests pass one that blocks)."""
+        self._importer = importer
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._factory: AudioStreamFactory | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._waiter: asyncio.Future[AudioStreamFactory] | None = None
+
+    @property
+    def loading(self) -> bool:
+        """Is the import still running? (It may never finish: then this stays True.)"""
+        thread = self._thread
+        return thread is not None and thread.is_alive()
+
+    async def load(self, timeout_s: float) -> AudioStreamFactory:
+        factory = self._factory
+        if factory is not None:
+            return factory
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            factory = self._factory
+            if factory is not None:  # the import finished while we waited for the lock
+                return factory
+            waiter = self._waiter
+            if waiter is None or waiter.done() or self._loop is not loop:
+                # One waiter per loop: every caller of this attempt shares it.
+                waiter = self._waiter = loop.create_future()
+                self._loop = loop
+                waiter.add_done_callback(_quiet)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._work, name="afterglow-audio-import",
+                                                daemon=True)
+                self._thread.start()
+        try:
+            return await asyncio.wait_for(asyncio.shield(waiter), timeout_s)
+        except asyncio.TimeoutError:
+            raise AudioUnavailable(
+                f"loading the audio module took over {timeout_s:.0f} s") from None
+
+    def _work(self) -> None:
+        """The import thread: the attempt every caller waits on."""
+        try:
+            factory = (self._importer or import_audio_stream)()
+        except BaseException as e:  # noqa: BLE001 (reported to the callers waiting for it)
+            ok, value = False, e
+        else:
+            ok, value = True, factory
+            self._factory = factory
+        loop, waiter = self._loop, self._waiter
+        if loop is None or waiter is None:
+            return
+        with contextlib.suppress(RuntimeError):  # the loop may be gone by now
+            loop.call_soon_threadsafe(_settle, waiter, ok, value)
+
+
+def _settle(waiter: asyncio.Future[AudioStreamFactory], ok: bool, value: Any) -> None:
+    if waiter.done():
+        return
+    if ok:
+        waiter.set_result(value)
+    else:
+        waiter.set_exception(value)
+
+
+def _quiet(waiter: asyncio.Future[AudioStreamFactory]) -> None:
+    """A waiter whose callers all gave up must not warn when it settles."""
+    if not waiter.cancelled():
+        waiter.exception()
+
+
+_AUDIO_IMPORT = AudioImport()
+
+
 async def load_audio_stream(timeout_s: float = AUDIO_LOAD_TIMEOUT_S) -> AudioStreamFactory:
     """Import afterglow.audio on a daemon thread and return its audio_stream.
 
     Refuses (AudioUnavailable) when stdin_read_pending(): see there. Raises
-    TimeoutError if the import doesn't finish in time.
+    AudioUnavailable if the import doesn't finish in time; the import itself
+    keeps running on its one thread (AudioImport), so a retry waits on it
+    rather than starting another.
     """
     if await asyncio.to_thread(stdin_read_pending):
         raise AudioUnavailable(
             "stdin is a pipe that another thread is blocked reading (electron/backend_guard.py); "
             "loading the audio library now would hang the server")
-    loop = asyncio.get_running_loop()
-    fut: asyncio.Future[AudioStreamFactory] = loop.create_future()
-    fut.add_done_callback(lambda f: f.cancelled() or f.exception())  # late failures: no warning
-
-    def settle(ok: bool, value: Any) -> None:
-        if fut.done():
-            return
-        if ok:
-            fut.set_result(value)
-        else:
-            fut.set_exception(value)
-
-    def work() -> None:
-        try:
-            from .audio import audio_stream
-        except BaseException as e:  # noqa: BLE001 (reported to the awaiting task)
-            ok, value = False, e
-        else:
-            ok, value = True, audio_stream
-        with contextlib.suppress(RuntimeError):  # the loop may be gone by now
-            loop.call_soon_threadsafe(settle, ok, value)
-
-    threading.Thread(target=work, name="afterglow-audio-import", daemon=True).start()
-    try:
-        return await asyncio.wait_for(asyncio.shield(fut), timeout_s)
-    except asyncio.TimeoutError:
-        raise AudioUnavailable(f"loading the audio module took over {timeout_s:.0f} s") from None
+    return await _AUDIO_IMPORT.load(timeout_s)
 
 
 def ws_protocol() -> Any:

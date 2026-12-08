@@ -237,10 +237,13 @@ class MediaReader:
             values, t0, ms = await self._run(READ_SCRIPT, timed=True)
         except ScriptError as e:
             self._failed(e, "read")
-            if e.number == ERR_TIMEOUT:
-                # No answer in time (Music was busy): it said nothing about what
-                # it is playing, so this is not "nothing playing".
-                raise MediaReadError(f"Music didn't answer in time ({e})") from None
+            if e.number == ERR_TIMEOUT or e.host_failed:
+                # No answer in time (Music was busy), or the helper died: either
+                # said nothing about what Music is playing, so this is not
+                # "nothing playing" (AG19).
+                what = ("the AppleScript helper failed" if e.host_failed
+                        else f"Music didn't answer in time")
+                raise MediaReadError(f"{what} ({e})") from None
             return None
         self.permission_denied = False
         stamp, slack = position_stamp(t0, ms)
@@ -268,6 +271,12 @@ class MediaReader:
             return False
 
     async def read_thumbnail(self, thumbnail: Any) -> bytes | None:
+        """The current track's artwork, or None when Music confirmed it has none.
+
+        Raises MediaReadError when the read itself failed (a timeout, a helper
+        that had to be restarted) or when the answer was about another song:
+        neither says this one has no cover, so the engine keeps asking (AG56).
+        """
         pid = str(thumbnail or "")
         if not pid or not self._is_running():
             return None
@@ -275,10 +284,14 @@ class MediaReader:
             value = await self._run(ART_SCRIPT)  # the same source every time: compiled once
         except ScriptError as e:
             self._failed(e, "artwork")
-            return None
-        if not isinstance(value, list) or len(value) < 2 or str(value[0] or "") != pid:
-            return None  # the song changed meanwhile, or it has no artwork
+            raise MediaReadError(f"reading the artwork failed ({e})") from None
+        if not isinstance(value, list) or len(value) < 2:
+            raise MediaReadError("Music's artwork answer was unreadable")
+        if str(value[0] or "") != pid:
+            raise MediaReadError("the artwork answer was about another song")
         data = value[1]
+        if data is None:
+            return None  # confirmed: this song has no artwork in Music
         if not isinstance(data, (bytes, bytearray)) or not data or len(data) > MAX_ART_BYTES:
             return None
         return bytes(data)

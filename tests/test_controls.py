@@ -276,6 +276,62 @@ def test_media_properties_are_not_reread_on_every_poll(monkeypatch):
     asyncio.run(go())
 
 
+def test_the_properties_are_reread_when_the_timeline_stops_being_continuous():
+    """The one-second cache paired the old song's title and cover with the new
+    timeline when a skip left the same position and length, or when the position
+    jumped ahead: a change continuous playback can't explain must re-read
+    (AG57)."""
+    session = FakeSession()
+    reads = []
+    titles = ["Paper Lanterns"]
+
+    async def counted():
+        reads.append(len(titles))
+        return SimpleNamespace(title=titles[-1], artist="The Quiet Engines",
+                               album_title="Static Gardens", thumbnail=None)
+
+    def timeline():
+        return SimpleNamespace(start_time=timedelta(0), end_time=timedelta(milliseconds=DURATION_MS),
+                               position=timedelta(milliseconds=session.position_ms),
+                               last_updated_time=session.updated)
+
+    session.try_get_media_properties_async = counted
+    session.get_timeline_properties = timeline
+    reader = MediaReader()
+    reader._mgr = FakeManager(session)
+
+    async def go():
+        await reader.read()
+        assert len(reads) == 1
+        # Continuous playback, however fast the polls come: one read.
+        for _ in range(3):
+            session.position_ms += 250
+            session.updated += timedelta(milliseconds=250)  # the timeline's own time moves with it
+            await reader.read()
+        assert len(reads) == 1
+        # A same-position skip: the new song starts where the old one was, with
+        # the same length, and the timeline is reported again.
+        titles.append("Another Song")
+        session.updated += timedelta(milliseconds=250)
+        snap = await reader.read()
+        assert snap.title == "Another Song" and len(reads) == 2
+        # A forward jump (the user dragged the slider): the position moved far
+        # more than the timeline's own timestamp did.
+        titles.append("A Third Song")
+        session.position_ms += 30_000
+        snap = await reader.read()
+        assert snap.title == "A Third Song" and len(reads) == 3
+        # A play/pause toggles the status, so the properties are read again too.
+        titles.append("Still The Third Song")
+        session.playing = False
+        session.position_ms += 250
+        session.updated += timedelta(milliseconds=250)
+        snap = await reader.read()
+        assert snap.title == "Still The Third Song" and len(reads) == 4
+
+    asyncio.run(go())
+
+
 def make(tmp_path, session):
     sent = []
 

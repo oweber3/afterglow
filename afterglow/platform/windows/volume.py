@@ -14,6 +14,13 @@ import threading
 
 log = logging.getLogger(__name__)
 TIMEOUT_S = 0.75
+# A COM call can hang for good (a wedged audio service). After a timeout the
+# worker is abandoned and the next operation runs on a fresh thread, so one
+# stuck call no longer disables the volume for every player until the backend
+# restarts (AG17). At most this many stuck workers are kept: with the audio
+# service completely wedged, one thread per retry would be a leak. A worker
+# that finally returns is dropped from the count.
+MAX_STUCK_WORKERS = 2
 
 
 class VolumeOperationFailed(RuntimeError):
@@ -24,7 +31,7 @@ class VolumeOperationFailed(RuntimeError):
 
 
 class SessionVolume:
-    """One player's volume through Core Audio, run on a single worker thread.
+    """One player's volume through Core Audio, run on a worker thread.
 
     ``__call__`` returns the level, or None when the player has no matching
     audio session (no volume to control). It raises VolumeOperationFailed when
@@ -32,9 +39,11 @@ class SessionVolume:
     problem, not a missing volume.
 
     One daemon thread serves every operation, so polling the volume no longer
-    starts a thread per poll. A COM call can hang for good, so at most one
-    operation runs at a time: a call made while one is still running fails
-    rather than stacking another thread on it.
+    starts a thread per poll. A COM call that doesn't return within TIMEOUT_S
+    is abandoned together with its thread (at most MAX_STUCK_WORKERS of them)
+    and the next operation gets a fresh worker: before that, one hung call made
+    every read and write fail until the backend restarted (AG17). A worker that
+    finally answers is dropped from the count and ends.
     """
 
     def __init__(self, operation: Callable[[str, float | None, threading.Event], float | None]
@@ -42,11 +51,16 @@ class SessionVolume:
         self._operation = operation or _session_volume
         self._jobs: queue.SimpleQueue | None = None
         self._worker: threading.Thread | None = None
-        self._busy = False  # an operation the worker hasn't finished
+        self._stuck: list[threading.Thread] = []  # abandoned workers, maybe still in a COM call
+
+    def _stuck_count(self) -> int:
+        """How many abandoned workers are still inside their call."""
+        self._stuck = [t for t in self._stuck if t.is_alive()]
+        return len(self._stuck)
 
     async def __call__(self, source: str, level: float | None) -> float | None:
-        if self._busy:
-            raise VolumeOperationFailed("the previous volume operation hasn't finished")
+        if self._stuck_count() >= MAX_STUCK_WORKERS:
+            raise VolumeOperationFailed("the audio service is still stuck")
         jobs = self._jobs
         if jobs is None or self._worker is None or not self._worker.is_alive():
             jobs = self._jobs = queue.SimpleQueue()
@@ -57,12 +71,14 @@ class SessionVolume:
         # that finishes after its caller gave up is not an unretrieved exception.
         work: Future[tuple[float | None, str | None]] = Future()
         cancelled = threading.Event()
-        self._busy = True
         jobs.put((source, level, cancelled, work))
         try:
             # Shield: a cancelled poll must not cancel the worker's operation.
             result, failure = await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(work)), TIMEOUT_S)
         except TimeoutError:
+            # The worker is stuck in a call that may never return: walk away from
+            # it, so later reads and writes get a fresh one (AG17).
+            self._abandon_worker()
             raise VolumeOperationFailed(f"the audio service didn't answer in {TIMEOUT_S} s") from None
         finally:
             cancelled.set()
@@ -70,9 +86,20 @@ class SessionVolume:
             raise VolumeOperationFailed(failure)
         return result
 
+    def _abandon_worker(self) -> None:
+        """Stop waiting for the live worker: it is stuck in a call that may never
+        return. The next operation starts its own thread."""
+        worker, self._worker = self._worker, None
+        self._jobs = None
+        if worker is not None and worker.is_alive():
+            self._stuck.append(worker)
+            log.debug("the audio service didn't answer: abandoning its worker thread")
+
     def _work(self, jobs: queue.SimpleQueue) -> None:
-        """The worker thread: run one operation per job, forever."""
+        """A worker thread: run the jobs of its queue, unless it is abandoned."""
         while True:
+            if self._jobs is not jobs:  # abandoned: no one waits for this thread
+                return
             job = jobs.get()
             if job is None:  # shut down (nothing sends this: the thread is a daemon)
                 return
@@ -82,8 +109,6 @@ class SessionVolume:
             except Exception as exc:  # noqa: BLE001 - one bad call must not end the thread
                 log.debug("Windows session volume unavailable: %r", exc)
                 work.set_result((None, repr(exc)))
-            finally:
-                self._busy = False
 
 
 def same_app(source: str, app_id: str) -> bool:
@@ -183,6 +208,9 @@ def _access_sessions(source: str, level: float | None, cancelled: threading.Even
     from pycaw.api.audiopolicy import IAudioSessionControl2, IAudioSessionManager2
     from pycaw.utils import AudioUtilities
 
+    def give_up() -> None:
+        raise VolumeOperationFailed("the caller stopped waiting")
+
     app = ntpath.normcase(source)
     by_executable = "\\" in app or app.endswith(".exe")
     desktop_pids = (_desktop_app_pids(app, cancelled)
@@ -191,19 +219,23 @@ def _access_sessions(source: str, level: float | None, cancelled: threading.Even
     devices = enumerator.EnumAudioEndpoints(0, 1)  # eRender, DEVICE_STATE_ACTIVE
     identities: dict[int, tuple[str, str]] = {}
     matches = []
+    # COM calls that failed: a wedged or restarting audio service fails them all,
+    # and that is not the same as a player with no audio session (AG57).
+    failed = 0
     for index in range(devices.GetCount()):
         if cancelled.is_set():
-            return None
+            give_up()
         try:
             device = devices.Item(index)
             manager = device.Activate(IAudioSessionManager2._iid_, CLSCTX_ALL, None)
             sessions = manager.QueryInterface(IAudioSessionManager2).GetSessionEnumerator()
             count = sessions.GetCount()
         except COMError:
+            failed += 1
             continue  # A device can disappear during enumeration.
         for item in range(count):
             if cancelled.is_set():
-                return None
+                give_up()
             try:
                 session = sessions.GetSession(item).QueryInterface(IAudioSessionControl2)
                 state = session.GetState()
@@ -219,8 +251,11 @@ def _access_sessions(source: str, level: float | None, cancelled: threading.Even
                     matches.append((state, "", session.QueryInterface(ISimpleAudioVolume)))
                 elif path and app in (path, ntpath.basename(path)):
                     matches.append((state, path, session.QueryInterface(ISimpleAudioVolume)))
-            except (COMError, ProcessError):
-                continue  # The audio session or its process can exit at any time.
+            except COMError:
+                failed += 1
+                continue  # A session can disappear at any time; the audio service can fail.
+            except ProcessError:
+                continue  # Its process exited: an ordinary race, not a failure.
 
     # An executable basename alone cannot disambiguate two different installs.
     if len({path for _, path, _ in matches}) > 1:
@@ -228,7 +263,7 @@ def _access_sessions(source: str, level: float | None, cancelled: threading.Even
     current = None
     for _, _, volume in sorted(matches, key=lambda match: match[0], reverse=True):
         if cancelled.is_set():
-            return None
+            give_up()
         try:
             if level is not None:
                 volume.SetMasterVolume(level, None)
@@ -237,5 +272,9 @@ def _access_sessions(source: str, level: float | None, cancelled: threading.Even
             if level is None:
                 break
         except COMError:
+            failed += 1
             continue
+    if current is None and failed:
+        raise VolumeOperationFailed(
+            f"Core Audio failed {failed} time(s) for {source!r}: a stuck or restarting audio service")
     return current
