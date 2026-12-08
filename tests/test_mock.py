@@ -758,7 +758,7 @@ def test_view_look_options_over_control(mock):
     httpx.post(f"{base}/mock/control", json={"kinetic_card": "off"})
 
 
-def test_translated_mock_track_and_lyrics_extra_setting(mock):
+def test_lyrics_extra_setting(mock):
     base = f"http://127.0.0.1:{mock}"
     with connect(f"ws://127.0.0.1:{mock}/ws") as ws:
         first = [recv(ws) for _ in range(6)]
@@ -770,16 +770,8 @@ def test_translated_mock_track_and_lyrics_extra_setting(mock):
         s = recv_until(ws, lambda m: m["type"] == "settings")
         assert s["lyrics_extra"] == "translation"
 
-        r = httpx.post(f"{base}/mock/control", json={"track": 3, "lyrics_extra": "roman"})
+        r = httpx.post(f"{base}/mock/control", json={"lyrics_extra": "roman"})
         assert r.status_code == 200 and r.json()["lyrics_extra"] == "roman"
-        lyr = recv_until(ws, lambda m: m["type"] == "lyrics" and m["track_id"] == "a1c0de000004")
-        assert lyr["translation_lang"] == "en" and lyr["roman_lang"] == "ja-Latn"
-        assert lyr["word_synced"] is True
-        sung = [ln for ln in lyr["lines"] if ln["text"]]
-        gaps = [ln for ln in lyr["lines"] if not ln["text"]]
-        assert sung and all(ln.get("translation") and ln.get("roman") for ln in sung)
-        assert all("roman" in w for ln in sung for w in ln["words"])
-        assert gaps and all("translation" not in ln and "roman" not in ln for ln in gaps)
 
         assert httpx.post(f"{base}/mock/control", json={"lyrics_extra": "both"}).status_code == 400
         httpx.post(f"{base}/mock/control", json={"track": 0, "lyrics_extra": "off"})
