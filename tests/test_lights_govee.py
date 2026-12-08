@@ -113,9 +113,12 @@ def test_remembered_devices_are_validated():
 # -- real UDP against a fake lamp on loopback ---------------------------------------
 
 class FakeLamp(asyncio.DatagramProtocol):
-    def __init__(self, reply_port):
-        self.reply_port = reply_port  # where the connector waits for the lamp's answers
+    """A Govee lamp on loopback: it answers the port that asked, as a real one does (the
+    connector sends from the very socket it waits on for the answer)."""
+
+    def __init__(self):
         self.commands = []
+        self.replied_to = set()  # the reply ports the connector sent from
         self.transport = None
 
     def connection_made(self, transport):
@@ -124,7 +127,8 @@ class FakeLamp(asyncio.DatagramProtocol):
     def datagram_received(self, data, addr):
         cmd, payload = decode(data)
         self.commands.append((cmd, payload))
-        reply_to = ("127.0.0.1", self.reply_port)
+        self.replied_to.add(addr[1])
+        reply_to = addr
         if cmd == "scan":
             reply = json.loads(json.dumps(SCAN_REPLY))
             reply["msg"]["data"]["ip"] = "127.0.0.1"
@@ -136,40 +140,22 @@ class FakeLamp(asyncio.DatagramProtocol):
                 "colorTemInKelvin": 0}}}).encode(), reply_to)
 
 
-def free_udp_port() -> int:
-    """A port nothing is using right now (the kernel picks it)."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-def loopback_ports() -> tuple[int, int]:
-    """A free pair for the fake lamp and for our replies.
-
-    These were the fixed 8931/8932, so a second copy of the suite (or another run of the app's
-    tests at the same time) got "Only one usage of each socket address" instead of a lamp. The
-    kernel's ephemeral range is far above 4001, so Govee's real ports are never used (CLAUDE.md)."""
-    device = free_udp_port()
-    listen = free_udp_port()
-    while listen == device:
-        listen = free_udp_port()
-    return device, listen
-
-
 async def start_lamp(loop):
-    """The fake lamp on a free loopback port, with a free port to answer to."""
-    for _ in range(10):
-        device, listen = loopback_ports()
-        try:
-            transport, lamp = await loop.create_datagram_endpoint(
-                lambda: FakeLamp(listen), local_addr=("127.0.0.1", device))
-        except OSError:  # the port went to someone else between the two calls: try another
-            continue
-        return transport, lamp, device, listen
-    raise RuntimeError("no free loopback port pair for the fake lamp")
+    """The fake lamp, on a port the kernel picks and the transport reports.
+
+    Neither port is guessed here and bound later, so nothing else can take one in between. (These
+    were the fixed 8931/8932, so a second copy of the suite, or another run of the app's tests at
+    the same time, got "Only one usage of each socket address" instead of a lamp. The kernel's
+    ephemeral range is far above 4001, so Govee's real ports are never used: CLAUDE.md.)"""
+    transport, lamp = await loop.create_datagram_endpoint(FakeLamp, local_addr=("127.0.0.1", 0))
+    return transport, lamp, transport.get_extra_info("sockname")[1]
 
 
-def loopback_lan(device_port: int, listen_port: int):
+def loopback_lan(device_port: int, listen_port: int = 0):
+    """The real connector, talking to the fake lamp on loopback.
+
+    listen_port 0: the connector picks its own reply port when it binds it (as it binds the real
+    4002), so no reply port is picked here and then left free for it to claim."""
     return govee.GoveeLan(scan_to=("127.0.0.1", device_port), listen_host="127.0.0.1",
                           listen_port=listen_port, command_port=device_port,
                           accept=lambda ip: ip == "127.0.0.1", scan_seconds=0.3, status_seconds=0.3)
@@ -188,8 +174,8 @@ def port_is_free(port):
 def test_udp_scan_status_and_commands_with_a_fake_lamp():
     async def run():
         loop = asyncio.get_running_loop()
-        transport, lamp, device_port, listen_port = await start_lamp(loop)
-        lan = loopback_lan(device_port, listen_port)
+        transport, lamp, device_port = await start_lamp(loop)
+        lan = loopback_lan(device_port)
         try:
             found = await lan.scan()
             assert found == [govee.GoveeDevice(LAMP_ID, "127.0.0.1", "H6076")]
@@ -205,18 +191,20 @@ def test_udp_scan_status_and_commands_with_a_fake_lamp():
             transport.close()
         # The lamp is gone: no reply, no exception (Windows reports an ICMP reset on read).
         assert await lan.status("127.0.0.1") is None
-        assert port_is_free(listen_port)
+        # Every reply port the connector bound is closed again.
+        assert lamp.replied_to and all(port_is_free(port) for port in lamp.replied_to)
 
     asyncio.run(run())
 
 
 def test_a_busy_reply_port_is_reported():
     async def run():
-        device_port, listen_port = loopback_ports()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as holder:
-            holder.bind(("127.0.0.1", listen_port))
+            holder.bind(("127.0.0.1", 0))  # taken for as long as the holder is open
+            busy = holder.getsockname()[1]
+            lan = loopback_lan(busy, busy)  # never sends: the reply port fails to bind first
             with pytest.raises(govee.ConnectorError, match="port_busy"):
-                await loopback_lan(device_port, listen_port).scan()
+                await lan.scan()
 
     asyncio.run(run())
 
