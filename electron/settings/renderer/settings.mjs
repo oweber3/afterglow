@@ -10,8 +10,8 @@
 // "screens") shows one look at a time and its own options.
 
 import {
-  OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
-  viewLabel, formatOffset, percent, accentColor, monitorOn,
+  offsetSliderRange, offsetStep, offsetMs, paintOffsetLabel, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
+  viewLabel, percent, accentColor, monitorOn, hasScreens, handleEscapeKey, freshEscape,
   FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
   displayName, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
@@ -544,7 +544,6 @@ function render({ skipUnchanged = false } = {}) {
   reducedMotion = motionController.reduced;
   if (isHexColor(eff.accent_color)) lastFixed = eff.accent_color;
   if (page === "screens") {
-    renderNoScreens(live);
     renderHero(eff);
     renderRail(eff);
     renderViewPanel(eff, live);
@@ -574,11 +573,18 @@ function renderTheme(eff) {
 }
 
 function renderAppearance(eff, live) {
-  // Lyrics offset
+  // Lyrics timing. The slider's range grows to hold the stored value, and its step is "any", so
+  // the thumb sits exactly where the seconds say (4.02 s, not the 4.00 the 50 ms steps would
+  // snap it to): the keys move it in those steps from there (offset.addEventListener keydown).
+  // The label and the value a screen reader announces are the same string, so what is heard is
+  // "+4.02 s", not the slider's own 4020: both follow every change, drags included.
   const off = $("offset");
-  setRange(off, Math.max(OFFSET_SLIDER.min, Math.min(OFFSET_SLIDER.max, eff.lyrics_offset_ms)), !live);
-  $("offset-value").textContent = formatOffset(eff.lyrics_offset_ms);
-  $("offset-reset").disabled = !live || eff.lyrics_offset_ms === 0;
+  const ms = offsetMs(eff.lyrics_offset_ms);
+  const range = offsetSliderRange(ms);
+  setRangeAttrs(off, range);
+  setRange(off, Math.max(range.min, Math.min(range.max, ms)), !live);
+  paintOffsetLabel(off, $("offset-value"), ms);
+  $("offset-reset").disabled = !live || ms === 0;
 
   // Accent colour
   const fixed = isHexColor(eff.accent_color);
@@ -696,6 +702,15 @@ function setRange(el, value, disabled) {
   if (dragging === el) return;
   if (String(el.value) !== String(value)) el.value = value;
 }
+// A slider's range (min, max, step), written only when it changes, and never under a thumb
+// the user is holding: a slider that grows while dragged jumps. The step is compared as text:
+// the timing slider's is "any", which no number equals.
+function setRangeAttrs(el, { min, max, step }) {
+  if (dragging === el) return;
+  if (Number(el.min) !== min) el.min = String(min);
+  if (Number(el.max) !== max) el.max = String(max);
+  if (String(el.step) !== String(step)) el.step = String(step);
+}
 let dragging = null;
 const lightsPage = createLightsPage({
   bridge, $, send, sendThrottled, scheduleRender, current: effective, isConnected: () => server.connected, animateReveal,
@@ -755,13 +770,6 @@ function effective() {
 
 const heroSlot = new PreviewSlot($("hero-screen"), { page: "screens", clear: true });
 
-// A computer with no screen to show Afterglow on (a display is off or unplugged, or the
-// backend is running headless): the Looks page says so, once it knows there really are
-// none, rather than waiting on an empty carousel. The looks stay, to set up the next one.
-function renderNoScreens(live) {
-  $("no-screens").hidden = !live || monitorsList().length > 0;
-}
-
 function pickView(view) {
   heroView = view;
   heroViewChosen = true;
@@ -801,7 +809,7 @@ function scrollViewPanel(waiting = false) {
 $("hero-prev").addEventListener("click", () => stepView(-1));
 $("hero-next").addEventListener("click", () => stepView(1));
 $("hero").addEventListener("keydown", (e) => {
-  if (e.target.matches("input, textarea")) return;
+  if (e.target.matches("input, textarea") || $("hero-prev").disabled) return; // no screen: nothing to step to
   if (e.key === "ArrowLeft") { e.preventDefault(); stepView(-1); }
   else if (e.key === "ArrowRight") { e.preventDefault(); stepView(1); }
 });
@@ -809,6 +817,16 @@ $("hero").addEventListener("keydown", (e) => {
 let lastHeroView = null;
 function renderHero(eff) {
   const mons = monitorsList();
+  // No screen (with the monitors known: before they arrive nothing is, and the page is inert):
+  // the looks' screen and caption give way to one note, the rail and the panel go with them,
+  // and the arrows stay where they are, dimmed: there is nothing to point at.
+  const none = server.monitors ? !hasScreens(mons) : false;
+  $("hero-empty").hidden = !none;
+  $("hero").classList.toggle("empty", none);
+  $("rail").hidden = none;
+  $("view-panel").hidden = none;
+  $("hero-prev").disabled = none;
+  $("hero-next").disabled = none;
   const sel = mons.find((m) => m.id === selectedId);
   if (!heroViewChosen && sel) {
     const v = monView(eff, sel);
@@ -1268,7 +1286,7 @@ function renderPreviewColumn(c, eff) {
   const colW = c.frame.parentElement.clientWidth;
   if (colW > 0) {
     const ar = m ? m.width / m.height : 16 / 9;
-    const maxH = Math.max(160, window.innerHeight * (window.innerWidth <= 1000 ? 0.34 : 0.62));
+    const maxH = Math.max(160, window.innerHeight * (window.innerWidth < 1000 ? 0.34 : 0.62));
     const w = Math.min(colW, maxH * ar);
     c.frame.style.width = `${Math.round(w)}px`;
     c.frame.style.height = `${Math.round(w / ar)}px`;
@@ -1318,8 +1336,26 @@ function renderGlowColor(eff) {
 
 
 const offset = $("offset");
-offset.addEventListener("input", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }));
-offset.addEventListener("change", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }, true));
+// Whole milliseconds: a pointer between the 50 ms steps lands on a fraction (4017.6), and the
+// value saved is the number the seconds beside the slider name.
+offset.addEventListener("input", () => sendThrottled("offset", { lyrics_offset_ms: offsetMs(offset.value) }));
+offset.addEventListener("change", () => sendThrottled("offset", { lyrics_offset_ms: offsetMs(offset.value) }, true));
+// The slider's step is "any" (renderAppearance), so a stored value between the 50 ms steps keeps
+// its thumb where the seconds say; the keys move it in those steps, from the value on show:
+// 4020 goes to 4000 on Left and 4050 on Right, never to a value the text did not name.
+offset.addEventListener("keydown", (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const step = e.key === "ArrowLeft" || e.key === "ArrowDown" ? -OFFSET_SLIDER.step
+    : e.key === "ArrowRight" || e.key === "ArrowUp" ? OFFSET_SLIDER.step : 0;
+  if (!step) return;
+  const range = { min: Number(offset.min), max: Number(offset.max), step: OFFSET_SLIDER.step };
+  const next = offsetStep(Number(offset.value), step, range);
+  if (next === null) return; // already at that end of the range
+  e.preventDefault();
+  offset.value = String(next);
+  paintRange(offset);
+  sendThrottled("offset", { lyrics_offset_ms: next }, true);
+});
 $("offset-reset").addEventListener("click", () => send({ lyrics_offset_ms: 0 }));
 
 $("glow-on").addEventListener("change", (e) => send({ glow_enabled: e.target.checked }));
@@ -1418,6 +1454,20 @@ async function updatesAction(action) {
 }
 $("update-check").addEventListener("click", () => updatesAction("check"));
 $("update-action").addEventListener("click", () => updatesAction("act"));
+
+// -- Esc -----------------------------------------------------------------------------------
+// While the page is ready and responsive it owns Esc: an open dropdown closes first, and only
+// a fresh Esc with nothing open asks the main process to close the window. Every fresh Esc the
+// page sees is answered, whichever handler used it, so main knows the page is not stuck on it.
+document.addEventListener("keydown", (e) => {
+  const fresh = freshEscape(e);
+  handleEscapeKey(e, {
+    isOpen: () => selects.isOpen(),
+    close: () => selects.close({ focus: true }),
+    requestClose: () => bridge.escape(),
+  });
+  if (fresh) bridge.escapeHandled();
+});
 
 // -- tab bar: one page at a time (the last one shown is remembered) ----------------
 const PAGE_KEY = "afterglow.settings.page";

@@ -5,6 +5,8 @@
   --c2: #ffffff;
   --c3: #ffffff;
   --off: rgba(138, 144, 160, 0.42);
+  /* The status line (shared/lyricstatus.js) sits under the title card, not on it. */
+  --ag-status-top: 66%;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {

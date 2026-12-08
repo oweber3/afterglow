@@ -124,13 +124,24 @@ export function pillRect(pill) {
   };
 }
 
+// The "listening" capsule's arrival: the spring it lands on, and the fade that comes with it. With no
+// motion (Reduce Motion) it is in place at full strength from its first frame: the owner's rule for
+// this look is that it switches, it does not travel.
+export function pillPose(pill, motion = 1) {
+  if (!(motion > 0)) return { scale: 1, alpha: 1 };
+  return {
+    scale: springValue(SPRINGS.pill, pill.age),
+    alpha: Math.min(Math.max(pill.age / PANEL.pillFade, 0), 1),
+  };
+}
+
 // The pill as the pile's shadow sees it: the spring it arrives on shrinks it about its middle and it
 // fades in over the first fraction of that, so a pill that has just appeared casts no shadow yet.
-export function pillShape(pill) {
+export function pillShape(pill, motion = 1) {
   const rest = pillRect(pill);
-  const scale = springValue(SPRINGS.pill, pill.age);
-  const width = rest.width * scale;
-  const height = rest.height * scale;
+  const pose = pillPose(pill, motion);
+  const width = rest.width * pose.scale;
+  const height = rest.height * pose.scale;
   return {
     rect: {
       x: rest.x + (rest.width - width) / 2,
@@ -139,7 +150,7 @@ export function pillShape(pill) {
       height,
     },
     radius: height / 2,
-    alpha: Math.min(Math.max(pill.age / PANEL.pillFade, 0), 1),
+    alpha: pose.alpha,
   };
 }
 
@@ -297,7 +308,7 @@ class NotifyPainter {
       }
     }
     if (this.feed.pill) {
-      const pill = pillShape(this.feed.pill);
+      const pill = pillShape(this.feed.pill, this.motion);
       if (pill.alpha > 0) pile.push(pill);
     }
     if (!pile.length) return;
@@ -542,19 +553,28 @@ class NotifyPainter {
     const { ctx } = this;
     const age = this.position - word.start;
     const gain = word.isLong ? REVEAL.longGain : 1;
-    const wobble = this.motion * Math.exp(-age / REVEAL.wobbleDecay) * Math.cos(REVEAL.wobbleOmega * age);
+    // Reduce Motion switches this look, it does not travel: with no motion a word is drawn where it
+    // lands, at full strength, with no drop, no pop, no lean, no fade and no blur. Only its tone
+    // (which word is being sung) is kept, as a colour is not a movement.
+    const moving = this.motion > 0;
+    const wobble = moving ? this.motion * Math.exp(-age / REVEAL.wobbleDecay) * Math.cos(REVEAL.wobbleOmega * age) : 0;
     // The word being sung sits a touch larger and higher, and is the brightest word in its line;
-    // there is no highlight colour. The tone is kept when the motion is not.
-    const holding = Math.min(age / REVEAL.liftAttack, 1)
-      * (1 - smooth((this.position - word.end) * REVEAL.liftRelease));
-    const active = holding * this.motion;
-    const drop = rise * (1 - springValue(SPRINGS.word, age)) - REVEAL.lift * active;
-    const scale = (1 + REVEAL.pop * gain * active) * Math.max(REVEAL.minScale, 1 - REVEAL.wobbleDip * gain * wobble);
-    const lean = word.sign * REVEAL.leanDegrees * wobble
-      * Math.min(REVEAL.leanFullWidth / Math.max(word.width, 1), 1)
-      * (word.isLong ? REVEAL.longLean : 1);
+    // there is no highlight colour. The tone is kept when the motion is not (switching instantly).
+    const holding = moving
+      ? Math.min(age / REVEAL.liftAttack, 1) * (1 - smooth((this.position - word.end) * REVEAL.liftRelease))
+      : (this.position <= word.end ? 1 : 0);
+    const active = moving ? holding * this.motion : 0;
+    const drop = moving ? rise * (1 - springValue(SPRINGS.word, age)) - REVEAL.lift * active : 0;
+    const scale = moving
+      ? (1 + REVEAL.pop * gain * active) * Math.max(REVEAL.minScale, 1 - REVEAL.wobbleDip * gain * wobble)
+      : 1;
+    const lean = moving
+      ? word.sign * REVEAL.leanDegrees * wobble
+        * Math.min(REVEAL.leanFullWidth / Math.max(word.width, 1), 1)
+        * (word.isLong ? REVEAL.longLean : 1)
+      : 0;
     ctx.save();
-    const fading = age < REVEAL.fadeWindow;
+    const fading = moving && age < REVEAL.fadeWindow;
     if (fading) {
       ctx.globalAlpha *= Math.min(age / REVEAL.fadeIn, 1);
       ctx.filter = `blur(${REVEAL.blur * (1 - age / REVEAL.fadeWindow) * this.pxScale}px)`;
@@ -652,9 +672,11 @@ class NotifyPainter {
     return gradient;
   }
 
-  // Where the rainbow stands: a slow turn with the song, and a start of its own per item.
+  // Where the rainbow stands: a slow turn with the song, and a start of its own per item. With
+  // Reduce Motion it does not turn: the rim keeps the item's own phase and stands still.
   rainbowAngle(seed) {
-    return PANEL.spin * this.position + 2 * Math.PI * seededUnit(seed, SALTS.rainbowPhase);
+    const phase = 2 * Math.PI * seededUnit(seed, SALTS.rainbowPhase);
+    return (this.motion > 0 ? PANEL.spin * this.position : 0) + phase;
   }
 
   // A blurred rainbow ring around a shape: the panel's glow, the pill's. A blurred stroke is a
@@ -684,8 +706,11 @@ class NotifyPainter {
     return blurReach(blur, this.pxScale, this.detail);
   }
 
-  // How brightly the rainbow shines: it pulses with every word and fades out after the line.
+  // How brightly the rainbow shines: it pulses with every word and fades out after the line. With
+  // Reduce Motion it does not: the rim stands at full strength for as long as the panel is there, so
+  // the panel is one picture from its first frame to its last (Reduce Motion is instant).
   glowLevel(item) {
+    if (!this.motion) return 1;
     let pulse = 0;
     for (const word of item.words) {
       const age = this.position - word.start;
@@ -748,7 +773,7 @@ class NotifyPainter {
     for (let index = 0; index < PANEL.barCount; index++) {
       // NotifyPanel.barCount / 2 is integer division in the source: 7 / 2 = 3.
       const offset = index - 3;
-      const swing = Math.abs(Math.sin(PANEL.barPhase * index + PANEL.barSpeed * this.position));
+      const swing = Math.abs(Math.sin(PANEL.barPhase * index + (this.motion > 0 ? PANEL.barSpeed * this.position : 0)));
       const height = PANEL.barMin + PANEL.barGain * (1 - Math.abs(offset) / PANEL.barFalloff) * swing;
       const bar = {
         x: centre.x + offset * PANEL.barPitch - PANEL.barWidth / 2,
@@ -764,11 +789,13 @@ class NotifyPainter {
   drawPill(pill) {
     const { ctx } = this;
     const rect = pillRect(pill);
-    const scale = springValue(SPRINGS.pill, pill.age);
+    // Reduce Motion: the capsule is in place at full strength from its first frame (no arrival
+    // spring, no fade), as the rest of this look is.
+    const pose = pillPose(pill, this.motion);
     ctx.save();
-    ctx.globalAlpha *= Math.min(pill.age / PANEL.pillFade, 1);
+    if (pose.alpha < 1) ctx.globalAlpha *= pose.alpha;
     ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
-    ctx.scale(scale, scale);
+    ctx.scale(pose.scale, pose.scale);
     ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
     const capsule = roundedPath(rect, rect.height / 2);
     const colours = this.rainbow(rect, pill.seed);
@@ -830,7 +857,9 @@ class NotifyPainter {
       const spot = WIDGET.blobSpots[index % WIDGET.blobSpots.length];
       const delay = WIDGET.blobDelay
         + (WIDGET.blobSpread * duration * index) / (Math.max(palette.length, 2) - 1);
-      const bloom = smooth((this.position - item.start - delay) / WIDGET.blobBloom);
+      const bloom = this.motion > 0
+        ? smooth((this.position - item.start - delay) / WIDGET.blobBloom)
+        : 1;
       if (!(bloom > 0)) return;
       const radius = spot[2] * METRICS.widgetHeight * (WIDGET.blobSmall + (1 - WIDGET.blobSmall) * bloom);
       const centre = { x: spot[0] * METRICS.widgetWidth, y: spot[1] * METRICS.widgetHeight };
@@ -883,7 +912,11 @@ class NotifyPainter {
     if (!(this.position < item.end + WIDGET.progressTail) || !item.words.length) return 1;
     let total = 0;
     for (const word of item.words) {
-      total += smooth((this.position - word.start) / Math.max(word.end - word.start, WIDGET.progressMinWord));
+      if (this.motion > 0) {
+        total += smooth((this.position - word.start) / Math.max(word.end - word.start, WIDGET.progressMinWord));
+      } else {
+        total += this.position >= word.start ? 1 : 0;
+      }
     }
     return total / item.words.length;
   }
@@ -950,9 +983,14 @@ class NotifyPainter {
   }
 
   // A ring that fills as the silence runs out, with the seconds left until the next line.
+  // With Reduce Motion it jumps per displayed second rather than sweeping continuously.
   drawCountdown(item) {
     const centre = GLANCE.countdownCentre;
-    const elapsed = Math.min(Math.max((this.position - item.start) / Math.max(item.end - item.start, GLANCE.minSpan), 0), 1);
+    const span = Math.max(item.end - item.start, GLANCE.minSpan);
+    const pos = this.motion > 0
+      ? this.position
+      : (this.position < item.end ? item.end - Math.ceil(item.end - this.position) : item.end);
+    const elapsed = Math.min(Math.max((pos - item.start) / span, 0), 1);
     this.drawDisc(centre);
     this.drawArc(centre, GLANCE.top, GLANCE.turn, GLANCE.trackOpacity);
     this.drawArc(centre, GLANCE.top, GLANCE.turn * elapsed, GLANCE.arcOpacity);
@@ -964,10 +1002,12 @@ class NotifyPainter {
   }
 
   // How far through the song's lyrics the playback is.
+  // With Reduce Motion it steps per displayed second so nothing sweeps mid-second.
   drawSongGauge() {
     const centre = GLANCE.songCentre;
     const length = this.feed.plan.length;
-    const progress = length > 0 ? Math.min(Math.max(this.position / length, 0), 1) : 0;
+    const pos = this.motion > 0 ? this.position : Math.floor(this.position);
+    const progress = length > 0 ? Math.min(Math.max(pos / length, 0), 1) : 0;
     this.drawDisc(centre);
     this.drawArc(centre, GLANCE.sweepStart, GLANCE.sweep, GLANCE.trackOpacity);
     this.drawArc(centre, GLANCE.sweepStart, GLANCE.sweep * progress, GLANCE.arcOpacity);

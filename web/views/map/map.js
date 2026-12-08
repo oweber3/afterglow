@@ -42,28 +42,22 @@ import { textScale } from "../../shared/prefs.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { wordTimings } from "../../shared/timing.js";
+import { plainLines, plainLineWords, GAP, STATUS, statusOf } from "../../shared/lyricstatus.js";
 import { createPlan } from "./plan.js";
+import { frameKey } from "./frame.js";
 import { createTour } from "./tour.js";
-import { buildScene } from "./scene.js";
+import { buildScene, clockLabel } from "./scene.js";
 import { font } from "./draw.js";
 import { FOOTPRINT, paintStage, stageLayout } from "./stage.js";
 import { distanceIsMetric, readOptions } from "./options.js";
 
 const $ = (id) => document.getElementById(id);
-const SIX_SECONDS = 6000; // the shared plain-lyrics slot, as glass/layout.js plainTimeline uses
-const MAX_DPR = 2;        // the city is drawn every frame; more pixels than this costs without showing
+const MAX_DPR = 2;        // the city is painted on every new frame; more pixels than this costs without showing
 
 const canvas = $("stage");
 const ctx = canvas.getContext("2d", { alpha: true });
 const statusBox = $("status");
 const currentText = $("current-text");
-
-const STATUS_TEXT = {
-  idle: "Nothing playing",
-  loading: "Loading lyrics…",
-  instrumental: "Instrumental",
-  not_found: "Lyrics unavailable",
-};
 
 // ---- the feed ----------------------------------------------------------------------------------
 
@@ -85,6 +79,9 @@ let reduced = false;
 let sourceDirty = true;
 let state = { key: "", plan: null, tour: null, status: "idle", track: null };
 let lastText = null;
+let roadsBuilt = 0;      // legs of the walk whose roads have been made (the tour fills them in ahead)
+let paintedKey = "";     // the frame on the canvas, by the values that decide it (frame.js)
+let repaint = true;      // a resize, a new song or a fresh page: paint even if the key is the same
 
 function updateLook() {
   options = readOptions(ag.settings, location.search);
@@ -94,6 +91,9 @@ function updateLook() {
 
 ag.on("track", () => { sourceDirty = true; });
 ag.on("lyrics", () => { sourceDirty = true; });
+// With nothing playing the note is about the connection ("Waiting for Afterglow…"), so a
+// connection change re-reads the source too (AG32).
+ag.on("status", () => { sourceDirty = true; });
 ag.on("settings", updateLook);
 if (motionPreference && motionPreference.addEventListener) motionPreference.addEventListener("change", updateLook);
 updateLook();
@@ -113,6 +113,7 @@ function resize() {
   canvas.style.height = `${height}px`;
   // A resized canvas is cleared: draw again now rather than at the next frame, so dragging the
   // window never shows an empty page.
+  repaint = true;
   render();
 }
 
@@ -140,18 +141,18 @@ function layoutFor() {
 
 // ---- what there is to show ---------------------------------------------------------------------
 
-// Plain (unsynced) lyrics: each line gets an even share of the song, at most six seconds; the
-// words inside it are spread over that share by the shared estimate, which is Stanza's
-// "interpolated" lyric tier - the map needs a word to walk to.
+// Plain (unsynced) lyrics: each line gets an even share of the song (shared/lyricstatus.js
+// plainLines: the whole song, so the walk lasts as long as the song does, and the last line held to
+// its end); the words inside it are spread over that share by the shared estimate, which is
+// Stanza's "interpolated" lyric tier - the map needs a word to walk to - and the last one is held to
+// the end of the line too, so the walk does not stop before the song does.
 function plainWords(texts, durationMs) {
-  const interval = Math.min(SIX_SECONDS, Number(durationMs) > 0 ? Number(durationMs) / texts.length : Infinity);
-  const lines = [];
-  texts.forEach((text, index) => {
-    const start = index * interval;
-    const words = wordTimings({ text, start_ms: start, end_ms: start + interval });
-    if (words.length) lines.push(words);
-  });
-  return lines;
+  const out = [];
+  for (const line of plainLines(texts, durationMs, { hold: false })) {
+    const words = plainLineWords(line);
+    if (words.length) out.push(words);
+  }
+  return out;
 }
 
 // The timed words of every line, grouped by line, in the shape plan.js wants.
@@ -180,12 +181,39 @@ function readSource() {
   return { track, status: "not_found" };
 }
 
+// What to say when there is no walk to draw: the wording every look shares (shared/lyricstatus.js),
+// so a missing lyric reads the same here as it does in the others.
+function statusText(source) {
+  const shared = statusOf({
+    connected: ag.connected,
+    track: source.track,
+    lyrics: ag.lyrics,
+    syncedLines: ag.syncedLines,
+  });
+  return shared.text || STATUS.unavailable;
+}
+
+// The one note on the page: a message about what there is to see, the dots of a gap, or nothing.
+// Shown while no walk is on the canvas (nothing playing, no lyrics, or the map faded out after the
+// last word), so a look never goes blank.
+let shownNote = "";
+function showNote(text) {
+  const next = String(text || "");
+  if (next !== shownNote) {
+    shownNote = next;
+    statusBox.textContent = next;
+  }
+  const hidden = !next;
+  if (statusBox.hidden !== hidden) statusBox.hidden = hidden;
+}
+
 // The plan is pure and seeded from the song itself, so it is made once per song and kept; the
 // tour's roads are built from it as the walk needs them.
 function syncSong() {
   const source = readSource();
   const plan = source.lines ? createPlan(source.lines) : null;
-  const key = plan ? plan.song : `none|${source.status}`;
+  // A song's own key, or nothing playing: what there is to say then follows the connection too.
+  const key = plan ? plan.song : `none|${source.status}|${ag.connected === false ? "off" : "on"}`;
   if (key === state.key) return;
   state = {
     key,
@@ -194,9 +222,8 @@ function syncSong() {
     status: source.status,
     track: source.track || null,
   };
-  const message = plan ? "" : STATUS_TEXT[source.status] || STATUS_TEXT.not_found;
-  statusBox.textContent = message;
-  statusBox.hidden = !!plan;
+  const message = plan ? "" : statusText(source);
+  showNote(message);
   if (!plan) {
     const name = [source.track?.title, source.track?.artist].filter(Boolean).join(". ");
     currentText.textContent = [name, message].filter(Boolean).join(". ");
@@ -210,16 +237,45 @@ function render() {
   if (!ctx) return;
   if (sourceDirty) {
     sourceDirty = false;
+    repaint = true;
     syncSong();
   }
   if (!state.plan) {
+    // Nothing playing, or no lyrics yet: the page is empty, and an empty page needs clearing once,
+    // not sixty times a second.
+    const empty = `none|${state.key}|${viewport.width}x${viewport.height}@${viewport.dpr}`;
+    if (!repaint && empty === paintedKey) return;
+    repaint = false;
+    paintedKey = empty;
     clearStage();
     return;
   }
 
   const layout = layoutFor();
   const position = ag.livePositionMs() / 1000;
-  state.tour.ensure(state.plan.legAt(position));
+  roadsBuilt += state.tour.ensure(state.plan.legAt(position));
+  // Paused, nothing moves but the arrival card's clock (once a minute): the city is not painted
+  // again until something on screen changes (frame.js).
+  // The arrival card's clock prints the hour and minute the song ends at, so that is what the
+  // frame is keyed on: a paused song's clock does not move, and a wall-clock minute that changes
+  // the label not at all is not a new frame (frame.js, AG35).
+  const nowMs = ag.nowMs();
+  const arrival = clockLabel(nowMs + Math.max(0, state.plan.end - position) * 1000);
+  const key = frameKey({
+    song: state.key,
+    position,
+    arrival,
+    metric,
+    reduced,
+    scale: textScale(ag.settings, "map"),
+    layout,
+    width: viewport.width,
+    height: viewport.height,
+    roads: roadsBuilt,
+  });
+  if (!repaint && key === paintedKey) return;
+  repaint = false;
+  paintedKey = key;
   const scene = buildScene({
     plan: state.plan,
     roads: state.tour.roads,
@@ -234,7 +290,15 @@ function render() {
   });
   scene.pixelScale = viewport.dpr; // the pin and puck shadows are drawn in device pixels
 
-  if (!paintStage(ctx, { scene, layout, viewport })) return; // faded out after the last word
+  if (!paintStage(ctx, { scene, layout, viewport })) {
+    // Faded out after the last word: the map has gone, so the dots say the song is still here
+    // rather than leaving the page empty (AG33).
+    showNote(GAP);
+    if (currentText.textContent !== GAP) currentText.textContent = GAP;
+    lastText = null;
+    return;
+  }
+  showNote("");
 
   const line = scene.plan.lines[scene.leg];
   const text = line ? line.words.map((word) => word.text).join(" ") : "";

@@ -174,10 +174,15 @@
 })();
 
 // "With your music": one real recording at a time. One video per clip, stacked; the shown one fades in
-// over the others. All of them load once the section first scrolls near, so a tab switches at once
-// (a quick fade on a click, a slow one when a clip ends and the next comes on). Each tab's bar fills
-// as its clip plays, drawn every frame. Paused off screen. With reduced motion the stills stay and
-// the tabs switch the still.
+// over the still (a quick fade on a click, a slow one when a clip ends and the next comes on), and the
+// one it replaces is hidden at once, so no clip is ever painted over the picture of the tab showing.
+// Each clip is fetched only when its tab is showing and the frame is really on screen, so the page
+// never downloads all four: the still under the videos covers the wait, and a clip only covers it once
+// it is playing. The still follows the tab, and only once its own file is there, so the tab picked is
+// never painted under the last tab's picture. Each tab's bar fills as its clip plays, drawn every
+// frame. Nothing plays or advances off screen; a tab picked while the frame is away starts when it
+// comes back, from its start, while a clip already playing when the frame left carries on where it
+// stopped. With reduced motion the stills stay and the tabs switch the still.
 (function () {
   var sec = document.getElementById("real");
   if (!sec) return;
@@ -188,7 +193,8 @@
   var probe = document.createElement("video");
   var ext = probe.canPlayType('video/webm; codecs="vp9"') === "probably" ? ".webm" : probe.canPlayType("video/mp4") ? ".mp4" : "";
   var motion = !still && !!ext && "IntersectionObserver" in window;
-  var i = 0, seen = false, raf = 0, vids = [], cleanup = null;
+  var i = 0, raf = 0, vids = [], loaded = [], inView = false, leftPlaying = -1;
+  var stillSrc = poster.getAttribute("src") || ""; // the picture the markup already shows
 
   function bar(k) { return tabs[k].querySelector(".reel-bar"); }
   function mark(k) {
@@ -212,26 +218,80 @@
   function run() { if (!raf) raf = requestAnimationFrame(tick); }
   function play(v) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
 
-  function show(k, quick) {
-    var was = i;
+  // Point the layers at the tab picked: its label, its colour, its still. The clip it owns is the only
+  // layer that can be shown, and only once it is playing; every other one is hidden on the spot, with
+  // no fade, so nothing from an earlier clip can sit over the new still until the frame comes back.
+  function select(k) {
     i = k;
     mark(k);
-    // the still under the videos always matches, so a clip still loading shows its own picture
-    poster.src = "video/real/" + tabs[k].getAttribute("data-clip") + ".webp";
-    if (!motion) return;
+    setStill(k);
+    vids.forEach(function (o, j) {
+      var on = j === k;
+      o.style.zIndex = on ? 2 : 0; // over the still (1) only for the clip that is showing
+      o.style.display = on ? "" : "none";
+      if (on) return;
+      o.classList.remove("on");
+      o.pause();
+    });
+  }
+
+  // The still under the videos always matches the tab showing, so a clip still loading shows its own
+  // picture. A new picture is a file of its own and takes a while to arrive on a slow connection,
+  // while the one on screen belongs to the tab left behind: it is hidden (`swap`, as the stage's
+  // still is) until its replacement is really there. The same picture again needs nothing at all.
+  function setStill(k) {
+    var next = "video/real/" + tabs[k].getAttribute("data-clip") + ".webp";
+    if (next === stillSrc) return;
+    stillSrc = next;
+    poster.classList.add("swap");
+    poster.src = next;
+    if (poster.complete) poster.classList.remove("swap"); // already in the cache: no wait at all
+  }
+  poster.addEventListener("load", function () { poster.classList.remove("swap"); });
+  poster.addEventListener("error", function () { poster.classList.remove("swap"); }); // a hole helps nobody
+
+  // A tab's clip has no source until it is first wanted: "auto" fetches enough to play it. This is
+  // only ever reached once the frame is on screen, so the page fetches no clip it may never show.
+  function load(k) {
     var v = vids[k];
-    clearTimeout(cleanup);
+    if (!v || loaded[k]) return v;
+    loaded[k] = true;
+    v.preload = "auto";
+    v.src = v.getAttribute("data-src");
+    v.load();
+    return v;
+  }
+
+  // Play the clip that is showing now, and let it cover the still only once it is playing: a slow
+  // first load keeps its picture up rather than a black rectangle, and so does a refused play().
+  // A clip picked now starts at its start; `resume` is only for the one that was playing when the
+  // frame left view, carrying on where it stopped.
+  function reveal(k, quick, resume) {
+    select(k);
+    var v = load(k);
     v.style.transitionDuration = quick ? ".25s" : "";
-    v.style.zIndex = 2;
-    vids.forEach(function (o, j) { if (j !== k) o.style.zIndex = j === was ? 1 : 0; });
-    try { v.currentTime = 0; } catch (e) { /* not loaded yet */ }
-    play(v);
-    v.classList.add("on");
-    // the one it covers goes once the fade is over
-    cleanup = setTimeout(function () {
-      vids.forEach(function (o, j) { if (j !== i) { o.classList.remove("on"); o.pause(); } });
-    }, quick ? 260 : 720);
+    if (!resume) { try { v.currentTime = 0; } catch (e) { /* not loaded enough yet */ } }
+    play(v); // a refused play() leaves the still up; picking the tab again tries once more
     run();
+  }
+
+  // On screen: play, starting the clip that is showing the first time. Off screen: stop every clip on
+  // the spot, so nothing plays and no clip ends and hands over to the next while nobody is looking.
+  // `leftPlaying` remembers which clip that was, for a resume that only applies to the tab still
+  // showing: a clip picked while the frame was away starts at its own start. Only a real change
+  // counts: scrolling down to a sliver and then fully past the frame both say "off screen", and the
+  // second one would find every clip already paused and forget which one was playing, so coming back
+  // would start it over from 0.
+  function onScreen(on) {
+    if (on === inView) return;
+    inView = on;
+    if (!on) {
+      leftPlaying = vids[i] && !vids[i].paused ? i : -1;
+      vids.forEach(function (v) { v.pause(); });
+      return;
+    }
+    reveal(i, false, leftPlaying === i);
+    leftPlaying = -1;
   }
 
   if (motion) {
@@ -240,25 +300,26 @@
       v.muted = true; v.defaultMuted = true; v.playsInline = true; v.preload = "none";
       v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); v.setAttribute("aria-hidden", "true");
       v.setAttribute("data-src", "video/real/" + b.getAttribute("data-clip") + ext);
-      v.addEventListener("ended", function () { if (k === i) { bar(k).style.setProperty("--p", 1); show((i + 1) % tabs.length, false); } });
-      v.addEventListener("playing", run);
+      // Only a clip that is really playing covers the still: a frame on its own (or a play() the
+      // browser refused) leaves the still on top, where it belongs.
+      v.addEventListener("playing", function () { if (k === i) v.classList.add("on"); run(); });
+      v.addEventListener("ended", function () {
+        if (k !== i) return;
+        bar(k).style.setProperty("--p", 1);
+        // Only while it is on screen: off screen the clip is paused, so the next one is never queued up.
+        if (inView) reveal((i + 1) % tabs.length, false);
+      });
       screen.appendChild(v);
       return v;
-    });
-  }
-  function loadAll() {
-    vids.forEach(function (v, k) {
-      v.preload = "auto";
-      v.src = v.getAttribute("data-src");
-      if (k !== i) v.load();
     });
   }
 
   tabs.forEach(function (b, k) {
     b.addEventListener("click", function () {
-      if (motion && !seen) { seen = true; loadAll(); }
-      else if (k === i) return; // already showing
-      show(k, true);
+      if (!motion) { select(k); return; }      // stills only: the tab switches the still
+      if (k === i && !vids[k].paused) return;  // already playing
+      if (inView) reveal(k, true);
+      else select(k);                          // picked now, fetched and played once it is on screen
     });
     b.addEventListener("keydown", function (e) {
       var n = tabs.length;
@@ -271,13 +332,15 @@
   });
 
   if (motion) {
+    // Playback follows the frame itself, with no early margin: on screen it plays, off screen it stops.
+    // The ratio is checked as well as the flag: the callback that ends a pass can arrive with the frame
+    // only touching the screen (ratio 0, the same threshold 0.25), and that is not "on screen". One
+    // callback can also carry two entries for the frame at once (a quick scroll in and back out), and
+    // only the last of them says where it is now: acting on each in turn would fetch and play a clip
+    // the frame has already left. The frame is the only thing watched here.
     new IntersectionObserver(function (es) {
-      es.forEach(function (e) {
-        if (e.isIntersecting) {
-          if (!seen) { seen = true; loadAll(); show(i, false); }
-          else play(vids[i]);
-        } else if (seen) vids[i].pause();
-      });
-    }, { rootMargin: "200px 0px", threshold: 0.25 }).observe(screen);
+      var e = es[es.length - 1];
+      onScreen(e.isIntersecting && e.intersectionRatio >= 0.25);
+    }, { threshold: 0.25 }).observe(screen);
   }
 })();

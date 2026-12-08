@@ -261,13 +261,28 @@ export function timingAt(lines, posMs) {
   };
 }
 
-// Plain (unsynced) lyrics: each line gets an even share of the song, at most `maxMs`.
+// The shortest time one line of untimed (plain) lyrics is on screen when it still fits in the
+// song. When a dense lyric cannot fit 2.5 s per line within `durationMs`, lines are spread evenly
+// over the duration instead so later lines stay reachable and nothing is scheduled past track end.
+export const MIN_PLAIN_LINE_MS = 2500;
+
+// Plain (unsynced) lyrics: each line gets an even share of the song, at most `maxMs`, and at least
+// MIN_PLAIN_LINE_MS only while `texts.length * MIN_PLAIN_LINE_MS <= durationMs`.
 export function plainTimeline(texts, durationMs, maxMs = 6000) {
   const count = texts.length;
   if (!count) return { interval: maxMs, lines: [] };
-  const interval = Math.min(maxMs, (Number(durationMs) > 0 ? durationMs : Infinity) / count);
+  const hasDuration = Number(durationMs) > 0;
+  const share = (hasDuration ? durationMs : Infinity) / count;
+  const fitsMin = !hasDuration || count * MIN_PLAIN_LINE_MS <= durationMs;
+  const interval = fitsMin
+    ? Math.max(MIN_PLAIN_LINE_MS, Math.min(maxMs, share))
+    : Math.min(maxMs, share);
   return {
     interval,
-    lines: texts.map((text, index) => ({ text, start_ms: index * interval, end_ms: (index + 1) * interval })),
+    lines: texts.map((text, index) => ({
+      text,
+      start_ms: hasDuration ? Math.min(index * interval, durationMs) : index * interval,
+      end_ms: hasDuration ? Math.min((index + 1) * interval, durationMs) : (index + 1) * interval,
+    })),
   };
 }

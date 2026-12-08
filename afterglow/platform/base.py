@@ -7,7 +7,8 @@ engine and the server can import this module on any computer.
   afterglow/smtc.py, which still re-exports it).
 - ``MediaReader``: the interface the engine needs from a platform's player
   reader: ``read()``, ``control()``, ``read_thumbnail()`` and the
-  ``apple_music_open`` attribute.
+  ``apple_music_open`` attribute. ``read()`` raises ``MediaReadError`` when the
+  player couldn't be read at all (a timeout): that is not "nothing playing".
 - ``NullMediaReader`` / ``NoAudio``: what a platform without an implementation
   yet gets, so the backend starts and simply reports "nothing playing" and
   "no audio device" (as the default source, NoAudio makes
@@ -65,7 +66,11 @@ class MediaReader(Protocol):
         ...
 
     async def read_thumbnail(self, thumbnail: Any) -> bytes | None:
-        """The album art bytes for `MediaSnapshot.thumbnail`, or None."""
+        """The album art bytes for `MediaSnapshot.thumbnail`, or None when the
+        player confirmed the song has no cover. Raises MediaReadError when the
+        read failed (a timeout, a restarted helper, a stream the player closed)
+        or the answer belonged to another song: that is not "no artwork", so
+        the engine keeps asking (AG56)."""
         ...
 
 
@@ -87,6 +92,16 @@ class NullMediaReader:
 
 class AudioUnavailable(RuntimeError):
     """Audio can't be captured in this process (afterglow.server stops trying)."""
+
+
+class MediaReadError(RuntimeError):
+    """This read failed: the player said nothing about what it is doing (an
+    AppleScript timeout, a helper that had to be restarted). The engine keeps
+    what it shows instead of reading it as "nothing playing" — for a while: a
+    player that keeps failing is cleared (engine.READ_FAILURE_GRACE_MS).
+
+    read_thumbnail() raises it too, for an artwork read that failed or belonged
+    to another song: that is not a song without a cover."""
 
 
 class NoAudio:

@@ -356,6 +356,7 @@
   position: relative;
   z-index: 3;
   display: flex;
+  flex-wrap: wrap; /* the audio note takes a row of its own, see .dock-note-row */
   align-items: center;
   gap: var(--ag-space-16);
   min-height: 68px;
@@ -366,6 +367,16 @@
   backdrop-filter: blur(22px) saturate(1.6);
   box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--room-shadow);
   color: var(--room-paper);
+}
+/* The dock's second row: why the glow can't follow the beat. A full-width flex
+   item, so it wraps onto a line of its own instead of crowding the controls on
+   a narrow window (AG20). */
+.dock-note-row { flex: 1 0 100%; }
+.dock-note-row p {
+  margin: var(--ag-space-4) 0 0;
+  font-size: var(--ag-text-12);
+  line-height: 1.35;
+  color: var(--room-muted);
 }
 .now-playing, .dock-status {
   display: flex;

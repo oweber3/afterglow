@@ -1,5 +1,6 @@
 import { createClient } from "../../shared/demo.js";
-import { hasLyricText, lineIndexAt } from "../../shared/timing.js";
+import { lineIndexAt } from "../../shared/timing.js";
+import { GAP, statusOf, timedLines } from "../../shared/lyricstatus.js";
 import { textScale, lyricsFont } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { dprOf, effectPixels, effectScale, renderQuality } from "../../shared/quality.js";
@@ -10,7 +11,7 @@ import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, quickOptions, specOption, viewQuickOptions } from "../../shared/quickpanel.js";
 import { createOptionStore } from "../../shared/optionstore.js";
 import { parseSuite, eclipsePlacement } from "./suite.js";
-import { hasText, linePulse } from "./text.js";
+import { hasText, linePulse, nextLyric } from "./text.js";
 import { paletteFade, rgb, songPalette } from "./palette.js";
 import { createSpace } from "./space.js";
 import { createLyrics } from "./lyrics.js";
@@ -140,17 +141,18 @@ function playback() {
 
 function lyricMessage() {
   const msg = ag.lyrics;
-  const status = msg?.track_id === trackId ? msg?.status : "loading";
-  const synced = ag.track && status === "synced" && hasLyricText(ag.syncedLines);
-  lines = synced ? ag.syncedLines : noLines;
+  // Timed lines, or plain lyrics laid out on an even share of the song: untimed lyrics are read as
+  // text, as in every look.
+  const timed = timedLines(ag.track, msg, ag.syncedLines);
+  lines = timed || noLines;
   if (lyrics) {
-    if (!synced) lyrics.clear();
-    const notes = {
-      loading: "Loading lyrics",
-      instrumental: "Instrumental",
-      plain: "Lyrics aren’t synced for this song",
-    };
-    lyrics.setStatus(!ag.track ? "Nothing playing" : synced ? "" : (notes[status] || "Lyrics unavailable"));
+    if (!timed) {
+      lyrics.clear();
+      // The shared wording (shared/lyricstatus.js), so every look says the same thing.
+      lyrics.setStatus(statusOf({ connected: ag.connected, track: ag.track, lyrics: msg, syncedLines: ag.syncedLines }).text);
+    } else if (!matchingPlayback) {
+      lyrics.setStatus(GAP);
+    }
   }
   sceneDirty = true;
   invalidate();
@@ -184,7 +186,13 @@ function frame(now) {
   const index = lineIndexAt(lines, lyricPosition);
   let line = index >= 0 ? lines[index] : null;
   if (line && (lyricPosition >= line.end_ms || !hasText(line))) line = null;
-  if (!lines.length || matchingPlayback) lyrics?.draw(lines, index, line, lyricPosition, reduced);
+  if (!lines.length || matchingPlayback) {
+    lyrics?.draw(lines, index, line, lyricPosition, reduced);
+    if (lines.length) {
+      const drawable = Boolean(line || nextLyric(lines, index));
+      lyrics?.setStatus(drawable ? "" : GAP);
+    }
+  }
   cover?.draw(now, position, playing, reduced);
 
   const wasFading = fading;
@@ -205,6 +213,9 @@ options.on(layout);
 ag.on("settings", settings);
 ag.on("track", trackMessage);
 ag.on("lyrics", lyricMessage);
+// The wording follows the connection ("Waiting for Afterglow…"), so a connection change says its
+// piece again (AG32).
+ag.on("status", lyricMessage);
 ag.on("playback", playback);
 if (cover) ag.on("audio", (sample) => cover.setAudio(sample, performance.now()));
 motion.addEventListener("change", settings);
