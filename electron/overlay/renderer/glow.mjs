@@ -396,11 +396,22 @@ export function pulseLayers({ brightness, flare = 0, wave = 0 }, o = DEFAULTS) {
   };
 }
 
-// Ambient look: steady pulse-like rest level with no audio or beat reaction.
-// Ambient is still, so it can afford a fuller glow than pulse's quiet rest:
-// a strong halo and a bloom reaching about 10 % of the screen inward.
-export function ambientLayers() {
-  return { core: 1, halo: 0.95, bloom: 0.8 };
+// Ambient look: fuller glow than pulse's quiet rest (a strong halo and a bloom
+// reaching ~10 % inward). CSS drives the slow edge shimmer and per-edge breathing;
+// smoothed audio level (`out.brightness`) nudges halo and bloom gently when loud,
+// with zero beat flashes. No audio / reduced motion keeps { core: 1, halo: 0.95, bloom: 0.8 }.
+export function ambientLayers(out = null, o = DEFAULTS) {
+  const base = { core: 1, halo: 0.95, bloom: 0.8 };
+  if (!out || out.reduced || typeof out.brightness !== "number") return base;
+  const span = o.floor + o.range - o.steady;
+  if (!(span > 0)) return base;
+  const d = clamp((out.brightness - o.steady) / span, -0.75, 1);
+  if (Math.abs(d) < 1e-6) return base;
+  return {
+    core: 1,
+    halo: clamp(base.halo + (d >= 0 ? 0.05 : 0.06) * d, 0.88, 1),
+    bloom: clamp(base.bloom + (d >= 0 ? 0.14 : 0.10) * d, 0.70, 0.94),
+  };
 }
 
 export class GlowModel {
@@ -488,9 +499,20 @@ export class GlowModel {
   }
 
   ignoresAudio() {
-    return this.reduced || (
-      this.style === "ambient" && this.ambient.done &&
-      this.orbit.done && this.drift.done && this.orbit.v === 0 && this.drift.v === 0
+    return this.reduced;
+  }
+
+  isAudioSettled(nowMs) {
+    if (this.reduced) return true;
+    if (this.style !== "ambient" || !this.ambient.done || !this.orbit.done || !this.drift.done ||
+        this.orbit.v !== 0 || this.drift.v !== 0) {
+      return false;
+    }
+    const bt = this.brightnessTarget(nowMs);
+    return (
+      Math.abs(this.level - this.rawLevel) < 1e-3 &&
+      Math.abs(this.bright.x - bt) < 1e-3 &&
+      Math.abs(this.bright.v) < 1e-3
     );
   }
 
@@ -579,7 +601,7 @@ export class GlowModel {
   }
 
   brightnessTarget(nowMs) {
-    if (this.reduced || this.style === "ambient" || !this.audioLive(nowMs)) return this.o.steady;
+    if (this.reduced || !this.audioLive(nowMs)) return this.o.steady;
     return this.o.floor + this.o.range * this.level;
   }
 
@@ -588,7 +610,8 @@ export class GlowModel {
     const dt = this.lastMs === null ? 0 : clamp(nowMs - this.lastMs, 0, this.o.maxStepMs);
     this.lastMs = nowMs;
     const o = this.o;
-    const activeAudio = !this.reduced && this.style !== "ambient";
+    const beatsOn = !this.reduced && this.style !== "ambient";
+    const levelOn = !this.reduced;
 
     if (this.audioLive(nowMs)) this.level = smoothLevel(this.level, this.rawLevel, dt, o.attackMs, o.releaseMs);
 
@@ -601,12 +624,12 @@ export class GlowModel {
     } else {
       this.bright = springStep(this.bright, bt, dt, o.spring);
       const since = nowMs - this.lastBeatMs;
-      const flareOn = activeAudio && since < o.flareHoldMs;
+      const flareOn = beatsOn && since < o.flareHoldMs;
       this.flare = springStep(this.flare, flareOn ? this.beatGain : 0, dt, o.flareSpring);
-      const waveOn = activeAudio && since >= o.waveDelayMs && since < o.waveDelayMs + o.waveHoldMs;
+      const waveOn = beatsOn && since >= o.waveDelayMs && since < o.waveDelayMs + o.waveHoldMs;
       this.wave = springStep(this.wave, waveOn ? this.beatGain : 0, dt, o.waveSpring);
     }
-    const pushOn = activeAudio && nowMs - this.lastBeatMs < o.pushHoldMs;
+    const pushOn = beatsOn && nowMs - this.lastBeatMs < o.pushHoldMs;
     this.push = this.reduced ? { x: 0, v: 0 } : springStep(this.push, pushOn ? o.pushAmount * this.beatGain : 0, dt, o.pushSpring);
 
     const show = this.shown(nowMs);
@@ -632,12 +655,12 @@ export class GlowModel {
       Math.abs(this.bright.x - bt) < 1e-3 && Math.abs(this.bright.v) < 1e-3 &&
       Math.abs(this.flare.x) < 1e-3 && Math.abs(this.flare.v) < 1e-3 &&
       Math.abs(this.wave.x) < 1e-3 && Math.abs(this.wave.v) < 1e-3 &&
-      (!activeAudio || nowMs - this.lastBeatMs >= Math.max(o.flareHoldMs, o.pushHoldMs, o.waveDelayMs + o.waveHoldMs)) &&
+      (!beatsOn || nowMs - this.lastBeatMs >= Math.max(o.flareHoldMs, o.pushHoldMs, o.waveDelayMs + o.waveHoldMs)) &&
       this.fade.done && this.vis >= 1 &&
       orbitW <= 0 && this.orbit.done &&   // comets always move
       driftW <= 0 && this.drift.done &&   // drift always moves unless reduced/hidden
       this.ambient.done &&
-      (!activeAudio || !this.audioLive(nowMs) || Math.abs(this.level - this.rawLevel) < 1e-3));
+      (!levelOn || !this.audioLive(nowMs) || Math.abs(this.level - this.rawLevel) < 1e-3));
 
     return {
       visibility: easeInOut(this.vis),
@@ -669,7 +692,7 @@ export class GlowModel {
   _nextTimer(nowMs, show) {
     const t = [];
     if (show && !this.playing && this.pausedSinceMs > -Infinity) t.push(this.pausedSinceMs + this.o.pauseFadeAfterMs);
-    if (this.audioLive(nowMs) && !this.reduced && this.style !== "ambient") t.push(this.lastAudioMs + this.o.audioStaleMs + 1);
+    if (this.audioLive(nowMs) && !this.reduced) t.push(this.lastAudioMs + this.o.audioStaleMs + 1);
     return t.length ? Math.min(...t) : null;
   }
 
@@ -804,6 +827,14 @@ function perimeterStopAngles(w, h, fromDeg, n, colorAt) {
 // pace along long and short edges. Returns {fromDeg, stops: [[hex, deg]]}
 // with degrees from fromDeg, 0..360, the last stop equal to the first (no seam).
 // `tone` maps each palette colour first (vivid for the line, glowTone for the glow).
+export function ringColorAt(palette, s, w, h, tone = vivid) {
+  const pal = tone ? palette.map(tone) : palette;
+  const P = 2 * (w + h);
+  const seg = (mod(s, P) / P) * 3;
+  const j = Math.min(2, Math.floor(seg));
+  return mixOklab(pal[j], pal[(j + 1) % 3], seg - j);
+}
+
 export function ringStops(palette, w, h, fromDeg = 200, n = 48, tone = vivid) {
   const pal = palette.map(tone);
   return perimeterStopAngles(w, h, fromDeg, n, (f) => {
@@ -852,6 +883,40 @@ export function ambientRingStops(sides, w, h, fromDeg = 200, n = 96, tone = vivi
     left: sides.left.map(tone),
   } : sides;
   return perimeterStopAngles(w, h, fromDeg, n, (_f, s) => ambientColorAt(toned, s, w, h, null));
+}
+
+const EDGE_DIRS = Object.freeze({ t: "to right", r: "to bottom", b: "to left", l: "to top" });
+
+// Linear-gradient stops for an oversized, gently drifting ambient edge strip.
+// Endpoints are padded inside [padPct, 100 - padPct] so CSS translate3d drift
+// never creates a seam against the fixed corner squares at `inset`.
+export function ambientEdgeStops(source, edge, w, h, inset = 0, n = 24, tone = vivid, padPct = 7.5) {
+  const dir = EDGE_DIRS[edge];
+  if (!dir) throw new Error(`unknown edge ${edge}`);
+  const isHoriz = edge === "t" || edge === "b";
+  const span = Math.max(1, (isHoriz ? w : h) - 2 * inset);
+  const startS = edge === "t" ? inset
+    : edge === "r" ? w + inset
+    : edge === "b" ? w + h + inset
+    : 2 * w + h + inset;
+  const isPal = Array.isArray(source);
+  const toned = isPal
+    ? (tone ? source.map(tone) : source)
+    : (tone ? {
+      top: source.top.map(tone),
+      right: source.right.map(tone),
+      bottom: source.bottom.map(tone),
+      left: source.left.map(tone),
+    } : source);
+  const stops = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const pct = padPct + (100 - 2 * padPct) * t;
+    const s = startS + t * span;
+    const hex = isPal ? ringColorAt(toned, s, w, h, null) : ambientColorAt(toned, s, w, h, null);
+    stops.push([hex, pct]);
+  }
+  return { dir, stops };
 }
 
 // Inward falloff of the soft glow layers: 1 at the edge, 0 at the layer's

@@ -17,7 +17,7 @@
 // default "album": a fixed colour replaces the track's palette).
 
 import {
-  GlowModel, normStyle, edgeHeads, pulseLayers, ambientLayers, ringStops, ambientRingStops,
+  GlowModel, normStyle, edgeHeads, pulseLayers, ambientLayers, ringStops, ambientRingStops, ambientEdgeStops,
   fadeStops, fadeAt, cometAt, layerDepths, glowTone, vivid, mixOklab, driftSample,
   BANDS, SOFT_PIECES, CORNER_BAND, bandBoxes,
 } from "./glow.mjs";
@@ -90,7 +90,7 @@ function handle(msg) {
     case "settings": handleSettings(msg); break;
     case "audio":
       model.setAudio(msg, now);
-      if (model.ignoresAudio() || model.isHidden(now)) return; // audio changes nothing on screen
+      if (model.ignoresAudio() || model.isHidden(now) || model.isAudioSettled(now)) return; // audio changes nothing on screen
       break;
     default: return;
   }
@@ -128,12 +128,20 @@ const built = slots.map((palByBand) => {
     palByBand[bi].appendChild(core);
     for (const [key, cls] of [["abloom", "grp amb bloom mid soft"], ["ahalo", "grp amb halo mid soft"]]) {
       const g = el(cls);
-      for (const [tag, piece] of SOFT_PIECES[band]) g.appendChild(el(`${tag} ${piece}`));
+      const breath = el("breath");
+      for (const [tag, piece] of SOFT_PIECES[band]) {
+        const node = el(`${tag} ${piece}`);
+        if (tag === "e") node.appendChild(el("sh"));
+        breath.appendChild(node);
+      }
+      g.appendChild(breath);
       s.groups[key] = g;
       palByBand[bi].appendChild(g);
     }
     const acore = el("grp amb core");
-    acore.appendChild(el(`e ${band}`));
+    const coreStrip = el(`e ${band}`);
+    coreStrip.appendChild(el("sh"));
+    acore.appendChild(coreStrip);
     s.groups.acore = acore;
     palByBand[bi].appendChild(acore);
     // Comets: a sprite per comet on the band's strip (faint tail -> bright head),
@@ -230,7 +238,8 @@ const rgba = (hex, a) => {
 };
 function applyLook(i, pal, sides = null) {
   const sidesKey = sides ? `${sides.top.join()}|${sides.right.join()}|${sides.bottom.join()}|${sides.left.join()}` : "";
-  const key = `${pal.join()}|${sidesKey}|${geo.w}x${geo.h}`;
+  const bw = shownBorder ?? queryBorder;
+  const key = `${pal.join()}|${sidesKey}|${geo.w}x${geo.h}|${bw}`;
   if (shownLook[i] === key) return;
   shownLook[i] = key;
   const ring = (tone) => {
@@ -246,11 +255,22 @@ function applyLook(i, pal, sides = null) {
   };
   const ambCore = ambRing(undefined);
   const ambGlow = ambRing(glowTone);
+  const ambSrc = sides || pal;
+  const edgeGrad = (edge, inset, tone) => {
+    const { dir, stops } = ambientEdgeStops(ambSrc, edge, geo.w, geo.h, inset, 24, tone);
+    return `linear-gradient(${dir}, ${stops.map(([c, p]) => `${c} ${p.toFixed(2)}%`).join(", ")})`;
+  };
   for (const s of slots[i]) {
     s.style.setProperty("--ring", ringCore);
     s.style.setProperty("--ring-glow", ringGlow);
-    s.style.setProperty("--ring-amb", ambCore);
     s.style.setProperty("--ring-amb-glow", ambGlow);
+  }
+  for (const band of BANDS) {
+    const b = built[i].bands[band];
+    const coreInset = band === "t" || band === "b" ? 0 : bw;
+    b.groups.acore.style.setProperty("--amb-e", edgeGrad(band, coreInset, vivid));
+    b.groups.ahalo.style.setProperty("--amb-e", edgeGrad(band, geo.halo, glowTone));
+    b.groups.abloom.style.setProperty("--amb-e", edgeGrad(band, geo.bloom, glowTone));
   }
   // Comet sprite: tail end at 0, head at --hf, the light ahead fading out by 100 %.
   const { tail, pad } = geo;
@@ -689,6 +709,7 @@ function setOpacity(name, value) {
 function render(out) {
   const off = out.visibility <= 0.001;
   glow.classList.toggle("off", off);
+  glow.classList.toggle("reduced", !!out.reduced);
   setOpacity("vis", out.visibility * out.gain);
   if (off) return;
 
@@ -718,7 +739,7 @@ function render(out) {
   for (const g of haloGroups) g.classList.toggle("idle", haloO < 0.5 / 255);
   for (const g of bloomGroups) g.classList.toggle("idle", bloomO < 0.5 / 255);
   for (const g of flareGroups) g.classList.toggle("idle", flareO < 0.5 / 255);
-  const al = ambientLayers();
+  const al = ambientLayers(out);
   const acoreO = clamp(a * al.core, 0, 1);
   const ahaloO = clamp(a * al.halo, 0, 1);
   const abloomO = clamp(a * al.bloom, 0, 1);

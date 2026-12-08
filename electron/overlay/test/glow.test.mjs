@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   DEFAULTS, DEFAULT_PALETTE, GlowModel, Crossfade, smoothLevel, springAt, springStep, paletteOf, sidesOf, easeInOut,
   perimeterPoint, edgeHeads, normStyle, Ramp, pulseLayers, ambientLayers, energyOf,
-  hexToOklab, oklabToHex, vivid, glowTone, mixOklab, ringStops, ambientColorAt, ambientRingStops,
+  hexToOklab, oklabToHex, vivid, glowTone, mixOklab, ringStops, ambientColorAt, ambientRingStops, ambientEdgeStops,
   fadeAt, fadeStops, cometAt, layerDepths, LOOK,
   DRIFT_WAVES, driftPhases, driftSpeedAt, driftSample,
 } from "../renderer/glow.mjs";
@@ -864,9 +864,33 @@ test("ambientColorAt & ambientRingStops: places each side's colors on the matchi
   }
   const g = ambientRingStops(SIDES_A, w, h, 200, 96, glowTone);
   assert.ok(g.stops.some(([c]) => c === glowTone("#ff0000")));
+
+  // ambientEdgeStops: linear gradient along each edge, padded inside [7.5%, 92.5%] so endpoints match corners
+  const GRAD_SIDES = {
+    top: ["#ff0000", "#ff4400", "#ff8800", "#ffcc00", "#ffff00", "#88ff00"],
+    right: ["#00ff00", "#00ff44", "#00ff88", "#00ffcc", "#00ffff", "#0088ff"],
+    bottom: ["#0000ff", "#4400ff", "#8800ff", "#cc00ff", "#ff00ff", "#ff0088"],
+    left: ["#ff0044", "#ff2222", "#ff4400", "#ff6600", "#ff8800", "#ffaa00"],
+  };
+  const inset = 144;
+  const topEdge = ambientEdgeStops(GRAD_SIDES, "t", w, h, inset, 24, glowTone);
+  assert.equal(topEdge.dir, "to right");
+  assert.equal(topEdge.stops.length, 25);
+  assert.equal(topEdge.stops[0][1], 7.5);
+  assert.equal(topEdge.stops[24][1], 92.5);
+  assert.equal(topEdge.stops[0][0], ambientColorAt(GRAD_SIDES, inset, w, h, glowTone));
+  assert.equal(topEdge.stops[24][0], ambientColorAt(GRAD_SIDES, w - inset, w, h, glowTone));
+
+  const botEdge = ambientEdgeStops(GRAD_SIDES, "b", w, h, inset, 24, glowTone);
+  assert.equal(botEdge.dir, "to left");
+  assert.equal(botEdge.stops[0][0], ambientColorAt(GRAD_SIDES, w + h + inset, w, h, glowTone));
+
+  const fallbackEdge = ambientEdgeStops(PAL_A, "r", w, h, inset, 12, vivid);
+  assert.equal(fallbackEdge.dir, "to bottom");
+  assert.equal(fallbackEdge.stops.length, 13);
 });
 
-test("ambient: still, ignores audio and beats, stops frame loop even while audio arrives", () => {
+test("ambient: sleeps with no audio, ignores beat flashes, subtle level nudge when loud, still in reduced motion", () => {
   const m = new GlowModel({ style: "ambient" });
   m.setConnected(true, 0);
   m.setTrack({ id: "t1", palette: PAL_A, color: PAL_A[0], palette_sides: SIDES_A }, 0);
@@ -878,20 +902,52 @@ test("ambient: still, ignores audio and beats, stops frame loop even while audio
   assert.deepEqual(out.sides[0], SIDES_A);
   assert.equal(out.settled, true);
   assert.equal(out.wakeAtMs, null);
-  assert.equal(m.ignoresAudio(), true);
+  assert.deepEqual(ambientLayers(), { core: 1, halo: 0.95, bloom: 0.8 });
+  assert.deepEqual(ambientLayers(out), { core: 1, halo: 0.95, bloom: 0.8 });
 
-  // Feed 30 Hz loud audio and beats: brightness stays steady, no flare/wave, stays settled
+  // Feed 30 Hz loud audio and beats: zero beat flashes (flare/wave stay 0), halo/bloom nudge up gently
   for (let t = 1000; t <= 2500; t += 33) {
     m.setAudio({ level: 1, beat: t % 500 < 33 }, t);
     out = m.step(t);
     assert.equal(out.flare, 0);
     assert.equal(out.wave, 0);
-    assert.ok(Math.abs(out.brightness - DEFAULTS.steady) < 1e-6);
-    assert.equal(out.settled, true);
-    assert.equal(out.wakeAtMs, null);
   }
-  const al = ambientLayers();
-  assert.deepEqual(al, { core: 1, halo: 0.95, bloom: 0.8 });
+  const loud = ambientLayers(out);
+  assert.equal(loud.core, 1);
+  assert.ok(loud.halo > 0.95 && loud.halo <= 1, `loud halo ${loud.halo}`);
+  assert.ok(loud.bloom > 0.8 && loud.bloom <= 0.95, `loud bloom ${loud.bloom}`);
+  assert.equal(out.settled, true, "constant audio settles so JS loop rests");
+  assert.equal(m.isAudioSettled(2500), true);
+
+  // Quiet audio eases gently slightly below rest
+  for (let t = 2533; t <= 4200; t += 33) {
+    m.setAudio({ level: 0, beat: false }, t);
+    out = m.step(t);
+  }
+  const quiet = ambientLayers(out);
+  assert.equal(quiet.core, 1);
+  assert.ok(quiet.halo < 0.95 && quiet.halo >= 0.88, `quiet halo ${quiet.halo}`);
+  assert.ok(quiet.bloom < 0.8 && quiet.bloom >= 0.70, `quiet bloom ${quiet.bloom}`);
+
+  // Audio stops -> returns to rest {1, 0.95, 0.8} and frame loop sleeps
+  out = run(m, 4216, 6500);
+  const rest = ambientLayers(out);
+  assert.equal(rest.core, 1);
+  assert.ok(Math.abs(rest.halo - 0.95) < 1e-4, `rest halo ${rest.halo}`);
+  assert.ok(Math.abs(rest.bloom - 0.8) < 1e-4, `rest bloom ${rest.bloom}`);
+  assert.equal(out.settled, true);
+  assert.equal(out.wakeAtMs, null);
+
+  // Reduced motion ignores audio completely and stays at rest
+  m.setReducedMotion(true);
+  assert.equal(m.ignoresAudio(), true);
+  for (let t = 6000; t <= 7000; t += 33) {
+    m.setAudio({ level: 1, beat: true }, t);
+    out = m.step(t);
+  }
+  assert.deepEqual(ambientLayers(out), { core: 1, halo: 0.95, bloom: 0.8 });
+  assert.equal(out.settled, true);
+  assert.equal(out.wakeAtMs, null);
 });
 
 test("ambient: 800 ms cross-fade on track/sides change, fixed accent replaces sides, pause and style fades work", () => {

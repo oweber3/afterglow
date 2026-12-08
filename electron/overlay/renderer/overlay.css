@@ -122,8 +122,38 @@ html, body {
 .soft .k.tr { right: 0; top: 0;    background-position: 100% 0;    mask-image: radial-gradient(circle var(--w) at 0 100%,    var(--rfade)); }
 .soft .k.bl { left: 0;  bottom: 0; background-position: 0 100%;    mask-image: radial-gradient(circle var(--w) at 100% 0,    var(--rfade)); }
 .soft .k.br { right: 0; bottom: 0; background-position: 100% 100%; mask-image: radial-gradient(circle var(--w) at 0 0,       var(--rfade)); }
-.amb.core .e { background-image: var(--ring-amb, var(--ring)); }
-.amb.soft .e, .amb.soft .k { background-image: var(--ring-amb-glow, var(--ring-glow, var(--ring))); }
+.amb .breath { position: absolute; inset: 0; }
+.amb .e { background: none; overflow: hidden; }
+.amb .sh { position: absolute; background-image: var(--amb-e); background-repeat: no-repeat; background-size: 100% 100%; }
+.amb .e.t .sh, .amb .e.b .sh { left: -4%; top: 0; width: 108%; height: 100%; }
+.amb .e.l .sh, .amb .e.r .sh { left: 0; top: -4%; width: 100%; height: 108%; }
+.amb.soft .k { background-image: var(--ring-amb-glow, var(--ring-glow, var(--ring))); }
+
+/* Ambient motion: compositor-driven edge drift (oversized gradient strip slid with
+   translate3d, endpoints padded so corners stay seamless) and slow out-of-phase breathing. */
+.edge.t .amb .sh { animation: amb-drift-x 24s ease-in-out 0s    infinite; }
+.edge.b .amb .sh { animation: amb-drift-x 26s ease-in-out -15s  infinite; }
+.edge.r .amb .sh { animation: amb-drift-y 29s ease-in-out -7s   infinite; }
+.edge.l .amb .sh { animation: amb-drift-y 31s ease-in-out -21s  infinite; }
+
+.edge.t .amb.halo .breath  { animation: amb-breath-halo  7.4s ease-in-out 0s     infinite; }
+.edge.r .amb.halo .breath  { animation: amb-breath-halo  8.3s ease-in-out -2.7s  infinite; }
+.edge.b .amb.halo .breath  { animation: amb-breath-halo  6.9s ease-in-out -4.8s  infinite; }
+.edge.l .amb.halo .breath  { animation: amb-breath-halo  9.1s ease-in-out -1.5s  infinite; }
+.edge.t .amb.bloom .breath { animation: amb-breath-bloom 7.4s ease-in-out -0.9s  infinite; }
+.edge.r .amb.bloom .breath { animation: amb-breath-bloom 8.3s ease-in-out -3.6s  infinite; }
+.edge.b .amb.bloom .breath { animation: amb-breath-bloom 6.9s ease-in-out -5.7s  infinite; }
+.edge.l .amb.bloom .breath { animation: amb-breath-bloom 9.1s ease-in-out -2.4s  infinite; }
+
+@keyframes amb-drift-x { 0%, 100% { transform: translate3d(-3%, 0, 0); } 50% { transform: translate3d(3%, 0, 0); } }
+@keyframes amb-drift-y { 0%, 100% { transform: translate3d(0, -3%, 0); } 50% { transform: translate3d(0, 3%, 0); } }
+@keyframes amb-breath-halo  { 0%, 100% { opacity: 1; } 50% { opacity: 0.80; } }
+@keyframes amb-breath-bloom { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
+
+#glow.off .amb .breath, #glow.off .amb .sh,
+#glow .grp.amb.idle .breath, #glow .grp.amb.idle .sh { animation-play-state: paused; }
+#glow.reduced .amb .breath, #glow.reduced .amb .sh { animation: none; }
+#glow.reduced .amb .sh { transform: translate3d(0, 0, 0); }
 
 /* Orbit comets: sprites slid along the strips with translate (overlay.mjs).
    On the border line they run round the corners on the core strips. The
