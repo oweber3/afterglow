@@ -336,7 +336,7 @@
 /* More looks below (picker.mjs sets .has-more): the bottom edge fades, so a row cut in
    half reads as "there is more", and the fade goes once the last row is in view. */
 .look-grid.has-more {
-  mask-image: linear-gradient(#000 calc(100% - var(--ag-space-24)), transparent);
+  mask-image: linear-gradient(var(--ag-black) calc(100% - var(--ag-space-24)), transparent);
 }
 .look-tile { width: 100%; display: block; padding: 0; border: 0; border-radius: var(--ag-radius-9); background: none; text-align: left; scroll-snap-align: start; }
 .look-mini { display: block; position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--ag-radius-9); }
@@ -638,11 +638,11 @@ body:has(#customise-popover:popover-open) #look-customise { outline: none; }
 .customise-select.list-scrolls::picker(select) {
   scrollbar-width: thin;
   scrollbar-color: var(--ag-white-30) transparent;
-  mask-image: linear-gradient(#000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(var(--ag-black) calc(100% - 32px), transparent);
   animation: list-end linear both;
   animation-timeline: scroll(self);
 }
-@keyframes list-end { 90% { mask-image: linear-gradient(#000 calc(100% - 32px), transparent); } to { mask-image: none; } }
+@keyframes list-end { 90% { mask-image: linear-gradient(var(--ag-black) calc(100% - 32px), transparent); } to { mask-image: none; } }
 .customise-select option {
   display: flex; align-items: center; gap: var(--ag-space-6);
   min-height: 28px; padding: 0 var(--ag-space-10);
