@@ -364,7 +364,7 @@ test('electron-updater: no automatic download, a logger, and an error listener s
   const logs = [];
   const e = electronUpdaterEngine({ autoUpdater: au, log: (m) => logs.push(m) });
   assert.equal(au.autoDownload, false, 'Updater decides when to download');
-  assert.equal(au.autoInstallOnAppQuit, true);
+  assert.equal(au.autoInstallOnAppQuit, false, 'Windows never installs on quit');
   assert.equal(au.allowPrerelease, false);
   assert.equal(au.allowDowngrade, false);
   const dev = fakeAutoUpdater();
@@ -387,6 +387,8 @@ test('electron-updater: no automatic download, a logger, and an error listener s
   await e.download((p) => pct.push(p));
   assert.deepEqual(pct, [42.5]);
   assert.equal(au.listenerCount('download-progress'), 0, 'progress listener removed');
+  e.setInstallOnQuit(true);
+  assert.equal(au.autoInstallOnAppQuit, false, 'autoInstallOnAppQuit stays off even when armed for next launch');
   e.setInstallOnQuit(false);
   assert.equal(au.autoInstallOnAppQuit, false);
   e.install();
@@ -945,6 +947,227 @@ test('main.js: the Mac updater is wired, and a ready update installs when Afterg
   assert.match(main, /reason, log \}\)/, 'the reason reaches the Updater');
   const shutdown = main.slice(main.indexOf('async function shutdown()'));
   assert.ok(shutdown.indexOf('updater.beforeQuit()') > 0 && shutdown.indexOf('updater.beforeQuit()') < shutdown.indexOf('backend.stop()'));
+});
+
+// -- AG02: Windows downloaded updates install on NEXT LAUNCH, not on quit ----------
+
+test('AG02: Windows downloads verify and install on next launch before the backend starts; Restart now still works', async () => {
+  const cacheDir = tmp('win-pending');
+  const pendingDir = path.join(cacheDir, 'pending');
+  const exeName = 'Afterglow-Setup-1.5.0.exe';
+  const exePath = path.join(pendingDir, exeName);
+  const exeBytes = Buffer.from('MZ-fake-installer-payload');
+  const exeSha = sha512(exeBytes);
+  const spawned = [];
+
+  function makeFakeAu() {
+    const au = fakeAutoUpdater();
+    au.downloadedUpdateHelper = { cacheDir };
+    au.downloadUpdate = async () => {
+      au.calls.push('download');
+      fs.mkdirSync(pendingDir, { recursive: true });
+      fs.writeFileSync(exePath, exeBytes);
+      fs.writeFileSync(path.join(pendingDir, 'update-info.json'), JSON.stringify({
+        fileName: exeName,
+        sha512: exeSha,
+        isAdminRightsRequired: false,
+      }));
+      au.downloadedUpdateHelper = {
+        cacheDir,
+        file: exePath,
+        versionInfo: { version: '1.5.0' },
+        downloadedFileInfo: { fileName: exeName, sha512: exeSha, isAdminRightsRequired: false },
+      };
+      au.emit('update-downloaded', { version: '1.5.0', downloadedFile: exePath, sha512: exeSha });
+      return [exePath];
+    };
+    return au;
+  }
+
+  try {
+    const au1 = makeFakeAu();
+    au1.checkResult = { isUpdateAvailable: true, updateInfo: { version: '1.5.0' } };
+    const eng1 = electronUpdaterEngine({
+      autoUpdater: au1,
+      cacheDir,
+      spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; },
+    });
+    const u1 = new Updater({ mode: 'install', currentVersion: '1.4.0', engine: eng1, timers: fakeTimers() });
+    await u1.check();
+    await u1.downloading;
+
+    assert.equal(au1.autoInstallOnAppQuit, false, 'autoInstallOnAppQuit is never enabled');
+    assert.equal(u1.getState().status, 'ready');
+    assert.match(updateText(u1.getState()).line, /It installs the next time Afterglow starts/);
+    const marker = path.join(cacheDir, updates.PENDING_INSTALL_FILE);
+    assert.ok(fs.existsSync(marker), 'pending marker written for next launch');
+
+    // Turning autoInstall off disarms next-launch install, while Restart now stays available.
+    const disarmed = u1.setAutoInstall(false);
+    await disarmed;
+    assert.equal(fs.existsSync(marker), false);
+    assert.match(updateText(u1.getState()).line, /Click Restart now to install it/);
+    assert.equal(updateText(u1.getState()).action, 'install');
+
+    // Turning autoInstall back on re-arms next-launch install.
+    await u1.setAutoInstall(true);
+    assert.ok(fs.existsSync(marker));
+
+    // Next launch on 1.4.0: verified pending update installs before backend starts.
+    const eng2 = electronUpdaterEngine({
+      autoUpdater: fakeAutoUpdater(),
+      cacheDir,
+      spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; },
+      verifySignature: async () => null,
+    });
+    const u2 = new Updater({ mode: 'install', currentVersion: '1.4.0', engine: eng2, timers: fakeTimers() });
+    assert.equal(await u2.installPending(), true);
+    assert.deepEqual(spawned, [[exePath, ['--updated', '/S', '--force-run']]]);
+    assert.equal(fs.existsSync(marker), false, 'marker cleared after launch');
+
+    // Launch on 1.5.0 (even if marker/cache remained): does not reinstall, cleans pending/.
+    fs.writeFileSync(marker, JSON.stringify({ version: '1.5.0', fileName: exeName, sha512: exeSha, channel: 'stable' }));
+    const eng3 = electronUpdaterEngine({
+      autoUpdater: fakeAutoUpdater(),
+      cacheDir,
+      spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; },
+    });
+    const u3 = new Updater({ mode: 'install', currentVersion: '1.5.0', engine: eng3, timers: fakeTimers() });
+    assert.equal(await u3.installPending(), false);
+    assert.equal(spawned.length, 1);
+    assert.equal(fs.existsSync(pendingDir), false, 'stale pending dir cleaned after update');
+
+    // Corrupted installer (SHA-512 mismatch) is refused and cleaned up.
+    fs.mkdirSync(pendingDir, { recursive: true });
+    fs.writeFileSync(exePath, Buffer.from('corrupted'));
+    fs.writeFileSync(path.join(pendingDir, 'update-info.json'), JSON.stringify({ fileName: exeName, sha512: exeSha }));
+    fs.writeFileSync(marker, JSON.stringify({ version: '1.6.0', fileName: exeName, sha512: exeSha, channel: 'stable' }));
+    const engBadHash = electronUpdaterEngine({
+      autoUpdater: fakeAutoUpdater(),
+      cacheDir,
+      spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; },
+    });
+    assert.equal(await engBadHash.installPending({ currentVersion: '1.5.0' }), false);
+    assert.equal(spawned.length, 1);
+    assert.equal(fs.existsSync(pendingDir), false);
+
+    // Failed signature check is refused and cleaned up.
+    fs.mkdirSync(pendingDir, { recursive: true });
+    fs.writeFileSync(exePath, exeBytes);
+    fs.writeFileSync(path.join(pendingDir, 'update-info.json'), JSON.stringify({ fileName: exeName, sha512: exeSha }));
+    fs.writeFileSync(marker, JSON.stringify({ version: '1.6.0', fileName: exeName, sha512: exeSha, channel: 'stable' }));
+    const engBadSig = electronUpdaterEngine({
+      autoUpdater: fakeAutoUpdater(),
+      cacheDir,
+      spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; },
+      verifySignature: async () => 'untrusted publisher',
+    });
+    assert.equal(await engBadSig.installPending({ currentVersion: '1.5.0' }), false);
+    assert.equal(spawned.length, 1);
+    assert.equal(fs.existsSync(pendingDir), false);
+
+    // Path traversal fileName is refused.
+    fs.mkdirSync(pendingDir, { recursive: true });
+    fs.writeFileSync(marker, JSON.stringify({ version: '1.6.0', fileName: '..\\evil.exe', sha512: exeSha, channel: 'stable' }));
+    assert.equal(await eng3.installPending({ currentVersion: '1.5.0' }), false);
+    assert.equal(spawned.length, 1);
+  } finally {
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+
+  const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  const startFn = main.slice(main.indexOf('async function start()'));
+  assert.ok(
+    startFn.indexOf('updater.installPending()') > 0 && startFn.indexOf('updater.installPending()') < startFn.indexOf('new Backend('),
+    'pending update installs before backend starts',
+  );
+});
+
+// -- AG10: explicit Restart now awaits backend stop (and Hue cleanup) before installing --
+
+test('AG10: explicit Restart now awaits backend stop and Hue cleanup before handing off to installer', async () => {
+  const http = require('node:http');
+  const { Backend, httpAnswers } = require('../lib/backend');
+  const dir = tmp('ag10-restart');
+  const marker = path.join(dir, 'hue-cleanup');
+  const port = await new Promise((resolve) => {
+    const s = http.createServer().listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+
+  // Fake backend: serves /health and simulates Hue cleanup (120 ms) when stdin closes.
+  const FAKE_BACKEND = `
+    const fs = require('node:fs');
+    const http = require('node:http');
+    const [port, marker] = process.argv.slice(1);
+    const srv = http.createServer((q, r) => (q.url === '/health' ? r.end('{"app":"afterglow"}') : r.end('ok')));
+    srv.listen(Number(port), '127.0.0.1', () => console.log('ready'));
+    process.stdin.resume();
+    process.stdin.on('end', () => {
+      setTimeout(() => {
+        fs.writeFileSync(marker, 'hue-restored\\n');
+        srv.close(() => process.exit(0));
+      }, 120);
+    });
+  `;
+
+  try {
+    const backend = new Backend({
+      root: process.cwd(),
+      port,
+      command: process.execPath,
+      args: ['-e', FAKE_BACKEND, String(port), marker],
+      log: () => {},
+    });
+    await backend.start();
+    assert.equal(await httpAnswers(port), true);
+    assert.equal(fs.existsSync(marker), false);
+
+    let installResolve;
+    const installDone = new Promise((r) => { installResolve = r; });
+    const engine = fakeEngine({ check: { available: true, version: '1.5.0' } });
+    let stateAtInstall = null;
+    engine.install = async () => {
+      stateAtInstall = {
+        running: backend.running,
+        hueRestored: fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : null,
+        portOpen: await httpAnswers(port),
+      };
+      engine.calls.push('install');
+      installResolve();
+    };
+
+    const u = new Updater({
+      mode: 'install',
+      currentVersion: '1.4.0',
+      engine,
+      timers: fakeTimers(),
+      beforeInstall: () => backend.stop(3000),
+    });
+    await u.check();
+    await u.downloading;
+
+    assert.equal(u.act(), 'install');
+    // Must not hand off to the installer while the backend is still stopping.
+    assert.equal(engine.calls.includes('install'), false);
+
+    await installDone;
+    assert.deepEqual(stateAtInstall, {
+      running: false,
+      hueRestored: 'hue-restored\n',
+      portOpen: false,
+    });
+    assert.equal(engine.calls.at(-1), 'install');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  assert.match(main, /beforeInstall:\s*stopForUpdate/);
+  assert.match(main, /async function stopForUpdate\(\)/);
+  assert.match(main, /if \(!installingUpdate\) updater\.beforeQuit\(\)/);
 });
 
 test('swap script, for real: a certificate-signed copy checks the same certificate before swapping', { skip: shSkip }, () => {

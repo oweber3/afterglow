@@ -365,3 +365,53 @@ test('screensForHome: each screen carries the display\'s own name and the main s
   assert.deepEqual(unmatched.map((s) => s.primary), [false, true, false], 'the backend\'s primary flag');
   assert.ok(unmatched.every((s) => typeof s.name === 'string' && s.name.length > 0 && s.active === false));
 });
+
+test('AG73: unwritable app-data failures produce clear recovery guidance', async () => {
+  const { checkConfigDirWritable, describeAppDataError } = require('../lib/config');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afterglow-appdata-'));
+  try {
+    const goodCfg = path.join(dir, 'Afterglow', 'config.json');
+    assert.deepEqual(checkConfigDirWritable(goodCfg), { ok: true });
+    assert.deepEqual(fs.readdirSync(path.dirname(goodCfg)), [], 'probe leaves no files behind');
+
+    // A regular file where the folder should be makes mkdir/write fail cleanly.
+    const blocker = path.join(dir, 'not-a-dir');
+    fs.writeFileSync(blocker, 'x');
+    const badCfg = path.join(blocker, 'config.json');
+    const res = checkConfigDirWritable(badCfg, 'win32');
+    assert.equal(res.ok, false);
+    assert.match(res.message, /Settings folder .*not writable/i);
+    assert.match(res.message, /Controlled Folder Access|AFTERGLOW_CONFIG/);
+
+    const logs = [];
+    const savedErrors = [];
+    const store = new PrefsStore({
+      path: badCfg,
+      log: (m) => logs.push(m),
+      onSaveError: (msg, err) => savedErrors.push({ msg, err }),
+    });
+    assert.equal(await store.set({ intro_seen: true }), false);
+    assert.equal(store.get().intro_seen, true, 'kept in memory even when save fails');
+    assert.ok(store.lastSaveError);
+    assert.equal(savedErrors.length, 1);
+    assert.match(savedErrors[0].msg, /AFTERGLOW_CONFIG/);
+    assert.match(logs[0], /app preferences not saved:/);
+
+    const macMsg = describeAppDataError(badCfg, new Error('EACCES: permission denied'), 'darwin');
+    assert.match(macMsg, /Check folder permissions or disk space.*AFTERGLOW_CONFIG/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('AG73: the installed app warns about an unwritable settings folder but still starts', () => {
+  const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  // Checked once, for the installed app only (a development copy writes the repo).
+  assert.match(main, /if \(app\.isPackaged\) \{\s*ensureConfigDir\(CONFIG_PATH\);[^}]*checkConfigDirWritable\(CONFIG_PATH\)/);
+  // The warning is shown and the app carries on: settings not being saved must
+  // not cost you the lyrics, and a modal error box before any window would.
+  assert.equal(/throw new Error\(appDataWarning\)/.test(main), false, 'not fatal');
+  assert.match(main, /if \(appDataWarning\) \{[\s\S]*?Afterglow cannot save its settings\.[\s\S]*?still works/);
+  // A settings file that fails to save says what to do, once, through the tray.
+  assert.match(main, /onSaveError: \(msg\) => \{[\s\S]*?notify\('Afterglow could not save settings', msg\)/);
+});

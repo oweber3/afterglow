@@ -56,6 +56,35 @@ function ensureConfigDir(file) {
   }
 }
 
+// Clear recovery guidance when config.json or its app-data folder cannot be written.
+function describeAppDataError(filePath, err, platform = process.platform) {
+  const dir = nodePath.dirname(filePath);
+  const reason = err && err.message ? err.message : String(err || 'unknown error');
+  if (/config\.json not changed:/i.test(reason)) {
+    return `Settings file ${filePath} could not be updated (${reason}). Fix or remove the damaged JSON file so settings can be saved.`;
+  }
+  if (platform === 'win32') {
+    return `Settings folder ${dir} is not writable (${reason}). Check folder permissions or Windows Security Controlled Folder Access (Ransomware Protection), free up disk space, or set AFTERGLOW_CONFIG to a writable file.`;
+  }
+  return `Settings folder ${dir} is not writable (${reason}). Check folder permissions or disk space, or set AFTERGLOW_CONFIG to a writable file.`;
+}
+
+// Verify the settings folder exists and can be written to. Returns { ok: true }
+// or { ok: false, error, message }.
+function checkConfigDirWritable(filePath, platform = process.platform) {
+  const dir = nodePath.dirname(filePath);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const probe = nodePath.join(dir, `.afterglow-write-check-${randomUUID()}.tmp`);
+    const fd = fs.openSync(probe, 'wx');
+    fs.closeSync(fd);
+    fs.unlinkSync(probe);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err, message: describeAppDataError(filePath, err, platform) };
+  }
+}
+
 function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
@@ -214,4 +243,7 @@ function claimPort(file, port) {
   }
 }
 
-module.exports = { CONFIG_ENV, userConfigPath, configPathFor, ensureConfigDir, parsePort, parseConfigText, resolvePort, setAllEnabled, setMonitorView, editConfigFile, claimPort, STABLE_PORT };
+module.exports = {
+  CONFIG_ENV, userConfigPath, configPathFor, ensureConfigDir, describeAppDataError, checkConfigDirWritable,
+  parsePort, parseConfigText, resolvePort, setAllEnabled, setMonitorView, editConfigFile, claimPort, STABLE_PORT,
+};

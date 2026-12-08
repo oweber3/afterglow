@@ -256,6 +256,8 @@ test("setup: preference rows follow what the app can change", () => {
   assert.deepEqual(setupPrefRows({ openAtLogin: { on: true } }), [], "login row only when supported");
   assert.match(setupPrefRows({ closeQuits: false }, "darwin")[0].text, /menu bar/);
   assert.match(setupPrefRows({ closeQuits: false }, "win32")[0].text, /tray/);
+  assert.match(setupPrefRows({ autoUpdate: true }, "win32")[0].text, /next time Afterglow starts/);
+  assert.match(setupPrefRows({ autoUpdate: true }, "darwin")[0].text, /when you quit Afterglow/);
 });
 
 test("setup: screens step wording and choices", () => {

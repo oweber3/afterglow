@@ -23,7 +23,7 @@
 // small JSON file in the temp folder (AFTERGLOW_APP_STATE names another file).
 
 const fs = require('node:fs');
-const { parseConfigText, editConfigFile } = require('./config');
+const { parseConfigText, editConfigFile, describeAppDataError } = require('./config');
 const { sanitizeFloating } = require('./floating');
 const { sanitizeFavourites } = require('./favourites');
 
@@ -90,12 +90,14 @@ function applyPrefsPatch(data, patch) {
 // Reads once at start, keeps the values in memory, writes changes through.
 // path: config.json (real backend) or the mock's state file.
 class PrefsStore {
-  constructor({ path, defaults = defaultPrefs(), log = () => {} }) {
+  constructor({ path, defaults = defaultPrefs(), log = () => {}, onSaveError = null }) {
     this.path = path;
     this.defaults = defaults;
     this.log = log;
+    this.onSaveError = onSaveError;
     this.prefs = { ...defaults };
     this.writes = Promise.resolve();
+    this.lastSaveError = null;
   }
 
   load() {
@@ -121,8 +123,16 @@ class PrefsStore {
     this.prefs = { ...this.prefs, ...clean };
     const run = this.writes.then(() => editConfigFile(this.path, (data) => applyPrefsPatch(data, clean)));
     this.writes = run.catch(() => {});
-    return run.then(() => true, (err) => {
-      this.log(`app preferences not saved: ${err.message}`);
+    return run.then(() => {
+      this.lastSaveError = null;
+      return true;
+    }, (err) => {
+      this.lastSaveError = err;
+      const msg = describeAppDataError(this.path, err);
+      this.log(`app preferences not saved: ${msg}`);
+      if (this.onSaveError) {
+        try { this.onSaveError(msg, err); } catch { /* ignore */ }
+      }
       return false;
     });
   }

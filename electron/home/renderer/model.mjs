@@ -286,7 +286,12 @@ export function setupPrefRows(setupPrefs, platform = "win32") {
     rows.push({ key: "keepRunning", title: "Keep running when I close the window", text: `Afterglow stays in ${where}. Turn off to quit on close.`, on: !p.closeQuits });
   }
   if (typeof p.autoUpdate === "boolean") {
-    rows.push({ key: "autoUpdate", title: "Install updates automatically", text: "New versions install when you quit Afterglow.", on: p.autoUpdate });
+    rows.push({
+      key: "autoUpdate",
+      title: "Install updates automatically",
+      text: platform === "darwin" ? "New versions install when you quit Afterglow." : "New versions install the next time Afterglow starts.",
+      on: p.autoUpdate,
+    });
   }
   return rows;
 }

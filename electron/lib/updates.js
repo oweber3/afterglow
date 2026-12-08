@@ -4,7 +4,8 @@
 //
 //   Windows (installed app): electron-updater. Checks a little after start and
 //     every few hours, downloads in the background ("Install updates
-//     automatically", on by default) and installs when Afterglow quits, or at
+//     automatically", on by default) and installs the next time Afterglow
+//     starts (not on quit, so Windows shutdown can't interrupt NSIS), or at
 //     once with "Restart now". With the setting off it only says a new version
 //     exists, and downloads when asked.
 //   Mac (in Applications or any folder it may write to): macUpdateEngine below.
@@ -336,8 +337,43 @@ function execRun(cmd, args, { timeout = 5 * 60 * 1000 } = {}) {
 // Starts a program that keeps running after Afterglow quits.
 function spawnDetached(cmd, args) {
   const { spawn } = require('node:child_process');
-  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
+  return child;
+}
+
+// Spawn a detached installer and wait for the OS to confirm the process started
+// (so ENOENT/EACCES can be caught before quitting Afterglow).
+function spawnInstaller(cmd, args) {
+  const { spawn } = require('node:child_process');
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    try {
+      const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.once('error', (err) => {
+        if (!settled) { settled = true; reject(err); }
+      });
+      child.once('spawn', () => {
+        if (!settled) {
+          settled = true;
+          child.unref();
+          resolve(true);
+        }
+      });
+    } catch (err) {
+      if (!settled) { settled = true; reject(err); }
+    }
+  });
+}
+
+function hashFileSha512(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha512');
+    const stream = fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 });
+    stream.on('error', reject);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('base64')));
+  });
 }
 
 // `codesign -d -r- <app>` -> its designated requirement text, or null. An
@@ -567,39 +603,176 @@ function macUpdateEngine({ fetchFn, currentVersion, openUrl, arch, bundle, workD
 
 // Engine for Windows: electron-updater's autoUpdater (GitHub provider, from
 // resources/app-update.yml, written by electron-builder). The updater only
-// downloads or installs when Updater says so. prerelease: Afterglow Dev, whose
-// versions are X.Y.Z-dev.N and which reads dev.yml from the dev-build prerelease
-// (generic provider; packaging/dev-config.mjs).
-function electronUpdaterEngine({ autoUpdater, log = () => {}, prerelease = false }) {
+// downloads or installs when Updater says so. autoInstallOnAppQuit stays off
+// so Windows shutdown/sign-out never interrupts NSIS mid-install; instead, a
+// verified pending download installs on the next launch before the backend
+// starts (or at once with "Restart now" after stopping the backend).
+// prerelease: Afterglow Dev, whose versions are X.Y.Z-dev.N and which reads
+// dev.yml from the dev-build prerelease (generic provider; packaging/dev-config.mjs).
+const PENDING_INSTALL_FILE = 'pending-install.json';
+
+function electronUpdaterEngine({
+  autoUpdater,
+  log = () => {},
+  prerelease = false,
+  cacheDir = null,
+  spawn = spawnInstaller,
+  verifySignature = null,
+}) {
   const say = (level) => (m) => log(`updater ${level}: ${m instanceof Error ? m.message : m}`);
   autoUpdater.logger = { info: say('info'), warn: say('warn'), error: say('error'), debug() {} };
   autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.allowPrerelease = prerelease === true;
   autoUpdater.allowDowngrade = false;
   autoUpdater.disableWebInstaller = true; // the release has the full installer only
   // Without a listener an 'error' event would throw. The logger above has
   // already written it down; check() and download() reject on their own.
   autoUpdater.on('error', () => {});
+
+  const channel = prerelease === true ? 'dev' : 'stable';
+  let downloaded = null; // { version, fileName, sha512, isAdminRightsRequired, channel }
+  let armedForNextLaunch = false;
+
+  const resolveCacheDir = async () => {
+    if (cacheDir) return cacheDir;
+    const helper = autoUpdater.downloadedUpdateHelper
+      || (typeof autoUpdater.getOrCreateDownloadHelper === 'function' ? await autoUpdater.getOrCreateDownloadHelper() : null);
+    return helper && helper.cacheDir ? helper.cacheDir : null;
+  };
+
+  const syncPendingMarker = async () => {
+    const dir = await resolveCacheDir();
+    if (!dir) return;
+    const marker = path.join(dir, PENDING_INSTALL_FILE);
+    if (!armedForNextLaunch || !downloaded) {
+      await fs.promises.rm(marker, { force: true }).catch(() => {});
+      return;
+    }
+    await fs.promises.mkdir(dir, { recursive: true });
+    await fs.promises.writeFile(marker, JSON.stringify(downloaded, null, 2) + '\n', 'utf8');
+  };
+
+  const clearPendingFiles = async (dir) => {
+    await fs.promises.rm(path.join(dir, PENDING_INSTALL_FILE), { force: true }).catch(() => {});
+    await fs.promises.rm(path.join(dir, 'pending'), { recursive: true, force: true }).catch(() => {});
+  };
+
   return {
+    installOn: 'launch',
     async check() {
       const r = await autoUpdater.checkForUpdates();
       if (!r || !r.updateInfo) return { available: false, version: null };
       return { available: r.isUpdateAvailable === true, version: r.updateInfo.version || null };
     },
     async download(onProgress = () => {}) {
+      let info = null;
+      const onDownloaded = (ev) => { info = ev; };
       const progress = (p) => onProgress(p && Number.isFinite(p.percent) ? p.percent : null);
       autoUpdater.on('download-progress', progress);
+      autoUpdater.on('update-downloaded', onDownloaded);
       try {
-        await autoUpdater.downloadUpdate();
+        const files = await autoUpdater.downloadUpdate();
+        const helper = autoUpdater.downloadedUpdateHelper;
+        const helperInfo = helper && helper.downloadedFileInfo;
+        const version = (info && info.version) || (helper && helper.versionInfo && helper.versionInfo.version) || null;
+        const filePath = (info && info.downloadedFile) || (helper && helper.file) || (Array.isArray(files) ? files[0] : null);
+        const fileName = (helperInfo && helperInfo.fileName) || (filePath ? path.basename(filePath) : null);
+        const sha512 = (helperInfo && helperInfo.sha512) || (info && info.sha512) || null;
+        const isAdminRightsRequired = Boolean(helperInfo && helperInfo.isAdminRightsRequired);
+        downloaded = version && fileName && sha512 ? { version, fileName, sha512, isAdminRightsRequired, channel } : null;
       } finally {
         autoUpdater.removeListener('download-progress', progress);
+        autoUpdater.removeListener('update-downloaded', onDownloaded);
       }
     },
+    // Never enable autoInstallOnAppQuit on Windows: record the next-launch
+    // intent instead. Returns a promise for the marker on disk, so "ready"
+    // means the update really installs the next time Afterglow starts.
     setInstallOnQuit(on) {
-      autoUpdater.autoInstallOnAppQuit = Boolean(on);
+      autoUpdater.autoInstallOnAppQuit = false;
+      armedForNextLaunch = Boolean(on);
+      return syncPendingMarker().catch((err) => log(`updates: could not record pending update (${err.message})`));
+    },
+    async installPending({ currentVersion } = {}) {
+      const dir = await resolveCacheDir().catch(() => null);
+      if (!dir) return false;
+      const marker = path.join(dir, PENDING_INSTALL_FILE);
+      let meta;
+      try {
+        meta = JSON.parse(await fs.promises.readFile(marker, 'utf8'));
+      } catch (err) {
+        if (err && err.code !== 'ENOENT') {
+          log(`updates: ignoring unreadable pending update (${err.message})`);
+          await clearPendingFiles(dir);
+        }
+        return false;
+      }
+      if (!meta || typeof meta !== 'object' || !parseVersion(meta.version)
+          || channelOfVersion(meta.version) !== channelOfVersion(currentVersion)
+          || (meta.channel && meta.channel !== channel)) {
+        await clearPendingFiles(dir);
+        return false;
+      }
+      if (!isNewer(meta.version, currentVersion)) {
+        // Already on (or past) the pending version: clean up leftover installer files.
+        await clearPendingFiles(dir);
+        return false;
+      }
+      const pendingDir = path.join(dir, 'pending');
+      if (typeof meta.fileName !== 'string' || !meta.fileName || path.basename(meta.fileName) !== meta.fileName
+          || !meta.fileName.toLowerCase().endsWith('.exe') || typeof meta.sha512 !== 'string' || !meta.sha512) {
+        log('updates: ignoring invalid pending update metadata');
+        await clearPendingFiles(dir);
+        return false;
+      }
+      let updateInfo;
+      try {
+        updateInfo = JSON.parse(await fs.promises.readFile(path.join(pendingDir, 'update-info.json'), 'utf8'));
+      } catch {
+        log('updates: pending update info is missing; clearing cache');
+        await clearPendingFiles(dir);
+        return false;
+      }
+      if (!updateInfo || updateInfo.fileName !== meta.fileName || updateInfo.sha512 !== meta.sha512) {
+        log('updates: pending update info does not match; clearing cache');
+        await clearPendingFiles(dir);
+        return false;
+      }
+      const exePath = path.join(pendingDir, meta.fileName);
+      try {
+        const st = await fs.promises.lstat(exePath);
+        if (!st.isFile()) throw new Error('not a regular file');
+        const actualSha = await hashFileSha512(exePath);
+        if (actualSha !== meta.sha512) throw new Error('SHA-512 mismatch');
+        const checkSig = verifySignature || (typeof autoUpdater.verifySignature === 'function' ? (f) => autoUpdater.verifySignature(f) : null);
+        if (checkSig) {
+          const sigResult = await checkSig(exePath);
+          if (sigResult != null) throw new Error(`signature check failed: ${sigResult}`);
+        }
+      } catch (err) {
+        log(`updates: pending update verification failed (${err.message}); clearing cache`);
+        await clearPendingFiles(dir);
+        return false;
+      }
+      const args = ['--updated', '/S', '--force-run'];
+      const admin = meta.isAdminRightsRequired === true || updateInfo.isAdminRightsRequired === true;
+      const cmd = admin && process.resourcesPath ? path.join(process.resourcesPath, 'elevate.exe') : exePath;
+      const cmdArgs = admin && process.resourcesPath ? [exePath, ...args] : args;
+      try {
+        await spawn(cmd, cmdArgs);
+      } catch (err) {
+        log(`updates: could not launch pending installer (${err.message})`);
+        await fs.promises.rm(marker, { force: true }).catch(() => {});
+        return false;
+      }
+      await fs.promises.rm(marker, { force: true }).catch(() => {});
+      log(`updates: installing pending version ${meta.version} on launch`);
+      return true;
     },
     install() {
+      armedForNextLaunch = false;
+      syncPendingMarker().catch(() => {});
       // Silent (no installer window), then start Afterglow again.
       autoUpdater.quitAndInstall(true, true);
     },
@@ -610,30 +783,46 @@ function electronUpdaterEngine({ autoUpdater, log = () => {}, prerelease = false
 // status: 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'ready' | 'error'
 // error: null | 'check' | 'download' (only after something the user asked for)
 // manual: null, or why a Mac copy offers the download page (a MAC_REASONS key)
-function initialState({ mode, currentVersion, autoInstall, reason = null }) {
+function initialState({ mode, currentVersion, autoInstall, reason = null, installOn = 'quit' }) {
   return {
     mode, current: currentVersion, autoInstall: Boolean(autoInstall),
     status: 'idle', version: null, url: null, progress: null, error: null, manual: reason,
-    installOnQuit: Boolean(autoInstall), // a downloaded version installs when Afterglow quits
+    installOn: installOn === 'launch' ? 'launch' : 'quit',
+    installOnQuit: Boolean(autoInstall), // whether the downloaded version installs automatically (on quit on Mac, on next launch on Windows)
   };
 }
 
 // The checks, downloads and what to tell the user. Emits 'change' (state).
 class Updater extends EventEmitter {
   // reason: a Mac copy that can't replace itself (mode 'notify'): why (MAC_REASONS key).
-  constructor({ mode, currentVersion, engine = null, autoInstall = true, reason = null, log = () => {}, timers = { setTimeout, clearTimeout } }) {
+  // beforeInstall: optional async hook awaited before engine.install() on explicit "Restart now".
+  constructor({ mode, currentVersion, engine = null, autoInstall = true, reason = null, log = () => {}, timers = { setTimeout, clearTimeout }, beforeInstall = null }) {
     super();
     this.engine = mode === 'off' ? null : engine;
     this.reason = mode === 'notify' ? reason : null;
     this.log = log;
     this.timers = timers;
+    this.beforeInstall = beforeInstall;
     this.timer = null;
     this.checking = null; // the check under way
     this.manualPending = false; // the user is waiting for it
     this.beforeManual = 'idle'; // the status before "Checking…"
     this.downloading = null; // the download under way
     this.userDownload = false; // the user asked for this download (setting off)
-    this.state = initialState({ mode: this.engine ? mode : 'off', currentVersion, autoInstall, reason: this.engine ? this.reason : null });
+    this.installing = false;
+    const installOn = (this.engine && this.engine.installOn) || 'quit';
+    this.state = initialState({ mode: this.engine ? mode : 'off', currentVersion, autoInstall, reason: this.engine ? this.reason : null, installOn });
+  }
+
+  // Run at startup before the backend starts: installs a verified pending update on Windows.
+  async installPending() {
+    if (this.state.mode !== 'install' || !this.engine || typeof this.engine.installPending !== 'function') return false;
+    try {
+      return Boolean(await this.engine.installPending({ currentVersion: this.state.current }));
+    } catch (err) {
+      this.log(`updates: could not install pending update: ${err && err.message ? err.message : err}`);
+      return false;
+    }
   }
 
   getState() {
@@ -741,8 +930,9 @@ class Updater extends EventEmitter {
         if (p !== null && p !== this.state.progress && this.state.status === 'downloading') this.set({ progress: p });
       });
       const onQuit = this.wantInstallOnQuit();
-      this.engine.setInstallOnQuit(onQuit);
-      this.log(`updates: version ${this.state.version} downloaded${onQuit ? '; it installs when Afterglow quits' : ''}`);
+      await this.engine.setInstallOnQuit(onQuit);
+      const when = this.state.installOn === 'launch' ? '; it installs the next time Afterglow starts' : '; it installs when Afterglow quits';
+      this.log(`updates: version ${this.state.version} downloaded${onQuit ? when : ''}`);
       this.set({ status: 'ready', progress: 100, error: null, installOnQuit: onQuit });
     } catch (err) {
       this.log(`updates: download failed: ${err && err.message ? err.message : err}`);
@@ -762,8 +952,25 @@ class Updater extends EventEmitter {
   act() {
     const { mode, status, url, manual } = this.state;
     if (mode === 'install' && status === 'ready') {
+      if (this.installing) return 'install';
+      this.installing = true;
       this.log(`updates: restarting to install version ${this.state.version}`);
-      this.engine.install();
+      if (typeof this.beforeInstall === 'function') {
+        // The backend must be gone (and its lights back) before the installer
+        // takes the app away; handing off early is what breaks the install.
+        Promise.resolve(this.beforeInstall()).then(
+          () => this.engine.install(),
+          (err) => {
+            this.installing = false;
+            this.log(`updates: could not prepare restart: ${err && err.message ? err.message : err}`);
+          },
+        ).catch((err) => {
+          this.installing = false;
+          this.log(`updates: could not start the installer: ${err && err.message ? err.message : err}`);
+        });
+      } else {
+        this.engine.install();
+      }
       return 'install';
     }
     if (status === 'available' && (mode === 'notify' || manual)) {
@@ -788,18 +995,21 @@ class Updater extends EventEmitter {
     }
   }
 
-  // The "Install updates automatically" setting changed.
+  // The "Install updates automatically" setting changed. On Windows the
+  // returned promise settles once the next-launch marker matches the setting.
   setAutoInstall(on) {
     const auto = Boolean(on);
     if (auto === this.state.autoInstall) return;
     this.set({ autoInstall: auto });
     if (this.state.mode !== 'install') return;
     // While downloading the flag stays on (see runDownload); it is applied when done.
+    let recorded;
     if (this.state.status !== 'downloading') {
-      this.engine.setInstallOnQuit(this.wantInstallOnQuit());
+      recorded = this.engine.setInstallOnQuit(this.wantInstallOnQuit());
       this.set({ installOnQuit: this.wantInstallOnQuit() });
     }
     if (auto && this.state.status === 'available') this.download();
+    return recorded;
   }
 }
 
@@ -839,7 +1049,13 @@ function updateText(state) {
       out.line = `Downloading version ${v}…${Number.isFinite(s.progress) && s.progress > 0 ? ` ${s.progress}%` : ''}`;
       break;
     case 'ready':
-      out.line = s.installOnQuit === false ? `Version ${v} is ready. Click Restart now to install it.` : `Version ${v} is ready. It installs when Afterglow quits.`;
+      if (s.installOnQuit === false) {
+        out.line = `Version ${v} is ready. Click Restart now to install it.`;
+      } else if (s.installOn === 'launch') {
+        out.line = `Version ${v} is ready. It installs the next time Afterglow starts.`;
+      } else {
+        out.line = `Version ${v} is ready. It installs when Afterglow quits.`;
+      }
       Object.assign(out, { action: 'install', actionLabel: 'Restart now', banner: `Afterglow ${v} is ready to install.`, tray: `Restart to update to ${v}` });
       break;
     case 'error':
@@ -854,9 +1070,9 @@ function updateText(state) {
 module.exports = {
   REPO, RELEASES_URL, LATEST_API_URL, FIRST_CHECK_MS, CHECK_EVERY_MS, CHECK_TIMEOUT_MS,
   MAC_MANIFEST, MAC_ZIPS, MAC_REASONS, MAX_UPDATE_BYTES, MAC_TOOLS, INTEL_GRACE_MS,
-  DEV_TAG, DEV_DOWNLOAD_URL, DEV_PAGE_URL, MAC_DEV_MANIFEST, MAC_DEV_ZIPS, channelOfVersion, checkDevBuild,
+  DEV_TAG, DEV_DOWNLOAD_URL, DEV_PAGE_URL, MAC_DEV_MANIFEST, MAC_DEV_ZIPS, PENDING_INSTALL_FILE, channelOfVersion, checkDevBuild,
   updateMode, parseVersion, isNewer, parseLatestRelease, releasePageEngine, electronUpdaterEngine,
   releaseAssetUrl, parseMacManifest, macBundlePath, macInstallBlocker, shQuote, macSwapScript,
-  parseDesignatedRequirement, isStableRequirement, macUpdateEngine, execRun, spawnDetached,
+  parseDesignatedRequirement, isStableRequirement, macUpdateEngine, execRun, spawnDetached, spawnInstaller,
   Updater, updateText,
 };

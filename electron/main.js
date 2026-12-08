@@ -9,12 +9,12 @@ const path = require('node:path');
 const childProcess = require('node:child_process');
 const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell, powerMonitor } = require('electron');
 
-const { Backend, backendLogPath } = require('./lib/backend');
+const { Backend, backendLogPath, computeBuildId } = require('./lib/backend');
 const { FeedClient } = require('./lib/feed');
 const { Controller } = require('./lib/controller');
 const { WindowManager } = require('./lib/windows');
 const { physicalRect } = require('./lib/match');
-const { resolvePort, editConfigFile, configPathFor, ensureConfigDir, claimPort } = require('./lib/config');
+const { resolvePort, editConfigFile, configPathFor, ensureConfigDir, checkConfigDirWritable, claimPort } = require('./lib/config');
 const { VIEWS, viewLabel, lookView } = require('./lib/views');
 const { createTrayIcon, createMenuBarIcon, createAppIcon, logoDataUrl } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed, controlMessage } = require('./lib/settingsbridge');
@@ -42,7 +42,12 @@ const IS_MAC = process.platform === 'darwin';
 // config.json: the repo root in development; the per-user file (APPDATA) in the installed app. See lib/config.js.
 const CHANNEL = require('./lib/channel').channelOf(require('./package.json')); // Afterglow or Afterglow Dev
 const CONFIG_PATH = configPathFor({ root: ROOT, packaged: app.isPackaged, appDir: CHANNEL.appDir });
-if (app.isPackaged) ensureConfigDir(CONFIG_PATH); // first run: the app may save its preferences before the backend creates the file
+let appDataWarning = null;
+if (app.isPackaged) {
+  ensureConfigDir(CONFIG_PATH); // first run: the app may save its preferences before the backend creates the file
+  const writable = checkConfigDirWritable(CONFIG_PATH);
+  if (!writable.ok) appDataWarning = writable.message;
+}
 // Afterglow Dev: its config.json keeps its own port, not the backend's default 8765 (lib/config.js).
 if (app.isPackaged && CHANNEL.id === 'dev' && !process.env.AFTERGLOW_CONFIG) claimPort(CONFIG_PATH, CHANNEL.defaultPort);
 const FALLBACK_AFTER_MS = 3000; // connected but no `monitors` message: use defaults
@@ -81,6 +86,8 @@ let updater = null; // lib/updates.js
 let powerWatch = null; // lib/power.js: the battery and the heat, for the views' Quality "Auto"
 let shuttingDown = false;
 let backendStopped = false;
+let installingUpdate = false;
+let appDataWarned = false;
 
 // Full screen: the lyric windows and the glow are showing (else: home window or tray only).
 let fullScreen = false;
@@ -135,11 +142,41 @@ async function start() {
   // reuse old copies of view scripts for a while after an update. Start from a clean cache.
   try { await session.defaultSession.clearCache(); } catch (_err) { /* not fatal */ }
 
+  if (appDataWarning) {
+    // The settings file can't be written (permissions, Windows Security
+    // Controlled Folder Access, disk full, a removed folder): say how to fix it
+    // and carry on, so the lyrics still show while it is broken.
+    log(`settings cannot be saved: ${appDataWarning}`);
+    dialog.showMessageBox({
+      type: 'warning',
+      title: 'Afterglow cannot save settings',
+      message: 'Afterglow cannot save its settings.',
+      detail: `${appDataWarning}\n\nAfterglow still works, but changes you make will not be remembered until this is fixed.`,
+      buttons: ['OK'],
+    }).catch(() => {});
+  }
+
   // A development copy with the real backend starts in full screen until the
   // setting is changed (the owner's `npm start` stays as it was); a fresh
   // install and the mock open the home window first.
-  prefs = new PrefsStore({ path: PREFS_PATH, defaults: defaultPrefs({ startFullScreenDefault: !MOCK && !app.isPackaged }), log });
+  prefs = new PrefsStore({
+    path: PREFS_PATH,
+    defaults: defaultPrefs({ startFullScreenDefault: !MOCK && !app.isPackaged }),
+    log,
+    onSaveError: (msg) => {
+      if (appDataWarned || shuttingDown) return;
+      appDataWarned = true;
+      notify('Afterglow could not save settings', msg);
+    },
+  });
   const p = prefs.load();
+  updater = createUpdater(p);
+  if (await updater.installPending()) {
+    log('updates: installing pending update before starting');
+    app.quit();
+    return;
+  }
+
   const atLogin = appstate.launchedAtLogin(process.argv, {
     wasOpenedAtLogin: IS_MAC && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin,
   });
@@ -165,12 +202,12 @@ async function start() {
   if (wn.record) prefs.set({ last_seen_version: wn.record });
   whatsNew = whatsnew.updateState(wn.versions, ++whatsNewId);
   if (whatsNew) log(`what's new: ${wn.versions.map((v) => v.version).join(', ')}`);
-  updater = createUpdater(p);
   fullScreen = mode.fullScreen;
   log(`starting ${fullScreen ? 'in full screen' : 'with the home window'}${atLogin ? ' (launched at sign-in)' : ''}`);
 
   backend = new Backend({
     root: ROOT, mock: MOCK, port: PORT, configPath: CONFIG_PATH, log, onUnexpectedExit: restartBackend,
+    buildId: computeBuildId({ root: ROOT, mock: MOCK, packaged: app.isPackaged, resourcesPath: process.resourcesPath, appVersion: app.getVersion() }),
     // The installed app's backend output otherwise goes nowhere (opened from Finder or Start).
     logFile: app.isPackaged && !MOCK ? backendLogPath({ appDir: CHANNEL.appDir }) : null,
   });
@@ -544,7 +581,7 @@ function createUpdater(p) {
   } catch (err) {
     log(`updates: could not start the updater (${err.message})`);
   }
-  return new updates.Updater({ mode: engine ? mode : 'off', currentVersion, engine, autoInstall: p.auto_update, reason, log });
+  return new updates.Updater({ mode: engine ? mode : 'off', currentVersion, engine, autoInstall: p.auto_update, beforeInstall: stopForUpdate, reason, log });
 }
 
 // The home window's note: only when there is something to do.
@@ -886,11 +923,19 @@ function startAudioCapture() {
 
 // -- shutdown --------------------------------------------------------------------
 
+async function stopForUpdate() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  installingUpdate = true;
+  await shutdown();
+  backendStopped = true;
+}
+
 async function shutdown() {
   log('quitting');
   globalShortcut.unregisterAll();
   if (updater) {
-    updater.beforeQuit(); // Mac: install a downloaded version once Afterglow has quit
+    if (!installingUpdate) updater.beforeQuit(); // Mac: install a downloaded version once Afterglow has quit
     updater.stop();
   }
   if (powerWatch) powerWatch.stop();
