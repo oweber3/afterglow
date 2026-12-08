@@ -16,13 +16,13 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { createBackdrop } from "../../shared/backdrop.js";
 import { readOptions, themeColors, STAR_SIZE, SKY_COUNT, SKY_MAX, LINGER_MS, STAR_POINTS } from "./options.js";
 import { mountCard, cardReserve } from "./card.js";
-import { layoutLine, rng } from "./walk.js";
+import { layoutPages, rng } from "./walk.js";
 
 autoHideCursor();
 
 const FADE_MS = 400;        // an old line fading out (lyric time)
 const LINE_DRAW_MS = 200;   // a link drawing itself from the previous node
-const SETTLED_MS = 2000;    // long past any arrival: a star drawn at rest (walk.js ran out of sky)
+const SETTLED_MS = 2000;    // long past any arrival: a star drawn at rest
 const GHOST_A = 0.16;       // constellation_ghost: the previous line's stars and links, faint
 const params = new URLSearchParams(location.search);
 // Look options (options.js): read at start and on every settings message, applied live.
@@ -252,7 +252,7 @@ function drawMessage(main, sub) {
 }
 
 // ---------- state ----------
-const layouts = new Map(); // `${W}x${H}|${lineKey}` -> laid-out items (deterministic, so safe to cache)
+const layouts = new Map(); // `${W}x${H}|${lineKey}` -> the line's pages of stars (deterministic, so safe to cache)
 ag.on("settings", () => {
   const v = textScale(ag.settings, "constellation");
   if (v === ts) return;
@@ -273,15 +273,28 @@ ag.on("settings", () => {
   });
 });
 if (document.fonts) document.fonts.addEventListener("loadingdone", () => layouts.clear());
-function layoutFor(lineKey, words) {
+function pagesFor(lineKey, words) {
   const key = `${W}x${H}|${lineKey}`;
-  let items = layouts.get(key);
-  if (!items) {
+  let pages = layouts.get(key);
+  if (!pages) {
     if (layouts.size > 24) layouts.delete(layouts.keys().next().value);
-    items = layoutLine(lineKey, words, walkFrame());
-    layouts.set(key, items);
+    pages = layoutPages(lineKey, words, walkFrame());
+    layouts.set(key, pages);
   }
-  return items;
+  return pages;
+}
+
+// The page of stars a word of the line is in, and where in that page it sits. A line the sky holds
+// in one go has a single page, which is every line that fits.
+function pageOf(pages, index) {
+  let at = 0;
+  for (let p = pages.length - 1; p >= 0; p--) {
+    if (index >= pages[p].start) { at = p; break; }
+  }
+  const page = pages[at];
+  // A word past the last star the sky had room for rests on that star (walk.js pages them, so this
+  // only happens for a line the view could not lay out at all).
+  return { page, at, index: Math.max(0, Math.min(index - page.start, page.items.length - 1)) };
 }
 
 // What the walk needs from the view: a star's radius, the labels' size, and each word's width at it.
@@ -388,11 +401,20 @@ function frame(now) {
       const cw = currentWord(line, pos);
       if (cw.index < 0) continue;
       const lineKey = `${track.id}|${line.start_ms}|${line.text}`;
-      const items = layoutFor(lineKey, cw.words);
-      // A line with more words than the sky holds keeps the stars that fit (walk.js): once the
-      // words run past them the last star rests where it is rather than blooming for each one.
-      const age = cw.index < items.length ? pos - cw.word.start_ms : SETTLED_MS;
-      drawConstellation(items, cw.index, age, colors, starA, lineAlpha / starA, idleT, reduced, !still && !STILL);
+      const pages = pagesFor(lineKey, cw.words);
+      const nowPage = pageOf(pages, cw.index);
+      const age = pos - cw.word.start_ms;
+      // A line longer than a skyful is drawn a page of stars at a time (walk.js), so the words being
+      // sung always have stars: the page before gives way as the song reaches this page's first word.
+      const before = nowPage.at > 0 ? pages[nowPage.at - 1] : null;
+      if (before) {
+        const handover = 1 - clamp01((pos - cw.words[nowPage.page.start].start_ms) / FADE_MS);
+        if (handover > 0.003) {
+          drawConstellation(before.items, before.items.length - 1, SETTLED_MS, colors,
+            starA * handover, (lineAlpha / starA) * handover, idleT, reduced, false);
+        }
+      }
+      drawConstellation(nowPage.page.items, nowPage.index, age, colors, starA, lineAlpha / starA, idleT, reduced, !still && !STILL);
       if (lineAlpha > 0.003) {
         hasLine = true;
         spokenLine = line.text.trim();

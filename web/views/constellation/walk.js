@@ -196,3 +196,23 @@ export function layoutLine(seedStr, words, frame) {
   }
   return best.items;
 }
+
+// A line the sky holds in one go is one page, laid out exactly as it always was. A longer line is
+// drawn in pages: a skyful of its words at a time, each page taking the sky over as the song reaches
+// its words. `start` is the index of the page's first word in the line, so a star always knows the
+// word it stands for — and every word of a crowded line has a star while it is being sung.
+export function layoutPages(seedStr, words, frame) {
+  const first = layoutLine(seedStr, words, frame);
+  const pages = [{ start: 0, items: first }];
+  // What one skyful holds: the words the whole line's walk had room for.
+  const capacity = Math.max(1, first.length);
+  for (;;) {
+    const page = pages[pages.length - 1];
+    const start = page.start + page.items.length;
+    if (start >= words.length) return pages;
+    // A page draws its own constellation, so it gets a seed of its own: the same page every run.
+    const items = layoutLine(`${seedStr}#page${pages.length}`, words.slice(start, start + capacity), frame);
+    if (!items.length) return pages;   // a page always seats its first word; never spin
+    pages.push({ start, items });
+  }
+}

@@ -1,13 +1,14 @@
 // Run: node --test tests/test_constellation_walk.mjs
 // Constellation's star walk (AG31): when the seeded tries run out of room, the fallback used to drop
 // a word anywhere in the sky, on top of another word's star or label. It now sweeps the sky for a
-// free spot, and a line with more words than the sky holds keeps the stars that fit — so no two
-// words of a line ever overlap.
+// free spot, so no two words of a line ever overlap. A line with more words than the sky holds is
+// drawn in pages: each page takes the sky over as the song reaches its words, so every word of the
+// line has a star while it is being sung.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 
-import { linkCost, layoutCost, layoutLine, rng, walkOnce } from "../web/views/constellation/walk.js";
+import { linkCost, layoutCost, layoutLine, layoutPages, rng, walkOnce } from "../web/views/constellation/walk.js";
 
 // Made-up lyrics only, and one word per star.
 const line = (count) => Array.from({ length: count }, (_, index) => ({ text: `lantern${index}` }));
@@ -50,15 +51,49 @@ test("no word of a line ever lands on another, however crowded the line", () => 
   }
 });
 
-test("a line with more words than the sky holds keeps the stars that fit, in order", () => {
+test("a line with more words than the sky holds is drawn in pages, every word at its time", () => {
   const frame = frameOf(640, 480);
-  const words = line(40);
-  const items = layoutLine("crowded", words, frame);
-  assert.ok(items.length < words.length, `only ${items.length} of ${words.length} had room`);
-  assert.deepEqual(items.map((item) => item.text), words.slice(0, items.length).map((word) => word.text),
-    "the stars are the line's own first words");
-  // The whole walk, not just the fallback, is what the view is drawn from.
-  assert.equal(items.length, layoutLine("crowded", words, frame).length, "and the same every run");
+  const words = line(30);
+  // A single walk seats one skyful, so a line this long needs more than one page.
+  assert.ok(layoutLine("crowded", words, frame).length < words.length, "one page cannot hold it all");
+  const pages = layoutPages("crowded", words, frame);
+  assert.ok(pages.length > 1, `a page at a time: ${pages.length} pages`);
+  assert.equal(pages[0].start, 0, "the line starts with its first page");
+  // Every word of the line is in exactly one page, in order: no word is left without a star.
+  const covered = pages.flatMap((page) => page.items.map((_, index) => page.start + index));
+  assert.deepEqual(covered, words.map((_, index) => index));
+  for (const page of pages) {
+    noOverlaps(page.items, frame, 640, 480);
+    assert.deepEqual(page.items.map((item) => item.text),
+      words.slice(page.start, page.start + page.items.length).map((word) => word.text), "the page's own words");
+  }
+  // The same pages every run: the same moment of a song is the same sky.
+  const again = layoutPages("crowded", words, frame);
+  assert.deepEqual(again.map((page) => [page.start, page.items.map((item) => [item.x, item.y])]),
+    pages.map((page) => [page.start, page.items.map((item) => [item.x, item.y])]));
+});
+
+test("a line the sky holds in one go is one page, laid out as it always was", () => {
+  const frame = frameOf(1440, 900);
+  const words = line(8);
+  const pages = layoutPages("short line", words, frame);
+  assert.equal(pages.length, 1, "no second page for a line that fits");
+  assert.equal(pages[0].start, 0);
+  assert.deepEqual(pages[0].items.map((item) => [item.x, item.y]),
+    layoutLine("short line", words, frame).map((item) => [item.x, item.y]), "and the same walk as before");
+});
+
+test("every page's stars and labels stay on the screen, below the song card", () => {
+  for (const [width, height, padT] of [[1440, 900, 90], [640, 480, 48], [420, 900, 300]]) {
+    const frame = frameOf(width, height, { padT });
+    for (const page of layoutPages(`pages|${width}`, line(26), frame)) {
+      for (const item of page.items) {
+        assert.ok(item.x - item.hw >= -1e-6 && item.x + item.hw <= width + 1e-6, `${item.text} across the sky`);
+        assert.ok(item.y >= Math.min(padT, height * 0.1) - 1e-6, `${item.text} below the song card`);
+        assert.ok(item.y + frame.R * 1.3 + frame.fs * 1.25 <= height + 1e-6, `${item.text}'s label is on screen`);
+      }
+    }
+  }
 });
 
 test("a short line still places every word, and the walk is the same every run", () => {
@@ -108,8 +143,10 @@ test("a crossing costs more than a pass, so the walk can still choose", () => {
   assert.ok(linkCost(items, 1, frame.R, frame.fs * 1.5) >= 0);
   // The view lays its lines out with this module, and keeps nothing of the old walk.
   const js = readFileSync(new URL("../web/views/constellation/constellation.js", import.meta.url), "utf8");
-  assert.match(js, /import \{ layoutLine, rng \} from "\.\/walk\.js"/);
-  assert.match(js, /layoutLine\(lineKey, words, walkFrame\(\)\)/);
+  assert.match(js, /import \{ layoutPages, rng \} from "\.\/walk\.js"/);
+  assert.match(js, /layoutPages\(lineKey, words, walkFrame\(\)\)/, "the view draws the pages the walk lays out");
+  assert.match(js, /pageOf\(pages, cw\.index\)/, "and draws the page the word being sung is in");
+  assert.match(js, /drawConstellation\(nowPage\.page\.items, nowPage\.index/, "with that word's own star");
   assert.doesNotMatch(js, /if \(!pos\) pos = \{ x: b\.x0/, "no word is dropped in without a look");
 });
 
