@@ -12,9 +12,10 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 import {
-  REQUIRED_ASSETS, readVersionFile, decideNextVersion, checkLocalFiles, checkRelease, readRelease,
+  REQUIRED_ASSETS, SUMS_NAME, sumsText, writeSums, parseSums, readVersionFile, decideNextVersion,
+  checkLocalFiles, checkRelease, readRelease,
   compareAssets, checkDraftLatestYml, checkDraft, fetchDraftManifests, publishDraftRelease,
-  previousReleaseTag, fixedIssues, devRun, compareDevBuilds, fetchLiveDevYml, decideDevPublish,
+  previousReleaseTag, fixedNumbers, postComment, devRun, compareDevBuilds, fetchLiveDevYml, decideDevPublish,
 } from "../packaging/release-check.mjs";
 import { prepare, prepareMac, MAC_MANIFEST, FINAL_NAME } from "../packaging/updater-files.mjs";
 
@@ -39,6 +40,7 @@ const cli = (args, env = {}) => {
 };
 
 const sha = (bytes) => createHash("sha512").update(bytes).digest("base64");
+const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 function releaseJson(over = {}) {
   const zip = Buffer.alloc(1234, 1);
@@ -266,9 +268,53 @@ test("local: a release folder with every file and both manifests agreeing is rea
     assert.equal(cli(["local", dir, "1.2.3"]).code, 0);
     assert.equal(cli(["local", dir, "1.2.4"]).code, 1, "the manifests are for another version");
     assert.equal(cli(["local", dir]).code, 2, "a version is required");
+
+    // And it leaves the record the promote_tag run checks a draft against: one line per
+    // required file, its own SHA-256. The disk image is in it and nowhere else.
+    const written = readFileSync(join(dir, SUMS_NAME), "utf8");
+    assert.deepEqual(written, sumsText(dir).text);
+    assert.deepEqual(parseSums(written).sums.size, REQUIRED_ASSETS.length);
+    assert.equal(parseSums(written).sums.get("Afterglow-Mac.dmg"), sha256(join(dir, "Afterglow-Mac.dmg")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("local: SHA256SUMS.txt is written from the files, and never with a hash that is not theirs", () => {
+  const dir = releaseFolder();
+  try {
+    assert.deepEqual(writeSums(dir), []);
+    const lines = readFileSync(join(dir, SUMS_NAME), "utf8").trim().split("\n");
+    assert.equal(lines.length, REQUIRED_ASSETS.length, "one line per required file");
+    for (const line of lines) {
+      const found = /^([0-9a-f]{64}) {2}(\S+)$/.exec(line);
+      assert.ok(found, line);
+      assert.ok(REQUIRED_ASSETS.includes(found[2]), `${found[2]} is not one of the release's files`);
+      assert.equal(found[1], sha256(join(dir, found[2])));
+    }
+
+    // A required file that is gone has no line to write: a missing line would leave that
+    // file unchecked by the promote_tag run, which reads this instead of the build.
+    unlinkSync(join(dir, "Afterglow-Mac.dmg"));
+    assert.match(writeSums(dir)[0], /Afterglow-Mac\.dmg is missing or could not be read/);
+    assert.equal(sumsText(dir).text, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("local: SHA256SUMS.txt is read back as a hash and a name, or not at all", () => {
+  const hex = "a".repeat(64);
+  assert.deepEqual(parseSums(`${hex}  Afterglow-Mac.dmg\n`), { sums: new Map([["Afterglow-Mac.dmg", hex]]), problem: null });
+  // sha256sum's own two forms, and CRLF, which GitHub does not add but a Windows
+  // editor does.
+  assert.equal(parseSums(`${hex} *Afterglow-Mac.dmg\r\n`).sums.get("Afterglow-Mac.dmg"), hex);
+  assert.equal(parseSums(`${hex.toUpperCase()}  Afterglow-Mac.dmg`).sums.get("Afterglow-Mac.dmg"), hex);
+
+  // A file cut off halfway, or one line of something else, checks less than it says.
+  assert.match(parseSums("").problem, /SHA256SUMS\.txt is empty/);
+  assert.match(parseSums(`${hex}  one\nnot a hash  two\n`).problem, /not a SHA-256 and a file name \(not a hash  two\)/);
+  assert.match(parseSums(`${"a".repeat(63)}  Afterglow-Mac.dmg`).problem, /not a SHA-256/);
 });
 
 test("local: a missing or empty file is caught before anything is published", () => {
@@ -521,15 +567,20 @@ function githubStub(dir, {
   without = [],
   manifestText = null,
   ymlText = null,
+  sums = null, // SHA256SUMS.txt as the draft has it: the folder's own unless a test says otherwise
   latestTag = null,
   latestStatus = null,
 } = {}) {
-  const assetBytes = (name) => (bytes[name] !== undefined ? Buffer.from(bytes[name]) : readFileSync(join(dir, name)));
-  const assets = REQUIRED_ASSETS.filter((name) => !without.includes(name)).map((name) => {
+  // The six required files, and the SHA256SUMS.txt every upload carries with them: made
+  // here from the folder's own files, the way `release-check.mjs local` writes it.
+  const assetBytes = (name) => (name === SUMS_NAME
+    ? (sums === null ? sumsText(dir).text : sums)
+    : bytes[name] !== undefined ? Buffer.from(bytes[name]) : readFileSync(join(dir, name)));
+  const assets = [...REQUIRED_ASSETS, SUMS_NAME].filter((name) => !without.includes(name)).map((name) => {
     const content = assetBytes(name);
     return {
       name,
-      size: size[name] !== undefined ? size[name] : content.length,
+      size: size[name] !== undefined ? size[name] : Buffer.byteLength(content),
       url: assetUrl(name),
       ...(digest[name] === null ? {} : { digest: digest[name] || `sha256:${createHash("sha256").update(content).digest("hex")}` }),
     };
@@ -777,6 +828,64 @@ test("publish: the recovery run checks the draft without a folder to compare it 
   }
 });
 
+test("publish: the recovery run checks every file, the disk image included, against the draft's SHA256SUMS.txt", async () => {
+  const dir = releaseFolder();
+  try {
+    // Neither manifest mentions Afterglow-Mac.dmg, so the sums file is all that can tell
+    // the draft's disk image from another build's: the same size, other bytes.
+    const otherDmg = Buffer.alloc(5000, 8);
+    const byDigest = githubStub(dir, { bytes: { "Afterglow-Mac.dmg": otherDmg } });
+    const digestResult = await publishDraftRelease({ fetchFn: byDigest.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
+    assert.equal(digestResult.ok, false);
+    assert.ok(
+      digestResult.problems.some((p) => /the draft's Afterglow-Mac\.dmg does not match the SHA-256 in SHA256SUMS\.txt \(and is not GitHub's digest of it\)/.test(p)),
+      digestResult.problems.join(" / "),
+    );
+    assert.equal(byDigest.calls.filter((c) => c.method === "PATCH").length, 0, "a draft with the wrong disk image stays a draft");
+    assert.ok(byDigest.calls.some((c) => c.url === assetUrl(SUMS_NAME)), "read from the draft, through the asset API");
+
+    // Without a digest the bytes are downloaded and hashed: the same wrong image, caught
+    // the only other way there is.
+    const noDigest = githubStub(dir, { bytes: { "Afterglow-Mac.dmg": otherDmg }, digest: { "Afterglow-Mac.dmg": null } });
+    const bytesResult = await publishDraftRelease({ fetchFn: noDigest.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
+    assert.equal(bytesResult.ok, false);
+    assert.ok(bytesResult.problems.some((p) => /the draft's Afterglow-Mac\.dmg does not match the SHA-256 in SHA256SUMS\.txt$/.test(p)), bytesResult.problems.join(" / "));
+    assert.ok(noDigest.calls.some((c) => c.url === assetUrl("Afterglow-Mac.dmg")), "downloaded to hash it");
+
+    // The draft the build made passes, disk image and all.
+    const right = githubStub(dir);
+    assert.deepEqual(
+      await publishDraftRelease({ fetchFn: right.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} }),
+      { ok: true, alreadyPublished: false, published: true, isLatest: true, attempts: 1, problems: [], problem: null },
+    );
+
+    // No SHA256SUMS.txt in the draft: nothing vouches for the disk image, so it is not
+    // promoted (the way out is deleting the draft and the tag and running the release).
+    const noSums = githubStub(dir, { without: [SUMS_NAME] });
+    const missing = await publishDraftRelease({ fetchFn: noSums.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
+    assert.equal(missing.ok, false);
+    assert.ok(missing.problems.some((p) => /the draft has no SHA256SUMS\.txt/.test(p)), missing.problems.join(" / "));
+    assert.equal(noSums.calls.filter((c) => c.method === "PATCH").length, 0);
+
+    // A sums file that skips a required file checks nothing for it.
+    const partial = githubStub(dir, { sums: `${sha256(join(dir, "Afterglow-Setup.exe"))}  Afterglow-Setup.exe\n` });
+    const partialResult = await publishDraftRelease({ fetchFn: partial.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
+    assert.equal(partialResult.ok, false);
+    assert.ok(
+      partialResult.problems.includes("the draft's SHA256SUMS.txt does not list Afterglow-Mac.dmg, so nothing here checks it"),
+      partialResult.problems.join(" / "),
+    );
+
+    // One line that is not a hash and a name is a failure, never a check that passes.
+    const garbage = githubStub(dir, { sums: "not a sums file\n" });
+    const garbageResult = await publishDraftRelease({ fetchFn: garbage.fetchFn, repo: REPO, version: "1.2.3", sleep: () => {} });
+    assert.equal(garbageResult.ok, false);
+    assert.ok(garbageResult.problems.some((p) => /not a SHA-256 and a file name/.test(p)), garbageResult.problems.join(" / "));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("publish: promoting a stale draft uses make_latest=false when a newer release is already latest", async () => {
   const dir = releaseFolder();
   try {
@@ -866,19 +975,51 @@ test("publish: the command takes a version and a folder, and nothing else", () =
 
 // -- the comments after publishing -----------------------------------------------
 
-test("comments: the issues a release's commits say they close", () => {
-  assert.deepEqual(fixedIssues("fix: the countdown stops\n\nCloses #12"), [12]);
-  assert.deepEqual(fixedIssues("Fixes #12, #13"), [12, 13]);
-  assert.deepEqual(fixedIssues("resolved: #9"), [9]);
-  assert.deepEqual(fixedIssues("closes #12\n\nCloses #12"), [12], "each issue gets one comment");
-  assert.deepEqual(fixedIssues("Closes #3 and closes #2"), [2, 3], "in order");
+test("comments: the numbers a release's commits say they close", () => {
+  assert.deepEqual(fixedNumbers("fix: the countdown stops\n\nCloses #12"), [12]);
+  assert.deepEqual(fixedNumbers("Fixes #12, #13"), [12, 13]);
+  assert.deepEqual(fixedNumbers("resolved: #9"), [9]);
+  assert.deepEqual(fixedNumbers("closes #12\n\nCloses #12"), [12], "each number gets one comment");
+  assert.deepEqual(fixedNumbers("Closes #3 and closes #2"), [2, 3], "in order");
   // A mention is not a fix: only GitHub's own keywords count.
-  assert.deepEqual(fixedIssues("see #12 and #13"), []);
-  assert.deepEqual(fixedIssues("#12 was closed by the release"), []);
-  assert.deepEqual(fixedIssues("feat: close the window (#8)"), [], "the word alone, with no number after it");
-  assert.deepEqual(fixedIssues("feat: closes #5 (#77)"), [5], "the PR number next to it is not a fix");
-  assert.deepEqual(fixedIssues(""), []);
-  assert.deepEqual(fixedIssues(null), []);
+  assert.deepEqual(fixedNumbers("see #12 and #13"), []);
+  assert.deepEqual(fixedNumbers("#12 was closed by the release"), []);
+  assert.deepEqual(fixedNumbers("feat: close the window (#8)"), [], "the word alone, with no number after it");
+  assert.deepEqual(fixedNumbers("feat: closes #5 (#77)"), [5], "the PR number next to it is not a fix");
+  assert.deepEqual(fixedNumbers(""), []);
+  assert.deepEqual(fixedNumbers(null), []);
+});
+
+test("comments: the comment goes on the number, issue or pull request alike", () => {
+  // One number per issue and per pull request, and one endpoint that posts to either:
+  // a `Closes #12` in a commit body closes whichever 12 is, so nothing here guesses
+  // which of the two it read, and a pull request gets the comment too.
+  const calls = [];
+  const run = (bin, args) => {
+    calls.push([bin, ...args]);
+    return "";
+  };
+  const posted = postComment({ repo: "oweber3/afterglow", number: 12, body: "Fixed in Afterglow 0.4.1: https://example/0.4.1", run });
+  assert.deepEqual(posted, { ok: true, problem: null });
+  assert.deepEqual(calls[0].slice(0, 3), ["gh", "api", "--method"], "gh api, not `gh issue comment`: the number may be a pull request");
+  assert.equal(calls[0][3], "POST");
+  assert.equal(calls[0][4], "repos/oweber3/afterglow/issues/12/comments", "the endpoint GitHub serves for both");
+  assert.equal(calls[0][5], "-f");
+  assert.match(calls[0][6], /^body=Fixed in Afterglow 0\.4\.1: /);
+
+  // A comment that cannot be posted is a warning on a release that is already published,
+  // never a failed release: the first line of what gh said, and no throw.
+  const refused = postComment({
+    repo: "oweber3/afterglow",
+    number: 9,
+    body: "x",
+    run: () => {
+      const err = new Error("Command failed");
+      err.stderr = "HTTP 403: Resource not accessible by integration\nsecond line\n";
+      throw err;
+    },
+  });
+  assert.deepEqual(refused, { ok: false, problem: "HTTP 403: Resource not accessible by integration" });
 });
 
 test("comments: previousReleaseTag picks the previous v* tag in ancestry, not globally highest", () => {
@@ -908,7 +1049,7 @@ test("comments: previousReleaseTag picks the previous v* tag in ancestry, not gl
     assert.equal(previousReleaseTag("v0.2.0", { cwd: repo }), "v0.1.0");
     assert.equal(previousReleaseTag("v0.1.0", { cwd: repo }), "");
     const log = git(["log", "--format=%B", `${previousReleaseTag("v0.2.0", { cwd: repo })}..v0.2.0`]);
-    assert.deepEqual(fixedIssues(log), [2]);
+    assert.deepEqual(fixedNumbers(log), [2]);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
@@ -939,7 +1080,11 @@ const reply = (status, body) => ({
     if (Buffer.isBuffer(body) || body instanceof Uint8Array) {
       return body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
     }
-    if (typeof body === "string") return Buffer.from(body, "utf8").buffer;
+    // Over the bytes only: a pooled Buffer's ArrayBuffer is far bigger than the file.
+    if (typeof body === "string") {
+      const bytes = Buffer.from(body, "utf8");
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    }
     throw new Error("no bytes");
   },
 });
@@ -983,14 +1128,51 @@ test("dev-publish: builds are compared by run number, not by the version in fron
   assert.equal(devRun("0.2.1"), null);
 });
 
-test("dev-publish: no prerelease, or no dev.yml on it, is a confirmed nothing", async () => {
+test("dev-publish: no prerelease, or a page with none of the build's files, is a confirmed nothing", async () => {
   const noRelease = fakeFetch([[API_TAG, reply(404, { message: "Not Found" })]]);
-  assert.deepEqual(await fetchLiveDevYml({ fetchFn: noRelease, repo: "oweber3/afterglow" }), { liveYml: null, problem: null });
+  assert.deepEqual(await fetchLiveDevYml({ fetchFn: noRelease, repo: "oweber3/afterglow" }), { liveYml: null, problem: null, orphaned: [] });
   assert.deepEqual(await decideDevPublish({ fetchFn: noRelease, repo: "oweber3/afterglow", version: "0.2.1-dev.8" }), { status: "publish", live: null, problem: null });
 
-  // The release is there, the asset is not: also nothing to compare against.
-  const noAsset = fakeFetch([[API_TAG, reply(200, { assets: [{ name: "Afterglow-Dev-Setup.exe", url: ASSET }] })]]);
+  // The release is there with nothing of this build's on it: a first publish.
+  const noAsset = fakeFetch([[API_TAG, reply(200, { assets: [{ name: "notes.txt", url: ASSET }] })]]);
   assert.deepEqual(await decideDevPublish({ fetchFn: noAsset, repo: "oweber3/afterglow", version: "0.2.1-dev.8" }), { status: "publish", live: null, problem: null });
+});
+
+test("dev-publish: a manifest that is gone while the build's own files are there is never a first publish", async () => {
+  // A newer run's `gh release upload --clobber` removes dev.yml (or dev-mac.json) before
+  // putting it back, and an upload that failed leaves it gone for good. An older run's job
+  // that read the missing manifest as "nothing there" then replaced the newer installer
+  // with its own, which is what this must not do.
+  const windows = fakeFetch([[API_TAG, reply(200, {
+    assets: [
+      { name: "Afterglow-Dev-Setup.exe", url: ASSET },
+      { name: "Afterglow-Dev-Setup.exe.blockmap", url: ASSET },
+    ],
+  })]]);
+  const win = await decideDevPublish({ fetchFn: windows, repo: "oweber3/afterglow", version: "0.2.1-dev.8" });
+  assert.equal(win.status, "ambiguous");
+  assert.equal(win.live, null);
+  assert.match(win.problem, /has Afterglow-Dev-Setup\.exe and Afterglow-Dev-Setup\.exe\.blockmap but no dev\.yml/);
+  assert.deepEqual((await fetchLiveDevYml({ fetchFn: windows, repo: "oweber3/afterglow" })).orphaned, ["Afterglow-Dev-Setup.exe", "Afterglow-Dev-Setup.exe.blockmap"]);
+
+  // The Mac is the same question about its own two files (the dmg, the zip).
+  const mac = fakeFetch([[API_TAG, reply(200, {
+    assets: [
+      { name: "Afterglow-Dev-Mac.dmg", url: ASSET },
+      { name: "Afterglow-Dev-Mac.zip", url: ASSET },
+    ],
+  })]]);
+  const macDecision = await decideDevPublish({ fetchFn: mac, repo: "oweber3/afterglow", version: "0.2.1-dev.8", manifest: "dev-mac.json" });
+  assert.equal(macDecision.status, "ambiguous");
+  assert.match(macDecision.problem, /Afterglow-Dev-Mac\.dmg and Afterglow-Dev-Mac\.zip but no dev-mac\.json/);
+  const onlyZip = fakeFetch([[API_TAG, reply(200, { assets: [{ name: "Afterglow-Dev-Mac.zip", url: ASSET }] })]]);
+  assert.equal((await decideDevPublish({ fetchFn: onlyZip, repo: "oweber3/afterglow", version: "0.2.1-dev.8", manifest: "dev-mac.json" })).status, "ambiguous", "either file is enough to stop");
+
+  // Each job asks about its own build, so the other one's files are no reason to stop.
+  const windowsOnly = fakeFetch([[API_TAG, reply(200, { assets: [{ name: "Afterglow-Dev-Setup.exe", url: ASSET }] })]]);
+  assert.equal((await decideDevPublish({ fetchFn: windowsOnly, repo: "oweber3/afterglow", version: "0.2.1-dev.8", manifest: "dev-mac.json" })).status, "publish");
+  const macOnly = fakeFetch([[API_TAG, reply(200, { assets: [{ name: "Afterglow-Dev-Mac.zip", url: ASSET }] })]]);
+  assert.equal((await decideDevPublish({ fetchFn: macOnly, repo: "oweber3/afterglow", version: "0.2.1-dev.8" })).status, "publish");
 });
 
 test("dev-publish: a read that failed is never 'nothing there'", async () => {
@@ -1070,7 +1252,8 @@ test("release.yml: every file is checked locally, then the draft's own files are
   const wf = read(".github/workflows/release.yml");
   const publish = wf.slice(wf.indexOf("  publish:"), wf.indexOf("  attach-intel:"));
 
-  // The six files, and the manifests agreeing with them, before semantic-release.
+  // The six files, and the manifests agreeing with them, before semantic-release: this is
+  // also what writes SHA256SUMS.txt, so the upload has it.
   assert.match(publish, /release-check\.mjs local release-files "\$VERSION"/);
   assert.ok(publish.indexOf("release-check.mjs local release-files") < publish.indexOf("semantic-release > release.log"));
 
@@ -1087,9 +1270,10 @@ test("release.yml: every file is checked locally, then the draft's own files are
   assert.doesNotMatch(publish, /-F draft=false/);
   assert.doesNotMatch(publish, /node -e/);
 
-  // The release's file names are CLAUDE.md's, and its asset list agrees.
+  // The release's file names are CLAUDE.md's, plus SHA256SUMS.txt: the record the
+  // promote run checks the draft against, not a file the site or an updater reads.
   const assets = options.assets.map((a) => a.path.replace("release-files/", ""));
-  assert.deepEqual([...assets].sort(), [...REQUIRED_ASSETS].sort());
+  assert.deepEqual([...assets].sort(), [...REQUIRED_ASSETS, SUMS_NAME].sort());
 
   // Then the published release is checked again as the newest one, with the manifest the
   // release itself has: a download that failed is a failed check, never one less thing.
@@ -1100,7 +1284,7 @@ test("release.yml: every file is checked locally, then the draft's own files are
   assert.doesNotMatch(publish, /build-mac-intel|Afterglow-Mac-Intel/, "the Intel files never hold the release back");
 });
 
-test("release.yml: the issues are commented on after the release is published, not by the plugin", () => {
+test("release.yml: the issues and pull requests are commented on after the release is published", () => {
   const wf = read(".github/workflows/release.yml");
   const publish = wf.slice(wf.indexOf("  publish:"), wf.indexOf("  attach-intel:"));
   const options = JSON.parse(read(".releaserc.json")).plugins.find((p) => Array.isArray(p) && p[0] === "@semantic-release/github")[1];
@@ -1112,6 +1296,7 @@ test("release.yml: the issues are commented on after the release is published, n
   assert.match(publish, /id: publish/);
   assert.match(publish, /if: steps\.publish\.outputs\.published == 'true'/, "and only by the run that published it, so a re-run says nothing twice");
   assert.match(wf, /issues: write/, "the comment needs the permission");
+  assert.match(wf, /pull-requests: write/, "a `Closes #12` can name a pull request as well as an issue");
 });
 
 test("release.yml: a draft that could not be published is recovered with promote_tag, not by deleting the tag", () => {
@@ -1130,11 +1315,35 @@ test("release.yml: a draft that could not be published is recovered with promote
   assert.match(promote, /gh release view "v\$VERSION" --json tagName,isDraft,isPrerelease,assets/);
   assert.match(promote, /gh release view --json tagName,isDraft,isPrerelease,assets/);
   assert.match(promote, /release-check\.mjs release release-check\/release\.json "\$VERSION" --manifest release-check\/latest-mac\.json/, "and it is read back as the published release");
-  assert.match(promote, /::notice::.*Intel/);
+  // Both Intel files are checked, not just the disk image: attach-intel uploads the two
+  // together, and a release with one of them is a Mac that finds half an update.
+  const noticeAt = promote.indexOf("::notice::");
+  const noticeCheck = promote.slice(promote.lastIndexOf("if !", noticeAt), noticeAt);
+  assert.ok(noticeCheck.includes('"Afterglow-Mac-Intel\\.dmg"'), noticeCheck);
+  assert.ok(noticeCheck.includes('"Afterglow-Mac-Intel\\.zip"'), noticeCheck);
+  assert.match(noticeCheck, /\|\|/, "the notice is printed when either one is missing");
   assert.match(promote, /release-check\.mjs comments "\$VERSION"/);
   // A normal push does not run the recovery; a recovery does not build or test anything.
   assert.match(wf, /if: github\.ref == 'refs\/heads\/main' && inputs\.promote_tag == ''/);
   assert.match(wf, /if: inputs\.promote_tag == ''\n    uses: \.\/\.github\/workflows\/tests\.yml/);
+});
+
+test("release.yml: the Intel files are read back from the release, not just uploaded", () => {
+  const wf = read(".github/workflows/release.yml");
+  const intel = wf.slice(wf.indexOf("  attach-intel:"), wf.indexOf("  promote:"));
+  const upload = intel.indexOf('gh release upload "v$VERSION" release-files/Afterglow-Mac-Intel.dmg release-files/Afterglow-Mac-Intel.zip');
+  const manifest = intel.indexOf('gh release upload "v$VERSION" release-files/latest-mac.json');
+  assert.ok(upload > 0 && upload < manifest, "the files first, then the manifest that names the zip");
+  // The upload is not the word for it: what a Mac downloads is. The release is read
+  // back with the manifest this job just replaced (the Intel zip at the size it says,
+  // and the six required files still there), and both Intel files are compared with
+  // the ones built here, byte for byte: no manifest names the disk image.
+  const readBack = intel.indexOf('gh release view "v$VERSION" --json tagName,isDraft,isPrerelease,assets');
+  assert.ok(readBack > manifest, "after the manifest replaced");
+  assert.ok(intel.indexOf('gh release download "v$VERSION" --pattern latest-mac.json --dir release-check') > manifest);
+  assert.match(intel, /release-check\.mjs release release-check\/release\.json "\$VERSION" --manifest release-check\/latest-mac\.json/);
+  assert.match(intel, /for f in Afterglow-Mac-Intel\.dmg Afterglow-Mac-Intel\.zip; do/);
+  assert.match(intel, /cmp "release-check\/\$f" "release-files\/\$f"/);
 });
 
 test("dev-build.yml: the Windows job compares with the build on the prerelease too", () => {

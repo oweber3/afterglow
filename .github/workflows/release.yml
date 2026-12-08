@@ -22,7 +22,9 @@
 #                 one the builds were stamped with: a second dry run, read from the
 #                 same file, has to name exactly that version. The six files are
 #                 checked locally first (release-check.mjs local: present, not empty,
-#                 latest.yml and latest-mac.json disagreeing with nothing). Then
+#                 latest.yml and latest-mac.json disagreeing with nothing), which also
+#                 writes SHA256SUMS.txt next to them: the SHA-256 of each of them, the
+#                 only record of Afterglow-Mac.dmg that either manifest lacks. Then
 #                 semantic-release creates the release as a draft (draftRelease in
 #                 .releaserc.json, and no comments: a draft's page is not open) and
 #                 uploads Afterglow-Setup.exe and Afterglow-Mac.dmg (the site links to
@@ -31,31 +33,36 @@
 #                 latest release; packaging/updater-files.mjs renames the files and
 #                 checks latest.yml against the installer), and Afterglow-Mac.zip with
 #                 latest-mac.json (Apple Silicon only) for the Mac app's updater
-#                 (electron/lib/updates.js). `release-check.mjs publish` then reads that
-#                 draft back: its own latest-mac.json and latest.yml through the asset
-#                 API (a draft's files are not on /releases/download), every one of those
+#                 (electron/lib/updates.js), and SHA256SUMS.txt. `release-check.mjs
+#                 publish` then reads that draft back: its own latest-mac.json and
+#                 latest.yml through the asset API (a draft's files are not on
+#                 /releases/download), every one of those
 #                 six files, GitHub's sizes and digests against the files validated here,
 #                 and latest-mac.json naming the zip that is there. Only then does it
 #                 PATCH the draft to published, retrying with a growing pause, and read
-#                 the release back to see that GitHub says published. The issues those
-#                 commits say they close are commented on once it is (the plugin's
-#                 successCommentCondition is false: its comment would link a draft). Any
-#                 step short of that fails the run and says what is missing, and what to
-#                 do about it.
+#                 the release back to see that GitHub says published. The issues and
+#                 pull requests those commits say they close are commented on once it is
+#                 (the plugin's successCommentCondition is false: its comment would link a
+#                 draft). Any step short of that fails the run and says what is missing,
+#                 and what to do about it.
 #   attach-intel  the Intel build is the slowest, so the release does not wait for
 #                 it: once both exist it adds Afterglow-Mac-Intel.dmg and
 #                 Afterglow-Mac-Intel.zip to the release, then replaces
 #                 latest-mac.json with one that also lists the Intel zip (the zip
 #                 first, so no Mac reads an entry for a file not there yet; Intel
-#                 Macs wait a few hours for it). If the Intel build fails, the
-#                 release stays without those files, Intel Macs offer the download
-#                 page, and the run shows the failed job.
+#                 Macs wait a few hours for it), and reads the release back with that
+#                 manifest and compares both Intel files with the ones it built. If
+#                 the Intel build fails, the release stays without those files, Intel
+#                 Macs offer the download page, and the run shows the failed job.
 #   promote       by hand only (promote_tag below): the recovery path. A run that
 #                 tagged a complete draft but could not make GitHub publish it leaves
 #                 a tag, a draft and nothing for a later run to do; instead of deleting
 #                 the tag, run this workflow with promote_tag=v<version> and it checks
-#                 that draft again (downloading its zip and installer to verify their
-#                 sha512 against latest-mac.json / latest.yml and GitHub's digest),
+#                 that draft again (every required file against its SHA-256 in the
+#                 draft's own SHA256SUMS.txt — GitHub's digest where there is one, the
+#                 downloaded bytes where there is not, which is the only check
+#                 Afterglow-Mac.dmg gets — and its zip and installer also against the
+#                 sha512 in latest-mac.json / latest.yml),
 #                 publishes it with make_latest=false if a newer release is already
 #                 latest, verifies it is published with all files, and prints a notice
 #                 if the optional Intel Mac files are not attached.
@@ -256,8 +263,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write # tag and release
-      issues: write # comment on issues a release fixes
-      pull-requests: write
+      issues: write # comment on the issues a release fixes
+      pull-requests: write # and on the pull requests its commits close the same way
     steps:
       - uses: actions/checkout@v5
         with:
@@ -290,7 +297,9 @@ jobs:
         # The six files CLAUDE.md names, with content, and both manifests agreeing
         # with the files next to them (name, size, SHA-512). A release missing one
         # of them is one every installed app fails to update from, so it is not
-        # made at all.
+        # made at all. It writes SHA256SUMS.txt for the same six, which the release
+        # uploads too: a promote_tag run reads it to check the draft against the
+        # build that made it, the disk image included (no manifest names that one).
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: node packaging/release-check.mjs local release-files "$VERSION"
@@ -349,12 +358,13 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: node packaging/release-check.mjs publish "$VERSION" --local release-files
 
-      - name: The release comments on the issues its commits fixed
+      - name: The release comments on the issues and pull requests its commits fixed
         # @semantic-release/github would comment as soon as the release existed, which
         # is a draft nobody can open (successCommentCondition is false in .releaserc.json);
         # CLAUDE.md keeps the comment, so it happens here, once this run published the
-        # release: every issue the commits since the last tag say they close gets one. A
-        # run that finds it already published says nothing a second time.
+        # release: every issue or pull request the commits since the last tag say they
+        # close gets one (GitHub numbers them together, and one endpoint comments on
+        # either). A run that finds it already published says nothing a second time.
         if: steps.publish.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -410,7 +420,8 @@ jobs:
           fi
 
   attach-intel:
-    # Adds the Intel Mac download to the release publish just made.
+    # Adds the Intel Mac downloads to the release publish just made, then reads them back
+    # off that release: the job is not done when the upload command returned.
     needs: [version, build-mac-intel, publish]
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.build-mac-intel.result == 'success' }}
     runs-on: ubuntu-latest
@@ -440,26 +451,48 @@ jobs:
           gh release upload "v$VERSION" release-files/Afterglow-Mac-Intel.dmg release-files/Afterglow-Mac-Intel.zip --clobber --repo "$GITHUB_REPOSITORY"
           gh release upload "v$VERSION" release-files/latest-mac.json --clobber --repo "$GITHUB_REPOSITORY"
 
+      - name: The release has the Intel files, and a manifest that names them
+        # The upload is not the word for it: what a Mac downloads is. The published
+        # release is read back with the manifest this job just replaced — that checks
+        # the Intel zip is there at the size the manifest says, and that the six
+        # required files are all still there — and both Intel files are compared with
+        # the ones built here, byte for byte (`cmp`), since no manifest names the disk
+        # image. Nothing is deleted if this fails: the GitHub release keeps what it has.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p release-check
+          gh release view "v$VERSION" --json tagName,isDraft,isPrerelease,assets --repo "$GITHUB_REPOSITORY" > release-check/release.json
+          gh release download "v$VERSION" --pattern latest-mac.json --dir release-check --clobber --repo "$GITHUB_REPOSITORY"
+          node packaging/release-check.mjs release release-check/release.json "$VERSION" --manifest release-check/latest-mac.json
+          for f in Afterglow-Mac-Intel.dmg Afterglow-Mac-Intel.zip; do
+            gh release download "v$VERSION" --pattern "$f" --dir release-check --clobber --repo "$GITHUB_REPOSITORY"
+            cmp "release-check/$f" "release-files/$f"
+          done
+          echo "v$VERSION has Afterglow-Mac-Intel.dmg and Afterglow-Mac-Intel.zip, byte for byte what this run built, and latest-mac.json on it lists the zip"
+
   promote:
     # Recovery, by hand only (Actions > Release > Run workflow, promote_tag set): a run
     # that tagged and uploaded a complete draft but could not make GitHub publish it
     # leaves a tag, a draft, and nothing for a later run to do — semantic-release then
     # finds no new commits, so the tag cannot just be pushed again. Deleting the tag is
     # not needed either: this finds the draft for that tag, downloads and verifies its
-    # manifests and binaries (release-check.mjs publish, without --local), publishes
-    # it (using make_latest=false if a newer release is already latest), and verifies
-    # the published release.
+    # manifests and binaries — every required file against the draft's own
+    # SHA256SUMS.txt, the disk image included; release-check.mjs publish, without
+    # --local — publishes it (using make_latest=false if a newer release is already
+    # latest), and verifies the published release.
     if: github.event_name == 'workflow_dispatch' && inputs.promote_tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write # publish the draft
-      issues: write # comment on the issues it fixes
+      issues: write # comment on the issues the release fixes
       pull-requests: write # a commit body can name a pull request instead
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0 # the tag, for the issues the release fixes
+          fetch-depth: 0 # the tag, for the issues and pull requests the release fixes
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -480,9 +513,12 @@ jobs:
       - name: The draft for that tag, checked, then published
         id: publish
         # VERSION comes from the step above (GITHUB_ENV). No --local: the build is not
-        # on this machine, so publish downloads the draft's Mac zip(s) and Windows
-        # installer via the asset API and verifies their SHA-512 against the draft's
-        # manifests (and GitHub's digest when present), and checks /releases/latest so
+        # on this machine, so publish reads the draft's own SHA256SUMS.txt and checks
+        # every required file against it — GitHub's digest where the API returns one,
+        # the downloaded bytes where it does not, which is the only check
+        # Afterglow-Mac.dmg gets — and downloads the Mac zip(s) and Windows installer to
+        # verify their SHA-512 against the draft's manifests too. A draft without
+        # SHA256SUMS.txt is not promoted. It also checks /releases/latest so
         # a stale draft publishes with make_latest=false.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -528,10 +564,12 @@ jobs:
             fi
             exit 1
           fi
-          if ! grep -q '"Afterglow-Mac-Intel\.dmg"' release-check/release.json; then
-            echo "::notice::v$VERSION does not have the optional Intel Mac files (Afterglow-Mac-Intel.dmg, Afterglow-Mac-Intel.zip). Promote skips attaching them: attach the mac-intel artifact from the original release run by hand (packaging/updater-files.mjs --mac-intel + gh release upload) if needed."
+          # Both, not just the disk image: attach-intel uploads the two together, and a
+          # release with one of them is one a Mac may find half there.
+          if ! grep -q '"Afterglow-Mac-Intel\.dmg"' release-check/release.json || ! grep -q '"Afterglow-Mac-Intel\.zip"' release-check/release.json; then
+            echo "::notice::v$VERSION does not have both optional Intel Mac files (Afterglow-Mac-Intel.dmg and Afterglow-Mac-Intel.zip). Promote skips attaching them: attach the mac-intel artifact from the original release run by hand (packaging/updater-files.mjs --mac-intel + gh release upload) if needed."
           fi
-      - name: The release comments on the issues its commits fixed
+      - name: The release comments on the issues and pull requests its commits fixed
         if: steps.publish.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

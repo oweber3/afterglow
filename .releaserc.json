@@ -53,7 +53,8 @@
           { "path": "release-files/Afterglow-Setup.exe.blockmap" },
           { "path": "release-files/latest.yml" },
           { "path": "release-files/latest-mac.json" },
-          { "path": "release-files/Afterglow-Mac.zip" }
+          { "path": "release-files/Afterglow-Mac.zip" },
+          { "path": "release-files/SHA256SUMS.txt" }
         ],
         "draftRelease": true,
         "successCommentCondition": false,

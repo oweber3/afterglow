@@ -93,8 +93,10 @@ August 2027, after which the Intel build has to go). The Intel build is the
 slowest, so the release does not wait for it: the builds start while the tests
 run, the release is published (once the tests passed) with the Windows and
 Apple Silicon files, and the `attach-intel` job adds `Afterglow-Mac-Intel.dmg`
-to it a few minutes later. If the Intel build fails, the release stays without
-that file and the run shows the failed job. The Intel image has not been tried
+and `Afterglow-Mac-Intel.zip` to it a few minutes later, then reads the release
+back with the manifest it just replaced and compares both files with the ones it
+built, byte for byte. If the Intel build fails, the release stays without
+those files and the run shows the failed job. The Intel image has not been tried
 on a real Intel Mac.
 
 ### What the app's updater needs
@@ -148,10 +150,16 @@ name, GitHub's size — and digest, where the API returns one — against the fi
 it checked before uploading, and `latest-mac.json` naming the zip that is there.
 It then asks GitHub to publish the draft, retries a refused request or one
 GitHub accepted but did not apply (five attempts, growing pause), and reads the
-release back to see `draft: false`. The issues the release's commits say they
-close (`Closes #12`) are commented on after that, not by `@semantic-release/github`
-(`successCommentCondition: false` in `.releaserc.json`: that comment would link a
-draft nobody can open).
+release back to see `draft: false`. The issues and pull requests the release's
+commits say they close (`Closes #12`) are commented on after that, not by
+`@semantic-release/github` (`successCommentCondition: false` in
+`.releaserc.json`: that comment would link a draft nobody can open).
+
+Every release also carries **`SHA256SUMS.txt`**, which the local check writes from
+the files it just validated: one line per required file, `<sha256>  <name>`. It is
+not one of the names the site or either updater reads, so it is extra — but it is
+the only record of `Afterglow-Mac.dmg`, which neither `latest.yml` nor
+`latest-mac.json` mentions. The `promote` job below reads it.
 
 If the publish step still fails while the draft is complete and the tag is
 pushed, **do not delete the tag**: no later run would find anything new to
@@ -161,18 +169,25 @@ release, and the upload is fine. Publish it by hand instead:
 2. In `promote_tag`, the tag of that release: `v` and its version, for example
    `v0.4.1`. Leave it empty for a normal release run.
 3. **Run workflow**. The `promote` job finds that draft, checks the same files,
-   downloads the draft's Mac zip(s) and Windows installer through the asset API
-   to verify their SHA-512 against `latest-mac.json` and `latest.yml` (and
-   GitHub's `digest` when present), and checks GitHub's current latest release:
+   reads the draft's own `SHA256SUMS.txt` and checks every required file against
+   it — GitHub's `digest` where the API returns one, the downloaded bytes where it
+   does not, which is the only check `Afterglow-Mac.dmg` gets — and downloads the
+   draft's Mac zip(s) and Windows installer through the asset API
+   to verify their SHA-512 against `latest-mac.json` and `latest.yml` too, and
+   checks GitHub's current latest release:
    if a newer release is already published, it publishes with `make_latest=false`
    (so `latest` never moves backward) and checks that tag directly instead of
    `/releases/latest`; otherwise it publishes normally and checks it is the
-   newest published release. It then comments on the issues the commits since
-   the previous `v*` tag in its ancestry say they fix, and prints a notice if
-   the optional Intel Mac files are not attached (`promote` skips attaching them,
-   so attach the original run's `mac-intel` artifact with
+   newest published release. It then comments on the issues and pull requests the
+   commits since the previous `v*` tag in its ancestry say they fix, and prints a
+   notice if the optional Intel Mac files are not attached (`promote` skips
+   attaching them, so attach the original run's `mac-intel` artifact with
    `packaging/updater-files.mjs --mac-intel` and `gh release upload` if needed).
    Running it on a release that is already published changes nothing.
+
+A draft with no `SHA256SUMS.txt` cannot be promoted at all (nothing would vouch for
+its disk image): that is a draft from before the file existed, and the way out is
+the one below, deleting the draft and the tag and running the release again.
 
 A draft whose *files* are wrong is the other case, and the failing step says
 which file: delete that draft release and the tag on GitHub, then run the
@@ -285,7 +300,7 @@ A second app, **Afterglow Dev**, for trying what is on `develop` day to day with
 
 **On the Mac (Apple Silicon).** The same workflow builds **Afterglow Dev.app** at the same time (job `build-mac`: `./packaging/build.sh --channel dev --version X.Y.Z-dev.N`, the same version as Windows), signed with the Afterglow certificate like releases (the `MAC_CERT_*` secrets; ad hoc without them). It has its own bundle id (`com.afterglow.desktop.dev`), so macOS keeps its permissions apart from Afterglow's, and its own settings and port as on Windows.
 
-- **Published** by job `publish-mac`, only once the Windows job passed the tests and published: `Afterglow-Dev-Mac.dmg` (first install), `Afterglow-Dev-Mac.zip` and `dev-mac.json` (written by `node packaging/updater-files.mjs --mac-dev`), on the same `dev-build` prerelease. None of these names is a release's, and nothing else reads them. The zip goes up before `dev-mac.json`; a Mac Dev app that checks in between finds a file that doesn't match and simply tries again at its next check. A re-run of an older run's job never replaces a newer build: both dev jobs ask GitHub with `node packaging/release-check.mjs dev-publish` (the Mac adds `--manifest dev-mac.json`) and compare run numbers, so `0.2.1-dev.100` is newer than `0.2.2-dev.99`, and a manifest that could not be read fails the run instead of looking like a first publish.
+- **Published** by job `publish-mac`, only once the Windows job passed the tests and published: `Afterglow-Dev-Mac.dmg` (first install), `Afterglow-Dev-Mac.zip` and `dev-mac.json` (written by `node packaging/updater-files.mjs --mac-dev`), on the same `dev-build` prerelease. None of these names is a release's, and nothing else reads them. The zip goes up before `dev-mac.json`; a Mac Dev app that checks in between finds a file that doesn't match and simply tries again at its next check. A re-run of an older run's job never replaces a newer build: both dev jobs ask GitHub with `node packaging/release-check.mjs dev-publish` (the Mac adds `--manifest dev-mac.json`) and compare run numbers, so `0.2.1-dev.100` is newer than `0.2.2-dev.99`, and a manifest that could not be read fails the run instead of looking like a first publish. A manifest that is gone while the build's own files are there is the same failure, not a first publish: that page is a newer run mid upload (`gh release upload --clobber` removes `dev.yml` / `dev-mac.json` before putting it back) or one whose manifest upload failed, so an older run does not publish over it. `Afterglow-Dev-Setup.exe`, `Afterglow-Dev-Mac.zip` and `Afterglow-Dev-Mac.dmg` all count as that build's files.
 - **If the Mac build fails**, Windows is published all the same; the prerelease keeps the last Mac build, and the Mac Dev app stays on it until a later build succeeds.
 - **Updates:** the Mac Dev app reads `dev-mac.json` (never the latest release) and installs the zip itself, exactly as Afterglow does with a release ("Updates" in `electron/README.md`); its downloads go to `~/Library/Caches/com.afterglow.desktop.update-dev`. Afterglow itself never looks at the prerelease.
 - **First install:** https://github.com/oweber3/afterglow/releases/download/dev-build/Afterglow-Dev-Mac.dmg. Open it, drag **Afterglow Dev** to Applications, and open it from there (the first time: System Settings > Privacy & Security > **Open Anyway**, as for Afterglow). Only a copy in Applications updates itself.

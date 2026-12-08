@@ -20,7 +20,9 @@
 # Neither job goes back over a newer build: a re-run of an older run's job reads the
 # manifest the prerelease has (Windows: dev.yml, Mac: dev-mac.json) through GitHub's
 # asset API — packaging/release-check.mjs dev-publish, the same command for both, so a
-# read that failed is a failure and not "nothing there" — and compares the run numbers.
+# read that failed is a failure and not "nothing there", and so is a manifest that is
+# gone while the build's own files (installer, zip, dmg) are there: that is a newer run
+# mid upload, or one whose manifest upload failed — and compares the run numbers.
 # The Mac build compares by run number only, like Windows: 0.2.1-dev.100 is newer than
 # 0.2.2-dev.99, whichever release the dev build sits above.
 name: Dev build
@@ -113,7 +115,10 @@ jobs:
           $notes = "Afterglow Dev $v, built from develop at ${{ github.sha }}. Installs next to Afterglow and updates itself from this page. Not a release."
           # Never over a newer build (a re-run of an older run's job). It is asked
           # of GitHub, not of a file a failed download left behind: a dev.yml that
-          # cannot be read is a failure here, never "there is nothing there". Exit
+          # cannot be read is a failure here, never "there is nothing there". A page
+          # with the installer but no dev.yml is not a first publish either — it is a
+          # build mid upload (--clobber removes dev.yml before putting it back) or one
+          # whose manifest upload failed — so that fails here too. Exit
           # 3: the page already has a newer Afterglow Dev, so this run's files stay
           # out. Builds are compared by run number (0.2.1-dev.100 is newer than
           # 0.2.2-dev.99: the release the dev build sits above can change beneath
@@ -131,7 +136,7 @@ jobs:
             exit 0
           }
           if ($decision -ne 0) {
-            Write-Host "::error::Could not read the dev-build prerelease, so $v is not published: publishing over a newer build is worse than not publishing."
+            Write-Host "::error::Could not read the dev-build prerelease, or its dev.yml is missing while its installer is there, so $v is not published: publishing over a newer build is worse than not publishing."
             exit 1
           }
           gh release view dev-build *> $null
@@ -222,7 +227,9 @@ jobs:
         # GitHub the way the Windows job asks it: dev-mac.json is read through the
         # asset API by packaging/release-check.mjs, and a read that failed (network, a
         # 500) is a failure here, never "there is nothing there" — a download that
-        # merely failed used to look like a first publish. Exit 3: the page already has
+        # merely failed used to look like a first publish. The zip or dmg being there
+        # without dev-mac.json is the same failure: that is a build mid upload, or one
+        # whose manifest upload failed, not a first publish. Exit 3: the page already has
         # a newer Mac build, so this run's files stay out. Builds are compared by run
         # number (0.2.1-dev.100 is newer than 0.2.2-dev.99), the same comparator the
         # Windows job uses (--manifest dev-mac.json is the only difference).
@@ -248,7 +255,7 @@ jobs:
             exit 0
           fi
           if [ "$decision" -ne 0 ]; then
-            echo "::error::Could not read the dev-build prerelease, so the Mac files of $VERSION are not published: publishing over a newer build is worse than not publishing."
+            echo "::error::Could not read the dev-build prerelease, or its dev-mac.json is missing while the Mac files are there, so the Mac files of $VERSION are not published: publishing over a newer build is worse than not publishing."
             exit 1
           fi
           gh release upload dev-build mac-files/Afterglow-Dev-Mac.dmg mac-files/Afterglow-Dev-Mac.zip --clobber --repo "$GITHUB_REPOSITORY"
