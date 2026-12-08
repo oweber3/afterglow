@@ -1,0 +1,13 @@
+Microsoft Visual C++ Redistributable: vcruntime140.dll, vcruntime140_1.dll
+
+Afterglow's backend is built with Microsoft Visual Studio, and the frozen backend
+carries the C/C++ runtime DLLs that the CPython build it was made with links
+against. Microsoft permits an application built with Visual Studio to redistribute
+those files, under the Microsoft license terms for the Microsoft Visual C++
+Redistributable. Those terms are published with Visual Studio and at
+https://learn.microsoft.com/visualstudio/releases/2022/redistribution ("Microsoft
+Visual C++ Redistributable", then "License terms"); they are Microsoft's terms,
+not a document Afterglow can reproduce here.
+
+The Universal C Runtime (ucrtbase.dll) and the rest of the Windows API DLLs are
+part of Windows: Afterglow uses them and never copies them.
