@@ -33,7 +33,7 @@ import { lineIndexAt, wordTimings } from "../../shared/timing.js";
 import { GAP, statusWords } from "../../shared/lyricstatus.js";
 import {
   BAND_HEIGHT, BAND_TOP, FOOTPRINT, LINGER_MS, METRICS,
-  buildScene, crispAt, dripsOf, flowAt, flowingAt, meltAt, rgbOf, smooth,
+  buildScene, crispAt, dripsOf, flowAt, flowingAt, meltAt, rgbOf, scrollAt, smooth,
 } from "./stanza.js";
 import { plainLineAt, plainLineWords, plainLines } from "./lines.js";
 import { createWidthCache } from "./cache.js";
@@ -428,6 +428,12 @@ function drawLiquid(position) {
   ctx.beginPath();
   ctx.rect(0, height * BAND_TOP, width, height * BAND_HEIGHT);
   ctx.clip();
+
+  // The row the song has reached is the one in the middle of the band: a line taller than the band
+  // pours through it a window of rows at a time as it is sung (stanza.js scrollAt), rather than
+  // stopping after the rows that happen to fit.
+  const scroll = scrollAt(scene, position);
+  if (scroll) ctx.translate(0, scroll);
 
   const melt = meltAt(scene, position);
   const size = scene.fontSize;

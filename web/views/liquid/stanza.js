@@ -229,7 +229,7 @@ export function buildScene({
     return fitted && fitted.length * size * M.lineHeight <= band * M.maxBlock ? fitted : null;
   };
   // The smallest the line is set in: past it a long line wraps instead of shrinking further, and a
-  // line longer than the band holds shows only the rows that fit.
+  // line longer than the band holds pours through it a window of rows at a time (scrollAt).
   const floor = Math.max(1, canvas.height * M.minSize * scale);
   // The rows the band can hold at a size: the source's three, or every row that fits at the floor.
   const rowCap = (size) => Math.max(M.maxRows, Math.floor((band * M.maxBlock) / (size * M.lineHeight)));
@@ -245,15 +245,13 @@ export function buildScene({
     const fitted = rowsAt(list, floor, rowCap(floor));
     return fitted ? { size: floor, rows: fitted } : null;
   };
-  // A line too long for the band even at the floor and one character a row: its first rows, and
-  // nothing past them, so it never draws out of the band.
+  // A line too long for the band even at the floor, one character to a row: every row it makes is
+  // kept, and the view shows the window of them that holds the word being sung.
   const squeeze = (list) => {
     const ratio = floor / M.measuringSize;
     const widths = list.map((unit) => referenceWidth(unit.text) * ratio);
     const space = referenceSpace * ratio;
-    const cap = rowCap(floor);
-    const rows = balancedRows(widths, space, limit, cap) || rowRanges(widths, space, limit).slice(0, cap);
-    return { rows, shown: rows.length ? rows[rows.length - 1][1] : 0 };
+    return rowRanges(widths, space, limit);
   };
 
   let laid = units;
@@ -264,11 +262,7 @@ export function buildScene({
     laid = characters;
     fitted = fit(characters, startSize);
   }
-  if (!fitted) {
-    const tight = squeeze(characters);
-    laid = characters.slice(0, tight.shown);
-    fitted = { size: floor, rows: tight.rows };
-  }
+  if (!fitted) fitted = { size: floor, rows: squeeze(characters) };
   const size = fitted.size;
   const rows = fitted.rows;
 
@@ -362,9 +356,47 @@ export function buildScene({
     frame,
     direction,
     plain,
+    band,
+    blockHeight: lineHeight * rows.length,
+    // When each row is first sung, the first word of a row being the earliest of its words.
+    rowStarts: rows.map(([first]) => words[laid[first].word].start),
     meltStart: melting ? meltStart : Infinity,
     meltEnd: melting ? vanish : Infinity,
   };
+}
+
+// The row the song has reached: the last row whose first word has been sung, or the first row before
+// any of them is.
+function sungRow(scene, position) {
+  const starts = scene.rowStarts;
+  const last = starts.length - 1;
+  if (last < 1) return 0;
+  // Every row is first sung at the same moment — one word holding the whole line, or lyrics without
+  // word timing — so the rows cannot follow the words: they follow the line's own time instead.
+  if (starts[0] === starts[last]) {
+    const from = scene.words[0].start;
+    const to = scene.words[scene.words.length - 1].end;
+    if (!(to > from)) return 0;
+    return Math.min(last, Math.max(0, Math.floor(((position - from) / (to - from)) * (last + 1))));
+  }
+  let row = 0;
+  for (let index = 0; index <= last; index += 1) {
+    if (starts[index] > position) break;
+    row = index;
+  }
+  return row;
+}
+
+// How far the block is moved so the band shows the rows that hold the word being sung, in px: 0 for
+// a line the band holds whole, and otherwise the shift that brings the sung row's middle to the
+// band's, stopped where the block would leave a gap at either end of the band. The view adds it to
+// everything it draws, so a line taller than the band pours through it as it is sung.
+export function scrollAt(scene, position) {
+  const { blockHeight, band, lineHeight, rows } = scene;
+  if (blockHeight <= band) return 0;
+  const limit = (blockHeight - band) / 2;
+  const wanted = -lineHeight * (sungRow(scene, position) + 0.5 - rows.length / 2);
+  return Math.min(limit, Math.max(-limit, wanted));
 }
 
 // LiquidScene.melt: 0 before the melt, 1 at the end; 0 when the line has no melt at all.

@@ -1,11 +1,13 @@
 // Run: node --test tests/test_liquid_wrap.mjs
-// Liquid's long lines (AG29): the type stops at a readable floor, and a line that does not fit at it
-// wraps into more rows instead of shrinking to about 11 px. A line longer than the band holds shows
-// only the rows that fit, so nothing is ever drawn out of the band.
+// Liquid's long lines (AG29, AG33): the type stops at a readable floor, and a line that does not fit
+// at it wraps into more rows instead of shrinking to about 11 px. A line longer than the band keeps
+// every row: the view shifts the block so the band shows the rows that hold the word being sung, so
+// the line pours through the band as it is sung and nothing is ever drawn outside it.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
-import { BAND_HEIGHT, LINGER_MS, METRICS, buildScene } from "../web/views/liquid/stanza.js";
+import { BAND_HEIGHT, LINGER_MS, METRICS, buildScene, scrollAt } from "../web/views/liquid/stanza.js";
 
 // A deterministic stand-in for canvas text: advance widths scale with the size, not the glyphs.
 const measure = {
@@ -15,6 +17,8 @@ const measure = {
 
 // Made-up lyrics only. A line of many words, a line with no space in it at all, and a line of CJK.
 const LONG = Array.from({ length: 30 }, (_, index) => `lantern${index}`).join(" ");
+// The line the widget's own report starts from: forty words on a phone held upright.
+const CROWDED = Array.from({ length: 40 }, (_, index) => `lantern${index}`).join(" ");
 const UNSHATTERED = "harbourlightkeepercountingtheboatsthatnevercomeback";
 const CJK = "夜の海に灯がともる静かな港で君を待つ";
 
@@ -63,6 +67,7 @@ test("an extreme line stops at the floor and wraps into more rows instead of shr
     assert.ok(scene.rows.length * scene.fontSize * METRICS.lineHeight <= budget + 1e-9,
       "the block stays inside the band");
     assert.ok(widest <= limit + 1e-9, `the rows stay inside the line's width: ${widest} <= ${limit}`);
+    assert.equal(scrollAt(scene, 1), 0, "a line the band holds is not scrolled at all");
     for (const drop of scene.words) {
       assert.ok(drop.rect.y >= 0 && drop.rect.y + drop.rect.height <= 900 * BAND_HEIGHT + 1e-9,
         "every word is inside the band");
@@ -75,27 +80,57 @@ test("no line is ever set below the floor, whatever it says and however big the 
   for (const [width, height, scale] of [[1920, 1080, 1], [1280, 800, 0.8], [640, 360, 1.2], [800, 600, 1]]) {
     const floor = height * METRICS.minSize * scale;
     for (const text of [LONG, UNSHATTERED.repeat(6), `${CJK} ${CJK} ${CJK}`]) {
-      const { scene, budget } = sceneOf(lineOf(text), { width, height, scale });
+      const { scene } = sceneOf(lineOf(text), { width, height, scale });
       assert.ok(scene.fontSize >= floor - 1e-9, `${width}x${height} at ${scale}: ${scene.fontSize} < ${floor}`);
-      assert.ok(scene.rows.length * scene.fontSize * METRICS.lineHeight <= budget + 1e-9);
+      assert.ok(scene.words.length > 0 && scene.rows.length > 0, "and something is drawn of it");
     }
   }
 });
 
-test("a line longer than the band holds shows only the rows that fit, and nothing past them", () => {
+test("a line taller than the band keeps every row, and scrolls through the band as it is sung", () => {
   const text = "夜".repeat(3000);
   const words = [{ text, start: 1, end: 6 }];
-  const { scene, budget, limit, widest } = sceneOf(words, { width: 800, height: 600, scale: 1 });
+  const { scene, band, limit, widest } = sceneOf(words, { width: 800, height: 600, scale: 1 });
   const floor = 600 * METRICS.minSize;
-  const cap = Math.max(METRICS.maxRows, Math.floor(budget / (floor * METRICS.lineHeight)));
   assert.equal(scene.fontSize, floor, "the floor, however long the line is");
-  assert.ok(scene.rows.length <= cap, `${scene.rows.length} rows, the band holds ${cap}`);
-  assert.ok(scene.rows.length * scene.fontSize * METRICS.lineHeight <= budget + 1e-9);
-  assert.ok(scene.words.length < text.length, "the rest of the line is not drawn");
+  assert.equal(scene.words.map((drop) => drop.text).join(""), text, "every character of the line is kept");
+  assert.equal(scene.rows.reduce((all, row) => all + (row[1] - row[0]), 0), text.length, "all of its characters");
+  assert.ok(scene.blockHeight > band, "taller than the band it pours into");
   assert.ok(widest <= limit + 1e-9);
-  // What is drawn is the line's own first characters, in order, and the melt still ends with the line.
-  assert.equal(scene.words.map((drop) => drop.text).join(""), text.slice(0, scene.words.length));
+  // The block moves from its top to its bottom over the line's own time, so every row is shown.
+  const reach = (scene.blockHeight - band) / 2;
+  assert.equal(scrollAt(scene, 0.5), reach, "before the line: its top at the band's");
+  assert.equal(scrollAt(scene, 6.5), -reach, "by the end: its bottom at the band's");
+  assert.ok(scrollAt(scene, 2.2) > -reach && scrollAt(scene, 2.2) < reach, "and it moves with the song between");
+  // What is drawn is the line's own characters, in order, and the melt still ends with the line.
   assert.equal(scene.meltEnd, 6 + LINGER_MS / 1000 - METRICS.vanishMargin);
+});
+
+test("a late word of a crowded line is inside the band at the moment it is sung", () => {
+  const words = lineOf(CROWDED);
+  const { scene, band } = sceneOf(words, { width: 420, height: 900, scale: 1.1 });
+  // Nothing of the line is dropped: laid out as its letters, it is the whole line, in order.
+  assert.equal(scene.words.map((drop) => drop.text).join(""), CROWDED.replace(/ /g, ""), "every letter kept");
+  assert.ok(scene.blockHeight > band, `taller than the band: ${scene.blockHeight.toFixed(0)} > ${band.toFixed(0)}`);
+  for (const drop of scene.words) {
+    const top = drop.rect.y + scrollAt(scene, drop.start);
+    assert.ok(top >= -1e-6 && top + drop.rect.height <= band + 1e-6,
+      `"${drop.text}" at ${drop.start.toFixed(1)} s: ${top.toFixed(0)}..${(top + drop.rect.height).toFixed(0)} of ${band.toFixed(0)}`);
+  }
+  // The end of the line, sung last, is on screen at its own time.
+  const last = scene.words.at(-1);
+  const window = last.rect.y + scrollAt(scene, last.start);
+  assert.ok(window + last.rect.height <= band + 1e-6, "the last letter has its row inside the band");
+  // The window moves forward with the song, and the same moment draws the same picture.
+  assert.ok(scrollAt(scene, 1) > scrollAt(scene, 10), "the block scrolls up as the line goes on");
+  assert.equal(scrollAt(scene, 10), scrollAt(scene, 10), "pure: a seek lands where it should");
+});
+
+test("the view draws the block at the window's own shift", () => {
+  const js = readFileSync(new URL("../web/views/liquid/liquid.js", import.meta.url), "utf8");
+  assert.match(js, /meltAt, rgbOf, scrollAt, smooth,/, "the view takes the scroll from stanza.js");
+  assert.match(js, /const scroll = scrollAt\(scene, position\);\s*\r?\n\s*if \(scroll\) ctx\.translate\(0, scroll\);/,
+    "and moves everything it draws by it, inside the band's clip");
 });
 
 test("a line the band holds keeps every word and its own melt", () => {
