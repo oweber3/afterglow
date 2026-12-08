@@ -34,8 +34,11 @@ function makeElement(tagName) {
     title: '',
     textContent: '',
     style: {},
+    attrs: {},
     children: [],
     parentNode: null,
+    setAttribute(name, value) { el.attrs[String(name)] = String(value); },
+    getAttribute(name) { return Object.hasOwn(el.attrs, String(name)) ? el.attrs[String(name)] : null; },
     classList: {
       add: (c) => classes.add(c),
       remove: (c) => classes.delete(c),
@@ -109,6 +112,7 @@ function loadPreload() {
   const host = documentElement.children.find((c) => c.id === 'afterglow-exit-host');
   return {
     documentElement,
+    window,
     host,
     shadow: host?.shadowRoot || null,
     buttons: host?.shadowRoot?.children || [],
@@ -135,6 +139,9 @@ test('the full-screen corner buttons appear when the keyboard focuses them', () 
   assert.deepEqual(s.buttons.map((b) => b.textContent), ['✕  Exit full screen', '⚙  Settings']);
   assert.equal(s.host.style.opacity, '0', 'hidden until the mouse or the keyboard asks for it');
   assert.equal(s.host.style.pointerEvents, 'none');
+  // The page sees a key from a pill as one from this host (a closed shadow root), so it has to be
+  // able to tell the control from the lyrics.
+  assert.equal(s.host.getAttribute('data-afterglow-chrome'), 'corner-controls');
 
   // The pills keep the browser's focus ring: opacity hides them, not the outline.
   for (const btn of s.buttons) {
@@ -143,6 +150,7 @@ test('the full-screen corner buttons appear when the keyboard focuses them', () 
 
   // Tab lands on a pill: the control comes up for the keyboard, at once.
   const [exit, settings] = s.buttons;
+  s.window.dispatch('keydown', { key: 'Tab', target: exit });
   s.shadow.dispatch('focusin', { target: exit });
   assert.equal(s.host.style.opacity, '1', 'a focused, invisible button would be a trap');
   assert.equal(s.host.style.pointerEvents, 'auto');
@@ -164,6 +172,25 @@ test('the full-screen corner buttons appear when the keyboard focuses them', () 
   s.shadow.dispatch('focusout', { target: exit, relatedTarget: settings });
   s.runTimers();
   assert.equal(s.host.style.opacity, '1', 'focus moved to the other pill');
+});
+
+test('a click focuses a pill without keeping the corner control on screen', () => {
+  const s = loadPreload();
+  const [exit] = s.buttons;
+  // The pointer goes down on a pill and the browser focuses it. A control already hidden that way
+  // must not then stay up for it: only the keyboard's focus holds it.
+  s.window.dispatch('pointerdown', { target: exit });
+  s.shadow.dispatch('focusin', { target: exit });
+  assert.equal(s.host.style.opacity, '0', 'a click does not hold the control up');
+  s.runTimers();
+  assert.equal(s.host.style.opacity, '0');
+
+  // The keyboard does, as before.
+  s.window.dispatch('keydown', { key: 'Tab', target: exit });
+  s.shadow.dispatch('focusin', { target: exit });
+  assert.equal(s.host.style.opacity, '1');
+  s.runTimers();
+  assert.equal(s.host.style.opacity, '1', 'the keyboard holds it past the 3 s hide');
 });
 
 test('the corner control still fades in with the mouse and reports its clicks once', () => {

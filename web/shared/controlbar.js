@@ -107,6 +107,16 @@ const CSS = `
   pointer-events: auto;
   transform: translate3d(-50%, 0, 0);
 }
+/* The keyboard's reveal (Tab): the bar has to be in the tab order in the very task the key goes down,
+   because the browser picks the next focus target before the next frame. A visibility transition
+   still reads hidden at its start, so it is dropped here; the opacity fade (and the top bar's slide)
+   stay. Any mouse activity takes the class off again. */
+.ag-cb.ag-cb-visible.ag-cb-keyboard {
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+.ag-cb.ag-cb-top.ag-cb-visible.ag-cb-keyboard {
+  transition: opacity 200ms ease, transform 200ms ease, top 200ms ease;
+}
 .ag-cb.ag-cb-reduced,
 .ag-cb.ag-cb-reduced.ag-cb-top {
   transform: translate3d(-50%, 0, 0);
@@ -640,16 +650,60 @@ export function barPositionMs(liveMs, durationMs, dragFraction = null, pendingSe
   return clampPos(live);
 }
 
-// A key pressed on a control (a field, slider, button, menu, or inside the player bar, its pop-ups or
-// a settings panel) belongs to that control, not to the view's own shortcuts.
-export function isEditableOrControlTarget(target) {
-  if (!target || typeof target !== "object") return false;
-  const tag = String(target.tagName || "").toUpperCase();
+// What a screen reader is given for the progress control: the position in whole seconds, and the
+// position and length as text. Both come from here, with formatTime's floor, so "1:23" is 83 in the
+// value and in the text, never 84 beside 1:23. Without a known length there is no value and no
+// maximum (an indeterminate progress bar): a positive value under a maximum of 0 says nothing true.
+export function sliderAriaValues(posMs, durationMs) {
+  const pos = typeof posMs === "number" && Number.isFinite(posMs) ? Math.max(0, posMs) : 0;
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) {
+    return { now: null, max: null, text: formatTime(pos) };
+  }
+  const max = Math.floor(durationMs / 1000);
+  const shown = Math.min(pos, max * 1000); // never past the end: the value stays within the maximum
+  return { now: Math.floor(shown / 1000), max, text: `${formatTime(shown)} of ${formatTime(durationMs)}` };
+}
+
+// The roles that make a node a control of its own: a key pressed there is the control's.
+const CONTROL_ROLES = /^(slider|menu|menuitem|menuitemradio|menuitemcheckbox|button|switch|dialog|textbox|spinbutton)$/;
+
+// One node of a key event's path: a field, a button, a control's role, or the app's own chrome (the
+// host of the corner buttons' closed shadow root: all a key event from their buttons shows the page).
+function isControlNode(node) {
+  if (!node || typeof node !== "object") return false;
+  const tag = String(node.tagName || "").toUpperCase();
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") return true;
-  if (target.isContentEditable) return true;
-  const role = typeof target.getAttribute === "function" ? target.getAttribute("role") : null;
-  if (role && /^(slider|menu|menuitem|menuitemradio|menuitemcheckbox|button|switch|dialog|textbox|spinbutton)$/.test(role)) return true;
-  if (typeof target.closest === "function" && target.closest(".ag-cb, .ag-cb-pop, .ag-qp")) return true;
+  if (node.isContentEditable) return true;
+  if (typeof node.getAttribute !== "function") return false;
+  const role = node.getAttribute("role");
+  if (role && CONTROL_ROLES.test(role)) return true;
+  return node.getAttribute("data-afterglow-chrome") !== null;
+}
+
+// The nodes a key event went through, the target first; through shadow roots too. Without an event's
+// path (a hand-made one), the target's ancestors are walked instead.
+function eventPath(targetOrEvent) {
+  const target = targetOrEvent.target && typeof targetOrEvent.target === "object" ? targetOrEvent.target : targetOrEvent;
+  if (typeof targetOrEvent.composedPath === "function") {
+    let path = null;
+    try { path = targetOrEvent.composedPath(); } catch { path = null; }
+    if (Array.isArray(path) && path.length) return path;
+  }
+  const nodes = [];
+  for (let n = target; n; n = n.parentNode) nodes.push(n);
+  return nodes;
+}
+
+// A key pressed on a control (a field, slider, button, menu, or inside the player bar, its pop-ups, a
+// settings panel or the app's corner buttons) belongs to that control, not to the view's own
+// shortcuts. Takes the event or its target: an event's composed path counts, so a button in a shadow
+// root still does (its key events come out retargeted to the host, but the path names the button).
+export function isEditableOrControlTarget(targetOrEvent) {
+  if (!targetOrEvent || typeof targetOrEvent !== "object") return false;
+  const path = eventPath(targetOrEvent);
+  for (const node of path) if (isControlNode(node)) return true;
+  const target = path[0];
+  if (target && typeof target.closest === "function" && target.closest(".ag-cb, .ag-cb-pop, .ag-qp")) return true;
   return false;
 }
 
@@ -1173,26 +1227,27 @@ export function mountControlBar(ag, options = {}) {
   }
 
   // The seek slider's values, as a screen reader announces them: seconds on the player's scale, and
-  // the times exactly as the bar writes them ("1:23 of 3:45"). Cheap enough for every frame: it
-  // writes only when a value really changed.
+  // the times exactly as the bar writes them ("1:23 of 3:45"). One place decides both (sliderAriaValues),
+  // so they always agree, and an unknown length is shown as the indeterminate progress bar it is.
+  // Cheap enough for every frame: it writes only when a value really changed.
   let lastAriaNow = null;
   let lastAriaMax = null;
   let lastAriaText = "";
   function syncSliderAria(pos, dur) {
-    const max = dur > 0 ? Math.round(dur / 1000) : 0;
-    if (max !== lastAriaMax) {
-      lastAriaMax = max;
-      hitEl.setAttribute("aria-valuemax", String(max));
+    const v = sliderAriaValues(pos, dur);
+    if (v.max !== lastAriaMax) {
+      lastAriaMax = v.max;
+      if (v.max === null) hitEl.removeAttribute("aria-valuemax");
+      else hitEl.setAttribute("aria-valuemax", String(v.max));
     }
-    const secs = Math.round(Math.max(pos, 0) / 1000);
-    if (secs !== lastAriaNow) {
-      lastAriaNow = secs;
-      hitEl.setAttribute("aria-valuenow", String(secs));
+    if (v.now !== lastAriaNow) {
+      lastAriaNow = v.now;
+      if (v.now === null) hitEl.removeAttribute("aria-valuenow");
+      else hitEl.setAttribute("aria-valuenow", String(v.now));
     }
-    const text = dur > 0 ? `${formatTime(pos)} of ${formatTime(dur)}` : formatTime(pos);
-    if (text !== lastAriaText) {
-      lastAriaText = text;
-      hitEl.setAttribute("aria-valuetext", text);
+    if (v.text !== lastAriaText) {
+      lastAriaText = v.text;
+      hitEl.setAttribute("aria-valuetext", v.text);
     }
   }
 
@@ -1284,6 +1339,10 @@ export function mountControlBar(ag, options = {}) {
       focused: focusWithin,
       keyboard: tabRevealed,
     });
+    // Set before the visibility below, in the same style recalculation: the browser picks the next
+    // focus target in the same task as the key, so the bar must be reachable then (the class drops
+    // the visibility transition, see the stylesheet).
+    root.classList.toggle("ag-cb-keyboard", tabRevealed);
     if (show === visible) return;
     visible = show;
     root.classList.toggle("ag-cb-visible", show);
@@ -1715,7 +1774,7 @@ export function mountControlBar(ag, options = {}) {
   function onKeyDown(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key !== " " && e.code !== "Space") return;
-    if (isEditableOrControlTarget(e.target)) return;
+    if (isEditableOrControlTarget(e)) return;
     e.preventDefault();
     if (!e.repeat && flagsNow().play_pause) ag.control("play_pause");
   }
@@ -1723,7 +1782,7 @@ export function mountControlBar(ag, options = {}) {
   function onKeyUp(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key !== " " && e.code !== "Space") return;
-    if (isEditableOrControlTarget(e.target)) return;
+    if (isEditableOrControlTarget(e)) return;
     e.preventDefault();
   }
 
@@ -1735,7 +1794,10 @@ export function mountControlBar(ag, options = {}) {
     if (e.key !== "Tab" || visible) return;
     tabRevealed = true;
     syncVisibility();
-    if (!visible) tabRevealed = false; // nothing to show: no track, no buttons
+    if (!visible) {
+      tabRevealed = false; // nothing to show: no track, no buttons
+      syncVisibility();
+    }
   }
   function onBarFocusIn() {
     tabRevealed = false;
