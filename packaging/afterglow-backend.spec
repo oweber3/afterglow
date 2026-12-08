@@ -20,7 +20,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 WEB = Path(os.environ.get("AFTERGLOW_WEB_DIR") or ROOT / "web")
-# The licenses of everything the backend ships with (tools/build_notices.py writes it).
+# Every license the backend ships with, full texts included (tools/build_notices.py writes it).
 # It lands at the root of the frozen folder, _internal\THIRD-PARTY-NOTICES.txt.
 NOTICES = ROOT / "THIRD-PARTY-NOTICES.txt"
 MAC = sys.platform == "darwin"

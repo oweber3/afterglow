@@ -30,7 +30,9 @@
       "!build${/*}",
       "!**/*.md",
       "!backend_guard.py",
-      "!**/__pycache__${/*}"
+      "!**/__pycache__${/*}",
+      "**/LICENSE*",
+      "**/license*"
     ],
     "extraResources": [
       {
