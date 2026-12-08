@@ -31,7 +31,7 @@
   --room-shadow: 0 18px 40px -12px var(--ag-black-80);
   --room-ease: cubic-bezier(.22, .61, .24, 1);
 }
-.home-window:not(.in-setup) {
+.home-window {
   background: var(--ag-canvas);
   transition: --room-lamp 700ms var(--room-ease), --room-ember 700ms var(--room-ease),
     --room-violet 700ms var(--room-ease), --room-glow var(--light-time, 700ms) var(--room-ease),
@@ -53,17 +53,17 @@
   --light-time: 5600ms;
 }
 .home-window[data-room-mode="paused"] { --stage-light: .36; }
-.home-window:not(.in-setup) .ambient {
+.home-window .ambient {
   background:
     radial-gradient(ellipse 460px 210px at 29% 10%, color-mix(in oklab, var(--room-lamp) calc(var(--room-glow) * 14%), transparent), transparent),
     radial-gradient(ellipse 340px 230px at 23% 94%, color-mix(in oklab, var(--room-lamp) calc(var(--room-glow) * 38%), transparent), transparent),
     radial-gradient(ellipse 285px 310px at 100% 42%, color-mix(in oklab, var(--room-ember) calc(var(--room-glow) * 36%), transparent), transparent),
     radial-gradient(ellipse 300px 200px at 85% 98%, color-mix(in oklab, var(--room-violet) calc(var(--room-glow) * 40%), transparent), transparent);
 }
-.home-window:not(.in-setup) .ambient-layer { display: none; }
-.home-window:not(.in-setup) .titlebar { padding-left: var(--room-padding); }
-.home-window.mac:not(.in-setup) .titlebar { padding-left: 84px; }
-.home-window:not(.in-setup) .app-name {
+.home-window .ambient-layer { display: none; }
+.home-window .titlebar { padding-left: var(--room-padding); }
+.home-window.mac .titlebar { padding-left: 84px; }
+.home-window .app-name {
   color: var(--room-muted);
   font-size: var(--ag-text-13);
   font-weight: 500;
@@ -71,7 +71,7 @@
   text-transform: none;
 }
 .titlebar-actions { display: flex; align-items: center; }
-.home-window:not(.in-setup) .titlebar-actions {
+.home-window .titlebar-actions {
   padding: var(--ag-space-2);
   border-radius: var(--ag-radius-pill);
   background: var(--ag-glass);
@@ -80,7 +80,7 @@
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
-.home-window:not(.in-setup) .titlebar-actions .icon-btn,
+.home-window .titlebar-actions .icon-btn,
 .home-window #home .icon-btn {
   width: 30px;
   height: 30px;
@@ -89,7 +89,7 @@
   box-shadow: none;
   color: var(--room-muted);
 }
-.home-window:not(.in-setup) .titlebar-actions .icon-btn:hover,
+.home-window .titlebar-actions .icon-btn:hover,
 .home-window #home .icon-btn:hover { background: var(--ag-glass-hover); color: var(--room-paper); }
 
 #home {

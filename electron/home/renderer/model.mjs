@@ -295,7 +295,7 @@ export function setupPrefRows(setupPrefs, platform = "win32") {
 export function setupScreensLead(screens = []) {
   if (!screens.length) return "Looking for your monitors…";
   if (screens.length === 1) return "Afterglow fills your screen with one of these looks. Kinetic is a good place to start.";
-  return "Each monitor can show a different look, or none. Bubbles suits a screen turned on its side.";
+  return "Each screen can show a different look, or none. Bubbles suits a screen turned on its side.";
 }
 
 // The screens step's choices for one screen: every view, then Off.
@@ -311,7 +311,7 @@ export function setupTips(platform = "win32") {
     { keys: "Esc", text: "On a lyric screen: back to the home screen." },
     { keys: "Move the mouse", key: false, text: "Exit full screen and Settings buttons show up in the top-left corner." },
     { keys: k("Ctrl+Alt+F"), text: "Start or stop full screen from any app." },
-    { keys: `${k("Ctrl+Alt+1")} / 2 / 3`, text: "Next look on monitor 1, 2 or 3." },
+    { keys: `${k("Ctrl+Alt+1")} / 2 / 3`, text: "Next look on screen 1, 2 or 3." },
     { keys: "Bubbles", key: false, text: "Click the top of the screen to switch between the song, a clock, both, or nothing." },
     {
       keys: mac ? "Menu bar" : "Tray",
