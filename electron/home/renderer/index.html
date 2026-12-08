@@ -124,6 +124,13 @@
     <div class="lamp">
       <div class="preview-corona" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="preview-screen" id="hero-preview"></div>
+      <!-- While no look can load yet (the service is starting), the preview shows its
+           drawing and one line instead of an empty screen. Decorative: the dock says
+           the same words, and it is the one that is announced. -->
+      <div class="preview-wait" id="preview-wait" aria-hidden="true" hidden>
+        <span class="preview-wait-draw" id="preview-wait-draw"></span>
+        <p id="preview-wait-text"></p>
+      </div>
       <span class="sample-tag" id="sample-tag" hidden>Sample lyrics</span>
     </div>
     <div class="look-heading">

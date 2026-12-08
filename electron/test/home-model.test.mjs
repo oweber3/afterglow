@@ -1,18 +1,19 @@
 // Home window: the connection card's texts for each state, the button and hints.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   connectionView, playerName, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
   audioNotice,
-  HOME_LOOKS, screenLook, toggledScreenView, nextLook, galleryLooks, homeRoomMode, screenTitle,
+  HOME_LOOKS, lookFor, screenLook, toggledScreenView, nextLook, galleryLooks, homeRoomMode, screenTitle,
   setupSteps, setupStep, setupBar, setupMusicCopy, setupPrefRows, setupScreensLead, setupViewOptions, setupLook, setupTips,
   uiAccent, onColour, BRAND_ACCENT, livePosition, formatTime, tileSize,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs,
   shouldClearPendingSeek, keyboardSeekMs, isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
   PENDING_SEEK_MS, PENDING_SEEK_SETTLE_MS, KEYBOARD_SEEK_STEP_MS, KEYBOARD_SEEK_END_MARGIN_MS,
 } from "../home/renderer/model.mjs";
-import { PREVIEW_VIEWS } from "../home/renderer/previews.mjs";
-import { VIEWS } from "../settings/renderer/model.mjs";
+import { PREVIEW_VIEWS, previewShape } from "../home/renderer/previews.mjs";
+import { VIEWS, VIEW_CHOICES } from "../settings/renderer/model.mjs";
 
 const APPLE = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
 const status = (over = {}) => ({
@@ -130,11 +131,52 @@ test("screen switches remember the last look and fall back to the selected look"
   assert.equal(toggledScreenView({ active: false, view: "aura" }, "glass", "neon"), "neon");
   assert.equal(screenLook({ active: true, view: "aura" }, "neon"), "aura");
   assert.equal(screenLook({ view: "off" }, "ribbon"), "ribbon");
-  assert.equal(screenLook({ view: "missing" }, "off", "floating"), "kinetic");
+  assert.equal(screenLook({ view: "off" }, "off", "off"), "kinetic", "with nothing to show: Kinetic");
+  // a look Home can't draw still counts: the screen keeps its own look's name
+  assert.equal(screenLook({ view: "prism" }, "off", "floating"), "prism");
+  assert.equal(screenLook({ active: true, view: "prism" }, "neon"), "prism");
 });
 
-test("gallery includes the thirteen full-screen looks and navigation wraps", () => {
-  assert.equal(HOME_LOOKS.length, 13);
+test("the gallery has every look the backend accepts, once, by name", () => {
+  const src = readFileSync(new URL("../../afterglow/protocol.py", import.meta.url), "utf8");
+  const tuple = src.match(/^VIEWS = \(([^)]*)\)/m);
+  assert.ok(tuple, "VIEWS tuple in afterglow/protocol.py");
+  const backend = [...tuple[1].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]).filter((view) => view !== "off");
+
+  const views = HOME_LOOKS.map(({ view }) => view);
+  assert.deepEqual([...views].sort(), [...backend].sort(), "Home offers every look the backend has");
+  assert.deepEqual([...views].sort(), VIEW_CHOICES.map(({ value }) => value).sort(), "from the settings page's one list");
+  assert.equal(new Set(views).size, views.length, "each look once");
+  const names = HOME_LOOKS.map(({ name }) => name);
+  assert.deepEqual(names, [...names].sort(), "in the approved order, by name");
+
+  for (const look of HOME_LOOKS) {
+    assert.ok(look.name && look.description.length > 10, `${look.view} has its own words`);
+    for (const colour of [look.colour, look.ember, look.violet]) assert.match(colour, /^#[0-9a-f]{6}$/i, look.view);
+  }
+  const { view, name } = HOME_LOOKS.find((look) => look.view === "notifications");
+  assert.equal(view, "notifications");
+  assert.equal(name, "Notifications");
+  assert.equal(HOME_LOOKS.length, 14);
+});
+
+test("a look Home doesn't know keeps its own name, never another look's", () => {
+  assert.equal(lookFor("notifications").name, "Notifications");
+  assert.equal(lookFor("notifications").unknown, undefined, "a look Home has is its own");
+  assert.equal(lookFor("glsss").name, "glsss");
+  assert.equal(lookFor("glsss").unknown, true);
+  assert.equal(lookFor("glsss").description, "");
+  assert.equal(lookFor("glsss").colour, BRAND_ACCENT);
+  assert.equal(lookFor(null).name, "Unknown look");
+  for (const look of HOME_LOOKS) assert.notEqual(lookFor("glsss").name, look.name);
+  // and its drawing is the plain mark, not another look's picture
+  assert.equal(previewShape("glsss"), "unknown");
+  assert.equal(previewShape("notifications"), "notifications", "its own stack, not Bubbles' chat");
+  for (const look of HOME_LOOKS) assert.notEqual(previewShape(look.view), "unknown", look.view);
+});
+
+test("gallery navigation wraps in the approved order", () => {
+  assert.equal(HOME_LOOKS.length, 14);
   for (const look of HOME_LOOKS) {
     assert.ok(PREVIEW_VIEWS.includes(look.view), look.view);
     assert.ok(VIEWS.includes(look.view), look.view);
@@ -146,6 +188,9 @@ test("gallery includes the thirteen full-screen looks and navigation wraps", () 
   assert.equal(nextLook("eclipse", 1), "glass");
   assert.equal(nextLook("glass", -1), "eclipse");
   assert.equal(nextLook("off", 1), "album_art");
+  assert.equal(nextLook("neon", 1), "notifications");
+  assert.equal(nextLook("notifications", -1), "neon");
+  assert.equal(nextLook("notifications", 1), "ribbon");
 });
 
 test("favourites use gallery order and navigation stays within the visible looks", () => {
@@ -283,6 +328,7 @@ test("setup: preference rows follow what the app can change", () => {
 
 test("setup: screens step wording and choices", () => {
   assert.match(setupScreensLead([]), /Looking/);
+  assert.match(setupScreensLead([]), /screens/);
   assert.match(setupScreensLead([{ id: "a" }]), /your screen/);
   assert.match(setupScreensLead([{ id: "a" }, { id: "b" }]), /all your screens/);
   const opts = setupViewOptions().map((o) => o.value);

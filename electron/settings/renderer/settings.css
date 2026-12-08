@@ -302,6 +302,8 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
   grid-template-columns: minmax(42px, 1fr) minmax(0, calc(var(--hero-h) * 16 / 9)) minmax(42px, 1fr);
   align-items: center;
   gap: var(--ag-space-26) var(--ag-space-24);
+  max-width: calc(var(--hero-h) * 16 / 9 + 2 * var(--ag-space-46));
+  margin-inline: auto;
   padding: var(--ag-space-8) var(--ag-space-18);
 }
 .hero-lamp {
@@ -612,6 +614,9 @@ fieldset.setting > legend.text { float: left; padding: 0; }
   font-size: var(--ag-text-12);
   color: var(--room-muted);
 }
+/* Credits (General): the notice that did not open, under the row whose button asked for it. */
+.setting .text .notices-error { color: var(--ag-error); }
+.setting .text .notices-error:empty { display: none; }
 .setting.disabled { opacity: .48; }
 .control { display: flex; flex-direction: column; align-items: flex-end; gap: var(--ag-space-10); min-width: 0; }
 .control.end { flex-direction: row; justify-content: flex-end; align-items: center; gap: var(--ag-space-12); }
