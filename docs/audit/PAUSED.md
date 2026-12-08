@@ -6,6 +6,19 @@ The owner paused the audit work on the laptop again to save cost. Batch 1
 Process used: DeepSeek fixers, one Codex GPT-6.1 Terra (high) review per round,
 accept when no P1/P2 remain, lead re-runs all three suites before pushing.
 
+## Batch 2: `fix/audit-batch-2`
+
+`fix/audit-batch-2` merges credits (which carries home-looks and licensing), lyrics-matching,
+shared-controls and tests onto `develop` at b50bcae. Merge it into `develop` like any other branch.
+
+`develop` had a new first-run setup (the setup-room-look and keep-home-open work), and it
+conflicted with home-looks' setup edits. The lead kept develop's setup, meaning the look step,
+the screens lead text and the step CSS. Home-looks' disabled arrow styling, `lookFor` and the
+`previewNote` "starting" overlay were kept. Re-check AG50, which covers short setup windows
+and tip cards, against the new setup.
+
+fix/docs is NOT in batch 2. It waits for fix/windows-lifecycle.
+
 ## Ready to merge (reviewed, no P1/P2, suites passed; on GitHub)
 
 | Branch | Head | Rows | Merge notes |

@@ -59,7 +59,7 @@ test("a short window keeps the setup bar and its tip cards whole", () => {
   assert.match(short[1], /\.setup-bar \{[^}]*height: 48px/);
   // The step scrolls its last card clear of the bar, and a centred welcome step never
   // overflows out of reach.
-  assert.match(home, /\.step \{[^}]*padding: var\(--ag-space-10\) 0 var\(--ag-space-12\)/);
+  assert.match(home, /\.step \{[^}]*scroll-padding-block-end: var\(--ag-space-16\)/);
   assert.match(home, /\.step\.welcome \{[^}]*align-items: safe center/);
 });
 

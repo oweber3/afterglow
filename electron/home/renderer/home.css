@@ -166,7 +166,7 @@ main.setup {
 .setup-trace .core { stroke-width: 1.5; }
 
 /* the steps */
-.step { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 700px; margin: 0 auto; padding: var(--ag-space-10) var(--room-padding) var(--ag-space-16); }
+.step { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 700px; margin: 0 auto; padding: var(--ag-space-10) var(--room-padding) var(--ag-space-16); scroll-padding-block-end: var(--ag-space-16); }
 .step::-webkit-scrollbar { width: 4px; }
 .step::-webkit-scrollbar-thumb { background: var(--ag-white-17); border-radius: var(--ag-radius-pill); }
 .eyebrow { margin: 0; font-size: var(--ag-text-12); font-weight: 600; color: var(--room-muted); }
@@ -174,7 +174,7 @@ main.setup {
 .lead { margin: var(--ag-space-10) 0 0; font-size: var(--ag-text-14); color: var(--room-muted); max-width: 56ch; text-wrap: pretty; }
 
 /* 1: welcome, open in the room (no card around it) */
-.step.welcome { display: flex; align-items: center; justify-content: center; gap: var(--ag-space-36); padding: var(--ag-space-20); }
+.step.welcome { display: flex; align-items: safe center; justify-content: safe center; gap: var(--ag-space-36); padding: var(--ag-space-20); }
 .step.welcome[hidden] { display: none; }
 .eclipse { position: relative; flex: none; width: 220px; aspect-ratio: 1; }
 /* The .build layers redraw the finished mark while the opening plays. */
