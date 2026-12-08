@@ -374,9 +374,35 @@ def _part_of(title: str) -> tuple[str, str] | None:
     return _PART_KINDS[match.group(1).casefold()], match.group(2)
 
 
+def _title_words(title: str) -> list[tuple[str, int]]:
+    """A title's core words (see ``_title_core``), each with the bracket it sits
+    in: 0 outside any bracket, 1 for the first bracket, 2 for the second, and so
+    on. A place note ends with its bracket, so the bracket a word came from has
+    to travel with it. Pure."""
+    text = unicodedata.normalize("NFKC", _PART_MARKER.sub(" ", _fold(clean_title(title))))
+    words: list[tuple[str, int]] = []
+    part: list[str] = []
+    group = 0  # the bracket the words being read sit in, 0 outside every bracket
+    brackets = 0
+    for char in text:
+        if char in "([":
+            words += [(word, group) for word in _normalize("".join(part)).split()]
+            part = []
+            brackets += 1
+            group = brackets
+        elif char in ")]":
+            words += [(word, group) for word in _normalize("".join(part)).split()]
+            part = []
+            group = 0
+        else:
+            part.append(char)
+    words += [(word, group) for word in _normalize("".join(part)).split()]
+    return words
+
+
 def _title_core(title: str) -> str:
     """A title's words, without its numbered part, accents or apostrophes."""
-    return _normalize(_PART_MARKER.sub(" ", _fold(clean_title(title))))
+    return " ".join(word for word, _ in _title_words(title))
 
 
 def _symbols_of(title: str) -> str:
@@ -401,7 +427,8 @@ _GLUE_WORDS = frozenset({"a", "an", "and", "or", "the"})
 _GUEST_WORDS = frozenset({"feat", "featured", "featuring", "ft", "with"})
 # A recording named by where (or when) it was made: "Live at Wembley",
 # "Recorded at the Roundhouse", "Live in 1985", "Sessions from the Barn". The
-# words after the place lead are a place, so anything may follow them.
+# words after the place lead are a place, so anything may follow them there, up
+# to the end of the bracket the note sits in.
 _PLACE_MARKERS = frozenset({"live", "recorded", "recording", "session", "sessions",
                             "unplugged"})
 _PLACE_LEADS = frozenset({"at", "from", "in", "on"})
@@ -410,35 +437,45 @@ _NOTE_WORDS = _RECORDING_WORDS | _PLACE_MARKERS
 _TITLE_YEAR = re.compile(r"^(?:19|20)\d{2}$")
 
 
-def _qualifier_words(words: list[str]) -> bool:
-    """True when ``words`` only name a version or recording of a song (a
-    qualifier, a year, a guest credit, or the place a recording was made), not
-    another song. Pure."""
+def _qualifier_words(words: list[tuple[str, int]]) -> bool:
+    """True when ``words`` (each with the bracket it sits in, see
+    ``_title_words``) only name a version or recording of a song (a qualifier, a
+    year, a guest credit, or the place a recording was made), not another song.
+    Pure."""
     rest = list(words)
-    while rest and rest[0] in _GLUE_WORDS:
+    while rest and rest[0][0] in _GLUE_WORDS:
         rest = rest[1:]
     if not rest:
         return False
-    if rest[0] in _GUEST_WORDS:
+    if rest[0][0] in _GUEST_WORDS:
         return True
-    for index, word in enumerate(rest):
-        # "Live at Wembley": what follows the place is a place, not a title word.
-        if index and word in _PLACE_LEADS and rest[index - 1] in _PLACE_MARKERS:
-            rest = rest[:index]
+    for index in range(1, len(rest)):
+        word, group = rest[index]
+        if word in _PLACE_LEADS and rest[index - 1][0] in _PLACE_MARKERS:
+            # "Live at Wembley": what follows the place lead is that place, but
+            # only inside the bracket the note sits in. Outside it those words
+            # are title words of their own, so "Song (Live at Wembley) / Other"
+            # stays a medley rather than becoming a recording of "Song".
+            end = index
+            while end < len(rest) and rest[end][1] == group:
+                end += 1
+            rest = rest[:index] + rest[end:]
             break
-    if not any(word in _NOTE_WORDS or _TITLE_YEAR.match(word) for word in rest):
+    if not any(word in _NOTE_WORDS or _TITLE_YEAR.match(word) for word, _ in rest):
         return False
     return all(word in _NOTE_WORDS or word in _GLUE_WORDS or _TITLE_YEAR.match(word)
-               for word in rest)
+               for word, _ in rest)
 
 
-def _extra_words(inner: list[str], outer: list[str]) -> list[str] | None:
-    """The words ``outer`` adds around ``inner`` (whole words), or None when it
-    does not contain it. Pure."""
+def _extra_words(inner: list[tuple[str, int]],
+                 outer: list[tuple[str, int]]) -> list[tuple[str, int]] | None:
+    """The words ``outer`` adds around ``inner`` (whole words, each with the
+    bracket it sits in), or None when it does not contain it. Pure."""
     if len(inner) > len(outer):
         return None
+    wanted = [word for word, _ in inner]
     for start in range(len(outer) - len(inner) + 1):
-        if outer[start:start + len(inner)] == inner:
+        if [word for word, _ in outer[start:start + len(inner)]] == wanted:
             return outer[:start] + outer[start + len(inner):]
     return None
 
@@ -454,8 +491,10 @@ def _title_agrees(wanted: str, candidate: str) -> bool:
     or when they differ only by spelling (SAME_TITLE_SIMILARITY). "Run" and
     "Runaway" do not agree: the shorter one is only part of the longer, letter by
     letter. "Silver" and "Silver Lantern" do not agree either: the added word
-    names another song. Neither do two numbered parts ("Pt. 1" / "Pt. 2"). A
-    title of only symbols ("!!!") agrees with itself. Pure.
+    names another song, and so does anything a place note leaves outside its
+    bracket ("Silver" / "Silver (Live at Wembley) / Gold": a medley). Neither do
+    two numbered parts ("Pt. 1" / "Pt. 2"). A title of only symbols ("!!!")
+    agrees with itself. Pure.
     """
     if _part_of(wanted) != _part_of(candidate):
         return False
@@ -466,7 +505,7 @@ def _title_agrees(wanted: str, candidate: str) -> bool:
         return bool(symbols) and symbols == _symbols_of(candidate)
     if a == b:
         return True
-    inner, outer = sorted((a.split(), b.split()), key=len)
+    inner, outer = sorted((_title_words(wanted), _title_words(candidate)), key=len)
     extra = _extra_words(inner, outer)
     if extra is not None and _qualifier_words(extra):
         return True

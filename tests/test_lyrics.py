@@ -987,6 +987,30 @@ def test_a_recording_named_by_its_place_is_still_the_song():
         assert not _title_agrees("Silver", other), other
 
 
+def test_a_place_note_ends_with_the_bracket_that_holds_it():
+    from afterglow.lyrics import TrackQuery, _title_agrees, score_candidate
+    # A place note is a place up to the end of its own bracket, not up to the end
+    # of the title: LRCLIB lists "Copper Lantern (Live at Marrow Hall) / Brass
+    # Kite" as a medley, and a lookup without a duration must not take that
+    # medley's lyrics for "Copper Lantern".
+    for medley in ("Copper Lantern (Live at Marrow Hall) / Brass Kite",
+                   "Copper Lantern [Live at Marrow Hall] / Brass Kite",
+                   "Copper Lantern (Live at Marrow Hall) (Brass Kite)"):
+        assert not _title_agrees("Copper Lantern", medley), medley
+        assert not _title_agrees(medley, "Copper Lantern"), medley
+    wanted = TrackQuery("Copper Lantern", "Made Up Band", "Imaginary")
+    assert score_candidate(wanted,
+                           TrackQuery("Copper Lantern (Live at Marrow Hall) / Brass Kite",
+                                      "Made Up Band", "Imaginary"),
+                           strict_title=True) == 0
+    # The recording of the song itself still is the song, bracketed or not.
+    for live in ("Copper Lantern (Live at Marrow Hall)",
+                 "Copper Lantern - Live at Marrow Hall"):
+        assert _title_agrees("Copper Lantern", live), live
+        assert score_candidate(wanted, TrackQuery(live, "Made Up Band", "Imaginary"),
+                               strict_title=True) > 0, live
+
+
 def test_score_candidate_folds_accents_and_apostrophes():
     from afterglow.lyrics import TrackQuery, score_candidate
     # A catalog and a player spell these apart. The raw letters alone sit under
