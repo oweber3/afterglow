@@ -91,6 +91,7 @@ html, body {
 .grp.flare { opacity: 0; }
 .grp.ccore { --w: var(--bw); opacity: 0; }
 .grp.cglow { opacity: 0; }
+.grp.amb.core, .grp.amb.halo, .grp.amb.bloom { opacity: 0; }
 
 .e, .k {
   position: absolute;
@@ -121,6 +122,8 @@ html, body {
 .soft .k.tr { right: 0; top: 0;    background-position: 100% 0;    mask-image: radial-gradient(circle var(--w) at 0 100%,    var(--rfade)); }
 .soft .k.bl { left: 0;  bottom: 0; background-position: 0 100%;    mask-image: radial-gradient(circle var(--w) at 100% 0,    var(--rfade)); }
 .soft .k.br { right: 0; bottom: 0; background-position: 100% 100%; mask-image: radial-gradient(circle var(--w) at 0 0,       var(--rfade)); }
+.amb.core .e { background-image: var(--ring-amb, var(--ring)); }
+.amb.soft .e, .amb.soft .k { background-image: var(--ring-amb-glow, var(--ring-glow, var(--ring))); }
 
 /* Orbit comets: sprites slid along the strips with translate (overlay.mjs).
    On the border line they run round the corners on the core strips. The

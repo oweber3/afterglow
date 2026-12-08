@@ -44,6 +44,8 @@ test("sanitizePatch: offset rounding/clamping, border must be a whole number 4..
   assert.equal(sanitizePatch({ glow_style: "ORBIT" }).settings, null);
   assert.deepEqual(sanitizePatch({ glow_style: "drift" }).settings, { glow_style: "drift" });
   assert.equal(sanitizePatch({ glow_style: "DRIFT" }).settings, null);
+  assert.deepEqual(sanitizePatch({ glow_style: "ambient" }).settings, { glow_style: "ambient" });
+  assert.equal(sanitizePatch({ glow_style: "AMBIENT" }).settings, null);
 });
 
 test("sanitizePatch: monitors", () => {

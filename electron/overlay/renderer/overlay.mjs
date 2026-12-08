@@ -8,17 +8,18 @@
 // and no composited layer is bigger than that band.
 //
 // URL options (defaults until the settings message says otherwise):
-// ?border=4..8 (core border px), ?motion=reduced, ?style=orbit|pulse|drift.
+// ?border=4..8 (core border px), ?motion=reduced, ?style=orbit|pulse|drift|ambient.
 //
-// Settings message fields read (all optional): glow_style ("orbit" | "pulse" | "drift",
+// Settings message fields read (all optional): glow_style ("orbit" | "pulse" | "drift" | "ambient",
 // default "orbit"), glow_enabled (bool, default true), glow_brightness (0..1,
 // default 1), glow_beat_sensitivity (0..1, default 0.7), glow_border_px (4..8,
 // default 6), reduced_motion (bool, default false), accent_color ("album" or "#rrggbb",
 // default "album": a fixed colour replaces the track's palette).
 
 import {
-  GlowModel, normStyle, edgeHeads, pulseLayers, ringStops, fadeStops, fadeAt, cometAt, layerDepths,
-  glowTone, vivid, mixOklab, driftSample, BANDS, SOFT_PIECES, CORNER_BAND, bandBoxes,
+  GlowModel, normStyle, edgeHeads, pulseLayers, ambientLayers, ringStops, ambientRingStops,
+  fadeStops, fadeAt, cometAt, layerDepths, glowTone, vivid, mixOklab, driftSample,
+  BANDS, SOFT_PIECES, CORNER_BAND, bandBoxes,
 } from "./glow.mjs";
 
 const params = new URLSearchParams(location.search);
@@ -89,7 +90,7 @@ function handle(msg) {
     case "settings": handleSettings(msg); break;
     case "audio":
       model.setAudio(msg, now);
-      if (model.reduced || model.isHidden(now)) return; // audio changes nothing on screen
+      if (model.ignoresAudio() || model.isHidden(now)) return; // audio changes nothing on screen
       break;
     default: return;
   }
@@ -125,6 +126,16 @@ const built = slots.map((palByBand) => {
     core.appendChild(el(`e ${band}`));
     s.groups.core = core;
     palByBand[bi].appendChild(core);
+    for (const [key, cls] of [["abloom", "grp amb bloom mid soft"], ["ahalo", "grp amb halo mid soft"]]) {
+      const g = el(cls);
+      for (const [tag, piece] of SOFT_PIECES[band]) g.appendChild(el(`${tag} ${piece}`));
+      s.groups[key] = g;
+      palByBand[bi].appendChild(g);
+    }
+    const acore = el("grp amb core");
+    acore.appendChild(el(`e ${band}`));
+    s.groups.acore = acore;
+    palByBand[bi].appendChild(acore);
     // Comets: a sprite per comet on the band's strip (faint tail -> bright head),
     // slid along it with translate; the glow layer adds a canvas per corner.
     for (const layer of ["cglow", "ccore"]) {
@@ -157,6 +168,9 @@ const coreGroups = groups("core");
 const haloGroups = groups("halo");
 const bloomGroups = groups("bloom");
 const flareGroups = groups("flare");
+const acoreGroups = groups("acore");
+const ahaloGroups = groups("ahalo");
+const abloomGroups = groups("abloom");
 const cometGroups = [...groups("ccore"), ...groups("cglow")];
 
 // -- geometry and gradients -------------------------------------------------------------
@@ -188,6 +202,8 @@ function measure() {
       b.groups.halo.style.setProperty("--w", `${d.halo}px`);
       b.groups.bloom.style.setProperty("--w", `${d.bloom}px`);
       b.groups.flare.style.setProperty("--w", `${d.flare}px`);
+      b.groups.ahalo.style.setProperty("--w", `${d.halo}px`);
+      b.groups.abloom.style.setProperty("--w", `${d.bloom}px`);
       b.groups.cglow.style.setProperty("--w", `${d.bloom}px`);
       for (const k of Object.keys(b.corners)) {
         const c = b.corners[k];
@@ -212,17 +228,29 @@ const rgba = (hex, a) => {
   const n = parseInt(hex.slice(1), 16);
   return `rgb(${n >> 16} ${(n >> 8) & 255} ${n & 255} / ${a4(a)})`;
 };
-function applyLook(i, pal) {
-  const key = `${pal.join()}|${geo.w}x${geo.h}`;
+function applyLook(i, pal, sides = null) {
+  const sidesKey = sides ? `${sides.top.join()}|${sides.right.join()}|${sides.bottom.join()}|${sides.left.join()}` : "";
+  const key = `${pal.join()}|${sidesKey}|${geo.w}x${geo.h}`;
   if (shownLook[i] === key) return;
   shownLook[i] = key;
   const ring = (tone) => {
     const { fromDeg, stops } = ringStops(pal, geo.w, geo.h, 200, 48, tone);
     return `conic-gradient(from ${fromDeg}deg at 50% 50%, ${stops.map(([c, deg]) => `${c} ${deg.toFixed(2)}deg`).join(", ")})`;
   };
+  const ringCore = ring(undefined);
+  const ringGlow = ring(glowTone);
+  const ambRing = (tone) => {
+    if (!sides) return tone ? ringGlow : ringCore;
+    const { fromDeg, stops } = ambientRingStops(sides, geo.w, geo.h, 200, 96, tone);
+    return `conic-gradient(from ${fromDeg}deg at 50% 50%, ${stops.map(([c, deg]) => `${c} ${deg.toFixed(2)}deg`).join(", ")})`;
+  };
+  const ambCore = ambRing(undefined);
+  const ambGlow = ambRing(glowTone);
   for (const s of slots[i]) {
-    s.style.setProperty("--ring", ring(undefined));
-    s.style.setProperty("--ring-glow", ring(glowTone));
+    s.style.setProperty("--ring", ringCore);
+    s.style.setProperty("--ring-glow", ringGlow);
+    s.style.setProperty("--ring-amb", ambCore);
+    s.style.setProperty("--ring-amb-glow", ambGlow);
   }
   // Comet sprite: tail end at 0, head at --hf, the light ahead fading out by 100 %.
   const { tail, pad } = geo;
@@ -646,7 +674,8 @@ function placeComets(si, phase) {
 // inherited custom properties, which would restyle every strip), and only when
 // it changes by a visible step (1/255).
 const layers = { vis: [glow], core: coreGroups, halo: haloGroups, bloom: bloomGroups,
-  flare: flareGroups, ccore: groups("ccore"), cglow: groups("cglow"), drift: BANDS.map((k) => driftNodes[k]),
+  flare: flareGroups, acore: acoreGroups, ahalo: ahaloGroups, abloom: abloomGroups,
+  ccore: groups("ccore"), cglow: groups("cglow"), drift: BANDS.map((k) => driftNodes[k]),
   w0: slots[0], w1: slots[1] };
 const written = new Map();
 function setOpacity(name, value) {
@@ -667,12 +696,14 @@ function render(out) {
   const f = Math.max(out.flare, -0.2);
   const o = out.orbit; // 0..1 orbit look
   const d = out.drift; // 0..1 drift look
-  const p = Math.max(0, 1 - o - d); // pulse look
+  const a = out.ambient; // 0..1 ambient look
+  const p = Math.max(0, 1 - o - d - a); // pulse look
   // Pulse (pulseLayers in glow.mjs): the level drives intensity and reach
   // (how much of the wide bloom lights), beats kick the near layers first and
   // the wide ones a little later. Orbit: the border stays softly lit and the
   // comets carry the music (brightness, beat flare). Drift: renders its own
-  // continuous edge line in #drift. Springs overshoot a little; only the final
+  // continuous edge line in .de. Ambient: steady pulse-like rest level with
+  // per-side album cover colours. Springs overshoot a little; only the final
   // opacity is clamped.
   const pl = pulseLayers(out);
   const coreO = clamp(p * pl.core + o * (0.4 + 0.15 * b), 0, 1);
@@ -687,6 +718,16 @@ function render(out) {
   for (const g of haloGroups) g.classList.toggle("idle", haloO < 0.5 / 255);
   for (const g of bloomGroups) g.classList.toggle("idle", bloomO < 0.5 / 255);
   for (const g of flareGroups) g.classList.toggle("idle", flareO < 0.5 / 255);
+  const al = ambientLayers();
+  const acoreO = clamp(a * al.core, 0, 1);
+  const ahaloO = clamp(a * al.halo, 0, 1);
+  const abloomO = clamp(a * al.bloom, 0, 1);
+  setOpacity("acore", acoreO);
+  setOpacity("ahalo", ahaloO);
+  setOpacity("abloom", abloomO);
+  for (const g of acoreGroups) g.classList.toggle("idle", acoreO < 0.5 / 255);
+  for (const g of ahaloGroups) g.classList.toggle("idle", ahaloO < 0.5 / 255);
+  for (const g of abloomGroups) g.classList.toggle("idle", abloomO < 0.5 / 255);
   const comet = o * clamp(0.35 + 0.75 * b + 0.35 * f, 0, 1.2);
   setOpacity("ccore", comet);
   setOpacity("cglow", comet * 0.9);
@@ -705,8 +746,8 @@ function render(out) {
     !!(out.palettes[0] && out.palettes[1]) && out.weights[0] > 0.001 && out.weights[1] > 0.001);
 
   out.palettes.forEach((pal, i) => {
-    if (pal) applyLook(i, pal);
-    glow.classList.toggle(`empty${i}`, !pal || out.weights[i] <= 0.001 || (p + o <= 0.001));
+    if (pal) applyLook(i, pal, out.sides ? out.sides[i] : null);
+    glow.classList.toggle(`empty${i}`, !pal || out.weights[i] <= 0.001 || (p + o + a <= 0.001));
   });
   if (cometsOn) {
     out.palettes.forEach((pal, i) => { if (pal && out.weights[i] > 0.001) placeComets(i, out.phase); });

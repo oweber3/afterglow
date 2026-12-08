@@ -19,7 +19,7 @@ from PIL import Image
 from . import __version__
 from . import protocol as P
 from .clock import PositionClock, WallClockWatch
-from .color import FALLBACK_COLOR, extract_colors
+from .color import FALLBACK_COLOR, extract_cover_colors
 from .config import Config
 from .lights.model import Playback
 from .lyrics import DURATION_TOLERANCE_MS, fetch_lyrics
@@ -992,7 +992,7 @@ class Engine:
             return False
         self._art_held = False
         try:
-            stored, color, palette = await asyncio.to_thread(self._store_art, data, digest)
+            stored, color, palette, palette_sides = await asyncio.to_thread(self._store_art, data, digest)
         except Exception:
             log.exception("could not process album art")
             return False
@@ -1012,6 +1012,7 @@ class Engine:
         self.track.art_url = f"/art/{digest}.jpg" if stored else None
         self.track.color = color
         self.track.palette = palette
+        self.track.palette_sides = palette_sides
         if not first:
             log.info("album art changed; color now %s", color)
         return True
@@ -1098,7 +1099,7 @@ class Engine:
             if digest in self._stale_art and time.monotonic() < self._stale_art_until:
                 log.info("album art: the online cover for %s looks like the previous song's; not used", title)
                 return
-            stored, color, palette = await asyncio.to_thread(self._store_art, data, digest)
+            stored, color, palette, palette_sides = await asyncio.to_thread(self._store_art, data, digest)
             if not self._online_cover_wanted(tid):  # the song changed, or the player's cover came
                 return
             assert self.track is not None
@@ -1107,6 +1108,7 @@ class Engine:
             self.track.art_url = f"/art/{digest}.jpg" if stored else None
             self.track.color = color
             self.track.palette = palette
+            self.track.palette_sides = palette_sides
             log.info("album art: using the online cover for %s — %s", title, artist)
             if self._track_announced:
                 self._notify_lights()
@@ -1120,11 +1122,11 @@ class Engine:
         """Still the same song, and no cover from the player meanwhile."""
         return self.track is not None and self.track.id == tid and self._art_source is None
 
-    def _store_art(self, data: bytes, digest: str) -> tuple[bool, str, list[str]]:
-        """(stored in the art cache, color, palette). Without a usable art
-        cache the colors are still taken from the cover."""
+    def _store_art(self, data: bytes, digest: str) -> tuple[bool, str, list[str], dict[str, list[str]] | None]:
+        """(stored in the art cache, color, palette, palette_sides). Without a
+        usable art cache the colors are still taken from the cover."""
         if not self._art_cache_ok:
-            return (False, *extract_colors(data))
+            return (False, *extract_cover_colors(data))
         path = self.art_dir / f"{digest}.jpg"
         try:
             cached = path.stat().st_size > 0
@@ -1160,7 +1162,7 @@ class Engine:
             finally:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp_name)
-        return (True, *extract_colors(data))
+        return (True, *extract_cover_colors(data))
 
     def _prune_art(self) -> None:
         files = sorted(self.art_dir.glob("*.jpg"), key=lambda p: p.stat().st_mtime)

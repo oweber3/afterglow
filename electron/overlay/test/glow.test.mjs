@@ -2,9 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULTS, DEFAULT_PALETTE, GlowModel, Crossfade, smoothLevel, springAt, springStep, paletteOf, easeInOut,
-  perimeterPoint, edgeHeads, normStyle, Ramp, pulseLayers, energyOf,
-  hexToOklab, oklabToHex, vivid, glowTone, mixOklab, ringStops, fadeAt, fadeStops, cometAt, layerDepths, LOOK,
+  DEFAULTS, DEFAULT_PALETTE, GlowModel, Crossfade, smoothLevel, springAt, springStep, paletteOf, sidesOf, easeInOut,
+  perimeterPoint, edgeHeads, normStyle, Ramp, pulseLayers, ambientLayers, energyOf,
+  hexToOklab, oklabToHex, vivid, glowTone, mixOklab, ringStops, ambientColorAt, ambientRingStops,
+  fadeAt, fadeStops, cometAt, layerDepths, LOOK,
   DRIFT_WAVES, driftPhases, driftSpeedAt, driftSample,
 } from "../renderer/glow.mjs";
 
@@ -446,10 +447,11 @@ test("orbit with reduced motion: no orbiting, steady glow", () => {
 });
 
 // -- style switching and settings ---------------------------------------------------------------------
-test("normStyle accepts orbit/pulse/drift only", () => {
+test("normStyle accepts orbit/pulse/drift/ambient only", () => {
   assert.equal(normStyle("orbit"), "orbit");
   assert.equal(normStyle(" Pulse "), "pulse");
   assert.equal(normStyle(" Drift "), "drift");
+  assert.equal(normStyle(" Ambient "), "ambient");
   assert.equal(normStyle("rainbow"), null);
   assert.equal(normStyle(3), null);
 });
@@ -486,6 +488,9 @@ test("starting in a style shows it at once (no fade at startup); orbit is the de
   assert.equal(new GlowModel({ style: "orbit" }).step(0).orbit, 1);
   assert.equal(new GlowModel({ style: "drift" }).step(0).drift, 1);
   assert.equal(new GlowModel({ style: "drift" }).step(0).orbit, 0);
+  assert.equal(new GlowModel({ style: "ambient" }).step(0).ambient, 1);
+  assert.equal(new GlowModel({ style: "ambient" }).step(0).orbit, 0);
+  assert.equal(new GlowModel({ style: "ambient" }).step(0).drift, 0);
   assert.equal(new GlowModel().step(0).orbit, 1);
   // Settings arriving before anything is on screen also apply at once.
   const m = new GlowModel();
@@ -810,4 +815,129 @@ test("drift style cross-fades cleanly to and from orbit and pulse", () => {
   const back = run(m, 2016, 3000);
   assert.equal(back.drift, 0);
   assert.equal(back.orbit, 0);
+});
+
+// -- ambient style: side-matched colours, still, zero steady work, fallback, cross-fades ----------
+const SIDES_A = {
+  top: ["#ff0000", "#ff0000", "#ff0000", "#ff0000", "#ff0000", "#ff0000"],
+  right: ["#00ff00", "#00ff00", "#00ff00", "#00ff00", "#00ff00", "#00ff00"],
+  bottom: ["#0000ff", "#0000ff", "#0000ff", "#0000ff", "#0000ff", "#0000ff"],
+  left: ["#ffff00", "#ffff00", "#ffff00", "#ffff00", "#ffff00", "#ffff00"],
+};
+const SIDES_B = {
+  top: ["#00ffff", "#00ffff", "#00ffff", "#00ffff", "#00ffff", "#00ffff"],
+  right: ["#ff00ff", "#ff00ff", "#ff00ff", "#ff00ff", "#ff00ff", "#ff00ff"],
+  bottom: ["#ff8800", "#ff8800", "#ff8800", "#ff8800", "#ff8800", "#ff8800"],
+  left: ["#88ff00", "#88ff00", "#88ff00", "#88ff00", "#88ff00", "#88ff00"],
+};
+
+test("sidesOf: accepts valid clockwise 4-side palettes, rejects missing or invalid", () => {
+  assert.deepEqual(sidesOf({ palette_sides: SIDES_A }), SIDES_A);
+  assert.equal(sidesOf(null), null);
+  assert.equal(sidesOf({}), null);
+  assert.equal(sidesOf({ palette_sides: { ...SIDES_A, left: [] } }), null);
+  assert.equal(sidesOf({ palette_sides: { top: ["#112233"], right: ["#112233"], bottom: ["#112233"] } }), null);
+  assert.equal(sidesOf({ palette_sides: { ...SIDES_A, top: ["red"] } }), null);
+});
+
+test("ambientColorAt & ambientRingStops: places each side's colors on the matching edge and blends corners", () => {
+  const [w, h] = [2560, 1440];
+  assert.equal(ambientColorAt(SIDES_A, w * 0.5, w, h), vivid("#ff0000"), "top edge middle");
+  assert.equal(ambientColorAt(SIDES_A, w + h * 0.5, w, h), vivid("#00ff00"), "right edge middle");
+  assert.equal(ambientColorAt(SIDES_A, w + h + w * 0.5, w, h), vivid("#0000ff"), "bottom edge middle");
+  assert.equal(ambientColorAt(SIDES_A, 2 * w + h + h * 0.5, w, h), vivid("#ffff00"), "left edge middle");
+
+  // Top-right corner blends top[last] and right[0] smoothly from both approaches
+  const atTR = ambientColorAt(SIDES_A, w, w, h);
+  assert.equal(atTR, mixOklab(vivid("#ff0000"), vivid("#00ff00"), 0.5));
+  assert.equal(ambientColorAt(SIDES_A, w - 0.001, w, h), atTR);
+
+  for (const [sw, sh] of [[2560, 1440], [1080, 1920], [1920, 1243]]) {
+    for (const from of [0, 90, 200]) {
+      const { stops } = ambientRingStops(SIDES_A, sw, sh, from, 96);
+      assert.equal(stops.length, 97);
+      assert.equal(stops[0][1], 0);
+      assert.equal(stops[96][1], 360);
+      assert.equal(stops[0][0], stops[96][0], "seamless wrap");
+      for (let i = 1; i < stops.length; i++) assert.ok(stops[i][1] >= stops[i - 1][1]);
+    }
+  }
+  const g = ambientRingStops(SIDES_A, w, h, 200, 96, glowTone);
+  assert.ok(g.stops.some(([c]) => c === glowTone("#ff0000")));
+});
+
+test("ambient: still, ignores audio and beats, stops frame loop even while audio arrives", () => {
+  const m = new GlowModel({ style: "ambient" });
+  m.setConnected(true, 0);
+  m.setTrack({ id: "t1", palette: PAL_A, color: PAL_A[0], palette_sides: SIDES_A }, 0);
+  m.setPlayback(true, 0);
+  let out = run(m, 0, 1000);
+  assert.equal(out.ambient, 1);
+  assert.equal(out.orbit, 0);
+  assert.equal(out.drift, 0);
+  assert.deepEqual(out.sides[0], SIDES_A);
+  assert.equal(out.settled, true);
+  assert.equal(out.wakeAtMs, null);
+  assert.equal(m.ignoresAudio(), true);
+
+  // Feed 30 Hz loud audio and beats: brightness stays steady, no flare/wave, stays settled
+  for (let t = 1000; t <= 2500; t += 33) {
+    m.setAudio({ level: 1, beat: t % 500 < 33 }, t);
+    out = m.step(t);
+    assert.equal(out.flare, 0);
+    assert.equal(out.wave, 0);
+    assert.ok(Math.abs(out.brightness - DEFAULTS.steady) < 1e-6);
+    assert.equal(out.settled, true);
+    assert.equal(out.wakeAtMs, null);
+  }
+  const al = ambientLayers();
+  const rest = pulseLayers({ brightness: DEFAULTS.steady, flare: 0, wave: 0 });
+  assert.deepEqual(al, rest);
+});
+
+test("ambient: 800 ms cross-fade on track/sides change, fixed accent replaces sides, pause and style fades work", () => {
+  const m = new GlowModel({ style: "ambient" });
+  m.setConnected(true, 0);
+  m.setTrack({ id: "t1", palette: PAL_A, color: PAL_A[0], palette_sides: SIDES_A }, 0);
+  m.setPlayback(true, 0);
+  run(m, 0, 1000);
+
+  // Same 3-color palette, different palette_sides: still cross-fades over 800 ms
+  m.setTrack({ id: "t2", palette: PAL_A, color: PAL_A[0], palette_sides: SIDES_B }, 1000);
+  let out = run(m, 1016, 1400);
+  assert.ok(out.weights[1] > 0.2 && out.weights[1] < 0.8, "cross-fading sides");
+  assert.equal(out.settled, false);
+  out = run(m, 1416, 1900);
+  assert.deepEqual(out.weights, [0, 1]);
+  assert.deepEqual(out.sides[1], SIDES_B);
+  assert.equal(out.settled, true);
+
+  // Fixed accent_color replaces cover sides (sides become null), cross-fades back on "album"
+  m.setAccent({ accent_color: "#ff5a36" }, 2000);
+  out = run(m, 2016, 2400);
+  assert.ok(out.weights[0] > 0.2 && out.weights[0] < 0.8);
+  out = run(m, 2416, 2900);
+  assert.equal(out.sides[0], null);
+  m.setAccent({ accent_color: "album" }, 3000);
+  out = run(m, 3016, 3900);
+  assert.deepEqual(out.sides[1], SIDES_B);
+
+  // Reduced motion keeps ambient
+  m.setReducedMotion(true);
+  assert.equal(m.step(3916).ambient, 1);
+  m.setReducedMotion(false);
+
+  // Style cross-fade to/from orbit and pulse over 700 ms
+  m.setStyle("orbit");
+  out = run(m, 4000, 4350);
+  assert.ok(out.ambient > 0.2 && out.ambient < 0.8 && out.orbit > 0.2 && out.orbit < 0.8);
+  out = run(m, 4366, 4800);
+  assert.equal(out.ambient, 0);
+  assert.equal(out.orbit, 1);
+
+  m.setStyle("ambient");
+  out = run(m, 4816, 5600);
+  assert.equal(out.ambient, 1);
+  assert.equal(out.orbit, 0);
+  assert.equal(out.settled, true);
 });

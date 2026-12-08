@@ -65,7 +65,7 @@ MAX_DISCONNECT_MS = 120_000  # /mock/control disconnect_ms upper bound
 VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "notifications", "liquid", "map", "eclipse", "album_art", "off")
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat", "volume")
 REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat control's cycle
-GLOW_STYLES = ("orbit", "pulse", "drift")
+GLOW_STYLES = ("orbit", "pulse", "drift", "ambient")
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 # The bubbles view's options (settings window), with their allowed values.
@@ -133,6 +133,12 @@ TRACKS: list[dict[str, Any]] = [
         "id": "a1c0de000001", "title": "Paper Lanterns", "artist": "The Quiet Engines",
         "album": "Static Gardens", "duration_ms": 64000, "color": "#8a4fff",
         "palette": ["#8a4fff", "#4b2a99", "#d9b8ff"],
+        "palette_sides": {
+            "top": ["#9b62ff", "#8a4fff", "#7942e6", "#6636cc", "#572eb3", "#4b2a99"],
+            "right": ["#4b2a99", "#5c34b0", "#7648cc", "#9666e3", "#b88ef2", "#d9b8ff"],
+            "bottom": ["#d9b8ff", "#c79ef7", "#b07fe8", "#9a63db", "#8a4fff", "#7a44e0"],
+            "left": ["#7a44e0", "#8e59f2", "#a577fa", "#b890ff", "#a775ff", "#9b62ff"],
+        },
         "lines": [
             (6.0, "Paper lanterns on the water tonight"),
             (10.5, "Drifting slowly out of reach"),
@@ -157,6 +163,12 @@ TRACKS: list[dict[str, Any]] = [
         "id": "a1c0de000002", "title": "Neon Weather", "artist": "Marlow Vance",
         "album": "Low Orbit", "duration_ms": 70000, "color": "#ff9f1c",
         "palette": ["#ff9f1c", "#c4470a", "#ffe0a3"],
+        "palette_sides": {
+            "top": ["#ff9f1c", "#ff8d17", "#f27512", "#e05c0d", "#cf4f0b", "#c4470a"],
+            "right": ["#c4470a", "#d65d18", "#e87c32", "#f59d56", "#fcc07e", "#ffe0a3"],
+            "bottom": ["#ffe0a3", "#ffd082", "#ffbf5e", "#ffb03d", "#ff9f1c", "#f58e18"],
+            "left": ["#f58e18", "#ff9f1c", "#ffb245", "#ffc66e", "#ffb347", "#ff9f1c"],
+        },
         "lines": [
             (8.0, "Rain on the signs turns the street electric"),
             (13.0, "Puddles are painting the night in pink"),
@@ -197,6 +209,12 @@ TRACKS: list[dict[str, Any]] = [
         "id": "a1c0de000003", "title": "Slow Cartography", "artist": "Ines Calloway",
         "album": "Fold Lines", "duration_ms": 66000, "color": "#2ec4b6",
         "palette": ["#2ec4b6", "#0b6e6a", "#bff5ee"],
+        "palette_sides": {
+            "top": ["#2ec4b6", "#25b2a6", "#1d9f96", "#168d86", "#107c77", "#0b6e6a"],
+            "right": ["#0b6e6a", "#1f8580", "#42a19b", "#6cc0b9", "#97dcd4", "#bff5ee"],
+            "bottom": ["#bff5ee", "#a1eae0", "#7fded2", "#5ed2c5", "#40c9ba", "#2ec4b6"],
+            "left": ["#2ec4b6", "#44cfc2", "#65dcd0", "#4ecfc2", "#39c8ba", "#2ec4b6"],
+        },
         "lines": [
             (10.0, "I drew a map with a trembling hand"),
             (15.0, "Rivers where the creases bend"),
@@ -235,6 +253,12 @@ TRACKS: list[dict[str, Any]] = [
         "id": "a1c0de000004", "title": "夜の駅", "artist": "Mina Kuroda",
         "album": "Midnight Timetable", "duration_ms": 66000, "color": "#e05a9a",
         "palette": ["#e05a9a", "#7b2654", "#ffd1e6"],
+        "palette_sides": {
+            "top": ["#e05a9a", "#cb4f8b", "#b6447d", "#a1396f", "#8d2f61", "#7b2654"],
+            "right": ["#7b2654", "#943f6d", "#b05f8b", "#cb84ab", "#e5aad0", "#ffd1e6"],
+            "bottom": ["#ffd1e6", "#f8b9d6", "#f19fc5", "#eb86b5", "#e56ea6", "#e05a9a"],
+            "left": ["#e05a9a", "#e872ab", "#ef8cbd", "#ea78af", "#e568a3", "#e05a9a"],
+        },
         "translation_lang": "en",
         "roman_lang": "ja-Latn",
         "lines": [
@@ -318,6 +342,12 @@ TRACKS: list[dict[str, Any]] = [
         "id": "a1c0de000005", "title": "The Folded Dawn", "artist": "Juniper Vale & Silver Loom",
         "album": "Small Hours", "duration_ms": 42000, "color": "#9368dc",
         "palette": ["#9368dc", "#206c80", "#bce7e8"],
+        "palette_sides": {
+            "top": ["#9368dc", "#7b69c9", "#626ab6", "#4a6aa3", "#336b91", "#206c80"],
+            "right": ["#206c80", "#3a8395", "#589cab", "#78b6c0", "#9acfd5", "#bce7e8"],
+            "bottom": ["#bce7e8", "#b4cde5", "#acb3e2", "#a399e0", "#9b80de", "#9368dc"],
+            "left": ["#9368dc", "#8478d6", "#7487cf", "#7e7ed5", "#8972d9", "#9368dc"],
+        },
         "lines": [
             (6.0, "I stitched a paper sun"),
             (10.0, "Kept it in my sleeve"),
@@ -361,6 +391,12 @@ TRACKS.append({
     "id": "a1c0de000005", "title": "Metronome Heart", "artist": "Fast Lane Choir",
     "album": "Quarter Notes", "duration_ms": 40000, "color": "#ff7a3d",
     "palette": ["#ff7a3d", "#8c3410", "#ffd2b8"],
+    "palette_sides": {
+        "top": ["#ff7a3d", "#e86b33", "#d05d2a", "#b94f21", "#a24118", "#8c3410"],
+        "right": ["#8c3410", "#a44f2c", "#bc6d4c", "#d38e6f", "#eab093", "#ffd2b8"],
+        "bottom": ["#ffd2b8", "#ffc09e", "#ffae85", "#ff9b6c", "#ff8a54", "#ff7a3d"],
+        "left": ["#ff7a3d", "#ff8d57", "#ffa274", "#ff9460", "#ff864e", "#ff7a3d"],
+    },
     "lines": [
         (6.0, "Slow tide under a silver moon"),
         (10.0, "we go go go now on and on"),
@@ -765,6 +801,8 @@ class State:
             "duration_ms": s["duration_ms"], "art_url": f"/art/{s['id']}.jpg",
             "color": s["color"], "palette": list(s["palette"]), "source_app": self.source_app,
             "song_key": cache_key(s["title"], s["artist"])}
+        if s.get("palette_sides"):
+            track["palette_sides"] = {k: list(v) for k, v in s["palette_sides"].items()}
         if self.motion:
             track["motion"] = {v: f"/motion/{f}" for v, (f, _, _) in MOTION_FILES.items()}
         return {"v": 1, "type": "track", "track": track}
