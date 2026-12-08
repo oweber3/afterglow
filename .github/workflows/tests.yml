@@ -59,10 +59,10 @@ jobs:
           cache: pip
           cache-dependency-path: packaging/requirements-build.txt
       - name: Install the frozen set
-        # pytest is the test runner, not something the build bundles.
-        run: |
-          python -m pip install -r packaging/requirements-build.txt
-          python -m pip install pytest
+        # pytest is the test runner, not something the build bundles. One pip
+        # invocation: two of them would let the first one's failure hide behind
+        # the second's exit status.
+        run: python -m pip install -r packaging/requirements-build.txt pytest
       - name: pytest
         run: python -m pytest -q
 

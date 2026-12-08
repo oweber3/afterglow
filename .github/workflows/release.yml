@@ -16,18 +16,25 @@
 #                 packaging/make-mac-cert.ps1) so macOS keeps the app's permissions
 #                 across updates; without the secrets they are signed ad hoc
 #   publish       only once the tests passed and the Windows and Apple Silicon
-#                 builds exist: semantic-release tags the commit, writes the notes
-#                 and creates the GitHub release with Afterglow-Setup.exe and
-#                 Afterglow-Mac.dmg (the site links to those names), plus latest.yml
+#                 builds exist, and nothing is tagged for a version other than the
+#                 one the builds were stamped with: a second dry run, read the
+#                 structured way (packaging/release-check.mjs next-version
+#                 --expect), has to name exactly that version. The six files are
+#                 checked locally first (release-check.mjs local: present, not
+#                 empty, latest.yml and latest-mac.json disagreeing with nothing).
+#                 Then semantic-release creates the release as a draft
+#                 (draftRelease in .releaserc.json) and uploads Afterglow-Setup.exe
+#                 and Afterglow-Mac.dmg (the site links to those names), latest.yml
 #                 and Afterglow-Setup.exe.blockmap for the Windows app's updater
 #                 (electron-updater reads latest.yml from the latest release;
 #                 packaging/updater-files.mjs renames the files and checks latest.yml
 #                 against the installer), and Afterglow-Mac.zip with latest-mac.json
 #                 (Apple Silicon only) for the Mac app's updater (electron/lib/updates.js).
-#                 Then it reads the release back from GitHub, not from its log
-#                 (packaging/release-check.mjs): the newest published release must
-#                 be this version, not a draft or prerelease, with every one of
-#                 those files, or the run fails and says what is missing.
+#                 The draft is read back from GitHub's API: every one of those six
+#                 files, and latest-mac.json naming the zip that is there. Only then
+#                 is it published, and read back again as the newest published
+#                 release: what the site's buttons and both updaters resolve to. Any
+#                 step short of that fails the run and says what is missing.
 #   attach-intel  the Intel build is the slowest, so the release does not wait for
 #                 it: once both exist it adds Afterglow-Mac-Intel.dmg and
 #                 Afterglow-Mac-Intel.zip to the release, then replaces
@@ -217,7 +224,7 @@ jobs:
       ${{ !cancelled() && needs.tests.result == 'success' && needs.version.outputs.version != ''
       && needs.build-windows.result == 'success' && needs.build-mac.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write # tag and release
       issues: write # comment on issues a release fixes
@@ -250,6 +257,31 @@ jobs:
           ls -l release-files
         env:
           VERSION: ${{ needs.version.outputs.version }}
+      - name: Every file, checked before anything is published
+        # The six files CLAUDE.md names, with content, and both manifests agreeing
+        # with the files next to them (name, size, SHA-512). A release missing one
+        # of them is one every installed app fails to update from, so it is not
+        # made at all.
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node packaging/release-check.mjs local release-files "$VERSION"
+      - name: The version about to be tagged is the one the builds carry
+        # The binaries were stamped with `version` by the build jobs; semantic-release
+        # picks its own from the commits. A second dry run is read the structured way
+        # (packaging/release-check.mjs: semantic-release's own line, never a commit
+        # subject that reads like it) and has to name that same version, or nothing
+        # is tagged: a tag whose release has other binaries is what leaves a version
+        # installed apps update to and a download nobody can reproduce.
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED: ${{ needs.version.outputs.version }}
+        run: |
+          status=0
+          npx --yes -p semantic-release@24.2.9 -p conventional-changelog-conventionalcommits@8.0.0 \
+            semantic-release --dry-run > release-dry-run.log 2>&1 || status=$?
+          cat release-dry-run.log
+          node packaging/release-check.mjs next-version release-dry-run.log --exit-status "$status" --expect "$EXPECTED"
       - name: Publish
         shell: bash
         env:
@@ -257,7 +289,9 @@ jobs:
           EXPECTED: ${{ needs.version.outputs.version }}
         run: |
           # No `tee` here either: its exit status would be lost. A real publish
-          # is checked on GitHub in the next step, not in this log.
+          # is checked on GitHub in the next step, not in this log. It creates the
+          # release as a draft (draftRelease in .releaserc.json) and uploads the
+          # files: a draft is invisible to the site and to installed apps.
           status=0
           npx --yes -p semantic-release@24.2.9 -p conventional-changelog-conventionalcommits@8.0.0 \
             semantic-release > release.log 2>&1 || status=$?
@@ -267,14 +301,58 @@ jobs:
             exit 1
           fi
 
-      - name: The release on GitHub has every file, and is published
-        # What the site's download buttons and both updaters resolve to, not a
-        # log line or the local build folder. `gh release view` without a tag is
+      - name: The draft has every file, then it is published
+        # A draft is invisible to the site and to installed apps, so the files are
+        # uploaded into one first and looked at here: every one of the six, with
+        # content, and latest-mac.json naming the zip GitHub has, same size.
+        # `gh api .../releases` lists drafts; asked by tag, a draft can be a 404.
+        # Only a draft that is complete is published.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ready=0
+          for attempt in 1 2 3 4 5 6; do
+            if [ "$attempt" -gt 1 ]; then sleep 10; fi # GitHub's API catching up
+            if ! gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" > release-draft.json; then
+              echo "attempt $attempt: GitHub would not list the releases"
+              continue
+            fi
+            if node packaging/release-check.mjs release release-draft.json "$VERSION" --manifest release-files/latest-mac.json --allow-draft > release-draft.log 2>&1; then
+              ready=1
+              break
+            fi
+            echo "attempt $attempt: the release does not have every file yet (the last one is reported below)"
+          done
+          # Once, not once per attempt: the last check's problems become the
+          # annotations on this run.
+          if [ -f release-draft.log ]; then cat release-draft.log; fi
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::v$VERSION is not on GitHub with every file (above). It stays a draft, which the site and installed apps never see: delete it (and the tag, if there is one) and re-run this workflow (\"Releases\" in CLAUDE.md)."
+            exit 1
+          fi
+          # Every file is there and they agree with each other: make it the release
+          # GitHub calls the newest published one.
+          node -e '
+            const json = require("./release-draft.json");
+            const list = Array.isArray(json) ? json : [json];
+            const one = list.find((r) => r && (r.tag_name === `v${process.env.VERSION}` || r.tagName === `v${process.env.VERSION}`));
+            if (!one || !one.id) process.exit(1);
+            console.log(one.id);
+          ' > release-id.txt
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$(cat release-id.txt)" -F draft=false > /dev/null
+          echo "v$VERSION is published"
+
+      - name: The published release on GitHub has every file
+        # What the site's download buttons and both updaters resolve to, not a log
+        # line or the local build folder. `gh release view` without a tag is
         # /releases/latest: the release GitHub calls the newest published one,
         # which is the one the buttons link to and electron-updater reads.
-        # packaging/release-check.mjs knows the names (CLAUDE.md) and checks the
-        # Mac manifest the app parses; the Intel files come later (attach-intel)
-        # and are not required.
+        # packaging/release-check.mjs knows the names (CLAUDE.md), and the Mac
+        # manifest is downloaded from the release every attempt: a download that
+        # failed is a failed check, never one less thing to check. The Intel files
+        # come later (attach-intel) and are not required.
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -284,15 +362,25 @@ jobs:
           ready=0
           for attempt in 1 2 3 4 5 6; do
             if [ "$attempt" -gt 1 ]; then sleep 10; fi # GitHub's API catching up
+            # Nothing from the attempt before: a manifest left behind would be
+            # checked against a release that may not have it.
+            rm -f release-check/release.json release-check/latest-mac.json
             if ! gh release view --json tagName,isDraft,isPrerelease,assets > release-check/release.json; then
               echo "attempt $attempt: no release to read yet"
               continue
             fi
-            gh release download "v$VERSION" --pattern latest-mac.json --dir release-check --clobber || true
-            if [ -s release-check/latest-mac.json ]; then
-              if node packaging/release-check.mjs release release-check/release.json "$VERSION" --manifest release-check/latest-mac.json > release-check/result.log 2>&1; then ready=1; break; fi
-            elif node packaging/release-check.mjs release release-check/release.json "$VERSION" > release-check/result.log 2>&1; then
-              ready=1; break
+            if ! gh release download "v$VERSION" --pattern latest-mac.json --dir release-check --clobber > release-check/download.log 2>&1; then
+              echo "attempt $attempt: latest-mac.json is not on the release yet"
+              cat release-check/download.log
+              continue
+            fi
+            if [ ! -s release-check/latest-mac.json ]; then
+              echo "attempt $attempt: latest-mac.json came back empty"
+              continue
+            fi
+            if node packaging/release-check.mjs release release-check/release.json "$VERSION" --manifest release-check/latest-mac.json > release-check/result.log 2>&1; then
+              ready=1
+              break
             fi
             echo "attempt $attempt: not with every file yet (the last one is reported below)"
           done

@@ -55,6 +55,7 @@
           { "path": "release-files/latest-mac.json" },
           { "path": "release-files/Afterglow-Mac.zip" }
         ],
+        "draftRelease": true,
         "releasedLabels": false,
         "failComment": false,
         "failTitle": false

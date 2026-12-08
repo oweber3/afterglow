@@ -18,8 +18,10 @@
 # looks at v* tags. Nothing is committed back.
 #
 # Neither job goes back over a newer build: a re-run of an older run's job finds
-# the newer dev.yml (Windows, compared by packaging/release-check.mjs) or
-# dev-mac.json (Mac, publish-mac) on the prerelease and leaves it alone.
+# the newer dev.yml (Windows: packaging/release-check.mjs asks GitHub for it, so
+# a failed read is a failure and not "nothing there", and compares the run
+# numbers) or dev-mac.json (Mac, publish-mac) on the prerelease and leaves it
+# alone.
 name: Dev build
 
 on:
@@ -108,17 +110,28 @@ jobs:
         run: |
           $v = "${{ steps.version.outputs.version }}"
           $notes = "Afterglow Dev $v, built from develop at ${{ github.sha }}. Installs next to Afterglow and updates itself from this page. Not a release."
-          # Never over a newer build (a re-run of an older run's job); the Mac job
-          # compares dev-mac.json the same way. Exit 3: the page already has a
-          # newer Afterglow Dev, so this run's files stay out.
-          gh release download dev-build --pattern dev.yml --dir live --repo $env:GITHUB_REPOSITORY *> $null
-          if (Test-Path live/dev.yml) {
-            node packaging/release-check.mjs dev-publish live/dev.yml $v
-            if ($LASTEXITCODE -eq 3) {
-              Write-Host "The dev-build prerelease already has a newer Afterglow Dev build: $v is not published"
-              exit 0
-            }
-            if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Never over a newer build (a re-run of an older run's job). It is asked
+          # of GitHub, not of a file a failed download left behind: a dev.yml that
+          # cannot be read is a failure here, never "there is nothing there". Exit
+          # 3: the page already has a newer Afterglow Dev, so this run's files stay
+          # out. Builds are compared by run number (0.2.1-dev.100 is newer than
+          # 0.2.2-dev.99: the release the dev build sits above can change beneath
+          # it, the run number only climbs).
+          $decision = 1
+          for ($i = 1; $i -le 3; $i++) {
+            if ($i -gt 1) { Start-Sleep -Seconds 5 }
+            node packaging/release-check.mjs dev-publish "$v" --repo $env:GITHUB_REPOSITORY
+            $decision = $LASTEXITCODE
+            if ($decision -ne 1) { break }
+            Write-Host "attempt $i of 3: the dev-build prerelease could not be read"
+          }
+          if ($decision -eq 3) {
+            Write-Host "The dev-build prerelease already has a newer Afterglow Dev build: $v is not published"
+            exit 0
+          }
+          if ($decision -ne 0) {
+            Write-Host "::error::Could not read the dev-build prerelease, so $v is not published: publishing over a newer build is worse than not publishing."
+            exit 1
           }
           gh release view dev-build *> $null
           if ($LASTEXITCODE -ne 0) {
