@@ -303,8 +303,9 @@ def status_msg(source_app: str | None, track_title: str | None, track_artist: st
     """For the settings and home windows. `audio`: "on" | "off" (config) | "unavailable" (failed).
 
     Carries `connected: true` as well: web/shared/client.js reports its own
-    connection changes as a "status" event shaped {connected}, and this
-    message arrives through the same event, so its listeners stay correct.
+    connection changes as a "status" event shaped {connected}, and keeps this
+    message apart from it (it arrives as a "backendStatus" event, and as
+    "message"), so code that reads `connected` off either one stays correct.
 
     Added fields: `playing` (the followed track is playing), `apple_music_open`
     (Apple Music has a media session: it is open with a song loaded; None =
