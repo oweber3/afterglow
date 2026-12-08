@@ -11,7 +11,7 @@
 
 import {
   offsetSliderRange, offsetStep, offsetMs, paintOffsetLabel, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
-  viewLabel, percent, accentColor, monitorOn, hasScreens, escapeHandled,
+  viewLabel, percent, accentColor, monitorOn, hasScreens, handleEscapeKey,
   FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
   displayName, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
@@ -35,7 +35,6 @@ let heroViewChosen = false; // until the user picks one, the carousel follows th
 let pvMonId = null; // the monitor the Appearance and Glow previews show
 let page = "screens";
 let viewGroups = null; // from web/shared/data/viewoptions.json (fetched from the backend)
-let escapePress = null; // the number the main process gave the last Esc it saw (settings/index.js)
 
 // -- sending -----------------------------------------------------------------------
 
@@ -156,8 +155,6 @@ bridge.onMessage((msg) => {
       else for (const slot of slots.values()) slot.failedKey = null;
       break;
     case "lights": lightsPage.onMessage(msg); return;
-    // The number of the Esc the main process is waiting for an answer to.
-    case "escape_press": escapePress = Number.isInteger(msg.seq) ? msg.seq : null; return;
     case "login_item": server.loginItem = msg; if (page === "general") scheduleRender(); return;
     case "open_view": openOnView(msg.view); return;
     case "updates": server.updates = msg; if (page === "general") scheduleRender(); return;
@@ -1286,7 +1283,7 @@ function renderPreviewColumn(c, eff) {
   const colW = c.frame.parentElement.clientWidth;
   if (colW > 0) {
     const ar = m ? m.width / m.height : 16 / 9;
-    const maxH = Math.max(160, window.innerHeight * (window.innerWidth <= 1000 ? 0.34 : 0.62));
+    const maxH = Math.max(160, window.innerHeight * (window.innerWidth < 1000 ? 0.34 : 0.62));
     const w = Math.min(colW, maxH * ar);
     c.frame.style.width = `${Math.round(w)}px`;
     c.frame.style.height = `${Math.round(w / ar)}px`;
@@ -1456,20 +1453,14 @@ $("update-check").addEventListener("click", () => updatesAction("check"));
 $("update-action").addEventListener("click", () => updatesAction("act"));
 
 // -- Esc -----------------------------------------------------------------------------------
-// Electron's before-input-event sees the key before this page, and used to close the whole
-// window with a dropdown open. Now the page closes what is open and says whether it did, naming
-// the press it answers (the main process numbers them, so a late answer to an earlier Esc cannot
-// decide a later one); the main process closes Settings only when the page did not use the key.
+// While the page is ready and responsive it owns Esc: an open dropdown closes first, and only
+// a fresh Esc with nothing open asks the main process to close the window.
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  // A key the system is using is not ours: an IME cancels its composition with Esc, and a
-  // held-down Esc only repeats, so neither closes the window (or a dropdown) a second time.
-  const composing = e.isComposing === true || e.keyCode === 229;
-  const repeat = e.repeat === true;
-  const menuOpen = selects.isOpen();
-  // An open dropdown closes itself and prevents the default (select.mjs): don't close it twice.
-  if (menuOpen && !e.defaultPrevented && !composing && !repeat) selects.close({ focus: true });
-  bridge.escape(escapeHandled({ menuOpen, defaultPrevented: e.defaultPrevented, repeat, composing }), escapePress);
+  handleEscapeKey(e, {
+    isOpen: () => selects.isOpen(),
+    close: () => selects.close({ focus: true }),
+    requestClose: () => bridge.escape(),
+  });
 });
 
 // -- tab bar: one page at a time (the last one shown is remembered) ----------------

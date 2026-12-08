@@ -24,12 +24,9 @@ contextBridge.exposeInMainWorld('afterglowSettings', {
   stopSnapshots() {
     ipcRenderer.send('settings:stop-snapshots');
   },
-  // Esc, after the page has closed what it had open: false closes the window (see
-  // settings/index.js, which no longer closes it before the page sees the key). seq is the press
-  // the main process numbered and sent, echoed back so a late answer to an earlier press cannot
-  // decide a later one.
-  escape(handled, seq) {
-    ipcRenderer.send('settings:escape', { handled: Boolean(handled), seq: Number.isInteger(seq) ? seq : null });
+  // Esc with nothing open on the page: ask the main process to close the window.
+  escape() {
+    ipcRenderer.send('settings:escape');
   },
   setLaunchAtStartup(on) {
     return ipcRenderer.invoke('settings:login-item', { openAtLogin: Boolean(on) });

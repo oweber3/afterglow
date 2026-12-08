@@ -771,12 +771,13 @@ export function viewLabel(view) {
   return c ? c.label : String(view ?? "–");
 }
 
-// The lyrics timing in seconds, to two places: every 50 ms step reads as its own value
-// ("+0.05 s"), which milliseconds-steps never did past ±2 s.
+// The lyrics timing in seconds: two decimal places normally, three below 0.01 s so small
+// non-zero values (like 4 ms) never read as signed zero ("+0.00 s").
 export function formatOffset(ms) {
   const n = Math.round(Number(ms) || 0);
   if (n === 0) return "0.00 s";
-  return `${n > 0 ? "+" : "−"}${(Math.abs(n) / 1000).toFixed(2)} s`;
+  const decimals = Math.abs(n) < 10 ? 3 : 2;
+  return `${n > 0 ? "+" : "−"}${(Math.abs(n) / 1000).toFixed(decimals)} s`;
 }
 
 // The timing slider as it reads on screen and to a screen reader: one label, the seconds, in both
@@ -868,7 +869,7 @@ export function updatesView(msg) {
   };
 }
 
-// Esc in the Settings window. The page sees the key first and reports what it did; the window
+// Esc in the Settings window. The page owns Escape while ready and responsive; the window
 // closes only when nothing was open: a dropdown it closed (menuOpen), or another handler that
 // already used the key (defaultPrevented). A key the system is using (an IME cancelling a
 // composition) and an auto-repeat of one held down are never a fresh Esc: nothing to close, and
@@ -876,4 +877,19 @@ export function updatesView(msg) {
 export function escapeHandled({ menuOpen = false, defaultPrevented = false, repeat = false, composing = false } = {}) {
   if (repeat || composing) return true;
   return Boolean(menuOpen || defaultPrevented);
+}
+
+// Page-owned Escape handler: closes an open dropdown/popover first, otherwise asks main to
+// close the window. Repeats, IME composition keys, and modified Escape are ignored.
+export function handleEscapeKey(e, { isOpen, close, requestClose }) {
+  if (!e || e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+  const composing = e.isComposing === true || e.keyCode === 229;
+  const repeat = e.repeat === true;
+  const menuOpen = Boolean(isOpen());
+  if (menuOpen && !e.defaultPrevented && !composing && !repeat) close();
+  if (!escapeHandled({ menuOpen, defaultPrevented: Boolean(e.defaultPrevented), repeat, composing })) {
+    requestClose();
+    return true;
+  }
+  return false;
 }

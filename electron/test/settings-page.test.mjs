@@ -125,27 +125,52 @@ const colW = () => length("var(--col-w)");
 const pvW = () => length("var(--pv-w)");
 const padX = () => length(tracks(prop(rule(css, ".content"), "padding"))[1]);
 const splitGap = () => length(prop(splitRule(), "gap"));
-// The token a row's width comes from, and the window width from which it follows the split
-// column rather than --col-w (the side-by-side rule).
-function rowToken() {
-  const m = /@media \(min-width: (\d+)px\) \{\s*:root \{ --row-w: ([^;]+);/.exec(css);
+// Parse a CSS width media query condition (supports both `(min-width: 1000px)` / `(max-width: 999px)`
+// and CSS Media Queries Level 4 range syntax `(width >= 1000px)` / `(width < 1000px)`).
+function parseWidthQuery(query) {
+  const range = /^\(\s*width\s*(<=|>=|<|>)\s*(\d+(?:\.\d+)?)px\s*\)$/.exec(query.trim());
+  if (range) {
+    const op = range[1];
+    const n = Number(range[2]);
+    return {
+      query: query.trim(),
+      matches: (w) => (op === ">=" ? w >= n : op === ">" ? w > n : op === "<=" ? w <= n : w < n),
+    };
+  }
+  const legacy = /^\(\s*(min|max)-width:\s*(\d+(?:\.\d+)?)px\s*\)$/.exec(query.trim());
+  if (legacy) {
+    const kind = legacy[1];
+    const n = Number(legacy[2]);
+    return {
+      query: query.trim(),
+      matches: (w) => (kind === "min" ? w >= n : w <= n),
+    };
+  }
+  assert.fail(`unrecognised width media query: ${query}`);
+}
+// The side-by-side rule: sets --row-w on :root.
+function sideBySideRule() {
+  const m = /@media\s*(\([^)]+\))\s*\{\s*:root\s*\{\s*--row-w:\s*([^;]+);/.exec(css);
   assert.ok(m, "side by side, the row width follows the split column");
-  return { from: Number(m[1]), formula: m[2].trim() };
+  return { ...parseWidthQuery(m[1]), formula: m[2].trim() };
 }
 // What --row-w comes to in a content box of this width: the split column's width, --col-w or
 // what the preview and the gap leave, whichever is less.
 const rowAt = (inner) => Math.min(colW(), Math.max(0, inner - pvW() - splitGap()));
-// The width at which a split page stacks its two columns (the narrow-window rule).
-function stackAt() {
-  const m = /@media \(max-width: (\d+)px\) \{\s*\.page\.split \.content \{ grid-template-columns: 1fr;/.exec(css);
+// The stacked rule: stacks a split page's settings and preview into one column.
+function stackedRule() {
+  const m = /@media\s*(\([^)]+\))\s*\{\s*\.page\.split \.content\s*\{\s*grid-template-columns:\s*1fr;/.exec(css);
   assert.ok(m, "a narrow window stacks a split page's settings and preview");
-  return Number(m[1]);
+  return parseWidthQuery(m[1]);
 }
 // One tab's rows at a window width: the content box, whether the preview sits beside them, and
 // the widths the two columns (and the preview) get.
 function layout(windowW) {
   const inner = Math.min(windowW, pageW()) - 2 * padX();
-  const beside = windowW > stackAt();
+  const side = sideBySideRule().matches(windowW);
+  const stack = stackedRule().matches(windowW);
+  assert.notEqual(side, stack, `at ${windowW} px, side-by-side and stacked must be complementary (no gap or overlap)`);
+  const beside = side && !stack;
   const row = beside ? Math.min(rowAt(inner), inner - splitGap()) : Math.min(colW(), inner);
   return { inner, beside, row, preview: beside ? inner - row - splitGap() : inner };
 }
@@ -154,16 +179,30 @@ function layout(windowW) {
 // at 1280 wide (an 858 px one at 950, where they stack) while General and Lights had 760. A
 // second review found the stack had moved up to 1218 px, so the app's usual 1120 px window put
 // the preview above the controls and pushed them down. Side by side starts at 1000 px again,
-// and the row width is the split column's, so every tab still matches.
+// and the row width is the split column's, so every tab still matches. At 150% display scaling,
+// innerWidth can be fractional (e.g. 999.5 px), so the two rules must have zero gap between them.
 test("one row width on every tab, wide and narrow: the rows the browser lays out", () => {
   assert.equal(pageW(), 1280, "one page width");
   assert.equal(colW(), 760, "the widest a row gets");
   assert.equal(padX(), 46, "the page's side padding, from the shared spacing token");
   assert.equal(pvW(), 320, "the preview keeps its own width beside the rows");
   assert.equal(splitGap(), 46, "the gap between the two columns");
-  assert.deepEqual(rowToken(), { from: 1000, formula: "min(var(--col-w), max(0px, 100% - var(--pv-w) - var(--split-gap)))" },
+  const side = sideBySideRule();
+  const stack = stackedRule();
+  assert.equal(side.formula, "min(var(--col-w), max(0px, 100% - var(--pv-w) - var(--split-gap)))",
     "side by side, a row is the split column's width: --col-w or what the preview leaves");
-  assert.equal(stackAt(), 999, "below 1000 px the preview stacks above the settings");
+  // Every width around the breakpoint (including fractional 150% scaling widths) hits one rule only.
+  for (const w of [950, 999, 999.25, 999.5, 999.99, 1000, 1000.5, 1120, 1280]) {
+    assert.notEqual(side.matches(w), stack.matches(w), `no gap or overlap at ${w} px`);
+  }
+  assert.equal(stack.matches(999.5), true, "999.5 px (150% scaling) resolves to stacked");
+  assert.equal(side.matches(999.5), false, "999.5 px does not match side-by-side");
+  assert.equal(side.query, "(width >= 1000px)", "side by side uses range syntax from 1000 px up");
+  assert.equal(stack.query, "(width < 1000px)", "stacked uses its exact negation below 1000 px");
+  const at999_5 = layout(999.5);
+  assert.equal(at999_5.beside, false, "999.5 px stacks preview above settings");
+  assert.equal(at999_5.row, 760, "999.5 px stacked rows use --col-w");
+  assert.equal(js.includes("window.innerWidth < 1000"), true, "preview height check in JS uses the same < 1000 px boundary");
   assert.equal(prop(splitRule(), "grid-template-columns"), "minmax(0, var(--row-w)) minmax(0, 1fr)",
     "side by side, the settings column is the row width and the preview takes the rest");
   // A stacked split page keeps its rows in the one column rather than the whole window, and the

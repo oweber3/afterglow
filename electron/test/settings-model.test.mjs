@@ -806,6 +806,16 @@ test("Lyrics timing: the keys move from the exact stored value in 50 ms steps", 
 test("Lyrics timing is shown in seconds", async () => {
   const { formatOffset } = await import("../settings/renderer/model.mjs");
   assert.equal(formatOffset(0), "0.00 s");
+  assert.equal(formatOffset(0.4), "0.00 s");
+  assert.equal(formatOffset(-0.4), "0.00 s");
+  assert.equal(formatOffset(1), "+0.001 s", "small non-zero values never show as signed zero");
+  assert.equal(formatOffset(-1), "−0.001 s");
+  assert.equal(formatOffset(4), "+0.004 s");
+  assert.equal(formatOffset(-4), "−0.004 s");
+  assert.equal(formatOffset(9), "+0.009 s");
+  assert.equal(formatOffset(-9), "−0.009 s");
+  assert.equal(formatOffset(10), "+0.01 s");
+  assert.equal(formatOffset(-10), "−0.01 s");
   assert.equal(formatOffset(50), "+0.05 s", "every 50 ms step reads as a different value");
   assert.equal(formatOffset(250), "+0.25 s");
   assert.equal(formatOffset(2000), "+2.00 s");
@@ -825,12 +835,16 @@ test("Lyrics timing: a screen reader hears the seconds the page shows", async ()
   const { paintOffsetLabel, offsetMs, formatOffset } = await import("../settings/renderer/model.mjs");
   const input = { attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } };
   const output = { textContent: "" };
-  for (const ms of [4020, 0, -1500, 50, 10000]) {
+  for (const ms of [4020, 0, 4, -4, -1500, 50, 10000]) {
     const label = paintOffsetLabel(input, output, ms);
-    assert.equal(label, formatOffset(ms), `4020 ms reads as ${formatOffset(ms)}`);
+    assert.equal(label, formatOffset(ms), `${ms} ms reads as ${formatOffset(ms)}`);
     assert.equal(input.attrs["aria-valuetext"], label, "and that is what is announced");
     assert.equal(output.textContent, label, "the text beside the slider says the same thing");
   }
+  paintOffsetLabel(input, output, 4);
+  assert.equal(input.attrs["aria-valuetext"], "+0.004 s", "small non-zero values announce 3 decimals");
+  assert.equal(output.textContent, "+0.004 s");
+  paintOffsetLabel(input, output, 10000);
   assert.equal(input.attrs["aria-valuetext"], "+10.00 s", "every change keeps both in step");
   // A pointer between the 50 ms steps lands on a fraction: whole milliseconds are what is shown,
   // saved and announced.
@@ -849,45 +863,81 @@ test("Lyrics timing: a screen reader hears the seconds the page shows", async ()
 
 // -- Esc, and no screens ------------------------------------------------------------------
 
-test("Esc: the page takes the key first, and only an unhandled Esc closes the window", async () => {
-  const { escapeHandled } = await import("../settings/renderer/model.mjs");
+test("Esc: the page owns the key, closes an open dropdown first, and asks main to close only when nothing is open", async () => {
+  const { escapeHandled, handleEscapeKey } = await import("../settings/renderer/model.mjs");
   assert.equal(escapeHandled({ menuOpen: true }), true, "a dropdown is open: the page closes it");
   assert.equal(escapeHandled({ defaultPrevented: true }), true, "another handler already used the key");
   assert.equal(escapeHandled({ menuOpen: false, defaultPrevented: false }), false, "nothing open: the window closes");
   assert.equal(escapeHandled({}), false);
   assert.equal(escapeHandled(), false);
+
+  // Dropdown open (not yet prevented): handleEscapeKey closes it and does NOT request window close.
+  let closedMenu = 0;
+  let requestedClose = 0;
+  assert.equal(handleEscapeKey(
+    { key: "Escape", defaultPrevented: false },
+    { isOpen: () => true, close: () => { closedMenu += 1; }, requestClose: () => { requestedClose += 1; } },
+  ), false);
+  assert.equal(closedMenu, 1);
+  assert.equal(requestedClose, 0);
+
+  // Dropdown already closed by select.mjs (defaultPrevented: true): does not close twice or close window.
+  assert.equal(handleEscapeKey(
+    { key: "Escape", defaultPrevented: true },
+    { isOpen: () => false, close: () => { closedMenu += 1; }, requestClose: () => { requestedClose += 1; } },
+  ), false);
+  assert.equal(closedMenu, 1);
+  assert.equal(requestedClose, 0);
+
+  // Nothing open: requests close promptly.
+  assert.equal(handleEscapeKey(
+    { key: "Escape", defaultPrevented: false },
+    { isOpen: () => false, close: () => { closedMenu += 1; }, requestClose: () => { requestedClose += 1; } },
+  ), true);
+  assert.equal(requestedClose, 1);
+
   const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
-  assert.match(js, /escapeHandled\(\{ menuOpen, defaultPrevented: e\.defaultPrevented, repeat, composing \}\)/,
-    "the page decides, then reports");
-  assert.match(js, /const menuOpen = selects\.isOpen\(\);/, "an open dropdown is what it closes");
-  assert.match(js, /bridge\.escape\(/, "the main process closes the window only when the page did not take the key");
+  assert.match(js, /handleEscapeKey\(/, "the page delegates Esc to handleEscapeKey");
+  assert.match(js, /bridge\.escape\(\)/, "and asks main to close via the bridge with no sequence number");
+  assert.doesNotMatch(js, /escapePress|escape_press/, "no sequence-number protocol on the page");
 });
 
 // AG23: a held-down Esc closes the dropdown, and the repeats that follow must not close Settings;
 // an Esc an IME uses to cancel a composition is not the window's either.
-test("Esc: a held-down key and an IME's key never close the window", async () => {
-  const { escapeHandled } = await import("../settings/renderer/model.mjs");
+test("Esc: a held-down key, an IME's key, and modified Esc never close the window", async () => {
+  const { escapeHandled, handleEscapeKey } = await import("../settings/renderer/model.mjs");
   assert.equal(escapeHandled({ repeat: true }), true, "a repeat: the first press did what Esc does");
   assert.equal(escapeHandled({ repeat: true, menuOpen: false }), true);
   assert.equal(escapeHandled({ menuOpen: true, repeat: true }), true);
   assert.equal(escapeHandled({ composing: true }), true, "the IME is using the key");
   assert.equal(escapeHandled({ composing: true, menuOpen: true }), true);
-  const js = fs.readFileSync(new URL("../settings/renderer/settings.mjs", import.meta.url), "utf8");
-  assert.match(js, /const composing = e\.isComposing === true \|\| e\.keyCode === 229/, "an IME's Esc is recognised");
-  assert.match(js, /const repeat = e\.repeat === true/, "so is an auto-repeat");
-  assert.match(js, /if \(menuOpen && !e\.defaultPrevented && !composing && !repeat\) selects\.close\(\{ focus: true \}\)/,
-    "neither closes a dropdown a second time");
+
+  let closedMenu = 0;
+  let requestedClose = 0;
+  const hooks = { isOpen: () => true, close: () => { closedMenu += 1; }, requestClose: () => { requestedClose += 1; } };
+  for (const e of [
+    { key: "Escape", repeat: true },
+    { key: "Escape", isComposing: true },
+    { key: "Escape", keyCode: 229 },
+    { key: "Escape", altKey: true },
+    { key: "Escape", ctrlKey: true },
+    { key: "Escape", metaKey: true },
+    { key: "Escape", shiftKey: true },
+    { key: "Enter" },
+  ]) {
+    assert.equal(handleEscapeKey(e, hooks), false);
+    assert.equal(handleEscapeKey(e, { ...hooks, isOpen: () => false }), false);
+  }
+  assert.equal(closedMenu, 0, "neither closes a dropdown");
+  assert.equal(requestedClose, 0, "nor requests closing the window");
+
   const select = fs.readFileSync(new URL("../settings/renderer/select.mjs", import.meta.url), "utf8");
-  // The dropdown's own two handlers ask one question: is this a fresh Esc? (settings-select.test.mjs
-  // presses the keys on a stand-in page.)
   assert.equal((select.match(/closesMenu\(e\) &&|closesMenu\(e\)\)/g) || []).length, 2,
     "both of the list's Esc handlers use the one check");
   assert.match(select, /export function closesMenu\(e\) \{/,
     "which leaves a repeat and an IME's Esc to the control they belong to");
-  // The list closes itself but lets the key reach the page: an Esc it swallows would never be
-  // reported, and the main process would take it for a hung page and close the window.
   assert.match(select, /e\.preventDefault\(\);\s*close\(\{ focus: true \}\);\s*\}\s*\}\);/,
-    "the Esc that closes a dropdown still reaches the page");
+    "the Esc that closes a dropdown prevents default so the page leaves the window open");
   assert.match(select, /isOpen: \(\) => !menuEl\.hidden && !menuEl\.inert/,
     "a list fading out is closed: the next Esc is the page's, and closes the window");
 });

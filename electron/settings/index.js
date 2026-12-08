@@ -32,21 +32,15 @@ const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).href;
 
-// The page takes Esc itself and reports back here (preload.js: escape). Not in
-// lib/settingsbridge.js's CHANNELS, which another session owns; this file and preload.js are
-// the only two places that name it.
+// The page owns Esc while ready and responsive; it calls this channel when nothing was open to
+// close. Not in lib/settingsbridge.js's CHANNELS, which another session owns; this file and
+// preload.js are the only two places that name it.
 const ESCAPE = 'settings:escape';
 
-// How long the page gets to answer an Esc before the window closes anyway. Only a page that
-// never answers runs out of time: a slow one (the review measured 350 ms) still says whether it
-// used the key. A page that hung is usually worse than slow, and Electron names it: the window
-// closes the moment the renderer is reported unresponsive (see rendererUnresponsive).
-const ESCAPE_GRACE_MS = 2000;
-
-// Esc closes the Settings window only when the page had nothing open to close. A page that
-// never loaded (or crashed) cannot take the key at all, so that counts as nothing open.
-function escapeClosesWindow({ pageReady = false, handled = false } = {}) {
-  return !(pageReady === true && handled === true);
+// Main closes the Settings window on Esc itself only when the page cannot take the key: it has
+// not reported ready yet (or is reloading/crashed), or Electron reports it unresponsive.
+function mainClosesOnEscape({ pageReady = false, rendererHung = false } = {}) {
+  return !pageReady || rendererHung;
 }
 
 // did-start-navigation: true for a new document in the main frame (the page reloading), false for
@@ -78,8 +72,6 @@ class SettingsWindow {
     this.updater = updater;
     this.win = null;
     this.pageReady = false;
-    this.escapeSeq = 0; // the last Esc the window gave the page a number
-    this.escapeWait = null; // the press waiting for the page's answer: { seq, timer }
     this.rendererHung = false; // Electron says the page stopped answering
     this.last = { settings: null, monitors: null, status: null, track: null };
     this.offs = [];
@@ -178,6 +170,7 @@ class SettingsWindow {
       this.cachedPreviews = null; // a reload reads them again (with the pictures made since)
       if (!fromPage(ev)) return;
       this.pageReady = true;
+      this.rendererHung = false;
       this.send({ ...snapshotMessage({
         ...this.last,
         monitors: this.monitorsForPage(),
@@ -213,10 +206,10 @@ class SettingsWindow {
     on('settings:stop-snapshots', (ev) => {
       if (fromPage(ev) && ev.senderFrame === ev.sender.mainFrame) this.snapshots?.stop();
     });
-    // Esc, once the page has had it: it says whether it closed something (ESCAPE).
-    on(ESCAPE, (ev, arg) => {
+    // Esc with nothing open on the page: close the window.
+    on(ESCAPE, (ev) => {
       if (!fromPage(ev)) return;
-      this.escapeReply(arg);
+      this.closeWindow();
     });
     ipcMain.handle(CHANNELS.appPrefs, async (ev, patch) => {
       if (!this.prefs) return null;
@@ -312,9 +305,7 @@ class SettingsWindow {
     });
     this.win = win;
     this.pageReady = false;
-    this.escapeSeq = 0; // a new page answers from the first press again
     this.rendererHung = false;
-    this.clearEscapeWait();
     this.pendingView = wanted;
     this.loadCachedPreviews(); // read while the page loads
     win.setMenu(null);
@@ -326,15 +317,13 @@ class SettingsWindow {
       if (mainFrameReload(ev, isInPlace, isMainFrame)) {
         this.pageReady = false;
         this.rendererHung = false;
-        this.clearEscapeWait(); // the page that was going to answer is gone
         this.setLightsTopic(false);
         this.snapshots?.stop();
       }
     });
-    // Esc: the page takes it first (it closes an open dropdown, then reports back on ESCAPE).
-    // This handler is only for a page that cannot take it: it never loaded, or it crashed.
-    // Taking the key here with preventDefault would close the window with a dropdown open, and
-    // take it from a native control the system is using it for (an IME cancelling a composition).
+    // Esc: while the page is ready and responsive it owns the key (closing an open dropdown, or
+    // asking us to close via ESCAPE). Main closes the window itself only when the page cannot
+    // take it yet (still loading, reloading, or crashed) or is unresponsive.
     wc.on('before-input-event', (_ev, input) => {
       if (input.type !== 'keyDown' || input.key !== 'Escape' || input.alt || input.control || input.shift || input.meta) return;
       // A key the system is using (an IME cancelling a composition), or one held down (the first
@@ -342,9 +331,8 @@ class SettingsWindow {
       if (input.isAutoRepeat || input.isComposing) return;
       this.pressEscape();
     });
-    // Electron's own word for a page that stopped answering. An Esc the page is sitting on is one
-    // it will never answer, so the window closes now; afterwards the next Esc closes it at once,
-    // rather than looking like a key that does nothing.
+    // Electron's own word for a page that stopped answering: until it responds again, an Esc on
+    // the window closes Settings from here instead of looking like a dead key.
     win.on('unresponsive', () => this.rendererUnresponsive());
     win.on('responsive', () => this.rendererResponding());
     wc.on('console-message', (ev) => {
@@ -356,7 +344,6 @@ class SettingsWindow {
       // Esc is the main process's to close the window with.
       this.pageReady = false;
       this.rendererHung = false;
-      this.clearEscapeWait();
       if (!win.isDestroyed()) win.loadFile(PAGE).catch(() => {});
     });
     const previewActivity = () => {
@@ -375,7 +362,6 @@ class SettingsWindow {
       if (this.win === win) {
         this.setLightsTopic(false);
         this.snapshots?.stop();
-        this.clearEscapeWait();
         this.win = null;
         this.pageReady = false;
         this.rendererHung = false;
@@ -513,70 +499,25 @@ class SettingsWindow {
     return state;
   }
 
-  // One Esc from the window (before-input-event). A page that cannot take the key, or one
-  // Electron has reported unresponsive, gets the window closed from here; a live page is asked,
-  // and the wait below closes it if no answer ever comes.
+  // One Esc from the window (before-input-event). While the page is ready and responsive,
+  // main leaves Esc alone so the page owns it; otherwise main closes the window directly.
   pressEscape() {
-    if (!this.pageReady || this.rendererHung) this.closeWindow();
-    else this.waitForEscapeReply();
+    if (mainClosesOnEscape({ pageReady: this.pageReady, rendererHung: this.rendererHung })) {
+      this.closeWindow();
+    }
   }
 
-  // Esc the page has to answer. Every press gets a number, and the page answers with the number
-  // it was given (settings.mjs, preload.js): a late answer to an earlier press says nothing about
-  // this one, so it can neither close the window nor keep it open. A page that hung after loading
-  // would hold the window open for ever, so a press that is never answered gets ESCAPE_GRACE_MS
-  // and then the window closes anyway (rendererUnresponsive cuts that short).
-  waitForEscapeReply() {
-    this.clearEscapeWait();
-    const seq = ++this.escapeSeq;
-    this.send({ type: 'escape_press', seq });
-    this.escapeWait = {
-      seq,
-      timer: setTimeout(() => {
-        this.escapeWait = null;
-        this.log('settings: Esc went unanswered; closing the window');
-        this.closeWindow();
-      }, ESCAPE_GRACE_MS),
-    };
-    if (typeof this.escapeWait.timer.unref === 'function') this.escapeWait.timer.unref();
-    return seq;
-  }
-
-  // The page's answer to a press: { handled, seq }. Only the answer to the press that is waiting
-  // counts; an answer to an earlier one is dropped.
-  escapeReply(arg) {
-    const wait = this.escapeWait;
-    if (!wait) return false; // nothing is waiting for it (a reload took the wait with it)
-    const seq = arg && Number.isInteger(arg.seq) ? arg.seq : null;
-    // A page that names an older press is answering one already given up on. A page that names
-    // none (an older build, or the press number still on its way) is answering the one it saw.
-    if (seq !== null && seq !== wait.seq) return false;
-    this.clearEscapeWait();
-    if (escapeClosesWindow({ pageReady: this.pageReady, handled: Boolean(arg && arg.handled) })) this.closeWindow();
-    return true;
-  }
-
-  // The renderer stopped answering (BrowserWindow 'unresponsive'): the Esc it was given will never
-  // be answered, so the window closes instead of waiting the grace out.
   rendererUnresponsive() {
     this.rendererHung = true;
     this.log('settings: the page stopped responding');
-    if (this.escapeWait) this.closeWindow();
   }
 
   rendererResponding() {
     this.rendererHung = false;
   }
 
-  clearEscapeWait() {
-    if (!this.escapeWait) return;
-    clearTimeout(this.escapeWait.timer);
-    this.escapeWait = null;
-  }
-
   // Esc with nothing open (or a page that could not take the key): close the window.
   closeWindow() {
-    this.clearEscapeWait();
     if (this.win && !this.win.isDestroyed()) this.win.close();
   }
 
@@ -590,10 +531,9 @@ class SettingsWindow {
     }
     this.setLightsTopic(false);
     this.snapshots?.stop();
-    this.clearEscapeWait();
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
     this.win = null;
   }
 }
 
-module.exports = { SettingsWindow, PAGE, PRELOAD, mainFrameReload, escapeClosesWindow, ESCAPE_GRACE_MS };
+module.exports = { SettingsWindow, PAGE, PRELOAD, ESCAPE, mainFrameReload, mainClosesOnEscape };

@@ -274,177 +274,313 @@ test('settings window: previews pause when the window is hidden, minimised or no
   assert.match(page, /liveSlot\?\.unload\(\)/, 'one live preview at a time');
 });
 
-// AG23: Electron's before-input-event runs before the page, so Esc has to reach the page
-// first (it closes an open dropdown) and only close the window when nothing was open.
-test('settings window: Esc reaches the page, which says whether it used the key', () => {
-  const { escapeClosesWindow } = require('../settings');
-  assert.equal(escapeClosesWindow({ pageReady: true, handled: true }), false, 'a dropdown was open: the page took it');
-  assert.equal(escapeClosesWindow({ pageReady: true, handled: false }), true, 'nothing open: the window closes');
-  assert.equal(escapeClosesWindow({ pageReady: false, handled: false }), true, 'no page to take it (still loading)');
-  assert.equal(escapeClosesWindow({ pageReady: false, handled: true }), true, 'no page: nothing to handle it');
-  assert.equal(escapeClosesWindow({}), true);
+// AG23: the page owns Escape while ready and responsive (closing an open dropdown first, or asking
+// main to close when nothing is open); main closes on Escape itself only when the page is not ready
+// or is unresponsive, with no sequence numbers or reply timer.
+test('settings window: mainClosesOnEscape decision', () => {
+  const { mainClosesOnEscape } = require('../settings');
+  assert.equal(mainClosesOnEscape({ pageReady: false, rendererHung: false }), true, 'not ready yet: main closes');
+  assert.equal(mainClosesOnEscape({ pageReady: false, rendererHung: true }), true, 'not ready & unresponsive: main closes');
+  assert.equal(mainClosesOnEscape({ pageReady: true, rendererHung: true }), true, 'unresponsive: main closes');
+  assert.equal(mainClosesOnEscape({ pageReady: true, rendererHung: false }), false, 'ready and responsive: page owns Esc');
+  assert.equal(mainClosesOnEscape({}), true);
 
   const src = fs.readFileSync(path.join(ROOT, 'settings', 'index.js'), 'utf8');
-  assert.match(src, /wc\.on\('before-input-event'/, 'still the first to see the key');
-  assert.doesNotMatch(src, /before-input-event[\s\S]{0,400}?ev\.preventDefault\(\);\s*win\.close\(\)/,
-    'the main process no longer takes Esc and closes before the page sees it');
-  assert.match(src, /if \(!this\.pageReady \|\| this\.rendererHung\) this\.closeWindow\(\)/,
-    'only a page that never loaded (or stopped answering) is closed from here');
-  assert.match(src, /escapeClosesWindow\(\{ pageReady: this\.pageReady, handled:/, 'the page has the last word');
-  assert.ok(src.includes("'settings:escape'"), 'the page reports back on this channel');
-
+  assert.doesNotMatch(src, /ESCAPE_GRACE_MS|escapeSeq|escapeWait|waitForEscapeReply|escapeReply|escape_press/,
+    'no sequence numbers or reply watchdog timer remain');
   const preload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
-  assert.match(preload, /escape\(handled, seq\)/, 'the bridge the page calls, with the press it answers');
-  assert.ok(preload.includes("ipcRenderer.send('settings:escape'"), 'the same channel as the main process');
+  assert.match(preload, /escape\(\) \{\s*ipcRenderer\.send\('settings:escape'\);/, 'the bridge sends settings:escape with no sequence');
 });
 
-// Esc's wait, driven with the test runner's clock: a settings window with a page stood in for.
-function escWindow(t) {
-  const { SettingsWindow } = require('../settings');
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const w = new SettingsWindow({
-    feed: { on() {}, removeListener() {}, send: () => true },
-    controller: { on() {}, removeListener() {} },
+// Harness that loads SettingsWindow against a fake Electron (BrowserWindow, ipcMain, app, screen)
+// so we can drive real before-input-event, unresponsive/responsive, reload, crash and IPC flows.
+function createFakeSettingsEnv() {
+  const { EventEmitter } = require('node:events');
+  const Module = require('node:module');
+
+  class FakeWebContents extends EventEmitter {
+    constructor() {
+      super();
+      this.sent = [];
+      this.mainFrame = { url: 'file:///settings/index.html' };
+      this.openHandler = null;
+    }
+    setWindowOpenHandler(fn) { this.openHandler = fn; }
+    send(ch, msg) { this.sent.push({ ch, msg }); }
+  }
+
+  class FakeWin extends EventEmitter {
+    static all = [];
+    constructor(opts) {
+      super();
+      this.opts = opts;
+      this.webContents = new FakeWebContents();
+      this.destroyed = false;
+      this.closed = 0;
+      this.loaded = [];
+      FakeWin.all.push(this);
+    }
+    isDestroyed() { return this.destroyed; }
+    isMinimized() { return false; }
+    isVisible() { return true; }
+    isFocused() { return true; }
+    setMenu() {}
+    setBounds() {}
+    show() {}
+    focus() {}
+    loadFile(p) { this.loaded.push(p); return Promise.resolve(); }
+    close() {
+      if (this.destroyed) return;
+      this.closed += 1;
+      this.destroyed = true;
+      this.emit('closed');
+    }
+    destroy() { this.destroyed = true; }
+  }
+
+  const handlers = new Map();
+  const listeners = new Map();
+  const fakeElectron = {
+    BrowserWindow: FakeWin,
+    screen: {
+      getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
+      getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
+      getCursorScreenPoint: () => ({ x: 100, y: 100 }),
+    },
+    app: {
+      isPackaged: false,
+      getAppPath: () => ROOT,
+      getPath: () => ROOT,
+      getVersion: () => '0.1.0',
+      getLoginItemSettings: () => ({ openAtLogin: false }),
+    },
+    ipcMain: {
+      on(ch, fn) {
+        if (!listeners.has(ch)) listeners.set(ch, new Set());
+        listeners.get(ch).add(fn);
+      },
+      removeListener(ch, fn) { listeners.get(ch)?.delete(fn); },
+      handle(ch, fn) { handlers.set(ch, fn); },
+      removeHandler(ch) { handlers.delete(ch); },
+      emitIpc(ch, ev, ...args) {
+        for (const fn of listeners.get(ch) || []) fn(ev, ...args);
+      },
+    },
+  };
+
+  delete require.cache[require.resolve('../settings')];
+  const realLoad = Module._load;
+  Module._load = function load(request, ...rest) {
+    if (request === 'electron') return fakeElectron;
+    return realLoad.call(this, request, ...rest);
+  };
+  const restoreLoader = () => { Module._load = realLoad; };
+  const settingsMod = require('../settings');
+
+  const { SettingsWindow } = settingsMod;
+  const sw = new SettingsWindow({
+    feed: { on() {}, removeListener() {}, send: () => true, connected: false },
+    controller: { on() {}, removeListener() {}, getLayout: () => ({ source: 'defaults', entries: [] }) },
     httpOrigin: 'http://127.0.0.1:1',
   });
-  const sent = [];
-  const state = { closed: 0 };
-  w.win = {
-    isDestroyed: () => false,
-    close: () => { state.closed += 1; },
-    destroy() {},
-    webContents: { send: (_ch, msg) => sent.push(msg) },
+  sw.loadCachedPreviews = () => {
+    sw.cachedPreviews = Promise.resolve([]);
+    return sw.cachedPreviews;
   };
-  w.pageReady = true;
-  return { w, sent, state };
+  sw.start();
+  return {
+    sw,
+    FakeWin,
+    ipcMain: fakeElectron.ipcMain,
+    cleanup: () => {
+      try { sw.stop(); } finally { restoreLoader(); }
+    },
+    emitReady: async (win) => {
+      await Promise.resolve();
+      fakeElectron.ipcMain.emitIpc(CHANNELS.ready, { sender: win.webContents, senderFrame: win.webContents.mainFrame });
+      await new Promise((r) => setImmediate(r));
+    },
+    emitEscapeIpc: (win, sender = win.webContents) => {
+      fakeElectron.ipcMain.emitIpc('settings:escape', { sender, senderFrame: win.webContents.mainFrame });
+    },
+    fireBeforeInput: (win, over = {}) => {
+      let prevented = false;
+      win.webContents.emit('before-input-event', { preventDefault: () => { prevented = true; } }, {
+        type: 'keyDown', key: 'Escape', alt: false, control: false, shift: false, meta: false,
+        isAutoRepeat: false, isComposing: false, ...over,
+      });
+      return prevented;
+    },
+  };
 }
 
-// AG23: the wait for the page's answer is not a guess at how long the renderer takes. A page that
-// answers slowly (the review measured 350 ms, with a dropdown open) still has the last word: only
-// a page that never answers is closed for.
-test('settings window: Esc waits for the page, however long it takes', (t) => {
-  const { ESCAPE_GRACE_MS } = require('../settings');
-  assert.ok(ESCAPE_GRACE_MS >= 2000, 'a long grace, not a 300 ms cut-off');
-  const { w, sent, state } = escWindow(t);
+test('settings window: main closes on Escape when not ready, after reload/crash, or when unresponsive; repeat/composing ignored', async () => {
+  const env = createFakeSettingsEnv();
+  const { sw, fireBeforeInput, emitReady } = env;
 
-  const seq = w.waitForEscapeReply();
-  assert.deepEqual(sent.at(-1), { type: 'escape_press', seq }, 'the page is told which press it answers');
-  for (const ms of [300, 50, 650]) {
-    t.mock.timers.tick(ms);
-    assert.equal(state.closed, 0, `nothing closes at ${ms} ms: the page is only slow`);
+  // (a1) Before ready: repeat and composing are ignored, fresh Esc closes.
+  let win = sw.open();
+  assert.equal(fireBeforeInput(win, { isAutoRepeat: true }), false);
+  assert.equal(win.closed, 0, 'repeat ignored even before ready');
+  assert.equal(fireBeforeInput(win, { isComposing: true }), false);
+  assert.equal(win.closed, 0, 'composing ignored even before ready');
+  fireBeforeInput(win);
+  assert.equal(win.closed, 1, 'not-ready: main closes on Esc');
+
+  // Ready: main does NOT intercept Escape.
+  win = sw.open();
+  await emitReady(win);
+  assert.equal(sw.pageReady, true);
+  assert.equal(fireBeforeInput(win), false);
+  assert.equal(win.closed, 0, 'ready and responsive: main does not close');
+  assert.ok(!win.webContents.sent.some((m) => m.msg?.type === 'escape_press'), 'no escape_press sent');
+
+  // Subframe navigation (preview iframe) keeps pageReady true.
+  win.webContents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+  assert.equal(sw.pageReady, true);
+  fireBeforeInput(win);
+  assert.equal(win.closed, 0);
+
+  // (a2) Main-frame reload resets ready -> main closes until ready again.
+  win.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+  assert.equal(sw.pageReady, false);
+  fireBeforeInput(win);
+  assert.equal(win.closed, 1, 'after reload before ready: main closes');
+
+  // (a3) Crash resets ready -> main closes until ready again.
+  win = sw.open();
+  await emitReady(win);
+  win.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+  assert.equal(sw.pageReady, false);
+  fireBeforeInput(win);
+  assert.equal(win.closed, 1, 'after crash before ready: main closes');
+
+  // (b) Unresponsive -> main closes (ignoring repeat/composing); responsive -> page owns Esc again.
+  win = sw.open();
+  await emitReady(win);
+  win.emit('unresponsive');
+  fireBeforeInput(win, { isAutoRepeat: true });
+  fireBeforeInput(win, { isComposing: true });
+  assert.equal(win.closed, 0, 'repeat/composing ignored even while unresponsive');
+  fireBeforeInput(win);
+  assert.equal(win.closed, 1, 'unresponsive: main closes');
+
+  win = sw.open();
+  await emitReady(win);
+  win.emit('unresponsive');
+  win.emit('responsive');
+  fireBeforeInput(win);
+  assert.equal(win.closed, 0, 'responsive again: main stops closing');
+  env.cleanup();
+});
+
+test('settings window: page-owned Escape (dropdown open stays open even with slow page; nothing open closes promptly; repeat/composing ignored)', async (t) => {
+  const { createSelectController } = await import('../settings/renderer/select.mjs');
+  const { handleEscapeKey } = await import('../settings/renderer/model.mjs');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const env = createFakeSettingsEnv();
+  const { sw, fireBeforeInput, emitReady, emitEscapeIpc } = env;
+  const win = sw.open();
+  await emitReady(win);
+
+  // Stand-in DOM with select.mjs + settings.mjs's handleEscapeKey wired in order.
+  function makeEl(extra = {}) {
+    const listeners = new Map();
+    return {
+      hidden: true, inert: false, disabled: false, isConnected: true,
+      dataset: {}, style: {}, attrs: {}, children: [],
+      addEventListener(type, fn) { listeners.set(type, fn); },
+      removeEventListener() {},
+      listener: (type) => listeners.get(type),
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getBoundingClientRect: () => ({ left: 10, top: 10, right: 110, bottom: 42 }),
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      contains: () => false,
+      replaceChildren() { this.children = []; },
+      append(...kids) { this.children.push(...kids); },
+      focus() {},
+      ...extra,
+    };
   }
-  assert.equal(w.escapeReply({ handled: true, seq }), true, 'the answer is the one that was waiting');
-  assert.equal(state.closed, 0, 'a dropdown was open: the page used the key and Settings stays');
-  t.mock.timers.tick(ESCAPE_GRACE_MS * 2);
-  assert.equal(state.closed, 0, 'and the wait is over, so nothing closes later on');
-
-  // The same press answered with "nothing open": the window closes, and still not on a timer.
-  const second = w.waitForEscapeReply();
-  t.mock.timers.tick(350);
-  assert.equal(state.closed, 0);
-  assert.equal(w.escapeReply({ handled: false, seq: second }), true);
-  assert.equal(state.closed, 1, 'nothing open: the window closes');
-  w.stop();
-});
-
-// AG23: a page that reported ready and then hung would keep the window open for ever. It gets the
-// grace, and no answer after that closes the window; Electron saying the renderer is unresponsive
-// closes it at once.
-test('settings window: only a page that never answers loses the window', (t) => {
-  const { ESCAPE_GRACE_MS } = require('../settings');
-  const { w, state } = escWindow(t);
-
-  w.waitForEscapeReply();
-  t.mock.timers.tick(ESCAPE_GRACE_MS - 1);
-  assert.equal(state.closed, 0, 'the page still has the grace to answer');
-  t.mock.timers.tick(1);
-  assert.equal(state.closed, 1, 'no answer at all: the window closes anyway');
-
-  // Electron's own word for a hung page: the Esc it was given will never be answered.
-  w.waitForEscapeReply();
-  w.rendererUnresponsive();
-  assert.equal(state.closed, 2, 'an unresponsive page closes the window now, not after the grace');
-  w.rendererResponding();
-  w.waitForEscapeReply();
-  t.mock.timers.tick(ESCAPE_GRACE_MS * 2);
-  assert.equal(state.closed, 3, 'a page that answers again is waited for again');
-
-  // An Esc from the window: a hung page's key closes it at once, and a page that never loaded too.
-  w.rendererUnresponsive();
-  w.pressEscape();
-  assert.equal(state.closed, 4, 'a hung page does not sit on the key');
-  w.rendererResponding();
-  w.pageReady = false;
-  w.pressEscape();
-  assert.equal(state.closed, 5, 'nor does a page that never loaded');
-  w.stop();
-});
-
-// AG23: every press is numbered and the page answers with the number it was given (index.js,
-// preload.js, settings.mjs). A late answer to an earlier press is dropped: it can neither close
-// the window on a press the page was going to use, nor keep one open that it had already closed.
-test('settings window: a late answer to an earlier Esc decides nothing', (t) => {
-  const { ESCAPE_GRACE_MS } = require('../settings');
-  const { w, sent, state } = escWindow(t);
-
-  const first = w.waitForEscapeReply();
-  const second = w.waitForEscapeReply();
-  assert.equal(second, first + 1, 'every press gets its own number');
-  assert.deepEqual(sent.slice(-2).map((m) => m.seq), [first, second], 'and the page is told which one it has');
-
-  // The answer to the first press arrives while the second is waiting: "nothing open" would have
-  // closed the window, but it was not this press's answer.
-  assert.equal(w.escapeReply({ handled: false, seq: first }), false, 'the stale answer is dropped');
-  assert.equal(state.closed, 0, 'so an Esc the page was still going to use cannot close Settings');
-  // The page then answers the press that is waiting: a dropdown was open, so the window stays.
-  assert.equal(w.escapeReply({ handled: true, seq: second }), true);
-  assert.equal(state.closed, 0);
-  // Its own answer still closes the window when nothing was open.
-  const third = w.waitForEscapeReply();
-  assert.equal(w.escapeReply({ handled: true, seq: second }), false, 'an answer already given is not reused');
-  assert.equal(state.closed, 0);
-  assert.equal(w.escapeReply({ handled: false, seq: third }), true, 'the press that is waiting decides');
-  assert.equal(state.closed, 1);
-  // A page that names no press (one from before this, or a number still on its way) is answering
-  // the press it saw, so it is taken at its word.
-  w.waitForEscapeReply();
-  w.escapeReply({ handled: true });
-  t.mock.timers.tick(ESCAPE_GRACE_MS * 2);
-  assert.equal(state.closed, 1, 'a page that answers keeps the window open');
-  w.stop();
-});
-
-// AG23: the page's answer is wired to the numbered press, the key goes through pressEscape, and a
-// reload or a crash takes the waiting press with it.
-test('settings window: the wait belongs to the page that was asked', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'settings', 'index.js'), 'utf8');
-  assert.match(src, /on\(ESCAPE, \(ev, arg\) => \{\s*if \(!fromPage\(ev\)\) return;\s*this\.escapeReply\(arg\);/,
-    'the page\'s answer is what ends the wait');
-  assert.match(src, /win\.on\('unresponsive', \(\) => this\.rendererUnresponsive\(\)\)/, 'Electron says when the page hangs');
-  assert.match(src, /win\.on\('responsive', \(\) => this\.rendererResponding\(\)\)/);
-  const handler = (event) => {
-    const start = src.indexOf(`wc.on('${event}'`);
-    assert.ok(start >= 0, `the ${event} handler is there`);
-    const end = src.indexOf('\n    });', start);
-    assert.ok(end > start, `the ${event} handler ends`);
-    return src.slice(start, end);
+  const menuEl = makeEl({ offsetWidth: 180, scrollHeight: 120 });
+  const doc = {
+    activeElement: null,
+    listeners: new Map(),
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    },
+    dispatchKeydown(ev) {
+      for (const fn of this.listeners.get('keydown') || []) fn(ev);
+    },
+    createElement: () => makeEl(),
   };
-  assert.match(handler('render-process-gone'), /this\.pageReady = false;/,
-    'a crashed page is not the one that takes Esc');
-  assert.match(handler('render-process-gone'), /clearEscapeWait\(\)/, 'nor does its answer still count');
-  assert.match(handler('render-process-gone'), /this\.rendererHung = false;/, 'and it is not a hung page any more');
-  assert.match(handler('did-start-navigation'), /this\.pageReady = false;/,
-    'a page that is loading cannot take Esc either');
-  assert.match(handler('did-start-navigation'), /clearEscapeWait\(\)/);
-  assert.match(src, /if \(input\.isAutoRepeat \|\| input\.isComposing\) return;/,
-    'a held-down Esc and an IME\'s Esc are not the fallback\'s');
-  assert.match(src, /this\.pressEscape\(\);/, 'a ready page gets the press, not the close');
+  const fakeWin = {
+    innerWidth: 1120, innerHeight: 820,
+    addEventListener() {},
+    setTimeout: () => 0,
+    clearTimeout() {},
+    getComputedStyle: () => ({ opacity: '1', borderTopLeftRadius: '20px' }),
+  };
+  const selects = createSelectController({ doc, win: fakeWin, menuEl, scrollRoot: null, motion: { animate: () => null, reduced: true } });
+  const trigger = makeEl();
+  selects.bind(trigger, { options: [['view', 'Each view\'s own'], ['serif', 'Serif']], value: 'view', label: 'Font' });
+  doc.addEventListener('keydown', (e) => {
+    handleEscapeKey(e, {
+      isOpen: () => selects.isOpen(),
+      close: () => selects.close({ focus: true }),
+      requestClose: () => emitEscapeIpc(win),
+    });
+  });
 
-  // The page echoes the number it was given; the preload carries it back.
-  const page = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'settings.mjs'), 'utf8');
-  assert.match(page, /case "escape_press": escapePress = Number\.isInteger\(msg\.seq\) \? msg\.seq : null;/,
-    'the page keeps the number of the press it answers');
-  assert.match(page, /bridge\.escape\(escapeHandled\(\{[^}]*\}\), escapePress\)/, 'and answers with it');
-  const preload = fs.readFileSync(path.join(ROOT, 'settings', 'preload.js'), 'utf8');
-  assert.match(preload, /seq: Number\.isInteger\(seq\) \? seq : null/, 'the preload passes it on');
+  const pressEsc = (over = {}) => {
+    fireBeforeInput(win, { isAutoRepeat: Boolean(over.repeat), isComposing: Boolean(over.isComposing || over.keyCode === 229) });
+    const ev = { key: 'Escape', defaultPrevented: false, ...over };
+    ev.preventDefault = () => { ev.defaultPrevented = true; };
+    doc.dispatchKeydown(ev);
+    return ev;
+  };
+
+  // 1. Open dropdown, repeat/composing are ignored, then fresh Esc closes only the dropdown.
+  selects.open(trigger);
+  assert.equal(selects.isOpen(), true);
+  pressEsc({ repeat: true });
+  pressEsc({ isComposing: true });
+  pressEsc({ keyCode: 229 });
+  assert.equal(selects.isOpen(), true, 'repeat/composing leave dropdown open');
+  assert.equal(win.closed, 0);
+
+  // Simulate a slow page: before-input-event arrives, 3000 ms passes before DOM keydown runs.
+  fireBeforeInput(win);
+  t.mock.timers.tick(3000);
+  assert.equal(win.closed, 0, 'slow page: no watchdog timer closes window');
+  const slowEv = { key: 'Escape', defaultPrevented: false };
+  slowEv.preventDefault = () => { slowEv.defaultPrevented = true; };
+  doc.dispatchKeydown(slowEv);
+  assert.equal(selects.isOpen(), false, 'Esc closed the dropdown');
+  assert.equal(win.closed, 0, 'window stays open');
+
+  // Reopen dropdown and press Esc again -> still closes only the dropdown.
+  selects.open(trigger);
+  assert.equal(selects.isOpen(), true);
+  pressEsc();
+  assert.equal(selects.isOpen(), false);
+  assert.equal(win.closed, 0, 'reopened dropdown + Esc still keeps window open');
+
+  // 2. Non-page sender on settings:escape is ignored.
+  emitEscapeIpc(win, { bogus: true });
+  assert.equal(win.closed, 0, 'non-page IPC ignored');
+
+  // 3. Repeat/composing with nothing open do not close the window.
+  pressEsc({ repeat: true });
+  pressEsc({ isComposing: true });
+  pressEsc({ keyCode: 229 });
+  assert.equal(win.closed, 0, 'repeat/composing with nothing open do not close');
+
+  // 4. Fresh Esc with nothing open -> page requests close promptly -> window closes.
+  pressEsc();
+  assert.equal(win.closed, 1, 'nothing open: page closes window promptly');
+  env.cleanup();
 });
