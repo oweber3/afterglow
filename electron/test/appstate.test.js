@@ -244,22 +244,33 @@ test('view preload power: a listener can stop, and a page can read the value it 
   assert.equal(typeof v.exposed.afterglow.power.onChange('nope'), 'function', 'a bad listener is ignored, not thrown');
 });
 
+test('homeAfterTransition: back home, hidden, or kept open with the lyrics', () => {
+  const h = appstate.homeAfterTransition;
+  assert.equal(h({ showHome: true }), 'show');
+  assert.equal(h({ showHome: true, keepHome: true }), 'show');
+  assert.equal(h({ showHome: false }), 'hide', 'the default: the home window hides when the lyrics start');
+  assert.equal(h({ showHome: false, keepHome: true }), 'keep');
+});
+
 // -- preferences ----------------------------------------------------------------------
 
 test('prefs: defaults, development default, bad values, patches', () => {
   const FL = { open_on_start: false, click_through: false, font_size: 28, opacity: 0.6, positions: {}, last_monitor: null };
-  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true, last_seen_version: null, favourite_views: [], floating_lyrics: FL });
+  assert.deepEqual(defaultPrefs(), { start_full_screen: false, close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true, keep_home_open: false, last_seen_version: null, favourite_views: [], floating_lyrics: FL });
   assert.equal(defaultPrefs({ startFullScreenDefault: true }).start_full_screen, true);
   const d = defaultPrefs({ startFullScreenDefault: true });
   assert.deepEqual(readPrefs({}, d), d);
   assert.deepEqual(readPrefs(null, d), d);
   assert.deepEqual(readPrefs({ desktop_app: 'x' }, d), d);
   assert.deepEqual(readPrefs({ desktop_app: { start_full_screen: false, close_quits: 'yes', intro_seen: true } }, d),
-    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false, setup_done: false, auto_update: true, last_seen_version: null, favourite_views: [], floating_lyrics: FL });
+    { start_full_screen: false, close_quits: false, intro_seen: true, close_notice_shown: false, setup_done: false, auto_update: true, keep_home_open: false, last_seen_version: null, favourite_views: [], floating_lyrics: FL });
   assert.equal(readPrefs({ desktop_app: { auto_update: false } }, d).auto_update, false, '"Install updates automatically" turned off');
   assert.equal(readPrefs({ desktop_app: { auto_update: 'no' } }, d).auto_update, true, 'a bad value: on (the default)');
   assert.deepEqual(sanitizePrefsPatch({ auto_update: false }), { auto_update: false });
   assert.equal(readPrefs({ desktop_app: { setup_done: true } }, d).setup_done, true);
+  assert.equal(readPrefs({ desktop_app: { keep_home_open: true } }, d).keep_home_open, true);
+  assert.equal(readPrefs({ desktop_app: { keep_home_open: 'yes' } }, d).keep_home_open, false);
+  assert.deepEqual(sanitizePrefsPatch({ keep_home_open: true }), { keep_home_open: true });
   assert.deepEqual(sanitizePrefsPatch({ close_quits: true, junk: 1, intro_seen: 'y' }), { close_quits: true });
   assert.equal(sanitizePrefsPatch({ junk: true }), null);
   assert.equal(sanitizePrefsPatch([true]), null);

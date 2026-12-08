@@ -61,6 +61,16 @@ function fullScreenTransition({ current = false, action = 'toggle', enabledCount
   return { fullScreen: true, showHome: false, refused: null };
 }
 
+// What happens to the home window after a full-screen change.
+//   showHome: from fullScreenTransition
+//   keepHome: the "Keep the Afterglow window open with the lyrics" setting
+// Returns 'show' (back home), 'keep' (full screen on, the home window stays
+// as it is) or 'hide' (full screen on, the home window goes away).
+function homeAfterTransition({ showHome = false, keepHome = false } = {}) {
+  if (showHome) return 'show';
+  return keepHome ? 'keep' : 'hide';
+}
+
 // Esc pressed on a lyric window. The view preload reports, for that key press:
 //   pageOpen:         at the moment the key went down (before the page saw it),
 //                     the page had something open that Esc closes (the album
@@ -140,6 +150,7 @@ module.exports = {
   setupNeeded,
   startupMode,
   fullScreenTransition,
+  homeAfterTransition,
   escapeAction,
   closeHomeAction,
   introOpen,
