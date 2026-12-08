@@ -1,12 +1,13 @@
 # Glow overlay
 
-A glowing border around every screen that shows an Afterglow view, in the current album's colors. There are three styles:
+A glowing border around every screen that shows an Afterglow view, in the current album's colors. There are four styles:
 
 - **orbit** (default): the border stays softly lit, and two comets of light (bright head, long fading tail) travel round the screen's edges and turn the corners, speeding up briefly on each beat.
 - **pulse**: the whole glow breathes with the music (brighter and reaching further inward when it's loud) and kicks on each beat with a flare that rolls in from the edges.
 - **drift**: one continuous glowing line 6 px in from the screen's edges with slightly rounded corners, uneven in thickness and brightness from summed waves that slowly morph while the whole pattern glides round the frame, surging and easing every ~2.6 s.
+- **ambient**: an Ambilight-style glow where each edge of the screen takes the colors sampled from the matching side of the album cover, blended smoothly along each edge and around corners, with a slow edge shimmer and out-of-phase breathing.
 
-In all three styles the colors cross-fade to the new album's colors when the song changes, and the glow fades away after 5 seconds of pause.
+In all four styles the colors cross-fade to the new album's colors when the song changes, and the glow fades away after 5 seconds of pause.
 
 ## What it does
 
@@ -43,10 +44,16 @@ The level drives both the glow's intensity and its **reach** (how far it extends
 - `glow_beat_sensitivity` scales the travel speed and surge strength (Calm / Normal / Lively presets); `glow_border_px` (4..8) scales thickness; `glow_brightness` scales overall opacity.
 - Rendered in four slim edge `<canvas>` strips (`32` px deep, leaving the interior of the screen transparent) with a downscaled mipmap glow (`0.25x` → `0.125x`) plus crisp core pass.
 
+### Ambient
+
+- **Side-matched colors.** Reads `track.palette_sides` (`top`, `right`, `bottom`, `left`, ordered clockwise around the screen) and lays those samples along each matching screen edge, blended smoothly in OKLab along the edges and across the corners (`ambientRingStops()` in `renderer/glow.mjs`). Missing or invalid `palette_sides`, or a fixed `accent_color`, falls back to the 3-color `track.palette` / accent laid around the ring.
+- **Gentle motion.** Each edge stays pinned to its cover side while an oversized pre-painted gradient strip (`ambientEdgeStops()`, padded `[21 %, 79 %]` inside a `128 %` strip so endpoints match the corners) glides `±12 %` along its edge via CSS `translate3d` (`22–29 s` cycles, out of phase per edge), while soft pools of light sweep smoothly across each edge (`17–23 s` per pass, distinct speeds and directions per edge) and `halo`/`bloom` breathe out of phase per edge (`6.9–9.1 s`, `0.56–1.0`) — all modulated smoothly via `mix-blend-mode: multiply` over a taper mask that fades cleanly to the shared corner brightness (`0.78`) at both ends so corners stay seamless. Smoothed audio `level` nudges `halo` and `bloom` gently up when loud (`ambientLayers(out)`), with zero beat flashes.
+- **Low cost.** Painted once per palette/size inside the four edge bands (`core`, `halo`, `bloom`; no `flare`). Edge drift and breathing run purely on the compositor via CSS `@keyframes`, so the JS frame loop sleeps completely when audio is absent or steady (and under reduced motion, which disables the CSS animations for the still look).
+
 ### All styles
 
 - **No `audio` messages** (none at all, or none for 750 ms): steady brightness.
-- **Reduced motion** (`settings.reduced_motion: true`, the OS "show animations" setting off, i.e. `prefers-reduced-motion`, or `AFTERGLOW_GLOW_MOTION=reduced`): a steady glow in either style. No comets, no flare, no overshoot. The color cross-fade and the pause fade still happen; they are plain opacity fades.
+- **Reduced motion** (`settings.reduced_motion: true`, the OS "show animations" setting off, i.e. `prefers-reduced-motion`, or `AFTERGLOW_GLOW_MOTION=reduced`): a steady glow in any style (ambient stays ambient). No comets, no flare, no overshoot. The color cross-fade and the pause fade still happen; they are plain opacity fades.
 - **Switching style** while shown cross-fades over 700 ms (the comets fade out while the pulse glow fades in, and the reverse). Before anything is on screen, the new style applies at once.
 - **Track change:** the colors cross-fade over 800 ms. The same song with corrected colors (album art arriving late) also cross-fades.
 - **Pause:** stays lit for 5 s, then fades out over 1.5 s, and fades back in over 0.6 s when playback resumes. Nothing playing (`track: null`), a lost feed and `glow_enabled: false` all fade it out. Starting the app while paused shows nothing until playback starts.
@@ -57,7 +64,7 @@ Read from the backend's `settings` message when present. Missing or invalid valu
 
 | Field | Values | Default |
 |---|---|---|
-| `glow_style` | `"orbit"`, `"pulse"`, or `"drift"` | `"orbit"` (or `AFTERGLOW_GLOW_STYLE` / `--glow-style`) |
+| `glow_style` | `"orbit"`, `"pulse"`, `"drift"`, or `"ambient"` | `"orbit"` (or `AFTERGLOW_GLOW_STYLE` / `--glow-style`) |
 | `glow_enabled` | bool | `true` |
 | `glow_brightness` | 0..1, multiplies the whole glow | `1` |
 | `glow_beat_sensitivity` | 0..1. Scales the beat flare (pulse), push and comet flash (orbit); 0 = ignore beats | `0.7` (the strength described above) |
@@ -71,7 +78,7 @@ Only the border is ever painted, so the page is built as four edge bands (`rende
 
 The whole glow's fade stays a single opacity over everything (`#glow`): the layers overlap, so fading each of them on its own would brighten every seam. It is a group, and needs an offscreen surface, only while the glow fades in or out or while `glow_brightness` is below 1; fully shown at the default brightness it costs nothing. Both palettes are drawn plainly while only one of them is on screen, and `plus-lighter` (a layer of its own per band) is switched on only for the 800 ms colour cross-fade, where the two palettes would otherwise dip.
 
-Paint happens once per palette and screen size. Each frame changes only layer opacity and, in orbit, the `translate` of the comet sprites, plus a small corner canvas (about 62 x 62 px, shown at twice the size) filled while a comet passes that corner; everything else is the GPU's work. Strips and corners with no comet on them are hidden. Updates are capped at 60 per second, even on 144/240 Hz screens. The frame loop stops completely when nothing moves: pulse with a steady glow, reduced motion, or faded out. Orbit always moves while shown.
+Paint happens once per palette and screen size. Each frame changes only layer opacity and, in orbit, the `translate` of the comet sprites, plus a small corner canvas (about 62 x 62 px, shown at twice the size) filled while a comet passes that corner; everything else is the GPU's work. Strips and corners with no comet on them are hidden. Updates are capped at 60 per second, even on 144/240 Hz screens. The frame loop stops completely when nothing moves: ambient when no audio is used or audio is steady (its edge drift, traveling pools, and breathing run in CSS on the compositor), pulse with a steady glow, reduced motion, or faded out. Orbit always moves while shown.
 
 Layer area per frame is what decides the GPU cost. One glow page on a 1920 x 1243 point screen at 2x (3840 x 2486 device px, 9.55 Mpx per full screen), Chromium's compositor layer tree, one palette on screen (a colour cross-fade adds the second palette's layers for 800 ms), counted without the browser's own layers and without the full-screen `#glow` fade container, which paints nothing:
 
@@ -90,6 +97,7 @@ What that does to the cost, measured in headless Chromium 159 on this PC (1920 x
 | orbit | 18.0 | 102.9 % of one core | 60.0 | 49.2 % | 57.2 -> 8.2 ms |
 | pulse | 31.2 | 118.9 % | 58.4 | 44.4 % | 38.1 -> 7.6 ms |
 | drift | 59.9 | 44.7 % | 60.1 | 43.6 % | 7.5 -> 7.3 ms |
+| ambient | – (not measured) | – | – | – | 0 ms JS when steady (frame loop sleeps; CSS compositor `translate3d` edge drift + traveling pools + breathing across 3 band layers: core, halo, bloom) |
 
 (The GPU process alone: orbit 100.6 % -> 40.1 %, pulse 99.4 % -> 17.7 %, drift 8.8 % -> 6.8 %. The main thread's own per-frame work barely changed: 0.88 -> 0.66 ms per frame in orbit. Drift hardly moves: its cost is its four canvas strips, one paint per frame, which the bands leave alone.)
 
@@ -125,7 +133,7 @@ Quit with Ctrl+Alt+Q or the tray. The mock plays at once (audio at 30 Hz, a beat
 
 | Setting | Meaning |
 |---|---|
-| `AFTERGLOW_GLOW_STYLE=orbit\|pulse\|drift` | Default style (also `start({style})`, launcher `--glow-style`) |
+| `AFTERGLOW_GLOW_STYLE=orbit\|pulse\|drift\|ambient` | Default style (also `start({style})`, launcher `--glow-style`) |
 | `AFTERGLOW_GLOW_BORDER_PX=N` | Border width in px, 4 to 8 (default 6) |
 | `AFTERGLOW_GLOW_MOTION=reduced` | Force reduced motion |
 | `AFTERGLOW_GLOW_SWITCH=ms:style,...` | Launcher only: switch style live at these times, as a settings change would |

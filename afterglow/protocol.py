@@ -24,7 +24,7 @@ VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "le
 # Transport actions exposed by the platform media readers.
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_MODES = ("none", "track", "list")
-GLOW_STYLES = ("orbit", "pulse", "drift")
+GLOW_STYLES = ("orbit", "pulse", "drift", "ambient")
 AUDIO_STATES = ("on", "off", "unavailable")
 LIGHTS_ACTIONS = ("discover", "pair", "cancel", "forget", "identify")
 GOVEE_ACTIONS = ("govee_scan",)
@@ -53,6 +53,9 @@ class Track:
     # (added, optional) Unofficial motion artwork: {"square": url | None,
     # "tall": url | None}. None (the key is left out) when there is none.
     motion: dict[str, str | None] | None = None
+    # (added, optional) Clockwise edge colors from each side of the cover art
+    # for the "ambient" glow style: {"top", "right", "bottom", "left"}.
+    palette_sides: dict[str, list[str]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         # The lyrics module loads platform adapters that use protocol constants.
@@ -72,6 +75,8 @@ class Track:
         }
         if self.motion and (self.motion.get("square") or self.motion.get("tall")):
             d["motion"] = {"square": self.motion.get("square"), "tall": self.motion.get("tall")}
+        if self.palette_sides and all(self.palette_sides.get(k) for k in ("top", "right", "bottom", "left")):
+            d["palette_sides"] = {k: list(self.palette_sides[k]) for k in ("top", "right", "bottom", "left")}
         return d
 
 

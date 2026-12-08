@@ -10,7 +10,7 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 - **Lyrics in time.** Word by word when the song has word timing, line by line otherwise. They stay in step after a skip, a late start or waking your PC. Explicit songs get the uncensored lyrics. Duets and backing vocals show in Bubbles. If one song runs early or late, nudge it 0.1 s at a time (Ctrl+Alt+, and Ctrl+Alt+.) and Afterglow remembers it for that song.
 - **Every screen.** One full-screen window per display, each with its own view. Start or stop with Ctrl+Alt+F (Ctrl+Option+F on a Mac). Floating lyrics (Ctrl+Alt+L) is a small see-through window that stays on top while you work.
 - **Real album art, live when available.** Use the cover as any view's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalogue.
-- **A glow around each screen.** Orbit, Pulse or Drift, in Calm, Normal or Lively, following the beat.
+- **A glow around each screen.** Orbit, Pulse, Drift or Ambient, in Calm, Normal or Lively, following the beat.
 - **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next view. Choose where it sits, how big it is and when it hides.
 - **Lights that follow the album colours.** Philips Hue lights and Govee lamps (over your home network, no account) can fade to the song's colours. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
 - **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
@@ -230,7 +230,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `lights_dim_on_pause` | Dims to 30% of the selected brightness when playback pauses. Default `true`. |
 | `lights_targets` | Up to 50 target IDs from the `lights` message: Hue targets and Govee lights (`govee:<device>`). Default `[]`. |
 | `glow_enabled` | Glow overlay on/off. Default `true`. |
-| `glow_style` | `orbit` (light travelling round the border), `pulse`, or `drift` (an uneven line of light gliding round the edge). Default `orbit`. |
+| `glow_style` | `orbit` (light travelling round the border), `pulse`, `drift` (an uneven line of light gliding round the edge), or `ambient` (steady glow taking its colours from each side of the album cover). Default `orbit`. |
 | `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
 | `glow_brightness` | 0 to 1. Default `1`. |
 | `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
@@ -468,6 +468,7 @@ Sent when the song changes, and again for the same song when its details are cor
 - `duration_ms`: may be `null` if the player doesn't report one.
 - `art_url`: a path on the same server, or `null` if there's no art yet. The file name is a hash of the image, so a new URL means a new image.
 - `color`: the album's dominant, most saturated color, brightened if needed so it shows on black. `palette`: always 3 distinct colors, `color` first.
+- `palette_sides` (added, optional): `{"top": [hex, ...], "right": [...], "bottom": [...], "left": [...]}`, colors sampled from each edge of the album cover (ordered clockwise around the screen) for the `ambient` glow style. Left out when there is no art.
 - If Apple Music puts "Artist — Album" in the artist field and leaves the album empty, the backend splits it.
 - `motion` (added, optional): `{"square": "/motion/<file>.mp4" | null, "tall": "/motion/<file>.mp4" | null}`, only when the unofficial `motion_artwork` setting is on and the album has motion artwork (see [Motion artwork (unofficial)](#motion-artwork-unofficial)). Left out otherwise. It is found in the background, so it arrives in a second `track` message for the same `id` (update in place); when the setting is turned off the track is sent again without it. `square` is 1:1, `tall` 3:4; muted, silent H.264 MP4 loops.
 
@@ -570,7 +571,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `lyrics_netease` (added, boolean, default `true`): enables NetEase Cloud Music after KPoe and before AMLL and LRCLIB for the next song. Accepted by `set_settings`.
 - `song_offsets_ms` (added): the full map of saved song offsets. Add the current song's entry to the lyric position alongside the built-in lead and global offset. A missing entry means zero. Playback progress and seek positions use the original playback clock.
 - `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
-- `glow_enabled`, `glow_style` (`orbit` | `pulse` | `drift`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
+- `glow_enabled`, `glow_style` (`orbit` | `pulse` | `drift` | `ambient`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
 - `bubbles_header` (`song` | `clock` | `both` | `none`), `bubbles_background` (`black` | `art` | `color` | `cover`) (added; `cover` added later): the Bubbles view's options, same meaning as in `config.json`; set from the settings window.
 - `bubbles_place_card` (added, `true` | `false`, default `true`): show the Bubbles view's place card when a lyric names a place. Used by the Bubbles view.
 - `bubbles_map_moments` (added, `true` | `false`, default `true`): with the place card on, also show journey and mood maps for a few lines about leaving, towns, cities, roads, the sea or home, same meaning as in `config.json`. A missing value means `true`. Used by the Bubbles view.

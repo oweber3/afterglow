@@ -152,7 +152,7 @@ export function monitorRow(monitors, width, maxH, { gap = 24, minH = 48 } = {}) 
   return list.map((m) => ({ id: m.id, width: Math.round(m.width * scale), height: Math.round(m.height * scale) }));
 }
 
-export const GLOW_STYLES = ["orbit", "pulse", "drift"];
+export const GLOW_STYLES = ["orbit", "pulse", "drift", "ambient"];
 
 // The slider's range; the backend itself accepts ±10000.
 export const OFFSET_SLIDER = { min: -2000, max: 2000, step: 50 };

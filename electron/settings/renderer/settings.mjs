@@ -1297,7 +1297,7 @@ const glowRing = $("pv-glow-ring");
 let glowAnimation = null;
 let glowTimer = null;
 function syncGlowMotion(wanted) {
-  if (!wanted || glowRing.classList.contains("off")) {
+  if (!wanted || glowRing.classList.contains("off") || glowRing.classList.contains("ambient")) {
     clearInterval(glowTimer);
     glowTimer = null;
     return;
@@ -1318,6 +1318,7 @@ function renderGlowRing(eff) {
   ring.classList.toggle("off", !eff.glow_enabled);
   ring.classList.toggle("pulse", eff.glow_style === "pulse");
   ring.classList.toggle("drift", eff.glow_style === "drift");
+  ring.classList.toggle("ambient", eff.glow_style === "ambient");
   ring.style.setProperty("--th", `${Math.round(eff.glow_border_px * 0.75)}px`);
   ring.style.setProperty("--br", String(0.25 + 0.75 * eff.glow_brightness));
   ring.style.setProperty("--amp", String(0.8 * eff.glow_beat_sensitivity));
@@ -1325,9 +1326,27 @@ function renderGlowRing(eff) {
   renderGlowColor(eff);
 }
 
+function sidePreviewColor(track, side, fallback) {
+  const arr = track && track.palette_sides && Array.isArray(track.palette_sides[side]) ? track.palette_sides[side] : null;
+  const pick = arr && arr.length ? arr[Math.floor(arr.length / 2)] : null;
+  return isHexColor(pick) ? pick : fallback;
+}
+
 function renderGlowColor(eff) {
-  const color = isHexColor(eff.accent_color) ? eff.accent_color : accentColor(server.track, "#f08a5d");
+  const fixed = isHexColor(eff.accent_color) ? eff.accent_color : null;
+  const color = fixed || accentColor(server.track, "#f08a5d");
   if (glowRing.style.getPropertyValue("--glow") !== color) glowRing.style.setProperty("--glow", color);
+  const pal = !fixed && server.track && Array.isArray(server.track.palette) ? server.track.palette : [];
+  const sides = {
+    top: fixed || sidePreviewColor(server.track, "top", isHexColor(pal[0]) ? pal[0] : color),
+    right: fixed || sidePreviewColor(server.track, "right", isHexColor(pal[1]) ? pal[1] : color),
+    bottom: fixed || sidePreviewColor(server.track, "bottom", isHexColor(pal[2]) ? pal[2] : color),
+    left: fixed || sidePreviewColor(server.track, "left", isHexColor(pal[1]) ? pal[1] : color),
+  };
+  for (const [side, value] of Object.entries(sides)) {
+    const prop = `--glow-${side}`;
+    if (glowRing.style.getPropertyValue(prop) !== value) glowRing.style.setProperty(prop, value);
+  }
 }
 
 // -- controls ----------------------------------------------------------------------

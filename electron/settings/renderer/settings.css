@@ -881,7 +881,7 @@ input[type="color"].color-well::-webkit-color-swatch { border: 0; border-radius:
   -webkit-mask-composite: xor;
   mask-composite: exclude;
 }
-.pvscreen .ring:not(.pulse)::before {
+.pvscreen .ring:not(.pulse):not(.ambient)::before {
   content: "";
   position: absolute;
   top: 50%;
@@ -893,6 +893,16 @@ input[type="color"].color-well::-webkit-color-swatch { border: 0; border-radius:
   animation: orbit 4s linear infinite paused;
 }
 .pvscreen .ring.pulse { background: var(--glow, var(--ag-white)); animation: pulse calc(var(--beat, 535) * 1ms) ease-in-out infinite paused; }
+.pvscreen .ring.ambient {
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    var(--glow-top, var(--glow, var(--ag-white))) 0deg 45deg,
+    var(--glow-right, var(--glow, var(--ag-white))) 90deg 135deg,
+    var(--glow-bottom, var(--glow, var(--ag-white))) 180deg 225deg,
+    var(--glow-left, var(--glow, var(--ag-white))) 270deg 315deg,
+    var(--glow-top, var(--glow, var(--ag-white))) 360deg
+  );
+}
 .pvscreen .ring.drift { inset: 3px; border-radius: var(--ag-radius-8); }
 .pvscreen .ring.drift::before {
   background: conic-gradient(
