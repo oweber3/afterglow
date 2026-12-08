@@ -540,8 +540,11 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
     if key == "lyrics_offset_ms":
         n = _number(value)
         return (False, None) if n is None else (True, max(-MAX_OFFSET_MS, min(MAX_OFFSET_MS, int(round(n)))))
+    # The backend's _BOOL_KEYS, the four switches for its optional sources included
+    # (tests/test_settings_parity.mjs keeps the two lists together).
     if key in ("reduced_motion", "glow_enabled", "all_monitors_enabled", "bubbles_place_card",
-               "bubbles_map_moments"):
+               "bubbles_map_moments", "motion_artwork", "motion_backgrounds",
+               "lyrics_kpoe", "lyrics_netease"):
         return isinstance(value, bool), value
     if key == "glow_style":
         return value in GLOW_STYLES, value
