@@ -637,7 +637,7 @@ test("settings page: Screens, Appearance, Glow, Lights, General; the lyric optio
   for (const id of ["all-monitors", "mons", "hero-use", "vp-use"]) assert.ok(!html.includes(`id="${id}"`), id);
   for (const id of ["glow-on", "glow-style", "glow-preset", "glow-border", "glow-brightness", "glow-beat", "pv-glow"]) assert.ok(page("glow").includes(`id="${id}"`), id);
   for (const id of ["lights-search", "lights-bridges", "lights-manual-form", "lights-cancel", "lights-forget", "lights-targets", "lights-enabled", "lights-source", "lights-color", "lights-brightness", "lights-speed", "lights-dim"]) assert.ok(page("lights").includes(`id="${id}"`), id);
-  for (const id of ["reduced-motion", "startup", "start-full-screen", "close-quits", "update-check", "auto-update"]) assert.ok(page("general").includes(`id="${id}"`), id);
+  for (const id of ["reduced-motion", "startup", "start-full-screen", "close-quits", "keep-home-open", "update-check", "auto-update"]) assert.ok(page("general").includes(`id="${id}"`), id);
   // each view's options are built from the shared list, never written out a second time
   for (const key of ["kinetic_background", "bubbles_header", "motion_artwork", "motion-artwork", "bubbles-place-card"]) assert.ok(!html.includes(`id="${key}"`), key);
   assert.ok(!html.includes("look.css"), "its own stylesheet (the home window's restyle is separate)");
