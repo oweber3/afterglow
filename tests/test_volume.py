@@ -227,6 +227,62 @@ def test_a_stuck_worker_that_answers_frees_its_slot(monkeypatch):
     asyncio.run(asyncio.wait_for(go(), 5))
 
 
+def test_jobs_queued_behind_a_stuck_call_are_never_run_by_its_worker(monkeypatch):
+    """An abandoned worker used to serve the jobs queued behind its stuck call:
+    after a source switch, each one blocked again and held its stuck slot, so a
+    healthy request failed with "still stuck" without reaching Core Audio (AG17).
+    """
+    from afterglow.platform.windows import volume
+
+    async def go():
+        gates = []
+        calls = []
+
+        def operation(source, level, cancelled):
+            calls.append((source, level))
+            if source == "stuck.exe":
+                gate = threading.Event()
+                gates.append(gate)
+                gate.wait(3)  # a COM call that doesn't return
+                return None
+            return 0.6 if level is None else level
+
+        backend = volume.SessionVolume(operation)
+        monkeypatch.setattr(volume, "TIMEOUT_S", 0.15)  # room for a slow thread start
+        monkeypatch.setattr(volume, "MAX_STUCK_WORKERS", 2)
+
+        async def settled(predicate, count=200):
+            for _ in range(count):
+                if predicate():
+                    return True
+                await asyncio.sleep(0.01)
+            return predicate()
+
+        try:
+            # Two players: each call blocks, and a drag queues behind it meanwhile.
+            for stuck_calls in range(1, 3):
+                stuck = asyncio.create_task(backend("stuck.exe", None))
+                assert await settled(lambda: len(gates) == stuck_calls)  # it is stuck
+                queued = asyncio.create_task(backend("stuck.exe", 0.5))
+                await asyncio.sleep(0.01)  # it is queued behind the stuck call
+                queued.cancel()  # the source switch cancelled it
+                await asyncio.gather(queued, return_exceptions=True)
+                with pytest.raises(volume.VolumeOperationFailed):
+                    await stuck
+            for gate in gates:  # the audio service answers at last
+                gate.set()
+            assert await settled(lambda: backend._stuck_count() == 0)  # they ended
+            # A healthy request reaches Core Audio instead of "still stuck".
+            assert await backend("player.exe", None) == 0.6
+            # Neither queued job ever reached it.
+            assert calls == [("stuck.exe", None), ("stuck.exe", None), ("player.exe", None)]
+        finally:
+            for gate in gates:
+                gate.set()
+
+    asyncio.run(asyncio.wait_for(go(), 10))
+
+
 def _com_failure():
     """The error a wedged or restarting audio service raises."""
     import comtypes
@@ -721,6 +777,74 @@ def test_a_drag_is_dropped_when_it_goes_stale_while_the_volume_is_read(tmp_path,
             assert engine._volume_pending is None  # too old by the time it failed
             assert engine._volume == 0.8
         finally:
+            engine._cancel_lyrics()
+            engine._cancel_art()
+
+    asyncio.run(asyncio.wait_for(go(), 10))
+
+
+def test_a_drag_a_newer_one_replaced_is_not_written_when_it_is_retried(tmp_path, monkeypatch):
+    """The retry's age check read the timestamp of whatever drag was pending by
+    then, so the level it held looked fresh as soon as a newer slider event
+    arrived during the preflight read: the old level was written over two seconds
+    after it was dragged, undoing what the user asked for since (AG17)."""
+    import afterglow.engine as engine_mod
+    from afterglow.platform.windows import volume
+
+    async def go():
+        monkeypatch.setattr(volume, "TIMEOUT_S", 0.25)
+        monkeypatch.setattr(engine_mod, "VOLUME_PENDING_TTL_S", 0.05)
+        state = {"level": 0.8, "writes_fail": False, "slow_read": False}
+        writes = []
+        reading, read_done = threading.Event(), threading.Event()
+
+        def operation(source, level, cancelled):
+            if level is None:
+                if state["slow_read"]:
+                    reading.set()
+                    read_done.wait(3)  # the level is slow to read
+                return state["level"]
+            writes.append(level)
+            if state["writes_fail"]:
+                raise volume.VolumeOperationFailed("the audio service is stuck")
+            state["level"] = level
+            return level
+
+        engine = _drag_engine(tmp_path, operation)
+
+        async def poll():
+            engine._volume_at -= 1
+            await engine.poll_media()
+            await engine._volume_task
+
+        try:
+            await poll()
+            assert engine._volume == 0.8
+            # The drag arrives while the audio service is wedged: the send fails.
+            state["writes_fail"] = True
+            await engine.request_control("volume", level=0.4)
+            assert engine._volume_pending == 0.4
+            # The player answers again, the read before the retry is slow, and a
+            # newer drag arrives while it runs.
+            state["writes_fail"] = False
+            state["slow_read"] = True
+            engine._volume_pending_at = time.monotonic()  # the retry starts now
+            task = asyncio.create_task(poll())
+            for _ in range(100):
+                if reading.is_set():
+                    break
+                await asyncio.sleep(0.005)
+            assert reading.is_set()  # the retry holds the 0.4 it was given
+            await asyncio.sleep(0.08)  # the drag goes stale while the level is read
+            assert engine.request_control("volume", level=0.9) is not None  # a newer one
+            read_done.set()
+            await task
+            assert writes == [0.4, 0.9]  # the stale level was never sent again
+            assert engine._volume == 0.9
+            assert engine._volume_pending is None
+            assert state["level"] == 0.9
+        finally:
+            read_done.set()
             engine._cancel_lyrics()
             engine._cancel_art()
 

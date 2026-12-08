@@ -246,6 +246,9 @@ class Engine:
         # fresh read first says whether the level changed elsewhere (AG17).
         self._volume_pending_at = 0.0
         self._volume_pending_failed = False
+        # Which drag is pending: a newer one replaces an older one, so a retry
+        # tells whether the drag it holds is still the one the user asked for.
+        self._volume_seq = 0
         self._volume_task: asyncio.Task[None] | None = None
         self._control_tasks: set[asyncio.Task[None]] = set()
         self._wake = asyncio.Event()  # interrupts the media loop's sleep
@@ -373,6 +376,7 @@ class Engine:
             volume = P.clamp_volume(level)
             if volume is None or self._volume is None:
                 return None
+            self._volume_seq += 1
             self._volume_pending = volume
             self._volume_pending_at = time.monotonic()
             self._volume_pending_failed = False
@@ -417,9 +421,14 @@ class Engine:
         # again, so a change made elsewhere (the Windows mixer) wins (AG17).
         retry = self._volume_pending_failed
         while True:
-            level, self._volume_pending = self._volume_pending, None
+            # The drag's level and its arrival time are taken together: a newer
+            # slider event arriving during the retry replaces both, and the old
+            # level must not look fresh because of it (AG17).
+            level, at = self._volume_pending, self._volume_pending_at
+            seq = self._volume_seq
+            self._volume_pending = None
             self._volume_pending_failed = False
-            if level is not None and self._drag_expired():
+            if level is not None and self._drag_expired(at):
                 level = None
             if level is not None and retry:
                 wanted = await self._drag_still_wanted(source)
@@ -429,10 +438,15 @@ class Engine:
                     # The level couldn't be read (still stuck): writing it now
                     # would overwrite whatever the user did in the mixer
                     # meanwhile, so the drag waits, unless it is too old.
-                    if not self._drag_expired():
+                    if not self._drag_expired(at):
                         self._hold_drag(level)
                     return
-                if self._drag_expired():
+                if self._volume_seq != seq:
+                    # A newer drag arrived while the level was read: it is what the
+                    # user wants now, so the old level is dropped unsent.
+                    retry = False
+                    continue
+                if self._drag_expired(at):
                     # Reading the level took time too: the drag can go stale
                     # while it runs (AG17).
                     return
@@ -458,10 +472,12 @@ class Engine:
             if self._volume_pending is None:
                 return
 
-    def _drag_expired(self) -> bool:
-        """Whether a waiting drag is too old to send any more: sent later it
-        would undo a change the user made in the Windows mixer meanwhile (AG17)."""
-        age = time.monotonic() - self._volume_pending_at
+    def _drag_expired(self, at: float) -> bool:
+        """Whether the drag that arrived at `at` is too old to send any more: sent
+        later it would undo a change the user made in the Windows mixer meanwhile
+        (AG17). The drag's own arrival time counts, so a newer drag can't make an
+        older level look fresh."""
+        age = time.monotonic() - at
         if age <= VOLUME_PENDING_TTL_S:
             return False
         log.debug("dropping a volume drag %.0f s old: the player never took it", age)

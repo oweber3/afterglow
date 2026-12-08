@@ -43,15 +43,18 @@ class SessionVolume:
     is abandoned together with its thread (at most MAX_STUCK_WORKERS of them)
     and the next operation gets a fresh worker: before that, one hung call made
     every read and write fail until the backend restarted (AG17). An abandoned
-    worker serves nothing more: a sentinel on its own queue ends it as soon as
-    its call returns, so its slot is free again. A worker left waiting for work
-    it will never get would have held its slot for good.
+    worker serves nothing more: its queued jobs fail at once, and a sentinel on
+    its own queue ends it as soon as its call returns, so its slot is free again.
+    A worker left waiting for work it will never get would have held its slot for
+    good, and one that ran the jobs queued behind a stuck call would block again
+    and hold its slot for good too.
     """
 
     def __init__(self, operation: Callable[[str, float | None, threading.Event], float | None]
                  | None = None) -> None:
         self._operation = operation or _session_volume
         self._jobs: queue.SimpleQueue | None = None  # the live worker's own queue
+        self._abandoned: threading.Event | None = None  # set when that worker is given up
         self._worker: threading.Thread | None = None
         self._stuck: list[threading.Thread] = []  # abandoned workers, maybe still in a COM call
 
@@ -66,7 +69,8 @@ class SessionVolume:
         jobs = self._jobs
         if jobs is None or self._worker is None or not self._worker.is_alive():
             jobs = self._jobs = queue.SimpleQueue()
-            self._worker = threading.Thread(target=self._work, args=(jobs,), daemon=True,
+            abandoned = self._abandoned = threading.Event()
+            self._worker = threading.Thread(target=self._work, args=(jobs, abandoned), daemon=True,
                                             name="afterglow-session-volume")
             self._worker.start()
         # (level, failure): a result rather than an exception, so an operation
@@ -90,23 +94,41 @@ class SessionVolume:
 
     def _abandon_worker(self) -> None:
         """Stop waiting for the live worker: it is stuck in a call that may never
-        return. Its queue gets a sentinel, so it ends as soon as the call does
-        instead of waiting for work nobody will send it. The next operation
+        return. Every job still queued behind that call fails at once, since its
+        worker will never serve it and served it would only block too; then a
+        sentinel ends the worker as soon as its call does. The next operation
         starts its own thread."""
         worker, jobs, self._worker, self._jobs = self._worker, self._jobs, None, None
+        abandoned, self._abandoned = self._abandoned, None
+        if abandoned is not None:
+            abandoned.set()
         if jobs is not None:
+            while True:
+                try:
+                    job = jobs.get_nowait()
+                except queue.Empty:
+                    break
+                if job is None:
+                    continue  # a sentinel from an earlier abandon, if any
+                work = job[3]
+                if not work.done():
+                    work.set_result((None, "the audio service is still stuck"))
             jobs.put(None)
         if worker is not None and worker.is_alive():
             self._stuck.append(worker)
             log.debug("the audio service didn't answer: abandoning its worker thread")
 
-    def _work(self, jobs: queue.SimpleQueue) -> None:
+    def _work(self, jobs: queue.SimpleQueue, abandoned: threading.Event) -> None:
         """A worker thread: run the jobs of its own queue until it is abandoned."""
         while True:
             job = jobs.get()
             if job is None:  # abandoned after a timeout: this thread is done
                 return
             source, level, cancelled, work = job
+            if abandoned.is_set():
+                return  # its caller gave up on this worker: it serves nothing more
+            if cancelled.is_set() or work.done():
+                continue  # whoever queued it gave up: it must not reach Core Audio
             try:
                 work.set_result((self._operation(source, level, cancelled), None))
             except Exception as exc:  # noqa: BLE001 - one bad call must not end the thread
