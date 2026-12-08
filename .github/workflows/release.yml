@@ -3,9 +3,11 @@
 #   tests         every suite, as in tests.yml
 #   version       at the same time: semantic-release (dry run) reads the commit
 #                 messages since the last v* tag: fix/perf -> 0.0.x, feat -> 0.x.0.
-#                 No releasable commits: nothing else runs. A dry run that fails
-#                 fails the run (packaging/release-check.mjs says "nothing to
-#                 publish" only when semantic-release itself says so).
+#                 The version it picked is read from a file its own plugin writes
+#                 (packaging/semrel-version.cjs in .releaserc.json: "none" until the
+#                 version is known), never from the log, where every commit subject is
+#                 printed too. No releasable commits: nothing else runs. A dry run that
+#                 fails, or that leaves no file at all, fails the run.
 #   build         the Windows installer, the Apple Silicon .dmg and the Intel .dmg,
 #                 stamped with that version, while the tests are still running.
 #                 The build scripts write the app's "What's new" from the same
@@ -17,24 +19,29 @@
 #                 across updates; without the secrets they are signed ad hoc
 #   publish       only once the tests passed and the Windows and Apple Silicon
 #                 builds exist, and nothing is tagged for a version other than the
-#                 one the builds were stamped with: a second dry run, read the
-#                 structured way (packaging/release-check.mjs next-version
-#                 --expect), has to name exactly that version. The six files are
-#                 checked locally first (release-check.mjs local: present, not
-#                 empty, latest.yml and latest-mac.json disagreeing with nothing).
-#                 Then semantic-release creates the release as a draft
-#                 (draftRelease in .releaserc.json) and uploads Afterglow-Setup.exe
-#                 and Afterglow-Mac.dmg (the site links to those names), latest.yml
-#                 and Afterglow-Setup.exe.blockmap for the Windows app's updater
-#                 (electron-updater reads latest.yml from the latest release;
-#                 packaging/updater-files.mjs renames the files and checks latest.yml
-#                 against the installer), and Afterglow-Mac.zip with latest-mac.json
-#                 (Apple Silicon only) for the Mac app's updater (electron/lib/updates.js).
-#                 The draft is read back from GitHub's API: every one of those six
-#                 files, and latest-mac.json naming the zip that is there. Only then
-#                 is it published, and read back again as the newest published
-#                 release: what the site's buttons and both updaters resolve to. Any
-#                 step short of that fails the run and says what is missing.
+#                 one the builds were stamped with: a second dry run, read from the
+#                 same file, has to name exactly that version. The six files are
+#                 checked locally first (release-check.mjs local: present, not empty,
+#                 latest.yml and latest-mac.json disagreeing with nothing). Then
+#                 semantic-release creates the release as a draft (draftRelease in
+#                 .releaserc.json, and no comments: a draft's page is not open) and
+#                 uploads Afterglow-Setup.exe and Afterglow-Mac.dmg (the site links to
+#                 those names), latest.yml and Afterglow-Setup.exe.blockmap for the
+#                 Windows app's updater (electron-updater reads latest.yml from the
+#                 latest release; packaging/updater-files.mjs renames the files and
+#                 checks latest.yml against the installer), and Afterglow-Mac.zip with
+#                 latest-mac.json (Apple Silicon only) for the Mac app's updater
+#                 (electron/lib/updates.js). `release-check.mjs publish` then reads that
+#                 draft back: its own latest-mac.json and latest.yml through the asset
+#                 API (a draft's files are not on /releases/download), every one of those
+#                 six files, GitHub's sizes and digests against the files validated here,
+#                 and latest-mac.json naming the zip that is there. Only then does it
+#                 PATCH the draft to published, retrying with a growing pause, and read
+#                 the release back to see that GitHub says published. The issues those
+#                 commits say they close are commented on once it is (the plugin's
+#                 successCommentCondition is false: its comment would link a draft). Any
+#                 step short of that fails the run and says what is missing, and what to
+#                 do about it.
 #   attach-intel  the Intel build is the slowest, so the release does not wait for
 #                 it: once both exist it adds Afterglow-Mac-Intel.dmg and
 #                 Afterglow-Mac-Intel.zip to the release, then replaces
@@ -43,6 +50,12 @@
 #                 Macs wait a few hours for it). If the Intel build fails, the
 #                 release stays without those files, Intel Macs offer the download
 #                 page, and the run shows the failed job.
+#   promote       by hand only (promote_tag below): the recovery path. A run that
+#                 tagged a complete draft but could not make GitHub publish it leaves
+#                 a tag, a draft and nothing for a later run to do; instead of deleting
+#                 the tag, run this workflow with promote_tag=v<version> and it checks
+#                 that draft again and publishes it (release-check.mjs publish without
+#                 a local folder, so nothing is compared with a build on this machine).
 #
 # Nothing is committed back: the version lives in the tag; the builds stamp it
 # into electron/package.json on GitHub's machine only.
@@ -52,6 +65,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      promote_tag:
+        description: >-
+          Recovery only: a release tag whose draft is complete but was never published
+          (for example v0.4.1). It is checked and published. Leave empty for a normal run.
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -62,11 +82,12 @@ concurrency:
 
 jobs:
   tests:
+    if: inputs.promote_tag == ''
     uses: ./.github/workflows/tests.yml
 
   version:
     # Runs alongside the tests so the builds can start at once; publish waits for both.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.promote_tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -91,16 +112,21 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AFTERGLOW_NEXT_VERSION_FILE: next-version.txt
         run: |
-          # Never through `tee`: a pipeline hides semantic-release's exit status,
-          # and the empty version it leaves behind skips every build, so a failed
-          # dry run looked like "nothing to publish". The check reads the status
-          # and says "nothing to publish" only when semantic-release says so.
+          # semantic-release's own plugin (packaging/semrel-version.cjs) writes the
+          # version it picked to that file, so nothing here reads the log: the commit
+          # analyzer prints every commit subject there, and a subject written to look
+          # like the log's own line used to win. The file is removed first, so a run
+          # that never reaches the plugin has no file, which the check reads as a
+          # failure, not as "nothing to publish". No `tee` either: a pipeline hides
+          # semantic-release's exit status.
+          rm -f "$AFTERGLOW_NEXT_VERSION_FILE"
           status=0
           npx --yes -p semantic-release@24.2.9 -p conventional-changelog-conventionalcommits@8.0.0 \
             semantic-release --dry-run > release-dry-run.log 2>&1 || status=$?
           cat release-dry-run.log
-          node packaging/release-check.mjs next-version release-dry-run.log --exit-status "$status"
+          node packaging/release-check.mjs next-version "$AFTERGLOW_NEXT_VERSION_FILE" --exit-status "$status"
 
   build-windows:
     needs: version
@@ -267,29 +293,30 @@ jobs:
         run: node packaging/release-check.mjs local release-files "$VERSION"
       - name: The version about to be tagged is the one the builds carry
         # The binaries were stamped with `version` by the build jobs; semantic-release
-        # picks its own from the commits. A second dry run is read the structured way
-        # (packaging/release-check.mjs: semantic-release's own line, never a commit
-        # subject that reads like it) and has to name that same version, or nothing
+        # picks its own from the commits. A second dry run, read from the file its own
+        # plugin writes (never from the log), has to name that same version, or nothing
         # is tagged: a tag whose release has other binaries is what leaves a version
         # installed apps update to and a download nobody can reproduce.
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EXPECTED: ${{ needs.version.outputs.version }}
+          AFTERGLOW_NEXT_VERSION_FILE: next-version.txt
         run: |
+          rm -f "$AFTERGLOW_NEXT_VERSION_FILE"
           status=0
           npx --yes -p semantic-release@24.2.9 -p conventional-changelog-conventionalcommits@8.0.0 \
             semantic-release --dry-run > release-dry-run.log 2>&1 || status=$?
           cat release-dry-run.log
-          node packaging/release-check.mjs next-version release-dry-run.log --exit-status "$status" --expect "$EXPECTED"
+          node packaging/release-check.mjs next-version "$AFTERGLOW_NEXT_VERSION_FILE" --exit-status "$status" --expect "$EXPECTED"
       - name: Publish
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EXPECTED: ${{ needs.version.outputs.version }}
         run: |
-          # No `tee` here either: its exit status would be lost. A real publish
-          # is checked on GitHub in the next step, not in this log. It creates the
+          # No `tee` here either: its exit status would be lost. A real publish is
+          # checked on GitHub in the next step, not in this log. It creates the
           # release as a draft (draftRelease in .releaserc.json) and uploads the
           # files: a draft is invisible to the site and to installed apps.
           status=0
@@ -297,52 +324,38 @@ jobs:
             semantic-release > release.log 2>&1 || status=$?
           cat release.log
           if [ "$status" -ne 0 ]; then
-            echo "::error::semantic-release failed (exit $status): v$EXPECTED was not published."
+            echo "::error::semantic-release failed (exit $status): v$EXPECTED was not published. If it got as far as the release, the tag exists with a draft: when that draft has every file, run this workflow with promote_tag=v$EXPECTED rather than deleting the tag."
             exit 1
           fi
 
       - name: The draft has every file, then it is published
+        id: publish
         # A draft is invisible to the site and to installed apps, so the files are
-        # uploaded into one first and looked at here: every one of the six, with
-        # content, and latest-mac.json naming the zip GitHub has, same size.
-        # `gh api .../releases` lists drafts; asked by tag, a draft can be a 404.
-        # Only a draft that is complete is published.
-        shell: bash
+        # uploaded into one first and looked at there, not here: `publish` finds the
+        # draft in the release list (asked by tag, a draft can be a 404), downloads the
+        # draft's own latest-mac.json and latest.yml through the asset API (a draft's
+        # files are not on /releases/download), checks all six required files with
+        # them, compares GitHub's sizes — and digests, when the API returns them — with
+        # the files validated above, then PATCHes draft=false and reads the release back
+        # to see that GitHub says published. A PATCH GitHub accepted but did not apply,
+        # or a build still uploading, is retried with a growing pause. It fails, with
+        # what is missing and what to do about it, rather than leave a draft behind.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node packaging/release-check.mjs publish "$VERSION" --local release-files
+
+      - name: The release comments on the issues its commits fixed
+        # @semantic-release/github would comment as soon as the release existed, which
+        # is a draft nobody can open (successCommentCondition is false in .releaserc.json);
+        # CLAUDE.md keeps the comment, so it happens here, once this run published the
+        # release: every issue the commits since the last tag say they close gets one. A
+        # run that finds it already published says nothing a second time.
+        if: steps.publish.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          ready=0
-          for attempt in 1 2 3 4 5 6; do
-            if [ "$attempt" -gt 1 ]; then sleep 10; fi # GitHub's API catching up
-            if ! gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" > release-draft.json; then
-              echo "attempt $attempt: GitHub would not list the releases"
-              continue
-            fi
-            if node packaging/release-check.mjs release release-draft.json "$VERSION" --manifest release-files/latest-mac.json --allow-draft > release-draft.log 2>&1; then
-              ready=1
-              break
-            fi
-            echo "attempt $attempt: the release does not have every file yet (the last one is reported below)"
-          done
-          # Once, not once per attempt: the last check's problems become the
-          # annotations on this run.
-          if [ -f release-draft.log ]; then cat release-draft.log; fi
-          if [ "$ready" -ne 1 ]; then
-            echo "::error::v$VERSION is not on GitHub with every file (above). It stays a draft, which the site and installed apps never see: delete it (and the tag, if there is one) and re-run this workflow (\"Releases\" in CLAUDE.md)."
-            exit 1
-          fi
-          # Every file is there and they agree with each other: make it the release
-          # GitHub calls the newest published one.
-          node -e '
-            const json = require("./release-draft.json");
-            const list = Array.isArray(json) ? json : [json];
-            const one = list.find((r) => r && (r.tag_name === `v${process.env.VERSION}` || r.tagName === `v${process.env.VERSION}`));
-            if (!one || !one.id) process.exit(1);
-            console.log(one.id);
-          ' > release-id.txt
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$(cat release-id.txt)" -F draft=false > /dev/null
-          echo "v$VERSION is published"
+        run: node packaging/release-check.mjs comments "$VERSION"
 
       - name: The published release on GitHub has every file
         # What the site's download buttons and both updaters resolve to, not a log
@@ -388,7 +401,7 @@ jobs:
           # annotations on this run.
           if [ -f release-check/result.log ]; then cat release-check/result.log; fi
           if [ "$ready" -ne 1 ]; then
-            echo "::error::v$VERSION is not published with every file (above). If the release is missing or half-made, delete the tag and the release on GitHub and re-run this workflow (\"Releases\" in CLAUDE.md)."
+            echo "::error::v$VERSION did not pass the check above: look at Releases on GitHub. A complete draft is published with promote_tag=v$VERSION, which deletes nothing; only a release with the wrong file means deleting that release and the tag v$VERSION and running this workflow again (\"Releases\" in CLAUDE.md)."
             exit 1
           fi
 
@@ -422,3 +435,83 @@ jobs:
           node packaging/updater-files.mjs --mac-intel release-files "$VERSION"
           gh release upload "v$VERSION" release-files/Afterglow-Mac-Intel.dmg release-files/Afterglow-Mac-Intel.zip --clobber --repo "$GITHUB_REPOSITORY"
           gh release upload "v$VERSION" release-files/latest-mac.json --clobber --repo "$GITHUB_REPOSITORY"
+
+  promote:
+    # Recovery, by hand only (Actions > Release > Run workflow, promote_tag set): a run
+    # that tagged and uploaded a complete draft but could not make GitHub publish it
+    # leaves a tag, a draft, and nothing for a later run to do — semantic-release then
+    # finds no new commits, so the tag cannot just be pushed again. Deleting the tag is
+    # not needed either: this finds the draft for that tag, checks the same files with
+    # the same command (release-check.mjs publish, without a local folder: nothing is
+    # compared with a build on this machine) and publishes it.
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # publish the draft
+      issues: write # comment on the issues it fixes
+      pull-requests: write # a commit body can name a pull request instead
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the tag, for the issues the release fixes
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: The tag to promote
+        env:
+          TAG: ${{ inputs.promote_tag }}
+        run: |
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*)
+              echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+              echo "Promoting $TAG"
+              ;;
+            *)
+              echo "::error::promote_tag has to be a release tag such as v0.4.1, not \"$TAG\"."
+              exit 1
+              ;;
+          esac
+      - name: The draft for that tag, checked, then published
+        id: publish
+        # VERSION comes from the step above (GITHUB_ENV). No --local: the files were
+        # checked against the build when they were uploaded, and that build is not on
+        # this machine; what is checked here is the release GitHub has.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node packaging/release-check.mjs publish "$VERSION"
+      - name: It is the newest published release
+        # What the site's buttons and both updaters resolve to (`gh release view`
+        # without a tag is /releases/latest), with the manifest read from the release
+        # itself. GitHub may need a moment after the PATCH.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release-check
+          ready=0
+          for attempt in 1 2 3 4 5; do
+            if [ "$attempt" -gt 1 ]; then sleep 5; fi
+            rm -f release-check/release.json release-check/latest-mac.json
+            if ! gh release view --json tagName,isDraft,isPrerelease,assets > release-check/release.json; then
+              echo "attempt $attempt: no release to read yet"
+              continue
+            fi
+            if ! gh release download "v$VERSION" --pattern latest-mac.json --dir release-check --clobber > release-check/download.log 2>&1; then
+              echo "attempt $attempt: latest-mac.json is not on the release yet"
+              continue
+            fi
+            if node packaging/release-check.mjs release release-check/release.json "$VERSION" --manifest release-check/latest-mac.json > release-check/result.log 2>&1; then
+              ready=1
+              break
+            fi
+          done
+          if [ -f release-check/result.log ]; then cat release-check/result.log; fi
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::v$VERSION was published but is not the newest published release with every file (above). Look at Releases on GitHub; nothing is deleted by this run."
+            exit 1
+          fi
+      - name: The release comments on the issues its commits fixed
+        if: steps.publish.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node packaging/release-check.mjs comments "$VERSION"

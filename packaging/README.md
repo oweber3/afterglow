@@ -72,7 +72,11 @@ What only a person can check: the SmartScreen prompt and the normal (not silent)
 Releases are automatic: pushing `main` runs `.github/workflows/release.yml`,
 which tests, picks the version from the commit messages, builds the Windows
 installer and both Mac disk images on GitHub's machines and publishes the release (see "Branches, bugs and
-releases" in CLAUDE.md).
+releases" in CLAUDE.md). Which version that is comes from
+`packaging/semrel-version.cjs`, a small semantic-release plugin listed in
+`.releaserc.json`: it writes what semantic-release picked to `next-version.txt`,
+so the workflow reads a file instead of a line of the log (the log prints every
+commit subject, and a subject written to look like the version line used to win).
 
 The website's download buttons fetch the newest release's files directly
 (`https://github.com/oweber3/afterglow/releases/latest/download/<name>`), so
@@ -132,6 +136,39 @@ that changed; without it the updater downloads the whole installer).
 - The release must stay a normal published release (not a draft or
   pre-release) on this public repo: the updater only looks at the latest one,
   with no token.
+
+### How a release is published (and what to do when it is not)
+
+`semantic-release` creates the release as a **draft** and uploads the six files
+into it, and `node packaging/release-check.mjs publish` (`release.yml`'s publish
+job) makes it a published release — but only after reading that draft back: its
+own `latest-mac.json` and `latest.yml` through GitHub's asset API (a draft's
+files are not on `/releases/download`), every required file under the right
+name, GitHub's size — and digest, where the API returns one — against the files
+it checked before uploading, and `latest-mac.json` naming the zip that is there.
+It then asks GitHub to publish the draft, retries a refused request or one
+GitHub accepted but did not apply (five attempts, growing pause), and reads the
+release back to see `draft: false`. The issues the release's commits say they
+close (`Closes #12`) are commented on after that, not by `@semantic-release/github`
+(`successCommentCondition: false` in `.releaserc.json`: that comment would link a
+draft nobody can open).
+
+If the publish step still fails while the draft is complete and the tag is
+pushed, **do not delete the tag**: no later run would find anything new to
+release, and the upload is fine. Publish it by hand instead:
+
+1. GitHub > **Actions** > **Release** > **Run workflow**, branch `main`.
+2. In `promote_tag`, the tag of that release: `v` and its version, for example
+   `v0.4.1`. Leave it empty for a normal release run.
+3. **Run workflow**. The `promote` job finds that draft, checks the same files
+   (the build is not on the machine that runs it, so nothing is compared with a
+   local folder: they were checked when they were uploaded), publishes it,
+   checks it is the newest published release, and comments on the issues it
+   fixes. Running it on a release that is already published changes nothing.
+
+A draft whose *files* are wrong is the other case, and the failing step says
+which file: delete that draft release and the tag on GitHub, then run the
+workflow again. No run deletes anything by itself.
 
 ### Trying an update
 
@@ -240,7 +277,7 @@ A second app, **Afterglow Dev**, for trying what is on `develop` day to day with
 
 **On the Mac (Apple Silicon).** The same workflow builds **Afterglow Dev.app** at the same time (job `build-mac`: `./packaging/build.sh --channel dev --version X.Y.Z-dev.N`, the same version as Windows), signed with the Afterglow certificate like releases (the `MAC_CERT_*` secrets; ad hoc without them). It has its own bundle id (`com.afterglow.desktop.dev`), so macOS keeps its permissions apart from Afterglow's, and its own settings and port as on Windows.
 
-- **Published** by job `publish-mac`, only once the Windows job passed the tests and published: `Afterglow-Dev-Mac.dmg` (first install), `Afterglow-Dev-Mac.zip` and `dev-mac.json` (written by `node packaging/updater-files.mjs --mac-dev`), on the same `dev-build` prerelease. None of these names is a release's, and nothing else reads them. The zip goes up before `dev-mac.json`; a Mac Dev app that checks in between finds a file that doesn't match and simply tries again at its next check.
+- **Published** by job `publish-mac`, only once the Windows job passed the tests and published: `Afterglow-Dev-Mac.dmg` (first install), `Afterglow-Dev-Mac.zip` and `dev-mac.json` (written by `node packaging/updater-files.mjs --mac-dev`), on the same `dev-build` prerelease. None of these names is a release's, and nothing else reads them. The zip goes up before `dev-mac.json`; a Mac Dev app that checks in between finds a file that doesn't match and simply tries again at its next check. A re-run of an older run's job never replaces a newer build: both dev jobs ask GitHub with `node packaging/release-check.mjs dev-publish` (the Mac adds `--manifest dev-mac.json`) and compare run numbers, so `0.2.1-dev.100` is newer than `0.2.2-dev.99`, and a manifest that could not be read fails the run instead of looking like a first publish.
 - **If the Mac build fails**, Windows is published all the same; the prerelease keeps the last Mac build, and the Mac Dev app stays on it until a later build succeeds.
 - **Updates:** the Mac Dev app reads `dev-mac.json` (never the latest release) and installs the zip itself, exactly as Afterglow does with a release ("Updates" in `electron/README.md`); its downloads go to `~/Library/Caches/com.afterglow.desktop.update-dev`. Afterglow itself never looks at the prerelease.
 - **First install:** https://github.com/oweber3/afterglow/releases/download/dev-build/Afterglow-Dev-Mac.dmg. Open it, drag **Afterglow Dev** to Applications, and open it from there (the first time: System Settings > Privacy & Security > **Open Anyway**, as for Afterglow). Only a copy in Applications updates itself.

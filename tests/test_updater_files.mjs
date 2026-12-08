@@ -276,8 +276,14 @@ test("dev build: a Mac job beside the Windows one, published only after it, neve
   const manifestAt = pub.indexOf("mac-files/dev-mac.json --clobber");
   assert.ok(zipAt > 0 && manifestAt > zipAt, "the zip goes up before the manifest that names it");
   assert.match(pub, /gh release upload dev-build mac-files\/Afterglow-Dev-Mac\.dmg/);
-  const guard = pub.indexOf("isNewer(process.argv[1], process.argv[2])");
+  const guard = pub.indexOf("dev-publish \"$VERSION\" --repo \"$GITHUB_REPOSITORY\" --manifest dev-mac.json");
   assert.ok(guard > 0 && guard < zipAt, "a re-run of an older run never replaces a newer Mac build");
+  // The same comparator as the Windows job, asked of GitHub: a download that failed used
+  // to look like a first publish, and versions were compared as versions instead of runs.
+  assert.doesNotMatch(pub, /isNewer|gh release download dev-build --pattern dev-mac\.json/, "no file left behind by a failed download, and no version-to-version comparison");
+  assert.match(pub, /dev-publish "\$VERSION" --repo "\$GITHUB_REPOSITORY" --manifest dev-mac\.json \|\| decision=\$\?/, "a failed read is retried, not passed over");
+  assert.match(pub, /\[ "\$decision" -eq 3 \]/, "a newer build on the prerelease is not an error");
+  assert.match(pub, /\[ "\$decision" -ne 0 \]/, "and a read that failed is");
   for (const m of wf.matchAll(/gh release (?:upload|create|edit) (\S+)/g)) assert.equal(m[1], "dev-build", "only ever the dev-build prerelease");
   assert.doesNotMatch(wf, /Afterglow-Mac\.(?:zip|dmg)|latest-mac\.json/, "never a release's file names");
 });

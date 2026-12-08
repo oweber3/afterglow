@@ -56,10 +56,12 @@
           { "path": "release-files/Afterglow-Mac.zip" }
         ],
         "draftRelease": true,
+        "successCommentCondition": false,
         "releasedLabels": false,
         "failComment": false,
         "failTitle": false
       }
-    ]
+    ],
+    "./packaging/semrel-version.cjs"
   ]
 }

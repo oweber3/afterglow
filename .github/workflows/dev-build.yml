@@ -17,11 +17,12 @@
 # app's updater (which read the latest release) never see it, and release.yml only
 # looks at v* tags. Nothing is committed back.
 #
-# Neither job goes back over a newer build: a re-run of an older run's job finds
-# the newer dev.yml (Windows: packaging/release-check.mjs asks GitHub for it, so
-# a failed read is a failure and not "nothing there", and compares the run
-# numbers) or dev-mac.json (Mac, publish-mac) on the prerelease and leaves it
-# alone.
+# Neither job goes back over a newer build: a re-run of an older run's job reads the
+# manifest the prerelease has (Windows: dev.yml, Mac: dev-mac.json) through GitHub's
+# asset API — packaging/release-check.mjs dev-publish, the same command for both, so a
+# read that failed is a failure and not "nothing there" — and compares the run numbers.
+# The Mac build compares by run number only, like Windows: 0.2.1-dev.100 is newer than
+# 0.2.2-dev.99, whichever release the dev build sits above.
 name: Dev build
 
 on:
@@ -217,20 +218,38 @@ jobs:
           name: mac-dev
           path: mac-files
       - name: Add the Mac files to the dev-build prerelease
+        # Never over a newer build (a re-run of an older run's job), and asked of
+        # GitHub the way the Windows job asks it: dev-mac.json is read through the
+        # asset API by packaging/release-check.mjs, and a read that failed (network, a
+        # 500) is a failure here, never "there is nothing there" — a download that
+        # merely failed used to look like a first publish. Exit 3: the page already has
+        # a newer Mac build, so this run's files stay out. Builds are compared by run
+        # number (0.2.1-dev.100 is newer than 0.2.2-dev.99), the same comparator the
+        # Windows job uses (--manifest dev-mac.json is the only difference).
         # The disk image and the zip first, dev-mac.json last, so the window where
         # dev-mac.json describes a different zip than the one there is as short
-        # as it can be (the Mac app then just checks again later). Never over a
-        # newer build (a re-run of an older run's job).
+        # as it can be (the Mac app then just checks again later).
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.build-mac.outputs.version }}
         run: |
-          if gh release download dev-build --pattern dev-mac.json --dir live --repo "$GITHUB_REPOSITORY"; then
-            live=$(node -p "require('./live/dev-mac.json').version")
-            if node -e "process.exit(require('./electron/lib/updates.js').isNewer(process.argv[1], process.argv[2]) ? 0 : 1)" "$live" "$VERSION"; then
-              echo "The dev-build prerelease already has the newer Mac build $live: $VERSION not published"
-              exit 0
-            fi
+          decision=1
+          for i in 1 2 3; do
+            if [ "$i" -gt 1 ]; then sleep 5; fi
+            # `|| decision=$?`: with the runner's `bash -e` a bare failing command
+            # would end the step before the decision is read.
+            decision=0
+            node packaging/release-check.mjs dev-publish "$VERSION" --repo "$GITHUB_REPOSITORY" --manifest dev-mac.json || decision=$?
+            if [ "$decision" -ne 1 ]; then break; fi
+            echo "attempt $i of 3: the dev-build prerelease could not be read"
+          done
+          if [ "$decision" -eq 3 ]; then
+            echo "The dev-build prerelease already has a newer Afterglow Dev Mac build: $VERSION is not published"
+            exit 0
+          fi
+          if [ "$decision" -ne 0 ]; then
+            echo "::error::Could not read the dev-build prerelease, so the Mac files of $VERSION are not published: publishing over a newer build is worse than not publishing."
+            exit 1
           fi
           gh release upload dev-build mac-files/Afterglow-Dev-Mac.dmg mac-files/Afterglow-Dev-Mac.zip --clobber --repo "$GITHUB_REPOSITORY"
           gh release upload dev-build mac-files/dev-mac.json --clobber --repo "$GITHUB_REPOSITORY"

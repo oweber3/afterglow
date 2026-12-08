@@ -2,26 +2,26 @@
 // the workflows so they can be tested: .github/workflows/release.yml and
 // .github/workflows/dev-build.yml run them.
 //
-//   node packaging/release-check.mjs next-version release-dry-run.log --exit-status 0 [--expect 1.2.3]
+//   node packaging/release-check.mjs next-version next-version.txt --exit-status 0 [--expect 1.2.3]
 //   node packaging/release-check.mjs local release-files 1.2.3
-//   node packaging/release-check.mjs release releases.json 1.2.3 --manifest latest-mac.json [--allow-draft]
-//   node packaging/release-check.mjs dev-publish 1.2.1-dev.12 [--repo owner/name]
+//   node packaging/release-check.mjs publish 1.2.3 [--local release-files] [--repo owner/name]
+//   node packaging/release-check.mjs release releases.json 1.2.3 --manifest latest-mac.json
+//   node packaging/release-check.mjs comments 1.2.3 [--repo owner/name]
+//   node packaging/release-check.mjs dev-publish 1.2.1-dev.12 [--repo owner/name] [--manifest dev.yml|dev-mac.json]
 //
 // Exit codes: 0 publish / all good, 1 a failure, 2 wrong arguments, 3 the
 // prerelease already has a newer dev build (nothing to do, not an error).
 //
-// next-version reads semantic-release's dry run, but not by looking for the first
-// version-shaped text: the commit analyzer prints every commit subject in its own
-// log lines, so a subject such as `docs: The next release version is 9.9.9` would
-// win if it did. Only a line carrying semantic-release's *own* prefix counts, and
-// its message has to start with the sentence; two different versions in it is a
-// failure, not a coin toss. With --expect (release.yml's publish job) the version
+// next-version reads the file packaging/semrel-version.cjs (a plugin in
+// .releaserc.json) writes: "none" while nothing is picked, the version once
+// semantic-release has one. It is never read out of the log, where the commit
+// analyzer prints every commit subject in a line of its own: a subject such as
+// `docs: The next release version is 9.9.9` would win a parser that looked for
+// version-shaped text. With --expect (release.yml's publish job) the version
 // semantic-release is about to publish must be the one the binaries were stamped
-// with, or nothing is tagged. "Nothing to publish" comes only from
-// "There are no relevant changes, so no new version is released." Everything else
-// (a failed dry run, output with neither) is a failure: an empty version skips
-// every build, so a run that only *looked* empty would stay green and publish
-// nothing.
+// with, or nothing is tagged. A file that is not there at all means the plugin never
+// ran: a failure, never "nothing to publish", because an empty version skips every
+// build and a run that only *looked* empty would stay green and publish nothing.
 //
 // local checks what is about to be uploaded, before anything is: every file
 // CLAUDE.md names is there and has content, latest.yml agrees with the installer
@@ -29,29 +29,45 @@
 // and agrees with its zip. A release that is missing a file the updaters need is
 // never a good one to make.
 //
-// release checks what GitHub has, not a log or the local build directory. It
-// takes `gh api repos/<owner>/<repo>/releases` (the list, which does include
-// drafts: asked by tag, a draft can be a 404) or `gh release view --json ...`,
-// and the release for this version must carry every file CLAUDE.md and both
-// updaters need, under exactly those names, not be a prerelease, and (--allow-draft
-// for the check that runs while the release is still a draft) end up published.
-// The --manifest is the latest-mac.json from the release itself: it must be one
-// the Mac app accepts and must name the zip that is in the release, same size.
-// It is required, so a download that failed cannot turn into "one less thing to
-// check". The Intel Mac files are added later (release.yml attach-intel) and are
-// never required.
+// publish is the step that makes the release: it finds the draft semantic-release
+// uploaded (only the list has drafts: asked by tag, a draft can be a 404), reads the
+// draft's *own* latest-mac.json and latest.yml back through the asset API (drafts
+// need the asset API with a token), checks every required file with those, compares
+// each of GitHub's assets — size, and the digest when the API returns one — with the
+// file built here (--local), then PATCHes draft=false and reads the release back to
+// see that GitHub says published. A PATCH GitHub accepted but did not apply is
+// retried like a failed one; the draft is left alone if any file is wrong, and the
+// recovery run (release.yml's promote_tag input) uses the same command without
+// --local. Publishing a draft that already went through is a pass, not an error.
 //
-// dev-publish is the Mac path's newer-build comparison for the Windows job, asked
-// the way the Mac job asks it: GitHub, not a file a failed download left behind. A
-// dev.yml that is confirmed absent (no prerelease, or no such asset on it) means
-// publish; a read that failed (network, 500, no asset list) is a failure, never
-// "nothing there", because publishing over a newer build is the one thing this
-// must not do. Builds are compared by their run number (X.Y.Z-dev.N), not by the
-// version in front of it: 0.2.1-dev.100 is newer than 0.2.2-dev.99, since the run
-// number only ever climbs while the release the dev build sits above can change
-// beneath it.
+// release checks the published release GitHub calls the newest: `gh release view
+// --json ...` or the REST list, and the release for this version must carry every
+// file CLAUDE.md and both updaters need, under exactly those names, and not be a
+// draft or a prerelease. The --manifest is the latest-mac.json from the release
+// itself: it must be one the Mac app accepts and must name the zip that is in the
+// release, same size. It is required, so a download that failed cannot turn into
+// "one less thing to check". The Intel Mac files are added later (release.yml
+// attach-intel) and are never required.
+//
+// comments is the release's word on the issues its commits fixed (CLAUDE.md).
+// @semantic-release/github would comment the moment the release exists — a draft,
+// whose page nobody can open — so it is told not to (successCommentCondition: false
+// in .releaserc.json) and release.yml runs this after the release is published.
+//
+// dev-publish is the newer-build comparison both dev jobs do, asked of GitHub and
+// not of a file a failed download left behind: the manifest on the dev-build
+// prerelease (dev.yml for Windows, --manifest dev-mac.json for the Mac) is
+// downloaded from the asset API. A manifest that is confirmed absent (no prerelease,
+// or no such asset on it) means publish; a read that failed (network, 500, no asset
+// list) is a failure, never "nothing there", because publishing over a newer build is
+// the one thing this must not do. Builds are compared by their run number
+// (X.Y.Z-dev.N), not by the version in front of it: 0.2.1-dev.100 is newer than
+// 0.2.2-dev.99, since the run number only ever climbs while the release the dev build
+// sits above can change beneath it.
 
 import { appendFileSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -74,55 +90,94 @@ export const REQUIRED_ASSETS = Object.freeze([
   "latest-mac.json",
 ]);
 
+// -- GitHub's API ---------------------------------------------------------------
+
+const API = "https://api.github.com";
+
+// The headers every request here sends: the REST API's JSON, or an asset's bytes.
+export function apiHeaders(token = null, accept = "application/vnd.github+json") {
+  return {
+    Accept: accept,
+    "User-Agent": "afterglow-release-check",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+// GitHub's own sha256 of an asset, when the API returns one (it does for uploads):
+// `digest: "sha256:..."`. Null when it does not, never a guess.
+function assetDigest(asset) {
+  const digest = asset && typeof asset.digest === "string" ? asset.digest.trim() : "";
+  return /^sha256:[0-9a-f]{64}$/i.test(digest) ? digest.slice("sha256:".length).toLowerCase() : null;
+}
+
+// sha256 of a local file, hex, the way GitHub's digest spells it; null if unreadable.
+function sha256Hex(file) {
+  try {
+    return createHash("sha256").update(readFileSync(file)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+// A JSON GET: { json, problem }. A problem is never "there is nothing there".
+async function apiGetJson(fetchFn, url, token, timeoutMs, what) {
+  let response;
+  try {
+    response = await fetchFn(url, { headers: apiHeaders(token), signal: AbortSignal.timeout(timeoutMs) });
+  } catch (err) {
+    return { json: null, problem: `could not ask GitHub for ${what} (${err && err.message ? err.message : err})` };
+  }
+  if (response.status !== 200) return { json: null, problem: `GitHub answered ${response.status} for ${what}` };
+  try {
+    return { json: await response.json(), problem: null };
+  } catch {
+    return { json: null, problem: `${what} is not JSON` };
+  }
+}
+
 // -- next version ---------------------------------------------------------------
 
-// semantic-release's own line, as signale prints it:
-//   [7:02:13 PM] [semantic-release] › ℹ  The next release version is 0.4.1
-// A plugin's line carries the plugin's name in a second bracket, and that is
-// where the commit analyzer prints each commit subject:
-//   [7:02:12 PM] [semantic-release] [@semantic-release/commit-analyzer] › ℹ  Analyzing commit: docs: The next release version is 9.9.9
-// So the prefix has to be the core logger's (no second bracket) *and* the
-// message has to start with the sentence: a subject can be either one alone, not
-// both. The glyph after "›" is skipped, whatever signale drew.
-const CORE_LINE = /^(?:\[[^\]]*\]\s*)?\[semantic-release\]\s*›\s*(?:[^\w\s]+\s*)?(.*)$/u;
-const VERSION_SAID = /^The next release version is (\d+\.\d+\.\d+)(?![\d.+-])/;
-// semantic-release's own line, anchored at the start of the message the same
-// way: "There are no relevant changes, so no new version is released." Anything
-// else (an unknown log, a reworded one) is a failure, not "nothing to publish".
-const NOTHING_SAID = /^(?:there (?:are|were) no relevant changes|no relevant changes)/i;
+// What packaging/semrel-version.cjs writes: one line, "none" until semantic-release has
+// picked a version, then that version. Nothing here looks at the log.
+export const NONE = "none";
 
-// What the dry run said: the version to release, that there is nothing to, or a
-// problem (the log named more than one version, so it names none).
-export function readNextVersion(log) {
-  const text = String(log || "");
-  const seen = new Set();
-  let nothing = false;
-  for (const line of text.split(/\r?\n/)) {
-    const core = CORE_LINE.exec(line.trim());
-    if (!core) continue;
-    const said = VERSION_SAID.exec(core[1]);
-    if (said) seen.add(said[1]);
-    else if (NOTHING_SAID.test(core[1])) nothing = true;
-  }
-  if (seen.size === 1) return { version: [...seen][0], nothingToPublish: false, problem: null };
-  if (seen.size > 1) {
+const VERSION_LINE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+// What the file says: the version to release, that there is nothing to, or a problem.
+// `text` null is a file the plugin never wrote, which is neither of those.
+export function readVersionFile(text) {
+  if (text === null || text === undefined) {
     return {
       version: null,
       nothingToPublish: false,
-      problem: `the dry run named more than one version (${[...seen].join(", ")}), so there is no telling which one it would publish`,
+      problem: "semantic-release never wrote its version file (packaging/semrel-version.cjs did not run), so there is no telling which version it would publish",
     };
   }
-  return { version: null, nothingToPublish: nothing, problem: null };
+  const lines = String(text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length === 0) {
+    return { version: null, nothingToPublish: false, problem: "the version file is empty, so it names no version and does not say \"none\" either" };
+  }
+  if (lines.length > 1) {
+    return {
+      version: null,
+      nothingToPublish: false,
+      problem: `the version file has more than one line (${lines.join(" | ")}), so there is no telling which version semantic-release picked`,
+    };
+  }
+  const [line] = lines;
+  if (line === NONE) return { version: null, nothingToPublish: true, problem: null };
+  if (VERSION_LINE.test(line)) return { version: line, nothingToPublish: false, problem: null };
+  return { version: null, nothingToPublish: false, problem: `the version file says "${line}", which is neither a version nor "${NONE}"` };
 }
 
 // ok: the run may go on; version '' means nothing to publish. A dry run that
-// failed, that said neither, or that disagreed with `expect` (the version the
+// failed, that left no version file, or that disagreed with `expect` (the version the
 // builds were stamped with) is not "nothing to publish".
-export function decideNextVersion({ exitStatus = 0, log = "", expect = null } = {}) {
-  const { version, nothingToPublish, problem } = readNextVersion(log);
+export function decideNextVersion({ exitStatus = 0, text = null, expect = null } = {}) {
   if (Number(exitStatus) !== 0) {
     return { ok: false, version: "", problem: `semantic-release --dry-run failed (exit ${exitStatus}), so there is no next version to build` };
   }
+  const { version, nothingToPublish, problem } = readVersionFile(text);
   if (problem) return { ok: false, version: "", problem };
   const wanted = expect === null || expect === undefined || expect === "" ? null : String(expect);
   if (wanted) {
@@ -132,7 +187,7 @@ export function decideNextVersion({ exitStatus = 0, log = "", expect = null } = 
         version: "",
         problem: nothingToPublish
           ? `semantic-release has nothing to publish, but the builds were stamped with ${wanted}`
-          : `the dry run named no version, so it cannot be the ${wanted} the builds were stamped with`,
+          : `no version was written, so it cannot be the ${wanted} the builds were stamped with`,
       };
     }
     if (version !== wanted) {
@@ -142,11 +197,7 @@ export function decideNextVersion({ exitStatus = 0, log = "", expect = null } = 
   }
   if (version) return { ok: true, version, problem: null };
   if (nothingToPublish) return { ok: true, version: "", problem: null };
-  return {
-    ok: false,
-    version: "",
-    problem: 'the dry run neither named a version ("The next release version is ...") nor said there was nothing to release',
-  };
+  return { ok: false, version: "", problem: "the version file neither named a version nor said \"none\"" };
 }
 
 // -- What is about to be uploaded ------------------------------------------------
@@ -225,18 +276,22 @@ export function checkRelease(release, version, { manifest = null, allowDraft = f
     if (!a) problems.push(`missing ${name}`);
     else if (!(Number.isSafeInteger(a.size) && a.size > 0)) problems.push(`${name} has no content (${a.size} bytes)`);
   }
-  if (manifest !== null) {
-    const read = parseMacManifest(manifest, version, MAC_ZIPS);
-    if (!read) {
-      problems.push(`${MAC_MANIFEST} is not one the Mac app accepts for ${version}`);
-    } else {
-      if (!read.files.some((f) => f.arch === "arm64")) problems.push(`${MAC_MANIFEST} names no Apple Silicon zip`);
-      for (const f of read.files) {
-        const a = asset(f.name);
-        if (!a) problems.push(`${MAC_MANIFEST} names ${f.name}, which the release does not have`);
-        else if (a.size !== f.size) problems.push(`${MAC_MANIFEST} says ${f.name} is ${f.size} bytes, the release has ${a.size}`);
-      }
-    }
+  if (manifest !== null) problems.push(...checkManifest(release, version, manifest));
+  return problems;
+}
+
+// The Mac manifest against the release's own files: one the app accepts, naming a zip
+// the release has, at the size the release has for it.
+export function checkManifest(release, version, manifest) {
+  const problems = [];
+  const assets = release && Array.isArray(release.assets) ? release.assets : [];
+  const read = parseMacManifest(manifest, version, MAC_ZIPS);
+  if (!read) return [`${MAC_MANIFEST} is not one the Mac app accepts for ${version}`];
+  if (!read.files.some((f) => f.arch === "arm64")) problems.push(`${MAC_MANIFEST} names no Apple Silicon zip`);
+  for (const f of read.files) {
+    const a = assets.find((one) => one && one.name === f.name);
+    if (!a) problems.push(`${MAC_MANIFEST} names ${f.name}, which the release does not have`);
+    else if (a.size !== f.size) problems.push(`${MAC_MANIFEST} says ${f.name} is ${f.size} bytes, the release has ${a.size}`);
   }
   return problems;
 }
@@ -253,9 +308,19 @@ export function readRelease(json, version) {
     one = json.find((r) => r && (r.tag_name === `v${version}` || r.tagName === `v${version}`)) || null;
     if (!one) return { release: null, problem: `there is no release for v${version} on GitHub` };
   }
-  const assets = Array.isArray(one.assets) ? one.assets.map((a) => ({ name: a && a.name, size: a && a.size })) : one.assets;
+  const assets = Array.isArray(one.assets)
+    ? one.assets.map((a) => ({
+      name: a && a.name,
+      size: a && a.size,
+      // Kept when GitHub gives them: the URL is how a draft's file is read, and the
+      // digest is what the upload is compared with (see compareAssets).
+      ...(a && a.url ? { url: a.url } : {}),
+      ...(a && a.digest ? { digest: a.digest } : {}),
+    }))
+    : one.assets;
   return {
     release: {
+      id: one.id === undefined || one.id === null ? null : Number(one.id),
       tagName: one.tagName === undefined ? one.tag_name : one.tagName,
       isDraft: one.isDraft === undefined ? one.draft : one.isDraft,
       isPrerelease: one.isPrerelease === undefined ? one.prerelease : one.isPrerelease,
@@ -265,11 +330,206 @@ export function readRelease(json, version) {
   };
 }
 
+// -- The draft, and publishing it ------------------------------------------------
+
+// Every file GitHub has, against the file built here: a truncated upload, or one that
+// is not this run's file at all, is caught before the release is published. Sizes
+// always; the digest when GitHub returns one (it does for uploads: `digest:
+// "sha256:..."`), which is the only way to tell two uploads of a file this size apart.
+// Missing files are skipped: checkRelease and checkLocalFiles have already said so.
+export function compareAssets(release, dir) {
+  const problems = [];
+  const assets = release && Array.isArray(release.assets) ? release.assets : [];
+  for (const name of REQUIRED_ASSETS) {
+    const asset = assets.find((a) => a && a.name === name);
+    const size = sizeOf(dir, name);
+    if (!asset || !size) continue;
+    if (Number.isSafeInteger(asset.size) && asset.size !== size) {
+      problems.push(`the draft has ${name} at ${asset.size} bytes, the file built here is ${size}: the upload is not this run's file`);
+    }
+    const digest = assetDigest(asset);
+    if (digest) {
+      const here = sha256Hex(join(dir, name));
+      if (here && here !== digest) {
+        problems.push(`GitHub's digest for ${name} is not the file built here: the upload is not this run's file`);
+      }
+    }
+  }
+  return problems;
+}
+
+// latest.yml as the draft has it: the Windows updater's manifest for this release,
+// naming Afterglow-Setup.exe, its own two halves agreeing, and the size the draft has
+// for the installer. When the files built here are known, the SHA-512 and size have to
+// be theirs too (a manifest uploaded from another run describes another installer).
+export function checkDraftLatestYml(text, { version, assetSize = null, localSha512 = null, localSize = null } = {}) {
+  const problems = [];
+  const info = readLatestYml(String(text ?? ""));
+  const prefix = "the draft's latest.yml";
+  if (info.version !== version) problems.push(`${prefix} is for ${info.version}, not ${version}`);
+  if (info.path !== FINAL_NAME) problems.push(`${prefix} says path is ${info.path}, expected ${FINAL_NAME}`);
+  if (info.files.length !== 1) problems.push(`${prefix} lists ${info.files.length} files, expected 1`);
+  for (const file of info.files) {
+    if (file.url !== FINAL_NAME) problems.push(`${prefix} says files.url is ${file.url}, expected ${FINAL_NAME}`);
+    if (info.sha512 !== file.sha512) problems.push(`${prefix} has a different sha512 at the top than for ${FINAL_NAME}`);
+    if (localSha512 && file.sha512 !== localSha512) problems.push(`${prefix} has a SHA-512 the file built here does not have`);
+    if (localSize !== null && localSize !== 0 && file.size !== localSize) problems.push(`${prefix} says ${FINAL_NAME} is ${file.size} bytes, the file built here is ${localSize}`);
+    if (assetSize !== null && file.size !== assetSize) problems.push(`${prefix} says ${FINAL_NAME} is ${file.size} bytes, the draft has ${assetSize}`);
+  }
+  return problems;
+}
+
+// The draft's own latest-mac.json and latest.yml, read back through the asset API:
+// a draft's files are not on /releases/download (until it is published that is a
+// 404), and the check has to look at what GitHub has, not at what was in the folder.
+//   { manifestText, ymlText, problem }: a problem is a failed read, never an empty
+//   manifest, so a download that broke cannot become "one less thing to check".
+export async function fetchDraftManifests({ fetchFn, release, token = null, timeoutMs = 20000 } = {}) {
+  const assets = release && Array.isArray(release.assets) ? release.assets : [];
+  const out = { manifestText: null, ymlText: null, problem: null };
+  for (const [name, key] of [[MAC_MANIFEST, "manifestText"], ["latest.yml", "ymlText"]]) {
+    const asset = assets.find((a) => a && a.name === name);
+    const failed = (why) => ({ ...out, problem: `could not read the draft's ${name}: ${why}` });
+    if (!asset) return failed("the draft does not have it");
+    if (!asset.url) return failed("the draft lists it without a URL to read it");
+    let response;
+    try {
+      response = await fetchFn(asset.url, { headers: apiHeaders(token, "application/octet-stream"), signal: AbortSignal.timeout(timeoutMs) });
+    } catch (err) {
+      return failed(err && err.message ? err.message : String(err));
+    }
+    if (response.status === 404) return failed("GitHub has no file for it");
+    if (response.status !== 200) return failed(`GitHub answered ${response.status}`);
+    try {
+      out[key] = await response.text();
+    } catch (err) {
+      return failed(err && err.message ? err.message : String(err));
+    }
+  }
+  return out;
+}
+
+// Everything wrong with a draft about to be published (empty: it may be published):
+// every required file under its name and with content, its own latest-mac.json naming
+// the zip it has, its own latest.yml for the installer it has, and (with `localDir`,
+// the files built for this run) GitHub's sizes and digests being theirs.
+export function checkDraft({ release, version, localDir = null, manifestText, ymlText }) {
+  const problems = [];
+  let manifest = null;
+  try {
+    manifest = JSON.parse(manifestText);
+  } catch {
+    manifest = null;
+  }
+  problems.push(...checkRelease(release, version, { allowDraft: true }));
+  if (manifest === null) {
+    // A manifest GitHub serves that is not JSON is a failed read, never one check less.
+    problems.push(`${MAC_MANIFEST} on the draft is not JSON`);
+  } else {
+    problems.push(...checkManifest(release, version, manifest));
+    // The manifest can name the right zip with another build's hash, which the Mac app
+    // then refuses. Only the files built here can tell.
+    const read = parseMacManifest(manifest, version, MAC_ZIPS);
+    if (localDir && read) {
+      for (const f of read.files) {
+        if (sizeOf(localDir, f.name) && sha512Base64(join(localDir, f.name)) !== f.sha512) {
+          problems.push(`${MAC_MANIFEST} has a SHA-512 the ${f.name} built here does not have`);
+        }
+      }
+    }
+  }
+  const assets = release && Array.isArray(release.assets) ? release.assets : [];
+  const installer = assets.find((a) => a && a.name === FINAL_NAME);
+  if (localDir) problems.push(...compareAssets(release, localDir));
+  problems.push(...checkDraftLatestYml(ymlText, {
+    version,
+    assetSize: installer && Number.isSafeInteger(installer.size) ? installer.size : null,
+    localSha512: localDir && sizeOf(localDir, FINAL_NAME) ? sha512Base64(join(localDir, FINAL_NAME)) : null,
+    localSize: localDir ? sizeOf(localDir, FINAL_NAME) || null : null,
+  }));
+  return problems;
+}
+
+// What release.yml's publish job does, and its promote_tag recovery run: find the
+// draft, check it the way checkDraft describes, and PATCH it to published, reading it
+// back to see that GitHub agrees. One attempt is one round trip; a release GitHub
+// accepted but did not apply (or a build still uploading) is retried with a growing
+// pause. A release that is already published and complete is a pass, not an error, so
+// re-running the job changes nothing.
+export async function publishDraftRelease({
+  fetchFn, repo, version, token = null, localDir = null,
+  attempts = 5, delayMs = 2000, timeoutMs = 20000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  const tag = `v${version}`;
+  let problems = [];
+  let problem = null;
+  let lastAttempt = 0;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    lastAttempt = attempt;
+    if (attempt > 1) await sleep(delayMs * 2 ** (attempt - 2));
+    const listing = await apiGetJson(fetchFn, `${API}/repos/${repo}/releases?per_page=100`, token, timeoutMs, "the release list");
+    if (listing.problem) {
+      problem = listing.problem;
+      continue;
+    }
+    const { release, problem: readProblem } = readRelease(listing.json, version);
+    if (readProblem) {
+      problem = readProblem;
+      continue;
+    }
+    const manifests = await fetchDraftManifests({ fetchFn, release, token, timeoutMs });
+    if (manifests.problem) {
+      problem = manifests.problem;
+      continue;
+    }
+    problems = checkDraft({ release, version, localDir, manifestText: manifests.manifestText, ymlText: manifests.ymlText });
+    if (problems.length) {
+      problem = null;
+      continue;
+    }
+    if (release.isDraft === false) {
+      return { ok: true, alreadyPublished: true, published: false, attempts: attempt, problems: [], problem: null };
+    }
+    if (!release.id) {
+      problem = `GitHub did not say which release ${tag} is, so it cannot be published`;
+      continue;
+    }
+    let patched;
+    try {
+      patched = await fetchFn(`${API}/repos/${repo}/releases/${release.id}`, {
+        method: "PATCH",
+        headers: { ...apiHeaders(token), "Content-Type": "application/json" },
+        body: JSON.stringify({ draft: false }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      problem = `GitHub could not be asked to publish ${tag} (${err && err.message ? err.message : err})`;
+      continue;
+    }
+    if (patched.status !== 200) {
+      problem = `GitHub answered ${patched.status} when asked to publish ${tag}`;
+      continue;
+    }
+    const confirmed = await apiGetJson(fetchFn, `${API}/repos/${repo}/releases/${release.id}`, token, timeoutMs, `${tag} back from GitHub`);
+    if (confirmed.problem) {
+      problem = confirmed.problem;
+      continue;
+    }
+    if (confirmed.json && confirmed.json.draft === false) {
+      return { ok: true, alreadyPublished: false, published: true, attempts: attempt, problems: [], problem: null };
+    }
+    problem = `GitHub accepted publishing ${tag}, but still shows it as a draft`;
+  }
+  // A read that failed says nothing about the files (they may be fine), so only one of
+  // the two is reported: the last problems found with the files, or why the attempt failed.
+  return { ok: false, alreadyPublished: false, published: false, attempts: lastAttempt, problems: problem ? [] : problems, problem };
+}
+
 // -- Afterglow Dev: which build is newer ----------------------------------------
 
 const DEV_TAG = "dev-build";
 const DEV_YML = "dev.yml";
-const API = "https://api.github.com";
+const DEV_MAC_MANIFEST = "dev-mac.json";
 
 // X.Y.Z-dev.N -> N, the workflow run number. Null if it is not a dev version:
 // there is then nothing to compare, and guessing is how an older build replaces
@@ -279,18 +539,34 @@ export function devRun(version) {
   return m ? Number(m[4]) : null;
 }
 
-// What the dev-build prerelease has, asked the way the Mac job asks it.
+// The version a dev manifest on the prerelease names: dev.yml is electron-builder's
+// YAML, dev-mac.json is the Mac app's (updater-files.mjs --mac-dev). Null if it names
+// none, which is a build that cannot be compared. Both jobs ask the same question
+// about their own file, so neither guesses from a download that failed.
+function devManifestVersion(text, manifest) {
+  if (/\.json$/i.test(manifest)) {
+    try {
+      const json = JSON.parse(String(text ?? ""));
+      return json && typeof json.version === "string" ? json.version : null;
+    } catch {
+      return null;
+    }
+  }
+  return readLatestYml(String(text ?? "")).version;
+}
+
+// What the dev-build prerelease has, asked the way both dev jobs ask it: the manifest
+// `manifest` names (dev.yml on Windows, dev-mac.json on the Mac), downloaded from the
+// asset API.
 //   { liveYml, problem }: liveYml null with no problem is a *confirmed* nothing
-//   (no prerelease, or no dev.yml on it). A problem is a read that failed, and the
+//   (no prerelease, or no manifest on it). A problem is a read that failed, and the
 //   caller must never take that for "nothing there".
-export async function fetchLiveDevYml({ fetchFn, repo, token = null, tag = DEV_TAG, timeoutMs = 20000 } = {}) {
-  const headers = { Accept: "application/vnd.github+json", "User-Agent": "afterglow-release-check" };
-  const authed = token ? { ...headers, Authorization: `Bearer ${token}` } : headers;
+export async function fetchLiveDevYml({ fetchFn, repo, token = null, tag = DEV_TAG, manifest = DEV_YML, timeoutMs = 20000 } = {}) {
   const signal = AbortSignal.timeout(timeoutMs);
   const failed = (err) => `could not ask GitHub for the ${tag} prerelease (${err && err.message ? err.message : err})`;
   let listing;
   try {
-    listing = await fetchFn(`${API}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, { headers: authed, signal });
+    listing = await fetchFn(`${API}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, { headers: apiHeaders(token), signal });
   } catch (err) {
     return { liveYml: null, problem: failed(err) };
   }
@@ -304,21 +580,21 @@ export async function fetchLiveDevYml({ fetchFn, repo, token = null, tag = DEV_T
   }
   const assets = json && Array.isArray(json.assets) ? json.assets : null;
   if (!assets) return { liveYml: null, problem: `the ${tag} prerelease listing has no asset list` };
-  const asset = assets.find((a) => a && a.name === DEV_YML);
+  const asset = assets.find((a) => a && a.name === manifest);
   if (!asset) return { liveYml: null, problem: null }; // listed, and it is not there
-  if (!asset.url) return { liveYml: null, problem: `${DEV_YML} is listed on the ${tag} prerelease without a URL` };
+  if (!asset.url) return { liveYml: null, problem: `${manifest} is listed on the ${tag} prerelease without a URL` };
   let file;
   try {
-    file = await fetchFn(asset.url, { headers: { ...authed, Accept: "application/octet-stream" }, signal });
+    file = await fetchFn(asset.url, { headers: apiHeaders(token, "application/octet-stream"), signal });
   } catch (err) {
-    return { liveYml: null, problem: `could not download ${DEV_YML} (${err && err.message ? err.message : err})` };
+    return { liveYml: null, problem: `could not download ${manifest} (${err && err.message ? err.message : err})` };
   }
-  if (file.status === 404) return { liveYml: null, problem: `${DEV_YML} is listed on the ${tag} prerelease, but GitHub has no file for it` };
-  if (file.status !== 200) return { liveYml: null, problem: `GitHub answered ${file.status} for ${DEV_YML}` };
+  if (file.status === 404) return { liveYml: null, problem: `${manifest} is listed on the ${tag} prerelease, but GitHub has no file for it` };
+  if (file.status !== 200) return { liveYml: null, problem: `GitHub answered ${file.status} for ${manifest}` };
   try {
     return { liveYml: await file.text(), problem: null };
   } catch (err) {
-    return { liveYml: null, problem: `could not read ${DEV_YML} (${err && err.message ? err.message : err})` };
+    return { liveYml: null, problem: `could not read ${manifest} (${err && err.message ? err.message : err})` };
   }
 }
 
@@ -334,13 +610,13 @@ export function compareDevBuilds(live, version) {
   return { status: "publish", live };
 }
 
-// publish, newer, broken (dev.yml is not a dev build's) or failed (it could not be
-// read at all: never publish on that).
-export async function decideDevPublish({ fetchFn, repo, token = null, version, tag = DEV_TAG } = {}) {
-  const { liveYml, problem } = await fetchLiveDevYml({ fetchFn, repo, token, tag });
+// publish, newer, broken (the manifest is not a dev build's) or failed (it could not
+// be read at all: never publish on that).
+export async function decideDevPublish({ fetchFn, repo, token = null, version, tag = DEV_TAG, manifest = DEV_YML } = {}) {
+  const { liveYml, problem } = await fetchLiveDevYml({ fetchFn, repo, token, tag, manifest });
   if (problem) return { status: "failed", live: null, problem };
   if (liveYml === null) return { status: "publish", live: null, problem: null };
-  const live = readLatestYml(liveYml).version;
+  const live = devManifestVersion(liveYml, manifest);
   return { ...compareDevBuilds(live, version), problem: null };
 }
 
@@ -383,27 +659,21 @@ function withoutFlag(args, flag) {
   return i < 0 ? [...args] : args.filter((_, n) => n !== i && n !== i + 1);
 }
 
-// A flag with no value of its own.
-const without = (args, flag) => args.filter((a) => a !== flag);
-
 function nextVersion(args) {
   const statusAt = args.indexOf("--exit-status");
   const exitStatus = statusAt < 0 ? 0 : Number(args[statusAt + 1]);
   const expect = parseOptional(args, "--expect");
-  const [logPath, ...rest] = withoutFlag(withoutFlag(args, "--exit-status"), "--expect");
+  const [filePath, ...rest] = withoutFlag(withoutFlag(args, "--exit-status"), "--expect");
   if (
-    !logPath || rest.length || !Number.isInteger(exitStatus) || exitStatus < 0
+    !filePath || rest.length || !Number.isInteger(exitStatus) || exitStatus < 0
     || (args.includes("--expect") && !expect)
   ) {
-    console.error("usage: node packaging/release-check.mjs next-version <semantic-release log> [--exit-status N] [--expect X.Y.Z]");
+    console.error("usage: node packaging/release-check.mjs next-version <file packaging/semrel-version.cjs wrote> [--exit-status N] [--expect X.Y.Z]");
     return 2;
   }
-  const log = readText(logPath);
-  if (log === null) {
-    console.error(`::error::could not read ${logPath}: the dry run wrote no log`);
-    return 1;
-  }
-  const { ok, version, problem } = decideNextVersion({ exitStatus, log, expect });
+  // null is a file the plugin never wrote: a failed run, not an empty release.
+  const text = readText(filePath);
+  const { ok, version, problem } = decideNextVersion({ exitStatus, text, expect });
   if (!ok) {
     console.error(`::error::${problem}. Not treating it as "nothing to publish".`);
     return 1;
@@ -432,12 +702,50 @@ function local(args) {
   return 0;
 }
 
+async function publish(args) {
+  const localDir = parseOptional(args, "--local");
+  const repo = parseOptional(args, "--repo") || process.env.GITHUB_REPOSITORY || "";
+  const [version, ...rest] = withoutFlag(withoutFlag(args, "--local"), "--repo");
+  if (
+    !version || rest.length || !/^\d+\.\d+\.\d+$/.test(version) || !/^[\w.-]+\/[\w.-]+$/.test(repo)
+    || (args.includes("--local") && !localDir)
+  ) {
+    console.error("usage: node packaging/release-check.mjs publish <version> [--local <folder built for it>] [--repo owner/name]");
+    return 2;
+  }
+  // A --local folder with nothing in it would quietly become the recovery run's check,
+  // with no file compared: say so instead.
+  if (localDir && !sizeOf(localDir, FINAL_NAME)) {
+    console.error(`::error::${localDir} has no ${FINAL_NAME}: nothing to compare the draft with. Pass the folder the release is published from, or leave --local out for the promote_tag recovery run.`);
+    return 1;
+  }
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || null;
+  const result = await publishDraftRelease({ fetchFn: globalThis.fetch, repo, version, token, localDir });
+  if (!result.ok) {
+    if (result.problems.length) {
+      for (const p of result.problems) console.error(`::error::the draft for v${version} is not ready to publish: ${p}`);
+      console.error(`::error::v${version} stays a draft, which the site and installed apps never see. GitHub has the wrong file, so the promote_tag run would find it too: delete that draft release and the tag v${version} on GitHub, then run the Release workflow again ("Releases" in CLAUDE.md).`);
+    } else {
+      console.error(`::error::v${version} could not be published after ${result.attempts} attempts: ${result.problem || "GitHub did not say why"}.`);
+      console.error(`::error::If GitHub has that draft, run the Release workflow by hand with promote_tag=v${version} (Actions > Release > Run workflow): it checks the same files and publishes it, deleting nothing. If there is no release for v${version} at all, delete the tag on GitHub and run the workflow again.`);
+    }
+    return 1;
+  }
+  if (result.alreadyPublished) {
+    append(process.env.GITHUB_OUTPUT, "published=false\n");
+    console.log(`v${version} is already published with every file: nothing to do`);
+    return 0;
+  }
+  append(process.env.GITHUB_OUTPUT, "published=true\n");
+  console.log(`v${version} is published (attempt ${result.attempts})`);
+  return 0;
+}
+
 function release(args) {
   const manifestPath = parseOptional(args, "--manifest");
-  const allowDraft = args.includes("--allow-draft");
-  const [releasePath, version, ...rest] = without(withoutFlag(args, "--manifest"), "--allow-draft");
+  const [releasePath, version, ...rest] = withoutFlag(args, "--manifest");
   if (!releasePath || rest.length || !/^\d+\.\d+\.\d+$/.test(version || "") || !manifestPath) {
-    console.error("usage: node packaging/release-check.mjs release <gh api releases, or gh release view --json ...> <version> --manifest <latest-mac.json from the release> [--allow-draft]");
+    console.error("usage: node packaging/release-check.mjs release <gh api releases, or gh release view --json ...> <version> --manifest <latest-mac.json from the release>");
     return 2;
   }
   const json = readJson(releasePath);
@@ -466,31 +774,101 @@ function release(args) {
     console.error(`::error::v${version} is not published with every file: ${manifestPath} is not JSON`);
     return 1;
   }
-  const problems = checkRelease(one, version, { manifest, allowDraft });
+  const problems = checkRelease(one, version, { manifest });
   if (problems.length) {
     for (const p of problems) console.error(`::error::v${version} is not published with every file: ${p}`);
     return 1;
   }
   const files = REQUIRED_ASSETS.join(", ");
-  console.log(`v${version} is the release${allowDraft ? "" : " and it is published"}, with ${files}; ${MAC_MANIFEST} is one the Mac app accepts`);
+  console.log(`v${version} is the release and it is published, with ${files}; ${MAC_MANIFEST} is one the Mac app accepts`);
+  return 0;
+}
+
+// The issues a release's commits say they close: GitHub's own keywords (`Closes #12`,
+// `Fixes #12, #13`, `resolved: #9`) on a line of a commit message, anywhere in the
+// message. Numbers in order, each once; a bare "#12" without a keyword is a mention,
+// not a fix, and is left alone.
+const CLOSE_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b[:\s]*((?:#\d+[\s,]*)+)/gi;
+
+export function fixedIssues(text) {
+  const numbers = new Set();
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    CLOSE_KEYWORD.lastIndex = 0;
+    let match;
+    while ((match = CLOSE_KEYWORD.exec(line)) !== null) {
+      for (const one of match[1].matchAll(/#(\d+)/g)) numbers.add(Number(one[1]));
+    }
+  }
+  return [...numbers].sort((a, b) => a - b);
+}
+
+// The release's word on the issues it fixed. A courtesy, not a check: the release is
+// already published by the time this runs, so a comment that cannot be posted is a
+// warning on the run, never a failed release.
+async function comments(args) {
+  const repo = parseOptional(args, "--repo") || process.env.GITHUB_REPOSITORY || "";
+  const [version, ...rest] = withoutFlag(args, "--repo");
+  if (!version || rest.length || !/^\d+\.\d+\.\d+$/.test(version) || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+    console.error("usage: node packaging/release-check.mjs comments <version> [--repo owner/name]");
+    return 2;
+  }
+  const tag = `v${version}`;
+  const git = (gitArgs) => execFileSync("git", gitArgs, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  let previous = "";
+  try {
+    previous = git(["tag", "--list", "v*", "--sort=-v:refname"])
+      .split(/\r?\n/)
+      .map((one) => one.trim())
+      .filter((one) => one && one !== tag)[0] || "";
+  } catch (err) {
+    console.error(`::warning::could not list the tags, so the issues ${tag} fixes are not commented on (${err && err.message ? err.message : err})`);
+    return 0;
+  }
+  let log = "";
+  try {
+    log = git(["log", "--format=%B", previous ? `${previous}..${tag}` : tag]);
+  } catch (err) {
+    console.error(`::warning::could not read the commits of ${tag}, so its issues are not commented on (${err && err.message ? err.message : err})`);
+    return 0;
+  }
+  const issues = fixedIssues(log);
+  if (issues.length === 0) {
+    console.log(`No commit in ${tag} says it closes an issue: nothing to comment on`);
+    return 0;
+  }
+  const url = `https://github.com/${repo}/releases/tag/${tag}`;
+  const body = `Fixed in Afterglow ${version}: ${url}\n\nAfterglow updates itself from that release, and the download buttons on the website lead to it.`;
+  for (const number of issues) {
+    try {
+      execFileSync("gh", ["issue", "comment", String(number), "--repo", repo, "--body", body], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      console.log(`Commented on #${number}: fixed in ${version}`);
+    } catch (err) {
+      const said = err && err.stderr ? String(err.stderr).trim().split(/\r?\n/)[0] : err && err.message ? err.message : String(err);
+      console.error(`::warning::could not comment on #${number} (${said})`);
+    }
+  }
   return 0;
 }
 
 async function devPublish(args) {
   const repo = parseOptional(args, "--repo") || process.env.GITHUB_REPOSITORY || "";
-  const [version, ...rest] = withoutFlag(args, "--repo");
-  if (!version || rest.length || !/^\d+\.\d+\.\d+-dev\.\d+$/.test(version) || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-    console.error("usage: node packaging/release-check.mjs dev-publish <X.Y.Z-dev.N> [--repo owner/name]");
+  const manifest = parseOptional(args, "--manifest") || DEV_YML;
+  const [version, ...rest] = withoutFlag(withoutFlag(args, "--repo"), "--manifest");
+  if (
+    !version || rest.length || !/^\d+\.\d+\.\d+-dev\.\d+$/.test(version) || !/^[\w.-]+\/[\w.-]+$/.test(repo)
+    || manifest !== DEV_YML && manifest !== DEV_MAC_MANIFEST
+  ) {
+    console.error(`usage: node packaging/release-check.mjs dev-publish <X.Y.Z-dev.N> [--repo owner/name] [--manifest ${DEV_YML}|${DEV_MAC_MANIFEST}]`);
     return 2;
   }
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || null;
-  const { status, live, problem } = await decideDevPublish({ fetchFn: globalThis.fetch, repo, token, version });
+  const { status, live, problem } = await decideDevPublish({ fetchFn: globalThis.fetch, repo, token, version, manifest });
   if (status === "failed") {
     console.error(`::error::${problem}: ${version} is not published (a read that failed is not "nothing there")`);
     return 1;
   }
   if (status === "broken") {
-    console.error(`::error::the ${DEV_YML} on the ${DEV_TAG} prerelease is not a dev build (version ${live === null ? "none" : live}), so ${version} is not published`);
+    console.error(`::error::the ${manifest} on the ${DEV_TAG} prerelease is not a dev build (version ${live === null ? "none" : live}), so ${version} is not published`);
     return 1;
   }
   if (status === "newer") {
@@ -501,7 +879,7 @@ async function devPublish(args) {
   return 0;
 }
 
-const COMMANDS = { "next-version": nextVersion, local, release, "dev-publish": devPublish };
+const COMMANDS = { "next-version": nextVersion, local, publish, release, comments, "dev-publish": devPublish };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [command, ...args] = process.argv.slice(2);
