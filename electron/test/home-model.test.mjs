@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   connectionView, playerName, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
   HOME_LOOKS, screenLook, toggledScreenView, nextLook, galleryLooks, homeRoomMode, screenTitle,
-  setupSteps, setupStep, setupBar, setupMusicCopy, setupPrefRows, setupScreensLead, setupViewOptions, setupTips,
+  setupSteps, setupStep, setupBar, setupMusicCopy, setupPrefRows, setupScreensLead, setupViewOptions, setupLook, setupTips,
   uiAccent, onColour, BRAND_ACCENT, livePosition, formatTime, tileSize,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs,
   shouldClearPendingSeek, keyboardSeekMs, isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
@@ -261,12 +261,15 @@ test("setup: preference rows follow what the app can change", () => {
 test("setup: screens step wording and choices", () => {
   assert.match(setupScreensLead([]), /Looking/);
   assert.match(setupScreensLead([{ id: "a" }]), /your screen/);
-  assert.match(setupScreensLead([{ id: "a" }, { id: "b" }]), /Each screen/);
+  assert.match(setupScreensLead([{ id: "a" }, { id: "b" }]), /all your screens/);
   const opts = setupViewOptions().map((o) => o.value);
   assert.equal(opts[opts.indexOf("liquid") + 1], "map");
   assert.equal(opts[opts.indexOf("map") + 1], "eclipse");
   assert.ok(opts.includes("kinetic") && opts.includes("bubbles"));
-  assert.equal(opts.at(-1), "off");
+  assert.ok(!opts.includes("off"), "one look for every screen: no Off");
+  assert.equal(setupLook([]), "kinetic");
+  assert.equal(setupLook([{ active: false, view: "aura" }, { active: true, view: "neon" }]), "neon");
+  assert.equal(setupLook([{ active: true, view: "nope" }]), "kinetic");
 });
 
 test("setup: tips use the platform's keys and names", () => {

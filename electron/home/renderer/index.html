@@ -78,11 +78,15 @@
   </section>
 
   <section class="step" data-step="screens" hidden>
-    <p class="eyebrow">Your screens</p>
-    <h1 class="step-title">Pick a look for each</h1>
+    <p class="eyebrow">Your look</p>
+    <h1 class="step-title">Pick a look</h1>
     <p class="lead" id="setup-screens-lead"></p>
-    <div class="desk" id="setup-desk"></div>
-    <div class="looks" id="setup-looks" role="group"></div>
+    <div class="setup-stage">
+      <div class="preview-corona" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="preview-screen" id="setup-preview"></div>
+      <span class="sample-tag" id="setup-preview-name"></span>
+    </div>
+    <div class="looks" id="setup-looks" role="radiogroup" aria-label="Looks"></div>
   </section>
 
   <section class="step" data-step="prefs" hidden>
