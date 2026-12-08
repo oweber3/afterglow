@@ -176,10 +176,10 @@
 // "With your music": one real recording at a time. One video per clip, stacked; the shown one fades in
 // over the others (a quick fade on a click, a slow one when a clip ends and the next comes on). Each
 // clip is fetched only when its tab is showing and the frame is really on screen, so the page never
-// downloads all four: the still under the videos covers the wait, and a clip only covers it once it
-// has a frame to show. Each tab's bar fills as its clip plays, drawn every frame. Nothing plays or
-// advances off screen, and a tab picked while the frame is away starts when it comes back. With
-// reduced motion the stills stay and the tabs switch the still.
+// downloads all four: the still under the videos covers the wait, and a clip only covers it once it is
+// playing. Each tab's bar fills as its clip plays, drawn every frame. Nothing plays or advances off
+// screen, and a tab picked while the frame is away starts when it comes back. With reduced motion the
+// stills stay and the tabs switch the still.
 (function () {
   var sec = document.getElementById("real");
   if (!sec) return;
@@ -190,7 +190,7 @@
   var probe = document.createElement("video");
   var ext = probe.canPlayType('video/webm; codecs="vp9"') === "probably" ? ".webm" : probe.canPlayType("video/mp4") ? ".mp4" : "";
   var motion = !still && !!ext && "IntersectionObserver" in window;
-  var i = 0, raf = 0, vids = [], loaded = [], cleanup = null, inView = false;
+  var i = 0, raf = 0, vids = [], loaded = [], inView = false;
 
   function bar(k) { return tabs[k].querySelector(".reel-bar"); }
   function mark(k) {
@@ -223,49 +223,52 @@
     poster.src = "video/real/" + tabs[k].getAttribute("data-clip") + ".webp";
   }
 
-  // A tab's clip has no source until it is first wanted: "metadata" fetches its length only (the page
-  // may ask for that a little before the frame is on screen), "auto" fetches enough to play.
-  function load(k, how) {
+  // A tab's clip has no source until it is first wanted: "auto" fetches enough to play it. This is
+  // only ever reached once the frame is on screen, so the page fetches no clip it may never show.
+  function load(k) {
     var v = vids[k];
-    if (!v || loaded[k] === "auto" || (loaded[k] && how === "metadata")) return v;
-    if (!loaded[k]) {
-      v.preload = how;
-      v.src = v.getAttribute("data-src");
-      v.load();
-    } else v.preload = "auto"; // primed for its length: playing it fetches the rest
-    loaded[k] = how;
+    if (!v || loaded[k]) return v;
+    loaded[k] = true;
+    v.preload = "auto";
+    v.src = v.getAttribute("data-src");
+    v.load();
     return v;
   }
 
-  // Play the clip that is showing now, and let it cover the still only once it has a frame: a slow
-  // first load keeps its picture up rather than a black rectangle.
-  function reveal(k, quick) {
-    var was = i;
+  // Point the layers at the clip that is showing: the selected one on top, every other one paused and
+  // hidden. Every reveal goes through here, so nothing from an earlier clip can stay on top of the
+  // one it should be showing, and an outgoing clip never plays on past the moment it is replaced.
+  function reconcile(k) {
+    vids.forEach(function (o, j) {
+      o.style.zIndex = j === k ? 2 : 0;
+      if (j === k) return;
+      o.classList.remove("on");
+      o.pause();
+    });
+  }
+
+  // Play the clip that is showing now, and let it cover the still only once it is playing: a slow
+  // first load keeps its picture up rather than a black rectangle, and so does a refused play().
+  // With `resume` a clip paused mid-way (the frame left the screen) picks up where it stopped.
+  function reveal(k, quick, resume) {
     select(k);
-    var v = load(k, "auto");
-    clearTimeout(cleanup);
+    var v = load(k);
     v.style.transitionDuration = quick ? ".25s" : "";
-    v.style.zIndex = 2;
-    vids.forEach(function (o, j) { if (j !== k) o.style.zIndex = j === was ? 1 : 0; });
-    try { v.currentTime = 0; } catch (e) { /* not loaded enough yet */ }
-    if (v.readyState >= 2) v.classList.add("on");
+    reconcile(k); // the clip it replaces fades out and stops now, so its still shows meanwhile
+    if (!resume) { try { v.currentTime = 0; } catch (e) { /* not loaded enough yet */ } }
     play(v); // a refused play() leaves the still up; picking the tab again tries once more
-    // the one it covers goes once the fade is over
-    cleanup = setTimeout(function () {
-      vids.forEach(function (o, j) { if (j !== i) { o.classList.remove("on"); o.pause(); } });
-    }, quick ? 260 : 720);
     run();
   }
 
-  // On screen: play, starting the clip that is showing the first time. Off screen: pause on the spot,
-  // so nothing plays and no clip ends and hands over to the next while nobody is looking.
+  // On screen: play, starting the clip that is showing the first time. Off screen: stop every clip on
+  // the spot, so nothing plays and no clip ends and hands over to the next while nobody is looking.
   function onScreen(on) {
     inView = on;
-    var v = vids[i];
-    if (!v) return;
-    if (!on) v.pause();
-    else if (loaded[i] === "auto") play(v);
-    else reveal(i, false);
+    if (!on) {
+      vids.forEach(function (v) { v.pause(); });
+      return;
+    }
+    reveal(i, false, !!loaded[i]); // back on screen: resume the clip showing, not from its start
   }
 
   if (motion) {
@@ -274,8 +277,8 @@
       v.muted = true; v.defaultMuted = true; v.playsInline = true; v.preload = "none";
       v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); v.setAttribute("aria-hidden", "true");
       v.setAttribute("data-src", "video/real/" + b.getAttribute("data-clip") + ext);
-      // It has a frame to show: only then may it cover the still.
-      v.addEventListener("loadeddata", function () { if (k === i) v.classList.add("on"); });
+      // Only a clip that is really playing covers the still: a frame on its own (or a play() the
+      // browser refused) leaves the still on top, where it belongs.
       v.addEventListener("playing", function () { if (k === i) v.classList.add("on"); run(); });
       v.addEventListener("ended", function () {
         if (k !== i) return;
@@ -307,14 +310,10 @@
 
   if (motion) {
     // Playback follows the frame itself, with no early margin: on screen it plays, off screen it stops.
+    // The ratio is checked as well as the flag: the callback that ends a pass can arrive with the frame
+    // only touching the screen (ratio 0, the same threshold 0.25), and that is not "on screen".
     new IntersectionObserver(function (es) {
-      es.forEach(function (e) { onScreen(e.isIntersecting); });
+      es.forEach(function (e) { onScreen(e.isIntersecting && e.intersectionRatio >= 0.25); });
     }, { threshold: 0.25 }).observe(screen);
-
-    // A little before the frame reaches the screen, the clip it is showing fetches just its length, so
-    // it can start the moment it is seen. Nothing plays or advances from here.
-    new IntersectionObserver(function (es) {
-      if (es.some(function (e) { return e.isIntersecting; })) load(i, "metadata");
-    }, { rootMargin: "300px 0px" }).observe(screen);
   }
 })();

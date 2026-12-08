@@ -61,7 +61,8 @@ function video(formats, { refusePlay = false } = {}) {
   el.pause = () => { el.paused = true; el.pauses = (el.pauses ?? 0) + 1; };
   el.load = () => { el.loads = (el.loads ?? 0) + 1; };
   // The media arrives late: first a frame, then playing.
-  el.frame = () => { el.readyState = 2; el.fire("loadeddata"); el.fire("playing"); };
+  el.arrive = () => { el.readyState = 2; el.fire("loadeddata"); };
+  el.frame = () => { el.arrive(); el.fire("playing"); };
   return el;
 }
 
@@ -118,20 +119,20 @@ function boot({ reduced = false, formats = BOTH, refusePlay = false } = {}) {
   const watching = (re) => {
     const found = observers.filter((o) => re.test(JSON.stringify(o.options)));
     assert.equal(found.length, 1, `one observer with ${re}`);
-    return (on) => found[0].fire([{ isIntersecting: on, target: screen }]);
+    return (on, ratio = 1) => found[0].fire([{ isIntersecting: on, intersectionRatio: ratio, target: screen }]);
   };
   return {
     section, wrap, screen, poster, tabs, observers, frames, timers, loaded,
-    // The frame is really on screen (or not): playback follows it, with no early margin.
-    view: (on) => watching(/"threshold"/)(on),
-    // A little before it reaches the screen: the clip's length only, nothing plays.
-    near: (on) => watching(/"rootMargin"/)(on),
+    // The frame is really on screen, or not: playback follows it, with no early margin. A callback
+    // that says intersecting with ratio 0 is not on screen.
+    view: (on, ratio) => watching(/"threshold"/)(on, ratio),
   };
 }
 
 test("no real-song clip is fetched before the section is on screen", () => {
   const page = boot();
-  assert.equal(page.observers.length, 2, "one for the frame, one for the early length");
+  assert.equal(page.observers.length, 1, "one observer, for the frame itself");
+  assert.deepEqual(page.observers[0].options, { threshold: 0.25 }, "no early margin: nothing is fetched from afar");
   assert.equal(page.screen.children.length, 4, "one video per tab");
   for (const v of page.screen.children) {
     assert.equal(v.preload, "none", "nothing is preloaded");
@@ -139,6 +140,20 @@ test("no real-song clip is fetched before the section is on screen", () => {
     assert.match(v.getAttribute("data-src"), /^video\/real\/[a-z0-9-]+\.(webm|mp4)$/);
   }
   assert.deepEqual(page.loaded(), [], "no clip asked for");
+});
+
+test("a frame that is only just touching the screen (ratio 0) neither fetches nor plays", () => {
+  const page = boot();
+  page.view(true, 0);
+  assert.deepEqual(page.loaded(), [], "no clip asked for");
+  for (const v of page.screen.children) {
+    assert.equal(v.src, undefined, "no source");
+    assert.equal(v.plays, undefined, "and nothing plays");
+  }
+  // The same frame at the threshold does play it.
+  page.view(true, 0.25);
+  assert.deepEqual(page.loaded(), [clips[0]]);
+  assert.equal(page.screen.children[0].plays, 1);
 });
 
 test("the section fetches only the clip it is showing, and only plays it on screen", () => {
@@ -151,14 +166,16 @@ test("the section fetches only the clip it is showing, and only plays it on scre
   for (const v of page.screen.children.slice(1)) assert.equal(v.src, undefined);
 });
 
-test("a clip covers the still only once it has a frame", () => {
+test("a clip covers the still only once it is playing", () => {
   const page = boot();
   page.view(true);
   const [shown] = page.screen.children;
   assert.equal(shown.plays, 1, "play() was asked");
   assert.equal(shown.classList.contains("on"), false, "the still stays up while the media loads");
-  shown.frame();
-  assert.equal(shown.classList.contains("on"), true, "the first frame fades it in");
+  shown.arrive();
+  assert.equal(shown.classList.contains("on"), false, "a frame on its own is not enough");
+  shown.fire("playing");
+  assert.equal(shown.classList.contains("on"), true, "playing fades it in");
 });
 
 test("a refused play() keeps the still, and picking the tab again tries once more", () => {
@@ -170,12 +187,16 @@ test("a refused play() keeps the still, and picking the tab again tries once mor
   assert.equal(shown.classList.contains("on"), false, "the still is still up");
   page.tabs[0].fire("click");
   assert.equal(shown.plays, 2, "clicking the tab it shows tries play() again");
+  // The media turns up anyway (loadeddata): the browser refused to play it, so the still stays.
+  shown.arrive();
+  assert.equal(shown.classList.contains("on"), false, "loadeddata alone leaves the still on top");
+  assert.equal(shown.paused, true, "and nothing plays underneath it");
   shown.refusePlay = false;
   page.tabs[0].fire("click");
   assert.equal(shown.plays, 3);
   assert.equal(shown.paused, false, "the third try plays");
-  shown.frame();
-  assert.equal(shown.classList.contains("on"), true, "and the frame fades it in");
+  shown.fire("playing");
+  assert.equal(shown.classList.contains("on"), true, "and only playing covers the still");
 });
 
 test("choosing a tab fetches that clip, and still not the rest", () => {
@@ -202,25 +223,81 @@ test("a tab clicked while the frame is off screen waits for it to be on screen",
 
 test("clicking the first tab before it has ever loaded loads it", () => {
   const page = boot();
-  page.near(true);
   const [first] = page.screen.children;
-  assert.equal(first.preload, "metadata", "its length is fetched early");
-  assert.equal(first.plays, undefined, "and nothing plays from there");
-  page.tabs[0].fire("click");
+  assert.equal(first.src, undefined, "nothing fetched from afar");
+  page.tabs[0].fire("click"); // off screen: the still only
+  assert.equal(first.src, undefined, "and a click off screen fetches nothing either");
   page.view(true);
   assert.deepEqual(page.loaded(), [clips[0]]);
-  assert.equal(first.preload, "auto", "the early metadata fetch is raised to a playable one");
+  assert.equal(first.preload, "auto");
   assert.equal(first.plays, 1);
 });
 
-test("an early margin fetches the clip's length, but nothing plays or advances", () => {
+// The reported sequence: play A, switch to B, leave the frame, pick A again from the tabs while they
+// are still on screen, then come back. The layers have to follow the selection, not what played last.
+test("coming back to the reel shows the clip that is selected, not the one that played last", () => {
   const page = boot();
-  page.near(true);
-  assert.deepEqual(page.loaded(), [clips[0]], "only the clip it is showing");
-  const [first] = page.screen.children;
-  assert.equal(first.preload, "metadata");
-  assert.equal(first.plays, undefined, "no playing from the margin");
-  assert.equal(page.timers.length, 0, "nothing is queued to advance");
+  page.view(true);
+  const [a, b] = page.screen.children;
+  a.frame();
+  assert.equal(a.classList.contains("on"), true);
+  page.tabs[1].fire("click");
+  b.frame();
+  assert.equal(b.classList.contains("on"), true, "B is showing");
+  page.view(false);
+  assert.equal(b.paused, true, "the frame left: B stops");
+  page.tabs[0].fire("click"); // A picked while the tabs are on screen and the frame is not
+  assert.equal(page.tabs[0].getAttribute("aria-selected"), "true");
+  assert.equal(page.poster.src, `video/real/${clips[0]}.webp`, "the still under the frame is A's");
+  page.view(true);
+  assert.equal(b.classList.contains("on"), false, "B is not left covering the frame");
+  assert.equal(b.paused, true, "and it is not playing under A");
+  assert.ok(Number(b.style.zIndex) < Number(a.style.zIndex), "A is above B");
+  assert.equal(a.paused, false, "A plays");
+  a.fire("playing");
+  assert.equal(a.classList.contains("on"), true, "and A is what shows");
+});
+
+test("a clip paused mid-way picks up where it stopped when the frame comes back", () => {
+  const page = boot();
+  page.view(true);
+  const [a] = page.screen.children;
+  a.frame();
+  a.currentTime = 4;
+  page.view(false);
+  assert.equal(a.paused, true);
+  page.view(true);
+  assert.equal(a.currentTime, 4, "not started over");
+  assert.equal(a.paused, false);
+});
+
+test("leaving the frame during a crossfade stops every clip at once", () => {
+  const page = boot();
+  page.view(true);
+  const [a, b] = page.screen.children;
+  a.frame();
+  page.tabs[1].fire("click");
+  assert.equal(a.paused, true, "the outgoing clip stops the moment its tab is replaced");
+  assert.equal(a.classList.contains("on"), false, "and it is hidden, so the still shows");
+  assert.equal(b.paused, false);
+  page.view(false);
+  assert.equal(b.paused, true, "and everything stops as the frame leaves");
+  assert.equal(a.paused, true);
+});
+
+test("a slow tab switch shows the new still, not the old clip", () => {
+  const page = boot();
+  page.view(true);
+  const [a, b] = page.screen.children;
+  a.frame();
+  page.tabs[1].fire("click");
+  assert.equal(page.poster.src, `video/real/${clips[1]}.webp`, "the still is the new tab's");
+  assert.equal(a.classList.contains("on"), false, "the old clip is already fading out");
+  assert.equal(b.classList.contains("on"), false, "and the new one waits for its frame");
+  b.arrive();
+  assert.equal(b.classList.contains("on"), false, "a frame alone does not cover the still");
+  b.fire("playing");
+  assert.equal(b.classList.contains("on"), true);
 });
 
 test("a clip that ends does not start another while the section is off screen", () => {

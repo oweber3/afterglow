@@ -268,7 +268,7 @@
     <section class="band grey" id="privacy" aria-labelledby="privacy-title">
       <div class="wrap">
         <h2 id="privacy-title">Private by design.</h2>
-        <p class="sub">No account, no analytics. It runs on your computer and only goes online for lyrics, live album art and updates.</p>
+        <p class="sub">No account, no analytics. It runs on your computer and only goes online for lyrics, album covers, live album art and updates. Covers go to Apple's public iTunes search whether or not live album art is on; that setting adds Apple's catalog, which can send an album's catalog ID to the same public lookup when a catalog cover won't download.</p>
         <div class="trio">
           <article class="tile">
             <p class="label">Reads</p>
@@ -276,7 +276,7 @@
           </article>
           <article class="tile">
             <p class="label">Sends</p>
-            <p>The song's title, artist, album and length go to <a href="https://lrclib.net">LRCLIB</a> and <a href="https://github.com/ibratabian17/LyricsPlus">KPoe (LyricsPlus)</a>, to find the words. <a href="https://music.163.com">NetEase Cloud Music</a> gets the title and artist to search with, then the ID of the NetEase song it picks. KPoe and NetEase are on by default; each has a switch in Settings → Appearance. The <a href="https://github.com/amll-dev/amll-ttml-db">AMLL TTML DB</a>'s song list is downloaded and searched on your computer, but the lyric file it then fetches from GitHub is named after the song, so that request can show which song it is. Update checks go to GitHub. Live album art is an unofficial setting, on by default, and one switch in Settings turns it off: while it's on, title and artist go to Apple's catalog, which then gets the IDs of the songs and albums it matched. When the player has no cover for a song, its title and artist go to Apple's public iTunes search to find one, and with live album art on, the catalog can be asked for the cover too. Philips Hue and Govee lights are controlled over your home network.</p>
+            <p>The song's title, artist, album and length go to <a href="https://lrclib.net">LRCLIB</a> and <a href="https://github.com/ibratabian17/LyricsPlus">KPoe (LyricsPlus)</a>, to find the words. <a href="https://music.163.com">NetEase Cloud Music</a> gets the title and artist to search with, then the ID of the NetEase song it picks. KPoe and NetEase are on by default; each has a switch in Settings → Appearance. The <a href="https://github.com/amll-dev/amll-ttml-db">AMLL TTML DB</a>'s list of its songs and lyric files is downloaded and searched on your computer; the file it then fetches from GitHub is the one indexed for that song, so the request can reveal which song it is even though the file's name is not the title. Update checks go to GitHub. Live album art is an unofficial setting, on by default, and one switch in Settings turns it off: while it's on, title and artist go to Apple's catalog, which answers with the IDs of the songs and albums it matched, and those are then asked for by ID. When the player has no cover for a song, its title and artist go to Apple's public iTunes search to find one, whether or not live album art is on, and with it on the catalog can be asked for the cover too. If a cover from the catalog won't download, that album's catalog ID goes to Apple's public iTunes lookup. Philips Hue and Govee lights are controlled over your home network.</p>
           </article>
           <article class="tile">
             <p class="label">Keeps</p>

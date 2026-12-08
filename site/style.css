@@ -242,6 +242,16 @@ code { font: .88em ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; co
 .pill.alt:hover { background: rgba(0, 113, 227, .08); }
 .platform .small { margin-top: 14px; }
 .platform .first-note { margin-top: 6px; }
+/* Without subgrid (Safari before 16, Firefox before 71) the tiles are flex columns of the same
+   height instead, with the button group pushed to the bottom, so the buttons still line up. It comes
+   after the margin rules above because at the same specificity the later one wins. */
+@supports not (grid-template-rows: subgrid) {
+  @media (min-width: 761px) {
+    .platforms { display: flex; align-items: stretch; }
+    .platform { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
+    .platform .pill, .platform .pills { margin-top: auto; }
+  }
+}
 
 .first-run { margin: 72px auto 0; max-width: 820px; text-align: left; scroll-margin-top: 80px; }
 .first-run h3 { text-align: center; }

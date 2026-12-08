@@ -123,6 +123,19 @@ function rulesFor(text, selector) {
   return out;
 }
 
+// The text inside the block that starts with `head`, braces balanced (the block may hold an @media).
+function blockAt(text, head) {
+  const at = text.indexOf(head);
+  assert.ok(at >= 0, `${head} is in the stylesheet`);
+  let depth = 0;
+  const open = text.indexOf("{", at);
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}" && --depth === 0) return text.slice(open + 1, i);
+  }
+  assert.fail(`unclosed ${head}`);
+}
+
 test("animations only move transform and opacity, so they stay off the main thread", () => {
   const blocks = [...css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^}]*\})*)\s*\}/g)];
   assert.ok(blocks.length > 0, "found keyframes");
@@ -262,7 +275,11 @@ test("each provider in the Sends tile is described by what the code really sends
   const amll = about("AMLL TTML DB");
   assert.equal(amll.length, 1, "one sentence about the AMLL TTML DB");
   assert.match(amll[0], /download/i, "it says the list is downloaded");
-  assert.match(amll[0], /file[\s\S]*(named after the song|which song)/i, "and that the file request names the song");
+  // The index is matched by title and artist here; the file it then fetches is whichever one the
+  // index lists for that song, so the request can show which song it is without the name saying so.
+  assert.match(amll[0], /file[^.]*indexed for that song/i, "the file it asks for is the one indexed for that song");
+  assert.match(amll[0], /which song/i, "and that the request can reveal which song it is");
+  assert.doesNotMatch(plain, /named after the song|file's name is the title/i, "no claim that the file name is the title");
   assert.doesNotMatch(plain, /never sent|song itself|nothing about the song/i, "no claim that no song detail leaves");
 
   // NetEase: the title and artist go in the search, then lyrics_netease.py asks for the id it picked.
@@ -288,6 +305,34 @@ test("each provider in the Sends tile is described by what the code really sends
   const catalog = about("catalog").find((s) => /IDs/.test(s));
   assert.ok(catalog, "a sentence about the Apple ids");
   assert.match(catalog, /title and artist/i, "which starts from the title and artist");
+
+  // The cover the player didn't give: coverlookup.py searches itunes.apple.com/search with the
+  // title and artist (engine.py only gates the catalog on live album art), and a catalog cover that
+  // won't download sends its album's catalog id to itunes.apple.com/lookup.
+  const coverPy = readFileSync(join(repo, "afterglow", "coverlookup.py"), "utf8");
+  assert.match(coverPy, /SEARCH_URL = "https:\/\/itunes\.apple\.com\/search"/);
+  assert.match(coverPy, /LOOKUP_URL = "https:\/\/itunes\.apple\.com\/lookup"/);
+  assert.match(coverPy, /_get\(LOOKUP_URL, \{"id": album_id\}/, "the catalog album's id goes to the public lookup");
+  const enginePy = readFileSync(join(repo, "afterglow", "engine.py"), "utf8");
+  assert.match(enginePy, /async def _catalog_songs[\s\S]*?if not self\.config\.motion_artwork:\s*\n\s*return None/,
+    "live album art gates the catalog only, never the public iTunes search");
+  const still = about("iTunes search");
+  assert.equal(still.length, 1, "one sentence about the public iTunes search");
+  assert.match(still[0], /title and artist/i);
+  assert.match(still[0], /whether or not live album art is on/i, "it runs with the setting off too");
+  const albumId = about("iTunes lookup");
+  assert.equal(albumId.length, 1, "one sentence about the public iTunes lookup");
+  assert.match(albumId[0], /catalog ID/i, "and that the album's catalog id goes there");
+});
+
+test("the privacy intro says what still goes out with live album art off", () => {
+  const intro = /<p class="sub">(No account, no analytics[^<]*)<\/p>/.exec(index);
+  assert.ok(intro, "the privacy intro");
+  const plain = intro[1].replace(/\s+/g, " ");
+  assert.match(plain, /iTunes search/i);
+  assert.match(plain, /whether or not live album art is on/i, "the public search runs with the setting off");
+  assert.match(plain, /catalog ID/i, "and a catalog album ID can follow it");
+  assert.match(plain, /public/i, "both are the public endpoints");
 });
 
 test("the FAQ sends people to Settings pages that exist", () => {
@@ -396,4 +441,14 @@ test("the download tiles share their rows, so the buttons line up", () => {
   // at the same row. Stacked on a phone there is nothing to line up with, so it is kept off there.
   assert.match(css, /@media \(min-width: 761px\) \{\s*\.platforms \{[^}]*grid-template-rows: repeat\(5, auto\)/);
   assert.match(css, /\.platform \{[^}]*grid-row: 1 \/ -1;[^}]*grid-template-rows: subgrid/);
+  // A browser without subgrid gets the same lineup from flexbox: equal-height cards, the button
+  // group pushed to the bottom, and only where the two tiles sit side by side.
+  const fallback = blockAt(css, "@supports not (grid-template-rows: subgrid)");
+  assert.match(fallback, /@media \(min-width: 761px\)/, "only side by side, never stacked");
+  assert.match(fallback, /\.platforms \{[^}]*display: flex;[^}]*align-items: stretch/, "cards of equal height");
+  assert.match(fallback, /\.platform \{[^}]*display: flex;[^}]*flex-direction: column/, "each tile a column");
+  assert.match(fallback, /\.platform \.pill, \.platform \.pills \{[^}]*margin-top: auto/, "the buttons go to the bottom");
+  // Same specificity as the margin rule it overrides, so it has to come after it in the file.
+  assert.ok(css.indexOf("@supports not (grid-template-rows: subgrid)") > css.indexOf(".platform .pill { margin-top: 22px"),
+    "the fallback comes after the margin it overrides");
 });
