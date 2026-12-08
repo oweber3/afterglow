@@ -660,6 +660,7 @@ function renderGeneral(eff, live) {
   const ap = server.appPrefs;
   setChecked($("start-full-screen"), ap && ap.start_full_screen, !ap);
   setChecked($("close-quits"), ap && ap.close_quits, !ap);
+  setChecked($("keep-home-open"), ap && ap.keep_home_open, !ap);
   renderUpdates(ap);
 }
 
@@ -1441,6 +1442,7 @@ async function setAppPref(key, value) {
 }
 $("start-full-screen").addEventListener("change", (e) => setAppPref("start_full_screen", e.target.checked));
 $("close-quits").addEventListener("change", (e) => setAppPref("close_quits", e.target.checked));
+$("keep-home-open").addEventListener("change", (e) => setAppPref("keep_home_open", e.target.checked));
 $("auto-update").addEventListener("change", (e) => setAppPref("auto_update", e.target.checked));
 async function updatesAction(action) {
   try {

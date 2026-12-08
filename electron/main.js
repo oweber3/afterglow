@@ -424,8 +424,9 @@ function setFullScreen(action) {
     windows.reconcile(enabledForWindows());
     displaysApi._notify();
   }
-  if (t.showHome) showHome();
-  else if (home) home.hide();
+  const next = appstate.homeAfterTransition({ showHome: t.showHome, keepHome: prefs.get().keep_home_open });
+  if (next === 'show') showHome();
+  else if (next === 'hide' && home) home.hide();
   updateTray(controller.getLayout());
   pushApp();
 }
