@@ -324,3 +324,29 @@ test("Credits names Afterglow's license and the map data's, and offers the notic
   assert.match(preload, /openNotices\(\) \{\r?\n\s*return ipcRenderer\.invoke\('settings:open-notices'\);/, 'which names no path');
   assert.doesNotMatch(preload, /openPath|openExternal/, 'the page has no shell of its own');
 });
+
+// Settings P3: the review found General and Lights rows spanning the whole page, leaving a label
+// and its switch over 1000 px apart. The page keeps the one width it has on every tab; the rows
+// inside it keep to a narrow inner column instead, the same one the other tabs' rows use.
+test('General and Lights keep their rows in a narrow inner column', () => {
+  for (const name of ['general', 'lights']) {
+    const at = html.indexOf(`data-page="${name}"`);
+    assert.ok(at > 0, `the ${name} page is there`);
+    const tag = html.slice(html.lastIndexOf('<section', at), html.indexOf('>', at));
+    assert.match(tag, /class="page plain"/, `${name} is a plain page`);
+  }
+  // A plain page's rows read the row width, not the page's: that is the inner column.
+  assert.equal(prop(rule(css, '.page.plain .content > *'), 'max-width'), 'var(--row-w)',
+    "a plain page's rows keep to the one row width inside the page");
+  assert.ok(!/\.page\[data-page="(general|lights)"\] \.content \{/.test(css), 'neither tab sets a width of its own');
+  // The column a row gets at every window the app is opened at is inside the 860 px the review
+  // asked for, so a label and the control beside it are never 1000 px apart.
+  const inner = (w) => Math.min(w, pageW()) - 2 * padX();
+  for (const w of [760, 900, 999.5, 1000, 1120, 1280, 1600, 2560]) {
+    const i = inner(w);
+    const row = sideBySideRule().matches(w) ? Math.min(rowAt(i), i - splitGap()) : Math.min(colW(), i);
+    assert.ok(row <= 860, `${w} px: a row is ${row} px, inside the 860 px inner column`);
+    assert.ok(row <= colW(), `${w} px: never wider than the one row width (${colW()} px)`);
+    assert.ok(row > 0, `${w} px: a row is still there`);
+  }
+});
