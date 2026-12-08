@@ -1,4 +1,9 @@
 {
+  "1.3.1": [
+    "Songwriter, producer and musician credits no longer show up as lyrics",
+    "Lists of sampled songs at the start of a song are left out too",
+    "Lyrics-site notices, copyright lines and a leading \"Artist - Title\" line are skipped"
+  ],
   "1.3.0": [
     "A redesigned first-time setup that matches the Home window",
     "Pick your look in setup from every look at once, with a live preview",
