@@ -14,6 +14,7 @@ from .lyrics import (
     LookupFailed,
     LyricsResult,
     TrackQuery,
+    _is_credit_line,
     _ms,
     _same_title,
     _squash,
@@ -34,12 +35,6 @@ MAX_CANDIDATES = 3
 _YRC_LINE = re.compile(r"^\[(\d+),(\d+)\](.*)$")
 _YRC_WORD = re.compile(r"\((\d+),(\d+),\d+\)")
 _REJECT_MARKERS = ("karaoke", "originally performed by", "in the style of", "instrumental")
-_CREDIT_LABELS = (
-    "作词", "作曲", "编曲", "制作人", "混音", "母带", "和声", "吉他", "贝斯", "鼓",
-    "监制", "录音", "统筹", "出品",
-    "lyricist", "composer", "arranger", "producer", "writer", "songwriter", "written by",
-    "lyrics by", "music by", "arranged by", "produced by", "mixed by", "mastered by",
-)
 
 
 def _string(value: Any) -> str:
@@ -72,15 +67,6 @@ def _is_rejected_candidate(song: dict[str, Any], wanted_title: str) -> bool:
             if marker in cf and marker not in wanted_cf:
                 return True
     return False
-
-
-def _is_credit_line(text: str) -> bool:
-    if ":" not in text and "：" not in text:
-        return False
-    head = re.split(r"[:：]", text, maxsplit=1)[0].strip().casefold()
-    # Plurals too ("Writers：", "Producers："): NetEase uses both.
-    return any(head.startswith(form) and (len(head) == len(form) or head[len(form)] in " /")
-               for label in _CREDIT_LABELS for form in (label + "s", label))
 
 
 def _is_evenly_filled(rows: list[tuple[int, str, int | None, Any]]) -> bool:
