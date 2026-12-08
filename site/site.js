@@ -178,10 +178,11 @@
 // one it replaces is hidden at once, so no clip is ever painted over the picture of the tab showing.
 // Each clip is fetched only when its tab is showing and the frame is really on screen, so the page
 // never downloads all four: the still under the videos covers the wait, and a clip only covers it once
-// it is playing. Each tab's bar fills as its clip plays, drawn every frame. Nothing plays or advances
-// off screen; a tab picked while the frame is away starts when it comes back, from its start, while a
-// clip already playing when the frame left carries on where it stopped. With reduced motion the stills
-// stay and the tabs switch the still.
+// it is playing. The still follows the tab, and only once its own file is there, so the tab picked is
+// never painted under the last tab's picture. Each tab's bar fills as its clip plays, drawn every
+// frame. Nothing plays or advances off screen; a tab picked while the frame is away starts when it
+// comes back, from its start, while a clip already playing when the frame left carries on where it
+// stopped. With reduced motion the stills stay and the tabs switch the still.
 (function () {
   var sec = document.getElementById("real");
   if (!sec) return;
@@ -193,6 +194,7 @@
   var ext = probe.canPlayType('video/webm; codecs="vp9"') === "probably" ? ".webm" : probe.canPlayType("video/mp4") ? ".mp4" : "";
   var motion = !still && !!ext && "IntersectionObserver" in window;
   var i = 0, raf = 0, vids = [], loaded = [], inView = false, leftPlaying = -1;
+  var stillSrc = poster.getAttribute("src") || ""; // the picture the markup already shows
 
   function bar(k) { return tabs[k].querySelector(".reel-bar"); }
   function mark(k) {
@@ -222,8 +224,7 @@
   function select(k) {
     i = k;
     mark(k);
-    // the still under the videos always matches, so a clip still loading shows its own picture
-    poster.src = "video/real/" + tabs[k].getAttribute("data-clip") + ".webp";
+    setStill(k);
     vids.forEach(function (o, j) {
       var on = j === k;
       o.style.zIndex = on ? 2 : 0; // over the still (1) only for the clip that is showing
@@ -233,6 +234,21 @@
       o.pause();
     });
   }
+
+  // The still under the videos always matches the tab showing, so a clip still loading shows its own
+  // picture. A new picture is a file of its own and takes a while to arrive on a slow connection,
+  // while the one on screen belongs to the tab left behind: it is hidden (`swap`, as the stage's
+  // still is) until its replacement is really there. The same picture again needs nothing at all.
+  function setStill(k) {
+    var next = "video/real/" + tabs[k].getAttribute("data-clip") + ".webp";
+    if (next === stillSrc) return;
+    stillSrc = next;
+    poster.classList.add("swap");
+    poster.src = next;
+    if (poster.complete) poster.classList.remove("swap"); // already in the cache: no wait at all
+  }
+  poster.addEventListener("load", function () { poster.classList.remove("swap"); });
+  poster.addEventListener("error", function () { poster.classList.remove("swap"); }); // a hole helps nobody
 
   // A tab's clip has no source until it is first wanted: "auto" fetches enough to play it. This is
   // only ever reached once the frame is on screen, so the page fetches no clip it may never show.
@@ -262,8 +278,12 @@
   // On screen: play, starting the clip that is showing the first time. Off screen: stop every clip on
   // the spot, so nothing plays and no clip ends and hands over to the next while nobody is looking.
   // `leftPlaying` remembers which clip that was, for a resume that only applies to the tab still
-  // showing: a clip picked while the frame was away starts at its own start.
+  // showing: a clip picked while the frame was away starts at its own start. Only a real change
+  // counts: scrolling down to a sliver and then fully past the frame both say "off screen", and the
+  // second one would find every clip already paused and forget which one was playing, so coming back
+  // would start it over from 0.
   function onScreen(on) {
+    if (on === inView) return;
     inView = on;
     if (!on) {
       leftPlaying = vids[i] && !vids[i].paused ? i : -1;

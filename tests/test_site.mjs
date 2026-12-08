@@ -462,6 +462,10 @@ test("the download tiles share their rows, so the buttons line up", () => {
   assert.match(fallback, /\.platform p:first-of-type \{[^}]*min-height: [\d.]+em/, "the descriptions share a height");
   assert.match(fallback, /\.platform > \.pill, \.platform > \.pills \{[^}]*margin-bottom: auto/,
     "the space left over pools below the buttons, not above them");
+  // A flex column stretches what it holds to its own width: without this the lone Windows link is a
+  // bar the width of the card instead of a button the width of its words.
+  assert.match(fallback, /\.platform > \.pill, \.platform > \.pills \{[^}]*align-self: flex-start/,
+    "the buttons keep the width of their words");
   assert.doesNotMatch(fallback, /margin-top: auto/, "the notes cannot push the buttons down");
   // Same specificity as the margin rule it overrides, so it has to come after it in the file.
   assert.ok(css.indexOf("@supports not (grid-template-rows: subgrid)") > css.indexOf(".platform .pill { margin-top: 22px"),

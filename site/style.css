@@ -255,7 +255,9 @@ code { font: .88em ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; co
        (at the 1.47 line-height, that is 6em and 7.5em). */
     .platform p:first-of-type { min-height: 6em; }
     @media (max-width: 900px) { .platform p:first-of-type { min-height: 7.5em; } }
-    .platform > .pill, .platform > .pills { margin-bottom: auto; }
+    /* A flex column stretches what it holds to its own width, which would turn a link into a bar the
+       width of the card: the buttons keep the width of their words. */
+    .platform > .pill, .platform > .pills { align-self: flex-start; margin-bottom: auto; }
   }
 }
 
@@ -383,6 +385,10 @@ code { font: .88em ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; co
 /* The still sits over every clip that is not the one playing (site.js puts that one at 2), so a clip
    on its way in or out can never paint over the picture that belongs to the tab showing. */
 .reel-poster { z-index: 1; }
+/* A new still is a file of its own, and until it is there the picture on screen belongs to the tab
+   left behind: site.js hides it (`swap`, like the views' still) while it loads, so the tab picked is
+   never painted under another tab's picture. */
+.reel-poster.swap { opacity: 0; }
 .reel-screen video { z-index: 0; opacity: 0; transition: opacity .7s ease; }
 .reel-screen video.on { opacity: 1; }
 

@@ -79,7 +79,8 @@ function boot({ reduced = false, formats = BOTH, refusePlay = false } = {}) {
   const section = element();
   const wrap = element();
   const screen = element();
-  const poster = element();
+  // As the markup has it: the first tab's picture is showing before a script has run.
+  const poster = element({ src: `video/real/${clips[0]}.webp` });
   const tabs = clips.map((clip, i) => {
     const tab = element({ "data-clip": clip, "data-color": "#c08a55", "data-alt": `Clip ${i}`, id: `reel-tab-${i}` });
     tab.parts[".reel-bar"] = element();
@@ -131,13 +132,15 @@ function boot({ reduced = false, formats = BOTH, refusePlay = false } = {}) {
   };
   const report = (...entries) => watching(/"threshold"/)(entries);
   // What the frame paints on top, worked out from the classes and the inline styles site.js sets: a
-  // clip counts only when it is displayed and not fully transparent, and the higher z-index wins.
+  // clip counts only when it is displayed and not fully transparent, the still only while it is not
+  // hidden waiting for its own file, and the higher z-index wins.
   const top = () => {
-    const layers = [{ name: "the still", z: stillZ, shown: true }];
+    const layers = [{ name: "the still", z: stillZ, shown: !poster.classes.has("swap") }];
     screen.children.forEach((v, k) => {
       layers.push({ name: `clip ${k}`, z: Number(v.style.zIndex ?? 0), shown: v.style.display !== "none" && v.classes.has("on") });
     });
-    return layers.filter((l) => l.shown).sort((a, b) => a.z - b.z).at(-1).name;
+    const shown = layers.filter((l) => l.shown).sort((a, b) => a.z - b.z);
+    return shown.length ? shown.at(-1).name : "nothing";
   };
   return {
     section, wrap, screen, poster, tabs, observers, frames, timers, loaded, top,
@@ -161,6 +164,11 @@ test("no real-song clip is fetched before the section is on screen", () => {
     assert.match(v.getAttribute("data-src"), /^video\/real\/[a-z0-9-]+\.(webm|mp4)$/);
   }
   assert.deepEqual(page.loaded(), [], "no clip asked for");
+});
+
+test("the stylesheet hides the still while its next picture loads", () => {
+  assert.match(css, /\.reel-poster\.swap\s*\{[^}]*opacity:\s*0/,
+    "site.js puts `swap` on the still while a new file is on its way");
 });
 
 test("a frame that is only just touching the screen (ratio 0) neither fetches nor plays", () => {
@@ -292,6 +300,32 @@ test("a clip paused mid-way picks up where it stopped when the frame comes back"
   assert.equal(a.paused, false);
 });
 
+// Reported: playing, then scrolling down until the frame is a sliver on screen (under the 0.25
+// threshold, so "off screen"), then fully past it, which is a second "off screen" for a frame that has
+// already stopped, then back. The second one must not forget which clip was playing, or the return
+// starts it over from 0.
+test("scrolling past the reel in two steps and back resumes the clip where it stopped", () => {
+  const page = boot();
+  page.view(true, 0.3);
+  const [a, b] = page.screen.children;
+  a.frame();
+  a.currentTime = 4;
+  page.view(false, 0.1);
+  assert.equal(a.paused, true, "a sliver under the threshold is off screen: it stops");
+  page.view(false, 0);
+  assert.equal(a.paused, true, "and it stays stopped as the frame goes fully out of sight");
+  page.view(true, 0.3);
+  assert.equal(a.currentTime, 4, "back, the clip carries on where it stopped");
+  assert.equal(a.paused, false);
+  assert.equal(a.plays, 2, "play() was asked again, without starting over");
+  assert.equal(b.paused, true, "and no other clip plays");
+  // Saying "on screen" again, which the observer does as the frame moves about, changes nothing.
+  a.currentTime = 6;
+  page.view(true, 0.8);
+  assert.equal(a.currentTime, 6);
+  assert.equal(a.plays, 2);
+});
+
 test("leaving the frame during a crossfade stops every clip at once", () => {
   const page = boot();
   page.view(true);
@@ -321,6 +355,46 @@ test("a slow tab switch shows the new still, not the old clip", () => {
   assert.equal(b.classList.contains("on"), true);
 });
 
+// A new still is a file of its own, and on a slow connection it arrives after the switch: until it is
+// there, the picture on screen belongs to the tab left behind. The frame shows neither rather than the
+// wrong one, and the still comes back once its own picture has loaded.
+test("a new tab's still waits for its own picture instead of showing the last tab's", () => {
+  const page = boot();
+  page.view(true);
+  assert.equal(page.poster.classList.contains("swap"), false, "the picture the page already shows is this tab's");
+  const [a] = page.screen.children;
+  a.frame();
+  page.tabs[1].fire("click");
+  assert.equal(page.poster.src, `video/real/${clips[1]}.webp`, "the still is pointed at the new tab");
+  assert.equal(page.poster.classList.contains("swap"), true, "and the last tab's picture is hidden while it loads");
+  assert.equal(page.top(), "nothing", "so the tab picked is not painted under the wrong picture");
+  page.poster.fire("load");
+  assert.equal(page.poster.classList.contains("swap"), false, "its own picture is there, and it shows");
+  assert.equal(page.top(), "the still");
+});
+
+test("the still is not hidden again for the picture it is already showing", () => {
+  const page = boot();
+  page.view(true);
+  const [a, b] = page.screen.children;
+  a.frame();
+  page.tabs[1].fire("click");
+  page.poster.fire("load");
+  b.fire("playing");
+  b.pause();                  // the clip stopped, its tab still showing
+  page.tabs[1].fire("click"); // so it plays again
+  assert.equal(b.plays, 2);
+  assert.equal(page.poster.classList.contains("swap"), false, "the same file needs no second wait");
+});
+
+test("a still that cannot load does not leave the frame empty", () => {
+  const page = boot();
+  page.tabs[1].fire("click");
+  assert.equal(page.poster.classList.contains("swap"), true, "waiting for it");
+  page.poster.fire("error");
+  assert.equal(page.poster.classList.contains("swap"), false, "the browser's own sign that it is missing shows instead");
+});
+
 // What the frame paints, not just which classes are set: the clip on its way out is hidden on the
 // spot and the still is on its own layer, so nothing of the old clip can be seen over the new still
 // while the new clip loads.
@@ -332,8 +406,10 @@ test("the still is painted over a clip on its way out, and the playing clip over
   a.frame();
   assert.equal(page.top(), "clip 0", "the clip that is playing covers the still");
   page.tabs[1].fire("click");
-  assert.equal(page.top(), "the still", "the clip it replaces is not painted over the new still");
+  assert.equal(page.top(), "nothing", "neither the clip it replaces nor another tab's picture is painted");
   assert.equal(a.style.display, "none", "it is hidden on the spot, with no fade to sit through");
+  page.poster.fire("load");
+  assert.equal(page.top(), "the still", "its own picture is there: the still is what shows");
   b.arrive();
   assert.equal(page.top(), "the still", "a frame alone leaves the still on top");
   b.fire("playing");
@@ -351,6 +427,7 @@ test("picking a tab while the frame is barely on screen hides the old clip at on
   assert.equal(a.paused, true, "off screen, everything stops");
   page.tabs[2].fire("click");
   assert.equal(page.poster.src, `video/real/${clips[2]}.webp`, "the still is the new tab's");
+  page.poster.fire("load");
   assert.equal(page.top(), "the still", "and it is what the frame shows");
   assert.equal(a.style.display, "none", "the old clip is hidden straight away");
   assert.equal(a.classList.contains("on"), false);
