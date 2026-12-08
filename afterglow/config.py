@@ -168,8 +168,8 @@ FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed", "hero
 # View backgrounds: "black", "art" (the album art, blurred and darkened), "color" (soft album colours),
 # "cover" (the album art itself, sharp, filling the screen; any <view>_background but Album's, whose
 # own sharp cover sits in front of its background already).
-BACKGROUNDS = ("black", "art", "color", "cover")
-ALBUM_BACKGROUNDS = ("black", "art", "color")
+BACKGROUNDS = ("black", "art", "color", "pools", "cover")
+ALBUM_BACKGROUNDS = ("black", "art", "color", "pools")
 VIEW_BACKGROUND_KEYS = ("kinetic_background", "constellation_background", "ribbon_background",
                         "neon_background", "cascade_background", "album_background",
                         "lens_background", "glass_background")

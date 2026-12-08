@@ -396,7 +396,7 @@ def test_a_monitor_entry_that_is_not_an_object_is_dropped(tmp_path, bad):
 def test_view_backgrounds_defaults_validation_and_hand_edits(tmp_path):
     from afterglow.config import BACKGROUNDS, VIEW_BACKGROUND_KEYS, validate_setting as v
 
-    assert BACKGROUNDS == ("black", "art", "color", "cover")
+    assert BACKGROUNDS == ("black", "art", "color", "pools", "cover")
     path = tmp_path / "config.json"
     cfg = Config(path)
     expected = {"kinetic_background": "black", "constellation_background": "black",
