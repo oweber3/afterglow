@@ -163,6 +163,8 @@ main.setup {
 
 /* the steps */
 .step { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 700px; margin: 0 auto; padding: var(--ag-space-10) var(--room-padding) var(--ag-space-16); }
+.step::-webkit-scrollbar { width: 4px; }
+.step::-webkit-scrollbar-thumb { background: var(--ag-white-17); border-radius: var(--ag-radius-pill); }
 .eyebrow { margin: 0; font-size: var(--ag-text-12); font-weight: 600; color: var(--room-muted); }
 .step-title { margin: var(--ag-space-6) 0 0; font: 480 var(--look-title-size)/1.05 var(--room-serif); letter-spacing: -.025em; color: var(--room-paper); }
 .lead { margin: var(--ag-space-10) 0 0; font-size: var(--ag-text-14); color: var(--room-muted); max-width: 56ch; text-wrap: pretty; }
@@ -222,7 +224,8 @@ main.setup {
 }
 .mon .lbl { font: 500 var(--ag-text-12)/1.2 var(--ag-font-home); color: var(--room-muted); }
 .mon.on .lbl { color: var(--room-paper); font-weight: 600; }
-.looks { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--ag-space-6); margin: var(--ag-space-20) auto 0; max-width: 600px; }
+/* every look as a tile (the tile itself is Home's, in room.css) */
+.looks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--ag-space-14) var(--ag-space-10); margin-top: var(--ag-space-22); padding-bottom: var(--ag-space-4); }
 .chip {
   height: 30px; padding: 0 var(--ag-space-12); border: 0; border-radius: var(--ag-radius-pill);
   background: var(--ag-glass); box-shadow: var(--ag-glass-rim), var(--ag-glass-card-ring);
@@ -304,10 +307,12 @@ ul.tips kbd, ul.tips .keys b { font: 600 var(--ag-text-12-5) var(--ag-font-mono)
   .eclipse .halo { filter: blur(9.35px); }
   .step.welcome { gap: var(--ag-space-20); }
   ul.tips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .looks { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 520px) {
   .step.welcome { flex-direction: column; }
   .setup-bar { gap: var(--ag-space-8); padding-left: var(--ag-space-14); }
   .setup-bar .quiet, .setup-bar .right { min-width: 0; }
   .segs i { width: 10px; }
+  .looks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
