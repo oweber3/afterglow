@@ -240,6 +240,8 @@ export function layoutLine(measured, limit, longDuration) {
       x: left,
       y: rows.length * type.lineHeight,
       width: widths[index],
+      // A piece of a word the last resort broke up: no space in front of it (`itemText`).
+      joined: word.joined === true,
       // Held clearly longer than the line's other words: gets a bigger entrance.
       isLong: word.end - word.start >= longDuration,
       // Which way the word leans as it lands (+1 or -1).
@@ -337,9 +339,70 @@ function widgetText(line, long, measure) {
   const attempt = (size) => balanced(measuredLine(line, widgetType(size), measure), long);
   for (const size of RULES.widgetSizes) {
     const layout = attempt(size);
-    if (layout.size.height <= RULES.widgetMaxTextHeight) return layout;
+    // A row holds whatever the wrap puts in it, so a line that fits the block's height can still be
+    // wider than its column: one unbroken word wider than a row, which the wrap never breaks.
+    if (layout.size.height <= RULES.widgetMaxTextHeight && layout.size.width <= METRICS.widgetTextWidth) return layout;
   }
-  return attempt(RULES.widgetSizes[RULES.widgetSizes.length - 1]);
+  return clampToBlock(widgetType(RULES.widgetSizes[RULES.widgetSizes.length - 1]), line, long, measure);
+}
+
+// MARK: The last resort for a line no widget size holds
+
+const ELLIPSIS = "…";
+
+// A measured line with every word wider than a row broken into its characters: the widget's wrap
+// only breaks between words, so one long word would otherwise draw past the column. The pieces of a
+// word keep its own timing, and read as the one word they were (`itemText`).
+export function splitWide(measured, limit, measure) {
+  const { type } = measured;
+  const words = [];
+  const widths = [];
+  const gaps = [];
+  measured.words.forEach((word, index) => {
+    const gap = index > 0 ? measured.gaps[index] : 0;
+    const parts = Array.from(word.text);
+    const split = measured.widths[index] > limit && parts.length > 1;
+    (split ? parts : [word.text]).forEach((text, part) => {
+      words.push(part > 0 ? { ...word, text, joined: true } : { ...word, text });
+      widths.push(split ? measure(text, type) : measured.widths[index]);
+      gaps.push(part > 0 ? 0 : gap);
+    });
+  });
+  return { type, words, widths, gaps };
+}
+
+// The smallest widget size, its long words broken up, and only the rows its text block holds: the
+// last kept row is shortened until an ellipsis fits after it. An extreme line therefore never draws
+// past the column or under the card's header, however many letters it has.
+function clampToBlock(type, line, long, measure) {
+  const limit = METRICS.widgetTextWidth;
+  const rows = Math.max(1, Math.floor(RULES.widgetMaxTextHeight / type.lineHeight));
+  const measured = splitWide(measuredLine(line, type, measure), limit, measure);
+  const full = layoutLine(measured, limit, long);
+  if (full.rows.length <= rows && full.size.width <= limit) return full;
+  const shown = full.words.filter((word) => word.y < rows * type.lineHeight);
+  const ellipsisWidth = measure(ELLIPSIS, type);
+  const shortened = (word) => word.x + word.width + ellipsisWidth > limit;
+  // A character of the smallest size is a fraction of the column, so the first row almost always
+  // keeps a word; a single word that fills the column outright is drawn whole, with nothing after it.
+  let kept = shown.length;
+  while (kept > 1 && shortened(shown[kept - 1])) kept -= 1;
+  if (kept === 1 && shortened(shown[0])) {
+    return layoutLine({
+      type,
+      words: measured.words.slice(0, 1),
+      widths: measured.widths.slice(0, 1),
+      gaps: measured.gaps.slice(0, 1),
+    }, limit, long);
+  }
+  const end = measured.words.length ? measured.words[measured.words.length - 1].end : 0;
+  const trimmed = {
+    type,
+    words: measured.words.slice(0, kept).concat({ text: ELLIPSIS, start: end, end, joined: true }),
+    widths: measured.widths.slice(0, kept).concat(ellipsisWidth),
+    gaps: measured.gaps.slice(0, kept).concat(0),
+  };
+  return layoutLine(trimmed, limit, long);
 }
 
 export function fitLine(line, kind, measure) {
@@ -535,7 +598,8 @@ export function createPlanCache({ size = RULES.cacheSize } = {}) {
 
 // MARK: Item text
 
-// The words of an item in sung order, as one string (accessibility text and tests).
+// The words of an item in sung order, as one string (accessibility text and tests). The pieces of a
+// word the last resort broke up are read back as the one word they were.
 export function itemText(item) {
-  return item.words.map((word) => word.text).join(" ");
+  return item.words.map((word, index) => (index > 0 && !word.joined ? " " : "") + word.text).join("");
 }
