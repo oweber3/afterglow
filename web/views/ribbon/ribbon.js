@@ -12,7 +12,7 @@ import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont } from "../../sha
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { OPTIONS, waveAmplitude, HEAD, springFor } from "./options.js";
-import { rowFit, rowGap } from "./rows.js";
+import { rowFit, rowGap, rowLift } from "./rows.js";
 import { createOptionStore } from "../../shared/optionstore.js";
 import { mountSongCard, cardShown, songProgress, stepFade, cardWave } from "./songcard.js";
 import { createCardClock } from "../../shared/cardclock.js";
@@ -184,7 +184,7 @@ function planLine(texts) {
     let maxW = 0;
     for (const r of rows) maxW = Math.max(maxW, r.reduce((a, i) => a + ww[i], 0) + SPACE * (r.length - 1));
     const fsW = (100 * baseL * 0.94) / maxW;
-    const fsH = (0.86 * (H - reserve) - 2 * A) / rowFit(cnt);   // rows.js: ink, lift and air a row needs
+    const fsH = (0.86 * (H - reserve) - 2 * A) / rowFit(cnt);   // rows.js: the spacing and a row's own em
     const fs = ts < 1 ? Math.min(fsW, fsH, fsMax) * ts : Math.min(fsW, fsH, fsMax * ts);
     const score = fs * (1 - 0.12 * (cnt - 1));
     if (!best || score > best.score + 1e-6) best = { rows, fs, score };
@@ -363,7 +363,8 @@ function updateWords(L, pos, red) {
       lf = spring(pos - T.start_ms) * (1 - spring(pos - T.end_ms));
       lf = lf < 0 ? 0 : lf > 1.4 ? 1.4 : lf;
     }
-    const px = lf * LIFT * w.row.fs;
+    // rows.js holds the lift to the air between two rows: a sung word never reaches the row above it.
+    const px = rowLift(lf * LIFT, w.row.fs);
     const tf = lf > 0.001 ? `translate3d(${(w.ux * px).toFixed(2)}px,${(w.uy * px).toFixed(2)}px,0)` : "";
     if (tf !== w.tf) { w.el.style.transform = tf; w.tf = tf; }
   }
