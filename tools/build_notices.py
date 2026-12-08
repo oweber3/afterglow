@@ -94,7 +94,14 @@ RUNTIME = (
         "OpenSSL",
         "Frozen as libcrypto-3.dll and libssl-3.dll: TLS for the lyrics and artwork lookups.",
     ),
-    ("zlib", "1.3.1", "Zlib", "https://zlib.net", "zlib", "Frozen as zlib1.dll."),
+    (
+        "zlib",
+        "1.3.1",
+        "Zlib",
+        "https://zlib.net",
+        "zlib",
+        "Compiled into the backend's zlib extension module.",
+    ),
     (
         "bzip2",
         "1.0.8",
@@ -168,6 +175,18 @@ VENDORED_PY = {
     "winrt-windows-media-control": ("MIT", "https://github.com/pywinrt/pywinrt", "winrt"),
     "winrt-windows-storage-streams": ("MIT", "https://github.com/pywinrt/pywinrt", "winrt"),
 }
+
+# The web fonts the Settings window ships (electron/settings/renderer/fonts): each one's
+# license file sits next to it in that folder and ships with the app. (name, license, URL)
+FONTS = (
+    ("Inter", "OFL-1.1", "https://github.com/rsms/inter"),
+    ("Nunito", "OFL-1.1", "https://github.com/googlefonts/nunito"),
+    ("Newsreader", "OFL-1.1", "https://github.com/productiontype/Newsreader"),
+    ("Roboto Condensed", "OFL-1.1", "https://github.com/googlefonts/roboto-2"),
+    ("TeX Gyre Heros", "LPPL-1.3c", "https://www.gust.org.pl/projects/e-foundry/tex-gyre"),
+)
+FONT_LICENSE_FILES = {"OFL-1.1": "OFL.txt", "LPPL-1.3c": "GUST-FONT-LICENSE.txt"}
+FONTS_DIR = ELECTRON / "settings" / "renderer" / "fonts"
 
 # PyPI license classifiers, where a distribution has no License-Expression.
 CLASSIFIERS = {
@@ -588,6 +607,27 @@ def electron_entries() -> list[Entry]:
     return [electron, chromium, node]
 
 
+def font_entries() -> list[Entry]:
+    """The shipped web fonts, each with the license file that ships beside it."""
+    entries = []
+    for name, license_, url in FONTS:
+        path = FONTS_DIR / FONT_LICENSE_FILES[license_]
+        if not path.is_file():
+            raise SystemExit(f"{name}: {path} is missing, so its license cannot be read")
+        entries.append(
+            Entry(
+                name,
+                "-",
+                license_,
+                url,
+                [(path.name, read_text(path))],
+                "A Latin subset, shipped as a woff2 file in electron/settings/renderer/fonts "
+                "and used by the Settings window's typefaces.",
+            )
+        )
+    return entries
+
+
 # --- the file -------------------------------------------------------------------------------
 
 
@@ -659,9 +699,10 @@ def build() -> str:
     paragraph(
         stream,
         "Afterglow is MIT licensed. It ships with other people's software: the desktop app "
-        "runs Electron, and Chromium inside it; the backend is a frozen CPython with the "
-        "Python packages below; the Map view draws place data from GeoNames. Everything that "
-        "ships, and the tools that put it together, is listed here with its license.",
+        "runs Electron, and Chromium inside it, and draws the Settings window in five web "
+        "fonts; the backend is a frozen CPython with the Python packages below; the Map view "
+        "draws place data from GeoNames. Everything that ships, and the tools that put it "
+        "together, is listed here with its license.",
     )
     paragraph(
         stream,
@@ -729,16 +770,28 @@ def build() -> str:
     for item in npm_entries():
         entry(stream, item)
 
-    heading(stream, "4. The bundled backend: CPython and the libraries it links")
+    heading(stream, "4. Fonts in the Settings window")
+    paragraph(
+        stream,
+        "The Settings window's typefaces are five web fonts, shipped as woff2 files in "
+        "electron/settings/renderer/fonts, each next to the license file reproduced below. "
+        "Four are under the SIL Open Font License 1.1. TeX Gyre Heros is under the GUST Font "
+        "License, which is the LaTeX Project Public License 1.3c with GUST's request about "
+        "renaming derived fonts.",
+    )
+    for item in font_entries():
+        entry(stream, item)
+
+    heading(stream, "5. The bundled backend: CPython and the libraries it links")
     paragraph(
         stream,
         "The installer's backend is CPython, frozen by PyInstaller "
         "(packaging/afterglow-backend.spec) into one folder, so the installed app needs no "
         "Python. The interpreter's folder carries the libraries below: TLS for the lyrics and "
         "artwork lookups, compression, SQLite and FFI. Some are separate DLLs on Windows "
-        "(libcrypto-3.dll, libssl-3.dll, zlib1.dll, sqlite3.dll, libffi-8.dll) and are frozen "
-        "with the backend; bzip2, XZ Utils, Expat and mpdecimal are compiled into the "
-        "extension modules that use them. Which files a build has depends on the Python build "
+        "(libcrypto-3.dll, libssl-3.dll, sqlite3.dll, libffi-8.dll) and are frozen with the "
+        "backend; zlib, bzip2, XZ Utils, Expat and mpdecimal are compiled into the extension "
+        "modules that use them. Which files a build has depends on the Python build "
         "it was made from; these licenses cover them either way. Windows' own system DLLs "
         "(the Universal C Runtime, the Windows API) are used, never copied: they come with "
         "Windows. The C++ runtime DLLs that come with the Python build are frozen with the "
@@ -753,7 +806,7 @@ def build() -> str:
     for name, version, license_, url, folder, note in RUNTIME:
         entry(stream, Entry(name, version, license_, url, vendored_texts(folder), note))
 
-    heading(stream, "5. Python packages in the backend")
+    heading(stream, "6. Python packages in the backend")
     shipped, tooling = python_entries()
     paragraph(
         stream,
@@ -773,7 +826,7 @@ def build() -> str:
     for item in shipped:
         entry(stream, item)
 
-    heading(stream, "6. Build tooling: PyInstaller and what it needs")
+    heading(stream, "7. Build tooling: PyInstaller and what it needs")
     paragraph(
         stream,
         "These run on the machine that builds the installer and are not shipped, except for "
@@ -793,7 +846,7 @@ def build() -> str:
     for item in tooling:
         entry(stream, item)
 
-    heading(stream, "7. Map data: GeoNames")
+    heading(stream, "8. Map data: GeoNames")
     paragraph(
         stream,
         "The Map view matches place names in the lyrics against a list of cities, states, "
@@ -844,7 +897,7 @@ def build() -> str:
         "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.",
     )
 
-    heading(stream, "8. What ships, and how this file is made")
+    heading(stream, "9. What ships, and how this file is made")
     paragraph(
         stream,
         "The installed app carries this file twice: next to the frozen backend "
@@ -861,7 +914,8 @@ def build() -> str:
         "license files and electron/node_modules), so a text can never describe a version "
         "other than the one named. Texts for components no machine here can install (the other "
         "platform's packages, CPython's C libraries) come from licenses/ in the repository, "
-        "which licenses/README.md documents.",
+        "which licenses/README.md documents, and the fonts' texts from the license files that "
+        "ship beside the fonts themselves.",
     )
 
     while stream and stream[-1] == "":

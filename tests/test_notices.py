@@ -278,11 +278,12 @@ def test_the_notices_keep_the_sections_the_generator_writes():
         "1. Afterglow",
         "2. The desktop app",
         "3. npm packages the app runs",
-        "4. The bundled backend",
-        "5. Python packages in the backend",
-        "6. Build tooling",
-        "7. Map data: GeoNames",
-        "8. What ships, and how this file is made",
+        "4. Fonts in the Settings window",
+        "5. The bundled backend",
+        "6. Python packages in the backend",
+        "7. Build tooling",
+        "8. Map data: GeoNames",
+        "9. What ships, and how this file is made",
     ):
         assert section in text, section
     assert "GPL-2.0-or-later WITH Bootloader-exception" in text, "PyInstaller's bootloader"
