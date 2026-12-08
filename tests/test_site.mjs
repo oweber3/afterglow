@@ -272,23 +272,28 @@ test("each provider in the Sends tile is described by what the code really sends
   // AMLL: lyrics_amll.py searches its (downloaded) index locally, then fetches raw-lyrics/<file>.ttml.
   const amllPy = readFileSync(join(repo, "afterglow", "lyrics_amll.py"), "utf8");
   assert.match(amllPy, /TTML_URL = .*raw-lyrics\/\{\{file\}\}/, "the TTML URL is built from the file name");
+  assert.match(amllPy, /MAX_CANDIDATES = \d+/, "it works through a few candidates");
   const amll = about("AMLL TTML DB");
   assert.equal(amll.length, 1, "one sentence about the AMLL TTML DB");
   assert.match(amll[0], /download/i, "it says the list is downloaded");
-  // The index is matched by title and artist here; the file it then fetches is whichever one the
-  // index lists for that song, so the request can show which song it is without the name saying so.
+  // The index is matched by title and artist here; the files it then fetches are the ones the index
+  // lists for that song, more than one if the first does not match, so the request can show which
+  // song it is without the name saying so.
   assert.match(amll[0], /file[^.]*indexed for that song/i, "the file it asks for is the one indexed for that song");
+  assert.match(amll[0], /one or more/i, "it says a search can fetch more than one candidate");
   assert.match(amll[0], /which song/i, "and that the request can reveal which song it is");
   assert.doesNotMatch(plain, /named after the song|file's name is the title/i, "no claim that the file name is the title");
   assert.doesNotMatch(plain, /never sent|song itself|nothing about the song/i, "no claim that no song detail leaves");
 
-  // NetEase: the title and artist go in the search, then lyrics_netease.py asks for the id it picked.
+  // NetEase: the title and artist go in the search, then lyrics_netease.py asks for the ids it picked.
   const neteasePy = readFileSync(join(repo, "afterglow", "lyrics_netease.py"), "utf8");
   assert.match(neteasePy, /f"\{query\.title\} \{query\.artist\}"/, "the search is title and artist");
   assert.match(neteasePy, /\{"id": song_id/, "the lyric request is the NetEase song id");
+  assert.match(neteasePy, /MAX_CANDIDATES = \d+/, "it works through a few candidates");
   const netease = about("NetEase").find((s) => /ID/i.test(s));
   assert.ok(netease, "a sentence about the NetEase song ID");
   assert.match(netease, /title and artist/i, "and that the search takes the title and artist");
+  assert.match(netease, /one or more/i, "it says the lyrics of more than one candidate can be asked for");
 
   // LRCLIB and KPoe: track_name/artist_name/album_name/duration, title/artist/album/duration.
   for (const [name, word] of [["LRCLIB", "length"], ["KPoe", "length"]]) {
@@ -333,6 +338,11 @@ test("the privacy intro says what still goes out with live album art off", () =>
   assert.match(plain, /whether or not live album art is on/i, "the public search runs with the setting off");
   assert.match(plain, /catalog ID/i, "and a catalog album ID can follow it");
   assert.match(plain, /public/i, "both are the public endpoints");
+  // The tile's condition for the search, and the two endpoints told apart: an album's catalog ID goes
+  // to itunes.apple.com/lookup, which is a different request from itunes.apple.com/search.
+  assert.match(plain, /no cover/i, "it says when the search runs, as the Sends tile does");
+  assert.match(plain, /iTunes lookup/i, "the lookup is named as the lookup");
+  assert.doesNotMatch(plain, /same (public )?lookup/i, "it is not called the same request as the search");
 });
 
 test("the FAQ sends people to Settings pages that exist", () => {
@@ -441,13 +451,18 @@ test("the download tiles share their rows, so the buttons line up", () => {
   // at the same row. Stacked on a phone there is nothing to line up with, so it is kept off there.
   assert.match(css, /@media \(min-width: 761px\) \{\s*\.platforms \{[^}]*grid-template-rows: repeat\(5, auto\)/);
   assert.match(css, /\.platform \{[^}]*grid-row: 1 \/ -1;[^}]*grid-template-rows: subgrid/);
-  // A browser without subgrid gets the same lineup from flexbox: equal-height cards, the button
-  // group pushed to the bottom, and only where the two tiles sit side by side.
+  // A browser without subgrid gets the same lineup from flexbox: equal-height cards, the buttons
+  // starting at the same height because the row above them is made equal, and only where the two
+  // tiles sit side by side. The notes come after the buttons, so they must not be what decides where
+  // the buttons go: the space they leave collects between the two, under the buttons.
   const fallback = blockAt(css, "@supports not (grid-template-rows: subgrid)");
   assert.match(fallback, /@media \(min-width: 761px\)/, "only side by side, never stacked");
   assert.match(fallback, /\.platforms \{[^}]*display: flex;[^}]*align-items: stretch/, "cards of equal height");
   assert.match(fallback, /\.platform \{[^}]*display: flex;[^}]*flex-direction: column/, "each tile a column");
-  assert.match(fallback, /\.platform \.pill, \.platform \.pills \{[^}]*margin-top: auto/, "the buttons go to the bottom");
+  assert.match(fallback, /\.platform p:first-of-type \{[^}]*min-height: [\d.]+em/, "the descriptions share a height");
+  assert.match(fallback, /\.platform > \.pill, \.platform > \.pills \{[^}]*margin-bottom: auto/,
+    "the space left over pools below the buttons, not above them");
+  assert.doesNotMatch(fallback, /margin-top: auto/, "the notes cannot push the buttons down");
   // Same specificity as the margin rule it overrides, so it has to come after it in the file.
   assert.ok(css.indexOf("@supports not (grid-template-rows: subgrid)") > css.indexOf(".platform .pill { margin-top: 22px"),
     "the fallback comes after the margin it overrides");

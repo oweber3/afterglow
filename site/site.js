@@ -174,12 +174,14 @@
 })();
 
 // "With your music": one real recording at a time. One video per clip, stacked; the shown one fades in
-// over the others (a quick fade on a click, a slow one when a clip ends and the next comes on). Each
-// clip is fetched only when its tab is showing and the frame is really on screen, so the page never
-// downloads all four: the still under the videos covers the wait, and a clip only covers it once it is
-// playing. Each tab's bar fills as its clip plays, drawn every frame. Nothing plays or advances off
-// screen, and a tab picked while the frame is away starts when it comes back. With reduced motion the
-// stills stay and the tabs switch the still.
+// over the still (a quick fade on a click, a slow one when a clip ends and the next comes on), and the
+// one it replaces is hidden at once, so no clip is ever painted over the picture of the tab showing.
+// Each clip is fetched only when its tab is showing and the frame is really on screen, so the page
+// never downloads all four: the still under the videos covers the wait, and a clip only covers it once
+// it is playing. Each tab's bar fills as its clip plays, drawn every frame. Nothing plays or advances
+// off screen; a tab picked while the frame is away starts when it comes back, from its start, while a
+// clip already playing when the frame left carries on where it stopped. With reduced motion the stills
+// stay and the tabs switch the still.
 (function () {
   var sec = document.getElementById("real");
   if (!sec) return;
@@ -190,7 +192,7 @@
   var probe = document.createElement("video");
   var ext = probe.canPlayType('video/webm; codecs="vp9"') === "probably" ? ".webm" : probe.canPlayType("video/mp4") ? ".mp4" : "";
   var motion = !still && !!ext && "IntersectionObserver" in window;
-  var i = 0, raf = 0, vids = [], loaded = [], inView = false;
+  var i = 0, raf = 0, vids = [], loaded = [], inView = false, leftPlaying = -1;
 
   function bar(k) { return tabs[k].querySelector(".reel-bar"); }
   function mark(k) {
@@ -214,13 +216,22 @@
   function run() { if (!raf) raf = requestAnimationFrame(tick); }
   function play(v) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
 
-  // The tab picked: its label, its colour and its still. Nothing is fetched or played here, so a tab
-  // can be picked before the frame is on screen; its clip follows once the frame is.
+  // Point the layers at the tab picked: its label, its colour, its still. The clip it owns is the only
+  // layer that can be shown, and only once it is playing; every other one is hidden on the spot, with
+  // no fade, so nothing from an earlier clip can sit over the new still until the frame comes back.
   function select(k) {
     i = k;
     mark(k);
     // the still under the videos always matches, so a clip still loading shows its own picture
     poster.src = "video/real/" + tabs[k].getAttribute("data-clip") + ".webp";
+    vids.forEach(function (o, j) {
+      var on = j === k;
+      o.style.zIndex = on ? 2 : 0; // over the still (1) only for the clip that is showing
+      o.style.display = on ? "" : "none";
+      if (on) return;
+      o.classList.remove("on");
+      o.pause();
+    });
   }
 
   // A tab's clip has no source until it is first wanted: "auto" fetches enough to play it. This is
@@ -235,26 +246,14 @@
     return v;
   }
 
-  // Point the layers at the clip that is showing: the selected one on top, every other one paused and
-  // hidden. Every reveal goes through here, so nothing from an earlier clip can stay on top of the
-  // one it should be showing, and an outgoing clip never plays on past the moment it is replaced.
-  function reconcile(k) {
-    vids.forEach(function (o, j) {
-      o.style.zIndex = j === k ? 2 : 0;
-      if (j === k) return;
-      o.classList.remove("on");
-      o.pause();
-    });
-  }
-
   // Play the clip that is showing now, and let it cover the still only once it is playing: a slow
   // first load keeps its picture up rather than a black rectangle, and so does a refused play().
-  // With `resume` a clip paused mid-way (the frame left the screen) picks up where it stopped.
+  // A clip picked now starts at its start; `resume` is only for the one that was playing when the
+  // frame left view, carrying on where it stopped.
   function reveal(k, quick, resume) {
     select(k);
     var v = load(k);
     v.style.transitionDuration = quick ? ".25s" : "";
-    reconcile(k); // the clip it replaces fades out and stops now, so its still shows meanwhile
     if (!resume) { try { v.currentTime = 0; } catch (e) { /* not loaded enough yet */ } }
     play(v); // a refused play() leaves the still up; picking the tab again tries once more
     run();
@@ -262,13 +261,17 @@
 
   // On screen: play, starting the clip that is showing the first time. Off screen: stop every clip on
   // the spot, so nothing plays and no clip ends and hands over to the next while nobody is looking.
+  // `leftPlaying` remembers which clip that was, for a resume that only applies to the tab still
+  // showing: a clip picked while the frame was away starts at its own start.
   function onScreen(on) {
     inView = on;
     if (!on) {
+      leftPlaying = vids[i] && !vids[i].paused ? i : -1;
       vids.forEach(function (v) { v.pause(); });
       return;
     }
-    reveal(i, false, !!loaded[i]); // back on screen: resume the clip showing, not from its start
+    reveal(i, false, leftPlaying === i);
+    leftPlaying = -1;
   }
 
   if (motion) {
@@ -311,9 +314,13 @@
   if (motion) {
     // Playback follows the frame itself, with no early margin: on screen it plays, off screen it stops.
     // The ratio is checked as well as the flag: the callback that ends a pass can arrive with the frame
-    // only touching the screen (ratio 0, the same threshold 0.25), and that is not "on screen".
+    // only touching the screen (ratio 0, the same threshold 0.25), and that is not "on screen". One
+    // callback can also carry two entries for the frame at once (a quick scroll in and back out), and
+    // only the last of them says where it is now: acting on each in turn would fetch and play a clip
+    // the frame has already left. The frame is the only thing watched here.
     new IntersectionObserver(function (es) {
-      es.forEach(function (e) { onScreen(e.isIntersecting && e.intersectionRatio >= 0.25); });
+      var e = es[es.length - 1];
+      onScreen(e.isIntersecting && e.intersectionRatio >= 0.25);
     }, { threshold: 0.25 }).observe(screen);
   }
 })();

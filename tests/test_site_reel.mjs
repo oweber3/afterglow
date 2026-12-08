@@ -9,7 +9,15 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const source = readFileSync(join(root, "site", "site.js"), "utf8");
+const css = readFileSync(join(root, "site", "style.css"), "utf8");
 const clips = ["drake-fullscreen-cover", "homecoming-bubbles", "trance-glass", "astroworld-kinetic"];
+// The still's own layer, from the stylesheet: it has to sit over every clip that is not playing, which
+// site.js puts at 0, and under the playing one, which it puts at 2.
+const stillZ = (() => {
+  const m = /\.reel-poster\s*\{[^}]*z-index:\s*(-?\d+)/.exec(css);
+  assert.ok(m, "style.css gives the still a z-index of its own");
+  return Number(m[1]);
+})();
 // What canPlayType says: a browser sure of VP9 WebM, one that only takes MP4, and one that takes neither.
 const BOTH = { webm: "probably", mp4: "probably" };
 const MP4_ONLY = { webm: "", mp4: "probably" };
@@ -119,13 +127,26 @@ function boot({ reduced = false, formats = BOTH, refusePlay = false } = {}) {
   const watching = (re) => {
     const found = observers.filter((o) => re.test(JSON.stringify(o.options)));
     assert.equal(found.length, 1, `one observer with ${re}`);
-    return (on, ratio = 1) => found[0].fire([{ isIntersecting: on, intersectionRatio: ratio, target: screen }]);
+    return (entries) => found[0].fire(entries.map((e) => ({ isIntersecting: e.on, intersectionRatio: e.ratio ?? 1, target: screen })));
+  };
+  const report = (...entries) => watching(/"threshold"/)(entries);
+  // What the frame paints on top, worked out from the classes and the inline styles site.js sets: a
+  // clip counts only when it is displayed and not fully transparent, and the higher z-index wins.
+  const top = () => {
+    const layers = [{ name: "the still", z: stillZ, shown: true }];
+    screen.children.forEach((v, k) => {
+      layers.push({ name: `clip ${k}`, z: Number(v.style.zIndex ?? 0), shown: v.style.display !== "none" && v.classes.has("on") });
+    });
+    return layers.filter((l) => l.shown).sort((a, b) => a.z - b.z).at(-1).name;
   };
   return {
-    section, wrap, screen, poster, tabs, observers, frames, timers, loaded,
+    section, wrap, screen, poster, tabs, observers, frames, timers, loaded, top,
     // The frame is really on screen, or not: playback follows it, with no early margin. A callback
     // that says intersecting with ratio 0 is not on screen.
-    view: (on, ratio) => watching(/"threshold"/)(on, ratio),
+    view: (on, ratio) => report({ on, ratio }),
+    // One callback can carry several entries for the frame; the browser puts them in the order it saw
+    // them, and only the last one is where the frame is now.
+    report,
   };
 }
 
@@ -292,12 +313,98 @@ test("a slow tab switch shows the new still, not the old clip", () => {
   a.frame();
   page.tabs[1].fire("click");
   assert.equal(page.poster.src, `video/real/${clips[1]}.webp`, "the still is the new tab's");
-  assert.equal(a.classList.contains("on"), false, "the old clip is already fading out");
+  assert.equal(a.classList.contains("on"), false, "the old clip is hidden at once");
   assert.equal(b.classList.contains("on"), false, "and the new one waits for its frame");
   b.arrive();
   assert.equal(b.classList.contains("on"), false, "a frame alone does not cover the still");
   b.fire("playing");
   assert.equal(b.classList.contains("on"), true);
+});
+
+// What the frame paints, not just which classes are set: the clip on its way out is hidden on the
+// spot and the still is on its own layer, so nothing of the old clip can be seen over the new still
+// while the new clip loads.
+test("the still is painted over a clip on its way out, and the playing clip over the still", () => {
+  assert.ok(stillZ > 0 && stillZ < 2, `the still's layer (${stillZ}) sits between the clips' 0 and 2`);
+  const page = boot();
+  page.view(true);
+  const [a, b] = page.screen.children;
+  a.frame();
+  assert.equal(page.top(), "clip 0", "the clip that is playing covers the still");
+  page.tabs[1].fire("click");
+  assert.equal(page.top(), "the still", "the clip it replaces is not painted over the new still");
+  assert.equal(a.style.display, "none", "it is hidden on the spot, with no fade to sit through");
+  b.arrive();
+  assert.equal(page.top(), "the still", "a frame alone leaves the still on top");
+  b.fire("playing");
+  assert.equal(page.top(), "clip 1", "playing, it is painted over the still");
+});
+
+// The frame is only just on screen (a sliver under the threshold): picking a tab then must not leave
+// the clip that was playing painted over the new tab's still until the frame comes back.
+test("picking a tab while the frame is barely on screen hides the old clip at once", () => {
+  const page = boot();
+  page.view(true);
+  const [a] = page.screen.children;
+  a.frame();
+  page.view(false, 0.05);
+  assert.equal(a.paused, true, "off screen, everything stops");
+  page.tabs[2].fire("click");
+  assert.equal(page.poster.src, `video/real/${clips[2]}.webp`, "the still is the new tab's");
+  assert.equal(page.top(), "the still", "and it is what the frame shows");
+  assert.equal(a.style.display, "none", "the old clip is hidden straight away");
+  assert.equal(a.classList.contains("on"), false);
+  assert.deepEqual(page.loaded(), [clips[0]], "still nothing fetched while the frame is away");
+  assert.equal(page.screen.children[2].paused, true, "and nothing plays");
+});
+
+// A clip picked while the frame is away starts at its start, even when it played earlier in the visit;
+// only the clip that was playing when the frame left carries on from where it stopped.
+test("a clip picked while the frame was away starts from its start", () => {
+  const page = boot();
+  page.view(true);
+  const [a, b] = page.screen.children;
+  a.frame();
+  a.currentTime = 4;           // A played first, and stopped early
+  page.tabs[1].fire("click");  // then B
+  b.frame();
+  b.currentTime = 3;
+  page.view(false);            // the frame leaves with B playing
+  page.tabs[0].fire("click");  // and A is picked from the tabs while it is away
+  page.view(true);
+  assert.equal(a.currentTime, 0, "A has a position of its own from earlier, but it is not resumed");
+  assert.equal(a.paused, false, "and it plays");
+  assert.equal(b.paused, true, "B is not left playing under it");
+});
+
+test("the clip that was playing when the frame left resumes while it is still the one showing", () => {
+  const page = boot();
+  page.view(true);
+  const [a, b] = page.screen.children;
+  a.frame();
+  a.currentTime = 4;
+  page.view(false);
+  assert.equal(a.paused, true);
+  page.tabs[1].fire("click"); // another tab, away from the frame
+  page.tabs[0].fire("click"); // and back to the clip that was playing
+  page.view(true);
+  assert.equal(a.currentTime, 4, "the clip that was playing, still showing, carries on");
+  assert.equal(a.paused, false);
+  assert.equal(b.paused, true, "the tab picked in between does not");
+});
+
+// A callback can carry two entries for the frame at once (a quick scroll in and back out). Only the
+// last one is where the frame is now: acting on each in turn would fetch and play a clip the frame
+// has already left.
+test("an observer callback with two entries for the frame acts on the last one only", () => {
+  const page = boot();
+  page.report({ on: true, ratio: 0.3 }, { on: false, ratio: 0.05 });
+  assert.deepEqual(page.loaded(), [], "the frame had left by the end of the callback: nothing is fetched");
+  for (const v of page.screen.children) assert.equal(v.plays, undefined, "and nothing plays");
+  // The other way round: it came back, so the last entry is the one that counts.
+  page.report({ on: false, ratio: 0.05 }, { on: true, ratio: 0.5 });
+  assert.deepEqual(page.loaded(), [clips[0]], "the frame is on screen at the end of this one");
+  assert.equal(page.screen.children[0].plays, 1);
 });
 
 test("a clip that ends does not start another while the section is off screen", () => {
