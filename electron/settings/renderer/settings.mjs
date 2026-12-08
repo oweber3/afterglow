@@ -158,6 +158,9 @@ bridge.onMessage((msg) => {
     case "login_item": server.loginItem = msg; if (page === "general") scheduleRender(); return;
     case "open_view": openOnView(msg.view); return;
     case "updates": server.updates = msg; if (page === "general") scheduleRender(); return;
+    // The app's own prefs, changed somewhere else (the home window's setup switches): the
+    // General page's switches follow, without waiting for a reload.
+    case "app_prefs": server.appPrefs = msg.prefs || null; if (page === "general") scheduleRender(); return;
     case "preview_activity":
       previewActive = msg.active === true;
       previewVisible = msg.visible === true;
@@ -541,6 +544,7 @@ function render({ skipUnchanged = false } = {}) {
   reducedMotion = motionController.reduced;
   if (isHexColor(eff.accent_color)) lastFixed = eff.accent_color;
   if (page === "screens") {
+    renderNoScreens(live);
     renderHero(eff);
     renderRail(eff);
     renderViewPanel(eff, live);
@@ -750,6 +754,13 @@ function effective() {
 // -- hero carousel -----------------------------------------------------------------
 
 const heroSlot = new PreviewSlot($("hero-screen"), { page: "screens", clear: true });
+
+// A computer with no screen to show Afterglow on (a display is off or unplugged, or the
+// backend is running headless): the Looks page says so, once it knows there really are
+// none, rather than waiting on an empty carousel. The looks stay, to set up the next one.
+function renderNoScreens(live) {
+  $("no-screens").hidden = !live || monitorsList().length > 0;
+}
 
 function pickView(view) {
   heroView = view;

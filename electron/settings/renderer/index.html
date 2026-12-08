@@ -52,6 +52,12 @@
 
   <!-- ===== Screens ===== -->
   <section class="page" data-page="screens" aria-labelledby="tab-screens" id="page-screens" role="tabpanel">
+    <!-- No screen yet (settings.mjs renderNoScreens): the page says so, and the looks below
+         are still there to set up for the screen that comes next. -->
+    <div class="no-screens" id="no-screens" role="status" hidden>
+      <h2>No screens found</h2>
+      <p>Afterglow fills each screen your computer has. Turn a display on or plug one in, and it gets a look of its own. The looks below are ready.</p>
+    </div>
     <div class="hero" id="hero" role="region" aria-roledescription="carousel" aria-label="Views">
       <button type="button" class="nav prev" id="hero-prev" aria-label="Previous view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="hero-lamp">

@@ -11,6 +11,8 @@
   --spring: cubic-bezier(.16, 1, .3, 1);
   --glass-surface: var(--ag-glass-sheen) var(--ag-floating-bar-fill);
   --glass-ring: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-floating-bar-shadow);
+  /* One page width for every tab, so switching tabs never moves the page sideways. */
+  --page-width: 1320px;
 }
 
 * { box-sizing: border-box; }
@@ -122,7 +124,7 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 .content {
   position: relative;
   padding: var(--ag-space-8) var(--ag-space-46) 110px;
-  max-width: 1320px;
+  max-width: var(--page-width);
   margin: 0 auto;
 }
 .sec {
@@ -245,10 +247,28 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 }
 .screen-frame .ph.drawn { --ag-home-accent: var(--ag-ambient-accent); }
 
-/* Hero carousel: the look on a lit screen, as on the home window's stage */
-/* The Looks page (page "screens"): one look on a lit screen, its options under it, as wide */
+/* Hero carousel: the look on a lit screen, as on the home window's stage. The Looks page
+   (page "screens") is one look, with that look's own options under it. */
 .page[data-page="screens"] { --hero-h: clamp(240px, 42vh, 540px); }
-.page[data-page="screens"] .content { max-width: calc(var(--hero-h) * 16 / 9 + 2 * var(--ag-space-46)); }
+/* No screen to show a look on: the page's own card says so (settings.mjs renderNoScreens) */
+.no-screens {
+  max-width: 560px;
+  margin: var(--ag-space-18) auto 0;
+  padding: var(--ag-space-18) var(--ag-space-22);
+  border-radius: var(--ag-radius-22);
+  background: var(--glass-surface);
+  box-shadow: var(--glass-ring);
+  text-align: center;
+}
+.no-screens h2 {
+  margin: 0;
+  font: 480 var(--ag-text-20)/1.15 var(--room-serif);
+  letter-spacing: -.02em;
+  color: var(--room-paper);
+}
+.no-screens p { margin: var(--ag-space-6) 0 0; font-size: var(--ag-text-13); color: var(--ag-muted); }
+/* The page is as wide as every other one; the hero keeps to its own width inside it, so the
+   arrows stay beside the screen on a wide window instead of drifting to the page's edges. */
 .hero {
   position: relative;
   display: grid;
@@ -256,6 +276,8 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
   grid-template-columns: minmax(42px, 1fr) minmax(0, calc(var(--hero-h) * 16 / 9)) minmax(42px, 1fr);
   align-items: center;
   gap: var(--ag-space-26) var(--ag-space-24);
+  max-width: calc(var(--hero-h) * 16 / 9 + 2 * var(--ag-space-46));
+  margin-inline: auto;
   padding: var(--ag-space-8) var(--ag-space-18);
 }
 .hero-lamp {
@@ -466,10 +488,10 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 .vp-rows > .vp-group-title:first-child { margin-top: 0; }
 .vp-rows > .group + .group { margin-top: var(--ag-space-12); }
 
-/* Shared page headers, headings, and liquid-glass groups */
-.page.plain .content { max-width: 860px; padding-top: var(--ag-space-18); }
+/* Shared page headers, headings, and liquid-glass groups. Every page keeps the one width
+   (.content's --page-width); only its own padding differs. */
+.page.plain .content { padding-top: var(--ag-space-18); }
 .page.split .content {
-  max-width: 1320px;
   padding-top: var(--ag-space-18);
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(360px, 32vw, 460px);

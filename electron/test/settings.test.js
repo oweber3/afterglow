@@ -273,3 +273,45 @@ test('settings window: previews pause when the window is hidden, minimised or no
   assert.match(page, /PREVIEW_FPS = 30\b/, 'the live preview is capped at 30 fps');
   assert.match(page, /liveSlot\?\.unload\(\)/, 'one live preview at a time');
 });
+
+// One page width for every tab: switching from Looks to Lights must not move the page.
+test('every settings tab keeps the same page width', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'settings.css'), 'utf8');
+  assert.match(css, /--page-width: 1320px/, 'one width, declared once');
+  assert.match(css, /\.content \{[^}]*max-width: var\(--page-width\)/, 'the page reads it');
+  // No page (or page kind) sets a width of its own.
+  const overrides = [...css.matchAll(/\.page[^{,]*\.content \{[^}]*max-width:([^;]+);/g)];
+  assert.deepEqual(overrides.map((m) => m[1].trim()), [], 'no tab is a different width');
+  // The Looks page keeps its carousel to its own width inside the page instead.
+  assert.match(css, /\.hero \{[^}]*max-width: calc\(var\(--hero-h\) \* 16 \/ 9 \+ 2 \* var\(--ag-space-46\)\)/);
+  assert.match(css, /\.hero \{[^}]*margin-inline: auto/);
+});
+
+// A computer with no screen to show a look on: the Looks page says so instead of showing
+// an empty carousel, and the looks are still there for the screen that comes next.
+test('the Looks page says when there are no screens', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'index.html'), 'utf8');
+  const start = html.indexOf('data-page="screens" aria-labelledby');
+  const screens = html.slice(start, html.indexOf('</section>', start));
+  assert.match(screens, /<div class="no-screens" id="no-screens" role="status" hidden>/, 'a state of its own, silent until it knows');
+  assert.match(screens, /No screens found/);
+  const page = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'settings.mjs'), 'utf8');
+  assert.match(page, /function renderNoScreens\(live\) \{\r?\n  \$\("no-screens"\)\.hidden = !live \|\| monitorsList\(\)\.length > 0;/, 'shown only with the backend up and no screen');
+  assert.match(page, /if \(page === "screens"\) \{\r?\n    renderNoScreens\(live\);/, 'on every render of the page');
+  const css = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'settings.css'), 'utf8');
+  assert.match(css, /\.no-screens \{[^}]*var\(--glass-surface\)/, 'the page’s own card, in tokens');
+  assert.doesNotMatch(css.match(/\.no-screens \{[^}]*\}/)[0], /#[0-9a-f]{3,6}\b|rgba?\(/i, 'no raw colour');
+});
+
+// The setup's preferences step sets the same app prefs as the General page's switches: an
+// open Settings window has to follow, or it shows the value the setup just replaced.
+test('the setup’s preference switches reach a settings window that is already open', () => {
+  const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  const setupPref = main.slice(main.indexOf('setupPref: async (arg) => {'), main.indexOf('// "Run setup again"'));
+  assert.match(setupPref, /await prefs\.set\(change\.prefs\);/, 'the prefs still save');
+  assert.match(setupPref, /settings\.send\(\{ type: 'app_prefs', prefs: prefs\.get\(\) \}\)/, 'and the open window hears about it');
+  assert.match(setupPref, /if \(settings\) settings\.setLoginItem\(change\.login\)/, 'the login item was already pushed');
+  const page = fs.readFileSync(path.join(ROOT, 'settings', 'renderer', 'settings.mjs'), 'utf8');
+  assert.match(page, /case "app_prefs": server\.appPrefs = msg\.prefs \|\| null; if \(page === "general"\) scheduleRender\(\);/, 'the General page redraws from it');
+  assert.match(page, /page === "general" \? \[server\.loginItem, server\.appPrefs, server\.updates\]/, 'and a change is not skipped as unchanged');
+});
