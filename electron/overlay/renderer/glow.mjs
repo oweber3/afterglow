@@ -31,12 +31,16 @@ export const DEFAULTS = Object.freeze({
   waveHoldMs: 110,
   // The beat is timed, not sampled: its flare is held for 80 ms and its wave runs
   // from 40 to 150 ms after it, so a page that only looked every 200 ms would step
-  // over both and show next to nothing. For this long after a beat the page takes
-  // every screen frame instead of its cap. The flare has settled about 250 ms after
-  // the beat and the wave about 280 (see overlay/README.md), so by the end of this
-  // the widest layer is within a couple of opacity steps of rest and only a tail of
-  // the decay is left for the cap to draw.
+  // over both and show next to nothing. For at least this long after a beat the page
+  // takes every screen frame instead of its cap, and longer while the beat is still
+  // moving (beatRestEps): the flare and the wave are within a couple of opacity steps
+  // of rest by now, but orbit's push is not. Ending the burst there hands a beat whose
+  // comets are still gaining and losing 6 % of their speed to the cap, so the burst
+  // waits for every one of the beat's springs to settle — never past beatSettleMs.
   beatShowMs: 300,
+  beatSettleMs: 700,        // no beat takes screen frames for longer than this
+  beatRestEps: 0.02,        // a beat spring this close to rest (of a full-strength beat) has settled
+  beatRestSlope: 0.5,       // ... as has one moving slower than this (of one, per second)
   reducedEaseMs: 150,       // reduced motion: plain exponential approach, no overshoot
   crossfadeMs: 800,         // palette change on track change
   pauseFadeAfterMs: 5000,   // fade out after being paused this long
@@ -427,6 +431,10 @@ export function ambientLayers(out = null, o = DEFAULTS) {
   };
 }
 
+// Beats held for the next step: at most one per minBeatGapMs inside a step of at most
+// maxStepMs, so two or three; a page that was not stepping at all keeps the newest.
+const MAX_QUEUED_BEATS = 4;
+
 export class GlowModel {
   constructor(options = {}) {
     this.o = { ...DEFAULTS, ...options };
@@ -440,6 +448,8 @@ export class GlowModel {
     this.level = 0;                   // smoothed
     this.lastAudioMs = -Infinity;
     this.lastBeatMs = -Infinity;
+    this.beatQueue = [];              // beats that arrived since the last step (their own times)
+    this.beatAtMs = -Infinity;        // the beat the model has integrated up to
     this.bright = { x: this.o.steady, v: 0 };
     this.flare = { x: 0, v: 0 };
     this.wave = { x: 0, v: 0 };
@@ -521,12 +531,26 @@ export class GlowModel {
     return !this.reduced && this.style !== "ambient";
   }
 
-  // A beat is still on screen: its flare and wave windows may not have arrived yet,
-  // or the springs after them are still visibly moving (both have settled by
-  // beatShowMs). A page with a low update rate takes every screen frame while this
-  // is true, so a beat's flare and wave are the ones the screen's own rate shows.
+  // A beat is still on screen: its flare and wave windows may not have arrived yet, or
+  // the springs after them are still moving. A page with a low update rate takes every
+  // screen frame while this is true, so a beat's flare, wave and push are the ones the
+  // screen's own rate shows — for beatShowMs at least, and after that for as long as
+  // they are still within a small epsilon of rest, never past beatSettleMs.
   beatLive(nowMs) {
-    return this.beatsOn() && nowMs - this.lastBeatMs < this.o.beatShowMs;
+    if (!this.beatsOn()) return false;
+    const since = nowMs - this.lastBeatMs;
+    return since < this.o.beatShowMs || (since < this.o.beatSettleMs && this._beatMoving());
+  }
+
+  // Is a beat's flare, wave or push still moving enough that the screen's rate should
+  // draw it? Each spring is measured against a full-strength beat of its own kind, so
+  // the answer does not depend on the sensitivity (they are all linear in it).
+  _beatMoving() {
+    const o = this.o;
+    const gain = this.beatGain;
+    if (!(gain > 0)) return false;
+    const moving = (s, full) => Math.abs(s.x) > o.beatRestEps * full || Math.abs(s.v) > o.beatRestSlope * full;
+    return moving(this.flare, gain) || moving(this.wave, gain) || moving(this.push, o.pushAmount * gain);
   }
 
   isAudioSettled(nowMs) {
@@ -599,6 +623,10 @@ export class GlowModel {
     if (msg.beat === true && this.playing && !this.reduced && this.style !== "ambient" &&
         this.beatGain > 0 && nowMs - this.lastBeatMs >= this.o.minBeatGapMs) {
       this.lastBeatMs = nowMs;
+      // The beat's own time, for the frame that steps over it: its flare, wave and push
+      // start there, not where that frame happens to land.
+      if (this.beatQueue.length >= MAX_QUEUED_BEATS) this.beatQueue.shift();
+      this.beatQueue.push(nowMs);
     }
   }
 
@@ -608,6 +636,7 @@ export class GlowModel {
       this.flare = { x: 0, v: 0 };
       this.wave = { x: 0, v: 0 };
       this.lastBeatMs = -Infinity;
+      this.beatQueue.length = 0;
     }
     this._snapIfHidden();
   }
@@ -634,7 +663,8 @@ export class GlowModel {
 
   // -- per frame --------------------------------------------------------------
   step(nowMs) {
-    const dt = this.lastMs === null ? 0 : clamp(nowMs - this.lastMs, 0, this.o.maxStepMs);
+    const prevMs = this.lastMs;
+    const dt = prevMs === null ? 0 : clamp(nowMs - prevMs, 0, this.o.maxStepMs);
     this.lastMs = nowMs;
     const o = this.o;
     const beatsOn = this.beatsOn();
@@ -646,18 +676,9 @@ export class GlowModel {
     if (this.reduced) {
       const k = dt > 0 ? 1 - Math.exp(-dt / o.reducedEaseMs) : 0;
       this.bright = { x: this.bright.x + (bt - this.bright.x) * k, v: 0 };
-      this.flare = { x: 0, v: 0 };
-      this.wave = { x: 0, v: 0 };
     } else {
       this.bright = springStep(this.bright, bt, dt, o.spring);
-      const since = nowMs - this.lastBeatMs;
-      const flareOn = beatsOn && since < o.flareHoldMs;
-      this.flare = springStep(this.flare, flareOn ? this.beatGain : 0, dt, o.flareSpring);
-      const waveOn = beatsOn && since >= o.waveDelayMs && since < o.waveDelayMs + o.waveHoldMs;
-      this.wave = springStep(this.wave, waveOn ? this.beatGain : 0, dt, o.waveSpring);
     }
-    const pushOn = beatsOn && nowMs - this.lastBeatMs < o.pushHoldMs;
-    this.push = this.reduced ? { x: 0, v: 0 } : springStep(this.push, pushOn ? o.pushAmount * this.beatGain : 0, dt, o.pushSpring);
 
     const show = this.shown(nowMs);
     if (show) this.vis = Math.min(1, this.vis + dt / o.fadeInMs);
@@ -668,8 +689,29 @@ export class GlowModel {
     const driftW = this.drift.advance(nowMs, this.driftTarget());
     const ambientW = this.ambient.advance(nowMs, this.ambientTarget());
     const hidden = !show && this.vis <= 0;
-    const speed = Math.max(o.minSpeed, 1 + this.push.x);
-    if (orbitW > 0 && !hidden) this.phase = mod(this.phase + (dt / o.lapMs) * speed, 1);
+
+    // A beat that landed inside this interval starts its flare, its wave and the push at
+    // its own time, never at the interval's start: a page that last looked 50 ms (or 200)
+    // ago would otherwise hand all of that time to a beat it has only just heard, and the
+    // first value after a beat would depend on the update rate. So the interval is cut
+    // where each beat landed, and every piece runs with the beat that is in force during
+    // it: before the first cut the one from the last step, after it the new one.
+    const startMs = prevMs === null ? nowMs : prevMs;
+    const endMs = startMs + dt;
+    const orbitOn = orbitW > 0 && !hidden;
+    let atMs = startMs;
+    let beatMs = this.beatAtMs;
+    for (const cutMs of this.beatQueue) {
+      if (!(cutMs > startMs && cutMs <= endMs)) continue;
+      this._beatStep(cutMs - atMs, cutMs, beatMs, orbitOn);
+      atMs = cutMs;
+      beatMs = cutMs;
+    }
+    const speed = this._beatStep(endMs - atMs, endMs, beatMs, orbitOn);
+    this.beatQueue.length = 0;
+    // The beat the model has integrated up to, for the next frame's first piece. A beat
+    // stamped ahead of the clock (a dev harness holding the flare at its peak) counts as now.
+    this.beatAtMs = Math.min(this.lastBeatMs, nowMs);
 
     let driftSpeed = 0;
     if (driftW > 0 && !hidden && !this.reduced) {
@@ -709,14 +751,40 @@ export class GlowModel {
       driftPhases: this.driftPhases,
       reduced: this.reduced,
       shown: show,
-      // A beat is on screen (beatLive): its flare and wave are timed windows, so the
-      // page takes every screen frame, whatever its update rate, until this is false.
+      // A beat is on screen (beatLive): its flare and wave are timed windows and its
+      // push runs longer still, so the page takes every screen frame, whatever its
+      // update rate, until this is false.
       beatLive: this.beatLive(nowMs),
       // Nothing will change until the next input or `wakeAtMs` (the pause
       // timer, or audio going stale): the renderer may stop its frame loop.
       settled,
       wakeAtMs: hidden ? null : this._nextTimer(nowMs, show),
     };
+  }
+
+  // One piece of a frame: the beat's three springs advanced by `pieceMs` and ending at
+  // `atMs`, with `beatMs` the beat in force during it (whose flare, wave and push
+  // windows apply). The comets move on by the speed the push leaves behind. Returns that
+  // speed, which is the frame's speed once the last piece has run.
+  _beatStep(pieceMs, atMs, beatMs, orbitOn) {
+    const o = this.o;
+    if (this.reduced) {
+      this.flare = { x: 0, v: 0 };
+      this.wave = { x: 0, v: 0 };
+      this.push = { x: 0, v: 0 };
+    } else {
+      const beatsOn = this.beatsOn();
+      const since = atMs - beatMs;
+      const flareOn = beatsOn && since < o.flareHoldMs;
+      this.flare = springStep(this.flare, flareOn ? this.beatGain : 0, pieceMs, o.flareSpring);
+      const waveOn = beatsOn && since >= o.waveDelayMs && since < o.waveDelayMs + o.waveHoldMs;
+      this.wave = springStep(this.wave, waveOn ? this.beatGain : 0, pieceMs, o.waveSpring);
+      const pushOn = beatsOn && since < o.pushHoldMs;
+      this.push = springStep(this.push, pushOn ? o.pushAmount * this.beatGain : 0, pieceMs, o.pushSpring);
+    }
+    const speed = Math.max(o.minSpeed, 1 + this.push.x);
+    if (orbitOn) this.phase = mod(this.phase + (pieceMs / o.lapMs) * speed, 1);
+    return speed;
   }
 
   _nextTimer(nowMs, show) {
@@ -1041,9 +1109,11 @@ export function layerDepths(w, h, borderPx = 6) {
 //                steps the model by the real time between updates, and every spring it
 //                uses is solved exactly (springStep), so fewer updates take the same
 //                curve at the same speed: only the values in between are missing. A beat
-//                is the exception: its flare and wave are timed windows (40-150 ms), so
-//                the page takes every screen frame for beatShowMs after one, and no beat
-//                can fall between two updates at any rate (GlowModel.beatLive).
+//                is the exception: its flare and wave are timed windows (40-150 ms) and
+//                its push outlasts them, so the page takes every screen frame from a beat
+//                until it has settled (beatShowMs at least, GlowModel.beatLive), and the
+//                beat's own time cuts the interval it landed in, so no beat is late or
+//                early at any rate.
 //   frameLook    the numbers one frame writes, already rounded to what the screen can
 //                tell apart (opacity in 1/255 steps). Two frames with the same key are
 //                the same picture, so the page writes no look values at all.
