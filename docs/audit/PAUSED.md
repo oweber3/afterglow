@@ -1,4 +1,4 @@
-# Audit fixes: paused 2026-12-08
+# Audit fixes: paused 2026-12-08 (batch 2 merged 2026-12-09)
 
 The owner paused the audit work on the laptop again to save cost. Batch 1
 (player-keyboard, site, media, settings, lyric-states) is already in `develop`.
@@ -6,30 +6,18 @@ The owner paused the audit work on the laptop again to save cost. Batch 1
 Process used: DeepSeek fixers, one Codex GPT-6.1 Terra (high) review per round,
 accept when no P1/P2 remain, lead re-runs all three suites before pushing.
 
-## Batch 2: `fix/audit-batch-2`
+## Batch 2: merged into `develop` (2026-12-09)
 
-`fix/audit-batch-2` merges credits (which carries home-looks and licensing), lyrics-matching,
-shared-controls and tests onto `develop` at b50bcae. Merge it into `develop` like any other branch.
+`fix/audit-batch-2` (credits with home-looks and licensing, lyrics-matching,
+shared-controls and tests) is in `develop`. At the merge, the lyrics cache's new key
+layout became version 15: the released 1.3 app writes 13 and develop had 14, both
+under the old layout, so LEGACY_CACHE_VERSION is 14. THIRD-PARTY-NOTICES.txt was
+regenerated for koffi (desktop wallpaper).
 
-`develop` had a new first-run setup (the setup-room-look and keep-home-open work), and it
-conflicted with home-looks' setup edits. The lead kept develop's setup, meaning the look step,
-the screens lead text and the step CSS. Home-looks' disabled arrow styling, `lookFor` and the
-`previewNote` "starting" overlay were kept. Re-check AG50, which covers short setup windows
-and tip cards, against the new setup.
+Still to re-check: AG50 (short setup windows and tip cards) against the newer setup.
 
-fix/docs is NOT in batch 2. It waits for fix/windows-lifecycle.
-
-## Ready to merge (reviewed, no P1/P2, suites passed; on GitHub)
-
-| Branch | Head | Rows | Merge notes |
-|---|---|---|---|
-| fix/lyrics-matching | ec9d627 | AG13-15, AG46, AG62, AG63 | |
-| fix/licensing | 0cfe3e4 | AG21 notices | |
-| fix/home-looks | 9f73f99 | AG07, AG50-52 | base 983b2e0; touches electron/main.js |
-| fix/credits | 3dc3eb4 | AG70 | contains home-looks + licensing + develop; merge after them (or instead of them) |
-| fix/shared-controls | 7336174 | AG64, AG65 | AG47 was reverted out of it on purpose |
-| fix/tests | 4c05770 | AG76, AG78, AG79 | pytest ~80 s now |
-| fix/docs | d393391 | AG12, AG48, AG66-68, AG72 | merge AFTER fix/windows-lifecycle: it documents next-launch updates and uninstall removing a pending update |
+fix/docs is NOT merged. It waits for fix/windows-lifecycle: it documents next-launch
+updates and uninstall removing a pending update.
 
 ## Not finished (pushed as-is, NOT merge-ready)
 
@@ -43,7 +31,7 @@ Uncommitted edits from the stopped fixers stay only in the laptop's T3 worktrees
 | fix/long-lyrics-b | 706a305 | AG29-31. Round 3 needed: the same shared-timestamp row/page skipping in Constellation (constellation.js ~401, fade measured from page change), Notifications windowRows (plan.js ~383, incl. split long words) and Liquid scrollAt partial groups (stanza.js ~376); Ribbon should cap the lift only when a row above exists. Ideally one time-based progress helper shared with long-lyrics-a. |
 | fix/packaging-hardening | d602584 | AG81, AG82. Round 2 needed: CSP is skipped for `/Views/...` on Windows (case-insensitive paths, server.py ~65): decide by the resolved file, test mixed case and encoded paths; optional IPv6 ws source. |
 | fix/desktop-a11y | (none) | AG37-39, AG53-55, based on fix/credits. First pass was stopped; edits only in the laptop worktree. |
-| fix/corner-cursor | (none) | Owner bug: over the corner capsule (looks grid + gear) in every look the cursor flickers between pointer and arrow. Suspects: idle-cursor class (web/shared/cursor.js), a drag region, hover changing the hit area. First pass was stopped. |
+| fix/corner-cursor | (none) | Probably done: develop 55a3285 "the mouse pointer no longer flickers between the arrow and the hand over buttons". Check the corner capsule in a few looks, then drop this branch. |
 
 ## Not started
 
