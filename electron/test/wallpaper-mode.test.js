@@ -22,6 +22,10 @@ function fixture(overrides = {}) {
     apply: async () => { calls.push('apply'); },
     restore: async () => { calls.push('restore'); },
     teardown: async () => { calls.push('teardown'); },
+    keepDisplayAwake: () => {
+      calls.push('keep-display-awake');
+      return () => calls.push('release-display');
+    },
     ...overrides,
   });
   return { mode, calls };
@@ -31,8 +35,9 @@ test('Start and Stop apply and restore once, serializing overlapping clicks', as
   const { mode, calls } = fixture();
   await Promise.all([mode.start(), mode.start()]);
   assert.equal(mode.state().active, true);
+  assert.deepEqual(calls, ['prepare', 'apply', 'keep-display-awake']);
   await Promise.all([mode.stop(), mode.stop()]);
-  assert.deepEqual(calls, ['prepare', 'apply', 'restore', 'teardown']);
+  assert.deepEqual(calls, ['prepare', 'apply', 'keep-display-awake', 'restore', 'release-display', 'teardown']);
   assert.equal(mode.state().active, false);
 });
 
@@ -51,9 +56,10 @@ test('failed restoration keeps Stop available and the renderer running', async (
   await mode.stop();
   assert.equal(mode.state().active, true);
   assert.match(mode.state().error, /Busy/);
+  assert.deepEqual(calls, ['prepare', 'apply', 'keep-display-awake']);
   await mode.stop();
   assert.equal(mode.state().active, false);
-  assert.deepEqual(calls, ['prepare', 'apply', 'teardown']);
+  assert.deepEqual(calls, ['prepare', 'apply', 'keep-display-awake', 'release-display', 'teardown']);
 });
 
 test('Start requires the running backend', async () => {
@@ -65,12 +71,14 @@ test('Start requires the running backend', async () => {
 
 test('a renderer teardown failure can be retried through Stop', async () => {
   let attempts = 0;
-  const { mode } = fixture({ teardown: async () => { if (!attempts++) throw Error('Busy'); } });
+  const { mode, calls } = fixture({ teardown: async () => { if (!attempts++) throw Error('Busy'); } });
   await mode.start();
   await mode.stop();
   assert.equal(mode.state().active, true);
   assert.match(mode.state().error, /Busy/);
+  assert.deepEqual(calls, ['prepare', 'apply', 'keep-display-awake', 'restore', 'release-display']);
   await mode.stop();
   assert.equal(mode.state().active, false);
   assert.equal(attempts, 2);
+  assert.equal(calls.filter((call) => call === 'release-display').length, 1);
 });

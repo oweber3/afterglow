@@ -7,10 +7,11 @@ function wallpaperLookURL(origin, displays) {
   return viewUrl(origin, 'bubbles', primary?.monitorId, 'wallpaper=1&fps=60&quality=full');
 }
 
-function createWallpaperMode({ getURL, prepare, apply, restore, teardown, onChange = () => {} }) {
+function createWallpaperMode({ getURL, prepare, apply, restore, teardown, keepDisplayAwake, onChange = () => {} }) {
   let active = false;
   let busy = false;
   let error = '';
+  let releaseDisplay;
   let pending = Promise.resolve();
   const state = () => ({ active, busy, error });
 
@@ -41,6 +42,7 @@ function createWallpaperMode({ getURL, prepare, apply, restore, teardown, onChan
       try {
         await prepare(url);
         await apply();
+        releaseDisplay = keepDisplayAwake?.();
         active = true;
       } catch (failure) {
         try {
@@ -57,6 +59,8 @@ function createWallpaperMode({ getURL, prepare, apply, restore, teardown, onChan
       if (!active && !recover) return;
       try {
         await restore();
+        releaseDisplay?.();
+        releaseDisplay = undefined;
         await teardown();
       } catch (failure) {
         active = true;

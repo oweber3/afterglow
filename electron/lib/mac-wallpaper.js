@@ -7,6 +7,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { setTimeout: wait } = require('node:timers/promises');
+const { powerSaveBlocker } = require('electron');
 const { createWallpaperMode } = require('./wallpaper-mode');
 
 const exec = promisify(execFile);
@@ -122,6 +123,10 @@ function makeMacWallpaper({ app, getURL, display, onChange, log = () => {} }) {
       await waitForFile(presented, 'macOS did not display the Afterglow wallpaper.');
     },
     restore: () => controlWallpaper('restore'),
+    keepDisplayAwake: () => {
+      const id = powerSaveBlocker.start('prevent-display-sleep');
+      return () => powerSaveBlocker.stop(id);
+    },
     teardown: async () => {
       await stopWorker();
       await exec('/usr/bin/pluginkit', ['-r', extension]).catch((err) => log(err.message));
