@@ -54,10 +54,11 @@
 <main id="setup" class="setup" hidden aria-labelledby="setup-title">
   <!-- the glow around the window edge, and (first time only) a line of light drawing round it -->
   <div class="setup-edge" aria-hidden="true"></div>
-  <svg class="setup-trace" viewBox="0 0 780 640" preserveAspectRatio="none" aria-hidden="true">
+  <svg class="setup-trace" viewBox="0 0 1200 880" aria-hidden="true">
     <defs><linearGradient id="setup-trace-colours" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb23a"/><stop offset=".45" stop-color="#ff6281"/><stop offset="1" stop-color="#9b57ff"/></linearGradient></defs>
-    <path class="soft" pathLength="100" d="M390 1.5H770.5Q778.5 1.5 778.5 9.5V630.5Q778.5 638.5 770.5 638.5H9.5Q1.5 638.5 1.5 630.5V9.5Q1.5 1.5 9.5 1.5Z"/>
-    <path class="core" pathLength="100" d="M390 1.5H770.5Q778.5 1.5 778.5 9.5V630.5Q778.5 638.5 770.5 638.5H9.5Q1.5 638.5 1.5 630.5V9.5Q1.5 1.5 9.5 1.5Z"/>
+    <!-- home.mjs draws both paths at the window's size (setupTracePath) when the opening starts -->
+    <path class="soft" pathLength="100" d=""/>
+    <path class="core" pathLength="100" d=""/>
   </svg>
 
   <section class="step welcome" data-step="welcome">

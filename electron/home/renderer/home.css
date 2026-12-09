@@ -310,6 +310,39 @@ ul.tips kbd, ul.tips .keys b { font: 600 var(--ag-text-12-5) var(--ag-font-mono)
 .is-reduced :is(.btn.main:hover, .btn:active, .icon-btn:active, .ctrl-btn:active, .chip:active) { transform: none; }
 .is-reduced dialog.help[open] { animation: dialog-fade 150ms ease backwards; }
 
+/* -- Home's normal size (1200 x 880 and up) ------------------------------------------- */
+/* The steps were laid out for the old 780 x 640 window. At Home's size they sit in the
+   middle of the room, wider and in bigger type, so the window doesn't look half empty. */
+@media (min-width: 940px) and (min-height: 760px) {
+  .setup { --setup-title-size: 52px; }
+  .step { max-width: 820px; display: flex; flex-direction: column; justify-content: safe center; padding-block: var(--ag-space-24); }
+  .step[hidden] { display: none; }
+  .step-title { font-size: var(--setup-title-size); }
+  .eyebrow { font-size: var(--ag-text-13); }
+  .lead { margin-top: var(--ag-space-14); font-size: var(--ag-text-15); }
+
+  .step.welcome { gap: var(--ag-space-44); flex-direction: row; }
+  .eclipse { width: 300px; }
+  .eclipse .halo { filter: blur(17.25px); }
+  .wordmark { font-size: var(--ag-text-14); }
+  .tagline { margin-top: var(--ag-space-18); font-size: 58px; }
+  .hello .sub { margin-top: var(--ag-space-18); font-size: var(--ag-text-15); max-width: 44ch; }
+
+  .setup .panel { margin-top: var(--ag-space-28); }
+  .panel .row { gap: var(--ag-space-18); padding: var(--ag-space-18) var(--ag-space-4); }
+  .panel .row svg { width: 22px; height: 22px; padding: var(--ag-space-11); }
+  .panel .row b { font-size: var(--ag-text-15); }
+  .panel .row span { font-size: var(--ag-text-13-5); }
+  .note { font-size: var(--ag-text-13); }
+
+  .step[data-step="screens"] { max-width: 1040px; justify-content: flex-start; padding-top: var(--ag-space-16); }
+  .setup-stage { width: min(100cqw, 100cqh * 16 / 9, 760px); }
+  .looks { gap: var(--ag-space-14) var(--ag-space-12); }
+
+  ul.tips { gap: var(--ag-space-14); margin-top: var(--ag-space-30); }
+  ul.tips li { padding: var(--ag-space-20); font-size: var(--ag-text-13-5); }
+}
+
 /* -- a narrow window -------------------------------------------------------------- */
 @media (max-width: 640px) {
   .eclipse { width: 150px; }
