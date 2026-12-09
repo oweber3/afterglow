@@ -26,7 +26,10 @@ test('Home shows lock screen mode and its status only on a supported Mac', () =>
   ]) {
     const elements = new Map();
     for (const id of ['lock-screen-btn', 'lock-screen-status']) elements.set(id, { setAttribute() {} });
-    render.runInNewContext({ app: { platform, lockScreenMode, setup, backend: 'running' }, $: (id) => elements.get(id) });
+    render.runInNewContext({
+      app: { platform, lockScreenMode, setup, backend: 'running' }, $: (id) => elements.get(id),
+      lockScreen: null, syncLockScreenLook() {},
+    });
     assert.equal(elements.get('lock-screen-btn').hidden, !visible, platform);
     assert.equal(elements.get('lock-screen-status').hidden, !visible, platform);
   }

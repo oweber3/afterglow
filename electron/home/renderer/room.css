@@ -89,8 +89,8 @@
   box-shadow: none;
   color: var(--room-muted);
 }
-.home-window .titlebar-actions .icon-btn:hover,
-.home-window #home .icon-btn:hover { background: var(--ag-glass-hover); color: var(--room-paper); }
+.home-window:not(.in-setup) .titlebar-actions .icon-btn:not(:disabled):hover,
+.home-window #home .icon-btn:not(:disabled):hover { background: var(--ag-glass-hover); color: var(--room-paper); }
 
 #home {
   display: grid;
@@ -143,6 +143,30 @@
   pointer-events: none;
 }
 .preview-screen iframe.ready { opacity: var(--stage-light); }
+/* Until the lyrics service answers, the preview's own drawing and line stand in for the
+   view that isn't there yet (home.mjs renderPreviewWait). */
+.preview-wait {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ag-space-12);
+  padding: var(--ag-space-16);
+  border-radius: var(--ag-radius-10);
+  color: var(--room-muted);
+  font-size: var(--ag-text-12);
+  text-align: center;
+  pointer-events: none;
+}
+.preview-wait[hidden] { display: none; }
+.preview-wait-draw { display: block; width: min(46%, 320px); }
+.preview-wait-draw > .pv { aspect-ratio: 16 / 9; opacity: .45; animation: preview-wait 2.4s ease-in-out infinite alternate; }
+.preview-wait p { margin: 0; }
+@keyframes preview-wait { from { opacity: .22; } to { opacity: .55; } }
+.is-reduced .preview-wait-draw > .pv { animation: none; opacity: .4; }
 .preview-screen::after, .look-mini::after {
   position: absolute;
   inset: 0;
@@ -187,11 +211,12 @@
 #look-count { min-width: 7ch; text-align: center; font-size: var(--ag-text-12); color: var(--room-muted); font-variant-numeric: tabular-nums; }
 .look-description { margin: var(--ag-space-4) 0 0; color: var(--room-muted); }
 .lyrics-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ag-space-12); margin-top: var(--ag-space-16); }
-.lyrics-actions:has(#lock-screen-btn:not([hidden])) { align-items: stretch; flex-wrap: nowrap; }
-.lyrics-actions:has(#lock-screen-btn:not([hidden])) .lyrics-primary { min-width: 0; }
+/* Three buttons in a row (Mac: lock screen mode; Windows: desktop lyrics): they share the line. */
+.lyrics-actions:has(#lock-screen-btn:not([hidden]), #desktop-btn:not([hidden])) { align-items: stretch; flex-wrap: nowrap; }
+.lyrics-actions:has(#lock-screen-btn:not([hidden]), #desktop-btn:not([hidden])) .lyrics-primary { min-width: 0; }
 .lyrics-secondary-group { display: flex; gap: inherit; min-width: 0; max-width: 100%; }
 .lyrics-secondary-group:not(:has(> :not([hidden]))) { display: none; }
-.lyrics-secondary-group:has(#lock-screen-btn:not([hidden])) .lyrics-secondary { min-width: 0; white-space: normal; }
+.lyrics-secondary-group:has(#lock-screen-btn:not([hidden]), #desktop-btn:not([hidden])) .lyrics-secondary { min-width: 0; white-space: normal; }
 .lyrics-primary, .lyrics-secondary {
   display: inline-flex;
   align-items: center;
@@ -303,15 +328,22 @@
   align-content: start;
   gap: var(--ag-space-14) var(--ag-space-10);
   min-height: 0;
-  padding: var(--ag-space-6) var(--ag-space-6) var(--ag-space-10);
+  /* room under the last row, so a grid whose last row is only half showing can still be
+     scrolled clear of the fade below */
+  padding: var(--ag-space-6) var(--ag-space-6) var(--ag-space-18);
   margin: calc(-1 * var(--ag-space-6));
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-snap-type: y proximity;
-  scroll-padding-block: var(--ag-space-6);
+  scroll-padding-block: var(--ag-space-6) var(--ag-space-18);
 }
-.look-grid::-webkit-scrollbar { width: 4px; }
-.look-grid::-webkit-scrollbar-thumb { background: var(--ag-white-17); border-radius: var(--ag-radius-pill); }
+.look-grid::-webkit-scrollbar { width: 6px; }
+.look-grid::-webkit-scrollbar-thumb { background: var(--ag-white-30); border-radius: var(--ag-radius-pill); }
+/* More looks below (picker.mjs sets .has-more): the bottom edge fades, so a row cut in
+   half reads as "there is more", and the fade goes once the last row is in view. */
+.look-grid.has-more {
+  mask-image: linear-gradient(#000 calc(100% - var(--ag-space-24)), transparent);
+}
 .look-tile { width: 100%; display: block; padding: 0; border: 0; border-radius: var(--ag-radius-9); background: none; text-align: left; scroll-snap-align: start; }
 .look-mini { display: block; position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--ag-radius-9); }
 .look-mini > .pv {
@@ -669,12 +701,30 @@ body:has(#customise-popover:popover-open) #look-customise { outline: none; }
   .look-caption { margin-top: var(--ag-space-6); }
 }
 
+/* A narrow window: the look's name and its buttons keep a line of their own, with the
+   arrows and their count under it, instead of the two rows wrapping into each other. */
+@media (max-width: 939px) {
+  .home-window { --look-title-size: var(--ag-text-24); }
+  .look-heading {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ag-space-8) var(--ag-space-4);
+  }
+  .look-identity { flex: 1 1 100%; min-width: 0; gap: var(--ag-space-6); }
+  #look-title { flex: 1 1 auto; min-width: 0; }
+  .look-nav { margin-left: auto; }
+  #look-count { min-width: 0; }
+  .gallery-heading { flex-wrap: wrap; row-gap: var(--ag-space-4); }
+  #favourites-filter { flex: none; margin-left: auto; }
+}
+
+/* The side panel is narrow here too: the lyric buttons take a line each. */
 @media (max-width: 700px) {
   .home-window { --room-padding: var(--ag-space-16); --look-side: 196px; }
   .dock { gap: var(--ag-space-8); padding-inline: var(--ag-space-12); }
   .now-playing { flex-basis: 156px; }
-  .lyrics-actions { gap: var(--ag-space-8); }
-  .lyrics-primary { min-width: 0; }
-  .look-heading { gap: var(--ag-space-4); align-items: flex-start; }
+  .look-heading { margin-top: var(--ag-space-18); }
   #look-customise { padding-inline: var(--ag-space-8); }
+  .lyrics-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ag-space-8); }
+  .lyrics-primary, .lyrics-secondary { width: 100%; min-width: 0; }
 }

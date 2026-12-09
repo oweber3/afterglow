@@ -133,31 +133,74 @@ export function connectionView({ backend = "running", connected = false, status 
   };
 }
 
-// The approved gallery order and each full-screen look's light.
-export const HOME_LOOKS = [
-  ["album_art", "Album", "Sleeve notes for the song you are hearing.", "#f0d9b5", "#c99a63", "#a5764a"],
-  ["aura", "Aura", "Each word arrives in its own soft haze.", "#ff9fb0", "#e05f8a", "#b25fd0"],
-  ["bubbles", "Bubbles", "Words rise in small spheres of light.", "#ffb23a", "#e2723c", "#c9473f"],
-  ["cascade", "Cascade", "The line falls into place, one word at a time.", "#b98cff", "#7a5cff", "#4f6bff"],
-  ["constellation", "Constellation", "Words come out one by one, like stars.", "#cfd9ff", "#7f8fd0", "#6a6fc0"],
-  ["eclipse", "Eclipse", "Album-colored space with an eclipse that can cross between your screens.", "#ff8a5c", "#c2452d", "#2a0906"],
-  ["glass", "Glass", "Light bends through every word as it lands.", "#8fe8f2", "#4fb9d0", "#5a8be0"],
-  ["kinetic", "Kinetic", "Big, bold words that land on the beat.", "#ff7a4d", "#ff4d3d", "#ffb23a"],
-  ["lens", "Lens", "One word at a time, held in the light.", "#ffd166", "#e8a03a", "#e86a3a"],
-  ["liquid", "Liquid", "Words drift out of the dark and settle.", "#7ce6c8", "#37a99b", "#4fb0e0"],
-  ["map", "Map", "The song walks you across a city at night.", "#9cc4ff", "#5a86d6", "#7a6cf0"],
-  ["neon", "Neon", "A thin, hot current runs through every word.", "#ff5f9e", "#c23a86", "#9b57ff"],
-  ["ribbon", "Ribbon", "The line unspools like one long thread of light.", "#ffa06b", "#ff7a52", "#ff4f7a"],
-].map(([view, name, description, colour, ember, violet]) => ({
-  view, name, description, colour, ember, violet,
-}));
+// What the preview says while no look can load into it yet: the lyrics service is
+// starting, or Home is waiting for the connection again. "" once a look can show
+// (and during first-time setup, which has no preview).
+//   backend: 'starting' | 'running' | 'restarting' | 'failed' (the app's backend process)
+export function previewNote({ backend = "running", connected = false, setup = false } = {}) {
+  if (setup || connected) return "";
+  switch (backend) {
+    case "starting": return "Starting the lyrics service…";
+    case "restarting": return "Restarting the lyrics service…";
+    case "failed": return "The lyrics service stopped";
+    default: return "Reconnecting to the lyrics service…";
+  }
+}
 
-const fullScreenViews = HOME_LOOKS.map((look) => look.view);
+// Afterglow's amber: the window's own colour with no song, and the light of a look
+// Home has no drawing of.
+export const BRAND_ACCENT = "#f2955a";
+
+// What Home says and draws for each look: [description, colour, ember, violet]. The
+// looks themselves are VIEW_CHOICES (the settings page's one list of the views the
+// backend accepts), so Home offers every look and a new one reaches it by name. This
+// only adds the words and the light; a look missing here still shows, in the amber.
+const LOOK_DETAILS = {
+  album_art: ["Sleeve notes for the song you are hearing.", "#f0d9b5", "#c99a63", "#a5764a"],
+  aura: ["Each word arrives in its own soft haze.", "#ff9fb0", "#e05f8a", "#b25fd0"],
+  bubbles: ["Words rise in small spheres of light.", "#ffb23a", "#e2723c", "#c9473f"],
+  cascade: ["The line falls into place, one word at a time.", "#b98cff", "#7a5cff", "#4f6bff"],
+  constellation: ["Words come out one by one, like stars.", "#cfd9ff", "#7f8fd0", "#6a6fc0"],
+  eclipse: ["Album-colored space with an eclipse that can cross between your screens.", "#ff8a5c", "#c2452d", "#2a0906"],
+  glass: ["Light bends through every word as it lands.", "#8fe8f2", "#4fb9d0", "#5a8be0"],
+  kinetic: ["Big, bold words that land on the beat.", "#ff7a4d", "#ff4d3d", "#ffb23a"],
+  lens: ["One word at a time, held in the light.", "#ffd166", "#e8a03a", "#e86a3a"],
+  liquid: ["Words drift out of the dark and settle.", "#7ce6c8", "#37a99b", "#4fb0e0"],
+  map: ["The song walks you across a city at night.", "#9cc4ff", "#5a86d6", "#7a6cf0"],
+  neon: ["A thin, hot current runs through every word.", "#ff5f9e", "#c23a86", "#9b57ff"],
+  notifications: ["The lyrics come in as a stack of notifications.", "#b8a6ff", "#7d6bff", "#4fd0e0"],
+  ribbon: ["The line unspools like one long thread of light.", "#ffa06b", "#ff7a52", "#ff4f7a"],
+};
+
+// Home's gallery: every look, in its approved order (by name).
+export const HOME_LOOKS = VIEW_CHOICES
+  .map(({ value, label }) => {
+    const [description = "", colour = BRAND_ACCENT, ember = BRAND_ACCENT, violet = BRAND_ACCENT] =
+      LOOK_DETAILS[value] || [];
+    return { view: value, name: label, description, colour, ember, violet };
+  })
+  .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+const looks = new Map(HOME_LOOKS.map((look) => [look.view, look]));
+
+// The look an id names, with its name, words and light. An id Home has no look for (a
+// newer backend's look, say) keeps its own name and the amber: it never borrows another
+// look's label or drawing. `unknown` marks it for the gallery.
+export function lookFor(view) {
+  const known = looks.get(view);
+  if (known) return known;
+  const name = typeof view === "string" && view.trim() ? view : "Unknown look";
+  return { view, name, description: "", colour: BRAND_ACCENT, ember: BRAND_ACCENT, violet: BRAND_ACCENT, unknown: true };
+}
+
+// A look id a screen can show: anything but Off. Ids Home can't draw still count, so a
+// screen keeps its own look's name rather than being called Kinetic.
+const isLookView = (view) => typeof view === "string" && view.trim() !== "" && view !== "off";
 
 export function screenLook(screen, rememberedView, fallbackView = "kinetic") {
   const configured = screen?.view;
   const candidates = screen?.active ? [configured, rememberedView, fallbackView] : [rememberedView, configured, fallbackView];
-  return candidates.find((view) => fullScreenViews.includes(view)) ?? "kinetic";
+  return candidates.find(isLookView) ?? "kinetic";
 }
 
 export function toggledScreenView(screen, selectedView, rememberedView) {
@@ -166,6 +209,17 @@ export function toggledScreenView(screen, selectedView, rememberedView) {
 
 export function galleryLooks(favourites, filter) {
   return filter ? HOME_LOOKS.filter((look) => favourites.includes(look.view)) : HOME_LOOKS;
+}
+
+// Whether a scrolling box still has more below what it shows: the gallery fades its bottom
+// edge while so (picker.mjs sets .has-more), so a row cut in half reads as "there is more".
+// box: anything with scrollTop, scrollHeight and clientHeight (an element, or a stand-in).
+export function hasMoreBelow(box, slack = 4) {
+  const scrollTop = Number(box?.scrollTop) || 0;
+  const scrollHeight = Number(box?.scrollHeight) || 0;
+  const clientHeight = Number(box?.clientHeight) || 0;
+  if (scrollHeight <= clientHeight) return false;
+  return scrollHeight - (scrollTop + clientHeight) > slack;
 }
 
 export function nextLook(view, direction, looks = HOME_LOOKS) {
@@ -353,9 +407,8 @@ export function setupTips(platform = "win32") {
 // -- colour and progress -----------------------------------------------------------------
 
 // The window's accent: the album's colour, made readable on the dark window, plus the
-// text colour for a button filled with it. With no song (or no colour): Afterglow's amber.
+// text colour for a button filled with it. With no song (or no colour): BRAND_ACCENT.
 // track: the backend's `track` (color, palette). Returns { accent, onAccent } as "#rrggbb".
-export const BRAND_ACCENT = "#f2955a";
 export function uiAccent(track) {
   const pick = [track && track.color, ...((track && Array.isArray(track.palette)) ? track.palette : [])]
     .find((c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c));
@@ -434,7 +487,7 @@ export function formatTime(ms) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
-// A screen's picture size in the home window: `height` px tall, as wide as the monitor's
+// A screen's picture size in the home window: `height` px tall, as wide as the screen's
 // shape (kept between a tall portrait and a wide ultrawide).
 export function tileSize(screen, height = 96) {
   const w = Number(screen && screen.width), h = Number(screen && screen.height);

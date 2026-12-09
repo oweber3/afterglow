@@ -820,7 +820,7 @@ function wake(force = false) {
     wakeTimer = 0;
   }
   pending = true;
-  if (wallpaper) return; // Bubbles draws the glow in the same frame as the lyrics.
+  if (wallpaper) return; // The look draws the glow in its own frames (shared/wallpaper-glow.js).
   const wait = force ? 0 : pacer.waitMs(performance.now());
   if (wait > 1) wakeTimer = setTimeout(() => { wakeTimer = 0; rafId = requestAnimationFrame(frame); }, wait);
   else rafId = requestAnimationFrame(frame);

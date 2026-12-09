@@ -124,6 +124,13 @@
     <div class="lamp">
       <div class="preview-corona" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="preview-screen" id="hero-preview"></div>
+      <!-- While no look can load yet (the service is starting), the preview shows its
+           drawing and one line instead of an empty screen. Decorative: the dock says
+           the same words, and it is the one that is announced. -->
+      <div class="preview-wait" id="preview-wait" aria-hidden="true" hidden>
+        <span class="preview-wait-draw" id="preview-wait-draw"></span>
+        <p id="preview-wait-text"></p>
+      </div>
       <span class="sample-tag" id="sample-tag" hidden>Sample lyrics</span>
     </div>
     <div class="look-heading">
@@ -165,10 +172,15 @@
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="10" rx="2"/><rect x="7.5" y="7.5" width="5" height="3" rx=".6"/></svg>
           <span id="floating-label">Floating lyrics</span>
         </button>
+        <button type="button" id="desktop-btn" class="lyrics-secondary" aria-pressed="false" hidden title="Lyrics on your desktop, behind your icons and windows">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5.5 14.5h5M8 11.5v3"/><rect x="3.5" y="4.5" width="2" height="2" rx=".4"/></svg>
+          <span id="desktop-label">Desktop lyrics</span>
+        </button>
         <button type="button" id="lock-screen-btn" class="lyrics-secondary" aria-pressed="false" hidden>Start lock screen mode</button>
       </div>
     </div>
     <p class="look-description" id="lock-screen-status" role="status" hidden></p>
+    <p class="look-description" id="desktop-status" role="status" hidden></p>
   </section>
 
   <aside class="home-side">
