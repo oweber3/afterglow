@@ -239,14 +239,14 @@ test("select controller: opens, selects, closes with plain fade, and returns foc
 
   const picked = [];
   select.bind(btn, {
-    options: [["view", "Each view's own"], ["clean", "Clean"], ["serif", "Serif"]],
+    options: [["view", "Each look's own"], ["clean", "Clean"], ["serif", "Serif"]],
     value: "view",
     font: true,
     label: "Font",
     onChange: (v) => picked.push(v),
   });
 
-  assert.equal(btn.textContent, "Each view's own");
+  assert.equal(btn.textContent, "Each look's own");
   btn.click();
   assert.equal(menuEl.hidden, false);
   assert.equal(btn.getAttribute("aria-expanded"), "true");

@@ -84,7 +84,7 @@ function showSaved(state) {
     el.classList.add("ok");
     savedTimer = setTimeout(() => el.classList.add("fade"), 1500);
   } else if (state === "err") {
-    el.textContent = server.connected ? "Not saved (the backend didn't accept it)" : "Not saved (backend not connected)";
+    el.textContent = server.connected ? "Not saved (the lyrics service didn't accept it)" : "Not saved (the lyrics service isn't connected)";
     el.classList.add("err");
     savedTimer = setTimeout(() => el.classList.add("fade"), 4000);
   }
@@ -1285,7 +1285,7 @@ function renderPreviewColumn(c, eff) {
   }
   c.slot.setView(view);
   const off = m && !monActive(eff, m);
-  c.cap.textContent = m ? `${viewLabel(view)} · ${m.width} × ${m.height}${off ? " (this monitor is off)" : ""}` : viewLabel(view);
+  c.cap.textContent = m ? `${viewLabel(view)} · ${m.width} × ${m.height}${off ? " (this screen is off)" : ""}` : viewLabel(view);
   // the monitor's shape, as big as the column allows
   const colW = c.frame.parentElement.clientWidth;
   if (colW > 0) {
@@ -1393,7 +1393,7 @@ for (const [id, key] of [["glow-border", "glow_border_px"], ["glow-brightness", 
 }
 
 selects.bind($("lyrics-font-select"), {
-  options: [["view", "Each view's own"], ...FONT_OPTIONS],
+  options: [["view", "Each look's own"], ...FONT_OPTIONS],
   value: DEFAULTS.lyrics_font,
   font: true,
   label: "Font",

@@ -224,7 +224,7 @@ test('isPackaged: only a packaged Electron app', () => {
 test('installed app: a missing bundled backend and the mock give clear errors', async () => {
   const port = await freePort();
   const missing = new Backend({ root: process.cwd(), port, packaged: true, resourcesPath: path.join(process.cwd(), 'no-such-dir'), log: () => {} });
-  await assert.rejects(missing.start(), /backend is missing .*Reinstall Afterglow/);
+  await assert.rejects(missing.start(), /Part of Afterglow is missing .*Reinstall Afterglow/);
   const mock = new Backend({ root: process.cwd(), port, mock: true, packaged: true, resourcesPath: process.cwd(), log: () => {} });
   await assert.rejects(mock.start(), /mock feed is not part of the installed app/);
 });

@@ -101,10 +101,10 @@ function introOpen({ introSeen = false } = {}) {
 // "How it works" panel. Ctrl+Alt+F does not clash with the older S/A/1/2/3/Q.
 const HOTKEYS = Object.freeze([
   { accel: 'Ctrl+Alt+F', action: 'toggleFullScreen', label: 'Start or stop full screen' },
-  { accel: 'Ctrl+Alt+1', action: 'cycle1', label: 'Next view on monitor 1 (2, 3 the same)' },
+  { accel: 'Ctrl+Alt+1', action: 'cycle1', label: 'Next look on screen 1 (2, 3 the same)' },
   { accel: 'Ctrl+Alt+2', action: 'cycle2', label: null },
   { accel: 'Ctrl+Alt+3', action: 'cycle3', label: null },
-  { accel: 'Ctrl+Alt+A', action: 'toggleAll', label: 'All monitors on or off' },
+  { accel: 'Ctrl+Alt+A', action: 'toggleAll', label: 'All screens on or off' },
   { accel: 'Ctrl+Alt+S', action: 'openSettings', label: 'Open settings' },
   // Comma and period: [ and ] are typed with AltGr (= Ctrl+Alt) on many layouts,
   // and Ctrl+Alt+arrows rotate the screen on some graphics drivers.
@@ -134,12 +134,12 @@ function hotkeyRows(failed = [], platform = process.platform) {
     if (!h.label) continue;
     if (h.action === 'cycle1') {
       const keys = ['Ctrl+Alt+1', 'Ctrl+Alt+2', 'Ctrl+Alt+3'];
-      rows.push({ keys: `${keyLabel('Ctrl+Alt+1', platform)} / 2 / 3`, label: 'Next view on monitor 1, 2 or 3', ok: keys.every((k) => !bad.has(k)) });
+      rows.push({ keys: `${keyLabel('Ctrl+Alt+1', platform)} / 2 / 3`, label: 'Next look on screen 1, 2 or 3', ok: keys.every((k) => !bad.has(k)) });
       continue;
     }
     rows.push({ keys: keyLabel(h.accel, platform), label: h.label, ok: !bad.has(h.accel) });
   }
-  rows.push({ keys: 'Esc', label: 'On a lyric screen: back to this window (album view: closes the big cover first)', ok: true });
+  rows.push({ keys: 'Esc', label: 'On a lyric screen: back to this window (Album look: closes the big cover first)', ok: true });
   return rows;
 }
 

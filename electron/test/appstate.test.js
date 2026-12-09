@@ -94,7 +94,7 @@ test('hotkeys: Ctrl+Alt+F added without clashing; the home window lists them', (
   assert.deepEqual(keys, ['Ctrl+Alt+F', 'Ctrl+Alt+1 / 2 / 3', 'Ctrl+Alt+A', 'Ctrl+Alt+S', 'Ctrl+Alt+,', 'Ctrl+Alt+.', 'Ctrl+Alt+L', 'Ctrl+Alt+T', 'Ctrl+Alt+Q', 'Esc']);
   assert.equal(rows.find((r) => r.keys.startsWith('Ctrl+Alt+1')).ok, false, 'one of 1/2/3 is taken');
   assert.ok(rows.filter((r) => r.keys !== 'Ctrl+Alt+1 / 2 / 3').every((r) => r.ok));
-  for (const want of [/full screen/i, /view/i, /settings/i, /quit/i]) assert.ok(rows.some((r) => want.test(r.label)), String(want));
+  for (const want of [/full screen/i, /next look/i, /settings/i, /quit/i]) assert.ok(rows.some((r) => want.test(r.label)), String(want));
 });
 
 test('hotkeys on a Mac: shown as Control-Option symbols, same keys registered', () => {
@@ -375,4 +375,24 @@ test('screensForHome: each screen carries the display\'s own name and the main s
   assert.deepEqual(unmatched.map((s) => s.displayName), ['Screen 1', 'Screen 2', 'Screen 3']);
   assert.deepEqual(unmatched.map((s) => s.primary), [false, true, false], 'the backend\'s primary flag');
   assert.ok(unmatched.every((s) => typeof s.name === 'string' && s.name.length > 0 && s.active === false));
+});
+
+// The app says look and screen, as Home and the website do: never view or monitor in what a
+// user reads (the hotkey list, the tray menu, the player bar and the quick panel).
+test('what the user reads says look and screen, never view or monitor', () => {
+  const said = /\b(views?|monitors?)\b/i;
+  for (const row of appstate.hotkeyRows([], 'win32')) assert.doesNotMatch(row.label, said, row.label);
+  for (const h of appstate.HOTKEYS) if (h.label) assert.doesNotMatch(h.label, said, h.label);
+  const root = path.join(__dirname, '..', '..');
+  const main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
+  for (const [, label] of main.matchAll(/label: '([^']+)'/g)) {
+    if (label === 'View') continue; // the Mac menu bar's standard View menu
+    assert.doesNotMatch(label, said, `tray or menu: ${label}`);
+  }
+  const shared = ['controlbar.js', 'quickpanel.js'].map((f) => fs.readFileSync(path.join(root, 'web', 'shared', f), 'utf8'));
+  for (const js of shared) {
+    for (const [, text] of js.matchAll(/(?:title|"aria-label"|label)[:,] ?[`"]([^`"]*)[`"]/g)) {
+      assert.doesNotMatch(text, said, text);
+    }
+  }
 });

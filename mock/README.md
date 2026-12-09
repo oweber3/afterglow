@@ -46,7 +46,7 @@ Start the mock, then open the view in a browser. Pages are served by the mock it
 | `--lyrics-status S` | force `loading`, `synced`, `plain`, `instrumental` or `not_found` |
 | `--offset MS` | starting `lyrics_offset_ms` |
 | `--reduced-motion` | send `settings.reduced_motion: true` |
-| `--motion` | every track carries `motion` (the backend's optional, unofficial motion artwork) pointing at a made-up test video: a 4 s colour-cycling gradient, `/motion/mock-square.mp4` (320x320) and `/motion/mock-tall.mp4` (240x320). Made once with ffmpeg into `%TEMP%\afterglow-mock-motion`; without ffmpeg on PATH the flag is ignored with a message. Never a real Apple video. |
+| `--motion` | every track carries `motion` (the backend's optional, unofficial motion artwork) pointing at a made-up test video: a 4 s color-cycling gradient, `/motion/mock-square.mp4` (320x320) and `/motion/mock-tall.mp4` (240x320). Made once with ffmpeg into `%TEMP%\afterglow-mock-motion`; without ffmpeg on PATH the flag is ignored with a message. Never a real Apple video. |
 
 ### Keys
 
@@ -78,7 +78,7 @@ Work when the mock runs in a terminal; ignored (no error) when stdin is not a te
 | `reduced_motion` | `true` / `false`: sent as `settings.reduced_motion` |
 | `bubbles_header`, `bubbles_background` | the Bubbles view's options (`song` / `clock` / `both` / `none`; `black` / `art` / `color`), sent in `settings`; also accepted in `set_settings` |
 | `bubbles_clock_font`, `bubbles_song_font` | font styles of the Bubbles clock and song header (`system` / `rounded` / `clean` / `thin` / `serif` / `condensed` / `heros`), sent in `settings`; also accepted in `set_settings` |
-| `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `liquid_background`, `album_background` | each view's background: `black`, `art` (blurred album art) or `color` (soft album colours); default `black`, except `album_background`: `color`. Sent in `settings`, accepted in `set_settings`. |
+| `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `liquid_background`, `album_background` | each view's background: `black`, `art` (blurred album art) or `color` (soft album colors); default `black`, except `album_background`: `color`. Sent in `settings`, accepted in `set_settings`. |
 | `lyrics_font`, `lyrics_align` | the lyric font (`view` = each view's own, or `system`, `rounded`, `clean`, `thin`, `serif`, `condensed`, `heros`) and alignment (`view`, `left`, `center`); default `view` for both. Sent in `settings`, accepted in `set_settings`. |
 | `album_layout`, `kinetic_card`, `lens_highlight`, ... | each view's own look options: the same keys, values and defaults as the backend (web/shared/data/viewoptions.json; README "Each view's look options"). Sent in `settings`, accepted in `set_settings`; an invalid value gives a 400. |
 | `bubbles_place_card`, `lyrics_text_scale`, `accent_color` | look options, sent in `settings` and accepted in `set_settings`: `true` / `false` (default `true`); a number 0.75 to 1.5 (default 1.0); `"album"` (default) or a lower-case `"#rrggbb"`. Bad values: 400 here, rejected in `set_settings`. |
@@ -143,4 +143,4 @@ The mock feed above sends exact positions, so it never exercises the backend's p
 
 Columns: `wrong word` (seconds the shown word was not the sung one, made-up word grid of 250-650 ms words), `(song)` (of which another song or none was shown), `p95` / `max` (|shown - true| in ms while on the right song), `settle` (worst seconds from a tricky moment until the view stays within 100 ms). `tests/test_drift.py` holds a bar per case; `tests/test_drift_view.mjs` replays every case through the real `web/shared/client.js` and checks it shows exactly the scored positions. To add a case, add a `@_case` function to `mock/drift.py` and its bar to `BARS` in `tests/test_drift.py`.
 
-What the simulation cannot know: how Apple Music behaves on waking from sleep, after a clock jump, or when its timeline goes missing for long. Those cases use plausible behaviour (the timer carries on; reports keep their usual staleness) and check that the backend recovers whatever the first reports say.
+What the simulation cannot know: how Apple Music behaves on waking from sleep, after a clock jump, or when its timeline goes missing for long. Those cases use plausible behavior (the timer carries on; reports keep their usual staleness) and check that the backend recovers whatever the first reports say.

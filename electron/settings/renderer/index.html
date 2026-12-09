@@ -46,13 +46,13 @@
     <h1 class="brand"><img class="logo" id="logo" src="../../../web/shared/logo/logo-32.png" srcset="../../../web/shared/logo/logo-32.png 1x, ../../../web/shared/logo/logo-64.png 2x" alt="" width="18" height="18">Afterglow <span>Settings</span></h1>
     <div class="right">
       <span id="saved" class="saved" role="status" aria-live="polite"></span>
-      <span class="conn-warn" id="conn-warn" role="status" hidden>Backend reconnecting…</span>
+      <span class="conn-warn" id="conn-warn" role="status" hidden>Reconnecting to the lyrics service…</span>
     </div>
   </header>
 
   <!-- ===== Screens ===== -->
   <section class="page" data-page="screens" aria-labelledby="tab-screens" id="page-screens" role="tabpanel">
-    <div class="hero" id="hero" role="region" aria-roledescription="carousel" aria-label="Views">
+    <div class="hero" id="hero" role="region" aria-roledescription="carousel" aria-label="Looks">
       <button type="button" class="nav prev" id="hero-prev" aria-label="Previous look"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="hero-lamp">
         <div class="hero-corona" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -86,7 +86,7 @@
           </div>
         </div>
         <div class="vp-rows" id="vp-rows"></div>
-        <p class="hint" id="vp-wait" hidden>The options appear once the backend is connected.</p>
+        <p class="hint" id="vp-wait" hidden>The options appear once the lyrics service is connected.</p>
       </div>
     </div>
   </section>
@@ -101,15 +101,15 @@
         <h3 class="group-title first" id="h-lyrics">Lyrics — all screens</h3>
         <div class="group" role="group" aria-labelledby="h-lyrics">
           <div class="setting" id="lyrics-font">
-            <label for="lyrics-font-select" class="text">Font<small>“Each view's own” keeps each design</small></label>
+            <label for="lyrics-font-select" class="text">Font<small>“Each look's own” keeps each design</small></label>
             <div class="control end">
-              <button type="button" id="lyrics-font-select" class="ag-select" aria-haspopup="listbox" aria-expanded="false">Each view's own</button>
+              <button type="button" id="lyrics-font-select" class="ag-select" aria-haspopup="listbox" aria-expanded="false">Each look's own</button>
             </div>
           </div>
           <fieldset class="setting" id="lyrics-align">
             <legend class="text">Alignment<small id="lyrics-align-note">Bubbles, Kinetic, Constellation, Lens, Glass and Album always keep their own</small></legend>
             <div class="control chips">
-              <label><input type="radio" name="lyrics-align" value="view"><span>Each view's own</span></label>
+              <label><input type="radio" name="lyrics-align" value="view"><span>Each look's own</span></label>
               <label><input type="radio" name="lyrics-align" value="left"><span>Left</span></label>
               <label><input type="radio" name="lyrics-align" value="center"><span>Center</span></label>
             </div>
@@ -171,9 +171,9 @@
       <aside class="pvcol" aria-label="Preview">
         <div class="pvlbl" id="pv-appearance-lbl">Preview on</div>
         <div class="seg pvsw" id="pv-appearance-mons" role="group" aria-labelledby="pv-appearance-lbl"></div>
-        <div class="pvcap"><span id="pv-appearance-cap"></span><button type="button" class="lnk" data-goto="screens">Change view</button></div>
+        <div class="pvcap"><span id="pv-appearance-cap"></span><button type="button" class="lnk" data-goto="screens">Change look</button></div>
         <div class="pvscreen screen-frame" id="pv-appearance"></div>
-        <p class="tip">The demo song, with your settings, on that monitor's view.</p>
+        <p class="tip">The demo song, with your settings, in that screen's look.</p>
       </aside>
     </div>
   </section>
@@ -222,7 +222,7 @@
       <aside class="pvcol" aria-label="Preview">
         <div class="pvlbl" id="pv-glow-lbl">Preview on</div>
         <div class="seg pvsw" id="pv-glow-mons" role="group" aria-labelledby="pv-glow-lbl"></div>
-        <div class="pvcap"><span id="pv-glow-cap"></span><button type="button" class="lnk" data-goto="screens">Change view</button></div>
+        <div class="pvcap"><span id="pv-glow-cap"></span><button type="button" class="lnk" data-goto="screens">Change look</button></div>
         <div class="pvscreen screen-frame" id="pv-glow"><div class="ring" id="pv-glow-ring" aria-hidden="true"></div></div>
         <p class="tip">A sketch of the glow around the demo song. The real one follows the music playing.</p>
       </aside>
@@ -357,7 +357,7 @@
       <h3 class="group-title" id="h-motion">Motion</h3>
       <div class="group" role="group" aria-labelledby="h-motion">
         <label class="setting">
-          <span class="text">Reduced motion<small>Calmer animation in every view</small></span>
+          <span class="text">Reduced motion<small>Calmer animation in every look</small></span>
           <span class="control end"><input type="checkbox" role="switch" class="switch" id="reduced-motion"></span>
         </label>
         <fieldset class="setting" id="render-quality">

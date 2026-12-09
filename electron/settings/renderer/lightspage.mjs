@@ -95,9 +95,9 @@ export function createLightsPage(ctx) {
   function render(eff, live) {
     const s = screen();
     const notes = {
-      waiting: "Waiting for the backend. Lights show here once it's running.",
+      waiting: "Waiting for the lyrics service. Lights show here once it's running.",
       loading: "Looking for your lights…",
-      unavailable: "Not available. This version of the Afterglow backend doesn't support lights yet.",
+      unavailable: "Not available in this version of Afterglow. Update Afterglow to use lights.",
     };
     show("lights-note", Object.hasOwn(notes, s.kind));
     $("lights-note").textContent = notes[s.kind] || "";

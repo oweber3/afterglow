@@ -31,7 +31,7 @@ test("the quick panel: its size, Look (background and pinned options), its other
   assert.deepEqual(groups[0].options.map((o) => o.key), ["lyrics_text_scale"]);
   assert.deepEqual(groups[1].options.map((o) => o.key), ["neon_background", "neon_colours", "neon_glow", "neon_flicker"]);
   assert.deepEqual(groups.slice(2, -1).map((g) => g.title), ["Tubes and wall", "Song card"]);
-  assert.equal(groups.at(-1).title, "All views");
+  assert.equal(groups.at(-1).title, "All looks");
 });
 
 test("tube colours: the album's, the classic sign colours, or one colour", () => {
