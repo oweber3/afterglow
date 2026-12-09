@@ -235,7 +235,7 @@ test("Album shows replacement lyrics for the same track and length", async ({ pa
   await expect(panel).toHaveText("Other verse");
 });
 
-test("Album keeps the visualizer beside the cover in landscape and below it in portrait", async ({ page, mock }) => {
+test("Album places its visualizer directly on the background in both orientations", async ({ page, mock }) => {
   await mock.control({ track: 0, position_ms: 3000, playing: false });
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`${BASE}/views/album/?still=1&monitor=visualizer-test`);
@@ -246,6 +246,9 @@ test("Album keeps the visualizer beside the cover in landscape and below it in p
   const chart = page.locator("#visualizer");
   const cover = page.locator("#cover");
   await expect(chart).toBeVisible();
+  await expect(chart).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(chart).toHaveCSS("background-image", "none");
+  await expect(chart).toHaveCSS("box-shadow", "none");
   await expect(chart.locator(".album-band").first()).toBeVisible();
   const landscapeChart = await chart.boundingBox();
   const landscapeCover = await cover.boundingBox();

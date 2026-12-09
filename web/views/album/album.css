@@ -106,29 +106,20 @@ body.ui-idle .ui { opacity: 0; pointer-events: none; }
 
 #visualizer {
   position: absolute; inset: 0; margin: auto;
-  width: min(100%, 72vmin); height: min(92%, 34vmin);
-  padding: 3vmin min(4vmin, 6%); gap: clamp(2px, .65vmin, 9px);
+  width: min(100%, 72vmin); height: min(92%, 32vmin);
+  padding: 2vmin min(2vmin, 4%); gap: clamp(2px, .6vmin, 8px);
   display: grid; grid-template-columns: repeat(var(--band-count), minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr); align-items: center;
   contain: layout paint; pointer-events: none;
-  border-radius: clamp(var(--ag-radius-12), 2.5vmin, var(--ag-radius-22));
-  box-shadow: var(--ag-glass-rim), var(--ag-glass-card-ring);
-  --meter-light: color-mix(in oklab, var(--c1), var(--ag-text) 55%);
-  --meter-shade: color-mix(in oklab, var(--c3), var(--ag-text) 22%);
-  background:
-    radial-gradient(ellipse at 20% 60%, color-mix(in oklab, var(--c1) 22%, transparent), transparent 75%),
-    radial-gradient(ellipse at 85% 40%, color-mix(in oklab, var(--c3) 15%, transparent), transparent 68%),
-    var(--ag-glass);
-}
-#visualizer::before {
-  content: ""; position: absolute; inset-inline: 8%; top: 50%; height: 1px;
-  background: linear-gradient(90deg, transparent, var(--ag-white-22), transparent);
+  --meter-light: color-mix(in oklab, var(--c1), var(--ag-text) 65%);
+  --meter-tip: color-mix(in oklab, var(--c3), var(--ag-text) 28%);
 }
 .album-band {
-  z-index: 1; justify-self: center; width: min(100%, 10px);
+  justify-self: center; width: min(100%, clamp(4px, .58vmin, 9px));
   height: var(--band-height, 4%); min-height: 2px;
   border-radius: var(--ag-radius-pill);
-  background: linear-gradient(180deg, var(--meter-light), var(--meter-shade) 72%, color-mix(in oklab, var(--meter-shade) 65%, transparent));
+  background: linear-gradient(180deg, var(--meter-tip), var(--meter-light) 45% 55%, var(--meter-tip));
+  box-shadow: 0 0 clamp(3px, .9vmin, 12px) color-mix(in oklab, var(--c1) 36%, transparent);
 }
 
 /* expanded cover */
