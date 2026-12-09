@@ -1070,6 +1070,89 @@ test("album: a connection change replaces Waiting for Afterglow…", async () =>
   }
 });
 
+test("album: the visualizer button swaps with lyrics and follows the screen layout", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const view = await boot("album", { search: "?monitor=album-test" });
+  try {
+    assert.ifError(view.error);
+    connect(view);
+    const extras = byClass(view, "ag-cb-extra");
+    const lyrics = extras.find((button) => button.dataset.cbId === "lyrics");
+    const visualizer = extras.find((button) => button.dataset.cbId === "visualizer");
+    assert.ok(visualizer, "the player bar has a Visualizer button");
+    assert.equal(extras.indexOf(visualizer), extras.indexOf(lyrics) + 1);
+    assert.ok(visualizer.hidden && lyrics.hidden, "the buttons wait for a song");
+
+    send(view, { type: "track", track: TRACK });
+    assert.ok(!visualizer.hidden && !lyrics.hidden);
+    assert.equal(box(view, "visualizer").shown, false, "opt-in in Big cover");
+    lyrics.click();
+    assert.equal(box(view, "lyr").shown, true);
+
+    visualizer.click();
+    assert.equal(visualizer.getAttribute("aria-pressed"), "true");
+    assert.equal(lyrics.getAttribute("aria-pressed"), "false");
+    assert.equal(box(view, "visualizer").shown, true);
+    assert.equal(box(view, "lyr").shown, false);
+
+    send(view, { type: "settings", album_layout: "card" });
+    assert.equal(box(view, "visualizer").shown, true, "selection survives a layout change");
+    visualizer.click();
+    assert.equal(box(view, "lyr").shown, true, "the card returns to lyrics");
+    visualizer.click();
+    lyrics.click();
+    assert.equal(box(view, "lyr").shown, true, "the Lyrics button also returns to lyrics");
+
+    send(view, { type: "track", track: null });
+    assert.ok(visualizer.hidden && lyrics.hidden);
+  } finally {
+    view.restore();
+  }
+});
+
+test("album: the visualizer follows live frequency bands and settles when audio stops", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(performance, "now", () => clock);
+  const view = await boot("album", { search: "?visualizer=1" });
+  try {
+    assert.ifError(view.error);
+    connect(view);
+    send(view, { type: "track", track: TRACK });
+    send(view, playback(TRACK.id, 2000, true));
+    const chart = selectAll(view.env.body, "#visualizer")[0];
+    assert.ok(chart && !chart.hidden, "open directly in visualizer mode");
+    const bars = byClass(view, "album-band");
+    const height = (bar) => parseFloat(bar.style.getPropertyValue("--band-height"));
+    assert.ok(bars.length > 1);
+
+    send(view, { type: "audio", level: 0.6, spectrum: Array.from({ length: 24 }, (_, i) => i < 6 ? 1 : 0) });
+    step(view, 5);
+    assert.ok(height(bars[0]) > height(bars.at(-1)) + 30, "bass raises the low end");
+    send(view, { type: "audio", level: 0.6, spectrum: Array.from({ length: 24 }, (_, i) => i < 18 ? 0 : 1) });
+    step(view, 10);
+    assert.ok(height(bars.at(-1)) > height(bars[0]) + 30, "treble raises the high end");
+    step(view, 30);
+    assert.ok(Math.max(...bars.map(height)) < 10, "stale audio settles to the baseline");
+
+    send(view, { type: "audio", level: 0.6 });
+    step(view, 5);
+    assert.ok(Math.max(...bars.map(height)) > 20, "level-only feeds still move the visualizer");
+    send(view, playback(TRACK.id, 2000));
+    step(view, 15);
+    assert.ok(Math.max(...bars.map(height)) < 10, "pausing settles to the baseline");
+
+    send(view, { type: "settings", reduced_motion: true });
+    step(view);
+    const still = bars.map(height);
+    send(view, playback(TRACK.id, 2000, true));
+    send(view, { type: "audio", level: 1, spectrum: Array(24).fill(1) });
+    step(view, 5);
+    assert.deepEqual(bars.map(height), still, "reduced motion keeps the bars still");
+  } finally {
+    view.restore();
+  }
+});
+
 test("eclipse: the connection is followed, and a short plain lyric never runs out", async () => {
   const view = await boot("eclipse");
   try {
