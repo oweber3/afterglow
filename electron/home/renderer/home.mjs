@@ -6,7 +6,7 @@ import {
   uiAccent, homeRoomMode, livePosition, formatTime,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
-  setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips, setupLook, HOME_LOOKS,
+  setupSteps, setupStep, setupTracePath, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips, setupLook, HOME_LOOKS,
   previewNote,
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
@@ -575,6 +575,8 @@ function renderSetup(art) {
     if (motion.reduced) focusSetupMain();
     else {
       void box.offsetWidth; // restart the animation if setup reopened before the next paint
+      fitSetupTrace();
+      addEventListener("resize", fitSetupTrace);
       box.classList.add("intro");
       introTimer = setTimeout(finishSetupIntro, 3700);
     }
@@ -585,9 +587,19 @@ function renderSetup(art) {
   }
 }
 
+// Size the line of light to the window, so it always closes the full lap.
+function fitSetupTrace() {
+  const { innerWidth: w, innerHeight: h } = window;
+  const trace = document.querySelector("#setup .setup-trace");
+  trace.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const d = setupTracePath(w, h);
+  for (const path of trace.querySelectorAll("path")) path.setAttribute("d", d);
+}
+
 function finishSetupIntro() {
   clearTimeout(introTimer);
   introTimer = null;
+  removeEventListener("resize", fitSetupTrace);
   $("setup").classList.remove("intro");
   focusSetupMain();
 }

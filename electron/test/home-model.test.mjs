@@ -6,7 +6,7 @@ import {
   connectionView, playerName, primaryLabel, closeNote, trackLine, artUrl, isAppleMusic, howHints, trayPlace,
   audioNotice,
   HOME_LOOKS, lookFor, screenLook, toggledScreenView, nextLook, galleryLooks, homeRoomMode, screenTitle,
-  setupSteps, setupStep, setupBar, setupMusicCopy, setupPrefRows, setupScreensLead, setupViewOptions, setupLook, setupTips,
+  setupSteps, setupStep, setupTracePath, setupBar, setupMusicCopy, setupPrefRows, setupScreensLead, setupViewOptions, setupLook, setupTips,
   uiAccent, onColour, BRAND_ACCENT, livePosition, formatTime, tileSize,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs,
   shouldClearPendingSeek, keyboardSeekMs, isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
@@ -526,4 +526,13 @@ test("stepKeyboardSeek and finishKeyboardSeek defer repeats until keyup", () => 
   });
   assert.deepEqual(coldRepeat, { ms: 15000, send: false, hold: { ms: 15000, trackId: "t1", dirty: true } });
   assert.equal(finishKeyboardSeek(coldRepeat.hold, "t1"), 15000);
+});
+
+test("setupTracePath draws one full lap of the window at its real size, from the top centre", () => {
+  const d = setupTracePath(1200, 880);
+  assert.match(d, /^M600 1\.5H1190.5Q1198.5 1\.5 1198.5 9\.5V870.5/);
+  assert.match(d, /H9\.5Q1\.5 878\.5 1\.5 870\.5V9\.5Q1\.5 1\.5 9\.5 1\.5Z$/);
+  // tiny or missing sizes still give a valid path (the corner radius shrinks to fit)
+  assert.match(setupTracePath(10, 6), /^M5 1\.5H/);
+  assert.doesNotMatch(setupTracePath(undefined, null), /NaN|-/);
 });
