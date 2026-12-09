@@ -9,6 +9,7 @@ Use a build that includes the **Govee** section in **Settings → Lights**. The 
 5. With **Dim when paused** on, pause and resume. The light should dim, then come back.
 6. Check that each of these brings back the light's original colour, brightness and on/off state: switching **Follow the music** off, switching **Sync lights** off, and quitting Afterglow. Switch them back on between checks.
 7. If convenient, unplug the light during playback for a minute, then plug it back in. Afterglow should carry on without errors, show "Not answering right now" while the light is away, and pick the light up again by itself.
-8. If you also have Philips Hue lights paired, check that both brands follow the music at the same time.
+8. If you also have Philips Hue lights paired, check that both brands follow the music at the same time. With more than one light, each should take a different colour from the cover.
+9. Under **Follow the beat**, pick **Pulse** and play a song with a steady beat. After a few seconds the light should brighten on every beat, together with the screen's glow. Then try **Color shift**: with one light, the colour changes every four beats. A light that answers late or skips beats is worth reporting, with its model number. A black and white cover should give white light, not a colour.
 
 Report the Afterglow version, the light's model number (shown under its name, for example H6076), and what you saw at each step. For a problem, include the shortest steps that reproduce it and any message shown on the Lights page. Keep your `config.json` private.

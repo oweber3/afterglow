@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import viewoptions
-from .protocol import GLOW_STYLES, LIGHTS_DEFAULTS, VIEWS
+from .protocol import GLOW_STYLES, LIGHTS_BEATS, LIGHTS_DEFAULTS, VIEWS
 from .viewoptions import VIEW_NAMES, VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
 
 log = logging.getLogger(__name__)
@@ -192,6 +192,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "render_quality": RENDER_QUALITIES,
     "lights_source": ("album", "accent", "fixed"),
     "lights_speed": ("slow", "medium", "fast"),
+    "lights_beat": LIGHTS_BEATS,
 }
 
 

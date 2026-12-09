@@ -324,6 +324,14 @@
             <label for="lights-brightness" class="text">Brightness</label>
             <div class="control slider"><input type="range" id="lights-brightness" min="0.1" max="1" step="0.05"><output id="lights-brightness-value" for="lights-brightness"></output></div>
           </div>
+          <fieldset class="setting" id="lights-beat">
+            <legend class="text">Follow the beat<small id="lights-beat-note">Your lights hold the song's colors</small></legend>
+            <div class="control chips">
+              <label><input type="radio" name="lights-beat" value="off"><span>Off</span></label>
+              <label><input type="radio" name="lights-beat" value="pulse"><span>Pulse</span></label>
+              <label><input type="radio" name="lights-beat" value="shift"><span>Color shift</span></label>
+            </div>
+          </fieldset>
           <fieldset class="setting" id="lights-speed">
             <legend class="text">Fade speed<small>How fast Hue lights change color</small></legend>
             <div class="control chips">

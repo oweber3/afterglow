@@ -190,7 +190,7 @@ def test_stream_yields_messages_from_source():
     src = FakeSource(list(frames(sine(440, 1.0))))
     msgs = collect(src, 20)
     assert len(msgs) == 20
-    assert all(set(m) == {"v", "type", "level", "beat", "spectrum"} for m in msgs)
+    assert all(set(m) == {"v", "type", "level", "beat", "spectrum", "tempo", "next_beat_ms", "energy"} for m in msgs)
     assert all(m["type"] == "audio" and m["v"] == 1 for m in msgs)
     assert msgs[-1]["level"] > 0.9
     assert src.started and src.stopped

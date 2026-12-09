@@ -14,7 +14,8 @@ from .discovery import lan_host
 from .govee import GoveeLights, Transport
 from .hue import HueConnector, load_pairing
 from .model import Bridge, Connector, ConnectorError, Inventory, Pairing, Playback
-from .sync import Journal, RateLimit, fades, selected_lamps
+from .show import Beat, next_change
+from .sync import HUE_HOLD_S, HUE_LEAD_S, Journal, RateLimit, fades, selected_lamps
 
 log = logging.getLogger(__name__)
 
@@ -34,8 +35,12 @@ class LightsController:
         self.publish = publish
         self.connector = connector or HueConnector()
         self.pairing = load_pairing(config.data.get("hue"))
-        # Govee runs its own loop beside the Hue one and shares the settings.
-        self.govee = GoveeLights(config, cache_dir, self._republish, govee_transport)
+        # The beat clock as the lamps see it, fed the same audio frames as the screens.
+        self.beat = Beat()
+        # Govee runs its own loop beside the Hue one and shares the settings,
+        # the beat and the row of lamps the colours are spread across.
+        self.govee = GoveeLights(config, cache_dir, self._republish, govee_transport,
+                                 beat=self.beat, hue_lamps=self._hue_lamp_count)
         self.bridges: dict[str, Bridge] = {}
         self.inventory: Inventory | None = None
         self.playback: Playback | None = None
@@ -87,6 +92,25 @@ class LightsController:
         if playback != self.playback:
             self.playback = playback
             self._wake.set()
+
+    def wants_audio(self) -> bool:
+        """Whether the lamps follow the beat, so the audio must run even with no
+        screen open."""
+        settings = self.config.data
+        return (settings["lights_enabled"] and settings.get("lights_beat", "off") != "off"
+                and bool(settings["lights_targets"]) and not settings.get("reduced_motion"))
+
+    def set_audio(self, msg: dict[str, Any] | None) -> None:
+        """One `audio` message as it goes to the screens (None: audio stopped)."""
+        if self.beat.update(msg) and self.wants_audio():
+            self._wake.set()
+            self.govee.wake()
+
+    def _hue_lamp_count(self) -> int:
+        """The selected Hue lamps: the first slots of the row (show.py)."""
+        if self.inventory is None or not self._enabled:
+            return 0
+        return len(selected_lamps(self.inventory, self.config.data["lights_targets"]))
 
     def settings_changed(self) -> None:
         enabled = self.config.data["lights_enabled"]
@@ -454,10 +478,16 @@ class LightsController:
                 await asyncio.to_thread(self._journal.store, self._journal.states | states)
             return 0
 
-        pending = [fade for fade in fades(self.inventory, self.playback, settings, selected)
+        # What each lamp should show when this command lands, not now: a pulse
+        # sent HUE_LEAD_S early lights up on the beat.
+        at = time.monotonic() + HUE_LEAD_S
+        slots = len(selected) + self.govee.followed_count()
+        pending = [fade for fade in fades(self.inventory, self.playback, settings, selected,
+                                          self.beat, at, slots=slots)
                    if any(self._applied.get(rid) != fade.body for rid in fade.members)]
         if not pending:
-            return None
+            when = next_change(self.playback, settings, self.beat, at, hold=HUE_HOLD_S)
+            return None if when is None else max(0.0, when - at)
         # Recompute after every write or wait. Fast playback/setting changes
         # replace old fades instead of filling a request queue.
         fade = min(pending, key=lambda cmd: self._rate.delay(cmd.kind, cmd.rid))

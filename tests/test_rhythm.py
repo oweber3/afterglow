@@ -1,0 +1,146 @@
+"""The beat clock (afterglow/rhythm.py) and its fields on the audio message."""
+
+import random
+
+import numpy as np
+import pytest
+
+from afterglow.audio import Analyzer
+from afterglow.rhythm import BeatClock, SectionEnergy, estimate_period
+from test_audio import HOP, SR, click_track
+
+TICK = 1 / 30
+
+
+def feed(onset_times, seconds, *, dt=TICK, clock=None):
+    """Run a clock over ticks; returns (clock, times a beat was sent)."""
+    clock = clock or BeatClock()
+    pending = sorted(onset_times)
+    sent, t, i = [], 0.0, 0
+    while t < seconds:
+        t += dt
+        onset = False
+        while i < len(pending) and pending[i] <= t:
+            onset = True
+            i += 1
+        if clock.update(t, dt, onset):
+            sent.append(t)
+    return clock, sent
+
+
+def kicks(bpm, start, end, jitter=0.0, seed=3):
+    rng = random.Random(seed)
+    period = 60 / bpm
+    out, t = [], start
+    while t < end:
+        out.append(t + rng.uniform(-jitter, jitter))
+        t += period
+    return out
+
+
+@pytest.mark.parametrize("bpm", [85, 100, 120, 128, 150])
+def test_steady_kicks_lock_to_their_tempo(bpm):
+    clock, _ = feed(kicks(bpm, 0.3, 12, jitter=0.008), 12)
+    assert clock.locked
+    assert clock.tempo == pytest.approx(bpm, rel=0.02)
+    assert 0 <= clock.until_next() <= 60 / bpm + TICK
+
+
+@pytest.mark.parametrize("bpm", [55, 70, 170, 190])
+def test_slow_and_fast_songs_keep_their_own_tempo(bpm):
+    # A 70 BPM ballad is 70, not 140 with a beat between every kick.
+    clock, sent = feed(kicks(bpm, 0.3, 16), 16)
+    assert clock.tempo == pytest.approx(bpm, rel=0.02)
+    late = [s for s in sent if s > 8]
+    assert len(late) == pytest.approx(8 * bpm / 60, abs=1)
+
+
+def test_locked_beats_land_on_the_kicks_not_after_them():
+    times = kicks(120, 0.3, 12)
+    _, sent = feed(times, 12)
+    late = [s for s in sent if s > 6]
+    # Every locked beat is within a tick of a kick, and none is missing.
+    assert all(min(abs(s - k) for k in times) <= TICK for s in late)
+    assert len(late) == pytest.approx(len([k for k in times if k > 6]), abs=1)
+
+
+def test_stray_hits_between_beats_do_not_flash_once_locked():
+    beats = kicks(120, 0.3, 12)
+    strays = [b + 0.23 for b in beats[14:20]]  # a fill between beats
+    _, sent = feed(beats + strays, 12)
+    locked = [s for s in sent if s > 7.2]
+    assert all(min(abs(s - k) for k in beats) <= TICK for s in locked)
+
+
+def test_a_breakdown_lets_go_and_the_drop_locks_again():
+    times = kicks(120, 0.3, 9) + kicks(120, 14.1, 24)
+    clock = BeatClock()
+    feed(times, 9.1, clock=clock)
+    assert clock.locked
+    # The same clock through the silence.
+    t, gap = 9.1, []
+    while t < 13.9:
+        t += TICK
+        if clock.update(t, TICK, False):
+            gap.append(t)
+    assert not clock.locked and clock.tempo is None and clock.until_next() is None
+    assert len(gap) <= 3  # a short fill is ridden through, a breakdown is not
+    t = 13.9
+    on = [k for k in times if k > 13.9]
+    while t < 24:
+        t += TICK
+        onset = bool(on) and on[0] <= t
+        while on and on[0] <= t:
+            on.pop(0)
+        clock.update(t, TICK, onset)
+    assert clock.locked and clock.tempo == pytest.approx(120, rel=0.02)
+
+
+def test_unlocked_clock_passes_detected_kicks_through():
+    _, sent = feed([0.5, 1.7, 2.2], 3)
+    assert len(sent) == 3
+
+
+def test_period_fit_sees_through_tick_timing_and_prefers_the_beat_to_half_of_it():
+    # 170 BPM kicks timed to 30 Hz ticks: adjacent gaps are 10 or 11 ticks, never 0.353 s.
+    onsets = [round(k * 60 / 170 * 30) / 30 for k in range(20)]
+    period, support = estimate_period(onsets)
+    assert 60 / period == pytest.approx(170, rel=0.005) and support > 0.6
+    # Every pair of an 86 BPM beat is also a whole number of 171 BPM beats apart: 86 wins.
+    period, _ = estimate_period([k * 0.7 for k in range(10)])
+    assert period == pytest.approx(0.7, rel=0.005)
+    assert estimate_period([0.0, 0.5]) is None
+    # No rhythm at all explains few pairs.
+    rng = random.Random(5)
+    noise = sorted(rng.uniform(0, 8) for _ in range(16))
+    assert estimate_period(noise)[1] < 0.35
+
+
+def test_section_energy_keeps_a_quiet_verse_quiet():
+    energy = SectionEnergy()
+    for _ in range(300):  # 10 s of chorus
+        energy.update(0.3, TICK)
+    assert energy.value == pytest.approx(1.0, abs=0.01)
+    for _ in range(150):  # 5 s of verse at a third of the loudness
+        energy.update(0.1, TICK)
+    assert 0.3 < energy.value < 0.45
+    silent = SectionEnergy()
+    assert silent.update(0.0, TICK) == 0.0
+
+
+def test_analyzer_frames_carry_the_beat_clock():
+    sig, step = click_track(bpm=120, seconds=10.0)
+    analyzer = Analyzer(SR)
+    frames = [analyzer.frame(sig[i:i + HOP]) for i in range(0, sig.size - HOP + 1, HOP)]
+    assert set(frames[0]) == {"level", "beat", "spectrum", "tempo", "next_beat_ms", "energy"}
+    assert frames[0]["tempo"] is None and frames[0]["next_beat_ms"] is None
+    last = frames[-1]
+    assert last["tempo"] == pytest.approx(120, rel=0.02)
+    assert 0 <= last["next_beat_ms"] <= 500 + TICK * 1000
+    assert last["energy"] > 0.8
+    # Locked beats come once per kick, on it (a detected kick lands a tick later).
+    kicks_s = np.arange(0, sig.size - SR // 4, step) / SR
+    sent = [(i + 1) * HOP / SR for i, f in enumerate(frames) if f["beat"] and 6 < (i + 1) * HOP / SR < 9.6]
+    assert len(sent) == 7 and all(np.min(np.abs(kicks_s - s)) <= TICK / 2 for s in sent)
+    analyzer.reset()
+    assert analyzer.clock.tempo is None and analyzer.seconds == 0

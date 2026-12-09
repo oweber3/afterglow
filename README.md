@@ -12,7 +12,7 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 - **Real album art, live when available.** Use the cover as any view's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalogue.
 - **A glow around each screen.** Orbit, Pulse, Drift or Ambient, in Calm, Normal or Lively, following the beat.
 - **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next view. Choose where it sits, how big it is and when it hides.
-- **Lights that follow the album colours.** Philips Hue lights and Govee lamps (over your home network, no account) can fade to the song's colours. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
+- **Lights that follow the album colours and the beat.** Philips Hue lights and Govee lamps (over your home network, no account) take the cover's colours, each colour on its share of your lights, and can pulse on the beat with the screen's glow. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
 - **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
 - **Out of the way.** It lives in the tray or menu bar, can start with your computer, and updates itself.
 
@@ -101,7 +101,11 @@ Afterglow can fade Philips Hue colour lights to the song's album colours, the ap
 
 Pairing and light control run on your home network. Search checks the LAN first and queries Philips Hue's public discovery directory only if it finds no local bridge. There is no Hue account to sign in to.
 
-Govee lights use Govee's official LAN API, with no account or key. In the Govee Home app, open the light's settings and switch on **LAN Control**. Then press **Scan** under **Govee** in **Settings → Lights** and switch on **Follow the music** for each light. A Govee light shows one colour, the main colour Hue would use, and changes at most about twice a second; the fade speed applies to Hue only. Afterglow remembers the lights it found and looks for a light again if its address changes. Real-lamp checks: [docs/GOVEE_TESTING.md](docs/GOVEE_TESTING.md).
+Govee lights use Govee's official LAN API, with no account or key. In the Govee Home app, open the light's settings and switch on **LAN Control**. Then press **Scan** under **Govee** in **Settings → Lights** and switch on **Follow the music** for each light. A Govee light shows one colour at a time and changes at most about twice a second (ten times while it follows the beat). Govee lights can't fade, so the fade speed applies to Hue only. Afterglow remembers the lights it found and looks for a light again if its address changes. Real-lamp checks: [docs/GOVEE_TESTING.md](docs/GOVEE_TESTING.md).
+
+**Album colours.** With **Colors from: Album**, the lights take the cover's own colours, each on its share of your lights. A mostly blue cover with a red title gives mostly blue lights and one red one, and lights next to each other get different colours when there are enough of them. Hue and Govee lights count as one room. Pale colours get a little more saturation, because LEDs show pale colours as washed-out white. Greys and whites become white light, warmer or cooler to match the grey. A dark cover dims the lights instead of being lifted to full brightness, but they never go dark.
+
+**Follow the beat.** **Pulse** makes the lights flash on every beat, together with the screen's glow. **Color shift** moves the colours one light along every bar (four beats). Both get brighter in the loud parts of the song. The lights and the screens use the same beat clock (`afterglow/rhythm.py`), which works out the song's tempo and sends each command early, so the lights land on the beat instead of after it. A Hue Bridge takes about ten commands a second, so with more Hue lights than that allows, they take turns. When there is no steady beat (a quiet intro, a breakdown), Pulse holds the plain colours and Color shift moves every 8 seconds. Beat effects stop while paused, with **Reduce Motion** on, or when `audio_enabled` is `false`. Above about 166 beats a minute the lights pulse on every other beat, so they never flash three times a second or more, and a pulse never goes fully on and off.
 
 Pause can dim the lights to 30% of their selected brightness. With no track loaded the lights keep their last colour. Turning sync off, forgetting the bridge, or closing Afterglow restores each light's previous state. Afterglow also tries to restore that state when it starts after a crash.
 
@@ -172,6 +176,7 @@ Created on first run: at the repo root for a development copy (it is not committ
   "lights_speed": "medium",
   "lights_dim_on_pause": true,
   "lights_targets": [],
+  "lights_beat": "off",
   "glow_enabled": true,
   "glow_style": "orbit",
   "glow_border_px": 6,
@@ -223,12 +228,13 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
 | `lights_enabled` | Turns light sync (Hue and Govee) on. Default `false`. |
-| `lights_source` | `album` spreads the album accent and palette across the selected lights. `accent` uses `accent_color` or the album accent. `fixed` uses `lights_color`. Default `album`. |
+| `lights_source` | `album` gives the selected lights the cover's colours, each on its share of them. `accent` uses `accent_color` or the album accent. `fixed` uses `lights_color`. Default `album`. |
 | `lights_color` | Lower-case `#rrggbb` used by the fixed source. Default `#ff8a3d`. |
 | `lights_brightness` | Brightness from `0.1` to `1.0`. Default `0.7`. |
 | `lights_speed` | `slow` fades in about 4 s, `medium` in 2 s, and `fast` in 0.8 s. Default `medium`. |
 | `lights_dim_on_pause` | Dims to 30% of the selected brightness when playback pauses. Default `true`. |
 | `lights_targets` | Up to 50 target IDs from the `lights` message: Hue targets and Govee lights (`govee:<device>`). Default `[]`. |
+| `lights_beat` | Follow the beat: `off` (colours only), `pulse` (flash on every beat) or `shift` (the colours move one light along every bar). Off while paused and with `reduced_motion`. Default `off`. |
 | `glow_enabled` | Glow overlay on/off. Default `true`. |
 | `glow_style` | `orbit` (light travelling round the border), `pulse`, `drift` (an uneven line of light gliding round the edge), or `ambient` (steady glow taking its colours from each side of the album cover). Default `orbit`. |
 | `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
@@ -563,7 +569,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "album_layout": "cover", "album_card_style": "glass", "...": "every view look option",
   "lights_enabled": false, "lights_source": "album", "lights_color": "#ff8a3d",
   "lights_brightness": 0.7, "lights_speed": "medium", "lights_dim_on_pause": true,
-  "lights_targets": [] }
+  "lights_targets": [], "lights_beat": "off" }
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
@@ -723,15 +729,19 @@ Use `0` or `null` for a song to remove its entry. Other saved songs keep their v
 ### `audio` (server → client)
 
 ```json
-{ "v": 1, "type": "audio", "level": 0.42, "beat": true }
+{ "v": 1, "type": "audio", "level": 0.42, "beat": true, "spectrum": [0.8, 0.6, "... 24 values"],
+  "tempo": 121.5, "next_beat_ms": 494, "energy": 0.83 }
 ```
 
 About 30 per second, from system audio loopback (whatever plays on the default output device), to drive the glow and audio-reactive views.
 
 - `level`: 0..1, smoothed and normalized to recent loudness. 0 in silence or when there is no output device.
-- `beat`: `true` on the frame where a low-end (kick/bass) onset is detected; at most one every 250 ms.
+- `beat`: `true` on the frame of a beat; at most one every 250 ms. Before the beat clock (`afterglow/rhythm.py`) has locked on, that is the frame where a low-end (kick/bass) onset is detected. Once it has locked on (a few seconds into a steady beat), it is the frame nearest each predicted beat: on time, steady, and not set off by a fill between beats. A few beats without a kick (a breakdown) let it go, and detected onsets take over again.
+- `tempo` (added): the beat clock's tempo in beats per minute, 50 to 200, or `null` until it has locked on.
+- `next_beat_ms` (added): milliseconds from this message to the next predicted beat, or `null` until locked on. The lights use it to send each command early enough to land on the beat.
+- `energy` (added): how loud this part of the song is next to its loudest part so far, 0 to 1, smoothed over about 1.5 s. Unlike `level`, a quiet verse stays low and the chorus reads high.
 - `spectrum` (added): 24 levels from 0 to 1, lowest frequency first, on log-spaced bands from 40 Hz to 16 kHz, each smoothed with a fast rise and a slower fall. For meters that follow the music (the Eclipse cover's bars) instead of the overall loudness. All zeros in silence, with no output device, and in the level-0 message when capture pauses. A client without it (an older backend) uses `level`.
-- Capture runs only while at least one client is connected **and** a song is loaded (`track` is not `null`); when nothing is loaded it is released and no `audio` messages are sent. It does not run at all when `audio_enabled` is `false` in `config.json`. If capture fails, the backend logs it once and carries on without audio.
+- Capture runs only while at least one client is connected (or the lights follow the beat: `lights_beat` on, with lights selected) **and** a song is loaded (`track` is not `null`); when nothing is loaded it is released and no `audio` messages are sent. It does not run at all when `audio_enabled` is `false` in `config.json`. If capture fails, the backend logs it once and carries on without audio.
 - Frames are not queued: a client that can't keep up skips frames instead of falling behind.
 - On a Mac the backend can't hear system audio itself: the desktop app captures it and sends it in on `/audio-in` (next section). The analysis and these messages are the same as on Windows.
 

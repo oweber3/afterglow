@@ -1,7 +1,10 @@
 """System audio level, beat detection and spectrum from WASAPI loopback.
 
 Produces ``{"v": 1, "type": "audio", "level": 0..1, "beat": bool,
-"spectrum": [0..1] * 24}`` at about 30 Hz (README: "audio"). The server
+"spectrum": [0..1] * 24, "tempo": bpm | null, "next_beat_ms": ms | null,
+"energy": 0..1}`` at about 30 Hz (README: "audio"). ``beat``, ``tempo`` and
+``next_beat_ms`` come from the beat clock (afterglow/rhythm.py), which the
+screens and the lights share. The server
 (``server.AudioPump``) runs ``audio_stream()`` while at least one client is
 connected.
 
@@ -50,6 +53,7 @@ import numpy as np  # noqa: E402
 
 from afterglow.platform.base import AudioUnavailable, NoAudio
 from afterglow.protocol import audio_msg
+from afterglow.rhythm import BeatClock, SectionEnergy
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +90,7 @@ SPECTRUM_RISE_S = 0.03  # fast rise, so a hit shows at once
 SPECTRUM_FALL_S = 0.20  # slower fall, so the bars bounce instead of flickering
 SPECTRUM_SILENCE = 0.005  # below this a band reads exactly 0 (as NOISE_GATE)
 SILENT_SPECTRUM = (0.0,) * SPECTRUM_BANDS  # silence, no device, paused
+SILENT_RHYTHM: dict[str, Any] = {"tempo": None, "next_beat_ms": None, "energy": 0.0}
 
 # Capture
 DEVICE_CHECK_S = 2.0  # how often to look for a new default output device
@@ -294,24 +299,48 @@ class SpectrumBands:
 
 
 class Analyzer:
-    """Level + beat + spectrum for one tick's worth of new samples."""
+    """Level + beat + spectrum for one tick's worth of new samples.
+
+    ``process`` returns the detected kick as the beat. ``frame`` runs the same
+    analysis and passes the kicks through the beat clock: the fields of one
+    ``audio`` message, as the stream sends them."""
 
     def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
         self.sample_rate = sample_rate
         self.level = LevelMeter()
         self.beat = BeatDetector(sample_rate)
         self.spectrum = SpectrumBands(sample_rate)
+        self.clock = BeatClock()
+        self.energy = SectionEnergy()
+        self.seconds = 0.0  # audio analysed so far: the beat clock's time
 
     def reset(self) -> None:
         self.level.reset()
         self.beat.reset()
         self.spectrum.reset()
+        self.clock.reset()
+        self.energy.reset()
+        self.seconds = 0.0
 
     def process(self, samples: np.ndarray) -> tuple[float, bool, list[float]]:
         mono = to_mono(samples)
         dt = mono.size / self.sample_rate
+        self.seconds += dt
         return (self.level.process(mono, dt), self.beat.process(mono),
                 self.spectrum.process(mono, dt))
+
+    def frame(self, samples: np.ndarray) -> dict[str, Any]:
+        """level, beat (from the beat clock), spectrum, tempo, next_beat_ms, energy."""
+        level, onset, spectrum = self.process(samples)
+        dt = samples.shape[0] / self.sample_rate
+        beat = self.clock.update(self.seconds, dt, onset)
+        energy = self.energy.update(self.level.env, dt)
+        until = self.clock.until_next()
+        tempo = self.clock.tempo
+        return {"level": level, "beat": beat, "spectrum": spectrum,
+                "tempo": None if tempo is None else round(tempo, 1),
+                "next_beat_ms": None if until is None else round(until * 1000),
+                "energy": energy}
 
 
 # -- capture -----------------------------------------------------------------
@@ -368,7 +397,7 @@ async def audio_stream(fps: float = FPS, source: Source | None = None,
                     src.stop()
                     running = False
                     analyzer.reset()
-                    yield audio_msg(0.0, False, SILENT_SPECTRUM)
+                    yield audio_msg(0.0, False, SILENT_SPECTRUM, **SILENT_RHYTHM)
                 await asyncio.sleep(IDLE_POLL_S)
                 next_t = loop.time()
                 continue
@@ -385,14 +414,14 @@ async def audio_stream(fps: float = FPS, source: Source | None = None,
             block = src.read()
             if block is None:  # no device: level 0, start fresh when it returns
                 analyzer.reset()
-                yield audio_msg(0.0, False, SILENT_SPECTRUM)
+                yield audio_msg(0.0, False, SILENT_SPECTRUM, **SILENT_RHYTHM)
                 continue
             if block.size == 0:  # device present but sending nothing: silence
                 block = silence
             elif block.size > max_block:
                 block = block[-max_block:]
-            level, beat, spectrum = analyzer.process(block)
-            yield audio_msg(level, beat, spectrum)
+            frame = analyzer.frame(block)
+            yield audio_msg(frame.pop("level"), frame.pop("beat"), frame.pop("spectrum"), **frame)
     finally:
         src.stop()
 
