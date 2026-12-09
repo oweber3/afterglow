@@ -121,6 +121,16 @@ html.still #card-art, html.reduced #card-art { animation: none; }
 html.art-steps #card-art { animation: none; will-change: transform; }
 /* ...and the words' fades (aura.js fadeWords): a transition would also run at the screen's rate. */
 html.art-steps .w, html.art-steps .w > .gl { transition: none; }
+/* The loop writes those opacities, and an opacity written onto a span with no layer of its own
+   paints the word again, its two copies' blurred shadows with it: the glow's 1em blur, every frame,
+   which at Balanced cost more than the transitions it replaced (docs/perf/windows-laptop.md). The
+   layer a transition would have made is kept under the words of the line being sung, the only ones
+   that fade, so the writes are blended by the compositor and the shadows are rasterised once.
+   The copies keep their place in the paint order, the dark shadow then the glow then the letters: a
+   layer is stacked above the text it covers, which would tint the sung word with its own glow. */
+html.art-steps .line.cur .w, html.art-steps .line.cur .w > .gl { will-change: opacity; }
+html.art-steps .line.cur .w > .sh { position: relative; z-index: -2; }
+html.art-steps .line.cur .w > .gl { position: relative; z-index: -1; }
 @keyframes spin { to { transform: rotate(1turn); } }
 #card-text { min-width: 0; }
 #card-title, #card-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
