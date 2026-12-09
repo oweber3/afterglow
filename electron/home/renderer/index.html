@@ -156,9 +156,17 @@
       <div class="lg-content customise-content">
         <header class="customise-head" data-lg-close>
           <h2 id="customise-title">Customize look</h2>
-          <button type="button" class="customise-more" id="customise-settings" title="More options in Settings">All options<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+          <button type="button" class="customise-more" id="customise-settings" title="This look in Settings">Settings<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
         </header>
         <div id="customise-options" class="customise-options"></div>
+        <div class="customise-more-wrap" id="customise-more-wrap" hidden>
+          <button type="button" class="customise-expand" id="customise-expand" aria-expanded="false" aria-controls="customise-more-body">
+            <span class="customise-expand-name">More options</span>
+            <span class="customise-expand-sum" id="customise-expand-sum"></span>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+          </button>
+          <div class="customise-more-body" id="customise-more-body"><div class="customise-more-list" id="customise-more"></div></div>
+        </div>
       </div>
     </section>
     <p class="look-description" id="look-description"></p>

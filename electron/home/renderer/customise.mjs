@@ -1,10 +1,29 @@
 import {
-  DEFAULTS, FONT_OPTIONS, TEXT_SCALE, flattenState, rowControl, viewGroupsFrom, viewTextScale,
+  ACCENT_ALBUM, ACCENT_SWATCHES, DEFAULTS, FONT_OPTIONS, TEXT_SCALE, flattenState, rowControl, viewGroupsFrom,
+  viewTextScale,
 } from "../../settings/renderer/model.mjs";
 
 const percent = (x) => `${Math.round(x * 100)}%`;
 // "view" (the default) keeps each look's own font; without it the box would show blank.
 const FONTS = [["view", "Look's own"], ...FONT_OPTIONS];
+const ALIGNS = [["view", "Look's own"], ["left", "Left"], ["center", "Center"]];
+const ACCENTS = [[ACCENT_ALBUM, "Follow the album"], ...ACCENT_SWATCHES.map(({ value, label }) => [value, label])];
+
+// One of the look's own options as a control: a switch, or its choices (chips or a dropdown).
+function rowToControl(row, values) {
+  const value = values[row.key] ?? DEFAULTS[row.key];
+  if (row.type === "switch") {
+    return {
+      id: row.key, label: row.label, kind: "switch", value: value === true,
+      patch: (on) => ({ [row.key]: on === true }),
+    };
+  }
+  if (!Array.isArray(row.options)) return null;
+  return {
+    id: row.key, label: row.label, kind: rowControl(row), value, options: row.options,
+    patch: (choice) => ({ [row.key]: choice }),
+  };
+}
 
 // The controls the Customise popover offers for one look: its lyric size, the lyric font when the
 // view follows one, and the options the view keeps up front (the same list the in-screen quick
@@ -30,20 +49,58 @@ export function customiseControls(group, settings) {
     });
   }
   for (const row of group.rows.filter(({ pin, needs }) => pin && (!needs || values[needs]))) {
-    const value = values[row.key] ?? DEFAULTS[row.key];
-    if (row.type === "switch") {
-      out.push({
-        id: row.key, label: row.label, kind: "switch", value: value === true,
-        patch: (on) => ({ [row.key]: on === true }),
-      });
-    } else if (Array.isArray(row.options)) {
-      out.push({
-        id: row.key, label: row.label, kind: rowControl(row), value, options: row.options,
-        patch: (choice) => ({ [row.key]: choice }),
-      });
-    }
+    const control = rowToControl(row, values);
+    if (control) out.push(control);
   }
   return out;
+}
+
+// Behind "More options": the rest of the look's settings, in the sections its full-screen panel
+// uses (web/shared/quickpanel.js): "Look" (the background and the other ungrouped options), one
+// section per group in the list's order, then "All looks" (alignment and accent colour, shared by
+// every look). An option that needs a switch is greyed out while that switch is off.
+// [{ title, controls }], leaving out empty sections.
+export function customiseMore(group, settings) {
+  if (!group) return [];
+  const values = { ...DEFAULTS, ...flattenState(settings) };
+  const look = { title: "Look", controls: [] };
+  const sections = [look];
+  for (const row of group.rows) {
+    if (row.pin) continue;
+    const control = rowToControl(row, values);
+    if (!control) continue;
+    if (row.needs) control.disabled = values[row.needs] !== true;
+    let section = look;
+    if (row.group) {
+      section = sections.find(({ title }) => title === row.group);
+      if (!section) sections.push((section = { title: row.group, controls: [] }));
+    }
+    section.controls.push(control);
+  }
+  const shared = { title: "All looks", controls: [] };
+  if (group.follows.includes("lyrics_align")) {
+    shared.controls.push({
+      id: "align", label: "Lyric alignment", kind: "select", value: values.lyrics_align, options: ALIGNS,
+      patch: (value) => ({ lyrics_align: value }),
+    });
+  }
+  if (group.follows.includes("accent_color")) {
+    const value = values.accent_color;
+    // a colour picked in Settings that is not one of the swatches still shows, as itself
+    const options = ACCENTS.some(([v]) => v === value) ? ACCENTS : [...ACCENTS, [value, "Custom color"]];
+    shared.controls.push({
+      id: "accent", label: "Accent color", kind: "select", value, options,
+      patch: (choice) => ({ accent_color: choice }),
+    });
+  }
+  sections.push(shared);
+  return sections.filter(({ controls }) => controls.length);
+}
+
+// The quiet line beside "More options": what it holds ("Layout, song details, all looks").
+export function moreSummary(sections) {
+  const s = sections.map(({ title }) => title).join(", ").toLowerCase();
+  return s ? s[0].toUpperCase() + s.slice(1) : "";
 }
 
 // How far along a slider is, for its filled track (room.css .customise-range).
@@ -68,7 +125,8 @@ export function listHeight(count, boxTop, viewHeight, { row = 28, padding = 8, m
 // far it may grow.
 function placeList(select) {
   const box = select.getBoundingClientRect();
-  const max = listHeight(select.options.length, box.top, innerHeight);
+  // the list's rows and padding as room.css draws them (Settings' menu: 32 px rows, 6 px padding)
+  const max = listHeight(select.options.length, box.top, innerHeight, { row: 32, padding: 12 });
   select.style.setProperty("--list-left", `${Math.round(box.left)}px`);
   select.style.setProperty("--list-top", `${Math.round(box.top)}px`);
   select.style.setProperty("--list-width", `${Math.round(box.width)}px`);
@@ -78,11 +136,26 @@ function placeList(select) {
   select.classList.toggle("list-scrolls", max !== null);
 }
 
-export function createCustomise(bridge) {
+// onResize: the panel's contents changed height (More options folded or unfolded).
+export function createCustomise(bridge, { onResize = () => {} } = {}) {
   const popover = document.getElementById("customise-popover");
   const title = document.getElementById("customise-title");
   const options = document.getElementById("customise-options");
   const settingsBtn = document.getElementById("customise-settings");
+  const moreWrap = document.getElementById("customise-more-wrap");
+  const moreBtn = document.getElementById("customise-expand");
+  const moreSum = document.getElementById("customise-expand-sum");
+  const moreBody = document.getElementById("customise-more-body");
+  const moreList = document.getElementById("customise-more");
+
+  // Folded by default; stays as the user left it while Home is open.
+  function setExpanded(open) {
+    moreBtn.setAttribute("aria-expanded", String(open));
+    moreBody.inert = !open;
+    onResize();
+  }
+  moreBtn.addEventListener("click", () => setExpanded(moreBtn.getAttribute("aria-expanded") !== "true"));
+  moreBody.inert = true;
   let look;
   let settings;
   let origin;
@@ -213,10 +286,17 @@ export function createCustomise(bridge) {
 
   // The value a control shows now, unless the user is using it: their own input wins until the
   // feed echoes it back.
+  // Greyed out until the backend answers, or while the switch an option needs is off.
+  function setDisabled(entry, off) {
+    for (const el of entry.buttons || [entry.input]) el?.toggleAttribute("disabled", off);
+    entry.box.classList.toggle("is-off", off);
+  }
+
   function sync(controls) {
     for (const control of controls) {
       const entry = shown.get(control.id);
       if (!entry) continue;
+      setDisabled(entry, !settings || control.disabled === true);
       const busy = Boolean(entry.box.contains(document.activeElement)) || entry.input?.matches(":active");
       if (control.kind === "chips") {
         for (const b of entry.buttons) b.setAttribute("aria-pressed", String(b.dataset.value === String(control.value)));
@@ -232,17 +312,33 @@ export function createCustomise(bridge) {
     }
   }
 
-  function build(controls, key) {
-    shown.clear();
-    const ready = Boolean(settings);
-    const rows = controls.map((control) => {
+  function rowsFor(controls) {
+    return controls.map((control) => {
       const { row, entry } = addRow(control);
-      entry.input?.toggleAttribute("disabled", !ready);
+      setDisabled(entry, !settings || control.disabled === true);
       shown.set(control.id, entry);
       return row;
     });
-    options.replaceChildren(...rows);
+  }
+
+  function build(controls, sections, key) {
+    shown.clear();
+    options.replaceChildren(...rowsFor(controls));
+    moreList.replaceChildren(...sections.map((section) => {
+      const box = document.createElement("section");
+      box.className = "customise-section";
+      const heading = document.createElement("h3");
+      heading.textContent = section.title;
+      const grid = document.createElement("div");
+      grid.className = "customise-options";
+      grid.append(...rowsFor(section.controls));
+      box.append(heading, grid);
+      return box;
+    }));
+    moreSum.textContent = moreSummary(sections);
+    moreWrap.hidden = sections.length === 0;
     painted = key;
+    onResize();
   }
 
   function paint() {
@@ -250,12 +346,14 @@ export function createCustomise(bridge) {
     title.textContent = `Customize ${look.name}`;
     const group = groups?.find(({ view }) => view === look.view);
     const controls = customiseControls(group, settings);
+    const sections = customiseMore(group, settings);
+    const all = [...controls, ...sections.flatMap((section) => section.controls)];
     // Rebuild when the controls themselves change (another look, the option list arriving) or
     // when the backend starts answering; otherwise only their values change, so a control the
     // user is holding keeps its focus and its drag.
-    const key = `${controls.map((control) => control.id).join()}|${settings ? "live" : "waiting"}`;
-    if (key !== painted) build(controls, key);
-    else sync(controls);
+    const key = `${controls.map((control) => control.id).join()}|${sections.map((s) => `${s.title}:${s.controls.map((c) => `${c.id}${c.options?.length ?? ""}`).join()}`).join("|")}|${settings ? "live" : "waiting"}`;
+    if (key !== painted) build(controls, sections, key);
+    else sync(all);
     options.hidden = controls.length === 0;
   }
 

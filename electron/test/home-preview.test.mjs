@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { homePreviewUrl, demoPreviewSettings } from "../home/renderer/live-preview.mjs";
-import { customiseControls } from "../home/renderer/customise.mjs";
+import { customiseControls, customiseMore, moreSummary } from "../home/renderer/customise.mjs";
 import { viewGroupsFrom } from "../settings/renderer/model.mjs";
 
 const origin = "http://127.0.0.1:8873";
@@ -61,4 +61,52 @@ test("Customise uses Settings' per-look size, font and pinned option controls", 
   assert.deepEqual(colour.patch("white"), { kinetic_colour: "white" });
   // its other options are pinned and editable too, but not the ones the view keeps in Settings
   assert.equal(controls.some(({ id }) => id === "kinetic_blur"), false);
+});
+
+test("More options holds the rest of a look's settings, in its full-screen panel's sections", () => {
+  const schema = JSON.parse(readFileSync(new URL("../../web/shared/data/viewoptions.json", import.meta.url), "utf8"));
+  const groups = viewGroupsFrom(schema);
+  const kinetic = groups.find(({ view }) => view === "kinetic");
+  const sections = customiseMore(kinetic, { kinetic_background: "cover", accent_color: "#123456" });
+  assert.deepEqual(sections.map(({ title }) => title), ["Look", "Words", "Song card", "All looks"]);
+  assert.deepEqual(sections[0].controls.map(({ id }) => id), ["kinetic_background"]);
+  assert.equal(sections[0].controls[0].value, "cover");
+  assert.ok(sections[1].controls.some(({ id }) => id === "kinetic_blur"), "what the panel left out is here");
+  const up = new Set(customiseControls(kinetic, {}).map(({ id }) => id));
+  for (const { controls } of sections) for (const { id } of controls) assert.equal(up.has(id), false, `${id} shows once`);
+  // the lyric options every look shares: Kinetic follows the accent colour but not the alignment
+  const shared = sections.at(-1).controls;
+  assert.deepEqual(shared.map(({ id }) => id), ["accent"]);
+  assert.deepEqual(shared[0].patch("album"), { accent_color: "album" });
+  assert.deepEqual(shared[0].options.at(-1), ["#123456", "Custom color"], "a colour picked in Settings still shows");
+  assert.equal(moreSummary(sections), "Look, words, song card, all looks");
+
+  // an option that needs a switch is greyed out while it is off
+  const album = groups.find(({ view }) => view === "album_art");
+  const motion = (on) => customiseMore(album, { motion_artwork: on }).find(({ title }) => title === "Motion artwork").controls;
+  assert.equal(motion(false).find(({ id }) => id === "motion_backgrounds").disabled, true);
+  assert.equal(motion(true).find(({ id }) => id === "motion_backgrounds").disabled, false);
+
+  // a look with only pinned options has nothing more; no look, nothing at all
+  const map = groups.find(({ view }) => view === "map");
+  assert.deepEqual(customiseMore(map, {}), []);
+  assert.deepEqual(customiseMore(undefined, {}), []);
+  const cascade = groups.find(({ view }) => view === "cascade");
+  const align = customiseMore(cascade, { lyrics_align: "left" }).at(-1).controls[0];
+  assert.equal(align.id, "align");
+  assert.equal(align.value, "left");
+  assert.deepEqual(align.patch("center"), { lyrics_align: "center" });
+});
+
+test("every More options change is one a look may make", async () => {
+  const { viewOptionPatch } = await import("../settings/renderer/model.mjs");
+  const schema = JSON.parse(readFileSync(new URL("../../web/shared/data/viewoptions.json", import.meta.url), "utf8"));
+  for (const group of viewGroupsFrom(schema)) {
+    for (const { controls } of customiseMore(group, {})) {
+      for (const control of controls) {
+        const value = control.kind === "switch" ? true : control.options[control.options.length - 1][0];
+        assert.ok(viewOptionPatch(group.view, control.patch(value)), `${group.view}: ${control.id}`);
+      }
+    }
+  }
 });
