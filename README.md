@@ -9,7 +9,7 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 - **Thirteen views.** Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade, Lens, Aura, Glass, Liquid, Map, Eclipse and Album. Each has its own look options, set in Settings (which shows every view playing live) or in a small panel on the screen itself.
 - **Lyrics in time.** Word by word when the song has word timing, line by line otherwise. They stay in step after a skip, a late start or waking your PC. Explicit songs get the uncensored lyrics. Duets and backing vocals show in Bubbles. If one song runs early or late, nudge it 0.1 s at a time (Ctrl+Alt+, and Ctrl+Alt+.) and Afterglow remembers it for that song.
 - **Every screen.** One full-screen window per display, each with its own view. Start or stop with Ctrl+Alt+F (Ctrl+Option+F on a Mac). Floating lyrics (Ctrl+Alt+L) is a small see-through window that stays on top while you work.
-- **Real album art, live when available.** Use the cover as any view's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalogue.
+- **Real album art, live when available.** Use the cover as any view's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalog.
 - **A glow around each screen.** Orbit, Pulse, Drift or Ambient, in Calm, Normal or Lively, following the beat.
 - **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next view. Choose where it sits, how big it is and when it hides.
 - **Lights that follow the album colors and the beat.** Philips Hue lights and Govee lamps (over your home network, no account) take the cover's colors, each color on its share of your lights, and can pulse on the beat with the screen's glow. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
@@ -97,17 +97,17 @@ See [electron/README.md](electron/README.md) for hotkeys, the tray, the settings
 
 ## Lights (Philips Hue and Govee)
 
-Afterglow can fade Philips Hue color lights to the song's album colors, the app's accent color, or a fixed colour. Sync starts off. In **Settings → Lights**, search for your Hue Bridge or enter its LAN address, then press the round button on the bridge when prompted. Select the rooms, zones or lights you want to sync, use **Identify** to see which lights a target controls, then turn **Sync lights** on.
+Afterglow can fade Philips Hue color lights to the song's album colors, the app's accent color, or a fixed color. Sync starts off. In **Settings → Lights**, search for your Hue Bridge or enter its LAN address, then press the round button on the bridge when prompted. Select the rooms, zones or lights you want to sync, use **Identify** to see which lights a target controls, then turn **Sync lights** on.
 
 Pairing and light control run on your home network. Search checks the LAN first and queries Philips Hue's public discovery directory only if it finds no local bridge. There is no Hue account to sign in to.
 
 Govee lights use Govee's official LAN API, with no account or key. In the Govee Home app, open the light's settings and switch on **LAN Control**. Then press **Scan** under **Govee** in **Settings → Lights** and switch on **Follow the music** for each light. A Govee light shows one color at a time and changes at most about twice a second (ten times while it follows the beat). Govee lights can't fade, so the fade speed applies to Hue only. Afterglow remembers the lights it found and looks for a light again if its address changes. Real-lamp checks: [docs/GOVEE_TESTING.md](docs/GOVEE_TESTING.md).
 
-**Album colours.** With **Colors from: Album**, the lights take the cover's own colors, each on its share of your lights. A mostly blue cover with a red title gives mostly blue lights and one red one, and lights next to each other get different colors when there are enough of them. Hue and Govee lights count as one room. Pale colors get a little more saturation, because LEDs show pale colors as washed-out white. Greys and whites become white light, warmer or cooler to match the grey. A dark cover dims the lights instead of being lifted to full brightness, but they never go dark.
+**Album colors.** With **Colors from: Album**, the lights take the cover's own colors, each on its share of your lights. A mostly blue cover with a red title gives mostly blue lights and one red one, and lights next to each other get different colors when there are enough of them. Hue and Govee lights count as one room. Pale colors get a little more saturation, because LEDs show pale colors as washed-out white. Greys and whites become white light, warmer or cooler to match the gray. A dark cover dims the lights instead of being lifted to full brightness, but they never go dark.
 
 **Follow the beat.** **Pulse** makes the lights flash on every beat, together with the screen's glow. **Color shift** moves the colors one light along every bar (four beats). Both get brighter in the loud parts of the song. The lights and the screens use the same beat clock (`afterglow/rhythm.py`), which works out the song's tempo and sends each command early, so the lights land on the beat instead of after it. A Hue Bridge takes about ten commands a second, so with more Hue lights than that allows, they take turns. When there is no steady beat (a quiet intro, a breakdown), Pulse holds the plain colors and Color shift moves every 8 seconds. Beat effects stop while paused, with **Reduce Motion** on, or when `audio_enabled` is `false`. Above about 166 beats a minute the lights pulse on every other beat, so they never flash three times a second or more, and a pulse never goes fully on and off.
 
-Pause can dim the lights to 30% of their selected brightness. With no track loaded the lights keep their last colour. Turning sync off, forgetting the bridge, or closing Afterglow restores each light's previous state. Afterglow also tries to restore that state when it starts after a crash.
+Pause can dim the lights to 30% of their selected brightness. With no track loaded the lights keep their last color. Turning sync off, forgetting the bridge, or closing Afterglow restores each light's previous state. Afterglow also tries to restore that state when it starts after a crash.
 
 To try the backend flow without a bridge, run the mock on a development port:
 
@@ -332,13 +332,13 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `kinetic_speed` | Kinetic | `calm`, `normal`, `snappy` | `normal` | Speed: how quickly words spring into place |
 | `kinetic_history` | Kinetic | `0`, `1`, `3` | `3` | Earlier words: how many of the line's earlier words stay above the current one |
 | `kinetic_position` | Kinetic | `middle`, `lower` | `middle` | Word position: where the current word sits on screen |
-| `kinetic_colour` | Kinetic | `accent`, `palette`, `white` | `accent` | Word color: accent: the song's colour. Palette: each word takes the next album color |
+| `kinetic_colour` | Kinetic | `accent`, `palette`, `white` | `accent` | Word color: accent: the song's color. Palette: each word takes the next album color |
 | `kinetic_glow` | Kinetic | `off`, `soft`, `strong` | `soft` | Glow: the light around the words |
 | `kinetic_blur` | Kinetic | `true`, `false` | `true` | Motion blur: soft blur while words move. Off uses less graphics power |
 | `neon_card` | Neon | `always`, `start`, `off` | `always` | Song card: a small neon sign with the song and artist at the top: always, or for the first few seconds of each song |
 | `neon_card_frame` | Neon | `tube`, `pill`, `none` | `tube` | Retired: still sent and accepted, but ignored (the song card always has the tube frame) |
 | `neon_card_place` | Neon | `center`, `left` | `center` | Card position: where the song card hangs along the top |
-| `neon_colours` | Neon | `album`, `classic`, `mono` | `album` | Tube colors: album: the cover's colours. Classic: pink, cyan and amber. One color: the accent only |
+| `neon_colours` | Neon | `album`, `classic`, `mono` | `album` | Tube colors: album: the cover's colors. Classic: pink, cyan and amber. One color: the accent only |
 | `neon_glow` | Neon | `soft`, `normal`, `intense` | `normal` | Glow: how far the light spreads. Soft uses the least graphics power |
 | `neon_flicker` | Neon | `off`, `subtle`, `lively` | `subtle` | Flicker: off: words fade on. Subtle: a quick strike as each word lights. Lively: lit words buzz now and then too |
 | `neon_outline` | Neon | `true`, `false` | `true` | Unlit tubes: show the glass outline of words not sung yet |
@@ -647,7 +647,7 @@ Raw timing data for the test page, sent on each new position report from the pla
 
 - `drift_ms`: how far our position is outside the window this report allows (0 = consistent).
 - `seek_threshold_ms`: the tolerance from [Timing](#timing).
-- `event`: `""`, `play`, `pause`, `seek` (the estimate moved more than 400 ms), or `adjust` (a smaller correction, pushed right away). In the first 10 s after a resume, a bigger re-centre is also `adjust` when the report is within 1.5 s of our estimate: that is the clock settling on when audio really restarted, not a seek.
+- `event`: `""`, `play`, `pause`, `seek` (the estimate moved more than 400 ms), or `adjust` (a smaller correction, pushed right away). In the first 10 s after a resume, a bigger re-center is also `adjust` when the report is within 1.5 s of our estimate: that is the clock settling on when audio really restarted, not a seek.
 ```json
 { "v": 1, "type": "debug", "source_app": "...", "playing": true,
   "reported_pos_ms": 83000, "reported_age_ms": 412, "reported_live_ms": 83412,
@@ -786,7 +786,7 @@ Views honour the `?ws=<url>` query parameter (point a page at another feed, e.g.
 
 **What Apple Music reports.** Whole seconds, rounded down, on a timer of about 1025 ms. Each timer report carries the position at the *previous* report's time ("one report stale"); reports caused by an event (track start, resume, pause, seek) carry the position at their own time. A track's audio starts at its first "0 s" report; the next report still says 0 s about 1.25 s later because it is stale. Read at face value the reports put the position about 1 s behind the audio, and they disagree with each other by up to 90 ms. Read as stale, every stretch agrees to within a few ms and matches the PC's audio output to within ±40 ms (measured against the system audio at 4 track starts). At a track change the title can arrive with the old track's position, and its duration, for a moment.
 
-**How the backend estimates the position.** Each report narrows the true position to a 1-second window; the clock keeps the recent windows that agree and aims at the middle of their overlap (at a track start: the start). One disagreeing report is ignored unless it is 200 ms or more off (a seek, followed at once). Two agreeing reports showing a small shift are slewed. The position sent to views is a continuous line, `position_ms` at `sampled_at_ms` moving at `rate`; corrections change `rate` by up to ±10% instead of jumping. There is no backward correction in a track's first 5 s, and none within the 25 ms noise band. For 3 s after a track change, reports on the old track's timeline are ignored, and a duration equal to the old track's is not used (nor the lyrics looked up with it) unless it is still reported after those 3 s. Apple Music is recognised by its app id, so its reports are read as stale from the first one; players that report exact positions are taken as they are.
+**How the backend estimates the position.** Each report narrows the true position to a 1-second window; the clock keeps the recent windows that agree and aims at the middle of their overlap (at a track start: the start). One disagreeing report is ignored unless it is 200 ms or more off (a seek, followed at once). Two agreeing reports showing a small shift are slewed. The position sent to views is a continuous line, `position_ms` at `sampled_at_ms` moving at `rate`; corrections change `rate` by up to ±10% instead of jumping. There is no backward correction in a track's first 5 s, and none within the 25 ms noise band. For 3 s after a track change, reports on the old track's timeline are ignored, and a duration equal to the old track's is not used (nor the lyrics looked up with it) unless it is still reported after those 3 s. Apple Music is recognized by its app id, so its reports are read as stale from the first one; players that report exact positions are taken as they are.
 
 **Limits.** After a seek, the new position is known only to within ±0.5 s until the reports slide across a second boundary (up to about 40 s), and a seek under about 0.5 s may not show for that long. The clock follows the music leaving the PC: Bluetooth headphones add their own delay (often 150-250 ms), which `lyrics_offset_ms` corrects (negative = later).
 
@@ -873,7 +873,7 @@ Afterglow runs on macOS 13 or later with the Music app, from a disk image (`Afte
 5. ✅ Bubbles view
 6. ✅ Constellation view, plus ribbon and neon views
 7. ✅ Glow overlay (orbit and pulse, presets in the settings window)
-8. ✅ Home window, Start/Stop full screen, settings window, text size, accent colour and glow presets
+8. ✅ Home window, Start/Stop full screen, settings window, text size, accent color and glow presets
 9. ✅ Windows installer (`packaging\build.ps1`)
 10. Mac port: backend, desktop app, system audio and a Mac installer done; more multi-display checks still to do (see [docs/mac-port.md](docs/mac-port.md))
 

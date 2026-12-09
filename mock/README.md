@@ -46,7 +46,7 @@ Start the mock, then open the view in a browser. Pages are served by the mock it
 | `--lyrics-status S` | force `loading`, `synced`, `plain`, `instrumental` or `not_found` |
 | `--offset MS` | starting `lyrics_offset_ms` |
 | `--reduced-motion` | send `settings.reduced_motion: true` |
-| `--motion` | every track carries `motion` (the backend's optional, unofficial motion artwork) pointing at a made-up test video: a 4 s colour-cycling gradient, `/motion/mock-square.mp4` (320x320) and `/motion/mock-tall.mp4` (240x320). Made once with ffmpeg into `%TEMP%\afterglow-mock-motion`; without ffmpeg on PATH the flag is ignored with a message. Never a real Apple video. |
+| `--motion` | every track carries `motion` (the backend's optional, unofficial motion artwork) pointing at a made-up test video: a 4 s color-cycling gradient, `/motion/mock-square.mp4` (320x320) and `/motion/mock-tall.mp4` (240x320). Made once with ffmpeg into `%TEMP%\afterglow-mock-motion`; without ffmpeg on PATH the flag is ignored with a message. Never a real Apple video. |
 
 ### Keys
 
