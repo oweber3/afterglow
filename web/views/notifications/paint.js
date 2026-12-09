@@ -66,7 +66,7 @@ const PANEL = Object.freeze({
   barFalloff: 6.0, barPhase: 0.9, barSpeed: 5.2,
 });
 
-const WIDGET = Object.freeze({
+export const WIDGET = Object.freeze({
   blobSpots: Object.freeze([
     Object.freeze([0.88, 0.16, 0.5]),
     Object.freeze([0.1, 1, 0.48]),
@@ -90,21 +90,34 @@ const WIDGET = Object.freeze({
   progressTail: 0.3, progressMinWord: 0.12,
 });
 
-const GLANCE = Object.freeze({
+export const GLANCE = Object.freeze({
   shadowOpacity: 0.5, shadowRadius: 3, shadowY: 1,
+  // One text column: the note, its divider and the caption on top, then the three rows of the song,
+  // all starting on rowsOrigin.x, and all stopping a clear columnGap short of the countdown's disc.
+  columnGap: 10,
+  // Both the note and the caption are placed by their middles (glyphs.js centres a symbol's box on
+  // the centre it is given), so the little row reads as one line: note, hairline, words.
   noteCentre: Object.freeze({ x: 14, y: 10.5 }),
   divider: Object.freeze({ x: 23, y: 4, width: 1, height: 13 }),
   caption: "NOW PLAYING", captionOrigin: Object.freeze({ x: 27, y: 4 }), captionSize: 13,
   rowsOrigin: Object.freeze({ x: 8, y: 18 }), rowPitch: 16, rowSize: 12,
-  rowsClip: Object.freeze({ x: 8, y: 18, width: 148, height: 50 }),
+  rowsClip: Object.freeze({ y: 18, height: 50 }),
   primary: 0.95, untitled: "Unknown song",
   discSide: 58, discShade: "rgba(38, 38, 38, 0.72)",
   countdownCentre: Object.freeze({ x: 207, y: 36 }), songCentre: Object.freeze({ x: 297, y: 36 }),
   arcRadius: 23.5, arcWidth: 5, trackOpacity: 0.2, arcOpacity: 0.95,
   countdownSize: 20, noteSize: 18, minSpan: 0.01,
   top: -90, turn: 360, sweepStart: 135, sweep: 270,
-  percentSize: 14, percentRise: 1, smallNote: 10, smallNoteDrop: 22.5,
+  // The song gauge's two labels stack in the ring's clear middle: the percentage above the centre
+  // line, the note under it, the pair centred in the ring and both well inside the stroke.
+  percentSize: 14, percentRise: 6, smallNote: 9, smallNoteDrop: 7.5,
 });
+
+// The room a glance row has for its words: from the column's left edge to a clear gap short of the
+// countdown's disc, so a long title is cut with an ellipsis in open space, never under the ring.
+export function glanceRowWidth() {
+  return GLANCE.countdownCentre.x - GLANCE.discSide / 2 - GLANCE.columnGap - GLANCE.rowsOrigin.x;
+}
 
 // MARK: Geometry
 
@@ -257,6 +270,32 @@ function mixHex(from, to, amount) {
 export function wordTone(holding = 0) {
   const lift = Math.min(Math.max(holding, 0), 1);
   return LOOK.wordRest + (1 - LOOK.wordRest) * lift;
+}
+
+// MARK: A label that has to fit
+
+// A label too wide for the room it is given: cut with an ellipsis, on a word boundary where it can,
+// so a long title ends on a word rather than in the middle of a letter. The measurer is the
+// caller's, so this stays pure and is tested without a canvas.
+export function ellipsize(text, limit, measure, ellipsis = "\u2026") {
+  const full = String(text);
+  if (!(limit > 0) || !full) return "";
+  if (measure(full) <= limit) return full;
+  if (measure(ellipsis) > limit) return "";
+  // The longest run of characters that fits beside the ellipsis, by halving: a title measured on
+  // every frame should not be measured a character at a time.
+  const room = limit - measure(ellipsis);
+  let low = 0;
+  let high = full.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (measure(full.slice(0, middle)) <= room) low = middle;
+    else high = middle - 1;
+  }
+  let cut = full.slice(0, low).trimEnd();
+  const space = cut.lastIndexOf(" ");
+  if (space > 0) cut = cut.slice(0, space).trimEnd();
+  return cut ? cut + ellipsis : ellipsis;
 }
 
 // MARK: Painter
@@ -485,6 +524,12 @@ class NotifyPainter {
     const width = ctx.measureText(String(text)).width;
     ctx.restore();
     return width;
+  }
+
+  // The label `text` in the font `size`/`weight`, cut to the room it has: measured with the same
+  // font it is drawn in, so what fits really fits.
+  fitted(text, size, weight, room) {
+    return ellipsize(text, room, (value) => this.labelWidth(value, size, weight));
   }
 
   // What the widget's header and the glance's third row print, from the one definition the frame
@@ -887,15 +932,17 @@ class NotifyPainter {
     const time = this.clock(this.position);
     const timeWidth = this.labelWidth(time, WIDGET.headerSize, 500);
     this.label(time, WIDGET.headerSize, 500, WIDGET.timeOpacity, WIDGET.timeCorner.x, WIDGET.timeCorner.y, "right", "top");
-    // The title gives way to the time: it is cut off where the time begins.
+    // The title gives way to the time: it is cut to the room left of it, with an ellipsis, so a
+    // long title never ends in the middle of a letter.
     const room = WIDGET.titleClip;
-    const clip = { x: room.x, y: room.y, width: Math.max(0, room.width - timeWidth), height: room.height };
+    const width = Math.max(0, room.width - timeWidth);
+    const clip = { x: room.x, y: room.y, width, height: room.height };
     ctx.save();
     ctx.beginPath();
     ctx.rect(clip.x, clip.y, clip.width, clip.height);
     ctx.clip();
     this.label(
-      this.title || WIDGET.titleFallback,
+      this.fitted(this.title || WIDGET.titleFallback, WIDGET.headerSize, 600, width),
       WIDGET.headerSize,
       600,
       WIDGET.titleOpacity,
@@ -939,13 +986,16 @@ class NotifyPainter {
       [this.artist, LOOK.secondary],
       [this.clock(this.position), LOOK.secondary],
     ].filter(([text]) => text);
+    // One column for all three rows, cut to the room beside the rings: a row that does not fit ends
+    // in an ellipsis, in open space, rather than running on under the countdown's disc.
+    const room = glanceRowWidth();
     ctx.save();
     ctx.beginPath();
-    ctx.rect(GLANCE.rowsClip.x, GLANCE.rowsClip.y, GLANCE.rowsClip.width, GLANCE.rowsClip.height);
+    ctx.rect(GLANCE.rowsOrigin.x, GLANCE.rowsClip.y, room, GLANCE.rowsClip.height);
     ctx.clip();
     rows.forEach(([text, opacity], index) => {
       this.label(
-        text,
+        this.fitted(text, GLANCE.rowSize, 500, room),
         GLANCE.rowSize,
         500,
         opacity,
