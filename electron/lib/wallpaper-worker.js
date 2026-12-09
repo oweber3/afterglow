@@ -7,7 +7,7 @@ function start(file) {
   const { url, addon, ready, size, zoomFactor, scaleFactor } = JSON.parse(fs.readFileSync(file, 'utf8'));
   const address = new URL(url);
   if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' ||
-      address.pathname !== '/views/bubbles/' || address.searchParams.get('wallpaper') !== '1') {
+      !/^\/views\/[a-z0-9_]{1,40}\/$/.test(address.pathname) || address.searchParams.get('wallpaper') !== '1') {
     throw new Error('Invalid lock screen wallpaper address.');
   }
   const { publish, displayIsAsleep } = require(addon);
@@ -22,7 +22,7 @@ function start(file) {
     view.on('will-navigate', (event) => event.preventDefault());
     view.on('will-redirect', (event) => event.preventDefault());
     view.session.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
-    // Bubbles draws at 60 FPS. A higher capture limit lets Electron pick up
+    // The looks draw at up to 60 FPS. A higher capture limit lets Electron pick up
     // more of those frames while macOS is locked.
     view.setFrameRate(120);
 

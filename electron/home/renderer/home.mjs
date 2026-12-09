@@ -7,6 +7,7 @@ import {
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
   setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips, setupLook, HOME_LOOKS,
+  previewNote,
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
@@ -30,8 +31,25 @@ const renderLookPicker = createLookPicker({
   onLook: (look) => {
     selectedLook = look;
     renderHero();
+    syncLockScreenLook();
   },
 });
+// Lock screen mode shows the main screen's look. While it is on, picking another look there
+// sends it (setLockScreenLook), and main restarts lock screen mode with that look; main ignores
+// it once lock screen mode is off, so a Stop clicked first always wins.
+let lockScreen = null; // app.lockScreenMode on a Mac: { active, busy, error }
+let lockScreenLookSent = null;
+function syncLockScreenLook() {
+  if (!lockScreen?.active || lockScreen.busy) return;
+  const view = renderLookPicker.mainScreenLook();
+  if (!view || view === lockScreenLookSent) return;
+  // A Home window opened while lock screen mode is already on only learns the look here: it
+  // sends nothing until a look is picked (it can't tell which look the lock screen shows).
+  const first = lockScreenLookSent === null;
+  lockScreenLookSent = view;
+  if (first) return;
+  bridge.action("setLockScreenLook", { view });
+}
 let introTimer = null;
 let launch = null;
 const motion = createHomeMotion(matchMedia("(prefers-reduced-motion: reduce)"), (reduced) => {
@@ -214,6 +232,7 @@ function render(deferDialogs = false) {
     $("floating-btn").setAttribute("aria-pressed", String(Boolean(fl.open)));
   }
   const lock = app.platform === "darwin" ? app.lockScreenMode : null;
+  lockScreen = lock;
   const lockButton = $("lock-screen-btn");
   lockButton.hidden = !lock || app.setup === true;
   lockButton.disabled = lockButton.hidden || lock.busy || (!lock.active && app.backend !== "running");
@@ -222,6 +241,7 @@ function render(deferDialogs = false) {
     lock?.active ? "Stop lock screen mode" : "Start lock screen mode";
   $("lock-screen-status").textContent = lock?.error || "";
   $("lock-screen-status").hidden = lockButton.hidden || !lock?.error;
+  syncLockScreenLook();
 
   renderKeys(app.hotkeys || [], app.platform);
   const hints = howHints(app.platform);
@@ -318,8 +338,24 @@ function renderHero(reduced = motion.reduced) {
   renderLivePreview(selectedLook.view, app.httpOrigin, {
     visible: connected && !document.hidden && !app.setup, playing, settings, reduced,
   });
+  renderPreviewWait(app, connected);
   renderCustomise(selectedLook, settings, app.httpOrigin);
   renderGlassQuality(settings);
+}
+
+// Until the lyrics service answers, the preview has no view to show: it says what Home
+// is waiting for (the dock says the same) over the drawing of the look being picked.
+function renderPreviewWait(app, connected) {
+  const box = $("preview-wait");
+  const note = previewNote({ backend: app.backend || "starting", connected, setup: app.setup === true });
+  box.hidden = !note;
+  if (!note) return;
+  $("preview-wait-text").textContent = note;
+  const draw = $("preview-wait-draw");
+  if (draw.dataset.view !== selectedLook.view) {
+    draw.dataset.view = selectedLook.view;
+    draw.replaceChildren(previewEl(selectedLook.view, { art: null }));
+  }
 }
 
 let ambientAccent;
@@ -891,7 +927,12 @@ for (const direction of ["earlier", "later", "reset"]) {
 
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
 $("lock-screen-btn").addEventListener("click", (event) => {
-  bridge.action(event.currentTarget.getAttribute("aria-pressed") === "true" ? "stopLockScreen" : "startLockScreen");
+  if (event.currentTarget.getAttribute("aria-pressed") === "true") {
+    bridge.action("stopLockScreen");
+    return;
+  }
+  lockScreenLookSent = renderLookPicker.mainScreenLook();
+  bridge.action("startLockScreen", lockScreenLookSent ? { view: lockScreenLookSent } : undefined);
 });
 $("floating-btn").addEventListener("click", () => bridge.action("toggleFloating"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));

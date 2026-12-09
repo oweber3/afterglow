@@ -103,8 +103,17 @@ body.has-track {
 
 /* -- screens: Home's screen rows, each opening its looks ------------------------------ */
 .screens {
-  flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--ag-space-18) var(--ag-space-10) var(--ag-space-8);
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  /* room under the last row, so a half-cut look row can be scrolled clear of the fade */
+  padding: var(--ag-space-18) var(--ag-space-10) var(--ag-space-18);
+  scroll-padding-block-end: var(--ag-space-18);
   scrollbar-width: thin; scrollbar-color: var(--ag-white-17) transparent;
+}
+/* More looks below (flyout.mjs sets .has-more): the bottom edge fades, so a row cut in
+   half reads as "there is more", and the fade goes once the last row is in view. */
+.screens.has-more {
+  -webkit-mask-image: linear-gradient(var(--ag-black) calc(100% - var(--ag-space-24)), transparent);
+  mask-image: linear-gradient(var(--ag-black) calc(100% - var(--ag-space-24)), transparent);
 }
 .screens h2 { margin: 0 0 var(--ag-space-6); padding: 0 var(--ag-space-8); font: 600 var(--ag-text-13)/1.2 var(--ag-font-home); color: var(--room-paper); }
 .group { display: grid; gap: var(--ag-space-2); }

@@ -31,31 +31,11 @@ const stack = $("stack");
 const caption = $("caption");
 const toast = $("toast");
 
-const ag = createClient();
+// Lock screen mode (?wallpaper=1): Bubbles draws the glow itself, in its own frame loop below.
+const ag = createClient({ wallpaperGlow: "manual" });
 const qs = new URLSearchParams(location.search);
 const WALLPAPER = qs.get("wallpaper") === "1";
-let wallpaperGlow;
-if (WALLPAPER) {
-  const frame = document.createElement("iframe");
-  frame.className = "wallpaper-glow";
-  frame.setAttribute("aria-hidden", "true");
-  frame.tabIndex = -1;
-  frame.src = "../../shared/overlay/?wallpaper=1";
-  frame.addEventListener("load", () => {
-    wallpaperGlow = frame.contentWindow.afterglowWallpaperGlow;
-    wallpaperGlow?.handle({
-      type: "snapshot", connected: ag.connected, track: ag.track,
-      playback: ag.playback, settings: ag.settings,
-    });
-    if (ag.audio) wallpaperGlow?.handle(ag.audio);
-  });
-  for (const type of ["track", "playback", "audio"]) {
-    ag.on(type, (message) => wallpaperGlow?.handle(message));
-  }
-  ag.on("settings", () => wallpaperGlow?.handle({ ...ag.settings, type: "settings" }));
-  ag.on("status", ({ connected }) => wallpaperGlow?.handle({ type: "status", connected }));
-  body.append(frame);
-}
+const wallpaperGlow = ag.wallpaperGlow;
 followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("bubbles"); // web/shared/data/viewoptions.json
