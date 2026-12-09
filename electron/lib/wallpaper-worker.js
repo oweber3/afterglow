@@ -22,7 +22,9 @@ function start(file) {
     view.on('will-navigate', (event) => event.preventDefault());
     view.on('will-redirect', (event) => event.preventDefault());
     view.session.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
-    view.setFrameRate(60);
+    // Bubbles draws at 60 FPS. A higher capture limit lets Electron pick up
+    // more of those frames while macOS is locked.
+    view.setFrameRate(120);
 
     const held = [];
     let loaded = false;
