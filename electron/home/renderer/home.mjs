@@ -232,6 +232,15 @@ function render(deferDialogs = false) {
     $("floating-label").textContent = fl.open ? "Close floating lyrics" : "Floating lyrics";
     $("floating-btn").setAttribute("aria-pressed", String(Boolean(fl.open)));
   }
+  // Desktop mode (Windows): the looks behind the desktop icons; null where it isn't available.
+  const desk = app.desktop && typeof app.desktop === "object" ? app.desktop : null;
+  $("desktop-btn").hidden = !desk || app.setup === true;
+  if (desk) {
+    $("desktop-label").textContent = desk.on ? "Stop desktop lyrics" : "Desktop lyrics";
+    $("desktop-btn").setAttribute("aria-pressed", String(Boolean(desk.on)));
+  }
+  $("desktop-status").textContent = desk?.on ? desk.error || "" : "";
+  $("desktop-status").hidden = $("desktop-btn").hidden || !desk?.on || !desk.error;
   const lock = app.platform === "darwin" ? app.lockScreenMode : null;
   lockScreen = lock;
   const lockButton = $("lock-screen-btn");
@@ -948,6 +957,7 @@ $("lock-screen-btn").addEventListener("click", (event) => {
   bridge.action("startLockScreen", lockScreenLookSent ? { view: lockScreenLookSent } : undefined);
 });
 $("floating-btn").addEventListener("click", () => bridge.action("toggleFloating"));
+$("desktop-btn").addEventListener("click", () => bridge.action("toggleDesktop"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
 $("open-player").addEventListener("click", () => bridge.action("openPlayer"));
 $("open-help").addEventListener("click", () => $("help").showModal());

@@ -1,0 +1,228 @@
+"""The beat clock: tempo and beat phase from the onsets the audio analysis hears.
+
+One clock drives both the screens and the lights (README, "audio"):
+
+- The screens get ``beat`` on the beat itself. Before the clock has locked, a
+  beat is a detected kick (``BeatDetector``), which reaches a view a frame or
+  two after the kick and jitters with where it fell in the tick. Once the
+  tempo has locked, ``beat`` comes from the clock instead: steady, on the
+  predicted time, and not set off by a fill or a stray snare between beats.
+- The lights get ``tempo`` and ``next_beat_ms``, so a lamp that takes 100 ms to
+  answer is sent its pulse 100 ms early and lights up on the beat too.
+- ``energy`` is how loud this part of the song is next to its loudest part
+  (verse low, chorus high). Unlike ``level``, it is not stretched to full
+  scale every few seconds, so a quiet verse stays quiet.
+
+No audio device and no clock of its own: times are seconds of audio
+(samples / sample rate) passed in by the caller, so the tests can feed any
+rhythm and the results never depend on scheduling jitter.
+
+How the tempo is found (``estimate_period``): the period that puts the most
+pairs of recent onsets a whole number of beats apart (50 to 200 BPM). A phase-locked loop then
+keeps a grid of predicted beats: an onset near a grid beat is a hit and nudges
+the grid toward it, a grid beat with no onset near it is a miss. The clock is
+locked while hits keep coming, and lets go after a few misses in a row (a
+breakdown with no drums), when ``beat`` goes back to the detected kicks.
+"""
+
+from __future__ import annotations
+
+import collections
+import math
+
+import numpy as np
+
+HISTORY_S = 8.0  # onsets this recent count for the tempo
+PAIR_MAX_S = 4.0  # pairs of onsets up to this far apart are compared
+PERIOD_RANGE_S = (0.3, 1.2)  # the beat looked for: 200 down to 50 BPM
+CANDIDATES = 241  # log-spaced periods across that range (0.5 % apart)
+FIT_SIGMA = 0.05  # how far from a whole number of beats a pair may be, in beats
+MIN_ONSETS = 6  # before this many recent onsets there is no tempo
+MIN_SUPPORT = 0.35  # the share of pairs the tempo must explain to be used
+LONGER_WITHIN = 0.85  # a longer period that explains nearly as much wins (see estimate_period)
+HIT_WINDOW = 0.18  # an onset within this fraction of a period of a grid beat is a hit
+PHASE_GAIN = 0.35  # how far a hit pulls the grid toward it
+PERIOD_GAIN = 0.15  # how fast the grid's period follows the voted tempo
+REANCHOR_OFF_GRID = 4  # this many off-grid onsets in a row while unlocked: restart the grid there
+LOCK_AT = 0.6  # confidence to lock ...
+UNLOCK_BELOW = 0.3  # ... and to let go (hysteresis)
+HIT_RISE = 0.3  # confidence += (1 - confidence) * HIT_RISE on a hit
+MISS_KEEP = 0.65  # confidence *= MISS_KEEP on a miss
+MIN_GAP_FRACTION = 0.6  # two emitted beats are at least this much of a period apart
+
+# Section energy
+ENERGY_TAU_S = 1.5  # loudness smoothing: a section, not a drum hit
+ENERGY_PEAK_DECAY_S = 40.0  # the loudest part so far fades this slowly
+ENERGY_MIN_PEAK = 0.01  # quieter than this is never stretched to full
+ENERGY_GATE = 1e-4  # below this the song reads as silent
+
+
+_PERIODS = np.geomspace(PERIOD_RANGE_S[0], PERIOD_RANGE_S[1], CANDIDATES)
+
+
+def estimate_period(onsets: list[float]) -> tuple[float, float] | None:
+    """(period in seconds, and the share of onset pairs it explains), or None.
+
+    A comb fit: each candidate period scores how many pairs of onsets (up to
+    PAIR_MAX_S apart) are a whole number of its beats apart. Pairs many beats
+    apart pin the period down far finer than the 33 ms the onsets are timed
+    to. Half a period explains every pair its double does, so of the periods
+    that explain nearly as much as the best, the longest wins: a 70 BPM
+    ballad is 70, not 140 with a beat between every kick, while 140 BPM kicks
+    explain only half the pairs at 70 and stay 140."""
+    if len(onsets) < MIN_ONSETS:
+        return None
+    t = np.asarray(onsets, dtype=np.float64)
+    i, j = np.triu_indices(t.size, 1)
+    d = t[j] - t[i]
+    d = d[(d >= 0.2) & (d <= PAIR_MAX_S)]
+    if d.size < MIN_ONSETS:
+        return None
+    ratio = d[None, :] / _PERIODS[:, None]
+    beats = np.round(ratio)
+    err = np.where(beats >= 1, ratio - beats, 1.0)
+    score = np.exp(-(err * err) / (2 * FIT_SIGMA * FIT_SIGMA)).mean(axis=1)
+    best = float(score.max())
+    peaks = [k for k in range(1, CANDIDATES - 1)
+             if score[k] >= score[k - 1] and score[k] >= score[k + 1] and score[k] >= LONGER_WITHIN * best]
+    k = max(peaks) if peaks else int(score.argmax())
+    period = float(_PERIODS[k])
+    if 0 < k < CANDIDATES - 1:
+        # Parabola through the peak and its neighbours, on the log scale.
+        a, b, c = (float(score[k - 1]), float(score[k]), float(score[k + 1]))
+        den = a - 2 * b + c
+        if den < 0:
+            step = math.log(_PERIODS[k + 1] / _PERIODS[k])
+            period *= math.exp(0.5 * (a - c) / den * step)
+    return period, min(1.0, float(score[k]))
+
+
+class BeatClock:
+    """Feed it one tick at a time; it says whether a beat falls in that tick."""
+
+    def __init__(self) -> None:
+        self.onsets: collections.deque[float] = collections.deque()
+        self.period: float | None = None  # the grid's period (seconds)
+        self.next_beat: float | None = None  # the grid's next beat (seconds of audio)
+        self.confidence = 0.0
+        self.locked = False
+        self.now = 0.0
+        self._last_hit = -math.inf
+        self._last_emit = -math.inf
+        self._off_grid = 0
+
+    def reset(self) -> None:
+        self.__init__()
+
+    @property
+    def tempo(self) -> float | None:
+        """Beats per minute while locked, else None."""
+        return 60.0 / self.period if self.locked and self.period else None
+
+    def until_next(self) -> float | None:
+        """Seconds from the end of the last tick to the next beat, while locked."""
+        if not self.locked or self.next_beat is None:
+            return None
+        return max(0.0, self.next_beat - self.now)
+
+    def update(self, t_end: float, dt: float, onset: bool) -> bool:
+        """One tick of audio ending at `t_end` (seconds), `dt` long.
+
+        `onset`: the beat detector heard a kick in it. Returns whether a beat
+        is sent for this tick."""
+        self.now = t_end
+        onset_t = t_end - dt / 2  # somewhere in the tick: its middle on average
+        if onset:
+            self.onsets.append(onset_t)
+        while self.onsets and self.onsets[0] < t_end - HISTORY_S:
+            self.onsets.popleft()
+
+        if onset:
+            estimate = estimate_period(list(self.onsets))
+            if estimate is not None and estimate[1] >= MIN_SUPPORT:
+                voted = estimate[0]
+                if self.period is None:
+                    self.period = voted
+                else:
+                    # The grid's period may sit an octave from the vote's: follow
+                    # the vote's tempo, never jump between octaves.
+                    target = voted
+                    while target < self.period / 1.5:
+                        target *= 2
+                    while target > self.period * 1.5:
+                        target /= 2
+                    self.period += (target - self.period) * PERIOD_GAIN
+            if self.period is not None:
+                self._phase(onset_t)
+
+        emit = False
+        if self.period is not None and self.next_beat is not None:
+            # Every grid beat up to the middle of the next tick is due now:
+            # this tick is closer to it than the next one will be.
+            while self.next_beat <= t_end + dt / 2:
+                beat = self.next_beat
+                self._check_previous(beat)
+                if self.locked and beat - self._last_emit >= MIN_GAP_FRACTION * self.period:
+                    emit = True
+                    self._last_emit = beat
+                self.next_beat += self.period
+        if not self.locked and onset and onset_t - self._last_emit >= 0.25:
+            emit = True
+            self._last_emit = onset_t
+        return emit
+
+    def _phase(self, onset_t: float) -> None:
+        assert self.period is not None
+        p = self.period
+        if self.next_beat is None:
+            self.next_beat = onset_t + p
+            self._last_hit = onset_t
+            return
+        k = round((onset_t - self.next_beat) / p)
+        grid = self.next_beat + k * p
+        error = onset_t - grid
+        if abs(error) <= HIT_WINDOW * p:
+            self.next_beat += error * PHASE_GAIN
+            self._last_hit = onset_t
+            self._off_grid = 0
+            self.confidence += (1.0 - self.confidence) * HIT_RISE
+            if self.confidence >= LOCK_AT:
+                self.locked = True
+        else:
+            self._off_grid += 1
+            if not self.locked and self._off_grid >= REANCHOR_OFF_GRID:
+                # The grid sits between the kicks: start it again on this one.
+                self.next_beat = onset_t + p
+                self._last_hit = onset_t
+                self._off_grid = 0
+                self.confidence *= MISS_KEEP
+
+    def _check_previous(self, beat: float) -> None:
+        """`beat` is due: did the grid beat before it get a hit?"""
+        assert self.period is not None
+        previous = beat - self.period
+        if abs(self._last_hit - previous) <= HIT_WINDOW * self.period or self._last_hit > previous:
+            return
+        self.confidence *= MISS_KEEP
+        if self.confidence < UNLOCK_BELOW:
+            self.locked = False
+
+
+class SectionEnergy:
+    """How loud this part of the song is next to the loudest part so far, 0..1."""
+
+    def __init__(self) -> None:
+        self.slow = 0.0
+        self.peak = ENERGY_MIN_PEAK
+        self.value = 0.0
+
+    def reset(self) -> None:
+        self.__init__()
+
+    def update(self, rms: float, dt: float) -> float:
+        if dt <= 0:
+            return self.value
+        self.slow += (rms - self.slow) * (1.0 - math.exp(-dt / ENERGY_TAU_S))
+        self.peak = max(self.slow, ENERGY_MIN_PEAK, self.peak * math.exp(-dt / ENERGY_PEAK_DECAY_S))
+        self.value = 0.0 if self.slow < ENERGY_GATE else min(1.0, self.slow / self.peak)
+        return self.value

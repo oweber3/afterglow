@@ -8,7 +8,7 @@ const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
-const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell, powerMonitor } = require('electron');
+const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell, powerMonitor, BrowserWindow } = require('electron');
 const { makeMacWallpaper, WORKER_ARG } = require('./lib/mac-wallpaper');
 
 // The LaunchAgent renderer shares this entry point, but has its own Electron session.
@@ -30,6 +30,8 @@ const { CHANNELS, senderAllowed, controlMessage } = require('./lib/settingsbridg
 const power = require('./lib/power');
 const { primaryLookURL, watchLockScreen } = require('./lib/lockscreen');
 const { wallpaperLookURL } = require('./lib/wallpaper-mode');
+const desktopNative = require('./lib/desktop-native');
+const desktopMode = require('./lib/desktop');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
 const { screensForHome } = require('./lib/homebridge');
@@ -77,6 +79,10 @@ const PREFS_PATH = MOCK
   : CONFIG_PATH;
 
 const log = (...args) => console.log('[afterglow]', ...args);
+// Desktop mode's windows have a session of their own (lib/desktop.js says why). In memory: a
+// fresh cache every run, like the lyric windows' cleared one.
+const DESKTOP_PARTITION = 'afterglow-desktop';
+const VIEW_PRELOAD = path.join(__dirname, 'viewpreload.js');
 
 let backend = null;
 let feed = null;
@@ -92,6 +98,7 @@ let updater = null; // lib/updates.js
 let powerWatch = null; // lib/power.js: the battery and the heat, for the views' Quality "Auto"
 let lockScreen = null;
 let wallpaperMode = null;
+let desktop = null; // Windows desktop mode (lib/desktop.js): the looks behind the desktop icons
 // The look Home last asked lock screen mode to show (Home sends the main screen's look).
 let lockScreenLook = null;
 let shuttingDown = false;
@@ -195,6 +202,7 @@ async function start() {
       getURL: () => feed.connected ? wallpaperLookURL(HTTP_URL, controller.getEnabledDisplays(), lockScreenLook) : null,
     });
   }
+  desktop = createDesktopMode();
   const helper = IS_MAC && path.join(app.isPackaged ? process.resourcesPath
     : path.join(__dirname, 'mac-lockscreen', 'dist', process.arch), 'afterglow-lockscreen');
   if (!wallpaperMode && helper && fs.existsSync(helper)) {
@@ -244,6 +252,7 @@ async function start() {
       if (action === 'update') return actions.update();
       if (action === 'control') return actions.control(arg);
       if (action === 'toggleFloating') return actions.toggleFloating();
+      if (action === 'toggleDesktop') return actions.toggleDesktop();
       if (action === 'startLockScreen' && !shuttingDown) {
         lockScreenLook = lookView(arg && typeof arg === 'object' ? arg.view : null) || lockScreenLook;
         return wallpaperMode?.start();
@@ -315,6 +324,7 @@ async function start() {
   controller.on('change', (layout) => {
     if (shuttingDown) return;
     windows.reconcile(enabledForWindows());
+    if (desktop) desktop.refresh();
     if (lockScreen) lockScreen.refresh();
     displaysApi._notify();
     if (notice && controller.getEnabledDisplays().length) notice = null;
@@ -331,6 +341,7 @@ async function start() {
     onChange: (snapshot) => {
       if (shuttingDown || !windows) return;
       windows.broadcast(power.CHANNELS.state, snapshot);
+      if (desktop) desktop.broadcast(power.CHANNELS.state, snapshot);
     },
   });
   powerWatch.start();
@@ -361,6 +372,7 @@ async function start() {
     pending = setTimeout(() => {
       refreshDisplays();
       if (floating) floating.onDisplaysChanged();
+      if (desktop) desktop.refresh();
     }, 300);
   };
   screen.on('display-added', onDisplays);
@@ -374,6 +386,7 @@ async function start() {
     if (wallpaperMode?.state().active && !shuttingDown) wallpaperMode.update();
     setBackendState('running'); // 'starting' / 'restarting' until the feed is really up
     if (lockScreen) lockScreen.refresh();
+    if (desktop) desktop.refresh();
     clearTimeout(fallbackTimer);
     fallbackTimer = setTimeout(() => {
       log('no monitors message from the feed; using default views');
@@ -393,6 +406,8 @@ async function start() {
   });
   feed.start();
   overlay.start();
+  // Desktop mode, if it was on when Afterglow last ran: its windows open once the feed is up.
+  if (desktop && prefs.get().desktop_lyrics) desktop.setOn(true);
   // The floating lyrics window, if it was set to open when Afterglow starts (its page
   // comes from the backend, which is up by now). Not during the first-time setup.
   if (!setupOpen && floating) floating.openOnStart();
@@ -452,6 +467,46 @@ function refreshDisplays() {
   }));
   log('displays:', list.map((d) => `${d.id} ${d.physical.width}x${d.physical.height} @${d.physical.x},${d.physical.y} x${d.scaleFactor}`).join(' | '));
   controller.setDisplays(list);
+}
+
+// -- desktop mode (Windows, lib/desktop.js) -------------------------------------------------
+
+function createDesktopMode() {
+  if (process.platform !== 'win32') return null;
+  const native = desktopNative.load();
+  if (!native) {
+    log('desktop mode unavailable (the native helper did not load)');
+    return null;
+  }
+  session.fromPartition(DESKTOP_PARTITION).setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  return new desktopMode.DesktopMode({
+    native,
+    powerMonitor,
+    log,
+    createWindow: createDesktopWindow,
+    // Nothing until the feed is up (the pages need it); then every screen with a look.
+    getTargets: () => (feed && feed.connected && controller
+      ? desktopMode.desktopTargets(HTTP_URL, controller.getEnabledDisplays(),
+        (w) => physicalRect(w.display, (r) => screen.dipToScreenRect(null, r)))
+      : null),
+    onChange: () => {
+      if (shuttingDown) return;
+      if (controller) updateTray(controller.getLayout());
+      pushApp();
+    },
+  });
+}
+
+function createDesktopWindow(bounds) {
+  const win = new BrowserWindow(desktopMode.windowOptions(bounds, { preload: VIEW_PRELOAD, partition: DESKTOP_PARTITION }));
+  const wc = win.webContents;
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (ev, target) => {
+    let origin = null;
+    try { origin = new URL(target).origin; } catch { /* not a URL */ }
+    if (origin !== HTTP_ORIGIN) ev.preventDefault();
+  });
+  return win;
 }
 
 // -- full screen and the home window ------------------------------------------------
@@ -565,6 +620,7 @@ function pushApp() {
     update: homeUpdate(),
     floating: floating ? floating.state() : null,
     lockScreenMode: wallpaperMode?.state() ?? null,
+    desktop: desktop ? desktop.state() : null,
     version: app.getVersion(),
     whatsNew,
   };
@@ -636,8 +692,12 @@ function notify(title, body) {
 
 // IPC from the view pages (viewpreload.js): exit control, Esc, page ready.
 function listenToViews() {
-  const fromView = (ev) => {
-    if (!windows || windows.monitorIdFor(ev.sender) === null) return false;
+  // A lyric window's page; with { desktop: true } a desktop mode page counts too (those only
+  // ask for the power state: nothing can click or type in them).
+  const fromView = (ev, { desktop: orDesktop = false } = {}) => {
+    const lyric = Boolean(windows) && windows.monitorIdFor(ev.sender) !== null;
+    const onDesktop = orDesktop && Boolean(desktop) && desktop.monitorIdFor(ev.sender) !== null;
+    if (!lyric && !onDesktop) return false;
     return senderAllowed(ev.senderFrame && ev.senderFrame.url, { origins: [HTTP_ORIGIN] });
   };
   ipcMain.on(CHANNELS.exitFullScreen, (ev) => {
@@ -659,7 +719,7 @@ function listenToViews() {
   // A view asks for the power state as it loads (it decides its Quality "Auto" before
   // the first settings message); changes are pushed to every window (lib/power.js).
   ipcMain.on(power.CHANNELS.read, (ev) => {
-    if (!fromView(ev)) return;
+    if (!fromView(ev, { desktop: true })) return;
     ev.sender.send(power.CHANNELS.state, powerWatch ? powerWatch.state() : null);
   });
 }
@@ -728,6 +788,14 @@ const actions = {
   // click-through when the window can't be clicked: this hotkey and the tray).
   toggleFloating: () => floating && !shuttingDown && floating.toggle(),
   toggleFloatingClickThrough: () => floating && !shuttingDown && floating.toggleClickThrough(),
+  // Desktop mode on or off (Home, the tray); remembered, so it comes back the next time
+  // Afterglow starts.
+  toggleDesktop: () => {
+    if (!desktop || shuttingDown) return undefined;
+    const on = !desktop.state().on;
+    desktop.setOn(on);
+    return prefs.set({ desktop_lyrics: on });
+  },
   checkForUpdates: () => checkForUpdatesFromMenu(),
   // "What's new" (home window, tray, Mac app menu): every version in this build's notes.
   showWhatsNew: () => {
@@ -824,6 +892,12 @@ function updateTray(layout) {
       click: () => actions.toggleFullScreen(),
     },
     floatingMenu(),
+    ...(desktop ? [{
+      label: 'Lyrics on the desktop',
+      type: 'checkbox',
+      checked: desktop.state().on,
+      click: () => actions.toggleDesktop(),
+    }] : []),
     { type: 'separator' },
     {
       label: 'All monitors on',
@@ -963,6 +1037,7 @@ async function shutdown() {
   }
   if (powerWatch) powerWatch.stop();
   if (lockScreen) lockScreen.stop();
+  if (desktop) desktop.setOn(false);
   if (settings) settings.stop();
   if (home) home.stop();
   if (flyout) flyout.stop();

@@ -323,16 +323,24 @@ class AudioPump:
 
     def __init__(self, hub: Hub, enabled: Callable[[], bool],
                  stream_factory: AudioStreamFactory | None = None,
-                 active: Callable[[], bool] | None = None) -> None:
+                 active: Callable[[], bool] | None = None,
+                 listener: Callable[[dict[str, Any] | None], None] | None = None,
+                 wanted: Callable[[], bool] | None = None) -> None:
         """`stream_factory` None = load afterglow.audio when first needed.
 
         `active` (optional): whether anything needs audio right now. It is
         passed to a stream factory that accepts an `active` argument (the real
-        one does), which then releases the capture while it returns False."""
+        one does), which then releases the capture while it returns False.
+
+        `listener` (optional) gets every frame the screens get (None when the
+        stream stops), and `wanted` says it needs the stream even with no
+        client connected: the lights following the beat."""
         self.hub = hub
         self.enabled = enabled
         self.stream_factory = stream_factory
         self.active = active
+        self.listener = listener
+        self.wanted = wanted
         self.failed = False  # the last attempt failed
         self.reason: str | None = None  # why, in the user's words (status.audio_reason)
         self._retry_delay = AUDIO_RETRY_MIN_S
@@ -344,13 +352,14 @@ class AudioPump:
 
     def update(self) -> None:
         """Start or stop to match the clients and the config."""
-        want = bool(self.hub.clients) and self.enabled()
+        want = (bool(self.hub.clients) or bool(self.wanted and self.wanted())) and self.enabled()
         if want and not self.running:
             self._task = asyncio.create_task(self._run(), name="afterglow-audio")
         elif not want and self.running:
             assert self._task is not None
             self._task.cancel()
             self._task = None
+            self._tell(None)
 
     async def stop(self) -> None:
         task, self._task = self._task, None
@@ -358,6 +367,14 @@ class AudioPump:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        self._tell(None)
+
+    def _tell(self, msg: dict[str, Any] | None) -> None:
+        if self.listener is not None:
+            try:
+                self.listener(msg)
+            except Exception:  # the lights must never stop the screens' audio
+                log.exception("audio listener failed")
 
     async def _run(self) -> None:
         while True:
@@ -401,6 +418,7 @@ class AudioPump:
                     self._retry_delay = AUDIO_RETRY_MIN_S
                     log.info("audio: running again")
                 self.hub.send_stream(msg)
+                self._tell(msg)
 
 
 def _accepts_active(factory: Any) -> bool:
@@ -424,8 +442,13 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     fed_by_app = _platform.audio_from_app() if audio_from_app is None else audio_from_app
     # Audio is captured only while a song is loaded: with nothing playing
     # (track null) the capture is released and no `audio` messages are sent.
+    lights = LightsController(engine.config, engine.art_dir.parent,
+                              lambda msg: hub.broadcast(msg, "lights"), lights_connector)
+    # One beat for the screens and the lights: every frame goes to both, and
+    # the lights keep the audio running while they follow the beat.
     pump = AudioPump(hub, lambda: engine.config.audio_enabled, audio_stream_factory,
-                     active=lambda: engine.track is not None)
+                     active=lambda: engine.track is not None,
+                     listener=lights.set_audio, wanted=lights.wants_audio)
     hub.on_clients_changed(pump.update)
     engine.add_config_listener(pump.update)
 
@@ -457,8 +480,6 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
 
     engine.audio_state = audio_state
     engine.audio_reason = audio_reason
-    lights = LightsController(engine.config, engine.art_dir.parent,
-                              lambda msg: hub.broadcast(msg, "lights"), lights_connector)
     hub.lights = lights
     engine.lights_playback = lights.set_playback
     engine.add_config_listener(lambda: hub.config_changed(engine._settings_msg))
@@ -466,6 +487,7 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         lights.start()
+        pump.update()  # the lights may follow the beat before any screen connects
         try:
             yield
         finally:

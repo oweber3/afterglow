@@ -932,7 +932,7 @@ class Hub:
         and a `spectrum` that moves."""
         if not self.state.is_playing:
             return {"v": 1, "type": "audio", "level": 0.0, "beat": False,
-                    "spectrum": [0.0] * AUDIO_BANDS}
+                    "spectrum": [0.0] * AUDIO_BANDS, "tempo": None, "next_beat_ms": None, "energy": 0.0}
         n = int(elapsed_ms // BEAT_EVERY_MS)
         beat = n != self._beat_n
         if beat:
@@ -940,8 +940,13 @@ class Hub:
             self._last_beat_at = elapsed_ms
         since = elapsed_ms - self._last_beat_at
         level = 0.25 + 0.12 * math.sin(elapsed_ms / 700.0) + 0.55 * math.exp(-since / 140.0)
+        # The beat clock's fields (afterglow/rhythm.py): a steady 120 BPM, and a
+        # song that swells between verse and chorus every 20 s or so.
         return {"v": 1, "type": "audio", "level": round(max(0.0, min(1.0, level)), 3),
-                "beat": beat, "spectrum": fake_spectrum(elapsed_ms, since)}
+                "beat": beat, "spectrum": fake_spectrum(elapsed_ms, since),
+                "tempo": round(60_000 / BEAT_EVERY_MS, 1),
+                "next_beat_ms": round(BEAT_EVERY_MS - elapsed_ms % BEAT_EVERY_MS),
+                "energy": round(0.65 + 0.3 * math.sin(elapsed_ms / 3200.0), 3)}
 
     async def run(self) -> None:
         t0 = time.monotonic()
