@@ -62,7 +62,7 @@ class SettingsWindow {
   // full screen", what closing the home window does); onPrefsChanged(prefs)
   // after the page changed one. updater: lib/updates.js Updater (Settings >
   // General shows the version, "Check for updates" and what it is doing).
-  constructor({ feed, controller, windows, httpOrigin, mock = false, icon = null, log = () => {}, prefs = null, onPrefsChanged = () => {}, updater = null }) {
+  constructor({ feed, controller, windows, httpOrigin, mock = false, icon = null, log = () => {}, prefs = null, onPrefsChanged = () => {}, updater = null, lockScreenAvailable = false }) {
     this.feed = feed;
     this.controller = controller;
     this.windows = windows;
@@ -73,6 +73,7 @@ class SettingsWindow {
     this.prefs = prefs;
     this.onPrefsChanged = onPrefsChanged;
     this.updater = updater;
+    this.lockScreenAvailable = lockScreenAvailable;
     this.win = null;
     this.pageReady = false;
     this.rendererHung = false; // Electron says the page stopped answering
@@ -184,7 +185,8 @@ class SettingsWindow {
         appPrefs: this.prefs ? this.prefs.get() : null,
         updates: updatesMessage(this.updater, updateText),
         previewOrigin: this.httpOrigin,
-      }), logo: logoUrl(), platform: process.platform, previewActive: this.previewActive(), previewVisible: this.previewVisible(), previews });
+      }), logo: logoUrl(), platform: process.platform, lockScreenAvailable: this.lockScreenAvailable,
+        previewActive: this.previewActive(), previewVisible: this.previewVisible(), previews });
       // A look's options asked for before the page was ready (the home window's Customise popover).
       this.showView(this.pendingView);
       this.pendingView = null;

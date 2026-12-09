@@ -1,7 +1,7 @@
 // The overlay's copy of the accent helpers must match web/shared/prefs.js; the glow follows accent_color.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixedAccent as fa1, paletteFromAccent as pa1, GlowModel } from "../renderer/glow.mjs";
+import { fixedAccent as fa1, paletteFromAccent as pa1, GlowModel } from "../../../web/shared/overlay/glow.mjs";
 import { fixedAccent as fa2, paletteFromAccent as pa2 } from "../../../web/shared/prefs.js";
 
 const HEX = ["#ff5a36", "#000000", "#ffffff", "#123456", "#80ff00", "#FF5A36", "#3b3b3b", "nope", "#fff", null, 5];

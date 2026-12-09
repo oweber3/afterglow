@@ -118,6 +118,7 @@ bridge.onMessage((msg) => {
         settings: msg.settings, monitors: msg.monitors,
         track: msg.track, connected: msg.connected, loginItem: msg.loginItem,
         appPrefs: msg.appPrefs || null, updates: msg.updates || null, previewOrigin: msg.previewOrigin || null,
+        lockScreenAvailable: msg.platform === "darwin" && msg.lockScreenAvailable === true,
       });
       previewActive = msg.previewActive === true;
       previewVisible = msg.previewVisible === true;
@@ -661,6 +662,8 @@ function renderGeneral(eff, live) {
   setChecked($("start-full-screen"), ap && ap.start_full_screen, !ap);
   setChecked($("close-quits"), ap && ap.close_quits, !ap);
   setChecked($("keep-home-open"), ap && ap.keep_home_open, !ap);
+  $("lock-screen-lyrics-row").hidden = !server.lockScreenAvailable;
+  setChecked($("lock-screen-lyrics"), ap && ap.lock_screen_lyrics, !ap || !server.lockScreenAvailable);
   renderUpdates(ap);
 }
 
@@ -1462,6 +1465,7 @@ async function setAppPref(key, value) {
 $("start-full-screen").addEventListener("change", (e) => setAppPref("start_full_screen", e.target.checked));
 $("close-quits").addEventListener("change", (e) => setAppPref("close_quits", e.target.checked));
 $("keep-home-open").addEventListener("change", (e) => setAppPref("keep_home_open", e.target.checked));
+$("lock-screen-lyrics").addEventListener("change", (e) => setAppPref("lock_screen_lyrics", e.target.checked));
 $("auto-update").addEventListener("change", (e) => setAppPref("auto_update", e.target.checked));
 async function updatesAction(action) {
   try {

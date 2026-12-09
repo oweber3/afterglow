@@ -66,7 +66,7 @@ Starts the real Electron app from this checkout against the mock on 8902 (`AFTER
 Windows are mapped to processes with `webContents.getOSProcessId()` (Electron gives each window its own renderer process; if two shared one, the row says so). The second table lists every Electron process: Browser (main), GPU, Network Service, and one "Tab" renderer per window.
 
 ### multi
-Several screens at once, like a computer with three monitors: one window per view (default `--views bubbles,kinetic,album`) plus a glow page per window (`electron/overlay/renderer`, fed from the mock by a small stand-in for Electron's preload; `--no-glow` to leave it out), all open and animating together in one headed browser. Each window is its own renderer process, as in Electron. The windows overlap on the primary monitor; Playwright's own flags keep covered windows rendering, so each still costs what a screen of its own would.
+Several screens at once, like a computer with three monitors: one window per view (default `--views bubbles,kinetic,album`) plus a glow page per window (`web/shared/overlay`, fed from the mock by a small stand-in for Electron's preload; `--no-glow` to leave it out), all open and animating together in one headed browser. Each window is its own renderer process, as in Electron. The windows overlap on the primary monitor; Playwright's own flags keep covered windows rendering, so each still costs what a screen of its own would.
 
 | Option | Meaning |
 |---|---|

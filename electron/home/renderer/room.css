@@ -187,6 +187,11 @@
 #look-count { min-width: 7ch; text-align: center; font-size: var(--ag-text-12); color: var(--room-muted); font-variant-numeric: tabular-nums; }
 .look-description { margin: var(--ag-space-4) 0 0; color: var(--room-muted); }
 .lyrics-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ag-space-12); margin-top: var(--ag-space-16); }
+.lyrics-actions:has(#lock-screen-btn:not([hidden])) { align-items: stretch; flex-wrap: nowrap; }
+.lyrics-actions:has(#lock-screen-btn:not([hidden])) .lyrics-primary { min-width: 0; }
+.lyrics-secondary-group { display: flex; gap: inherit; min-width: 0; max-width: 100%; }
+.lyrics-secondary-group:not(:has(> :not([hidden]))) { display: none; }
+.lyrics-secondary-group:has(#lock-screen-btn:not([hidden])) .lyrics-secondary { min-width: 0; white-space: normal; }
 .lyrics-primary, .lyrics-secondary {
   display: inline-flex;
   align-items: center;
