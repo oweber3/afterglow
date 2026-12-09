@@ -43,7 +43,11 @@ function syncLockScreenLook() {
   if (!lockScreen?.active || lockScreen.busy) return;
   const view = renderLookPicker.mainScreenLook();
   if (!view || view === lockScreenLookSent) return;
+  // A Home window opened while lock screen mode is already on only learns the look here: it
+  // sends nothing until a look is picked (it can't tell which look the lock screen shows).
+  const first = lockScreenLookSent === null;
   lockScreenLookSent = view;
+  if (first) return;
   bridge.action("setLockScreenLook", { view });
 }
 let introTimer = null;
@@ -347,7 +351,11 @@ function renderPreviewWait(app, connected) {
   box.hidden = !note;
   if (!note) return;
   $("preview-wait-text").textContent = note;
-  renderPreview($("preview-wait-draw"), selectedLook.view, null, false);
+  const draw = $("preview-wait-draw");
+  if (draw.dataset.view !== selectedLook.view) {
+    draw.dataset.view = selectedLook.view;
+    draw.replaceChildren(previewEl(selectedLook.view, { art: null }));
+  }
 }
 
 let ambientAccent;
