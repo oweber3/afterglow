@@ -8,7 +8,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { setTimeout: wait } = require('node:timers/promises');
 const { powerSaveBlocker } = require('electron');
-const { createWallpaperMode } = require('./wallpaper-mode');
+const { createWallpaperMode, wallpaperCaptureGeometry } = require('./wallpaper-mode');
 
 const exec = promisify(execFile);
 const LABEL = 'com.afterglow.dev.wallpaper-frames';
@@ -95,12 +95,12 @@ function makeMacWallpaper({ app, getURL, display, onChange, log = () => {} }) {
     const { stderr } = await exec('/usr/bin/codesign', ['-d', '-vvvv', extension]);
     const hash = /^CDHash=([a-f0-9]+)$/m.exec(stderr)?.[1];
     if (!hash) throw new Error('Could not verify the Afterglow wallpaper extension.');
-    const { bounds, scaleFactor } = display();
-    const size = {
-      width: Math.floor(bounds.width * scaleFactor / 2) * 2,
-      height: Math.floor(bounds.height * scaleFactor / 2) * 2,
-    };
-    await fsp.writeFile(options, JSON.stringify({ url, addon, ready, size, scaleFactor }), { mode: 0o600 });
+    const screen = display();
+    const nativeSize = await exec(control, ['native-size', String(screen.id)])
+      .then(({ stdout }) => JSON.parse(stdout))
+      .catch((failure) => { log(`lock screen resolution: ${failure.message}`); return null; });
+    const geometry = wallpaperCaptureGeometry(screen, nativeSize);
+    await fsp.writeFile(options, JSON.stringify({ url, addon, ready, ...geometry }), { mode: 0o600 });
     const args = [process.execPath, ...(app.isPackaged ? [] : [app.getAppPath()]), WORKER_ARG, options,
       `--user-data-dir=${path.join(folder, 'renderer')}`];
     await fsp.writeFile(job, launchPlist({ args, hash, log: logFile }), { mode: 0o600 });

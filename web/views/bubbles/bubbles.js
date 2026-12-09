@@ -34,6 +34,28 @@ const toast = $("toast");
 const ag = createClient();
 const qs = new URLSearchParams(location.search);
 const WALLPAPER = qs.get("wallpaper") === "1";
+let wallpaperGlow;
+if (WALLPAPER) {
+  const frame = document.createElement("iframe");
+  frame.className = "wallpaper-glow";
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  frame.src = "../../shared/overlay/?wallpaper=1";
+  frame.addEventListener("load", () => {
+    wallpaperGlow = frame.contentWindow.afterglowWallpaperGlow;
+    wallpaperGlow?.handle({
+      type: "snapshot", connected: ag.connected, track: ag.track,
+      playback: ag.playback, settings: ag.settings,
+    });
+    if (ag.audio) wallpaperGlow?.handle(ag.audio);
+  });
+  for (const type of ["track", "playback", "audio"]) {
+    ag.on(type, (message) => wallpaperGlow?.handle(message));
+  }
+  ag.on("settings", () => wallpaperGlow?.handle({ ...ag.settings, type: "settings" }));
+  ag.on("status", ({ connected }) => wallpaperGlow?.handle({ type: "status", connected }));
+  body.append(frame);
+}
 followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("bubbles"); // web/shared/data/viewoptions.json
@@ -1077,6 +1099,7 @@ const DRIFT_STEP_MS = 1000 / 30;
 let driftAt = -Infinity;
 function frame(now) {
   if (!gate(now)) return;
+  wallpaperGlow?.draw();
   if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backLayer.step(now); }
   const dt = lastNow ? Math.min(100, now - lastNow) : 16;
   lastNow = now;

@@ -7,7 +7,7 @@ import {
   hexToOklab, oklabToHex, vivid, glowTone, mixOklab, ringStops, ambientColorAt, ambientRingStops, ambientEdgeStops,
   fadeAt, fadeStops, cometAt, layerDepths, LOOK,
   DRIFT_WAVES, driftPhases, driftSpeedAt, driftSample,
-} from "../renderer/glow.mjs";
+} from "../../../web/shared/overlay/glow.mjs";
 
 const PAL_A = ["#ff0000", "#00ff00", "#0000ff"];
 const PAL_B = ["#111111", "#222222", "#333333"];

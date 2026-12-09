@@ -47,6 +47,10 @@
         "to": "web/shared/client.js"
       },
       {
+        "from": "../web/shared/overlay",
+        "to": "web/shared/overlay"
+      },
+      {
         "from": "../web/shared/tokens.css",
         "to": "web/shared/tokens.css"
       },

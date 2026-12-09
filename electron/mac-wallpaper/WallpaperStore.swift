@@ -1,5 +1,7 @@
 import Foundation
 import Darwin
+import CoreGraphics
+import IOKit.graphics
 
 typealias Plist = [String: Any]
 
@@ -120,6 +122,18 @@ func restore(store: URL, journal: URL, reload: Bool) throws {
 
 let args = Array(CommandLine.arguments.dropFirst())
 do {
+    if args.count == 2, args[0] == "native-size", let display = UInt32(args[1]) {
+        let modes = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode]
+        if let mode = modes?.first(where: { $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0 }) {
+            let rotated = Int(CGDisplayRotation(display).rounded()) % 180 != 0
+            let width = rotated ? mode.pixelHeight : mode.pixelWidth
+            let height = rotated ? mode.pixelWidth : mode.pixelHeight
+            print("{\"width\":\(width),\"height\":\(height)}")
+        } else {
+            print("null")
+        }
+        exit(0)
+    }
     guard args.count >= 3 else { throw issue("Missing wallpaper control arguments.") }
     let store = URL(fileURLWithPath: args[1])
     let journal = URL(fileURLWithPath: args[2])

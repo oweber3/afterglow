@@ -7,6 +7,21 @@ function wallpaperLookURL(origin, displays) {
   return viewUrl(origin, 'bubbles', primary?.monitorId, 'wallpaper=1&fps=60&quality=full');
 }
 
+function wallpaperCaptureGeometry({ bounds, scaleFactor }, nativeSize) {
+  // A scaled Retina desktop can have a backing store larger than its panel.
+  // Preserve the logical viewport while bounding the captured pixels.
+  const zoomFactor = nativeSize
+    ? Math.min(scaleFactor, nativeSize.width / bounds.width, nativeSize.height / bounds.height)
+    : scaleFactor;
+  return {
+    size: {
+      width: Math.floor(bounds.width * zoomFactor / 2) * 2,
+      height: Math.floor(bounds.height * zoomFactor / 2) * 2,
+    },
+    zoomFactor,
+  };
+}
+
 function createWallpaperMode({ getURL, prepare, apply, restore, teardown, keepDisplayAwake, onChange = () => {} }) {
   let active = false;
   let busy = false;
@@ -71,4 +86,4 @@ function createWallpaperMode({ getURL, prepare, apply, restore, teardown, keepDi
   };
 }
 
-module.exports = { createWallpaperMode, wallpaperLookURL };
+module.exports = { createWallpaperMode, wallpaperLookURL, wallpaperCaptureGeometry };

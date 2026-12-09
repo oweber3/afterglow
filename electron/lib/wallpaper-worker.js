@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const { app, BrowserWindow, powerMonitor } = require('electron');
 
 function start(file) {
-  const { url, addon, ready, size, scaleFactor } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const { url, addon, ready, size, zoomFactor, scaleFactor } = JSON.parse(fs.readFileSync(file, 'utf8'));
   const address = new URL(url);
   if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' ||
       address.pathname !== '/views/bubbles/' || address.searchParams.get('wallpaper') !== '1') {
@@ -71,7 +71,7 @@ function start(file) {
     // system suspend and display sleep are separate events on macOS.
     setInterval(syncPainting, 500).unref();
     await view.loadURL(url);
-    view.setZoomFactor(scaleFactor);
+    view.setZoomFactor(zoomFactor ?? scaleFactor);
     loaded = true;
     view.invalidate();
   }).catch((failure) => {

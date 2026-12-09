@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const RENDERER = path.join(HERE, "..", "electron", "overlay", "renderer");
+const RENDERER = path.join(HERE, "..", "web", "shared", "overlay");
 const html = readFileSync(path.join(RENDERER, "index.html"), "utf8");
 const css = readFileSync(path.join(RENDERER, "overlay.css"), "utf8");
 const js = readFileSync(path.join(RENDERER, "overlay.mjs"), "utf8");

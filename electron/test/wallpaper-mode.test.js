@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { wallpaperLookURL, createWallpaperMode } = require('../lib/wallpaper-mode');
+const { wallpaperLookURL, wallpaperCaptureGeometry, createWallpaperMode } = require('../lib/wallpaper-mode');
 
 test('wallpaper URL uses the primary Bubbles configuration and a header-free Full view', () => {
   const url = new URL(wallpaperLookURL('http://127.0.0.1:8766', [
@@ -12,6 +12,20 @@ test('wallpaper URL uses the primary Bubbles configuration and a header-free Ful
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     monitor: 'left / right', wallpaper: '1', fps: '60', quality: 'full',
   });
+});
+
+test('wallpaper capture fits a scaled Retina desktop within the physical panel', () => {
+  const display = { bounds: { width: 1920, height: 1243 }, scaleFactor: 2 };
+  const { size, zoomFactor } = wallpaperCaptureGeometry(display, { width: 2880, height: 1864 });
+  assert.deepEqual(size, { width: 2878, height: 1864 });
+  assert.equal(zoomFactor, 1864 / 1243);
+});
+
+test('wallpaper capture keeps the backing resolution at native scale or when panel size is unknown', () => {
+  const display = { bounds: { width: 1440, height: 932 }, scaleFactor: 2 };
+  const expected = { size: { width: 2880, height: 1864 }, zoomFactor: 2 };
+  assert.deepEqual(wallpaperCaptureGeometry(display, { width: 2880, height: 1864 }), expected);
+  assert.deepEqual(wallpaperCaptureGeometry(display, null), expected);
 });
 
 function fixture(overrides = {}) {

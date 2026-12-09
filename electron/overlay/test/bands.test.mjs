@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   BANDS, SOFT_PIECES, CORNER_BAND, bandBoxes, layerDepths,
-} from "../renderer/glow.mjs";
+} from "../../../web/shared/overlay/glow.mjs";
 
 const SCREENS = [
   [1920, 1243], // the owner's MacBook Air, in points
