@@ -31,16 +31,15 @@ export const DEFAULTS = Object.freeze({
   waveHoldMs: 110,
   // The beat is timed, not sampled: its flare is held for 80 ms and its wave runs
   // from 40 to 150 ms after it, so a page that only looked every 200 ms would step
-  // over both and show next to nothing. For at least this long after a beat the page
-  // takes every screen frame instead of its cap, and longer while the beat is still
-  // moving (beatRestEps): the flare and the wave are within a couple of opacity steps
-  // of rest by now, but orbit's push is not. Ending the burst there hands a beat whose
-  // comets are still gaining and losing 6 % of their speed to the cap, so the burst
-  // waits for every one of the beat's springs to settle — never past beatSettleMs.
-  beatShowMs: 300,
-  beatSettleMs: 700,        // no beat takes screen frames for longer than this
-  beatRestEps: 0.02,        // a beat spring this close to rest (of a full-strength beat) has settled
-  beatRestSlope: 0.5,       // ... as has one moving slower than this (of one, per second)
+  // over both and show next to nothing. For this long after a beat the page takes
+  // every screen frame instead of its cap, so the flare and the wave are the ones the
+  // screen's own rate shows. The burst ends at a fixed time, not when the beat's
+  // springs settle: at 120 BPM the beats are 500 ms apart and orbit's push outlives
+  // them, so waiting for rest would leave the page uncapped for good. Orbit's push is
+  // usually still easing when the burst ends; the cap draws the rest of it, and the
+  // values are still exact ones, because every beat is integrated from its own
+  // arrival time rather than from the frame that noticed it (GlowModel.step).
+  beatShowMs: 300,          // every screen frame for this long after a beat
   reducedEaseMs: 150,       // reduced motion: plain exponential approach, no overshoot
   crossfadeMs: 800,         // palette change on track change
   pauseFadeAfterMs: 5000,   // fade out after being paused this long
@@ -531,26 +530,16 @@ export class GlowModel {
     return !this.reduced && this.style !== "ambient";
   }
 
-  // A beat is still on screen: its flare and wave windows may not have arrived yet, or
-  // the springs after them are still moving. A page with a low update rate takes every
-  // screen frame while this is true, so a beat's flare, wave and push are the ones the
-  // screen's own rate shows — for beatShowMs at least, and after that for as long as
-  // they are still within a small epsilon of rest, never past beatSettleMs.
+  // A beat is on screen: the page takes every screen frame while this is true, so the
+  // beat's flare and wave are the ones the screen's own rate shows, whatever its cap.
+  // The burst is a fixed beatShowMs rather than "until the beat has settled": at
+  // 120 BPM orbit's push is still easing when the next beat arrives, so waiting for
+  // rest would take every frame, which is the cost the cap exists to avoid. What the
+  // push still has to ease after the burst is drawn at the cap's rate, and its values
+  // are the exact ones at those instants: the interval a beat landed in is cut at the
+  // beat's own time (step), so the curve never depends on when the page last looked.
   beatLive(nowMs) {
-    if (!this.beatsOn()) return false;
-    const since = nowMs - this.lastBeatMs;
-    return since < this.o.beatShowMs || (since < this.o.beatSettleMs && this._beatMoving());
-  }
-
-  // Is a beat's flare, wave or push still moving enough that the screen's rate should
-  // draw it? Each spring is measured against a full-strength beat of its own kind, so
-  // the answer does not depend on the sensitivity (they are all linear in it).
-  _beatMoving() {
-    const o = this.o;
-    const gain = this.beatGain;
-    if (!(gain > 0)) return false;
-    const moving = (s, full) => Math.abs(s.x) > o.beatRestEps * full || Math.abs(s.v) > o.beatRestSlope * full;
-    return moving(this.flare, gain) || moving(this.wave, gain) || moving(this.push, o.pushAmount * gain);
+    return this.beatsOn() && nowMs - this.lastBeatMs < this.o.beatShowMs;
   }
 
   isAudioSettled(nowMs) {
@@ -751,9 +740,8 @@ export class GlowModel {
       driftPhases: this.driftPhases,
       reduced: this.reduced,
       shown: show,
-      // A beat is on screen (beatLive): its flare and wave are timed windows and its
-      // push runs longer still, so the page takes every screen frame, whatever its
-      // update rate, until this is false.
+      // A beat is on screen (beatLive): the page takes every screen frame, whatever its
+      // update rate, for beatShowMs after the beat.
       beatLive: this.beatLive(nowMs),
       // Nothing will change until the next input or `wakeAtMs` (the pause
       // timer, or audio going stale): the renderer may stop its frame loop.
@@ -1109,11 +1097,12 @@ export function layerDepths(w, h, borderPx = 6) {
 //                steps the model by the real time between updates, and every spring it
 //                uses is solved exactly (springStep), so fewer updates take the same
 //                curve at the same speed: only the values in between are missing. A beat
-//                is the exception: its flare and wave are timed windows (40-150 ms) and
-//                its push outlasts them, so the page takes every screen frame from a beat
-//                until it has settled (beatShowMs at least, GlowModel.beatLive), and the
-//                beat's own time cuts the interval it landed in, so no beat is late or
-//                early at any rate.
+//                is the exception: its flare and wave are timed windows (40-150 ms), so
+//                the page takes every screen frame for beatShowMs after it
+//                (GlowModel.beatLive) and the cap is back at once afterwards. The beat's
+//                own time cuts the interval it landed in, so no beat is late or early at
+//                any rate, and the values the cap draws after the burst are the exact
+//                ones at those instants too.
 //   frameLook    the numbers one frame writes, already rounded to what the screen can
 //                tell apart (opacity in 1/255 steps). Two frames with the same key are
 //                the same picture, so the page writes no look values at all.
