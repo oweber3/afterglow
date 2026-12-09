@@ -77,7 +77,7 @@ test("every settings key in the README is handled", () => {
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
     "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lyrics_kpoe", "lyrics_netease", "lens_background", "glass_background",
     "controlbar_hide", "controlbar_position", "controlbar_size", "render_quality",
-    "lights_enabled", "lights_source", "lights_color", "lights_brightness", "lights_speed", "lights_dim_on_pause", "lights_targets",
+    "lights_enabled", "lights_source", "lights_color", "lights_brightness", "lights_speed", "lights_dim_on_pause", "lights_targets", "lights_beat",
     ...Object.keys(VIEW_OPTION_SPECS),
   ].sort());
 });
@@ -638,7 +638,7 @@ test("settings page: Screens, Appearance, Glow, Lights, General; the lyric optio
   // which look goes on which screen is chosen on the home window, not here
   for (const id of ["all-monitors", "mons", "hero-use", "vp-use"]) assert.ok(!html.includes(`id="${id}"`), id);
   for (const id of ["glow-on", "glow-style", "glow-preset", "glow-border", "glow-brightness", "glow-beat", "pv-glow"]) assert.ok(page("glow").includes(`id="${id}"`), id);
-  for (const id of ["lights-search", "lights-bridges", "lights-manual-form", "lights-cancel", "lights-forget", "lights-targets", "lights-enabled", "lights-source", "lights-color", "lights-brightness", "lights-speed", "lights-dim"]) assert.ok(page("lights").includes(`id="${id}"`), id);
+  for (const id of ["lights-search", "lights-bridges", "lights-manual-form", "lights-cancel", "lights-forget", "lights-targets", "lights-enabled", "lights-source", "lights-color", "lights-brightness", "lights-beat", "lights-speed", "lights-dim"]) assert.ok(page("lights").includes(`id="${id}"`), id);
   for (const id of ["reduced-motion", "startup", "start-full-screen", "close-quits", "keep-home-open", "update-check", "auto-update"]) assert.ok(page("general").includes(`id="${id}"`), id);
   // each view's options are built from the shared list, never written out a second time
   for (const key of ["kinetic_background", "bubbles_header", "motion_artwork", "motion-artwork", "bubbles-place-card"]) assert.ok(!html.includes(`id="${key}"`), key);

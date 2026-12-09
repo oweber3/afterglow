@@ -5,6 +5,7 @@
 
 export const LIGHTS_SOURCES = ["album", "accent", "fixed"];
 export const LIGHTS_SPEEDS = ["slow", "medium", "fast"];
+export const LIGHTS_BEATS = ["off", "pulse", "shift"];
 export const LIGHTS_BRIGHTNESS = { min: 0.1, max: 1, step: 0.05 };
 export const LIGHTS_MAX_TARGETS = 50;
 export const BUTTON_SECONDS = 30; // how long the backend waits for the bridge's button
@@ -18,10 +19,20 @@ export const LIGHTS_DEFAULTS = Object.freeze({
   lights_speed: "medium",
   lights_dim_on_pause: true,
   lights_targets: Object.freeze([]),
+  lights_beat: "off",
 });
 
 export const SOURCE_OPTIONS = [["album", "Album"], ["accent", "Accent"], ["fixed", "Fixed"]];
 export const SPEED_OPTIONS = [["slow", "Slow"], ["medium", "Medium"], ["fast", "Fast"]];
+export const BEAT_OPTIONS = [["off", "Off"], ["pulse", "Pulse"], ["shift", "Color shift"]];
+
+// The note under "Follow the beat": what the picked choice does, or why the lights stay still.
+export function beatNote(beat, { reducedMotion = false } = {}) {
+  if ((beat === "pulse" || beat === "shift") && reducedMotion) return "Reduce Motion is on, so your lights stay still";
+  if (beat === "pulse") return "Your lights flash on every beat, together with the screen's glow";
+  if (beat === "shift") return "The colors move from light to light on every bar";
+  return "Your lights hold the song's colors";
+}
 
 const STATES = ["off", "searching", "not_paired", "press_button", "connecting", "connected", "unreachable"];
 const KINDS = ["room", "zone", "light"];

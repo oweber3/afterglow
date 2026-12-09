@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   normalizeLights, lightsScreen, lightsErrorText, ERROR_TEXT, bridgeStatus, cancelStillApplies, buttonSecondsLeft, countdownText,
   groupTargets, targetDetail, toggleTarget, selectedCount, targetsHint, parseBridgeAddress, lightsActions, LIGHTS_DEFAULTS, BUTTON_SECONDS,
+  beatNote, BEAT_OPTIONS, LIGHTS_BEATS,
   normalizeGovee, goveeErrorText, GOVEE_ERROR_TEXT, GOVEE_LAN_HINT, goveeDetail, showSyncOptions,
 } from "../settings/renderer/lights.mjs";
 import { sanitizePatch, flattenState, PendingEdits, DEFAULTS, SETTING_KEYS } from "../settings/renderer/model.mjs";
@@ -160,7 +161,7 @@ test("the actions the page asks for", () => {
 test("lights settings: defaults match the contract", () => {
   assert.deepEqual({ ...LIGHTS_DEFAULTS }, {
     lights_enabled: false, lights_source: "album", lights_color: "#ff8a3d", lights_brightness: 0.7,
-    lights_speed: "medium", lights_dim_on_pause: true, lights_targets: [],
+    lights_speed: "medium", lights_dim_on_pause: true, lights_targets: [], lights_beat: "off",
   });
   for (const k of Object.keys(LIGHTS_DEFAULTS)) {
     assert.ok(SETTING_KEYS.includes(k), `${k} is a setting key`);
@@ -238,4 +239,15 @@ test("govee: the line under a light, and when the Sync options show", () => {
   assert.deepEqual(lightsActions.goveeScan(), { action: "govee_scan" });
   // Following a Govee light is a target like any other.
   assert.deepEqual(toggleTarget(["room:abc"], lamp.id, true), ["room:abc", lamp.id]);
+});
+
+test("follow the beat: the choices, the backend's rules and the note under them", () => {
+  assert.deepEqual(BEAT_OPTIONS.map(([v]) => v), LIGHTS_BEATS);
+  assert.deepEqual(sanitizePatch({ lights_beat: "pulse" }).settings, { lights_beat: "pulse" });
+  assert.equal(sanitizePatch({ lights_beat: "strobe" }).settings, null);
+  assert.match(beatNote("off"), /hold the song's colors/);
+  assert.match(beatNote("pulse"), /flash on every beat/);
+  assert.match(beatNote("shift"), /move from light to light/);
+  assert.match(beatNote("pulse", { reducedMotion: true }), /Reduce Motion/);
+  assert.match(beatNote("off", { reducedMotion: true }), /hold the song's colors/);
 });
