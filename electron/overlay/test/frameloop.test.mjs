@@ -500,3 +500,24 @@ test("an opacity is written as the byte the compositor can tell apart", () => {
   assert.equal(opacityCss(0), "0.0000");
   assert.equal(opacityCss(128), "0.5020");
 });
+
+test("a beat heard just before the first frame after a long gap still flares", () => {
+  for (const style of ["pulse", "orbit"]) {
+    // Two pages hear the same audio (every 30 ms) and the same beat at 990 ms; one has
+    // drawn every 20 ms, the other not since 0 ms (a stalled or hidden window).
+    const gapM = new GlowModel({ style });
+    const ref = new GlowModel({ style });
+    for (const m of [gapM, ref]) { m.setConnected(true, 0); m.setTrack(TRACK, 0); m.setPlayback(true, 0); }
+    gapM.step(0); ref.step(0);
+    for (let t = 0; t <= 960; t += 30) {
+      gapM.setAudio({ level: 0.5 }, t); ref.setAudio({ level: 0.5 }, t);
+      ref.step(t);
+    }
+    gapM.setAudio({ level: 0.5, beat: true }, 990); ref.setAudio({ level: 0.5, beat: true }, 990);
+    const gap = gapM.step(1000);
+    const steady = ref.step(1000);
+    assert.ok(steady.flare > 0.01, `${style}: the reference flares (${steady.flare})`);
+    assert.ok(Math.abs(gap.flare - steady.flare) <= 0.02 * Math.max(1, steady.flare),
+      `${style}: after a 1 s gap the flare is ${gap.flare.toFixed(3)}, drawn all along ${steady.flare.toFixed(3)}`);
+  }
+});

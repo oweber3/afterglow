@@ -685,12 +685,16 @@ export class GlowModel {
     // first value after a beat would depend on the update rate. So the interval is cut
     // where each beat landed, and every piece runs with the beat that is in force during
     // it: before the first cut the one from the last step, after it the new one.
-    const startMs = prevMs === null ? nowMs : prevMs;
-    const endMs = startMs + dt;
+    // After a long gap (a hidden window, a stalled frame) dt is capped: the interval
+    // integrated is the last dt of the gap, ending now, so a beat heard just before this
+    // frame still starts here. A beat earlier in the gap counts as the one in force.
+    const endMs = prevMs === null ? nowMs : Math.max(nowMs, prevMs + dt);
+    const startMs = endMs - dt;
     const orbitOn = orbitW > 0 && !hidden;
     let atMs = startMs;
     let beatMs = this.beatAtMs;
     for (const cutMs of this.beatQueue) {
+      if (cutMs <= startMs && (prevMs === null || cutMs > prevMs)) { beatMs = cutMs; continue; }
       if (!(cutMs > startMs && cutMs <= endMs)) continue;
       this._beatStep(cutMs - atMs, cutMs, beatMs, orbitOn);
       atMs = cutMs;
