@@ -2,9 +2,12 @@
 // forwards messages here through the preload bridge; this page turns them into
 // layer opacities and comet positions, at most OUT_RATE (20) times a second: the
 // beat springs and the palette move far slower than the screen refreshes, and a
-// frame here costs the GPU its band area. A frame whose rounded values are the
-// ones already on screen writes nothing (frameLook in glow.mjs). The frame loop
-// stops while nothing changes (steady glow, reduced motion, faded out, hidden).
+// frame here costs the GPU its band area. A beat is the exception: its flare and
+// wave are timed windows (40-150 ms), so for ~300 ms after one every screen frame
+// updates (out.beatLive), and a beat looks the same at every ?rate=. A frame whose
+// rounded values are the ones already on screen writes nothing (frameLook in
+// glow.mjs). The frame loop stops while nothing changes (steady glow, reduced
+// motion, faded out, hidden).
 //
 // Everything lives in four edge bands (index.html, overlay.css): only the
 // border is ever drawn in, so each band holds just the pieces that fall in it
@@ -790,6 +793,13 @@ function render(out) {
 // step draws the same curve with fewer values in between. A beat, a settings
 // change, a finished resize or a window coming back force the next frame, so
 // nothing that starts suddenly is late.
+//
+// A beat is the one thing the cap would step over: its flare is held for 80 ms
+// and its wave runs from 40 to 150 ms after it, so at 5 updates a second a beat
+// landing just after an update would fall entirely between two of them. While a
+// beat is on screen (out.beatLive, ~300 ms) every screen frame updates instead,
+// so a beat's flare and wave are the ones the screen's own rate shows; the cap
+// takes over again once they have settled.
 const pacer = new OutputPacer(outRate(params.get("rate")));
 let rafId = 0;       // the next screen frame (0: not asked for)
 let wakeTimer = 0;   // the wait before it, between two updates (0: none)
@@ -831,7 +841,7 @@ function frame() {
     if (trace.length > 4000) trace.splice(0, 1000);
   }
   if (!out.settled) {
-    wake();
+    wake(out.beatLive);  // a beat: every screen frame until its flare and wave are done
   } else if (out.wakeAtMs !== null) {
     pauseTimer = setTimeout(wake, Math.max(0, out.wakeAtMs - performance.now()) + 20);
   }

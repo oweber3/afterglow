@@ -1,11 +1,14 @@
 // How often a glow page writes a frame, and what it leaves out: the page follows the
 // beat (springs of 100-300 ms) at OUT_RATE updates a second instead of the screen's
-// 60-240, and a frame whose rounded values are the ones already on screen writes
-// nothing at all. Both rules live in glow.mjs so they can be held still here:
-// OutputPacer (when the next update may happen) and frameLook / frameKey (what one
-// update writes, rounded to what the screen can tell apart).
+// 60-240, a beat on screen takes every screen frame so its flare and wave are never
+// stepped over, and a frame whose rounded values are the ones already on screen writes
+// nothing at all. The rules live in glow.mjs so they can be held still here:
+// OutputPacer (when the next update may happen), GlowModel.beatLive (when a beat needs
+// every frame) and frameLook / frameKey (what one update writes, rounded to what the
+// screen can tell apart).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   OUT_RATE, MIN_OUT_RATE, MAX_OUT_RATE, outRate, OutputPacer, DEFAULTS,
   frameLook, frameKey, LOOK_FIELDS, opacityByte, opacityCss,
@@ -123,6 +126,166 @@ test("an update rate of 20 does not slow the glow down", () => {
   assert.ok(Math.abs(at20.visibility - at60.visibility) < 1e-6);
   // ... and the comet is as far round the perimeter after the same time.
   assert.ok(Math.abs(at20.phase - at60.phase) < 0.01, `${at20.phase} vs ${at60.phase}`);
+});
+
+// -- a beat at every rate ------------------------------------------------------------
+// The beat is the one thing a cap can step over: its flare is held for 80 ms and its
+// wave runs from 40 to 150 ms after it, so a page that only looked every 200 ms would
+// see next to nothing of a beat landing just after an update. The page's rule
+// (overlay.mjs's frame loop) is that a beat on screen takes every screen frame —
+// out.beatLive, true for beatShowMs after a beat — and the cap takes over again once
+// the flare and the wave have settled. The springs are solved exactly (springStep), so
+// the frames the burst writes are the ones the screen's own rate would write.
+
+const TRACK = Object.freeze({ id: "t1", title: "Made Up", palette: ["#ff0000", "#00ff00", "#0000ff"], color: "#ff0000" });
+
+// One glow page at `rate`: screen frames every 1/hz, and a frame written at the first
+// screen frame the loop wants one at — at once after a forced one (a beat, a settings
+// change), otherwise one interval after the last update. The model is stepped by the
+// real time between them, and a beat lands half a millisecond after the page's
+// `beatAfter`th update: the worst case for a capped page.
+function runBeatLoop(rate, { hz = 60, ms = 1400, beatAfter = 4, style = "pulse" } = {}) {
+  const frameMs = 1000 / hz;
+  const pacer = new OutputPacer(rate);
+  const m = new GlowModel({ style });
+  m.setConnected(true, 0);
+  m.setTrack(TRACK, 0);
+  m.setPlayback(true, 0);
+  const writes = [];
+  let next = 0;        // when the loop wants its next frame (Infinity: it rests)
+  let audioAt = 0;
+  let beatMs = null;
+  for (let t = 0; t <= ms; t += frameMs) {
+    // The feed's audio, 30 a second. The level moves as music's does, so the page keeps
+    // its cadence between beats (a level that never moved would settle and rest).
+    for (; audioAt + 30 <= t; audioAt += 30) m.setAudio({ level: 0.45 + 0.1 * Math.sin(audioAt / 300) }, audioAt);
+    if (t + 1e-9 < next) continue;
+    pacer.mark(t);
+    const out = m.step(t);
+    writes.push({ t, out, look: frameLook(out) });
+    if (writes.length === beatAfter) {
+      beatMs = t + 0.5;
+      m.setAudio({ level: 0.5, beat: true }, beatMs);
+      next = beatMs;   // wake(true): the next screen frame, whatever the cap
+      continue;
+    }
+    // wake(out.beatLive) while something is still moving; the loop rests when settled.
+    next = out.settled ? Infinity : out.beatLive ? t + 1e-6 : t + pacer.intervalMs - 1;
+  }
+  return { writes, beatMs };
+}
+
+const between = (writes, from, to = Infinity) => writes.filter((w) => w.t > from && w.t <= to);
+const peakOf = (writes, key) => Math.max(...writes.map(key));
+const gapsOf = (writes) => writes.slice(1).map((w, i) => w.t - writes[i].t);
+
+test("a beat just after a frame flares and waves the same at every update rate", () => {
+  // 60 is the rate the look was drawn at before the cap, and the reference here.
+  const at60 = runBeatLoop(60);
+  const ref = between(at60.writes, at60.beatMs);
+  const refFlare = peakOf(ref, (w) => w.out.flare);
+  const refWave = peakOf(ref, (w) => w.out.wave);
+  const refByte = peakOf(ref, (w) => w.look.flare);
+  // What the other rates have to reach: a real flare, a real wave, and the widest
+  // layer lit (pulse's flare layer is 0.8 of the wave).
+  assert.ok(refFlare > 0.9, `the reference flare peaks at ${refFlare.toFixed(3)}`);
+  assert.ok(refWave > 0.9, `the reference wave peaks at ${refWave.toFixed(3)}`);
+  assert.ok(refByte > 150, `the flare layer lights: ${refByte} of 255`);
+  for (const rate of [5, 10, 15, 20, 30, 45]) {
+    const run = runBeatLoop(rate);
+    const after = between(run.writes, run.beatMs);
+    const flare = peakOf(after, (w) => w.out.flare);
+    const wave = peakOf(after, (w) => w.out.wave);
+    const byte = peakOf(after, (w) => w.look.flare);
+    assert.ok(Math.abs(flare - refFlare) <= 0.02 * refFlare,
+      `rate ${rate}: the flare peaks at ${flare.toFixed(3)}, 60 at ${refFlare.toFixed(3)}`);
+    assert.ok(Math.abs(wave - refWave) <= 0.02 * refWave,
+      `rate ${rate}: the wave peaks at ${wave.toFixed(3)}, 60 at ${refWave.toFixed(3)}`);
+    assert.ok(Math.abs(byte - refByte) <= 2,
+      `rate ${rate}: the flare layer reaches ${byte} of 255, 60 ${refByte}`);
+  }
+});
+
+test("a beat is drawn on every screen frame, then the cap is back", () => {
+  for (const rate of [5, 20]) {
+    const run = runBeatLoop(rate, { ms: 2200 });
+    // Every screen frame while the beat is on screen: no gap longer than one, and the
+    // flare's rise and the wave's arrival are all there (a capped page would show two
+    // or three frames of the whole beat).
+    const beat = between(run.writes, run.beatMs - 1, run.beatMs + DEFAULTS.beatShowMs);
+    assert.ok(beat.length >= 17, `rate ${rate}: ${beat.length} frames in the ${DEFAULTS.beatShowMs} ms of the beat`);
+    assert.ok(Math.max(...gapsOf(beat)) <= 1000 / 60 + 0.01,
+      `rate ${rate}: frames ${Math.max(...gapsOf(beat)).toFixed(1)} ms apart at most`);
+    // The whole wave is inside the burst: it peaks about 155 ms after the beat.
+    const waveWindow = between(run.writes, run.beatMs + DEFAULTS.waveDelayMs, run.beatMs + DEFAULTS.waveDelayMs + DEFAULTS.waveHoldMs);
+    assert.ok(waveWindow.length >= 6, `rate ${rate}: ${waveWindow.length} frames in the wave's window`);
+    assert.ok(peakOf(waveWindow, (w) => w.out.wave) > 0.9, `rate ${rate}: the wave arrives inside it`);
+    // ... and after it the page is back at its rate: a second of the cap.
+    const second = between(run.writes, run.beatMs + DEFAULTS.beatShowMs, run.beatMs + DEFAULTS.beatShowMs + 1000);
+    assert.equal(second.length, rate, `rate ${rate}: ${second.length} frames in the second after the beat`);
+    assert.ok(Math.min(...gapsOf(second)) >= 1000 / rate - 1,
+      `rate ${rate}: frames ${Math.min(...gapsOf(second)).toFixed(1)} ms apart at the cap`);
+  }
+});
+
+test("the beat keeps every screen frame for as long as it is visible", () => {
+  // The timed windows end at 150 ms; the springs after them hold the rest. The burst
+  // has to outlast all of it — a beat cut off in the middle would drop from a lit
+  // flare layer to nothing in one cap interval — and no more than that.
+  const windows = Math.max(DEFAULTS.flareHoldMs, DEFAULTS.pushHoldMs, DEFAULTS.waveDelayMs + DEFAULTS.waveHoldMs);
+  assert.ok(DEFAULTS.beatShowMs > windows, `beatShowMs ${DEFAULTS.beatShowMs} > ${windows}`);
+  for (const sensitivity of [0.35, DEFAULTS.beatSensitivity, 1]) {
+    const m = new GlowModel({ style: "pulse" });
+    m.setConnected(true, 0);
+    m.setTrack(TRACK, 0);
+    m.setPlayback(true, 0);
+    m.setBeatSensitivity(sensitivity);
+    m.setAudio({ level: 0.5 }, 0);
+    const frameMs = 1000 / 60;
+    let out;
+    let peak = 0;
+    let firstLive = null;
+    let lastLive = null;
+    const beat = 500;
+    for (let t = 0; t <= beat + DEFAULTS.beatShowMs; t += frameMs) {
+      m.setAudio({ level: 0.5, beat: t >= beat && t < beat + frameMs }, t);
+      out = m.step(t);
+      if (t >= beat) peak = Math.max(peak, out.wave);
+      // The page takes every screen frame exactly while this is true.
+      if (out.beatLive) {
+        firstLive ??= t - beat;
+        lastLive = t - beat;
+      }
+    }
+    assert.ok(firstLive !== null, "a beat is on screen");
+    assert.ok(firstLive < frameMs, `sensitivity ${sensitivity}: live at once, at ${firstLive.toFixed(1)} ms`);
+    assert.ok(lastLive + frameMs >= DEFAULTS.beatShowMs, `sensitivity ${sensitivity}: live until ${lastLive.toFixed(1)} ms`);
+    // The frame just past the end of the burst: it is over, and only a tail is left
+    // for the cap to draw.
+    out = m.step(m.lastBeatMs + DEFAULTS.beatShowMs + 1);
+    assert.equal(out.beatLive, false, `sensitivity ${sensitivity}: done at ${DEFAULTS.beatShowMs} ms`);
+    assert.ok(Math.abs(out.flare) < 0.05, `sensitivity ${sensitivity}: the flare is at ${out.flare.toFixed(3)} by then`);
+    assert.ok(Math.abs(out.wave) < 0.05 * peak, `sensitivity ${sensitivity}: the wave is at ${out.wave.toFixed(3)} of ${peak.toFixed(3)}`);
+  }
+  // Ambient has no beat flashes and reduced motion has nothing to show: those pages
+  // keep their cap (ambient's edge shimmer runs in CSS on the compositor).
+  for (const [style, reduced] of [["ambient", false], ["pulse", true], ["orbit", true]]) {
+    const m = new GlowModel({ style });
+    m.setConnected(true, 0);
+    m.setTrack(TRACK, 0);
+    m.setPlayback(true, 0);
+    m.setReducedMotion(reduced);
+    m.setAudio({ level: 0.5, beat: true }, 0);
+    assert.equal(m.step(10).beatLive, false, `${style}${reduced ? " reduced" : ""}: no beat frames`);
+  }
+});
+
+test("the page asks the model whether a beat is still on screen", () => {
+  // The loop rule itself lives in overlay.mjs: while a beat is on screen the next
+  // frame is forced, whatever the pacer says.
+  const js = readFileSync(new URL("../renderer/overlay.mjs", import.meta.url), "utf8");
+  assert.match(js, /if \(!out\.settled\) \{\s*wake\(out\.beatLive\);/,
+    "a frame after a beat goes uncapped until the beat is done");
 });
 
 // -- the same picture ----------------------------------------------------------------

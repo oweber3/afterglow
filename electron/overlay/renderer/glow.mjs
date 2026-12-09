@@ -29,6 +29,14 @@ export const DEFAULTS = Object.freeze({
   waveSpring: Object.freeze({ stiffness: 600, damping: 34, mass: 1 }),
   waveDelayMs: 40,
   waveHoldMs: 110,
+  // The beat is timed, not sampled: its flare is held for 80 ms and its wave runs
+  // from 40 to 150 ms after it, so a page that only looked every 200 ms would step
+  // over both and show next to nothing. For this long after a beat the page takes
+  // every screen frame instead of its cap. The flare has settled about 250 ms after
+  // the beat and the wave about 280 (see overlay/README.md), so by the end of this
+  // the widest layer is within a couple of opacity steps of rest and only a tail of
+  // the decay is left for the cap to draw.
+  beatShowMs: 300,
   reducedEaseMs: 150,       // reduced motion: plain exponential approach, no overshoot
   crossfadeMs: 800,         // palette change on track change
   pauseFadeAfterMs: 5000,   // fade out after being paused this long
@@ -507,6 +515,20 @@ export class GlowModel {
     return this.reduced;
   }
 
+  // Do beats move this look? Pulse and orbit flare and push; ambient has no beat
+  // flashes, and reduced motion has nothing.
+  beatsOn() {
+    return !this.reduced && this.style !== "ambient";
+  }
+
+  // A beat is still on screen: its flare and wave windows may not have arrived yet,
+  // or the springs after them are still visibly moving (both have settled by
+  // beatShowMs). A page with a low update rate takes every screen frame while this
+  // is true, so a beat's flare and wave are the ones the screen's own rate shows.
+  beatLive(nowMs) {
+    return this.beatsOn() && nowMs - this.lastBeatMs < this.o.beatShowMs;
+  }
+
   isAudioSettled(nowMs) {
     if (this.reduced) return true;
     if (this.style !== "ambient" || !this.ambient.done || !this.orbit.done || !this.drift.done ||
@@ -615,7 +637,7 @@ export class GlowModel {
     const dt = this.lastMs === null ? 0 : clamp(nowMs - this.lastMs, 0, this.o.maxStepMs);
     this.lastMs = nowMs;
     const o = this.o;
-    const beatsOn = !this.reduced && this.style !== "ambient";
+    const beatsOn = this.beatsOn();
     const levelOn = !this.reduced;
 
     if (this.audioLive(nowMs)) this.level = smoothLevel(this.level, this.rawLevel, dt, o.attackMs, o.releaseMs);
@@ -687,6 +709,9 @@ export class GlowModel {
       driftPhases: this.driftPhases,
       reduced: this.reduced,
       shown: show,
+      // A beat is on screen (beatLive): its flare and wave are timed windows, so the
+      // page takes every screen frame, whatever its update rate, until this is false.
+      beatLive: this.beatLive(nowMs),
       // Nothing will change until the next input or `wakeAtMs` (the pause
       // timer, or audio going stale): the renderer may stop its frame loop.
       settled,
@@ -1015,13 +1040,16 @@ export function layerDepths(w, h, borderPx = 6) {
 //   OutputPacer  how often a frame may be written (default OUT_RATE a second). The page
 //                steps the model by the real time between updates, and every spring it
 //                uses is solved exactly (springStep), so fewer updates take the same
-//                curve at the same speed: only the values in between are missing.
+//                curve at the same speed: only the values in between are missing. A beat
+//                is the exception: its flare and wave are timed windows (40-150 ms), so
+//                the page takes every screen frame for beatShowMs after one, and no beat
+//                can fall between two updates at any rate (GlowModel.beatLive).
 //   frameLook    the numbers one frame writes, already rounded to what the screen can
 //                tell apart (opacity in 1/255 steps). Two frames with the same key are
 //                the same picture, so the page writes no look values at all.
 
 export const OUT_RATE = 20;      // updates a second (a third of the 60 on the screen)
-export const MIN_OUT_RATE = 5;   // slower than this starts to miss the beat springs
+export const MIN_OUT_RATE = 5;   // slower than this and the level and the fades step visibly
 export const MAX_OUT_RATE = 60;  // more than one update per screen frame is waste
 
 // ?rate= from a URL, or OUT_RATE for anything missing or nonsensical.
