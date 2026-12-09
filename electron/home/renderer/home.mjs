@@ -31,8 +31,21 @@ const renderLookPicker = createLookPicker({
   onLook: (look) => {
     selectedLook = look;
     renderHero();
+    syncLockScreenLook();
   },
 });
+// Lock screen mode shows the main screen's look. While it is on, picking another look there
+// sends it (setLockScreenLook), and main restarts lock screen mode with that look; main ignores
+// it once lock screen mode is off, so a Stop clicked first always wins.
+let lockScreen = null; // app.lockScreenMode on a Mac: { active, busy, error }
+let lockScreenLookSent = null;
+function syncLockScreenLook() {
+  if (!lockScreen?.active || lockScreen.busy) return;
+  const view = renderLookPicker.mainScreenLook();
+  if (!view || view === lockScreenLookSent) return;
+  lockScreenLookSent = view;
+  bridge.action("setLockScreenLook", { view });
+}
 let introTimer = null;
 let launch = null;
 const motion = createHomeMotion(matchMedia("(prefers-reduced-motion: reduce)"), (reduced) => {
@@ -215,6 +228,7 @@ function render(deferDialogs = false) {
     $("floating-btn").setAttribute("aria-pressed", String(Boolean(fl.open)));
   }
   const lock = app.platform === "darwin" ? app.lockScreenMode : null;
+  lockScreen = lock;
   const lockButton = $("lock-screen-btn");
   lockButton.hidden = !lock || app.setup === true;
   lockButton.disabled = lockButton.hidden || lock.busy || (!lock.active && app.backend !== "running");
@@ -223,6 +237,7 @@ function render(deferDialogs = false) {
     lock?.active ? "Stop lock screen mode" : "Start lock screen mode";
   $("lock-screen-status").textContent = lock?.error || "";
   $("lock-screen-status").hidden = lockButton.hidden || !lock?.error;
+  syncLockScreenLook();
 
   renderKeys(app.hotkeys || [], app.platform);
   const hints = howHints(app.platform);
@@ -904,7 +919,12 @@ for (const direction of ["earlier", "later", "reset"]) {
 
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
 $("lock-screen-btn").addEventListener("click", (event) => {
-  bridge.action(event.currentTarget.getAttribute("aria-pressed") === "true" ? "stopLockScreen" : "startLockScreen");
+  if (event.currentTarget.getAttribute("aria-pressed") === "true") {
+    bridge.action("stopLockScreen");
+    return;
+  }
+  lockScreenLookSent = renderLookPicker.mainScreenLook();
+  bridge.action("startLockScreen", lockScreenLookSent ? { view: lockScreenLookSent } : undefined);
 });
 $("floating-btn").addEventListener("click", () => bridge.action("toggleFloating"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));

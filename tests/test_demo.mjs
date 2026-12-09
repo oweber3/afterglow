@@ -185,7 +185,8 @@ test("every view gets its client from demo.js (one line), so ?demo=1 works in al
   for (const v of readdirSync(new URL("web/views/", root))) {
     const src = readFileSync(new URL(`web/views/${v}/${v}.js`, root), "utf8");
     assert.match(src, /import \{ createClient \} from "\.\.\/\.\.\/shared\/demo\.js";/, v);
-    assert.match(src, /const ag = createClient\(\);/, v);
+    // Bubbles asks to draw the lock screen glow in its own frames (wallpaper-glow.js).
+    assert.match(src, v === "bubbles" ? /const ag = createClient\(\{ wallpaperGlow: "manual" \}\);/ : /const ag = createClient\(\);/, v);
     assert.ok(!src.includes("new AfterglowClient("), v);
   }
 });

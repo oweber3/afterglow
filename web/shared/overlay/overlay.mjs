@@ -800,7 +800,7 @@ function wake() {
   clearTimeout(pauseTimer);
   if (pending) return;
   pending = true;
-  if (wallpaper) return; // Bubbles draws the glow in the same frame as the lyrics.
+  if (wallpaper) return; // The look draws the glow in its own frames (shared/wallpaper-glow.js).
   const wait = lastFrameMs + FRAME_MS - performance.now();
   if (wait > 1) setTimeout(() => { raf = requestAnimationFrame(frame); }, wait);
   else raf = requestAnimationFrame(frame);
