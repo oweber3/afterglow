@@ -12,7 +12,7 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 - **Real album art, live when available.** Use the cover as any view's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalogue.
 - **A glow around each screen.** Orbit, Pulse, Drift or Ambient, in Calm, Normal or Lively, following the beat.
 - **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next view. Choose where it sits, how big it is and when it hides.
-- **Lights that follow the album colours and the beat.** Philips Hue lights and Govee lamps (over your home network, no account) take the cover's colours, each colour on its share of your lights, and can pulse on the beat with the screen's glow. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
+- **Lights that follow the album colors and the beat.** Philips Hue lights and Govee lamps (over your home network, no account) take the cover's colors, each color on its share of your lights, and can pulse on the beat with the screen's glow. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
 - **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
 - **Out of the way.** It lives in the tray or menu bar, can start with your computer, and updates itself.
 
@@ -97,15 +97,15 @@ See [electron/README.md](electron/README.md) for hotkeys, the tray, the settings
 
 ## Lights (Philips Hue and Govee)
 
-Afterglow can fade Philips Hue colour lights to the song's album colours, the app's accent colour, or a fixed colour. Sync starts off. In **Settings → Lights**, search for your Hue Bridge or enter its LAN address, then press the round button on the bridge when prompted. Select the rooms, zones or lights you want to sync, use **Identify** to see which lights a target controls, then turn **Sync lights** on.
+Afterglow can fade Philips Hue color lights to the song's album colors, the app's accent color, or a fixed colour. Sync starts off. In **Settings → Lights**, search for your Hue Bridge or enter its LAN address, then press the round button on the bridge when prompted. Select the rooms, zones or lights you want to sync, use **Identify** to see which lights a target controls, then turn **Sync lights** on.
 
 Pairing and light control run on your home network. Search checks the LAN first and queries Philips Hue's public discovery directory only if it finds no local bridge. There is no Hue account to sign in to.
 
-Govee lights use Govee's official LAN API, with no account or key. In the Govee Home app, open the light's settings and switch on **LAN Control**. Then press **Scan** under **Govee** in **Settings → Lights** and switch on **Follow the music** for each light. A Govee light shows one colour at a time and changes at most about twice a second (ten times while it follows the beat). Govee lights can't fade, so the fade speed applies to Hue only. Afterglow remembers the lights it found and looks for a light again if its address changes. Real-lamp checks: [docs/GOVEE_TESTING.md](docs/GOVEE_TESTING.md).
+Govee lights use Govee's official LAN API, with no account or key. In the Govee Home app, open the light's settings and switch on **LAN Control**. Then press **Scan** under **Govee** in **Settings → Lights** and switch on **Follow the music** for each light. A Govee light shows one color at a time and changes at most about twice a second (ten times while it follows the beat). Govee lights can't fade, so the fade speed applies to Hue only. Afterglow remembers the lights it found and looks for a light again if its address changes. Real-lamp checks: [docs/GOVEE_TESTING.md](docs/GOVEE_TESTING.md).
 
-**Album colours.** With **Colors from: Album**, the lights take the cover's own colours, each on its share of your lights. A mostly blue cover with a red title gives mostly blue lights and one red one, and lights next to each other get different colours when there are enough of them. Hue and Govee lights count as one room. Pale colours get a little more saturation, because LEDs show pale colours as washed-out white. Greys and whites become white light, warmer or cooler to match the grey. A dark cover dims the lights instead of being lifted to full brightness, but they never go dark.
+**Album colours.** With **Colors from: Album**, the lights take the cover's own colors, each on its share of your lights. A mostly blue cover with a red title gives mostly blue lights and one red one, and lights next to each other get different colors when there are enough of them. Hue and Govee lights count as one room. Pale colors get a little more saturation, because LEDs show pale colors as washed-out white. Greys and whites become white light, warmer or cooler to match the grey. A dark cover dims the lights instead of being lifted to full brightness, but they never go dark.
 
-**Follow the beat.** **Pulse** makes the lights flash on every beat, together with the screen's glow. **Color shift** moves the colours one light along every bar (four beats). Both get brighter in the loud parts of the song. The lights and the screens use the same beat clock (`afterglow/rhythm.py`), which works out the song's tempo and sends each command early, so the lights land on the beat instead of after it. A Hue Bridge takes about ten commands a second, so with more Hue lights than that allows, they take turns. When there is no steady beat (a quiet intro, a breakdown), Pulse holds the plain colours and Color shift moves every 8 seconds. Beat effects stop while paused, with **Reduce Motion** on, or when `audio_enabled` is `false`. Above about 166 beats a minute the lights pulse on every other beat, so they never flash three times a second or more, and a pulse never goes fully on and off.
+**Follow the beat.** **Pulse** makes the lights flash on every beat, together with the screen's glow. **Color shift** moves the colors one light along every bar (four beats). Both get brighter in the loud parts of the song. The lights and the screens use the same beat clock (`afterglow/rhythm.py`), which works out the song's tempo and sends each command early, so the lights land on the beat instead of after it. A Hue Bridge takes about ten commands a second, so with more Hue lights than that allows, they take turns. When there is no steady beat (a quiet intro, a breakdown), Pulse holds the plain colors and Color shift moves every 8 seconds. Beat effects stop while paused, with **Reduce Motion** on, or when `audio_enabled` is `false`. Above about 166 beats a minute the lights pulse on every other beat, so they never flash three times a second or more, and a pulse never goes fully on and off.
 
 Pause can dim the lights to 30% of their selected brightness. With no track loaded the lights keep their last colour. Turning sync off, forgetting the bridge, or closing Afterglow restores each light's previous state. Afterglow also tries to restore that state when it starts after a crash.
 
@@ -228,15 +228,15 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
 | `lights_enabled` | Turns light sync (Hue and Govee) on. Default `false`. |
-| `lights_source` | `album` gives the selected lights the cover's colours, each on its share of them. `accent` uses `accent_color` or the album accent. `fixed` uses `lights_color`. Default `album`. |
+| `lights_source` | `album` gives the selected lights the cover's colors, each on its share of them. `accent` uses `accent_color` or the album accent. `fixed` uses `lights_color`. Default `album`. |
 | `lights_color` | Lower-case `#rrggbb` used by the fixed source. Default `#ff8a3d`. |
 | `lights_brightness` | Brightness from `0.1` to `1.0`. Default `0.7`. |
 | `lights_speed` | `slow` fades in about 4 s, `medium` in 2 s, and `fast` in 0.8 s. Default `medium`. |
 | `lights_dim_on_pause` | Dims to 30% of the selected brightness when playback pauses. Default `true`. |
 | `lights_targets` | Up to 50 target IDs from the `lights` message: Hue targets and Govee lights (`govee:<device>`). Default `[]`. |
-| `lights_beat` | Follow the beat: `off` (colours only), `pulse` (flash on every beat) or `shift` (the colours move one light along every bar). Off while paused and with `reduced_motion`. Default `off`. |
+| `lights_beat` | Follow the beat: `off` (colors only), `pulse` (flash on every beat) or `shift` (the colors move one light along every bar). Off while paused and with `reduced_motion`. Default `off`. |
 | `glow_enabled` | Glow overlay on/off. Default `true`. |
-| `glow_style` | `orbit` (light travelling round the border), `pulse`, `drift` (an uneven line of light gliding round the edge), or `ambient` (steady glow taking its colours from each side of the album cover). Default `orbit`. |
+| `glow_style` | `orbit` (light traveling round the border), `pulse`, `drift` (an uneven line of light gliding round the edge), or `ambient` (steady glow taking its colors from each side of the album cover). Default `orbit`. |
 | `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
 | `glow_brightness` | 0 to 1. Default `1`. |
 | `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
@@ -245,15 +245,15 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `lyrics_netease` | `true` by default. Set to `false` to stop trying NetEase Cloud Music after KPoe and before AMLL and LRCLIB on the next song. |
 | `motion_backgrounds` | `true` (the default) plays that live album art behind the views too (the "Album art" background of every view); `false` keeps the still cover there. The Album view's own cover follows `motion_artwork` alone. Does nothing while `motion_artwork` is off. A value that is not `true` or `false` means `true`. |
 | `bubbles_header` | What the Bubbles view shows at the top: `song`, `clock`, `both` (song + clock) or `none`. Default `song`. Clicking the top of the Bubbles view steps song, clock, both, none (and saves it). |
-| `bubbles_background` | The Bubbles view's background: `black`, `art` (the album art, blurred), `color` (soft album colours, as in the other views) or `cover` (the album art itself, sharp, as in the other views). Default `black`. |
+| `bubbles_background` | The Bubbles view's background: `black`, `art` (the album art, blurred), `color` (soft album colors, as in the other views) or `cover` (the album art itself, sharp, as in the other views). Default `black`. |
 | `bubbles_place_card` | `true` shows the Bubbles view's place card when a lyric names a place; `false` hides it. Default `true`. Used by the Bubbles view. |
-| `bubbles_map_moments` | With the place card on, `true` also gives a few lines that don't name a real place a drawn map: a journey (a dotted route with a dot travelling along it) for lines about leaving or distance ("drive away", "miles from home"), or a mood map for a town, a city, a road, the sea or home. At most one of these every four lines, never next to another map card. `false`: only lines naming a real place get a card. Default `true`. A value that is not `true` or `false` falls back to `true`. Used by the Bubbles view. |
+| `bubbles_map_moments` | With the place card on, `true` also gives a few lines that don't name a real place a drawn map: a journey (a dotted route with a dot traveling along it) for lines about leaving or distance ("drive away", "miles from home"), or a mood map for a town, a city, a road, the sea or home. At most one of these every four lines, never next to another map card. `false`: only lines naming a real place get a card. Default `true`. A value that is not `true` or `false` falls back to `true`. Used by the Bubbles view. |
 | `lyrics_text_scale` | Lyric text size as a factor, 0.75 to 1.5 (the settings window shows 75% to 150%). Default `1.0`, today's size. Used by the lyric views that have no size of their own in `lyrics_text_scale_views`. |
 | `lyrics_text_scale_views` | Lyric text size for single views, e.g. `{"bubbles": 1.15, "album": 0.8}`: view folder name (`album`, `bubbles`, `cascade`, `constellation`, `kinetic`, `lens`, `neon`, `ribbon`, `aura`, `glass`, `notifications`, `liquid`, `map`, `eclipse`) to a factor 0.75 to 1.5. A view without an entry uses `lyrics_text_scale`. Default `{}`. A hand-edited entry outside 0.75 to 1.5 is clamped; an unknown view or a value of the wrong type is dropped. A config that still has the retired `album_lyrics_size` and no `lyrics_text_scale_views` gets `small` as an Album size of 0.8 and `large` as 1.25. |
-| `accent_color` | `"album"` (default: the colour follows the album, as before) or a fixed colour `"#rrggbb"` (lower case). Used by the lyric views. |
+| `accent_color` | `"album"` (default: the color follows the album, as before) or a fixed color `"#rrggbb"` (lower case). Used by the lyric views. |
 | `bubbles_clock_font` | Font style of the Bubbles view's clock: `system` (the OS font: SF Pro on a Mac, Segoe UI on Windows), `rounded`, `clean`, `thin`, `serif`, `condensed` or `heros` (a Helvetica clone, TeX Gyre Heros, regular and bold only) (fonts bundled with the views, SIL Open Font License; Heros: GUST Font License, web/shared/fonts/GUST-FONT-LICENSE.txt). Default `rounded`. |
 | `bubbles_song_font` | Font style of the Bubbles view's song header (title and artist, and the song line under the clock); same values as `bubbles_clock_font`. Default `system`. |
-| `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `liquid_background`, `album_background` | What each view shows behind its lyrics: `black`, `art` (the album art, enlarged, blurred and darkened) `color` (a soft, slowly drifting gradient of the album's colours, kept dark so lyrics stay readable) or `cover` (the album art itself, sharp, filling the screen under a light dimming scrim; drag on empty background to pan it, double-click to reset; the crop is remembered per album and screen). `album_background` has no `cover` (its own sharp cover sits in front). Default `black`, except `album_background`: `color`. The view's own effects stay on top. |
+| `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `liquid_background`, `album_background` | What each view shows behind its lyrics: `black`, `art` (the album art, enlarged, blurred and darkened) `color` (a soft, slowly drifting gradient of the album's colors, kept dark so lyrics stay readable) or `cover` (the album art itself, sharp, filling the screen under a light dimming scrim; drag on empty background to pan it, double-click to reset; the crop is remembered per album and screen). `album_background` has no `cover` (its own sharp cover sits in front). Default `black`, except `album_background`: `color`. The view's own effects stay on top. |
 | `lyrics_font` | Font of the lyrics in every lyric view (Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade, Lens, Aura, Glass, Liquid, Map, Eclipse): `view` (each view's own font) or one of the font styles of `bubbles_clock_font`. Default `view`. |
 | `controlbar_hide` | How long the hover player bar stays after the mouse stops: `fast` (1.5 s), `normal` (the cursor's own delay, about 2 s), `slow` (6 s) or `never` (always visible). Default `normal`. |
 | `controlbar_position` | Where the player bar sits: `bottom` or `top` (under the view's own song card or header there, if it has one). Default `bottom`. |
@@ -267,7 +267,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 
 The desktop app also keeps its own preferences in this file under a `"desktop_app"` key (`start_full_screen`, `close_quits`, `keep_home_open`, and two "shown once" flags, plus `floating_lyrics`: the floating lyrics window's `open_on_start`, `click_through`, `font_size` (14 to 72), `opacity` of its backing (0 to 1), and its place per monitor; see electron/README.md). Only the app writes it; the backend keeps it untouched and does not send it in `settings`. Don't hand-edit it while the app runs.
 
-A hand-edited `bubbles_header` / `bubbles_background` / `bubbles_clock_font` / `bubbles_song_font` / `<view>_background` / `lyrics_font` / `lyrics_align` / `lyrics_extra` / `controlbar_hide` / `controlbar_position` / `controlbar_size` / `render_quality` that isn't one of its values falls back to the default. A hand-edited `lyrics_text_scale` outside 0.75 to 1.5 is clamped; one of the wrong type falls back to `1.0`. A hand-edited `accent_color` that is not `"album"` or a `#rrggbb` colour (upper-case digits are lower-cased) falls back to `"album"`; a `bubbles_place_card` that is not `true` or `false` falls back to `true`. A view look option that isn't one of its values falls back to its default (a colour option's upper-case `#RRGGBB` is lower-cased). A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
+A hand-edited `bubbles_header` / `bubbles_background` / `bubbles_clock_font` / `bubbles_song_font` / `<view>_background` / `lyrics_font` / `lyrics_align` / `lyrics_extra` / `controlbar_hide` / `controlbar_position` / `controlbar_size` / `render_quality` that isn't one of its values falls back to the default. A hand-edited `lyrics_text_scale` outside 0.75 to 1.5 is clamped; one of the wrong type falls back to `1.0`. A hand-edited `accent_color` that is not `"album"` or a `#rrggbb` color (upper-case digits are lower-cased) falls back to `"album"`; a `bubbles_place_card` that is not `true` or `false` falls back to `true`. A view look option that isn't one of its values falls back to its default (a color option's upper-case `#RRGGBB` is lower-cased). A hand-edited glow value that is out of range is clamped (e.g. `glow_border_px: 12` becomes 8); one of the wrong type falls back to the default. Keys Afterglow doesn't know are kept.
 
 #### Each view's look options
 
@@ -279,9 +279,9 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `album_card_style` | Album | `glass`, `tint`, `clear` | `glass` | Card style: the song card's surface in the card layout |
 | `album_cover_size` | Album | `small`, `medium`, `large` | `medium` | Cover size: how big the cover is |
 | `album_corners` | Album | `square`, `soft`, `round`, `circle` | `soft` | Cover corners: the shape of the cover |
-| `album_colors` | Album | `album`, `mono`, `ember`, `ocean`, `violet`, `forest` | `album` | Colours: follow the album, or one fixed colour theme |
-| `album_glow` | Album | `off`, `soft`, `normal`, `strong` | `normal` | Glow: the coloured light behind the cover |
-| `album_align` | Album | `center`, `left` | `center` | Song details: title, artist and album under the cover, centred or on the left |
+| `album_colors` | Album | `album`, `mono`, `ember`, `ocean`, `violet`, `forest` | `album` | Colors: follow the album, or one fixed color theme |
+| `album_glow` | Album | `off`, `soft`, `normal`, `strong` | `normal` | Glow: the colored light behind the cover |
+| `album_align` | Album | `center`, `left` | `center` | Song details: title, artist and album under the cover, centered or on the left |
 | `album_show_album` | Album | `true`, `false` | `false` | Album name: show the album under the artist |
 | `album_progress` | Album | `true`, `false` | `true` | Retired: still sent and accepted, but ignored since the Album screen uses the player bar (which has the time bar) |
 | `album_controls` | Album | `true`, `false` | `true` | Retired: still sent and accepted, but ignored since the Album screen uses the player bar (which has the buttons) |
@@ -290,7 +290,7 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `album_lyrics_dim` | Album | `faint`, `normal`, `bright` | `normal` | Other lines: how bright the lyric lines around the sung one are |
 | `bubbles_card_style` | Bubbles | `row`, `stack`, `compact` | `row` | Song card: how the song looks at the top of the chat |
 | `bubbles_card_album` | Bubbles | `true`, `false` | `false` | Album name: show the album under the artist in the song card |
-| `bubbles_theme` | Bubbles | `classic`, `album`, `gradient`, `green`, `mono` | `classic` | Bubble colour: the colour of the sung side's bubbles |
+| `bubbles_theme` | Bubbles | `classic`, `album`, `gradient`, `green`, `mono` | `classic` | Bubble color: the color of the sung side's bubbles |
 | `bubbles_shape` | Bubbles | `round`, `pill`, `square` | `round` | Retired: still sent and accepted, but ignored (bubbles are always round) |
 | `bubbles_tail` | Bubbles | `corner`, `curl`, `none` | `corner` | Retired: still sent and accepted, but ignored (bubbles always have the corner tail) |
 | `bubbles_column` | Bubbles | `narrow`, `normal`, `wide` | `normal` | Retired: still sent and accepted, but ignored (the chat is always the normal width) |
@@ -298,7 +298,7 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `bubbles_bounce` | Bubbles | `calm`, `normal`, `lively` | `normal` | Bounce: how much the words and bubbles bounce as they're sung |
 | `bubbles_ripples` | Bubbles | `true`, `false` | `true` | Retired: still sent and accepted, but ignored (ripples are always on) |
 | `bubbles_typing` | Bubbles | `true`, `false` | `true` | Retired: still sent and accepted, but ignored (typing dots are always on) |
-| `bubbles_duet_sides` | Bubbles | `true`, `false` | `true` | Singers on their own sides: a duet gives each singer a side and their own bubble colour; off, a duet is laid out as if it were not one |
+| `bubbles_duet_sides` | Bubbles | `true`, `false` | `true` | Singers on their own sides: a duet gives each singer a side and their own bubble color; off, a duet is laid out as if it were not one |
 | `bubbles_backing` | Bubbles | `true`, `false` | `false` | Backing vocals: a line's backing vocals get a small bubble of their own, and can bring the line in early |
 | `bubbles_timestamp` | Bubbles | `true`, `false` | `false` | Time stamp: the time over the song's first bubble, and again after 12 seconds of quiet |
 | `bubbles_pause_sides` | Bubbles | `true`, `false` | `false` | Sides by pause: lines swap sides after a pause instead of every line, never more than three in a row; not for a duet's singers |
@@ -308,14 +308,14 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `cascade_echo` | Cascade | `off`, `faint`, `clear` | `faint` | Previous line: how clearly the line just sung stays below the current one |
 | `cascade_spacing` | Cascade | `tight`, `normal`, `airy` | `normal` | Retired: still sent and accepted, but ignored (the rows always have the normal spacing) |
 | `cascade_case` | Cascade | `as-is`, `upper`, `lower` | `as-is` | Letter case: show lyrics as written, in capitals or in small letters |
-| `cascade_theme` | Cascade | `album`, `warm`, `cool`, `mono` | `album` | Colours: follow the album colours or use a fixed colour theme |
+| `cascade_theme` | Cascade | `album`, `warm`, `cool`, `mono` | `album` | Colors: follow the album colors or use a fixed color theme |
 | `cascade_highlight` | Cascade | `glow`, `color`, `none` | `glow` | Word highlight: how the word being sung stands out |
 | `cascade_underline` | Cascade | `sweep`, `line`, `off` | `sweep` | Underline: the line that sweeps under the words as they are sung |
 | `cascade_glow` | Cascade | `off`, `soft`, `normal`, `strong` | `normal` | Glow strength: brightness of the glow around words and behind the lyrics |
 | `cascade_movement` | Cascade | `calm`, `normal`, `lively` | `normal` | Movement: how much words bounce and lines tilt as they arrive and leave |
 | `constellation_card` | Constellation | `off`, `plate`, `minimal` | `off` | Song card: the star-chart plate with the cover, title and artist at the top |
 | `constellation_card_position` | Constellation | `left`, `center`, `right` | `center` | Card position: where the song card sits along the top |
-| `constellation_colors` | Constellation | `album`, `ice`, `gold`, `rose`, `mono` | `album` | Colours: the glow of the newest star and the tint of links and words |
+| `constellation_colors` | Constellation | `album`, `ice`, `gold`, `rose`, `mono` | `album` | Colors: the glow of the newest star and the tint of links and words |
 | `constellation_star_shape` | Constellation | `four`, `six`, `dot` | `four` | Star shape: how each word's star is drawn |
 | `constellation_star_size` | Constellation | `small`, `medium`, `large` | `medium` | Star size: the size of the stars |
 | `constellation_label_size` | Constellation | `small`, `medium`, `large` | `medium` | Retired: still sent and accepted, but ignored (the view's lyric size sets it) |
@@ -332,13 +332,13 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `kinetic_speed` | Kinetic | `calm`, `normal`, `snappy` | `normal` | Speed: how quickly words spring into place |
 | `kinetic_history` | Kinetic | `0`, `1`, `3` | `3` | Earlier words: how many of the line's earlier words stay above the current one |
 | `kinetic_position` | Kinetic | `middle`, `lower` | `middle` | Word position: where the current word sits on screen |
-| `kinetic_colour` | Kinetic | `accent`, `palette`, `white` | `accent` | Word colour: accent: the song's colour. Palette: each word takes the next album colour |
+| `kinetic_colour` | Kinetic | `accent`, `palette`, `white` | `accent` | Word color: accent: the song's colour. Palette: each word takes the next album color |
 | `kinetic_glow` | Kinetic | `off`, `soft`, `strong` | `soft` | Glow: the light around the words |
 | `kinetic_blur` | Kinetic | `true`, `false` | `true` | Motion blur: soft blur while words move. Off uses less graphics power |
 | `neon_card` | Neon | `always`, `start`, `off` | `always` | Song card: a small neon sign with the song and artist at the top: always, or for the first few seconds of each song |
 | `neon_card_frame` | Neon | `tube`, `pill`, `none` | `tube` | Retired: still sent and accepted, but ignored (the song card always has the tube frame) |
 | `neon_card_place` | Neon | `center`, `left` | `center` | Card position: where the song card hangs along the top |
-| `neon_colours` | Neon | `album`, `classic`, `mono` | `album` | Tube colours: album: the cover's colours. Classic: pink, cyan and amber. One colour: the accent only |
+| `neon_colours` | Neon | `album`, `classic`, `mono` | `album` | Tube colors: album: the cover's colours. Classic: pink, cyan and amber. One color: the accent only |
 | `neon_glow` | Neon | `soft`, `normal`, `intense` | `normal` | Glow: how far the light spreads. Soft uses the least graphics power |
 | `neon_flicker` | Neon | `off`, `subtle`, `lively` | `subtle` | Flicker: off: words fade on. Subtle: a quick strike as each word lights. Lively: lit words buzz now and then too |
 | `neon_outline` | Neon | `true`, `false` | `true` | Unlit tubes: show the glass outline of words not sung yet |
@@ -353,24 +353,24 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `ribbon_idle` | Ribbon | `true`, `false` | `true` | Retired: still sent and accepted, but ignored (the ribbon always keeps moving between lines) |
 | `ribbon_speed` | Ribbon | `calm`, `normal`, `snappy` | `normal` | Speed: how quickly lines slide in and out |
 | `ribbon_lift` | Ribbon | `true`, `false` | `true` | Lift the sung word: the word being sung rises a little off the curve |
-| `ribbon_sung` | Ribbon | `white`, `accent`, `dim` | `white` | Sung words: the colour of words already sung |
+| `ribbon_sung` | Ribbon | `white`, `accent`, `dim` | `white` | Sung words: the color of words already sung |
 | `lens_song_card` | Lens | `true`, `false` | `true` | Song card: the song and artist on top |
-| `lens_highlight` | Lens | `accent`, `white`, or a colour `"#rrggbb"` | `accent` | Sung words: the colour a word lights up in as it is sung, and keeps |
+| `lens_highlight` | Lens | `accent`, `white`, or a color `"#rrggbb"` | `accent` | Sung words: the color a word lights up in as it is sung, and keeps |
 | `aura_card` | Aura | `true`, `false` | `true` | Song card: the song and artist at the top |
-| `aura_intensity` | Aura | `soft`, `rich`, `vivid` | `rich` | Colour strength: how bright and saturated the colours are |
-| `aura_softness` | Aura | `defined`, `soft`, `dreamy` | `soft` | Edges: how blurred the colours' edges are |
-| `aura_drift` | Aura | `slow`, `medium`, `fast` | `medium` | Drift: how quickly the colours wander |
-| `aura_pulse` | Aura | `true`, `false` | `true` | Pulse: the colours breathe with the music |
+| `aura_intensity` | Aura | `soft`, `rich`, `vivid` | `rich` | Color strength: how bright and saturated the colors are |
+| `aura_softness` | Aura | `defined`, `soft`, `dreamy` | `soft` | Edges: how blurred the colors' edges are |
+| `aura_drift` | Aura | `slow`, `medium`, `fast` | `medium` | Drift: how quickly the colors wander |
+| `aura_pulse` | Aura | `true`, `false` | `true` | Pulse: the colors breathe with the music |
 | `glass_song_card` | Glass | `true`, `false` | `true` | Song card: the song and artist on top |
 | `glass_surface` | Glass | `glass`, `clear`, `frosted` | `glass` | Card surface: the card behind the words; `frosted` blurs and darkens what is behind it, so the words stay readable over a busy background |
-| `glass_highlight` | Glass | `accent`, `white`, or a colour `"#rrggbb"` | `accent` | Sung words: the colour of the words being sung |
+| `glass_highlight` | Glass | `accent`, `white`, or a color `"#rrggbb"` | `accent` | Sung words: the color of the words being sung |
 | `glass_rotation` | Glass | `off`, `subtle`, `gentle`, `strong` | `gentle` | Sway: how far the card sways |
 | `glass_speed` | Glass | `slow`, `medium`, `fast` | `slow` | Sway speed: how quickly the card sways |
 | `glass_tilt` | Glass | `flat`, `slight`, `medium`, `steep` | `slight` | Tilt: how far the card leans back |
-| `lens_text` | Lens | `glow`, `plain` | `glow` | Text: lit words glow, or are plain with no glow (same colours and rules) |
-| `lens_accent_words` | Lens | `true`, `false` | `true` | Highlight random words: about one word in five, picked at random, sits in a solid colour box with dark text (the same words on every replay) |
+| `lens_text` | Lens | `glow`, `plain` | `glow` | Text: lit words glow, or are plain with no glow (same colors and rules) |
+| `lens_accent_words` | Lens | `true`, `false` | `true` | Highlight random words: about one word in five, picked at random, sits in a solid color box with dark text (the same words on every replay) |
 | `liquid_background` | Liquid | `black`, `art`, `color`, `cover` | `black` | Background: what sits behind the lyrics |
-| `liquid_highlight` | Liquid | `accent`, `white`, or a colour `"#rrggbb"` | `accent` | Goo: the colour a word oozes out of the last one in |
+| `liquid_highlight` | Liquid | `accent`, `white`, or a color `"#rrggbb"` | `accent` | Goo: the color a word oozes out of the last one in |
 | `liquid_melt` | Liquid | `true`, `false` | `true` | Melt: the line sags, drips and drains away at its end |
 | `map_fills_display` | Map | `true`, `false` | `false` | Fill display: use the whole display for the map |
 | `map_tilted` | Map | `true`, `false` | `true` | 3D map: tilt the city as you follow the route |
@@ -578,14 +578,14 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `lyrics_kpoe` (added, boolean, default `true`): enables KPoe as the first lyrics provider for the next song. Accepted by `set_settings`.
 - `lyrics_netease` (added, boolean, default `true`): enables NetEase Cloud Music after KPoe and before AMLL and LRCLIB for the next song. Accepted by `set_settings`.
 - `song_offsets_ms` (added): the full map of saved song offsets. Add the current song's entry to the lyric position alongside the built-in lead and global offset. A missing entry means zero. Playback progress and seek positions use the original playback clock.
-- `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
+- `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honor Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
 - `glow_enabled`, `glow_style` (`orbit` | `pulse` | `drift` | `ambient`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
 - `bubbles_header` (`song` | `clock` | `both` | `none`), `bubbles_background` (`black` | `art` | `color` | `cover`) (added; `cover` added later): the Bubbles view's options, same meaning as in `config.json`; set from the settings window.
 - `bubbles_place_card` (added, `true` | `false`, default `true`): show the Bubbles view's place card when a lyric names a place. Used by the Bubbles view.
 - `bubbles_map_moments` (added, `true` | `false`, default `true`): with the place card on, also show journey and mood maps for a few lines about leaving, towns, cities, roads, the sea or home, same meaning as in `config.json`. A missing value means `true`. Used by the Bubbles view.
 - `lyrics_text_scale` (added, 0.75..1.5, default `1.0`): lyric text size as a factor. Used by the lyric views that have no size of their own.
 - `lyrics_text_scale_views` (added, an object of view folder name to 0.75..1.5, default `{}`): lyric text size for single views, same meaning as in `config.json`. A view with an entry uses it instead of `lyrics_text_scale`. Sent after `controlbar_size`, before the views' own look options.
-- `accent_color` (added, `"album"` | `"#rrggbb"`, default `"album"`): `"album"` follows the album's colour (as before); a colour is a fixed accent. Used by the lyric views.
+- `accent_color` (added, `"album"` | `"#rrggbb"`, default `"album"`): `"album"` follows the album's color (as before); a color is a fixed accent. Used by the lyric views.
 - `bubbles_clock_font`, `bubbles_song_font` (added, `system` | `rounded` | `clean` | `thin` | `serif` | `condensed` | `heros`, defaults `rounded` and `system`): font style of the Bubbles view's clock and of its song header, same meaning as in `config.json`. A missing or unknown value means the default.
 - `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `liquid_background`, `album_background` (added, `black` | `art` | `color`, and `cover` (added later) for every key but `album_background`; defaults `black` and, for `album_background`, `color`): what each view shows behind its lyrics, same meaning as in `config.json`. A missing or unknown value means the default.
 - `lyrics_font` (added, `view` | `system` | `rounded` | `clean` | `thin` | `serif` | `condensed` | `heros`, default `view`) and `lyrics_align` (added, `view` | `left` | `center`, default `view`): the lyric font and line alignment of every lyric view, same meaning as in `config.json`. A missing or unknown value means `view`.
@@ -673,7 +673,7 @@ Clients subscribed to `lights` get the current state on subscribe and subsequent
 
 `govee` (added) is always present and reports the Govee lights independently of the Hue `state`. Its `state` is `idle` or `searching`; `error` is null or one of `not_found` (a scan found nothing: LAN Control is probably off), `port_busy` (another program holds UDP port 4002), or `failed`. Each device's `id` is the target ID to put in `lights_targets` to make it follow the music; `online` is `true`, `false` (not answering; retried automatically) or `null` (not checked yet).
 
-`bridges` and `targets` are always arrays. Targets are available while connected and sorted by kind (room, zone, single colour light), then by name. `bridge` is null when unpaired. `error` is null or one of `button_timeout`, `not_found`, `unauthorized`, `bad_host`, or `failed`.
+`bridges` and `targets` are always arrays. Targets are available while connected and sorted by kind (room, zone, single color light), then by name. `bridge` is null when unpaired. `error` is null or one of `button_timeout`, `not_found`, `unauthorized`, `bad_host`, or `failed`.
 
 ### Client → server
 
@@ -715,7 +715,7 @@ Opt-in streams. Each subscription replaces the previous topics for that client. 
   "settings": { "glow_style": "pulse", "glow_border_px": 5,
                 "monitors": { "AUS2489-401af5": { "view": "neon", "enabled": true } } } }
 ```
-(added) Changes any subset of `lyrics_offset_ms`, `lyrics_kpoe` (a bool), `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `motion_backgrounds`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `bubbles_map_moments` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `lyrics_text_scale_views` (an object of view folder name to a number 0.75 to 1.5, or `null` to remove that view's entry; the entries are merged into the saved ones, so `{"bubbles": 1.2}` leaves the other views alone; an unknown view or a bad value rejects the whole object), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `liquid_background`, `album_background`, `lyrics_font`, `lyrics_align`, `lyrics_extra`, `controlbar_hide`, `controlbar_position`, `controlbar_size`, `render_quality`, each view's look options (see [Each view's look options](#each-views-look-options); a colour option takes a lower-case `"#rrggbb"`), `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
+(added) Changes any subset of `lyrics_offset_ms`, `lyrics_kpoe` (a bool), `reduced_motion`, `glow_enabled`, `glow_style`, `glow_border_px`, `glow_brightness`, `glow_beat_sensitivity`, `motion_artwork`, `motion_backgrounds`, `bubbles_header`, `bubbles_background`, `bubbles_place_card` (a bool), `bubbles_map_moments` (a bool), `lyrics_text_scale` (a number 0.75 to 1.5), `lyrics_text_scale_views` (an object of view folder name to a number 0.75 to 1.5, or `null` to remove that view's entry; the entries are merged into the saved ones, so `{"bubbles": 1.2}` leaves the other views alone; an unknown view or a bad value rejects the whole object), `accent_color` (`"album"` or a lower-case `"#rrggbb"`), `bubbles_clock_font`, `bubbles_song_font`, `kinetic_background`, `constellation_background`, `ribbon_background`, `neon_background`, `cascade_background`, `lens_background`, `glass_background`, `liquid_background`, `album_background`, `lyrics_font`, `lyrics_align`, `lyrics_extra`, `controlbar_hide`, `controlbar_position`, `controlbar_size`, `render_quality`, each view's look options (see [Each view's look options](#each-views-look-options); a color option takes a lower-case `"#rrggbb"`), `all_monitors_enabled`, and per-monitor `view` / `enabled` under `monitors` (keyed by monitor ID). Each value is checked on its own: a wrong type or an out-of-range value (e.g. `glow_border_px: 9`) is rejected and logged, and the rest still apply; `lyrics_offset_ms` is clamped to ±10000 like `set_offset`. Unknown keys and unknown monitor IDs are ignored. The result is saved to `config.json` (written to a temporary file and swapped in, keeping keys Afterglow doesn't know) and every client then gets the resulting `settings` and `monitors` messages, even when nothing changed, so a settings window can always resync from them. `set_offset` keeps working. The settings window's glow presets are one `set_settings` message with the three glow numbers (`glow_brightness`, `glow_beat_sensitivity`, `glow_border_px`): Calm 0.6 / 0.3 / 5, Normal 1.0 / 0.7 / 6 (the defaults), Lively 1.0 / 1.0 / 8. There is no preset key; the window shows "Custom" when the numbers match none of them.
 
 The seven `lights_*` settings can also be changed with `set_settings`. Use `lights_action` to manage the backend-owned pairing.
 
@@ -844,7 +844,7 @@ afterglow/            Python backend
   platform/           the only code that talks to the operating system: windows/ (media session, monitors, audio, process), macos/ (Apple Music, monitors, the app-fed audio; see docs/mac-port.md)
   smtc.py, monitors.py  one-line shims for the old import paths
 web/views/<name>/     the views: kinetic, bubbles, constellation, ribbon, neon, cascade, lens, aura, glass, notifications, liquid, map, eclipse, album
-web/shared/           browser modules shared by views (feed client, lyric timing, icons, places, framecap.js = 60 fps cap, prefs.js = text size / accent colour settings, cursor)
+web/shared/           browser modules shared by views (feed client, lyric timing, icons, places, framecap.js = 60 fps cap, prefs.js = text size / accent color settings, cursor)
 web/test/             test page
 electron/             desktop app (see electron/README.md)
   home/               the home window
