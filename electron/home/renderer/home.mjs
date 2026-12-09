@@ -213,6 +213,15 @@ function render(deferDialogs = false) {
     $("floating-label").textContent = fl.open ? "Close floating lyrics" : "Floating lyrics";
     $("floating-btn").setAttribute("aria-pressed", String(Boolean(fl.open)));
   }
+  const lock = app.lockScreenMode;
+  const lockButton = $("lock-screen-btn");
+  lockButton.hidden = !lock || app.setup === true;
+  lockButton.disabled = !lock || lock.busy || (!lock.active && app.backend !== "running");
+  lockButton.setAttribute("aria-pressed", String(Boolean(lock?.active)));
+  lockButton.textContent = lock?.busy ? "Updating lock screen…" :
+    lock?.active ? "Stop lock screen mode" : "Start lock screen mode";
+  $("lock-screen-status").textContent = lock?.error || "";
+  $("lock-screen-status").hidden = lockButton.hidden || !lock?.error;
 
   renderKeys(app.hotkeys || [], app.platform);
   const hints = howHints(app.platform);
@@ -881,6 +890,9 @@ for (const direction of ["earlier", "later", "reset"]) {
 }
 
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
+$("lock-screen-btn").addEventListener("click", (event) => {
+  bridge.action(event.currentTarget.getAttribute("aria-pressed") === "true" ? "stopLockScreen" : "startLockScreen");
+});
 $("floating-btn").addEventListener("click", () => bridge.action("toggleFloating"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
 $("open-player").addEventListener("click", () => bridge.action("openPlayer"));

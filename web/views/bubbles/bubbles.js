@@ -32,13 +32,15 @@ const caption = $("caption");
 const toast = $("toast");
 
 const ag = createClient();
+const qs = new URLSearchParams(location.search);
+const WALLPAPER = qs.get("wallpaper") === "1";
 followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("bubbles"); // web/shared/data/viewoptions.json
-const quickPanel = mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#head"] }) });
+const quickPanel = WALLPAPER ? null : mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#head"] }) });
 // greyed out and not clickable while the place card is off (the panel itself has no such rule)
 function syncMapMomentsRow() {
-  const input = quickPanel.panel && quickPanel.panel.querySelector('input[id$="-bubbles_map_moments"]');
+  const input = quickPanel?.panel?.querySelector('input[id$="-bubbles_map_moments"]');
   if (!input) return;
   const off = !placeCardOn(ag.settings);
   input.disabled = off;
@@ -49,7 +51,6 @@ syncMapMomentsRow();
 ag.on("settings", syncMapMomentsRow);
 
 // ---- motion settings -----------------------------------------------------------
-const qs = new URLSearchParams(location.search);
 const STILL = qs.has("still") && qs.get("still") !== "0";
 if (STILL) document.documentElement.classList.add("still");
 const mq = matchMedia("(prefers-reduced-motion: reduce)");
@@ -65,9 +66,10 @@ const REDUCED_CSS = () => document.documentElement.classList.toggle("reduced", r
 let headerClicked = null;
 let urlHeader = qs.get("header");
 const headerOpt = {
-  get: () => pickOption(HEADER_VALUES, headerClicked ? null : urlHeader, headerClicked || (ag.settings && ag.settings.bubbles_header)),
+  get: () => WALLPAPER ? "none" : pickOption(HEADER_VALUES, headerClicked ? null : urlHeader, headerClicked || (ag.settings && ag.settings.bubbles_header)),
 };
-$("head").addEventListener("click", () => {
+if (WALLPAPER) $("head").style.display = "none";
+else $("head").addEventListener("click", () => {
   const next = nextHeader(headerOpt.get());
   headerClicked = next;
   urlHeader = null;

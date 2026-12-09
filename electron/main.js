@@ -9,6 +9,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell, powerMonitor } = require('electron');
+const { makeMacWallpaper, WORKER_ARG } = require('./lib/mac-wallpaper');
+
+// The LaunchAgent renderer shares this entry point, but has its own Electron session.
+const workerArg = process.argv.indexOf(WORKER_ARG);
+if (workerArg >= 0 && process.env.AFTERGLOW_WALLPAPER_PEER_REQUIREMENT) {
+  require('./lib/wallpaper-worker').start(process.argv[workerArg + 1]);
+  return;
+}
 
 const { Backend, backendLogPath } = require('./lib/backend');
 const { FeedClient } = require('./lib/feed');
@@ -21,6 +29,7 @@ const { createTrayIcon, createMenuBarIcon, createAppIcon, logoDataUrl } = requir
 const { CHANNELS, senderAllowed, controlMessage } = require('./lib/settingsbridge');
 const power = require('./lib/power');
 const { primaryLookURL, watchLockScreen } = require('./lib/lockscreen');
+const { wallpaperLookURL } = require('./lib/wallpaper-mode');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
 const { screensForHome } = require('./lib/homebridge');
@@ -82,6 +91,7 @@ let prefs = null;
 let updater = null; // lib/updates.js
 let powerWatch = null; // lib/power.js: the battery and the heat, for the views' Quality "Auto"
 let lockScreen = null;
+let wallpaperMode = null;
 let shuttingDown = false;
 let backendStopped = false;
 
@@ -121,7 +131,12 @@ app.on('before-quit', (ev) => {
   ev.preventDefault();
   if (shuttingDown) return;
   shuttingDown = true;
-  shutdown().finally(() => {
+  shutdown().catch((error) => log(`shutdown: ${error.message}`)).then((stopped) => {
+    if (stopped === false) {
+      shuttingDown = false;
+      showHome();
+      return;
+    }
     backendStopped = true;
     app.quit();
   });
@@ -183,9 +198,16 @@ async function start() {
     writeConfig: (change) => editConfigFile(CONFIG_PATH, change),
     log,
   });
+  const devWallpaper = IS_MAC && (!app.isPackaged || CHANNEL.id === 'dev');
+  if (devWallpaper) {
+    wallpaperMode = makeMacWallpaper({
+      app, display: () => screen.getPrimaryDisplay(), onChange: pushApp, log,
+      getURL: () => feed.connected ? wallpaperLookURL(HTTP_URL, controller.getEnabledDisplays()) : null,
+    });
+  }
   const helper = IS_MAC && path.join(app.isPackaged ? process.resourcesPath
     : path.join(__dirname, 'mac-lockscreen', 'dist', process.arch), 'afterglow-lockscreen');
-  if (helper && fs.existsSync(helper)) {
+  if (!wallpaperMode && helper && fs.existsSync(helper)) {
     lockScreen = watchLockScreen({
       powerMonitor, executable: helper, enabled: p.lock_screen_lyrics, log,
       getURL: () => feed.connected ? primaryLookURL(HTTP_URL, controller.getEnabledDisplays()) : null,
@@ -220,6 +242,8 @@ async function start() {
       if (action === 'update') return actions.update();
       if (action === 'control') return actions.control(arg);
       if (action === 'toggleFloating') return actions.toggleFloating();
+      if (action === 'startLockScreen' && !shuttingDown) return wallpaperMode?.start();
+      if (action === 'stopLockScreen') return wallpaperMode?.stop();
       if (action === 'whatsNew') return actions.showWhatsNew();
       if (action === 'whatsNewSeen') return actions.whatsNewSeen(arg);
       if (action === 'openRelease') return actions.openRelease(arg);
@@ -525,6 +549,7 @@ function pushApp() {
     logo: logoUrl(),
     update: homeUpdate(),
     floating: floating ? floating.state() : null,
+    lockScreenMode: wallpaperMode?.state() ?? null,
     version: app.getVersion(),
     whatsNew,
   };
@@ -908,6 +933,14 @@ function startAudioCapture() {
 
 async function shutdown() {
   log('quitting');
+  if (wallpaperMode) {
+    await wallpaperMode.stop();
+    if (wallpaperMode.state().active) await wallpaperMode.stop();
+    if (wallpaperMode.state().active) {
+      log(wallpaperMode.state().error);
+      return false; // Keep the live wallpaper running so Stop can be retried.
+    }
+  }
   globalShortcut.unregisterAll();
   if (updater) {
     updater.beforeQuit(); // Mac: install a downloaded version once Afterglow has quit

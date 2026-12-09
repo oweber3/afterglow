@@ -1,0 +1,70 @@
+'use strict';
+
+const { viewUrl } = require('./views');
+
+function wallpaperLookURL(origin, displays) {
+  const primary = displays.find((display) => display.primary);
+  return viewUrl(origin, 'bubbles', primary?.monitorId, 'wallpaper=1&fps=60&quality=full');
+}
+
+function createWallpaperMode({ getURL, prepare, apply, restore, teardown, onChange = () => {} }) {
+  let active = false;
+  let busy = false;
+  let error = '';
+  let pending = Promise.resolve();
+  const state = () => ({ active, busy, error });
+
+  function run(operation) {
+    const job = pending.then(async () => {
+      busy = true;
+      error = '';
+      onChange(state());
+      try {
+        await operation();
+      } catch (failure) {
+        error = failure.message;
+      } finally {
+        busy = false;
+        onChange(state());
+      }
+    });
+    pending = job;
+    return job;
+  }
+
+  return {
+    state,
+    start: () => run(async () => {
+      if (active) return;
+      const url = getURL();
+      if (!url) throw new Error('Connect to Afterglow before starting lock screen mode.');
+      try {
+        await prepare(url);
+        await apply();
+        active = true;
+      } catch (failure) {
+        try {
+          await restore();
+          await teardown();
+        } catch (rollback) {
+          active = true;
+          throw new Error(`${failure.message} ${rollback.message} Try Stop again.`);
+        }
+        throw failure;
+      }
+    }),
+    stop: ({ recover = false } = {}) => run(async () => {
+      if (!active && !recover) return;
+      try {
+        await restore();
+        await teardown();
+      } catch (failure) {
+        active = true;
+        throw failure;
+      }
+      active = false;
+    }),
+  };
+}
+
+module.exports = { createWallpaperMode, wallpaperLookURL };
