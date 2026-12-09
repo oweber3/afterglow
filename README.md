@@ -6,17 +6,17 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 
 ## What it does
 
-- **Thirteen views.** Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade, Lens, Aura, Glass, Liquid, Map, Eclipse and Album. Each has its own look options, set in Settings (which shows every view playing live) or in a small panel on the screen itself.
+- **Fourteen looks.** Kinetic, Bubbles, Constellation, Ribbon, Neon, Cascade, Lens, Aura, Glass, Liquid, Map, Eclipse, Notifications and Album. Each has its own options, set in Settings (which shows every look playing live) or in a small panel on the screen itself.
 - **Lyrics in time.** Word by word when the song has word timing, line by line otherwise. They stay in step after a skip, a late start or waking your PC. Explicit songs get the uncensored lyrics. Duets and backing vocals show in Bubbles. If one song runs early or late, nudge it 0.1 s at a time (Ctrl+Alt+, and Ctrl+Alt+.) and Afterglow remembers it for that song.
-- **Every screen.** One full-screen window per display, each with its own view. Start or stop with Ctrl+Alt+F (Ctrl+Option+F on a Mac). Floating lyrics (Ctrl+Alt+L) is a small see-through window that stays on top while you work.
-- **Real album art, live when available.** Use the cover as any view's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalog.
+- **Every screen.** One full-screen window per display, each with its own look. Start or stop with Ctrl+Alt+F (Ctrl+Option+F on a Mac). Floating lyrics (Ctrl+Alt+L) is a small see-through window that stays on top while you work.
+- **Real album art, live when available.** Use the cover as any look's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalog.
 - **A glow around each screen.** Orbit, Pulse, Drift or Ambient, in Calm, Normal or Lively, following the beat.
-- **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next view. Choose where it sits, how big it is and when it hides.
+- **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next look. Choose where it sits, how big it is and when it hides.
 - **Lights that follow the album colors and the beat.** Philips Hue lights and Govee lamps (over your home network, no account) take the cover's colors, each color on its share of your lights, and can pulse on the beat with the screen's glow. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
 - **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
 - **Out of the way.** It lives in the tray or menu bar, can start with your computer, and updates itself.
 
-Lyrics come from AMLL TTML DB and LRCLIB, with KPoe (LyricsPlus) and NetEase Cloud Music available as optional sources. The Album view works for every song.
+Lyrics come from AMLL TTML DB and LRCLIB, with KPoe (LyricsPlus) and NetEase Cloud Music available as optional sources. The Album look works for every song.
 
 ## Requirements
 
