@@ -35,7 +35,8 @@ const renderLookPicker = createLookPicker({
   },
 });
 // Lock screen mode shows the main screen's look. While it is on, picking another look there
-// sends it again, and main restarts lock screen mode with that look (the same look does nothing).
+// sends it (setLockScreenLook), and main restarts lock screen mode with that look; main ignores
+// it once lock screen mode is off, so a Stop clicked first always wins.
 let lockScreen = null; // app.lockScreenMode on a Mac: { active, busy, error }
 let lockScreenLookSent = null;
 function syncLockScreenLook() {
@@ -43,7 +44,7 @@ function syncLockScreenLook() {
   const view = renderLookPicker.mainScreenLook();
   if (!view || view === lockScreenLookSent) return;
   lockScreenLookSent = view;
-  bridge.action("startLockScreen", { view });
+  bridge.action("setLockScreenLook", { view });
 }
 let introTimer = null;
 let launch = null;

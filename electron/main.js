@@ -248,6 +248,10 @@ async function start() {
         lockScreenLook = lookView(arg && typeof arg === 'object' ? arg.view : null) || lockScreenLook;
         return wallpaperMode?.start();
       }
+      if (action === 'setLockScreenLook' && !shuttingDown) {
+        lockScreenLook = lookView(arg && typeof arg === 'object' ? arg.view : null) || lockScreenLook;
+        return wallpaperMode?.update();
+      }
       if (action === 'stopLockScreen') return wallpaperMode?.stop();
       if (action === 'whatsNew') return actions.showWhatsNew();
       if (action === 'whatsNewSeen') return actions.whatsNewSeen(arg);
@@ -366,6 +370,8 @@ async function start() {
   let fallbackTimer = null;
   feed.on('open', () => {
     log('feed connected');
+    // A look picked while the feed was away reaches the lock screen now.
+    if (wallpaperMode?.state().active && !shuttingDown) wallpaperMode.update();
     setBackendState('running'); // 'starting' / 'restarting' until the feed is really up
     if (lockScreen) lockScreen.refresh();
     clearTimeout(fallbackTimer);

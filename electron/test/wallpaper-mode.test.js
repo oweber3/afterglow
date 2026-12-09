@@ -122,10 +122,11 @@ test('picking another look while lock screen mode is on restarts it with that lo
     prepare: async (address) => { calls.push('prepare'); prepared.push(address); },
   });
   await mode.start();
-  await mode.start(); // the same look again: nothing
+  await mode.update(); // the same look again: nothing
+  await mode.start(); // Start while on: nothing, as before
   assert.deepEqual(calls, ['prepare', 'apply', 'keep-display-awake']);
   url = 'http://127.0.0.1:8766/views/kinetic/?wallpaper=1';
-  await mode.start();
+  await mode.update();
   assert.equal(mode.state().active, true);
   assert.deepEqual(calls, ['prepare', 'apply', 'keep-display-awake',
     'restore', 'release-display', 'teardown', 'prepare', 'apply', 'keep-display-awake']);
@@ -135,6 +136,42 @@ test('picking another look while lock screen mode is on restarts it with that lo
   assert.equal(mode.state().active, false);
   assert.equal(calls.filter((call) => call === 'release-display').length, 2);
   assert.equal(calls.at(-1), 'teardown');
+});
+
+test('a look change queued behind Stop does not turn lock screen mode back on', async () => {
+  let url = 'http://127.0.0.1:8766/views/bubbles/?wallpaper=1';
+  const { mode, calls } = fixture({ getURL: () => url });
+  await mode.start();
+  url = 'http://127.0.0.1:8766/views/kinetic/?wallpaper=1';
+  await Promise.all([mode.stop(), mode.update()]);
+  assert.equal(mode.state().active, false);
+  assert.deepEqual(calls, ['prepare', 'apply', 'keep-display-awake', 'restore', 'release-display', 'teardown']);
+  await mode.update(); // off: a look change does nothing
+  assert.equal(calls.length, 6);
+});
+
+test('a look change with no address yet waits, and a failed switch is tried again', async () => {
+  let url = 'http://127.0.0.1:8766/views/bubbles/?wallpaper=1';
+  let failTeardown = false;
+  const { mode, calls } = fixture({
+    getURL: () => url,
+    teardown: async () => { calls.push('teardown'); if (failTeardown) { failTeardown = false; throw Error('Busy'); } },
+  });
+  await mode.start();
+  url = null; // the feed is away
+  await mode.update();
+  assert.equal(calls.length, 3, 'nothing until there is an address');
+  url = 'http://127.0.0.1:8766/views/kinetic/?wallpaper=1';
+  failTeardown = true;
+  await mode.update();
+  assert.match(mode.state().error, /Busy/);
+  assert.equal(mode.state().active, true, 'Stop stays available');
+  await mode.update(); // the same look again: tried again, not skipped
+  assert.equal(mode.state().error, '');
+  assert.equal(mode.state().active, true);
+  assert.deepEqual(calls.slice(-3), ['prepare', 'apply', 'keep-display-awake']);
+  await mode.stop();
+  assert.equal(mode.state().active, false);
 });
 
 test('the lock screen renderer accepts any look, not only Bubbles', () => {
@@ -151,8 +188,13 @@ test('Home sends the main screen\'s look with Start, and again when it changes w
   const home = fs.readFileSync(path.join(__dirname, '..', 'home', 'renderer', 'home.mjs'), 'utf8');
   assert.match(home, /lockScreenLookSent = renderLookPicker\.mainScreenLook\(\);\r?\n\s*bridge\.action\("startLockScreen", lockScreenLookSent \? \{ view: lockScreenLookSent \} : undefined\);/);
   assert.match(home, /bridge\.action\("stopLockScreen"\);/, 'Stop is unchanged');
+  assert.match(home, /bridge\.action\("setLockScreenLook", \{ view \}\);/, 'a look change is its own action');
   assert.match(home, /if \(!lockScreen\?\.active \|\| lockScreen\.busy\) return;/, 'only while on and settled');
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   assert.match(main, /lockScreenLook = lookView\(arg && typeof arg === 'object' \? arg\.view : null\) \|\| lockScreenLook;/);
   assert.match(main, /wallpaperLookURL\(HTTP_URL, controller\.getEnabledDisplays\(\), lockScreenLook\)/);
+  assert.match(main, /if \(action === 'setLockScreenLook' && !shuttingDown\) \{[^}]*return wallpaperMode\?\.update\(\);/);
+  assert.match(main, /if \(wallpaperMode\?\.state\(\)\.active && !shuttingDown\) wallpaperMode\.update\(\);/, 'retried when the feed is back');
+  const actions = fs.readFileSync(path.join(__dirname, '..', 'home', 'index.js'), 'utf8');
+  assert.match(actions, /'setLockScreenLook'/, 'Home may send it');
 });

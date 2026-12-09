@@ -102,6 +102,7 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
       }
     }
     paintRows();
+    onLook(lookFor(selectedView)); // the main screen's look may have changed (lock screen mode)
   });
 
   function makeRow(id) {

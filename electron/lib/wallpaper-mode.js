@@ -54,20 +54,10 @@ function createWallpaperMode({ getURL, prepare, apply, restore, teardown, keepDi
 
   return {
     state,
-    // Starts lock screen mode; while it is on, a different look (a new address) restarts it with
-    // that look, and the same look changes nothing.
     start: () => run(async () => {
+      if (active) return;
       const url = getURL();
-      if (active && (!url || url === activeURL)) return;
       if (!url) throw new Error('Connect to Afterglow before starting lock screen mode.');
-      if (active) {
-        await restore();
-        releaseDisplay?.();
-        releaseDisplay = undefined;
-        await teardown();
-        active = false;
-        activeURL = null;
-      }
       try {
         await prepare(url);
         await apply();
@@ -98,6 +88,37 @@ function createWallpaperMode({ getURL, prepare, apply, restore, teardown, keepDi
       }
       active = false;
       activeURL = null;
+    }),
+    // A new look while lock screen mode is on: restart it with that look. Nothing when it is off
+    // (a Stop queued first wins), when the look is the same, or while there is no address yet
+    // (main calls this again once the feed is back).
+    update: () => run(async () => {
+      if (!active) return;
+      const url = getURL();
+      if (!url || url === activeURL) return;
+      // Forget the old look first: if the switch fails half way, the next update tries again.
+      activeURL = null;
+      await restore();
+      releaseDisplay?.();
+      releaseDisplay = undefined;
+      await teardown();
+      active = false;
+      try {
+        await prepare(url);
+        await apply();
+        releaseDisplay = keepDisplayAwake?.();
+        active = true;
+        activeURL = url;
+      } catch (failure) {
+        try {
+          await restore();
+          await teardown();
+        } catch (rollback) {
+          active = true;
+          throw new Error(`${failure.message} ${rollback.message} Try Stop again.`);
+        }
+        throw failure;
+      }
     }),
   };
 }
