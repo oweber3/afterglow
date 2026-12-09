@@ -312,3 +312,10 @@ test("a store with no 2d context, and clear(), both leave the frame drawing as i
   assert.equal(kept.size, 0);
   assert.equal(kept.pixels, 0);
 });
+
+test("a glowing assistant panel is never made a picture: its ring reaches past the card", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../web/views/notifications/paint.js", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("  cardPicture(card) {"), src.indexOf("  cardPicture(card) {") + 1200);
+  assert.match(body, /KIND\.assistant && this\.glowLevel\(card\.item\) > LOOK\.drawFloor\) return null/);
+});

@@ -574,6 +574,10 @@ class NotifyPainter {
     if (!box) return null;
     const glyph = this.glyphOf(card.item);
     if (!cardStill(card, { position: this.position, glyphAt: glyph.at })) return null;
+    // A glowing panel's blurred ring reaches past the card, and a picture is only the card's own
+    // size: it would be cut off. With Reduce Motion the glow never fades, so such a panel is
+    // always drawn as it is.
+    if (card.item.kind === KIND.assistant && this.glowLevel(card.item) > LOOK.drawFloor) return null;
     const device = this.deviceBox(card);
     if (!device) return null;
     const key = pictureKey(card, {
