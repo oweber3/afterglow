@@ -303,6 +303,19 @@ export function createCustomise(bridge, { onResize = () => {} } = {}) {
       } else if (control.kind === "switch") {
         if (!busy) entry.input.checked = control.value === true;
       } else if (!busy) {
+        // a dropdown's choices can change (a custom accent colour picked in Settings): update them
+        // in place, so nothing else in the panel is rebuilt
+        if (entry.input.tagName === "SELECT") {
+          const now = [...entry.input.options].map((o) => `${o.value}\n${o.textContent}`).join("\n");
+          if (now !== control.options.map(([v, t]) => `${v}\n${t}`).join("\n")) {
+            entry.input.replaceChildren(...control.options.map(([value, text]) => {
+              const option = document.createElement("option");
+              option.value = value;
+              option.textContent = text;
+              return option;
+            }));
+          }
+        }
         if (String(entry.input.value) !== String(control.value)) entry.input.value = String(control.value);
         if (entry.output) {
           entry.output.textContent = control.text;
@@ -351,7 +364,7 @@ export function createCustomise(bridge, { onResize = () => {} } = {}) {
     // Rebuild when the controls themselves change (another look, the option list arriving) or
     // when the backend starts answering; otherwise only their values change, so a control the
     // user is holding keeps its focus and its drag.
-    const key = `${controls.map((control) => control.id).join()}|${sections.map((s) => `${s.title}:${s.controls.map((c) => `${c.id}${c.options?.length ?? ""}`).join()}`).join("|")}|${settings ? "live" : "waiting"}`;
+    const key = `${controls.map((control) => control.id).join()}|${sections.map((s) => `${s.title}:${s.controls.map((c) => c.id).join()}`).join("|")}|${settings ? "live" : "waiting"}`;
     if (key !== painted) build(controls, sections, key);
     else sync(all);
     options.hidden = controls.length === 0;

@@ -185,6 +185,11 @@ export function liquidGlass(popover, trigger) {
     }, 0);
   });
 
+  // The window resized while open: the room below and to the sides changed.
+  addEventListener("resize", () => {
+    if (popover.matches(":popover-open")) popover.dataset.lgH = fit().h;
+  });
+
   applyRefraction();
   return {
     // The page changed the contents' height while open: keep them inside the window.

@@ -649,7 +649,7 @@ body:has(#customise-popover:popover-open) #look-customise { outline: none; }
   margin: 0;
   padding: 0 var(--ag-space-6);
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--ag-radius-16);
   overflow-y: auto;
   scrollbar-width: none;
   /* Settings' menu (.ag-menu): its sheen, fill, frost and ring */
@@ -673,7 +673,7 @@ body:has(#customise-popover:popover-open) #look-customise { outline: none; }
 @starting-style {
   .customise-select:open::picker(select) {
     height: var(--list-box);
-    border-radius: 16px;
+    border-radius: var(--ag-radius-16);
     box-shadow: var(--ag-quick-glass-ring), var(--ag-glass-rim), 0 0 0 transparent;
     opacity: 0;
   }
