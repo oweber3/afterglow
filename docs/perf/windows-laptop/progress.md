@@ -10,16 +10,17 @@ Windows 11 Home build 10.0.26300, on AC power (Balanced plan), sleep and screen-
 
 | # | Run | State | JSON |
 |---|---|---|---|
-| 1 | views, Full | done, run 1 of 2 | `views-full-1.json` |
-| 2 | views, Balanced | done, run 1 of 2 | `views-balanced-1.json` |
-| 1b | views, Full | running | `views-full-2.json` |
-| 2b | views, Balanced | not started | `views-balanced-2.json` |
-| 3 | multi, glow on / off | not started | |
-| 4 | app | not started | |
-| 5 | startup `--real --view aura` | not started | |
-| 6 | backend | not started | |
-| 7 | soak, 5 looks | not started | |
+| 1 | views, Full | done, both runs | `views-full-1.json`, `views-full-2.json` |
+| 2 | views, Balanced | done, both runs | `views-balanced-1.json`, `views-balanced-2.json` |
+| 3 | multi, glow on / off | done, both runs each | `multi-glow-1/2.json`, `multi-noglow-1/2.json` |
+| 4 | app | done, both runs (home window only) | `app-1.json`, `app-2.json` |
+| 5 | startup `--real --view aura` | done, both sessions | `startup-1.json`, `startup-2.json` |
+| 6 | backend | done, both runs | `backend-1.json`, `backend-2.json` |
+| 7 | soak, 5 looks | running (pass 1 of 2) | `soak-1.json` |
 | 8 | battery | not started | |
+
+Runs finish in series, never two at once. Each measurement is ~30 s per row on this machine, so a
+`views` pass takes about 10 minutes.
 
 ## Key numbers so far (total CPU %, one core = 100)
 
@@ -41,3 +42,28 @@ and GPU 3D from 17.7 % to 31.8 %).
   mock's own page sizes are set by the tool, so the laptop's screen layout does not matter here.
 - The second run of each pair, and every later run, is timed against these numbers; differences
   over 15 % are flagged in the report.
+- One `views --quality balanced` pass died after the `glass` row with `TypeError: fetch failed`
+  (the run's own mock connection), before its JSON was written. The rerun completed; the failed
+  attempt left no numbers and is not in the tables.
+- `app` and `startup` need `ELECTRON_RUN_AS_NODE` unset for the child, or `electron.exe` behaves
+  like plain Node and rejects `--remote-debugging-port`. This shell has it set to 1, so every
+  Electron run here is started with `env -u ELECTRON_RUN_AS_NODE ...`. Nothing in the repo changed.
+- `npm run app` against the mock opened its home window only (781x641, centred on 1707x1067), no
+  view or glow windows: the mock's three made-up monitors do not match this laptop's single screen,
+  and `app` has no `--real`. Its settings window did not open either (`openSettings()` had no
+  effect on the home window). The full-screen app is measured through `startup --real`.
+
+## Multi (glow on / off), total CPU % of one core
+
+Glow on 266.8 / 268.9; glow off 168.6 / 169.5. GPU process 95.8 / 95.9 vs 62.9 / 64.2. Renderer
+private memory 1480 / 1483 MB vs 789 / 778 MB.
+
+## Runs 4-6, in a line each
+
+- app (home window only): Browser 1.43/1.45 %, GPU 0.50/0.51 %, Network 0.02 %, Tab 0.30 %;
+  265-275 MB private across the four processes. No view windows (mock monitors do not match).
+- startup --real --view aura: warm view paint 1.84-1.85 s, cold 2.89 s; settings paint 154-167 ms
+  warm; Electron 289-292 MB (main 78, GPU 126, utility 14, renderer 73), backend 54 MB,
+  578-662 MB with the settings window open.
+- backend: 0.36/0.46 % (mock), 0.31/0.44 % (real, no client), 0.23/0.00 % (real, one client);
+  private 45.6 / 46.3 / 52.1 MB. Apple Music was not open, so it was an idle backend.
