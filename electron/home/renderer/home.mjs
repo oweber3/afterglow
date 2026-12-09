@@ -6,7 +6,7 @@ import {
   uiAccent, homeRoomMode, livePosition, formatTime,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
-  setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips, setupLook, HOME_LOOKS,
+  setupSteps, setupStep, setupTracePath, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips, setupLook, HOME_LOOKS,
   previewNote,
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
@@ -23,7 +23,8 @@ import { qualitySetting, resolveQuality } from "../../../web/shared/quality.js";
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
 const renderLivePreview = createLivePreview($("hero-preview"), () => bridge.ready());
-const renderCustomise = createCustomise(bridge);
+// More options folding open or shut: the glass keeps its height inside the window (liquid-glass.js).
+const renderCustomise = createCustomise(bridge, { onResize: () => customiseGlass.refit() });
 let selectedLook;
 const renderLookPicker = createLookPicker({
   setView: (number, view) => bridge.action("setView", { number, view }),
@@ -31,8 +32,25 @@ const renderLookPicker = createLookPicker({
   onLook: (look) => {
     selectedLook = look;
     renderHero();
+    syncLockScreenLook();
   },
 });
+// Lock screen mode shows the main screen's look. While it is on, picking another look there
+// sends it (setLockScreenLook), and main restarts lock screen mode with that look; main ignores
+// it once lock screen mode is off, so a Stop clicked first always wins.
+let lockScreen = null; // app.lockScreenMode on a Mac: { active, busy, error }
+let lockScreenLookSent = null;
+function syncLockScreenLook() {
+  if (!lockScreen?.active || lockScreen.busy) return;
+  const view = renderLookPicker.mainScreenLook();
+  if (!view || view === lockScreenLookSent) return;
+  // A Home window opened while lock screen mode is already on only learns the look here: it
+  // sends nothing until a look is picked (it can't tell which look the lock screen shows).
+  const first = lockScreenLookSent === null;
+  lockScreenLookSent = view;
+  if (first) return;
+  bridge.action("setLockScreenLook", { view });
+}
 let introTimer = null;
 let launch = null;
 const motion = createHomeMotion(matchMedia("(prefers-reduced-motion: reduce)"), (reduced) => {
@@ -214,6 +232,26 @@ function render(deferDialogs = false) {
     $("floating-label").textContent = fl.open ? "Close floating lyrics" : "Floating lyrics";
     $("floating-btn").setAttribute("aria-pressed", String(Boolean(fl.open)));
   }
+  // Desktop mode (Windows): the looks behind the desktop icons; null where it isn't available.
+  const desk = app.desktop && typeof app.desktop === "object" ? app.desktop : null;
+  $("desktop-btn").hidden = !desk || app.setup === true;
+  if (desk) {
+    $("desktop-label").textContent = desk.on ? "Stop desktop lyrics" : "Desktop lyrics";
+    $("desktop-btn").setAttribute("aria-pressed", String(Boolean(desk.on)));
+  }
+  $("desktop-status").textContent = desk?.on ? desk.error || "" : "";
+  $("desktop-status").hidden = $("desktop-btn").hidden || !desk?.on || !desk.error;
+  const lock = app.platform === "darwin" ? app.lockScreenMode : null;
+  lockScreen = lock;
+  const lockButton = $("lock-screen-btn");
+  lockButton.hidden = !lock || app.setup === true;
+  lockButton.disabled = lockButton.hidden || lock.busy || (!lock.active && app.backend !== "running");
+  lockButton.setAttribute("aria-pressed", String(Boolean(lock?.active)));
+  lockButton.textContent = lock?.busy ? "Updating lock screen…" :
+    lock?.active ? "Stop lock screen mode" : "Start lock screen mode";
+  $("lock-screen-status").textContent = lock?.error || "";
+  $("lock-screen-status").hidden = lockButton.hidden || !lock?.error;
+  syncLockScreenLook();
 
   renderKeys(app.hotkeys || [], app.platform);
   const hints = howHints(app.platform);
@@ -323,7 +361,11 @@ function renderPreviewWait(app, connected) {
   box.hidden = !note;
   if (!note) return;
   $("preview-wait-text").textContent = note;
-  renderPreview($("preview-wait-draw"), selectedLook.view, null, false);
+  const draw = $("preview-wait-draw");
+  if (draw.dataset.view !== selectedLook.view) {
+    draw.dataset.view = selectedLook.view;
+    draw.replaceChildren(previewEl(selectedLook.view, { art: null }));
+  }
 }
 
 let ambientAccent;
@@ -542,6 +584,8 @@ function renderSetup(art) {
     if (motion.reduced) focusSetupMain();
     else {
       void box.offsetWidth; // restart the animation if setup reopened before the next paint
+      fitSetupTrace();
+      addEventListener("resize", fitSetupTrace);
       box.classList.add("intro");
       introTimer = setTimeout(finishSetupIntro, 3700);
     }
@@ -552,9 +596,19 @@ function renderSetup(art) {
   }
 }
 
+// Size the line of light to the window, so it always closes the full lap.
+function fitSetupTrace() {
+  const { innerWidth: w, innerHeight: h } = window;
+  const trace = document.querySelector("#setup .setup-trace");
+  trace.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const d = setupTracePath(w, h);
+  for (const path of trace.querySelectorAll("path")) path.setAttribute("d", d);
+}
+
 function finishSetupIntro() {
   clearTimeout(introTimer);
   introTimer = null;
+  removeEventListener("resize", fitSetupTrace);
   $("setup").classList.remove("intro");
   focusSetupMain();
 }
@@ -894,7 +948,16 @@ for (const direction of ["earlier", "later", "reset"]) {
 }
 
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
+$("lock-screen-btn").addEventListener("click", (event) => {
+  if (event.currentTarget.getAttribute("aria-pressed") === "true") {
+    bridge.action("stopLockScreen");
+    return;
+  }
+  lockScreenLookSent = renderLookPicker.mainScreenLook();
+  bridge.action("startLockScreen", lockScreenLookSent ? { view: lockScreenLookSent } : undefined);
+});
 $("floating-btn").addEventListener("click", () => bridge.action("toggleFloating"));
+$("desktop-btn").addEventListener("click", () => bridge.action("toggleDesktop"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
 $("open-player").addEventListener("click", () => bridge.action("openPlayer"));
 $("open-help").addEventListener("click", () => $("help").showModal());

@@ -10,7 +10,7 @@ import { MB, Mock, gpuMeter, killTree, ROOT, envInfo, frameStats, log, outPath, 
 // cleanup can be tested without a browser (tests/test_perf_multi.mjs).
 
 const GLOW_ORIGIN = "http://glow.test";
-const GLOW_DIR = path.join(ROOT, "electron", "overlay", "renderer");
+const GLOW_DIR = path.join(ROOT, "web", "shared", "overlay");
 const TYPES = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript", ".css": "text/css" };
 
 // The glow page gets its messages from Electron's preload (window.afterglowOverlay).

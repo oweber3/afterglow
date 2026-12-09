@@ -357,7 +357,9 @@ const CSS = `
   gap: clamp(var(--ag-space-4), 0.6vmin, var(--ag-space-8));
   flex: none;
 }
-/* the view menu and the volume slider: a small pop-up over (or, at the top, under) its button */
+/* the view menu and the volume slider: a small pop-up over (or, at the top, under) its button, in
+   the bar's own glass (sheen and lit rim); the fill stays near-opaque because a pop-up inside the
+   bar cannot blur what is behind the bar. It grows out of its button with a spring. */
 .ag-cb-wrap { position: relative; display: flex; flex: none; }
 .ag-cb-pop {
   position: absolute;
@@ -366,69 +368,130 @@ const CSS = `
   z-index: 2;
   transform: translateX(-50%);
   box-sizing: border-box;
-  padding: var(--ag-space-0-25em);
-  border-radius: var(--ag-radius-0-75em);
-  background: var(--ag-quick-menu-fill);
+  padding: var(--ag-space-0-375em);
+  border-radius: var(--ag-radius-1-25em);
+  background: var(--ag-glass-sheen), var(--ag-quick-menu-fill);
   -webkit-backdrop-filter: var(--ag-quick-menu-backdrop);
   backdrop-filter: var(--ag-quick-menu-backdrop);
-  box-shadow: var(--ag-quick-glass-ring), var(--ag-quick-menu-shadow);
+  box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-quick-menu-shadow);
   color: var(--ag-white);
   font: 400 var(--ag-text-quick)/1.25 var(--ag-font-system);
   text-align: left;
+  text-shadow: 0 1px 2px var(--ag-black-25);
   white-space: nowrap;
-  animation: ag-cb-pop-in 140ms ease-out;
+  transform-origin: 50% 100%;
+  animation: ag-cb-pop-in 420ms var(--ag-ease-spring) both;
 }
 .ag-cb.ag-cb-top .ag-cb-pop { bottom: auto; top: calc(100% + clamp(14px, 2.2vmin, 28px)); }
-@keyframes ag-cb-pop-in { from { opacity: 0; } }
-.ag-cb.ag-cb-reduced .ag-cb-pop { animation: none; }
-@media (prefers-reduced-motion: reduce) { .ag-cb-pop { animation: none; } }
+.ag-cb.ag-cb-top .ag-cb-pop { transform-origin: 50% 0; animation-name: ag-cb-pop-in-top; }
+@keyframes ag-cb-pop-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(0.6em) scale(0.86); }
+  40% { opacity: 1; }
+}
+@keyframes ag-cb-pop-in-top {
+  from { opacity: 0; transform: translateX(-50%) translateY(-0.6em) scale(0.86); }
+  40% { opacity: 1; }
+}
 .ag-cb-menu-item {
   display: flex;
   align-items: center;
   gap: var(--ag-space-0-5em);
   width: 100%;
-  min-height: 2em;
+  min-height: 2.1em;
   margin: 0;
-  padding: 0 var(--ag-space-0-75em) 0 var(--ag-space-0-5em);
+  padding: 0 var(--ag-space-1em) 0 var(--ag-space-0-5em);
   border: 0;
-  border-radius: var(--ag-radius-0-375em);
+  border-radius: var(--ag-radius-pill);
   background: transparent;
   color: var(--ag-white);
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color 150ms ease;
+  /* the looks settle in one after another as the menu opens */
+  animation: ag-cb-item-in 520ms var(--ag-ease-spring) calc(70ms + var(--k, 0) * 28ms) backwards;
 }
+.ag-cb.ag-cb-top .ag-cb-menu-item { animation-name: ag-cb-item-in-top; }
+@keyframes ag-cb-item-in { from { opacity: 0; transform: translateY(0.45em); } }
+@keyframes ag-cb-item-in-top { from { opacity: 0; transform: translateY(-0.45em); } }
 .ag-cb-menu-item:hover { background: var(--ag-white-12); }
 .ag-cb-menu-item:focus { outline: none; }
-.ag-cb-menu-item:focus-visible { background: var(--ag-white-12); outline: 2px solid var(--ag-white-85); outline-offset: -2px; }
+.ag-cb-menu-item:focus-visible { background: var(--ag-white-12); box-shadow: inset 0 0 0 1.5px var(--ag-white-60); }
+.ag-cb-menu-item[aria-checked="true"] { font-weight: 600; }
 .ag-cb-menu-tick { flex: none; width: 1em; text-align: center; }
-.ag-cb-volpop { display: flex; align-items: center; padding: var(--ag-space-0-5em) var(--ag-space-0-75em); }
+/* the views button turns a little while its menu is open, like the settings gear */
+.ag-cb-view svg { transition: transform 600ms var(--ag-ease-spring); }
+.ag-cb-view[aria-expanded="true"] svg { transform: rotate(45deg) scale(0.9); }
+/* volume: an upright glass pill with the level on top and a slider that fills and glows like the
+   song's progress */
+.ag-cb-volpop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ag-space-0-375em);
+  padding: var(--ag-space-0-625em) var(--ag-space-0-375em) var(--ag-space-0-75em);
+  border-radius: var(--ag-radius-pill);
+}
+.ag-cb-volpct {
+  min-width: 2.6em;
+  font-size: var(--ag-text-0-875em);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--ag-white-85);
+}
 .ag-cb-volrange {
   --fill: 50%;
   appearance: none;
   -webkit-appearance: none;
-  width: clamp(96px, 14vmin, 200px);
-  height: 1.5em;
+  writing-mode: vertical-lr;
+  direction: rtl; /* bottom is silent, top is loud */
+  width: 1.5em;
+  height: clamp(96px, 14vmin, 200px);
   margin: 0;
   background: transparent;
   cursor: pointer;
 }
 .ag-cb-volrange::-webkit-slider-runnable-track {
-  height: 0.25em;
+  width: 0.375em;
   border-radius: var(--ag-radius-pill);
-  background: linear-gradient(to right, var(--ag-slider-fill) var(--fill), var(--ag-slider-track) var(--fill));
+  background: linear-gradient(to top, var(--ag-slider-fill) var(--fill), var(--ag-slider-track) var(--fill));
+  box-shadow: 0 0 0.9em color-mix(in srgb, var(--ag-cb-accent) 22%, transparent);
+  transition: width 160ms ease;
 }
+.ag-cb-volrange:hover::-webkit-slider-runnable-track,
+.ag-cb-volrange:active::-webkit-slider-runnable-track { width: 0.5em; }
 .ag-cb-volrange::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 1.25em;
-  height: 1.25em;
-  margin-top: calc(-1 * var(--ag-space-0-5em));
+  width: 1.125em;
+  height: 1.125em;
+  margin-left: calc(-0.5 * (1.125em - 0.375em));
   border-radius: var(--ag-radius-circle);
   background: var(--ag-white);
-  box-shadow: var(--ag-quick-thumb-shadow);
+  box-shadow:
+    0 0 1.2vmin color-mix(in srgb, var(--ag-cb-accent) 80%, transparent),
+    var(--ag-settings-switch-shadow);
+  transition: transform 150ms ease, margin 160ms ease;
 }
+.ag-cb-volrange:hover::-webkit-slider-thumb,
+.ag-cb-volrange:active::-webkit-slider-thumb { margin-left: calc(-0.5 * (1.125em - 0.5em)); }
+.ag-cb-volrange:active::-webkit-slider-thumb { transform: scale(1.12); }
 .ag-cb-volrange:focus { outline: none; }
-.ag-cb-volrange:focus-visible::-webkit-slider-thumb { box-shadow: var(--ag-quick-focus-ring), var(--ag-quick-thumb-shadow); }
+.ag-cb-volrange:focus-visible::-webkit-slider-thumb { box-shadow: var(--ag-quick-focus-ring), var(--ag-settings-switch-shadow); }
+/* reduced motion: a plain fade for the pop-ups, nothing moves or turns */
+.ag-cb.ag-cb-reduced .ag-cb-pop { animation: ag-cb-fade-in 140ms ease-out both; }
+.ag-cb.ag-cb-reduced .ag-cb-menu-item { animation: none; }
+.ag-cb.ag-cb-reduced .ag-cb-view svg { transition: none; transform: none; }
+.ag-cb.ag-cb-reduced .ag-cb-volrange::-webkit-slider-thumb,
+.ag-cb.ag-cb-reduced .ag-cb-volrange::-webkit-slider-runnable-track { transition: none; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ag-cb-pop, .ag-cb.ag-cb-top .ag-cb-pop { animation: ag-cb-fade-in 140ms ease-out both; }
+  .ag-cb-menu-item { animation: none; }
+  .ag-cb-view svg { transition: none; transform: none !important; }
+  .ag-cb-volrange::-webkit-slider-thumb,
+  .ag-cb-volrange::-webkit-slider-runnable-track { transition: none; transform: none !important; }
+}
+@keyframes ag-cb-fade-in { from { opacity: 0; } }
 `;
 
 const ACTIVITY_EVENTS = ["mousemove", "mousedown", "wheel"];
@@ -846,6 +909,7 @@ export function mountViewSwitch(ag, button, options = {}) {
     for (const name of VIEW_CYCLE) {
       const on = name === cur;
       const item = domEl(doc, "button", "ag-cb-menu-item", { type: "button", role: "menuitemradio", "aria-checked": String(on), "data-view": name });
+      item.style.setProperty("--k", String(menuItems.length));
       item.append(domEl(doc, "span", "ag-cb-menu-tick", { "aria-hidden": "true", text: on ? "\u2713" : "" }), domEl(doc, "span", "", { text: viewLabel(name) }));
       item.addEventListener("click", () => {
         close(true);
@@ -1056,7 +1120,8 @@ export function mountControlBar(ag, options = {}) {
   const volBtn = el("button", "ag-cb-btn ag-cb-extra ag-cb-vol", { type: "button", title: "Volume", "aria-label": "Volume", "aria-haspopup": "true", "aria-expanded": "false", "data-cb-id": "volume", html: ICONS.volumeHigh });
   const volPop = el("div", "ag-cb-pop ag-cb-volpop", { role: "group", "aria-label": "Volume" });
   const volInput = el("input", "ag-cb-volrange", { type: "range", min: "0", max: "100", step: "1", "aria-label": "Volume" });
-  volPop.appendChild(volInput);
+  const volPct = el("span", "ag-cb-volpct", { "aria-hidden": "true" });
+  volPop.append(volPct, volInput);
   volWrap.append(volBtn, volPop);
   volWrap.hidden = true;
   volPop.hidden = true;
@@ -1637,6 +1702,7 @@ export function mountControlBar(ag, options = {}) {
       volInput.style.setProperty("--fill", `${pct}%`);
       volInput.setAttribute("aria-valuetext", `${pct}%`);
       volBtn.title = `Volume ${pct}%`;
+      volPct.textContent = `${pct}%`;
     }
     const icon = volumeIcon(v);
     if (icon !== lastVolIcon) {

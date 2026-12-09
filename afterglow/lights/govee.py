@@ -21,10 +21,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
-from .colour import srgb_to_xy
 from .discovery import lan_address
 from .model import ConnectorError, Playback
-from .sync import Journal, base_brightness, colour_floor, source_colours
+from .show import Beat, LampLook, looks, mode, next_change
+from .sync import Journal
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,9 @@ COMMAND_PORT = 4003
 SCAN_SECONDS = 2.0
 STATUS_SECONDS = 1.0
 MIN_INTERVAL = 0.4      # between updates to one device: at most 2.5 a second
+BEAT_INTERVAL = 0.1     # ... while following the beat: up to 10 a second
+LEAD_S = 0.05           # a LAN command takes about this long to show
+HOLD_S = 0.15           # a pulse stays up this long (a Govee lamp can't fade back)
 CHECK_INTERVAL = 30.0   # how often a followed device is asked whether it's still there
 FRESH_SECONDS = 2.0     # a status this recent still counts as the lamp's own state
 RETRY_MIN = 1.0
@@ -169,17 +172,21 @@ def load_devices(raw: object) -> list[GoveeDevice]:
     return list(devices.values())[:MAX_DEVICES]
 
 
+def lamp_state(look: LampLook) -> dict[str, Any]:
+    """A lamp's look as a Govee state. Like Hue's xy colour, the colour is at
+    full value and the brightness sets the level, so dark colours aren't muddy.
+    A white is sent as a colour temperature (``kelvin``)."""
+    hex_colour = look.colour.hex
+    rgb = [int(hex_colour[i:i + 2], 16) for i in (1, 3, 5)]
+    state = {"on": True, "brightness": max(1, min(100, round(look.level * 100))), "color": rgb}
+    if look.colour.kelvin:
+        state["kelvin"] = max(2000, min(9000, look.colour.kelvin))
+    return state
+
+
 def desired_state(playback: Playback, settings: dict[str, Any]) -> dict[str, Any]:
-    """One colour for the whole lamp: the main colour, picked the way Hue picks it."""
-    main = source_colours(playback, settings)[0]
-    _, luminance = srgb_to_xy(main)
-    level = base_brightness(playback, settings) * colour_floor(luminance, settings)
-    r, g, b = (int(main[i:i + 2], 16) for i in (1, 3, 5))
-    # Like Hue's xy colour, the hue and saturation set the colour and the
-    # brightness setting sets the level, so dark album colours aren't muddy.
-    top = max(r, g, b)
-    rgb = [255, 255, 255] if top == 0 else [round(c * 255 / top) for c in (r, g, b)]
-    return {"on": True, "brightness": max(1, min(100, round(level))), "color": rgb}
+    """A lone lamp with no beat: the main colour, picked the way Hue picks it."""
+    return lamp_state(looks(1, playback, settings, None, 0.0)[0])
 
 
 def update_packets(want: dict[str, Any], applied: dict[str, Any] | None) -> list[bytes]:
@@ -188,8 +195,9 @@ def update_packets(want: dict[str, Any], applied: dict[str, Any] | None) -> list
     packets = []
     if applied.get("on") is not True:
         packets.append(turn(True))
-    if applied.get("color") != want["color"]:
-        packets.append(colour(tuple(want["color"])))
+    if applied.get("color") != want["color"] or applied.get("kelvin") != want.get("kelvin"):
+        packets.append(colour_temperature(want["kelvin"]) if want.get("kelvin")
+                       else colour(tuple(want["color"])))
     if applied.get("brightness") != want["brightness"]:
         packets.append(brightness(want["brightness"]))
     return packets
@@ -328,8 +336,13 @@ class GoveeLights:
 
     def __init__(self, config, cache_dir: Path, changed: Callable[[], Awaitable[None]],
                  transport: Transport | None = None, *, min_interval: float = MIN_INTERVAL,
-                 check_interval: float = CHECK_INTERVAL, clock: Callable[[], float] = time.monotonic):
+                 check_interval: float = CHECK_INTERVAL, clock: Callable[[], float] = time.monotonic,
+                 beat: Beat | None = None, hue_lamps: Callable[[], int] = lambda: 0):
+        """`beat`: the shared beat (show.py). `hue_lamps`: how many Hue lamps
+        come before these in the row the colours are spread across."""
         self.config = config
+        self.beat = beat
+        self.hue_lamps = hue_lamps
         self.cache_dir = cache_dir
         self.changed = changed
         self.transport = transport or GoveeLan()
@@ -413,6 +426,10 @@ class GoveeLights:
                 await self._restore_all()
             except Exception:
                 log.warning("Govee lights could not be restored at shutdown; kept snapshot")
+
+    def followed_count(self) -> int:
+        """The lamps this loop drives: the slots after the Hue lamps."""
+        return len(self._followed()) if self.config.data["lights_enabled"] else 0
 
     def _followed(self) -> set[str]:
         targets = self.config.data["lights_targets"]
@@ -537,10 +554,25 @@ class GoveeLights:
         settings = self.config.data
         journal = await self._get_journal()
         keep = self._followed() if settings["lights_enabled"] else set()
-        want = desired_state(self.playback, settings) if keep and self.playback else None
-        # With no track the lights keep their last colour, as Hue's do.
-        active = (keep if want else set()) | (journal.states.keys() - keep)
+        wants: dict[str, dict[str, Any]] = {}
         delays: list[float] = []
+        moving = mode(self.playback, settings) != "off"
+        interval = min(self.min_interval, BEAT_INTERVAL) if moving else self.min_interval
+        if keep and self.playback:
+            # What each lamp should show when the command lands (LEAD_S from now),
+            # in the row after the Hue lamps.
+            at = self.clock() + LEAD_S
+            offset = self.hue_lamps()
+            order = sorted(keep)
+            shown = looks(offset + len(order), self.playback, settings, self.beat, at,
+                          hold=HOLD_S, limited=offset)
+            wants = {did: lamp_state(look) for did, look in zip(order, shown[offset:])}
+            if moving:
+                when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S)
+                if when is not None:
+                    delays.append(when - at)
+        # With no track the lights keep their last colour, as Hue's do.
+        active = (keep if wants else set()) | (journal.states.keys() - keep)
         for did in sorted(active):
             if did not in self.devices:
                 # A snapshot for a device we no longer know: nowhere to send it.
@@ -553,7 +585,7 @@ class GoveeLights:
                 continue
             wait = self._next_send.get(did, 0.0) - self.clock()
             if did in keep:
-                assert want is not None
+                want = wants[did]
                 packets = update_packets(want, self._applied.get(did))
                 if not packets:
                     delays.append(self._checked_at[did] + self.check_interval - self.clock())
@@ -564,7 +596,7 @@ class GoveeLights:
                 if did not in journal.states:
                     # Commit the lamp's own state before changing it.
                     await asyncio.to_thread(journal.store, journal.states | {did: self._status[did]})
-                await self._send(did, packets)
+                await self._send(did, packets, interval)
                 self._applied[did] = want
             else:
                 if wait > 0:
@@ -577,8 +609,8 @@ class GoveeLights:
             delays.append(0.0)
         return max(0.0, min(delays)) if delays else None
 
-    async def _send(self, did: str, packets: list[bytes]) -> None:
-        self._next_send[did] = self.clock() + self.min_interval
+    async def _send(self, did: str, packets: list[bytes], interval: float | None = None) -> None:
+        self._next_send[did] = self.clock() + (self.min_interval if interval is None else interval)
         await self.transport.send(self.devices[did].ip, packets)
 
     async def _restore_all(self) -> None:

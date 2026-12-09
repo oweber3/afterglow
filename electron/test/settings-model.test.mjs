@@ -44,6 +44,8 @@ test("sanitizePatch: offset rounding/clamping, border must be a whole number 4..
   assert.equal(sanitizePatch({ glow_style: "ORBIT" }).settings, null);
   assert.deepEqual(sanitizePatch({ glow_style: "drift" }).settings, { glow_style: "drift" });
   assert.equal(sanitizePatch({ glow_style: "DRIFT" }).settings, null);
+  assert.deepEqual(sanitizePatch({ glow_style: "ambient" }).settings, { glow_style: "ambient" });
+  assert.equal(sanitizePatch({ glow_style: "AMBIENT" }).settings, null);
 });
 
 test("sanitizePatch: monitors", () => {
@@ -75,7 +77,7 @@ test("every settings key in the README is handled", () => {
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
     "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lyrics_kpoe", "lyrics_netease", "lens_background", "glass_background",
     "controlbar_hide", "controlbar_position", "controlbar_size", "render_quality",
-    "lights_enabled", "lights_source", "lights_color", "lights_brightness", "lights_speed", "lights_dim_on_pause", "lights_targets",
+    "lights_enabled", "lights_source", "lights_color", "lights_brightness", "lights_speed", "lights_dim_on_pause", "lights_targets", "lights_beat",
     ...Object.keys(VIEW_OPTION_SPECS),
   ].sort());
 });
@@ -141,7 +143,7 @@ test("view backgrounds: the sharp album art (cover) for every view but Album; la
   }
   assert.deepEqual(sanitizePatch({ bubbles_background: "cover" }).settings, { bubbles_background: "cover" });
   const labels = Object.fromEntries(OPTION_ROWS.kinetic_background.options);
-  assert.deepEqual(labels, { black: "Black", cover: "Album art", art: "Blurred album art", color: "Album colors" });
+  assert.deepEqual(labels, { black: "Black", cover: "Album art", art: "Blurred album art", color: "Album colors", pools: "Color pools" });
   assert.equal(Object.fromEntries(OPTION_ROWS.album_background.options).art, "Blurred album art");
   assert.ok(!OPTION_ROWS.album_background.options.some(([v]) => v === "cover"));
 });
@@ -410,7 +412,7 @@ test("the views' look options: the copy matches the shared list", () => {
 });
 
 test("the views' look options: defaults, rows and rules for every key", () => {
-  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 101);
+  assert.equal(Object.keys(VIEW_OPTION_SPECS).length, 103);
   for (const [key, spec] of Object.entries(VIEW_OPTION_SPECS)) {
     assert.equal(DEFAULTS[key], spec.default, key);
     assert.ok(SETTING_KEYS.includes(key), key);
@@ -495,16 +497,16 @@ test("each view's options: one group per view, each with its own options and not
     const own = live.filter((k) => k.startsWith(`${prefix}_`));
     assert.deepEqual(g.rows.filter((r) => own.includes(r.key)).map((r) => r.key).sort(), own.sort(), `${g.label}: every look option`);
     for (const r of g.rows) if (own.includes(r.key)) assert.ok(r.group || r.pin, `${r.key}: pinned up front or under a heading`);
-    const main = { map: 2, eclipse: 1, notifications: 1 }[g.view] || 3; // Map has two toggles, Eclipse one choice
+    const main = { eclipse: 1, notifications: 2 }[g.view] || 3; // Eclipse has one choice; Notifications its background and the top
     assert.equal(g.rows.filter((r) => r.pin).length, main, `${g.label}: main options up front`);
   }
   const mm = VIEW_GROUPS.find((g) => g.view === "bubbles").rows.find((r) => r.key === "bubbles_map_moments");
   assert.equal(mm.needs, "bubbles_place_card", "journey and mood maps depend on the place card");
   assert.equal(mm.label, "Journey and mood maps");
   for (const g of VIEW_GROUPS) {
-    if (g.view !== "aura" && g.view !== "map" && g.view !== "eclipse") assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
+    if (g.view !== "aura" && g.view !== "eclipse") assert.equal(g.rows[0].label, "Background", `${g.label}: background first`);
   }
-  assert.deepEqual(of("map"), ["map_fills_display", "map_tilted"]);
+  assert.deepEqual(of("map"), ["map_background", "map_fills_display", "map_tilted"]);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "map").follows, []);
   assert.deepEqual(of("eclipse"), ["eclipse_flow"], "the one look option the contract gives it");
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "eclipse").follows, ["lyrics_font", "accent_color"]);
@@ -636,7 +638,7 @@ test("settings page: Screens, Appearance, Glow, Lights, General; the lyric optio
   // which look goes on which screen is chosen on the home window, not here
   for (const id of ["all-monitors", "mons", "hero-use", "vp-use"]) assert.ok(!html.includes(`id="${id}"`), id);
   for (const id of ["glow-on", "glow-style", "glow-preset", "glow-border", "glow-brightness", "glow-beat", "pv-glow"]) assert.ok(page("glow").includes(`id="${id}"`), id);
-  for (const id of ["lights-search", "lights-bridges", "lights-manual-form", "lights-cancel", "lights-forget", "lights-targets", "lights-enabled", "lights-source", "lights-color", "lights-brightness", "lights-speed", "lights-dim"]) assert.ok(page("lights").includes(`id="${id}"`), id);
+  for (const id of ["lights-search", "lights-bridges", "lights-manual-form", "lights-cancel", "lights-forget", "lights-targets", "lights-enabled", "lights-source", "lights-color", "lights-brightness", "lights-beat", "lights-speed", "lights-dim"]) assert.ok(page("lights").includes(`id="${id}"`), id);
   for (const id of ["reduced-motion", "startup", "start-full-screen", "close-quits", "keep-home-open", "update-check", "auto-update"]) assert.ok(page("general").includes(`id="${id}"`), id);
   // each view's options are built from the shared list, never written out a second time
   for (const key of ["kinetic_background", "bubbles_header", "motion_artwork", "motion-artwork", "bubbles-place-card"]) assert.ok(!html.includes(`id="${key}"`), key);

@@ -25,7 +25,7 @@ export const DEV_MAC_DMG = "Afterglow-Dev-Mac.dmg";
 // Every name that Windows or Electron uses to tell apps apart changes: appId (the
 // installer's identity), the package name (the install folder), productName (the
 // app's data folder, single-instance lock, startup entry, shortcuts).
-export function devBuildConfig(build) {
+export function devBuildConfig(build, { platform = process.platform, arch = process.arch } = {}) {
   const c = structuredClone(build);
   c.appId = `${build.appId}.dev`;
   c.productName = "Afterglow Dev";
@@ -41,6 +41,21 @@ export function devBuildConfig(build) {
   // productName) with its own bundle id (appId), so macOS keeps its permissions
   // apart from Afterglow's. build.sh --channel dev; dev-build.yml publishes it.
   c.mac = { ...build.mac };
+  if (platform === "darwin" && arch === "arm64") {
+    c.beforePack = "./mac-wallpaper/before-pack.js";
+    c.mac.extraResources = [{
+      from: "mac-wallpaper/dist/${arch}",
+      to: "wallpaper",
+      filter: ["wallpaper-store", "frame-service.node", "placeholder.mp4", "Phosphene-LICENSE.txt"],
+    }];
+    c.mac.extraFiles = [{
+      from: "mac-wallpaper/dist/${arch}/AfterglowWallpaper.appex",
+      to: "Extensions/AfterglowWallpaper.appex",
+    }];
+    // The extension is signed by its build step with the sandbox entitlements
+    // it needs. App signing must preserve that signature.
+    c.mac.signIgnore = ["AfterglowWallpaper\\.appex(?:/|$)"];
+  }
   c.dmg = { ...build.dmg, artifactName: DEV_DMG_BUILT, title: "Afterglow Dev ${version}" };
   return c;
 }

@@ -2034,3 +2034,17 @@ def test_switching_motion_off_while_the_online_cover_is_being_sent_sends_it_agai
         await settle()
         assert [t["art_url"] for t in _tracks(sent, "Paper Lanterns")][-1] == _art_of(BLUE)
     run(go())
+
+
+def test_cover_art_sets_palette_sides_on_track(tmp_path):
+    async def go():
+        engine, sent = make_covers(tmp_path, FakeCovers())
+        engine.reader.art = _png(BLUE)
+        await engine.poll_media()
+        await until(lambda: engine.track.art_url == _art_of(BLUE))
+        last = _tracks(sent, "Paper Lanterns")[-1]
+        sides = last.get("palette_sides")
+        assert sides is not None
+        assert set(sides) == {"top", "right", "bottom", "left"}
+        assert all(len(v) == 6 for v in sides.values())
+    run(go())

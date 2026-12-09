@@ -621,9 +621,10 @@ def test_audio_capture_is_active_only_while_a_track_is_loaded(tmp_path):
     captured = {}
     real = S.AudioPump.__init__
 
-    def spy(self, hub, enabled, stream_factory=None, active=None):
+    def spy(self, hub, enabled, stream_factory=None, active=None, **kwargs):
         captured["active"] = active
-        real(self, hub, enabled, stream_factory, active)
+        captured.update(kwargs)
+        real(self, hub, enabled, stream_factory, active, **kwargs)
 
     S.AudioPump.__init__ = spy
     try:
@@ -632,6 +633,8 @@ def test_audio_capture_is_active_only_while_a_track_is_loaded(tmp_path):
     finally:
         S.AudioPump.__init__ = real
     assert captured["active"] is not None
+    # The lights get every frame and can keep the audio running.
+    assert callable(captured["listener"]) and captured["wanted"]() is False
     engine.track = None
     assert captured["active"]() is False
     engine.track = object()

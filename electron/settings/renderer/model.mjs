@@ -2,7 +2,7 @@
 // (settings.mjs), by the main process (to check what the page sends) and by
 // the unit tests.
 import { VIEW_OPTION_SPECS } from "./viewoptions.mjs";
-import { LIGHTS_DEFAULTS, LIGHTS_SOURCES, LIGHTS_SPEEDS, LIGHTS_BRIGHTNESS, LIGHTS_MAX_TARGETS } from "./lights.mjs";
+import { LIGHTS_DEFAULTS, LIGHTS_SOURCES, LIGHTS_SPEEDS, LIGHTS_BEATS, LIGHTS_BRIGHTNESS, LIGHTS_MAX_TARGETS } from "./lights.mjs";
 
 export const VIEW_CHOICES = [
   { value: "kinetic", label: "Kinetic" },
@@ -152,7 +152,7 @@ export function monitorRow(monitors, width, maxH, { gap = 24, minH = 48 } = {}) 
   return list.map((m) => ({ id: m.id, width: Math.round(m.width * scale), height: Math.round(m.height * scale) }));
 }
 
-export const GLOW_STYLES = ["orbit", "pulse", "drift"];
+export const GLOW_STYLES = ["orbit", "pulse", "drift", "ambient"];
 
 // The slider's range; the backend itself accepts ±10000.
 export const OFFSET_SLIDER = { min: -2000, max: 2000, step: 50 };
@@ -285,11 +285,12 @@ export function glowPresetOf(values) {
 
 // The bubbles view's options (picked here, read by the view from `settings`).
 export const BUBBLES_HEADERS = ["song", "clock", "both", "none"];
-export const BUBBLES_BACKGROUNDS = ["black", "art", "color", "cover"];
-// What a view shows behind its lyrics: black, the blurred album art, soft album colours, or the
-// album art itself ("cover", sharp; every view but Album, whose own cover sits in front).
-export const BACKGROUNDS = ["black", "art", "color", "cover"];
-export const ALBUM_BACKGROUNDS = ["black", "art", "color"];
+export const BUBBLES_BACKGROUNDS = ["black", "art", "color", "pools", "cover"];
+// What a view shows behind its lyrics: black, the blurred album art, soft album colours,
+// bright drifting colour pools, or the album art itself ("cover", sharp; every view but Album,
+// whose own cover sits in front).
+export const BACKGROUNDS = ["black", "art", "color", "pools", "cover"];
+export const ALBUM_BACKGROUNDS = ["black", "art", "color", "pools"];
 export const backgroundsFor = (view) => (view === "album" ? ALBUM_BACKGROUNDS : BACKGROUNDS);
 // The views with a `<view>_background` setting (Bubbles has bubbles_background above).
 export const BACKGROUND_VIEWS = ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "glass", "album"];
@@ -329,7 +330,7 @@ export function alignRow(eff) {
 // in-screen quick panel too. The settings page fetches it from the backend and builds its groups
 // with viewGroupsFrom(); OPTION_ROWS says how each key looks here. Every row sends
 // `{ [key]: value }`: a "choice" row one of its option values, a "switch" row true/false.
-export const BACKGROUND_OPTIONS = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colors"]];
+export const BACKGROUND_OPTIONS = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colors"], ["pools", "Color pools"]];
 // A view's background choices, as the page lists them (Album has no "cover").
 export const backgroundOptionsFor = (view) => BACKGROUND_OPTIONS.filter(([v]) => backgroundsFor(view).includes(v));
 export const FONT_OPTIONS = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"], ["heros", "Helvetica-like"]];
@@ -518,6 +519,7 @@ const RULES = {
   lights_brightness: (v) => (isNum(v) && v >= LIGHTS_BRIGHTNESS.min && v <= LIGHTS_BRIGHTNESS.max ? { ok: true, value: v } : BAD),
   lights_speed: (v) => (LIGHTS_SPEEDS.includes(v) ? { ok: true, value: v } : BAD),
   lights_dim_on_pause: bool,
+  lights_beat: (v) => (LIGHTS_BEATS.includes(v) ? { ok: true, value: v } : BAD),
   lights_targets: (v) => (Array.isArray(v) && v.length <= LIGHTS_MAX_TARGETS && v.every((id) => typeof id === "string" && id.length > 0 && id.length <= 128) ? { ok: true, value: [...v] } : BAD),
   ...Object.fromEntries(Object.entries(VIEW_OPTION_SPECS).map(([key, spec]) => [key, specRule(spec)])),
 };

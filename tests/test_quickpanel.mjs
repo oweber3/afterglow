@@ -15,7 +15,7 @@ const values = (o) => o.values.map((v) => v.value);
 
 test("choices match the backend's allowed values", () => {
   assert.deepEqual(values(backgroundOption("kinetic")).sort(), [...VALID.BACKGROUNDS].sort());
-  assert.deepEqual(values(backgroundOption("album")).sort(), ["art", "black", "color"]);
+  assert.deepEqual(values(backgroundOption("album")).sort(), ["art", "black", "color", "pools"]);
   const label = (o, v) => o.values.find((x) => x.value === v).label;
   assert.equal(label(backgroundOption("lens"), "cover"), "Album art");
   assert.equal(label(backgroundOption("lens"), "art"), "Blurred album art");
@@ -199,9 +199,9 @@ test("pinned and grouped: Look holds the background and three pinned options, th
     lens: ["lens_highlight", "lens_text", "lens_accent_words"],
     aura: ["aura_intensity", "aura_softness", "aura_drift"],
     glass: ["glass_surface", "glass_rotation", "glass_tilt"],
-    notifications: ["notifications_background"],
+    notifications: ["notifications_background", "notifications_top"],
     liquid: ["liquid_background", "liquid_highlight", "liquid_melt"],
-    map: ["map_fills_display", "map_tilted"],
+    map: ["map_background", "map_fills_display", "map_tilted"],
     eclipse: ["eclipse_flow"],
   };
   assert.deepEqual(Object.keys(PINS).sort(), Object.keys(VIEW_OPTIONS.views).sort());

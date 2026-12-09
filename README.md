@@ -10,9 +10,9 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 - **Lyrics in time.** Word by word when the song has word timing, line by line otherwise. They stay in step after a skip, a late start or waking your PC. Explicit songs get the uncensored lyrics. Duets and backing vocals show in Bubbles. If one song runs early or late, nudge it 0.1 s at a time (Ctrl+Alt+, and Ctrl+Alt+.) and Afterglow remembers it for that song.
 - **Every screen.** One full-screen window per display, each with its own view. Start or stop with Ctrl+Alt+F (Ctrl+Option+F on a Mac). Floating lyrics (Ctrl+Alt+L) is a small see-through window that stays on top while you work.
 - **Real album art, live when available.** Use the cover as any view's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalogue.
-- **A glow around each screen.** Orbit, Pulse or Drift, in Calm, Normal or Lively, following the beat.
+- **A glow around each screen.** Orbit, Pulse, Drift or Ambient, in Calm, Normal or Lively, following the beat.
 - **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next view. Choose where it sits, how big it is and when it hides.
-- **Lights that follow the album colours.** Philips Hue lights and Govee lamps (over your home network, no account) can fade to the song's colours. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
+- **Lights that follow the album colours and the beat.** Philips Hue lights and Govee lamps (over your home network, no account) take the cover's colours, each colour on its share of your lights, and can pulse on the beat with the screen's glow. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
 - **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
 - **Out of the way.** It lives in the tray or menu bar, can start with your computer, and updates itself.
 
@@ -101,7 +101,11 @@ Afterglow can fade Philips Hue colour lights to the song's album colours, the ap
 
 Pairing and light control run on your home network. Search checks the LAN first and queries Philips Hue's public discovery directory only if it finds no local bridge. There is no Hue account to sign in to.
 
-Govee lights use Govee's official LAN API, with no account or key. In the Govee Home app, open the light's settings and switch on **LAN Control**. Then press **Scan** under **Govee** in **Settings → Lights** and switch on **Follow the music** for each light. A Govee light shows one colour, the main colour Hue would use, and changes at most about twice a second; the fade speed applies to Hue only. Afterglow remembers the lights it found and looks for a light again if its address changes. Real-lamp checks: [docs/GOVEE_TESTING.md](docs/GOVEE_TESTING.md).
+Govee lights use Govee's official LAN API, with no account or key. In the Govee Home app, open the light's settings and switch on **LAN Control**. Then press **Scan** under **Govee** in **Settings → Lights** and switch on **Follow the music** for each light. A Govee light shows one colour at a time and changes at most about twice a second (ten times while it follows the beat). Govee lights can't fade, so the fade speed applies to Hue only. Afterglow remembers the lights it found and looks for a light again if its address changes. Real-lamp checks: [docs/GOVEE_TESTING.md](docs/GOVEE_TESTING.md).
+
+**Album colours.** With **Colors from: Album**, the lights take the cover's own colours, each on its share of your lights. A mostly blue cover with a red title gives mostly blue lights and one red one, and lights next to each other get different colours when there are enough of them. Hue and Govee lights count as one room. Pale colours get a little more saturation, because LEDs show pale colours as washed-out white. Greys and whites become white light, warmer or cooler to match the grey. A dark cover dims the lights instead of being lifted to full brightness, but they never go dark.
+
+**Follow the beat.** **Pulse** makes the lights flash on every beat, together with the screen's glow. **Color shift** moves the colours one light along every bar (four beats). Both get brighter in the loud parts of the song. The lights and the screens use the same beat clock (`afterglow/rhythm.py`), which works out the song's tempo and sends each command early, so the lights land on the beat instead of after it. A Hue Bridge takes about ten commands a second, so with more Hue lights than that allows, they take turns. When there is no steady beat (a quiet intro, a breakdown), Pulse holds the plain colours and Color shift moves every 8 seconds. Beat effects stop while paused, with **Reduce Motion** on, or when `audio_enabled` is `false`. Above about 166 beats a minute the lights pulse on every other beat, so they never flash three times a second or more, and a pulse never goes fully on and off.
 
 Pause can dim the lights to 30% of their selected brightness. With no track loaded the lights keep their last colour. Turning sync off, forgetting the bridge, or closing Afterglow restores each light's previous state. Afterglow also tries to restore that state when it starts after a crash.
 
@@ -172,6 +176,7 @@ Created on first run: at the repo root for a development copy (it is not committ
   "lights_speed": "medium",
   "lights_dim_on_pause": true,
   "lights_targets": [],
+  "lights_beat": "off",
   "glow_enabled": true,
   "glow_style": "orbit",
   "glow_border_px": 6,
@@ -223,14 +228,15 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
 | `lights_enabled` | Turns light sync (Hue and Govee) on. Default `false`. |
-| `lights_source` | `album` spreads the album accent and palette across the selected lights. `accent` uses `accent_color` or the album accent. `fixed` uses `lights_color`. Default `album`. |
+| `lights_source` | `album` gives the selected lights the cover's colours, each on its share of them. `accent` uses `accent_color` or the album accent. `fixed` uses `lights_color`. Default `album`. |
 | `lights_color` | Lower-case `#rrggbb` used by the fixed source. Default `#ff8a3d`. |
 | `lights_brightness` | Brightness from `0.1` to `1.0`. Default `0.7`. |
 | `lights_speed` | `slow` fades in about 4 s, `medium` in 2 s, and `fast` in 0.8 s. Default `medium`. |
 | `lights_dim_on_pause` | Dims to 30% of the selected brightness when playback pauses. Default `true`. |
 | `lights_targets` | Up to 50 target IDs from the `lights` message: Hue targets and Govee lights (`govee:<device>`). Default `[]`. |
+| `lights_beat` | Follow the beat: `off` (colours only), `pulse` (flash on every beat) or `shift` (the colours move one light along every bar). Off while paused and with `reduced_motion`. Default `off`. |
 | `glow_enabled` | Glow overlay on/off. Default `true`. |
-| `glow_style` | `orbit` (light travelling round the border), `pulse`, or `drift` (an uneven line of light gliding round the edge). Default `orbit`. |
+| `glow_style` | `orbit` (light travelling round the border), `pulse`, `drift` (an uneven line of light gliding round the edge), or `ambient` (steady glow taking its colours from each side of the album cover). Default `orbit`. |
 | `glow_border_px` | Glow border width, whole pixels 4 to 8. Default `6`. |
 | `glow_brightness` | 0 to 1. Default `1`. |
 | `glow_beat_sensitivity` | How strongly the glow reacts to beats, 0 to 1. Default `0.7`. |
@@ -255,7 +261,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `render_quality` | How much the views draw: `full` (everything as designed), `balanced` (soft effect layers such as glows and blurs at half resolution, background motion capped at 30 fps; smoother on laptops) or `auto` (`full` while the computer is plugged in and cool; `balanced` on battery, or when the system reports serious or critical thermal pressure and for a minute after it stops; with no power information, `balanced` on a high-density Mac screen and `full` elsewhere). Default `auto`. |
 | `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Ribbon, Neon, Cascade, Aura): `view` (each view's own layout), `left` or `center`. Bubbles, Kinetic, Constellation, Lens, Glass, Liquid, Map, Eclipse and Album keep their own layout. Default `view`. |
 | `lyrics_extra` | Extra line shown under each lyric when available: `off`, `translation` or `roman` (romanisation). Default `off`. |
-| `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (100 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
+| `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (102 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
 | `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `lens`, `aura`, `glass`, `notifications`, `liquid`, `map`, `eclipse`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
 
@@ -356,7 +362,7 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `aura_drift` | Aura | `slow`, `medium`, `fast` | `medium` | Drift: how quickly the colours wander |
 | `aura_pulse` | Aura | `true`, `false` | `true` | Pulse: the colours breathe with the music |
 | `glass_song_card` | Glass | `true`, `false` | `true` | Song card: the song and artist on top |
-| `glass_surface` | Glass | `glass`, `clear` | `glass` | Card surface: the card behind the words |
+| `glass_surface` | Glass | `glass`, `clear`, `frosted` | `glass` | Card surface: the card behind the words; `frosted` blurs and darkens what is behind it, so the words stay readable over a busy background |
 | `glass_highlight` | Glass | `accent`, `white`, or a colour `"#rrggbb"` | `accent` | Sung words: the colour of the words being sung |
 | `glass_rotation` | Glass | `off`, `subtle`, `gentle`, `strong` | `gentle` | Sway: how far the card sways |
 | `glass_speed` | Glass | `slow`, `medium`, `fast` | `slow` | Sway speed: how quickly the card sways |
@@ -368,8 +374,10 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `liquid_melt` | Liquid | `true`, `false` | `true` | Melt: the line sags, drips and drains away at its end |
 | `map_fills_display` | Map | `true`, `false` | `false` | Fill display: use the whole display for the map |
 | `map_tilted` | Map | `true`, `false` | `true` | 3D map: tilt the city as you follow the route |
+| `map_background` | Map | `black`, `art`, `color`, `pools`, `cover` | `black` | Background: what sits around the map when it doesn't fill the display |
 | `eclipse_flow` | Eclipse | `auto`, `on`, `off` | `auto` | Flow across screens: let the eclipse cross between screens that sit side by side (`off`: each screen keeps its own eclipse) |
 | `notifications_background` | Notifications | `black`, `art`, `color`, `cover` | `black` | Background: what sits behind the lyrics |
+| `notifications_top` | Notifications | `none`, `clock`, `song` | `none` | Top of screen: above the notifications, a lock-screen clock and date (`clock`) or a card with the song, its cover and how far it has played (`song`) |
 
 A monitor shows Afterglow only when `all_monitors_enabled` is true, its `enabled` is true, and its `view` is not `off`.
 
@@ -468,6 +476,7 @@ Sent when the song changes, and again for the same song when its details are cor
 - `duration_ms`: may be `null` if the player doesn't report one.
 - `art_url`: a path on the same server, or `null` if there's no art yet. The file name is a hash of the image, so a new URL means a new image.
 - `color`: the album's dominant, most saturated color, brightened if needed so it shows on black. `palette`: always 3 distinct colors, `color` first.
+- `palette_sides` (added, optional): `{"top": [hex, ...], "right": [...], "bottom": [...], "left": [...]}`, colors sampled from each edge of the album cover (ordered clockwise around the screen) for the `ambient` glow style. Left out when there is no art.
 - If Apple Music puts "Artist — Album" in the artist field and leaves the album empty, the backend splits it.
 - `motion` (added, optional): `{"square": "/motion/<file>.mp4" | null, "tall": "/motion/<file>.mp4" | null}`, only when the unofficial `motion_artwork` setting is on and the album has motion artwork (see [Motion artwork (unofficial)](#motion-artwork-unofficial)). Left out otherwise. It is found in the background, so it arrives in a second `track` message for the same `id` (update in place); when the setting is turned off the track is sent again without it. `square` is 1:1, `tall` 3:4; muted, silent H.264 MP4 loops.
 
@@ -562,7 +571,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "album_layout": "cover", "album_card_style": "glass", "...": "every view look option",
   "lights_enabled": false, "lights_source": "album", "lights_color": "#ff8a3d",
   "lights_brightness": 0.7, "lights_speed": "medium", "lights_dim_on_pause": true,
-  "lights_targets": [] }
+  "lights_targets": [], "lights_beat": "off" }
 ```
 
 - `lyrics_offset_ms`: shared lyrics offset (see `config.json`), added on top of the built-in lead.
@@ -570,7 +579,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `lyrics_netease` (added, boolean, default `true`): enables NetEase Cloud Music after KPoe and before AMLL and LRCLIB for the next song. Accepted by `set_settings`.
 - `song_offsets_ms` (added): the full map of saved song offsets. Add the current song's entry to the lyric position alongside the built-in lead and global offset. A missing entry means zero. Playback progress and seek positions use the original playback clock.
 - `reduced_motion` (added): `true` when `config.json` asks for calmer motion. Views also honour Windows' "Animation effects" setting (`prefers-reduced-motion`) and a `?motion=reduced` URL parameter.
-- `glow_enabled`, `glow_style` (`orbit` | `pulse` | `drift`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
+- `glow_enabled`, `glow_style` (`orbit` | `pulse` | `drift` | `ambient`), `glow_border_px` (4..8), `glow_brightness` (0..1), `glow_beat_sensitivity` (0..1) (added): the glow overlay's settings, same meaning as in `config.json`.
 - `bubbles_header` (`song` | `clock` | `both` | `none`), `bubbles_background` (`black` | `art` | `color` | `cover`) (added; `cover` added later): the Bubbles view's options, same meaning as in `config.json`; set from the settings window.
 - `bubbles_place_card` (added, `true` | `false`, default `true`): show the Bubbles view's place card when a lyric names a place. Used by the Bubbles view.
 - `bubbles_map_moments` (added, `true` | `false`, default `true`): with the place card on, also show journey and mood maps for a few lines about leaving, towns, cities, roads, the sea or home, same meaning as in `config.json`. A missing value means `true`. Used by the Bubbles view.
@@ -583,7 +592,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `lyrics_extra` (added, `off` | `translation` | `roman`, default `off`): whether lyric views show a translation or romanisation under each line, same meaning as in `config.json`. A missing or unknown value means `off`.
 - `controlbar_hide` (added, `fast` | `normal` | `slow` | `never`, default `normal`), `controlbar_position` (added, `bottom` | `top`, default `bottom`) and `controlbar_size` (added, `normal` | `compact`, default `normal`): the hover player bar's hide delay, place and size, same meaning as in `config.json`. A missing or unknown value means the default. Sent after `glass_background`, before the views' own look options.
 - `render_quality` (added, `auto` | `full` | `balanced`, default `auto`): how much the views draw, same meaning as in `config.json`. Sent after `controlbar_size`, before the views' own look options. A missing or unknown value means `auto`. The backend does not resolve `auto`: each view does, with `renderQuality(settings)` from `web/shared/quality.js` (in the desktop app: `full` while plugged in and cool, `balanced` on battery or while hot; with no power information, `balanced` when `devicePixelRatio >= 2` on macOS, else `full`).
-- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `lens_text` / `lens_accent_words`, `liquid_background` / `liquid_highlight` / `liquid_melt`, `map_fills_display` / `map_tilted`, `eclipse_flow`, 101 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
+- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `lens_text` / `lens_accent_words`, `liquid_background` / `liquid_highlight` / `liquid_melt`, `map_fills_display` / `map_tilted` / `map_background`, `eclipse_flow`, `notifications_background` / `notifications_top`, 103 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on (the default). A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 - `motion_backgrounds` (added, default `true`): `true` when a view may play `track.motion` behind its lyrics (the "Album art" background); only a real `false` turns it off, and a missing one means `true`. Has no effect while `motion_artwork` is `false`.
 - The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue`, and the Govee lights it found under `govee` (`{"devices": [{"id", "ip", "sku"}]}`), in the config file and keeps them out of the WebSocket settings.
@@ -722,15 +731,19 @@ Use `0` or `null` for a song to remove its entry. Other saved songs keep their v
 ### `audio` (server → client)
 
 ```json
-{ "v": 1, "type": "audio", "level": 0.42, "beat": true }
+{ "v": 1, "type": "audio", "level": 0.42, "beat": true, "spectrum": [0.8, 0.6, "... 24 values"],
+  "tempo": 121.5, "next_beat_ms": 494, "energy": 0.83 }
 ```
 
 About 30 per second, from system audio loopback (whatever plays on the default output device), to drive the glow and audio-reactive views.
 
 - `level`: 0..1, smoothed and normalized to recent loudness. 0 in silence or when there is no output device.
-- `beat`: `true` on the frame where a low-end (kick/bass) onset is detected; at most one every 250 ms.
+- `beat`: `true` on the frame of a beat; at most one every 250 ms. Before the beat clock (`afterglow/rhythm.py`) has locked on, that is the frame where a low-end (kick/bass) onset is detected. Once it has locked on (a few seconds into a steady beat), it is the frame nearest each predicted beat: on time, steady, and not set off by a fill between beats. A few beats without a kick (a breakdown) let it go, and detected onsets take over again.
+- `tempo` (added): the beat clock's tempo in beats per minute, 50 to 200, or `null` until it has locked on.
+- `next_beat_ms` (added): milliseconds from this message to the next predicted beat, or `null` until locked on. The lights use it to send each command early enough to land on the beat.
+- `energy` (added): how loud this part of the song is next to its loudest part so far, 0 to 1, smoothed over about 1.5 s. Unlike `level`, a quiet verse stays low and the chorus reads high.
 - `spectrum` (added): 24 levels from 0 to 1, lowest frequency first, on log-spaced bands from 40 Hz to 16 kHz, each smoothed with a fast rise and a slower fall. For meters that follow the music (the Eclipse cover's bars) instead of the overall loudness. All zeros in silence, with no output device, and in the level-0 message when capture pauses. A client without it (an older backend) uses `level`.
-- Capture runs only while at least one client is connected **and** a song is loaded (`track` is not `null`); when nothing is loaded it is released and no `audio` messages are sent. It does not run at all when `audio_enabled` is `false` in `config.json`. If capture fails, the backend logs it once and carries on without audio.
+- Capture runs only while at least one client is connected (or the lights follow the beat: `lights_beat` on, with lights selected) **and** a song is loaded (`track` is not `null`); when nothing is loaded it is released and no `audio` messages are sent. It does not run at all when `audio_enabled` is `false` in `config.json`. If capture fails, the backend logs it once and carries on without audio.
 - Frames are not queued: a client that can't keep up skips frames instead of falling behind.
 - On a Mac the backend can't hear system audio itself: the desktop app captures it and sends it in on `/audio-in` (next section). The analysis and these messages are the same as on Windows.
 

@@ -23,7 +23,10 @@ Chain
     stops asking providers once the whole lookup has taken CHAIN_DEADLINE_S,
     keeping what a provider had already found (an LRCLIB answer is usable
     before its optional search has finished). The chosen result (with its
-    ``source``) is cached per song.
+    ``source``) is cached per song. Whatever a provider returns first loses the
+    lines at its start and end that are not lyrics (credits, sample citations,
+    service notices, copyright lines, the file's own "Artist - Title" line), for
+    every source and before ranking (see ``_without_non_lyrics``).
 
 ``fetch_lyrics`` never raises for network or parse problems. A lookup that
 failed because of an error (as opposed to the providers really having no
@@ -175,15 +178,17 @@ SPREAD_MAX_SPAN_MS = 30_000
 # 10: words masked with a dash ("b-") count as censored.
 # 11: record the matched duration and retry outdated optional-source checks.
 # 12: an uncensored find from a later provider beats a bleeped one; plural credit labels.
-# 13: clean edits get their own cache entry, symbol-only titles no longer share one,
+# 13: credit lines removed for every source and at the end.
+# 14: more credit labels ("人声", "混音助理", "Mix assistant") and long credit blocks.
+# 15: clean edits get their own cache entry, symbol-only titles no longer share one,
 #     and a synced entry with no lines counts as a miss.
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
-CACHE_VERSION = 13
-# The cache version whose key layout _legacy_cache_key reproduces, for entries
-# written before the album and the clean edit had fields of their own. Version
-# 12 kept it, and so did 11 before it.
-LEGACY_CACHE_VERSION = 12
+CACHE_VERSION = 15
+# The last cache version whose key layout _legacy_cache_key reproduces, for
+# entries written before the album and the clean edit had fields of their own.
+# Versions 14 and before (the released 1.3 app wrote 13) all used it.
+LEGACY_CACHE_VERSION = 14
 
 
 # --------------------------------------------------------------------------
@@ -597,14 +602,14 @@ def cache_key(title: str, artist: str, album: str = "", *,
 
 
 def _legacy_cache_key(title: str, artist: str, album: str = "") -> str:
-    """The key an older cache version (v12 and before) filed this song under.
+    """The key an older cache version (v14 and before) filed this song under.
 
-    Version 13 gave the album and the clean edit their own fields
+    Version 15 gave the album and the clean edit their own fields
     (``album:`` / ``edition:clean``), so an entry from an older version sits
     under a key this version never computes. Reading that key too costs one
     lookup, while missing it offline would cost the lyrics of every song looked
     up before the upgrade. This is that version's key function, word for word:
-    the bare album, and no edit marker at all (version 12 filed the clean edit
+    the bare album, and no edit marker at all (versions 14 and before filed the clean edit
     of a song under the same key as the explicit one). Pure.
     """
     key = _normalize(artist) + "\n" + _normalize(clean_title(title))
@@ -1773,6 +1778,222 @@ def __getattr__(name: str) -> Any:
 
 
 # --------------------------------------------------------------------------
+# Lines at the edges that are not lyrics
+# --------------------------------------------------------------------------
+
+# Providers hand out more than lyrics as if it were sung lines: songwriter and
+# production credits ("Writers：Alice Made-Up/Bob Example", "Producer: Carol",
+# "作词 : Dee"), sample citations, service notices ("网易云音乐"), copyright
+# lines and the "Artist - Title" line some files start with. They are dropped
+# only among the first and the last CREDIT_EDGE_LINES lines of text: the middle
+# of a song is never touched, and a result left without a single line of text is
+# kept as it was (NetEase's "纯音乐，请欣赏" placeholder for an instrumental still
+# shows something).
+CREDIT_EDGE_LINES = 10
+
+# The text before the colon of a credit line, in lower case. A plural (an added
+# "s") passes too, as does a label after " " or "/" ("Composer/Arranger:").
+_CREDIT_LABELS = (
+    "作词", "作曲", "编曲", "制作", "制作人", "混音", "母带", "和声", "吉他", "贝斯",
+    "鼓", "监制", "录音", "统筹", "出品", "演唱", "原唱", "词", "曲", "发行", "企划",
+    "和音", "配唱", "弦乐", "键盘", "录音室", "混音师", "母带工程师", "出品人", "版权",
+    "人声", "伴唱", "说唱", "合声", "乐器", "采样", "音效", "后期", "封面", "设计",
+    "lyricist", "composer", "arranger", "producer", "writer", "songwriter",
+    "written by", "lyrics by", "music by", "arranged by", "produced by",
+    "mixed by", "mastered by", "recorded by", "executive producer",
+    "additional production", "lyrics", "music", "vocals", "engineer",
+    "mixing engineer", "mastering engineer", "recording engineer",
+    "programming", "publisher", "label", "sample", "interpolates",
+    "interpolation", "contains samples of", "contains elements of",
+    "a&r", "vocal producer", "vocal arrangement", "background vocals",
+    "backing vocals", "guitar", "bass", "drums", "keys", "keyboards", "piano",
+    "strings", "synth", "saxophone", "trumpet", "horns", "mixing", "mastering",
+    "recording", "studio", "assistant engineer", "artwork", "cover art",
+    "mix", "mix engineer", "mix assistant", "assistant", "vocal", "vocal engineer",
+    "vocal editor", "vocal editing", "additional vocals", "recording engineer",
+)
+
+# A Chinese label is often two known parts run together with no space
+# ("混音助理", "混音工程师", "人声录音师"). A head of only Chinese characters, at most
+# _CJK_HEAD_MAX long, counts when it starts with a known label of two or more
+# characters or ends with a role word.
+_CJK_HEAD_MAX = 8
+_CJK_ROLE_ENDINGS = ("师", "助理", "编辑", "监制", "制作", "统筹", "设计", "总监", "编写", "录制")
+_CJK_HEAD = re.compile(r"^[一-鿿]+$")
+
+# Korean publisher credits are uppercase only: "op:" or "sp:" stays a lyric.
+_CREDIT_LABELS_UPPER = ("OP", "SP")
+
+# Service and notice lines, matched as case-insensitive substrings anywhere in
+# the edge windows.
+_SERVICE_MARKERS = (
+    "纯音乐，请欣赏", "纯音乐,请欣赏", "此歌曲为没有填词的纯音乐", "未经许可，不得翻唱",
+    "未经著作权人", "享有本翻译作品的著作权", "网易云音乐", "QQ音乐", "酷狗",
+    "lyrics provided by", "lyrics powered by", "lrc by", "lrc maker",
+    "歌词贡献者", "翻译贡献者",
+)
+
+# "© 2020 Loom Records", "℗ 2020 Loom Records", "(c) 2020 Loom Records", "Copyright 2020".
+_COPYRIGHT_LINE = re.compile(
+    r"^\s*(?:[\u00a9\u2117]\s*\S|\([cp]\)\s*\S|copyright\b)", re.IGNORECASE
+)
+
+# A sample or interpolation citation: a year in round brackets (ASCII or
+# fullwidth), then a dash and the name it comes from, as in
+# "Old Made-Up Song (1968) - Alice Example" or "Title（1970）—Bob Example".
+_SAMPLE_CITATION = re.compile(
+    r"[（(]\s*(?:19|20)\d{2}\s*[)）]\s*[-–—―－]\s*\S"
+)
+
+
+def _is_credit_line(text: str) -> bool:
+    """True when ``text`` is a credit line, not something sung (pure).
+
+    Needs a colon (":" or fullwidth "：") and a known label before it, singular
+    or plural, optionally followed by " " or "/". A sung line such as
+    "Baby: don't go" has no known label, and a line without a colon is never a
+    credit.
+    """
+    if ":" not in text and "：" not in text:
+        return False
+    raw_head = re.split(r"[:：]", text, maxsplit=1)[0].strip()
+    if any(raw_head.startswith(form) and (len(raw_head) == len(form) or raw_head[len(form)] in " /")
+           for form in _CREDIT_LABELS_UPPER):
+        return True
+    if _CJK_HEAD.match(raw_head) and len(raw_head) <= _CJK_HEAD_MAX:
+        if raw_head.endswith(_CJK_ROLE_ENDINGS) or any(
+                raw_head.startswith(label) for label in _CREDIT_LABELS
+                if len(label) >= 2 and _CJK_HEAD.match(label)):
+            return True
+    head = raw_head.casefold()
+    return any(head.startswith(form) and (len(head) == len(form) or head[len(form)] in " /")
+               for label in _CREDIT_LABELS for form in (label + "s", label))
+
+
+def _is_service_line(text: str) -> bool:
+    """True when ``text`` is a service notice, not lyrics (pure)."""
+    folded = text.casefold()
+    return any(marker.casefold() in folded for marker in _SERVICE_MARKERS)
+
+
+def _is_copyright_line(text: str) -> bool:
+    """True when ``text`` is a copyright line ("© 2020 Loom Records") (pure)."""
+    return bool(_COPYRIGHT_LINE.match(text))
+
+
+def _is_sample_citation(text: str) -> bool:
+    """True when ``text`` cites a sample or interpolation: a year, a dash, a name (pure)."""
+    return bool(_SAMPLE_CITATION.search(text))
+
+
+def _squash_spaces(text: str) -> str:
+    """``text`` in lower case without any whitespace, to compare names (pure)."""
+    return "".join(text.casefold().split())
+
+
+def _is_title_line(text: str, query: TrackQuery) -> bool:
+    """True when ``text`` is just the song's own artist and title around a dash (pure).
+
+    Either order, ignoring case and spacing: "Made Up Band - Paper Lanterns" and
+    "paper lanterns–made up band" both pass for that query. A line with only the
+    title is never one: the first sung line may well be the title.
+    """
+    line = _squash_spaces(text)
+    artist = _squash_spaces(query.artist or "")
+    title = _squash_spaces(query.title or "")
+    if not line or not artist or not title:
+        return False
+    return any(line in (artist + dash + title, title + dash + artist)
+               for dash in ("-", "–", "—"))
+
+
+def _text_positions(texts: Iterable[Any]) -> list[int]:
+    """The indices of ``texts`` that hold text."""
+    return [idx for idx, text in enumerate(texts) if isinstance(text, str) and text.strip()]
+
+
+def _is_notice_line(text: str, query: TrackQuery, first: bool) -> bool:
+    """A service notice, a copyright line, or the first line's own "Artist - Title" (pure)."""
+    return (_is_service_line(text) or _is_copyright_line(text)
+            or (first and _is_title_line(text, query)))
+
+
+def _edge_drops(texts: list[Any], query: TrackQuery) -> set[int]:
+    """Indices of the non-lyric lines among the first and last CREDIT_EDGE_LINES texts (pure).
+
+    Covered: credit lines, service notices, copyright lines and the song's own
+    "Artist - Title" line as the very first text. A credit line that cites
+    samples goes on without a label for as long as the following lines look
+    like citations ("Title (1970) - Someone"); a citation with no credit line
+    before it is left alone, as it may be sung. Section headers ("[Chorus]",
+    "(Instrumental)") are never touched here.
+    """
+    positions = _text_positions(texts)
+    first = positions[0] if positions else -1
+    drop: set[int] = set()
+    # Each window reaches further while the block of credits at its edge goes on,
+    # so a long credit block (a dozen roles) is dropped whole.
+    for order in (positions, positions[::-1]):
+        after_credit = False
+        all_dropped = True  # every line so far in this direction was dropped
+        for count, idx in enumerate(order):
+            text = texts[idx]
+            credit = _is_credit_line(text)
+            if count >= CREDIT_EDGE_LINES and not (all_dropped and credit):
+                break
+            all_dropped = all_dropped and (credit or (after_credit and _is_sample_citation(text))
+                                           or _is_notice_line(text, query, idx == first))
+            if credit:
+                drop.add(idx)
+                after_credit = True
+            elif after_credit and _is_sample_citation(text):
+                drop.add(idx)
+            elif _is_notice_line(text, query, idx == first):
+                drop.add(idx)
+                after_credit = False
+            else:
+                after_credit = False
+    return drop
+
+
+def _line_texts(lines: Iterable[Any]) -> list[Any]:
+    return [line.get("text") if isinstance(line, dict) else None for line in lines]
+
+
+def _without_non_lyrics(result: LyricsResult | None, query: TrackQuery) -> LyricsResult | None:
+    """``result`` with the non-lyric lines at both of its edges dropped (pure).
+
+    A synced result loses them among the first and last ``CREDIT_EDGE_LINES``
+    lines that have text, a plain text among the first and last
+    ``CREDIT_EDGE_LINES`` non-empty lines (see ``_edge_drops`` for what counts).
+    The lines that stay keep their timing, ``words`` and ``sung_end_ms``, and the
+    line before a dropped one keeps its ``end_ms`` (the line is simply gone). A
+    result with no line of text left is returned unchanged, so a file of credits
+    only, or NetEase's "pure music" placeholder, still shows something.
+    """
+    if result is None:
+        return None
+    if result.status == STATUS_SYNCED:
+        drop = _edge_drops(_line_texts(result.lines), query)
+        if not drop:
+            return result
+        lines = [line for idx, line in enumerate(result.lines) if idx not in drop]
+        if not _text_positions(_line_texts(lines)):
+            return result
+        return replace(result, lines=lines)
+    if result.status == STATUS_PLAIN and isinstance(result.plain, str):
+        raw = result.plain.split("\n")
+        drop = _edge_drops(raw, query)
+        if not drop:
+            return result
+        kept = [line for idx, line in enumerate(raw) if idx not in drop]
+        if not _text_positions(kept):
+            return result
+        return replace(result, plain="\n".join(kept).strip())
+    return result
+
+
+# --------------------------------------------------------------------------
 # Chain runner
 # --------------------------------------------------------------------------
 
@@ -1827,7 +2048,7 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
         directory, key, now, duration_ms, check_kpoe=check_kpoe, check_netease=check_netease)
     if cached is not None and cached.current:
         return cached.result
-    # Nothing under this version's key: an entry from before version 13 (an album,
+    # Nothing under this version's key: an entry from before version 15 (an album,
     # or the clean edit, as a bare field) is filed under the old layout. Use it
     # when it still passes today's rules, and file it under the current key so
     # the next lookup finds it there; offline, it is the answer.
@@ -1885,6 +2106,7 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                 log.exception("lyrics provider %s crashed", name)
                 had_error = True
                 continue
+            found = _without_non_lyrics(found, query)
             if found is None or found.complete:
                 checked.add(provider.name)
             else:
@@ -1911,6 +2133,7 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                          netease_checked=netease_checked)
         return result
     if cached is not None:
+        kept = cached.result
         # Keep the old find, as current. A migrated one is saved even when the
         # providers failed: it passed today's rules already, and under the
         # current key the next lookup (offline or not) finds it again.
@@ -1918,13 +2141,13 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
             # Older entries lack a duration. Record the duration of this recheck
             # so the fallback cannot also be reused for another recording.
             retained_duration = cached.duration_ms or duration_ms
-            if _fits_edition(cached.result, want_clean):
+            if _fits_edition(kept, want_clean):
                 # Only what still passes today's rules is promoted to this
                 # version: a clean (bleeped) file must not become the explicit
                 # edition's answer.
-                _cache_write(directory, key, cached.result, now, retained_duration,
+                _cache_write(directory, key, kept, now, retained_duration,
                              kpoe_checked=kpoe_checked, netease_checked=netease_checked)
-        return cached.result
+        return kept
     # A retry never overwrites an earlier find. Without a plausible duration
     # the miss may just be a placeholder from the player: don't remember it.
     if (not had_error and not refresh and duration_ms is not None

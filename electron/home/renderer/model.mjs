@@ -314,6 +314,20 @@ export function setupSteps(setupPrefs) {
 }
 
 // The step after a Next (+1) or Back (-1), kept within 1..count.
+// The opening's line of light: one lap of the window edge in pixels, from the top centre,
+// clockwise. Drawn at the window's real size, because a stretched path with a non-scaling
+// stroke ends its dash early (it stopped two-thirds of the way round on the bigger Home).
+export function setupTracePath(width, height, inset = 1.5, radius = 8) {
+  const w = Math.max(0, Number(width) || 0);
+  const h = Math.max(0, Number(height) || 0);
+  const i = Math.min(inset, w / 2, h / 2);
+  const r = Math.max(0, Math.min(radius, w / 2 - i, h / 2 - i));
+  const n = (v) => Math.round(v * 100) / 100;
+  const L = i, T = i, R = w - i, B = h - i;
+  return `M${n(w / 2)} ${n(T)}H${n(R - r)}Q${n(R)} ${n(T)} ${n(R)} ${n(T + r)}V${n(B - r)}Q${n(R)} ${n(B)} ${n(R - r)} ${n(B)}`
+    + `H${n(L + r)}Q${n(L)} ${n(B)} ${n(L)} ${n(B - r)}V${n(T + r)}Q${n(L)} ${n(T)} ${n(L + r)} ${n(T)}Z`;
+}
+
 export function setupStep(step, delta, count) {
   const n = Number.isInteger(step) ? step : 1;
   return Math.min(count, Math.max(1, n + delta));

@@ -54,10 +54,11 @@
 <main id="setup" class="setup" hidden aria-labelledby="setup-title">
   <!-- the glow around the window edge, and (first time only) a line of light drawing round it -->
   <div class="setup-edge" aria-hidden="true"></div>
-  <svg class="setup-trace" viewBox="0 0 780 640" preserveAspectRatio="none" aria-hidden="true">
+  <svg class="setup-trace" viewBox="0 0 1200 880" aria-hidden="true">
     <defs><linearGradient id="setup-trace-colours" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb23a"/><stop offset=".45" stop-color="#ff6281"/><stop offset="1" stop-color="#9b57ff"/></linearGradient></defs>
-    <path class="soft" pathLength="100" d="M390 1.5H770.5Q778.5 1.5 778.5 9.5V630.5Q778.5 638.5 770.5 638.5H9.5Q1.5 638.5 1.5 630.5V9.5Q1.5 1.5 9.5 1.5Z"/>
-    <path class="core" pathLength="100" d="M390 1.5H770.5Q778.5 1.5 778.5 9.5V630.5Q778.5 638.5 770.5 638.5H9.5Q1.5 638.5 1.5 630.5V9.5Q1.5 1.5 9.5 1.5Z"/>
+    <!-- home.mjs draws both paths at the window's size (setupTracePath) when the opening starts -->
+    <path class="soft" pathLength="100" d=""/>
+    <path class="core" pathLength="100" d=""/>
   </svg>
 
   <section class="step welcome" data-step="welcome">
@@ -156,9 +157,17 @@
       <div class="lg-content customise-content">
         <header class="customise-head" data-lg-close>
           <h2 id="customise-title">Customize look</h2>
-          <button type="button" class="customise-more" id="customise-settings" title="More options in Settings">All options<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+          <button type="button" class="customise-more" id="customise-settings" title="This look in Settings">Settings<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
         </header>
         <div id="customise-options" class="customise-options"></div>
+        <div class="customise-more-wrap" id="customise-more-wrap" hidden>
+          <button type="button" class="customise-expand" id="customise-expand" aria-expanded="false" aria-controls="customise-more-body">
+            <span class="customise-expand-name">More options</span>
+            <span class="customise-expand-sum" id="customise-expand-sum"></span>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+          </button>
+          <div class="customise-more-body" id="customise-more-body"><div class="customise-more-list" id="customise-more"></div></div>
+        </div>
       </div>
     </section>
     <p class="look-description" id="look-description"></p>
@@ -167,11 +176,20 @@
         <span class="live-dot" id="live-dot" aria-hidden="true" hidden></span>
         <span id="primary-label">Turn on a screen first</span>
       </button>
-      <button type="button" id="floating-btn" class="lyrics-secondary" aria-pressed="false" hidden title="Lyrics in a small window above your other apps">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="10" rx="2"/><rect x="7.5" y="7.5" width="5" height="3" rx=".6"/></svg>
-        <span id="floating-label">Floating lyrics</span>
-      </button>
+      <div class="lyrics-secondary-group">
+        <button type="button" id="floating-btn" class="lyrics-secondary" aria-pressed="false" hidden title="Lyrics in a small window above your other apps">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="10" rx="2"/><rect x="7.5" y="7.5" width="5" height="3" rx=".6"/></svg>
+          <span id="floating-label">Floating lyrics</span>
+        </button>
+        <button type="button" id="desktop-btn" class="lyrics-secondary" aria-pressed="false" hidden title="Lyrics on your desktop, behind your icons and windows">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5.5 14.5h5M8 11.5v3"/><rect x="3.5" y="4.5" width="2" height="2" rx=".4"/></svg>
+          <span id="desktop-label">Desktop lyrics</span>
+        </button>
+        <button type="button" id="lock-screen-btn" class="lyrics-secondary" aria-pressed="false" hidden>Start lock screen mode</button>
+      </div>
     </div>
+    <p class="look-description" id="lock-screen-status" role="status" hidden></p>
+    <p class="look-description" id="desktop-status" role="status" hidden></p>
   </section>
 
   <aside class="home-side">

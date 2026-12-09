@@ -23,6 +23,7 @@ import { createBackdrop } from "../../shared/backdrop.js";
 import { backgroundMode, ALBUM_BACKGROUNDS, textScale } from "../../shared/prefs.js";
 import { readOptions, lookOf, themePalette, cornerRadiusPx } from "./options.js";
 import { setAlbumText, isCardLayout } from "./card.js";
+import { createVisualizer } from "./visualizer.js";
 
 autoHideCursor({ idleMs: 3000 });
 
@@ -40,7 +41,6 @@ const $ = (id) => document.getElementById(id);
 const rootStyle = document.documentElement.style;
 const body = document.body;
 const qs = new URLSearchParams(location.search);
-const lyricsParam = qs.get("lyrics") === "1";
 // the view's own look options (options.js): settings album_*, overridden by URL parameters
 let opts = readOptions({}, qs);
 let optsKey = "";
@@ -198,45 +198,66 @@ function renderControls() {
 // arrow press after a drag counts on from the drag.
 const requestSeek = (ms) => bar.seek(ms);
 
-// ---- lyrics panel ----
+// ---- lyrics and visualizer panel ----
 const monitorKey = () => {
   const m = qs.get("monitor");
   if (m) return m;
   const s = window.screen || {};
   return `${s.availLeft ?? 0},${s.availTop ?? 0},${s.width}x${s.height}`;
 };
-const LYR_KEY = "afterglow.album.lyrics." + monitorKey();
-let lyricsOpen = lyricsParam || store.get(LYR_KEY) === "1";   // the bar's lyrics button (cover layout)
-// the card layout always shows the lyrics (its button is hidden)
-const lyricsShown = () => lyricsOpen || isCardLayout(opts);
-let lyrShownWas = null;
-// on the player bar, before the settings gear, lit while the lyrics are open
+const PANEL_KEY = "afterglow.album.panel." + monitorKey();
+const savedPanel = store.get(PANEL_KEY);
+const legacyLyrics = savedPanel === null && store.get("afterglow.album.lyrics." + monitorKey()) === "1";
+let panelChoice = savedPanel === "visualizer" ? "visualizer" : "";
+if (savedPanel === "lyrics" || legacyLyrics) panelChoice = "lyrics";
+if (qs.get("visualizer") === "1") panelChoice = "visualizer";
+else if (qs.get("lyrics") === "1") panelChoice = "lyrics";
+const activePanel = () => ag.track ? panelChoice || (isCardLayout(opts) ? "lyrics" : "") : "";
+const lyricsShown = () => activePanel() === "lyrics";
+const panelEl = $("panel"), visualizerEl = $("visualizer");
+const drawVisualizer = createVisualizer(visualizerEl);
+let shownPanel = "";
+
+function togglePanel(panel) {
+  if (panel === "lyrics" && lyricsShown() && isCardLayout(opts)) return;
+  panelChoice = panelChoice === panel ? "" : panel;
+  store.set(PANEL_KEY, panelChoice);
+  syncPanel();
+}
+
+// Keep the two modes together on the player bar, before the settings gear.
 const LYRICS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h10.5M4 17h13"/></g></svg>';
+const VISUALIZER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-6v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 const lyrBtn = bar.addButton({
   id: "lyrics", label: "Show lyrics", icon: LYRICS_ICON, pressed: false,
-  onClick: () => {
-    lyricsOpen = !lyricsOpen;
-    store.set(LYR_KEY, lyricsOpen ? "1" : "0");
-    applyLyricsOpen();
-  },
+  onClick: () => togglePanel("lyrics"),
 });
-function applyLyricsOpen() {
-  const shown = lyricsShown();
-  body.classList.toggle("lyr-open", shown);
-  if (lyrBtn) {
-    const label = lyricsOpen ? "Hide lyrics" : "Show lyrics";
-    // only in the cover layout, and only with a song (no lyrics to show without one)
-    const hide = isCardLayout(opts) || !ag.track;
-    if (lyrBtn.hidden !== hide) {
-      lyrBtn.hidden = hide;
-      bar.refresh();
-    }
-    lyrBtn.setAttribute("aria-pressed", String(lyricsOpen));
-    lyrBtn.title = label;
-    lyrBtn.setAttribute("aria-label", label);
+const visualizerBtn = bar.addButton({
+  id: "visualizer", label: "Show visualizer", icon: VISUALIZER_ICON, pressed: false,
+  onClick: () => togglePanel("visualizer"),
+});
+const panelButtons = [["lyrics", lyrBtn], ["visualizer", visualizerBtn]];
+
+function syncPanel() {
+  const shown = activePanel();
+  panelEl.hidden = !shown;
+  els.lyr.hidden = shown !== "lyrics";
+  visualizerEl.hidden = shown !== "visualizer";
+  body.classList.toggle("panel-open", !!shown);
+  const hideButtons = !ag.track;
+  const refresh = panelButtons.some(([, button]) => button.hidden !== hideButtons);
+  for (const [panel, button] of panelButtons) {
+    const pressed = shown === panel;
+    const canHide = pressed && !(panel === "lyrics" && isCardLayout(opts));
+    const label = `${canHide ? "Hide" : "Show"} ${panel}`;
+    button.hidden = hideButtons;
+    button.setAttribute("aria-pressed", String(pressed));
+    button.title = label;
+    button.setAttribute("aria-label", label);
   }
-  if (shown === lyrShownWas) return;
-  lyrShownWas = shown;
+  if (refresh) bar.refresh();
+  if (shown === shownPanel) return;
+  shownPanel = shown;
   relayoutOverlay();
   lyrKey = "";
   updateLyrics(true);
@@ -331,7 +352,7 @@ function lineAt(pos) {
 }
 
 function lyricsFrame(pos, dt) {
-  // the panel is laid out whenever it is open (body.lyr-open); sizes are measured
+  // the lyrics are laid out whenever their panel is open; sizes are measured
   // only when its content or size changes, not every frame
   if (!lyricsShown()) return;
   if (lyrMode === "plain") {
@@ -888,7 +909,7 @@ function applyOptions() {
     setAlbumText(els.album, ag.track, opts.album);
     setAlbumText($("bigAlbum"), ag.track, opts.album);
   }
-  applyLyricsOpen();
+  syncPanel();
   // the layout or the card's size may have changed: the bar looks again at where it sits under
   // the song card and the room it takes, now rather than at the next pointer move
   bar.refresh();
@@ -925,6 +946,7 @@ syncReduced();
 
 let springStart = -1e9;      // performance.now() of the last track change
 const AUDIO_FRESH_MS = 1000;
+const VISUALIZER_AUDIO_FRESH_MS = 600;
 let lastAudioAt = -1e9, pulse = 0, lastBeatSeen = false;
 let level = 0.35, lastT = performance.now(), ambientAt = -1e9;
 const STILL_PHASE = 0.45;
@@ -984,9 +1006,19 @@ function frame(now) {
   expandFrame(dt, now);
   if (ambient) backLayer.step(now);
   if (ag.track) lyricsFrame(ag.positionMs(), dt);
+  if (shownPanel === "visualizer" && !overlayOn) {
+    const live = ag.playback?.track_id === ag.track.id && ag.playback.playing &&
+      now - lastAudioAt < VISUALIZER_AUDIO_FRESH_MS;
+    drawVisualizer(live ? ag.audio : null, dt, still || reduced);
+  }
 }
 
-ag.on("track", () => { showTrack(ag.track); updatePaused(); applyLyricsOpen(); });
+ag.on("track", () => {
+  if (ag.track?.id !== shownId) lastAudioAt = -Infinity;
+  showTrack(ag.track);
+  updatePaused();
+  syncPanel();
+});
 ag.on("playback", () => {
   updatePaused();
   renderControls();
@@ -1026,7 +1058,7 @@ addEventListener("keydown", (e) => {
 
 applyOptions();
 applyColors({});
-applyLyricsOpen();
+syncPanel();
 syncBarPlace();
 renderControls();
 startVisibleLoop(frame);

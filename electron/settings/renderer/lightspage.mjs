@@ -7,10 +7,11 @@ import {
   LIGHTS_DEFAULTS, normalizeLights, lightsScreen, lightsErrorText, buttonSecondsLeft, countdownText, BUTTON_SECONDS,
   groupTargets, targetDetail, toggleTarget, targetsHint, parseBridgeAddress, lightsActions, cancelStillApplies,
   NOT_AVAILABLE_AFTER_MS, LIGHTS_BRIGHTNESS, goveeErrorText, goveeDetail, showSyncOptions, GOVEE_LAN_HINT,
+  beatNote,
 } from "./lights.mjs";
 
 const SOURCE_NOTES = {
-  album: "The song's colors, spread across your lights",
+  album: "The cover's colors, each on its share of your lights",
   accent: "One color: your accent color",
   fixed: "One color you pick",
 };
@@ -266,6 +267,12 @@ export function createLightsPage(ctx) {
     const level = eff.lights_brightness ?? LIGHTS_DEFAULTS.lights_brightness;
     if (!range.matches(":active") && String(range.value) !== String(level)) range.value = level;
     $("lights-brightness-value").textContent = `${Math.round(level * 100)}%`;
+    const beat = eff.lights_beat || LIGHTS_DEFAULTS.lights_beat;
+    for (const r of document.querySelectorAll('input[name="lights-beat"]')) {
+      r.checked = r.value === beat;
+      r.disabled = !live;
+    }
+    $("lights-beat-note").textContent = beatNote(beat, { reducedMotion: eff.reduced_motion === true });
     for (const r of document.querySelectorAll('input[name="lights-speed"]')) {
       r.checked = r.value === (eff.lights_speed || LIGHTS_DEFAULTS.lights_speed);
       r.disabled = !live;
@@ -406,6 +413,9 @@ export function createLightsPage(ctx) {
   const level = () => Math.round(Number(range.value) * 100) / 100;
   range.addEventListener("input", () => ctx.sendThrottled("lights-brightness", { lights_brightness: level() }));
   range.addEventListener("change", () => ctx.sendThrottled("lights-brightness", { lights_brightness: level() }, true));
+  $("lights-beat").addEventListener("change", (e) => {
+    if (e.target.name === "lights-beat") ctx.send({ lights_beat: e.target.value });
+  });
   $("lights-speed").addEventListener("change", (e) => {
     if (e.target.name === "lights-speed") ctx.send({ lights_speed: e.target.value });
   });

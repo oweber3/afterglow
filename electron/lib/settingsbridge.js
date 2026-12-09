@@ -153,6 +153,13 @@ function settingsSize(workArea) {
   return { width: clamp(w * 0.64, 1120, 1680), height: clamp(h * 0.8, 820, 1120) };
 }
 
+// The Home window's opening size: 1200x880 fits three columns of looks, the
+// big preview and the Customize panel without feeling tall. centredBounds
+// clamps it to smaller work areas.
+function homeSize() {
+  return { width: 1200, height: 880 };
+}
+
 // Window bounds: size (clamped to the work area) centred on the work area.
 function centredBounds(workArea, { width = 920, height = 680 } = {}) {
   const w = Math.min(width, workArea.width);
@@ -221,6 +228,7 @@ module.exports = {
   monitorsForWindow,
   centredBounds,
   settingsSize,
+  homeSize,
   loginItemSpec,
   senderAllowed,
 };

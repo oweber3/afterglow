@@ -74,8 +74,9 @@ test("Liquid: same keys, values and defaults", async () => {
 
 test("Map: same keys, values and defaults", async () => {
   const { SETTING_KEYS, DEFAULTS, readOptions } = await view("map");
-  assert.deepEqual(keysOf("map"), ["map_fills_display", "map_tilted"]);
-  assert.deepEqual(keysOf("map"), Object.values(SETTING_KEYS));
+  // map_background is the shared background (web/shared/backdrop.js), not one of the view's own.
+  assert.deepEqual(keysOf("map"), ["map_fills_display", "map_tilted", "map_background"]);
+  assert.deepEqual(keysOf("map").filter((k) => k !== "map_background"), Object.values(SETTING_KEYS));
   assert.deepEqual(LIST.views.map.lyrics, ["lyrics_text_scale"]);
   for (const [name, key] of Object.entries(SETTING_KEYS)) {
     assert.equal(LIST.options[key].kind, "toggle");

@@ -69,11 +69,18 @@ export function withSize(layout, size) {
 // The camera looking at `point` (its ground point lands on FOCUS), facing `heading`.
 // `height` is the camera's height above the ground, `back` how far behind the look-at point it
 // sits: both from MapLook.distance and MapLook.pitch (0 from vertical is straight down).
+//
+// The heading and the tilt stay put for the whole of a frame - the heading is one compass bearing
+// for the song (tour.js) and the tilt comes from the look - while one frame projects a few thousand
+// points through them (city.js). Their sines and cosines are therefore worked out once, here, and
+// the projection reads them; the values are the ones it would have computed itself.
 export function createCamera(layout, point, heading) {
   const look = layout.look;
   const focalStill = look.still.height / 2 / Math.tan(LOOK.halfFieldOfView);
   const distance = focalStill / (look.unit * LOOK.pointsPerMetre);
   const pitch = layout.tilted ? LOOK.tiltDegrees : 0;
+  const tilt = (90 - pitch) * DEG;
+  const radians = heading * DEG;
   return {
     point: { x: point.x, y: point.y },
     heading,
@@ -83,18 +90,21 @@ export function createCamera(layout, point, heading) {
     distance,
     height: distance * Math.cos(pitch * DEG),
     back: distance * Math.sin(pitch * DEG),
-    tilt: (90 - pitch) * DEG,
+    tilt,
     focus: { x: FOCUS.x * layout.size.width, y: FOCUS.y * layout.size.height },
     size: { width: layout.size.width, height: layout.size.height },
+    sinHeading: Math.sin(radians),
+    cosHeading: Math.cos(radians),
+    sinTilt: Math.sin(tilt),
+    cosTilt: Math.cos(tilt),
   };
 }
 
 // The camera's own ground position: the look-at point pulled `back` metres along the heading.
 export function cameraGround(camera) {
-  const radians = camera.heading * DEG;
   return {
-    x: camera.point.x - camera.back * Math.sin(radians),
-    y: camera.point.y - camera.back * Math.cos(radians),
+    x: camera.point.x - camera.back * camera.sinHeading,
+    y: camera.point.y - camera.back * camera.cosHeading,
   };
 }
 
@@ -112,18 +122,13 @@ export function project(camera, point) {
 // Ground metres plus a height above the ground (a roof, say): the ground position, lifted.
 // Height moves a point up the camera's own up axis and towards the camera by sin(tilt).
 export function projectAt(camera, point, height) {
-  const radians = camera.heading * DEG;
-  const sin = Math.sin(radians);
-  const cos = Math.cos(radians);
   const dx = point.x - camera.point.x;
   const dy = point.y - camera.point.y;
-  const right = dx * cos - dy * sin;
-  const along = dx * sin + dy * cos + camera.back;
-  const tiltCos = Math.cos(camera.tilt);
-  const tiltSin = Math.sin(camera.tilt);
-  const depth = along * tiltCos + (camera.height - height) * tiltSin;
+  const right = dx * camera.cosHeading - dy * camera.sinHeading;
+  const along = dx * camera.sinHeading + dy * camera.cosHeading + camera.back;
+  const depth = along * camera.cosTilt + (camera.height - height) * camera.sinTilt;
   if (!(depth > 1e-6)) return null;
-  const up = along * tiltSin - (camera.height - height) * tiltCos;
+  const up = along * camera.sinTilt - (camera.height - height) * camera.cosTilt;
   return {
     x: camera.focus.x + (camera.focal * right) / depth,
     y: camera.focus.y - (camera.focal * up) / depth,
@@ -136,18 +141,17 @@ export function projectAt(camera, point, height) {
 export function unproject(camera, x, y, reach = 6000) {
   const across = (x - camera.focus.x) / camera.focal;
   const up = (camera.focus.y - y) / camera.focal;
-  const cos = Math.cos(camera.tilt);
-  const sin = Math.sin(camera.tilt);
+  const cos = camera.cosTilt;
+  const sin = camera.sinTilt;
   const denominator = sin - up * cos;
   const along = Math.abs(denominator) < 1e-6
     ? reach
     : (camera.height * (cos + up * sin)) / denominator;
   const depth = along * cos + camera.height * sin;
   const right = across * depth;
-  const radians = camera.heading * DEG;
   const ground = cameraGround(camera);
   return {
-    x: ground.x + along * Math.sin(radians) + right * Math.cos(radians),
-    y: ground.y + along * Math.cos(radians) - right * Math.sin(radians),
+    x: ground.x + along * camera.sinHeading + right * camera.cosHeading,
+    y: ground.y + along * camera.cosHeading - right * camera.sinHeading,
   };
 }

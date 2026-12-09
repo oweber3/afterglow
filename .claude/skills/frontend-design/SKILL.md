@@ -1,8 +1,10 @@
 ---
 name: frontend-design
-description: Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults.
+description: Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults. In Afterglow, use it only for a new look's artwork (web/views/<name>/) or the website (site/); app windows follow docs/design.md and the shared tokens instead.
 license: Complete terms in LICENSE.txt
 ---
+
+> **Scope in Afterglow** (note added for this project; the rest of this file is unchanged). Use this guidance only for the artwork of a new look in web/views/<name>/ and for the website in site/. The app's own windows (Settings, Home, the tray flyout, quick settings, the player bar) are not open to a new visual direction: they follow docs/design.md and web/shared/tokens.css, and where this file and design.md disagree, design.md wins. Even inside a look, the shared controls (web/shared/controlbar.js, quickpanel.js) keep their tokens.
 
 # Frontend Design
 

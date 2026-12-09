@@ -91,15 +91,18 @@ def test_one_colour_picked_like_hue_and_only_changes_are_sent():
     # The main (accent) colour at full saturation; a dark colour is dimmer but stays lit.
     assert want["color"] == [255, 128, 0]
     assert 70 * 0.25 <= want["brightness"] < 70
+    # A white is sent as a colour temperature, a neutral one at 4000 K.
     paused = govee.desired_state(Playback("song", False, "#ffffff", ()), settings)
-    assert paused == {"on": True, "brightness": 21, "color": [255, 255, 255]}
+    assert paused == {"on": True, "brightness": 21, "color": [255, 255, 255], "kelvin": 4000}
     fixed = govee.desired_state(dark, settings | {"lights_source": "fixed", "lights_color": "#0000ff"})
     assert fixed == {"on": True, "brightness": 70, "color": [0, 0, 255]}
 
     first = [decode(p)[0] for p in govee.update_packets(want, None)]
     assert first == ["turn", "colorwc", "brightness"]
     assert govee.update_packets(want, want) == []
-    assert [decode(p) for p in govee.update_packets(paused | {"color": want["color"]}, want)] == [
+    assert [decode(p) for p in govee.update_packets(paused, want)] == [
+        ("colorwc", {"color": {"r": 0, "g": 0, "b": 0}, "colorTemInKelvin": 4000}), ("brightness", {"value": 21})]
+    assert [decode(p) for p in govee.update_packets(want | {"brightness": 21}, want)] == [
         ("brightness", {"value": 21})]
 
 

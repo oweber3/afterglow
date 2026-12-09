@@ -118,6 +118,7 @@ bridge.onMessage((msg) => {
         settings: msg.settings, monitors: msg.monitors,
         track: msg.track, connected: msg.connected, loginItem: msg.loginItem,
         appPrefs: msg.appPrefs || null, updates: msg.updates || null, previewOrigin: msg.previewOrigin || null,
+        lockScreenAvailable: msg.platform === "darwin" && msg.lockScreenAvailable === true,
       });
       previewActive = msg.previewActive === true;
       previewVisible = msg.previewVisible === true;
@@ -664,6 +665,8 @@ function renderGeneral(eff, live) {
   setChecked($("start-full-screen"), ap && ap.start_full_screen, !ap);
   setChecked($("close-quits"), ap && ap.close_quits, !ap);
   setChecked($("keep-home-open"), ap && ap.keep_home_open, !ap);
+  $("lock-screen-lyrics-row").hidden = !server.lockScreenAvailable;
+  setChecked($("lock-screen-lyrics"), ap && ap.lock_screen_lyrics, !ap || !server.lockScreenAvailable);
   renderUpdates(ap);
 }
 
@@ -1300,7 +1303,7 @@ const glowRing = $("pv-glow-ring");
 let glowAnimation = null;
 let glowTimer = null;
 function syncGlowMotion(wanted) {
-  if (!wanted || glowRing.classList.contains("off")) {
+  if (!wanted || glowRing.classList.contains("off") || glowRing.classList.contains("ambient")) {
     clearInterval(glowTimer);
     glowTimer = null;
     return;
@@ -1321,6 +1324,7 @@ function renderGlowRing(eff) {
   ring.classList.toggle("off", !eff.glow_enabled);
   ring.classList.toggle("pulse", eff.glow_style === "pulse");
   ring.classList.toggle("drift", eff.glow_style === "drift");
+  ring.classList.toggle("ambient", eff.glow_style === "ambient");
   ring.style.setProperty("--th", `${Math.round(eff.glow_border_px * 0.75)}px`);
   ring.style.setProperty("--br", String(0.25 + 0.75 * eff.glow_brightness));
   ring.style.setProperty("--amp", String(0.8 * eff.glow_beat_sensitivity));
@@ -1328,9 +1332,27 @@ function renderGlowRing(eff) {
   renderGlowColor(eff);
 }
 
+function sidePreviewColor(track, side, fallback) {
+  const arr = track && track.palette_sides && Array.isArray(track.palette_sides[side]) ? track.palette_sides[side] : null;
+  const pick = arr && arr.length ? arr[Math.floor(arr.length / 2)] : null;
+  return isHexColor(pick) ? pick : fallback;
+}
+
 function renderGlowColor(eff) {
-  const color = isHexColor(eff.accent_color) ? eff.accent_color : accentColor(server.track, "#f08a5d");
+  const fixed = isHexColor(eff.accent_color) ? eff.accent_color : null;
+  const color = fixed || accentColor(server.track, "#f08a5d");
   if (glowRing.style.getPropertyValue("--glow") !== color) glowRing.style.setProperty("--glow", color);
+  const pal = !fixed && server.track && Array.isArray(server.track.palette) ? server.track.palette : [];
+  const sides = {
+    top: fixed || sidePreviewColor(server.track, "top", isHexColor(pal[0]) ? pal[0] : color),
+    right: fixed || sidePreviewColor(server.track, "right", isHexColor(pal[1]) ? pal[1] : color),
+    bottom: fixed || sidePreviewColor(server.track, "bottom", isHexColor(pal[2]) ? pal[2] : color),
+    left: fixed || sidePreviewColor(server.track, "left", isHexColor(pal[1]) ? pal[1] : color),
+  };
+  for (const [side, value] of Object.entries(sides)) {
+    const prop = `--glow-${side}`;
+    if (glowRing.style.getPropertyValue(prop) !== value) glowRing.style.setProperty(prop, value);
+  }
 }
 
 // -- controls ----------------------------------------------------------------------
@@ -1446,6 +1468,7 @@ async function setAppPref(key, value) {
 $("start-full-screen").addEventListener("change", (e) => setAppPref("start_full_screen", e.target.checked));
 $("close-quits").addEventListener("change", (e) => setAppPref("close_quits", e.target.checked));
 $("keep-home-open").addEventListener("change", (e) => setAppPref("keep_home_open", e.target.checked));
+$("lock-screen-lyrics").addEventListener("change", (e) => setAppPref("lock_screen_lyrics", e.target.checked));
 $("auto-update").addEventListener("change", (e) => setAppPref("auto_update", e.target.checked));
 async function updatesAction(action) {
   try {

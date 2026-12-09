@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 
 const {
   CHANNELS, FORWARD_TYPES, snapshotMessage, connectionMessage, setSettingsMessage, layoutChanges,
-  monitorsForWindow, centredBounds, settingsSize, loginItemSpec, senderAllowed, loopbackOrigin,
+  monitorsForWindow, centredBounds, settingsSize, homeSize, loginItemSpec, senderAllowed, loopbackOrigin,
 } = require('../lib/settingsbridge');
 const { Controller } = require('../lib/controller');
 const { FeedClient } = require('../lib/feed');
@@ -211,6 +211,11 @@ test('settingsSize grows with the screen, within limits', () => {
   assert.deepEqual(settingsSize({ width: 1366, height: 728 }), { width: 1120, height: 820 });
   assert.deepEqual(settingsSize({ width: 3840, height: 2100 }), { width: 1680, height: 1120 });
   assert.deepEqual(settingsSize(null), { width: 1120, height: 820 });
+});
+
+test('homeSize opens Home big enough for the looks and Customize, clamped on small screens', () => {
+  assert.deepEqual(homeSize(), { width: 1200, height: 880 });
+  assert.deepEqual(centredBounds({ x: 0, y: 0, width: 1440, height: 860 }, homeSize()), { x: 120, y: 0, width: 1200, height: 860 });
 });
 
 test('centredBounds centres on the work area and never exceeds it', () => {

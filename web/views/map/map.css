@@ -35,6 +35,11 @@ html, body {
   background: #000000;
 }
 
+/* A background of the view's own (shared/backdrop.js) owns the page; the map window sits on it. */
+html.ag-bd #map {
+  background: transparent;
+}
+
 /* The canvas is sized in device pixels by map.js (one CSS pixel is one map point). */
 #stage {
   position: absolute;

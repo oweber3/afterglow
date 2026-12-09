@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import viewoptions
-from .protocol import GLOW_STYLES, LIGHTS_DEFAULTS, VIEWS
+from .protocol import GLOW_STYLES, LIGHTS_BEATS, LIGHTS_DEFAULTS, VIEWS
 from .viewoptions import VIEW_NAMES, VIEW_OPTION_DEFAULTS, VIEW_OPTIONS
 
 log = logging.getLogger(__name__)
@@ -168,8 +168,8 @@ FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed", "hero
 # View backgrounds: "black", "art" (the album art, blurred and darkened), "color" (soft album colours),
 # "cover" (the album art itself, sharp, filling the screen; any <view>_background but Album's, whose
 # own sharp cover sits in front of its background already).
-BACKGROUNDS = ("black", "art", "color", "cover")
-ALBUM_BACKGROUNDS = ("black", "art", "color")
+BACKGROUNDS = ("black", "art", "color", "pools", "cover")
+ALBUM_BACKGROUNDS = ("black", "art", "color", "pools")
 VIEW_BACKGROUND_KEYS = ("kinetic_background", "constellation_background", "ribbon_background",
                         "neon_background", "cascade_background", "album_background",
                         "lens_background", "glass_background")
@@ -192,6 +192,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "render_quality": RENDER_QUALITIES,
     "lights_source": ("album", "accent", "fixed"),
     "lights_speed": ("slow", "medium", "fast"),
+    "lights_beat": LIGHTS_BEATS,
 }
 
 

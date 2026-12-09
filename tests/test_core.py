@@ -5,7 +5,7 @@ from PIL import Image
 
 from afterglow import protocol as P
 from afterglow.clock import PositionClock
-from afterglow.color import extract_colors
+from afterglow.color import extract_colors, extract_cover_colors, extract_palette_sides
 from afterglow.config import Config, default_view
 from afterglow.trackinfo import split_artist_album, track_id
 from afterglow.viewoptions import VIEW_OPTION_DEFAULTS
@@ -186,6 +186,45 @@ def test_dark_color_is_lifted_to_be_visible():
 def test_bad_image_falls_back():
     color, palette = extract_colors(b"not an image")
     assert color.startswith("#") and len(palette) == 3
+    c2, p2, sides = extract_cover_colors(b"not an image")
+    assert c2 == color and p2 == palette and sides is None
+    assert extract_palette_sides(b"not an image") is None
+
+
+def test_palette_sides_samples_each_edge_clockwise_and_lifts_dark_colors():
+    def rgb(hex_c):
+        return tuple(int(hex_c[i:i + 2], 16) for i in (1, 3, 5))
+
+    def draw(img):
+        img.paste((0, 0, 0), (0, 0, 100, 100))
+        img.paste((240, 20, 20), (15, 0, 85, 14))    # top = red
+        img.paste((20, 240, 20), (86, 15, 100, 85))  # right = green
+        img.paste((20, 20, 240), (15, 86, 85, 100))  # bottom = blue
+        img.paste((60, 10, 45), (0, 15, 14, 85))     # left = dark magenta (must be lifted)
+        # Corners distinct so clockwise ordering along bottom/left can be checked
+        img.paste((240, 240, 20), (0, 0, 14, 14))    # top-left = yellow
+        img.paste((20, 240, 240), (86, 86, 100, 100))  # bottom-right = cyan
+
+    sides = extract_palette_sides(_png(draw))
+    assert sides is not None
+    assert list(sides.keys()) == ["top", "right", "bottom", "left"]
+    for edge in sides.values():
+        assert len(edge) == 6
+        assert all(c.startswith("#") and len(c) == 7 for c in edge)
+    # Middle samples reflect their edge's hue
+    tr, tg, tb = rgb(sides["top"][2])
+    assert tr > 180 and tr > tg + 100 and tr > tb + 100
+    rr, rg, rb = rgb(sides["right"][2])
+    assert rg > 180 and rg > rr + 100 and rg > rb + 100
+    br, bg, bb = rgb(sides["bottom"][2])
+    assert bb > 180 and bb > br + 100 and bb > bg + 100
+    lr, lg, lb = rgb(sides["left"][2])
+    assert max(lr, lg, lb) >= 140 and lr > lg + 50 and lb > lg + 30
+    # Clockwise order: top[0] & left[-1] are near top-left (yellow), bottom[0] & right[-1] near bottom-right (cyan)
+    assert rgb(sides["top"][0])[0] > 180 and rgb(sides["top"][0])[1] > 180
+    assert rgb(sides["left"][-1])[0] > 180 and rgb(sides["left"][-1])[1] > 180
+    assert rgb(sides["bottom"][0])[1] > 180 and rgb(sides["bottom"][0])[2] > 180
+    assert rgb(sides["right"][-1])[1] > 180 and rgb(sides["right"][-1])[2] > 180
 
 
 # -- config ------------------------------------------------------------------
@@ -241,8 +280,12 @@ def test_corrupt_config_is_backed_up(tmp_path):
 def test_message_shapes():
     t = P.Track("abc", "T", "A", "Al", 1000, "/art/x.jpg", "#ffffff", ["#ffffff"] * 3, "app")
     assert P.track_msg(t) == {"v": 1, "type": "track", "track": t.to_dict()}
+    assert "palette_sides" not in P.track_msg(t)["track"]
     assert P.track_msg(t)["track"]["song_key"] == "a\nt"
     assert P.track_msg(None)["track"] is None
+    sides = {"top": ["#112233"], "right": ["#445566"], "bottom": ["#778899"], "left": ["#aabbcc"]}
+    t_sides = P.Track("abc", "T", "A", "Al", 1000, "/art/x.jpg", "#ffffff", ["#ffffff"] * 3, "app", palette_sides=sides)
+    assert P.track_msg(t_sides)["track"]["palette_sides"] == sides
     pb = P.playback_msg("abc", True, 1234.6, 99)
     no_controls = {"play_pause": False, "next": False, "previous": False, "seek": False,
                    "shuffle": False, "repeat": False, "volume": False}
@@ -362,7 +405,8 @@ def test_validate_setting():
     assert v("glow_brightness", 0) == (True, 0.0) and v("glow_beat_sensitivity", 1) == (True, 1.0)
     assert v("glow_style", "pulse") == (True, "pulse")
     assert v("glow_style", "drift") == (True, "drift")
-    assert set(P.GLOW_STYLES) == {"orbit", "pulse", "drift"}
+    assert v("glow_style", "ambient") == (True, "ambient")
+    assert set(P.GLOW_STYLES) == {"orbit", "pulse", "drift", "ambient"}
     assert v("glow_enabled", False) == (True, False)
 
 

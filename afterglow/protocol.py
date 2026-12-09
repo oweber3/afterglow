@@ -24,7 +24,7 @@ VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "le
 # Transport actions exposed by the platform media readers.
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_MODES = ("none", "track", "list")
-GLOW_STYLES = ("orbit", "pulse", "drift")
+GLOW_STYLES = ("orbit", "pulse", "drift", "ambient")
 AUDIO_STATES = ("on", "off", "unavailable")
 LIGHTS_ACTIONS = ("discover", "pair", "cancel", "forget", "identify")
 GOVEE_ACTIONS = ("govee_scan",)
@@ -36,7 +36,11 @@ LIGHTS_DEFAULTS: dict[str, Any] = {
     "lights_speed": "medium",
     "lights_dim_on_pause": True,
     "lights_targets": [],
+    # (added) Follow the beat: "off" (colours only), "pulse" (lamps flash on
+    # the beat) or "shift" (the colours move one lamp along every bar).
+    "lights_beat": "off",
 }
+LIGHTS_BEATS = ("off", "pulse", "shift")
 
 
 @dataclass
@@ -53,6 +57,12 @@ class Track:
     # (added, optional) Unofficial motion artwork: {"square": url | None,
     # "tall": url | None}. None (the key is left out) when there is none.
     motion: dict[str, str | None] | None = None
+    # (added, optional) Clockwise edge colors from each side of the cover art
+    # for the "ambient" glow style: {"top", "right", "bottom", "left"}.
+    palette_sides: dict[str, list[str]] | None = None
+    # (backend only, never sent) The cover's colours for lamps with their share
+    # of it: [(#rrggbb, weight)], strongest first (afterglow/color.py).
+    lamp_colors: list[tuple[str, float]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         # The lyrics module loads platform adapters that use protocol constants.
@@ -72,6 +82,8 @@ class Track:
         }
         if self.motion and (self.motion.get("square") or self.motion.get("tall")):
             d["motion"] = {"square": self.motion.get("square"), "tall": self.motion.get("tall")}
+        if self.palette_sides and all(self.palette_sides.get(k) for k in ("top", "right", "bottom", "left")):
+            d["palette_sides"] = {k: list(self.palette_sides[k]) for k in ("top", "right", "bottom", "left")}
         return d
 
 
@@ -333,16 +345,32 @@ def status_msg(source_app: str | None, track_title: str | None, track_artist: st
                 version=version, connected=True, **extra)
 
 
-def audio_msg(level: float, beat: bool, spectrum: Iterable[float] | None = None) -> dict[str, Any]:
+_UNSET: Any = object()
+
+
+def audio_msg(level: float, beat: bool, spectrum: Iterable[float] | None = None, *,
+              tempo: float | None = _UNSET, next_beat_ms: float | None = _UNSET,
+              energy: float | None = None) -> dict[str, Any]:
     """System audio level (0..1) and beat flag, about 30 per second.
 
     ``spectrum`` (added): 24 band levels 0..1, lowest frequency first, rounded
     to two places. Included when passed: `afterglow.audio.audio_stream` always
     passes one (zeros for silence, no device or paused).
+
+    ``tempo``, ``next_beat_ms`` and ``energy`` (added, afterglow/rhythm.py): the
+    beat clock's tempo in BPM and the milliseconds to its next beat (both null
+    until it has locked on), and how loud this part of the song is, 0..1.
+    Included when passed: the stream always passes them.
     """
     msg = _msg("audio", level=round(float(level), 3), beat=bool(beat))
     if spectrum is not None:
         msg["spectrum"] = [round(float(v), 2) for v in spectrum]
+    if tempo is not _UNSET:
+        msg["tempo"] = None if tempo is None else round(float(tempo), 1)
+    if next_beat_ms is not _UNSET:
+        msg["next_beat_ms"] = None if next_beat_ms is None else max(0, round(float(next_beat_ms)))
+    if energy is not None:
+        msg["energy"] = round(float(energy), 3)
     return msg
 
 
