@@ -149,9 +149,10 @@ SPREAD_MAX_SPAN_MS = 30_000
 # 11: record the matched duration and retry outdated optional-source checks.
 # 12: an uncensored find from a later provider beats a bleeped one; plural credit labels.
 # 13: credit lines removed for every source and at the end.
+# 14: more credit labels ("人声", "混音助理", "Mix assistant") and long credit blocks.
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
-CACHE_VERSION = 13
+CACHE_VERSION = 14
 
 
 # --------------------------------------------------------------------------
@@ -1347,6 +1348,7 @@ _CREDIT_LABELS = (
     "作词", "作曲", "编曲", "制作", "制作人", "混音", "母带", "和声", "吉他", "贝斯",
     "鼓", "监制", "录音", "统筹", "出品", "演唱", "原唱", "词", "曲", "发行", "企划",
     "和音", "配唱", "弦乐", "键盘", "录音室", "混音师", "母带工程师", "出品人", "版权",
+    "人声", "伴唱", "说唱", "合声", "乐器", "采样", "音效", "后期", "封面", "设计",
     "lyricist", "composer", "arranger", "producer", "writer", "songwriter",
     "written by", "lyrics by", "music by", "arranged by", "produced by",
     "mixed by", "mastered by", "recorded by", "executive producer",
@@ -1358,7 +1360,17 @@ _CREDIT_LABELS = (
     "backing vocals", "guitar", "bass", "drums", "keys", "keyboards", "piano",
     "strings", "synth", "saxophone", "trumpet", "horns", "mixing", "mastering",
     "recording", "studio", "assistant engineer", "artwork", "cover art",
+    "mix", "mix engineer", "mix assistant", "assistant", "vocal", "vocal engineer",
+    "vocal editor", "vocal editing", "additional vocals", "recording engineer",
 )
+
+# A Chinese label is often two known parts run together with no space
+# ("混音助理", "混音工程师", "人声录音师"). A head of only Chinese characters, at most
+# _CJK_HEAD_MAX long, counts when it starts with a known label of two or more
+# characters or ends with a role word.
+_CJK_HEAD_MAX = 8
+_CJK_ROLE_ENDINGS = ("师", "助理", "编辑", "监制", "制作", "统筹", "设计", "总监", "编写", "录制")
+_CJK_HEAD = re.compile(r"^[一-鿿]+$")
 
 # Korean publisher credits are uppercase only: "op:" or "sp:" stays a lyric.
 _CREDIT_LABELS_UPPER = ("OP", "SP")
@@ -1399,6 +1411,11 @@ def _is_credit_line(text: str) -> bool:
     if any(raw_head.startswith(form) and (len(raw_head) == len(form) or raw_head[len(form)] in " /")
            for form in _CREDIT_LABELS_UPPER):
         return True
+    if _CJK_HEAD.match(raw_head) and len(raw_head) <= _CJK_HEAD_MAX:
+        if raw_head.endswith(_CJK_ROLE_ENDINGS) or any(
+                raw_head.startswith(label) for label in _CREDIT_LABELS
+                if len(label) >= 2 and _CJK_HEAD.match(label)):
+            return True
     head = raw_head.casefold()
     return any(head.startswith(form) and (len(head) == len(form) or head[len(form)] in " /")
                for label in _CREDIT_LABELS for form in (label + "s", label))
@@ -1465,11 +1482,19 @@ def _edge_drops(texts: list[Any], query: TrackQuery) -> set[int]:
     positions = _text_positions(texts)
     first = positions[0] if positions else -1
     drop: set[int] = set()
-    for window in (positions[:CREDIT_EDGE_LINES], positions[-CREDIT_EDGE_LINES:]):
+    # Each window reaches further while the block of credits at its edge goes on,
+    # so a long credit block (a dozen roles) is dropped whole.
+    for order in (positions, positions[::-1]):
         after_credit = False
-        for idx in window:
+        all_dropped = True  # every line so far in this direction was dropped
+        for count, idx in enumerate(order):
             text = texts[idx]
-            if _is_credit_line(text):
+            credit = _is_credit_line(text)
+            if count >= CREDIT_EDGE_LINES and not (all_dropped and credit):
+                break
+            all_dropped = all_dropped and (credit or (after_credit and _is_sample_citation(text))
+                                           or _is_notice_line(text, query, idx == first))
+            if credit:
                 drop.add(idx)
                 after_credit = True
             elif after_credit and _is_sample_citation(text):

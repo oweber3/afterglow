@@ -1938,6 +1938,16 @@ def test_chain_keeps_a_sample_citation_without_a_credit_line_before_it(tmp_path)
     "母带工程师：Ash",
     "出品人：Bo",
     "版权：Loom Music",
+    "人声：Alice Made-Up",
+    "混音助理：Bob Example",
+    "混音工程师：CAROL EXAMPLE",
+    "人声录音师：Dee",
+    "母带后期：Eve",
+    "Mix assistant: Fay",
+    "Mix engineer: Gus",
+    "Assistant mixing engineer: Hal",
+    "Vocal engineer: Ida",
+    "Additional vocals: Jo",
 ])
 def test_more_credit_labels(text):
     assert lyrics._is_credit_line(text)
@@ -1951,6 +1961,8 @@ def test_more_credit_labels(text):
     "My keys: left at the door",
     "A&R of my heart",
     "The studio walls: closing in",
+    "Mixed feelings: again",
+    "我想你：每一天",
 ])
 def test_credit_detector_leaves_similar_sung_lines_alone(text):
     assert not lyrics._is_credit_line(text)
@@ -2054,3 +2066,19 @@ def test_chain_keeps_section_headers(tmp_path):
     result = _synced_with("[Chorus]", "(Instrumental)", "Paper lanterns drift")
     res = run_chain([FakeProvider("a", result)], tmp_path)
     assert [line["text"] for line in res.lines] == ["[Chorus]", "(Instrumental)", "Paper lanterns drift"]
+
+
+def test_chain_drops_a_credit_block_longer_than_the_edge_window(tmp_path):
+    credits = [f"{label}：Made-Up Person {n}" for n, label in enumerate(
+        ["作词", "作曲", "制作人", "人声", "编曲", "吉他", "贝斯", "鼓", "录音师",
+         "混音工程师", "混音助理", "母带工程师"])]
+    sung = [f"Made-up line {n}" for n in range(30)]
+    res = run_chain([FakeProvider("a", _synced_with(*credits, *sung, *credits))], tmp_path)
+    assert [line["text"] for line in res.lines] == sung
+
+
+def test_chain_window_does_not_grow_past_a_sung_line(tmp_path):
+    texts = [f"Made-up line {n}" for n in range(30)]
+    texts[11] = "Producer: Middle"  # past the window, after sung lines
+    res = run_chain([FakeProvider("a", _synced_with(*texts))], tmp_path)
+    assert "Producer: Middle" in [line["text"] for line in res.lines]
