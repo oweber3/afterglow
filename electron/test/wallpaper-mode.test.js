@@ -198,3 +198,24 @@ test('Home sends the main screen\'s look with Start, and again when it changes w
   const actions = fs.readFileSync(path.join(__dirname, '..', 'home', 'index.js'), 'utf8');
   assert.match(actions, /'setLockScreenLook'/, 'Home may send it');
 });
+
+test('after a Stop that failed part way, a look change neither turns the mode back on nor hides the error', async () => {
+  let url = 'http://127.0.0.1:8766/views/bubbles/?wallpaper=1';
+  let failTeardown = true;
+  const { mode, calls } = fixture({
+    getURL: () => url,
+    teardown: async () => { calls.push('teardown'); if (failTeardown) { failTeardown = false; throw Error('Busy'); } },
+  });
+  await mode.start();
+  await mode.stop();
+  assert.match(mode.state().error, /Busy/);
+  const before = calls.length;
+  await mode.update(); // same look (the feed came back)
+  url = 'http://127.0.0.1:8766/views/kinetic/?wallpaper=1';
+  await mode.update(); // a new look
+  assert.equal(calls.length, before, 'nothing reapplied');
+  assert.match(mode.state().error, /Busy/, 'the Stop error still shows');
+  await mode.stop(); // Stop again finishes it
+  assert.equal(mode.state().active, false);
+  assert.equal(mode.state().error, '');
+});
