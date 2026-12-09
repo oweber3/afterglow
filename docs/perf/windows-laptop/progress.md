@@ -67,3 +67,20 @@ private memory 1480 / 1483 MB vs 789 / 778 MB.
   578-662 MB with the settings window open.
 - backend: 0.36/0.46 % (mock), 0.31/0.44 % (real, no client), 0.23/0.00 % (real, one client);
   private 45.6 / 46.3 / 52.1 MB. Apple Music was not open, so it was an idle backend.
+
+## Runs 7-8
+
+- soak: both passes done (`soak-1.json`, `soak-2.json`). Heap slopes 0.02-0.10 MB/min (no JS
+  leak), DOM identical between passes (bubbles 298→438, cascade 338→432, ribbon 309→296),
+  renderer private memory up 0.13-2.65 MB/min in both passes (worth a longer soak).
+- battery (step 8): **skipped by the owner** rather than unplug the laptop. Nothing measured,
+  nothing estimated; the report says so.
+- extra, not one of the numbered runs: Aura alone, mock paused, at Full and Balanced
+  (`aura-paused-full.json`, `aura-paused-balanced.json`). 11.6 % vs 11.4 % total, so Aura's
+  Balanced regression comes from the playing lyrics, not the colour fields.
+
+## Check
+
+`docs/perf/windows-laptop/verify.py` re-reads every table in the report from the JSON:
+432 numbers, 0 mismatches. Run it with the JSON folder present (`AFTERGLOW_PERF_JSON` overrides the
+default `%TEMP%\afterglow-perf`).
