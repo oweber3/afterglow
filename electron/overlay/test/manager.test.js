@@ -59,7 +59,7 @@ test('one window per enabled display; ignores the mouse and shows without focus'
   m.reconcile([D1, D2]);
   assert.equal(m.count, 2);
   const [w1] = FakeWindow.all;
-  assert.deepEqual(w1.calls.find((c) => c[0] === 'setIgnoreMouseEvents'), ['setIgnoreMouseEvents', true, { forward: true }]);
+  assert.deepEqual(w1.calls.find((c) => c[0] === 'setIgnoreMouseEvents'), ['setIgnoreMouseEvents', true], 'no mouse forwarding: it made the pointer flicker over the view');
   assert.deepEqual(w1.calls.find((c) => c[0] === 'setAlwaysOnTop'), ['setAlwaysOnTop', true, 'screen-saver']);
   assert.deepEqual(w1.calls.find((c) => c[0] === 'loadFile'), ['loadFile', PAGE, { query: { border: '6' } }]);
   w1.emit('ready-to-show');

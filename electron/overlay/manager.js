@@ -83,7 +83,9 @@ class OverlayWindows {
     this.wins.set(w.monitorId, entry);
     const alive = () => !win.isDestroyed() && this.wins.get(w.monitorId) === entry;
 
-    win.setIgnoreMouseEvents(true, { forward: true });
+    // no { forward: true }: the glow never uses the mouse, and forwarding mouse moves to a window on
+    // top makes Windows flip the pointer between its arrow and the hand of the view underneath
+    win.setIgnoreMouseEvents(true);
     win.setAlwaysOnTop(true, 'screen-saver');
 
     const wc = win.webContents;
