@@ -19,6 +19,13 @@ const glowJs = readFileSync(path.join(RENDERER, "glow.mjs"), "utf8");
 
 const rules = css.replace(/\/\*[\s\S]*?\*\//g, ""); // comments out of the way
 
+test("the wallpaper iframe uses the glow page's default color scheme for a transparent canvas", () => {
+  const bubbles = readFileSync(path.join(HERE, "..", "web", "views", "bubbles", "bubbles.css"), "utf8");
+  assert.match(bubbles, /\.wallpaper-glow\s*\{[^}]*color-scheme:\s*normal\s*;/);
+  assert.doesNotMatch(rules, /color-scheme\s*:/);
+  assert.match(rules, /html, body\s*\{[^}]*background:\s*transparent\s*;/);
+});
+
 test("the page is four edge bands, each with both palette layers and its drift canvas", () => {
   const lines = html.split("\n").filter((l) => l.includes('class="edge '));
   assert.equal(lines.length, 4, "four bands");
