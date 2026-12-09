@@ -213,10 +213,10 @@ function render(deferDialogs = false) {
     $("floating-label").textContent = fl.open ? "Close floating lyrics" : "Floating lyrics";
     $("floating-btn").setAttribute("aria-pressed", String(Boolean(fl.open)));
   }
-  const lock = app.lockScreenMode;
+  const lock = app.platform === "darwin" ? app.lockScreenMode : null;
   const lockButton = $("lock-screen-btn");
   lockButton.hidden = !lock || app.setup === true;
-  lockButton.disabled = !lock || lock.busy || (!lock.active && app.backend !== "running");
+  lockButton.disabled = lockButton.hidden || lock.busy || (!lock.active && app.backend !== "running");
   lockButton.setAttribute("aria-pressed", String(Boolean(lock?.active)));
   lockButton.textContent = lock?.busy ? "Updating lock screen…" :
     lock?.active ? "Stop lock screen mode" : "Start lock screen mode";

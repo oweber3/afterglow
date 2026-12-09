@@ -118,7 +118,7 @@ bridge.onMessage((msg) => {
         settings: msg.settings, monitors: msg.monitors,
         track: msg.track, connected: msg.connected, loginItem: msg.loginItem,
         appPrefs: msg.appPrefs || null, updates: msg.updates || null, previewOrigin: msg.previewOrigin || null,
-        lockScreenAvailable: msg.lockScreenAvailable === true,
+        lockScreenAvailable: msg.platform === "darwin" && msg.lockScreenAvailable === true,
       });
       previewActive = msg.previewActive === true;
       previewVisible = msg.previewVisible === true;

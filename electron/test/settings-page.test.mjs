@@ -28,6 +28,12 @@ function prop(body, name) {
 }
 const px = (value) => Number(String(value).replace(/px$/, ""));
 
+test("the lock screen preference starts hidden and requires Mac support from the snapshot", () => {
+  assert.match(html, /id="lock-screen-lyrics-row" hidden/);
+  assert.match(js, /lockScreenAvailable: msg\.platform === "darwin" && msg\.lockScreenAvailable === true/);
+  assert.match(js, /\$\("lock-screen-lyrics-row"\)\.hidden = !server\.lockScreenAvailable/);
+});
+
 // AG22: the tab bar is fixed over the window, so the page scrolls in the space above it.
 test("the tab bar has its own strip at the bottom: nothing scrolls under it", () => {
   const tabsH = px(prop(rule(css, ":root"), "--tabs-h"));

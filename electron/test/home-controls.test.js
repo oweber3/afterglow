@@ -12,6 +12,26 @@ const { ACTIONS } = require('../home');
 
 const ROOT = path.join(__dirname, '..');
 
+test('Home shows lock screen mode and its status only on a supported Mac', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'home/renderer/home.mjs'), 'utf8');
+  const start = source.indexOf('  const lock =');
+  const end = source.indexOf('  renderKeys(', start);
+  const render = new vm.Script(source.slice(start, end));
+  const state = { active: false, busy: false, error: 'Try again.' };
+  for (const [platform, lockScreenMode, setup, visible] of [
+    ['win32', state, false, false],
+    ['darwin', null, false, false],
+    ['darwin', state, true, false],
+    ['darwin', state, false, true],
+  ]) {
+    const elements = new Map();
+    for (const id of ['lock-screen-btn', 'lock-screen-status']) elements.set(id, { setAttribute() {} });
+    render.runInNewContext({ app: { platform, lockScreenMode, setup, backend: 'running' }, $: (id) => elements.get(id) });
+    assert.equal(elements.get('lock-screen-btn').hidden, !visible, platform);
+    assert.equal(elements.get('lock-screen-status').hidden, !visible, platform);
+  }
+});
+
 test('controlMessage validates commands and formats v1 control messages', () => {
   assert.deepEqual(CONTROL_COMMANDS, ['play_pause', 'previous', 'next', 'seek']);
   assert.deepEqual(controlMessage({ command: 'play_pause' }), { v: 1, type: 'control', action: 'play_pause' });

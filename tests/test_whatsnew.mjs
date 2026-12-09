@@ -100,8 +100,23 @@ function fakeRepo() {
   git(["checkout", "-q", "main"]);
   commit("fix: lyrics stay in time after sleep", "2026-11-07T12:00:00Z");
   commit("chore: tidy", "2026-11-07T13:00:00Z");
-  return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, commit, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
+
+test("collect replaces lock screen commit titles with one capability-gated introduction", () => {
+  const repo = fakeRepo();
+  try {
+    repo.commit("feat: add Retina lock screen mode to Afterglow Dev");
+    repo.commit("perf: reduce lock screen rendering load");
+    const { versions: [latest] } = collect({ cwd: repo.dir, version: "0.2.1-dev.7" });
+    assert.deepEqual(latest.highlights, ["Lyrics stay in time after sleep"]);
+    assert.equal(latest.more, 0);
+    assert.match(latest.lockScreenModeHighlight, /Introducing Lock Screen Mode/);
+    assert.match(latest.lockScreenModeHighlight, /Start lock screen mode.*lock your Mac.*Stop lock screen mode/);
+  } finally {
+    repo.done();
+  }
+});
 
 test("collect: every release in the history, newest first, plus the version being built", () => {
   const repo = fakeRepo();

@@ -171,18 +171,6 @@ async function start() {
     setup: setupOpen,
   });
   introOpen = appstate.introOpen({ introSeen: p.intro_seen });
-  // What's new after an update (never on a fresh install, in a development copy or Afterglow Dev).
-  const wn = whatsnew.startupDecision({
-    current: app.getVersion(),
-    lastSeen: p.last_seen_version,
-    setupDone: !setupOpen,
-    dev: !app.isPackaged || CHANNEL.id === 'dev',
-    force: process.env.AFTERGLOW_WHATS_NEW === '1',
-    notes: whatsnew.loadNotes(undefined, log),
-  });
-  if (wn.record) prefs.set({ last_seen_version: wn.record });
-  whatsNew = whatsnew.updateState(wn.versions, ++whatsNewId);
-  if (whatsNew) log(`what's new: ${wn.versions.map((v) => v.version).join(', ')}`);
   updater = createUpdater(p);
   fullScreen = mode.fullScreen;
   log(`starting ${fullScreen ? 'in full screen' : 'with the home window'}${atLogin ? ' (launched at sign-in)' : ''}`);
@@ -213,6 +201,18 @@ async function start() {
       getURL: () => feed.connected ? primaryLookURL(HTTP_URL, controller.getEnabledDisplays()) : null,
     });
   }
+  // Read the notes once the available controls are known.
+  const wn = whatsnew.startupDecision({
+    current: app.getVersion(),
+    lastSeen: p.last_seen_version,
+    setupDone: !setupOpen,
+    dev: !app.isPackaged || CHANNEL.id === 'dev',
+    force: process.env.AFTERGLOW_WHATS_NEW === '1',
+    notes: loadWhatsNewNotes(),
+  });
+  if (wn.record) prefs.set({ last_seen_version: wn.record });
+  whatsNew = whatsnew.updateState(wn.versions, ++whatsNewId);
+  if (whatsNew) log(`what's new: ${wn.versions.map((v) => v.version).join(', ')}`);
   // The glow (overlay) follows the same list as the lyric windows: empty unless full screen.
   displaysApi._attach({ getEnabledDisplays: enabledForWindows }, { port: PORT, httpUrl: HTTP_URL, wsUrl: WS_URL, mock: MOCK });
   windows = new WindowManager({
@@ -523,6 +523,10 @@ function logoUrl() {
   return logoCache;
 }
 
+function loadWhatsNewNotes() {
+  return whatsnew.loadNotes(undefined, log, { lockScreenMode: Boolean(wallpaperMode) });
+}
+
 // Everything the home window shows besides the feed's own messages.
 function pushApp() {
   if (!home || !controller || !prefs) return;
@@ -717,7 +721,7 @@ const actions = {
   // "What's new" (home window, tray, Mac app menu): every version in this build's notes.
   showWhatsNew: () => {
     if (shuttingDown) return;
-    whatsNew = whatsnew.historyState(whatsNew, whatsnew.loadNotes(undefined, log), ++whatsNewId);
+    whatsNew = whatsnew.historyState(whatsNew, loadWhatsNewNotes(), ++whatsNewId);
     pushApp();
     showHome();
   },
