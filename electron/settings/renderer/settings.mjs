@@ -1490,7 +1490,7 @@ $("open-notices").addEventListener("click", async () => {
   try {
     error = await bridge.openNotices();
   } catch { /* no bridge to the main process: the note below says so */ }
-  if (error) noticesError.textContent = "Could not open the notices file. Try again, or open THIRD-PARTY-NOTICES.txt in the folder Afterglow is installed in.";
+  if (error) noticesError.textContent = "Could not open the notices file. Try again, or open THIRD-PARTY-NOTICES.txt in the resources folder inside Afterglow’s install folder (on a Mac, inside the Afterglow app).";
 });
 
 // -- Esc -----------------------------------------------------------------------------------
