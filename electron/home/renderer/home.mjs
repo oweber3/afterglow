@@ -23,7 +23,8 @@ import { qualitySetting, resolveQuality } from "../../../web/shared/quality.js";
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
 const renderLivePreview = createLivePreview($("hero-preview"), () => bridge.ready());
-const renderCustomise = createCustomise(bridge);
+// More options folding open or shut: the glass keeps its height inside the window (liquid-glass.js).
+const renderCustomise = createCustomise(bridge, { onResize: () => customiseGlass.refit() });
 let selectedLook;
 const renderLookPicker = createLookPicker({
   setView: (number, view) => bridge.action("setView", { number, view }),
