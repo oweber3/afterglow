@@ -84,7 +84,7 @@ function showSaved(state) {
     el.classList.add("ok");
     savedTimer = setTimeout(() => el.classList.add("fade"), 1500);
   } else if (state === "err") {
-    el.textContent = server.connected ? "Not saved (the backend didn't accept it)" : "Not saved (backend not connected)";
+    el.textContent = server.connected ? "Not saved (the lyrics service didn't accept it)" : "Not saved (the lyrics service isn't connected)";
     el.classList.add("err");
     savedTimer = setTimeout(() => el.classList.add("fade"), 4000);
   }
