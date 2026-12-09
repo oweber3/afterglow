@@ -113,12 +113,22 @@ export function symbolPaths(name) {
 // can draw has changed.
 const listeners = new Set();
 
+// How many times what this module can draw has changed: a symbol that finished loading, the word
+// table that arrived. A view that keeps a picture of a card keeps this number in its key, so a
+// glyph that turns up after the picture was drawn is drawn into a new one.
+let revision = 0;
+
+export function glyphsRevision() {
+  return revision;
+}
+
 export function onGlyphsChanged(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
 
 function announce() {
+  revision += 1;
   for (const fn of listeners) {
     try {
       fn();

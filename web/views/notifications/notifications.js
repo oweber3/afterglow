@@ -337,6 +337,7 @@ startLoop((now) => {
     pxScale: feed.scale,
     device: { width, height, dpr },
     pictureFor: wordPicture,
+    revision,
   });
 
   // The words the canvas has on it, for the live region. A lyric item carries its whole line, which
