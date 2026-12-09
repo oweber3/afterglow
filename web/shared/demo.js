@@ -15,6 +15,7 @@
 // { type: "afterglow-demo-ready" } once the view's client exists, so the parent can send settings.
 
 import { AfterglowClient } from "./client.js";
+import { attachWallpaperGlow, isWallpaper } from "./wallpaper-glow.js";
 import { DEMO_TRACK, DEMO_DURATION_MS, DEMO_LINES, demoLyrics } from "./demosong.js";
 
 export const DEMO_MESSAGE = "afterglow-demo";
@@ -44,10 +45,18 @@ export function isEmbed(search = typeof location !== "undefined" ? location.sear
   }
 }
 
-export function createClient(options = {}) {
+// ?wallpaper=1 (Mac lock screen mode): the client also carries the glow (wallpaper-glow.js) as
+// `client.wallpaperGlow`. It draws on its own frame loop, or with { wallpaperGlow: "manual" } only
+// when the look calls client.wallpaperGlow.draw() in its own frame.
+export function createClient({ wallpaperGlow, ...options } = {}) {
   if (isDemo()) return new DemoClient(options);
-  if (isEmbed() && typeof document !== "undefined") hidePlayerChrome(document);
-  return new AfterglowClient(options);
+  // The lock screen is a picture with nothing to click: no player bar there either.
+  if ((isEmbed() || isWallpaper()) && typeof document !== "undefined") hidePlayerChrome(document);
+  const client = new AfterglowClient(options);
+  if (isWallpaper() && typeof document !== "undefined") {
+    client.wallpaperGlow = attachWallpaperGlow(client, { ownLoop: wallpaperGlow !== "manual" });
+  }
+  return client;
 }
 
 // Settings from the embedding page, cleaned: plain values only (string, finite number, boolean),

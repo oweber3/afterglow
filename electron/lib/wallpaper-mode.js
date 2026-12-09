@@ -1,10 +1,13 @@
 'use strict';
 
-const { viewUrl } = require('./views');
+const { lookView, viewUrl } = require('./views');
 
-function wallpaperLookURL(origin, displays) {
+// The lock screen shows the look picked for the main screen in Home (`view`), or, with none
+// given, the main screen's look while it shows lyrics, else Bubbles.
+function wallpaperLookURL(origin, displays, view) {
   const primary = displays.find((display) => display.primary);
-  return viewUrl(origin, 'bubbles', primary?.monitorId, 'wallpaper=1&fps=60&quality=full');
+  const look = lookView(view) || lookView(primary?.view) || 'bubbles';
+  return viewUrl(origin, look, primary?.monitorId, 'wallpaper=1&fps=60&quality=full');
 }
 
 function wallpaperCaptureGeometry({ bounds, scaleFactor }, nativeSize) {
@@ -24,6 +27,7 @@ function wallpaperCaptureGeometry({ bounds, scaleFactor }, nativeSize) {
 
 function createWallpaperMode({ getURL, prepare, apply, restore, teardown, keepDisplayAwake, onChange = () => {} }) {
   let active = false;
+  let activeURL = null;
   let busy = false;
   let error = '';
   let releaseDisplay;
@@ -50,15 +54,26 @@ function createWallpaperMode({ getURL, prepare, apply, restore, teardown, keepDi
 
   return {
     state,
+    // Starts lock screen mode; while it is on, a different look (a new address) restarts it with
+    // that look, and the same look changes nothing.
     start: () => run(async () => {
-      if (active) return;
       const url = getURL();
+      if (active && (!url || url === activeURL)) return;
       if (!url) throw new Error('Connect to Afterglow before starting lock screen mode.');
+      if (active) {
+        await restore();
+        releaseDisplay?.();
+        releaseDisplay = undefined;
+        await teardown();
+        active = false;
+        activeURL = null;
+      }
       try {
         await prepare(url);
         await apply();
         releaseDisplay = keepDisplayAwake?.();
         active = true;
+        activeURL = url;
       } catch (failure) {
         try {
           await restore();
@@ -82,6 +97,7 @@ function createWallpaperMode({ getURL, prepare, apply, restore, teardown, keepDi
         throw failure;
       }
       active = false;
+      activeURL = null;
     }),
   };
 }

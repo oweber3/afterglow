@@ -229,7 +229,7 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     syncScrollCue();
   }
 
-  return function render({ screens: nextScreens = [], fullScreen, favourites: nextFavourites = [] }, art) {
+  function render({ screens: nextScreens = [], fullScreen, favourites: nextFavourites = [] }, art) {
     const sorted = sortMonitors(nextScreens);
     const signature = JSON.stringify([
       sorted.map(({ id, number, view, active, displayName, primary }) => [id, number, view, active, displayName, primary]),
@@ -256,7 +256,14 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     primary.setAttribute("aria-pressed", String(Boolean(fullScreen) && !primary.disabled));
     $("live-dot").hidden = primary.getAttribute("aria-pressed") !== "true";
     $("primary-label").textContent = primaryLabel(fullScreen, screens);
+  }
+
+  // The look picked for the main screen (on or off), for lock screen mode: null with no screens.
+  render.mainScreenLook = () => {
+    const screen = screens.find((item) => item.primary) ?? screens[0];
+    return screen ? screenLook(screen, rememberedLooks.get(screen.id)) : null;
   };
+  return render;
 
   function updateArt(art) {
     if (art === lastArt) return;

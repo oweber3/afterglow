@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { wallpaperLookURL, wallpaperCaptureGeometry, createWallpaperMode } = require('../lib/wallpaper-mode');
 
-test('wallpaper URL uses the primary Bubbles configuration and a header-free Full view', () => {
+test('wallpaper URL with no look picked falls back to Bubbles on the primary screen, header-free and Full', () => {
   const url = new URL(wallpaperLookURL('http://127.0.0.1:8766', [
     { primary: false, monitorId: 'other' }, { primary: true, monitorId: 'left / right' },
   ]));
@@ -95,4 +95,64 @@ test('a renderer teardown failure can be retried through Stop', async () => {
   assert.equal(mode.state().active, false);
   assert.equal(attempts, 2);
   assert.equal(calls.filter((call) => call === 'release-display').length, 1);
+});
+
+// The lock screen shows the look picked in Home, not always Bubbles (the bug this fixes).
+test('wallpaper URL shows the look Home picked for the main screen', () => {
+  const displays = [{ primary: true, monitorId: 'main', view: 'neon' }];
+  for (const [view, folder] of [['kinetic', 'kinetic'], ['notifications', 'notifications'], ['album_art', 'album'], ['eclipse', 'eclipse']]) {
+    const url = new URL(wallpaperLookURL('http://127.0.0.1:8766', displays, view));
+    assert.equal(url.pathname, `/views/${folder}/`, view);
+    assert.equal(url.searchParams.get('wallpaper'), '1');
+    assert.equal(url.searchParams.get('monitor'), 'main');
+  }
+  // No pick (or one that is not a look): the main screen's own look while it shows lyrics.
+  for (const view of [undefined, null, 'off', '../x', 'nope']) {
+    assert.equal(new URL(wallpaperLookURL('http://127.0.0.1:8766', displays, view)).pathname, '/views/neon/', String(view));
+  }
+  // Nothing at all: Bubbles, as before.
+  assert.equal(new URL(wallpaperLookURL('http://127.0.0.1:8766', [], 'off')).pathname, '/views/bubbles/');
+});
+
+test('picking another look while lock screen mode is on restarts it with that look; the same look does nothing', async () => {
+  let url = 'http://127.0.0.1:8766/views/bubbles/?wallpaper=1';
+  const prepared = [];
+  const { mode, calls } = fixture({
+    getURL: () => url,
+    prepare: async (address) => { calls.push('prepare'); prepared.push(address); },
+  });
+  await mode.start();
+  await mode.start(); // the same look again: nothing
+  assert.deepEqual(calls, ['prepare', 'apply', 'keep-display-awake']);
+  url = 'http://127.0.0.1:8766/views/kinetic/?wallpaper=1';
+  await mode.start();
+  assert.equal(mode.state().active, true);
+  assert.deepEqual(calls, ['prepare', 'apply', 'keep-display-awake',
+    'restore', 'release-display', 'teardown', 'prepare', 'apply', 'keep-display-awake']);
+  assert.deepEqual(prepared, ['http://127.0.0.1:8766/views/bubbles/?wallpaper=1', url]);
+  // Stop still turns it off, once.
+  await mode.stop();
+  assert.equal(mode.state().active, false);
+  assert.equal(calls.filter((call) => call === 'release-display').length, 2);
+  assert.equal(calls.at(-1), 'teardown');
+});
+
+test('the lock screen renderer accepts any look, not only Bubbles', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const worker = fs.readFileSync(path.join(__dirname, '..', 'lib', 'wallpaper-worker.js'), 'utf8');
+  assert.doesNotMatch(worker, /\/views\/bubbles\//);
+  assert.ok(worker.includes(String.raw`/^\/views\/[a-z0-9_]{1,40}\/$/.test(address.pathname)`), 'one safe folder under /views/');
+});
+
+test('Home sends the main screen\'s look with Start, and again when it changes while on', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const home = fs.readFileSync(path.join(__dirname, '..', 'home', 'renderer', 'home.mjs'), 'utf8');
+  assert.match(home, /lockScreenLookSent = renderLookPicker\.mainScreenLook\(\);\r?\n\s*bridge\.action\("startLockScreen", lockScreenLookSent \? \{ view: lockScreenLookSent \} : undefined\);/);
+  assert.match(home, /bridge\.action\("stopLockScreen"\);/, 'Stop is unchanged');
+  assert.match(home, /if \(!lockScreen\?\.active \|\| lockScreen\.busy\) return;/, 'only while on and settled');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.match(main, /lockScreenLook = lookView\(arg && typeof arg === 'object' \? arg\.view : null\) \|\| lockScreenLook;/);
+  assert.match(main, /wallpaperLookURL\(HTTP_URL, controller\.getEnabledDisplays\(\), lockScreenLook\)/);
 });

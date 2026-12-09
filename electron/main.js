@@ -92,6 +92,8 @@ let updater = null; // lib/updates.js
 let powerWatch = null; // lib/power.js: the battery and the heat, for the views' Quality "Auto"
 let lockScreen = null;
 let wallpaperMode = null;
+// The look Home last asked lock screen mode to show (Home sends the main screen's look).
+let lockScreenLook = null;
 let shuttingDown = false;
 let backendStopped = false;
 
@@ -190,7 +192,7 @@ async function start() {
   if (devWallpaper) {
     wallpaperMode = makeMacWallpaper({
       app, display: () => screen.getPrimaryDisplay(), onChange: pushApp, log,
-      getURL: () => feed.connected ? wallpaperLookURL(HTTP_URL, controller.getEnabledDisplays()) : null,
+      getURL: () => feed.connected ? wallpaperLookURL(HTTP_URL, controller.getEnabledDisplays(), lockScreenLook) : null,
     });
   }
   const helper = IS_MAC && path.join(app.isPackaged ? process.resourcesPath
@@ -242,7 +244,10 @@ async function start() {
       if (action === 'update') return actions.update();
       if (action === 'control') return actions.control(arg);
       if (action === 'toggleFloating') return actions.toggleFloating();
-      if (action === 'startLockScreen' && !shuttingDown) return wallpaperMode?.start();
+      if (action === 'startLockScreen' && !shuttingDown) {
+        lockScreenLook = lookView(arg && typeof arg === 'object' ? arg.view : null) || lockScreenLook;
+        return wallpaperMode?.start();
+      }
       if (action === 'stopLockScreen') return wallpaperMode?.stop();
       if (action === 'whatsNew') return actions.showWhatsNew();
       if (action === 'whatsNewSeen') return actions.whatsNewSeen(arg);
