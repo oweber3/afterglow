@@ -87,14 +87,14 @@ function optionFor(view, key) {
 //   "lyrics" the Lyrics card (under this song's timing): the view's lyric size
 //   "look"   the Look card: the background and the pinned options
 //   "more"   a group behind "More options", in the list's order
-//   "all"    "All views", also behind "More options": the lyric font, alignment and accent colour
+//   "all"    "All looks", also behind "More options": the lyric font, alignment and accent colour
 export const PLACES = Object.freeze(["lyrics", "look", "more", "all"]);
 const isShared = (k) => k.startsWith("lyrics_") || k === "accent_color";
 function lyricGroups(view, lyrics) {
   const keys = (lyrics || []).filter(isShared);
   const size = keys.includes("lyrics_text_scale") ? [optionFor(view, "lyrics_text_scale")] : [];
   const all = keys.filter((k) => k !== "lyrics_text_scale").map((k) => optionFor(view, k)).filter(Boolean);
-  return [{ title: "Lyrics", place: "lyrics", options: size }, { title: "All views", place: "all", options: all }];
+  return [{ title: "Lyrics", place: "lyrics", options: size }, { title: "All looks", place: "all", options: all }];
 }
 const ordered = (groups) => PLACES.flatMap((p) => groups.filter((g) => g.place === p)).filter((g) => g.options.length);
 
@@ -126,7 +126,7 @@ export function viewQuickOptions(view) {
   return ordered([size, look, ...more, all]);
 }
 
-// The quiet line on the "More options" row: what it holds ("Words, song card, all views").
+// The quiet line on the "More options" row: what it holds ("Words, song card, all looks").
 export function moreSummary(groups) {
   const titles = (groups || []).filter((g) => g.place === "more" || g.place === "all").map((g) => g.title);
   const s = titles.join(", ").toLowerCase();
@@ -576,7 +576,7 @@ export function mountQuickPanel(ag, options = {}) {
       const box = el("div", "ag-qp-range");
       const input = el("input");
       Object.assign(input, { type: "range", id: name, min: option.min, max: option.max, step: option.step });
-      input.title = option.sizeOf ? "Double-click to follow the size for every view" : "Double-click for 100%";
+      input.title = option.sizeOf ? "Double-click to follow the size for every look" : "Double-click for 100%";
       const out = el("output");
       out.htmlFor = name;
       let dragging = false;

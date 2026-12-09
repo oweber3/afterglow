@@ -1093,7 +1093,7 @@ test("the view button goes to the next view on its own monitor only", () => {
   const s = playingEnv();
   const btn = findByClass(s.root, "ag-cb-view");
   assert.equal(btn.parentNode.hidden, false);
-  assert.equal(btn.title, "Next view: Cascade (right-click for all views)");
+  assert.equal(btn.title, "Next look: Cascade (right-click for all looks)");
   btn.dispatchEvent({ type: "click", detail: 1 });
   assert.deepEqual(s.settingsSent, [{ monitors: { "MON-A": { view: "cascade" } } }]);
   // the other monitor is on the last view: the cycle wraps to the first, off is skipped

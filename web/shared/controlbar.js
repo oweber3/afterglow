@@ -863,7 +863,7 @@ export function mountViewSwitch(ag, button, options = {}) {
   const clearT = options.clearTimeout || (win.clearTimeout ? win.clearTimeout.bind(win) : globalThis.clearTimeout);
   const monitorId = options.monitorId !== undefined ? options.monitorId : monitorIdFromSearch(win.location?.search || "");
   const wrap = options.wrap || button.parentNode;
-  const menu = options.menu || domEl(doc, "div", "ag-cb-pop ag-cb-menu", { role: "menu", "aria-label": "Views" });
+  const menu = options.menu || domEl(doc, "div", "ag-cb-pop ag-cb-menu", { role: "menu", "aria-label": "Looks" });
   if (!menu.parentNode) wrap.appendChild(menu);
   menu.hidden = true;
   wrap.hidden = true;
@@ -985,11 +985,11 @@ export function mountViewSwitch(ag, button, options = {}) {
       return;
     }
     const label = viewLabel(nextViewName(entry.view));
-    const title = `Next view: ${label} (right-click for all views)`;
+    const title = `Next look: ${label} (right-click for all looks)`;
     if (title === lastTitle) return;
     lastTitle = title;
     button.title = title;
-    button.setAttribute("aria-label", `Next view: ${label}`);
+    button.setAttribute("aria-label", `Next look: ${label}`);
   }
 
   function cancelPress() {
@@ -1127,7 +1127,7 @@ export function mountControlBar(ag, options = {}) {
   volPop.hidden = true;
   // switch view: a click goes to the next view, a right-click or long press lists them all
   const viewWrap = el("div", "ag-cb-wrap");
-  const viewBtn = el("button", "ag-cb-btn ag-cb-extra ag-cb-view", { type: "button", title: "Next view", "aria-label": "Next view", "aria-haspopup": "menu", "aria-expanded": "false", "data-cb-id": "view", html: ICONS.views });
+  const viewBtn = el("button", "ag-cb-btn ag-cb-extra ag-cb-view", { type: "button", title: "Next look", "aria-label": "Next look", "aria-haspopup": "menu", "aria-expanded": "false", "data-cb-id": "view", html: ICONS.views });
   viewWrap.append(viewBtn);
   viewWrap.hidden = true;
   extrasEl.append(volWrap, viewWrap);

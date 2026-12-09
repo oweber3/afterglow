@@ -902,7 +902,7 @@ function updateTray(layout) {
     }] : []),
     { type: 'separator' },
     {
-      label: 'All monitors on',
+      label: 'All screens on',
       type: 'checkbox',
       checked: layout.allEnabled,
       accelerator: 'Ctrl+Alt+A',
@@ -912,7 +912,7 @@ function updateTray(layout) {
     { type: 'separator' },
   ];
   if (layout.entries.length === 0) {
-    template.push({ label: 'Waiting for monitors...', enabled: false });
+    template.push({ label: 'Waiting for screens…', enabled: false });
   }
   for (const e of layout.entries) {
     const note = e.display ? '' : ' (no matching display)';
@@ -924,7 +924,7 @@ function updateTray(layout) {
     }));
     if (e.number <= 3) {
       sub.push({ type: 'separator' }, {
-        label: 'Next view',
+        label: 'Next look',
         accelerator: `Ctrl+Alt+${e.number}`,
         registerAccelerator: false,
         click: () => actions.cycle(e.number),

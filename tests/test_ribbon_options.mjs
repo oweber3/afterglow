@@ -31,7 +31,7 @@ test("the quick panel: its size, Look (background and pinned options), its other
   assert.deepEqual(groups[0].options.map((o) => o.key), ["lyrics_text_scale"]);
   assert.deepEqual(groups[1].options.map((o) => o.key), ["ribbon_background", "ribbon_wave", "ribbon_head", "ribbon_sung"]);
   assert.deepEqual(groups.slice(2, -1).map((g) => g.title), ["Words", "Song card"]);
-  assert.equal(groups.at(-1).title, "All views");
+  assert.equal(groups.at(-1).title, "All looks");
   assert.ok(!groups.flatMap((g) => g.options).some((o) => o.key === "ribbon_trail" || o.key === "ribbon_idle"), "retired");
 });
 
