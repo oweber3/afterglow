@@ -20,6 +20,7 @@ const { CHANNELS: BUILD_CHANNELS } = require('../lib/channel');
 const PAGE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const SIZE = { width: 780, height: 640 };
+const WALLPAPER_SIZE = { ...SIZE, width: 880 };
 const FORWARD = ['status', 'track', 'playback', 'settings'];
 const BG = '#07090d'; // the page's background (look.css --bg)
 const LAUNCH_FEED_WAIT_MS = 650;
@@ -140,7 +141,7 @@ class HomeWindow {
     const firstShow = this.startupShow && this.app.setup !== true && this.app.fullScreen !== true;
     this.startupShow = false;
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const bounds = centredBounds(display.workArea, SIZE);
+    const bounds = centredBounds(display.workArea, this.app.lockScreenMode ? WALLPAPER_SIZE : SIZE);
     const win = new BrowserWindow({
       ...bounds,
       minWidth: 560,
