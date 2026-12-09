@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import {
   OPTIONS, VALID, quickOptions, backgroundOption, currentValue, settingsPatch, panelPlacement,
   formatScale, mountQuickPanel, viewQuickOptions, VIEW_OPTIONS, specOption, moreSummary, menuItems,
-  anchorClip, menuPlacement, PLACES, OPEN_MS, CLOSE_MS,
+  anchorClip, menuPlacement, PLACES, OPEN_MS, CLOSE_MS, ACCENT_SWATCHES,
 } from "../web/shared/quickpanel.js";
 import { FONT_STYLES } from "../web/shared/fonts.js";
 import { AfterglowClient } from "../web/shared/client.js";
@@ -454,6 +454,38 @@ test("the panel's timing row shows only with a song; the size row is the view's 
   assert.equal(input.value, "1.3", "shows the size for every view at once");
   assert.deepEqual(settingsPatch(viewQuickOptions("neon")[0].options[0], null), { lyrics_text_scale_views: { neon: null } });
   assert.equal(settingsPatch(OPTIONS.lyrics_text_scale, null), null, "the size for every view has no null");
+  p.destroy();
+});
+
+test("the accent's \"Your color\" swatch follows the setting, and goes with it", () => {
+  const page = fakePage();
+  const { ag, el, p } = mountIn(page, "bubbles");
+  p.open();
+  const row = labelled(el, "Accent");
+  const named = ["album", ...ACCENT_SWATCHES.map(([v]) => v)];
+  const radios = () => row.find((n) => n.type === "radio");
+  const values = () => radios().map((i) => i.value);
+  assert.deepEqual(values(), named, "Auto, then the swatches");
+  // a colour picked in the settings window: one "Your color" swatch, in that colour
+  ag._handle({ type: "settings", accent_color: "#123456" });
+  assert.deepEqual(values(), [...named, "#123456"]);
+  assert.equal(radios().at(-1).checked, true);
+  assert.equal(radios().at(-1).getAttribute("aria-label"), "Your color");
+  assert.equal(radios().at(-1).parentNode.children[1].style["--sw"], "#123456");
+  // a second custom colour: the swatch takes it, leaving no stale one behind
+  ag._handle({ type: "settings", accent_color: "#654321" });
+  assert.deepEqual(values(), [...named, "#654321"]);
+  assert.equal(radios().at(-1).parentNode.children[1].style["--sw"], "#654321");
+  assert.equal(radios().at(-1).checked, true);
+  // a named swatch again: "Your color" goes, none of them left lit
+  ag._handle({ type: "settings", accent_color: "#ff5a5f" });
+  assert.deepEqual(values(), named);
+  assert.deepEqual(radios().filter((i) => i.checked).map((i) => i.value), ["#ff5a5f"]);
+  // and back to following the album through a custom colour: still none
+  ag._handle({ type: "settings", accent_color: "#654321" });
+  ag._handle({ type: "settings", accent_color: "album" });
+  assert.deepEqual(values(), named);
+  assert.deepEqual(radios().filter((i) => i.checked).map((i) => i.value), ["album"]);
   p.destroy();
 });
 

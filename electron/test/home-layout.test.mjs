@@ -51,6 +51,18 @@ test("a narrow window keeps the look heading and its buttons on their own lines"
   assert.match(side[1], /\.lyrics-actions \{[^}]*grid-template-columns: minmax\(0, 1fr\)/, "one button per line");
 });
 
+test("a short window keeps the setup bar and its tip cards whole", () => {
+  const short = home.match(/@media \(max-height: 680px\) \{([\s\S]*?)\n\}/);
+  assert.ok(short, "@media (max-height: 680px)");
+  assert.match(short[1], /ul\.tips \{[^}]*margin-top/);
+  assert.match(short[1], /ul\.tips li \{[^}]*padding: var\(--ag-space-12\)/);
+  assert.match(short[1], /\.setup-bar \{[^}]*height: 48px/);
+  // The step scrolls its last card clear of the bar, and a centred welcome step never
+  // overflows out of reach.
+  assert.match(home, /\.step \{[^}]*scroll-padding-block-end: var\(--ag-space-16\)/);
+  assert.match(home, /\.step\.welcome \{[^}]*align-items: safe center/);
+});
+
 test("the look arrows say when they cannot move, and hover leaves them alone", () => {
   // the state, in tokens: no glass fill, dimmed ink
   assert.match(home, /\.home-window #home \.icon-btn:disabled \{[^}]*background: transparent/);

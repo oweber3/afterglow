@@ -408,6 +408,25 @@
           <span class="control end"><input type="checkbox" role="switch" class="switch" id="auto-update"></span>
         </label>
       </div>
+
+      <!-- Credits: Afterglow's own license, the GeoNames attribution the Map view's data carries
+           in its metadata and nowhere a user can see, and the notices file itself
+           (settings.mjs, the open-notices channel). -->
+      <h3 class="group-title" id="h-credits">Credits</h3>
+      <div class="group" role="group" aria-labelledby="h-credits">
+        <div class="setting">
+          <div class="text">Afterglow is free and open source, under the MIT license<small>Copyright (c) 2026 Owen Weber. You may use, change and share it, as long as the license goes with it.</small></div>
+        </div>
+        <div class="setting">
+          <div class="text">Map data from GeoNames<small>City and country names come from GeoNames (geonames.org), used under CC BY 4.0. Landmarks are hand-written.</small></div>
+        </div>
+        <div class="setting">
+          <div class="text">The software Afterglow ships with<small id="notices-note">Every app, font and library inside Afterglow, with its license, in one file</small><small id="notices-error" class="notices-error" role="status"></small></div>
+          <span class="control end actions">
+            <button type="button" id="open-notices" class="btn small" aria-describedby="notices-note">Open third-party notices</button>
+          </span>
+        </div>
+      </div>
     </div>
   </section>
 </div>

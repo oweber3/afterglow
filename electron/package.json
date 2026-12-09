@@ -35,12 +35,18 @@
       "!mac-wallpaper${/*}",
       "!**/*.md",
       "!backend_guard.py",
-      "!**/__pycache__${/*}"
+      "!**/__pycache__${/*}",
+      "**/LICENSE*",
+      "**/license*"
     ],
     "extraResources": [
       {
         "from": "../packaging/out/backend/afterglow-backend",
         "to": "backend"
+      },
+      {
+        "from": "../THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
       },
       {
         "from": "../web/shared/client.js",

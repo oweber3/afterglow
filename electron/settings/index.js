@@ -15,6 +15,7 @@ const {
 } = require('../lib/settingsbridge');
 const { lookView } = require('../lib/views');
 const { updateText } = require('../lib/updates');
+const { noticesPath } = require('../lib/notices');
 const { PreviewCache, slotName } = require('./previewcache');
 const { LIGHTS_CHANNELS, subscribeMessage, actionMessage } = require('./lights');
 
@@ -39,6 +40,13 @@ const MODEL_URL = pathToFileURL(path.join(__dirname, 'renderer', 'model.mjs')).h
 // name them.
 const ESCAPE = 'settings:escape';
 const ESCAPE_HANDLED = 'settings:escape-handled';
+// Credits (General): open the app's own third-party notices in the user's viewer. Named here
+// and in preload.js only, for the same reason as the two above.
+const OPEN_NOTICES = 'settings:open-notices';
+
+// The repository's THIRD-PARTY-NOTICES.txt during development (electron/settings -> the repo
+// root); the installed app's copy is beside it in the app's resources (lib/notices.js).
+const DEV_ROOT = path.resolve(__dirname, '..', '..');
 
 // Main closes the Settings window on Esc itself only when the page cannot take the key: it has
 // not reported ready yet (or is reloading/crashed), or Electron reports it unresponsive.
@@ -243,6 +251,26 @@ class SettingsWindow {
       return updatesMessage(this.updater, updateText);
     });
     this.offs.push(() => ipcMain.removeHandler(CHANNELS.updates));
+    // Credits (General): the app's own third-party notices, in the user's viewer. The page sends
+    // nothing at all: the path is worked out here from the app that is running, so no argument
+    // and no page can point it at another file. Resolves to '' once the viewer has it, or to
+    // what OpenPath says is wrong (a missing file, no viewer).
+    ipcMain.handle(OPEN_NOTICES, async (ev) => {
+      if (!fromPage(ev)) return null;
+      const { shell } = require('electron');
+      const file = noticesPath({
+        root: DEV_ROOT,
+        packaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+      });
+      try {
+        return await shell.openPath(file);
+      } catch (err) {
+        this.log(`settings: could not open the notices: ${err.message}`);
+        return err.message;
+      }
+    });
+    this.offs.push(() => ipcMain.removeHandler(OPEN_NOTICES));
     on(CHANNELS.set, (ev, patch) => {
       if (fromPage(ev)) this.apply(patch);
     });

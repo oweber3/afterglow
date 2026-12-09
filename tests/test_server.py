@@ -423,6 +423,19 @@ class FakeWS:
         self.got.append(json.loads(text))
 
 
+async def wait_loop_until(pred, timeout=5.0):
+    """Run the event loop until `pred` holds, without sleeping a fixed time.
+
+    The stream sends are tasks (Hub.send_stream), so "it has arrived" is a condition on those
+    tasks finishing, not a number of milliseconds: the frame is in `got` before `_busy` is
+    cleared, so waiting for the client to be free from `_busy` is enough, however loaded the
+    machine is."""
+    end = time.monotonic() + timeout
+    while not pred():
+        assert time.monotonic() < end, "a stream frame never went out"
+        await asyncio.sleep(0)
+
+
 def test_slow_client_drops_audio_frames_and_does_not_stall_others():
     async def go():
         hub = Hub()
@@ -431,15 +444,14 @@ def test_slow_client_drops_audio_frames_and_does_not_stall_others():
         hub.add(slow)
         for i in range(10):
             hub.send_stream(audio_msg(i / 10, False))
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
-        assert len(fast.got) == 10  # the fast client got everything
+            await wait_loop_until(lambda: fast not in hub._busy)  # this frame reached it
+        assert [m["level"] for m in fast.got] == [round(i / 10, 3) for i in range(10)]
         assert slow.got == []  # the slow one is stuck on frame 0...
         slow.release.set()
-        await asyncio.sleep(0.01)
+        await wait_loop_until(lambda: slow not in hub._busy)
         assert [m["level"] for m in slow.got] == [0.0]  # ...and nothing queued behind it
         hub.send_stream(audio_msg(0.5, True))
-        await asyncio.sleep(0.01)
+        await wait_loop_until(lambda: slow not in hub._busy and fast not in hub._busy)
         assert slow.got[-1]["level"] == 0.5 and fast.got[-1]["level"] == 0.5
 
     asyncio.run(go())
@@ -463,10 +475,11 @@ def test_broadcast_drops_a_client_that_stopped_reading(monkeypatch):
         hub.add(stuck)
         t0 = time.monotonic()
         await hub.broadcast({"v": 1, "type": "settings"})
-        assert time.monotonic() - t0 < 1.0
+        # It gives up on the stuck one after SEND_TIMEOUT_S instead of waiting for it: the only
+        # slow thing in here is that timer, so a loaded machine cannot change the outcome.
+        assert time.monotonic() - t0 < 3.0
         assert fast.got and stuck not in hub.clients
-        await asyncio.sleep(0.01)
-        assert stuck.closed
+        await wait_loop_until(lambda: stuck.closed)
         await hub.broadcast({"v": 1, "type": "track"})  # no longer waits on it
         assert len(fast.got) == 2
 
@@ -484,8 +497,8 @@ def test_failed_stream_send_removes_client():
         hub.on_clients_changed(lambda: changes.append(len(hub.clients)))
         hub.add(Broken())
         hub.send_stream(audio_msg(0.1, False))
-        await asyncio.sleep(0.01)
-        assert hub.clients == {} and changes == [1, 0]
+        await wait_loop_until(lambda: changes == [1, 0])
+        assert hub.clients == {}
 
     asyncio.run(go())
 

@@ -659,13 +659,18 @@ export function mountQuickPanel(ag, options = {}) {
       controls.push({
         option, row,
         sync: (value) => {
-          if (value !== "album" && !inputs.some((i) => i.value === value)) {
-            if (custom) {
-              custom.remove();
-              inputs.splice(inputs.indexOf(custom.firstChild), 1);
-            }
-            custom = addChoice(value, "Your color");
+          // "Your color" stands for a fixed colour set elsewhere (the settings window's picker) that
+          // is not one of the swatches, so it follows the setting: it takes the new colour, and it
+          // goes as soon as the value is a named one again (AG65: no swatch of a colour no longer set).
+          const own = custom ? custom.firstChild : null;
+          const named = value === "album" || inputs.some((i) => i !== own && i.value === value);
+          if (custom && (named || own.value !== value)) {
+            const at = inputs.indexOf(own);
+            if (at >= 0) inputs.splice(at, 1);
+            custom.remove();
+            custom = null;
           }
+          if (!named && !custom) custom = addChoice(value, "Your color");
           for (const i of inputs) i.checked = i.value === value;
         },
       });

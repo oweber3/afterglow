@@ -189,11 +189,33 @@ function withAdlib(timing, adlib) {
   return timing;
 }
 
+// A line with something sung in it: some letter or digit, and not only a
+// bracketed stage direction such as "(Instrumental)", "[Chorus]" or
+// "[Guitar solo]". Placeholder text ("♪", "...", a zero-width space pasted from
+// a lyrics site) has none, so it is not lyrics either. A bracketed *sung*
+// interjection ("(Oh!)", "(yeah!)") is. The same rule as afterglow/lyrics.py's
+// _is_sung_text, so both ends agree on what "has lyrics" means.
+const SUNG = /[\p{L}\p{N}]/u;
+const BRACKET_TAG = /^\s*[([]([^)\]]*)[)\]]\s*$/;
+const STAGE_WORDS = new Set([
+  "intro", "outro", "chorus", "verse", "bridge", "hook", "refrain", "interlude",
+  "instrumental", "solo", "riff", "fill", "breakdown", "sample", "skit", "spoken",
+  "silence", "music", "noise",
+]);
+
+function hasSungText(text) {
+  if (typeof text !== "string" || !SUNG.test(text)) return false;
+  const tag = BRACKET_TAG.exec(text);
+  if (!tag) return true;
+  const words = tag[1].toLowerCase().match(/\p{L}+/gu) || [];
+  return !words.some((word) => STAGE_WORDS.has(word));
+}
+
 // True when at least one line has words to show. "synced" lyrics whose lines
 // are all blank (or no lines at all) have nothing to draw: views treat them
 // like lyrics without timing and show the song's title instead of a blank screen.
 export function hasLyricText(lines) {
-  return Array.isArray(lines) && lines.some((l) => !!l && typeof l.text === "string" && l.text.trim() !== "");
+  return Array.isArray(lines) && lines.some((l) => !!l && hasSungText(l.text));
 }
 
 // Index of the latest line with start_ms <= posMs, or -1 before the first

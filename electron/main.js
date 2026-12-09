@@ -765,6 +765,8 @@ const actions = {
     } else {
       await prefs.set(change.prefs);
       updater.setAutoInstall(prefs.get().auto_update);
+      // The General page's switches are the same settings: an open settings window follows.
+      if (settings) settings.send({ type: 'app_prefs', prefs: prefs.get() });
     }
     pushApp();
   },
