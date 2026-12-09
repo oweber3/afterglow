@@ -5,6 +5,7 @@
 // monitor (plus the glow). See README.md in this folder.
 
 const os = require('node:os');
+const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell, powerMonitor } = require('electron');
@@ -19,6 +20,7 @@ const { VIEWS, viewLabel, lookView } = require('./lib/views');
 const { createTrayIcon, createMenuBarIcon, createAppIcon, logoDataUrl } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed, controlMessage } = require('./lib/settingsbridge');
 const power = require('./lib/power');
+const { primaryLookURL, watchLockScreen } = require('./lib/lockscreen');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
 const { screensForHome } = require('./lib/homebridge');
@@ -79,6 +81,7 @@ let floating = null; // the floating lyrics window (floating/index.js)
 let prefs = null;
 let updater = null; // lib/updates.js
 let powerWatch = null; // lib/power.js: the battery and the heat, for the views' Quality "Auto"
+let lockScreen = null;
 let shuttingDown = false;
 let backendStopped = false;
 
@@ -180,6 +183,14 @@ async function start() {
     writeConfig: (change) => editConfigFile(CONFIG_PATH, change),
     log,
   });
+  const helper = IS_MAC && path.join(app.isPackaged ? process.resourcesPath
+    : path.join(__dirname, 'mac-lockscreen', 'dist', process.arch), 'afterglow-lockscreen');
+  if (helper && fs.existsSync(helper)) {
+    lockScreen = watchLockScreen({
+      powerMonitor, executable: helper, enabled: p.lock_screen_lyrics, log,
+      getURL: () => feed.connected ? primaryLookURL(HTTP_URL, controller.getEnabledDisplays()) : null,
+    });
+  }
   // The glow (overlay) follows the same list as the lyric windows: empty unless full screen.
   displaysApi._attach({ getEnabledDisplays: enabledForWindows }, { port: PORT, httpUrl: HTTP_URL, wsUrl: WS_URL, mock: MOCK });
   windows = new WindowManager({
@@ -246,8 +257,10 @@ async function start() {
     log,
     prefs,
     updater,
+    lockScreenAvailable: Boolean(lockScreen),
     onPrefsChanged: (pr) => {
       updater.setAutoInstall(pr.auto_update);
+      if (lockScreen) lockScreen.setEnabled(pr.lock_screen_lyrics);
       pushApp();
     },
   });
@@ -269,6 +282,7 @@ async function start() {
   controller.on('change', (layout) => {
     if (shuttingDown) return;
     windows.reconcile(enabledForWindows());
+    if (lockScreen) lockScreen.refresh();
     displaysApi._notify();
     if (notice && controller.getEnabledDisplays().length) notice = null;
     updateTray(layout);
@@ -324,17 +338,22 @@ async function start() {
   feed.on('open', () => {
     log('feed connected');
     setBackendState('running'); // 'starting' / 'restarting' until the feed is really up
+    if (lockScreen) lockScreen.refresh();
     clearTimeout(fallbackTimer);
     fallbackTimer = setTimeout(() => {
       log('no monitors message from the feed; using default views');
       controller.useDefaults();
     }, FALLBACK_AFTER_MS);
   });
-  feed.on('close', () => log('feed disconnected; reconnecting'));
+  feed.on('close', () => {
+    log('feed disconnected; reconnecting');
+    if (lockScreen) lockScreen.refresh();
+  });
   feed.on('monitors', (msg) => {
     clearTimeout(fallbackTimer);
     lastMonitorsMsg = msg;
     controller.setMonitors(msg);
+    if (lockScreen) lockScreen.refresh();
     pushApp(); // positions may change without the layout changing
   });
   feed.start();
@@ -895,6 +914,7 @@ async function shutdown() {
     updater.stop();
   }
   if (powerWatch) powerWatch.stop();
+  if (lockScreen) lockScreen.stop();
   if (settings) settings.stop();
   if (home) home.stop();
   if (flyout) flyout.stop();

@@ -18,10 +18,10 @@ private struct LockScreenSpace {
     // https://github.com/Lakr233/SkyLightWindow (MIT).
     private typealias Connection = @convention(c) () -> Int32
     private typealias SpaceCall = @convention(c) (Int32, Int32, Int32) -> Int32
-    private typealias Show = @convention(c) (Int32, CFArray) -> Int32
-    private typealias Move = @convention(c) (Int32, Int32, CFArray, Int32) -> Int32
+    private typealias Show = @convention(c) (Int32, CFArray) -> Void
+    private typealias Move = @convention(c) (Int32, Int32, CFArray, Int32) -> Void
 
-    static func show(_ window: NSWindow) throws {
+    static func show(_ window: NSWindow, in previousSpace: Int32?) throws -> Int32 {
         let path = "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight"
         guard let framework = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
             throw ProbeError.unavailable("SkyLight")
@@ -40,14 +40,15 @@ private struct LockScreenSpace {
         let setLevel = try symbol("SLSSpaceSetAbsoluteLevel", as: SpaceCall.self)
         let show = try symbol("SLSShowSpaces", as: Show.self)
         let move = try symbol("SLSSpaceAddWindowsAndRemoveFromSpaces", as: Move.self)
-        let space = create(connection, 1, 0)
+        let space = previousSpace ?? create(connection, 1, 0)
         guard space > 0 else { throw ProbeError.skyLight("SLSSpaceCreate", space) }
 
         try check(setLevel(connection, space, 400), "SLSSpaceSetAbsoluteLevel")
-        try check(show(connection, [space] as CFArray), "SLSShowSpaces")
-        try check(move(connection, space, [window.windowNumber] as CFArray, 7),
-                  "SLSSpaceAddWindowsAndRemoveFromSpaces")
+        // These calls do not provide reliable status values on macOS 27.
+        show(connection, [space] as CFArray)
+        move(connection, space, [window.windowNumber] as CFArray, 7)
         window.orderFrontRegardless()
+        return space
     }
 
     private static func check(_ status: Int32, _ call: String) throws {
@@ -62,34 +63,57 @@ private final class LyricsWindow: NSWindow {
 
 private final class Probe: NSObject, WKNavigationDelegate {
     private let url: URL
+    private let parent: pid_t?
     private var window: LyricsWindow?
+    private var space: Int32?
+    private var sawLock = false
 
-    init(url: URL) {
+    init(url: URL, parent: pid_t?) {
         self.url = url
+        self.parent = parent
     }
 
     func checkSession() {
+        if let parent, parent == 1 || getppid() != parent {
+            window?.orderOut(nil)
+            NSApp.terminate(nil)
+            return
+        }
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         let locked = session?["CGSSessionScreenIsLocked"] as? Bool == true
-        if locked && window == nil {
+        if locked {
+            sawLock = true
+        } else {
+            if sawLock {
+                window?.orderOut(nil)
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
+            if let window, let webView = window.contentView as? WKWebView {
+                window.orderOut(nil)
+                webView.stopLoading()
+                window.contentView = nil
+                print("Lock screen probe: WebKit paused while display sleeps")
+                fflush(stdout)
+            }
+        } else if !(window?.contentView is WKWebView) {
             do {
                 try present()
             } catch {
                 fputs("Lock screen probe: \(error)\n", stderr)
                 exit(EXIT_FAILURE)
             }
-        } else if !locked, let window {
-            window.orderOut(nil)
-            NSApp.terminate(nil)
         }
     }
 
-    private func present() throws {
-        guard let screen = NSScreen.main else { throw ProbeError.unavailable("Main display") }
+    private func makeWindow() throws -> LyricsWindow {
+        guard let screen = NSScreen.screens.first else { throw ProbeError.unavailable("Main display") }
         let frame = screen.frame
-        let panel = NSRect(x: frame.minX + frame.width * 0.17,
-                           y: frame.minY + frame.height * 0.28,
-                           width: frame.width * 0.66, height: frame.height * 0.40)
+        let panel = NSRect(x: frame.minX + frame.width * 0.09,
+                           y: frame.minY + frame.height * 0.22,
+                           width: frame.width * 0.82, height: frame.height * 0.51)
         let window = LyricsWindow(contentRect: panel, styleMask: .borderless,
                                   backing: .buffered, defer: false)
         window.canBecomeVisibleWithoutLogin = true
@@ -97,14 +121,18 @@ private final class Probe: NSObject, WKNavigationDelegate {
         window.hasShadow = false
         window.collectionBehavior = [.stationary, .ignoresCycle]
         window.level = NSWindow.Level(rawValue: Int(Int32.max) - 2)
+        return window
+    }
 
+    private func present() throws {
+        let window = try self.window ?? makeWindow()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
         window.contentView = webView
 
-        try LockScreenSpace.show(window)
+        space = try LockScreenSpace.show(window, in: space)
         self.window = window
         webView.load(URLRequest(url: url))
         print("Lock screen probe: window placed in SkyLight Space")
@@ -132,7 +160,10 @@ private final class Probe: NSObject, WKNavigationDelegate {
     }
 }
 
-guard CommandLine.arguments.count == 2, let url = URL(string: CommandLine.arguments[1]),
+let arguments = Array(CommandLine.arguments.dropFirst())
+let watchParent = arguments.count == 2 && arguments[1] == "--watch-parent"
+guard arguments.count == 1 || watchParent,
+      let url = URL(string: arguments[0]),
       url.scheme == "http", url.host == "127.0.0.1", let port = url.port,
       (1...65535).contains(port), url.user == nil, url.password == nil,
       url.path.hasPrefix("/views/") else {
@@ -142,7 +173,7 @@ guard CommandLine.arguments.count == 2, let url = URL(string: CommandLine.argume
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-private let probe = Probe(url: url)
+private let probe = Probe(url: url, parent: watchParent ? getppid() : nil)
 let timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
     probe.checkSession()
 }

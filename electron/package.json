@@ -7,6 +7,7 @@
   "scripts": {
     "start": "electron .",
     "mock": "electron . --mock",
+    "build:lockscreen": "node mac-lockscreen/build.js",
     "test": "node --test \"test/*.test.*\" \"overlay/test/*.test.*\""
   },
   "devDependencies": {
@@ -14,6 +15,7 @@
     "electron-builder": "26.18.0"
   },
   "build": {
+    "beforePack": "./mac-lockscreen/build.js",
     "appId": "com.afterglow.desktop",
     "productName": "Afterglow",
     "extraMetadata": {
@@ -28,6 +30,7 @@
       "!test${/*}",
       "!overlay/test${/*}",
       "!build${/*}",
+      "!mac-lockscreen${/*}",
       "!**/*.md",
       "!backend_guard.py",
       "!**/__pycache__${/*}"
@@ -102,6 +105,16 @@
       "deleteAppDataOnUninstall": false
     },
     "mac": {
+      "extraResources": [
+        {
+          "from": "mac-lockscreen/dist/${arch}/afterglow-lockscreen",
+          "to": "afterglow-lockscreen"
+        },
+        {
+          "from": "mac-lockscreen/SkyLightWindow-LICENSE.txt",
+          "to": "SkyLightWindow-LICENSE.txt"
+        }
+      ],
       "target": [
         "dmg"
       ],

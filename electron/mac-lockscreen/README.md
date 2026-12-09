@@ -1,4 +1,15 @@
-# macOS lock-screen probe
+# macOS lock-screen lyrics
+
+In the macOS app, turn on **Settings → General → Lock screen lyrics
+(experimental)**. It starts off. Afterglow shows the primary display's
+current look while the Mac is locked, pauses the page when the display
+sleeps, and closes it when you unlock.
+
+For a development checkout, run `npm run build:lockscreen` in `electron/`
+before starting Electron. The macOS app build compiles and bundles the
+helper automatically.
+
+## Standalone probe
 
 Start Afterglow's backend and play a song in Music. Use the URL for the
 current lyric window, including its monitor query parameter when present.
