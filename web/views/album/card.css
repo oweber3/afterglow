@@ -1,5 +1,5 @@
 /* The song card: album_layout = "card" (see card.js). The cover column (#left) folds into a
-   compact card at the top; the lyrics (always shown in this layout) fill the rest. Only
+   compact card at the top; lyrics or the visualizer fill the rest. Only
    opacity and transform animate; no backdrop blur (the glow under it moves every frame). */
 
 body[data-layout="card"] {
@@ -25,7 +25,7 @@ body[data-layout="card"] #main {
 }
 /* the player bar at the top sits under the card (album.js avoidTop), so the card stays at the
    top and the lyrics start under the bar (its height: --ag-cb-h) */
-body[data-layout="card"][data-bar="top"].lyr-open #lyr { margin-top: calc(var(--ag-cb-h, 8vmin) + 1vmin); }
+body[data-layout="card"][data-bar="top"].panel-open #panel { margin-top: calc(var(--ag-cb-h, 8vmin) + 1vmin); }
 
 /* the card: the cover and the song details (the player bar has the controls) */
 body[data-layout="card"] #left {
@@ -53,8 +53,8 @@ body[data-layout="card"] #title { font-size: 3.6vmin; display: block; white-spac
 body[data-layout="card"] #artist { font-size: 2.5vmin; margin-top: .3vmin; }
 body[data-layout="card"] #album { font-size: 2vmin; }
 
-/* the lyrics under the card */
-body[data-layout="card"].lyr-open #lyr { width: var(--card-w); height: auto; flex: 1 1 0; min-height: 0; max-width: none; }
+/* the panel under the card */
+body[data-layout="card"].panel-open #panel { width: var(--card-w); height: auto; flex: 1 1 0; min-height: 0; max-width: none; }
 /* the lyrics have the room here: a little larger than beside the big cover */
 body[data-layout="card"] #lyrScroll { text-align: center; padding: 0 2vmin; font-size: calc(3.6vmin * var(--lyr-k)); }
 body[data-layout="card"][data-align="left"] #lyrScroll { text-align: left; }
@@ -64,7 +64,7 @@ body[data-layout="card"][data-align="left"] #lyrScroll { text-align: left; }
   body[data-layout="card"][data-cover="small"] { --cover: 16vmin; }
   body[data-layout="card"][data-cover="large"] { --cover: 27vmin; }
   body[data-layout="card"] #main { gap: 3vmin; }
-  body[data-layout="card"].lyr-open #main { padding-top: 4vmin; }
+  body[data-layout="card"].panel-open #main { padding-top: 4vmin; }
   body[data-layout="card"] #title { font-size: 4.6vmin; }
   body[data-layout="card"] #artist { font-size: 3.2vmin; }
   body[data-layout="card"] #album { font-size: 2.6vmin; }

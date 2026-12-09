@@ -11,13 +11,20 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const RENDERER = path.join(HERE, "..", "electron", "overlay", "renderer");
+const RENDERER = path.join(HERE, "..", "web", "shared", "overlay");
 const html = readFileSync(path.join(RENDERER, "index.html"), "utf8");
 const css = readFileSync(path.join(RENDERER, "overlay.css"), "utf8");
 const js = readFileSync(path.join(RENDERER, "overlay.mjs"), "utf8");
 const glowJs = readFileSync(path.join(RENDERER, "glow.mjs"), "utf8");
 
 const rules = css.replace(/\/\*[\s\S]*?\*\//g, ""); // comments out of the way
+
+test("the wallpaper iframe uses the glow page's default color scheme for a transparent canvas", () => {
+  const bubbles = readFileSync(path.join(HERE, "..", "web", "views", "bubbles", "bubbles.css"), "utf8");
+  assert.match(bubbles, /\.wallpaper-glow\s*\{[^}]*color-scheme:\s*normal\s*;/);
+  assert.doesNotMatch(rules, /color-scheme\s*:/);
+  assert.match(rules, /html, body\s*\{[^}]*background:\s*transparent\s*;/);
+});
 
 test("the page is four edge bands, each with both palette layers and its drift canvas", () => {
   const lines = html.split("\n").filter((l) => l.includes('class="edge '));

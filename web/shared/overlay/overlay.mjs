@@ -32,6 +32,7 @@ import {
 } from "./glow.mjs";
 
 const params = new URLSearchParams(location.search);
+const wallpaper = params.get("wallpaper") === "1" && window.parent !== window;
 const root = document.documentElement;
 const glow = document.getElementById("glow");
 // Four edge bands: the only boxes anything is drawn in.
@@ -819,6 +820,7 @@ function wake(force = false) {
     wakeTimer = 0;
   }
   pending = true;
+  if (wallpaper) return; // Bubbles draws the glow in the same frame as the lyrics.
   const wait = force ? 0 : pacer.waitMs(performance.now());
   if (wait > 1) wakeTimer = setTimeout(() => { wakeTimer = 0; rafId = requestAnimationFrame(frame); }, wait);
   else rafId = requestAnimationFrame(frame);
@@ -846,7 +848,7 @@ function frame() {
   }
   if (!out.settled) {
     wake(out.beatLive);  // a beat: every screen frame for beatShowMs after it
-  } else if (out.wakeAtMs !== null) {
+  } else if (!wallpaper && out.wakeAtMs !== null) {
     pauseTimer = setTimeout(wake, Math.max(0, out.wakeAtMs - performance.now()) + 20);
   }
 }
@@ -867,7 +869,15 @@ applyReduced();
 // A hidden window (the screen off, the display not drawing) needs no frames; coming
 // back shows the current state at once instead of waiting out the update interval.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(true); });
-if (window.afterglowOverlay) {
+if (wallpaper) {
+  window.afterglowWallpaperGlow = {
+    handle,
+    draw() {
+      const wakeAt = lastOut?.wakeAtMs;
+      if (pending || (wakeAt != null && performance.now() >= wakeAt)) frame();
+    },
+  };
+} else if (window.afterglowOverlay) {
   window.afterglowOverlay.onMessage(handle);
   window.afterglowOverlay.ready();
 }

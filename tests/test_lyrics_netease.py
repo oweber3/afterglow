@@ -381,3 +381,20 @@ def test_oversized_yrc_timestamp_still_uses_the_records_lrc():
     result = fetch(respond)
     assert result.lines[0]["text"] == "Warm shadows"
     assert not result.word_synced and not result.complete
+
+
+def test_sample_block_dropped_whole_from_yrc():
+    yrc = "\n".join([
+        "[0,500](0,500,0)Samples：Old Made-Up Song（1968）—Alice Example",
+        "[600,500](600,500,0)（Hush）Another Made-Up Title, With Commas（1970）—Bob Example",
+        "[1200,500](1200,500,0)Third Made-Up Title（1997）—The Made-Up Choir",
+        "[2000,1500](2000,500,0)Lanterns (2600,900,0)glow",
+    ])
+
+    def respond(request):
+        if request.url.path == "/api/cloudsearch/pc":
+            return httpx.Response(200, json=search_payload(song(103)))
+        return httpx.Response(200, json=lyric_payload(yrc=yrc))
+
+    res = fetch(respond)
+    assert [line["text"] for line in res.lines if line["text"]] == ["Lanterns glow"]

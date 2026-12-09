@@ -6,6 +6,7 @@
 //     "start_full_screen": false,   // "Start in full screen when Afterglow opens"
 //     "close_quits": false,         // closing the home window quits (else: hides to the tray)
 //     "keep_home_open": false,      // the home window stays open when the lyrics go full screen
+//     "lock_screen_lyrics": false,  // macOS experimental lock-screen lyrics
 //     "intro_seen": true,           // "How it works" was shown once (open on the first run only)
 //     "setup_done": true,           // the first-time setup was finished (or skipped)
 //     "close_notice_shown": true,   // the one-time "still running in the tray" notice was shown
@@ -29,7 +30,7 @@ const { sanitizeFloating } = require('./floating');
 const { sanitizeFavourites } = require('./favourites');
 
 const SECTION = 'desktop_app';
-const KEYS = ['start_full_screen', 'close_quits', 'intro_seen', 'close_notice_shown', 'setup_done', 'auto_update', 'keep_home_open'];
+const KEYS = ['start_full_screen', 'close_quits', 'intro_seen', 'close_notice_shown', 'setup_done', 'auto_update', 'keep_home_open', 'lock_screen_lyrics'];
 // Keys holding a version string (X.Y.Z or X.Y.Z-pre); null when never set.
 const VERSION_KEYS = ['last_seen_version'];
 const isVersion = (v) => typeof v === 'string' && v.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v);
@@ -46,6 +47,7 @@ const LIST_KEYS = { favourite_views: sanitizeFavourites };
 function defaultPrefs({ startFullScreenDefault = false } = {}) {
   return {
     start_full_screen: Boolean(startFullScreenDefault), close_quits: false, intro_seen: false, close_notice_shown: false, setup_done: false, auto_update: true, keep_home_open: false,
+    lock_screen_lyrics: false,
     last_seen_version: null,
     favourite_views: [],
     floating_lyrics: sanitizeFloating(null),

@@ -144,7 +144,7 @@ export const RULES = Object.freeze({
   headBreakPause: 0.28,
   headBreakMarks: Object.freeze([",", ".", ";", ":", "!", "?", "\u2026"]),
   // Widget text fit
-  widgetSizes: Object.freeze([30, 26, 22, 19, 16]),
+  widgetSizes: Object.freeze([30, 26, 22, 19, 16]), widgetMinSize: 10,
   widgetLineHeight: 34, widgetLineHeightRatio: 1.12,
   widgetMaxTextHeight: 86,
   rebalanceWidest: 294.8498, rebalanceStep: 18.8202, rebalanceNarrowest: 156.835,
@@ -332,14 +332,26 @@ function balanced(measured, long) {
   return best;
 }
 
-// The widget's big lyric: the largest size whose rows fit, with rows evened out.
+// The widget's big lyric: the largest size whose rows fit, with rows evened out. A row has to fit
+// the text column in both directions: a lyric word with no space in it (a hyphenated run, say) gets
+// a row of its own and cannot be wrapped, so the height alone would let it run off the card's edge.
 function widgetText(line, long, measure) {
   const attempt = (size) => balanced(measuredLine(line, widgetType(size), measure), long);
+  const fits = (layout) => layout.size.height <= RULES.widgetMaxTextHeight
+    && layout.size.width <= METRICS.widgetTextWidth;
+  let layout = null;
   for (const size of RULES.widgetSizes) {
-    const layout = attempt(size);
-    if (layout.size.height <= RULES.widgetMaxTextHeight) return layout;
+    layout = attempt(size);
+    if (fits(layout)) return layout;
   }
-  return attempt(RULES.widgetSizes[RULES.widgetSizes.length - 1]);
+  // Wider than the column even at the smallest size in the table: step down from it until the word
+  // is inside the card, so a line is shrunk rather than cut off at the edge.
+  let size = RULES.widgetSizes[RULES.widgetSizes.length - 1];
+  while (layout.size.width > METRICS.widgetTextWidth && size > RULES.widgetMinSize) {
+    size -= 1;
+    layout = attempt(size);
+  }
+  return layout;
 }
 
 export function fitLine(line, kind, measure) {

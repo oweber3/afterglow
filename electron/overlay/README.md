@@ -29,7 +29,7 @@ In all four styles the colors cross-fade to the new album's colors when the song
 
 ### Pulse
 
-The level drives both the glow's intensity and its **reach** (how far it extends inward), and each beat kicks it. The numbers are layer opacities before `glow_brightness`; `pulseLayers()` in `renderer/glow.mjs`.
+The level drives both the glow's intensity and its **reach** (how far it extends inward), and each beat kicks it. The numbers are layer opacities before `glow_brightness`; `pulseLayers()` in `web/shared/overlay/glow.mjs`.
 
 - **Level.** The smoothed, spring-followed level is stretched so that 0.15 counts as quietest and 0.9 as fullest (a little spring overshoot past that is allowed, up to 1.15). From quiet to full: the border line goes 0.55 → 1, the short halo 0.2 → 0.95, and the wide bloom 0.03 → 0.65, so quiet passages show little more than the border and a short halo, loud choruses a glow reaching about 10 % of the screen height inward. With the mock's audio that is the halo moving between about 0.35 and 0.6 and the bloom between 0.13 and 0.32 between beats.
 - **Beats** come in two parts. The flare (the stiff spring above: peak about 80 ms after the beat) lifts the border (+0.3) and the halo (+0.45). A second, softer wave (stiffness 600, damping 34, starting 40 ms after the beat and held for 110 ms) peaks about 155 ms after the beat at about 0.95 and has settled about 280 ms after it; it lights the widest flare layer (0.8) and, with the flare, the bloom (+0.35). The near layers peak first and the wide ones about 70 ms later, so each kick rolls inward from the edges and then settles. Measured over the mock (border 6, 2560x1440, a column away from the corners, 10 frames 50 ms apart): the glow's reach goes from about 85-95 px between beats to about 190 px at the kick and stays above 140 px for about 150 ms, and the glow 30 px in goes from about 45 to 150 (of 255) and back (before: reach 92 → 193 px for about 50 ms, 30 px in 38 → 95).
@@ -46,7 +46,7 @@ The level drives both the glow's intensity and its **reach** (how far it extends
 
 ### Ambient
 
-- **Side-matched colors.** Reads `track.palette_sides` (`top`, `right`, `bottom`, `left`, ordered clockwise around the screen) and lays those samples along each matching screen edge, blended smoothly in OKLab along the edges and across the corners (`ambientRingStops()` in `renderer/glow.mjs`). Missing or invalid `palette_sides`, or a fixed `accent_color`, falls back to the 3-color `track.palette` / accent laid around the ring.
+- **Side-matched colors.** Reads `track.palette_sides` (`top`, `right`, `bottom`, `left`, ordered clockwise around the screen) and lays those samples along each matching screen edge, blended smoothly in OKLab along the edges and across the corners (`ambientRingStops()` in `web/shared/overlay/glow.mjs`). Missing or invalid `palette_sides`, or a fixed `accent_color`, falls back to the 3-color `track.palette` / accent laid around the ring.
 - **Gentle motion.** Each edge stays pinned to its cover side while an oversized pre-painted gradient strip (`ambientEdgeStops()`, padded `[21 %, 79 %]` inside a `128 %` strip so endpoints match the corners) glides `±12 %` along its edge via CSS `translate3d` (`22–29 s` cycles, out of phase per edge), while soft pools of light sweep smoothly across each edge (`17–23 s` per pass, distinct speeds and directions per edge) and `halo`/`bloom` breathe out of phase per edge (`6.9–9.1 s`, `0.56–1.0`) — all modulated smoothly via `mix-blend-mode: multiply` over a taper mask that fades cleanly to the shared corner brightness (`0.78`) at both ends so corners stay seamless. Smoothed audio `level` nudges `halo` and `bloom` gently up when loud (`ambientLayers(out)`), with zero beat flashes.
 - **Low cost.** Painted once per palette/size inside the four edge bands (`core`, `halo`, `bloom`; no `flare`). Edge drift and breathing run purely on the compositor via CSS `@keyframes`, so the JS frame loop sleeps completely when audio is absent or steady (and under reduced motion, which disables the CSS animations for the still look).
 
@@ -74,7 +74,7 @@ Read from the backend's `settings` message when present. Missing or invalid valu
 
 ## Cost
 
-Only the border is ever painted, so the page is built as four edge bands (`renderer/index.html`): a top and a bottom band as deep as the deepest glow layer (flare), and a left and a right of that width running the full height. Every layer is built inside the band it draws in, and each layer's box is only as deep as its own layer, so nothing composited is bigger than the strip it lights up. A layer that covers the whole screen but paints only the border still costs the GPU its whole area every frame; that, not the window blending, was the glow's cost (macOS WindowServer CPU did not move with the glow on or off).
+Only the border is ever painted, so the page is built as four edge bands (`web/shared/overlay/index.html`): a top and a bottom band as deep as the deepest glow layer (flare), and a left and a right of that width running the full height. Every layer is built inside the band it draws in, and each layer's box is only as deep as its own layer, so nothing composited is bigger than the strip it lights up. A layer that covers the whole screen but paints only the border still costs the GPU its whole area every frame; that, not the window blending, was the glow's cost (macOS WindowServer CPU did not move with the glow on or off).
 
 The whole glow's fade stays a single opacity over everything (`#glow`): the layers overlap, so fading each of them on its own would brighten every seam. It is a group, and needs an offscreen surface, only while the glow fades in or out or while `glow_brightness` is below 1; fully shown at the default brightness it costs nothing. Both palettes are drawn plainly while only one of them is on screen, and `plus-lighter` (a layer of its own per band) is switched on only for the 800 ms colour cross-fade, where the two palettes would otherwise dip.
 
@@ -174,10 +174,10 @@ index.js             start() / stop(): feed (web/shared/client.js, in the main p
 manager.js           one transparent click-through window per enabled display
 preload.js           bridge: feed messages in, "ready" out
 launch.js            dev launcher: the app + the overlay, with options and diagnostics
-renderer/index.html  the glow page (strict CSP, no network access of its own)
-renderer/overlay.css edge bands, layers, strips and corners, masks, comet sprites
-renderer/overlay.mjs messages and settings -> model -> layer opacities and comet positions, frame loop
-renderer/glow.mjs    pure logic: smoothing, springs, flare, beat wave and pulse layers, beat push,
+web/shared/overlay/index.html  the glow page (strict CSP, no network access of its own)
+web/shared/overlay/overlay.css edge bands, layers, strips and corners, masks, comet sprites
+web/shared/overlay/overlay.mjs messages and settings -> model -> layer opacities and comet positions, frame loop
+web/shared/overlay/glow.mjs    pure logic: smoothing, springs, flare, beat wave and pulse layers, beat push,
                      perimeter positions, colours (OKLab), ring stops, falloff, comet profile, depths,
                      style and color cross-fades, pause fade
 test/                node --test: glow.test.mjs (logic), frameloop.test.mjs (the update rate, the 300 ms burst every
@@ -185,7 +185,7 @@ test/                node --test: glow.test.mjs (logic), frameloop.test.mjs (the
                      bands.test.mjs (the four edge bands and every piece inside its band), manager.test.js (windows, fake BrowserWindow)
 ```
 
-The feed runs once in the main process instead of in each page. That way the page can load from `file://` (the backend refuses WebSocket connections from `file://` pages), all screens share one connection, and the page gets no network access at all.
+The desktop overlays share the main process's feed so their local pages need no network access. Lock screen mode embeds the same page in Bubbles, supplies messages from the lyrics feed, and draws the glow with the lyrics in each captured frame.
 
 ## Tests
 

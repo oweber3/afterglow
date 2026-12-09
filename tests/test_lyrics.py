@@ -1335,7 +1335,7 @@ def test_leading_credit_line_does_not_flag_real_start_as_late(tmp_path):
                         search=[record(id=3, syncedLyrics=credit_22),
                                 record(id=4, albumName="Other", syncedLyrics=plain_22)])
     res_b = run_fetch(fake_b, tmp_path / "b")
-    assert res_b.lines[1]["text"] == "Credit 22 1"
+    assert res_b.lines[0]["text"] == "Credit 22 1"  # the "Made Up Band - Paper Lanterns" line is gone
 
 
 def test_trailing_credit_line_does_not_flag_other_record_as_early_end(tmp_path):
@@ -1766,3 +1766,291 @@ def test_pre_fix_cache_check_does_not_hide_a_provider_word_upgrade(tmp_path):
                                       providers=[kpoe], lyrics_kpoe=True)
 
     assert asyncio.run(go()).source == "kpoe"
+
+
+# ------------------------------------------------------------ credit lines
+
+@pytest.mark.parametrize("text", [
+    "Writers：Alice Made-Up/Bob Example",
+    "writer: Alice Made-Up",
+    "Songwriters: Dee/Eve",
+    "Composer/Arranger: Fay",
+    "  producer: Gus  ",
+    "Mixed by: Hal",
+    "EXECUTIVE PRODUCER: Ida",
+    "Mastering engineer: Jo",
+    "Recorded by: Kit",
+    "Label: Loom Records",
+    "Vocals: Lena",
+    "Samples: Old Made-Up Song (1968) - Alice Example",
+    "Interpolation: A Made-Up Hook (1997) - The Choir",
+    "Contains samples of: Another Made-Up Title",
+    "作词 : Dee",
+    "作曲：Eve",
+    "制作人: Fay",
+    "演唱：Gus",
+    "词：Hal",
+    "曲：Ida",
+])
+def test_credit_line_detector_knows_the_labels(text):
+    assert lyrics._is_credit_line(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Baby: don't go",
+    "Love me: tonight",
+    "Lanterns glow",
+    "Made Up Band - Paper Lanterns",
+    "Writer of my dreams",
+    "Musical: the made-up show",
+    "Writer's block: again",
+    "We at war",
+])
+def test_credit_line_detector_leaves_sung_lines_alone(text):
+    assert not lyrics._is_credit_line(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Old Made-Up Song（1968）—Alice Example",
+    "Another Made-Up Title (1970) - Bob Example",
+    "Third Made-Up Title (1997)-The Made-Up Choir",
+])
+def test_sample_citation_is_a_year_a_dash_and_a_name(text):
+    assert lyrics._is_sample_citation(text)
+
+
+@pytest.mark.parametrize("text", [
+    "A made-up line (worth singing) - twice",
+    "Lanterns (drift away) - for good",
+    "Paper lanterns drift",
+])
+def test_sample_citation_leaves_ordinary_lines_alone(text):
+    assert not lyrics._is_sample_citation(text)
+
+
+def _synced_with(*texts, word=False):
+    lines = [{"start_ms": idx * 5_000, "end_ms": idx * 5_000 + 4_000, "text": text}
+             for idx, text in enumerate(texts)]
+    return lyrics.LyricsResult(STATUS_SYNCED, lines, None, word, "a", 0.9)
+
+
+def test_chain_drops_credits_at_both_ends_and_keeps_the_words(tmp_path):
+    sung = {
+        "start_ms": 20_000, "end_ms": 24_000, "sung_end_ms": 23_500,
+        "text": "Paper lanterns drift",
+        "words": [
+            {"text": "Paper ", "start_ms": 20_000, "end_ms": 21_000},
+            {"text": "lanterns drift", "start_ms": 21_500, "end_ms": 23_500},
+        ],
+    }
+    result = lyrics.LyricsResult(STATUS_SYNCED, [
+        {"start_ms": 0, "end_ms": 1_000, "text": "Writers：Alice Made-Up/Bob Example"},
+        {"start_ms": 1_000, "end_ms": 2_000, "text": "Producer: Carol"},
+        sung,
+        {"start_ms": 200_000, "end_ms": 202_000, "text": "Mixed by: Eve"},
+    ], None, True, "a", 0.9)
+    res = run_chain([FakeProvider("a", result)], tmp_path)
+    assert res.source == "a" and res.word_synced
+    assert res.lines == [sung]  # timing, words and sung_end_ms untouched
+
+
+def test_chain_keeps_credit_lines_in_the_middle(tmp_path):
+    lines = [{"start_ms": idx * 1_000, "end_ms": idx * 1_000 + 900, "text": f"Made-up line {idx}"}
+             for idx in range(25)]
+    lines[0]["text"] = "Lyricist: Alice"
+    lines[12]["text"] = "Producer: Middle"  # 12th of 25: neither edge window
+    lines[24]["text"] = "Mastered by: Bob"
+    res = run_chain([FakeProvider("a", lyrics.LyricsResult(STATUS_SYNCED, lines, None, False, "a", 0.9))],
+                    tmp_path)
+    texts = [line["text"] for line in res.lines]
+    assert texts[0] == "Made-up line 1" and texts[-1] == "Made-up line 23"
+    assert "Producer: Middle" in texts and len(texts) == 23
+
+
+def test_chain_drops_credits_from_a_plain_result(tmp_path):
+    plain = "Samples: Old Made-Up Song (1968) - Alice Example\nAnother (1970) - Bob Example\nPaper lanterns drift"
+    result = lyrics.LyricsResult(STATUS_PLAIN, [], plain, source="a")
+    res = run_chain([FakeProvider("a", result)], tmp_path)
+    assert res.status == STATUS_PLAIN and res.plain == "Paper lanterns drift"
+
+
+def test_chain_keeps_a_result_that_is_only_credits(tmp_path):
+    result = _synced_with("Lyricist: Alice", "Composer: Bob")
+    res = run_chain([FakeProvider("a", result)], tmp_path / "synced")
+    assert [line["text"] for line in res.lines] == ["Lyricist: Alice", "Composer: Bob"]
+    plain = lyrics.LyricsResult(STATUS_PLAIN, [], "Lyricist: Alice\nComposer: Bob", source="a")
+    assert run_chain([FakeProvider("b", plain)], tmp_path / "plain").plain == (
+        "Lyricist: Alice\nComposer: Bob")
+
+
+def test_chain_drops_a_sample_block_that_continues_without_a_label(tmp_path):
+    result = _synced_with(
+        "Samples：Old Made-Up Song（1968）—Alice Example",
+        "（Don't Worry）Another Made-Up Title, With Commas（1970）—Bob Example",
+        "Third Made-Up Title（1997）—The Made-Up Choir",
+        "We at war",
+    )
+    res = run_chain([FakeProvider("a", result)], tmp_path)
+    assert [line["text"] for line in res.lines] == ["We at war"]
+
+
+def test_chain_keeps_a_sample_citation_without_a_credit_line_before_it(tmp_path):
+    result = _synced_with("Made-Up Title (1970) - Someone", "We at war")
+    res = run_chain([FakeProvider("a", result)], tmp_path)
+    assert [line["text"] for line in res.lines] == ["Made-Up Title (1970) - Someone", "We at war"]
+
+
+@pytest.mark.parametrize("text", [
+    "OP: Loom Publishing",
+    "SP: Made-Up Songs Ltd",
+    "A&R: Alice",
+    "Vocal producer: Bob",
+    "Vocal arrangement: Carol",
+    "Background vocals: Dee",
+    "Backing vocals: Eve",
+    "Guitars: Fay",
+    "Bass: Gus",
+    "Drums: Hal",
+    "Keys: Ida",
+    "Keyboards: Jo",
+    "Piano: Kit",
+    "Strings: Loom Quartet",
+    "Synth: Lena",
+    "Saxophone: Max",
+    "Trumpet: Ned",
+    "Horns: The Made-Up Section",
+    "Programming: Ola",
+    "Mixing: Pip",
+    "Mastering: Quinn",
+    "Recording: Rae",
+    "Studio: Loom Rooms",
+    "Assistant engineer: Sam",
+    "Artwork: Tess",
+    "Cover art: Ula",
+    "发行：Loom Records",
+    "企划：Vic",
+    "和音：Wes",
+    "配唱：Xan",
+    "弦乐：Loom Strings",
+    "键盘：Yuki",
+    "录音室：Loom Rooms",
+    "混音师：Zed",
+    "母带工程师：Ash",
+    "出品人：Bo",
+    "版权：Loom Music",
+])
+def test_more_credit_labels(text):
+    assert lyrics._is_credit_line(text)
+
+
+@pytest.mark.parametrize("text", [
+    "op: I keep the door open",  # lowercase op is not the Korean publisher line
+    "sp: nothing but a whisper",
+    "Guitars in the hall",
+    "The bass: it hums",
+    "My keys: left at the door",
+    "A&R of my heart",
+    "The studio walls: closing in",
+])
+def test_credit_detector_leaves_similar_sung_lines_alone(text):
+    assert not lyrics._is_credit_line(text)
+
+
+@pytest.mark.parametrize("text", [
+    "纯音乐，请欣赏",
+    "纯音乐,请欣赏",
+    "此歌曲为没有填词的纯音乐，请您欣赏",
+    "未经许可，不得翻唱或使用",
+    "未经著作权人许可",
+    "本歌词享有本翻译作品的著作权",
+    "网易云音乐",
+    "QQ音乐",
+    "酷狗音乐",
+    "Lyrics provided by Loom",
+    "lyrics powered by Loom",
+    "LRC by Someone",
+    "LRC maker: Someone",
+    "歌词贡献者：Alice",
+    "翻译贡献者：Bob",
+])
+def test_service_lines(text):
+    assert lyrics._is_service_line(text)
+
+
+@pytest.mark.parametrize("text", [
+    "We bring the copyright to the floor",
+    "Stamped with a copyright",
+    "Pure music, made up",
+])
+def test_service_detector_leaves_sung_lines_alone(text):
+    assert not lyrics._is_service_line(text)
+
+
+@pytest.mark.parametrize("text", [
+    "© 2020 Loom Records",
+    "℗ 2020 Loom Records",
+    "(c) 2020 Loom Records",
+    "(P) 2020 Loom Records",
+    "Copyright 2020 Loom Records",
+])
+def test_copyright_lines(text):
+    assert lyrics._is_copyright_line(text)
+
+
+@pytest.mark.parametrize("text", ["All rights of the © kind", "Stamped with a copyright"])
+def test_copyright_detector_leaves_sung_lines_alone(text):
+    assert not lyrics._is_copyright_line(text)
+
+
+def test_title_line_is_the_songs_own_artist_and_title():
+    query = lyrics.TrackQuery("Paper Lanterns", "Made Up Band")
+    assert lyrics._is_title_line("Made Up Band - Paper Lanterns", query)
+    assert lyrics._is_title_line("PAPER LANTERNS – made up band", query)
+    assert lyrics._is_title_line("  Made Up Band—Paper Lanterns ", query)
+    assert lyrics._is_title_line("Made Up Band-Paper Lanterns", query)
+    assert lyrics._is_title_line("Made-Up Band - Paper Lanterns",
+                                 lyrics.TrackQuery("Paper Lanterns", "Made-Up Band"))
+    assert not lyrics._is_title_line("Paper Lanterns", query)  # the title alone is too risky
+    assert not lyrics._is_title_line("Made Up Band - Some Other Song", query)
+    assert not lyrics._is_title_line("We at war", query)
+
+
+def test_section_headers_are_never_junk():
+    assert not lyrics._is_credit_line("[Chorus]")
+    assert not lyrics._is_service_line("(Instrumental)")
+    assert not lyrics._is_copyright_line("[Bridge]")
+    assert not lyrics._is_sample_citation("[Guitar solo]")
+
+
+def test_chain_drops_service_and_copyright_lines_at_the_edges(tmp_path):
+    result = _synced_with("© 2020 Loom Records", "Paper lanterns drift", "网易云音乐",
+                          "未经许可，不得翻唱或使用")
+    res = run_chain([FakeProvider("a", result)], tmp_path)
+    assert [line["text"] for line in res.lines] == ["Paper lanterns drift"]
+
+
+def test_chain_keeps_a_service_line_in_the_middle(tmp_path):
+    lines = [{"start_ms": idx * 1_000, "end_ms": idx * 1_000 + 900, "text": f"Made-up line {idx}"}
+             for idx in range(25)]
+    lines[12]["text"] = "网易云音乐"
+    res = run_chain([FakeProvider("a", lyrics.LyricsResult(STATUS_SYNCED, lines, None, False, "a", 0.9))],
+                    tmp_path)
+    assert "网易云音乐" in [line["text"] for line in res.lines]
+
+
+def test_chain_keeps_a_pure_music_placeholder_that_is_all_there_is(tmp_path):
+    result = _synced_with("纯音乐，请欣赏")
+    res = run_chain([FakeProvider("a", result)], tmp_path)
+    assert [line["text"] for line in res.lines] == ["纯音乐，请欣赏"]
+
+
+def test_chain_drops_the_artist_title_line_at_the_start(tmp_path):
+    result = _synced_with("Made Up Band - Paper Lanterns", "Paper lanterns drift")
+    res = run_chain([FakeProvider("a", result)], tmp_path)
+    assert [line["text"] for line in res.lines] == ["Paper lanterns drift"]
+
+
+def test_chain_keeps_section_headers(tmp_path):
+    result = _synced_with("[Chorus]", "(Instrumental)", "Paper lanterns drift")
+    res = run_chain([FakeProvider("a", result)], tmp_path)
+    assert [line["text"] for line in res.lines] == ["[Chorus]", "(Instrumental)", "Paper lanterns drift"]

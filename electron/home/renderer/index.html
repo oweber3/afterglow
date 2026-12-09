@@ -160,11 +160,15 @@
         <span class="live-dot" id="live-dot" aria-hidden="true" hidden></span>
         <span id="primary-label">Turn on a screen first</span>
       </button>
-      <button type="button" id="floating-btn" class="lyrics-secondary" aria-pressed="false" hidden title="Lyrics in a small window above your other apps">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="10" rx="2"/><rect x="7.5" y="7.5" width="5" height="3" rx=".6"/></svg>
-        <span id="floating-label">Floating lyrics</span>
-      </button>
+      <div class="lyrics-secondary-group">
+        <button type="button" id="floating-btn" class="lyrics-secondary" aria-pressed="false" hidden title="Lyrics in a small window above your other apps">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="10" rx="2"/><rect x="7.5" y="7.5" width="5" height="3" rx=".6"/></svg>
+          <span id="floating-label">Floating lyrics</span>
+        </button>
+        <button type="button" id="lock-screen-btn" class="lyrics-secondary" aria-pressed="false" hidden>Start lock screen mode</button>
+      </div>
     </div>
+    <p class="look-description" id="lock-screen-status" role="status" hidden></p>
   </section>
 
   <aside class="home-side">

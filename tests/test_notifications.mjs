@@ -266,10 +266,23 @@ test("a long line shrinks the widget's text and stays inside its text column", (
   assert.equal(fit.body.words.length, 8, "every word is kept");
   assert.equal(fit.size.width, METRICS.widgetWidth);
   assert.equal(fit.size.height, METRICS.widgetHeight);
-  // Past even the smallest size the smallest is used anyway, and nothing is cut off.
+  // A line too tall for even the smallest size keeps the smallest size, and every word with it.
   const long_ = fitLine(scriptLyrics([[1, VERSE.concat(VERSE, VERSE)]])[0], KIND.widget, measure);
   assert.equal(long_.body.type.size, RULES.widgetSizes[RULES.widgetSizes.length - 1]);
   assert.equal(long_.body.words.length, 24);
+});
+
+test("a lyric word too wide for the widget's column is drawn smaller, never off the card", () => {
+  // A hyphenated run is one word to the wrapper, so it takes a row of its own at every size in the
+  // table and is wider than the text column: the card used to cut it at its edge.
+  const stutter = { text: "Wanna-wanna-wanna-wanna-wanna-wanna-wanna", start: 1, end: 2 };
+  const fit = fitLine([stutter], KIND.widget, measure);
+  const smallest = RULES.widgetSizes[RULES.widgetSizes.length - 1];
+  assert.ok(fit.body.type.size < smallest, `shrunk to ${fit.body.type.size}`);
+  assert.ok(fit.body.type.size >= RULES.widgetMinSize, String(fit.body.type.size));
+  assert.ok(fit.body.size.width <= METRICS.widgetTextWidth, `${fit.body.size.width} units wide`);
+  assert.equal(fit.body.words.length, 1, "the word stays whole");
+  assert.equal(fit.body.words[0].text, stutter.text);
 });
 
 test("a short widget line uses the largest size", () => {
@@ -405,6 +418,70 @@ test("the painter module parses and keeps Stanza's corner helper", async () => {
   const glyphs = await import("../web/views/notifications/glyphs.js");
   assert.equal(glyphs.symbolPaths("not-a-symbol"), null);
   assert.equal(typeof glyphs.drawSymbol, "function");
+});
+
+// --- a glyph sits on the line beside it ----------------------------------------------------
+
+test("a symbol's box is centred on the centre it is given, not hung from its top-left", async () => {
+  const glyphs = await import("../web/views/notifications/glyphs.js");
+  const paint = await import("../web/views/notifications/paint.js");
+  const box = glyphs.symbolBox({ x: 26, y: 26 }, 14);
+  assert.deepEqual(box, { x: 19, y: 19, width: 14, height: 14 });
+  assert.equal(box.x + box.width / 2, 26, "half a box each side of the centre");
+  assert.equal(box.y + box.height / 2, 26);
+  // The widget's header: the glyph's box clears the title beside it, on the same middle line.
+  const header = glyphs.symbolBox(paint.WIDGET.glyphCentre, paint.WIDGET.glyphSize);
+  assert.ok(header.x + header.width < paint.WIDGET.titleOrigin.x, "the glyph stops short of the title");
+  assert.equal(paint.WIDGET.glyphCentre.y, paint.WIDGET.titleOrigin.y + paint.WIDGET.headerSize / 2,
+    "and its middle is the title's");
+});
+
+test("the glance's note, hairline and caption make one header row over one text column", async () => {
+  const glyphs = await import("../web/views/notifications/glyphs.js");
+  const paint = await import("../web/views/notifications/paint.js");
+  const { GLANCE } = paint;
+  const note = glyphs.symbolBox(GLANCE.noteCentre, GLANCE.captionSize);
+  assert.ok(note.x <= GLANCE.rowsOrigin.x, "the note starts on the column's edge");
+  assert.ok(note.x + note.width <= GLANCE.divider.x, "and ends before the hairline");
+  assert.equal(GLANCE.noteCentre.y, GLANCE.captionOrigin.y + GLANCE.captionSize / 2,
+    "its middle is the caption's");
+  assert.ok(GLANCE.captionOrigin.x >= GLANCE.divider.x + GLANCE.divider.width, "the caption follows it");
+  // The rows get the room from that same edge, up to one clear gap before the countdown's disc.
+  const room = paint.glanceRowWidth();
+  assert.equal(GLANCE.rowsOrigin.x + room + GLANCE.columnGap,
+    GLANCE.countdownCentre.x - GLANCE.discSide / 2, "one gap short of the disc");
+  assert.ok(room > 140, `${room} units for a title`);
+  // The song gauge's percentage and note stay in the ring's clear middle, off its stroke.
+  const inner = GLANCE.arcRadius - GLANCE.arcWidth / 2;
+  const offCentre = (y) => Math.abs(y - GLANCE.songCentre.y);
+  const small = glyphs.symbolBox(
+    { x: GLANCE.songCentre.x, y: GLANCE.songCentre.y + GLANCE.smallNoteDrop },
+    GLANCE.smallNote,
+  );
+  assert.ok(offCentre(small.y + small.height) <= inner, "the note is inside the stroke");
+  assert.ok(small.y >= GLANCE.songCentre.y - GLANCE.percentRise + GLANCE.percentSize / 2,
+    "and under the percentage");
+  assert.ok(offCentre(GLANCE.songCentre.y - GLANCE.percentRise - GLANCE.percentSize / 2) <= inner,
+    "the percentage too");
+});
+
+// --- a long label is cut with an ellipsis ---------------------------------------------------
+
+test("a label too wide for its room is cut with an ellipsis, never in the middle of a letter", async () => {
+  const { ellipsize } = await import("../web/views/notifications/paint.js");
+  const width = (text) => String(text).length * 8;
+  assert.equal(ellipsize("VOGUE", 100, width), "VOGUE", "a label that fits is left alone");
+  const cut = ellipsize("VOGUE (feat. Tame Impala)", 140, width);
+  assert.equal(cut, "VOGUE (feat.\u2026", "cut at a word boundary, inside the room");
+  for (const limit of [24, 40, 64, 90, 120, 200]) {
+    const fitted = ellipsize("VOGUE (feat. Tame Impala)", limit, width);
+    assert.ok(width(fitted) <= limit, `${limit}: ${fitted}`);
+    assert.ok(fitted.endsWith("\u2026") || width("VOGUE (feat. Tame Impala)") <= limit, fitted);
+  }
+  // A word with no space in it is cut inside itself rather than left to run on.
+  assert.equal(ellipsize("Wanna-wanna-wanna", 64, width), "Wanna-w\u2026");
+  assert.equal(ellipsize("anything", 0, width), "", "no room, nothing drawn");
+  assert.equal(ellipsize("", 100, width), "");
 });
 
 // --- the frame the loop may skip -------------------------------------------------------------

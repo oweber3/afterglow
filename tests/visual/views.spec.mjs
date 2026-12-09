@@ -235,6 +235,34 @@ test("Album shows replacement lyrics for the same track and length", async ({ pa
   await expect(panel).toHaveText("Other verse");
 });
 
+test("Album places its visualizer directly on the background in both orientations", async ({ page, mock }) => {
+  await mock.control({ track: 0, position_ms: 3000, playing: false });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${BASE}/views/album/?still=1&monitor=visualizer-test`);
+  const toggle = page.getByRole("button", { name: "Show visualizer" });
+  await page.keyboard.press("Tab");
+  await toggle.click();
+
+  const chart = page.locator("#visualizer");
+  const cover = page.locator("#cover");
+  await expect(chart).toBeVisible();
+  await expect(chart).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(chart).toHaveCSS("background-image", "none");
+  await expect(chart).toHaveCSS("box-shadow", "none");
+  await expect(chart.locator(".album-band").first()).toBeVisible();
+  const landscapeChart = await chart.boundingBox();
+  const landscapeCover = await cover.boundingBox();
+  expect(landscapeChart.x).toBeGreaterThan(landscapeCover.x + landscapeCover.width);
+
+  await page.setViewportSize({ width: 480, height: 900 });
+  await page.reload();
+  await expect(chart).toBeVisible();
+  const portraitChart = await chart.boundingBox();
+  const portraitCover = await cover.boundingBox();
+  expect(portraitChart.y).toBeGreaterThan(portraitCover.y + portraitCover.height);
+  expect(portraitChart.y + portraitChart.height).toBeLessThan(900);
+});
+
 // Frame-rate check (run alone: npm run fps). HEADED Chromium: headless rAF is a
 // fixed 60.0 timer and says nothing. Two 10 s runs per view, the better one is
 // judged (shared, noisy machine); both are printed. Playing live in the lyric

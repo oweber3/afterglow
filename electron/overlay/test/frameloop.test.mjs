@@ -13,7 +13,7 @@ import {
   OUT_RATE, MIN_OUT_RATE, MAX_OUT_RATE, outRate, OutputPacer, DEFAULTS,
   frameLook, frameKey, LOOK_FIELDS, opacityByte, opacityCss,
   pulseLayers, ambientLayers, springStep, easeInOut, GlowModel,
-} from "../renderer/glow.mjs";
+} from "../../../web/shared/overlay/glow.mjs";
 
 // The model's output for a page, with the fields frameLook reads.
 const out = (over = {}) => ({
@@ -416,7 +416,7 @@ test("at 120 BPM a 60 Hz screen writes about 44 frames a second, not 60", () => 
 test("the page asks the model whether a beat is still on screen", () => {
   // The loop rule itself lives in overlay.mjs: while a beat is on screen the next
   // frame is forced, whatever the pacer says.
-  const js = readFileSync(new URL("../renderer/overlay.mjs", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../../../web/shared/overlay/overlay.mjs", import.meta.url), "utf8");
   assert.match(js, /if \(!out\.settled\) \{\s*wake\(out\.beatLive\);/,
     "a frame after a beat goes uncapped until the beat is done");
 });

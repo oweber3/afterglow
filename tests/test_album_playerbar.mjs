@@ -46,16 +46,10 @@ test("every icon left in the page is used", () => {
   for (const id of symbols) assert.ok(html.includes(`#${id}"`) || js.includes(`#${id}`), id);
 });
 
-test("lyrics: a toggle button on the bar, before the settings gear, hidden in the card layout and with no song", () => {
-  const add = js.indexOf('bar.addButton({\n  id: "lyrics"');
-  assert.ok(add > 0, "added with bar.addButton");
-  assert.ok(add < js.indexOf("mountQuickPanel(ag,"), "added before the gear");
-  assert.match(js, /pressed: false/);
-  const fn = js.slice(js.indexOf("function applyLyricsOpen("), js.indexOf("\n}\n", js.indexOf("function applyLyricsOpen(")));
-  assert.match(fn, /const hide = isCardLayout\(opts\) \|\| !ag\.track;/);
-  assert.match(fn, /lyrBtn\.hidden = hide;\n\s*bar\.refresh\(\);/, "the bar looks again (it may hide with only the gear left)");
-  assert.match(js, /ag\.on\("track", \(\) => \{[^}]*applyLyricsOpen\(\);/, "checked again on every song change");
-  assert.match(js, /lyrBtn\.setAttribute\("aria-pressed", String\(lyricsOpen\)\)/);
+test("lyrics and visualizer sit together on the bar, before the settings gear", () => {
+  const lyrics = js.indexOf('bar.addButton({\n  id: "lyrics"');
+  const visualizer = js.indexOf('bar.addButton({\n  id: "visualizer"');
+  assert.ok(lyrics > 0 && visualizer > lyrics && visualizer < js.indexOf("mountQuickPanel(ag,"));
   // lit like the bar's other buttons while on: a white disc, as the play button
   assert.match(bar, /\.ag-cb-btn\.ag-cb-extra\[aria-pressed="true"\]/);
 });
@@ -75,7 +69,7 @@ test("the room the bar takes comes from the bar itself (its real height and edge
   assert.match(css, /#bigInfo \{[^}]*var\(--ag-cb-space-bottom/);
   assert.match(cardCss, /body\[data-layout="card"\] #main \{[^}]*padding: 4vmin 4vmin max\(4vmin, calc\(var\(--ag-cb-space-bottom/,
     "the card stays at the top (the bar at the top sits under it)");
-  assert.match(cardCss, /body\[data-layout="card"\]\[data-bar="top"\]\.lyr-open #lyr \{ margin-top: calc\(var\(--ag-cb-h/);
+  assert.match(cardCss, /body\[data-layout="card"\]\[data-bar="top"\]\.panel-open #panel \{ margin-top: calc\(var\(--ag-cb-h/);
   assert.doesNotMatch(css + cardCss, /4vmin 1[0-4]vmin;|padding: 1[0-4]vmin 4vmin 4vmin|6vmin 13vmin/, "no guessed sizes left");
 });
 
@@ -101,7 +95,7 @@ test("one pending seek: arrows and lyric lines seek through the bar, counting fr
 test("the expanded cover closes onto where the cover is now", () => {
   const fn = (name) => { const i = js.indexOf(`function ${name}(`); return js.slice(i, js.indexOf("\n}\n", i)); };
   assert.match(fn("setExpanded"), /if \(!on && overlayOn\) measureCover\(\);/, "measured again as it starts to close");
-  assert.match(fn("applyLyricsOpen"), /relayoutOverlay\(\);/, "the lyrics opened or closed under it");
+  assert.match(fn("syncPanel"), /relayoutOverlay\(\);/, "the panel opened or closed under it");
   assert.match(fn("syncBarPlace"), /relayoutOverlay\(\);/, "the bar moved between bottom and top");
   assert.match(fn("relayoutOverlay"), /if \(overlayOn\) layoutExpanded\(\);/);
 });
