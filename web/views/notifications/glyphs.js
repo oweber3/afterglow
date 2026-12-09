@@ -11,6 +11,7 @@
 import { iconFor, loadIconData, cleanWord } from "../../shared/icons.js";
 
 const ICON_DIR = new URL("../../shared/icons/", import.meta.url);
+const UNITS = 24;             // every Lucide icon is drawn in a 24-unit box of its own
 const STROKE = 2.05;          // Lucide's own 2 units, a touch heavier to hold up on a small tile
 const WOBBLE_DECAY = 0.17;    // NotificationsStyle.swift: NotifyReveal.glyphDecay
 const WOBBLE_OMEGA = 12.0;    // NotifyReveal.glyphOmega
@@ -178,6 +179,14 @@ export function wordPicture(text) {
 
 // MARK: Drawing
 
+// The box a symbol is drawn in: its own 24-unit outline, scaled to `size`, and centred on the
+// `centre` the caller asked for. Every glyph in this look is placed by its middle - the widget's
+// header glyph, a banner's tile glyph, the glance's note - so the box, not its top-left corner, is
+// what has to land on that middle, or the icon sits down and right of the text beside it.
+export function symbolBox(centre, size) {
+  return { x: centre.x - size / 2, y: centre.y - size / 2, width: size, height: size };
+}
+
 // An SF Symbol in the source is a font glyph; here a symbol is its 24-unit outline drawn as a
 // stroke, scaled into the same box. `age` (seconds since it appeared) gives the landing wobble.
 export function drawSymbol(ctx, name, size, opacity, age, centre, motion, colour = "#fff") {
@@ -190,12 +199,16 @@ export function drawSymbol(ctx, name, size, opacity, age, centre, motion, colour
     ? motion * Math.exp(-age / WOBBLE_DECAY) * Math.cos(WOBBLE_OMEGA * age)
     : 0;
   const scale = Math.max(MIN_SCALE, 1 - 0.5 * swing);
+  const box = symbolBox(centre, size);
   ctx.save();
   ctx.globalAlpha *= Math.min(Math.max(opacity, 0), 1);
   ctx.translate(centre.x, centre.y);
   ctx.rotate((WOBBLE_DEGREES * swing * Math.PI) / 180);
   ctx.scale(scale, scale);
-  ctx.scale(size / 24, size / 24);
+  ctx.scale(box.width / UNITS, box.height / UNITS);
+  // The outline starts at its own top-left corner, so the corner goes half a box up and left of the
+  // centre: the symbol's middle is then the centre, whatever size it is drawn at.
+  ctx.translate(-UNITS / 2, -UNITS / 2);
   ctx.strokeStyle = colour;
   ctx.lineWidth = STROKE;
   ctx.lineCap = "round";
