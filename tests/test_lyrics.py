@@ -1380,6 +1380,21 @@ def test_an_entry_from_the_released_app_s_key_layout_is_still_used(tmp_path, ver
     assert stored["v"] == lyrics.CACHE_VERSION
 
 
+def test_an_old_entry_kept_offline_loses_its_credit_lines(tmp_path):
+    # Saved before credit lines were removed: kept offline and saved as current,
+    # it must not show "Written by" for good.
+    write_old_layout_entry(tmp_path, "Imaginary", lines=[
+        {"start_ms": 0, "end_ms": 1000, "text": "Songwriters: Dee/Eve"},
+        {"start_ms": 1000, "end_ms": 2000, "text": "old made-up line"},
+        {"start_ms": 2000, "end_ms": 3000, "text": "another made-up line"},
+    ])
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    res = run_fetch(offline, tmp_path)
+    assert [line["text"] for line in res.lines] == ["old made-up line", "another made-up line"]
+    again = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(again, tmp_path).to_dict() == res.to_dict()
+
+
 def test_an_old_layout_entry_that_does_not_fit_today_s_rules_is_not_used(tmp_path):
     # A version 12 entry can hold a clean (bleeped) file under the explicit
     # track's key: reading the old layout must neither show nor promote it.

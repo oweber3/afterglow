@@ -189,6 +189,9 @@ CACHE_VERSION = 15
 # entries written before the album and the clean edit had fields of their own.
 # Versions 14 and before (the released 1.3 app wrote 13) all used it.
 LEGACY_CACHE_VERSION = 14
+# The first cache version whose entries had their credit lines removed with
+# today's rules (see _without_non_lyrics); older ones are cleaned when kept.
+CREDITS_CACHE_VERSION = 14
 
 
 # --------------------------------------------------------------------------
@@ -2134,6 +2137,10 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
         return result
     if cached is not None:
         kept = cached.result
+        if cached.version < CREDITS_CACHE_VERSION:
+            # Saved before credit lines were removed: remove them now, so an old
+            # find kept as current does not show them for good.
+            kept = _without_non_lyrics(kept, query) or kept
         # Keep the old find, as current. A migrated one is saved even when the
         # providers failed: it passed today's rules already, and under the
         # current key the next lookup (offline or not) finds it again.
