@@ -27,8 +27,8 @@
 
 import {
   GlowModel, normStyle, edgeHeads, ringStops, ambientRingStops, ambientEdgeStops,
-  fadeStops, fadeAt, cometAt, layerDepths, glowTone, vivid, mixOklab,
-  DRIFT, DRIFT_WAVES, driftPath, driftLocate, driftLevel, driftWaveOffsets, driftColorShift,
+  fadeStops, fadeAt, cometAt, layerDepths, glowTone, vivid,
+  DRIFT, DRIFT_WAVES, driftPath, driftLocate, driftLevel, driftWaveOffsets, driftColorShift, driftColorTable,
   BANDS, SOFT_PIECES, CORNER_BAND, bandBoxes,
   frameLook, frameKey, opacityCss, OutputPacer, outRate, frameRate,
 } from "./glow.mjs";
@@ -326,7 +326,7 @@ function applyLook(i, pal, sides = null) {
     alpha[j] = a;
   }
   cometTables[i] = { rgb, alpha, n };
-  driftTables[i] = { core: buildDriftLut(pal, vivid), glow: buildDriftLut(pal, glowTone) };
+  driftTables[i] = { core: driftColorTable(pal, vivid), glow: driftColorTable(pal, glowTone) };
   driftLutVersion++;
 }
 addEventListener("resize", () => { measure(); wake(true); });
@@ -425,19 +425,6 @@ let driftP = null;           // the line (driftPath), null when the screen is to
 let driftStrips = [];
 let driftGpu = true;         // every strip has WebGL (decides the update rate)
 
-// Colours along the line: 256 steps round the palette, in OKLab (the shader blends between them).
-function buildDriftLut(palette, tone) {
-  const pal = palette.map(tone);
-  const rgb = new Uint8Array(256 * 3);
-  for (let i = 0; i < 256; i++) {
-    const seg = (i / 256) * 3;
-    const j = Math.min(2, Math.floor(seg));
-    const v = parseInt(mixOklab(pal[j], pal[(j + 1) % 3], seg - j).slice(1), 16);
-    rgb[i * 3] = v >> 16; rgb[i * 3 + 1] = (v >> 8) & 255; rgb[i * 3 + 2] = v & 255;
-  }
-  return rgb;
-}
-
 function measureDrift(vw, vh) {
   const D = Math.min(DRIFT.depth, Math.floor(Math.min(vw, vh) / 16) * 8);
   driftP = D >= 16 ? driftPath(vw, vh) : null;
@@ -483,12 +470,29 @@ function initGpu(node) {
     });
   } catch { gl = null; }
   if (!gl) return null;
-  const g = { gl, lost: gl.isContextLost(), lut: -1 };
-  // A shader that will not build leaves the canvas blank: it cannot take a 2D context now.
-  if (!g.lost && !buildGpu(g)) return { off: true };
+  const g = { gl, lost: gl.isContextLost(), failed: false, lut: -1 };
+  // A shader that will not build (now, or after the GPU comes back): the strip goes over to the
+  // CPU copy on a fresh canvas (this one has a WebGL context, so it can never take a 2D one).
+  if (!g.lost) g.failed = !buildGpu(g);
   node.addEventListener("webglcontextlost", (e) => { e.preventDefault(); g.lost = true; });
-  node.addEventListener("webglcontextrestored", () => { g.lost = !buildGpu(g); g.lut = -1; wake(true); });
+  node.addEventListener("webglcontextrestored", () => {
+    g.lost = false;
+    g.failed = !buildGpu(g);
+    g.lut = -1;
+    wake(true);
+  });
   return g;
+}
+
+// The strip's canvas swapped for a fresh one drawn by the CPU copy (opacity and classes come along).
+function stripToCpu(st) {
+  const fresh = st.node.cloneNode(false);
+  st.node.replaceWith(fresh);
+  layers.drift[BANDS.indexOf(st.key)] = fresh;
+  driftNodes[st.key] = fresh;
+  st.node = fresh;
+  st.gfx = { cpu: true, ctx: fresh.getContext("2d") };
+  sizeStrip(st);
 }
 
 function buildGpu(g) {
@@ -597,10 +601,13 @@ function fillCpuTable(f) {
     cpuTab.sigma[i] = 2.0 + 1.6 * hw;
     cpuTab.reach[i] = 3.0 + 1.6 * hw;
     cpuTab.hot[i] = level * 0.5;
-    const j = ((((u - f.shift) % 1) + 1) % 1 * 256 | 0) * 3;
+    // Between the table's two nearest steps, as the shader's texture lookup blends them.
+    const x = ((((u - f.shift) % 1) + 1) % 1) * 256, x0 = Math.min(255, x | 0), t = x - x0;
+    const j = x0 * 3, k = ((x0 + 1) % 256) * 3;
+    const at = (tab, c) => tab[j + c] + (tab[k + c] - tab[j + c]) * t;
     for (let c = 0; c < 3; c++) {
-      cpuTab.line[i * 3 + c] = ((t0 ? t0.core[j + c] * f.w0 : 0) + (t1 ? t1.core[j + c] * f.w1 : 0)) / 255;
-      cpuTab.glow[i * 3 + c] = ((t0 ? t0.glow[j + c] * f.w0 : 0) + (t1 ? t1.glow[j + c] * f.w1 : 0)) / 255;
+      cpuTab.line[i * 3 + c] = ((t0 ? at(t0.core, c) * f.w0 : 0) + (t1 ? at(t1.core, c) * f.w1 : 0)) / 255;
+      cpuTab.glow[i * 3 + c] = ((t0 ? at(t0.glow, c) * f.w0 : 0) + (t1 ? at(t1.glow, c) * f.w1 : 0)) / 255;
     }
   }
 }
@@ -656,12 +663,10 @@ function renderDrift(out) {
   for (const st of driftStrips) {
     if (!st.w || !st.h) continue;
     if (!st.gfx) {
-      const g = initGpu(st.node);
-      const ctx = g ? null : st.node.getContext("2d");
-      st.gfx = g || (ctx ? { cpu: true, ctx } : { off: true });
+      st.gfx = initGpu(st.node) || { cpu: true, ctx: st.node.getContext("2d") };
       sizeStrip(st);
     }
-    if (st.gfx.off) { gpu = false; continue; }
+    if (st.gfx.failed) stripToCpu(st);
     if (!st.gfx.cpu) {
       if (st.gfx.lost) gpu = false;
       else drawGpu(st, f);
@@ -907,11 +912,13 @@ const pacer = new OutputPacer(baseRate);
 let rafId = 0;       // the next screen frame (0: not asked for)
 let wakeTimer = 0;   // the wait before it, between two updates (0: none)
 let pending = false; // a frame is scheduled one way or the other
+let forced = false;  // and it may not wait for the pacer (a beat, a settings change, ...)
 let pauseTimer = 0;  // wakes the loop when the 5 s pause timer runs out
 let lastOut = null;
 let frames = 0;      // updates written since load (diagnostics)
 function wake(force = false) {
   clearTimeout(pauseTimer);
+  if (force) forced = true;
   if (pending) {
     if (!force || rafId) return; // already due at the next screen frame
     clearTimeout(wakeTimer);
@@ -929,6 +936,7 @@ function frame() {
   rafId = 0;
   wakeTimer = 0;
   pending = false;
+  forced = false;
   if (document.hidden) return; // nothing is on screen: visibilitychange wakes the loop
   const now = performance.now();
   pacer.mark(now);
@@ -973,9 +981,12 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) wake
 if (wallpaper) {
   window.afterglowWallpaperGlow = {
     handle,
+    // The host calls this every one of its frames: the pacer keeps the glow at its own rate
+    // there too, unless the update may not wait (forced: a beat, a settings change).
     draw() {
+      const now = performance.now();
       const wakeAt = lastOut?.wakeAtMs;
-      if (pending || (wakeAt != null && performance.now() >= wakeAt)) frame();
+      if ((pending && (forced || pacer.due(now))) || (!pending && wakeAt != null && now >= wakeAt)) frame();
     },
   };
 } else if (window.afterglowOverlay) {

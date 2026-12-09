@@ -247,6 +247,21 @@ export function driftShade(d, level, bw = 1, px = 1, out = {}) {
   return out;
 }
 
+// Colours along the line: 256 steps round the palette (c0 -> c1 -> c2 -> c0), blended in
+// OKLab, as r, g, b bytes; `tone` is vivid (the line) or glowTone (the glow). The shader and
+// the CPU copy blend linearly between neighbouring steps.
+export function driftColorTable(palette, tone) {
+  const pal = palette.map(tone);
+  const rgb = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const seg = (i / 256) * 3;
+    const j = Math.min(2, Math.floor(seg));
+    const v = parseInt(mixOklab(pal[j], pal[(j + 1) % 3], seg - j).slice(1), 16);
+    rgb[i * 3] = v >> 16; rgb[i * 3 + 1] = (v >> 8) & 255; rgb[i * 3 + 2] = v & 255;
+  }
+  return rgb;
+}
+
 // The whole of it for one pixel: { u, d, level, core, hot, glow }.
 export function driftField(p, x, y, offsets, bw = 1, px = 1) {
   const { u, d } = driftLocate(p, x, y);
