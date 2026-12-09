@@ -5,9 +5,18 @@
 // monitor (plus the glow). See README.md in this folder.
 
 const os = require('node:os');
+const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 const { app, screen, globalShortcut, Tray, Menu, Notification, nativeImage, dialog, session, ipcMain, net, shell, powerMonitor } = require('electron');
+const { makeMacWallpaper, WORKER_ARG } = require('./lib/mac-wallpaper');
+
+// The LaunchAgent renderer shares this entry point, but has its own Electron session.
+const workerArg = process.argv.indexOf(WORKER_ARG);
+if (workerArg >= 0 && process.env.AFTERGLOW_WALLPAPER_PEER_REQUIREMENT) {
+  require('./lib/wallpaper-worker').start(process.argv[workerArg + 1]);
+  return;
+}
 
 const { Backend, backendLogPath } = require('./lib/backend');
 const { FeedClient } = require('./lib/feed');
@@ -19,6 +28,8 @@ const { VIEWS, viewLabel, lookView } = require('./lib/views');
 const { createTrayIcon, createMenuBarIcon, createAppIcon, logoDataUrl } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed, controlMessage } = require('./lib/settingsbridge');
 const power = require('./lib/power');
+const { primaryLookURL, watchLockScreen } = require('./lib/lockscreen');
+const { wallpaperLookURL } = require('./lib/wallpaper-mode');
 const { PrefsStore, defaultPrefs } = require('./lib/appprefs');
 const appstate = require('./lib/appstate');
 const { screensForHome } = require('./lib/homebridge');
@@ -79,6 +90,8 @@ let floating = null; // the floating lyrics window (floating/index.js)
 let prefs = null;
 let updater = null; // lib/updates.js
 let powerWatch = null; // lib/power.js: the battery and the heat, for the views' Quality "Auto"
+let lockScreen = null;
+let wallpaperMode = null;
 let shuttingDown = false;
 let backendStopped = false;
 
@@ -118,7 +131,12 @@ app.on('before-quit', (ev) => {
   ev.preventDefault();
   if (shuttingDown) return;
   shuttingDown = true;
-  shutdown().finally(() => {
+  shutdown().catch((error) => log(`shutdown: ${error.message}`)).then((stopped) => {
+    if (stopped === false) {
+      shuttingDown = false;
+      showHome();
+      return;
+    }
     backendStopped = true;
     app.quit();
   });
@@ -153,18 +171,6 @@ async function start() {
     setup: setupOpen,
   });
   introOpen = appstate.introOpen({ introSeen: p.intro_seen });
-  // What's new after an update (never on a fresh install, in a development copy or Afterglow Dev).
-  const wn = whatsnew.startupDecision({
-    current: app.getVersion(),
-    lastSeen: p.last_seen_version,
-    setupDone: !setupOpen,
-    dev: !app.isPackaged || CHANNEL.id === 'dev',
-    force: process.env.AFTERGLOW_WHATS_NEW === '1',
-    notes: whatsnew.loadNotes(undefined, log),
-  });
-  if (wn.record) prefs.set({ last_seen_version: wn.record });
-  whatsNew = whatsnew.updateState(wn.versions, ++whatsNewId);
-  if (whatsNew) log(`what's new: ${wn.versions.map((v) => v.version).join(', ')}`);
   updater = createUpdater(p);
   fullScreen = mode.fullScreen;
   log(`starting ${fullScreen ? 'in full screen' : 'with the home window'}${atLogin ? ' (launched at sign-in)' : ''}`);
@@ -180,6 +186,33 @@ async function start() {
     writeConfig: (change) => editConfigFile(CONFIG_PATH, change),
     log,
   });
+  const devWallpaper = IS_MAC && (!app.isPackaged || CHANNEL.id === 'dev');
+  if (devWallpaper) {
+    wallpaperMode = makeMacWallpaper({
+      app, display: () => screen.getPrimaryDisplay(), onChange: pushApp, log,
+      getURL: () => feed.connected ? wallpaperLookURL(HTTP_URL, controller.getEnabledDisplays()) : null,
+    });
+  }
+  const helper = IS_MAC && path.join(app.isPackaged ? process.resourcesPath
+    : path.join(__dirname, 'mac-lockscreen', 'dist', process.arch), 'afterglow-lockscreen');
+  if (!wallpaperMode && helper && fs.existsSync(helper)) {
+    lockScreen = watchLockScreen({
+      powerMonitor, executable: helper, enabled: p.lock_screen_lyrics, log,
+      getURL: () => feed.connected ? primaryLookURL(HTTP_URL, controller.getEnabledDisplays()) : null,
+    });
+  }
+  // Read the notes once the available controls are known.
+  const wn = whatsnew.startupDecision({
+    current: app.getVersion(),
+    lastSeen: p.last_seen_version,
+    setupDone: !setupOpen,
+    dev: !app.isPackaged || CHANNEL.id === 'dev',
+    force: process.env.AFTERGLOW_WHATS_NEW === '1',
+    notes: loadWhatsNewNotes(),
+  });
+  if (wn.record) prefs.set({ last_seen_version: wn.record });
+  whatsNew = whatsnew.updateState(wn.versions, ++whatsNewId);
+  if (whatsNew) log(`what's new: ${wn.versions.map((v) => v.version).join(', ')}`);
   // The glow (overlay) follows the same list as the lyric windows: empty unless full screen.
   displaysApi._attach({ getEnabledDisplays: enabledForWindows }, { port: PORT, httpUrl: HTTP_URL, wsUrl: WS_URL, mock: MOCK });
   windows = new WindowManager({
@@ -209,6 +242,8 @@ async function start() {
       if (action === 'update') return actions.update();
       if (action === 'control') return actions.control(arg);
       if (action === 'toggleFloating') return actions.toggleFloating();
+      if (action === 'startLockScreen' && !shuttingDown) return wallpaperMode?.start();
+      if (action === 'stopLockScreen') return wallpaperMode?.stop();
       if (action === 'whatsNew') return actions.showWhatsNew();
       if (action === 'whatsNewSeen') return actions.whatsNewSeen(arg);
       if (action === 'openRelease') return actions.openRelease(arg);
@@ -246,8 +281,10 @@ async function start() {
     log,
     prefs,
     updater,
+    lockScreenAvailable: Boolean(lockScreen),
     onPrefsChanged: (pr) => {
       updater.setAutoInstall(pr.auto_update);
+      if (lockScreen) lockScreen.setEnabled(pr.lock_screen_lyrics);
       pushApp();
     },
   });
@@ -269,6 +306,7 @@ async function start() {
   controller.on('change', (layout) => {
     if (shuttingDown) return;
     windows.reconcile(enabledForWindows());
+    if (lockScreen) lockScreen.refresh();
     displaysApi._notify();
     if (notice && controller.getEnabledDisplays().length) notice = null;
     updateTray(layout);
@@ -324,17 +362,22 @@ async function start() {
   feed.on('open', () => {
     log('feed connected');
     setBackendState('running'); // 'starting' / 'restarting' until the feed is really up
+    if (lockScreen) lockScreen.refresh();
     clearTimeout(fallbackTimer);
     fallbackTimer = setTimeout(() => {
       log('no monitors message from the feed; using default views');
       controller.useDefaults();
     }, FALLBACK_AFTER_MS);
   });
-  feed.on('close', () => log('feed disconnected; reconnecting'));
+  feed.on('close', () => {
+    log('feed disconnected; reconnecting');
+    if (lockScreen) lockScreen.refresh();
+  });
   feed.on('monitors', (msg) => {
     clearTimeout(fallbackTimer);
     lastMonitorsMsg = msg;
     controller.setMonitors(msg);
+    if (lockScreen) lockScreen.refresh();
     pushApp(); // positions may change without the layout changing
   });
   feed.start();
@@ -480,6 +523,10 @@ function logoUrl() {
   return logoCache;
 }
 
+function loadWhatsNewNotes() {
+  return whatsnew.loadNotes(undefined, log, { lockScreenMode: Boolean(wallpaperMode) });
+}
+
 // Everything the home window shows besides the feed's own messages.
 function pushApp() {
   if (!home || !controller || !prefs) return;
@@ -506,6 +553,7 @@ function pushApp() {
     logo: logoUrl(),
     update: homeUpdate(),
     floating: floating ? floating.state() : null,
+    lockScreenMode: wallpaperMode?.state() ?? null,
     version: app.getVersion(),
     whatsNew,
   };
@@ -673,7 +721,7 @@ const actions = {
   // "What's new" (home window, tray, Mac app menu): every version in this build's notes.
   showWhatsNew: () => {
     if (shuttingDown) return;
-    whatsNew = whatsnew.historyState(whatsNew, whatsnew.loadNotes(undefined, log), ++whatsNewId);
+    whatsNew = whatsnew.historyState(whatsNew, loadWhatsNewNotes(), ++whatsNewId);
     pushApp();
     showHome();
   },
@@ -889,12 +937,21 @@ function startAudioCapture() {
 
 async function shutdown() {
   log('quitting');
+  if (wallpaperMode) {
+    await wallpaperMode.stop();
+    if (wallpaperMode.state().active) await wallpaperMode.stop();
+    if (wallpaperMode.state().active) {
+      log(wallpaperMode.state().error);
+      return false; // Keep the live wallpaper running so Stop can be retried.
+    }
+  }
   globalShortcut.unregisterAll();
   if (updater) {
     updater.beforeQuit(); // Mac: install a downloaded version once Afterglow has quit
     updater.stop();
   }
   if (powerWatch) powerWatch.stop();
+  if (lockScreen) lockScreen.stop();
   if (settings) settings.stop();
   if (home) home.stop();
   if (flyout) flyout.stop();

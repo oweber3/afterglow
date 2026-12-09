@@ -23,6 +23,7 @@ import {
 } from "./glow.mjs";
 
 const params = new URLSearchParams(location.search);
+const wallpaper = params.get("wallpaper") === "1" && window.parent !== window;
 const root = document.documentElement;
 const glow = document.getElementById("glow");
 // Four edge bands: the only boxes anything is drawn in.
@@ -799,6 +800,7 @@ function wake() {
   clearTimeout(pauseTimer);
   if (pending) return;
   pending = true;
+  if (wallpaper) return; // Bubbles draws the glow in the same frame as the lyrics.
   const wait = lastFrameMs + FRAME_MS - performance.now();
   if (wait > 1) setTimeout(() => { raf = requestAnimationFrame(frame); }, wait);
   else raf = requestAnimationFrame(frame);
@@ -823,7 +825,7 @@ function frame() {
   }
   if (!out.settled) {
     wake();
-  } else if (out.wakeAtMs !== null) {
+  } else if (!wallpaper && out.wakeAtMs !== null) {
     pauseTimer = setTimeout(wake, Math.max(0, out.wakeAtMs - performance.now()) + 20);
   }
 }
@@ -838,7 +840,15 @@ window.__glow = {
 
 applyBorder();
 applyReduced();
-if (window.afterglowOverlay) {
+if (wallpaper) {
+  window.afterglowWallpaperGlow = {
+    handle,
+    draw() {
+      const wakeAt = lastOut?.wakeAtMs;
+      if (pending || (wakeAt != null && performance.now() >= wakeAt)) frame();
+    },
+  };
+} else if (window.afterglowOverlay) {
   window.afterglowOverlay.onMessage(handle);
   window.afterglowOverlay.ready();
 }

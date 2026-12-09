@@ -5,7 +5,7 @@
 
 const path = require('node:path');
 
-const PAGE = path.join(__dirname, 'renderer', 'index.html');
+const PAGE = path.join(__dirname, '..', '..', 'web', 'shared', 'overlay', 'index.html');
 const PRELOAD = path.join(__dirname, 'preload.js');
 const RETRY_MS = 2000;
 

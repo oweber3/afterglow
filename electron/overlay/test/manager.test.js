@@ -107,9 +107,11 @@ test('closeAll destroys everything', () => {
   assert.equal(m.count, 0);
 });
 
-for (const file of ['index.js', 'manager.js', 'preload.js', 'launch.js', path.join('renderer', 'overlay.mjs')]) {
-  test(`${file} parses`, () => {
-    const r = spawnSync(process.execPath, ['--check', path.join(__dirname, '..', file)], { encoding: 'utf8' });
+const sources = ['index.js', 'manager.js', 'preload.js', 'launch.js'].map((file) => path.join(__dirname, '..', file));
+sources.push(path.join(path.dirname(PAGE), 'overlay.mjs'));
+for (const file of sources) {
+  test(`${path.basename(file)} parses`, () => {
+    const r = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
   });
 }
