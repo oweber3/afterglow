@@ -13,6 +13,7 @@
 
 # Branches, bugs and releases
 - `main` is what users have: every push to it publishes a release. `develop` is where finished work collects. Work on a short branch made from `develop` (`fix/<name>`, `feat/<name>`), merged back into `develop` when its tests pass. Never commit to `main` directly.
+- After merging a branch into `develop`, delete it with `git branch -d` (never `-D`) and remove its worktree, unless a session is still working in it. Remote branches stay until the owner says to delete them.
 - Commit messages follow Conventional Commits, because the release reads them: `fix: ...` (a bug fix, next version 0.0.x), `feat: ...` (something new users can see, next version 0.x.0), `perf: ...` (faster, 0.0.x). Nothing users notice: `refactor:`, `test:`, `docs:`, `build:`, `ci:`, `chore:` (no release). Write the subject for users: it becomes a line of the release notes.
 - What each commit type does to the version number, breaking changes and 1.0: [docs/VERSIONING.md](docs/VERSIONING.md).
 - Bugs and ideas are GitHub issues (forms in .github/ISSUE_TEMPLATE). A commit that fixes one says `Closes #<number>` in its body; the issue closes when the commit reaches `main`, and the release comments on it.
