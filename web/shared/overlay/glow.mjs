@@ -124,6 +124,136 @@ export function driftSample(u, pos, tMs, phases = DRIFT_WAVES.map((w) => w.phase
   };
 }
 
+// The offsets that turn driftSample's waves into sin(TAU * freq * u + offset): one per
+// wave, for this frame. The shader (and driftField) evaluate the waves per pixel from these.
+export function driftWaveOffsets(pos, tMs, phases = DRIFT_WAVES.map((w) => w.phase)) {
+  const tSec = tMs * 0.001;
+  return DRIFT_WAVES.map((wv, k) => phases[k] + tSec * wv.drift - TAU * wv.freq * pos);
+}
+
+// Where the drift colours sit along the line: the palette runs once round the edge,
+// carried along by the travel and slowly turning on its own.
+export const driftColorShift = (pos, tMs) => pos * 0.65 - tMs * 0.001 * 0.02;
+
+// -- drift geometry and shading ---------------------------------------------------------
+// The line runs on a rounded rectangle `margin` px in from the screen edge (corner radius
+// `radius`). Every pixel near the edge is given two numbers: u, how far round the line it
+// is (0..1, clockwise from the middle of the right edge), and d, its distance from the line
+// (positive inward). Its brightness and colour follow from those alone (driftShade), so
+// the glow is one smooth field: no polygon edges, no scaled-up low-resolution copies.
+// Round each corner, inside a `turn` px square, u follows the angle round the square's
+// inner corner point, so it runs on without a crease from one edge to the next.
+// overlay.mjs draws this per pixel in a shader; the copy here is the reference the tests
+// check, and the fallback when there is no WebGL.
+export const DRIFT = Object.freeze({
+  margin: 6,     // the line's distance from the screen edge, px
+  radius: 14,    // the line's corner radius, px
+  turn: 40,      // corner squares in which u follows the angle, px
+  depth: 32,     // how far in from the screen edge anything is drawn (the strips), px
+  outRate: 60,   // updates a second while drift moves (it is all motion), at most the screen's
+});
+
+// The line's rounded rectangle for a w x h screen, with the arc length at the start of
+// each piece, clockwise from the middle of the right edge. Null when the screen is too small.
+export function driftPath(w, h, o = DRIFT) {
+  const W = w - 2 * o.margin, H = h - 2 * o.margin;
+  if (!(W > 40 && H > 40)) return null;
+  const r = Math.min(o.radius, W * 0.45, H * 0.45);
+  const turn = Math.max(r, Math.min(o.turn, W * 0.5, H * 0.5));
+  const arc = Math.PI * 0.5 * r;
+  const L = o.margin, T = o.margin, R = w - o.margin, B = h - o.margin;
+  const sB = H / 2 - r + arc;         // bottom edge, from x = R - r going left
+  const sL = sB + W - 2 * r + arc;    // left edge, from y = B - r going up
+  const sT = sL + H - 2 * r + arc;    // top edge, from x = L + r going right
+  const sR = sT + W - 2 * r + arc;    // right edge, from y = T + r going down
+  const perim = sR + H / 2 - r;
+  return { w, h, L, T, R, B, W, H, r, turn, cx: w / 2, cy: h / 2, sB, sL, sT, sR, perim };
+}
+
+// Arc length round the line of the straight edges' nearest point (p: driftPath).
+function edgeS(p, edge, x, y) {
+  if (edge === "r") return y >= p.cy ? y - p.cy : p.sR + (y - p.T - p.r);
+  if (edge === "b") return p.sB + (p.R - p.r - x);
+  if (edge === "l") return p.sL + (p.B - p.r - y);
+  return p.sT + (x - p.L - p.r);
+}
+
+// The corner squares: inner corner point, the direction the line comes in from (e),
+// the one it leaves towards (x), and the edges before and after.
+const DRIFT_CORNERS = [
+  { k: "br", at: (p) => [p.R - p.turn, p.B - p.turn], e: [1, 0], x: [0, 1], from: "r", to: "b" },
+  { k: "bl", at: (p) => [p.L + p.turn, p.B - p.turn], e: [0, 1], x: [-1, 0], from: "b", to: "l" },
+  { k: "tl", at: (p) => [p.L + p.turn, p.T + p.turn], e: [-1, 0], x: [0, -1], from: "l", to: "t" },
+  { k: "tr", at: (p) => [p.R - p.turn, p.T + p.turn], e: [0, -1], x: [1, 0], from: "t", to: "r" },
+];
+
+// { u, d } for the point (x, y): see DRIFT above.
+export function driftLocate(p, x, y) {
+  // d: the rounded rectangle's signed distance, turned to positive inward.
+  const qx = Math.abs(x - p.cx) - (p.W / 2 - p.r), qy = Math.abs(y - p.cy) - (p.H / 2 - p.r);
+  const sdf = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - p.r;
+  const d = -sdf;
+  let s;
+  const inR = x > p.R - p.turn, inL = x < p.L + p.turn, inB = y > p.B - p.turn, inT = y < p.T + p.turn;
+  const corner = inB && inR ? 0 : inB && inL ? 1 : inT && inL ? 2 : inT && inR ? 3 : -1;
+  if (corner >= 0) {
+    const c = DRIFT_CORNERS[corner];
+    const [ax, ay] = c.at(p);
+    const vx = x - ax, vy = y - ay;
+    const t = clamp(Math.atan2(vx * c.x[0] + vy * c.x[1], vx * c.e[0] + vy * c.e[1]) / (Math.PI / 2), 0, 1);
+    // Where the square meets the edge before it and the edge after it.
+    const s0 = edgeS(p, c.from, ax + c.e[0] * p.turn, ay + c.e[1] * p.turn);
+    let s1 = edgeS(p, c.to, ax + c.x[0] * p.turn, ay + c.x[1] * p.turn);
+    if (s1 < s0) s1 += p.perim; // a screen so short the top-right square reaches the lap's start
+    s = s0 + (s1 - s0) * t;
+  } else {
+    const dr = p.R - x, dl = x - p.L, db = p.B - y, dt = y - p.T;
+    const m = Math.min(dr, dl, db, dt);
+    s = edgeS(p, m === dr ? "r" : m === db ? "b" : m === dl ? "l" : "t", x, y);
+  }
+  return { u: mod(s / p.perim, 1), d };
+}
+
+// The waves' level at u (driftSample's, from driftWaveOffsets).
+export function driftLevel(u, offsets) {
+  let wave = 0;
+  for (let k = 0; k < DRIFT_WAVES.length; k++) wave += DRIFT_WAVES[k].amp * Math.sin(TAU * DRIFT_WAVES[k].freq * u + offsets[k]);
+  return clamp((wave + 0.62) / 1.32, 0, 1);
+}
+
+const DRIFT_INNER = DRIFT.depth - DRIFT.margin; // the strips' inner edge, from the line
+const smoothstep = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+// One pixel's light at distance d from the line (positive inward) where the waves' level
+// is `level`. `bw`: the border setting over 6 (thickness scale); `px`: one device pixel in
+// px (the line's anti-aliasing). Returns the opacities of the bright line (core) and the
+// soft glow round it (glow), and how far the line's colour runs to white (hot, 0..0.5):
+// the middle of a wide stretch burns white-hot.
+export function driftShade(d, level, bw = 1, px = 1, out = {}) {
+  const alpha = 0.015 + 0.985 * Math.pow(level, 1.5);
+  const hw = (0.35 + 2.85 * Math.pow(level, 1.15)) * bw;
+  const ad = Math.abs(d);
+  const beyond = Math.max(0, ad - hw);         // distance past the line's own edge
+  const sigma = 2.0 + 1.6 * hw, reach = 3.0 + 1.6 * hw; // a close halo and a longer, fainter tail
+  let glow = alpha * (0.7 * Math.exp(-((beyond / sigma) ** 2)) + 0.3 * Math.exp(-beyond / reach));
+  // Inward, the glow is gone before the strips end (depth), so they have no visible edge.
+  if (d > 0) glow *= 1 - smoothstep(DRIFT_INNER - 12, DRIFT_INNER, d);
+  out.core = clamp((hw - ad) / px + 0.5, 0, 1) * alpha;
+  out.hot = clamp(1 - ad / Math.max(hw * 0.7, px), 0, 1) * level * 0.5;
+  out.glow = glow;
+  return out;
+}
+
+// The whole of it for one pixel: { u, d, level, core, hot, glow }.
+export function driftField(p, x, y, offsets, bw = 1, px = 1) {
+  const { u, d } = driftLocate(p, x, y);
+  const level = driftLevel(u, offsets);
+  return driftShade(d, level, bw, px, { u, d, level });
+}
+
 const mod = (a, n) => ((a % n) + n) % n;
 
 // Point on the screen edge for `phase` (0..1, one lap) going clockwise from the
@@ -1119,6 +1249,14 @@ export const MAX_OUT_RATE = 60;  // more than one update per screen frame is was
 export function outRate(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? clamp(n, MIN_OUT_RATE, MAX_OUT_RATE) : OUT_RATE;
+}
+
+// The update rate for this frame: drift drawn by the GPU glides at DRIFT.outRate (it is all
+// motion, and a GPU frame of it costs the main thread a few uniforms); everything else, and
+// drift without WebGL or holding still, keeps `base`. A ?rate= given on the page (`fixed`) wins.
+export function frameRate(out, { gpu = true, base = OUT_RATE, fixed = false } = {}) {
+  const glide = !fixed && gpu && out.drift > 0 && !out.reduced && !out.settled;
+  return glide ? Math.max(base, outRate(DRIFT.outRate)) : base;
 }
 
 // When the next update is due. `lastMs` is the time of the last one written.

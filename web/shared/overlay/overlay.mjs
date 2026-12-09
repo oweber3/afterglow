@@ -16,7 +16,8 @@
 //
 // URL options (defaults until the settings message says otherwise):
 // ?border=4..8 (core border px), ?motion=reduced, ?style=orbit|pulse|drift|ambient,
-// ?rate=5..60 (updates a second, default OUT_RATE; for comparing on one machine).
+// ?rate=5..60 (updates a second, default OUT_RATE; for comparing on one machine),
+// ?drift=cpu (drift without WebGL) or ?drift=gpu (WebGL even when it is software).
 //
 // Settings message fields read (all optional): glow_style ("orbit" | "pulse" | "drift" | "ambient",
 // default "orbit"), glow_enabled (bool, default true), glow_brightness (0..1,
@@ -26,9 +27,10 @@
 
 import {
   GlowModel, normStyle, edgeHeads, ringStops, ambientRingStops, ambientEdgeStops,
-  fadeStops, fadeAt, cometAt, layerDepths, glowTone, vivid, mixOklab, driftSample,
+  fadeStops, fadeAt, cometAt, layerDepths, glowTone, vivid, mixOklab,
+  DRIFT, DRIFT_WAVES, driftPath, driftLocate, driftLevel, driftWaveOffsets, driftColorShift,
   BANDS, SOFT_PIECES, CORNER_BAND, bandBoxes,
-  frameLook, frameKey, opacityCss, OutputPacer, outRate,
+  frameLook, frameKey, opacityCss, OutputPacer, outRate, frameRate,
 } from "./glow.mjs";
 
 const params = new URLSearchParams(location.search);
@@ -325,256 +327,351 @@ function applyLook(i, pal, sides = null) {
   }
   cometTables[i] = { rgb, alpha, n };
   driftTables[i] = { core: buildDriftLut(pal, vivid), glow: buildDriftLut(pal, glowTone) };
+  driftLutVersion++;
 }
 addEventListener("resize", () => { measure(); wake(true); });
 
 // -- drift style ----------------------------------------------------------------------
-// Four slim edge canvases along the perimeter (middle of the screen untouched),
-// painted from two tiny offscreen blur strips (0.25x and 0.5x) plus crisp core.
-const DRIFT_TAU = Math.PI * 2;
-const DRIFT_MARGIN = 6;
-const DRIFT_RADIUS = 14;
-const DRIFT_PAD = 24;
-const ALPHA_STR = Array.from({ length: 1001 }, (_, i) => `${(i / 1000).toFixed(3)})`);
+// Four slim edge canvases along the perimeter (middle of the screen untouched), one per
+// band. Each pixel's light comes from the smooth field in glow.mjs (driftPath, driftLocate,
+// driftShade): drawn by a small WebGL shader at the screen's full resolution, so the glow
+// has no steps and the line stays crisp, for next to no main-thread work (a few numbers a
+// frame). Without WebGL (or with ?drift=cpu) the same field is computed here, at a third of the
+// resolution, into the canvas's pixels. The contexts are made the first time drift shows.
+const DRIFT_WAVE_GLSL = DRIFT_WAVES
+  .map((w, k) => `${w.amp.toFixed(4)} * sin(TAU * ${w.freq.toFixed(1)} * u + uOff[${k}])`)
+  .join(" + ");
+const DRIFT_VS = `attribute vec2 aPos;
+void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
+// The shader is driftLocate + driftLevel + driftShade (glow.mjs), line for line; the
+// tests hold the two copies to the same numbers.
+const DRIFT_FS = `precision highp float;
+uniform vec2 uOrigin;   // the strip's top left, screen px
+uniform vec2 uPx;       // one canvas pixel across and down, in screen px
+uniform float uBufH;    // drawing buffer height, device px
+uniform vec4 uRect;     // the line's rectangle: L, T, R, B
+uniform vec4 uBox;      // cx, cy, W / 2 - r, H / 2 - r
+uniform vec4 uPath;     // r, turn, perimeter, inner edge of the strips (from the line)
+uniform vec4 uS;        // arc length where the bottom, left, top and right edges start
+uniform vec4 uOff;      // wave offsets (driftWaveOffsets)
+uniform float uBw;      // border scale (the setting over 6)
+uniform float uShift;   // colour shift (driftColorShift)
+uniform vec2 uW;        // palette weights
+uniform sampler2D uLut; // 256 x 4: line colour 0, glow colour 0, line colour 1, glow colour 1
+const float TAU = 6.283185307179586;
+const float HALF_PI = 1.5707963267948966;
+float edgeS(int e, vec2 q) {
+  if (e == 0) return q.y >= uBox.y ? q.y - uBox.y : uS.w + (q.y - uRect.y - uPath.x);
+  if (e == 1) return uS.x + (uRect.z - uPath.x - q.x);
+  if (e == 2) return uS.y + (uRect.w - uPath.x - q.y);
+  return uS.z + (q.x - uRect.x - uPath.x);
+}
+float cornerS(vec2 q, vec2 a, vec2 e, vec2 x, int fromE, int toE) {
+  vec2 v = q - a;
+  float t = clamp(atan(dot(v, x), dot(v, e) + 1e-6) / HALF_PI, 0.0, 1.0);
+  float s0 = edgeS(fromE, a + e * uPath.y);
+  float s1 = edgeS(toE, a + x * uPath.y);
+  if (s1 < s0) s1 += uPath.z;
+  return mix(s0, s1, t);
+}
+void main() {
+  vec2 q = uOrigin + vec2(gl_FragCoord.x, uBufH - gl_FragCoord.y) * uPx;
+  float aa = uPx.x;      // the line's anti-aliasing: one device pixel
+  vec2 b = abs(q - uBox.xy) - uBox.zw;
+  float d = -(length(max(b, 0.0)) + min(max(b.x, b.y), 0.0) - uPath.x);
+  float turn = uPath.y;
+  bool inR = q.x > uRect.z - turn, inL = q.x < uRect.x + turn;
+  bool inB = q.y > uRect.w - turn, inT = q.y < uRect.y + turn;
+  float s;
+  if (inB && inR) s = cornerS(q, vec2(uRect.z - turn, uRect.w - turn), vec2(1.0, 0.0), vec2(0.0, 1.0), 0, 1);
+  else if (inB && inL) s = cornerS(q, vec2(uRect.x + turn, uRect.w - turn), vec2(0.0, 1.0), vec2(-1.0, 0.0), 1, 2);
+  else if (inT && inL) s = cornerS(q, vec2(uRect.x + turn, uRect.y + turn), vec2(-1.0, 0.0), vec2(0.0, -1.0), 2, 3);
+  else if (inT && inR) s = cornerS(q, vec2(uRect.z - turn, uRect.y + turn), vec2(0.0, -1.0), vec2(1.0, 0.0), 3, 0);
+  else {
+    float dr = uRect.z - q.x, dl = q.x - uRect.x, db = uRect.w - q.y, dt = q.y - uRect.y;
+    float m = min(min(dr, dl), min(db, dt));
+    s = m == dr ? edgeS(0, q) : m == db ? edgeS(1, q) : m == dl ? edgeS(2, q) : edgeS(3, q);
+  }
+  float u = fract(s / uPath.z);
+  float level = clamp((${DRIFT_WAVE_GLSL} + 0.62) / 1.32, 0.0, 1.0);
+  float alpha = 0.015 + 0.985 * pow(level, 1.5);
+  float hw = (0.35 + 2.85 * pow(level, 1.15)) * uBw;
+  float ad = abs(d);
+  float beyond = max(0.0, ad - hw);
+  float sigma = 2.0 + 1.6 * hw, reach = 3.0 + 1.6 * hw;
+  float glowA = alpha * (0.7 * exp(-(beyond / sigma) * (beyond / sigma)) + 0.3 * exp(-beyond / reach));
+  if (d > 0.0) glowA *= 1.0 - smoothstep(uPath.w - 12.0, uPath.w, d);
+  float coreA = clamp((hw - ad) / aa + 0.5, 0.0, 1.0) * alpha;
+  float hot = clamp(1.0 - ad / max(hw * 0.7, aa), 0.0, 1.0) * level * 0.5;
+  float f = fract(u - uShift) + 0.5 / 256.0;
+  vec3 lineC = uW.x * texture2D(uLut, vec2(f, 0.125)).rgb + uW.y * texture2D(uLut, vec2(f, 0.625)).rgb;
+  vec3 glowC = uW.x * texture2D(uLut, vec2(f, 0.375)).rgb + uW.y * texture2D(uLut, vec2(f, 0.875)).rgb;
+  lineC = mix(lineC, vec3(1.0), hot);
+  // The line over its glow, screen-blended (premultiplied), dithered so the long soft
+  // falloff shows no 8-bit bands.
+  vec3 rgb = 1.0 - (1.0 - glowC * glowA) * (1.0 - lineC * coreA);
+  float a = 1.0 - (1.0 - glowA) * (1.0 - coreA);
+  float n = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+  a = clamp(a + n, 0.0, 1.0);
+  gl_FragColor = vec4(clamp(rgb + n, 0.0, a), a);
+}`;
+const DRIFT_UNIFORMS = ["uOrigin", "uPx", "uBufH", "uRect", "uBox", "uPath", "uS", "uOff", "uBw", "uShift", "uW", "uLut"];
+const DRIFT_CPU_SCALE = 1 / 3; // the fallback's resolution (the compositor scales it up smoothly)
+const driftMode = params.get("drift"); // "cpu": skip WebGL (to compare); anything else: WebGL when there is one
 const driftTables = [null, null];
+let driftLutVersion = 0;     // bumped when a palette's colours change: each strip re-uploads
 const driftNodes = Object.fromEntries(BANDS.map((k) => [k, document.querySelector(`.de.${k}`)]));
-const makeScratch = () => { const c = document.createElement("canvas"); return { c, ctx: c.getContext("2d") }; };
-const driftScratch = {
-  h2: makeScratch(), h3: makeScratch(),
-  v2: makeScratch(), v3: makeScratch(),
-};
-let driftGeom = [];
-let driftHw = new Float32Array(0);
-let driftStopIdx = new Int32Array(0);
-let driftStopAng = new Float64Array(0);
-let driftCoreStr = [];
-let driftGlowStr = [];
+let driftP = null;           // the line (driftPath), null when the screen is too small
 let driftStrips = [];
-let driftDpr = 1;
+let driftGpu = true;         // every strip has WebGL (decides the update rate)
 
+// Colours along the line: 256 steps round the palette, in OKLab (the shader blends between them).
 function buildDriftLut(palette, tone) {
   const pal = palette.map(tone);
   const rgb = new Uint8Array(256 * 3);
-  const prefix = new Array(256);
   for (let i = 0; i < 256; i++) {
     const seg = (i / 256) * 3;
     const j = Math.min(2, Math.floor(seg));
     const v = parseInt(mixOklab(pal[j], pal[(j + 1) % 3], seg - j).slice(1), 16);
-    const r = v >> 16, g = (v >> 8) & 255, b = v & 255;
-    rgb[i * 3] = r; rgb[i * 3 + 1] = g; rgb[i * 3 + 2] = b;
-    prefix[i] = `rgba(${r},${g},${b},`;
+    rgb[i * 3] = v >> 16; rgb[i * 3 + 1] = (v >> 8) & 255; rgb[i * 3 + 2] = v & 255;
   }
-  return { rgb, prefix };
+  return rgb;
 }
 
 function measureDrift(vw, vh) {
-  driftGeom = [];
-  driftStrips = [];
-  const w = vw - DRIFT_MARGIN * 2, h = vh - DRIFT_MARGIN * 2;
-  if (w <= 40 || h <= 40) return;
-  const r = Math.min(DRIFT_RADIUS, w * 0.45, h * 0.45);
-  const l = DRIFT_MARGIN, t = DRIFT_MARGIN, cx = vw * 0.5, cy = vh * 0.5, raw = [];
-  const line = (x0, y0, x1, y1, nx, ny) => {
-    const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 24));
-    for (let i = 0; i < n; i++) raw.push([x0 + (x1 - x0) * (i / n), y0 + (y1 - y0) * (i / n), nx, ny]);
-  };
-  const arc = (ax, ay, a0) => {
-    const n = Math.max(4, Math.round((Math.PI * 0.5 * r) / 2));
-    for (let i = 0; i < n; i++) {
-      const a = a0 + (i / n) * Math.PI * 0.5, nx = Math.cos(a), ny = Math.sin(a);
-      raw.push([ax + r * nx, ay + r * ny, nx, ny]);
-    }
-  };
-  line(l + w, cy, l + w, t + h - r, 1, 0);   arc(l + w - r, t + h - r, 0);
-  line(l + w - r, t + h, l + r, t + h, 0, 1); arc(l + r, t + h - r, Math.PI * 0.5);
-  line(l, t + h - r, l, t + r, -1, 0);        arc(l + r, t + r, Math.PI);
-  line(l + r, t, l + w - r, t, 0, -1);        arc(l + w - r, t + r, Math.PI * 1.5);
-  line(l + w, t + r, l + w, cy, 1, 0);
-
-  let perim = 0, prevAng = 0;
-  const dists = raw.map((p, i) => {
-    const q = raw[(i + 1) % raw.length], d = perim;
-    perim += Math.hypot(q[0] - p[0], q[1] - p[1]);
-    return d;
-  });
-  driftGeom = raw.map((p, i) => {
-    const ang = Math.max(prevAng, i === 0 ? 0 : ((Math.atan2(p[1] - cy, p[0] - cx) / DRIFT_TAU) + 1) % 1);
-    prevAng = ang;
-    return [p[0], p[1], p[2], p[3], dists[i] / perim, ang];
-  });
-  driftHw = new Float32Array(driftGeom.length);
-
-  // Place gradient stops about every 24 px along straight edges and finely round corners.
-  const stopIdxList = [];
-  let lastDist = -Infinity, lastAng = -Infinity;
-  for (let i = 0; i < driftGeom.length; i++) {
-    const ang = driftGeom[i][5];
-    if (i === 0 || dists[i] - lastDist >= 24 || ang - lastAng >= 0.004) {
-      stopIdxList.push(i);
-      lastDist = dists[i];
-      lastAng = ang;
-    }
-  }
-  driftStopIdx = Int32Array.from(stopIdxList);
-  driftStopAng = Float64Array.from(stopIdxList, (idx) => driftGeom[idx][5]);
-  driftCoreStr = new Array(stopIdxList.length);
-  driftGlowStr = new Array(stopIdxList.length);
-
-  const D = Math.min(32, Math.floor(Math.min(vw, vh) / 16) * 8);
-  if (D < 16) { driftGeom = []; return; }
-  driftDpr = Math.min(devicePixelRatio || 1, 1.5);
-  const oyB = Math.max(0, Math.floor((vh - D - DRIFT_PAD) / 8) * 8);
-  const oxR = Math.max(0, Math.floor((vw - D - DRIFT_PAD) / 8) * 8);
-  const oyV = Math.max(0, D - DRIFT_PAD);
-  const bhV = Math.max(0, Math.min(vh - oyV, vh - 2 * D + 2 * DRIFT_PAD));
-  const cut = D + DRIFT_PAD + 24;
-  const N = driftGeom.length;
-  const sliceArc = (pred) => {
-    let firstOutside = -1;
-    for (let i = 0; i < N; i++) {
-      if (!pred(driftGeom[i])) { firstOutside = i; break; }
-    }
-    if (firstOutside < 0) return Int32Array.from({ length: N }, (_, k) => k);
-    let start = -1, count = 0;
-    for (let k = 0; k < N; k++) {
-      const idx = (firstOutside + k) % N;
-      if (pred(driftGeom[idx])) {
-        if (start < 0) start = idx;
-        count++;
-      } else if (start >= 0) break;
-    }
-    const out = new Int32Array(count);
-    for (let k = 0; k < count; k++) out[k] = (start + k) % N;
-    return out;
-  };
-  const stopSlice = (pts) => {
-    const a0 = driftGeom[pts[0]][5], a1 = driftGeom[pts[pts.length - 1]][5];
-    const wraps = a0 > a1;
-    const out = [];
-    for (let s = 0; s < driftStopAng.length; s++) {
-      const a = driftStopAng[s];
-      if (wraps ? (a >= a0 || a <= a1) : (a >= a0 && a <= a1)) out.push(s);
-    }
-    return { idx: Int32Array.from(out), wraps };
-  };
+  const D = Math.min(DRIFT.depth, Math.floor(Math.min(vw, vh) / 16) * 8);
+  driftP = D >= 16 ? driftPath(vw, vh) : null;
+  if (!driftP) { driftStrips.forEach((st) => { st.w = 0; }); return; }
   const specs = [
-    { key: "t", x: 0, y: 0, w: vw, h: D, ox: 0, oy: 0, s2: driftScratch.h2, s3: driftScratch.h3, pred: (g) => g[1] <= cut },
-    { key: "b", x: 0, y: vh - D, w: vw, h: D, ox: 0, oy: oyB, s2: driftScratch.h2, s3: driftScratch.h3, pred: (g) => g[1] >= vh - cut },
-    { key: "l", x: 0, y: D, w: D, h: vh - 2 * D, ox: 0, oy: oyV, s2: driftScratch.v2, s3: driftScratch.v3, pred: (g) => g[0] <= cut },
-    { key: "r", x: vw - D, y: D, w: D, h: vh - 2 * D, ox: oxR, oy: oyV, s2: driftScratch.v2, s3: driftScratch.v3, pred: (g) => g[0] >= vw - cut },
+    { key: "t", x: 0, y: 0, w: vw, h: D },
+    { key: "b", x: 0, y: vh - D, w: vw, h: D },
+    { key: "l", x: 0, y: D, w: D, h: vh - 2 * D },
+    { key: "r", x: vw - D, y: D, w: D, h: vh - 2 * D },
   ];
-  const sizeMip = (b2, b3, bw, bh) => {
-    const w3 = Math.max(1, Math.ceil((bw + 16) / 8)), h3 = Math.max(1, Math.ceil((bh + 16) / 8));
-    for (const [b, m] of [[b2, 2], [b3, 1]]) {
-      const cw = w3 * m, ch = h3 * m;
-      if (b.c.width !== cw) b.c.width = cw;
-      if (b.c.height !== ch) b.c.height = ch;
-    }
-  };
-  sizeMip(driftScratch.h2, driftScratch.h3, vw, D + DRIFT_PAD);
-  sizeMip(driftScratch.v2, driftScratch.v3, D + DRIFT_PAD, bhV);
+  const old = Object.fromEntries(driftStrips.map((st) => [st.key, st]));
   driftStrips = specs.map((sp) => {
     const node = driftNodes[sp.key];
     // The canvas sits in its band, so its offsets are band-relative.
     node.style.left = `${sp.x - geo.bands[sp.key].x}px`; node.style.top = `${sp.y - geo.bands[sp.key].y}px`;
     node.style.width = `${sp.w}px`; node.style.height = `${sp.h}px`;
-    node.width = Math.max(1, Math.round(sp.w * driftDpr));
-    node.height = Math.max(1, Math.round(sp.h * driftDpr));
-    const pts = sliceArc(sp.pred);
-    const stops = stopSlice(pts);
-    return { ...sp, pts, stops, ctx: node.getContext("2d") };
+    const st = Object.assign(old[sp.key] || { node, gfx: null }, sp);
+    sizeStrip(st);
+    return st;
   });
 }
 
-function traceStripRibbon(targetCtx, pts, scale) {
-  const n = pts.length;
-  targetCtx.beginPath();
-  for (let k = 0; k < n; k++) {
-    const i = pts[k], g = driftGeom[i], hw = driftHw[i] * scale;
-    const x = g[0] + g[2] * hw, y = g[1] + g[3] * hw;
-    k === 0 ? targetCtx.moveTo(x, y) : targetCtx.lineTo(x, y);
-  }
-  for (let k = n - 1; k >= 0; k--) {
-    const i = pts[k], g = driftGeom[i], hw = driftHw[i] * scale;
-    targetCtx.lineTo(g[0] - g[2] * hw, g[1] - g[3] * hw);
-  }
-  targetCtx.closePath();
+// The canvas's pixels: the screen's own (up to 2x) for WebGL, a third for the fallback.
+function sizeStrip(st) {
+  const scale = st.gfx?.cpu ? DRIFT_CPU_SCALE : Math.min(devicePixelRatio || 1, 2);
+  const bw = Math.max(1, Math.round(st.w * scale)), bh = Math.max(1, Math.round(st.h * scale));
+  if (st.node.width !== bw) st.node.width = bw;
+  if (st.node.height !== bh) st.node.height = bh;
+  st.px = st.w / bw; // screen px per canvas pixel, across
+  st.py = st.h / bh; // and down
+  if (st.gfx?.cpu) cpuStripMaps(st);
 }
 
-function makeStripGrad(targetCtx, cx, cy, stopMeta, strs) {
-  const grad = targetCtx.createConicGradient(0, cx, cy);
-  const { idx, wraps } = stopMeta;
-  for (let k = 0; k < idx.length; k++) {
-    const s = idx[k];
-    grad.addColorStop(driftStopAng[s], strs[s]);
+function initGpu(node) {
+  if (driftMode === "cpu") return null;
+  let gl = null;
+  try {
+    gl = node.getContext("webgl", {
+      alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false,
+      preserveDrawingBuffer: false, powerPreference: "low-power",
+      // A software WebGL would cost more than the fallback below.
+      failIfMajorPerformanceCaveat: driftMode !== "gpu",
+    });
+  } catch { gl = null; }
+  if (!gl) return null;
+  const g = { gl, lost: gl.isContextLost(), lut: -1 };
+  // A shader that will not build leaves the canvas blank: it cannot take a 2D context now.
+  if (!g.lost && !buildGpu(g)) return { off: true };
+  node.addEventListener("webglcontextlost", (e) => { e.preventDefault(); g.lost = true; });
+  node.addEventListener("webglcontextrestored", () => { g.lost = !buildGpu(g); g.lut = -1; wake(true); });
+  return g;
+}
+
+function buildGpu(g) {
+  const { gl } = g;
+  const shader = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+  };
+  const vs = shader(gl.VERTEX_SHADER, DRIFT_VS), fs = shader(gl.FRAGMENT_SHADER, DRIFT_FS);
+  if (!vs || !fs) return false;
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, "aPos");
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);  // the palette runs round
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  g.loc = Object.fromEntries(DRIFT_UNIFORMS.map((n) => [n, gl.getUniformLocation(prog, n)]));
+  gl.uniform1i(g.loc.uLut, 0);
+  return true;
+}
+
+// The four rows of the colour table: line and glow colours for both palette slots.
+const lutPixels = new Uint8Array(256 * 4 * 4);
+function fillLut() {
+  lutPixels.fill(0);
+  for (let slot = 0; slot < 2; slot++) {
+    const t = driftTables[slot];
+    if (!t) continue;
+    for (const [row, rgb] of [[slot * 2, t.core], [slot * 2 + 1, t.glow]]) {
+      for (let i = 0; i < 256; i++) {
+        const o = (row * 256 + i) * 4;
+        lutPixels[o] = rgb[i * 3]; lutPixels[o + 1] = rgb[i * 3 + 1]; lutPixels[o + 2] = rgb[i * 3 + 2]; lutPixels[o + 3] = 255;
+      }
+    }
   }
-  if (wraps) grad.addColorStop(1, strs[0]);
-  return grad;
+  return lutPixels;
+}
+
+function drawGpu(st, f) {
+  const g = st.gfx, { gl, loc } = g, p = driftP;
+  if (g.lut !== driftLutVersion) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, f.lut());
+    g.lut = driftLutVersion;
+  }
+  gl.viewport(0, 0, st.node.width, st.node.height);
+  gl.uniform2f(loc.uOrigin, st.x, st.y);
+  gl.uniform2f(loc.uPx, st.px, st.py);
+  gl.uniform1f(loc.uBufH, st.node.height);
+  gl.uniform4f(loc.uRect, p.L, p.T, p.R, p.B);
+  gl.uniform4f(loc.uBox, p.cx, p.cy, p.W / 2 - p.r, p.H / 2 - p.r);
+  gl.uniform4f(loc.uPath, p.r, p.turn, p.perim, DRIFT.depth - DRIFT.margin);
+  gl.uniform4f(loc.uS, p.sB, p.sL, p.sT, p.sR);
+  gl.uniform4fv(loc.uOff, f.offsets);
+  gl.uniform1f(loc.uBw, f.bw);
+  gl.uniform1f(loc.uShift, f.shift);
+  gl.uniform2f(loc.uW, f.w0, f.w1);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+// The fallback: where each canvas pixel is on the line (u, d), worked out once per size.
+function cpuStripMaps(st) {
+  const { width: cw, height: ch } = st.node;
+  st.gfx.u = new Float32Array(cw * ch);
+  st.gfx.d = new Float32Array(cw * ch);
+  st.gfx.img = st.gfx.ctx.createImageData(cw, ch);
+  for (let y = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++) {
+      const { u, d } = driftLocate(driftP, st.x + (x + 0.5) * st.px, st.y + (y + 0.5) * st.py);
+      st.gfx.u[y * cw + x] = u;
+      st.gfx.d[y * cw + x] = d;
+    }
+  }
+}
+
+// Per frame, everything that depends only on u, at CPU_N steps round the line (about 2 px
+// apart): the per-pixel work is then two exponentials and a blend.
+const CPU_N = 4096;
+const cpuTab = {
+  alpha: new Float32Array(CPU_N), hw: new Float32Array(CPU_N), sigma: new Float32Array(CPU_N),
+  reach: new Float32Array(CPU_N), hot: new Float32Array(CPU_N),
+  line: new Float32Array(CPU_N * 3), glow: new Float32Array(CPU_N * 3),
+};
+function fillCpuTable(f) {
+  const t0 = driftTables[0], t1 = driftTables[1];
+  for (let i = 0; i < CPU_N; i++) {
+    const u = i / CPU_N;
+    const level = driftLevel(u, f.offsets);
+    const hw = (0.35 + 2.85 * Math.pow(level, 1.15)) * f.bw;
+    cpuTab.alpha[i] = 0.015 + 0.985 * Math.pow(level, 1.5);
+    cpuTab.hw[i] = hw;
+    cpuTab.sigma[i] = 2.0 + 1.6 * hw;
+    cpuTab.reach[i] = 3.0 + 1.6 * hw;
+    cpuTab.hot[i] = level * 0.5;
+    const j = ((((u - f.shift) % 1) + 1) % 1 * 256 | 0) * 3;
+    for (let c = 0; c < 3; c++) {
+      cpuTab.line[i * 3 + c] = ((t0 ? t0.core[j + c] * f.w0 : 0) + (t1 ? t1.core[j + c] * f.w1 : 0)) / 255;
+      cpuTab.glow[i * 3 + c] = ((t0 ? t0.glow[j + c] * f.w0 : 0) + (t1 ? t1.glow[j + c] * f.w1 : 0)) / 255;
+    }
+  }
+}
+
+// driftShade per pixel, from the table (the same formulas).
+const DRIFT_INNER = DRIFT.depth - DRIFT.margin;
+function drawCpu(st) {
+  const { u: us, d: ds, img, ctx } = st.gfx;
+  const px = img.data, aa = st.px;
+  const { alpha, hw: hws, sigma, reach, hot: hots, line, glow: glowC } = cpuTab;
+  for (let i = 0, o = 0; i < us.length; i++, o += 4) {
+    const n = (us[i] * CPU_N) | 0, d = ds[i], ad = d < 0 ? -d : d;
+    const al = alpha[n], hw = hws[n];
+    const beyond = ad > hw ? ad - hw : 0;
+    const z = beyond / sigma[n];
+    let ga = al * (0.7 * Math.exp(-z * z) + 0.3 * Math.exp(-beyond / reach[n]));
+    if (d > DRIFT_INNER - 12) {
+      const t = d >= DRIFT_INNER ? 1 : (d - DRIFT_INNER + 12) / 12;
+      ga *= 1 - t * t * (3 - 2 * t);
+    }
+    let ca = (hw - ad) / aa + 0.5;
+    ca = (ca < 0 ? 0 : ca > 1 ? 1 : ca) * al;
+    let h = 1 - ad / Math.max(hw * 0.7, aa);
+    h = (h < 0 ? 0 : h) * hots[n];
+    const a = 1 - (1 - ga) * (1 - ca);
+    if (a <= 0) { px[o + 3] = 0; continue; }
+    for (let c = 0; c < 3; c++) {
+      const l = line[n * 3 + c] + (1 - line[n * 3 + c]) * h;
+      px[o + c] = ((1 - (1 - glowC[n * 3 + c] * ga) * (1 - l * ca)) / a) * 255; // straight colour
+    }
+    px[o + 3] = a * 255;
+  }
+  ctx.putImageData(img, 0, 0);
 }
 
 function renderDrift(out) {
-  if (!driftGeom.length) return;
+  if (!driftP) return;
   const [w0, w1] = out.weights;
-  const t0 = out.palettes[0] ? driftTables[0] : null;
-  const t1 = out.palettes[1] ? driftTables[1] : null;
-  const active0 = t0 && w0 > 0.001, active1 = t1 && w1 > 0.001;
+  const active0 = !!(out.palettes[0] && driftTables[0]) && w0 > 0.001;
+  const active1 = !!(out.palettes[1] && driftTables[1]) && w1 > 0.001;
   if (!active0 && !active1) return;
-
-  const bwScale = (shownBorder ?? queryBorder) / 6;
-  const tSec = out.driftTimeMs * 0.001;
-  const colorShift = out.driftPos * 0.65 - tSec * 0.02;
-
-  for (let i = 0; i < driftGeom.length; i++) {
-    driftHw[i] = driftSample(driftGeom[i][4], out.driftPos, out.driftTimeMs, out.driftPhases).halfWidth * bwScale;
-  }
-
-  for (let s = 0; s < driftStopIdx.length; s++) {
-    const g = driftGeom[driftStopIdx[s]], u = g[4];
-    const alpha = driftSample(u, out.driftPos, out.driftTimeMs, out.driftPhases).alpha;
-    const f = (((u - colorShift) % 1) + 1) % 1;
-    const idx = Math.min(255, Math.floor(f * 256));
-    const aIdx = Math.min(1000, Math.max(0, Math.round(alpha * 1000)));
-    const aStr = ALPHA_STR[aIdx];
-    if (active0 && active1) {
-      const j = idx * 3, c0 = t0.core.rgb, c1 = t1.core.rgb, g0 = t0.glow.rgb, g1 = t1.glow.rgb;
-      driftCoreStr[s] = `rgba(${Math.round(c0[j] * w0 + c1[j] * w1)},${Math.round(c0[j + 1] * w0 + c1[j + 1] * w1)},${Math.round(c0[j + 2] * w0 + c1[j + 2] * w1)},${aStr}`;
-      driftGlowStr[s] = `rgba(${Math.round(g0[j] * w0 + g1[j] * w1)},${Math.round(g0[j + 1] * w0 + g1[j + 1] * w1)},${Math.round(g0[j + 2] * w0 + g1[j + 2] * w1)},${aStr}`;
-    } else {
-      const tbl = active0 ? t0 : t1;
-      driftCoreStr[s] = tbl.core.prefix[idx] + aStr;
-      driftGlowStr[s] = tbl.glow.prefix[idx] + aStr;
+  const offsets = driftWaveOffsets(out.driftPos, out.driftTimeMs, out.driftPhases);
+  const f = {
+    offsets,
+    shift: driftColorShift(out.driftPos, out.driftTimeMs),
+    bw: (shownBorder ?? queryBorder) / 6,
+    w0: active0 && active1 ? w0 : active0 ? 1 : 0,
+    w1: active0 && active1 ? w1 : active1 ? 1 : 0,
+    lut: fillLut,
+  };
+  let cpuReady = false;
+  let gpu = true;
+  for (const st of driftStrips) {
+    if (!st.w || !st.h) continue;
+    if (!st.gfx) {
+      const g = initGpu(st.node);
+      const ctx = g ? null : st.node.getContext("2d");
+      st.gfx = g || (ctx ? { cpu: true, ctx } : { off: true });
+      sizeStrip(st);
     }
+    if (st.gfx.off) { gpu = false; continue; }
+    if (!st.gfx.cpu) {
+      if (st.gfx.lost) gpu = false;
+      else drawGpu(st, f);
+      continue;
+    }
+    gpu = false;
+    if (!cpuReady) { fillCpuTable(f); cpuReady = true; }
+    drawCpu(st);
   }
-
-  const cx = geo.w * 0.5, cy = geo.h * 0.5;
-  for (const sp of driftStrips) {
-    const c2 = sp.s2.ctx, c3 = sp.s3.ctx;
-    c2.setTransform(1, 0, 0, 1, 0, 0);
-    c2.clearRect(0, 0, sp.s2.c.width, sp.s2.c.height);
-    c2.setTransform(0.25, 0, 0, 0.25, -sp.ox * 0.25, -sp.oy * 0.25);
-    c2.fillStyle = makeStripGrad(c2, cx, cy, sp.stops, driftGlowStr);
-    traceStripRibbon(c2, sp.pts, 2.2);
-    c2.fill();
-
-    c3.globalCompositeOperation = "copy";
-    c3.drawImage(sp.s2.c, 0, 0, sp.s3.c.width, sp.s3.c.height);
-    c2.setTransform(1, 0, 0, 1, 0, 0);
-    c2.globalCompositeOperation = "screen";
-    c2.globalAlpha = 0.85;
-    c2.drawImage(sp.s3.c, 0, 0, sp.s2.c.width, sp.s2.c.height);
-    c2.globalAlpha = 1;
-    c2.globalCompositeOperation = "source-over";
-
-    const sc = sp.ctx;
-    sc.setTransform(driftDpr, 0, 0, driftDpr, -sp.x * driftDpr, -sp.y * driftDpr);
-    sc.clearRect(sp.x, sp.y, sp.w, sp.h);
-    sc.drawImage(sp.s2.c, (sp.x - sp.ox) * 0.25, (sp.y - sp.oy) * 0.25, sp.w * 0.25, sp.h * 0.25, sp.x, sp.y, sp.w, sp.h);
-    sc.globalCompositeOperation = "screen";
-    sc.fillStyle = makeStripGrad(sc, cx, cy, sp.stops, driftCoreStr);
-    traceStripRibbon(sc, sp.pts, 1.0);
-    sc.fill();
-    sc.globalCompositeOperation = "source-over";
-  }
+  driftGpu = gpu;
 }
 
 // -- comets (orbit style) -----------------------------------------------------------
@@ -805,7 +902,8 @@ function render(out) {
 // exact values the burst left. The beat's own time also cuts the interval it landed
 // in (GlowModel.step), so the first frame after a beat does not carry the whole
 // interval before it.
-const pacer = new OutputPacer(outRate(params.get("rate")));
+const baseRate = outRate(params.get("rate"));
+const pacer = new OutputPacer(baseRate);
 let rafId = 0;       // the next screen frame (0: not asked for)
 let wakeTimer = 0;   // the wait before it, between two updates (0: none)
 let pending = false; // a frame is scheduled one way or the other
@@ -846,6 +944,9 @@ function frame() {
     traceBeat = model.lastBeatMs;
     if (trace.length > 4000) trace.splice(0, 1000);
   }
+  // Drift is all motion: drawn by the GPU, it glides at up to 60 updates a second (a few
+  // uniforms a frame on the main thread). ?rate= still decides, for comparing.
+  pacer.setRate(frameRate(out, { gpu: driftGpu && driftP !== null, base: baseRate, fixed: params.has("rate") }));
   if (!out.settled) {
     wake(out.beatLive);  // a beat: every screen frame for beatShowMs after it
   } else if (!wallpaper && out.wakeAtMs !== null) {
