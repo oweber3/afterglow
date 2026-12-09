@@ -15,7 +15,7 @@ function openHome(platform, lockActive) {
     env, encoding: 'utf8', timeout: 60000,
   });
   const line = (run.stdout || '').trim().split('\n').filter((l) => l.startsWith('{')).pop();
-  assert.ok(line, `no report from the page (exit ${run.status}): ${run.stderr}`);
+  assert.ok(line, `no report from the page (exit ${run.status}, ${run.error?.message ?? 'no spawn error'}): ${run.stderr}`);
   return JSON.parse(line);
 }
 
