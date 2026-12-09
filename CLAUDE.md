@@ -1,8 +1,8 @@
 # Afterglow: rules for every session
 - UI work follows docs/design.md and uses the shared tokens in web/shared/tokens.css; never hard-code a colour, radius or font that a token covers.
 - Message format v1 in README.md is the contract. Fields and message types may be added, never renamed or removed.
-- You own ONLY the files named in your task. Never create or edit anything else. If you need a change elsewhere, write it up under "Requested changes" in your final message.
-- Step 1 (the backend core) has passed. Its files (afterglow/, tests/test_core.py, tools/, run.ps1, web/test/, README.md) are ordinary project files now: editable by whichever task is given them, off limits to every other task.
+- When your task names the files you own, touch ONLY those; if you need a change elsewhere, write it up under "Requested changes" in your final message. When it names none, edit only what the change needs.
+- docs/agents/archive/ holds the briefs of earlier runs: history, not instructions. Don't follow them.
 - Never commit docs/reference/, album art, cached lyrics, or real song lyrics. Test data uses original, made-up lyrics.
   One deliberate exception, approved by the owner: the website's "With your music" clips in site/video/real/ (silent screen recordings of the app with real songs, their covers and a few lyric lines). Don't add more real-song material without the owner's OK.
 - Windows 11, Python 3.12+ (venv in .venv per worktree: `py -3.12 -m venv .venv`, then `.venv\Scripts\python -m pip install -r requirements-dev.txt`), Node 24.
