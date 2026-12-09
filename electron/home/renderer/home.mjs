@@ -7,6 +7,7 @@ import {
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
   setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips, setupLook, HOME_LOOKS,
+  previewNote,
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
@@ -318,8 +319,20 @@ function renderHero(reduced = motion.reduced) {
   renderLivePreview(selectedLook.view, app.httpOrigin, {
     visible: connected && !document.hidden && !app.setup, playing, settings, reduced,
   });
+  renderPreviewWait(app, connected);
   renderCustomise(selectedLook, settings, app.httpOrigin);
   renderGlassQuality(settings);
+}
+
+// Until the lyrics service answers, the preview has no view to show: it says what Home
+// is waiting for (the dock says the same) over the drawing of the look being picked.
+function renderPreviewWait(app, connected) {
+  const box = $("preview-wait");
+  const note = previewNote({ backend: app.backend || "starting", connected, setup: app.setup === true });
+  box.hidden = !note;
+  if (!note) return;
+  $("preview-wait-text").textContent = note;
+  renderPreview($("preview-wait-draw"), selectedLook.view, null, false);
 }
 
 let ambientAccent;
