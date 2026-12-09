@@ -48,9 +48,9 @@ Uncommitted edits from the stopped fixers stay only in the laptop's T3 worktrees
 - site: reel briefly blank on slow poster load with reduced motion (style.css:391).
 - lyrics-matching: "(Chorus girl)" hidden as a stage word; "(Keep It Clean)" as clean edition; prune race (lyrics.py:828); `Silver - Live at Wembley/London` rejected without duration (lyrics.py:411).
 - licensing: offline manifest test; NSIS zlib/libpng, RHash, BLAKE2, PyInstaller bootloader zlib not inventoried.
-- credits: notices-open error names the install folder, real path is resources/ (settings.mjs:1468); copyright duplicated in settings HTML and LICENSE.
+- credits: copyright duplicated in settings HTML and LICENSE. (The notices-open error now names the resources folder: done 2026-12-09.)
 - home-looks: none left after credits.
-- docs: older British spellings at README.md:533/543 and electron/README.md:78/82; lyrics_font row could mention the floating window.
+- docs: lyrics_font row could mention the floating window. (American spelling across the README and guides: done 2026-12-09.)
 - tests: lyrics_extra has no UI control (add or retire); mock/Hub WebSocket close handshake while streaming; test_drift.py ~10 s; main.js Escape/recovery wiring untested.
 - packaging-hardening requests: README Security/HTTP/Test page notes; electron/package.json extraResources copies two build icons (~465 KB).
 - release: PR comment coverage; updater-files.mjs --mac-intel CLI now unused.
