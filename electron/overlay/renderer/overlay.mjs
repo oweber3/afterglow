@@ -1,14 +1,18 @@
 // Glow overlay page. The main process runs the feed (web/shared/client.js) and
 // forwards messages here through the preload bridge; this page turns them into
-// layer opacities and comet positions, at most 60 times a second. The frame
-// loop stops while nothing changes (steady glow, reduced motion, faded out).
+// layer opacities and comet positions, at most OUT_RATE (20) times a second: the
+// beat springs and the palette move far slower than the screen refreshes, and a
+// frame here costs the GPU its band area. A frame whose rounded values are the
+// ones already on screen writes nothing (frameLook in glow.mjs). The frame loop
+// stops while nothing changes (steady glow, reduced motion, faded out, hidden).
 //
 // Everything lives in four edge bands (index.html, overlay.css): only the
 // border is ever drawn in, so each band holds just the pieces that fall in it
 // and no composited layer is bigger than that band.
 //
 // URL options (defaults until the settings message says otherwise):
-// ?border=4..8 (core border px), ?motion=reduced, ?style=orbit|pulse|drift|ambient.
+// ?border=4..8 (core border px), ?motion=reduced, ?style=orbit|pulse|drift|ambient,
+// ?rate=5..60 (updates a second, default OUT_RATE; for comparing on one machine).
 //
 // Settings message fields read (all optional): glow_style ("orbit" | "pulse" | "drift" | "ambient",
 // default "orbit"), glow_enabled (bool, default true), glow_brightness (0..1,
@@ -17,9 +21,10 @@
 // default "album": a fixed colour replaces the track's palette).
 
 import {
-  GlowModel, normStyle, edgeHeads, pulseLayers, ambientLayers, ringStops, ambientRingStops, ambientEdgeStops,
+  GlowModel, normStyle, edgeHeads, ringStops, ambientRingStops, ambientEdgeStops,
   fadeStops, fadeAt, cometAt, layerDepths, glowTone, vivid, mixOklab, driftSample,
   BANDS, SOFT_PIECES, CORNER_BAND, bandBoxes,
+  frameLook, frameKey, opacityCss, OutputPacer, outRate,
 } from "./glow.mjs";
 
 const params = new URLSearchParams(location.search);
@@ -91,10 +96,12 @@ function handle(msg) {
     case "audio":
       model.setAudio(msg, now);
       if (model.ignoresAudio() || model.isHidden(now) || model.isAudioSettled(now)) return; // audio changes nothing on screen
-      break;
+      // A beat starts the flare now; the level itself can wait for the next update.
+      wake(model.lastBeatMs === now);
+      return;
     default: return;
   }
-  wake();
+  wake(true); // settings, a new track, a status change: show it at once
 }
 
 // -- layers ----------------------------------------------------------------------------
@@ -314,7 +321,7 @@ function applyLook(i, pal, sides = null) {
   cometTables[i] = { rgb, alpha, n };
   driftTables[i] = { core: buildDriftLut(pal, vivid), glow: buildDriftLut(pal, glowTone) };
 }
-addEventListener("resize", () => { measure(); wake(); });
+addEventListener("resize", () => { measure(); wake(true); });
 
 // -- drift style ----------------------------------------------------------------------
 // Four slim edge canvases along the perimeter (middle of the screen untouched),
@@ -703,113 +710,115 @@ function placeComets(si, phase) {
 // -- rendering -----------------------------------------------------------------------
 // Opacity is written straight onto the composited layers (not through
 // inherited custom properties, which would restyle every strip), and only when
-// it changes by a visible step (1/255).
+// its byte changed (1/255). frameLook (glow.mjs) owns the look's formulas and
+// rounds them, so the same picture is the same numbers: a frame that would write
+// the values already on screen writes nothing, and the compositor has no reason
+// to draw a new frame.
 const layers = { vis: [glow], core: coreGroups, halo: haloGroups, bloom: bloomGroups,
   flare: flareGroups, acore: acoreGroups, ahalo: ahaloGroups, abloom: abloomGroups,
   ccore: groups("ccore"), cglow: groups("cglow"), drift: BANDS.map((k) => driftNodes[k]),
   w0: slots[0], w1: slots[1] };
 const written = new Map();
-function setOpacity(name, value) {
-  const q = Math.round(clamp(value, 0, 1) * 255);
+function setOpacity(name, q) {
   if (written.get(name) === q) return;
   written.set(name, q);
-  const s = (q / 255).toFixed(4);
+  const s = opacityCss(q);
   for (const e of layers[name]) e.style.opacity = s;
 }
 
-function render(out) {
-  const off = out.visibility <= 0.001;
-  glow.classList.toggle("off", off);
-  glow.classList.toggle("reduced", !!out.reduced);
-  setOpacity("vis", out.visibility * out.gain);
-  if (off) return;
-
-  const b = out.brightness;
-  const f = Math.max(out.flare, -0.2);
-  const o = out.orbit; // 0..1 orbit look
-  const d = out.drift; // 0..1 drift look
-  const a = out.ambient; // 0..1 ambient look
-  const p = Math.max(0, 1 - o - d - a); // pulse look
-  // Pulse (pulseLayers in glow.mjs): the level drives intensity and reach
-  // (how much of the wide bloom lights), beats kick the near layers first and
-  // the wide ones a little later. Orbit: the border stays softly lit and the
-  // comets carry the music (brightness, beat flare). Drift: renders its own
-  // continuous edge line in .de. Ambient: steady pulse-like rest level with
-  // per-side album cover colours. Springs overshoot a little; only the final
-  // opacity is clamped.
-  const pl = pulseLayers(out);
-  const coreO = clamp(p * pl.core + o * (0.4 + 0.15 * b), 0, 1);
-  const haloO = clamp(p * pl.halo + o * (0.12 + 0.2 * b), 0, 1);
-  const bloomO = clamp(p * pl.bloom + o * (0.04 + 0.06 * b), 0, 1);
-  const flareO = clamp(pl.flare * p, 0, 1);
-  setOpacity("core", coreO);
-  setOpacity("halo", haloO);
-  setOpacity("bloom", bloomO);
-  setOpacity("flare", flareO);
-  for (const g of coreGroups) g.classList.toggle("idle", coreO < 0.5 / 255);
-  for (const g of haloGroups) g.classList.toggle("idle", haloO < 0.5 / 255);
-  for (const g of bloomGroups) g.classList.toggle("idle", bloomO < 0.5 / 255);
-  for (const g of flareGroups) g.classList.toggle("idle", flareO < 0.5 / 255);
-  const al = ambientLayers(out);
-  const acoreO = clamp(a * al.core, 0, 1);
-  const ahaloO = clamp(a * al.halo, 0, 1);
-  const abloomO = clamp(a * al.bloom, 0, 1);
-  setOpacity("acore", acoreO);
-  setOpacity("ahalo", ahaloO);
-  setOpacity("abloom", abloomO);
-  for (const g of acoreGroups) g.classList.toggle("idle", acoreO < 0.5 / 255);
-  for (const g of ahaloGroups) g.classList.toggle("idle", ahaloO < 0.5 / 255);
-  for (const g of abloomGroups) g.classList.toggle("idle", abloomO < 0.5 / 255);
-  const comet = o * clamp(0.35 + 0.75 * b + 0.35 * f, 0, 1.2);
-  setOpacity("ccore", comet);
-  setOpacity("cglow", comet * 0.9);
-  const cometsOn = comet >= 0.5 / 255;
-  for (const g of cometGroups) g.classList.toggle("idle", !cometsOn);
-  const driftO = clamp(d, 0, 1);
-  setOpacity("drift", driftO);
-  const driftOn = driftO >= 0.5 / 255;
-  glow.classList.toggle("drift-off", !driftOn);
-  setOpacity("w0", out.weights[0]);
-  setOpacity("w1", out.weights[1]);
+// The layers' opacities and flags for one look (frameLook in glow.mjs).
+function applyFrame(look) {
+  glow.classList.toggle("off", look.off);
+  glow.classList.toggle("reduced", look.reduced);
+  setOpacity("vis", look.vis);
+  if (look.off) return;
+  setOpacity("core", look.core);
+  setOpacity("halo", look.halo);
+  setOpacity("bloom", look.bloom);
+  setOpacity("flare", look.flare);
+  setOpacity("acore", look.acore);
+  setOpacity("ahalo", look.ahalo);
+  setOpacity("abloom", look.abloom);
+  setOpacity("ccore", look.ccore);
+  setOpacity("cglow", look.cglow);
+  setOpacity("drift", look.drift);
+  setOpacity("w0", look.w0);
+  setOpacity("w1", look.w1);
+  // A layer at 0 is hidden as well as transparent, so the compositor skips it.
+  for (const g of coreGroups) g.classList.toggle("idle", look.core === 0);
+  for (const g of haloGroups) g.classList.toggle("idle", look.halo === 0);
+  for (const g of bloomGroups) g.classList.toggle("idle", look.bloom === 0);
+  for (const g of flareGroups) g.classList.toggle("idle", look.flare === 0);
+  for (const g of acoreGroups) g.classList.toggle("idle", look.acore === 0);
+  for (const g of ahaloGroups) g.classList.toggle("idle", look.ahalo === 0);
+  for (const g of abloomGroups) g.classList.toggle("idle", look.abloom === 0);
+  for (const g of cometGroups) g.classList.toggle("idle", look.ccore === 0);
+  glow.classList.toggle("drift-off", look.drift === 0);
   // Both palettes on screen: only then do the two palette layers have to add up
   // (plus-lighter, a layer of its own in each band). With one palette, drawing
   // it plainly is exactly the same picture.
-  glow.classList.toggle("xfade",
-    !!(out.palettes[0] && out.palettes[1]) && out.weights[0] > 0.001 && out.weights[1] > 0.001);
-
-  out.palettes.forEach((pal, i) => {
-    if (pal) applyLook(i, pal, out.sides ? out.sides[i] : null);
-    glow.classList.toggle(`empty${i}`, !pal || out.weights[i] <= 0.001 || (p + o + a <= 0.001));
-  });
-  if (cometsOn) {
-    out.palettes.forEach((pal, i) => { if (pal && out.weights[i] > 0.001) placeComets(i, out.phase); });
-  }
-  if (driftOn) renderDrift(out);
+  glow.classList.toggle("xfade", look.xfade);
+  glow.classList.toggle("empty0", look.empty0);
+  glow.classList.toggle("empty1", look.empty1);
 }
 
-// At most ~60 updates a second, also on 144/240 Hz screens: a soft glow gains
-// nothing from more, and each update costs CPU and GPU.
-const FRAME_MS = 1000 / 60 - 1;
-let raf = 0;
-let pending = false; // a frame is scheduled (rAF or the throttle timer)
+let shownFrame = null;
+function render(out) {
+  const look = frameLook(out);
+  const key = frameKey(look);
+  if (key !== shownFrame) {
+    shownFrame = key;
+    applyFrame(look);
+  }
+  if (look.off) return; // faded out: nothing to move, and the layers are hidden
+  out.palettes.forEach((pal, i) => {
+    if (pal) applyLook(i, pal, out.sides ? out.sides[i] : null);
+  });
+  // Motion is separate from the look: it changes while the look holds, and each
+  // writer skips what has not moved (lastXform, lastVacant).
+  if (look.ccore > 0) {
+    out.palettes.forEach((pal, i) => { if (pal && out.weights[i] > 0.001) placeComets(i, out.phase); });
+  }
+  if (look.drift > 0) renderDrift(out);
+}
+
+// At most OUT_RATE updates a second (20 unless ?rate= says otherwise), also on
+// 144/240 Hz screens: the glow follows the beat and the palette, not the refresh
+// rate, and every update costs the GPU the area it lights. Each update lands on
+// the first screen frame it is due, and the model is stepped by the real time
+// since the last one: its springs are solved exactly (glow.mjs), so a coarser
+// step draws the same curve with fewer values in between. A beat, a settings
+// change, a finished resize or a window coming back force the next frame, so
+// nothing that starts suddenly is late.
+const pacer = new OutputPacer(outRate(params.get("rate")));
+let rafId = 0;       // the next screen frame (0: not asked for)
+let wakeTimer = 0;   // the wait before it, between two updates (0: none)
+let pending = false; // a frame is scheduled one way or the other
 let pauseTimer = 0;  // wakes the loop when the 5 s pause timer runs out
-let lastFrameMs = -Infinity;
 let lastOut = null;
-function wake() {
+let frames = 0;      // updates written since load (diagnostics)
+function wake(force = false) {
   clearTimeout(pauseTimer);
-  if (pending) return;
+  if (pending) {
+    if (!force || rafId) return; // already due at the next screen frame
+    clearTimeout(wakeTimer);
+    wakeTimer = 0;
+  }
   pending = true;
-  const wait = lastFrameMs + FRAME_MS - performance.now();
-  if (wait > 1) setTimeout(() => { raf = requestAnimationFrame(frame); }, wait);
-  else raf = requestAnimationFrame(frame);
+  const wait = force ? 0 : pacer.waitMs(performance.now());
+  if (wait > 1) wakeTimer = setTimeout(() => { wakeTimer = 0; rafId = requestAnimationFrame(frame); }, wait);
+  else rafId = requestAnimationFrame(frame);
 }
 const trace = params.get("trace") === "1" ? [] : null;
 let traceBeat = -Infinity;
 function frame() {
-  raf = 0;
+  rafId = 0;
+  wakeTimer = 0;
   pending = false;
+  if (document.hidden) return; // nothing is on screen: visibilitychange wakes the loop
   const now = performance.now();
-  lastFrameMs = now;
+  pacer.mark(now);
+  frames++;
   const out = model.step(now);
   lastOut = out;
   render(out);
@@ -828,16 +837,22 @@ function frame() {
   }
 }
 
-// For inspection from the main process (smoke tests).
+// For inspection from the main process (smoke tests and the perf tools).
 window.__glow = {
   model, trace,
   get lastOut() { return lastOut; },
   get running() { return pending; },
-  setStyle(s) { model.setStyle(s); wake(); }, // dev: live style switch (as a settings change would)
+  get rate() { return pacer.rateHz; },   // updates a second
+  get frames() { return frames; },       // updates written so far
+  frame() { wake(true); },               // show the model's state now (dev tools)
+  setStyle(s) { model.setStyle(s); wake(true); }, // dev: live style switch (as a settings change would)
 };
 
 applyBorder();
 applyReduced();
+// A hidden window (the screen off, the display not drawing) needs no frames; coming
+// back shows the current state at once instead of waiting out the update interval.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(true); });
 if (window.afterglowOverlay) {
   window.afterglowOverlay.onMessage(handle);
   window.afterglowOverlay.ready();

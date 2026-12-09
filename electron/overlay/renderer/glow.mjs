@@ -5,6 +5,11 @@
 //   m.setTrack(track, now); m.setPlayback(playing, now); m.setAudio(msg, now);
 //   m.setConnected(bool, now); m.setReducedMotion(bool, now);
 //   const out = m.step(now);   // {visibility, brightness, flare, weights, palettes, ...}
+//   const look = frameLook(out);   // the numbers one frame writes, rounded
+//
+// frameLook + OutputPacer are what keeps a glow page cheap: an update at the rate
+// the beat and the palette move at, and no DOM writes at all for a frame whose
+// picture is the one already on screen.
 
 export const DEFAULT_PALETTE = Object.freeze(["#e0457b", "#7b2cbf", "#3a86ff"]);
 
@@ -1000,4 +1005,121 @@ export function layerDepths(w, h, borderPx = 6) {
     bloom: Math.round(Math.max(100, 0.1 * vmin) * k),
     flare: Math.round(Math.max(160, 0.17 * vmin) * k),
   };
+}
+
+// -- one picture at a time ------------------------------------------------------------
+// The glow follows the beat (springs of 100-300 ms) and the palette, not the screen:
+// nothing it shows needs a new value 60 times a second. Two pure pieces keep the page
+// from paying for the screen's refresh rate anyway:
+//
+//   OutputPacer  how often a frame may be written (default OUT_RATE a second). The page
+//                steps the model by the real time between updates, and every spring it
+//                uses is solved exactly (springStep), so fewer updates take the same
+//                curve at the same speed: only the values in between are missing.
+//   frameLook    the numbers one frame writes, already rounded to what the screen can
+//                tell apart (opacity in 1/255 steps). Two frames with the same key are
+//                the same picture, so the page writes no look values at all.
+
+export const OUT_RATE = 20;      // updates a second (a third of the 60 on the screen)
+export const MIN_OUT_RATE = 5;   // slower than this starts to miss the beat springs
+export const MAX_OUT_RATE = 60;  // more than one update per screen frame is waste
+
+// ?rate= from a URL, or OUT_RATE for anything missing or nonsensical.
+export function outRate(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? clamp(n, MIN_OUT_RATE, MAX_OUT_RATE) : OUT_RATE;
+}
+
+// When the next update is due. `lastMs` is the time of the last one written.
+export class OutputPacer {
+  constructor(rateHz = OUT_RATE) {
+    this.rateHz = outRate(rateHz);
+    this.lastMs = -Infinity;
+  }
+
+  get intervalMs() {
+    return 1000 / this.rateHz;
+  }
+
+  setRate(rateHz) {
+    this.rateHz = outRate(rateHz);
+    return this.rateHz;
+  }
+
+  mark(nowMs) {
+    this.lastMs = nowMs;
+  }
+
+  // Milliseconds to wait (0: now). One ms of slack, or a frame landing a hair early
+  // would push the next one out by a whole interval.
+  waitMs(nowMs) {
+    return Math.max(0, this.lastMs + this.intervalMs - nowMs - 1);
+  }
+
+  due(nowMs) {
+    return this.waitMs(nowMs) <= 0;
+  }
+}
+
+// An opacity as the byte the compositor can tell apart (0..255, clamped).
+export const opacityByte = (x) => Math.round(clamp(x, 0, 1) * 255);
+
+// The byte as the CSS opacity string.
+export const opacityCss = (q) => (q / 255).toFixed(4);
+
+// Every number one frame writes (overlay.mjs, render), from the model's output: the
+// layer opacities as bytes, the flags, the fades. The look's formulas live here, once.
+//
+// Pulse (pulseLayers): the level drives intensity and reach (how much of the wide
+// bloom lights), beats kick the near layers first and the wide ones a little later.
+// Orbit: the border stays softly lit and the comets carry the music (brightness, beat
+// flare). Drift: its own continuous edge line in .de. Ambient: a steady pulse-like
+// rest level with per-side album cover colours. Springs overshoot a little; only the
+// final opacity is clamped (opacityByte).
+export function frameLook(out) {
+  const b = out.brightness;
+  const f = Math.max(out.flare, -0.2);
+  const o = out.orbit;                  // 0..1 orbit look
+  const d = out.drift;                  // 0..1 drift look
+  const a = out.ambient;                // 0..1 ambient look
+  const p = Math.max(0, 1 - o - d - a); // pulse look
+  const pl = pulseLayers(out);
+  const al = ambientLayers(out);
+  const comet = o * clamp(0.35 + 0.75 * b + 0.35 * f, 0, 1.2);
+  const w0 = out.weights[0];
+  const w1 = out.weights[1];
+  const dark = p + o + a <= 0.001;      // no look is on screen
+  return {
+    off: out.visibility <= 0.001,
+    reduced: !!out.reduced,
+    vis: opacityByte(out.visibility * out.gain),
+    core: opacityByte(p * pl.core + o * (0.4 + 0.15 * b)),
+    halo: opacityByte(p * pl.halo + o * (0.12 + 0.2 * b)),
+    bloom: opacityByte(p * pl.bloom + o * (0.04 + 0.06 * b)),
+    flare: opacityByte(pl.flare * p),
+    acore: opacityByte(a * al.core),
+    ahalo: opacityByte(a * al.halo),
+    abloom: opacityByte(a * al.bloom),
+    ccore: opacityByte(comet),
+    cglow: opacityByte(comet * 0.9),
+    drift: opacityByte(d),
+    w0: opacityByte(w0),
+    w1: opacityByte(w1),
+    xfade: !!(out.palettes[0] && out.palettes[1]) && w0 > 0.001 && w1 > 0.001,
+    empty0: !out.palettes[0] || w0 <= 0.001 || dark,
+    empty1: !out.palettes[1] || w1 <= 0.001 || dark,
+  };
+}
+
+// The fields of a look, in a fixed order, for frameKey.
+export const LOOK_FIELDS = Object.freeze([
+  "off", "reduced", "vis", "core", "halo", "bloom", "flare", "acore", "ahalo", "abloom",
+  "ccore", "cglow", "drift", "w0", "w1", "xfade", "empty0", "empty1",
+]);
+
+// One string per picture: two looks with the same key would write the same values.
+export function frameKey(look) {
+  let key = "";
+  for (const name of LOOK_FIELDS) key += (look[name] === true ? "1" : look[name] === false ? "0" : look[name]) + ",";
+  return key;
 }
