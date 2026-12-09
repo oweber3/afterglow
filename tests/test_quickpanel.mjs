@@ -199,9 +199,9 @@ test("pinned and grouped: Look holds the background and three pinned options, th
     lens: ["lens_highlight", "lens_text", "lens_accent_words"],
     aura: ["aura_intensity", "aura_softness", "aura_drift"],
     glass: ["glass_surface", "glass_rotation", "glass_tilt"],
-    notifications: ["notifications_background"],
+    notifications: ["notifications_background", "notifications_top"],
     liquid: ["liquid_background", "liquid_highlight", "liquid_melt"],
-    map: ["map_fills_display", "map_tilted"],
+    map: ["map_background", "map_fills_display", "map_tilted"],
     eclipse: ["eclipse_flow"],
   };
   assert.deepEqual(Object.keys(PINS).sort(), Object.keys(VIEW_OPTIONS.views).sort());

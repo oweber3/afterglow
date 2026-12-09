@@ -110,6 +110,8 @@
   --ag-overlay-backdrop: blur(6px);
   --ag-quick-menu-backdrop: blur(40px);
   --ag-quick-panel-backdrop: blur(50px) saturate(1.1);
+  /* the Glass look's Frosted card: enough blur that a cover behind it turns to soft colour */
+  --ag-frosted-card-backdrop: blur(28px) saturate(1.2);
   --ag-shortcut-backdrop: blur(14px);
   --ag-titlebar-backdrop: blur(18px);
   /* Liquid glass popovers (liquid-glass.css): light enough frost that the bent edges show */

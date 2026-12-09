@@ -29,6 +29,8 @@ import { createTextMetrics, systemFamily } from "./metrics.js";
 import { frameLabels, paintFeed } from "./paint.js";
 import { createPaintedKey, frameKey } from "./cache.js";
 import { loadWordPictures, onGlyphsChanged, preloadSymbols, wordPicture } from "./glyphs.js";
+import { bandPlacement, feedUnit, HEADER, mountLockScreen } from "./lockscreen.js";
+import { METRICS } from "./plan.js";
 
 autoHideCursor();
 
@@ -276,8 +278,44 @@ function drawNothing() {
 const DRIFT_STEP_MS = 1000 / 30;
 let driftAt = -Infinity;
 
+// ---- the lock-screen header: a clock and a now-playing card above the feed (lockscreen.js) ----
+// The header is sized from the unit the feed has with its band where it starts, so it does not
+// shrink or grow as the band makes room for it; the band then moves down under it when it must.
+let headerUnit = 1;
+function placeBand(headerBottom) {
+  let bandHeight = window.innerHeight * HEADER.feedHeight;
+  if (!(headerBottom > 0)) {
+    canvas.style.top = "";
+    canvas.style.height = "";
+  } else {
+    const band = bandPlacement(headerBottom, window.innerHeight, HEADER.gap * headerUnit * HEADER.scale);
+    canvas.style.top = `${band.top}px`;
+    canvas.style.height = `${band.height}px`;
+    bandHeight = band.height;
+  }
+  const scale = textScale(ag.settings, "notifications") * FOOTPRINT;
+  lock.cardWidth(METRICS.bannerWidth * feedUnit(bandHeight, window.innerWidth, scale));
+}
+const lock = mountLockScreen(document.getElementById("notifications"), {
+  settings: () => ag.settings,
+  track: () => ag.track,
+  positionMs: () => ag.livePositionMs(),
+  onLayout: placeBand,
+});
+function layoutHeader() {
+  const scale = textScale(ag.settings, "notifications") * FOOTPRINT;
+  headerUnit = feedUnit(window.innerHeight * HEADER.feedHeight, window.innerWidth, scale);
+  lock.layout(headerUnit);
+  lock.update();
+}
+layoutHeader();
+window.addEventListener("resize", layoutHeader);
+ag.on("settings", layoutHeader);
+ag.on("track", () => lock.update());
+
 startLoop((now) => {
   if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backdrop.step(now); }
+  lock.update();
   // Moved to a screen of another density? The cap follows Quality, so compare against it.
   if (Math.min(window.devicePixelRatio || 1, capFor(quality)) !== dpr) resize();
 

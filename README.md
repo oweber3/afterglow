@@ -261,7 +261,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `render_quality` | How much the views draw: `full` (everything as designed), `balanced` (soft effect layers such as glows and blurs at half resolution, background motion capped at 30 fps; smoother on laptops) or `auto` (`full` while the computer is plugged in and cool; `balanced` on battery, or when the system reports serious or critical thermal pressure and for a minute after it stops; with no power information, `balanced` on a high-density Mac screen and `full` elsewhere). Default `auto`. |
 | `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Ribbon, Neon, Cascade, Aura): `view` (each view's own layout), `left` or `center`. Bubbles, Kinetic, Constellation, Lens, Glass, Liquid, Map, Eclipse and Album keep their own layout. Default `view`. |
 | `lyrics_extra` | Extra line shown under each lyric when available: `off`, `translation` or `roman` (romanisation). Default `off`. |
-| `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (100 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
+| `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (102 keys, named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Set in the settings window (Screens › All views, under the view) or the view's quick panel. |
 | `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `lens`, `aura`, `glass`, `notifications`, `liquid`, `map`, `eclipse`, `album_art`, or `off` (the hotkey cycle uses this order) |
 | `monitors.<id>.enabled` | Per-monitor on/off |
 
@@ -362,7 +362,7 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `aura_drift` | Aura | `slow`, `medium`, `fast` | `medium` | Drift: how quickly the colours wander |
 | `aura_pulse` | Aura | `true`, `false` | `true` | Pulse: the colours breathe with the music |
 | `glass_song_card` | Glass | `true`, `false` | `true` | Song card: the song and artist on top |
-| `glass_surface` | Glass | `glass`, `clear` | `glass` | Card surface: the card behind the words |
+| `glass_surface` | Glass | `glass`, `clear`, `frosted` | `glass` | Card surface: the card behind the words; `frosted` blurs and darkens what is behind it, so the words stay readable over a busy background |
 | `glass_highlight` | Glass | `accent`, `white`, or a colour `"#rrggbb"` | `accent` | Sung words: the colour of the words being sung |
 | `glass_rotation` | Glass | `off`, `subtle`, `gentle`, `strong` | `gentle` | Sway: how far the card sways |
 | `glass_speed` | Glass | `slow`, `medium`, `fast` | `slow` | Sway speed: how quickly the card sways |
@@ -374,8 +374,10 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `liquid_melt` | Liquid | `true`, `false` | `true` | Melt: the line sags, drips and drains away at its end |
 | `map_fills_display` | Map | `true`, `false` | `false` | Fill display: use the whole display for the map |
 | `map_tilted` | Map | `true`, `false` | `true` | 3D map: tilt the city as you follow the route |
+| `map_background` | Map | `black`, `art`, `color`, `pools`, `cover` | `black` | Background: what sits around the map when it doesn't fill the display |
 | `eclipse_flow` | Eclipse | `auto`, `on`, `off` | `auto` | Flow across screens: let the eclipse cross between screens that sit side by side (`off`: each screen keeps its own eclipse) |
 | `notifications_background` | Notifications | `black`, `art`, `color`, `cover` | `black` | Background: what sits behind the lyrics |
+| `notifications_top` | Notifications | `none`, `clock`, `song` | `none` | Top of screen: above the notifications, a lock-screen clock and date (`clock`) or a card with the song, its cover and how far it has played (`song`) |
 
 A monitor shows Afterglow only when `all_monitors_enabled` is true, its `enabled` is true, and its `view` is not `off`.
 
@@ -590,7 +592,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `lyrics_extra` (added, `off` | `translation` | `roman`, default `off`): whether lyric views show a translation or romanisation under each line, same meaning as in `config.json`. A missing or unknown value means `off`.
 - `controlbar_hide` (added, `fast` | `normal` | `slow` | `never`, default `normal`), `controlbar_position` (added, `bottom` | `top`, default `bottom`) and `controlbar_size` (added, `normal` | `compact`, default `normal`): the hover player bar's hide delay, place and size, same meaning as in `config.json`. A missing or unknown value means the default. Sent after `glass_background`, before the views' own look options.
 - `render_quality` (added, `auto` | `full` | `balanced`, default `auto`): how much the views draw, same meaning as in `config.json`. Sent after `controlbar_size`, before the views' own look options. A missing or unknown value means `auto`. The backend does not resolve `auto`: each view does, with `renderQuality(settings)` from `web/shared/quality.js` (in the desktop app: `full` while plugged in and cool, `balanced` on battery or while hot; with no power information, `balanced` when `devicePixelRatio >= 2` on macOS, else `full`).
-- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `lens_text` / `lens_accent_words`, `liquid_background` / `liquid_highlight` / `liquid_melt`, `map_fills_display` / `map_tilted`, `eclipse_flow`, 101 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
+- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `lens_text` / `lens_accent_words`, `liquid_background` / `liquid_highlight` / `liquid_melt`, `map_fills_display` / `map_tilted` / `map_background`, `eclipse_flow`, `notifications_background` / `notifications_top`, 103 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on (the default). A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 - `motion_backgrounds` (added, default `true`): `true` when a view may play `track.motion` behind its lyrics (the "Album art" background); only a real `false` turns it off, and a missing one means `true`. Has no effect while `motion_artwork` is `false`.
 - The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue`, and the Govee lights it found under `govee` (`{"devices": [{"id", "ip", "sku"}]}`), in the config file and keeps them out of the WebSocket settings.

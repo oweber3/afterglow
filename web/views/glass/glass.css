@@ -78,6 +78,19 @@ body { margin: 0; }
   box-shadow: var(--ag-card-ring), var(--ag-dialog-shadow);
 }
 
+/* Frosted: the glass, with what is behind it blurred and dimmed, so the words read over a busy
+   cover. Only this surface pays for the blur. */
+.card.glass.frosted {
+  background:
+    linear-gradient(150deg,
+      color-mix(in srgb, var(--accent) 12%, var(--ag-white-08)) 0%,
+      var(--ag-white-05) 48%,
+      var(--ag-black-30) 100%),
+    var(--ag-black-45);
+  -webkit-backdrop-filter: var(--ag-frosted-card-backdrop);
+  backdrop-filter: var(--ag-frosted-card-backdrop);
+}
+
 /* ---- the song card on top ------------------------------------------------------------------ */
 
 .song {
