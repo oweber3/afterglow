@@ -106,6 +106,14 @@ MIN_CACHEABLE_DURATION_MS = 30_000
 # only have found the plain text. The old answer is kept if the lookup finds
 # nothing (see _cache_read).
 PLAIN_REFRESH_S = 7 * 24 * 60 * 60
+# Line-synced lyrics are looked up again in the background, in case a source
+# has since added word timing (new releases often get it days or weeks later):
+# at most once every WORD_RECHECK_NEW_S during the first WORD_RECHECK_NEW_FOR_S
+# after the lyrics were first found, then once every WORD_RECHECK_OLD_S. The
+# lyrics on screen stay until something better turns up (recheck_word_sync).
+WORD_RECHECK_NEW_S = 24 * 60 * 60
+WORD_RECHECK_NEW_FOR_S = 30 * 24 * 60 * 60
+WORD_RECHECK_OLD_S = 30 * 24 * 60 * 60
 # Cache files nobody has written or read for this long are deleted, and so are
 # leftover temp files. Checked at most once a day per process.
 CACHE_MAX_AGE_S = 90 * 24 * 60 * 60
@@ -1021,6 +1029,16 @@ class _CachedLyrics:
     # The cache version that wrote the entry: the legacy path reads only the
     # layout it reproduces.
     version: int
+    # When lyrics were first found for this entry, and when the chain last ran
+    # for it (both fall back to ``saved_at`` for entries written before these).
+    found_at: float = 0.0
+    word_checked_at: float = 0.0
+
+
+def _timestamp(value: Any, fallback: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return fallback
+    return float(value)
 
 
 def _touch(path: Path, now: float) -> None:
@@ -1103,9 +1121,12 @@ def _cache_read(cache_dir: Path, key: str, now: float,
         aged = (status in (STATUS_PLAIN, STATUS_INSTRUMENTAL)
                 and now - float(data["saved_at"]) > PLAIN_REFRESH_S)
         _touch(path, now)
+        saved_at = float(data["saved_at"])
         return _CachedLyrics(result, stored_duration,
                              current and not needs_provider_check and not aged,
-                             needs_provider_check, checked, version)
+                             needs_provider_check, checked, version,
+                             _timestamp(data.get("found_at"), saved_at),
+                             _timestamp(data.get("word_checked_at"), saved_at))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         return None
 
@@ -1113,13 +1134,18 @@ def _cache_read(cache_dir: Path, key: str, now: float,
 def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float,
                  duration_ms: int | None = None, *,
                  kpoe_checked: bool = False,
-                 netease_checked: bool = False) -> None:
+                 netease_checked: bool = False,
+                 found_at: float | None = None) -> None:
     """Save a result, unless a synced one has nothing to draw (no lines, or only
     placeholders and zero-width text): that would be stored as an answer and read
-    back as an empty screen, so it is looked up again next time."""
+    back as an empty screen, so it is looked up again next time. ``found_at``:
+    when lyrics were first found for the entry (default ``now``)."""
     if result.status == STATUS_SYNCED and not _has_sung_line(result.lines):
         return
     payload = {"v": CACHE_VERSION, "key": key, "saved_at": now, **result.to_dict()}
+    if result.status != STATUS_NOT_FOUND:
+        payload["found_at"] = found_at if found_at is not None else now
+        payload["word_checked_at"] = now
     if kpoe_checked:
         payload["kpoe_checked"] = True
     if netease_checked:
@@ -2000,6 +2026,133 @@ def _without_non_lyrics(result: LyricsResult | None, query: TrackQuery) -> Lyric
 # Chain runner
 # --------------------------------------------------------------------------
 
+async def _run_chain(chain: Iterable[LyricsProvider], query: TrackQuery,
+                     client: httpx.AsyncClient | None,
+                     checked: set[str]) -> tuple[LyricsResult | None, bool]:
+    """Ask the providers in order: ``(best result, whether any request failed or ran
+    out of time)``. ``checked`` gains each provider that answered completely."""
+    want_clean = wants_clean(query)
+    own_client = client is None
+    http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S), verify=shared_ssl_context())
+    had_error = False
+    result: LyricsResult | None = None
+    # Each provider has its own request timeouts, which can add up to a long
+    # "loading": stop asking once the whole lookup has taken CHAIN_DEADLINE_S,
+    # and keep whatever was found by then.
+    deadline = time.monotonic() + CHAIN_DEADLINE_S
+    try:
+        for provider in chain:
+            name = getattr(provider, "name", "?")
+            remaining = deadline - time.monotonic()
+            if remaining <= CHAIN_MIN_S:
+                log.warning("lyrics: %s not asked: the lookup took its %ss", name,
+                            CHAIN_DEADLINE_S)
+                had_error = True
+                break
+            found: LyricsResult | None = None
+            try:
+                _obtained.set(None)  # a fresh slot for this provider's answer
+                async with asyncio.timeout(remaining):
+                    found = await provider.fetch(query, http)
+            except TimeoutError:
+                # The lookup's own limit, or a provider that let its timeout out.
+                # Whatever it found before the part that ran out is still an
+                # answer: a /api/get hit, with the optional search unfinished.
+                found = _obtained.get()
+                log.warning("lyrics provider %s ran out of the lookup's time", name)
+                had_error = True
+                if found is None:
+                    continue
+            except LookupFailed as exc:
+                log.warning("lyrics provider %s failed: %s", name, exc)
+                had_error = True
+                continue
+            except Exception:  # a broken provider must not break the chain
+                log.exception("lyrics provider %s crashed", name)
+                had_error = True
+                continue
+            found = _without_non_lyrics(found, query)
+            if found is None or found.complete:
+                checked.add(provider.name)
+            else:
+                had_error = True
+            if found is not None and _chain_rank(found, want_clean) > _chain_rank(result, want_clean):
+                result = found
+            if result is not None and result.word_synced and _fits_edition(result, want_clean):
+                break  # nothing ranks higher
+    finally:
+        if own_client:
+            try:
+                await http.aclose()
+            except Exception:
+                pass
+    return result, had_error
+
+
+def word_recheck_due(found_at: float, checked_at: float, now: float) -> bool:
+    """Whether line-synced lyrics are due another look for word timing."""
+    interval = (WORD_RECHECK_NEW_S if now - found_at < WORD_RECHECK_NEW_FOR_S
+                else WORD_RECHECK_OLD_S)
+    return now - checked_at >= interval
+
+
+async def recheck_word_sync(title: str, artist: str, album: str = "",
+                            duration_ms: int | None = None, *,
+                            cache_dir: Path | str | None = None,
+                            client: httpx.AsyncClient | None = None,
+                            providers: Iterable[LyricsProvider] | None = None,
+                            lang: str | None = None,
+                            lyrics_kpoe: bool = False,
+                            lyrics_netease: bool = False,
+                            now: float | None = None) -> LyricsResult | None:
+    """Word-synced lyrics for a song whose cached lyrics are only line-synced, or None.
+
+    Meant to run in the background after ``fetch_lyrics`` answered with
+    line-synced lyrics. Makes no request unless the song's cache entry is
+    current, line-synced and due (``word_recheck_due``). Then the chain runs
+    again: a word-synced find that fits the playing edition replaces the
+    cached lyrics and is returned; anything else leaves them and only records
+    the check (unless a request failed, so the next play tries again).
+    Never raises for network or data problems.
+    """
+    title = (title or "").strip()
+    artist = (artist or "").strip()
+    album = (album or "").strip()
+    duration_ms = int(duration_ms) if duration_ms and duration_ms > 0 else None
+    if not title:
+        return None
+    directory = Path(cache_dir) if cache_dir is not None else default_cache_dir()
+    key = cache_key(title, artist, album, with_edition=True)
+    now = time.time() if now is None else now
+    chain = default_providers(lyrics_kpoe=lyrics_kpoe, lyrics_netease=lyrics_netease) if providers is None else tuple(providers)
+    check_kpoe = lyrics_kpoe and any(provider.name == SOURCE_KPOE for provider in chain)
+    check_netease = lyrics_netease and any(provider.name == SOURCE_NETEASE for provider in chain)
+    cached = _cache_read(directory, key, now, duration_ms,
+                         check_kpoe=check_kpoe, check_netease=check_netease)
+    if (cached is None or not cached.current or cached.result.status != STATUS_SYNCED
+            or cached.result.word_synced
+            or not word_recheck_due(cached.found_at, cached.word_checked_at, now)):
+        return None
+
+    query = TrackQuery(title, artist, album, duration_ms, lang=lang)
+    checked = set(cached.checked_sources)
+    result, had_error = await _run_chain(chain, query, client, checked)
+    kpoe_checked = SOURCE_KPOE in checked
+    netease_checked = SOURCE_NETEASE in checked
+    if (result is not None and result.status == STATUS_SYNCED and result.word_synced
+            and _fits_edition(result, wants_clean(query))):
+        if result.complete:
+            _cache_write(directory, key, result, now, duration_ms, kpoe_checked=kpoe_checked,
+                         netease_checked=netease_checked, found_at=cached.found_at)
+        log.info("lyrics recheck: word timing found (%s)", result.source)
+        return result
+    if not had_error:
+        _cache_write(directory, key, cached.result, now, cached.duration_ms or duration_ms,
+                     kpoe_checked=kpoe_checked, netease_checked=netease_checked,
+                     found_at=cached.found_at)
+    return None
+
+
 async def fetch_lyrics(title: str, artist: str, album: str = "",
                        duration_ms: int | None = None, *,
                        cache_dir: Path | str | None = None,
@@ -2069,71 +2222,20 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                 cached, migrated = legacy, True
     stale = cached.result if cached is not None else None
 
-    own_client = client is None
-    http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S), verify=shared_ssl_context())
-    had_error = False
     checked = set(cached.checked_sources) if cached is not None else set()
-    result: LyricsResult | None = None
-    # Each provider has its own request timeouts, which can add up to a long
-    # "loading": stop asking once the whole lookup has taken CHAIN_DEADLINE_S,
-    # and keep whatever was found by then.
-    deadline = time.monotonic() + CHAIN_DEADLINE_S
-    try:
-        for provider in chain:
-            name = getattr(provider, "name", "?")
-            remaining = deadline - time.monotonic()
-            if remaining <= CHAIN_MIN_S:
-                log.warning("lyrics: %s not asked: the lookup took its %ss", name,
-                            CHAIN_DEADLINE_S)
-                had_error = True
-                break
-            found: LyricsResult | None = None
-            try:
-                _obtained.set(None)  # a fresh slot for this provider's answer
-                async with asyncio.timeout(remaining):
-                    found = await provider.fetch(query, http)
-            except TimeoutError:
-                # The lookup's own limit, or a provider that let its timeout out.
-                # Whatever it found before the part that ran out is still an
-                # answer: a /api/get hit, with the optional search unfinished.
-                found = _obtained.get()
-                log.warning("lyrics provider %s ran out of the lookup's time", name)
-                had_error = True
-                if found is None:
-                    continue
-            except LookupFailed as exc:
-                log.warning("lyrics provider %s failed: %s", name, exc)
-                had_error = True
-                continue
-            except Exception:  # a broken provider must not break the chain
-                log.exception("lyrics provider %s crashed", name)
-                had_error = True
-                continue
-            found = _without_non_lyrics(found, query)
-            if found is None or found.complete:
-                checked.add(provider.name)
-            else:
-                had_error = True
-            if found is not None and _chain_rank(found, want_clean) > _chain_rank(result, want_clean):
-                result = found
-            if result is not None and result.word_synced and _fits_edition(result, want_clean):
-                break  # nothing ranks higher
-    finally:
-        if own_client:
-            try:
-                await http.aclose()
-            except Exception:
-                pass
+    result, had_error = await _run_chain(chain, query, client, checked)
 
     kpoe_checked = SOURCE_KPOE in checked
     netease_checked = SOURCE_NETEASE in checked
+    found_at = (cached.found_at if cached is not None and cached.result.status != STATUS_NOT_FOUND
+                else None)
     # A recheck for a newly enabled source may offer worse timing than the old find.
     if cached is not None and cached.needs_provider_check and result_rank(stale) > result_rank(result):
         result = None
     if result:
         if result.complete:
             _cache_write(directory, key, result, now, duration_ms, kpoe_checked=kpoe_checked,
-                         netease_checked=netease_checked)
+                         netease_checked=netease_checked, found_at=found_at)
         return result
     if cached is not None:
         kept = cached.result
@@ -2153,7 +2255,8 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                 # version: a clean (bleeped) file must not become the explicit
                 # edition's answer.
                 _cache_write(directory, key, kept, now, retained_duration,
-                             kpoe_checked=kpoe_checked, netease_checked=netease_checked)
+                             kpoe_checked=kpoe_checked, netease_checked=netease_checked,
+                             found_at=found_at)
         return kept
     # A retry never overwrites an earlier find. Without a plausible duration
     # the miss may just be a placeholder from the player: don't remember it.
