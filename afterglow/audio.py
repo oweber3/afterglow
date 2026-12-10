@@ -76,6 +76,15 @@ BEAT_STD_K = 1.0  # threshold = median + K * std of recent flux
 BEAT_MIN_FLUX = 0.08  # absolute floor so noise never triggers
 LOG_GAIN = 100.0  # log compression of magnitudes (makes flux volume-tolerant)
 
+# Onset strength (the beat clock's input)
+ONSET_FPS = 100  # frames a second (a hop of 10 ms)
+ONSET_BANDS = 40  # mel bands
+ONSET_LOW_HZ = 30.0
+ONSET_HIGH_HZ = 16_000.0
+ONSET_WINDOW_S = 0.043  # FFT length (rounded to a power of two)
+ONSET_LOG_GAIN = 100.0  # log compression: a soft instrument still counts beside a loud one
+ONSET_DELAY_S = 0.016  # from an attack to its frame's peak (measured: a kick 14 ms, a snare or hi-hat 21 ms)
+
 # Spectrum
 SPECTRUM_BANDS = 24
 SPECTRUM_N = 2048  # FFT size: the most recent ~43 ms at 48 kHz
@@ -209,6 +218,83 @@ class BeatDetector:
         return False
 
 
+def mel_filterbank(sample_rate: int, n: int, bands: int, low_hz: float, high_hz: float) -> np.ndarray:
+    """(bands, n // 2 + 1) triangular mel filters, each summing to 1.
+
+    A band narrower than one FFT bin (the lowest ones) takes its nearest bin."""
+    def mel(f: np.ndarray) -> np.ndarray:
+        return 2595.0 * np.log10(1.0 + f / 700.0)
+
+    freqs = np.fft.rfftfreq(n, 1.0 / sample_rate)
+    edges = 700.0 * (10 ** (np.linspace(mel(np.array(low_hz)), mel(np.array(min(high_hz, sample_rate / 2))),
+                                         bands + 2) / 2595.0) - 1.0)
+    fb = np.zeros((bands, freqs.size))
+    for i in range(bands):
+        lo, mid, hi = edges[i], edges[i + 1], edges[i + 2]
+        fb[i] = np.maximum(0.0, np.minimum((freqs - lo) / (mid - lo), (hi - freqs) / (hi - mid)))
+        if not fb[i].any():
+            fb[i, int(np.argmin(np.abs(freqs - mid)))] = 1.0
+        fb[i] /= fb[i].sum()
+    return fb
+
+
+class OnsetStrength:
+    """How much the music just got louder, ``ONSET_FPS`` times a second, for the beat clock.
+
+    The standard onset strength of beat trackers (Ellis 2007; librosa's
+    ``onset_strength``): each frame is a Hann-windowed FFT of the last ~43 ms,
+    summed into ``ONSET_BANDS`` mel bands and log-compressed; its value is the
+    mean rise of the bands since the previous frame (falls count 0). Every
+    instrument counts, from the kick to the hi-hats, and it is a continuous
+    value, not a yes/no onset. Frames are a hop of 10 ms apart, cut from all
+    the samples of a tick (about three frames a tick), not one per tick.
+
+    Frame ``k`` (counted from the start or the last reset) covers the samples
+    up to ``(k + 1) * hop``; ``delay`` is how long after an attack its frame's
+    value peaks, so an onset at ``(k + 1) / fps - delay`` seconds peaks at
+    frame ``k``."""
+
+    def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
+        self.sample_rate = sample_rate
+        self.hop = max(1, round(sample_rate / ONSET_FPS))
+        self.fps = sample_rate / self.hop
+        self.n = 1 << max(8, round(math.log2(sample_rate * ONSET_WINDOW_S)))  # 2048 @ 48 kHz
+        self.delay = ONSET_DELAY_S
+        window = np.hanning(self.n)
+        self._window = window.astype(np.float32)
+        scale = 2.0 / float(window.sum())  # |X| -> sine amplitude
+        # The gain and the |X| scale folded into the filters: log1p(fb @ |X|).
+        self._fb = (ONSET_LOG_GAIN * scale * mel_filterbank(
+            sample_rate, self.n, ONSET_BANDS, ONSET_LOW_HZ, ONSET_HIGH_HZ)).T.astype(np.float32)
+        self._tail = np.zeros(self.n - self.hop, dtype=np.float32)  # the next frame's older samples
+        self._prev = np.zeros(ONSET_BANDS, dtype=np.float32)
+        self.frames = 0
+
+    def reset(self) -> None:
+        self.__init__(self.sample_rate)
+
+    def process(self, mono: np.ndarray) -> np.ndarray:
+        """The onset strength of each frame completed by these samples (often 3 or 4)."""
+        buf = np.concatenate((self._tail, np.asarray(mono, dtype=np.float32)))
+        count = (buf.size - self.n) // self.hop + 1
+        if count <= 0:
+            self._tail = buf
+            return np.zeros(0)
+        step = buf.itemsize
+        # The frames as rows of one view of `buf` (no copy; sliding_window_view is slower).
+        frames = np.ndarray((count, self.n), buf.dtype, buf, 0, (self.hop * step, step))
+        mag = np.abs(np.fft.rfft(frames * self._window, axis=1))
+        bands = np.log1p(mag @ self._fb)
+        rises = np.empty_like(bands)
+        np.subtract(bands[0], self._prev, out=rises[0])
+        np.subtract(bands[1:], bands[:-1], out=rises[1:])
+        np.maximum(rises, 0.0, out=rises)
+        self._prev = bands[-1]
+        self._tail = buf[count * self.hop:]
+        self.frames += count
+        return rises.sum(axis=1, dtype=np.float64) / ONSET_BANDS
+
+
 class SpectrumBands:
     """How much of the most recent ~43 ms sits in each of 24 log-spaced bands.
 
@@ -302,15 +388,16 @@ class Analyzer:
     """Level + beat + spectrum for one tick's worth of new samples.
 
     ``process`` returns the detected kick as the beat. ``frame`` runs the same
-    analysis and passes the kicks through the beat clock: the fields of one
-    ``audio`` message, as the stream sends them."""
+    analysis plus the onset strength, and the beat clock turns them into the
+    beat: the fields of one ``audio`` message, as the stream sends them."""
 
     def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
         self.sample_rate = sample_rate
         self.level = LevelMeter()
         self.beat = BeatDetector(sample_rate)
         self.spectrum = SpectrumBands(sample_rate)
-        self.clock = BeatClock()
+        self.onsets = OnsetStrength(sample_rate)
+        self.clock = BeatClock(self.onsets.fps, self.onsets.delay)
         self.energy = SectionEnergy()
         self.seconds = 0.0  # audio analysed so far: the beat clock's time
 
@@ -318,22 +405,26 @@ class Analyzer:
         self.level.reset()
         self.beat.reset()
         self.spectrum.reset()
+        self.onsets.reset()
         self.clock.reset()
         self.energy.reset()
         self.seconds = 0.0
 
-    def process(self, samples: np.ndarray) -> tuple[float, bool, list[float]]:
-        mono = to_mono(samples)
+    def _analyse(self, mono: np.ndarray) -> tuple[float, bool, list[float]]:
         dt = mono.size / self.sample_rate
         self.seconds += dt
         return (self.level.process(mono, dt), self.beat.process(mono),
                 self.spectrum.process(mono, dt))
 
+    def process(self, samples: np.ndarray) -> tuple[float, bool, list[float]]:
+        return self._analyse(to_mono(samples))
+
     def frame(self, samples: np.ndarray) -> dict[str, Any]:
         """level, beat (from the beat clock), spectrum, tempo, next_beat_ms, energy."""
-        level, onset, spectrum = self.process(samples)
-        dt = samples.shape[0] / self.sample_rate
-        beat = self.clock.update(self.seconds, dt, onset)
+        mono = to_mono(samples)
+        level, onset, spectrum = self._analyse(mono)
+        dt = mono.size / self.sample_rate
+        beat = self.clock.update(self.seconds, dt, onset, self.onsets.process(mono))
         energy = self.energy.update(self.level.env, dt)
         until = self.clock.until_next()
         tempo = self.clock.tempo
