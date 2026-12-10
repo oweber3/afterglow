@@ -66,7 +66,7 @@ VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "le
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat", "volume")
 REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat control's cycle
 GLOW_STYLES = ("orbit", "pulse", "drift", "ambient")
-GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
+GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "drift", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 # The bubbles view's options (settings window), with their allowed values.
 # (The clock and song font styles are carried here too: same kind of choice.)
@@ -76,9 +76,9 @@ FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed", "hero
 BACKGROUNDS = ("black", "art", "color", "pools", "cover")
 ALBUM_BACKGROUNDS = ("black", "art", "color", "pools")
 VIEW_BACKGROUND_DEFAULTS = {"kinetic_background": "black", "constellation_background": "black",
-                            "ribbon_background": "black", "neon_background": "black",
-                            "cascade_background": "black", "album_background": "color",
-                            "lens_background": "black", "glass_background": "black"}
+                            "ribbon_background": "cover", "neon_background": "black",
+                            "cascade_background": "cover", "album_background": "color",
+                            "lens_background": "art", "glass_background": "black"}
 # (And the lyric font, alignment and extra layer of every lyric view: "view" = each view's own.)
 LYRICS_FONTS = ("view",) + FONT_STYLES
 LYRICS_ALIGNS = ("view", "left", "center")
@@ -91,7 +91,7 @@ CONTROLBAR_DEFAULTS = {"controlbar_hide": "normal", "controlbar_position": "bott
 # (And the render quality: auto, full or balanced; the views resolve auto themselves.)
 RENDER_QUALITIES = ("auto", "full", "balanced")
 RENDER_DEFAULTS = {"render_quality": "auto"}
-BUBBLES_DEFAULTS = {"bubbles_header": "song", "bubbles_background": "black",
+BUBBLES_DEFAULTS = {"bubbles_header": "song", "bubbles_background": "cover",
                     "bubbles_clock_font": "rounded", "bubbles_song_font": "system",
                     **VIEW_BACKGROUND_DEFAULTS, **LYRIC_STYLE_DEFAULTS, **CONTROLBAR_DEFAULTS,
                     **RENDER_DEFAULTS}

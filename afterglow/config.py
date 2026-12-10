@@ -75,7 +75,7 @@ DEFAULTS: dict[str, Any] = {
     "reduced_motion": False,
     "audio_enabled": True,
     "glow_enabled": True,
-    "glow_style": "orbit",
+    "glow_style": "drift",
     "glow_border_px": 6,
     "glow_brightness": 1.0,
     "glow_beat_sensitivity": 0.7,
@@ -87,7 +87,7 @@ DEFAULTS: dict[str, Any] = {
     "motion_backgrounds": True,
     # Bubbles view options (set in the settings window).
     "bubbles_header": "song",
-    "bubbles_background": "black",
+    "bubbles_background": "cover",
     "bubbles_place_card": True,
     # With the place card on: also journey and mood maps for lines about leaving, towns,
     # roads, the sea and home (false: only lines naming a real place get a card).
@@ -103,14 +103,15 @@ DEFAULTS: dict[str, Any] = {
     "bubbles_clock_font": "rounded",
     "bubbles_song_font": "system",
     # Background behind each view (BACKGROUNDS): black, the blurred album art, soft album
-    # colours, or the sharp album art (not Album). The Album view defaults to album colours (its plain black looked bare).
+    # colours, or the sharp album art (not Album). The Album view defaults to album colours (its plain black looked bare);
+    # Bubbles, Ribbon and Cascade to the sharp cover and Lens to the blurred art, which suit them best.
     "kinetic_background": "black",
     "constellation_background": "black",
-    "ribbon_background": "black",
+    "ribbon_background": "cover",
     "neon_background": "black",
-    "cascade_background": "black",
+    "cascade_background": "cover",
     "album_background": "color",
-    "lens_background": "black",
+    "lens_background": "art",
     "glass_background": "black",
     # Lyric font, alignment, and extra layer (translation/romanisation) for lyric views:
     # "view" keeps each view's own font and layout; otherwise a FONT_STYLES font, and

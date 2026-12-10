@@ -407,14 +407,14 @@ def test_reduced_motion_is_sent_and_hot_reloaded(tmp_path):
     run(go())
 
 
-GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
+GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "drift", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
-ADDED_DEFAULTS = {"motion_artwork": True, "motion_backgrounds": True, "bubbles_header": "song", "bubbles_background": "black",
+ADDED_DEFAULTS = {"motion_artwork": True, "motion_backgrounds": True, "bubbles_header": "song", "bubbles_background": "cover",
                   "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
                   "bubbles_clock_font": "rounded", "bubbles_song_font": "system", "kinetic_background": "black", "constellation_background": "black",
-                                 "ribbon_background": "black", "neon_background": "black",
-                                 "cascade_background": "black", "album_background": "color",
-                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
+                                 "ribbon_background": "cover", "neon_background": "black",
+                                 "cascade_background": "cover", "album_background": "color",
+                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "art",
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
@@ -1132,7 +1132,7 @@ def test_bubbles_options_sent_set_and_hot_reloaded(tmp_path):
     async def go():
         engine, sent = make(tmp_path, FakeFetcher(auto=NOT_FOUND))
         s = engine.snapshot()[3]
-        assert (s["bubbles_header"], s["bubbles_background"]) == ("song", "black")
+        assert (s["bubbles_header"], s["bubbles_background"]) == ("song", "cover")
         await engine.set_settings({"bubbles_header": "both", "bubbles_background": "art"})
         s = [m for m in sent if m["type"] == "settings"][-1]
         assert (s["bubbles_header"], s["bubbles_background"]) == ("both", "art")
@@ -1167,14 +1167,14 @@ def test_settings_message_is_pinned(tmp_path):
             "lyrics_kpoe", "lyrics_netease", *VIEW_OPTION_DEFAULTS]
         assert msg == {
             "v": 1, "type": "settings", "lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False,
-            "glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
+            "glow_enabled": True, "glow_style": "drift", "glow_border_px": 6,
             "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7, "motion_artwork": True,
-            "motion_backgrounds": True, "bubbles_header": "song", "bubbles_background": "black",
+            "motion_backgrounds": True, "bubbles_header": "song", "bubbles_background": "cover",
             "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
             "bubbles_clock_font": "rounded", "bubbles_song_font": "system", "kinetic_background": "black", "constellation_background": "black",
-                                 "ribbon_background": "black", "neon_background": "black",
-                                 "cascade_background": "black", "album_background": "color",
-                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
+                                 "ribbon_background": "cover", "neon_background": "black",
+                                 "cascade_background": "cover", "album_background": "color",
+                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "art",
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",

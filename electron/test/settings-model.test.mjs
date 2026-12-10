@@ -125,7 +125,8 @@ test("view backgrounds: black, art or color for every view; Album defaults to co
   assert.deepEqual(BACKGROUND_VIEWS, ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "glass", "album"]);
   for (const view of BACKGROUND_VIEWS) {
     const key = `${view}_background`;
-    assert.equal(DEFAULTS[key], view === "album" ? "color" : "black");
+    const want = { album: "color", ribbon: "cover", cascade: "cover", lens: "art" }[view] || "black";
+    assert.equal(DEFAULTS[key], want);
     for (const b of ["black", "art", "color"]) assert.deepEqual(sanitizePatch({ [key]: b }).settings, { [key]: b });
     for (const bad of ["Art", "white", "", null, 1, true]) assert.deepEqual(sanitizePatch({ [key]: bad }).rejected, [key]);
   }
@@ -151,7 +152,7 @@ test("view backgrounds: the sharp album art (cover) for every view but Album; la
 test("bubbles options: the four headers and four backgrounds only; saved like the others", async () => {
   const { DEFAULTS } = await import("../settings/renderer/model.mjs");
   assert.equal(DEFAULTS.bubbles_header, "song");
-  assert.equal(DEFAULTS.bubbles_background, "black");
+  assert.equal(DEFAULTS.bubbles_background, "cover");
   for (const h of ["song", "clock", "both", "none"]) assert.deepEqual(sanitizePatch({ bubbles_header: h }).settings, { bubbles_header: h });
   for (const b of ["black", "art", "color"]) assert.deepEqual(sanitizePatch({ bubbles_background: b }).settings, { bubbles_background: b });
   const r = sanitizePatch({ bubbles_header: "Song", bubbles_background: "white" });
@@ -551,8 +552,8 @@ test("every row sends values the backend accepts (same keys and values as before
 
 test("groupSummary: the current background, Bubbles header and switches that are on", () => {
   const bubbles = VIEW_GROUPS.find((g) => g.view === "bubbles");
-  assert.equal(groupSummary(bubbles, DEFAULTS), "Black background · Song header");
-  assert.equal(groupSummary(bubbles, { ...DEFAULTS, bubbles_header: "none" }), "Black background · No header");
+  assert.equal(groupSummary(bubbles, DEFAULTS), "Album art background · Song header");
+  assert.equal(groupSummary(bubbles, { ...DEFAULTS, bubbles_header: "none" }), "Album art background · No header");
   const album = VIEW_GROUPS.find((g) => g.view === "album_art");
   assert.equal(groupSummary(album, DEFAULTS), "Album colors background", "the grouped switches are not the main choices");
   assert.equal(groupSummary(album, null), "");

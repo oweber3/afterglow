@@ -639,7 +639,7 @@ def test_config_save_failure_still_answers_clients(tmp_path, monkeypatch):
         await engine.set_settings({"glow_style": "pulse"})
         await engine.set_lyrics_offset(300)
         assert [m["type"] for m in sent] == ["settings", "monitors", "settings"]
-        assert sent[0]["glow_style"] == "orbit" and sent[2]["lyrics_offset_ms"] == 0  # not saved
+        assert sent[0]["glow_style"] == "drift" and sent[2]["lyrics_offset_ms"] == 0  # not saved
 
     run(go())
 

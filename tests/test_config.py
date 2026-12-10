@@ -169,7 +169,7 @@ def test_bubbles_options_defaults_validation_and_hand_edits(tmp_path):
 
     path = tmp_path / "config.json"
     cfg = Config(path)
-    assert (cfg.settings["bubbles_header"], cfg.settings["bubbles_background"]) == ("song", "black")
+    assert (cfg.settings["bubbles_header"], cfg.settings["bubbles_background"]) == ("song", "cover")
     for value in ("song", "clock", "both", "none"):
         assert v("bubbles_header", value) == (True, value)
     for value in ("black", "art"):
@@ -179,7 +179,7 @@ def test_bubbles_options_defaults_validation_and_hand_edits(tmp_path):
         assert v(key, bad)[0] is False, (key, bad)
     assert cfg.apply_settings({"bubbles_header": "none", "bubbles_background": "nope"}) == ["bubbles_background"]
     saved = json.loads(path.read_text())
-    assert (saved["bubbles_header"], saved["bubbles_background"]) == ("none", "black")
+    assert (saved["bubbles_header"], saved["bubbles_background"]) == ("none", "cover")
     # Hand edits: anything unknown falls back to the default.
     path.write_text(json.dumps({"bubbles_header": "everything", "bubbles_background": "art"}))
     cfg.reload()
@@ -400,11 +400,11 @@ def test_view_backgrounds_defaults_validation_and_hand_edits(tmp_path):
     path = tmp_path / "config.json"
     cfg = Config(path)
     expected = {"kinetic_background": "black", "constellation_background": "black",
-                "ribbon_background": "black", "neon_background": "black",
-                "cascade_background": "black", "album_background": "color",
-                "lens_background": "black", "glass_background": "black"}
+                "ribbon_background": "cover", "neon_background": "black",
+                "cascade_background": "cover", "album_background": "color",
+                "lens_background": "art", "glass_background": "black"}
     assert {k: cfg.settings[k] for k in VIEW_BACKGROUND_KEYS} == expected
-    assert cfg.settings["bubbles_background"] == "black"
+    assert cfg.settings["bubbles_background"] == "cover"
     for key in VIEW_BACKGROUND_KEYS + ("bubbles_background",):
         for value in BACKGROUNDS:
             if key == "album_background" and value == "cover":
@@ -423,7 +423,7 @@ def test_view_backgrounds_defaults_validation_and_hand_edits(tmp_path):
                                 "cascade_background": 3}))
     cfg.reload()
     assert (cfg.settings["album_background"], cfg.settings["ribbon_background"],
-            cfg.settings["cascade_background"]) == ("color", "color", "black")
+            cfg.settings["cascade_background"]) == ("color", "color", "cover")
 
 
 def test_cover_background_every_view_but_album(tmp_path):
@@ -438,9 +438,13 @@ def test_cover_background_every_view_but_album(tmp_path):
         assert v(key, "Cover")[0] is False
     path = tmp_path / "config.json"
     cfg = Config(path)
-    # the defaults are unchanged
+    # the defaults: Album's colors, the sharp cover for Bubbles, Ribbon and Cascade, the blurred
+    # art for Lens, and black for the rest
     assert cfg.settings["album_background"] == "color"
-    assert all(cfg.settings[k] == "black" for k in VIEW_BACKGROUND_KEYS + ("bubbles_background",) if k != "album_background")
+    want = {"bubbles_background": "cover", "ribbon_background": "cover", "cascade_background": "cover",
+            "lens_background": "art"}
+    assert all(cfg.settings[k] == want.get(k, "black")
+               for k in VIEW_BACKGROUND_KEYS + ("bubbles_background",) if k != "album_background")
     assert cfg.apply_settings({"lens_background": "cover", "bubbles_background": "cover",
                                "album_background": "cover"}) == ["album_background"]
     saved = json.loads(path.read_text())
@@ -449,7 +453,7 @@ def test_cover_background_every_view_but_album(tmp_path):
     path.write_text(json.dumps({"neon_background": "cover", "album_background": "cover", "ribbon_background": "covers"}))
     cfg.reload()
     assert (cfg.settings["neon_background"], cfg.settings["album_background"],
-            cfg.settings["ribbon_background"]) == ("cover", "color", "black")
+            cfg.settings["ribbon_background"]) == ("cover", "color", "cover")
     # the settings message carries it as is (message format v1: a new value, no new field)
     from afterglow.protocol import settings_msg
     msg = settings_msg(0, lens_background="cover", bubbles_background="cover")

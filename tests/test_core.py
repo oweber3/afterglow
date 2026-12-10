@@ -314,16 +314,16 @@ def test_message_shapes():
     assert ly_extra["lines"][0]["words"][0]["roman"] == "ha-i"
     assert P.settings_msg(5) == {"v": 1, "type": "settings", "lyrics_offset_ms": 5, "song_offsets_ms": {},
                                  "reduced_motion": False, "glow_enabled": True,
-                                 "glow_style": "orbit", "glow_border_px": 6,
+                                 "glow_style": "drift", "glow_border_px": 6,
                                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7,
                                  "motion_artwork": True, "motion_backgrounds": True, "lyrics_kpoe": True,
                                  "lyrics_netease": True,
                                  "bubbles_header": "song",
-                                 "bubbles_background": "black", "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
+                                 "bubbles_background": "cover", "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
                                  "bubbles_clock_font": "rounded", "bubbles_song_font": "system", "kinetic_background": "black", "constellation_background": "black",
-                                 "ribbon_background": "black", "neon_background": "black",
-                                 "cascade_background": "black", "album_background": "color",
-                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
+                                 "ribbon_background": "cover", "neon_background": "black",
+                                 "cascade_background": "cover", "album_background": "color",
+                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "art",
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
@@ -365,27 +365,27 @@ def test_glow_defaults_and_hand_edits(tmp_path):
     path = tmp_path / "config.json"
     cfg = Config(path)
     assert cfg.settings == {"lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False, "glow_enabled": True,
-                            "glow_style": "orbit", "glow_border_px": 6, "glow_brightness": 1.0,
+                            "glow_style": "drift", "glow_border_px": 6, "glow_brightness": 1.0,
                             "glow_beat_sensitivity": 0.7, "motion_artwork": True,
                             "motion_backgrounds": True, "lyrics_kpoe": True, "lyrics_netease": True,
-                            "bubbles_header": "song", "bubbles_background": "black",
+                            "bubbles_header": "song", "bubbles_background": "cover",
                             "bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
                                  "bubbles_clock_font": "rounded", "bubbles_song_font": "system", "kinetic_background": "black", "constellation_background": "black",
-                                 "ribbon_background": "black", "neon_background": "black",
-                                 "cascade_background": "black", "album_background": "color",
-                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "black",
+                                 "ribbon_background": "cover", "neon_background": "black",
+                                 "cascade_background": "cover", "album_background": "color",
+                                 "lyrics_font": "view", "lyrics_align": "view", "lens_background": "art",
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
                                  "lyrics_text_scale_views": {}, "render_quality": "auto", **VIEW_OPTION_DEFAULTS}
     saved = json.loads(path.read_text())
-    assert saved["glow_style"] == "orbit" and saved["glow_border_px"] == 6
+    assert saved["glow_style"] == "drift" and saved["glow_border_px"] == 6
     # Hand edits: numbers out of range are clamped, nonsense falls back to the default.
     path.write_text(json.dumps({"glow_border_px": 12, "glow_brightness": -1, "glow_beat_sensitivity": "x",
                                 "glow_style": "sparkle", "glow_enabled": 0, "my_note": "keep"}))
     cfg.reload()
     assert cfg.settings["glow_border_px"] == 8 and cfg.settings["glow_brightness"] == 0.0
-    assert cfg.settings["glow_beat_sensitivity"] == 0.7 and cfg.settings["glow_style"] == "orbit"
+    assert cfg.settings["glow_beat_sensitivity"] == 0.7 and cfg.settings["glow_style"] == "drift"
     assert cfg.settings["glow_enabled"] is False and cfg.data["my_note"] == "keep"
 
 

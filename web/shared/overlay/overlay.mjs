@@ -20,7 +20,7 @@
 // ?drift=cpu (drift without WebGL) or ?drift=gpu (WebGL even when it is software).
 //
 // Settings message fields read (all optional): glow_style ("orbit" | "pulse" | "drift" | "ambient",
-// default "orbit"), glow_enabled (bool, default true), glow_brightness (0..1,
+// default "drift"), glow_enabled (bool, default true), glow_brightness (0..1,
 // default 1), glow_beat_sensitivity (0..1, default 0.7), glow_border_px (4..8,
 // default 6), reduced_motion (bool, default false), accent_color ("album" or "#rrggbb",
 // default "album": a fixed colour replaces the track's palette).
@@ -41,7 +41,7 @@ const glow = document.getElementById("glow");
 const bandEls = Object.fromEntries(BANDS.map((k) => [k, document.querySelector(`.edge.${k}`)]));
 // One palette layer per band per palette slot (two slots: the cross-fade).
 const slots = [0, 1].map((i) => BANDS.map((k) => bandEls[k].querySelector(`.pal[data-slot="${i}"]`)));
-const queryStyle = normStyle(params.get("style")) || "orbit";
+const queryStyle = normStyle(params.get("style")) || "drift";
 const model = new GlowModel({ style: queryStyle });
 
 const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);

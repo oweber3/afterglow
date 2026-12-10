@@ -207,7 +207,7 @@ export const DEFAULTS = Object.freeze({
   lyrics_netease: true,
   reduced_motion: false,
   glow_enabled: true,
-  glow_style: "orbit",
+  glow_style: "drift",
   glow_border_px: 6,
   glow_brightness: 1,
   glow_beat_sensitivity: 0.7,
@@ -215,7 +215,7 @@ export const DEFAULTS = Object.freeze({
   motion_artwork: true, // unofficial Apple Music motion artwork; on by default (a saved false stays false)
   motion_backgrounds: true, // play it behind the views too
   bubbles_header: "song",
-  bubbles_background: "black",
+  bubbles_background: "cover",
   bubbles_place_card: true,
   bubbles_map_moments: true,
   lyrics_text_scale: 1,
@@ -223,10 +223,10 @@ export const DEFAULTS = Object.freeze({
   bubbles_song_font: "system",
   kinetic_background: "black",
   constellation_background: "black",
-  ribbon_background: "black",
+  ribbon_background: "cover",
   neon_background: "black",
-  cascade_background: "black",
-  lens_background: "black",
+  cascade_background: "cover",
+  lens_background: "art",
   glass_background: "black",
   album_background: "color", // the Album view shows album colours unless told otherwise
   lyrics_font: "view", // each lyric view's own font

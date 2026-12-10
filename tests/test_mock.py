@@ -16,7 +16,7 @@ from websockets.sync.client import connect
 ROOT = Path(__file__).resolve().parent.parent
 FEED = ROOT / "mock" / "feed.py"
 CONTROLS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat", "volume")
-GLOW = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
+GLOW = {"glow_enabled": True, "glow_style": "drift", "glow_border_px": 6,
         "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 
 
@@ -418,7 +418,7 @@ def test_set_settings_and_status(mock):
         assert st2["track_title"] == "Slow Cartography"
         # back to defaults for the other tests
         ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {
-            "glow_style": "orbit", "glow_brightness": 1, "all_monitors_enabled": True,
+            "glow_style": "drift", "glow_brightness": 1, "all_monitors_enabled": True,
             "monitors": {"AUS2489-401af5": {"view": "bubbles", "enabled": True}}}}))
         recv_until(ws, lambda m: m["type"] == "monitors")
         HTTP.post(f"{base}/mock/control", json={"track": 0, "lyrics_status": "auto"})
@@ -580,11 +580,11 @@ def test_bubbles_options_settings_and_control(mock):
     with open_ws(mock) as ws:
         first = [recv(ws) for _ in range(6)]
         s = first[3]
-        assert (s["bubbles_header"], s["bubbles_background"]) == ("song", "black")
+        assert (s["bubbles_header"], s["bubbles_background"]) == ("song", "cover")
         ws.send(json.dumps({"v": 1, "type": "set_settings", "settings": {
             "bubbles_header": "both", "bubbles_background": "sparkly"}}))
         s = recv_until(ws, lambda m: m["type"] == "settings")
-        assert (s["bubbles_header"], s["bubbles_background"]) == ("both", "black")  # bad value rejected
+        assert (s["bubbles_header"], s["bubbles_background"]) == ("both", "cover")  # bad value rejected
         r = HTTP.post(f"{base}/mock/control", json={"bubbles_header": "clock", "bubbles_background": "art"})
         assert r.status_code == 200
         assert (r.json()["bubbles_header"], r.json()["bubbles_background"]) == ("clock", "art")
@@ -622,7 +622,7 @@ def test_bubbles_options_logic_without_server():
     st = feed.State(track=0)
     assert st.set_settings({"bubbles_header": "none", "bubbles_background": "white"}) == ["bubbles_background"]
     assert st.settings_msg()["bubbles_header"] == "none"
-    assert st.settings_msg()["bubbles_background"] == "black"
+    assert st.settings_msg()["bubbles_background"] == "cover"
     assert (st.settings_msg()["bubbles_clock_font"], st.settings_msg()["bubbles_song_font"]) == ("rounded", "system")
     assert st.set_settings({"bubbles_clock_font": "thin", "bubbles_song_font": "papyrus"}) == ["bubbles_song_font"]
     assert (st.settings_msg()["bubbles_clock_font"], st.settings_msg()["bubbles_song_font"]) == ("thin", "system")
@@ -801,9 +801,9 @@ def test_view_backgrounds_logic_without_server():
     st = feed.State(track=0)
     m = st.settings_msg()
     assert {k: m[k] for k in feed.VIEW_BACKGROUND_DEFAULTS} == {
-        "kinetic_background": "black", "constellation_background": "black", "ribbon_background": "black",
-        "neon_background": "black", "cascade_background": "black", "album_background": "color",
-        "lens_background": "black", "glass_background": "black"}
+        "kinetic_background": "black", "constellation_background": "black", "ribbon_background": "cover",
+        "neon_background": "black", "cascade_background": "cover", "album_background": "color",
+        "lens_background": "art", "glass_background": "black"}
     assert st.set_settings({"neon_background": "art", "bubbles_background": "color",
                             "album_background": "white"}) == ["album_background"]
     m = st.settings_msg()

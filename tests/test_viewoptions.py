@@ -40,8 +40,8 @@ PINNED = {
     "aura_intensity": "rich", "aura_softness": "soft", "aura_drift": "medium", "aura_pulse": True,
     "glass_song_card": True, "glass_surface": "glass", "glass_highlight": "accent", "glass_rotation": "gentle",
     "glass_speed": "slow", "glass_tilt": "slight", "lens_text": "glow", "lens_accent_words": True,
-    "liquid_background": "black", "liquid_highlight": "accent", "liquid_melt": True,
-    "map_fills_display": False, "map_tilted": True, "map_background": "black", "eclipse_flow": "auto",
+    "liquid_background": "cover", "liquid_highlight": "accent", "liquid_melt": True,
+    "map_fills_display": False, "map_tilted": True, "map_background": "pools", "eclipse_flow": "auto",
     "notifications_background": "black", "notifications_top": "none",
 }
 
