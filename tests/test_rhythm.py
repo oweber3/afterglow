@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 from afterglow.audio import Analyzer
-from afterglow.rhythm import (BeatClock, SectionEnergy, autocorrelation, choose_octave, periodicity, refine,
-                              _BPMS)
+from afterglow.rhythm import (BeatClock, SectionEnergy, autocorrelation, choose_octave, fold_bpm, periodicity,
+                              refine)
 from test_audio import HOP, SR, click_track
 
 TICK = 1 / 30
@@ -111,10 +111,15 @@ def test_locked_beats_land_on_the_kicks_not_after_them():
 
 def test_stray_hits_between_beats_do_not_flash_once_locked():
     beats = kicks(120, 0.3, 12)
-    strays = [b + 0.23 for b in beats[14:20]]  # a fill between beats
-    _, sent = feed(onset_strength(beats + strays, 12))
-    locked = [s for s in sent if s > 7.2]
-    assert all(min(abs(s - k) for k in beats) <= TICK for s in locked)
+    strays = [b + 0.23 for b in beats[14:20]]  # a fill between beats, as loud as the kicks
+    log = []
+    _, sent = feed(onset_strength(beats + strays, 12), log=log)
+    # It stays locked through the fill (unlocked, the lights would flash on its hits)...
+    assert all(locked for t, locked, _ in log if 7.0 < t < 10.5)
+    # ... and sends every beat, on the kicks, and nothing on the strays.
+    fill = [s for s in sent if 7.0 < s < 10.5]
+    assert len(fill) == len([k for k in beats if 7.0 < k < 10.5])
+    assert all(min(abs(s - k) for k in beats) <= TICK for s in fill)
 
 
 def test_a_breakdown_lets_go_and_the_drop_locks_again():
@@ -150,8 +155,10 @@ def test_a_tempo_change_is_followed():
     clock, _ = feed(onset_strength(times, 30, noise=0.02), log=log)
     assert any(tempo == pytest.approx(120, rel=0.02) for t, _, tempo in log if t < 15)
     assert clock.locked and clock.tempo == pytest.approx(140, rel=0.02)
-    # Within about six seconds of the change it is at the new tempo.
-    assert all(tempo is None or tempo == pytest.approx(140, rel=0.02) for t, _, tempo in log if t > 21)
+    # Within about six seconds of the change it is at the new tempo, and stays locked.
+    late = [tempo for t, _, tempo in log if t > 21]
+    assert all(tempo is None or tempo == pytest.approx(140, rel=0.02) for tempo in late)
+    assert sum(tempo is not None for tempo in late) / len(late) > 0.8
 
 
 def test_the_comb_finds_the_tempo_and_the_beat_octave():
@@ -322,14 +329,87 @@ def test_a_trap_beat_with_its_listed_tempo_locks_on_it():
     assert first < 3
     tempos = [f["tempo"] for t, f in ticks if f["tempo"] is not None]
     assert sum(tempo == pytest.approx(132, rel=0.03) for tempo in tempos) / len(tempos) > 0.95
-    # By ear (no listing) it never leaves the range, whatever it settles on.
-    assert all(50 <= f["tempo"] <= 200 for _, f in play(trap(132, 20)) if f["tempo"] is not None)
+    # By ear (no listing) it still locks most of the time, never outside the range.
+    by_ear = [f["tempo"] for _, f in play(trap(132, 20)) if f["tempo"] is not None]
+    assert len(by_ear) > 0.5 * len(ticks)
+    assert all(50 <= tempo <= 200 for tempo in by_ear)
 
 
 def test_a_ballad_with_sparse_kicks_locks_at_its_own_tempo():
     ticks = play(ballad(70, 24))
     late = [f["tempo"] for t, f in ticks if t > 12 and f["tempo"] is not None]
     assert len(late) > 200 and all(t == pytest.approx(70, rel=0.03) for t in late)
+
+
+def noise(kind, seconds, seed):
+    rng = np.random.default_rng(seed)
+    x = rng.standard_normal(SR * seconds)
+    if kind == "pink":  # 1/f: as much in the lows as in the highs
+        spec = np.fft.rfft(x)
+        spec[1:] /= np.sqrt(np.arange(1, spec.size))
+        x = np.fft.irfft(spec, x.size)
+    return (0.01 * x / x.std()).astype(np.float32)
+
+
+def test_noise_does_not_pass_as_a_beat():
+    # Hiss, rain, applause: no tempo repeats, so no locked beats (whatever the loudness).
+    shares = []
+    for kind in ("white", "pink"):
+        for seed in range(3):
+            ticks = play(noise(kind, 25, seed))
+            shares.append(sum(f["tempo"] is not None for _, f in ticks) / len(ticks))
+    assert max(shares) < 0.15 and sum(shares) / len(shares) < 0.05
+
+
+def play_blocks(signal, sizes):
+    """Like ``play`` with blocks of these sizes: a list of (time, frame)."""
+    analyzer, pos, out = Analyzer(SR), 0, []
+    for size in sizes:
+        if pos + size > signal.size:
+            break
+        frame = analyzer.frame(signal[pos:pos + size])
+        pos += size
+        out.append((pos / SR, frame))
+    return out
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_one_bad_sample_does_not_stop_the_analysis(bad):
+    sig, _ = click_track(bpm=120, seconds=15.0)
+    sig[5 * SR] = bad  # a capture glitch
+    ticks = play(sig)
+    last = ticks[-1][1]
+    assert last["tempo"] == pytest.approx(120, rel=0.02)
+    assert 0 <= last["level"] <= 1 and all(0 <= v <= 1 for v in last["spectrum"])
+
+
+def test_a_late_block_does_not_send_the_beat_early():
+    # After a stall the capture hands over a longer block (up to 250 ms); the
+    # next block is a normal one, so a beat just after this block waits for it.
+    sig, step = click_track(bpm=120, seconds=30.0)
+    kick_times = np.arange(0, sig.size, step) / SR
+    rng = random.Random(4)
+    sizes = [rng.choice([4800, 7680, 12000]) if rng.random() < 0.05 else HOP for _ in range(2000)]
+    sent = [t for t, f in play_blocks(sig, sizes) if f["beat"] and f["tempo"] and 5 < t < 29.5]
+    early = [t - kick_times[np.argmin(np.abs(kick_times - t))] for t in sent]
+    assert len(sent) > 40 and min(early) > -0.04
+
+
+def test_a_block_longer_than_the_history_keeps_the_clock_on_time():
+    sig, step = click_track(bpm=120, seconds=25.0)
+    kick_times = np.arange(0, sig.size, step) / SR
+    ticks = play_blocks(sig, [HOP] * 90 + [int(9.15 * SR)] + [HOP] * 400)
+    sent = [t for t, f in ticks if f["beat"] and f["tempo"] and 18 < t < 24.3]
+    assert len(sent) >= 8 and all(np.min(np.abs(kick_times - t)) <= TICK / 2 + 0.005 for t in sent)
+
+
+@pytest.mark.parametrize("bpm", [float("inf"), float("nan"), 0, -5])
+def test_an_unusable_listed_tempo_is_no_listing(bpm):
+    clock = BeatClock(FPS, 0.0)
+    clock.set_hint(bpm)
+    assert clock.hint is None and clock.period is None
+    with pytest.raises(ValueError):
+        fold_bpm(bpm)
 
 
 def test_audio_silence_and_quiet_clicks():
@@ -359,10 +439,30 @@ def test_the_tempo_never_leaves_50_to_200_bpm():
             if rng.random() < 0.45:
                 times.append(t + period / 2 + rng.uniform(-0.02, 0.02)); strengths.append(0.7)
             t += period
-        log = []
-        clock, _ = feed(onset_strength(times, 20, strengths=strengths), log=log)
-        assert all(tempo is None or 50 <= tempo <= 200 for _, _, tempo in log)
-        assert clock.period is None or 30 <= clock.period <= 120
+        assert_in_range(onset_strength(times, 20, strengths=strengths))
+    # Nor when the tempo keeps jumping anywhere in the range (the tempo's fine-tuning
+    # mustn't run off the end of a slope).
+    for seed in range(8):
+        rng = random.Random(seed)
+        times, t = [], 0.3
+        while t < 40:
+            bpm, end = rng.uniform(50, 200), t + rng.uniform(3, 10)
+            while t < end:
+                times.append(t + rng.uniform(-0.01, 0.01))
+                t += 60 / bpm
+        assert_in_range(onset_strength(times, 40, noise=0.05, seed=seed))
+
+
+def assert_in_range(odf):
+    """Every tick: the tempo (and the period it works with) within 50-200 BPM."""
+    clock, done, t = BeatClock(FPS, 0.0), 0, 0.0
+    while t < len(odf) / FPS - 1e-9:
+        t += TICK
+        upto = min(len(odf), int(t * FPS + 1e-9))
+        clock.update(t, TICK, False, odf[done:upto])
+        done = upto
+        assert clock.tempo is None or 50 <= clock.tempo <= 200
+        assert clock.period is None or 60 * FPS / 200 - 1e-9 <= clock.period <= 60 * FPS / 50 + 1e-9
 
 
 def sparse_kicks(bpm, seconds, *, every=(0, 2), seed=5):

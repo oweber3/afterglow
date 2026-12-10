@@ -117,6 +117,14 @@ def to_mono(samples: np.ndarray) -> np.ndarray:
     return x.reshape(-1)
 
 
+def _finite(mono: np.ndarray) -> np.ndarray:
+    """`mono` with any NaN or infinite sample (a capture glitch) made silent, so it
+    can't poison the analysis's running state for the rest of the session."""
+    if np.isfinite(mono).all():
+        return mono
+    return np.nan_to_num(mono, nan=0.0, posinf=0.0, neginf=0.0)
+
+
 def _coef(dt: float, tau: float) -> float:
     return 1.0 - math.exp(-dt / tau)
 
@@ -266,12 +274,13 @@ class OnsetStrength:
         # The gain and the |X| scale folded into the filters: log1p(fb @ |X|).
         self._fb = (ONSET_LOG_GAIN * scale * mel_filterbank(
             sample_rate, self.n, ONSET_BANDS, ONSET_LOW_HZ, ONSET_HIGH_HZ)).T.astype(np.float32)
+        self.reset()
+
+    def reset(self) -> None:
+        """Back to silence (cheap: the stream resets every tick while there is no device)."""
         self._tail = np.zeros(self.n - self.hop, dtype=np.float32)  # the next frame's older samples
         self._prev = np.zeros(ONSET_BANDS, dtype=np.float32)
         self.frames = 0
-
-    def reset(self) -> None:
-        self.__init__(self.sample_rate)
 
     def process(self, mono: np.ndarray) -> np.ndarray:
         """The onset strength of each frame completed by these samples (often 3 or 4)."""
@@ -417,11 +426,11 @@ class Analyzer:
                 self.spectrum.process(mono, dt))
 
     def process(self, samples: np.ndarray) -> tuple[float, bool, list[float]]:
-        return self._analyse(to_mono(samples))
+        return self._analyse(_finite(to_mono(samples)))
 
     def frame(self, samples: np.ndarray) -> dict[str, Any]:
         """level, beat (from the beat clock), spectrum, tempo, next_beat_ms, energy."""
-        mono = to_mono(samples)
+        mono = _finite(to_mono(samples))
         level, onset, spectrum = self._analyse(mono)
         dt = mono.size / self.sample_rate
         beat = self.clock.update(self.seconds, dt, onset, self.onsets.process(mono))

@@ -80,6 +80,11 @@ OCTAVE_TOLERANCE = 0.02  # how far from an exact period its repeat is looked for
 OCTAVE_MEMORY_S = 8.0  # the octave is chosen on the autocorrelation averaged this long
 OCTAVE_HOLD = 4  # estimates in a row for another octave before the beat changes octave
 SUPPORT_MIN = 0.4  # locked only while the music repeats at the beat (or a relative of it)
+# ... and only while it repeats at all: the autocorrelation at the beat, averaged over
+# OCTAVE_MEMORY_S. Noise of any loudness reaches about 0.1, the quietest stretches of
+# real songs about 0.16.
+REPEAT_MIN = 0.14
+TICK_MEMORY = 0.05  # how fast the usual tick length follows each tick (a share of the difference)
 #   at least this much as strongly as at its strongest tempo
 TEMPO_SMOOTH_S = 0.02  # the onset strength is smoothed this much (sd) for the tempo (Ellis)
 MEAN_WINDOW_S = 0.16  # onset strength above its mean over this window counts (adaptive threshold)
@@ -96,6 +101,7 @@ TIGHTNESS = 5.0  # how strictly the previous beat must sit one period back
 HIT_WINDOW = 0.08  # an onset this close to a predicted beat (a fraction of the period) is on it
 HIT_CONTRAST = 1.0  # ... if stronger than this times the strongest half a beat before
 HIT_FLOOR = 0.5  # ... and at least half the mean onset strength of the last two beats
+HIT_TIE = 0.9  # nearly as strong as half a beat before (a fill between beats): neither hit nor miss
 LOCK_AT = 0.6  # confidence to lock ...
 UNLOCK_BELOW = 0.3  # ... and to let go (hysteresis)
 HIT_RISE = 0.3  # confidence += (1 - confidence) * HIT_RISE on a hit (three hits lock)
@@ -126,7 +132,9 @@ _PRIOR = np.exp(-0.5 * (np.log2(_BPMS / PRIOR_BPM) / PRIOR_OCTAVES) ** 2)
 
 
 def fold_bpm(bpm: float) -> float:
-    """`bpm` doubled or halved into BPM_RANGE."""
+    """`bpm` (finite, > 0) doubled or halved into BPM_RANGE."""
+    if not (math.isfinite(bpm) and bpm > 0):
+        raise ValueError(f"not a tempo: {bpm!r}")
     while bpm < BPM_RANGE[0]:
         bpm *= 2
     while bpm > BPM_RANGE[1]:
@@ -172,13 +180,19 @@ def periodicity(acf: np.ndarray, fps: float = FPS) -> np.ndarray:
     return score * _PRIOR
 
 
-def repeats(acf: np.ndarray, bpm: float, fps: float = FPS) -> float:
-    """How strongly the music repeats every beat of `bpm` (the autocorrelation at
-    one period, the best within OCTAVE_TOLERANCE), times the prior."""
+def repeat_at(acf: np.ndarray, bpm: float, fps: float = FPS) -> float:
+    """How strongly the music repeats every beat of `bpm`: the autocorrelation at
+    one period, the best within OCTAVE_TOLERANCE."""
     lag = 60.0 * fps / bpm
+    if lag * (1 + OCTAVE_TOLERANCE) >= acf.size - 1:
+        return 0.0
     lags = np.linspace(lag * (1 - OCTAVE_TOLERANCE), lag * (1 + OCTAVE_TOLERANCE), 9)
-    found = float(np.interp(lags, np.arange(acf.size), acf).max()) if lag * (1 + OCTAVE_TOLERANCE) < acf.size - 1 else 0.0
-    return found * math.exp(-0.5 * (math.log2(bpm / PRIOR_BPM) / OCTAVE_PRIOR) ** 2)
+    return float(np.interp(lags, np.arange(acf.size), acf).max())
+
+
+def repeats(acf: np.ndarray, bpm: float, fps: float = FPS) -> float:
+    """``repeat_at`` times the prior (OCTAVE_PRIOR): for choosing between octaves."""
+    return repeat_at(acf, bpm, fps) * math.exp(-0.5 * (math.log2(bpm / PRIOR_BPM) / OCTAVE_PRIOR) ** 2)
 
 
 def choose_octave(acf: np.ndarray, bpm: float, fps: float = FPS) -> float:
@@ -233,12 +247,13 @@ def related(a: float, b: float) -> bool:
 
 
 def refine(scores: np.ndarray, k: int) -> float:
-    """The tempo at candidate `k`, refined between its neighbours (a parabola on the log scale)."""
+    """The tempo at candidate `k`, refined between its neighbours (a parabola on the
+    log scale) if it peaks there; then it stays within half a step of `k`."""
     bpm = float(_BPMS[k])
     if 0 < k < scores.size - 1:
         a, b, c = float(scores[k - 1]), float(scores[k]), float(scores[k + 1])
         den = a - 2 * b + c
-        if den < 0:
+        if den < 0 and b >= a and b >= c:
             bpm *= (1 + TEMPO_STEP) ** (0.5 * (a - c) / den)
     return bpm
 
@@ -301,15 +316,19 @@ class BeatClock:
         self._octave_votes = 0  # estimates in a row for another octave of the tempo
         self._slow_acf: np.ndarray | None = None  # the autocorrelation averaged (OCTAVE_MEMORY_S)
         self.support = 0.0  # how strongly the music repeats at the beat (SUPPORT_MIN)
+        self.repeat = 0.0  # how strongly it repeats at all (REPEAT_MIN)
         self._w1: np.ndarray | None = None  # the cumulative score's weights for this period
         self._w1_period: float | None = None
         self._beat_frame: int | None = None  # the predicted beat (a frame index)
         self._judged = True  # whether that beat has been checked for a hit
         self._predict_at: int | None = None  # the frame at which the next beat is predicted
         self._last_emit = -math.inf
+        self._tick: float | None = None  # the usual tick length (s)
+        self._used = False  # anything since the last reset
 
     def reset(self) -> None:
-        self.__init__(self.fps, self.delay)
+        if self._used:  # the stream resets every tick while there is no device: keep that cheap
+            self.__init__(self.fps, self.delay)
 
     # -- the outside ---------------------------------------------------------
     def set_hint(self, bpm: float | None) -> None:
@@ -321,8 +340,9 @@ class BeatClock:
         the clock as it is, going on by ear."""
         if bpm == self._hint_bpm:
             return
+        self._used = True
         self._hint_bpm = bpm
-        if bpm is None or not bpm > 0:
+        if bpm is None or not (math.isfinite(bpm) and bpm > 0):
             self.hint = None
             return
         self.hint = fold_bpm(float(bpm))
@@ -330,7 +350,8 @@ class BeatClock:
         self._cs[:] = 0.0
         self._start = self.frames
         self.filter.reset()
-        self._slow_acf, self.support = None, 1.0  # the listing is trusted until the audio says otherwise
+        # The listing is trusted until the audio says otherwise (the first estimate).
+        self._slow_acf, self.support, self.repeat = None, 1.0, 1.0
         self.locked, self.confidence = False, 0.0
         self.next_beat = self._beat_frame = self._predict_at = None
         self._judged = True
@@ -354,15 +375,22 @@ class BeatClock:
         `onset`: the beat detector heard a kick in it. `flux`: the onset
         strength frames this tick completed. Returns whether a beat is sent
         for this tick."""
+        self._used = True
         self.now = t_end
         new = np.asarray(flux, dtype=np.float64)
         if new.size:
+            if not np.isfinite(new).all():  # a glitch must not poison the history for good
+                new = np.nan_to_num(new, nan=0.0, posinf=0.0, neginf=0.0)
             self._push(new)
+        # The next tick is due about one usual tick from now (a catch-up tick after
+        # a stall is longer, the one after it is not).
+        usual = dt if self._tick is None else min(dt, self._tick)
+        self._tick = dt if self._tick is None else self._tick + (dt - self._tick) * TICK_MEMORY
         emit = False
         if self.next_beat is not None and self.period is not None:
             # A predicted beat up to the middle of the next tick is due now:
             # this tick is closer to it than the next one will be.
-            while self.next_beat <= t_end + dt / 2:
+            while self.next_beat <= t_end + usual / 2:
                 if self.locked and self.next_beat - self._last_emit >= MIN_GAP_FRACTION * self.period / self.fps:
                     emit = True
                     self._last_emit = self.next_beat
@@ -379,13 +407,12 @@ class BeatClock:
         return (frame + 1) / self.fps - self.delay
 
     def _push(self, new: np.ndarray) -> None:
-        k = min(new.size, self.size)
-        new = new[-k:]
+        k = min(new.size, self.size)  # more than the history holds: only the newest are kept
         self._odf[:-k] = self._odf[k:]
-        self._odf[-k:] = new
+        self._odf[-k:] = new[-k:]
         self._cs[:-k] = self._cs[k:]
         self._cs[-k:] = 0.0
-        self.frames += k
+        self.frames += new.size  # but all of them count, or the clock would run behind
         if self.period is not None:
             self._score(k)
         self._since_tempo += k
@@ -500,10 +527,13 @@ class BeatClock:
         on = float(self._odf[i - w:i + w + 1].max())
         off = float(self._odf[j - w:j + w + 1].max())
         mean = float(self._odf[max(0, i - int(2 * p)):i + w + 1].mean())
-        hit = on > MIN_ACTIVITY and on > HIT_CONTRAST * off and on >= HIT_FLOOR * mean
+        heard = on > MIN_ACTIVITY and on >= HIT_FLOOR * mean
+        hit = heard and on > HIT_CONTRAST * off
+        if heard and not hit and on >= HIT_TIE * off:
+            return  # as strong as the hit between the beats: says nothing either way
         if hit:
             self.confidence += (1.0 - self.confidence) * (HINTED_RISE if self.hint else HIT_RISE)
-            if self.confidence >= LOCK_AT and self.support >= SUPPORT_MIN:
+            if self.confidence >= LOCK_AT and self.support >= SUPPORT_MIN and self.repeat >= REPEAT_MIN:
                 self.locked = True
         else:
             self.confidence *= HINTED_MISS_KEEP if self.hint else MISS_KEEP
@@ -539,12 +569,17 @@ class BeatClock:
             bpm = min(max(bpm, self.hint / (1 + HINT_TOLERANCE)), self.hint * (1 + HINT_TOLERANCE))
         else:
             bpm = self._hold_octave(by_ear)
+        bpm = min(max(bpm, BPM_RANGE[0]), BPM_RANGE[1])
         self._set_period(60.0 * self.fps / bpm)
         # A listed tempo's grid may not be what plays (a beat switch, a wrong
-        # listing): no lock while the music hardly repeats at it.
+        # listing): no lock while the music hardly repeats at it. And noise
+        # (hiss, applause, rain) has a best tempo too: no lock while nothing
+        # repeats much at all.
         best = float(scores.max())
         self.support = strength(scores, bpm) / best if best > 0 else 0.0
-        if self.support < SUPPORT_MIN:
+        # (Every beat, or every other one: a ballad's kicks on 1 and 3.)
+        self.repeat = max(repeat_at(self._slow_acf, bpm, self.fps), repeat_at(self._slow_acf, bpm / 2, self.fps))
+        if self.support < SUPPORT_MIN or self.repeat < REPEAT_MIN:
             self.locked = False
 
     def _hold_octave(self, bpm: float) -> float:
