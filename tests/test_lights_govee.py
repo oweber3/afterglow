@@ -84,12 +84,21 @@ def test_status_reply_becomes_a_restorable_snapshot():
     assert [decode(p) for p in govee.restore_packets({"on": False})] == [("turn", {"value": 0})]
 
 
+def test_purple_matches_a_bluetooth_strip():
+    from afterglow.lights import bluetooth, show
+    look = show.LampLook(show.lamp_colour("#8040ff"), 1.0, 0)
+    sent = govee.lamp_state(look)["color"]
+    assert sent == list(bluetooth.strip_rgb(bluetooth.lamp_rgb(look), bluetooth.BleLight("AA:BB:CC:DD:EE:FF", "strip")))
+    assert sent[0] < 128 and sent[1] < 64 and sent[2] == 255  # deep purple, not lilac
+
+
 def test_one_colour_picked_like_hue_and_only_changes_are_sent():
     settings = dict(LIGHTS_DEFAULTS, accent_color="album")
     dark = Playback("song", True, "#402000", ("#ffffff",))
     want = govee.desired_state(dark, settings)
-    # The main (accent) colour at full saturation; a dark colour is dimmer but stays lit.
-    assert want["color"] == [255, 128, 0]
+    # The main (accent) colour at full saturation, made linear (128 -> 56) like a
+    # Bluetooth strip's; a dark colour is dimmer but stays lit.
+    assert want["color"] == [255, 56, 0]
     assert 70 * 0.25 <= want["brightness"] < 70
     # A white is sent as a colour temperature, a neutral one at 4000 K.
     paused = govee.desired_state(Playback("song", False, "#ffffff", ()), settings)
@@ -322,7 +331,7 @@ def test_followed_lamp_syncs_coalesces_and_restores(grig, tmp_path):
                 await asyncio.sleep(0.01)
             await asyncio.sleep(0.4)
             assert 2 <= len(fake.sent) <= 4
-            assert fake.colours()[-1] == {"r": 0, "g": 29, "b": 255}  # #001dff, the last track
+            assert fake.colours()[-1] == {"r": 0, "g": 2, "b": 255}  # #001dff (the last track), made linear
 
             # Nothing playing: the lamp keeps its last colour.
             count = len(fake.sent)

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
+from .colour import led_value
 from .discovery import lan_address
 from .model import ConnectorError, Playback
 from .show import Beat, LampLook, looks, mode, next_change
@@ -175,9 +176,10 @@ def load_devices(raw: object) -> list[GoveeDevice]:
 def lamp_state(look: LampLook) -> dict[str, Any]:
     """A lamp's look as a Govee state. Like Hue's xy colour, the colour is at
     full value and the brightness sets the level, so dark colours aren't muddy.
+    The colour is made linear like a Bluetooth strip's, or a purple shows as lilac.
     A white is sent as a colour temperature (``kelvin``)."""
     hex_colour = look.colour.hex
-    rgb = [int(hex_colour[i:i + 2], 16) for i in (1, 3, 5)]
+    rgb = [led_value(int(hex_colour[i:i + 2], 16)) for i in (1, 3, 5)]
     state = {"on": True, "brightness": max(1, min(100, round(look.level * 100))), "color": rgb}
     if look.colour.kelvin:
         state["kelvin"] = max(2000, min(9000, look.colour.kelvin))

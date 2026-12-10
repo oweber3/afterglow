@@ -31,6 +31,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Protocol
 
+from .colour import led_value
 from .model import ConnectorError, Playback
 from .show import Beat, LampLook, looks, mode, next_change
 
@@ -82,9 +83,6 @@ ON_STOP = ("keep", "off")
 IDENTIFY = ((255, 0, 0), (0, 255, 0), (0, 0, 255))  # red, green, blue: shows the colours are right
 IDENTIFY_S = 0.8
 REST_RGB = (255, 255, 255)  # what a strip that isn't following shows after Identify
-# Screen colours are gamma-encoded; an LED's light is linear in the value sent. Without
-# this, mid-tones come out too light and oranges turn yellow.
-GAMMA = 2.2
 MATCH_S = 300.0  # Match colors gives up after this long if the page never says it's done
 
 
@@ -275,11 +273,7 @@ def strip_rgb(rgb: tuple[int, int, int], light: BleLight) -> tuple[int, int, int
     """What to send a strip for a screen colour: made linear, matched, wires fixed.
     A channel that is on never rounds down to off, so a dim colour keeps its hue."""
     gains = balance(light.warmth, light.tint)
-    out = []
-    for value, gain in zip(rgb, gains):
-        v = max(0, min(255, int(value)))
-        sent = round(255 * (v / 255) ** GAMMA * gain)
-        out.append(max(1, sent) if v and gain > 0 else sent)
+    out = [led_value(max(0, min(255, int(value))), gain) for value, gain in zip(rgb, gains)]
     return reorder(tuple(out), light.order)  # type: ignore[arg-type]
 
 
