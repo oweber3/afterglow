@@ -1,4 +1,12 @@
 {
+  "1.4.0": [
+    "Lyrics on your Windows desktop, behind your icons and windows, and on your Mac's lock screen (experimental)",
+    "Lights pulse on the beat with the screen's glow and take the album cover's own colors",
+    "New Ambient glow and Color pools backgrounds, and a music visualizer in the Album look",
+    "Map gets a background, Notifications can show a clock or the song up top, and Glass gets a Frosted card",
+    "Songs with line-by-line lyrics switch to word-by-word timing once a source adds it",
+    "Lyrics match the right song more often, and the glow and Map look are lighter on your computer"
+  ],
   "1.3.1": [
     "Songwriter, producer and musician credits no longer show up as lyrics",
     "Lists of sampled songs at the start of a song are left out too",
