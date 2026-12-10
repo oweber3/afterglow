@@ -245,3 +245,18 @@ def test_a_new_listing_is_a_new_song_and_starts_the_grid_again():
     assert clock.locked
     clock.set_hint(96)
     assert not clock.locked and clock.period == pytest.approx(60 / 96) and not clock.onsets
+
+
+def test_kicks_in_threes_or_wandering_do_not_unseat_a_listed_tempo():
+    # Trap: the listing says 132, the 808s fall on a 88 BPM (2:3) pattern.
+    clock = BeatClock()
+    clock.set_hint(132)
+    clock, _ = feed(kicks(88, 0.3, 20, jitter=0.008), 20, clock=clock)
+    assert clock.hint == pytest.approx(60 / 132)
+    # Votes that wander (a syncopated bassline) don't either.
+    clock = BeatClock()
+    clock.set_hint(132)
+    rng = random.Random(11)
+    wandering = sorted(rng.uniform(0.3, 30) for _ in range(45))
+    clock, _ = feed(wandering, 30, clock=clock)
+    assert clock.hint == pytest.approx(60 / 132)

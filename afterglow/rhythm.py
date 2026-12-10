@@ -61,7 +61,9 @@ UNLOCK_BELOW = 0.3  # ... and to let go (hysteresis)
 HIT_RISE = 0.3  # confidence += (1 - confidence) * HIT_RISE on a hit
 HINTED_RISE = 0.45  # ... with the song's tempo known (a hint): two hits lock
 HINT_TOLERANCE = 0.04  # a vote this close to the hint (in its octave) agrees with it
-HINT_DOUBT = 6  # this many confident votes in a row against the hint: drop it
+HINT_DOUBT = 6  # this many confident votes in a row for one other tempo: drop the hint
+HINT_RELATED = (2 / 3, 3 / 4, 4 / 3, 3 / 2)  # votes at these ratios to the hint are triplet or
+#   dotted readings of the same beat (trap hi-hats, a 808 pattern): never held against it
 HINT_HOLD = 0.02  # with a hint the grid's period stays this close to it
 HINTED_MISS_KEEP = 0.8  # a missed beat costs less when the tempo is known
 MISS_KEEP = 0.65  # confidence *= MISS_KEEP on a miss
@@ -135,7 +137,8 @@ class BeatClock:
         self._octave = 0  # votes in a row for another octave of the grid's tempo
         self.hint: float | None = None  # the song's listed tempo, as a period (set_hint)
         self._hint_bpm: float | None = None  # the BPM it was set from
-        self._doubt = 0  # confident votes in a row against the hint
+        self._doubt = 0  # confident votes in a row for one other tempo
+        self._doubt_period: float | None = None  # ... that tempo
 
     def reset(self) -> None:
         self.__init__()
@@ -167,6 +170,7 @@ class BeatClock:
         self.locked = False
         self.confidence = 0.0
         self._off_grid = self._octave = self._doubt = 0
+        self._doubt_period = None
 
     @property
     def tempo(self) -> float | None:
@@ -206,8 +210,16 @@ class BeatClock:
                     assert self.period is not None
                     self.period += (target - self.period) * PERIOD_GAIN
                     self.period = min(max(self.period, self.hint * (1 - HINT_HOLD)), self.hint * (1 + HINT_HOLD))
+                elif any(abs(target / self.hint / r - 1) <= HINT_TOLERANCE for r in HINT_RELATED):
+                    pass  # the same beat read in threes: neither for nor against
                 else:
-                    self._doubt += 1
+                    # Only a vote that keeps naming the same other tempo (a live
+                    # take, a wrong listing) counts; votes that wander (a
+                    # syncopated bassline) don't.
+                    same = (self._doubt_period is not None
+                            and abs(target / self._doubt_period - 1) <= HINT_TOLERANCE)
+                    self._doubt = self._doubt + 1 if same else 1
+                    self._doubt_period = target
                     if self._doubt >= HINT_DOUBT:
                         self.hint, self._doubt = None, 0  # by ear from the next vote on
             elif estimate is not None and estimate[1] >= MIN_SUPPORT:
