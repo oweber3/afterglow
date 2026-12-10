@@ -493,10 +493,10 @@ class BluetoothLights:
         offset = self.before()
         order = sorted(keep)
         shown = looks(offset + len(order), self.playback, settings, self.beat, at,
-                      hold=HOLD_S, limited=offset)
+                      hold=HOLD_S, limited=offset, step=interval)
         wants = {did: lamp_rgb(look) for did, look in zip(order, shown[offset:])}
         if moving:
-            when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S)
+            when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S, step=interval)
             if when is not None:
                 delays.append(when - at)
         for did in order:
