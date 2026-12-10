@@ -18,14 +18,23 @@ Colours (``colours`` / ``lamp_colour``):
   lifted to full brightness: a moody cover gives a moody room.
 
 The beat (``lights_beat``, from the beat clock in afterglow/rhythm.py):
-- "pulse": lamps rest a little lower and flash up on each beat, then ease back.
+- "pulse": lamps rest lower and flash up on each beat, then ease back. Hue
+  lamps fade back by themselves; a lamp that can't fade (Govee, Bluetooth)
+  is stepped down every ``step`` seconds along an ease-out curve, so it
+  glows back instead of blinking. Loud parts flash deeper (a wider gap
+  between rest and peak), and in loud parts the first beat of every bar
+  flashes the cover's next colour (``ACCENT_EVERY``, ``ACCENT_ENERGY``).
   Hue's bridge takes about ten commands a second, two per lamp per beat, so a
   big room's lamps take turns (``per_beat``); Govee lamps all flash.
+  Before the clock has locked on (a song's first seconds, a loose beat, no
+  steady drums), the lamps flash on the kicks the audio hears (the `beat`
+  of each audio message, at most one every ``FAST_BEAT_S``) and otherwise
+  breathe with the song's loudness (``BREATHE``), instead of standing still.
 - "shift": the colours move one lamp along every bar (four beats), with a
   short fade; with no beat to follow, every ``SHIFT_IDLE_S`` seconds.
 - Both get brighter in loud parts of the song (``energy``).
-- Off while paused, with Reduce Motion on, and while the clock hasn't locked
-  on (no steady beat): then the lamps show the plain colours.
+- Off while paused and with Reduce Motion on; with no audio at all, the
+  lamps show the plain colours.
 Above ``FAST_BEAT_S`` (about 166 BPM) the lamps pulse on every other beat, so
 they never flash 3 times a second or more (the rate photosensitivity guidance
 warns about), and a pulse is never full on/off.
@@ -54,10 +63,15 @@ STALE_S = 1.0  # no audio message for this long: the beat is lost
 ENERGY_STEPS = 10  # energy is rounded to tenths so it doesn't cause a write every frame
 
 # Pulse shape
-PULSE_REST = (0.35, 0.25)  # rest level = a + b * energy (of the brightness)
-PULSE_PEAK = (0.85, 0.15)  # flash level
-PULSE_DECAY = 0.55  # the ease back takes this share of a beat
+PULSE_REST = (0.40, 0.10)  # rest level = a + b * energy (of the brightness)
+PULSE_PEAK = (0.70, 0.30)  # flash level: loud parts flash deeper
+PULSE_DECAY = 0.8  # the flash is gone by this share of a beat (hold included)
 FAST_BEAT_S = 0.36  # beats closer than this: pulse on every other one
+ACCENT_EVERY = 4  # every this many pulses (a bar) ...
+ACCENT_ENERGY = 0.6  # ... in a part at least this loud, the flash takes the next colour
+ONSET_PERIOD_S = 0.5  # no clock yet: a kick's flash eases back as if beats were this far apart
+BREATHE = (0.5, 0.5)  # no clock and no kick: level = a + b * energy
+ONSET_RECENT_S = 2.0  # no clock: this long after the last kick, the lamps breathe instead
 SHIFT_LEVEL = (0.7, 0.3)
 SHIFT_FADE_MAX_MS = 600
 
@@ -182,23 +196,33 @@ class Beat:
         self.anchor = 0.0  # a beat with index 0
         self.energy = 0.0
         self.heard = -math.inf  # when the last message arrived
+        self.onset = -math.inf  # no clock: the last kick heard (that a lamp flashes on)
+        self.onsets = 0  # how many of those so far (Hue lamps take turns by it)
 
     def update(self, msg: dict[str, Any] | None) -> bool:
         """Take one audio message (None: audio stopped). True when the lamps
-        should look again now: the beat was found, lost, or moved."""
+        should look again now: the beat was found, lost, or moved, or (with no
+        clock) a kick was heard or the loudness changed."""
         now = self.clock()
         was = self.locked(now)
+        had = self.hearing(now)
         old_period, old_next = self.period, self.next_beat
+        old_energy = self.energy_step()
         if msg is None:
             self.period = None
-            return was
+            self.heard = -math.inf
+            return was or had
         self.heard = now
         energy = msg.get("energy")
         self.energy = float(energy) if isinstance(energy, (int, float)) else 0.0
         tempo, until = msg.get("tempo"), msg.get("next_beat_ms")
         if not isinstance(tempo, (int, float)) or not isinstance(until, (int, float)) or tempo <= 0:
             self.period = None
-            return was
+            kick = msg.get("beat") is True and now - self.onset >= FAST_BEAT_S
+            if kick:
+                self.onset = now
+                self.onsets += 1
+            return was or not had or kick or self.energy_step() != old_energy
         period = 60.0 / tempo
         next_beat = now + max(0.0, until) / 1000
         if old_period is None or abs(period - old_period) > 0.05 * old_period:
@@ -217,6 +241,17 @@ class Beat:
 
     def locked(self, now: float) -> bool:
         return self.period is not None and now - self.heard <= STALE_S
+
+    def hearing(self, now: float) -> bool:
+        """Audio is coming in (with or without a clock)."""
+        return now - self.heard <= STALE_S
+
+    def flash_period(self, now: float) -> float | None:
+        """How far apart flashes may come: the beat, or with no clock the
+        closest two kicks may be; None with no audio."""
+        if self.locked(now):
+            return self.period
+        return FAST_BEAT_S if self.hearing(now) else None
 
     def stale_at(self) -> float:
         return self.heard + STALE_S
@@ -245,14 +280,56 @@ def mode(playback: Playback | None, settings: dict[str, Any]) -> str:
     return beat
 
 
+def _flash(beat: Beat | None, t: float) -> tuple[int, float, float] | None:
+    """The flash at or before `t`: (its index, its time, the time to the next
+    one), or None. Locked: the beat clock's beats (every other one when fast).
+    No clock: the last kick heard, for ``ONSET_RECENT_S``."""
+    if beat is None:
+        return None
+    if beat.locked(t):
+        assert beat.period is not None
+        every = beat.pulse_every()
+        index, at = beat.last_beat(t, every)
+        return index, at, beat.period * every
+    if beat.hearing(t) and beat.onset <= t < beat.onset + ONSET_RECENT_S:
+        return beat.onsets, beat.onset, ONSET_PERIOD_S
+    return None
+
+
+def _ease(since: float, gap: float, hold: float, step: float) -> tuple[float, float | None]:
+    """How much of a flash is left `since` seconds after it, 1 (up) to 0
+    (rest), and when (seconds after the flash) that next changes, or None.
+
+    `step` 0: the lamp fades back by itself, so the flash is up, then rest.
+    Otherwise the level eases out (quadratic) in steps `step` apart, done no
+    later than one step before the next flash, so the next rise is never
+    held back by the lamp's command budget."""
+    if since < hold:
+        return 1.0, hold
+    if step <= 0:
+        return 0.0, None
+    decay = max(0.15, gap * PULSE_DECAY - hold)
+    k = math.floor((since - hold) / step + 1e-9)  # steps taken, the first at `hold`
+    x = min(1.0, (k + 1) * step / decay)
+    following = hold + (k + 1) * step
+    if x >= 1.0 or following > gap - step:
+        return 0.0, None
+    return (1.0 - x) ** 2, following
+
+
+def _decay_ms(gap: float, hold: float) -> int:
+    return max(150, round((gap * PULSE_DECAY - hold) * 1000))
+
+
 def looks(count: int, playback: Playback, settings: dict[str, Any], beat: Beat | None, t: float,
-          *, hold: float = 0.12, limited: int = 0, per_beat: int = 0) -> list[LampLook]:
+          *, hold: float = 0.12, limited: int = 0, per_beat: int = 0, step: float = 0.0) -> list[LampLook]:
     """What each of `count` slots shows at time `t`.
 
-    `hold`: how long a pulse stays up before easing back (a lamp that can't
-    fade gets one step down, so it holds a little longer). Slots below
-    `limited` share `per_beat` pulses per beat in turn (Hue's command budget);
-    the others all pulse."""
+    `hold`: how long a pulse stays up before easing back. `step`: 0 for a
+    lamp that fades by itself (Hue: one command to ease back); else the
+    lamp can't fade (Govee, Bluetooth), and the ease back is a step down
+    every `step` seconds. Slots below `limited` share `per_beat` pulses per
+    beat in turn (Hue's command budget); the others all pulse."""
     if count <= 0:
         return []
     palette = colours(playback, settings)
@@ -280,43 +357,65 @@ def looks(count: int, playback: Playback, settings: dict[str, Any], beat: Beat |
             return out
         return [plain(j, math.floor(t / SHIFT_IDLE_S)) for j in range(count)]
 
-    if active == "pulse" and now_locked:
-        assert beat is not None and beat.period is not None
-        every = beat.pulse_every()
-        index, at = beat.last_beat(t, every)
+    if active == "pulse" and beat is not None and beat.hearing(t):
         energy = beat.energy_step()
+        flash = _flash(beat, t)
+        if flash is None:
+            # Music but no beat to follow (yet): breathe with the song's loudness.
+            level = BREATHE[0] + BREATHE[1] * energy
+            fade = FADE_MS[settings["lights_speed"]] if step <= 0 else 0
+            return [LampLook(c.colour, c.level * level, fade) for c in (plain(j) for j in range(count))]
+        index, at, gap = flash
+        ease, _ = _ease(t - at, gap, hold, step)
         rest = PULSE_REST[0] + PULSE_REST[1] * energy
         peak = PULSE_PEAK[0] + PULSE_PEAK[1] * energy
-        decay = max(150, round((beat.period * every * PULSE_DECAY - hold) * 1000))
-        up = t - at < hold
+        accent = index % ACCENT_EVERY == 0 and energy >= ACCENT_ENERGY
         out = []
         for j in range(count):
             colour = palette[slots[j % len(slots)]][0]
-            kicks = up and (j >= limited or per_beat >= limited
-                            or (j - index * per_beat) % limited < per_beat)
-            level = peak if kicks else rest
-            out.append(LampLook(colour, brightness * colour.level * level, 0 if kicks else decay))
+            takes_turns = j < limited and per_beat < limited
+            flashes = not takes_turns or (j - index * per_beat) % limited < per_beat
+            if not flashes or ease <= 0:
+                fade = round(step * 1000) if step > 0 else _decay_ms(gap, hold)
+                out.append(LampLook(colour, brightness * colour.level * rest, fade))
+                continue
+            if accent and ease >= 1.0:
+                # The bar's first beat in a loud part: the cover's next colour.
+                colour = next((palette[slots[(j + m) % len(slots)]][0] for m in range(1, len(slots))
+                               if palette[slots[(j + m) % len(slots)]][0] != colour), colour)
+            level = rest + (peak - rest) * ease
+            fade = 0 if ease >= 1.0 else round(step * 1000)
+            out.append(LampLook(colour, brightness * colour.level * level, fade))
         return out
 
     return [plain(j) for j in range(count)]
 
 
 def next_change(playback: Playback | None, settings: dict[str, Any], beat: Beat | None, t: float,
-                *, hold: float = 0.12) -> float | None:
+                *, hold: float = 0.12, step: float = 0.0) -> float | None:
     """The next time after `t` when ``looks`` gives something new (None: only
     when the song, the settings or the beat change)."""
     active = mode(playback, settings)
     if active == "off":
         return None
-    if beat is None or not beat.locked(t):
-        return (math.floor(t / SHIFT_IDLE_S) + 1) * SHIFT_IDLE_S if active == "shift" else None
-    assert beat.period is not None
     if active == "shift":
+        if beat is None or not beat.locked(t):
+            return (math.floor(t / SHIFT_IDLE_S) + 1) * SHIFT_IDLE_S
+        assert beat.period is not None
         index, _ = beat.last_beat(t)
         bar = (index // BEATS_PER_BAR + 1) * BEATS_PER_BAR
-        when = beat.anchor + bar * beat.period
+        return min(beat.anchor + bar * beat.period, beat.stale_at() + 1e-3)
+    if beat is None or not beat.hearing(t):
+        return None
+    flash = _flash(beat, t)
+    if flash is None:
+        return beat.stale_at() + 1e-3  # breathing: the next kick or loudness change wakes the loop
+    _, at, gap = flash
+    _, after = _ease(t - at, gap, hold, step)
+    if after is not None:
+        when = at + after
+    elif beat.locked(t):
+        when = at + gap
     else:
-        every = beat.pulse_every()
-        _, at = beat.last_beat(t, every)
-        when = at + hold if t < at + hold else at + beat.period * every
+        when = beat.onset + ONSET_RECENT_S  # no kick for a while: back to breathing
     return min(when, beat.stale_at() + 1e-3)

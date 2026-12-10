@@ -37,7 +37,7 @@ STATUS_SECONDS = 1.0
 MIN_INTERVAL = 0.4      # between updates to one device: at most 2.5 a second
 BEAT_INTERVAL = 0.1     # ... while following the beat: up to 10 a second
 LEAD_S = 0.05           # a LAN command takes about this long to show
-HOLD_S = 0.15           # a pulse stays up this long (a Govee lamp can't fade back)
+HOLD_S = 0.15           # a pulse stays up this long, then steps back down (a Govee lamp can't fade)
 CHECK_INTERVAL = 30.0   # how often a followed device is asked whether it's still there
 FRESH_SECONDS = 2.0     # a status this recent still counts as the lamp's own state
 RETRY_MIN = 1.0
@@ -570,10 +570,10 @@ class GoveeLights:
             offset = self.hue_lamps()
             order = sorted(keep)
             shown = looks(offset + len(order) + self.after(), self.playback, settings, self.beat, at,
-                          hold=HOLD_S, limited=offset)
+                          hold=HOLD_S, limited=offset, step=interval)
             wants = {did: lamp_state(look) for did, look in zip(order, shown[offset:])}
             if moving:
-                when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S)
+                when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S, step=interval)
                 if when is not None:
                     delays.append(when - at)
         # With no track the lights keep their last colour, as Hue's do.

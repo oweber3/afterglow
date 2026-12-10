@@ -712,22 +712,22 @@ class BluetoothLights:
                 self._problem.pop(did, None)
         wants: dict[str, tuple[int, int, int]] = {did: REST_RGB for did in self._matching}
         delays: list[float] = [until - now for until in self._matching.values()]
-        moving = False
+        moving = bool(keep and self.playback) and mode(self.playback, settings) != "off"
+        # With no track the strips keep their last colour, as Hue's do.
+        interval = BEAT_INTERVAL if moving or self._matching else self.min_interval
         if keep and self.playback:
-            moving = mode(self.playback, settings) != "off"
+            step = BEAT_INTERVAL if moving else self.min_interval  # how often the song's look is sent
             at = self.clock() + LEAD_S
             offset = self.before()
             order = sorted(keep)
             shown = looks(offset + len(order), self.playback, settings, self.beat, at,
-                          hold=HOLD_S, limited=offset)
+                          hold=HOLD_S, limited=offset, step=step)
             for did, look in zip(order, shown[offset:]):
                 wants.setdefault(did, lamp_rgb(look))  # Match colors wins over the song
             if moving:
-                when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S)
+                when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S, step=step)
                 if when is not None:
                     delays.append(when - at)
-        # With no track the strips keep their last colour, as Hue's do.
-        interval = BEAT_INTERVAL if moving or self._matching else self.min_interval
         for did in sorted(wants):
             light = self.devices[did]
             want = (wants[did], light.prefs())
