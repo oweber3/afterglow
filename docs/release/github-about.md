@@ -1,4 +1,4 @@
-# GitHub "About" draft (for the owner to approve; not applied)
+# GitHub "About" text (applied to the repository 2026-12-09)
 
 **Description** (about 270 characters):
 
