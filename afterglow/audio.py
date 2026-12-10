@@ -373,8 +373,13 @@ def _default_source() -> Source:
 
 # -- stream ------------------------------------------------------------------
 async def audio_stream(fps: float = FPS, source: Source | None = None,
-                       active: Callable[[], bool] | None = None) -> AsyncIterator[dict[str, Any]]:
+                       active: Callable[[], bool] | None = None,
+                       tempo_hint: Callable[[], float | None] | None = None) -> AsyncIterator[dict[str, Any]]:
     """Yield audio messages at ``fps`` until the consumer stops iterating.
+
+    ``tempo_hint`` (optional) gives the current song's listed tempo in BPM, or
+    None (afterglow/tempolookup.py); it is asked every tick and passed to the
+    beat clock (rhythm.BeatClock.set_hint).
 
     ``active`` (optional) says whether anything needs audio right now. While
     it returns False the capture is released and no analysis runs: one final
@@ -420,6 +425,11 @@ async def audio_stream(fps: float = FPS, source: Source | None = None,
                 block = silence
             elif block.size > max_block:
                 block = block[-max_block:]
+            if tempo_hint is not None:
+                try:
+                    analyzer.clock.set_hint(tempo_hint())
+                except Exception:  # a hint is a nicety: never stop the audio for it
+                    log.exception("tempo hint failed")
             frame = analyzer.frame(block)
             yield audio_msg(frame.pop("level"), frame.pop("beat"), frame.pop("spectrum"), **frame)
     finally:

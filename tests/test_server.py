@@ -706,3 +706,20 @@ def test_ws_and_audio_in_enforce_the_origin_rule(tmp_path, monkeypatch):
         assert not _ws_accepted(app, path, "http://localhost:3000")
         assert not _ws_accepted(app, path, "https://evil.example")
         assert not _ws_accepted(app, path, "null")
+
+
+def test_the_audio_stream_is_given_the_songs_tempo_hint(tmp_path):
+    from afterglow.server import AudioPump
+
+    got = {}
+
+    async def stream(active=None, tempo_hint=None):
+        got["hint"] = tempo_hint
+        yield {"v": 1, "type": "audio", "level": 0.0, "beat": False}
+
+    async def run():
+        pump = AudioPump(Hub(), lambda: True, stream, tempo_hint=lambda: 123.0)
+        await pump._stream()
+
+    asyncio.run(run())
+    assert got["hint"]() == 123.0

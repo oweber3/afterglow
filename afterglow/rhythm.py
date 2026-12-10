@@ -26,6 +26,11 @@ moves to another octave only when the vote keeps asking for it): an onset near a
 the grid toward it, a grid beat with no onset near it is a miss. The clock is
 locked while hits keep coming, and lets go after a few misses in a row (a
 breakdown with no drums), when ``beat`` goes back to the detected kicks.
+
+A song's listed tempo (afterglow/tempolookup.py, ``set_hint``) starts the grid
+at that tempo: the kicks then only have to place it, two hits lock it, and a
+missed beat costs less. The votes fine-tune it, or drop it if they keep
+disagreeing.
 """
 
 from __future__ import annotations
@@ -54,6 +59,11 @@ REANCHOR_OFF_GRID = 4  # this many off-grid onsets in a row while unlocked: rest
 LOCK_AT = 0.6  # confidence to lock ...
 UNLOCK_BELOW = 0.3  # ... and to let go (hysteresis)
 HIT_RISE = 0.3  # confidence += (1 - confidence) * HIT_RISE on a hit
+HINTED_RISE = 0.45  # ... with the song's tempo known (a hint): two hits lock
+HINT_TOLERANCE = 0.04  # a vote this close to the hint (in its octave) agrees with it
+HINT_DOUBT = 6  # this many confident votes in a row against the hint: drop it
+HINT_HOLD = 0.02  # with a hint the grid's period stays this close to it
+HINTED_MISS_KEEP = 0.8  # a missed beat costs less when the tempo is known
 MISS_KEEP = 0.65  # confidence *= MISS_KEEP on a miss
 MIN_GAP_FRACTION = 0.6  # two emitted beats are at least this much of a period apart
 
@@ -123,9 +133,40 @@ class BeatClock:
         self._last_emit = -math.inf
         self._off_grid = 0
         self._octave = 0  # votes in a row for another octave of the grid's tempo
+        self.hint: float | None = None  # the song's listed tempo, as a period (set_hint)
+        self._hint_bpm: float | None = None  # the BPM it was set from
+        self._doubt = 0  # confident votes in a row against the hint
 
     def reset(self) -> None:
         self.__init__()
+
+    def set_hint(self, bpm: float | None) -> None:
+        """The current song's tempo from a listing (afterglow/tempolookup.py), or None.
+
+        Called every tick; only a change does anything. A new hint is a new
+        song: the grid starts again at the hinted period, the old onsets are
+        dropped, and two hits on the grid lock it. While the hint holds, the
+        votes only fine-tune the period within HINT_TOLERANCE of it; a vote
+        that keeps disagreeing (HINT_DOUBT in a row: a live take, a tempo
+        change, a wrong listing) drops the hint, and the clock goes on by ear."""
+        if bpm == self._hint_bpm:
+            return
+        self._hint_bpm = bpm
+        if bpm is None or not bpm > 0:
+            self.hint = None
+            return
+        period = 60.0 / bpm
+        while period < PERIOD_RANGE_S[0]:
+            period *= 2
+        while period > PERIOD_RANGE_S[1]:
+            period /= 2
+        self.hint = period
+        self.period = period
+        self.next_beat = None
+        self.onsets.clear()
+        self.locked = False
+        self.confidence = 0.0
+        self._off_grid = self._octave = self._doubt = 0
 
     @property
     def tempo(self) -> float | None:
@@ -152,7 +193,24 @@ class BeatClock:
 
         if onset:
             estimate = estimate_period(list(self.onsets))
-            if estimate is not None and estimate[1] >= MIN_SUPPORT:
+            if estimate is not None and estimate[1] >= MIN_SUPPORT and self.hint is not None:
+                # The listed tempo leads; the vote fine-tunes it or, if it keeps
+                # disagreeing, unseats it.
+                target = estimate[0]
+                while target < self.hint / 1.5:
+                    target *= 2
+                while target > self.hint * 1.5:
+                    target /= 2
+                if abs(target / self.hint - 1) <= HINT_TOLERANCE:
+                    self._doubt = 0
+                    assert self.period is not None
+                    self.period += (target - self.period) * PERIOD_GAIN
+                    self.period = min(max(self.period, self.hint * (1 - HINT_HOLD)), self.hint * (1 + HINT_HOLD))
+                else:
+                    self._doubt += 1
+                    if self._doubt >= HINT_DOUBT:
+                        self.hint, self._doubt = None, 0  # by ear from the next vote on
+            elif estimate is not None and estimate[1] >= MIN_SUPPORT:
                 voted = estimate[0]
                 if self.period is None:
                     self.period = voted
@@ -211,7 +269,7 @@ class BeatClock:
             self.next_beat += error * PHASE_GAIN
             self._last_hit = onset_t
             self._off_grid = 0
-            self.confidence += (1.0 - self.confidence) * HIT_RISE
+            self.confidence += (1.0 - self.confidence) * (HINTED_RISE if self.hint else HIT_RISE)
             if self.confidence >= LOCK_AT:
                 self.locked = True
         else:
@@ -229,7 +287,7 @@ class BeatClock:
         previous = beat - self.period
         if abs(self._last_hit - previous) <= HIT_WINDOW * self.period or self._last_hit > previous:
             return
-        self.confidence *= MISS_KEEP
+        self.confidence *= HINTED_MISS_KEEP if self.hint else MISS_KEEP
         if self.confidence < UNLOCK_BELOW:
             self.locked = False
 

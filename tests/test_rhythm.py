@@ -197,3 +197,51 @@ def test_the_tempo_never_leaves_50_to_200_bpm():
                 onset, i = True, i + 1
             clock.update(t, TICK, onset)
             assert clock.period is None or 0.3 <= clock.period <= 1.2
+
+
+def sparse_kicks(bpm, seconds, *, every=(0, 2), seed=5):
+    """A ballad's kicks: only on some beats of each bar, a few missed."""
+    rng = random.Random(seed)
+    period = 60 / bpm
+    out, k = [], 0
+    while 0.3 + k * period < seconds:
+        if k % 4 in every and rng.random() > 0.15:
+            out.append(0.3 + k * period + rng.uniform(-0.01, 0.01))
+        k += 1
+    return out
+
+
+def test_a_listed_tempo_finds_the_beat_from_a_few_kicks():
+    times = sparse_kicks(118, 20)
+    hinted = BeatClock()
+    hinted.set_hint(118.4)
+    hinted, sent = feed(times, 4, clock=hinted)
+    assert hinted.locked and hinted.tempo == pytest.approx(118, rel=0.02)
+    plain, _ = feed(times, 4)
+    assert not plain.locked  # by ear alone it needs longer
+    # The same hint again changes nothing; None leaves the grid as it is.
+    hinted.set_hint(118.4)
+    assert hinted.locked
+    hinted.set_hint(None)
+    assert hinted.locked and hinted.hint is None
+
+
+def test_a_listed_tempo_at_twice_the_range_is_folded_in():
+    clock = BeatClock()
+    clock.set_hint(240)
+    assert clock.hint == pytest.approx(0.5)
+
+
+def test_a_wrong_listing_is_dropped_when_the_kicks_keep_disagreeing():
+    clock = BeatClock()
+    clock.set_hint(90)  # the song is 128
+    clock, _ = feed(kicks(128, 0.3, 20, jitter=0.008), 20, clock=clock)
+    assert clock.hint is None
+    assert clock.tempo == pytest.approx(128, rel=0.02)
+
+
+def test_a_new_listing_is_a_new_song_and_starts_the_grid_again():
+    clock, _ = feed(kicks(120, 0.3, 10), 10)
+    assert clock.locked
+    clock.set_hint(96)
+    assert not clock.locked and clock.period == pytest.approx(60 / 96) and not clock.onsets
