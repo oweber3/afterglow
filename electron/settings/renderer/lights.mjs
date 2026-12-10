@@ -66,6 +66,12 @@ export function normalizeGovee(g) {
 const BLUETOOTH_ID = /^ble:([0-9A-F]{2}(:[0-9A-F]{2}){5}|[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12})$/;
 const BLUETOOTH_PROBLEMS = ["unsupported", "no_bluetooth"];
 const BLUETOOTH_SIGNALS = ["strong", "fair", "weak"];
+export const STRIP_ORDERS = ["rgb", "rbg", "grb"];
+export const STRIP_ON_STOP = ["keep", "off"];
+export const ORDER_OPTIONS = [["rgb", "Right"], ["rbg", "Swap green and blue"], ["grb", "Swap red and green"]];
+export const ON_STOP_OPTIONS = [["keep", "Keep its color"], ["off", "Turn off"]];
+export const STRIP_NAME_MAX = 40;
+const unit = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
 
 // The `bluetooth` part of a `lights` message (added; an older backend sends none): { state, error, devices }.
 // `online` as for Govee; `problem` says why a strip isn't answering, when that's known.
@@ -79,6 +85,12 @@ export function normalizeBluetooth(b) {
       online: d.online === true ? true : d.online === false ? false : null,
       problem: BLUETOOTH_PROBLEMS.includes(d.problem) ? d.problem : null,
       signal: BLUETOOTH_SIGNALS.includes(d.signal) ? d.signal : null,
+      label: text(d.label, STRIP_NAME_MAX) || null,
+      order: STRIP_ORDERS.includes(d.order) ? d.order : "rgb",
+      on_stop: STRIP_ON_STOP.includes(d.on_stop) ? d.on_stop : "keep",
+      warmth: unit(d.warmth),
+      tint: unit(d.tint),
+      matching: d.matching === true,
     }));
   return {
     state: src.state === "searching" ? "searching" : "idle",
@@ -159,6 +171,17 @@ export const BLUETOOTH_ERROR_TEXT = Object.freeze({
 export const bluetoothErrorText = (code) => (!code ? "" : Object.hasOwn(BLUETOOTH_ERROR_TEXT, code) ? BLUETOOTH_ERROR_TEXT[code] : BLUETOOTH_ERROR_TEXT.failed);
 
 const SIGNAL_TEXT = { strong: "Close by", fair: "In the room", weak: "Far away" };
+
+// The name a strip goes by on the page: the user's own, else the one it advertises.
+export const stripName = (d) => (d && (d.label || d.name)) || "Bluetooth strip";
+
+// The words beside the Warmth and Tint sliders.
+export function matchText(kind, v) {
+  const n = Math.round(Math.abs(unit(v)) * 100);
+  if (!n) return "Neutral";
+  if (kind === "warmth") return `${v > 0 ? "Warmer" : "Cooler"} ${n}`;
+  return `${v > 0 ? "Pinker" : "Greener"} ${n}`;
+}
 
 // The small line under a strip: why it isn't following, or which strip it is. Neighbors' strips
 // turn up too, often with the same name, so it says how close each one is and how its ID ends.
@@ -292,4 +315,9 @@ export const lightsActions = Object.freeze({
   identify: (target) => ({ action: "identify", target }),
   goveeScan: () => ({ action: "govee_scan" }),
   bluetoothScan: () => ({ action: "bluetooth_scan" }),
+  bluetoothIdentify: (target) => ({ action: "bluetooth_identify", target }),
+  bluetoothForget: (target) => ({ action: "bluetooth_forget", target }),
+  bluetoothMatch: (target, on) => ({ action: "bluetooth_match", target, on: Boolean(on) }),
+  // prefs: any of { label, order, on_stop, warmth, tint }
+  bluetoothSet: (target, prefs) => ({ action: "bluetooth_set", target, ...prefs }),
 });

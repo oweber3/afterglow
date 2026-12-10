@@ -145,7 +145,7 @@ class LightsController:
             self.govee.request(action)
             return
         if action in BLUETOOTH_ACTIONS:
-            self.bluetooth.request(action)
+            self.bluetooth.request(message)
             return
         if action == "identify" and self.message["state"] != "connected":
             return

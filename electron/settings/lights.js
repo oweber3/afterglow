@@ -17,6 +17,19 @@ function subscribeMessage(on) {
 const BRIDGE_ID = /^[0-9a-f]{6,32}$/i;
 const TARGET_ID = /^[\w.:\-]{1,128}$/;
 const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i;
+const STRIP_ID = /^ble:([0-9A-F]{2}(:[0-9A-F]{2}){5}|[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12})$/;
+const unit = (v) => typeof v === 'number' && Number.isFinite(v) && v >= -1 && v <= 1;
+
+// A Bluetooth strip's options, keeping only the valid ones (the backend checks again).
+function stripPrefs(arg) {
+  const out = {};
+  if (typeof arg.label === 'string' && arg.label.length <= 40) out.label = arg.label;
+  if (['rgb', 'rbg', 'grb'].includes(arg.order)) out.order = arg.order;
+  if (['keep', 'off'].includes(arg.on_stop)) out.on_stop = arg.on_stop;
+  if (unit(arg.warmth)) out.warmth = arg.warmth;
+  if (unit(arg.tint)) out.tint = arg.tint;
+  return out;
+}
 
 // A home network address (RFC1918, link-local) or a .local name. The backend checks again.
 function isHomeHost(host) {
@@ -45,6 +58,17 @@ function actionMessage(arg) {
       if (typeof arg.bridge_id === 'string' && BRIDGE_ID.test(arg.bridge_id)) return { ...base, action: 'pair', bridge_id: arg.bridge_id };
       if (isHomeHost(arg.host)) return { ...base, action: 'pair', host: arg.host };
       return null;
+    case 'bluetooth_identify':
+    case 'bluetooth_forget':
+      return typeof arg.target === 'string' && STRIP_ID.test(arg.target) ? { ...base, action: arg.action, target: arg.target } : null;
+    case 'bluetooth_match':
+      return typeof arg.target === 'string' && STRIP_ID.test(arg.target) && typeof arg.on === 'boolean'
+        ? { ...base, action: 'bluetooth_match', target: arg.target, on: arg.on } : null;
+    case 'bluetooth_set': {
+      if (typeof arg.target !== 'string' || !STRIP_ID.test(arg.target)) return null;
+      const prefs = stripPrefs(arg);
+      return Object.keys(prefs).length ? { ...base, action: 'bluetooth_set', target: arg.target, ...prefs } : null;
+    }
     case 'identify':
       return typeof arg.target === 'string' && TARGET_ID.test(arg.target) ? { ...base, action: 'identify', target: arg.target } : null;
     default:

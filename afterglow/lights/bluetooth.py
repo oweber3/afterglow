@@ -74,6 +74,18 @@ NAME_PREFIXES = (
 )
 # Strips that take ELK frames with green and blue swapped.
 RBG_PREFIXES = ("LED-", "JACKYLED")
+# The user's fix for a strip whose colours come out wrong (two of its wires swapped):
+# "rgb" as sent, "rbg" green and blue swapped, "grb" red and green swapped.
+ORDERS = ("rgb", "rbg", "grb")
+# What a strip does when Afterglow stops driving it: keep its last colour, or switch off.
+ON_STOP = ("keep", "off")
+IDENTIFY = ((255, 0, 0), (0, 255, 0), (0, 0, 255))  # red, green, blue: shows the colours are right
+IDENTIFY_S = 0.8
+REST_RGB = (255, 255, 255)  # what a strip that isn't following shows after Identify
+# Screen colours are gamma-encoded; an LED's light is linear in the value sent. Without
+# this, mid-tones come out too light and oranges turn yellow.
+GAMMA = 2.2
+MATCH_S = 300.0  # Match colors gives up after this long if the page never says it's done
 
 
 @dataclass(frozen=True)
@@ -81,13 +93,43 @@ class BleLight:
     id: str     # the Bluetooth address (Windows) or CoreBluetooth UUID (Mac), upper-case
     name: str   # the advertised name, cleaned
     rssi: int | None = field(default=None, compare=False)  # signal at the last scan, dBm
+    # The user's preferences (Settings → Lights → a strip's options).
+    label: str | None = None    # their own name for it
+    order: str = "rgb"          # ORDERS
+    on_stop: str = "keep"       # ON_STOP
+    warmth: float = 0.0         # Match colors, -1 (cooler) .. 1 (warmer)
+    tint: float = 0.0           # Match colors, -1 (greener) .. 1 (pinker)
 
     @property
     def target(self) -> str:
         return TARGET_PREFIX + self.id
 
+    @property
+    def shown_name(self) -> str:
+        return self.label or self.name
+
     def saved(self) -> dict[str, str]:
-        return {"id": self.id, "name": self.name}
+        out = {"id": self.id, "name": self.name}
+        if self.label:
+            out["label"] = self.label
+        if self.order != "rgb":
+            out["order"] = self.order
+        if self.on_stop != "keep":
+            out["on_stop"] = self.on_stop
+        if self.warmth:
+            out["warmth"] = self.warmth
+        if self.tint:
+            out["tint"] = self.tint
+        return out
+
+    def prefs(self) -> tuple[Any, ...]:
+        """Everything that changes what the strip is sent for a colour."""
+        return (self.order, self.warmth, self.tint)
+
+    def prefs_from(self, other: "BleLight") -> "BleLight":
+        """This strip (as just found) with the preferences remembered for it."""
+        return replace(self, label=other.label, order=other.order, on_stop=other.on_stop,
+                       warmth=other.warmth, tint=other.tint)
 
 
 def clean_name(value: object) -> str | None:
@@ -112,6 +154,22 @@ def make_light(device_id: object, name: object) -> BleLight | None:
     return BleLight(did, clean)
 
 
+def with_prefs(light: BleLight, entry: dict[str, Any]) -> BleLight:
+    """`light` with whichever valid preferences `entry` holds; anything else is ignored."""
+    changes: dict[str, Any] = {}
+    if "label" in entry:
+        changes["label"] = clean_name(entry["label"])  # "" or junk clears it
+    if entry.get("order") in ORDERS:
+        changes["order"] = entry["order"]
+    if entry.get("on_stop") in ON_STOP:
+        changes["on_stop"] = entry["on_stop"]
+    for key in ("warmth", "tint"):
+        value = entry.get(key)
+        if not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value):
+            changes[key] = round(max(-1.0, min(1.0, float(value))), 2)
+    return replace(light, **changes)
+
+
 def load_devices(raw: object) -> list[BleLight]:
     """The remembered strips from config.json, skipping anything malformed."""
     devices: dict[str, BleLight] = {}
@@ -119,7 +177,7 @@ def load_devices(raw: object) -> list[BleLight]:
         if isinstance(entry, dict):
             light = make_light(entry.get("id"), entry.get("name"))
             if light is not None:
-                devices[light.id] = light
+                devices[light.id] = with_prefs(light, entry)
     return list(devices.values())[:MAX_DEVICES]
 
 
@@ -169,6 +227,62 @@ def setup_frames(family: str, name: str) -> list[bytes]:
     raise ValueError(family)
 
 
+def off_frames(family: str, name: str) -> list[bytes]:
+    """Switch the strip off (the next connect's setup frames switch it on again).
+    Black first: some controllers ignore their power-off command (an ELK-BLEDOM
+    here did) but every one goes dark on black."""
+    black = colour_frame(family, name, (0, 0, 0))
+    if family == "elk":
+        if name.upper().startswith(("LEDBLE", "LED-", "JACKYLED")):
+            return [black, elk_frame(0x04, 0x00)]
+        return [black, elk_frame(0x04, 0x00, 0x00, 0x00, 0xFF)]
+    if family == "triones":
+        return [black, bytes([0xCC, 0x24, 0x33])]
+    if family == "bj":
+        return [black, bytes([0x69, 0x96, 0x02, 0x01, 0x00])]
+    raise ValueError(family)
+
+
+def reorder(rgb: tuple[int, int, int], order: str) -> tuple[int, int, int]:
+    """The colour as a strip with swapped wires needs it (each fix is its own inverse)."""
+    r, g, b = rgb
+    if order == "rbg":
+        return r, b, g
+    if order == "grb":
+        return g, r, b
+    return rgb
+
+
+def balance(warmth: float, tint: float) -> tuple[float, float, float]:
+    """Channel gains for Match colors. Warmer takes blue (and a little green) out,
+    cooler takes red out; pinker takes green out, greener takes red and blue out."""
+    r = g = b = 1.0
+    if warmth > 0:
+        b *= 1 - 0.6 * warmth
+        g *= 1 - 0.15 * warmth
+    elif warmth < 0:
+        r *= 1 + 0.6 * warmth
+        g *= 1 + 0.15 * warmth
+    if tint > 0:
+        g *= 1 - 0.5 * tint
+    elif tint < 0:
+        r *= 1 + 0.5 * tint
+        b *= 1 + 0.5 * tint
+    return r, g, b
+
+
+def strip_rgb(rgb: tuple[int, int, int], light: BleLight) -> tuple[int, int, int]:
+    """What to send a strip for a screen colour: made linear, matched, wires fixed.
+    A channel that is on never rounds down to off, so a dim colour keeps its hue."""
+    gains = balance(light.warmth, light.tint)
+    out = []
+    for value, gain in zip(rgb, gains):
+        v = max(0, min(255, int(value)))
+        sent = round(255 * (v / 255) ** GAMMA * gain)
+        out.append(max(1, sent) if v and gain > 0 else sent)
+    return reorder(tuple(out), light.order)  # type: ignore[arg-type]
+
+
 def colour_frame(family: str, name: str, rgb: tuple[int, int, int]) -> bytes:
     r, g, b = (_byte(c) for c in rgb)
     if family == "elk":
@@ -213,6 +327,7 @@ def lamp_rgb(look: LampLook) -> tuple[int, int, int]:
 class Transport(Protocol):
     async def scan(self) -> list[BleLight]: ...
     async def set_colour(self, light: BleLight, rgb: tuple[int, int, int]) -> None: ...
+    async def turn_off(self, light: BleLight) -> None: ...
     async def disconnect(self, did: str) -> None: ...
 
 
@@ -308,9 +423,16 @@ class BleakTransport:
 
     async def set_colour(self, light: BleLight, rgb: tuple[int, int, int]) -> None:
         link = await self._connect(light)
+        await self._write(light, link, [colour_frame(link.family, light.name, strip_rgb(rgb, light))])
+
+    async def turn_off(self, light: BleLight) -> None:
+        link = await self._connect(light)
+        await self._write(light, link, off_frames(link.family, light.name))
+
+    async def _write(self, light: BleLight, link: _Link, frames: list[bytes]) -> None:
         try:
-            await link.client.write_gatt_char(link.char, colour_frame(link.family, light.name, rgb),
-                                              response=False)
+            for frame in frames:
+                await link.client.write_gatt_char(link.char, frame, response=False)
         except Exception as exc:
             self._links.pop(light.id, None)
             await _quiet_disconnect(link.client)
@@ -338,12 +460,19 @@ class BluetoothLights:
     colour source, brightness, dim on pause, the beat, and `lights_targets`
     (as "ble:<device id>"). Its strips come after the Hue and Govee lamps in
     the row the colours are spread across.
+
+    Each strip also has its own options (README.md, `bluetooth_set`): a name,
+    a fix for swapped wires, Match colors (warmth and tint), and whether it
+    switches off when Afterglow stops driving it. `bluetooth_identify` shows
+    red, green and blue on it; `bluetooth_match` shows white while the user
+    matches it to the screen.
     """
 
     def __init__(self, config, changed: Callable[[], Awaitable[None]],
                  transport: Transport | None = None, *, min_interval: float = MIN_INTERVAL,
                  clock: Callable[[], float] = time.monotonic,
-                 beat: Beat | None = None, before: Callable[[], int] = lambda: 0):
+                 beat: Beat | None = None, before: Callable[[], int] = lambda: 0,
+                 identify_s: float = IDENTIFY_S):
         """`before`: how many Hue and Govee lamps come before these in the row."""
         self.config = config
         self.changed = changed
@@ -352,6 +481,7 @@ class BluetoothLights:
         self.clock = clock
         self.beat = beat
         self.before = before
+        self.identify_s = identify_s
         raw = config.data.get("bluetooth")
         self.devices = {d.id: d for d in load_devices(raw.get("devices") if isinstance(raw, dict) else None)}
         self.playback: Playback | None = None
@@ -359,11 +489,14 @@ class BluetoothLights:
         self.error: str | None = None
         self._online: dict[str, bool] = {}
         self._problem: dict[str, str] = {}
-        self._applied: dict[str, tuple[int, int, int]] = {}
+        # What each connected strip was last sent: (colour, the strip's prefs()).
+        self._applied: dict[str, tuple[tuple[int, int, int], tuple[Any, ...]]] = {}
         self._connected: set[str] = set()
         self._next_send: dict[str, float] = {}
         self._retry_at: dict[str, float] = {}
         self._backoff: dict[str, float] = {}
+        self._matching: dict[str, float] = {}  # strip -> when Match colors gives up
+        self._ops: list[dict[str, Any]] = []  # identify / set / forget, in order
         self._scan_requested = False
         self._closing = False
         self._wake: asyncio.Event | None = None
@@ -371,10 +504,12 @@ class BluetoothLights:
 
     # -- public --------------------------------------------------------------
     def public(self) -> dict[str, Any]:
-        devices = sorted(self.devices.values(), key=lambda d: (d.name.casefold(), d.id))
+        devices = sorted(self.devices.values(), key=lambda d: (d.shown_name.casefold(), d.id))
         return {"state": "searching" if self.searching else "idle", "error": self.error,
                 "devices": [{"id": d.target, "name": d.name, "online": self._online.get(d.id),
-                             "problem": self._problem.get(d.id), "signal": signal(d.rssi)}
+                             "problem": self._problem.get(d.id), "signal": signal(d.rssi),
+                             "label": d.label, "order": d.order, "on_stop": d.on_stop,
+                             "warmth": d.warmth, "tint": d.tint, "matching": d.id in self._matching}
                             for d in devices]}
 
     def start(self) -> None:
@@ -398,13 +533,28 @@ class BluetoothLights:
             self.playback = playback
             self.wake()
 
-    def request(self, action: str) -> None:
+    def request(self, message: dict[str, Any]) -> None:
+        """A `lights_action` for the Bluetooth strips (BLUETOOTH_ACTIONS)."""
+        action = message.get("action")
         if action == "bluetooth_scan":
             self._scan_requested = True
-            self.wake()
+        elif action in ("bluetooth_identify", "bluetooth_set", "bluetooth_forget", "bluetooth_match"):
+            did = self._device_id(message.get("target"))
+            if did is None:
+                return
+            self._ops.append({**message, "did": did})
+        else:
+            return
+        self.wake()
 
     def followed_count(self) -> int:
         return len(self._followed()) if self.config.data["lights_enabled"] else 0
+
+    def _device_id(self, target: object) -> str | None:
+        if not isinstance(target, str) or not target.startswith(TARGET_PREFIX):
+            return None
+        did = target[len(TARGET_PREFIX):]
+        return did if did in self.devices else None
 
     # -- loop ----------------------------------------------------------------
     async def _run(self) -> None:
@@ -413,6 +563,9 @@ class BluetoothLights:
             while not self._closing:
                 self._wake.clear()
                 try:
+                    if self._ops:
+                        await self._op(self._ops.pop(0))
+                        continue
                     if self._scan_requested:
                         self._scan_requested = False
                         await self._scan()
@@ -427,12 +580,17 @@ class BluetoothLights:
                     except TimeoutError:
                         pass
         finally:
+            self._matching.clear()
             for did in list(self._connected):
                 await self._drop(did)
 
     def _followed(self) -> set[str]:
         targets = self.config.data["lights_targets"]
         return {did for did in self.devices if TARGET_PREFIX + did in targets}
+
+    def _driven(self) -> set[str]:
+        """The strips this loop keeps a colour on: followed ones while sync is on."""
+        return self._followed() if self.config.data["lights_enabled"] else set()
 
     async def _save_devices(self) -> None:
         try:
@@ -451,9 +609,13 @@ class BluetoothLights:
             self.error = "no_bluetooth" if str(exc) == "no_bluetooth" else "failed"
         finally:
             self.searching = False
-        # A followed strip that is off right now, or connected, stays on the list.
-        keep = self._followed() | self._connected
-        devices = {d.id: d for d in found[:MAX_DEVICES]}
+        # A strip that is followed, connected or has its own settings stays on the list.
+        keep = self._followed() | self._connected | {
+            did for did, d in self.devices.items() if d.saved().keys() - {"id", "name"}}
+        devices = {}
+        for d in found[:MAX_DEVICES]:
+            old = self.devices.get(d.id)
+            devices[d.id] = d.prefs_from(old) if old is not None else d
         for did in keep - devices.keys():
             if did in self.devices:
                 devices[did] = self.devices[did]
@@ -465,9 +627,74 @@ class BluetoothLights:
             self.error = "not_found"
         await self.changed()
 
+    async def _op(self, op: dict[str, Any]) -> None:
+        did = op["did"]
+        if did not in self.devices:
+            return  # forgotten meanwhile
+        action = op["action"]
+        if action == "bluetooth_set":
+            await self._set(did, op)
+        elif action == "bluetooth_forget":
+            self._matching.pop(did, None)
+            if did in self._connected:
+                await self._drop(did)
+            self.devices.pop(did)
+            for state in (self._online, self._problem, self._retry_at, self._backoff, self._next_send):
+                state.pop(did, None)
+            await self._save_devices()
+            await self.changed()
+        elif action == "bluetooth_match":
+            if op.get("on") is True:
+                self._matching[did] = self.clock() + MATCH_S
+            else:
+                self._matching.pop(did, None)
+            await self.changed()
+        elif action == "bluetooth_identify":
+            await self._identify(did)
+
+    async def _set(self, did: str, op: dict[str, Any]) -> None:
+        light = self.devices[did]
+        changed = with_prefs(light, {k: op[k] for k in ("label", "order", "on_stop", "warmth", "tint")
+                                     if k in op})
+        if changed == light:
+            return
+        self.devices[did] = changed
+        await self._save_devices()
+        await self.changed()
+
+    async def _identify(self, did: str) -> None:
+        """Red, green, blue on the strip, then back to what it should show."""
+        light = self.devices[did]
+        try:
+            for rgb in IDENTIFY:
+                await self.transport.set_colour(light, rgb)
+                await asyncio.sleep(self.identify_s)
+        except ConnectorError as exc:
+            await self._failed(did, str(exc))
+            return
+        self._connected.add(did)
+        self._applied.pop(did, None)  # the next step puts the song's colour back
+        if did not in self._driven() and did not in self._matching:
+            # Not following: rest on white, or off if that's what it does when sync stops.
+            try:
+                if light.on_stop == "off":
+                    await self.transport.turn_off(light)
+                else:
+                    await self.transport.set_colour(light, REST_RGB)
+            except ConnectorError:
+                pass
+
     async def _drop(self, did: str) -> None:
+        """Stop driving a strip: switch it off if the user asked for that, then let go
+        of it so its phone app can connect again."""
         self._connected.discard(did)
         self._applied.pop(did, None)
+        light = self.devices.get(did)
+        if light is not None and light.on_stop == "off":
+            try:
+                await self.transport.turn_off(light)
+            except Exception:
+                pass
         try:
             await self.transport.disconnect(did)
         except Exception:
@@ -475,32 +702,41 @@ class BluetoothLights:
 
     async def _step(self) -> float | None:
         settings = self.config.data
-        keep = self._followed() if settings["lights_enabled"] else set()
-        # A strip no longer followed is let go, so its phone app can connect again.
-        for did in sorted(self._connected - keep):
+        now = self.clock()
+        for did, until in list(self._matching.items()):
+            if now >= until or did not in self.devices:
+                self._matching.pop(did)
+                await self.changed()
+        keep = self._driven()
+        active = keep | self._matching.keys()
+        # A strip no longer driven is let go, so its phone app can connect again.
+        for did in sorted(self._connected - active):
             await self._drop(did)
         for did in list(self._online):
-            if did not in keep:
+            if did not in active:
                 self._online.pop(did, None)
                 self._problem.pop(did, None)
-        if not keep or not self.playback:
-            # With no track the strips keep their last colour, as Hue's do.
-            return None
-        delays: list[float] = []
-        moving = mode(self.playback, settings) != "off"
-        interval = BEAT_INTERVAL if moving else self.min_interval
-        at = self.clock() + LEAD_S
-        offset = self.before()
-        order = sorted(keep)
-        shown = looks(offset + len(order), self.playback, settings, self.beat, at,
-                      hold=HOLD_S, limited=offset)
-        wants = {did: lamp_rgb(look) for did, look in zip(order, shown[offset:])}
-        if moving:
-            when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S)
-            if when is not None:
-                delays.append(when - at)
-        for did in order:
-            want = wants[did]
+        wants: dict[str, tuple[int, int, int]] = {did: REST_RGB for did in self._matching}
+        delays: list[float] = [until - now for until in self._matching.values()]
+        moving = False
+        if keep and self.playback:
+            moving = mode(self.playback, settings) != "off"
+            at = self.clock() + LEAD_S
+            offset = self.before()
+            order = sorted(keep)
+            shown = looks(offset + len(order), self.playback, settings, self.beat, at,
+                          hold=HOLD_S, limited=offset)
+            for did, look in zip(order, shown[offset:]):
+                wants.setdefault(did, lamp_rgb(look))  # Match colors wins over the song
+            if moving:
+                when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S)
+                if when is not None:
+                    delays.append(when - at)
+        # With no track the strips keep their last colour, as Hue's do.
+        interval = BEAT_INTERVAL if moving or self._matching else self.min_interval
+        for did in sorted(wants):
+            light = self.devices[did]
+            want = (wants[did], light.prefs())
             if self._applied.get(did) == want:
                 continue
             now = self.clock()
@@ -513,7 +749,7 @@ class BluetoothLights:
                 continue
             self._next_send[did] = now + interval
             try:
-                await self.transport.set_colour(self.devices[did], want)
+                await self.transport.set_colour(light, want[0])
             except ConnectorError as exc:
                 await self._failed(did, str(exc))
                 delays.append(self._retry_at[did] - self.clock())

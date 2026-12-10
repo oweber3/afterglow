@@ -28,7 +28,8 @@ GLOW_STYLES = ("orbit", "pulse", "drift", "ambient")
 AUDIO_STATES = ("on", "off", "unavailable")
 LIGHTS_ACTIONS = ("discover", "pair", "cancel", "forget", "identify")
 GOVEE_ACTIONS = ("govee_scan",)
-BLUETOOTH_ACTIONS = ("bluetooth_scan",)
+BLUETOOTH_ACTIONS = ("bluetooth_scan", "bluetooth_identify", "bluetooth_set", "bluetooth_forget",
+                     "bluetooth_match")
 LIGHTS_DEFAULTS: dict[str, Any] = {
     "lights_enabled": False,
     "lights_source": "album",

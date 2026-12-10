@@ -150,8 +150,8 @@ def test_connects_once_sets_up_and_sends_colours(fake_bleak):
         assert client.address == STRIP_ID
         frames = [data for _, data in client.writes]
         assert frames == bluetooth.setup_frames("elk", "ELK-BLEDOM") + [
-            bluetooth.colour_frame("elk", "ELK-BLEDOM", (1, 2, 3)),
-            bluetooth.colour_frame("elk", "ELK-BLEDOM", (4, 5, 6))]
+            bluetooth.colour_frame("elk", "ELK-BLEDOM", bluetooth.strip_rgb((1, 2, 3), STRIP)),
+            bluetooth.colour_frame("elk", "ELK-BLEDOM", bluetooth.strip_rgb((4, 5, 6), STRIP))]
         assert {char for char, _ in client.writes} == {bluetooth.uuid16("fff3")}
         # A failed write drops the link; the next colour connects again.
         FakeClient.fail_write = True
@@ -207,6 +207,7 @@ class FakeStrips:
         self.devices = [bluetooth.BleLight(STRIP_ID, "ELK-BLEDOM", rssi=-50)]
         self.sent = []
         self.disconnected = []
+        self.lights = []  # the strip (with its options) each colour was sent with
         self.error = None
         self.scan_error = None
 
@@ -219,6 +220,10 @@ class FakeStrips:
         if self.error:
             raise ConnectorError(self.error)
         self.sent.append((light.id, rgb))
+        self.lights.append(light)
+
+    async def turn_off(self, light):
+        self.sent.append((light.id, "off"))
 
     async def disconnect(self, did):
         self.disconnected.append(did)
@@ -241,6 +246,7 @@ def brig(tmp_path, monkeypatch):
         lights = controller.LightsController(cfg, tmp_path, publish, govee_transport=govee_fake,
                                              bluetooth_transport=fake)
         lights.bluetooth.min_interval = min_interval
+        lights.bluetooth.identify_s = 0.01
         lights.govee.min_interval = 0.0
         return lights
 
@@ -263,7 +269,9 @@ def test_scan_lists_saves_and_remembers_strips(brig):
             await until(lambda: lights.message["bluetooth"]["devices"])
             assert any(m["bluetooth"]["state"] == "searching" for m in messages)
             assert lights.message["bluetooth"] == {"state": "idle", "error": None, "devices": [{
-                "id": TARGET, "name": "ELK-BLEDOM", "online": None, "problem": None, "signal": "strong"}]}
+                "id": TARGET, "name": "ELK-BLEDOM", "online": None, "problem": None, "signal": "strong",
+                "label": None, "order": "rgb", "on_stop": "keep", "warmth": 0.0, "tint": 0.0,
+                "matching": False}]}
             assert lights.message["state"] == "off"  # Hue is untouched
             assert cfg.data["bluetooth"] == {"devices": [{"id": STRIP_ID, "name": "ELK-BLEDOM"}]}
 
@@ -367,6 +375,123 @@ def test_govee_and_bluetooth_share_one_row_of_colours(brig):
             govee_rgb = govee_fake.colours()[-1]
             strip_rgb = fake.sent[-1][1]
             assert {(govee_rgb["r"], govee_rgb["g"], govee_rgb["b"]), strip_rgb} == {(255, 0, 0), (0, 0, 255)}
+        finally:
+            await lights.stop()
+
+    asyncio.run(run())
+
+
+# -- a strip's own options -----------------------------------------------------------
+
+def test_options_are_validated_saved_and_survive_a_scan():
+    light = bluetooth.with_prefs(STRIP, {"label": " Desk\x00 strip ", "order": "grb", "on_stop": "off",
+                                         "warmth": 0.456, "tint": -7})
+    assert (light.label, light.order, light.on_stop, light.warmth, light.tint) == ("Desk strip", "grb", "off", 0.46, -1.0)
+    assert light.shown_name == "Desk strip"
+    assert bluetooth.with_prefs(light, {"label": "", "order": "xyz", "on_stop": None, "warmth": True,
+                                        "tint": float("nan")}) == bluetooth.replace(light, label=None)
+    saved = light.saved()
+    assert saved == {"id": STRIP_ID, "name": "ELK-BLEDOM", "label": "Desk strip", "order": "grb",
+                     "on_stop": "off", "warmth": 0.46, "tint": -1.0}
+    assert bluetooth.load_devices([saved]) == [light]
+    assert STRIP.saved() == {"id": STRIP_ID, "name": "ELK-BLEDOM"}  # defaults aren't written
+
+
+def test_colours_are_made_linear_matched_and_wires_fixed():
+    plain = STRIP
+    assert bluetooth.strip_rgb((255, 255, 255), plain) == (255, 255, 255)
+    assert bluetooth.strip_rgb((0, 0, 0), plain) == (0, 0, 0)
+    r, g, b = bluetooth.strip_rgb((255, 128, 0), plain)
+    assert (r, b) == (255, 0) and 50 <= g <= 60  # orange stays orange, not yellow
+    assert bluetooth.strip_rgb((10, 0, 0), plain) == (1, 0, 0)  # a dim red stays red, not off
+    warm = bluetooth.strip_rgb((255, 255, 255), bluetooth.replace(STRIP, warmth=1.0))
+    cool = bluetooth.strip_rgb((255, 255, 255), bluetooth.replace(STRIP, warmth=-1.0))
+    assert warm[0] == 255 and warm[2] < 110 and cool[2] == 255 and cool[0] < 110
+    pink = bluetooth.strip_rgb((255, 255, 255), bluetooth.replace(STRIP, tint=1.0))
+    green = bluetooth.strip_rgb((255, 255, 255), bluetooth.replace(STRIP, tint=-1.0))
+    assert pink[1] < 130 < pink[0] and green[1] == 255 > green[0]
+    assert bluetooth.strip_rgb((255, 0, 0), bluetooth.replace(STRIP, order="grb")) == (0, 255, 0)
+    assert bluetooth.strip_rgb((0, 255, 0), bluetooth.replace(STRIP, order="rbg")) == (0, 0, 255)
+    # Black first (some controllers ignore power-off), then power-off.
+    assert bluetooth.off_frames("elk", "ELK-BLEDOM") == [bytes.fromhex("7e00050300000000ef"), bytes.fromhex("7e0004000000ff00ef")]
+    assert bluetooth.off_frames("triones", "Triones") == [bytes.fromhex("5600000000f0aa"), bytes.fromhex("cc2433")]
+    assert bluetooth.off_frames("bj", "BJ_LED") == [bytes.fromhex("6996050200 0000".replace(" ", "")), bytes.fromhex("6996020100")]
+
+
+def test_identify_set_match_and_forget(brig):
+    make, fake, cfg, messages, _ = brig
+    cfg.save_bluetooth_devices([STRIP.saved()])
+    lights = make()
+    act = lambda **m: lights.request({"action": m.pop("action"), "target": TARGET, **m})
+
+    def strip():
+        return lights.message["bluetooth"]["devices"][0]
+
+    async def run():
+        lights.start()
+        try:
+            # Identify on a strip that isn't following: red, green, blue, then it rests on white.
+            act(action="bluetooth_identify")
+            await until(lambda: len(fake.sent) == 4)
+            assert [rgb for _, rgb in fake.sent] == [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)]
+            await until(lambda: fake.disconnected == [STRIP_ID])  # then it lets go
+
+            # Options are saved and come back in the message; junk is ignored.
+            act(action="bluetooth_set", label="Desk", order="rbg", on_stop="off", warmth=0.3, tint=0.1)
+            await until(lambda: strip()["label"] == "Desk")
+            assert (strip()["order"], strip()["on_stop"], strip()["warmth"], strip()["tint"]) == ("rbg", "off", 0.3, 0.1)
+            assert cfg.data["bluetooth"]["devices"][0]["label"] == "Desk"
+            lights.request({"action": "bluetooth_set", "target": "ble:00:00:00:00:00:00", "label": "x"})
+            lights.request({"action": "bluetooth_set", "target": 7, "label": "x"})
+            act(action="bluetooth_set", order="weird")
+            await asyncio.sleep(0.05)
+            assert strip()["order"] == "rbg"
+
+            # Match colors: white while on, with the strip's options; a warmth change resends it.
+            fake.sent.clear()
+            act(action="bluetooth_match", on=True)
+            await until(lambda: fake.sent)
+            assert fake.sent[-1] == (STRIP_ID, (255, 255, 255)) and fake.lights[-1].warmth == 0.3
+            assert strip()["matching"] is True
+            act(action="bluetooth_set", warmth=0.5)
+            await until(lambda: fake.lights[-1].warmth == 0.5)
+            act(action="bluetooth_match", on=False)
+            # Not following, and it switches off when Afterglow stops: off, then let go.
+            await until(lambda: fake.sent[-1] == (STRIP_ID, "off"))
+            assert strip()["matching"] is False
+
+            # Following the music, then sync off: it switches off too.
+            lights.set_playback(Playback("song", True, "#ff0000", ()))
+            follow(cfg, lights, TARGET, lights_source="accent", lights_brightness=1.0)
+            await until(lambda: fake.sent[-1] == (STRIP_ID, (255, 0, 0)))
+            cfg.apply_settings({"lights_enabled": False})
+            lights.settings_changed()
+            await until(lambda: fake.sent[-1] == (STRIP_ID, "off"))
+
+            act(action="bluetooth_forget")
+            await until(lambda: not lights.message["bluetooth"]["devices"])
+            assert "bluetooth" not in cfg.data
+        finally:
+            await lights.stop()
+
+    asyncio.run(run())
+
+
+def test_a_scan_keeps_a_strips_options_and_a_strip_with_options(brig):
+    make, fake, cfg, _, _ = brig
+    cfg.save_bluetooth_devices([{**STRIP.saved(), "label": "Desk", "order": "grb"}])
+    lights = make()
+
+    async def run():
+        lights.start()
+        try:
+            lights.request({"action": "bluetooth_scan"})
+            await until(lambda: lights.message["bluetooth"]["devices"][0]["signal"] == "strong")
+            assert lights.message["bluetooth"]["devices"][0]["label"] == "Desk"
+            fake.devices = []  # out of range: still listed, because it has options
+            lights.request({"action": "bluetooth_scan"})
+            await until(lambda: lights.message["bluetooth"]["error"] == "not_found")
+            assert lights.message["bluetooth"]["devices"][0]["order"] == "grb"
         finally:
             await lights.stop()
 

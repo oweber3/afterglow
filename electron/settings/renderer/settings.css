@@ -595,7 +595,8 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 .group > .setting + div .setting::before,
 #lights-bridges .setting::before,
 #lights-govee-devices .setting::before,
-#lights-bluetooth-devices .setting::before {
+#lights-bluetooth-devices > .setting::before,
+.strip-panel .setting + .setting::before {
   content: "";
   position: absolute;
   top: 0;
@@ -994,6 +995,18 @@ form.control.end { flex-wrap: wrap; }
 .govee-hint { margin: var(--ag-space-10) var(--ag-space-4) 0; }
 .follow { font-size: var(--ag-text-12-5); color: var(--ag-muted); white-space: nowrap; }
 .govee-off small { color: var(--ag-warning); }
+/* A Bluetooth strip's options, opened under its row (lightspage.mjs, renderStrips) */
+.strip .text { display: flex; flex-direction: column; align-items: flex-start; }
+.strip-more { margin-top: var(--ag-space-4); }
+.strip-panel { margin: 0 var(--ag-space-12) var(--ag-space-12); border-radius: var(--ag-radius-12); background: var(--ag-white-05); }
+.strip-panel[hidden] { display: none; }
+.strip-panel .setting { padding: var(--ag-space-12) var(--ag-space-16); }
+.strip-panel .field { width: 14em; }
+.strip-panel .setting[hidden] { display: none; }
+.strip-panel output { min-width: 11ch; } /* "Warmer 100" and "Neutral" take the same room */
+.strip-match { display: flex; align-items: center; gap: var(--ag-space-12); }
+.strip-white { width: var(--ag-space-28); height: var(--ag-space-28); border-radius: var(--ag-radius-6); background: var(--ag-white); }
+.strip-white[hidden] { display: none; }
 .tgt-pick { display: flex; align-items: center; gap: var(--ag-space-12); cursor: pointer; min-width: 0; }
 input.check {
   -webkit-appearance: none;

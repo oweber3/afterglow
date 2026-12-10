@@ -27,6 +27,19 @@ test('actions: only the contract\'s, with their fields checked', () => {
   assert.deepEqual(actionMessage({ action: 'identify', target: 'light:3f2a-91' }), { ...base, action: 'identify', target: 'light:3f2a-91' });
   assert.deepEqual(actionMessage({ action: 'govee_scan', ip: '8.8.8.8' }), { ...base, action: 'govee_scan' });
   assert.deepEqual(actionMessage({ action: 'bluetooth_scan', id: 'x' }), { ...base, action: 'bluetooth_scan' });
+  const strip = 'ble:BE:59:82:01:37:65';
+  assert.deepEqual(actionMessage({ action: 'bluetooth_identify', target: strip, x: 1 }), { ...base, action: 'bluetooth_identify', target: strip });
+  assert.deepEqual(actionMessage({ action: 'bluetooth_forget', target: strip }), { ...base, action: 'bluetooth_forget', target: strip });
+  assert.deepEqual(actionMessage({ action: 'bluetooth_match', target: strip, on: false }), { ...base, action: 'bluetooth_match', target: strip, on: false });
+  assert.deepEqual(actionMessage({ action: 'bluetooth_set', target: strip, label: 'Desk', order: 'grb', on_stop: 'off', warmth: -0.5, tint: 1, app_key: 'x' }),
+    { ...base, action: 'bluetooth_set', target: strip, label: 'Desk', order: 'grb', on_stop: 'off', warmth: -0.5, tint: 1 });
+  assert.deepEqual(actionMessage({ action: 'bluetooth_set', target: strip, label: '', order: 'bgr', warmth: 2 }), { ...base, action: 'bluetooth_set', target: strip, label: '' });
+  for (const bad of [
+    { action: 'bluetooth_identify', target: 'room:abc' }, { action: 'bluetooth_forget' },
+    { action: 'bluetooth_match', target: strip }, { action: 'bluetooth_match', target: strip, on: 'yes' },
+    { action: 'bluetooth_set', target: strip }, { action: 'bluetooth_set', target: strip, order: 'bgr', label: 'x'.repeat(41) },
+    { action: 'bluetooth_set', target: 'ble:../../x', label: 'x' },
+  ]) assert.equal(actionMessage(bad), null, JSON.stringify(bad));
   // extra fields never pass through
   assert.deepEqual(actionMessage({ action: 'discover', app_key: 'secret', host: 'x' }), { ...base, action: 'discover' });
   for (const bad of [

@@ -7,6 +7,7 @@ import {
   beatNote, BEAT_OPTIONS, LIGHTS_BEATS,
   normalizeGovee, goveeErrorText, GOVEE_ERROR_TEXT, GOVEE_LAN_HINT, goveeDetail, showSyncOptions,
   normalizeBluetooth, bluetoothErrorText, BLUETOOTH_ERROR_TEXT, BLUETOOTH_HINT, bluetoothDetail,
+  stripName, matchText, ORDER_OPTIONS, ON_STOP_OPTIONS, STRIP_ORDERS, STRIP_ON_STOP,
 } from "../settings/renderer/lights.mjs";
 import { sanitizePatch, flattenState, PendingEdits, DEFAULTS, SETTING_KEYS } from "../settings/renderer/model.mjs";
 
@@ -243,8 +244,9 @@ test("govee: the line under a light, and when the Sync options show", () => {
 });
 
 // -- Bluetooth strips -----------------------------------------------------------------
-const strip = { id: "ble:BE:59:82:01:37:65", name: "ELK-BLEDOM", online: true, problem: null, signal: "strong" };
-const macStrip = { id: "ble:5D6B1C1E-3B2A-4C6F-9E1D-0A1B2C3D4E5F", name: "Triones:B302", online: null, problem: null, signal: null };
+const opts = { label: null, order: "rgb", on_stop: "keep", warmth: 0, tint: 0, matching: false };
+const strip = { id: "ble:BE:59:82:01:37:65", name: "ELK-BLEDOM", online: true, problem: null, signal: "strong", ...opts };
+const macStrip = { id: "ble:5D6B1C1E-3B2A-4C6F-9E1D-0A1B2C3D4E5F", name: "Triones:B302", online: null, problem: null, signal: null, ...opts };
 
 test("bluetooth: the added part of the message, made safe; an older backend sends none", () => {
   const n = normalizeLights(msg({ bluetooth: { state: "searching", error: null, devices: [strip, macStrip] } }));
@@ -271,6 +273,26 @@ test("bluetooth: the hint, the errors and the line under a strip", () => {
   assert.equal(showSyncOptions("setup", withStrip), true, "a strip alone: no Hue Bridge needed");
   assert.deepEqual(lightsActions.bluetoothScan(), { action: "bluetooth_scan" });
   assert.deepEqual(sanitizePatch({ lights_targets: [strip.id, macStrip.id] }).settings, { lights_targets: [strip.id, macStrip.id] });
+});
+
+test("bluetooth: a strip's options, made safe, and the actions that change them", () => {
+  const set = { ...strip, label: "Desk", order: "grb", on_stop: "off", warmth: 0.4, tint: -0.25, matching: true };
+  assert.deepEqual(normalizeBluetooth({ devices: [set] }).devices, [set]);
+  const odd = normalizeBluetooth({ devices: [{ ...strip, label: 7, order: "bgr", on_stop: "explode", warmth: 9, tint: NaN, matching: "yes" }] });
+  assert.deepEqual(odd.devices, [{ ...strip, warmth: 1 }]);
+  assert.equal(stripName(set), "Desk");
+  assert.equal(stripName(strip), "ELK-BLEDOM");
+  assert.deepEqual(ORDER_OPTIONS.map(([v]) => v), STRIP_ORDERS);
+  assert.deepEqual(ON_STOP_OPTIONS.map(([v]) => v), STRIP_ON_STOP);
+  assert.equal(matchText("warmth", 0), "Neutral");
+  assert.equal(matchText("warmth", 0.35), "Warmer 35");
+  assert.equal(matchText("warmth", -1), "Cooler 100");
+  assert.equal(matchText("tint", 0.2), "Pinker 20");
+  assert.equal(matchText("tint", -0.05), "Greener 5");
+  assert.deepEqual(lightsActions.bluetoothIdentify(strip.id), { action: "bluetooth_identify", target: strip.id });
+  assert.deepEqual(lightsActions.bluetoothForget(strip.id), { action: "bluetooth_forget", target: strip.id });
+  assert.deepEqual(lightsActions.bluetoothMatch(strip.id, 1), { action: "bluetooth_match", target: strip.id, on: true });
+  assert.deepEqual(lightsActions.bluetoothSet(strip.id, { warmth: 0.2 }), { action: "bluetooth_set", target: strip.id, warmth: 0.2 });
 });
 
 test("follow the beat: the choices, the backend's rules and the note under them", () => {
