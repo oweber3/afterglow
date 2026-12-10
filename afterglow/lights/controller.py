@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from ..config import Config
-from ..protocol import GOVEE_ACTIONS, LIGHTS_ACTIONS, lights_msg
+from ..protocol import BLUETOOTH_ACTIONS, GOVEE_ACTIONS, LIGHTS_ACTIONS, lights_msg
+from .bluetooth import BluetoothLights
+from .bluetooth import Transport as BluetoothTransport
 from .discovery import lan_host
 from .govee import GoveeLights, Transport
 from .hue import HueConnector, load_pairing
@@ -29,7 +31,8 @@ Publish = Callable[[dict[str, Any]], Awaitable[None]]
 
 class LightsController:
     def __init__(self, config: Config, cache_dir: Path, publish: Publish,
-                 connector: Connector | None = None, govee_transport: Transport | None = None):
+                 connector: Connector | None = None, govee_transport: Transport | None = None,
+                 bluetooth_transport: BluetoothTransport | None = None):
         self.config = config
         self.cache_dir = cache_dir
         self.publish = publish
@@ -40,7 +43,11 @@ class LightsController:
         # Govee runs its own loop beside the Hue one and shares the settings,
         # the beat and the row of lamps the colours are spread across.
         self.govee = GoveeLights(config, cache_dir, self._republish, govee_transport,
-                                 beat=self.beat, hue_lamps=self._hue_lamp_count)
+                                 beat=self.beat, hue_lamps=self._hue_lamp_count,
+                                 after=lambda: self.bluetooth.followed_count())
+        # Bluetooth strips: a third loop, after the Hue and Govee lamps in the row.
+        self.bluetooth = BluetoothLights(config, self._republish, bluetooth_transport,
+                                         beat=self.beat, before=self._lamps_before_bluetooth)
         self.bridges: dict[str, Bridge] = {}
         self.inventory: Inventory | None = None
         self.playback: Playback | None = None
@@ -63,7 +70,7 @@ class LightsController:
         self._message = lights_msg(state,
                                    provider=self.connector.provider,
                                    bridge=self.pairing.bridge.public() if self.pairing else None,
-                                   govee=self.govee.public())
+                                   govee=self.govee.public(), bluetooth=self.bluetooth.public())
 
     @property
     def message(self) -> dict[str, Any]:
@@ -75,6 +82,7 @@ class LightsController:
         self._interrupt_action = asyncio.Event()
         self._task = asyncio.create_task(self._run(), name="afterglow-lights")
         self.govee.start()
+        self.bluetooth.start()
 
     async def stop(self) -> None:
         self._closing = True
@@ -85,10 +93,14 @@ class LightsController:
                 await self._task
                 self._task = None
         finally:
-            await self.govee.stop()
+            try:
+                await self.govee.stop()
+            finally:
+                await self.bluetooth.stop()
 
     def set_playback(self, playback: Playback | None) -> None:
         self.govee.set_playback(playback)
+        self.bluetooth.set_playback(playback)
         if playback != self.playback:
             self.playback = playback
             self._wake.set()
@@ -105,12 +117,16 @@ class LightsController:
         if self.beat.update(msg) and self.wants_audio():
             self._wake.set()
             self.govee.wake()
+            self.bluetooth.wake()
 
     def _hue_lamp_count(self) -> int:
         """The selected Hue lamps: the first slots of the row (show.py)."""
         if self.inventory is None or not self._enabled:
             return 0
         return len(selected_lamps(self.inventory, self.config.data["lights_targets"]))
+
+    def _lamps_before_bluetooth(self) -> int:
+        return self._hue_lamp_count() + self.govee.followed_count()
 
     def settings_changed(self) -> None:
         enabled = self.config.data["lights_enabled"]
@@ -121,11 +137,15 @@ class LightsController:
         self._enabled = enabled
         self._wake.set()
         self.govee.wake()
+        self.bluetooth.wake()
 
     def request(self, message: dict[str, Any]) -> None:
         action = message.get("action")
         if action in GOVEE_ACTIONS:
             self.govee.request(action)
+            return
+        if action in BLUETOOTH_ACTIONS:
+            self.bluetooth.request(action)
             return
         if action == "identify" and self.message["state"] != "connected":
             return
@@ -149,14 +169,14 @@ class LightsController:
             bridge=self._public(self.pairing.bridge.public()) if self.pairing else None,
             bridges=[self._public(b.public(discovered=True)) for b in self.bridges.values()],
             targets=[self._public(t.public()) for t in self.inventory.targets] if self.inventory else [],
-            error=error, govee=self.govee.public(),
+            error=error, govee=self.govee.public(), bluetooth=self.bluetooth.public(),
         )
         if self._message != message:
             self._message = message
             await self.publish(message)
 
     async def _republish(self) -> None:
-        """Govee changed: send the same Hue state with the new Govee part."""
+        """Govee or Bluetooth changed: send the same Hue state with the new part."""
         await self._publish(self._message["state"], self._message["error"])
 
     def _open_journal(self, pairing: Pairing) -> Journal:
@@ -481,7 +501,7 @@ class LightsController:
         # What each lamp should show when this command lands, not now: a pulse
         # sent HUE_LEAD_S early lights up on the beat.
         at = time.monotonic() + HUE_LEAD_S
-        slots = len(selected) + self.govee.followed_count()
+        slots = len(selected) + self.govee.followed_count() + self.bluetooth.followed_count()
         pending = [fade for fade in fades(self.inventory, self.playback, settings, selected,
                                           self.beat, at, slots=slots)
                    if any(self._applied.get(rid) != fade.body for rid in fade.members)]

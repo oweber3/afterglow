@@ -594,7 +594,8 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 .group > div + .setting::before,
 .group > .setting + div .setting::before,
 #lights-bridges .setting::before,
-#lights-govee-devices .setting::before {
+#lights-govee-devices .setting::before,
+#lights-bluetooth-devices .setting::before {
   content: "";
   position: absolute;
   top: 0;

@@ -337,12 +337,15 @@ class GoveeLights:
     def __init__(self, config, cache_dir: Path, changed: Callable[[], Awaitable[None]],
                  transport: Transport | None = None, *, min_interval: float = MIN_INTERVAL,
                  check_interval: float = CHECK_INTERVAL, clock: Callable[[], float] = time.monotonic,
-                 beat: Beat | None = None, hue_lamps: Callable[[], int] = lambda: 0):
+                 beat: Beat | None = None, hue_lamps: Callable[[], int] = lambda: 0,
+                 after: Callable[[], int] = lambda: 0):
         """`beat`: the shared beat (show.py). `hue_lamps`: how many Hue lamps
-        come before these in the row the colours are spread across."""
+        come before these in the row the colours are spread across; `after`:
+        how many lamps (Bluetooth strips) come after them."""
         self.config = config
         self.beat = beat
         self.hue_lamps = hue_lamps
+        self.after = after
         self.cache_dir = cache_dir
         self.changed = changed
         self.transport = transport or GoveeLan()
@@ -564,7 +567,7 @@ class GoveeLights:
             at = self.clock() + LEAD_S
             offset = self.hue_lamps()
             order = sorted(keep)
-            shown = looks(offset + len(order), self.playback, settings, self.beat, at,
+            shown = looks(offset + len(order) + self.after(), self.playback, settings, self.beat, at,
                           hold=HOLD_S, limited=offset)
             wants = {did: lamp_state(look) for did, look in zip(order, shown[offset:])}
             if moving:

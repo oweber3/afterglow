@@ -6,6 +6,7 @@ import {
   groupTargets, targetDetail, toggleTarget, selectedCount, targetsHint, parseBridgeAddress, lightsActions, LIGHTS_DEFAULTS, BUTTON_SECONDS,
   beatNote, BEAT_OPTIONS, LIGHTS_BEATS,
   normalizeGovee, goveeErrorText, GOVEE_ERROR_TEXT, GOVEE_LAN_HINT, goveeDetail, showSyncOptions,
+  normalizeBluetooth, bluetoothErrorText, BLUETOOTH_ERROR_TEXT, BLUETOOTH_HINT, bluetoothDetail,
 } from "../settings/renderer/lights.mjs";
 import { sanitizePatch, flattenState, PendingEdits, DEFAULTS, SETTING_KEYS } from "../settings/renderer/model.mjs";
 
@@ -239,6 +240,37 @@ test("govee: the line under a light, and when the Sync options show", () => {
   assert.deepEqual(lightsActions.goveeScan(), { action: "govee_scan" });
   // Following a Govee light is a target like any other.
   assert.deepEqual(toggleTarget(["room:abc"], lamp.id, true), ["room:abc", lamp.id]);
+});
+
+// -- Bluetooth strips -----------------------------------------------------------------
+const strip = { id: "ble:BE:59:82:01:37:65", name: "ELK-BLEDOM", online: true, problem: null, signal: "strong" };
+const macStrip = { id: "ble:5D6B1C1E-3B2A-4C6F-9E1D-0A1B2C3D4E5F", name: "Triones:B302", online: null, problem: null, signal: null };
+
+test("bluetooth: the added part of the message, made safe; an older backend sends none", () => {
+  const n = normalizeLights(msg({ bluetooth: { state: "searching", error: null, devices: [strip, macStrip] } }));
+  assert.deepEqual(n.bluetooth, { state: "searching", error: null, devices: [strip, macStrip] });
+  assert.deepEqual(normalizeLights(msg()).bluetooth, { state: "idle", error: null, devices: [] });
+  const odd = normalizeBluetooth({ state: "x", error: "", devices: [null, { id: "govee:AA" }, { id: "ble:zz" },
+    { ...strip, name: "", online: "yes", problem: "<b>", signal: "loud" }] });
+  assert.deepEqual(odd, { state: "idle", error: null, devices: [{ ...strip, name: "Bluetooth strip", online: null, problem: null, signal: null }] });
+});
+
+test("bluetooth: the hint, the errors and the line under a strip", () => {
+  assert.match(BLUETOOTH_HINT, /Lotus Lantern/);
+  assert.match(bluetoothErrorText("not_found"), /Close the strip's app/);
+  assert.match(bluetoothErrorText("no_bluetooth"), /Turn Bluetooth on/);
+  assert.equal(bluetoothErrorText("new_code"), BLUETOOTH_ERROR_TEXT.failed);
+  assert.equal(bluetoothErrorText(null), "");
+  assert.equal(bluetoothDetail(strip), "Connected · ID …37:65");
+  assert.equal(bluetoothDetail({ ...strip, online: null }), "Close by · ID …37:65");
+  assert.equal(bluetoothDetail({ ...strip, online: null, signal: "weak" }), "Far away · ID …37:65");
+  assert.equal(bluetoothDetail(macStrip), "ID …D4E5F");
+  assert.match(bluetoothDetail({ ...strip, online: false }), /Not answering/);
+  assert.match(bluetoothDetail({ ...strip, online: false, problem: "unsupported" }), /can't control this strip/);
+  const withStrip = normalizeLights(msg({ bluetooth: { devices: [strip] } }));
+  assert.equal(showSyncOptions("setup", withStrip), true, "a strip alone: no Hue Bridge needed");
+  assert.deepEqual(lightsActions.bluetoothScan(), { action: "bluetooth_scan" });
+  assert.deepEqual(sanitizePatch({ lights_targets: [strip.id, macStrip.id] }).settings, { lights_targets: [strip.id, macStrip.id] });
 });
 
 test("follow the beat: the choices, the backend's rules and the note under them", () => {

@@ -28,6 +28,7 @@ GLOW_STYLES = ("orbit", "pulse", "drift", "ambient")
 AUDIO_STATES = ("on", "off", "unavailable")
 LIGHTS_ACTIONS = ("discover", "pair", "cancel", "forget", "identify")
 GOVEE_ACTIONS = ("govee_scan",)
+BLUETOOTH_ACTIONS = ("bluetooth_scan",)
 LIGHTS_DEFAULTS: dict[str, Any] = {
     "lights_enabled": False,
     "lights_source": "album",
@@ -297,10 +298,12 @@ def lights_settings_fields(settings: dict[str, Any]) -> dict[str, Any]:
 
 def lights_msg(state: str, *, provider: str = "hue", bridges: list[dict[str, Any]] | None = None,
                bridge: dict[str, str] | None = None, targets: list[dict[str, Any]] | None = None,
-               error: str | None = None, govee: dict[str, Any] | None = None) -> dict[str, Any]:
+               error: str | None = None, govee: dict[str, Any] | None = None,
+               bluetooth: dict[str, Any] | None = None) -> dict[str, Any]:
     return _msg("lights", provider=provider, state=state, bridges=bridges or [], bridge=bridge,
                 targets=(targets or []) if state == "connected" else [], error=error,
-                govee=govee or {"state": "idle", "error": None, "devices": []})
+                govee=govee or {"state": "idle", "error": None, "devices": []},
+                bluetooth=bluetooth or {"state": "idle", "error": None, "devices": []})
 
 
 _OMIT: Any = object()  # status_msg: an added field that was not passed is left out

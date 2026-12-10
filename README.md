@@ -12,7 +12,7 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 - **Real album art, live when available.** Use the cover as any look's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalog.
 - **A glow around each screen.** Orbit, Pulse, Drift or Ambient, in Calm, Normal or Lively, following the beat.
 - **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next look. Choose where it sits, how big it is and when it hides.
-- **Lights that follow the album colors and the beat.** Philips Hue lights and Govee lamps (over your home network, no account) take the cover's colors, each color on its share of your lights, and can pulse on the beat with the screen's glow. Off until you set it up: see [Lights](#lights-philips-hue-and-govee).
+- **Lights that follow the album colors and the beat.** Philips Hue lights, Govee lamps (over your home network, no account) and Bluetooth LED strips take the cover's colors, each color on its share of your lights, and can pulse on the beat with the screen's glow. Off until you set it up: see [Lights](#lights-philips-hue-govee-and-bluetooth-strips).
 - **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
 - **Out of the way.** It lives in the tray or menu bar, can start with your computer, and updates itself.
 
@@ -95,7 +95,7 @@ See [electron/README.md](electron/README.md) for hotkeys, the tray, the settings
 
 `mock/feed.py` speaks the same message format with made-up songs, so views can be developed without Apple Music. See [mock/README.md](mock/README.md).
 
-## Lights (Philips Hue and Govee)
+## Lights (Philips Hue, Govee and Bluetooth strips)
 
 Afterglow can fade Philips Hue color lights to the song's album colors, the app's accent color, or a fixed color. Sync starts off. In **Settings → Lights**, search for your Hue Bridge or enter its LAN address, then press the round button on the bridge when prompted. Select the rooms, zones or lights you want to sync, use **Identify** to see which lights a target controls, then turn **Sync lights** on.
 
@@ -103,7 +103,9 @@ Pairing and light control run on your home network. Search checks the LAN first 
 
 Govee lights use Govee's official LAN API, with no account or key. In the Govee Home app, open the light's settings and switch on **LAN Control**. Then press **Scan** under **Govee** in **Settings → Lights** and switch on **Follow the music** for each light. A Govee light shows one color at a time and changes at most about twice a second (ten times while it follows the beat). Govee lights can't fade, so the fade speed applies to Hue only. Afterglow remembers the lights it found and looks for a light again if its address changes. Real-lamp checks: [docs/GOVEE_TESTING.md](docs/GOVEE_TESTING.md).
 
-**Album colors.** With **Colors from: Album**, the lights take the cover's own colors, each on its share of your lights. A mostly blue cover with a red title gives mostly blue lights and one red one, and lights next to each other get different colors when there are enough of them. Hue and Govee lights count as one room. Pale colors get a little more saturation, because LEDs show pale colors as washed-out white. Greys and whites become white light, warmer or cooler to match the gray. A dark cover dims the lights instead of being lifted to full brightness, but they never go dark.
+Bluetooth LED strips work without an account or hub: Afterglow talks to the strip over Bluetooth, the way its phone app does. It knows the three controllers most no-name and store-brand strips use: ELK-BLEDOM/MELK (apps such as Lotus Lantern, duoCo Strip, Lotus Lamp X), Triones (HappyLighting, Triones, LED BLE) and BJ_LED (MohuanLED). Close the strip's app on your phone first (a strip takes one connection at a time and hides while it has one), press **Scan** under **Bluetooth strips** and switch on **Follow the music** for your strip. Neighbors' strips turn up too, often with the same name, so each row says how close the strip is and how its ID ends. A strip that answers to none of the three is listed as one Afterglow can't control yet. The strip shows one color at a time, up to about five changes a second (more while it follows the beat), and can't fade. Strips can't report their own state, so a strip keeps its last color when sync stops; Afterglow lets go of it so its phone app can connect again. On a Mac, macOS asks for Bluetooth permission the first time. Current Monster Smart Lighting strips are Wi-Fi devices and are not supported yet; Monster strips that pair with a Bluetooth-only app may work if they use one of these controllers. Real-strip checks: [docs/BLUETOOTH_TESTING.md](docs/BLUETOOTH_TESTING.md).
+
+**Album colors.** With **Colors from: Album**, the lights take the cover's own colors, each on its share of your lights. A mostly blue cover with a red title gives mostly blue lights and one red one, and lights next to each other get different colors when there are enough of them. Hue and Govee lights and Bluetooth strips count as one room. Pale colors get a little more saturation, because LEDs show pale colors as washed-out white. Greys and whites become white light, warmer or cooler to match the gray. A dark cover dims the lights instead of being lifted to full brightness, but they never go dark.
 
 **Follow the beat.** **Pulse** makes the lights flash on every beat, together with the screen's glow. **Color shift** moves the colors one light along every bar (four beats). Both get brighter in the loud parts of the song. The lights and the screens use the same beat clock (`afterglow/rhythm.py`), which works out the song's tempo and sends each command early, so the lights land on the beat instead of after it. A Hue Bridge takes about ten commands a second, so with more Hue lights than that allows, they take turns. When there is no steady beat (a quiet intro, a breakdown), Pulse holds the plain colors and Color shift moves every 8 seconds. Beat effects stop while paused, with **Reduce Motion** on, or when `audio_enabled` is `false`. Above about 166 beats a minute the lights pulse on every other beat, so they never flash three times a second or more, and a pulse never goes fully on and off.
 
@@ -227,13 +229,13 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `all_monitors_enabled` | Master on/off for every monitor. |
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
-| `lights_enabled` | Turns light sync (Hue and Govee) on. Default `false`. |
+| `lights_enabled` | Turns light sync (Hue, Govee and Bluetooth strips) on. Default `false`. |
 | `lights_source` | `album` gives the selected lights the cover's colors, each on its share of them. `accent` uses `accent_color` or the album accent. `fixed` uses `lights_color`. Default `album`. |
 | `lights_color` | Lower-case `#rrggbb` used by the fixed source. Default `#ff8a3d`. |
 | `lights_brightness` | Brightness from `0.1` to `1.0`. Default `0.7`. |
 | `lights_speed` | `slow` fades in about 4 s, `medium` in 2 s, and `fast` in 0.8 s. Default `medium`. |
 | `lights_dim_on_pause` | Dims to 30% of the selected brightness when playback pauses. Default `true`. |
-| `lights_targets` | Up to 50 target IDs from the `lights` message: Hue targets and Govee lights (`govee:<device>`). Default `[]`. |
+| `lights_targets` | Up to 50 target IDs from the `lights` message: Hue targets, Govee lights (`govee:<device>`) and Bluetooth strips (`ble:<device>`). Default `[]`. |
 | `lights_beat` | Follow the beat: `off` (colors only), `pulse` (flash on every beat) or `shift` (the colors move one light along every bar). Off while paused and with `reduced_motion`. Default `off`. |
 | `glow_enabled` | Glow overlay on/off. Default `true`. |
 | `glow_style` | `orbit` (light traveling round the border), `pulse`, `drift` (an uneven line of light gliding round the edge), or `ambient` (steady glow taking its colors from each side of the album cover). Default `orbit`. |
@@ -595,7 +597,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `lens_text` / `lens_accent_words`, `liquid_background` / `liquid_highlight` / `liquid_melt`, `map_fills_display` / `map_tilted` / `map_background`, `eclipse_flow`, `notifications_background` / `notifications_top`, 103 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on (the default). A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 - `motion_backgrounds` (added, default `true`): `true` when a view may play `track.motion` behind its lyrics (the "Album art" background); only a real `false` turns it off, and a missing one means `true`. Has no effect while `motion_artwork` is `false`.
-- The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue`, and the Govee lights it found under `govee` (`{"devices": [{"id", "ip", "sku"}]}`), in the config file and keeps them out of the WebSocket settings.
+- The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue`, the Govee lights it found under `govee` (`{"devices": [{"id", "ip", "sku"}]}`), and the Bluetooth strips it found under `bluetooth` (`{"devices": [{"id", "name"}]}`), in the config file and keeps them out of the WebSocket settings.
 
 ### `status` (server → client)
 
@@ -666,12 +668,17 @@ Raw timing data for the test page, sent on each new position report from the pla
   "error": null,
   "govee": { "state": "idle", "error": null,
              "devices": [{ "id": "govee:1F:80:C5:32:32:36:72:4E", "name": "Govee Floor Lamp",
-                           "sku": "H6076", "ip": "192.168.1.23", "online": true }] } }
+                           "sku": "H6076", "ip": "192.168.1.23", "online": true }] },
+  "bluetooth": { "state": "idle", "error": null,
+                 "devices": [{ "id": "ble:BE:59:82:01:37:65", "name": "ELK-BLEDOM", "online": true,
+                               "problem": null, "signal": "strong" }] } }
 ```
 
 Clients subscribed to `lights` get the current state on subscribe and subsequent changes. States are `off`, `searching`, `not_paired`, `press_button`, `connecting`, `connected`, `unreachable`, and `error`. An unreachable saved bridge is retried automatically. Revoked pairing moves to `not_paired` with `unauthorized`.
 
 `govee` (added) is always present and reports the Govee lights independently of the Hue `state`. Its `state` is `idle` or `searching`; `error` is null or one of `not_found` (a scan found nothing: LAN Control is probably off), `port_busy` (another program holds UDP port 4002), or `failed`. Each device's `id` is the target ID to put in `lights_targets` to make it follow the music; `online` is `true`, `false` (not answering; retried automatically) or `null` (not checked yet).
+
+`bluetooth` (added) is always present and reports the Bluetooth LED strips the same way. `error` is null or one of `not_found` (a scan found no strip), `no_bluetooth` (Bluetooth is off or missing) or `failed`. Each device's `id` (`ble:` and the Bluetooth address, or on a Mac its CoreBluetooth UUID) is its target ID; `online` is as for Govee; `problem` is null, `unsupported` (the strip speaks none of the known command sets) or `no_bluetooth`; `signal` is `strong`, `fair`, `weak` (how close it seemed at the last scan) or null.
 
 `bridges` and `targets` are always arrays. Targets are available while connected and sorted by kind (room, zone, single color light), then by name. `bridge` is null when unpaired. `error` is null or one of `button_timeout`, `not_found`, `unauthorized`, `bad_host`, or `failed`.
 
@@ -695,9 +702,10 @@ Opt-in streams. Each subscription replaces the previous topics for that client. 
 { "v": 1, "type": "lights_action", "action": "identify", "target": "room:abc" }
 { "v": 1, "type": "lights_action", "action": "forget" }
 { "v": 1, "type": "lights_action", "action": "govee_scan" }
+{ "v": 1, "type": "lights_action", "action": "bluetooth_scan" }
 ```
 
-`discover` searches for bridges. Pair a discovered ID or provide a private LAN IP (RFC 1918 or link-local) or a `.local` name. Press the bridge button within 30 seconds. `cancel` (added) stops a pairing wait (`press_button`) without changing an existing pairing; it does nothing in other states. `identify` blinks the lights in the target, and `forget` restores synced lights before removing the pairing. `govee_scan` (added) looks for Govee lights for about two seconds; the result is in `lights.govee`. The state is reported through `lights`.
+`discover` searches for bridges. Pair a discovered ID or provide a private LAN IP (RFC 1918 or link-local) or a `.local` name. Press the bridge button within 30 seconds. `cancel` (added) stops a pairing wait (`press_button`) without changing an existing pairing; it does nothing in other states. `identify` blinks the lights in the target, and `forget` restores synced lights before removing the pairing. `govee_scan` (added) looks for Govee lights for about two seconds; the result is in `lights.govee`. `bluetooth_scan` (added) looks for Bluetooth strips for about six seconds; the result is in `lights.bluetooth`. The state is reported through `lights`.
 
 ```json
 { "v": 1, "type": "control", "action": "seek", "position_ms": 61000 }

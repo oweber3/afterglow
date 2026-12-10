@@ -138,7 +138,8 @@
       "minimumSystemVersion": "13.0",
       "extendInfo": {
         "NSAppleEventsUsageDescription": "Afterglow reads what the Music app is playing (song, position, artwork) and passes on the playback buttons you press in Afterglow.",
-        "NSAudioCaptureUsageDescription": "Afterglow listens to what your Mac is playing to make the glow pulse with the beat. Nothing is recorded or sent anywhere."
+        "NSAudioCaptureUsageDescription": "Afterglow listens to what your Mac is playing to make the glow pulse with the beat. Nothing is recorded or sent anywhere.",
+        "NSBluetoothAlwaysUsageDescription": "Afterglow uses Bluetooth to find and color the LED strips you choose in Settings → Lights."
       }
     },
     "dmg": {

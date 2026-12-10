@@ -5,6 +5,7 @@
 # version, rebuild, and test the built app.
 annotated-doc==0.0.7
 annotated-types==0.8.0
+bleak==3.1.0
 anyio==4.16.0
 certifi==2026.11.20
 cffi==2.1.1
@@ -23,6 +24,8 @@ pydantic==2.14.4
 pydantic_core==2.50.5
 pyobjc-core==13.1
 pyobjc-framework-Cocoa==13.1
+pyobjc-framework-CoreBluetooth==13.1
+pyobjc-framework-libdispatch==13.1
 pyobjc-framework-Quartz==13.1
 python-dotenv==1.2.4
 PyYAML==6.0.4

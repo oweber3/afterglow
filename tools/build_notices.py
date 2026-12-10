@@ -265,6 +265,13 @@ VENDORED = {
         "The pyobjc-core wheel carries no license file: this is PyObjC's own text, from the "
         "pyobjc-framework-Cocoa 13.1 wheel (the same project and license).",
     ),
+    "pyobjc-framework-libdispatch": (
+        "MIT",
+        "https://github.com/ronaldoussoren/pyobjc",
+        "pyobjc",
+        "The pyobjc-framework-libdispatch wheel carries no license file: this is PyObjC's own "
+        "text, from the pyobjc-framework-Cocoa 13.1 wheel (the same project and license).",
+    ),
 }
 
 # Libraries a wheel compiles in, in front of the Python package's own code, whose license

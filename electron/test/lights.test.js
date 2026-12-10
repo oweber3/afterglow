@@ -26,6 +26,7 @@ test('actions: only the contract\'s, with their fields checked', () => {
   assert.deepEqual(actionMessage({ action: 'identify', target: 'room:abc' }), { ...base, action: 'identify', target: 'room:abc' });
   assert.deepEqual(actionMessage({ action: 'identify', target: 'light:3f2a-91' }), { ...base, action: 'identify', target: 'light:3f2a-91' });
   assert.deepEqual(actionMessage({ action: 'govee_scan', ip: '8.8.8.8' }), { ...base, action: 'govee_scan' });
+  assert.deepEqual(actionMessage({ action: 'bluetooth_scan', id: 'x' }), { ...base, action: 'bluetooth_scan' });
   // extra fields never pass through
   assert.deepEqual(actionMessage({ action: 'discover', app_key: 'secret', host: 'x' }), { ...base, action: 'discover' });
   for (const bad of [
@@ -79,7 +80,7 @@ test('the Lights page is on the tab bar and in the page list, and no pairing key
   for (const text of ['Search for Hue Bridge', "Enter the bridge's address", 'Press the round button on top of your Hue Bridge', 'Cancel', 'Forget', 'Sync lights', 'Colors from', 'Brightness', 'Fade speed', 'Dim when paused', 'Lights to use']) {
     assert.ok(html.includes(text), text);
   }
-  assert.match(html, /Everything stays on your home network\./);
+  assert.match(html, /Everything stays in your home: nothing goes over the internet\./);
   const js = read('settings', 'renderer', 'lightspage.mjs');
   assert.ok(!/app_key|application key|hue-application/i.test(js + html), 'the page never handles the pairing key');
 });

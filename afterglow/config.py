@@ -607,6 +607,16 @@ class Config:
 
         self.update(change)
 
+    def save_bluetooth_devices(self, devices: list[dict[str, str]]) -> None:
+        """Only the backend's Bluetooth scan sets the remembered Bluetooth strips."""
+        def change(data: dict[str, Any]) -> None:
+            if devices:
+                data["bluetooth"] = {"devices": devices}
+            else:
+                data.pop("bluetooth", None)
+
+        self.update(change)
+
     def apply_settings(self, changes: dict[str, Any]) -> list[str]:
         """Apply a client's set_settings: any subset of SETTABLE_KEYS plus
         `monitors: {id: {"view", "enabled"}}`, each validated on its own.

@@ -7,7 +7,7 @@ import {
   LIGHTS_DEFAULTS, normalizeLights, lightsScreen, lightsErrorText, buttonSecondsLeft, countdownText, BUTTON_SECONDS,
   groupTargets, targetDetail, toggleTarget, targetsHint, parseBridgeAddress, lightsActions, cancelStillApplies,
   NOT_AVAILABLE_AFTER_MS, LIGHTS_BRIGHTNESS, goveeErrorText, goveeDetail, showSyncOptions, GOVEE_LAN_HINT,
-  beatNote,
+  beatNote, bluetoothErrorText, bluetoothDetail, BLUETOOTH_HINT,
 } from "./lights.mjs";
 
 const SOURCE_NOTES = {
@@ -32,6 +32,7 @@ export function createLightsPage(ctx) {
   let targetsKey = "";
   let bridgesKey = "";
   let goveeKey = "";
+  let bluetoothKey = "";
 
   const screen = () => lightsScreen({
     lights,
@@ -118,6 +119,8 @@ export function createLightsPage(ctx) {
     const govee = ["setup", "paired"].includes(s.kind);
     show("lights-govee", govee);
     if (govee) renderGovee(eff, live);
+    show("lights-bluetooth", govee);
+    if (govee) renderBluetooth(eff, live);
     const sync = showSyncOptions(s.kind, lights);
     show("lights-sync", sync);
     if (sync) renderSync(eff, live);
@@ -140,9 +143,32 @@ export function createLightsPage(ctx) {
     const key = JSON.stringify([g.devices, selected, live]);
     if (key === goveeKey) return;
     goveeKey = key;
-    const box = $("lights-govee-devices");
-    const hadFocus = box.contains(document.activeElement) ? document.activeElement.dataset.govee : null;
-    box.replaceChildren(...g.devices.map((d) => {
+    deviceSwitches($("lights-govee-devices"), g.devices, selected, live, goveeDetail);
+  }
+
+  function renderBluetooth(eff, live) {
+    const b = lights.bluetooth;
+    const scanning = b.state === "searching";
+    const scan = $("lights-bluetooth-scan");
+    scan.textContent = scanning ? "Scanning…" : b.devices.length || b.error ? "Scan again" : "Scan";
+    scan.disabled = !live || scanning;
+    $("lights-bluetooth-note").textContent = scanning ? "Looking for strips nearby…" : "Looks for them over Bluetooth";
+    show("lights-bluetooth-error", Boolean(b.error) && !scanning);
+    $("lights-bluetooth-error").textContent = bluetoothErrorText(b.error);
+    show("lights-bluetooth-hint", !b.devices.length && !b.error);
+    $("lights-bluetooth-hint").textContent = BLUETOOTH_HINT;
+
+    const selected = Array.isArray(eff.lights_targets) ? eff.lights_targets : [];
+    const key = JSON.stringify([b.devices, selected, live]);
+    if (key === bluetoothKey) return;
+    bluetoothKey = key;
+    deviceSwitches($("lights-bluetooth-devices"), b.devices, selected, live, bluetoothDetail);
+  }
+
+  // One row per Govee light or Bluetooth strip, with its "Follow the music" switch (data-target).
+  function deviceSwitches(box, devices, selected, live, detail) {
+    const hadFocus = box.contains(document.activeElement) ? document.activeElement.dataset.target : null;
+    box.replaceChildren(...devices.map((d) => {
       const row = document.createElement("label");
       row.className = "setting";
       row.classList.toggle("govee-off", d.online === false);
@@ -150,7 +176,7 @@ export function createLightsPage(ctx) {
       words.className = "text";
       words.textContent = d.name;
       const small = document.createElement("small");
-      small.textContent = goveeDetail(d);
+      small.textContent = detail(d);
       words.append(small);
       const control = document.createElement("span");
       control.className = "control end";
@@ -164,13 +190,13 @@ export function createLightsPage(ctx) {
       sw.className = "switch";
       sw.checked = selected.includes(d.id);
       sw.disabled = !live;
-      sw.dataset.govee = d.id;
+      sw.dataset.target = d.id;
       sw.setAttribute("aria-label", `${d.name}: follow the music`);
       control.append(follow, sw);
       row.append(words, control);
       return row;
     }));
-    if (hadFocus) box.querySelector(`[data-govee="${CSS.escape(hadFocus)}"]`)?.focus();
+    if (hadFocus) box.querySelector(`[data-target="${CSS.escape(hadFocus)}"]`)?.focus();
   }
 
   function renderSetup(s, live) {
@@ -384,11 +410,14 @@ export function createLightsPage(ctx) {
     ctx.scheduleRender();
   });
   $("lights-govee-scan").addEventListener("click", () => act(lightsActions.goveeScan()));
-  $("lights-govee-devices").addEventListener("change", (e) => {
-    const id = e.target.dataset && e.target.dataset.govee;
-    if (!id) return;
-    ctx.send({ lights_targets: toggleTarget(ctx.current().lights_targets, id, e.target.checked) });
-  });
+  $("lights-bluetooth-scan").addEventListener("click", () => act(lightsActions.bluetoothScan()));
+  for (const box of ["lights-govee-devices", "lights-bluetooth-devices"]) {
+    $(box).addEventListener("change", (e) => {
+      const id = e.target.dataset && e.target.dataset.target;
+      if (!id) return;
+      ctx.send({ lights_targets: toggleTarget(ctx.current().lights_targets, id, e.target.checked) });
+    });
+  }
   $("lights-enabled").addEventListener("change", (e) => ctx.send({ lights_enabled: e.target.checked }));
   $("lights-source").addEventListener("change", (e) => {
     if (e.target.name === "lights-source") ctx.send({ lights_source: e.target.value });

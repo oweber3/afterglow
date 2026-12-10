@@ -233,7 +233,7 @@
   <section class="page plain" data-page="lights" aria-labelledby="tab-lights" id="page-lights" role="tabpanel" hidden>
     <div class="content">
       <h2 class="page-title" id="h-lights">Lights</h2>
-      <p class="page-sub">Make your Philips Hue and Govee lights follow the music's colors. Everything stays on your home network.</p>
+      <p class="page-sub">Make your Philips Hue and Govee lights and Bluetooth LED strips follow the music's colors. Everything stays in your home: nothing goes over the internet.</p>
 
       <p class="callout" id="lights-note" role="status" hidden></p>
       <p class="callout warn" id="lights-error" role="alert" hidden></p>
@@ -298,7 +298,21 @@
         <p class="hint tgt-hint govee-hint" id="lights-govee-hint" hidden></p>
       </div>
 
-      <!-- the options, once there is a Hue Bridge or a Govee light -->
+      <!-- Bluetooth LED strips (ELK-BLEDOM, Triones, BJ_LED controllers) -->
+      <div id="lights-bluetooth" hidden>
+        <h3 class="group-title" id="h-lights-bluetooth">Bluetooth strips</h3>
+        <p class="callout warn" id="lights-bluetooth-error" role="alert" hidden></p>
+        <div class="group" role="group" aria-labelledby="h-lights-bluetooth">
+          <div class="setting">
+            <div class="text">Find your LED strips<small id="lights-bluetooth-note">Looks for them over Bluetooth</small></div>
+            <span class="control end"><button type="button" class="btn small" id="lights-bluetooth-scan">Scan</button></span>
+          </div>
+          <div id="lights-bluetooth-devices"></div>
+        </div>
+        <p class="hint tgt-hint govee-hint" id="lights-bluetooth-hint" hidden></p>
+      </div>
+
+      <!-- the options, once there is a Hue Bridge, a Govee light or a Bluetooth strip -->
       <div id="lights-sync" hidden>
         <h3 class="group-title" id="h-lights-sync">Sync</h3>
         <div class="group" id="lights-options" role="group" aria-labelledby="h-lights-sync">

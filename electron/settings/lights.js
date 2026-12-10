@@ -39,6 +39,7 @@ function actionMessage(arg) {
     case 'cancel':
     case 'forget':
     case 'govee_scan':
+    case 'bluetooth_scan':
       return { ...base, action: arg.action };
     case 'pair':
       if (typeof arg.bridge_id === 'string' && BRIDGE_ID.test(arg.bridge_id)) return { ...base, action: 'pair', bridge_id: arg.bridge_id };
