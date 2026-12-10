@@ -144,3 +144,56 @@ def test_analyzer_frames_carry_the_beat_clock():
     assert len(sent) == 7 and all(np.min(np.abs(kicks_s - s)) <= TICK / 2 for s in sent)
     analyzer.reset()
     assert analyzer.clock.tempo is None and analyzer.seconds == 0
+
+
+def busy_mix(bpm, seconds, *, seed=7):
+    """Kicks on every beat (a few missed) plus bass notes on some of the
+    eighth notes in between, all a little off: what the low band hears in a
+    disco or funk mix, where the bass is as loud as the kick."""
+    rng = random.Random(seed)
+    period = 60 / bpm
+    out, t = [], 0.3
+    while t < seconds:
+        if rng.random() > 0.1:
+            out.append(t + rng.uniform(-0.015, 0.015))
+        if rng.random() < 0.45:
+            out.append(t + period / 2 + rng.uniform(-0.02, 0.02))
+        t += period
+    return out
+
+
+def test_a_busy_bassline_between_the_kicks_still_locks_to_the_beat():
+    clock, sent = BeatClock(), []
+    pending, t, i, locked, tempos = sorted(busy_mix(116, 40)), 0.0, 0, 0, []
+    while t < 40:
+        t += TICK
+        onset = False
+        while i < len(pending) and pending[i] <= t:
+            onset, i = True, i + 1
+        clock.update(t, TICK, onset)
+        if t > 10:
+            locked += clock.locked
+            if clock.tempo is not None:
+                tempos.append(clock.tempo)
+    assert locked / (30 * 30) > 0.8  # locked most of the time after the first seconds
+    assert all(t == pytest.approx(116, rel=0.03) for t in tempos)  # on the beat, not the eighths
+
+
+def test_a_grid_on_the_eighth_notes_comes_back_to_the_beat():
+    clock = BeatClock()
+    # As if it had caught the bass's eighth notes: twice the beat (232 BPM).
+    clock.period, clock.next_beat = 60 / 232, 0.3
+    clock, _ = feed(kicks(116, 0.3, 16, jitter=0.01), 16, clock=clock)
+    assert clock.tempo == pytest.approx(116, rel=0.02)
+
+
+def test_the_tempo_never_leaves_50_to_200_bpm():
+    for bpm in (55, 98, 116, 140, 175, 195):
+        clock, t, pending, i = BeatClock(), 0.0, sorted(busy_mix(bpm, 20, seed=bpm)), 0
+        while t < 20:
+            t += TICK
+            onset = False
+            while i < len(pending) and pending[i] <= t:
+                onset, i = True, i + 1
+            clock.update(t, TICK, onset)
+            assert clock.period is None or 0.3 <= clock.period <= 1.2

@@ -18,8 +18,11 @@ No audio device and no clock of its own: times are seconds of audio
 rhythm and the results never depend on scheduling jitter.
 
 How the tempo is found (``estimate_period``): the period that puts the most
-pairs of recent onsets a whole number of beats apart (50 to 200 BPM). A phase-locked loop then
-keeps a grid of predicted beats: an onset near a grid beat is a hit and nudges
+pairs of recent onsets a whole number of beats apart (50 to 200 BPM), leaning
+mildly toward tempos near 120 BPM so a busy bassline's eighth notes don't win
+over the beat. A phase-locked loop then
+keeps a grid of predicted beats (it follows the vote within its octave, and
+moves to another octave only when the vote keeps asking for it): an onset near a grid beat is a hit and nudges
 the grid toward it, a grid beat with no onset near it is a miss. The clock is
 locked while hits keep coming, and lets go after a few misses in a row (a
 breakdown with no drums), when ``beat`` goes back to the detected kicks.
@@ -36,13 +39,17 @@ HISTORY_S = 8.0  # onsets this recent count for the tempo
 PAIR_MAX_S = 4.0  # pairs of onsets up to this far apart are compared
 PERIOD_RANGE_S = (0.3, 1.2)  # the beat looked for: 200 down to 50 BPM
 CANDIDATES = 241  # log-spaced periods across that range (0.5 % apart)
+PRIOR_PERIOD_S = 0.5  # 120 BPM
+PRIOR_OCTAVES = 2.0  # how wide the lean toward it is
 FIT_SIGMA = 0.05  # how far from a whole number of beats a pair may be, in beats
 MIN_ONSETS = 6  # before this many recent onsets there is no tempo
-MIN_SUPPORT = 0.35  # the share of pairs the tempo must explain to be used
+MIN_SUPPORT = 0.2  # the share of pairs the tempo must explain to be used (random onsets score ~0.15;
+#   a busy mix with bass notes between the kicks scores 0.2-0.3 on its true tempo)
 LONGER_WITHIN = 0.85  # a longer period that explains nearly as much wins (see estimate_period)
 HIT_WINDOW = 0.18  # an onset within this fraction of a period of a grid beat is a hit
 PHASE_GAIN = 0.35  # how far a hit pulls the grid toward it
 PERIOD_GAIN = 0.15  # how fast the grid's period follows the voted tempo
+OCTAVE_SWITCH = 3  # this many votes in a row for another octave of the grid's tempo: take it
 REANCHOR_OFF_GRID = 4  # this many off-grid onsets in a row while unlocked: restart the grid there
 LOCK_AT = 0.6  # confidence to lock ...
 UNLOCK_BELOW = 0.3  # ... and to let go (hysteresis)
@@ -58,6 +65,10 @@ ENERGY_GATE = 1e-4  # below this the song reads as silent
 
 
 _PERIODS = np.geomspace(PERIOD_RANGE_S[0], PERIOD_RANGE_S[1], CANDIDATES)
+# Most songs sit near 120 BPM: between two octaves that fit about as well
+# (a busy bassline makes the eighth notes fit better than the beat), lean
+# toward the one nearer it. Mild: a 70 BPM ballad's kicks still read as 70.
+_PRIOR = np.exp(-np.log2(_PERIODS / PRIOR_PERIOD_S) ** 2 / (2 * PRIOR_OCTAVES ** 2))
 
 
 def estimate_period(onsets: list[float]) -> tuple[float, float] | None:
@@ -81,7 +92,8 @@ def estimate_period(onsets: list[float]) -> tuple[float, float] | None:
     ratio = d[None, :] / _PERIODS[:, None]
     beats = np.round(ratio)
     err = np.where(beats >= 1, ratio - beats, 1.0)
-    score = np.exp(-(err * err) / (2 * FIT_SIGMA * FIT_SIGMA)).mean(axis=1)
+    fit = np.exp(-(err * err) / (2 * FIT_SIGMA * FIT_SIGMA)).mean(axis=1)
+    score = fit * _PRIOR
     best = float(score.max())
     peaks = [k for k in range(1, CANDIDATES - 1)
              if score[k] >= score[k - 1] and score[k] >= score[k + 1] and score[k] >= LONGER_WITHIN * best]
@@ -94,7 +106,7 @@ def estimate_period(onsets: list[float]) -> tuple[float, float] | None:
         if den < 0:
             step = math.log(_PERIODS[k + 1] / _PERIODS[k])
             period *= math.exp(0.5 * (a - c) / den * step)
-    return period, min(1.0, float(score[k]))
+    return period, min(1.0, float(fit[k]))
 
 
 class BeatClock:
@@ -110,6 +122,7 @@ class BeatClock:
         self._last_hit = -math.inf
         self._last_emit = -math.inf
         self._off_grid = 0
+        self._octave = 0  # votes in a row for another octave of the grid's tempo
 
     def reset(self) -> None:
         self.__init__()
@@ -145,13 +158,26 @@ class BeatClock:
                     self.period = voted
                 else:
                     # The grid's period may sit an octave from the vote's: follow
-                    # the vote's tempo, never jump between octaves.
+                    # the vote's tempo within the grid's octave, so one odd vote
+                    # doesn't make it jump. A vote that keeps asking for another
+                    # octave (the grid caught the bass's eighth notes, or every
+                    # other kick) is taken.
                     target = voted
                     while target < self.period / 1.5:
                         target *= 2
                     while target > self.period * 1.5:
                         target /= 2
-                    self.period += (target - self.period) * PERIOD_GAIN
+                    octave = abs(target - voted) > 0.25 * voted
+                    self._octave = self._octave + 1 if octave else 0
+                    if self._octave >= OCTAVE_SWITCH:
+                        self.period, self._octave = voted, 0
+                    else:
+                        self.period += (target - self.period) * PERIOD_GAIN
+                    # Never outside the tempos looked for (50 to 200 BPM).
+                    while self.period < PERIOD_RANGE_S[0]:
+                        self.period *= 2
+                    while self.period > PERIOD_RANGE_S[1]:
+                        self.period /= 2
             if self.period is not None:
                 self._phase(onset_t)
 
