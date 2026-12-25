@@ -53,7 +53,7 @@ if (!quickSettings.length) {
 }
 {
   const ag = options.panelClient;
-  mountQuickPanel(ag, { title: "Eclipse", groups: quickSettings, bar });
+  mountQuickPanel(ag, { title: "Eclipse", groups: quickSettings, lyricsScreen: role === "lyrics", bar });
 }
 
 const css = getComputedStyle(root);

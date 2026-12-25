@@ -8,6 +8,7 @@
         { "key": "album_layout", "pin": true },
         { "key": "album_colors", "pin": true },
         { "key": "album_glow", "pin": true },
+        { "key": "album_karaoke", "pin": true },
         { "key": "album_card_style", "group": "Layout" },
         { "key": "album_cover_size", "group": "Layout" },
         { "key": "album_corners", "group": "Layout" },
@@ -27,6 +28,7 @@
         { "key": "bubbles_header", "help": "Clicking the top of the screen switches it too", "pin": true },
         { "key": "bubbles_theme", "pin": true },
         { "key": "bubbles_bounce", "pin": true },
+        { "key": "bubbles_karaoke", "pin": true },
         { "key": "bubbles_clock_font", "help": "System: Segoe UI on Windows, SF Pro on a Mac", "group": "Header and song card" },
         { "key": "bubbles_song_font", "help": "The song title and artist in the header", "group": "Header and song card" },
         { "key": "bubbles_card_style", "group": "Header and song card" },
@@ -47,6 +49,7 @@
         { "key": "cascade_theme", "pin": true },
         { "key": "cascade_highlight", "pin": true },
         { "key": "cascade_underline", "pin": true },
+        { "key": "cascade_karaoke", "pin": true },
         { "key": "cascade_echo", "group": "Lines" },
         { "key": "cascade_case", "group": "Lines" },
         { "key": "cascade_glow", "group": "Lines" },
@@ -63,6 +66,7 @@
         { "key": "constellation_colors", "pin": true },
         { "key": "constellation_star_shape", "pin": true },
         { "key": "constellation_star_size", "pin": true },
+        { "key": "constellation_karaoke", "pin": true },
         { "key": "constellation_links", "group": "Sky and lines" },
         { "key": "constellation_sky", "group": "Sky and lines" },
         { "key": "constellation_linger", "group": "Sky and lines" },
@@ -79,6 +83,7 @@
         { "key": "kinetic_entrance", "pin": true },
         { "key": "kinetic_colour", "pin": true },
         { "key": "kinetic_glow", "pin": true },
+        { "key": "kinetic_karaoke", "pin": true },
         { "key": "kinetic_speed", "group": "Words" },
         { "key": "kinetic_history", "group": "Words" },
         { "key": "kinetic_position", "group": "Words" },
@@ -96,6 +101,7 @@
         { "key": "lens_highlight", "pin": true },
         { "key": "lens_text", "pin": true },
         { "key": "lens_accent_words", "pin": true },
+        { "key": "lens_karaoke", "pin": true },
         { "key": "lens_song_card", "group": "Song card" }
       ],
       "lyrics": ["lyrics_text_scale",  "lyrics_font",  "accent_color"]
@@ -107,6 +113,7 @@
         { "key": "neon_colours", "pin": true },
         { "key": "neon_glow", "pin": true },
         { "key": "neon_flicker", "pin": true },
+        { "key": "neon_karaoke", "pin": true },
         { "key": "neon_outline", "group": "Tubes and wall" },
         { "key": "neon_wall", "group": "Tubes and wall" },
         { "key": "neon_card", "group": "Song card" },
@@ -121,6 +128,7 @@
         { "key": "ribbon_wave", "pin": true },
         { "key": "ribbon_head", "pin": true },
         { "key": "ribbon_sung", "pin": true },
+        { "key": "ribbon_karaoke", "pin": true },
         { "key": "ribbon_speed", "group": "Words" },
         { "key": "ribbon_lift", "group": "Words" },
         { "key": "ribbon_card", "group": "Song card" },
@@ -135,6 +143,7 @@
         { "key": "aura_intensity", "pin": true },
         { "key": "aura_softness", "pin": true },
         { "key": "aura_drift", "pin": true },
+        { "key": "aura_karaoke", "pin": true },
         { "key": "aura_pulse", "group": "Colors" },
         { "key": "aura_card", "group": "Song card" }
       ],
@@ -147,6 +156,7 @@
         { "key": "glass_surface", "pin": true },
         { "key": "glass_rotation", "pin": true },
         { "key": "glass_tilt", "pin": true },
+        { "key": "glass_karaoke", "pin": true },
         { "key": "glass_highlight", "group": "Lyric card" },
         { "key": "glass_speed", "group": "Lyric card" },
         { "key": "glass_song_card", "group": "Song card" }
@@ -158,7 +168,8 @@
       "own": [
         { "key": "liquid_background", "pin": true },
         { "key": "liquid_highlight", "pin": true },
-        { "key": "liquid_melt", "pin": true }
+        { "key": "liquid_melt", "pin": true },
+        { "key": "liquid_karaoke", "pin": true }
       ],
       "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
     },
@@ -166,7 +177,8 @@
       "label": "Notifications",
       "own": [
         { "key": "notifications_background", "pin": true },
-        { "key": "notifications_top", "pin": true }
+        { "key": "notifications_top", "pin": true },
+        { "key": "notifications_karaoke", "pin": true }
       ],
       "lyrics": ["lyrics_text_scale"]
     },
@@ -175,14 +187,16 @@
       "own": [
         { "key": "map_background", "pin": true },
         { "key": "map_fills_display", "pin": true },
-        { "key": "map_tilted", "pin": true }
+        { "key": "map_tilted", "pin": true },
+        { "key": "map_karaoke", "pin": true }
       ],
       "lyrics": ["lyrics_text_scale"]
     },
     "eclipse": {
       "label": "Eclipse",
       "own": [
-        { "key": "eclipse_flow", "pin": true }
+        { "key": "eclipse_flow", "pin": true },
+        { "key": "eclipse_karaoke", "pin": true }
       ],
       "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
     }
@@ -290,6 +304,20 @@
     "map_background": {"kind": "choice", "label": "Background", "help": "What sits around the map when it doesn't fill the display; Color pools shows bright pools of the album's colors drifting slowly", "values": [["black", "Black"], ["art", "Blurred album art"], ["color", "Album colors"], ["pools", "Color pools"], ["cover", "Album cover"]], "default": "black"},
     "eclipse_flow": {"kind": "choice", "label": "Flow across screens", "help": "Let the eclipse cross between screens that sit side by side", "values": [["auto", "Automatic"], ["on", "On"], ["off", "Off"]], "default": "auto"},
     "notifications_background": {"kind": "choice", "label": "Background", "help": "What sits behind the lyrics; Color pools shows bright pools of the album's colors drifting slowly", "values": [["black", "Black"], ["art", "Blurred album art"], ["color", "Album colors"], ["pools", "Color pools"], ["cover", "Album cover"]], "default": "black"},
-    "notifications_top": {"kind": "choice", "label": "Top of screen", "help": "Above the notifications: a lock-screen clock and date, or a card with the song, its cover and how far it has played", "values": [["none", "Nothing"], ["clock", "Clock"], ["song", "Now playing"]], "default": "none"}
+    "notifications_top": {"kind": "choice", "label": "Top of screen", "help": "Above the notifications: a lock-screen clock and date, or a card with the song, its cover and how far it has played", "values": [["none", "Nothing"], ["clock", "Clock"], ["song", "Now playing"]], "default": "none"},
+    "album_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "bubbles_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "cascade_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "constellation_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "kinetic_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "lens_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "neon_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "ribbon_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "aura_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "glass_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "liquid_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "notifications_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "map_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false},
+    "eclipse_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Show the full line and the next one in gray as you sing", "default": false}
   }
 }

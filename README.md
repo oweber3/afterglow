@@ -378,6 +378,20 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `eclipse_flow` | Eclipse | `auto`, `on`, `off` | `auto` | Flow across screens: let the eclipse cross between screens that sit side by side (`off`: each screen keeps its own eclipse) |
 | `notifications_background` | Notifications | `black`, `art`, `color`, `cover` | `black` | Background: what sits behind the lyrics |
 | `notifications_top` | Notifications | `none`, `clock`, `song` | `none` | Top of screen: above the notifications, a lock-screen clock and date (`clock`) or a card with the song, its cover and how far it has played (`song`) |
+| `album_karaoke` | Album | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `bubbles_karaoke` | Bubbles | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `cascade_karaoke` | Cascade | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `constellation_karaoke` | Constellation | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `kinetic_karaoke` | Kinetic | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `lens_karaoke` | Lens | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `neon_karaoke` | Neon | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `ribbon_karaoke` | Ribbon | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `aura_karaoke` | Aura | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `glass_karaoke` | Glass | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `liquid_karaoke` | Liquid | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `notifications_karaoke` | Notifications | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `map_karaoke` | Map | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `eclipse_karaoke` | Eclipse | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
 
 A monitor shows Afterglow only when `all_monitors_enabled` is true, its `enabled` is true, and its `view` is not `off`.
 
@@ -592,7 +606,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `lyrics_extra` (added, `off` | `translation` | `roman`, default `off`): whether lyric views show a translation or romanisation under each line, same meaning as in `config.json`. A missing or unknown value means `off`.
 - `controlbar_hide` (added, `fast` | `normal` | `slow` | `never`, default `normal`), `controlbar_position` (added, `bottom` | `top`, default `bottom`) and `controlbar_size` (added, `normal` | `compact`, default `normal`): the hover player bar's hide delay, place and size, same meaning as in `config.json`. A missing or unknown value means the default. Sent after `glass_background`, before the views' own look options.
 - `render_quality` (added, `auto` | `full` | `balanced`, default `auto`): how much the views draw, same meaning as in `config.json`. Sent after `controlbar_size`, before the views' own look options. A missing or unknown value means `auto`. The backend does not resolve `auto`: each view does, with `renderQuality(settings)` from `web/shared/quality.js` (in the desktop app: `full` while plugged in and cool, `balanced` on battery or while hot; with no power information, `balanced` when `devicePixelRatio >= 2` on macOS, else `full`).
-- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `lens_text` / `lens_accent_words`, `liquid_background` / `liquid_highlight` / `liquid_melt`, `map_fills_display` / `map_tilted` / `map_background`, `eclipse_flow`, `notifications_background` / `notifications_top`, 103 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
+- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `lens_text` / `lens_accent_words`, `liquid_background` / `liquid_highlight` / `liquid_melt`, `map_fills_display` / `map_tilted` / `map_background`, `eclipse_flow`, `notifications_background` / `notifications_top`, then the per-view `_karaoke` switch, 117 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on (the default). A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 - `motion_backgrounds` (added, default `true`): `true` when a view may play `track.motion` behind its lyrics (the "Album art" background); only a real `false` turns it off, and a missing one means `true`. Has no effect while `motion_artwork` is `false`.
 - The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue`, and the Govee lights it found under `govee` (`{"devices": [{"id", "ip", "sku"}]}`), in the config file and keeps them out of the WebSocket settings.

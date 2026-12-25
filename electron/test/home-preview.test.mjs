@@ -44,7 +44,7 @@ test("Customise uses Settings' per-look size, font and pinned option controls", 
     lyrics_text_scale_views: { kinetic: 1.15 }, lyrics_text_scale: 0.9,
     lyrics_font: "serif", kinetic_colour: "palette", kinetic_glow: "strong",
   });
-  assert.deepEqual(controls.map(({ id }) => id), ["size", "font", "kinetic_entrance", "kinetic_colour", "kinetic_glow"]);
+  assert.deepEqual(controls.map(({ id }) => id), ["size", "font", "kinetic_entrance", "kinetic_colour", "kinetic_glow", "kinetic_karaoke"]);
   const [size, font] = controls;
   assert.equal(size.kind, "range");
   assert.equal(size.label, "Lyric size");
