@@ -14,7 +14,9 @@ from .lyrics import (
     LookupFailed,
     LyricsResult,
     TrackQuery,
+    _CLEAN_MARK,
     _edge_drops,
+    _explicit_lines,
     _ms,
     _same_title,
     _squash,
@@ -23,6 +25,7 @@ from .lyrics import (
     result_rank,
     score_candidate,
     timing_problem,
+    wants_clean,
 )
 
 # No song to compare with while parsing: the "Artist - Title" check waits for fetch_lyrics.
@@ -192,7 +195,12 @@ class NeteaseProvider:
         if not query.title or not query.artist:
             return None
         headers = {"Referer": REFERER}
-        search_params = {"s": f"{query.title} {query.artist}".strip(), "type": 1, "limit": 10}
+        # NetEase treats "[Clean]" as a search term, often returning
+        # unrelated artists and karaoke covers. Check the edit locally.
+        want_clean = wants_clean(query)
+        # Keep featured artists and mix names in the search.
+        title = _CLEAN_MARK.sub("", query.title).strip() or query.title
+        search_params = {"s": f"{title} {query.artist}".strip(), "type": 1, "limit": 10}
         best_fallback: LyricsResult | None = None
         error: Exception | None = None
         try:
@@ -232,7 +240,7 @@ class NeteaseProvider:
                         except ValueError as exc:
                             error = exc
                             parsed = None
-                        if parsed is not None:
+                        if parsed is not None and not (want_clean and _explicit_lines(parsed.lines)):
                             if parsed.word_synced:
                                 return parsed
                             if result_rank(parsed) > result_rank(best_fallback):
@@ -242,7 +250,8 @@ class NeteaseProvider:
                     lrc_text = lrc.get("lyric") if isinstance(lrc, dict) else None
                     if isinstance(lrc_text, str) and lrc_text.strip():
                         parsed_lrc = _parse_lrc(lrc_text, duration_ms, score)
-                        if parsed_lrc is not None and result_rank(parsed_lrc) > result_rank(best_fallback):
+                        if (parsed_lrc is not None and result_rank(parsed_lrc) > result_rank(best_fallback)
+                                and not (want_clean and _explicit_lines(parsed_lrc.lines))):
                             best_fallback = parsed_lrc
         except TimeoutError as exc:
             if best_fallback is None:
