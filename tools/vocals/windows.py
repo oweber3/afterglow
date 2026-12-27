@@ -17,7 +17,6 @@ from .models import CACHE
 # Below the quantization step of a 24-bit DAC, still representable as float32.
 TRIM = ct.c_float(1e-9).value
 PEAK_LIMIT = .5
-PLAYERS = ("Apple Music", "Spotify")
 
 
 def checked(result):

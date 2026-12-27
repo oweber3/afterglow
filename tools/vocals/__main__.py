@@ -1,6 +1,7 @@
-"""Standalone Windows slider. No Afterglow backend, ports or player controls."""
+"""Standalone Windows and macOS slider. No Afterglow backend or player controls."""
 
 import ctypes
+from contextlib import contextmanager
 from pathlib import Path
 import queue
 import re
@@ -13,32 +14,46 @@ from tkinter import ttk
 import numpy as np
 
 from .dsp import RATE, processor
-from .live import run
 from .models import ROOT
-from .windows import Bridge, PLAYERS, recover, target
 
+MAC = sys.platform == "darwin"
+PLATFORM = "macOS" if MAC else "Windows"
+PLAYERS = ("Apple Music", "Spotify")
 SAMPLES = {"Glass · centered lead": "glass", "Paper · wide lead": "paper"}
 METHODS = {"Center mask": "mask", "Center cancellation": "center",
            "StemgenRT · vocal specialist (optional)": "specialist"}
 
 
+@contextmanager
+def sample_output():
+    if MAC:
+        from .macos import output
+        with output() as stream:
+            yield stream.write
+        return
+
+    from pycaw.utils import AudioUtilities
+    from .windows import Bridge
+    bridge = Bridge()
+    with bridge.output(AudioUtilities.GetSpeakers().id):
+        yield bridge.write
+
+
 def sample(name, method, level, running, notify):
     import soundfile as sf
-    from pycaw.utils import AudioUtilities
 
     path = Path(__file__).with_name("clips") / f"{name}-before.flac"
     x, rate = sf.read(path, dtype="float32", always_2d=True)
     if rate != RATE or x.shape[1] != 2:
         raise ValueError("Expected a stereo demo at 44.1 kHz")
     dsp = processor(method)
-    bridge = Bridge()
-    with bridge.output(AudioUtilities.GetSpeakers().id):
+    with sample_output() as write:
         notify(None)
         while running():
             for i in range(0, len(x), 441):
                 if not running():
                     return
-                bridge.write(np.clip(dsp.process(x[i:i+441], level()), -.8, .8))
+                write(np.clip(dsp.process(x[i:i+441], level()), -.8, .8))
 
 
 class Window:
@@ -73,7 +88,7 @@ class Window:
             return box
 
         label("Vocal Level", font="TkHeadingFont")
-        label("Afterglow   /   Windows experiment", muted).pack_configure(pady=(0, 22))
+        label(f"Afterglow   /   {PLATFORM} experiment", muted).pack_configure(pady=(0, 22))
         self.source = select("Listen to", [*SAMPLES, *PLAYERS])
         self.method = select("Method", METHODS)
         self.readout = label("")
@@ -108,10 +123,13 @@ class Window:
         self.thread.start()
 
     def listen(self, source, method):
-        import comtypes
-
-        comtypes.CoInitializeEx(0)
+        com = None
         try:
+            if not MAC:
+                import comtypes
+                comtypes.CoInitializeEx(0)
+                com = comtypes
+
             def running():
                 return not self.stop.is_set() and time.monotonic()-self.tick < 1
 
@@ -123,15 +141,22 @@ class Window:
 
             if source in SAMPLES:
                 sample(SAMPLES[source], method, level, running, notify)
+            elif MAC:
+                from . import macos
+                self.events.put("Checking the player. Allow System Audio Recording if asked.")
+                macos.run(source, method, level, running, notify)
             else:
+                from .live import run
+                from .windows import target
                 run(target(source), method, level, running, notify)
             self.events.put("Stopped.")
         except FileNotFoundError:
-            self.events.put("Missing audio bridge or model. See the Windows setup instructions.")
+            self.events.put(f"Missing audio bridge or model. See the {PLATFORM} setup instructions.")
         except Exception as exc:
             self.events.put(f"Stopped. {exc}")
         finally:
-            comtypes.CoUninitialize()
+            if com:
+                com.CoUninitialize()
 
     def poll(self):
         self.tick = time.monotonic()
@@ -153,8 +178,12 @@ class Window:
 
 
 if __name__ == "__main__":
-    sys.coinit_flags = 0
-    ctypes.windll.user32.SetProcessDPIAware()
-    recover()
+    if sys.platform == "win32":
+        from .windows import recover
+        sys.coinit_flags = 0
+        ctypes.windll.user32.SetProcessDPIAware()
+        recover()
+    elif not MAC:
+        raise SystemExit("Vocal Level needs Windows or macOS.")
     window = Window(tk.Tk())
     window.root.mainloop()

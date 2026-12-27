@@ -1,6 +1,6 @@
-# Vocal Level · Windows feasibility lab
+# Vocal Level · Windows and macOS feasibility lab
 
-**Hold for release.** The demo captured Apple Music, reduced the vocal mix in real time and returned playback to the player on this PC. Windows output was checked electronically on the existing VB-Cable route. A separate generated-audio test worked directly on Realtek. Spotify remains unverified. The best separator missed the live deadline, and a double crash can leave a player effectively silent until the demo starts again. The name **Vocal Level** describes the slider and keeps **Karaoke** for the existing lyrics look.
+**Hold for release.** The Windows demo captured Apple Music, reduced the vocal mix in real time and returned playback to the player on this PC. Windows output was checked electronically on the existing VB-Cable route. A separate generated-audio test worked directly on Realtek. Spotify remains unverified. The best separator missed the live deadline, and on Windows a double crash can leave a player effectively silent until the demo starts again. The [Mac demo](#try-it-on-a-mac) is implemented but still needs hardware verification. The name **Vocal Level** describes the slider and keeps **Karaoke** for the existing lyrics look.
 
 This is a standalone tool. It leaves the shipped backend, player controls, settings, lyrics views, lights, dependencies and v1 protocol alone. There is no microphone, server, driver installation or cloud inference.
 
@@ -19,7 +19,21 @@ Both comparisons play the same passage six times, separated by half a second. Th
 
 [Glass original](clips/glass-before.flac) has a centered, dry voice. [Paper original](clips/paper-before.flac) has a lower voice, unequal left/right gain, delayed copies and a busier center. The synthetic voices are conspicuously artificial. These tests cannot predict results on real singers, choirs, mono masters or protected streams.
 
-## Try it
+## Try it on a Mac
+
+Use macOS 14.2 or later on Apple silicon or Intel, Python 3.12 with Tk and the Xcode command line tools. The lab uses the current user's default stereo output. It does not need a virtual audio driver. From the checkout or extracted source bundle, run:
+
+```bash
+bash tools/vocals/run-mac.sh
+```
+
+The launcher sets up a local Python environment, installs the player dependencies if needed, builds and ad-hoc signs the helper, then opens the same slider as Windows. The two center methods work without weights. For the optional StemgenRT specialist, review the noncommercial terms under [cost and licensing](#cost-and-licensing) first. Run `bash tools/vocals/run-mac.sh --specialist` to install the neural runtime and verify just the Independent weights. No downloads occur during playback.
+
+1. Choose **Glass** or **Paper**, press **Listen** and move the slider. Samples bypass the tap and require no capture permission. **Stop** or Esc ends the trial.
+2. Play audio locally in **Music** or **Spotify**, select that player in the lab and press **Listen**. Grant **Vocal Level Tap** system audio recording access if prompted. If the prompt takes longer than the signal check, press **Listen** again after granting access. Keep the player on the default device. Remote playback and browser tabs are unsupported.
+3. Press **Stop** and check that native playback returns. Restart the lab after changing devices. If a tap remains active, quit **Vocal Level Tap** in Activity Monitor. The helper never writes player volumes or changes the system output.
+
+## Try it on Windows
 
 Windows 11 x64, Python 3.12, Visual Studio 2022 Build Tools with Desktop development with C++ and the Windows 11 SDK. Run from the worktree root in PowerShell. The first three commands prepare a fresh checkout.
 
@@ -144,18 +158,20 @@ This is a plan for integration after the audio path qualifies. The one simulated
 3. Send the selected, unattenuated original to [Analyzer](../../afterglow/audio.py) in memory before removing vocals. Center cancellation can remove the kick and collapse to silence in mono. Delay the level, spectrum and fallback onsets to presentation time. Advance the predicted beat's **target time** by D before feeding both screens and [lights](../../afterglow/lights/show.py). Keep the providers' existing command leads, including Hue's 100 ms. If analysis instead sees what is already leaving the output, do not add D again.
 4. Measure lyric onset and lamp error against emitted clicks after long playback, Bluetooth changes, seeks and abrupt bypass. Do not write user audio. A generated-only hardware test can use a photodiode and microphone.
 
-## macOS plan · all hardware behavior unverified
+## macOS signal path and remaining hardware tests
 
-Use [Apple's Core Audio process tap sample](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps) on macOS 14.2 or newer. Keep native playback on older supported systems. The current Electron system capture and mono [app feed](../../afterglow/audiofeed.py) cannot serve as a stereo, process-specific replacement path.
+The [native helper](mac/tap.mm) follows [Apple's tap API](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps) and uses a tap-only aggregate like [Chromium's implementation](https://github.com/chromium/chromium/blob/main/media/audio/mac/catap_audio_input_stream.mm). Launch Services starts the helper as its own app with `NSAudioCaptureUsageDescription`, following the [existing Afterglow permission approach](../../electron/lib/audiohelper.js). The normal Electron capture supplies mono system audio, so the lab keeps it out of the playback path.
 
-1. Use a small signed native helper with `NSAudioCaptureUsageDescription`. Resolve Music or Spotify and its actual audio helper PIDs to Core Audio process object IDs. Create a private, inclusive [stereo mixdown](https://developer.apple.com/documentation/coreaudio/catapdescription/init(stereomixdownofprocesses:)) for only those objects. Exclude Afterglow by construction. **Test on a Mac** with permission granted, denied and revoked, in development and signed builds. Check that unrelated apps and the renderer stay outside the capture.
-2. Preflight unmuted tap data, render format and output readiness. Create a private HAL aggregate with the tap UID, an output clock and drift correction as needed. Test [mutedWhenTapped](https://developer.apple.com/documentation/coreaudio/catapmutebehavior/mutedwhentapped) for the actual handoff. **Test on a Mac** whether the tap remains audible to the helper while silencing only the original, including protected tracks, helper respawns, Bluetooth, AirPlay, sleep and 44.1/48 kHz changes. Decline the mode on silence.
-3. Keep IOProc work bounded to preallocated stereo buffers. Run the model off the callback thread. Feed host timestamps and output latency into the same presentation calculation. **Test on Intel and Apple silicon** for deadline misses, drift, output changes, song boundaries and player control responses. The existing Mac media adapter follows Music only. Spotify metadata and timing require a separate future adapter.
-4. Fail open on timeouts. Stop device I/O, remove the IOProc, destroy the aggregate and destroy the tap. **Test on a Mac** with forced termination of each helper and the UI, a stalled DSP, permission loss and a Core Audio restart. Verify normal sound returns without restarting either player. Treat crash cleanup and exact mute lifetime as open questions until observed.
+1. Enumerate active Core Audio output objects for `com.apple.Music`, `com.spotify.client` or Spotify's named helpers. Refuse missing players, ambiguous devices and unknown helpers. A private [inclusive stereo mixdown](https://developer.apple.com/documentation/coreaudio/catapdescription/init(stereomixdownofprocesses:)) keeps other apps and the renderer outside the tap. Confirm a signal with the original audible, then destroy that first tap.
+2. Start a local PortAudio output stream. Check the actual output used by the Python process against the player's device before allowing [mutedWhenTapped](https://developer.apple.com/documentation/coreaudio/catapmutebehavior/mutedwhentapped). Recheck the player, output and sample rate while streaming. The HAL callback only copies stereo floats into a bounded ring. The helper sends 10 ms packets over a private Unix socket. The [Python worker](macos.py) converts 48 kHz to 44.1 kHz with streaming SoXR when needed, runs the shared separator and buffers at least 40 ms before its first write.
+3. Each packet needs an acknowledgement. A timeout, lost controller, overflow, change in route or loss of signal stops the session. Cleanup stops device I/O and destroys the IOProc, aggregate and tap. A three-second alarm limits a stuck helper during the muted phase. Sudden termination relies on Core Audio releasing the private tap.
+
+**Still requires real Macs.** Verify permission grant, denial and revocation, actual Music and Spotify helper identities, protected tracks, dry-signal suppression, isolation, dropout counts and delay at 44.1/48 kHz. Test headphone switches, Bluetooth, AirPlay, sleep, pause, seek, helper respawns, long-run clock drift and repeated stops. Kill the helper and UI separately and together, stall inference and restart Core Audio. Confirm the original sound returns every time. Test Intel and Apple silicon separately. The shipped Mac media adapter still follows Music only. Spotify metadata, presentation timestamps, lyric offsets and physical lights need a future integration pass.
 
 ## Verification on this worktree
 
-- The final Python run passed 1,307 tests with four skips, including 19 passing lab cases. The shared JavaScript tests passed 1,167 cases and Electron passed 729. The final Windows rerun used three concurrent Node test workers and one BLAS thread.
+- On Windows, Python passed 1,324 tests with five skips and one failure in the existing Windows volume worker timing test. That case passed on the focused rerun of the volume and vocal suites (57 passed, one Mac-only skip). All 19 Windows lab cases and 18 portable Mac cases passed. The shared JavaScript tests passed 1,167 cases and Electron passed 729.
+- Clang produced arm64 and x86_64 Mach-O object files for the helper with a macOS 14.2 deployment target from Windows. The portable C++ stereo ring test ran on Windows. The Mac-only build test still needs to link and sign the app on macOS. No actual Mac capture or playback was available.
 - Both lyric latency suites passed across six views. All 15 frame-rate checks passed. These exercise the existing app without the standalone audio delay.
 - The visual suite still has **302 screenshot failures** across 423 cases, including 208 missing references and 94 differences. The other 121 cases passed, including a retry after a mock startup timeout. No web code or reference images were changed.
 - Ran short performance smoke checks for the backend, views, soak, multi-window, app and startup modes. The stock mock offered no display matching this PC. For startup and app measurements only, the mock primary display was temporarily set to 1920 × 1080 and restored afterwards. These checks do not establish long-session stability.

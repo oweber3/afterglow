@@ -51,6 +51,10 @@ def vocal_graph():
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--specialist", action="store_true", help="Fetch only the live model")
+    args = parser.parse_args()
     print("Axel Delafosse / StemgenRT and VoVanPhuc / HarmoChrono - noncommercial research only")
-    for name in RELEASES:
+    for name in (("independent",) if args.specialist else RELEASES):
         print(name, len(weights(name, download=True)), "verified bytes")
