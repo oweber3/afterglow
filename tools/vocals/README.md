@@ -1,6 +1,6 @@
 # Vocal Level · Windows feasibility lab
 
-**Hold for release.** A driver-free experiment worked with generated audio on this PC. Apple Music passed a live capture and processing check in memory. Spotify remains unverified. The best separator missed the live deadline, and a double crash can leave a player effectively silent until the demo starts again. The name **Vocal Level** describes the slider and keeps **Karaoke** for the existing lyrics look.
+**Hold for release.** The demo captured Apple Music, reduced the vocal mix in real time and returned playback to the player on this PC. Windows output was checked electronically on the existing VB-Cable route. A separate generated-audio test worked directly on Realtek. Spotify remains unverified. The best separator missed the live deadline, and a double crash can leave a player effectively silent until the demo starts again. The name **Vocal Level** describes the slider and keeps **Karaoke** for the existing lyrics look.
 
 This is a standalone tool. It leaves the shipped backend, player controls, settings, lyrics views, lights, dependencies and v1 protocol alone. There is no microphone, server, driver installation or cloud inference.
 
@@ -82,6 +82,12 @@ The machine was shared and some browser tests overlapped. Under heavier load the
 - VoVanPhuc / HarmoChrono 1.2 has [Apache-2.0 code](https://github.com/vovanphuc/HarmoChrono/blob/v1.2.0/LICENSE) and [CC BY-NC-SA 4.0 v1.2 weights](https://huggingface.co/VoVanPhuc/HarmoChrono/tree/e0666b8b36289b00f3f43ab5ababab449771d518). We resampled both references to 48 kHz before timing, used the native 480-frame API with two threads and verified the 2,528-frame delay with an impulse.
 - Weights stay out of git and installers. These noncommercial grants are a distribution constraint for an MIT app. The extra CPU runtime wheel measured 16.7 MB, ONNX graph tools 3.1 MB and HarmoChrono 56 kB, excluding transitive dependencies. [models.py](models.py) pins file sizes and SHA-256 values.
 
+## What the demo reuses
+
+The live neural path runs the existing StemgenRT Independent vocal model with ONNX Runtime. The lab reuses Afterglow's Windows package identification and the system's WASAPI capture and playback APIs. [Apple Music Sing's device list](https://support.apple.com/en-us/127940) does not include Windows.
+
+[Tune-Love's session management](https://github.com/YlZHE/Tune-Love/blob/a20a55ee31ebe93cec32ba1a246cca7464dc7669/devocal/engine/src/holder.rs) and [rendering code](https://github.com/YlZHE/Tune-Love/blob/a20a55ee31ebe93cec32ba1a246cca7464dc7669/devocal/engine/src/audio/render.rs) are useful references for a similar Windows application. It tracks changing sessions, adjusts buffering and distinguishes short queues from confirmed dropouts. Its [GPLv3 source](https://github.com/YlZHE/Tune-Love/blob/a20a55ee31ebe93cec32ba1a246cca7464dc7669/LICENSE) stays outside this MIT worktree. The lab uses a smaller fixed buffer and conservatively stops on repeated empty queues.
+
 ## Windows signal path
 
 The existing [loopback source](../../afterglow/platform/windows/audio.py) captures the default mix in mono. Replaying it would include other apps and could recapture our own output. The lab instead uses [Microsoft's process-loopback interface](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) on the render-session PID with include-tree mode. The demo renderer is outside that tree. This is process isolation, not a guarantee that a player only has one stream.
@@ -100,14 +106,24 @@ Omit `--speaker Realtek` for the default device. Realtek was selected directly. 
 
 - On both devices, setting the generated player's **session mute** to true produced zero samples in the process tap. Unmuting restored them. Master and channel gains of zero also killed capture. The demo never toggles these mute switches.
 - A separate [per-channel session control](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-ichannelaudiovolume) at 10⁻⁹ (−180 dB) gave practical silence while preserving the tiny floating-point signal. On Realtek the original 800 Hz center amplitude was 0.001997 at the tap, then 1.997 × 10⁻¹². The unrelated 2,300 Hz tone stayed at about 0.0022 on the endpoint and below 0.000005 at the untrimmed tap. With cancellation, the endpoint center fell from 0.00511 to 0.00000172 and the 1,600 Hz side remained at 0.00260. No sustained feedback was observed. There is a mathematically nonzero dry path.
-- Approximate incremental delays from repeated side markers were **51–62 ms** for cancellation, **95 ms** for the mask and **68 ms** for the specialist at half level in representative Realtek runs. A loaded cancellation run reached 131 ms. Markers compare the change in relative position between independent process and endpoint buffers, modulo 500 ms. Packet boundaries, discontinuities and independent clock drift limit accuracy. The observation recorder reported gaps while waiting for processes to start. These are software estimates, not acoustic measurements. The actual render loop saw occasional underruns under load.
+- With the initial 20 ms startup buffer, approximate incremental delays from repeated side markers were **51–62 ms** for cancellation, **95 ms** for the mask and **68 ms** for the specialist at half level in representative Realtek runs. A loaded cancellation run reached 131 ms. Markers compare the change in relative position between independent process and endpoint buffers, modulo 500 ms. Packet boundaries, discontinuities and independent clock drift limit accuracy. The observation recorder reported gaps while waiting for processes to start. These are software estimates. The actual render loop saw occasional empty queues under load.
 - At 0%, the specialist also removed the artificial side tone. Offline replay reproduced it, with amplitude falling from 0.00150 to 0.000021. At 50%, the live endpoint retained roughly half of each tone and the unrelated tone remained unchanged. Do not interpret this as proof of musical transparency.
 
 ### Live Apple Music check
 
 Windows identified one active stereo session owned by Apple Music's `AMPLibraryAgent.exe` helper. A four-second process tap returned distinct left and right channels without a capture gap. In a second run, the StemgenRT specialist processed 661,500 frames at 44.1 kHz with its vocal slider at 0%. All 1,500 packets produced finite output. There were no capture gaps. Each 10 ms packet finished within its processing budget, with a median of 2.78 ms, p95 of 3.77 ms and maximum of 9.96 ms.
 
-These checks left the player's channel gains, session volume and mute state unchanged. The processed audio was discarded in memory. No output stream was opened. These timings exclude rendering. They establish that this session supplied usable input, but they cannot measure removal quality without isolated stems or predict capture availability on other tracks.
+These first two checks discarded the processed audio in memory and left playback unchanged. The timings exclude rendering.
+
+### Playing the processed mix
+
+The first two attempts to render the specialist's output stopped automatically after about one second under full CPU load. The original session recovered both times. With Windows [multimedia scheduling](https://learn.microsoft.com/en-us/windows/win32/api/avrt/nf-avrt-avsetmmthreadcharacteristicsw) on the processing thread, two short capture-only trials met all deadlines and a trial between them without it missed 11. Scheduling alone left too little audio queued. A zero [WASAPI padding](https://learn.microsoft.com/en-us/windows/win32/coreaudio/rendering-a-stream) reading counts as an empty queue here, even if the new packet reaches the device in time.
+
+The demo now requests the Windows Audio scheduling profile only during output and primes the renderer with 40 ms of audio instead of 20 ms, subject to device capacity. That trades up to 20 ms of extra startup buffering for tolerance to scheduling delays. With this change, a quiet generated Paper trial ran 601 packets with zero capture gaps and zero empty queues on the same endpoint.
+
+- Apple Music was playing through the existing VB-Cable device. The specialist at 0% ran for **1,001 and 801 ten-millisecond packets** at 100% overall CPU utilization. Neither run had a reported capture gap or empty render queue. Both restored the original gains, session volume and mute state. An independent process held a backup session handle during these tests and did not need to intervene.
+- The first run's raw correlation check could not reliably match the second half. The repeat matched stereo samples by normalized cross-correlation, using an 800 ms window in each second. Across all eight windows, the endpoint matched the rendered signal at **0.9974–0.9999**, versus **0.8557–0.9238** for the original at the same alignment. The offset stayed constant. Correlation with native playback immediately after the handoff was lower (0.77), so a separate passive check verified normal playback twice at over 0.9999. Only aggregate measurements were kept.
+- Comparing packet arrival times at the process tap and endpoint with native playback gave an approximate **64–69 ms** extra delay. Buffer timing and the shared endpoint limit accuracy. This is evidence that the processed mix reached Windows. There was no acoustic listening test, no verified downstream speaker path and no isolated vocal reference for the live music. No conclusion about vocal reduction in dB on the actual song follows from correlation.
 
 ### Crash behavior and remaining risks
 
@@ -139,7 +155,7 @@ Use [Apple's Core Audio process tap sample](https://developer.apple.com/document
 
 ## Verification on this worktree
 
-- The final Python run passed 1,305 tests with four skips, including 17 passing lab cases. The shared JavaScript tests passed 1,167 cases and Electron passed 729. Some timing-sensitive tests needed a rerun under lighter load.
+- The final Python run passed 1,307 tests with four skips, including 19 passing lab cases. The shared JavaScript tests passed 1,167 cases and Electron passed 729. The final Windows rerun used three concurrent Node test workers and one BLAS thread.
 - Both lyric latency suites passed across six views. All 15 frame-rate checks passed. These exercise the existing app without the standalone audio delay.
 - The visual suite still has **302 screenshot failures** across 423 cases, including 208 missing references and 94 differences. The other 121 cases passed, including a retry after a mock startup timeout. No web code or reference images were changed.
 - Ran short performance smoke checks for the backend, views, soak, multi-window, app and startup modes. The stock mock offered no display matching this PC. For startup and app measurements only, the mock primary display was temporarily set to 1920 × 1080 and restored afterwards. These checks do not establish long-session stability.

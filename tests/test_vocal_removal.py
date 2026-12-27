@@ -20,6 +20,34 @@ def test_session_selection():
     assert not matches("Other", "Spotify.exe", "")
 
 
+@pytest.mark.parametrize("handle", [None, 2**33 + 1])
+def test_output_scopes_audio_scheduling_to_render_thread(monkeypatch, handle):
+    events = []
+
+    def join(name, index):
+        events.append(name)
+        assert index.contents.value == 0
+        return handle
+
+    def leave(token):
+        events.append(("revert", token))
+        return 1
+
+    avrt = SimpleNamespace(AvSetMmThreadCharacteristicsW=join, AvRevertMmThreadCharacteristics=leave)
+    monkeypatch.setattr(windows.ct, "WinDLL", lambda _: avrt, raising=False)
+    bridge = object.__new__(windows.Bridge)
+    bridge.dll = SimpleNamespace(openOutput=lambda _: events.append("open") or 0,
+                                 closeOutput=lambda: events.append("close"))
+    with pytest.raises(RuntimeError, match="render failed"):
+        with bridge.output("device"):
+            events.append("render")
+            raise RuntimeError("render failed")
+    expected = ["Audio", "open", "render", "close"]
+    if handle:
+        expected.append(("revert", handle))
+    assert events == expected
+
+
 def test_cancel_center_and_retain_side():
     x = np.array([[.5, .5], [.4, -.4], [.4, .2]], "f")
     p = processor("center")

@@ -26,6 +26,24 @@ def checked(result):
     return result
 
 
+@contextmanager
+def audio_thread():
+    """Ask MMCSS to schedule only this thread for the duration of playback."""
+    avrt = ct.WinDLL("avrt")
+    join = avrt.AvSetMmThreadCharacteristicsW
+    join.argtypes = [ct.c_wchar_p, ct.POINTER(ct.c_ulong)]
+    join.restype = ct.c_void_p
+    leave = avrt.AvRevertMmThreadCharacteristics
+    leave.argtypes = [ct.c_void_p]
+    # A disabled scheduler returns NULL. Keep the usual dropout checks either way.
+    handle = join("Audio", ct.pointer(ct.c_ulong()))
+    try:
+        yield
+    finally:
+        if handle:
+            leave(handle)
+
+
 class Bridge:
     def __init__(self):
         self.dll = ct.WinDLL(str(CACHE / "tap.dll"))
@@ -46,11 +64,12 @@ class Bridge:
 
     @contextmanager
     def output(self, device):
-        checked(self.dll.openOutput(device))
-        try:
-            yield
-        finally:
-            self.dll.closeOutput()
+        with audio_thread():
+            checked(self.dll.openOutput(device))
+            try:
+                yield
+            finally:
+                self.dll.closeOutput()
 
     def read(self):
         frames = checked(self.dll.readTap(self.buffer.ctypes.data, len(self.buffer)))

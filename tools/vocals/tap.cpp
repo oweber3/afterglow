@@ -120,7 +120,9 @@ extern "C" __declspec(dllexport) HRESULT openOutput(LPCWSTR id) {
 }
 
 // Never block indefinitely on a stalled device. Return the queue depth before
-// this packet. Prime with two packets to tolerate scheduling jitter.
+// this packet. Keep 40 ms in reserve at startup. With 20 ms the drain can
+// coincide with the next write even when the audio thread meets its deadline.
+static constexpr UINT32 preroll = 44100 * 40 / 1000;
 extern "C" __declspec(dllexport) LONG render(const float* data, UINT32 frames) {
     if (!writer || !frames || frames > capacity) return E_INVALIDARG;
     ULONGLONG deadline = GetTickCount64() + 100;
@@ -128,7 +130,12 @@ extern "C" __declspec(dllexport) LONG render(const float* data, UINT32 frames) {
     for (;;) {
         CHECK(output->GetCurrentPadding(&padding));
         if (frames + padding <= capacity) break;
-        if (!started || GetTickCount64() >= deadline) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+        if (!started) {
+            // The device may have granted a smaller buffer than requested.
+            CHECK(output->Start());
+            started = true;
+        }
+        if (GetTickCount64() >= deadline) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
         Sleep(1);
     }
     if (started && !padding) ++underruns;
@@ -136,7 +143,7 @@ extern "C" __declspec(dllexport) LONG render(const float* data, UINT32 frames) {
     CHECK(writer->GetBuffer(frames, &dest));
     std::memcpy(dest, data, frames * 8);
     CHECK(writer->ReleaseBuffer(frames, 0));
-    if (!started && frames + padding >= 882) {
+    if (!started && frames + padding >= preroll) {
         CHECK(output->Start());
         started = true;
     }
