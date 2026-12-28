@@ -454,20 +454,28 @@ class Config:
         self._lock = threading.Lock()
         # Screens known in memory only, because saving them failed (register_monitors).
         self.unsaved_monitors: list[dict[str, Any]] = []
-        existed = self.path.exists()
+        existed = self._exists()
         self.data = self._read()
         if existed and not self._migrate_motion_default():
             return
         try:
             with _config_write_lock(self.path):
-                existed_now = self.path.exists()
-                self.data = self._read()
+                existed_now = self._exists()
+                self.data = self._read_strict()  # never write over a file that cannot be read
                 if not existed_now or self._migrate_motion_default():
                     self._write(self.data)
         except OSError:
             # A full disk or a read-only folder must not stop the app: run on what is in
             # memory (defaults on a first start). The next change tries to save again.
             log.exception("could not save %s", "the live album art default" if existed else "the first config.json")
+
+    def _exists(self) -> bool:
+        """A path that may not even be looked at counts as there: reads then use what is in
+        memory and writes refuse, instead of taking it for a first start."""
+        try:
+            return self.path.exists()
+        except OSError:
+            return True
 
     def _migrate_motion_default(self) -> bool:
         """Once: a file from before `motion_backgrounds` existed has `motion_artwork: false` only
@@ -499,7 +507,7 @@ class Config:
         """Lenient read for startup and reload. An unreadable file is backed
         up (the first backup is kept) and the last good settings are used
         (defaults if there are none yet). The file itself is left alone."""
-        if not self.path.exists():
+        if not self._exists():
             return _normalize({})
         try:
             return self._read_file()
@@ -541,7 +549,7 @@ class Config:
         """Read for a write. A missing file means defaults; one that exists
         but cannot be read or parsed (empty or locked mid-save, a bad edit)
         raises OSError so nothing is written over it."""
-        if not self.path.exists():
+        if not self._exists():
             return _normalize({})
         err: Exception | None = None
         for attempt in range(READ_RETRIES):
@@ -561,7 +569,7 @@ class Config:
             _add_monitors(data, self.unsaved_monitors)  # or this save would drop them
             change(data)
             data = _normalize(data)
-            if data != previous or not self.path.exists():
+            if data != previous or not self._exists():
                 self._write(data)
             self.data = data
             self.unsaved_monitors = []
@@ -706,5 +714,7 @@ class Config:
 
     def reload(self) -> dict[str, Any]:
         with self._lock:
-            self.data = self._read()
+            data = deepcopy(self._read())
+            _add_monitors(data, self.unsaved_monitors)  # the file does not have them yet
+            self.data = data
             return self.data
