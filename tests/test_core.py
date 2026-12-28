@@ -276,6 +276,81 @@ def test_corrupt_config_is_backed_up(tmp_path):
     assert cfg.data["port"] == 8765
 
 
+def test_screens_show_while_config_cannot_be_saved(tmp_path, monkeypatch):
+    import asyncio
+
+    from afterglow.engine import Engine
+
+    path = tmp_path / "config.json"
+    sent = []
+    detected = [{**mon, "x": 0, "y": 0, "width": 1920, "height": 1080} for mon in MONS]
+
+    async def broadcast(msg, *_):
+        if msg["type"] == "monitors":
+            sent.append([(m["id"], m["view"], m["active"]) for m in msg["monitors"]])
+
+    def full(*args):
+        raise OSError("disk full")
+
+    async def go():
+        with monkeypatch.context() as m:
+            m.setattr(Config, "_write", full)
+            engine = Engine(Config(path), broadcast, cache_dir=tmp_path / "cache")
+            for _ in range(3):
+                await engine.sync_monitors(detected)
+        # Shown with their usual looks, and told once, not on every retry.
+        assert sent == [[(mon["id"], default_view(mon), True) for mon in MONS]]
+        assert not path.exists()
+        # The disk has room again: a setting saved first does not drop the screens.
+        engine.config.set_lyrics_offset(100)
+        assert set(json.loads(path.read_text())["monitors"]) == {mon["id"] for mon in MONS}
+        assert engine.config.unsaved_monitors == []
+
+        path.unlink()
+        engine.config.unsaved_monitors = detected
+        await engine.sync_monitors(detected)  # and without any setting, the next pass saves them
+        assert set(json.loads(path.read_text())["monitors"]) == {mon["id"] for mon in MONS}
+
+    asyncio.run(go())
+
+
+def test_settings_from_a_file_readable_only_later_reach_everyone(tmp_path, monkeypatch):
+    import asyncio
+
+    from afterglow.engine import Engine
+
+    path = tmp_path / "config.json"
+    saved = Config(path)
+    saved.register_monitors(MONS)
+    saved.set_lyrics_offset(700)
+    saved.update(lambda d: d["monitors"]["GSM1-b"].update(enabled=False))
+    detected = [{**mon, "x": 0, "y": 0, "width": 1920, "height": 1080} for mon in MONS]
+    sent, heard = [], []
+
+    async def broadcast(msg, *_):
+        sent.append(msg)
+
+    def locked(self):
+        raise PermissionError("locked")
+
+    async def go():
+        with monkeypatch.context() as m:
+            m.setattr(Config, "_read_file", locked)
+            engine = Engine(Config(path), broadcast, cache_dir=tmp_path / "cache")
+            engine._config_listeners.append(lambda: heard.append(engine.config.lyrics_offset_ms))
+            await engine.sync_monitors(detected)
+            assert engine.config.lyrics_offset_ms == 0
+        sent.clear()
+        heard.clear()
+        await engine.sync_monitors(detected)  # same file, same mtime
+        assert heard == [700]
+        assert [msg["lyrics_offset_ms"] for msg in sent if msg["type"] == "settings"] == [700]
+        shown = [msg for msg in sent if msg["type"] == "monitors"][-1]["monitors"]
+        assert {mon["id"]: mon["enabled"] for mon in shown}["GSM1-b"] is False
+
+    asyncio.run(go())
+
+
 # -- protocol ----------------------------------------------------------------
 def test_message_shapes():
     t = P.Track("abc", "T", "A", "Al", 1000, "/art/x.jpg", "#ffffff", ["#ffffff"] * 3, "app")

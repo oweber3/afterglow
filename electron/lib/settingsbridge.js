@@ -119,6 +119,7 @@ function layoutChanges(settings) {
   if ('all_monitors_enabled' in settings) out.allEnabled = settings.all_monitors_enabled;
   for (const [id, m] of Object.entries(settings.monitors || {})) {
     if ('view' in m) out.views.push([id, m.view]);
+    if ('enabled' in m) (out.enabled ??= []).push([id, m.enabled]);
   }
   return out;
 }
@@ -136,7 +137,7 @@ function monitorsForWindow(monitorsMsg, layout) {
     all_enabled: layout.allEnabled,
     monitors: monitorsMsg.monitors.map((m) => {
       const e = m && byId.get(m.id);
-      return e ? { ...m, view: e.view, active: e.active } : m;
+      return e ? { ...m, view: e.view, enabled: e.enabled, active: e.active } : m;
     }),
   };
 }
