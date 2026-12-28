@@ -119,6 +119,7 @@ function layoutChanges(settings) {
   if ('all_monitors_enabled' in settings) out.allEnabled = settings.all_monitors_enabled;
   for (const [id, m] of Object.entries(settings.monitors || {})) {
     if ('view' in m) out.views.push([id, m.view]);
+    if ('enabled' in m) (out.enabled ??= []).push([id, m.enabled]);
   }
   return out;
 }

@@ -5,7 +5,8 @@
 const { matchMonitors } = require('./match');
 const { defaultViewForDisplay, isSafeViewName } = require('./views');
 
-// overrides: { allEnabled: {value, until} | null, views: Map(id -> {value, until}) }
+// overrides: { allEnabled: {value, until} | null, views: Map(id -> {value, until, enabled?}) }
+// A view override with `enabled: true` also switches its screen on.
 function emptyOverrides() {
   return { allEnabled: null, views: new Map() };
 }
@@ -40,7 +41,7 @@ function buildLayout({ monitorsMsg = null, usingDefaults = false, displays = [],
     const entries = monitors.map((m, i) => {
       const vo = viewOv(m.id);
       const view = vo ? vo.value : m.view;
-      const enabled = m.enabled !== false;
+      const enabled = Boolean(vo && vo.enabled) || m.enabled !== false;
       const overridden = Boolean(vo || allOv);
       const active = !overridden && typeof m.active === 'boolean' && isSafeViewName(view)
         ? m.active
@@ -97,7 +98,7 @@ function pruneOverrides(overrides, monitorsMsg, now) {
   for (const [id, o] of overrides.views) {
     if (!live(o, now)) continue;
     const m = byId.get(id);
-    if (m && m.view === o.value) continue;
+    if (m && m.view === o.value && (!o.enabled || m.enabled !== false)) continue;
     out.views.set(id, o);
   }
   return out;

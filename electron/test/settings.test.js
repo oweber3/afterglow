@@ -150,10 +150,10 @@ test('message shapes', async () => {
   assert.equal(setSettingsMessage('junk', sanitizePatch), null);
 });
 
-test('layoutChanges picks out the master switch and views', () => {
+test('layoutChanges picks out the master switch, views and screens switched on or off', () => {
   assert.deepEqual(layoutChanges({ glow_enabled: true }), { views: [] });
   assert.deepEqual(layoutChanges({ all_monitors_enabled: false, monitors: { A: { view: 'neon', enabled: true }, B: { enabled: false } } }),
-    { allEnabled: false, views: [['A', 'neon']] });
+    { allEnabled: false, views: [['A', 'neon']], enabled: [['A', true], ['B', false]] });
   assert.deepEqual(layoutChanges(null), { views: [] });
 });
 
