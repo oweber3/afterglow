@@ -1,6 +1,7 @@
 """Exercise the Mac handoff without music, permissions, speakers or a model."""
 
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,8 +11,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from tools.vocals import macos, mac_build
-from tools.vocals.dsp import processor
+from tools.vocals import isolation, macos, mac_build
+from tools.vocals.dsp import Stream, open_processor, processor
 
 
 class Peer:
@@ -120,3 +121,75 @@ def test_native_helper_build_and_ring(tmp_path):
     source = Path(__file__).with_name("vocals_ring.cpp")
     subprocess.run(["xcrun", "clang++", "-std=c++17", str(source), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
+
+
+@pytest.fixture(scope="module")
+def apple_library(tmp_path_factory):
+    if sys.platform != "darwin" or not shutil.which("xcrun"):
+        pytest.skip("Mac SDK required")
+    path = tmp_path_factory.mktemp("vocal-isolation") / "isolation.dylib"
+    mac_build.build_isolation(path)
+    return path
+
+
+def test_apple_stream_packet_boundaries_slider_and_release(apple_library, monkeypatch):
+    monkeypatch.setattr(isolation, "AppleVoice", partial(isolation.AppleVoice, apple_library))
+    # Independent left/right signals also detect a dropped or duplicated channel.
+    x = np.random.default_rng(71).normal(0, .05, (24112, 2)).astype("f")
+    chunks = np.split(x, [1, 32, 440, 441, 512, 996, 2560, 5080, 5080, 18000])
+    with open_processor("apple") as split:
+        parts = [split.process(chunk, 0) for chunk in chunks]
+        assert [y.shape for y in parts] == [chunk.shape for chunk in chunks]
+        wet = np.concatenate(parts)
+        assert np.isfinite(wet).all()
+    split.close()  # stop cleanup can be called repeatedly
+    with pytest.raises(RuntimeError, match="has closed"):
+        split.process(x, 0)
+
+    with open_processor("apple") as whole:
+        assert whole.delay == split.delay
+        np.testing.assert_allclose(whole.process(x, 0), wet, atol=1e-6)
+    with open_processor("apple") as full:
+        original = np.pad(x, ((full.delay, 0), (0, 0)))[:len(x)]
+        np.testing.assert_array_equal(full.process(x, 1), original)
+    with open_processor("apple") as half:
+        np.testing.assert_allclose(half.process(x, .5), (original + wet) / 2, atol=1e-6)
+
+
+@pytest.mark.parametrize("prefer_high_quality", [False, True])
+def test_apple_delay_matches_unit_dry_alignment(apple_library, prefer_high_quality):
+    # Mix 0 asks the AU to return its own dry path. Subtracting that path
+    # from Stream's delayed dry must cancel sample for sample in each channel.
+    model = isolation.AppleVoice(apple_library, mix=0., prefer_high_quality=prefer_high_quality)
+    stream = Stream(model)
+    x = np.random.default_rng(16).uniform(-.2, .2, (20003, 2)).astype("f")
+    assert 0 < stream.delay < len(x)
+    try:
+        np.testing.assert_allclose(stream.process(x, 0), 0., atol=1e-6)
+    finally:
+        stream.close()
+
+
+def test_model_warms_before_starting_helper_and_closes_on_error(monkeypatch):
+    pytest.importorskip("soxr")
+    events = []
+
+    @contextmanager
+    def open_processor(method):
+        assert method == "apple"
+        try:
+            yield SimpleNamespace(process=lambda x, _: events.append(("warm", x.shape)))
+        finally:
+            events.append("closed")
+
+    @contextmanager
+    def fail_helper(player, running):
+        events.append("helper")
+        yield None
+        raise RuntimeError("helper failed")
+
+    monkeypatch.setattr(macos, "open_processor", open_processor)
+    monkeypatch.setattr(macos, "helper", fail_helper)
+    with pytest.raises(RuntimeError, match="helper failed"):
+        macos.run("Apple Music", "apple", lambda: 0., lambda: True, lambda _: None)
+    assert events == [("warm", (441, 2)), "helper", "closed"]

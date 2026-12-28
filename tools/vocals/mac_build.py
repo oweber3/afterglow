@@ -4,11 +4,14 @@ from pathlib import Path
 import plistlib
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 from .models import CACHE
 
 APP = CACHE / "Vocal Level Tap.app"
 SOURCE = Path(__file__).with_name("mac") / "tap.mm"
+ISOLATION = CACHE / "vocal-isolation.dylib"
+ISOLATION_SOURCE = SOURCE.with_name("isolation.mm")
 INFO = {
     "CFBundleName": "Vocal Level Tap",
     "CFBundleIdentifier": "com.afterglow.lab.vocal-level-tap",
@@ -35,8 +38,20 @@ def build(app=APP):
     subprocess.run(["codesign", "--verify", "--strict", str(app)], check=True)
 
 
+def build_isolation(library=ISOLATION):
+    library.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=library.parent) as tmp:
+        pending = Path(tmp) / library.name
+        subprocess.run(["xcrun", "clang++", "-std=c++17", "-O2", "-Wall",
+                        "-mmacosx-version-min=14.2", "-dynamiclib", str(ISOLATION_SOURCE),
+                        "-framework", "AudioToolbox", "-framework", "CoreFoundation",
+                        "-o", str(pending)], check=True)
+        pending.replace(library)
+
+
 if __name__ == "__main__":
     if sys.platform != "darwin":
         raise SystemExit("Build this helper on macOS with the Xcode command line tools.")
     build()
-    print(f"Built {APP}. Run python -m tools.vocals to open the slider.")
+    build_isolation()
+    print(f"Built {APP} and {ISOLATION}. Run python -m tools.vocals to open the slider.")
