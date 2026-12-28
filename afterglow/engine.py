@@ -591,27 +591,39 @@ class Engine:
         # newer mtime and reloads again instead of missing that write.
         mtime = self._mtime()
         config_changed = mtime != self._config_mtime
+        old_settings = self._settings_msg()
         if config_changed:
             self._config_mtime = mtime
-            old_settings = self._settings_msg()
             await asyncio.to_thread(self.config.reload)
-            for listener in self._config_listeners:
-                try:
-                    listener()
-                except Exception:
-                    log.exception("config listener failed")
-            if self._settings_msg() != old_settings:
-                await self._broadcast(self._settings_msg(), None)
-        if detected != self.monitors or config_changed:
+            await self._config_adopted(old_settings)
+            old_settings = self._settings_msg()
+        unsaved = bool(self.config.unsaved_monitors)
+        if detected != self.monitors or config_changed or unsaved:
+            before = self._monitors_msg()
             known = set(self.config.data["monitors"])
-            if any(m["id"] not in known for m in detected):
+            if unsaved or any(m["id"] not in known for m in detected):
                 # Our own write; the next pass re-reads it once, harmlessly.
+                old = self.config.data
                 await asyncio.to_thread(self.config.register_monitors, detected)
+                # A file that could not be read until now brings its own settings along.
+                if {**self.config.data, "monitors": None} != {**old, "monitors": None}:
+                    await self._config_adopted(old_settings)
             if detected != self.monitors:
                 log.info("monitors: %s", ", ".join(
                     f"{m['name']} {m['width']}x{m['height']} @{m['x']},{m['y']}" for m in detected))
+            changed = detected != self.monitors or config_changed
             self.monitors = detected
-            await self._broadcast(self._monitors_msg(), None)
+            if changed or self._monitors_msg() != before:  # not on every retry of a save
+                await self._broadcast(self._monitors_msg(), None)
+
+    async def _config_adopted(self, old_settings: dict[str, Any]) -> None:
+        for listener in self._config_listeners:
+            try:
+                listener()
+            except Exception:
+                log.exception("config listener failed")
+        if self._settings_msg() != old_settings:
+            await self._broadcast(self._settings_msg(), None)
 
     def _mtime(self) -> float:
         try:

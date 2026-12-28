@@ -211,9 +211,9 @@ syncBackgroundScale();
 let bgShown = "";
 let beatT = -1e9;
 // lyric positions of recent beats and level jumps: they boost a ring, never start one
-const accents = [];
+const accents = M.accentLog();
 let prevLevel = 0;
-ag.on("karaoke", () => { accents.length = 0; });
+ag.on("karaoke", () => { accents.clear(); });
 ag.on("audio", () => {
   const a = ag.audio;
   if (!a) return;
@@ -221,11 +221,9 @@ ag.on("audio", () => {
   prevLevel = a.level || 0;
   if (a.beat) beatT = performance.now();
   if ((a.beat || jump) && ag.playback && ag.playback.playing) {
-    accents.push(ag.audiblePositionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
-    if (accents.length > 64) accents.shift();
+    accents.add(ag.audiblePositionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
   }
 });
-const onAccent = (t) => accents.some((b) => Math.abs(b - t) <= 120);
 
 // ---- lyric metadata (cached per lines array and side rule) -------------------
 let metaFor = null;
@@ -743,9 +741,9 @@ function drawRings(it, pos, rd) {
     for (const r of it.rings) if (r.last !== "off") { r.el.style.opacity = "0"; r.last = "off"; }
     return;
   }
-  if (it.ringFor !== accents.length) {   // recompute when a new beat was heard
-    it.ringFor = accents.length;
-    it.ringEv = M.emphasisEvents(wt, it.real, onAccent);
+  if (it.ringFor !== accents.count) {   // recompute when a new beat was heard
+    it.ringFor = accents.count;
+    it.ringEv = M.emphasisEvents(wt, it.real, accents.near);
   }
   const live = M.ringsAt(pos, wt, it.ringEv);
   const bw0 = unit * 0.4;
