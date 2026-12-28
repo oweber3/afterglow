@@ -609,6 +609,29 @@ def test_motion_switch_on_survives_a_failed_startup_write(tmp_path, monkeypatch)
     assert cfg.data["motion_artwork"] is True
 
 
+@pytest.mark.parametrize("fails", ["lock", "write"])
+def test_first_start_runs_on_defaults_when_the_file_cannot_be_saved(tmp_path, monkeypatch, fails):
+    path = tmp_path / "config.json"
+
+    def full(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        if fails == "lock":
+            m.setattr(config_mod, "_config_write_lock", full)
+        else:
+            m.setattr(Config, "_write", full)
+        cfg = Config(path)
+        assert cfg.data["port"] == 8765
+        assert cfg.reload()["port"] == 8765
+        with pytest.raises(OSError):  # a change still says that it was not saved
+            cfg.set_lyrics_offset(100)
+        assert cfg.lyrics_offset_ms == 0
+    assert not path.exists()
+    assert cfg.set_lyrics_offset(100) == 100  # the disk has room again
+    assert json.loads(path.read_text())["lyrics_offset_ms"] == 100
+
+
 def test_lyric_size_per_view(tmp_path):
     """lyrics_text_scale_views: a size per view, merged by set_settings, checked like lyrics_text_scale."""
     from afterglow.config import VIEW_NAMES, merge_text_scale_views, validate_setting

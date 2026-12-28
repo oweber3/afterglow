@@ -453,9 +453,9 @@ class Config:
                 if not existed_now or self._migrate_motion_default():
                     self._write(self.data)
         except OSError:
-            if not existed:
-                raise
-            log.exception("could not save the live album art default")
+            # A full disk or a read-only folder must not stop the app: run on what is in
+            # memory (defaults on a first start). The next change tries to save again.
+            log.exception("could not save %s", "the live album art default" if existed else "the first config.json")
 
     def _migrate_motion_default(self) -> bool:
         """Once: a file from before `motion_backgrounds` existed has `motion_artwork: false` only
