@@ -13,7 +13,7 @@ from tkinter import ttk
 
 import numpy as np
 
-from .dsp import RATE, processor
+from .dsp import RATE, open_processor
 from .models import ROOT
 
 MAC = sys.platform == "darwin"
@@ -22,6 +22,8 @@ PLAYERS = ("Apple Music", "Spotify")
 SAMPLES = {"Glass · centered lead": "glass", "Paper · wide lead": "paper"}
 METHODS = {"Center mask": "mask", "Center cancellation": "center",
            "StemgenRT · vocal specialist (optional)": "specialist"}
+if MAC:
+    METHODS = {"Apple voice isolation (built in)": "apple", **METHODS}
 
 
 @contextmanager
@@ -46,8 +48,7 @@ def sample(name, method, level, running, notify):
     x, rate = sf.read(path, dtype="float32", always_2d=True)
     if rate != RATE or x.shape[1] != 2:
         raise ValueError("Expected a stereo demo at 44.1 kHz")
-    dsp = processor(method)
-    with sample_output() as write:
+    with open_processor(method) as dsp, sample_output() as write:
         notify(None)
         while running():
             for i in range(0, len(x), 441):

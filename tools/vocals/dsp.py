@@ -1,5 +1,7 @@
 """Causal stereo processors. All accept arbitrary packet sizes at 44.1 kHz."""
 
+from contextlib import contextmanager
+
 import numpy as np
 
 from .models import vocal_graph, weights
@@ -86,6 +88,11 @@ class Stream:
         self.voice, self.dry = voice[len(x):], dry[len(x):]
         return dry[:len(x)] - (1 - level) * voice[:len(x)]
 
+    def close(self):
+        close = getattr(self.model, "close", None)
+        if close is not None:
+            close()
+
 
 def processor(name):
     if name == "center":
@@ -94,4 +101,18 @@ def processor(name):
         return Stream(Mask())
     if name in ("specialist", "balanced", "independent"):
         return Stream(Neural(name))
+    if name == "apple":
+        from .isolation import AppleVoice
+
+        return Stream(AppleVoice())
     raise ValueError(name)
+
+
+@contextmanager
+def open_processor(name):
+    stream = processor(name)
+    try:
+        yield stream
+    finally:
+        if isinstance(stream, Stream):
+            stream.close()

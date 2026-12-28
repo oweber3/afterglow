@@ -27,7 +27,7 @@ Use macOS 14.2 or later on Apple silicon or Intel, Python 3.12 with Tk and the X
 bash tools/vocals/run-mac.sh
 ```
 
-The launcher sets up a local Python environment, installs the player dependencies if needed, builds and ad-hoc signs the helper, then opens the same slider as Windows. The two center methods work without weights. For the optional StemgenRT specialist, review the noncommercial terms under [cost and licensing](#cost-and-licensing) first. Run `bash tools/vocals/run-mac.sh --specialist` to install the neural runtime and verify just the Independent weights. No downloads occur during playback.
+The launcher sets up a local Python environment, installs the player dependencies if needed, builds the isolation library and ad-hoc signs the tap helper, then opens the slider. **Apple voice isolation (built in)** is the Mac default. To compare it with **Center mask**, stop playback, change the method and listen again with the same source and slider setting. Both run locally without model downloads. For the optional StemgenRT specialist, review the noncommercial terms under [cost and licensing](#cost-and-licensing) first. Run `bash tools/vocals/run-mac.sh --specialist` to install the neural runtime and verify just the Independent weights. No downloads occur during playback.
 
 1. Choose **Glass** or **Paper**, press **Listen** and move the slider. Samples bypass the tap and require no capture permission. **Stop** or Esc ends the trial.
 2. Play audio locally in **Music** or **Spotify**, select that player in the lab and press **Listen**. Grant **Vocal Level Tap** system audio recording access if prompted. If the prompt takes longer than the signal check, press **Listen** again after granting access. Keep the player on the default device. Remote playback and browser tabs are unsupported.
@@ -76,6 +76,30 @@ Each cell below shows **vocal drop in dB / backing amplitude retained in % / bac
 | HarmoChrono INT8 | 27.99 / 97.42 / 16.40 | 24.17 / 97.01 / 14.27 |
 
 The center canceller subtracts the mono sum from both channels. The mask subtracts a frequency-selective mono estimate using a 1,024-frame overlap-add transform and a left/right difference test. Both damage centered instruments. The other approaches subtract an estimated vocal from a time-aligned original. At full volume the DSP returns the delayed original. The experimental live renderer also applies a safety ceiling.
+
+### Apple voice isolation on macOS
+
+The lab hosts Apple's installed **AUSoundIsolation** Audio Unit with 44.1 kHz stereo float input and output. It prefers **High Quality Voice** on macOS 15 or later when built with a matching SDK and falls back to **Voice** if the high-quality setting or model fails to initialize or render during warm-up. The worker warms the unit with silence before starting the tap and disposes of it when playback ends. The lab ships no Apple model files.
+
+The Audio Unit isolates the voice at +100% wet. The slider subtracts an adjustable amount of that stereo estimate from the original, delayed by the Audio Unit latency plus one fixed 441-frame render block. At 100% vocal volume the DSP returns the delayed original. On macOS 27.2.1 the reported wet/dry range was −100 to +100. The native −100 setting gave the same backing SDR on both clips to two decimal places, so the slider uses explicit subtraction across all supported systems.
+
+Offline measurements on an Apple M2 MacBook Air running macOS 27.2.1 (26B131), using the bundled FLAC mixes. This Mac's FFmpeg lacks Flite. The backing was regenerated with [songs.py](songs.py) with the vocal synthesizer bypassed, then subtracted from each FLAC to recover its vocal reference. The instrumental intro agreed within one 16-bit PCM step and the Center mask scores match the full-stem benchmark above. The numbers use the same three [quality metrics](bench.py) at 0% vocals.
+
+| Processor | Glass | Paper |
+|---|---:|---:|
+| Center mask | 17.75 / 89.07 / 10.62 | 5.45 / 84.06 / 4.68 |
+| Apple High Quality Voice | 14.04 / 96.10 / 9.25 | 12.07 / 95.51 / 8.76 |
+| Apple Voice | 7.58 / 97.36 / 6.29 | 8.21 / 97.62 / 7.30 |
+
+| Processor | p50 / p95 / max per 10 ms packet (ms) | Processing time / audio time | Total DSP delay |
+|---|---:|---:|---:|
+| Center mask | 0.039 / 0.043 / 0.111 | 0.0035 | 23.22 ms |
+| Apple High Quality Voice | 0.019 / 1.273 / 1.631 | 0.0323 | 142.59 ms |
+| Apple Voice | 0.070 / 0.652 / 0.725 | 0.0321 | 86.42 ms |
+
+The Audio Unit's dry path reproduced each input channel exactly at lags of 5,847 frames (high quality) and 3,370 frames (standard), matching the rounded latency property. Cross-correlation against the recovered vocal stems found the same alignment for the isolated output. The high-quality unit also rendered at 32, 48 and 96 kHz in the offline probe. At 44.1 kHz it accepted single-frame renders through the reported 1,156-frame limit in the tested sizes. Output could differ when native render boundaries changed, so the lab feeds it a fixed 441-frame block and accepts arbitrary caller packet sizes.
+
+Both Apple models retained more backing amplitude than Center mask on these clips. High Quality Voice removed more vocal than Voice on both and had higher backing SDR than Center mask on Paper. Center mask had higher SDR and vocal drop on Glass. The generated voices may behave differently from real singers. Timings include packet assembly and inference and exclude initialization, the tap, resampling and speaker I/O. Real playback adds buffering and device latency. The Mac playback, player handoff and recovery checks below still need hardware verification.
 
 ## Cost and licensing
 
@@ -171,7 +195,7 @@ The [native helper](mac/tap.mm) follows [Apple's tap API](https://developer.appl
 ## Verification on this worktree
 
 - On Windows, Python passed 1,324 tests with five skips and one failure in the existing Windows volume worker timing test. That case passed on the focused rerun of the volume and vocal suites (57 passed, one Mac-only skip). All 19 Windows lab cases and 18 portable Mac cases passed. The shared JavaScript tests passed 1,167 cases and Electron passed 729.
-- Clang produced arm64 and x86_64 Mach-O object files for the helper with a macOS 14.2 deployment target from Windows. The portable C++ stereo ring test ran on Windows. The Mac-only build test still needs to link and sign the app on macOS. No actual Mac capture or playback was available.
+- On the M2 MacBook Air, Python passed 1,296 tests, including all 42 vocal lab tests, with 15 skips. The Mac tests built and signed the arm64 tap helper, exercised the stereo ring and hosted the Audio Unit offline. GUI playback, physical output, live capture, permissions and handoff were not exercised.
 - Both lyric latency suites passed across six views. All 15 frame-rate checks passed. These exercise the existing app without the standalone audio delay.
 - The visual suite still has **302 screenshot failures** across 423 cases, including 208 missing references and 94 differences. The other 121 cases passed, including a retry after a mock startup timeout. No web code or reference images were changed.
 - Ran short performance smoke checks for the backend, views, soak, multi-window, app and startup modes. The stock mock offered no display matching this PC. For startup and app measurements only, the mock primary display was temporarily set to 1920 × 1080 and restored afterwards. These checks do not establish long-session stability.

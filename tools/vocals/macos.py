@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 
-from .dsp import RATE, processor
+from .dsp import RATE, open_processor
 from .mac_build import APP
 
 FRAMES = RATE // 100
@@ -168,8 +168,10 @@ def process(conn, model, level, running, notify):
 def run(player, method, level, running, notify):
     import soxr  # Load before the helper can mute. The private device may use 48 kHz.
 
-    model = processor(method)
-    model.process(np.zeros((FRAMES, 2), "f"), level())  # warm up before any mute
-    with helper(player, running) as conn:
-        if conn is not None:
-            process(conn, model, level, running, notify)
+    with open_processor(method) as model:
+        model.process(np.zeros((FRAMES, 2), "f"), level())  # warm up before any mute
+        if not running():
+            return
+        with helper(player, running) as conn:
+            if conn is not None:
+                process(conn, model, level, running, notify)
