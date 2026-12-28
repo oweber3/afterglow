@@ -144,6 +144,9 @@ DEFAULT_LAST_LINE_MS = 5000
 # line were 4.4 s and longer; elsewhere almost all were under 4 s.
 GAP_MIN_SILENCE_MS = 4000
 GAP_HOLD_MS = 1000
+# A held final syllable may ring briefly into the next line. Only its end
+# can be trimmed. All starts still have to belong to the displayed line.
+FINAL_NOTE_OVERLAP_MS = 500
 # Completeness comparison across matching synced LRCLIB candidates of the same
 # duration. A candidate is an outlier if it misses a large chunk of the song
 # (>15 s later first sung line, >15 s earlier last sung line, or >15 s larger
@@ -190,9 +193,10 @@ SPREAD_MAX_SPAN_MS = 30_000
 # 14: more credit labels ("人声", "混音助理", "Mix assistant") and long credit blocks.
 # 15: clean edits get their own cache entry, symbol-only titles no longer share one,
 #     and a synced entry with no lines counts as a miss.
+# 16: reject explicit text on clean edits and keep short overlapping final notes.
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
-CACHE_VERSION = 15
+CACHE_VERSION = 16
 # The last cache version whose key layout _legacy_cache_key reproduces, for
 # entries written before the album and the clean edit had fields of their own.
 # Versions 14 and before (the released 1.3 app wrote 13) all used it.
@@ -651,8 +655,8 @@ def _ms(value: Any) -> int | None:
     return round(value)
 
 
-def _words_for_line(raw: Any, text: str, start: int,
-                    sung_end: int | None) -> list[dict[str, Any]] | None:
+def _words_for_line(raw: Any, text: str, start: int, sung_end: int | None,
+                    source_end: int | None = None) -> list[dict[str, Any]] | None:
     """Validated words of one line, or None if they can't be trusted.
 
     ``raw``: ``[{text, start_ms, end_ms?}]``. Words must be in order, inside
@@ -681,6 +685,11 @@ def _words_for_line(raw: Any, text: str, start: int,
     ends = []
     for token, token_start, default_end in zip(raw, starts, starts[1:] + [sung_end]):
         end = _ms(token.get("end_ms", default_end))
+        # The line was shortened at the next line's start. Don't discard
+        # every word over one trailing note that fit the original line.
+        if (len(ends) == len(starts) - 1 and end is not None and source_end is not None
+                and token_start < sung_end < end <= min(source_end, sung_end + FINAL_NOTE_OVERLAP_MS)):
+            end = sung_end
         if end is None or not token_start <= end <= sung_end:
             return None
         ends.append(end)
@@ -950,7 +959,7 @@ def assemble_word_lines(rows: list[tuple[int, str, int | None, Any]],
         if text and sung_end is not None:
             sung = min(sung_end, end)
             line["sung_end_ms"] = sung
-            words = _words_for_line(raw_words, text, start, sung)
+            words = _words_for_line(raw_words, text, start, sung, source_end=sung_end)
             if words:
                 line["words"] = words
         if text and extra:
@@ -1260,6 +1269,8 @@ def _record_to_result(record: Any, duration_ms: int | None,
             log.info("lyrics: skipping LRCLIB record %s: nothing sung in its timed lines",
                      record.get("id"))
             return False
+        if want_clean and _explicit_lines(lines):
+            return False
         problem = timing_problem(lines, duration_ms)
         if problem:
             log.info("lyrics: skipping LRCLIB record %s timing: %s", record.get("id"), problem)
@@ -1295,7 +1306,7 @@ def _record_to_result(record: Any, duration_ms: int | None,
         # The uncensored text had no usable timing: the clean edit beats plain text or nothing.
         return LyricsResult(STATUS_SYNCED, censored_words, None, True, SOURCE_LRCLIB), _KIND_WORD_FILE
     plain = record.get("plainLyrics")
-    if isinstance(plain, str) and plain.strip():
+    if isinstance(plain, str) and plain.strip() and not (want_clean and _EXPLICIT_WORD.search(plain)):
         return (LyricsResult(STATUS_PLAIN, [], plain.replace("\r\n", "\n").strip(),
                              source=SOURCE_LRCLIB), _KIND_PLAIN)
     return None, 0
@@ -1543,9 +1554,44 @@ def wants_clean(wanted: TrackQuery) -> bool:
     return _clean_edition(wanted.title, wanted.album)
 
 
+_EXPLICIT_MARK = re.compile(
+    r"[(\[]explicit(?: (?:version|edit|edition|album|mix))?[)\]]|"
+    r"\s[-–—]\s+explicit(?: version)?$", re.IGNORECASE)
+
+
+def _marked_explicit(query: TrackQuery) -> bool:
+    return bool(_EXPLICIT_MARK.search(query.title) or _EXPLICIT_MARK.search(query.album))
+
+
+# A clean release can use substitutions instead of bleeps, and a partly
+# masked file can still be explicit. Only use strong evidence to rule out a
+# file, and only when the player actually asks for the clean edition.
+_EXPLICIT_WORD = re.compile(
+    r"\b(?:(?:mother)?fuck(?:s|ed|er|ers|in|ing)?|(?:bull)?shit|bitch(?:es)?|nigg(?:a|er)s?)\b",
+    re.IGNORECASE)
+
+
+def _explicit_lines(lines: Iterable[dict[str, Any]]) -> bool:
+    for line in lines:
+        if not isinstance(line, dict):
+            continue
+        bg = line.get("bg")
+        if (_EXPLICIT_WORD.search(str(line.get("text") or ""))
+                or isinstance(bg, dict) and _EXPLICIT_WORD.search(str(bg.get("text") or ""))):
+            return True
+    return False
+
+
 def _fits_edition(result: LyricsResult, want_clean: bool) -> bool:
-    """Bleeped text fits only a clean edit; uncensored text fits any edition."""
-    return want_clean or not is_censored_text(_result_text(result))
+    if want_clean:
+        return not (_explicit_lines(result.lines) or _EXPLICIT_WORD.search(result.plain or ""))
+    return not is_censored_text(_result_text(result))
+
+
+def _edition_conflict(result: LyricsResult, query: TrackQuery) -> bool:
+    """For an unmarked release a masked file is still a last resort."""
+    clean = wants_clean(query)
+    return (clean or _marked_explicit(query)) and not _fits_edition(result, clean)
 
 
 def _chain_rank(result: LyricsResult | None, want_clean: bool) -> tuple[int, bool]:
@@ -1557,15 +1603,33 @@ def _chain_rank(result: LyricsResult | None, want_clean: bool) -> tuple[int, boo
     return (result_rank(result), _fits_edition(result, want_clean))
 
 
+_UPGRADE_TAG = re.compile(
+    r"\s*[(\[](?:feat(?:uring)?\.? [^)\]]+|ft\.? [^)\]]+|clean|explicit|"
+    r"(?:\d{4} )?remaster(?:ed)?(?: \d{4})?)[)\]]", re.IGNORECASE)
+
+
+def _upgrade_key(title: str) -> str:
+    """A narrower equivalence than clean_title when we already have lyrics.
+    A radio edit, named mix or live take must keep its identifying words."""
+    return _key_text(_fold(_UPGRADE_TAG.sub("", title)))
+
+
+def _same_recording_for_upgrade(query: TrackQuery, candidate: TrackQuery) -> bool:
+    return bool(query.artist and query.duration_ms
+                and _upgrade_key(query.title) == _upgrade_key(candidate.title)
+                and _key_text(_fold(query.artist)) == _key_text(_fold(candidate.artist)))
+
+
 def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult | None, int]:
     """Best record as ``(result, kind)`` among those scoring >= MATCH_THRESHOLD.
 
     Only LRCLIB candidates come through here, so the strict title rule applies
-    without a duration (``score_candidate(..., strict_title=True)``). Ranks by
-    ``(kind, score, -order)``, except that synced candidates that are clear
-    completeness outliers (much later first line, much earlier last line, or
-    much larger gap than the other same-duration matching synced candidates) or
-    timing outliers are passed over when another synced candidate remains.
+    without a duration (``score_candidate(..., strict_title=True)``). Among
+    files that fit the edition, prefer better timing, then evidence of a
+    requested explicit cut, match score and original order. Skip clear timing
+    or completeness outliers (much later first line, much earlier last line or
+    much larger gap than the other same-duration matching synced candidates)
+    when another synced candidate remains.
     """
     candidates: list[tuple[int, float, int, dict[str, Any], LyricsResult]] = []
     for i, rec in enumerate(_dedupe_records(records)):
@@ -1593,9 +1657,19 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
     if fitting and len(fitting) < len(candidates):
         candidates = fitting
 
+    # The same substituted text can be filed under both album labels.
+    # Prefer positive evidence of the requested cut at equal timing quality.
+    explicit = not want_clean and _marked_explicit(wanted)
+
+    def preference(candidate):
+        kind, score, order, record, result = candidate
+        uncut = (explicit and _explicit_lines(result.lines)
+                 and _same_recording_for_upgrade(wanted, _record_candidate(record)))
+        return kind, uncut, score, -order
+
     synced = [c for c in candidates if c[4].status == STATUS_SYNCED]
     if len(synced) <= 1:
-        best = max(candidates, key=lambda c: (c[0], c[1], -c[2]))
+        best = max(candidates, key=preference)
         return best[4], best[0]
 
     # When wanted.duration_ms is unknown, only compare synced candidates if
@@ -1648,7 +1722,7 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
 
     if len(outlier_orders) < len(pool):
         candidates = [c for c in candidates if c[2] not in outlier_orders]
-    best = max(candidates, key=lambda c: (c[0], c[1], -c[2]))
+    best = max(candidates, key=preference)
     return best[4], best[0]
 
 
@@ -1745,8 +1819,37 @@ class LrclibProvider:
             # off the event loop so playback updates don't stall at a song change.
             best, _ = await asyncio.to_thread(_pick_best, pool, query)
             if best:
+                cleaned = clean_title(title)
+                if (not best.word_synced and best.status in (STATUS_SYNCED, STATUS_PLAIN)
+                        and query.duration_ms and query.artist and title != cleaned
+                        and _upgrade_key(title) == _upgrade_key(cleaned)):
+                    return await self._upgrade(query, cleaned, best, pool, client)
                 return best
         return found
+
+    async def _upgrade(self, query: TrackQuery, title: str, best: LyricsResult,
+                       pool: list[Any], client: httpx.AsyncClient) -> LyricsResult:
+        """One search without guest/edition tags. Keep the exact result unless
+        the same recording has better timing, including the usual peer checks."""
+        _obtained.set(replace(best, complete=False))
+        try:
+            hits = await _get_json(client, f"{self.base_url}/search",
+                                   {"track_name": title, "artist_name": query.artist})
+        except LookupFailed:
+            return replace(best, complete=False)
+        if not isinstance(hits, list):
+            return best
+        extra = [rec for rec in hits if isinstance(rec, dict)
+                 and _same_recording_for_upgrade(query, _record_candidate(rec))]
+        if extra:
+            upgraded, _ = await asyncio.to_thread(_pick_best, pool + extra, query)
+            if upgraded and _fits_edition(upgraded, wants_clean(query)):
+                if result_rank(upgraded) > result_rank(best):
+                    return upgraded
+                if (_marked_explicit(query) and result_rank(upgraded) == result_rank(best)
+                        and _explicit_lines(upgraded.lines) and not _explicit_lines(best.lines)):
+                    return upgraded
+        return best
 
 
 SOURCES_ENV = "AFTERGLOW_LYRICS_SOURCES"
@@ -2076,6 +2179,8 @@ async def _run_chain(chain: Iterable[LyricsProvider], query: TrackQuery,
                 checked.add(provider.name)
             else:
                 had_error = True
+            if found is not None and _edition_conflict(found, query):
+                continue
             if found is not None and _chain_rank(found, want_clean) > _chain_rank(result, want_clean):
                 result = found
             if result is not None and result.word_synced and _fits_edition(result, want_clean):
@@ -2202,6 +2307,10 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     want_clean = wants_clean(query)
     cached = None if refresh else _cache_read(
         directory, key, now, duration_ms, check_kpoe=check_kpoe, check_netease=check_netease)
+    if cached is not None and _edition_conflict(cached.result, query):
+        # A previous lookup could have saved the wrong edit. Don't keep
+        # it as the offline fallback on a failed recheck.
+        cached = None
     if cached is not None and cached.current:
         return cached.result
     # Nothing under this version's key: an entry from before version 15 (an album,
