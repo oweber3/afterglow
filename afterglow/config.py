@@ -438,10 +438,22 @@ def _config_write_lock(path: Path):
         conn.close()
 
 
+def _add_monitors(data: dict[str, Any], monitors: list[dict[str, Any]]) -> None:
+    entries = data.setdefault("monitors", {})
+    for m in monitors:
+        entry = entries.get(m["id"])
+        if entry is None:
+            entries[m["id"]] = {"name": m["name"], "view": default_view(m), "enabled": True}
+        else:
+            entry["name"] = m["name"]
+
+
 class Config:
     def __init__(self, path: Path = DEFAULT_PATH) -> None:
         self.path = path
         self._lock = threading.Lock()
+        # Screens known in memory only, because saving them failed (register_monitors).
+        self.unsaved_monitors: list[dict[str, Any]] = []
         existed = self.path.exists()
         self.data = self._read()
         if existed and not self._migrate_motion_default():
@@ -546,11 +558,13 @@ class Config:
         with self._lock, _config_write_lock(self.path):
             data = self._read_strict()
             previous = deepcopy(data)
+            _add_monitors(data, self.unsaved_monitors)  # or this save would drop them
             change(data)
             data = _normalize(data)
             if data != previous or not self.path.exists():
                 self._write(data)
             self.data = data
+            self.unsaved_monitors = []
             return data
 
     # -- convenience ---------------------------------------------------------
@@ -675,22 +689,20 @@ class Config:
         return self.update(change)["lyrics_offset_ms"]
 
     def register_monitors(self, monitors: list[dict[str, Any]]) -> dict[str, Any]:
-        """Add newly seen monitors with a default view; refresh stored names."""
-
-        def change(d: dict[str, Any]) -> None:
-            entries = d.setdefault("monitors", {})
-            for m in monitors:
-                entry = entries.get(m["id"])
-                if entry is None:
-                    entries[m["id"]] = {
-                        "name": m["name"],
-                        "view": default_view(m),
-                        "enabled": True,
-                    }
-                else:
-                    entry["name"] = m["name"]
-
-        return self.update(change)
+        """Add newly seen monitors with a default view; refresh stored names. If the file
+        cannot be saved they are kept in memory, so the screens still show, and stay in
+        `unsaved_monitors` for the next save."""
+        try:
+            return self.update(lambda d: _add_monitors(d, monitors))
+        except OSError as e:
+            with self._lock:
+                if not self.unsaved_monitors:  # said once, not on every retry
+                    log.error("could not save the screens (%s); using them unsaved", e)
+                data = deepcopy(self.data)
+                _add_monitors(data, monitors)
+                self.data = _normalize(data)
+                self.unsaved_monitors = monitors
+                return self.data
 
     def reload(self) -> dict[str, Any]:
         with self._lock:

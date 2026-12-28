@@ -595,16 +595,20 @@ class Engine:
                     log.exception("config listener failed")
             if self._settings_msg() != old_settings:
                 await self._broadcast(self._settings_msg(), None)
-        if detected != self.monitors or config_changed:
+        unsaved = bool(self.config.unsaved_monitors)
+        if detected != self.monitors or config_changed or unsaved:
+            before = self._monitors_msg()
             known = set(self.config.data["monitors"])
-            if any(m["id"] not in known for m in detected):
+            if unsaved or any(m["id"] not in known for m in detected):
                 # Our own write; the next pass re-reads it once, harmlessly.
                 await asyncio.to_thread(self.config.register_monitors, detected)
             if detected != self.monitors:
                 log.info("monitors: %s", ", ".join(
                     f"{m['name']} {m['width']}x{m['height']} @{m['x']},{m['y']}" for m in detected))
+            changed = detected != self.monitors or config_changed
             self.monitors = detected
-            await self._broadcast(self._monitors_msg(), None)
+            if changed or self._monitors_msg() != before:  # not on every retry of a save
+                await self._broadcast(self._monitors_msg(), None)
 
     def _mtime(self) -> float:
         try:
