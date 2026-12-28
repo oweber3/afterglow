@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
@@ -496,14 +497,35 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     hub.lights = lights
     engine.lights_playback = lights.set_playback
     engine.add_config_listener(lambda: hub.config_changed(engine._settings_msg))
+    if sys.platform == "darwin" and os.environ.get("AFTERGLOW_KARAOKE_HELPER"):
+        from .karaoke import desktop_karaoke
+
+        processed = False
+
+        async def show_karaoke(msg):
+            nonlocal processed
+            on = msg["state"] == "on"
+            if on != processed:
+                processed = on
+                # The existing loopback hears the output. Flush old samples
+                # and predictions at handoff, and never shift the beat twice.
+                feed.discontinuity()
+                lights.set_audio(None)
+            await hub.broadcast(msg, None)
+
+        engine.karaoke = desktop_karaoke(show_karaoke)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if engine.karaoke is not None:
+            engine.karaoke.start()
         lights.start()
         pump.update()  # the lights may follow the beat before any screen connects
         try:
             yield
         finally:
+            if engine.karaoke is not None:
+                await engine.karaoke.close()
             await lights.stop()
             await pump.stop()
             if hasattr(tempo_hints, "aclose"):
@@ -672,6 +694,8 @@ async def handle_client_message(engine: Engine, hub: Hub, ws: WebSocket, raw: st
         engine.request_control(msg.get("action"), msg.get("position_ms"), level=msg.get("level"))
     elif kind == "set_settings":
         await engine.set_settings(msg.get("settings"))
+    elif kind == "set_karaoke" and engine.karaoke is not None:
+        await engine.karaoke.request(msg.get("enabled"))
     elif kind == "set_offset":
         try:
             value = int(msg["lyrics_offset_ms"])

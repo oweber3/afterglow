@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from PIL import Image
 
@@ -26,6 +26,9 @@ from .lyrics import DURATION_TOLERANCE_MS, fetch_lyrics, recheck_word_sync
 from . import platform as plat
 from .platform.base import MediaReadError, MediaSnapshot, no_controls
 from .trackinfo import split_artist_album, track_id
+
+if TYPE_CHECKING:
+    from .karaoke import Karaoke
 
 log = logging.getLogger(__name__)
 
@@ -194,6 +197,7 @@ class Engine:
         self.wall_watch = WallClockWatch()
 
         self.track: P.Track | None = None
+        self.karaoke: Karaoke | None = None
         self.lights_playback: Callable[[Playback | None], None] | None = None
         self.lyrics = P.Lyrics(track_id=None, status="not_found")
         self.monitors: list[dict[str, Any]] = []
@@ -275,7 +279,7 @@ class Engine:
 
     # -- snapshot for newly connected clients --------------------------------
     def snapshot(self) -> list[dict[str, Any]]:
-        return [
+        messages = [
             P.track_msg(self.track),
             P.lyrics_msg(self.lyrics),
             self._playback(now_ms()),
@@ -283,6 +287,9 @@ class Engine:
             self._monitors_msg(),
             self._status_msg(),
         ]
+        if self.karaoke is not None:
+            messages.append(self.karaoke.message)
+        return messages
 
     def _settings_msg(self) -> dict[str, Any]:
         s = self.config.settings
@@ -629,6 +636,8 @@ class Engine:
         try:
             snap = await self.reader.read()
         except MediaReadError as e:
+            if self.karaoke is not None:
+                await self.karaoke.media(None, permission_denied=getattr(self.reader, "permission_denied", False))
             # The player couldn't be read this time (its AppleScript timed out,
             # say): that is not "nothing playing", so keep what is shown. A
             # player that keeps failing is cleared after a while instead of
@@ -655,6 +664,8 @@ class Engine:
             self._force_playback = True
             self._jump_reason = "seek" if jump > SEEK_REPORT_MS else "adjust"
         if snap is None:
+            if self.karaoke is not None:
+                await self.karaoke.media(None, permission_denied=getattr(self.reader, "permission_denied", False))
             volume_changed = self._set_volume_source("")
             if self._nothing_since is None:
                 self._nothing_since = now
@@ -683,6 +694,9 @@ class Engine:
 
         artist, album = split_artist_album(snap.artist, snap.album)
         tid = track_id(snap.title, artist, album)
+        karaoke_track = tid if snap.playing and snap.source_app == "com.apple.Music" else None
+        if self.karaoke is not None:
+            await self.karaoke.media(karaoke_track)
 
         if self.track is None or tid != self.track.id:
             gone, self._gone = self._gone, None
@@ -718,6 +732,8 @@ class Engine:
         upd = self.clock.update(snap.position_ms, self.wall_watch.stamp(snap.position_ms, snap.updated_at_ms),
                                 snap.playing, now,
                                 slack_ms=snap.position_slack_ms)
+        if self.karaoke is not None and karaoke_track is not None and upd.reason == "seek":
+            await self.karaoke.media(karaoke_track, restart=True)
         if upd.new_sample:
             await self._broadcast(P.debug_msg(
                 source_app=snap.source_app,

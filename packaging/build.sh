@@ -210,6 +210,7 @@ else
 fi
 
 step "Electron app and disk image (electron-builder)"
+bash "$pack/build-karaoke.sh" "$arch" "$channel"
 cd "$electron"
 npm ci --no-audit --no-fund
 rm -rf "$appdir"
@@ -230,6 +231,14 @@ app="$appdir/$appname.app"
 [ -d "$app" ] || die "electron-builder finished but $app is missing"
 codesign --verify --deep --strict "$app" || die "the app's signature does not verify"
 [ -x "$app/Contents/Resources/backend/afterglow-backend" ] || die "the backend is not in the app"
+karaoke="$app/Contents/Helpers/Afterglow Karaoke.app"
+codesign --verify --strict "$karaoke" || die "the Karaoke helper is missing or its signature does not verify"
+# Check that the embedded helper starts without opening audio devices or a tap.
+if [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ]; then
+  "$karaoke/Contents/MacOS/AfterglowKaraoke" --check || die "the Karaoke helper cannot start"
+  "$karaoke/Contents/MacOS/AfterglowKaraoke" --probe ||
+    echo "Apple voice isolation is unavailable on this build host (Karaoke will be hidden there)"
+fi
 # Printed as "designated => ..." or, when implied, "# designated => ...".
 requirement=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^#* *designated => //p')
 echo "designated requirement: $requirement"

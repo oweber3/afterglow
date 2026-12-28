@@ -173,7 +173,7 @@ def test_a_broken_list_fails_loudly(tmp_path):
 RETIRED = ("album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column",
            "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing",
            "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame",
-           "neon_wash", "ribbon_trail", "ribbon_idle")
+           "neon_wash", "ribbon_trail", "ribbon_idle") + tuple(k for k in PINNED if k.endswith("_karaoke"))
 
 
 def test_retired_options_stay_on_the_wire_in_no_view():

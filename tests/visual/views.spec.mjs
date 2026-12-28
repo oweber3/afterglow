@@ -305,3 +305,36 @@ for (const view of views) {
 test("at least one view exists", () => {
   expect(views.length).toBeGreaterThan(0);
 });
+
+test("Karaoke switch stays in the look panel and resets after a failed start", async ({ page, mock }) => {
+  await mock.control({ track: 0, playing: false, position_ms: 12500 });
+  let route;
+  const requests = [];
+  await page.routeWebSocket((url) => url.pathname === "/ws", (ws) => {
+    route = ws;
+    const server = ws.connectToServer();
+    ws.onMessage((data) => {
+      const msg = JSON.parse(data);
+      if (msg.type === "set_karaoke") {
+        requests.push(msg);
+        ws.send(JSON.stringify({ v: 1, type: "karaoke", available: true, enabled: false,
+          state: "error", reason: "Allow Afterglow Karaoke in System Settings." }));
+      } else server.send(data);
+    });
+  });
+  await page.setViewportSize({ width: 840, height: 680 });
+  await page.goto(`${BASE}/views/album/?still=1`);
+  await page.mouse.move(420, 600);
+  await page.locator(".ag-qp-gear").click();
+  const karaoke = page.getByRole("switch", { name: "Karaoke" });
+  await expect(karaoke).toHaveCount(0);
+  await expect.poll(() => !!route).toBe(true);
+  route.send(JSON.stringify({ v: 1, type: "karaoke", available: true, enabled: false, state: "off" }));
+  await expect(karaoke).toBeVisible();
+  await expect(karaoke).not.toBeChecked();
+  await karaoke.click();
+  await expect(page.getByText("Allow Afterglow Karaoke in System Settings.")).toBeVisible();
+  await expect(karaoke).not.toBeChecked();
+  expect(requests).toEqual([{ v: 1, type: "set_karaoke", enabled: true }]);
+  await expect(page.locator(".ag-karaoke")).toHaveCount(0);
+});

@@ -117,6 +117,12 @@
       "deleteAppDataOnUninstall": false
     },
     "mac": {
+      "extraFiles": [
+        {
+          "from": "../packaging/out/karaoke/${arch}/Afterglow Karaoke.app",
+          "to": "Helpers/Afterglow Karaoke.app"
+        }
+      ],
       "extraResources": [
         {
           "from": "mac-lockscreen/dist/${arch}/afterglow-lockscreen",

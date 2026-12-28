@@ -122,6 +122,7 @@ class Backend {
     this.port = port;
     this.mock = mock;
     this.packaged = packaged;
+    this.resourcesPath = resourcesPath;
     this.command = command || cmd.command;
     this.args = args || cmd.args;
     this.cwd = command ? root : cmd.cwd;
@@ -138,7 +139,14 @@ class Backend {
 
   // The backend's environment: this process's, plus the log file when there is one.
   spawnEnv(base = process.env) {
-    return { ...base, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', ...(this.logFile ? { AFTERGLOW_LOG_FILE: this.logFile } : {}) };
+    const env = { ...base, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' };
+    if (this.logFile) env.AFTERGLOW_LOG_FILE = this.logFile;
+    if (process.platform === 'darwin' && !this.mock && !env.AFTERGLOW_KARAOKE_HELPER) {
+      const folder = this.packaged && this.resourcesPath ? path.join(this.resourcesPath, '..', 'Helpers')
+        : path.join(this.root, 'packaging', 'out', 'karaoke', process.arch);
+      env.AFTERGLOW_KARAOKE_HELPER = path.join(folder, 'Afterglow Karaoke.app');
+    }
+    return env;
   }
 
   // Start (or reuse a server already answering on the port) and wait until ready.
