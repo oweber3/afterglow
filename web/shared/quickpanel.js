@@ -12,6 +12,7 @@ import {
 } from "./prefs.js";
 // Which options each view has, in order: the same list the settings window shows.
 import VIEW_OPTIONS from "./data/viewoptions.json" with { type: "json" };
+import { mountKaraoke } from "./karaoke.js";
 import { loadUITokens } from "./tokens.js";
 
 const STYLE_ID = "afterglow-quickpanel-style";
@@ -1046,6 +1047,9 @@ export function mountQuickPanel(ag, options = {}) {
       place();
     }
   }));
+
+  const karaoke = groups.flatMap((g) => g.options).find((o) => o.key.endsWith("_karaoke"));
+  if (karaoke && options.lyricsScreen !== false) unsubs.push(mountKaraoke(ag, karaoke.key, doc, win));
 
   return {
     open, close, toggle, button, panel,

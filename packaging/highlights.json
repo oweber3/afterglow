@@ -1,4 +1,9 @@
 {
+  "1.5.0": [
+    "Turn on Karaoke in any look to see the full lyric line in gray as you sing",
+    "Read the next line underneath, even before the vocals come back in",
+    "Each look remembers its own Karaoke switch, off by default"
+  ],
   "1.4.0": [
     "Lyrics on your Windows desktop, behind your icons and windows, and on your Mac's lock screen (experimental)",
     "Lights pulse on the beat with the screen's glow and take the album cover's own colors",
