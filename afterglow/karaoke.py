@@ -25,6 +25,10 @@ ERRORS = {
     "L": "Karaoke could not keep up with playback. Turn it on to try again.",
 }
 RETRY = {"P", "S", "C"}
+# macOS can answer a denied recording permission with silence instead of an error. Music
+# that plays but was silent this many times in a row (4 s each), and never heard since the
+# switch was turned on, means that.
+SILENT_TRIES = 3
 
 
 async def probe(bundle):
@@ -120,6 +124,8 @@ class Karaoke:
         self._worker = None
         self._closed = False
         self._music_denied = False
+        self._heard = False
+        self._silent = 0
         self.available = self.enabled = False
         self.delay = 0
         self.error = None
@@ -161,6 +167,8 @@ class Karaoke:
         if enabled != self.enabled or self.error:
             self.enabled = enabled
             self.error = None
+            self._heard = False
+            self._silent = 0
             self._interrupt()
             await self._publish()
 
@@ -183,6 +191,7 @@ class Karaoke:
 
     async def _on_audio(self, delay):
         self.delay = delay
+        self._heard = True
         await self._publish()
 
     def start(self):
@@ -220,6 +229,10 @@ class Karaoke:
                 result = "error"
             self._job = None
             self.delay = 0
+            if result == "S" and not self._heard:
+                self._silent += 1
+                if self._silent >= SILENT_TRIES:
+                    result = "T"
             if not self._changed.is_set() and result not in RETRY:
                 self.enabled = False
                 self.error = ERRORS.get(result, STOPPED)

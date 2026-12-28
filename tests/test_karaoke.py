@@ -126,6 +126,45 @@ def test_failures_turn_the_switch_off_and_release(lab, code, reason):
     asyncio.run(scenario())
 
 
+def test_only_silence_since_turning_on_asks_for_the_permission():
+    async def scenario():
+        answers, starts = asyncio.Queue(), []
+
+        async def send(_):
+            pass
+
+        async def available():
+            return True
+
+        async def render(on_audio):
+            starts.append(1)
+            answer = await answers.get()
+            if answer == "audio":
+                await on_audio(174)
+                answer = await answers.get()
+            return answer
+
+        app = Karaoke(send, available, render, retry=.001)
+        app.start()
+        await eventually(lambda: app.available)
+        await app.media("one")
+        await app.request(True)
+        for _ in range(3):
+            answers.put_nowait("S")
+        await eventually(lambda: app.message["state"] == "error")
+        assert app.message["reason"] == PERMISSION and not app.enabled and len(starts) == 3
+
+        # Heard once: later quiet passages only wait for the music.
+        await app.request(True)
+        for answer in ("audio", *"SSSSS"):
+            answers.put_nowait(answer)
+        await eventually(lambda: len(starts) == 9)
+        assert app.enabled and app.error is None
+        await app.close()
+
+    asyncio.run(scenario())
+
+
 def test_denied_music_access_fails_before_launching_the_helper(lab):
     async def scenario():
         app, _, sessions, _ = lab
