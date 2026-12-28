@@ -109,6 +109,17 @@ test('picking a look for a switched-off screen shows it at once, until the backe
 
   ({ shown } = await setup(async () => { throw new Error('disk full'); }));
   assert.equal(shown(), undefined);
+
+  // Switching on fails, the look picked right after is saved: the screen is still off.
+  let writes = 0;
+  ({ c } = await setup());
+  c.setMonitors(report('lens', false));
+  c.overrides.views.clear();
+  c.writeConfig = async () => { if (++writes === 1) throw new Error('disk full'); };
+  await Promise.all([c.showView(3, 'cascade'), c.setView(3, 'neon')]);
+  assert.equal(writes, 2);
+  const entry = c.getLayout().entries.find((e) => e.id === id);
+  assert.deepEqual([entry.view, entry.enabled, entry.active], ['neon', false, false]);
 });
 
 test('picking "off" in the home window only turns that screen off', async () => {

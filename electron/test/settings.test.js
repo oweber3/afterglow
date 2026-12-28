@@ -174,6 +174,18 @@ test('monitorsForWindow shows the app\'s own layout (in-memory hotkey changes)',
   assert.equal(monitorsForWindow(msg, { source: 'defaults', entries: [] }), msg);
 });
 
+test('monitorsForWindow shows a screen on while a picked look is switching it on', async () => {
+  const c = new Controller({ persist: 'memory' });
+  c.setDisplays(displays());
+  const msg = monitorsMsg();
+  const id = 'AUS2489-401af5';
+  Object.assign(msg.monitors.find((m) => m.id === id), { enabled: false, active: false });
+  c.setMonitors(msg);
+  await c.showView(3, 'neon');
+  const shown = monitorsForWindow(msg, c.getLayout()).monitors.find((m) => m.id === id);
+  assert.deepEqual([shown.view, shown.enabled, shown.active], ['neon', true, true]);
+});
+
 test('Controller.noteSent: shows the change at once and replaces an in-memory hotkey change', async () => {
   let now = 1000;
   const c = new Controller({ persist: 'memory', now: () => now, confirmMs: 8000 });

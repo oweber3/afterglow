@@ -137,7 +137,7 @@ function monitorsForWindow(monitorsMsg, layout) {
     all_enabled: layout.allEnabled,
     monitors: monitorsMsg.monitors.map((m) => {
       const e = m && byId.get(m.id);
-      return e ? { ...m, view: e.view, active: e.active } : m;
+      return e ? { ...m, view: e.view, enabled: e.enabled, active: e.active } : m;
     }),
   };
 }

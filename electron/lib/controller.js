@@ -153,7 +153,7 @@ class Controller extends EventEmitter {
     // A screen switched off in Settings wins over a look picked just before.
     for (const [id, enabled] of change.enabled || []) {
       const o = ov.views.get(id);
-      if (o && o.enabled && !enabled) ov.views.set(id, { value: o.value, until: o.until });
+      if (o && o.enabledBy && !enabled) ov.views.set(id, { value: o.value, until: o.until });
     }
     this.overrides = ov;
     this.recompute();
@@ -161,11 +161,14 @@ class Controller extends EventEmitter {
     if (timer.unref) timer.unref();
   }
 
-  // Another look for a screen that is still being switched on keeps it switched on.
+  // enabledBy: the change that switches the screen on. Another look picked while that is
+  // pending keeps it, so if that change can't be saved the screen goes back to off.
   viewOverride(id, view, until, enabled = false) {
+    const record = { value: view, until };
     const before = this.overrides.views.get(id);
-    const on = enabled || Boolean(before && before.enabled && before.until > this.now());
-    return { value: view, until, ...(on ? { enabled: true } : {}) };
+    if (enabled) record.enabledBy = record;
+    else if (before && before.enabledBy && before.until > this.now()) record.enabledBy = before.enabledBy;
+    return record;
   }
 
   async apply(change, editConfig) {
@@ -196,6 +199,9 @@ class Controller extends EventEmitter {
         if (back.allEnabled === record) back.allEnabled = null;
       } else if (back.views.get(change.id) === record) {
         back.views.delete(change.id);
+      } else {
+        const later = back.views.get(change.id);
+        if (later && later.enabledBy === record) back.views.set(change.id, { value: later.value, until: later.until });
       }
       this.overrides = back;
       this.recompute();
