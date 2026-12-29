@@ -4,6 +4,38 @@ import { sortMonitors } from "../../settings/renderer/model.mjs";
 
 const knownViews = new Set(HOME_LOOKS.map((look) => look.view));
 
+// The galleries reflow as the window changes. Use the rendered column count
+// so Up/Down stay in the same column, even when the last row is incomplete.
+export function bindLookKeys(grid) {
+  grid.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const tiles = [...grid.querySelectorAll('[role="radio"]:not([hidden]):enabled')];
+    const at = tiles.indexOf(event.target);
+    if (at < 0) return;
+    let next;
+    switch (event.key) {
+      case "Home": next = 0; break;
+      case "End": next = tiles.length - 1; break;
+      case "ArrowLeft": next = (at + tiles.length - 1) % tiles.length; break;
+      case "ArrowRight": next = (at + 1) % tiles.length; break;
+      case "ArrowUp":
+      case "ArrowDown": {
+        const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+        const first = at % columns;
+        const last = first + Math.floor((tiles.length - 1 - first) / columns) * columns;
+        if (event.key === "ArrowUp") next = at === first ? last : at - columns;
+        else next = at === last ? first : at + columns;
+        break;
+      }
+      default: return;
+    }
+    event.preventDefault();
+    if (at === next) return;
+    tiles[next].focus();
+    tiles[next].click();
+  });
+}
+
 export function createLookPicker({ setView, setFavourite, onLook }) {
   const $ = (id) => document.getElementById(id);
   const grid = $("look-grid");
@@ -29,6 +61,7 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     const tile = document.createElement("button");
     tile.type = "button";
     tile.className = "look-tile";
+    tile.title = look.name;
     tile.setAttribute("role", "radio");
     tile.style.setProperty("--look-colour", look.colour);
     const mini = document.createElement("span");
@@ -46,11 +79,10 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     tiles.set(look.view, { tile, mini, marker, look });
   }
 
-  function chooseLook(view, moveFocus = false) {
+  function chooseLook(view) {
     const screen = screens.find((item) => item.id === selectedId);
     if (!screen || !knownViews.has(view)) return;
     const tile = tiles.get(view).tile;
-    if (moveFocus) tile.focus({ preventScroll: true });
     revealSelection = true;
     if (screen.active && screen.view === view) {
       tile.scrollIntoView({ block: "nearest" });
@@ -60,13 +92,14 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     setView(screen.number, view);
   }
 
-  function stepLook(direction, moveFocus = false) {
-    chooseLook(nextLook(selectedView, direction, galleryLooks(favourites, favouritesOnly)), moveFocus);
+  function stepLook(direction) {
+    chooseLook(nextLook(selectedView, direction, galleryLooks(favourites, favouritesOnly)));
   }
 
   favourite.addEventListener("click", () => setFavourite(selectedView, !favourites.includes(selectedView)));
   filter.addEventListener("click", () => {
     favouritesOnly = !favouritesOnly;
+    revealSelection = true;
     paintGallery();
   });
   $("look-prev").addEventListener("click", () => stepLook(-1));
@@ -76,20 +109,26 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
   // fades its bottom edge (room.css .has-more) until the last row is in view.
   const syncScrollCue = () => grid.classList.toggle("has-more", hasMoreBelow(grid));
   grid.addEventListener("scroll", syncScrollCue, { passive: true });
-  window.addEventListener("resize", syncScrollCue);
+  new ResizeObserver(() => {
+    // The dock, notices or a change in column count can move the selected
+    // tile out of view without changing the selected look.
+    const tile = tiles.get(selectedView)?.tile;
+    if (tile && !tile.hidden && grid.clientHeight) {
+      tile.scrollIntoView({ block: "nearest", container: "nearest" });
+    }
+    syncScrollCue();
+  }).observe(grid);
 
+  bindLookKeys(grid);
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if ($("home").offsetParent === null || document.querySelector("dialog[open], :popover-open")) return;
     const target = event.target;
     if (target.closest?.("#progress-hit, #screen-rows, input, select, textarea, [contenteditable]")) return;
-    const inGrid = grid.contains(target);
-    const previous = event.key === "ArrowLeft" || (inGrid && event.key === "ArrowUp");
-    const next = event.key === "ArrowRight" || (inGrid && event.key === "ArrowDown");
-    const direction = previous ? -1 : next ? 1 : 0;
+    const direction = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
     if (direction) {
       event.preventDefault();
-      stepLook(direction, inGrid);
+      stepLook(direction);
     }
   });
 
@@ -175,26 +214,23 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
 
   function paintSelection() {
     const screen = screens.find((item) => item.id === selectedId);
-    selectedView = screenLook(screen, rememberedLooks.get(selectedId));
+    const view = screenLook(screen, rememberedLooks.get(selectedId));
+    if (view !== selectedView) revealSelection = true;
+    selectedView = view;
     const look = lookFor(selectedView);
-    $("screens-sec").hidden = screens.length < 2;
+    // A lone screen normally needs no picker. Keep its switch reachable when
+    // it's off, including after disconnecting the only screen that was on.
+    $("screens-sec").hidden = !screen || (screens.length === 1 && screen.active);
+    $("apply-look").hidden = screens.length < 2;
     $("looks-heading").textContent = screen && screens.length > 1 ? `Screen ${screen.number} looks` : "Looks";
     $("look-title").textContent = look.name;
     $("look-description").textContent = look.description;
-    const index = HOME_LOOKS.indexOf(look);
-    // a look Home has no place for (a newer backend's) has none in the count either
-    $("look-count").textContent = index === -1 ? "" : `${index + 1} of ${HOME_LOOKS.length}`;
     document.body.style.setProperty("--look-colour", look.colour);
     document.body.style.setProperty("--look-ember", look.ember);
     document.body.style.setProperty("--look-violet", look.violet);
     onLook(look);
-    paintGallery();
-    if (revealSelection) {
-      const entry = tiles.get(selectedView);
-      if (entry && !entry.tile.hidden) entry.tile.scrollIntoView({ block: "nearest" });
-      revealSelection = false;
-    }
     paintRows();
+    paintGallery();
   }
 
   function paintGallery() {
@@ -214,8 +250,12 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     const canStep = hasScreen && (shown.length > 1 || (shown.length === 1 && shown[0] !== look));
     $("look-prev").disabled = !canStep;
     $("look-next").disabled = !canStep;
-    $("favourites-empty").hidden = shown.length !== 0;
-    grid.hidden = shown.length === 0;
+    const index = shown.indexOf(look);
+    $("look-count").textContent = !hasScreen || index < 0 ? "" : `${index + 1} of ${shown.length}`;
+    $("screens-empty").hidden = hasScreen;
+    filter.hidden = !hasScreen;
+    $("favourites-empty").hidden = !hasScreen || shown.length !== 0;
+    grid.hidden = !hasScreen || shown.length === 0;
 
     for (const [view, { tile, marker, look: tileLook }] of tiles) {
       const selected = view === selectedView;
@@ -227,6 +267,10 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
       tile.disabled = !hasScreen;
       tile.tabIndex = view === tabStop ? 0 : -1;
     }
+    if (revealSelection && !grid.hidden && index >= 0) {
+      tiles.get(selectedView).tile.scrollIntoView({ block: "nearest" });
+    }
+    revealSelection = false;
     syncScrollCue();
   }
 
@@ -253,8 +297,8 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     updateArt(art);
     paintSelection();
     const primary = $("primary");
-    primary.disabled = !screens.some((screen) => screen.active);
-    primary.setAttribute("aria-pressed", String(Boolean(fullScreen) && !primary.disabled));
+    primary.disabled = !fullScreen && !screens.some((screen) => screen.active);
+    primary.setAttribute("aria-pressed", String(Boolean(fullScreen)));
     $("live-dot").hidden = primary.getAttribute("aria-pressed") !== "true";
     $("primary-label").textContent = primaryLabel(fullScreen, screens);
   }

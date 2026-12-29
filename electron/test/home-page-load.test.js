@@ -24,11 +24,61 @@ for (const [name, platform, lockActive] of [
   ['a Mac', 'darwin', false],
   ['a Mac with lock screen mode on', 'darwin', true],
 ]) {
-  test(`Home opens without errors on ${name}`, { timeout: 90000 }, () => {
-    const { errors, actions, title } = openHome(platform, lockActive);
+  test(`Home opens without errors on ${name}`, { timeout: 90000 }, async (t) => {
+    const { errors, actions, title, controls } = openHome(platform, lockActive);
     assert.deepEqual(errors, []);
     assert.ok(title.trim(), 'the look picker drew a look');
     // Opening Home never changes the lock screen's look by itself.
     assert.deepEqual(actions.filter(([action]) => action === 'setLockScreenLook'), []);
+    if (platform !== 'win32') return;
+    await t.test('a lone disabled screen has a working switch', () => {
+      assert.equal(controls.canEnable, true);
+      assert.deepEqual(actions[0], ['setView', { number: 1, view: 'kinetic' }]);
+    });
+    await t.test('Favorites counts just its looks and restores the selected tile in view', () => {
+      assert.equal(controls.filteredCount, '2 of 2');
+      assert.equal(controls.selectionVisible, true);
+    });
+    await t.test('Home jumps to the first look and an empty screen list hides the gallery', () => {
+      assert.equal(controls.homeFocus, 'Album');
+      assert.equal(controls.empty, true);
+    });
+    await t.test('full screen can still be stopped after the last screen disconnects', () => {
+      assert.equal(controls.canStop, true);
+    });
+    await t.test('setup has one tab stop and Down picks the look directly below', () => {
+      assert.equal(controls.setupStops, 1);
+      assert.equal(controls.setupFocus, 'neon');
+      assert.equal(controls.setupSelection, 'neon');
+      assert.deepEqual(actions.at(-1), ['setView', { number: 1, view: 'neon' }]);
+    });
+    await t.test('a small window keeps both lyrics buttons and a full row of looks above the dock', () => {
+      assert.equal(controls.actionsClear, true, 'secondary buttons clear the dock');
+      assert.equal(controls.galleryRow, true, 'at least one row fits');
+      assert.equal(controls.selectionAfterResize, true, 'the current look remains visible as the gallery shrinks');
+    });
+    await t.test('the final setup action stays inside a narrow window', () => {
+      assert.equal(controls.setupFits, true);
+    });
+    await t.test("What's New keeps the focused button visible while the history scrolls", () => {
+      assert.equal(controls.notesFit, true);
+    });
+    await t.test('an unsupported look and a disconnected setup both explain the missing preview', () => {
+      assert.equal(controls.unknownFallback, true);
+      assert.equal(controls.setupWaiting, true);
+    });
+    await t.test('setup updates motion, suspends when hidden and restores its chosen preview', () => {
+      assert.equal(controls.motionApplied, true);
+      assert.equal(controls.suspended, true);
+      assert.equal(controls.resumed, true);
+    });
+    await t.test('timing buttons stay put through a nudge and close on a song change', () => {
+      assert.equal(controls.stableTiming, true);
+      assert.equal(controls.timingClosed, true);
+    });
+    await t.test('a new song or connection never borrows controls from the previous one', () => {
+      assert.equal(controls.staleControls, false);
+      assert.equal(controls.staleTiming, false);
+    });
   });
 }

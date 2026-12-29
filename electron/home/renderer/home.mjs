@@ -11,7 +11,7 @@ import {
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
-import { createLookPicker } from "./picker.mjs";
+import { bindLookKeys, createLookPicker } from "./picker.mjs";
 import { createLivePreview } from "./live-preview.mjs";
 import { createCustomise } from "./customise.mjs";
 import { createHomeMotion } from "./motion.mjs";
@@ -133,11 +133,10 @@ bridge.onMessage((msg) => {
       state.connected = Boolean(msg.connected);
       if (!state.connected) {
         state.status = null;
+        state.track = null;
         state.playback = null;
         state.settings = null;
-        cancelDrag();
-        keyHold = null;
-        pendingSeek = null;
+        syncTrackChange();
       }
       break;
     default: return;
@@ -287,11 +286,12 @@ function renderWhatsNewDialog(app) {
   if (!wn || wn.id === whatsNewShownId || app.setup === true || $("help").open) return;
   whatsNewShownId = wn.id;
   $("whatsnew-lead").textContent = whatsNewLead(wn);
-  renderWhatsNew($("whatsnew-body"), wn.versions);
+  const history = $("whatsnew-body");
+  renderWhatsNew(history, wn.versions);
   const d = $("whatsnew");
   if (!d.open) d.showModal();
   $("whatsnew-done").focus({ preventScroll: true });
-  d.scrollTop = 0; // the newest version first
+  history.scrollTop = 0; // the newest version first
 }
 
 // Update the live text immediately. The outgoing copy is purely visual and
@@ -321,8 +321,8 @@ function renderSongMeta(title, artist) {
   const sig = JSON.stringify([title, artist]);
   if (sig === songMetaSig) return;
   const update = () => {
-    $("hero-title").textContent = title;
-    $("hero-byline").textContent = artist;
+    $("hero-title").textContent = $("hero-title").title = title;
+    $("hero-byline").textContent = $("hero-byline").title = artist;
   };
   if (songMetaSig && !state.app.setup) crossfadeText($("song-meta"), update, 6, 440);
   else update();
@@ -341,31 +341,45 @@ function renderRoomMode() {
 }
 
 function renderHero(reduced = motion.reduced) {
-  if (!selectedLook) return;
   const { app, connected, settings } = state;
+  // Both previews must follow visibility and motion changes, even if there
+  // isn't another app or track update while the look step is open.
+  if (app.setup) {
+    renderLivePreview(null, app.httpOrigin, { visible: false });
+    const picking = stepName === "screens";
+    renderSetupPreview(setupView, app.httpOrigin, {
+      visible: picking && connected && !document.hidden, playing: false, settings, reduced,
+    });
+    if (picking) renderPreviewWait("setup-wait", setupView);
+    return;
+  }
+  if (!selectedLook) return;
   const playing = document.body.dataset.roomMode === "playing";
-  $("sample-tag").hidden = playing || !connected;
+  $("sample-tag").hidden = playing || !connected || Boolean(selectedLook.unknown);
   renderLivePreview(selectedLook.view, app.httpOrigin, {
-    visible: connected && !document.hidden && !app.setup, playing, settings, reduced,
+    visible: connected && !document.hidden, playing, settings, reduced,
   });
-  renderPreviewWait(app, connected);
+  // The dock announces service status, but only this preview explains an unsupported look.
+  $("preview-wait").ariaHidden = String(!selectedLook.unknown);
+  renderPreviewWait("preview-wait", selectedLook.view, selectedLook.unknown);
+  $("look-customise").disabled = Boolean(selectedLook.unknown);
   renderCustomise(selectedLook, settings, app.httpOrigin);
   renderGlassQuality(settings);
 }
 
-// Until the lyrics service answers, the preview has no view to show: it says what Home
-// is waiting for (the dock says the same) over the drawing of the look being picked.
-function renderPreviewWait(app, connected) {
-  const box = $("preview-wait");
-  const note = previewNote({ backend: app.backend || "starting", connected, setup: app.setup === true });
-  box.hidden = !note;
-  if (!note) return;
-  $("preview-wait-text").textContent = note;
-  const draw = $("preview-wait-draw");
-  if (draw.dataset.view !== selectedLook.view) {
-    draw.dataset.view = selectedLook.view;
-    draw.replaceChildren(previewEl(selectedLook.view, { art: null }));
+// The look's drawing stands in until the iframe is ready. Home's dock also
+// announces service problems, but during setup this is the only status line.
+function renderPreviewWait(id, view, unknown = false) {
+  const { app, connected } = state;
+  const note = previewNote({ backend: app.backend || "starting", connected, unknown });
+  const text = $(`${id}-text`);
+  if (text.textContent !== note) text.textContent = note;
+  const draw = $(`${id}-draw`);
+  if (draw.dataset.view !== view) {
+    draw.dataset.view = view;
+    draw.replaceChildren(previewEl(view));
   }
+  $(id).hidden = false;
 }
 
 let ambientAccent;
@@ -426,7 +440,8 @@ function currentConnectionView() {
 
 function controlsFlagsNow() {
   const v = currentConnectionView();
-  return visibleControls(state.playback && state.playback.controls, Boolean(v.showTrack && state.track));
+  const current = v.showTrack && state.track && state.playback?.track_id === state.track.id;
+  return visibleControls(state.playback?.controls, current);
 }
 
 function canSeekNow() {
@@ -455,7 +470,7 @@ function renderControls() {
   const showTiming = Boolean(currentConnectionView().showTrack && key && state.settings);
   const ms = state.settings?.song_offsets_ms?.[key] || 0;
   $("timing-trigger").hidden = !showTiming;
-  if (!showTiming) $("song-timing").hidePopover();
+  if (!showTiming || lastTiming?.key !== key) $("song-timing").hidePopover();
   const timing = $("timing-value");
   const value = `${ms > 0 ? "+" : ""}${(ms / 1000).toFixed(1)} s`;
   if (timing.textContent !== value) {
@@ -472,7 +487,7 @@ function renderControls() {
   lastTiming = showTiming ? { key, ms } : null;
   $("timing-earlier").disabled = ms >= 5000;
   $("timing-later").disabled = ms <= -5000;
-  $("timing-reset").hidden = !ms;
+  $("timing-reset").disabled = !ms;
   $("ctrl-prev").hidden = !f.previous;
   $("ctrl-play").hidden = !f.play_pause;
   $("ctrl-next").hidden = !f.next;
@@ -551,6 +566,7 @@ function renderSetup(art) {
   const opened = on && !setupShown;
   if (opened) {
     $("song-timing").hidePopover();
+    setupChoice = null;
     step = 1;
     stepName = "welcome";
   }
@@ -578,6 +594,9 @@ function renderSetup(art) {
   const screens = app.screens || [];
   $("setup-screens-lead").textContent = setupScreensLead(screens);
   renderDesk(screens, art);
+  if (changed && current === "screens") {
+    $("setup-looks").querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" });
+  }
   renderPrefs(app.setupPrefs, app.platform);
   renderTips(app.platform);
   if (opened) {
@@ -680,21 +699,20 @@ function renderMusicStep(platform) {
 const LOOK_COLOURS = new Map(HOME_LOOKS.map((look) => [look.view, look.colour]));
 const renderSetupPreview = createLivePreview($("setup-preview"), () => bridge.ready());
 let setupChoice = null; // the look just clicked, shown before the screens report it
+let setupView = null;
 let deskSig = "";
+bindLookKeys($("setup-looks"));
 function renderDesk(screens, art) {
   const sorted = sortMonitors(screens);
   const reported = setupLook(sorted);
-  if (setupChoice && sorted.filter((s) => s.active).every((s) => s.view === setupChoice)) setupChoice = null;
-  const current = setupChoice || reported;
-  const { app, connected, settings } = state;
+  const active = sorted.filter((s) => s.active);
+  if (setupChoice && active.length && active.every((s) => s.view === setupChoice)) setupChoice = null;
+  setupView = setupChoice || reported;
   const stage = document.querySelector(".setup-stage");
-  stage.style.setProperty("--look-colour", LOOK_COLOURS.get(current) || "var(--eclipse-gold)");
-  $("setup-preview-name").textContent = viewLabel(current);
-  renderSetupPreview(current, app.httpOrigin, {
-    visible: connected && !document.hidden && stepName === "screens", playing: false, settings, reduced: motion.reduced,
-  });
+  stage.style.setProperty("--look-colour", LOOK_COLOURS.get(setupView) || "var(--eclipse-gold)");
+  $("setup-preview-name").textContent = viewLabel(setupView);
 
-  const sig = JSON.stringify([current, art]);
+  const sig = JSON.stringify([setupView, art, screens.length > 0]);
   if (sig === deskSig) return;
   deskSig = sig;
   const looks = $("setup-looks");
@@ -706,7 +724,9 @@ function renderDesk(screens, art) {
     tile.className = "look-tile";
     tile.dataset.view = o.value;
     tile.setAttribute("role", "radio");
-    tile.setAttribute("aria-checked", String(o.value === current));
+    tile.setAttribute("aria-checked", String(o.value === setupView));
+    tile.tabIndex = o.value === setupView ? 0 : -1;
+    tile.disabled = screens.length === 0;
     const colour = LOOK_COLOURS.get(o.value);
     if (colour) tile.style.setProperty("--look-colour", colour);
     const mini = document.createElement("span");

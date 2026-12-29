@@ -134,11 +134,12 @@ export function connectionView({ backend = "running", connected = false, status 
 }
 
 // What the preview says while no look can load into it yet: the lyrics service is
-// starting, or Home is waiting for the connection again. "" once a look can show
-// (and during first-time setup, which has no preview).
+// starting, or Home is waiting for the connection again. Once connected the
+// drawing can stand alone until the first frame is ready.
 //   backend: 'starting' | 'running' | 'restarting' | 'failed' (the app's backend process)
-export function previewNote({ backend = "running", connected = false, setup = false } = {}) {
-  if (setup || connected) return "";
+export function previewNote({ backend = "running", connected = false, unknown = false } = {}) {
+  if (unknown) return "Preview unavailable for this look.";
+  if (connected) return "";
   switch (backend) {
     case "starting": return "Starting the lyrics service…";
     case "restarting": return "Restarting the lyrics service…";
@@ -242,9 +243,13 @@ const screenNumbers = new Intl.ListFormat("en", { type: "conjunction" });
 
 export function primaryLabel(fullScreen, screens = []) {
   const targets = screens.filter((screen) => screen.active).map((screen) => screen.number).sort((a, b) => a - b);
-  if (!targets.length) return "Turn on a screen first";
+  if (!targets.length) {
+    if (fullScreen) return "Stop lyrics";
+    return screens.length ? "Turn on a screen first" : "Looking for screens…";
+  }
   const verb = fullScreen ? "Stop lyrics" : "Show lyrics";
   if (screens.length === 1) return verb;
+  if (screens.length === 2 && targets.length === 2) return `${verb} on both screens`;
   if (targets.length === screens.length) return `${verb} on all ${targets.length} screens`;
   if (targets.length === 1) return `${verb} on screen ${targets[0]}`;
   return `${verb} on screens ${screenNumbers.format(targets.map(String))}`;
@@ -383,8 +388,8 @@ export function setupPrefRows(setupPrefs, platform = "win32") {
 // Step 3 (screens): the line under the title. screens: the home window's screens list.
 export function setupScreensLead(screens = []) {
   if (!screens.length) return "Looking for your screens…";
-  if (screens.length === 1) return "How your lyrics look on your screen. Kinetic is a good place to start; you can change it any time on Home.";
-  return "It goes on all your screens. On Home you can give each screen its own look later.";
+  if (screens.length === 1) return "Choose how lyrics appear on your screen. You can change the look anytime on Home.";
+  return "Pick a starting look for all your screens. You can give each screen its own look on Home.";
 }
 
 // The look step's choices: every view (it applies to all screens, so no Off).
@@ -403,7 +408,7 @@ export function setupTips(platform = "win32") {
   const mac = platform === "darwin";
   const k = (s) => (mac ? s.replace("Ctrl+Alt+", "⌃⌥") : s);
   return [
-    { keys: "Esc", text: "On a lyric screen: back to the home screen." },
+    { keys: "Esc", text: "Return to Home from a lyric screen." },
     { keys: "Move the mouse", key: false, text: "Exit full screen and Settings buttons show up in the top-left corner." },
     { keys: k("Ctrl+Alt+F"), text: "Start or stop full screen from any app." },
     { keys: `${k("Ctrl+Alt+1")} / 2 / 3`, text: "Next look on screen 1, 2 or 3." },
@@ -413,7 +418,7 @@ export function setupTips(platform = "win32") {
       key: false,
       text: mac
         ? "Afterglow keeps running in the menu bar (the ring icon at the top right). Click it to open Afterglow or quit."
-        : "Afterglow keeps running in the tray (bottom right of the taskbar). Click it for quick controls; right-click to quit.",
+        : "Click the ring in the taskbar for quick controls. Right-click it to quit.",
     },
   ];
 }
