@@ -71,6 +71,31 @@ export function slotOffsets(heights, gap, row) {
   return y;
 }
 
+// The offsets of the slots and the factor the whole stack has to be drawn at (0..1), so that
+// nothing in it leaves the screen: a line longer than the window wraps into more rows than there is
+// room for, and the current line is the one that must stay inside. `up` and `down` are the px from
+// the middle of the stack to the top and the bottom of the window; a line missing from `heights`
+// takes a one-row line's room, as slotOffsets has it. Scaling the offsets and the lines' sizes by
+// the same factor keeps the gaps between them. With room to spare the factor is 1 and the stack is
+// exactly as slotOffsets lays it out.
+// Only the slots the view can see count: the two waiting outside (opacity 0) are already off the
+// screen, so a long line there must not shrink the line being read. When one of them comes in, the
+// view eases the factor with the rest of the stack (aura.js approach), so nothing jumps.
+export function stackPlacement(heights, gap, row, up, down) {
+  const y = slotOffsets(heights, gap, row);
+  let above = 0;
+  let below = 0;
+  for (const key of Object.keys(heights)) {
+    const slot = Number(key);
+    if (!(SLOT_LOOK[slot].o > 0)) continue;   // off the screen: it never makes the stack shrink
+    const h = (heights[key] || row) * SLOT_LOOK[slot].s;
+    above = Math.max(above, h / 2 - y[slot]);
+    below = Math.max(below, h / 2 + y[slot]);
+  }
+  const fit = Math.min(up / Math.max(above, 1e-6), down / Math.max(below, 1e-6));
+  return { y, fit: fit > 0 ? Math.min(1, fit) : 0 };
+}
+
 // Exponential approach of `cur` toward `target` over dt ms with time constant tau ms.
 export function approach(cur, target, dt, tau) {
   if (!(tau > 0)) return target;

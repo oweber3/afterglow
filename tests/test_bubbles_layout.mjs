@@ -155,6 +155,122 @@ test("delivered: emphasis rises while sung and settles back to rest", () => {
   assert.ok(Math.abs(M.emphasisOf(4000, 100, 1000)) < 0.01);
 });
 
+// AG25: a lyric line too long for the thread (a whole phrase on one line) is still there to read:
+// the newest bubble shrinks to fit, and it is the older bubbles that leave first.
+test("threadLayout: the newest bubble is on screen however tall its line", () => {
+  const keys = ["l3", "l2", "l1"], room = 400, gap = 10;
+  const normal = M.threadLayout(keys, [100, 100, 100], room, gap);
+  assert.deepEqual(normal.map((r) => [r.key, r.rank]), [["l3", 0], ["l2", 1], ["l1", 2]]);
+  normal.forEach((r, rank) => assert.ok(Math.abs(r.y + rank * (100 + gap)) < 1e-9, "stacked outward, newest at the anchor"));
+  assert.ok(normal.every((r) => r.fit === 1), "lines that fit are drawn at their own size");
+
+  const tall = M.threadLayout(keys, [900, 100, 100], room, gap);
+  assert.deepEqual(tall.map((r) => r.key), ["l3"], "the older bubbles go first, never the current line");
+  assert.ok(Math.abs(tall[0].y) < 1e-9, "the newest bubble sits at the anchor");
+  assert.ok(Math.abs(tall[0].fit - room / 900) < 1e-9, "shrunk to exactly the thread's height");
+  assert.ok(tall[0].fit * 900 <= room + 1e-9, "and so drawn inside it");
+});
+
+test("threadLayout: a line far too long keeps a readable size and takes the thread", () => {
+  const [only, ...rest] = M.threadLayout(["l1", "l0"], [9000, 100], 400, 10);
+  assert.equal(rest.length, 0);
+  assert.equal(only.key, "l1");
+  assert.equal(only.fit, M.MIN_FIT, "never shrunk past MIN_FIT: the thread's own bounds have the rest");
+});
+
+// AG25: a line about five times the thread still shows the row being sung. The thread has the room
+// under its top fade for the bubble, so the bubble shows a window of its content, slid with the word
+// being sung instead of losing its opening rows to the mask.
+const ROW_H = 50;
+function longLine() {
+  const bh = 40 * ROW_H + 20;                       // 40 rows of 50 px, with padding
+  const rows = Array.from({ length: 40 }, (_, i) => 10 + i * ROW_H);
+  return { bh, h: bh, rows };
+}
+
+test("bubbleWindow: a line about 5x the thread shows the row being sung", () => {
+  const room = 400, gap = 10;
+  const line = longLine();
+  assert.ok(line.h > room * 4.9 && line.h < room * 5.2, `about five threads tall: ${line.h / room}`);
+  const [only] = M.threadLayout(["l1"], [line.h], room, gap);
+  assert.equal(only.fit, M.MIN_FIT, "shrunk as far as it is allowed to");
+  const { clip, scroll } = M.bubbleWindow({ ...line, sung: 0, room, fit: only.fit });
+  assert.ok(clip > 0, "the bubble has more content than the thread");
+  assert.ok((line.bh - clip) * only.fit <= room + 1e-6, "what is left of it fits the thread");
+  for (const sung of [0, 1, 7, 20, 39]) {
+    const win = M.bubbleWindow({ ...line, sung, room, fit: only.fit });
+    const top = line.rows[sung] + win.scroll;       // where that word's row is drawn
+    assert.ok(top >= win.clip - 1e-9, `row ${sung} starts inside the window (${top} >= ${win.clip})`);
+    assert.ok(top + ROW_H <= line.bh + 1e-9, `row ${sung} ends inside the bubble (${top + ROW_H})`);
+  }
+  const start = M.bubbleWindow({ ...line, sung: 0, room, fit: only.fit });
+  const end = M.bubbleWindow({ ...line, sung: 39, room, fit: only.fit });
+  assert.ok(start.scroll > end.scroll, "the content slides up as the line is sung");
+  assert.equal(end.scroll, 0, "the last rows need no sliding: they are the window's own");
+});
+
+test("bubbleWindow: a bubble that fits is left alone, card and stamp counted", () => {
+  const room = 400;
+  assert.deepEqual(M.bubbleWindow({ h: 200, bh: 200, rows: [10, 60], sung: 1, room, fit: 1 }), { clip: 0, scroll: 0 });
+  // a place card over the bubble leaves less of the thread for the bubble itself
+  const line = longLine();
+  const bare = M.bubbleWindow({ ...line, sung: 20, room, fit: M.MIN_FIT });
+  const withCard = M.bubbleWindow({ h: line.h + 300, bh: line.bh, rows: line.rows, sung: 20, room, fit: M.MIN_FIT });
+  assert.ok(withCard.clip > bare.clip, `the card takes room from the window: ${withCard.clip} > ${bare.clip}`);
+  // a window with no room left at all falls back to the thread's own fade, never to a hidden line
+  assert.deepEqual(M.bubbleWindow({ h: line.h + 100000, bh: line.bh, rows: line.rows, sung: 0, room, fit: M.MIN_FIT }),
+    { clip: 0, scroll: 0 });
+  assert.deepEqual(M.bubbleWindow({ h: 100, bh: 100, rows: [0], sung: 0, room: 0, fit: 1 }), { clip: 0, scroll: 0 });
+});
+
+test("sungIndexOf: the last word that has started", () => {
+  const wt = [{ start_ms: 1000 }, { start_ms: 1400 }, { start_ms: 1800 }];
+  assert.equal(M.sungIndexOf(wt, 0), 0, "before the line, its first word");
+  assert.equal(M.sungIndexOf(wt, 1200), 0);
+  assert.equal(M.sungIndexOf(wt, 1400), 1);
+  assert.equal(M.sungIndexOf(wt, 9000), 2);
+  assert.equal(M.sungIndexOf(null, 5), 0);
+});
+
+test("threadLayout: an unmeasured thread lays out nothing rather than a broken fit", () => {
+  assert.deepEqual(M.threadLayout(["l1"], [100], 0, 10), []);
+  assert.deepEqual(M.threadLayout(["l1"], [100], -5, 10), []);
+  assert.deepEqual(M.threadLayout([], [], 400, 10), []);
+});
+
+test("blendStack: the fit travels with the bubble as the thread settles", () => {
+  const base = new Map([["a", { y: 0, op: 1, rank: 0, kind: "line", fit: 0.5 }]]);
+  assert.equal(M.blendStack(0, base, []).get("a").fit, 0.5);
+  const step = { T: 1000, s: 900, L: new Map([
+    ["b", { y: 0, op: 1, rank: 0, kind: "line", fit: 1 }],
+    ["a", { y: -110, op: 0.72, rank: 1, kind: "line", fit: 1 }],
+  ]) };
+  const tr = M.blendStack(3000, base, [step]);
+  assert.equal(tr.get("b").fit, 1);
+  assert.ok(Math.abs(tr.get("a").fit - 1) < 1e-6,
+    `a bubble that no longer needs shrinking is drawn at its size: ${tr.get("a").fit}`);
+});
+
+// A bubble that starts or stops needing the shrink grows into its size instead of snapping to it:
+// its fit rides the same spring its place and its opacity do (slide()).
+test("blendStack: the fit springs into place with the rest of the bubble", () => {
+  const base = new Map([["a", { y: 0, op: 1, rank: 0, kind: "line", fit: 1 }]]);
+  const step = { T: 1000, s: 900, L: new Map([
+    ["b", { y: 0, op: 1, rank: 0, kind: "line", fit: 1 }],
+    ["a", { y: -110, op: 0.72, rank: 1, kind: "line", fit: 0.4 }],
+  ]) };
+  let prev = 1;
+  let moved = 0;
+  for (let p = 900; p < 2600; p += 4) {
+    const fit = M.blendStack(p, base, [step]).get("a").fit;
+    assert.ok(Math.abs(fit - prev) < 0.1, `no snap at ${p}: ${prev} -> ${fit}`);
+    moved = Math.max(moved, Math.abs(fit - prev));
+    prev = fit;
+  }
+  assert.ok(moved > 0.005, `and it does move: ${moved}`);
+  assert.ok(Math.abs(prev - 0.4) < 1e-6, `settled on the layout's own fit: ${prev}`);
+});
+
 test("a long song's beats keep counting after the accent list is full", () => {
   const log = M.accentLog(64);
   for (let i = 0; i < 64; i++) log.add(i * 500);
@@ -165,4 +281,20 @@ test("a long song's beats keep counting after the accent list is full", () => {
   assert.equal(log.near(40120), true);
   assert.equal(log.near(40121), false);
   assert.equal(log.near(0), false, "the oldest beat is dropped");
+});
+
+test("AG25: one timestamp can fill multiple rows", () => {
+  const wt = Array.from({ length: 8 }, () => ({ start_ms: 1000, end_ms: 5000 }));
+  assert.deepEqual([1000, 1500, 3000, 4999, 1000].map(t => M.sungIndexOf(wt, t)), [0, 1, 4, 7, 0]);
+});
+
+test("AG25: cap the backing bubble so the main line stays visible", () => {
+  const room = 360;
+  const backing = M.backingHeight(room, 4000);
+  assert.ok(backing >= 48 && backing <= 120);
+  const line = longLine();
+  const h = line.h + backing + 10;
+  const [placement] = M.threadLayout(["lead"], [h], room, 0);
+  const { scroll } = M.bubbleWindow({ ...line, h, sung: 0, room, fit: placement.fit });
+  assert.ok((h - line.rows[0] - scroll) * placement.fit <= room + 1);
 });

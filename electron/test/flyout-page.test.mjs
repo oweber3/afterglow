@@ -44,7 +44,10 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
   let onMessage = null;
   let ready = 0;
   const errors = [];
+  let visibility;
   globalThis.document = {
+    hidden: false,
+    addEventListener(type, fn) { if (type === "visibilitychange") visibility = fn; },
     getElementById: byId,
     documentElement: fakeElement("html"),
     body: fakeElement("body"),
@@ -63,7 +66,8 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
   globalThis.ResizeObserver = class { observe() {} };
   globalThis.addEventListener = () => {};
   const realSetInterval = globalThis.setInterval;
-  globalThis.setInterval = () => 0;
+  let tick;
+  globalThis.setInterval = fn => { tick = fn; return 0; };
   try {
     await import("../flyout/renderer/flyout.mjs");
   } catch (err) {
@@ -95,6 +99,17 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
   const text = (screen) => screen.children[0].children[1].children.map((el) => el.textContent);
   assert.deepEqual(text(rows[0]), ["LG ULTRAGEAR", "Aura"]);
   assert.deepEqual(text(rows[1]), ["Screen 2", "Map, off"]);
+
+  const bar = byId("bar");
+  document.hidden = true;
+  bar.hidden = "unchanged";
+  onMessage({ type: "playback", playing: true, position_ms: 4000 });
+  tick?.();
+  assert.equal(bar.hidden, "unchanged", "a hidden flyout receives state without painting");
+  document.hidden = false;
+  globalThis.setInterval = () => 0;
+  try { visibility(); } finally { globalThis.setInterval = realSetInterval; }
+  assert.equal(bar.hidden, true, "refresh immediately on return");
 });
 
 test("the screens list fades its bottom edge while a look row is cut off below", () => {

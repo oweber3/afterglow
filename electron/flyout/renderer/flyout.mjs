@@ -109,13 +109,22 @@ function render() {
 }
 
 function renderBar() {
+  if (document.hidden) return;
   const { track, playback } = state;
   const dur = track && Number.isFinite(track.duration_ms) && track.duration_ms > 0 ? track.duration_ms : null;
   const pos = view().showTrack && dur ? livePosition(playback, track) : null;
   $("bar").hidden = pos === null;
   if (pos !== null) $("bar-fill").style.width = `${Math.min(100, (pos / dur) * 100).toFixed(2)}%`;
 }
-setInterval(() => { if (state.playback && state.playback.playing) renderBar(); }, 1000);
+let progressTimer = null;
+function syncVisibility() {
+  clearInterval(progressTimer);
+  if (document.hidden) return;
+  renderBar();
+  progressTimer = setInterval(() => { if (state.playback?.playing) renderBar(); }, 1000);
+}
+document.addEventListener("visibilitychange", syncVisibility);
+syncVisibility();
 
 const CHEVRON = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 

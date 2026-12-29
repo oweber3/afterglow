@@ -25,13 +25,9 @@ export const SIZING = Object.freeze({
 });
 
 export const MOTION = Object.freeze({
-  frame: 1 / 60,
   presenceFloor: 0.002,
   lastFadeDelay: 4.0, lastFadeLength: 2.5,
   idleDim: 0.45, idleDelay: 5.0, idleLength: 2.0, idleLead: 2.0, idleLeadLength: 0.8,
-  // Stands in for a vertical motion blur (a Metal shader the source cannot compile): the same
-  // travel value, as a much weaker all-round blur so the text stays readable.
-  smearGain: 0.9, smearMax: 26, smearThreshold: 0.75, smearStandIn: 0.05,
   // Arrival
   wobbleDecay: 0.17,
   zoomOmega: 15.6, zoomStacked: 0.0315, zoomLongWord: 0.027,
@@ -416,8 +412,6 @@ export function buildFeed({ plan, position, canvas, band, scale, reduceMotion })
   const stage = new NotifyStage({ plan, current, position, canvas, band, scale, reduceMotion });
   const zoom = stage.zoom;
   const unit = stage.unit;
-  const travel = stage.push(position) - stage.push(position + MOTION.frame);
-  const smear = Math.min(unit * Math.abs(travel) * MOTION.smearGain, MOTION.smearMax);
   return {
     plan,
     presence,
@@ -429,7 +423,6 @@ export function buildFeed({ plan, position, canvas, band, scale, reduceMotion })
       // The zoom is anchored on the baseline, so the newest card swells in place.
       y: unit * stage.kicks.offset.dy * stage.motion + (1 - zoom) * unit * stage.base,
     },
-    blur: smear > MOTION.smearThreshold ? smear * MOTION.smearStandIn : 0,
     base: stage.base,
     motion: stage.motion,
   };

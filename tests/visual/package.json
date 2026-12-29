@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
+    "check": "playwright test --grep-invert @fps --update-snapshots=none",
     "update": "playwright test --update-snapshots --grep-invert @fps",
     "fps": "playwright test --grep @fps",
     "setup": "playwright install chromium"

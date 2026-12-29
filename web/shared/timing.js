@@ -25,6 +25,58 @@ function realWords(line) {
   return ws;
 }
 
+// All look indexes (including the following line, gaps and karaoke) use the
+// same display sequence. Keep the v1 source lines intact for other clients.
+// Reuse the array between frames. A replacement lyrics message gets a new one.
+const sequences = new WeakMap();
+export function displayLines(lines) {
+  if (!lines || lines.length < 2) return lines;
+  if (sequences.has(lines)) return sequences.get(lines);
+  let result = null;
+  for (let i = 0; i < lines.length;) {
+    const start = lines[i].start_ms;
+    let j = i + 1;
+    if (Number.isFinite(start)) while (j < lines.length && lines[j].start_ms === start) j++;
+    if (j === i + 1) result?.push(lines[i]);
+    else {
+      result ??= lines.slice(0, i);
+      result.push(joinVoices(lines.slice(i, j)));
+    }
+    i = j;
+  }
+  sequences.set(lines, result || lines);
+  return result || lines;
+}
+
+function joinVoices(group) {
+  const voices = group.filter(line => line.text?.trim());
+  const start_ms = Math.min(...group.map(line => line.start_ms));
+  const end_ms = Math.max(...group.map(line => line.end_ms));
+  if (!voices.length) return { start_ms, end_ms, text: "" };
+  if (voices.length === 1) return { ...voices[0], end_ms };
+  const line = { start_ms, end_ms, text: voices.map(v => v.text.trim()).join(" "), simultaneous: true };
+  if (voices.every(v => Number.isFinite(v.sung_end_ms))) {
+    line.sung_end_ms = Math.max(...voices.map(v => v.sung_end_ms));
+  }
+  if (voices.some(v => v.singer != null)) {
+    line.singer = voices.every(v => v.singer === voices[0].singer) ? voices[0].singer : 0;
+  }
+  // Keep real timings in reading order when possible. Interleaving two
+  // overlapping singers by word would scramble their phrases. In that case
+  // use the usual line-level timing estimate for the combined phrase.
+  if (voices.every(realWords)) {
+    const words = voices.flatMap(v => v.words);
+    if (realWords({ words })) line.words = words;
+  }
+  const backing = voices.map(v => v.bg).filter(bg => bg?.text?.trim());
+  if (backing.length === 1) line.bg = backing[0];
+  if (backing.length > 1) {
+    line.bg = joinVoices(backing);
+    line.bg.words ??= wordTimings(line.bg, { leadMs: 0 });
+  }
+  return line;
+}
+
 // A line's words, in the order the views index them. Pass a line object to
 // get the server's words when it has them (they may be tokenised differently
 // from a space split, e.g. punctuation or hyphens); pass a string to split it

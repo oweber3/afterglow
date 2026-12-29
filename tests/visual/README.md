@@ -2,10 +2,13 @@
 
 Playwright screenshots of every view in `web/views/*/` (discovered automatically; a view folder without `index.html` is skipped), against baselines in `baselines/` (mock data only).
 
-Setup once: `py -3.12 -m venv .venv`, `.venv\Scripts\python -m pip install -r requirements-dev.txt` (repo root), then in `tests/visual`: `npm install` and `npm run setup` (downloads Chromium).
+Generate and compare baselines on Windows using the pinned Chromium build and Windows fonts. From the repository root, run `py -3.12 -m venv .venv` and `.venv\Scripts\python -m pip install -r requirements-dev.txt`. In `tests/visual`, run `npm ci` and `npx playwright install chromium --only-shell`. For the optional frame-rate test, install the full browser with `npm run setup`.
+
+The Windows CI job runs `npm run check` and saves failed comparisons for seven days. Both Windows and macOS run the headless browser checks in the shared JavaScript suite. Review any differences before updating baselines. The mock uses invented songs and solid-color covers.
 
 | Command (in tests/visual) | Does |
 |---|---|
+| `npm run check` | compare all screenshots, check reconnect and renderer behavior headlessly, fail on missing baselines |
 | `npm test` | everything: screenshots, status checks, reconnect, console errors, frame rate |
 | `npm run fps` | only the frame-rate check |
 | `npm run update` | **regenerate all baselines** (then review `git status`, commit) |
@@ -20,7 +23,7 @@ The test starts its own mock on port 8806 (`AFTERGLOW_MOCK_PORT` to change; `AFT
 - Frame rate (`npm run fps`): HEADED Chromium at 2560x1440, mock playing in the lyric section; 10 s of requestAnimationFrame, run twice per view, both printed, the better run judged. Fails if avg < 55 fps or > 1% of frames > 33 ms. Serial, so close other heavy apps first.
 
 ## Tolerance
-Animation is disabled in screenshots and `?still=1` removes wall-clock effects. Remaining noise (blur, glow) is covered by `threshold 0.2` per pixel and `maxDiffPixelRatio 0.015` (playwright.config.mjs).
+Screenshot tests use UTC, a fixed starting time and paused playback. They wait for the feed and fonts, advance the page clock through transitions and disable animations for the capture. Remaining noise (blur, glow) is covered by `threshold 0.2` per pixel and `maxDiffPixelRatio 0.015` (playwright.config.mjs).
 
 ## Frame-rate notes
 Headless Chromium reports a fixed 60.0 fps (timer-driven rAF), which is meaningless, so the fps check launches a real window (a browser window opens during `npm test`). Headed numbers on this PC are about 230-240 fps with real variation. The machine is shared, so the better of two runs is judged; never run two copies of the suite at once (same port).

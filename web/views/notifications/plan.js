@@ -1,3 +1,5 @@
+import { timedIndex } from "../../shared/lineprogress.js";
+
 // Notifications, the model half: a browser port of Stanza's Sources/NotificationsPlan.swift.
 //
 // Stanza is a macOS lyric overlay by Harvey Rayhanson (Rayhanson-Git), MIT licensed, revision
@@ -240,6 +242,8 @@ export function layoutLine(measured, limit, longDuration) {
       x: left,
       y: rows.length * type.lineHeight,
       width: widths[index],
+      // A piece of a word the last resort broke up: no space in front of it (`itemText`).
+      joined: word.joined === true,
       // Held clearly longer than the line's other words: gets a bigger entrance.
       isLong: word.end - word.start >= longDuration,
       // Which way the word leans as it lands (+1 or -1).
@@ -351,7 +355,58 @@ function widgetText(line, long, measure) {
     size -= 1;
     layout = attempt(size);
   }
-  return layout;
+  if (fits(layout)) return layout;
+  return wholeLine(widgetType(RULES.widgetSizes.at(-1)), line, long, measure);
+}
+
+// MARK: A line taller than the widget's text block
+
+// A measured line with every word wider than a row broken into its characters: the widget's wrap
+// only breaks between words, so one long word would otherwise draw past the column. The pieces of a
+// word keep its own timing, and read as the one word they were (`itemText`).
+export function splitWide(measured, limit, measure) {
+  const { type } = measured;
+  const words = [];
+  const widths = [];
+  const gaps = [];
+  measured.words.forEach((word, index) => {
+    const gap = index > 0 ? measured.gaps[index] : 0;
+    const parts = Array.from(word.text);
+    const split = measured.widths[index] > limit && parts.length > 1;
+    (split ? parts : [word.text]).forEach((text, part) => {
+      words.push(part > 0 ? { ...word, text, joined: true } : { ...word, text });
+      widths.push(split ? measure(text, type) : measured.widths[index]);
+      gaps.push(part > 0 ? 0 : gap);
+    });
+  });
+  return { type, words, widths, gaps };
+}
+
+// The smallest widget size, its long words broken up, and every row the line makes: the widget shows
+// the rows that hold the word being sung (`windowRows`), so a line taller than the block scrolls
+// with the song instead of ending in an ellipsis it would keep for the line's whole life.
+function wholeLine(type, line, long, measure) {
+  const limit = METRICS.widgetTextWidth;
+  const measured = splitWide(measuredLine(line, type, measure), limit, measure);
+  return layoutLine(measured, limit, long);
+}
+
+// A split word has one timestamp but its pieces can cover many rows.
+function sungRow(layout, position) {
+  const word = layout.words[timedIndex(layout.words, position)];
+  return word ? Math.round(word.y / layout.type.lineHeight) : 0;
+}
+
+// The window of rows a text block of `blockHeight` shows at `position`: the rows that hold the word
+// being sung, as many as the block takes. A layout the block holds in full is shown whole; a taller
+// one scrolls a row at a time, and `above` and `below` say which edge cuts it.
+export function windowRows(layout, blockHeight, position) {
+  const total = layout.rows.length;
+  const fits = Math.floor(blockHeight / layout.type.lineHeight);
+  const count = Math.max(1, Math.min(total, fits));
+  if (total <= count) return { first: 0, count: total, above: false, below: false };
+  const first = Math.min(Math.max(sungRow(layout, position) - count + 1, 0), total - count);
+  return { first, count, above: first > 0, below: first + count < total };
 }
 
 export function fitLine(line, kind, measure) {
@@ -547,7 +602,8 @@ export function createPlanCache({ size = RULES.cacheSize } = {}) {
 
 // MARK: Item text
 
-// The words of an item in sung order, as one string (accessibility text and tests).
+// The words of an item in sung order, as one string (accessibility text and tests). The pieces of a
+// word the last resort broke up are read back as the one word they were.
 export function itemText(item) {
-  return item.words.map((word) => word.text).join(" ");
+  return item.words.map((word, index) => (index > 0 && !word.joined ? " " : "") + word.text).join("");
 }

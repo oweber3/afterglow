@@ -1,5 +1,5 @@
 // Floating lyrics: what to show at a moment. Pure, no DOM (tests/test_floating_view.mjs).
-import { currentLine, currentWord, splitWords } from "../../shared/timing.js";
+import { currentLine, currentWord, displayLines, splitWords } from "../../shared/timing.js";
 import { statusOf, timedLines } from "../../shared/lyricstatus.js";
 
 // A line with words to show (skips instrumental gaps), from index i on.
@@ -16,15 +16,14 @@ export function nextTextLine(lines, i) {
 //                  next is the coming line (the page shows it in the main
 //                  place, not yet lit, with the one after it below). `lines`
 //                  is what the page draws: the song's timed lines, or its
-//                  plain lyrics laid out on an even share of it (untimed
-//                  lyrics are read as text, as in every look).
+//                  plain lyrics laid out on an even share of it.
 //   mode "title":  no lyrics to read: the song's title, and `note` says why
 //                  ("Loading lyrics…", "Instrumental", "Lyrics unavailable").
 //   mode "empty":  nothing playing ("Nothing playing", or "Waiting for
 //                  Afterglow…" while the backend is not there).
 export function frameAt(track, lyrics, posMs) {
   if (!track) return { mode: "empty", current: -1, next: -1, wordIndex: -1, wordProgress: 0 };
-  const synced = lyrics && lyrics.status === "synced" && lyrics.track_id === track.id ? lyrics.lines : null;
+  const synced = lyrics && lyrics.status === "synced" && lyrics.track_id === track.id ? displayLines(lyrics.lines) : null;
   const lines = timedLines(track, lyrics, synced);
   if (!lines) {
     const status = lyrics && lyrics.track_id === track.id ? lyrics.status : "loading";
