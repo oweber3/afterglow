@@ -140,7 +140,10 @@ def test_audio_enabled_hot_reload(tmp_path):
             assert wait_until(lambda: audio.stops == 1)
 
 
-def test_capture_failure_never_takes_the_server_down(tmp_path, caplog):
+def test_capture_failure_never_takes_the_server_down(tmp_path, caplog, monkeypatch):
+    from afterglow import server as S
+
+    monkeypatch.setattr(S, "AUDIO_RETRY_MIN_S", 3600.0)  # one attempt during the test
     audio = FakeAudio(fail=True)
     app, _ = make_app(tmp_path, audio)
     with caplog.at_level(logging.ERROR, logger="afterglow.server"):
@@ -152,8 +155,88 @@ def test_capture_failure_never_takes_the_server_down(tmp_path, caplog):
             with client.websocket_connect("/ws") as ws:  # still serving, no retry storm
                 assert [recv(ws)["type"] for _ in range(6)][0] == "track"
             assert client.get("/shared/client.js").status_code == 200
-    assert audio.starts == 1
+    # A new client is a fresh attempt (the second still fails, so nothing runs on):
+    # the failure is no longer latched for the lifetime of the backend (AG16).
+    assert audio.starts == 2
+    # Logged once at error level; the retry's own line is a debug one.
     assert len([r for r in caplog.records if "audio capture failed" in r.getMessage()]) == 1
+    assert app.state.audio.reason and "beat" in app.state.audio.reason  # the user is told why
+
+
+def test_a_failed_audio_stream_is_retried_with_a_growing_wait(monkeypatch, caplog):
+    """A transient capture failure used to disable the beat effects until the
+    backend restarted (AG16)."""
+    from afterglow import server as S
+
+    monkeypatch.setattr(S, "AUDIO_RETRY_MIN_S", 0.02)
+    monkeypatch.setattr(S, "AUDIO_RETRY_MAX_S", 0.05)
+
+    async def go():
+        attempts = []
+        sent = []
+
+        async def factory():
+            attempts.append(len(attempts))
+            if len(attempts) == 1:
+                raise RuntimeError("the device went away")
+            yield audio_msg(0.5, True)
+
+        hub = Hub()
+        hub.send_stream = sent.append  # what the pump broadcasts with
+        pump = S.AudioPump(hub, lambda: True, factory)
+        assert pump._retry_delay == S.AUDIO_RETRY_MIN_S
+        with caplog.at_level(logging.ERROR, logger="afterglow.server"):
+            task = asyncio.create_task(pump._run())
+            try:
+                for _ in range(300):
+                    if len(attempts) >= 2 and not pump.failed:
+                        break
+                    await asyncio.sleep(0.01)
+            finally:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        assert len(attempts) >= 2  # it tried again, without a restart
+        assert pump.failed is False and pump.reason is None  # and it works again
+        assert sent and sent[0]["type"] == "audio"
+        # One error line for the failure; the retry says nothing at error level.
+        assert len([r for r in caplog.records if "audio capture failed" in r.getMessage()]) == 1
+
+    asyncio.run(asyncio.wait_for(go(), 5))
+
+
+def test_missing_system_audio_says_why_in_the_status(tmp_path):
+    """The Mac refusing (or failing) system audio was explained only in the log
+    and the docs (AG20)."""
+    from afterglow.audiofeed import AppAudioFeed
+
+    feed = AppAudioFeed()
+    handle = feed.attach(lambda on: None)  # the desktop app is connected
+    feed.set_state("denied")
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"audio_enabled": True}))
+    hub = Hub()
+
+    async def broadcast(msg, topic=None):
+        await hub.broadcast(msg, topic)
+
+    engine = Engine(Config(path), broadcast, cache_dir=tmp_path / "cache")
+    create_app(engine, hub, "127.0.0.1", 8765, audio_from_app=True, audio_feed=feed)
+    assert engine.audio_state() == "unavailable"
+    st = engine._status_msg()
+    assert "Screen & System Audio Recording" in st["audio_reason"]
+    assert "System Settings" in st["audio_reason"]
+    feed.set_state("failed")
+    assert "failed" in engine._status_msg()["audio_reason"]
+    feed.set_state("capturing")
+    assert engine.audio_state() == "on" and engine._status_msg()["audio_reason"] is None
+    feed.detach(handle)  # no app: the reason names the app
+    assert engine.audio_state() == "unavailable"
+    assert "Afterglow app" in engine._status_msg()["audio_reason"]
+    engine.config.data["audio_enabled"] = False
+    assert engine.audio_state() == "off" and engine._status_msg()["audio_reason"] is None
 
 
 def test_audio_module_is_loaded_off_the_event_loop(monkeypatch):
@@ -170,6 +253,9 @@ def test_audio_module_is_loaded_off_the_event_loop(monkeypatch):
             raise AttributeError(name)
 
     monkeypatch.setitem(sys.modules, "afterglow.audio", SlowModule("afterglow.audio"))
+    # The successful load above is remembered (a stuck one is shared, see
+    # AudioImport): this is a fresh attempt to time out on.
+    monkeypatch.setattr(server, "_AUDIO_IMPORT", server.AudioImport())
 
     async def go():
         t0 = time.monotonic()
@@ -191,6 +277,46 @@ def test_audio_module_is_loaded_off_the_event_loop(monkeypatch):
         finally:
             tick_task.cancel()
         assert time.monotonic() - t0 < 1.5 and ticks >= 10
+
+    asyncio.run(go())
+
+
+def test_a_hung_audio_import_keeps_one_thread_however_often_it_is_retried(monkeypatch):
+    """Every retry of a load that hangs started its own thread, so a slow import
+    plus four fault injections left four blocked workers (AG16)."""
+    import pytest
+
+    from afterglow import server as S
+
+    def import_threads() -> set:
+        return {t for t in threading.enumerate() if t.name == "afterglow-audio-import"}
+
+    gate = threading.Event()
+    imports = []
+
+    def hang():
+        imports.append(1)
+        gate.wait(5)  # a DLL or COM load that never returns
+        return "the audio stream factory"
+
+    async def go():
+        before = set(import_threads())  # another test's import may still be running
+        monkeypatch.setattr(S, "stdin_read_pending", lambda *a: False)
+        monkeypatch.setattr(S, "_AUDIO_IMPORT", S.AudioImport(hang))
+        for _ in range(4):  # four timed-out attempts
+            with pytest.raises(S.AudioUnavailable):
+                await S.load_audio_stream(timeout_s=0.05)
+            assert len(imports) == 1  # the same import, waited on again
+            assert len(import_threads() - before) == 1
+        gate.set()  # the stuck import finishes at last
+        for _ in range(200):
+            if not S._AUDIO_IMPORT.loading:
+                break
+            await asyncio.sleep(0.01)
+        # The finished import serves the retry: nothing is imported again.
+        assert await S.load_audio_stream(timeout_s=0.01) == "the audio stream factory"
+        assert len(imports) == 1
+        assert not import_threads() - before  # nothing left blocked
 
     asyncio.run(go())
 
@@ -297,6 +423,19 @@ class FakeWS:
         self.got.append(json.loads(text))
 
 
+async def wait_loop_until(pred, timeout=5.0):
+    """Run the event loop until `pred` holds, without sleeping a fixed time.
+
+    The stream sends are tasks (Hub.send_stream), so "it has arrived" is a condition on those
+    tasks finishing, not a number of milliseconds: the frame is in `got` before `_busy` is
+    cleared, so waiting for the client to be free from `_busy` is enough, however loaded the
+    machine is."""
+    end = time.monotonic() + timeout
+    while not pred():
+        assert time.monotonic() < end, "a stream frame never went out"
+        await asyncio.sleep(0)
+
+
 def test_slow_client_drops_audio_frames_and_does_not_stall_others():
     async def go():
         hub = Hub()
@@ -305,15 +444,14 @@ def test_slow_client_drops_audio_frames_and_does_not_stall_others():
         hub.add(slow)
         for i in range(10):
             hub.send_stream(audio_msg(i / 10, False))
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
-        assert len(fast.got) == 10  # the fast client got everything
+            await wait_loop_until(lambda: fast not in hub._busy)  # this frame reached it
+        assert [m["level"] for m in fast.got] == [round(i / 10, 3) for i in range(10)]
         assert slow.got == []  # the slow one is stuck on frame 0...
         slow.release.set()
-        await asyncio.sleep(0.01)
+        await wait_loop_until(lambda: slow not in hub._busy)
         assert [m["level"] for m in slow.got] == [0.0]  # ...and nothing queued behind it
         hub.send_stream(audio_msg(0.5, True))
-        await asyncio.sleep(0.01)
+        await wait_loop_until(lambda: slow not in hub._busy and fast not in hub._busy)
         assert slow.got[-1]["level"] == 0.5 and fast.got[-1]["level"] == 0.5
 
     asyncio.run(go())
@@ -337,10 +475,11 @@ def test_broadcast_drops_a_client_that_stopped_reading(monkeypatch):
         hub.add(stuck)
         t0 = time.monotonic()
         await hub.broadcast({"v": 1, "type": "settings"})
-        assert time.monotonic() - t0 < 1.0
+        # It gives up on the stuck one after SEND_TIMEOUT_S instead of waiting for it: the only
+        # slow thing in here is that timer, so a loaded machine cannot change the outcome.
+        assert time.monotonic() - t0 < 3.0
         assert fast.got and stuck not in hub.clients
-        await asyncio.sleep(0.01)
-        assert stuck.closed
+        await wait_loop_until(lambda: stuck.closed)
         await hub.broadcast({"v": 1, "type": "track"})  # no longer waits on it
         assert len(fast.got) == 2
 
@@ -358,8 +497,8 @@ def test_failed_stream_send_removes_client():
         hub.on_clients_changed(lambda: changes.append(len(hub.clients)))
         hub.add(Broken())
         hub.send_stream(audio_msg(0.1, False))
-        await asyncio.sleep(0.01)
-        assert hub.clients == {} and changes == [1, 0]
+        await wait_loop_until(lambda: changes == [1, 0])
+        assert hub.clients == {}
 
     asyncio.run(go())
 
@@ -482,9 +621,10 @@ def test_audio_capture_is_active_only_while_a_track_is_loaded(tmp_path):
     captured = {}
     real = S.AudioPump.__init__
 
-    def spy(self, hub, enabled, stream_factory=None, active=None):
+    def spy(self, hub, enabled, stream_factory=None, active=None, **kwargs):
         captured["active"] = active
-        real(self, hub, enabled, stream_factory, active)
+        captured.update(kwargs)
+        real(self, hub, enabled, stream_factory, active, **kwargs)
 
     S.AudioPump.__init__ = spy
     try:
@@ -493,6 +633,8 @@ def test_audio_capture_is_active_only_while_a_track_is_loaded(tmp_path):
     finally:
         S.AudioPump.__init__ = real
     assert captured["active"] is not None
+    # The lights get every frame and can keep the audio running.
+    assert callable(captured["listener"]) and captured["wanted"]() is False
     engine.track = None
     assert captured["active"]() is False
     engine.track = object()
@@ -514,6 +656,7 @@ def test_health_identifies_afterglow(tmp_path, monkeypatch):
         assert isinstance(body["build"], str) and body["build"].startswith(f"source:{__version__}:")
 
     monkeypatch.setenv("AFTERGLOW_BUILD_ID", "packaged:0.9.0:123")
+    app, _ = make_app(tmp_path, FakeAudio(), audio_enabled=False)
     with TestClient(app) as client:
         r = client.get("/health")
         assert r.status_code == 200
@@ -577,3 +720,29 @@ def test_ws_and_audio_in_enforce_the_origin_rule(tmp_path, monkeypatch):
         assert not _ws_accepted(app, path, "http://localhost:3000")
         assert not _ws_accepted(app, path, "https://evil.example")
         assert not _ws_accepted(app, path, "null")
+
+
+def test_the_audio_stream_is_given_the_songs_tempo_hint(tmp_path):
+    from afterglow.server import AudioPump
+
+    got = {}
+
+    async def stream(active=None, tempo_hint=None):
+        got["hint"] = tempo_hint
+        yield {"v": 1, "type": "audio", "level": 0.0, "beat": False}
+
+    async def run():
+        pump = AudioPump(Hub(), lambda: True, stream, tempo_hint=lambda: 123.0)
+        await pump._stream()
+
+    asyncio.run(run())
+    assert got["hint"]() == 123.0
+
+def test_manual_launch_reports_the_same_source_stamp_as_electron(monkeypatch):
+    from pathlib import Path
+    from afterglow import server
+
+    monkeypatch.delenv(server.BUILD_ID_ENV, raising=False)
+    directory = Path(server.__file__).resolve().parent
+    latest = max(p.stat().st_mtime_ns for p in directory.rglob("*.py")) // 1_000_000
+    assert server._build_id().endswith(f":{latest}")

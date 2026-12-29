@@ -224,7 +224,7 @@ test('isPackaged: only a packaged Electron app', () => {
 test('installed app: a missing bundled backend and the mock give clear errors', async () => {
   const port = await freePort();
   const missing = new Backend({ root: process.cwd(), port, packaged: true, resourcesPath: path.join(process.cwd(), 'no-such-dir'), log: () => {} });
-  await assert.rejects(missing.start(), /backend is missing .*Reinstall Afterglow/);
+  await assert.rejects(missing.start(), /Part of Afterglow is missing .*Reinstall Afterglow/);
   const mock = new Backend({ root: process.cwd(), port, mock: true, packaged: true, resourcesPath: process.cwd(), log: () => {} });
   await assert.rejects(mock.start(), /mock feed is not part of the installed app/);
 });
@@ -289,7 +289,7 @@ test('AG11: a mock feed already on the port is reused by the mock app (it has no
   await assert.rejects(real.start(), (err) => err.code === 'PORT_IN_USE');
 });
 
-test('AG11: a source backend started by hand (run.ps1) has no code stamp and is still reused', async (t) => {
+test('AG11: a source backend started by hand (run.ps1) must also identify the running code', async (t) => {
   const port = await freePort();
   let healthBody = { app: 'afterglow', version: '0.1.0', build: 'source:0.1.0:c:\\repo' };
   const server = http.createServer((q, r) => (q.url === '/health' ? r.end(JSON.stringify(healthBody)) : r.end('ok')));
@@ -298,7 +298,9 @@ test('AG11: a source backend started by hand (run.ps1) has no code stamp and is 
 
   const own = 'source:0.1.0:c:\\repo:1700000000000';
   const app = new Backend({ root: process.cwd(), port, command: 'does-not-exist', buildId: own, log: () => {} });
-  assert.deepEqual(await app.start(), { reused: true }, 'the same tree; how old it is cannot be told from here');
+  await assert.rejects(app.start(), (err) => err.code === 'PORT_IN_USE');
+  healthBody.build = own;
+  assert.deepEqual(await app.start(), { reused: true });
 
   // A backend this app left running from an older tree does carry a stamp: refused.
   healthBody = { app: 'afterglow', version: '0.1.0', build: 'source:0.1.0:c:\\repo:1600000000000' };
@@ -447,11 +449,11 @@ test('AG73: missing or blocked packaged backend gives clear quarantine recovery 
   try {
     const portWin = await freePort();
     const missingWin = new Backend({ root: tmpDir, port: portWin, packaged: true, platform: 'win32', resourcesPath: tmpDir, log: () => {} });
-    await assert.rejects(missingWin.start(), /backend is missing[\s\S]*Reinstall Afterglow[\s\S]*quarantine/i);
+    await assert.rejects(missingWin.start(), /Part of Afterglow is missing[\s\S]*Reinstall Afterglow[\s\S]*quarantine/i);
 
     const portMac = await freePort();
     const missingMac = new Backend({ root: tmpDir, port: portMac, packaged: true, platform: 'darwin', resourcesPath: tmpDir, log: () => {} });
-    await assert.rejects(missingMac.start(), /backend is missing[\s\S]*Reinstall Afterglow[\s\S]*Applications/i);
+    await assert.rejects(missingMac.start(), /Part of Afterglow is missing[\s\S]*Reinstall Afterglow[\s\S]*Applications/i);
 
     // Packaged backend killed/blocked by quarantine text or SIGKILL surfaces recovery guidance.
     const blockedExe = path.join(tmpDir, 'backend', backendExeName('win32'));

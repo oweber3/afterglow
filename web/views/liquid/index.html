@@ -22,8 +22,8 @@
         </feComponentTransfer>
       </filter>
     </svg>
-    <div id="status" hidden></div>
-    <p id="current-text" class="visually-hidden">Nothing playing</p>
+    <div id="status" hidden aria-hidden="true"></div>
+    <p id="current-text" class="visually-hidden" role="status" aria-live="polite">Nothing playing</p>
   </main>
   <script type="module" src="liquid.js"></script>
 </body>

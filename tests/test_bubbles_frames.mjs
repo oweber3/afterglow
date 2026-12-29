@@ -35,6 +35,6 @@ test("bubbles: the drift is posed after the frame gate, at 30 Hz", () => {
 test("bubbles: the backdrop keeps the look it had", () => {
   const opts = mountLine(bubbles());
   assert.match(opts, /reduced,/, "reduced motion still stops the drift");
-  assert.match(opts, /modeFor: \(\) => \{ const m = bgOpt\.get\(\); return m === "color" \|\| m === "cover" \? m : "black"; \}/,
-    "still \"color\" and \"cover\" only, the rest is this view's own background");
+  assert.match(opts, /modeFor: \(\) => \{ const m = bgOpt\.get\(\); return m === "color" \|\| m === "pools" \|\| m === "cover" \? m : "black"; \}/,
+    "still \"color\", \"pools\" and \"cover\" only, the rest is this view's own background");
 });

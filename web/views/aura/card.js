@@ -1,17 +1,14 @@
 // The Aura view's song card: a glass pill at the top with the cover turning slowly like a record,
 // the title and artist, and a thin line showing how far into the song it is.
 
-import { hasLyricText } from "../../shared/timing.js";
+import { statusOf } from "../../shared/lyricstatus.js";
 
-// The line under the song when there are no timed lyrics to show ("" when there are, or nothing
-// plays), worded as the other views word it.
-export function posterNote(track, lyrics, syncedLines) {
-  if (!track) return "";
-  if (!lyrics || lyrics.track_id !== track.id || lyrics.status === "loading") return "Loading lyrics";
-  if (lyrics.status === "instrumental") return "Instrumental";
-  if (lyrics.status === "plain") return "Lyrics aren't synced for this song";
-  if (lyrics.status === "synced" && hasLyricText(syncedLines)) return "";
-  return "Lyrics unavailable";
+// The line under the song when there is no lyric to read, in the wording every look shares
+// (shared/lyricstatus.js): "Loading lyrics…", "Instrumental", "Lyrics unavailable", and, with
+// nothing playing at all, "Nothing playing" (or "Waiting for Afterglow…" when the app is not there).
+// "" only when the view has lines to show, timed or plain.
+export function posterNote(track, lyrics, syncedLines, connected = true) {
+  return statusOf({ connected, track, lyrics, syncedLines }).text;
 }
 
 // 0..1 through the song, or 0 when the duration is unknown.

@@ -13,8 +13,12 @@
 // hold the song at that point (a still picture of the view; with &still=1 the views skip their motion).
 // Only the embedding page (window.parent) is listened to. Nothing goes the other way except
 // { type: "afterglow-demo-ready" } once the view's client exists, so the parent can send settings.
+// An ?embed=1 view (the real song) tells its parent { type: "afterglow-preview-settled" } once it
+// knows the song's lyrics (or that nothing is playing), so Home can keep it hidden until then
+// rather than flash "Loading lyrics…" while the app starts.
 
 import { AfterglowClient } from "./client.js";
+import { attachWallpaperGlow, isWallpaper } from "./wallpaper-glow.js";
 import { DEMO_TRACK, DEMO_DURATION_MS, DEMO_LINES, demoLyrics } from "./demosong.js";
 
 export const DEMO_MESSAGE = "afterglow-demo";
@@ -44,10 +48,43 @@ export function isEmbed(search = typeof location !== "undefined" ? location.sear
   }
 }
 
-export function createClient(options = {}) {
+export const PREVIEW_SETTLED = "afterglow-preview-settled";
+
+// True once the client has heard from the backend and has something other than "loading" to
+// show: the current song's lyrics (any status but loading), or no song at all.
+export function previewSettled(client) {
+  const { track, lyrics } = client;
+  if (!track) return true;
+  return !!lyrics && lyrics.track_id === track.id && lyrics.status !== "loading";
+}
+
+// Calls `done` once, the first time the client settles (previewSettled) after a backend message.
+export function tellWhenSettled(client, done) {
+  let told = false;
+  client.on("message", () => {
+    if (told || !previewSettled(client)) return;
+    told = true;
+    done();
+  });
+}
+
+// ?wallpaper=1 (Mac lock screen mode): the client also carries the glow (wallpaper-glow.js) as
+// `client.wallpaperGlow`. It draws on its own frame loop, or with { wallpaperGlow: "manual" } only
+// when the look calls client.wallpaperGlow.draw() in its own frame.
+export function createClient({ wallpaperGlow, ...options } = {}) {
   if (isDemo()) return new DemoClient(options);
-  if (isEmbed() && typeof document !== "undefined") hidePlayerChrome(document);
-  return new AfterglowClient(options);
+  // The lock screen is a picture with nothing to click: no player bar there either.
+  if ((isEmbed() || isWallpaper()) && typeof document !== "undefined") hidePlayerChrome(document);
+  const client = new AfterglowClient(options);
+  if (isEmbed() && typeof window !== "undefined" && window.parent && window.parent !== window) {
+    tellWhenSettled(client, () => {
+      try { window.parent.postMessage({ type: PREVIEW_SETTLED }, "*"); } catch { /* ignore */ }
+    });
+  }
+  if (isWallpaper() && typeof document !== "undefined") {
+    client.wallpaperGlow = attachWallpaperGlow(client, { ownLoop: wallpaperGlow !== "manual" });
+  }
+  return client;
 }
 
 // Settings from the embedding page, cleaned: plain values only (string, finite number, boolean),

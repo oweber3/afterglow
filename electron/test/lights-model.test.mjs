@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import {
   normalizeLights, lightsScreen, lightsErrorText, ERROR_TEXT, bridgeStatus, cancelStillApplies, buttonSecondsLeft, countdownText,
   groupTargets, targetDetail, toggleTarget, selectedCount, targetsHint, parseBridgeAddress, lightsActions, LIGHTS_DEFAULTS, BUTTON_SECONDS,
+  beatNote, BEAT_OPTIONS, LIGHTS_BEATS,
   normalizeGovee, goveeErrorText, GOVEE_ERROR_TEXT, GOVEE_LAN_HINT, goveeDetail, showSyncOptions,
+  normalizeBluetooth, bluetoothErrorText, BLUETOOTH_ERROR_TEXT, BLUETOOTH_HINT, bluetoothDetail,
+  stripName, matchText, ORDER_OPTIONS, ON_STOP_OPTIONS, STRIP_ORDERS, STRIP_ON_STOP,
 } from "../settings/renderer/lights.mjs";
 import { sanitizePatch, flattenState, PendingEdits, DEFAULTS, SETTING_KEYS } from "../settings/renderer/model.mjs";
 
@@ -160,7 +163,7 @@ test("the actions the page asks for", () => {
 test("lights settings: defaults match the contract", () => {
   assert.deepEqual({ ...LIGHTS_DEFAULTS }, {
     lights_enabled: false, lights_source: "album", lights_color: "#ff8a3d", lights_brightness: 0.7,
-    lights_speed: "medium", lights_dim_on_pause: true, lights_targets: [],
+    lights_speed: "medium", lights_dim_on_pause: true, lights_targets: [], lights_beat: "off",
   });
   for (const k of Object.keys(LIGHTS_DEFAULTS)) {
     assert.ok(SETTING_KEYS.includes(k), `${k} is a setting key`);
@@ -238,4 +241,67 @@ test("govee: the line under a light, and when the Sync options show", () => {
   assert.deepEqual(lightsActions.goveeScan(), { action: "govee_scan" });
   // Following a Govee light is a target like any other.
   assert.deepEqual(toggleTarget(["room:abc"], lamp.id, true), ["room:abc", lamp.id]);
+});
+
+// -- Bluetooth strips -----------------------------------------------------------------
+const opts = { label: null, order: "rgb", on_stop: "keep", warmth: 0, tint: 0, matching: false };
+const strip = { id: "ble:BE:59:82:01:37:65", name: "ELK-BLEDOM", online: true, problem: null, signal: "strong", ...opts };
+const macStrip = { id: "ble:5D6B1C1E-3B2A-4C6F-9E1D-0A1B2C3D4E5F", name: "Triones:B302", online: null, problem: null, signal: null, ...opts };
+
+test("bluetooth: the added part of the message, made safe; an older backend sends none", () => {
+  const n = normalizeLights(msg({ bluetooth: { state: "searching", error: null, devices: [strip, macStrip] } }));
+  assert.deepEqual(n.bluetooth, { state: "searching", error: null, devices: [strip, macStrip] });
+  assert.deepEqual(normalizeLights(msg()).bluetooth, { state: "idle", error: null, devices: [] });
+  const odd = normalizeBluetooth({ state: "x", error: "", devices: [null, { id: "govee:AA" }, { id: "ble:zz" },
+    { ...strip, name: "", online: "yes", problem: "<b>", signal: "loud" }] });
+  assert.deepEqual(odd, { state: "idle", error: null, devices: [{ ...strip, name: "Bluetooth strip", online: null, problem: null, signal: null }] });
+});
+
+test("bluetooth: the hint, the errors and the line under a strip", () => {
+  assert.match(BLUETOOTH_HINT, /Lotus Lantern/);
+  assert.match(bluetoothErrorText("not_found"), /Close the strip's app/);
+  assert.match(bluetoothErrorText("no_bluetooth"), /Turn Bluetooth on/);
+  assert.equal(bluetoothErrorText("new_code"), BLUETOOTH_ERROR_TEXT.failed);
+  assert.equal(bluetoothErrorText(null), "");
+  assert.equal(bluetoothDetail(strip), "Connected · ID …37:65");
+  assert.equal(bluetoothDetail({ ...strip, online: null }), "Close by · ID …37:65");
+  assert.equal(bluetoothDetail({ ...strip, online: null, signal: "weak" }), "Far away · ID …37:65");
+  assert.equal(bluetoothDetail(macStrip), "ID …D4E5F");
+  assert.match(bluetoothDetail({ ...strip, online: false }), /Not answering/);
+  assert.match(bluetoothDetail({ ...strip, online: false, problem: "unsupported" }), /can't control this strip/);
+  const withStrip = normalizeLights(msg({ bluetooth: { devices: [strip] } }));
+  assert.equal(showSyncOptions("setup", withStrip), true, "a strip alone: no Hue Bridge needed");
+  assert.deepEqual(lightsActions.bluetoothScan(), { action: "bluetooth_scan" });
+  assert.deepEqual(sanitizePatch({ lights_targets: [strip.id, macStrip.id] }).settings, { lights_targets: [strip.id, macStrip.id] });
+});
+
+test("bluetooth: a strip's options, made safe, and the actions that change them", () => {
+  const set = { ...strip, label: "Desk", order: "grb", on_stop: "off", warmth: 0.4, tint: -0.25, matching: true };
+  assert.deepEqual(normalizeBluetooth({ devices: [set] }).devices, [set]);
+  const odd = normalizeBluetooth({ devices: [{ ...strip, label: 7, order: "bgr", on_stop: "explode", warmth: 9, tint: NaN, matching: "yes" }] });
+  assert.deepEqual(odd.devices, [{ ...strip, warmth: 1 }]);
+  assert.equal(stripName(set), "Desk");
+  assert.equal(stripName(strip), "ELK-BLEDOM");
+  assert.deepEqual(ORDER_OPTIONS.map(([v]) => v), STRIP_ORDERS);
+  assert.deepEqual(ON_STOP_OPTIONS.map(([v]) => v), STRIP_ON_STOP);
+  assert.equal(matchText("warmth", 0), "Neutral");
+  assert.equal(matchText("warmth", 0.35), "Warmer 35");
+  assert.equal(matchText("warmth", -1), "Cooler 100");
+  assert.equal(matchText("tint", 0.2), "Pinker 20");
+  assert.equal(matchText("tint", -0.05), "Greener 5");
+  assert.deepEqual(lightsActions.bluetoothIdentify(strip.id), { action: "bluetooth_identify", target: strip.id });
+  assert.deepEqual(lightsActions.bluetoothForget(strip.id), { action: "bluetooth_forget", target: strip.id });
+  assert.deepEqual(lightsActions.bluetoothMatch(strip.id, 1), { action: "bluetooth_match", target: strip.id, on: true });
+  assert.deepEqual(lightsActions.bluetoothSet(strip.id, { warmth: 0.2 }), { action: "bluetooth_set", target: strip.id, warmth: 0.2 });
+});
+
+test("follow the beat: the choices, the backend's rules and the note under them", () => {
+  assert.deepEqual(BEAT_OPTIONS.map(([v]) => v), LIGHTS_BEATS);
+  assert.deepEqual(sanitizePatch({ lights_beat: "pulse" }).settings, { lights_beat: "pulse" });
+  assert.equal(sanitizePatch({ lights_beat: "strobe" }).settings, null);
+  assert.match(beatNote("off"), /hold the song's colors/);
+  assert.match(beatNote("pulse"), /flash on every beat/);
+  assert.match(beatNote("shift"), /move from light to light/);
+  assert.match(beatNote("pulse", { reducedMotion: true }), /Reduce Motion/);
+  assert.match(beatNote("off", { reducedMotion: true }), /hold the song's colors/);
 });

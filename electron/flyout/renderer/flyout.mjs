@@ -4,6 +4,7 @@
 
 import {
   connectionView, trackLine, artUrl, viewLabel, primaryLabel, uiAccent, livePosition, HOME_LOOKS, screenTitle,
+  hasMoreBelow,
 } from "../../home/renderer/model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "../../home/renderer/previews.mjs";
@@ -131,6 +132,7 @@ function renderRows(screens, art) {
     p.className = "empty";
     p.textContent = "Looking for your monitors…";
     box.append(p);
+    syncScrollCue();
     return;
   }
   for (const s of sorted) {
@@ -198,7 +200,18 @@ function renderRows(screens, art) {
     const again = box.querySelector(`[data-key="${focused}"]`);
     if (again) again.focus();
   }
+  syncScrollCue();
 }
+
+// The screens list, which scrolls when the window is short.
+const scroller = $("screens");
+
+// More below (a look row cut in half at the bottom): the list fades its bottom edge until
+// the last row is in view (flyout.css .has-more), so half a row reads as "there is more".
+function syncScrollCue() {
+  scroller.classList.toggle("has-more", hasMoreBelow(scroller));
+}
+scroller.addEventListener("scroll", syncScrollCue, { passive: true });
 
 // The window fits the panel: its full height, even while a short window makes the
 // screens list scroll (so the window can grow again when there is room).
@@ -210,6 +223,7 @@ function sendSize() {
     lastHeight = h;
     bridge.size(h);
   }
+  syncScrollCue();
 }
 const sizes = new ResizeObserver(sendSize);
 sizes.observe($("panel"));

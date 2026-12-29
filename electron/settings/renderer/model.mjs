@@ -2,7 +2,7 @@
 // (settings.mjs), by the main process (to check what the page sends) and by
 // the unit tests.
 import { VIEW_OPTION_SPECS } from "./viewoptions.mjs";
-import { LIGHTS_DEFAULTS, LIGHTS_SOURCES, LIGHTS_SPEEDS, LIGHTS_BRIGHTNESS, LIGHTS_MAX_TARGETS } from "./lights.mjs";
+import { LIGHTS_DEFAULTS, LIGHTS_SOURCES, LIGHTS_SPEEDS, LIGHTS_BEATS, LIGHTS_BRIGHTNESS, LIGHTS_MAX_TARGETS } from "./lights.mjs";
 
 export const VIEW_CHOICES = [
   { value: "kinetic", label: "Kinetic" },
@@ -152,11 +152,54 @@ export function monitorRow(monitors, width, maxH, { gap = 24, minH = 48 } = {}) 
   return list.map((m) => ({ id: m.id, width: Math.round(m.width * scale), height: Math.round(m.height * scale) }));
 }
 
-export const GLOW_STYLES = ["orbit", "pulse", "drift"];
+export const GLOW_STYLES = ["orbit", "pulse", "drift", "ambient"];
 
 // The slider's range; the backend itself accepts ±10000.
 export const OFFSET_SLIDER = { min: -2000, max: 2000, step: 50 };
 export const OFFSET_LIMIT_MS = 10000;
+// The slider's step attribute. "any" keeps a stored value the 50 ms steps do not land on (4020,
+// from the quick panel or an earlier version) exact: the thumb sits where the seconds say,
+// instead of snapping to 4000 while the text reads 4.02 and the next press writing 3.95. The
+// keys still move it in OFFSET_SLIDER.step (offsetStep); a drag sends where it lands.
+export const OFFSET_SLIDER_STEP_ATTR = "any";
+
+// The slider's range for one stored value: ±2 s, or the whole ±10 s the backend keeps when it
+// holds a bigger value (the quick panel or an earlier version can leave one). The thumb then
+// sits at the value the text shows, with room either side, so the first move nudges from there
+// and never sends a clamped number.
+export function offsetSliderRange(ms) {
+  const n = Math.round(Number(ms) || 0);
+  const roomy = Math.abs(n) > OFFSET_SLIDER.max;
+  return {
+    min: roomy ? -OFFSET_LIMIT_MS : OFFSET_SLIDER.min,
+    max: roomy ? OFFSET_LIMIT_MS : OFFSET_SLIDER.max,
+    step: OFFSET_SLIDER_STEP_ATTR,
+  };
+}
+
+// One key press on the timing slider: OFFSET_SLIDER.step from the value on show. A stored value
+// between steps moves to the nearest step in the direction pressed first (4020: Left 4000,
+// Right 4050), so the first press never jumps past what the text says. null when there is
+// nothing to move to (already at that end of the range).
+export function offsetStep(value, delta, { min, max, step } = OFFSET_SLIDER) {
+  const n = Math.round(Number(value) || 0);
+  if (!Number.isFinite(delta) || delta === 0 || !(step > 0)) return null;
+  const down = delta < 0;
+  const onStep = Math.abs(n % step) < 1e-6;
+  const moved = onStep
+    ? n + (down ? -step : step)
+    : (down ? Math.floor(n / step) : Math.ceil(n / step)) * step;
+  const next = Math.max(min, Math.min(max, moved));
+  return next === n ? null : next;
+}
+
+// The whole milliseconds a slider landed on. Its step is "any", so a pointer between the 50 ms
+// steps gives a fraction (4017.6): the page keeps the number its text names, in whole ms, and so
+// does the backend.
+export function offsetMs(value) {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) ? n : 0;
+}
 
 export const DEFAULTS = Object.freeze({
   lyrics_offset_ms: 0,
@@ -242,11 +285,12 @@ export function glowPresetOf(values) {
 
 // The bubbles view's options (picked here, read by the view from `settings`).
 export const BUBBLES_HEADERS = ["song", "clock", "both", "none"];
-export const BUBBLES_BACKGROUNDS = ["black", "art", "color", "cover"];
-// What a view shows behind its lyrics: black, the blurred album art, soft album colours, or the
-// album art itself ("cover", sharp; every view but Album, whose own cover sits in front).
-export const BACKGROUNDS = ["black", "art", "color", "cover"];
-export const ALBUM_BACKGROUNDS = ["black", "art", "color"];
+export const BUBBLES_BACKGROUNDS = ["black", "art", "color", "pools", "cover"];
+// What a view shows behind its lyrics: black, the blurred album art, soft album colours,
+// bright drifting colour pools, or the album art itself ("cover", sharp; every view but Album,
+// whose own cover sits in front).
+export const BACKGROUNDS = ["black", "art", "color", "pools", "cover"];
+export const ALBUM_BACKGROUNDS = ["black", "art", "color", "pools"];
 export const backgroundsFor = (view) => (view === "album" ? ALBUM_BACKGROUNDS : BACKGROUNDS);
 // The views with a `<view>_background` setting (Bubbles has bubbles_background above).
 export const BACKGROUND_VIEWS = ["kinetic", "constellation", "ribbon", "neon", "cascade", "lens", "glass", "album"];
@@ -286,7 +330,7 @@ export function alignRow(eff) {
 // in-screen quick panel too. The settings page fetches it from the backend and builds its groups
 // with viewGroupsFrom(); OPTION_ROWS says how each key looks here. Every row sends
 // `{ [key]: value }`: a "choice" row one of its option values, a "switch" row true/false.
-export const BACKGROUND_OPTIONS = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colors"]];
+export const BACKGROUND_OPTIONS = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colors"], ["pools", "Color pools"]];
 // A view's background choices, as the page lists them (Album has no "cover").
 export const backgroundOptionsFor = (view) => BACKGROUND_OPTIONS.filter(([v]) => backgroundsFor(view).includes(v));
 export const FONT_OPTIONS = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"], ["heros", "Helvetica-like"]];
@@ -410,6 +454,9 @@ export function groupSummary(group, eff) {
   return parts.join(" · ");
 }
 
+// The Looks page has nothing to show on when there is no screen: its own empty state then.
+export const hasScreens = (monitors) => Array.isArray(monitors) && monitors.length > 0;
+
 // "On screen 2", "On screen 1 and 3", "On screen 1, 2 and 3"; "" for none.
 export function onScreensLabel(nums) {
   const n = (nums || []).map(String);
@@ -472,6 +519,7 @@ const RULES = {
   lights_brightness: (v) => (isNum(v) && v >= LIGHTS_BRIGHTNESS.min && v <= LIGHTS_BRIGHTNESS.max ? { ok: true, value: v } : BAD),
   lights_speed: (v) => (LIGHTS_SPEEDS.includes(v) ? { ok: true, value: v } : BAD),
   lights_dim_on_pause: bool,
+  lights_beat: (v) => (LIGHTS_BEATS.includes(v) ? { ok: true, value: v } : BAD),
   lights_targets: (v) => (Array.isArray(v) && v.length <= LIGHTS_MAX_TARGETS && v.every((id) => typeof id === "string" && id.length > 0 && id.length <= 128) ? { ok: true, value: [...v] } : BAD),
   ...Object.fromEntries(Object.entries(VIEW_OPTION_SPECS).map(([key, spec]) => [key, specRule(spec)])),
 };
@@ -725,10 +773,26 @@ export function viewLabel(view) {
   return c ? c.label : String(view ?? "–");
 }
 
+// The lyrics timing in seconds: two decimals, and a third when the value needs one (2001 ms reads
+// 2.001 s, 2000 ms 2.00 s, 4 ms 0.004 s), so every whole millisecond reads as its own value and a
+// small non-zero one never shows as signed zero ("+0.00 s"). A value with nothing in the third
+// decimal keeps the short form: the slider's 50 ms steps read "+0.25 s", not "+0.250 s".
 export function formatOffset(ms) {
   const n = Math.round(Number(ms) || 0);
-  if (n === 0) return "0 ms";
-  return `${n > 0 ? "+" : "−"}${Math.abs(n)} ms`;
+  if (n === 0) return "0.00 s";
+  const abs = Math.abs(n);
+  const decimals = abs % 10 === 0 ? 2 : 3;
+  return `${n > 0 ? "+" : "−"}${(abs / 1000).toFixed(decimals)} s`;
+}
+
+// The timing slider as it reads on screen and to a screen reader: one label, the seconds, in both
+// places. The slider's own number is milliseconds (4020), which is neither what the seconds beside
+// it say nor what anyone should hear, so the value announced is the label the page shows.
+export function paintOffsetLabel(input, output, ms) {
+  const label = formatOffset(ms);
+  input.setAttribute("aria-valuetext", label);
+  output.textContent = label;
+  return label;
 }
 
 export const percent = (x) => `${Math.round((Number(x) || 0) * 100)}%`;
@@ -808,4 +872,36 @@ export function updatesView(msg) {
     // Hidden only for a Mac copy that can't replace itself (mode "notify": the disk image, a read-only folder; see lib/updates.js); a development copy shows it greyed out.
     showAutoInstall: state.mode !== "notify",
   };
+}
+
+// Esc in the Settings window. The page owns Escape while ready and responsive; the window
+// closes only when nothing was open: a dropdown it closed (menuOpen), or another handler that
+// already used the key (defaultPrevented). A key the system is using (an IME cancelling a
+// composition) and an auto-repeat of one held down are never a fresh Esc: nothing to close, and
+// the window stays open.
+export function escapeHandled({ menuOpen = false, defaultPrevented = false, repeat = false, composing = false } = {}) {
+  if (repeat || composing) return true;
+  return Boolean(menuOpen || defaultPrevented);
+}
+
+// A fresh, unmodified Esc: the only press the page and the main process act on. A held-down key
+// only repeats (the first press did what Esc does), an IME cancels its composition with Esc (the
+// key arrives with isComposing set or keyCode 229), and a modified Esc belongs to whoever asked
+// for it.
+export function freshEscape(e) {
+  if (!e || e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+  return !(e.repeat === true || e.isComposing === true || e.keyCode === 229);
+}
+
+// Page-owned Escape handler: closes an open dropdown/popover first, otherwise asks main to
+// close the window. Repeats, IME composition keys, and modified Escape are ignored.
+export function handleEscapeKey(e, { isOpen, close, requestClose }) {
+  if (!freshEscape(e)) return false;
+  const menuOpen = Boolean(isOpen());
+  if (menuOpen && !e.defaultPrevented) close();
+  if (!escapeHandled({ menuOpen, defaultPrevented: Boolean(e.defaultPrevented) })) {
+    requestClose();
+    return true;
+  }
+  return false;
 }

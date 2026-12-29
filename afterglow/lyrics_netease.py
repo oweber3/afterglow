@@ -14,6 +14,9 @@ from .lyrics import (
     LookupFailed,
     LyricsResult,
     TrackQuery,
+    _CLEAN_MARK,
+    _edge_drops,
+    _explicit_lines,
     _ms,
     _same_title,
     _squash,
@@ -22,7 +25,11 @@ from .lyrics import (
     result_rank,
     score_candidate,
     timing_problem,
+    wants_clean,
 )
+
+# No song to compare with while parsing: the "Artist - Title" check waits for fetch_lyrics.
+_NO_QUERY = TrackQuery("", "")
 
 # cloudsearch/pc: the older /api/search/get often answers repeated requests with unrelated songs.
 SEARCH_URL = "https://music.163.com/api/cloudsearch/pc"
@@ -34,12 +41,6 @@ MAX_CANDIDATES = 3
 _YRC_LINE = re.compile(r"^\[(\d+),(\d+)\](.*)$")
 _YRC_WORD = re.compile(r"\((\d+),(\d+),\d+\)")
 _REJECT_MARKERS = ("karaoke", "originally performed by", "in the style of", "instrumental")
-_CREDIT_LABELS = (
-    "作词", "作曲", "编曲", "制作人", "混音", "母带", "和声", "吉他", "贝斯", "鼓",
-    "监制", "录音", "统筹", "出品",
-    "lyricist", "composer", "arranger", "producer", "writer", "songwriter", "written by",
-    "lyrics by", "music by", "arranged by", "produced by", "mixed by", "mastered by",
-)
 
 
 def _string(value: Any) -> str:
@@ -72,15 +73,6 @@ def _is_rejected_candidate(song: dict[str, Any], wanted_title: str) -> bool:
             if marker in cf and marker not in wanted_cf:
                 return True
     return False
-
-
-def _is_credit_line(text: str) -> bool:
-    if ":" not in text and "：" not in text:
-        return False
-    head = re.split(r"[:：]", text, maxsplit=1)[0].strip().casefold()
-    # Plurals too ("Writers：", "Producers："): NetEase uses both.
-    return any(head.startswith(form) and (len(head) == len(form) or head[len(form)] in " /")
-               for label in _CREDIT_LABELS for form in (label + "s", label))
 
 
 def _is_evenly_filled(rows: list[tuple[int, str, int | None, Any]]) -> bool:
@@ -135,7 +127,10 @@ def _parse_yrc(yrc_text: str, duration_ms: int | None, score: float) -> LyricsRe
         sung_end = max(line_start + line_dur, max(t["end_ms"] for t in tokens))
         rows.append((start, text, sung_end, tokens))
 
-    rows = [row for idx, row in enumerate(rows) if not (idx < 10 and _is_credit_line(row[1]))]
+    # Same edge filter as every source gets later, run here too so a credit block
+    # ("Samples：…" and the citation lines after it) goes before timing checks.
+    drop = _edge_drops([row[1] for row in rows], _NO_QUERY)
+    rows = [row for idx, row in enumerate(rows) if idx not in drop]
     evenly_filled = _is_evenly_filled(rows)
     lines = assemble_word_lines(rows, duration_ms, require_words=False)
     if not lines or timing_problem(lines, duration_ms):
@@ -150,8 +145,8 @@ def _parse_yrc(yrc_text: str, duration_ms: int | None, score: float) -> LyricsRe
 
 def _parse_lrc(lrc_text: str, duration_ms: int | None, score: float) -> LyricsResult | None:
     lines = parse_lrc(lrc_text, duration_ms)
-    lines = [line for idx, line in enumerate(lines)
-             if not (idx < 10 and line["text"] and _is_credit_line(line["text"]))]
+    drop = _edge_drops([line["text"] for line in lines], _NO_QUERY)
+    lines = [line for idx, line in enumerate(lines) if idx not in drop]
     if not any(line["text"] for line in lines) or timing_problem(lines, duration_ms):
         return None
     return LyricsResult(STATUS_SYNCED, lines, word_synced=False, source=SOURCE_NETEASE, score=score)
@@ -200,7 +195,12 @@ class NeteaseProvider:
         if not query.title or not query.artist:
             return None
         headers = {"Referer": REFERER}
-        search_params = {"s": f"{query.title} {query.artist}".strip(), "type": 1, "limit": 10}
+        # NetEase treats "[Clean]" as a search term, often returning
+        # unrelated artists and karaoke covers. Check the edit locally.
+        want_clean = wants_clean(query)
+        # Keep featured artists and mix names in the search.
+        title = _CLEAN_MARK.sub("", query.title).strip() or query.title
+        search_params = {"s": f"{title} {query.artist}".strip(), "type": 1, "limit": 10}
         best_fallback: LyricsResult | None = None
         error: Exception | None = None
         try:
@@ -240,7 +240,7 @@ class NeteaseProvider:
                         except ValueError as exc:
                             error = exc
                             parsed = None
-                        if parsed is not None:
+                        if parsed is not None and not (want_clean and _explicit_lines(parsed.lines)):
                             if parsed.word_synced:
                                 return parsed
                             if result_rank(parsed) > result_rank(best_fallback):
@@ -250,7 +250,8 @@ class NeteaseProvider:
                     lrc_text = lrc.get("lyric") if isinstance(lrc, dict) else None
                     if isinstance(lrc_text, str) and lrc_text.strip():
                         parsed_lrc = _parse_lrc(lrc_text, duration_ms, score)
-                        if parsed_lrc is not None and result_rank(parsed_lrc) > result_rank(best_fallback):
+                        if (parsed_lrc is not None and result_rank(parsed_lrc) > result_rank(best_fallback)
+                                and not (want_clean and _explicit_lines(parsed_lrc.lines))):
                             best_fallback = parsed_lrc
         except TimeoutError as exc:
             if best_fallback is None:

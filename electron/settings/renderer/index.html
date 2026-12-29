@@ -46,19 +46,24 @@
     <h1 class="brand"><img class="logo" id="logo" src="../../../web/shared/logo/logo-32.png" srcset="../../../web/shared/logo/logo-32.png 1x, ../../../web/shared/logo/logo-64.png 2x" alt="" width="18" height="18">Afterglow <span>Settings</span></h1>
     <div class="right">
       <span id="saved" class="saved" role="status" aria-live="polite"></span>
-      <span class="conn-warn" id="conn-warn" role="status" hidden>Backend reconnecting…</span>
+      <span class="conn-warn" id="conn-warn" role="status" hidden>Reconnecting to the lyrics service…</span>
     </div>
   </header>
 
   <!-- ===== Screens ===== -->
   <section class="page" data-page="screens" aria-labelledby="tab-screens" id="page-screens" role="tabpanel">
-    <div class="hero" id="hero" role="region" aria-roledescription="carousel" aria-label="Views">
-      <button type="button" class="nav prev" id="hero-prev" aria-label="Previous view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div class="hero" id="hero" role="region" aria-roledescription="carousel" aria-label="Looks">
+      <button type="button" class="nav prev" id="hero-prev" aria-label="Previous look"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="hero-lamp">
         <div class="hero-corona" aria-hidden="true"><i></i><i></i><i></i></div>
         <div class="hero-screen screen-frame" id="hero-screen"></div>
       </div>
-      <button type="button" class="nav next" id="hero-next" aria-label="Next view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <button type="button" class="nav next" id="hero-next" aria-label="Next look"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <!-- No screens: the screen and the caption give way to this (settings.mjs, .hero.empty) -->
+      <div class="hero-empty" id="hero-empty" role="status" hidden>
+        <h2>No screens found</h2>
+        <p>Afterglow shows the lyrics on the screens it finds. Plug a screen in, or turn a mirror back on, then open Settings again.</p>
+      </div>
       <div class="hero-caption">
         <div class="hero-text">
           <h2 class="hero-title" id="hero-title" aria-live="polite"></h2>
@@ -81,7 +86,7 @@
           </div>
         </div>
         <div class="vp-rows" id="vp-rows"></div>
-        <p class="hint" id="vp-wait" hidden>The options appear once the backend is connected.</p>
+        <p class="hint" id="vp-wait" hidden>The options appear once the lyrics service is connected.</p>
       </div>
     </div>
   </section>
@@ -96,15 +101,15 @@
         <h3 class="group-title first" id="h-lyrics">Lyrics — all screens</h3>
         <div class="group" role="group" aria-labelledby="h-lyrics">
           <div class="setting" id="lyrics-font">
-            <label for="lyrics-font-select" class="text">Font<small>“Each view's own” keeps each design</small></label>
+            <label for="lyrics-font-select" class="text">Font<small>“Each look's own” keeps each design</small></label>
             <div class="control end">
-              <button type="button" id="lyrics-font-select" class="ag-select" aria-haspopup="listbox" aria-expanded="false">Each view's own</button>
+              <button type="button" id="lyrics-font-select" class="ag-select" aria-haspopup="listbox" aria-expanded="false">Each look's own</button>
             </div>
           </div>
           <fieldset class="setting" id="lyrics-align">
             <legend class="text">Alignment<small id="lyrics-align-note">Bubbles, Kinetic, Constellation, Lens, Glass and Album always keep their own</small></legend>
             <div class="control chips">
-              <label><input type="radio" name="lyrics-align" value="view"><span>Each view's own</span></label>
+              <label><input type="radio" name="lyrics-align" value="view"><span>Each look's own</span></label>
               <label><input type="radio" name="lyrics-align" value="left"><span>Left</span></label>
               <label><input type="radio" name="lyrics-align" value="center"><span>Center</span></label>
             </div>
@@ -154,11 +159,11 @@
         <h3 class="group-title" id="h-timing">Timing</h3>
         <div class="group" role="group" aria-labelledby="h-timing">
           <div class="setting">
-            <label for="offset" class="text">Lyrics offset<small id="offset-hint">If lyrics run late or early. Plus shows them earlier</small></label>
+            <label for="offset" class="text">Lyrics timing<small id="offset-hint">In seconds. Plus shows the lyrics earlier, minus later</small></label>
             <div class="control slider">
-              <input type="range" id="offset" min="-2000" max="2000" step="50" aria-describedby="offset-hint">
-              <output id="offset-value" for="offset">0 ms</output>
-              <button type="button" id="offset-reset" class="btn small" aria-label="Reset offset">Reset</button>
+              <input type="range" id="offset" min="-2000" max="2000" step="any" aria-describedby="offset-hint">
+              <output id="offset-value" for="offset">0.00 s</output>
+              <button type="button" id="offset-reset" class="btn small" aria-label="Reset lyrics timing">Reset</button>
             </div>
           </div>
         </div>
@@ -166,9 +171,9 @@
       <aside class="pvcol" aria-label="Preview">
         <div class="pvlbl" id="pv-appearance-lbl">Preview on</div>
         <div class="seg pvsw" id="pv-appearance-mons" role="group" aria-labelledby="pv-appearance-lbl"></div>
-        <div class="pvcap"><span id="pv-appearance-cap"></span><button type="button" class="lnk" data-goto="screens">Change view</button></div>
+        <div class="pvcap"><span id="pv-appearance-cap"></span><button type="button" class="lnk" data-goto="screens">Change look</button></div>
         <div class="pvscreen screen-frame" id="pv-appearance"></div>
-        <p class="tip">The demo song, with your settings, on that monitor's view.</p>
+        <p class="tip">The demo song, with your settings, in that screen's look.</p>
       </aside>
     </div>
   </section>
@@ -184,11 +189,12 @@
         <p class="page-sub">A soft light around the edges of your screens that moves with the music. All screens.</p>
         <div class="group" id="glow-group">
           <fieldset class="setting" id="glow-style">
-            <legend class="text">Style<small>Orbit runs around the edge; Pulse breathes with the beat; Drift glides along the border</small></legend>
+            <legend class="text">Style<small>Orbit runs around the edge; Pulse breathes with the beat; Drift glides along the border; Ambient takes each edge from the album cover</small></legend>
             <div class="control chips">
               <label><input type="radio" name="glow-style" value="orbit"><span>Orbit</span></label>
               <label><input type="radio" name="glow-style" value="pulse"><span>Pulse</span></label>
               <label><input type="radio" name="glow-style" value="drift"><span>Drift</span></label>
+              <label><input type="radio" name="glow-style" value="ambient"><span>Ambient</span></label>
             </div>
           </fieldset>
           <fieldset class="setting" id="glow-preset">
@@ -216,7 +222,7 @@
       <aside class="pvcol" aria-label="Preview">
         <div class="pvlbl" id="pv-glow-lbl">Preview on</div>
         <div class="seg pvsw" id="pv-glow-mons" role="group" aria-labelledby="pv-glow-lbl"></div>
-        <div class="pvcap"><span id="pv-glow-cap"></span><button type="button" class="lnk" data-goto="screens">Change view</button></div>
+        <div class="pvcap"><span id="pv-glow-cap"></span><button type="button" class="lnk" data-goto="screens">Change look</button></div>
         <div class="pvscreen screen-frame" id="pv-glow"><div class="ring" id="pv-glow-ring" aria-hidden="true"></div></div>
         <p class="tip">A sketch of the glow around the demo song. The real one follows the music playing.</p>
       </aside>
@@ -227,7 +233,7 @@
   <section class="page plain" data-page="lights" aria-labelledby="tab-lights" id="page-lights" role="tabpanel" hidden>
     <div class="content">
       <h2 class="page-title" id="h-lights">Lights</h2>
-      <p class="page-sub">Make your Philips Hue and Govee lights follow the music's colors. Everything stays on your home network.</p>
+      <p class="page-sub">Make your Philips Hue and Govee lights and Bluetooth LED strips follow the music's colors. Everything stays in your home: nothing goes over the internet.</p>
 
       <p class="callout" id="lights-note" role="status" hidden></p>
       <p class="callout warn" id="lights-error" role="alert" hidden></p>
@@ -292,7 +298,21 @@
         <p class="hint tgt-hint govee-hint" id="lights-govee-hint" hidden></p>
       </div>
 
-      <!-- the options, once there is a Hue Bridge or a Govee light -->
+      <!-- Bluetooth LED strips (ELK-BLEDOM, Triones, BJ_LED controllers) -->
+      <div id="lights-bluetooth" hidden>
+        <h3 class="group-title" id="h-lights-bluetooth">Bluetooth strips</h3>
+        <p class="callout warn" id="lights-bluetooth-error" role="alert" hidden></p>
+        <div class="group" role="group" aria-labelledby="h-lights-bluetooth">
+          <div class="setting">
+            <div class="text">Find your LED strips<small id="lights-bluetooth-note">Looks for them over Bluetooth</small></div>
+            <span class="control end"><button type="button" class="btn small" id="lights-bluetooth-scan">Scan</button></span>
+          </div>
+          <div id="lights-bluetooth-devices"></div>
+        </div>
+        <p class="hint tgt-hint govee-hint" id="lights-bluetooth-hint" hidden></p>
+      </div>
+
+      <!-- the options, once there is a Hue Bridge, a Govee light or a Bluetooth strip -->
       <div id="lights-sync" hidden>
         <h3 class="group-title" id="h-lights-sync">Sync</h3>
         <div class="group" id="lights-options" role="group" aria-labelledby="h-lights-sync">
@@ -318,6 +338,14 @@
             <label for="lights-brightness" class="text">Brightness</label>
             <div class="control slider"><input type="range" id="lights-brightness" min="0.1" max="1" step="0.05"><output id="lights-brightness-value" for="lights-brightness"></output></div>
           </div>
+          <fieldset class="setting" id="lights-beat">
+            <legend class="text">Follow the beat<small id="lights-beat-note">Your lights hold the song's colors</small></legend>
+            <div class="control chips">
+              <label><input type="radio" name="lights-beat" value="off"><span>Off</span></label>
+              <label><input type="radio" name="lights-beat" value="pulse"><span>Pulse</span></label>
+              <label><input type="radio" name="lights-beat" value="shift"><span>Color shift</span></label>
+            </div>
+          </fieldset>
           <fieldset class="setting" id="lights-speed">
             <legend class="text">Fade speed<small>How fast Hue lights change color</small></legend>
             <div class="control chips">
@@ -343,7 +371,7 @@
       <h3 class="group-title" id="h-motion">Motion</h3>
       <div class="group" role="group" aria-labelledby="h-motion">
         <label class="setting">
-          <span class="text">Reduced motion<small>Calmer animation in every view</small></span>
+          <span class="text">Reduced motion<small>Calmer animation in every look</small></span>
           <span class="control end"><input type="checkbox" role="switch" class="switch" id="reduced-motion"></span>
         </label>
         <fieldset class="setting" id="render-quality">
@@ -370,6 +398,14 @@
           <span class="text">Closing the Afterglow window quits<small id="close-quits-note">Otherwise it keeps running in the tray</small></span>
           <span class="control end"><input type="checkbox" role="switch" class="switch" id="close-quits"></span>
         </label>
+        <label class="setting">
+          <span class="text">Keep the Afterglow window open with the lyrics<small>Otherwise it hides when you show lyrics on your screens</small></span>
+          <span class="control end"><input type="checkbox" role="switch" class="switch" id="keep-home-open"></span>
+        </label>
+        <label class="setting" id="lock-screen-lyrics-row" hidden>
+          <span class="text">Lock screen lyrics (experimental)<small>Show your primary display’s look while your Mac is locked and the display is awake</small></span>
+          <span class="control end"><input type="checkbox" role="switch" class="switch" id="lock-screen-lyrics"></span>
+        </label>
       </div>
 
       <h3 class="group-title" id="h-updates">Updates</h3>
@@ -385,6 +421,25 @@
           <span class="text">Install updates automatically<small id="auto-update-note">Downloads in the background and installs the next time Afterglow starts</small></span>
           <span class="control end"><input type="checkbox" role="switch" class="switch" id="auto-update"></span>
         </label>
+      </div>
+
+      <!-- Credits: Afterglow's own license, the GeoNames attribution the Map view's data carries
+           in its metadata and nowhere a user can see, and the notices file itself
+           (settings.mjs, the open-notices channel). -->
+      <h3 class="group-title" id="h-credits">Credits</h3>
+      <div class="group" role="group" aria-labelledby="h-credits">
+        <div class="setting">
+          <div class="text">Afterglow is free and open source, under the MIT license<small>Copyright (c) 2026 Owen Weber. You may use, change and share it, as long as the license goes with it.</small></div>
+        </div>
+        <div class="setting">
+          <div class="text">Map data from GeoNames<small>City and country names come from GeoNames (geonames.org), used under CC BY 4.0. Landmarks are hand-written.</small></div>
+        </div>
+        <div class="setting">
+          <div class="text">The software Afterglow ships with<small id="notices-note">Every app, font and library inside Afterglow, with its license, in one file</small><small id="notices-error" class="notices-error" role="status"></small></div>
+          <span class="control end actions">
+            <button type="button" id="open-notices" class="btn small" aria-describedby="notices-note">Open third-party notices</button>
+          </span>
+        </div>
       </div>
     </div>
   </section>

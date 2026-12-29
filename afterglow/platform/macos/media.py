@@ -21,6 +21,9 @@ Windows reader's "any player" fallback has no public macOS equivalent).
   read means Music was busy, and the position may have been read at any
   moment of the wait: it is stamped at the middle of the wait, and
   MediaSnapshot.position_slack_ms says how unsure that is (half the wait).
+  A read that doesn't answer at all (Music busy, its whole 2 s Apple event
+  timeout used up) raises MediaReadError instead of returning None: it is not
+  "nothing playing", and the engine keeps the track it shows (engine.py).
   The clock widens the report by that much, and does not use a playing
   report that is too unsure at all (afterglow/clock.py UNTRUSTED_SLACK_MS):
   stamped at the start, a reply that took a second made the lyrics jump
@@ -36,8 +39,8 @@ import time
 from typing import Any, Awaitable, Callable
 
 from ...protocol import CONTROL_ACTIONS
-from ..base import MediaSnapshot
-from .applescript import ERR_NOT_PERMITTED, ERR_NOT_RUNNING, ScriptError, ScriptRunner
+from ..base import MediaReadError, MediaSnapshot
+from .applescript import ERR_NOT_PERMITTED, ERR_NOT_RUNNING, ERR_TIMEOUT, ScriptError, ScriptRunner
 
 log = logging.getLogger(__name__)
 
@@ -79,14 +82,15 @@ POSITION_LAG_MS = 8
 # A prompt READ_SCRIPT run: three events, one per screen frame (measured ~47 ms).
 READ_MS = 50
 
-# Album art of the current track, if it is still the track `pid`.
+# Album art of the current track, with the id it belongs to so the reader can
+# tell that it is still the right track. One script for every track, so it is
+# compiled once (a script per track was compiled again on every cover read).
 ART_SCRIPT = f"""
 {_TELL}
   with timeout of {TIMEOUT_S} seconds
     set trk to current track
-    if persistent ID of trk is not "%s" then return missing value
-    if (count of artworks of trk) is 0 then return missing value
-    return raw data of artwork 1 of trk
+    if (count of artworks of trk) is 0 then return {{persistent ID of trk, missing value}}
+    return {{persistent ID of trk, raw data of artwork 1 of trk}}
   end timeout
 end tell
 """
@@ -191,8 +195,10 @@ class MediaReader:
         self.permission_denied = False
         # Music reports no artwork for many streamed songs whose cover isn't in its
         # local cache (often for the whole song): the engine looks those up online
-        # at once instead of waiting (engine.ART_FALLBACK_WAIT_MS).
+        # at once instead of waiting (engine.ART_FALLBACK_WAIT_MS), and doesn't ask
+        # Music again for that song either (a missing cover doesn't arrive later).
         self.art_fallback_wait_ms = 0
+        self.art_missing_is_final = True
         # Last (shuffle, repeat) read and when (ms); 0 = read them at the next read.
         self._modes: tuple[bool | None, str | None] = (None, None)
         self._modes_at = 0.0
@@ -231,6 +237,13 @@ class MediaReader:
             values, t0, ms = await self._run(READ_SCRIPT, timed=True)
         except ScriptError as e:
             self._failed(e, "read")
+            if e.number == ERR_TIMEOUT or e.host_failed:
+                # No answer in time (Music was busy), or the helper died: either
+                # said nothing about what Music is playing, so this is not
+                # "nothing playing" (AG19).
+                what = ("the AppleScript helper failed" if e.host_failed
+                        else f"Music didn't answer in time")
+                raise MediaReadError(f"{what} ({e})") from None
             return None
         self.permission_denied = False
         stamp, slack = position_stamp(t0, ms)
@@ -258,14 +271,27 @@ class MediaReader:
             return False
 
     async def read_thumbnail(self, thumbnail: Any) -> bytes | None:
+        """The current track's artwork, or None when Music confirmed it has none.
+
+        Raises MediaReadError when the read itself failed (a timeout, a helper
+        that had to be restarted) or when the answer was about another song:
+        neither says this one has no cover, so the engine keeps asking (AG56).
+        """
         pid = str(thumbnail or "")
-        if not pid or not pid.isalnum() or not self._is_running():
+        if not pid or not self._is_running():
             return None
         try:
-            data = await self._run(ART_SCRIPT % pid, cache=False)
+            value = await self._run(ART_SCRIPT)  # the same source every time: compiled once
         except ScriptError as e:
             self._failed(e, "artwork")
-            return None
+            raise MediaReadError(f"reading the artwork failed ({e})") from None
+        if not isinstance(value, list) or len(value) < 2:
+            raise MediaReadError("Music's artwork answer was unreadable")
+        if str(value[0] or "") != pid:
+            raise MediaReadError("the artwork answer was about another song")
+        data = value[1]
+        if data is None:
+            return None  # confirmed: this song has no artwork in Music
         if not isinstance(data, (bytes, bytearray)) or not data or len(data) > MAX_ART_BYTES:
             return None
         return bytes(data)

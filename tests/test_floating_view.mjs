@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { frameAt, stateFromSearch, cleanState } from "../web/views/floating/model.js";
+import { frameAt, renderKey, stateFromSearch, cleanState } from "../web/views/floating/model.js";
 
 const track = { id: "abc123abc123", title: "Paper Lanterns", artist: "The Tidepools" };
 const lyrics = {
@@ -57,13 +57,57 @@ test("a line without word timing is estimated; the last line has no next", () =>
   assert.ok(f.wordIndex >= 0);
 });
 
-test("no synced lyrics, lyrics of another song, nothing playing", () => {
-  assert.equal(frameAt(track, { ...lyrics, status: "plain", lines: [] }, 1000).mode, "title");
-  assert.equal(frameAt(track, { ...lyrics, status: "plain", lines: [] }, 1000).status, "plain");
+test("no lyrics to read, lyrics of another song, nothing playing", () => {
+  // Plain lyrics are read as text (AG34), so they are lines like any other; a song with no text at
+  // all keeps the title, with a note that says why.
+  assert.equal(frameAt(track, { ...lyrics, status: "instrumental" }, 1000).mode, "title");
+  assert.equal(frameAt(track, { ...lyrics, status: "instrumental" }, 1000).status, "instrumental");
   assert.equal(frameAt(track, { ...lyrics, track_id: "other" }, 1000).status, "loading");
   assert.equal(frameAt(track, { ...lyrics, lines: [{ start_ms: 0, end_ms: 9, text: " " }] }, 1).mode, "title");
   assert.equal(frameAt(track, null, 1000).mode, "title");
   assert.equal(frameAt(null, lyrics, 1000).mode, "empty");
+});
+
+// --- AG32: the connection is part of the frame, and an instrumental is not missing lyrics ---
+
+test("a reconnect with no song redraws: the connection is part of the key", () => {
+  const empty = frameAt(null, lyrics, 1000);
+  assert.equal(empty.mode, "empty");
+  assert.notEqual(renderKey(empty, null, false), renderKey(empty, null, true),
+    "Waiting for Afterglow… and Nothing playing are two different pictures");
+  // Everything else that changes the page is in the key too.
+  const early = frameAt(track, lyrics, 200);
+  const inLine = frameAt(track, lyrics, 1300);
+  assert.notEqual(renderKey(early, track, true), renderKey(inLine, track, true), "the line");
+  assert.notEqual(renderKey(frameAt(track, lyrics, 1300), { ...track, id: "zzz" }, true), renderKey(inLine, track, true), "the song");
+  assert.equal(renderKey(inLine, track, true), renderKey(inLine, track, true), "an unchanged frame is not rewritten");
+});
+
+test("a song with no lyrics says what it is: an instrumental is not missing lyrics", () => {
+  const instrumental = frameAt(track, { ...lyrics, status: "instrumental" }, 1000);
+  assert.equal(instrumental.note, "Instrumental");
+  assert.ok(!/no lyrics|not found/i.test(instrumental.note), "never worded as missing lyrics");
+  assert.equal(frameAt(track, { track_id: "other" }, 1000).note, "Loading lyrics…", "the last song's lyrics");
+  assert.equal(frameAt(track, null, 1000).note, "Loading lyrics…");
+  assert.equal(frameAt(track, { track_id: track.id, status: "not_found" }, 1000).note, "Lyrics unavailable");
+  assert.equal(frameAt(track, { track_id: track.id, status: "synced", lines: [] }, 1000).note, "Lyrics unavailable");
+  assert.equal(frameAt(track, lyrics, 1300).note, undefined, "timed lyrics: nothing to explain");
+});
+
+test("plain (untimed) lyrics are read as text, on an even share of the song", () => {
+  const sung = { id: "abc123abc123", duration_ms: 60000 };
+  const plain = { track_id: sung.id, status: "plain", plain: ["Folded light", "", "Copper evenings"].join("\n"), lines: [] };
+  const f = frameAt(sung, plain, 1000);
+  assert.equal(f.mode, "lines", "the page shows lines, not a note");
+  assert.deepEqual(f.lines.map((line) => line.text), ["Folded light", "Copper evenings"]);
+  assert.equal(f.current, 0, "the first line is the one being read");
+  assert.equal(f.next, 1);
+  assert.ok(f.wordIndex >= 0, "the words inside it are estimated, so the highlight still moves");
+  // 60 s over two lines is 30 s each (shared/lyricstatus.js spreads a plain lyric over the whole
+  // song, so there is always a line to read), and the page is on the second one at 31 s.
+  assert.equal(f.lines[1].start_ms, 30000);
+  assert.equal(frameAt(sung, plain, 31000).current, 1);
+  assert.equal(f.lines[0].start_ms, 0, "the first line starts with the song");
 });
 
 test("settings from the URL (previews) and from the app", () => {

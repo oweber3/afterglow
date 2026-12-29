@@ -154,3 +154,15 @@ test("delivered: emphasis rises while sung and settles back to rest", () => {
   assert.ok(M.emphasisOf(1100, 100, 1000) < 1);
   assert.ok(Math.abs(M.emphasisOf(4000, 100, 1000)) < 0.01);
 });
+
+test("a long song's beats keep counting after the accent list is full", () => {
+  const log = M.accentLog(64);
+  for (let i = 0; i < 64; i++) log.add(i * 500);
+  const full = log.count;
+  assert.equal(log.near(0), true);
+  log.add(40000);
+  assert.notEqual(log.count, full, "bubbles redo their rings when this changes");
+  assert.equal(log.near(40120), true);
+  assert.equal(log.near(40121), false);
+  assert.equal(log.near(0), false, "the oldest beat is dropped");
+});

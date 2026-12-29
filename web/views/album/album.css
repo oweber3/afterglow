@@ -2,7 +2,7 @@
   --c1: #4a4a58; --c2: #2a2a34; --c3: #6a6a78;
   --accent: #8a8aa0;
   /* the cover: as big as the screen allows with the title and artist under it and room for the
-     player bar (web/shared/controlbar.js) below; beside the lyrics it gives up some width */
+     player bar (web/shared/controlbar.js) below; it gives up some width when the panel opens */
   --cover: min(62vmin, 46vw);
   --fade: 600ms;
   --ui-fade: .5s;
@@ -49,7 +49,7 @@ body.idle #idle { opacity: 1; }
    takes at the bottom or the top of the window (--ag-cb-space-*, web/shared/controlbar.js) */
 #main { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6vmin;
   width: 100%; height: 100%; padding: max(4vmin, calc(var(--ag-cb-space-top, 0px) + 1.5vmin)) 4vmin max(4vmin, calc(var(--ag-cb-space-bottom, 12vmin) + 1.5vmin)); }
-body.lyr-open { --cover: min(62vmin, 40vw); }
+body.panel-open { --cover: min(62vmin, 40vw); }
 #left { display: flex; flex-direction: column; align-items: center; width: var(--cover); flex: none; }
 #coverWrap { position: relative; width: var(--cover); height: var(--cover); }
 #cover { position: absolute; inset: 0; border-radius: var(--cover-r); overflow: hidden; background: #111;
@@ -84,10 +84,9 @@ body.paused #album { opacity: .55; }
 .ui { transition: opacity var(--ui-fade) ease; }
 body.ui-idle .ui { opacity: 0; pointer-events: none; }
 
-/* lyrics panel */
-#lyr { display: none; }
-body.lyr-open #lyr { display: block; position: relative; overflow: hidden; flex: 0 1 auto;
-  width: min(56vmin, 42vw); height: min(78vmin, 100%); opacity: 1; transition: opacity .6s ease;
+/* lyrics and visualizer share the same room */
+#panel { position: relative; flex: 0 1 auto; width: min(56vmin, 42vw); height: min(78vmin, 100%); }
+#lyr { position: absolute; inset: 0; overflow: hidden;
   -webkit-mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent);
           mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent); }
 #lyrScroll { position: absolute; left: 0; right: 0; top: 0; padding: 0 1vmin; font-size: calc(3.2vmin * var(--lyr-k)); line-height: 1.35;
@@ -104,6 +103,24 @@ body.lyr-open #lyr { display: block; position: relative; overflow: hidden; flex:
   font-size: 2.6vmin; color: #fff9; }
 #lyr[data-mode="note"] #lyrNote { display: grid; }
 #lyr[data-mode="note"] #lyrScroll { display: none; }
+
+#visualizer {
+  position: absolute; inset: 0; margin: auto;
+  width: min(100%, 72vmin); height: min(92%, 32vmin);
+  padding: 2vmin min(2vmin, 4%); gap: clamp(2px, .6vmin, 8px);
+  display: grid; grid-template-columns: repeat(var(--band-count), minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr); align-items: center;
+  contain: layout paint; pointer-events: none;
+  --meter-light: color-mix(in oklab, var(--c1), var(--ag-text) 65%);
+  --meter-tip: color-mix(in oklab, var(--c3), var(--ag-text) 28%);
+}
+.album-band {
+  justify-self: center; width: min(100%, clamp(4px, .58vmin, 9px));
+  height: var(--band-height, 4%); min-height: 2px;
+  border-radius: var(--ag-radius-pill);
+  background: linear-gradient(180deg, var(--meter-tip), var(--meter-light) 45% 55%, var(--meter-tip));
+  box-shadow: 0 0 clamp(3px, .9vmin, 12px) color-mix(in oklab, var(--c1) 36%, transparent);
+}
 
 /* expanded cover */
 #expand { position: fixed; inset: 0; z-index: 20; visibility: hidden; cursor: zoom-out; overflow: hidden; }
@@ -180,10 +197,10 @@ body[data-bar="top"] #modeBtn { top: auto; bottom: 3vmin; }
 
 @media (orientation: portrait) {
   :root { --cover: min(86vw, 50vh); }
-  body.lyr-open { --cover: min(64vw, 32vh); }
+  body.panel-open { --cover: min(64vw, 32vh); }
   #main { flex-direction: column; gap: 3vmin; }
-  body.lyr-open #main { justify-content: flex-start; padding-top: max(5vh, calc(var(--ag-cb-space-top, 0px) + 1.5vmin)); }
-  body.lyr-open #lyr { width: 100%; max-width: 86vmin; height: auto; flex: 1 1 0; min-height: 0; }
+  body.panel-open #main { justify-content: flex-start; padding-top: max(5vh, calc(var(--ag-cb-space-top, 0px) + 1.5vmin)); }
+  body.panel-open #panel { width: 100%; max-width: 86vmin; height: auto; flex: 1 1 0; min-height: 0; }
   #lyrScroll { text-align: center; }
   #title { font-size: 5.2vmin; } #artist { font-size: 3.6vmin; }
 }
@@ -195,20 +212,20 @@ body[data-corners="round"] { --cover-r: 6vmin; }
 body[data-corners="circle"] { --cover-r: 50%; }
 /* album_cover_size ("medium" is the size set above) */
 body[data-cover="small"] { --cover: min(50vmin, 40vw); }
-body[data-cover="small"].lyr-open { --cover: min(50vmin, 34vw); }
+body[data-cover="small"].panel-open { --cover: min(50vmin, 34vw); }
 /* landscape: under the large cover the title, artist and bar room take about 29vmin; the album
    line takes ~3vmin more, which the cover gives back */
 body[data-cover="large"] { --cover: min(70vmin, 52vw); }
-body[data-cover="large"].lyr-open { --cover: min(70vmin, 44vw); }
+body[data-cover="large"].panel-open { --cover: min(70vmin, 44vw); }
 @media (orientation: landscape) {
   body[data-cover="large"]:not([data-layout="card"]):has(#album:not([hidden])) { --cover: min(67vmin, 52vw); }
-  body[data-cover="large"].lyr-open:not([data-layout="card"]):has(#album:not([hidden])) { --cover: min(67vmin, 44vw); }
+  body[data-cover="large"].panel-open:not([data-layout="card"]):has(#album:not([hidden])) { --cover: min(67vmin, 44vw); }
 }
 @media (orientation: portrait) {
   body[data-cover="small"] { --cover: min(70vw, 40vh); }
   body[data-cover="large"] { --cover: min(92vw, 56vh); }
-  body[data-cover="small"].lyr-open { --cover: min(52vw, 26vh); }
-  body[data-cover="large"].lyr-open { --cover: min(74vw, 37vh); }
+  body[data-cover="small"].panel-open { --cover: min(52vw, 26vh); }
+  body[data-cover="large"].panel-open { --cover: min(74vw, 37vh); }
 }
 /* album_align: song details on the left, under a centred cover */
 body[data-align="left"] #title, body[data-align="left"] #artist, body[data-align="left"] #album { text-align: left; }

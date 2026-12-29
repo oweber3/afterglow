@@ -12,5 +12,7 @@ pycaw>=20251023; sys_platform == "win32"
 numpy>=1.26
 soundcard>=0.4.6
 pyyaml>=6.0
+# Bluetooth LED strips (afterglow/lights/bluetooth.py); pulls in winrt on Windows, PyObjC CoreBluetooth on a Mac.
+bleak>=1.0
 pyobjc-framework-Cocoa>=10; sys_platform == "darwin"
 pyobjc-framework-Quartz>=10; sys_platform == "darwin"

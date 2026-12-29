@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from afterglow.platform import macos
+from afterglow.platform.base import MediaReadError
 from afterglow.platform.base import MediaReader as ReaderProtocol
+from afterglow.platform.base import MediaSnapshot
 from afterglow.platform.macos import applescript as A
 from afterglow.platform.macos import media as M
 from afterglow.platform.macos import monitors as MON
@@ -73,14 +77,16 @@ class FakeRunner:
     """ScriptRunner.run's stand-in: `result` for every script but the
     shuffle/repeat one, which answers `modes`."""
 
-    def __init__(self, result=None, error: int | None = None, modes=(False, "off"), t0=1_000_000.0, ms=47.0):
-        self.result, self.error, self.modes, self.t0, self.ms = result, error, modes, t0, ms
+    def __init__(self, result=None, error: int | None = None, modes=(False, "off"), t0=1_000_000.0,
+                 ms=47.0, host_failed: bool = False):
+        self.result, self.error, self.modes = result, error, modes
+        self.t0, self.ms, self.host_failed = t0, ms, host_failed
         self.calls = []
 
     async def __call__(self, source, cache=True, timed=False):
         self.calls.append((source, cache))
         if self.error is not None:
-            raise A.ScriptError(self.error, "fake")
+            raise A.ScriptError(self.error, "fake", host_failed=self.host_failed)
         value = list(self.modes) if source == M.MODES_SCRIPT else self.result
         return (value, self.t0, self.ms) if timed else value
 
@@ -181,6 +187,130 @@ def test_permission_refused_reports_nothing_and_remembers(caplog):
     assert "Automation" in caplog.text
 
 
+def test_a_timeout_is_not_an_empty_read():
+    """Music answering nothing in time says nothing about what it plays: it
+    used to come back as "nothing playing" and clear the track after the grace
+    period (AG19)."""
+    r = reader(FakeRunner(error=A.ERR_TIMEOUT))
+    with pytest.raises(MediaReadError):
+        asyncio.run(r.read())
+    assert asyncio.run(reader(FakeRunner(PLAYING)).read()).title == "Paper Lanterns"  # a real read still answers
+
+
+def test_engine_keeps_the_track_while_reads_time_out(tmp_path):
+    """Repeated timeouts must not clear a playing track, while a real "nothing
+    loaded" answer still does (AG19)."""
+    from afterglow.clock import PositionClock  # noqa: F401  (the engine builds one)
+    from afterglow.config import Config
+    from afterglow.engine import NOTHING_PLAYING_GRACE_MS, Engine, now_ms
+
+    class Reader:
+        apple_music_open = True
+        mode = "ok"
+
+        async def read(self):
+            if self.mode == "timeout":
+                raise MediaReadError("Music didn't answer in time")
+            if self.mode == "nothing":
+                return None
+            return MediaSnapshot(source_app=M.SOURCE_APP, title="Paper Lanterns", artist="The Made-Up Band",
+                                 album="Night Garden", duration_ms=215_000, position_ms=30_000,
+                                 updated_at_ms=now_ms(), playing=True, thumbnail=PID)
+
+        async def control(self, action, position_ms=None):
+            return False
+
+        async def read_thumbnail(self, thumbnail):
+            return None
+
+    async def go():
+        async def broadcast(msg, topic=None):
+            return None
+
+        async def lyrics(*args, **kwargs):
+            return SimpleNamespace(status="not_found", lines=[], plain=None)
+
+        engine = Engine(Config(tmp_path / "config.json"), broadcast, cache_dir=tmp_path / "cache",
+                        lyrics_fetcher=lyrics)
+        engine.reader = Reader()
+        await engine.poll_media()
+        track = engine.track
+        assert track is not None and track.title == "Paper Lanterns"
+        # Well past the grace period: a read that failed says nothing.
+        engine._nothing_since = now_ms() - NOTHING_PLAYING_GRACE_MS - 1
+        engine.reader.mode = "timeout"
+        await engine.poll_media()
+        assert engine.track is track
+        # The player really having nothing loaded still clears it.
+        engine.reader.mode = "nothing"
+        await engine.poll_media()
+        assert engine.track is None
+        engine._cancel_lyrics()
+
+    asyncio.run(go())
+
+
+def test_repeated_read_failures_clear_a_track_that_stopped_answering(tmp_path):
+    """A player that only times out kept the last song shown as playing for the
+    rest of the session: every failed read just returned (AG19). A read that
+    works again starts the count over, so a brief timeout changes nothing."""
+    from afterglow.config import Config
+    from afterglow.engine import READ_FAILURE_GRACE_MS, Engine, now_ms
+
+    class Reader:
+        apple_music_open = True
+        failing = False
+
+        async def read(self):
+            if self.failing:
+                raise MediaReadError("Music didn't answer in time")
+            return MediaSnapshot(source_app=M.SOURCE_APP, title="Paper Lanterns", artist="The Made-Up Band",
+                                 album="Night Garden", duration_ms=215_000, position_ms=30_000,
+                                 updated_at_ms=now_ms(), playing=True, thumbnail=PID)
+
+        async def control(self, action, position_ms=None):
+            return False
+
+        async def read_thumbnail(self, thumbnail):
+            return None
+
+    async def go():
+        sent = []
+
+        async def broadcast(msg, topic=None):
+            sent.append(msg)
+
+        async def lyrics(*args, **kwargs):
+            return SimpleNamespace(status="not_found", lines=[], plain=None)
+
+        engine = Engine(Config(tmp_path / "config.json"), broadcast, cache_dir=tmp_path / "cache",
+                        lyrics_fetcher=lyrics)
+        engine.reader = Reader()
+        await engine.poll_media()
+        track = engine.track
+        assert track is not None
+        # A failing read right after a good one: the song stays.
+        engine.reader.failing = True
+        await engine.poll_media()
+        assert engine.track is track and engine._read_failed_since is not None
+        # Well past the grace period of nothing but failures: the song goes.
+        engine._read_failed_since = now_ms() - READ_FAILURE_GRACE_MS - 1
+        await engine.poll_media()
+        assert engine.track is None
+        assert any(m["type"] == "track" and m["track"] is None for m in sent)
+        # Reading again starts over: a brief failure later keeps the song.
+        engine.reader.failing = False
+        await engine.poll_media()
+        assert engine.track is not None and engine._read_failed_since is None
+        engine.reader.failing = True
+        await engine.poll_media()
+        assert engine.track is not None
+        engine._cancel_lyrics()
+        engine._cancel_art()
+
+    asyncio.run(go())
+
+
 def test_music_quitting_mid_call_is_closed():
     r = reader(FakeRunner(error=-600))
     assert asyncio.run(r.read()) is None and r.apple_music_open is False
@@ -219,17 +349,186 @@ def test_refused_control_is_false():
 
 
 def test_artwork_is_read_for_the_same_track_only():
-    runner = FakeRunner(b"\x89PNG fake art")
+    runner = FakeRunner([PID, b"\x89PNG fake art"])
     r = reader(runner)
     assert asyncio.run(r.read_thumbnail(PID)) == b"\x89PNG fake art"
     source, cache = runner.calls[0]
-    assert f'persistent ID of trk is not "{PID}"' in source and cache is False
-    runner.result = None  # track changed / no artwork
+    # One script for every song, so the helper compiles it once (AG56).
+    assert source == M.ART_SCRIPT and cache is True
+    runner.result = [PID, None]  # the same song, no artwork: confirmed
     assert asyncio.run(r.read_thumbnail(PID)) is None
-    # Never an id that could change the script.
-    assert asyncio.run(r.read_thumbnail('x" then beep')) is None
+    runner.result = ["0F1E2D3C4B5A6978", b"the next song's art"]  # the song changed meanwhile
+    with pytest.raises(MediaReadError):
+        asyncio.run(r.read_thumbnail(PID))
     assert asyncio.run(r.read_thumbnail(None)) is None
-    assert len(runner.calls) == 2
+    assert len(runner.calls) == 3
+    assert {src for src, _ in runner.calls} == {M.ART_SCRIPT}  # never a per-song source
+
+
+def test_a_failed_artwork_read_is_not_a_song_without_a_cover():
+    """Music timing out (or its helper dying) on the artwork used to come back
+    as None, "this song has no cover", which stopped the retries for the whole
+    song: the cover that arrived a second later was never shown (AG56)."""
+    for error in (A.ERR_TIMEOUT, A.ERR_HOST_FAILED):
+        r = reader(FakeRunner(error=error))
+        with pytest.raises(MediaReadError):
+            asyncio.run(r.read_thumbnail(PID))
+    # A real answer for a song with no cover is still None (see above).
+    assert asyncio.run(reader(FakeRunner([PID, None])).read_thumbnail(PID)) is None
+
+
+def test_a_helper_that_exits_is_told_apart_from_music_timing_out():
+    """The reader restarts its helper both after a timeout and after the helper
+    died; only the second says the helper failed, and the log names which (AG19)."""
+    async def reason(error, host_failed=False):
+        r = reader(FakeRunner(error=error, host_failed=host_failed))
+        with pytest.raises(MediaReadError) as caught:
+            await r.read()
+        return str(caught.value)
+
+    assert "didn't answer in time" in asyncio.run(reason(A.ERR_TIMEOUT))
+    assert "helper failed" in asyncio.run(reason(A.ERR_HOST_FAILED, host_failed=True))
+
+
+def test_a_helper_that_cannot_be_started_is_a_failed_helper():
+    """A helper that won't launch (its interpreter or module is gone) raised a
+    bare OSError out of the runner, past the reader: the engine's grace never
+    saw it, so the song it shows was never cleared (AG19)."""
+    async def go():
+        missing = str(Path(__file__).with_name("no-such-script-host"))
+        runner = A.ScriptRunner(command=[missing])
+        try:
+            with pytest.raises(A.ScriptError) as caught:
+                await runner.run("return 1")
+            assert caught.value.number == A.ERR_HOST_FAILED
+            assert caught.value.host_failed is True
+            with pytest.raises(MediaReadError, match="helper failed"):
+                await M.MediaReader(run=runner.run, is_running=lambda: True).read()
+        finally:
+            await runner.close()
+
+    asyncio.run(go())
+
+
+def test_a_song_music_has_no_cover_for_is_asked_once(tmp_path):
+    """Music won't add a cover to a streamed song later, so asking again every
+    five seconds only re-read and re-compiled the artwork script (AG56)."""
+    from afterglow.config import Config
+    from afterglow.engine import Engine
+
+    class Runner(FakeRunner):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.art_reads = 0
+
+        async def __call__(self, source, cache=True, timed=False):
+            if "artworks of trk" in source:
+                self.art_reads += 1
+                self.calls.append((source, cache))
+                return [PID, None]  # Music's answer for a song it has no cover of
+            return await super().__call__(source, cache, timed)
+
+    async def go():
+        async def broadcast(msg, topic=None):
+            return None
+
+        async def covers(*args, **kwargs):
+            return None  # nothing found online either
+
+        async def lyrics(*args, **kwargs):
+            return SimpleNamespace(status="not_found", lines=[], plain=None)
+
+        engine = Engine(Config(tmp_path / "config.json"), broadcast, cache_dir=tmp_path / "cache",
+                        lyrics_fetcher=lyrics, cover_fetcher=covers)
+        runner = Runner(PLAYING, t0=time.time() * 1000)
+        engine.reader = reader(runner, now=time.time() * 1000)
+        await engine.poll_media()  # the track and its first cover check
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+        assert runner.art_reads == 1
+        for _ in range(3):  # the five-second check, three times over
+            engine._next_art_check_ms = 0
+            await engine.poll_media()
+            for _ in range(5):
+                await asyncio.sleep(0.01)
+        assert runner.art_reads == 1  # asked once, not every five seconds
+        engine._cancel_art()
+        engine._cancel_lyrics()
+
+    asyncio.run(go())
+
+
+def _png(colour=(40, 40, 200)) -> bytes:
+    """A tiny real PNG: the engine reads the cover to take its colors."""
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), colour).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_a_confirmed_miss_still_gets_one_late_cover_read(tmp_path):
+    """A confirmed "no artwork" stopped every further read for the song, so a
+    streaming cover that arrived half a minute later was never shown (AG56).
+    The late read is made once, not every five seconds."""
+    from afterglow.config import Config
+    from afterglow.engine import ART_LATE_RETRY_S, Engine
+
+    class Runner(FakeRunner):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.art_reads = 0
+            self.art = None  # Music has no cover for this song until it does
+
+        async def __call__(self, source, cache=True, timed=False):
+            if "artworks of trk" in source:
+                self.art_reads += 1
+                self.calls.append((source, cache))
+                return [PID, self.art]
+            return await super().__call__(source, cache, timed)
+
+    async def go():
+        async def broadcast(msg, topic=None):
+            return None
+
+        async def covers(*args, **kwargs):
+            return None  # nothing found online either
+
+        async def lyrics(*args, **kwargs):
+            return SimpleNamespace(status="not_found", lines=[], plain=None)
+
+        engine = Engine(Config(tmp_path / "config.json"), broadcast, cache_dir=tmp_path / "cache",
+                        lyrics_fetcher=lyrics, cover_fetcher=covers)
+        runner = Runner(PLAYING, t0=time.time() * 1000)
+        engine.reader = reader(runner, now=time.time() * 1000)
+        await engine.poll_media()
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+        assert runner.art_reads == 1  # Music's confirmed "no artwork"
+        # The one late read is scheduled, not taken (ART_LATE_RETRY_S away).
+        assert engine._art_late_for == engine.track.id
+        assert engine._art_late_at > time.monotonic() + ART_LATE_RETRY_S / 2
+        for _ in range(3):  # the five-second checks: not asked again
+            engine._next_art_check_ms = 0
+            await engine.poll_media()
+            for _ in range(5):
+                await asyncio.sleep(0.01)
+        assert runner.art_reads == 1
+        engine._art_late_at = 0  # that late read is due
+        runner.art = _png()
+        for _ in range(3):
+            engine._next_art_check_ms = 0
+            await engine.poll_media()
+            for _ in range(5):
+                await asyncio.sleep(0.01)
+        assert runner.art_reads == 2  # the one late read, which found the cover
+        assert engine.track.art_url and engine.track.art_url.startswith("/art/")
+        engine._cancel_art()
+        engine._cancel_lyrics()
+
+    asyncio.run(go())
 
 
 def test_a_song_music_has_no_artwork_for_gets_the_online_cover_at_once(tmp_path):
@@ -250,7 +549,7 @@ def test_a_song_music_has_no_artwork_for_gets_the_online_cover_at_once(tmp_path)
         async def __call__(self, source, cache=True, timed=False):
             if "artworks of trk" in source:
                 self.calls.append((source, cache))
-                return None  # no artwork in Music's cache
+                return [PID, None]  # no artwork in Music's cache: a confirmed miss
             return await super().__call__(source, cache, timed)
 
     asked = []
@@ -325,7 +624,7 @@ def test_stdin_probe_and_dpi_are_no_ops():
 def test_every_script_compiles():
     from Foundation import NSAppleScript
 
-    sources = [M.READ_SCRIPT, M.MODES_SCRIPT, M.ART_SCRIPT % PID, M.seek_script(1000)]
+    sources = [M.READ_SCRIPT, M.MODES_SCRIPT, M.ART_SCRIPT, M.seek_script(1000)]
     sources += [M._wrap(body) for body in M.CONTROL_SCRIPTS.values()]
     for src in sources:
         ok, err = NSAppleScript.alloc().initWithSource_(src).compileAndReturnError_(None)

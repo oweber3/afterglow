@@ -44,8 +44,16 @@ def _build_id() -> str:
             return f"frozen:{__version__}:{st.st_mtime_ns}:{st.st_size}"
         except OSError:
             return f"frozen:{__version__}"
-    root = str(Path(__file__).resolve().parent.parent)
-    return f"source:{__version__}:{root.lower() if os.name == 'nt' else root}"
+    package = Path(__file__).resolve().parent
+    root = str(package.parent)
+    newest = 0
+    for source in package.rglob("*.py"):
+        try:
+            newest = max(newest, source.stat().st_mtime_ns // 1_000_000)
+        except OSError:
+            continue
+    return f"source:{__version__}:{root.lower() if os.name == 'nt' else root}:{newest}"
+
 
 AudioStreamFactory = Callable[[], AsyncIterator[dict[str, Any]]]
 # Loading the audio module (numpy, OpenBLAS) normally takes well under a second.
@@ -53,6 +61,11 @@ AUDIO_LOAD_TIMEOUT_S = 15.0
 STDIN_PROBE_S = 0.5
 # A client whose send takes longer than this has stopped reading.
 SEND_TIMEOUT_S = 2.0
+# A failed audio stream is retried after this wait, doubled per failure up to
+# the maximum: a transient failure must not disable the beat effects until the
+# backend restarts (AG16).
+AUDIO_RETRY_MIN_S = 2.0
+AUDIO_RETRY_MAX_S = 30.0
 
 
 class NoCacheStaticFiles(StaticFiles):
@@ -74,43 +87,115 @@ def stdin_read_pending(timeout_s: float = STDIN_PROBE_S) -> bool:
     return _platform.stdin_read_pending(timeout_s)
 
 
+def import_audio_stream() -> AudioStreamFactory:
+    """The audio module's `audio_stream`. Runs on the import thread only."""
+    from .audio import audio_stream
+
+    return audio_stream
+
+
+class AudioImport:
+    """The one `import afterglow.audio` this process runs.
+
+    Loading the module can hang for good (stdin_read_pending says why). Every
+    attempt used to start its own daemon thread, so a retry left one more
+    thread blocked in the import: four fault injections, four blocked workers
+    (AG16). Every caller now shares the one attempt. A retry while it is still
+    running waits on it instead of starting another, and the factory a stuck
+    import eventually returns serves every call from then on.
+
+    A failed import is not remembered: the next call tries again (the thread is
+    gone, so that starts a new, harmless one).
+    """
+
+    def __init__(self, importer: Callable[[], AudioStreamFactory] | None = None) -> None:
+        """`importer`: what to run on the thread (the real import by default;
+        tests pass one that blocks)."""
+        self._importer = importer
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._factory: AudioStreamFactory | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._waiter: asyncio.Future[AudioStreamFactory] | None = None
+
+    @property
+    def loading(self) -> bool:
+        """Is the import still running? (It may never finish: then this stays True.)"""
+        thread = self._thread
+        return thread is not None and thread.is_alive()
+
+    async def load(self, timeout_s: float) -> AudioStreamFactory:
+        factory = self._factory
+        if factory is not None:
+            return factory
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            factory = self._factory
+            if factory is not None:  # the import finished while we waited for the lock
+                return factory
+            waiter = self._waiter
+            if waiter is None or waiter.done() or self._loop is not loop:
+                # One waiter per loop: every caller of this attempt shares it.
+                waiter = self._waiter = loop.create_future()
+                self._loop = loop
+                waiter.add_done_callback(_quiet)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._work, name="afterglow-audio-import",
+                                                daemon=True)
+                self._thread.start()
+        try:
+            return await asyncio.wait_for(asyncio.shield(waiter), timeout_s)
+        except asyncio.TimeoutError:
+            raise AudioUnavailable(
+                f"loading the audio module took over {timeout_s:.0f} s") from None
+
+    def _work(self) -> None:
+        """The import thread: the attempt every caller waits on."""
+        try:
+            factory = (self._importer or import_audio_stream)()
+        except BaseException as e:  # noqa: BLE001 (reported to the callers waiting for it)
+            ok, value = False, e
+        else:
+            ok, value = True, factory
+            self._factory = factory
+        loop, waiter = self._loop, self._waiter
+        if loop is None or waiter is None:
+            return
+        with contextlib.suppress(RuntimeError):  # the loop may be gone by now
+            loop.call_soon_threadsafe(_settle, waiter, ok, value)
+
+
+def _settle(waiter: asyncio.Future[AudioStreamFactory], ok: bool, value: Any) -> None:
+    if waiter.done():
+        return
+    if ok:
+        waiter.set_result(value)
+    else:
+        waiter.set_exception(value)
+
+
+def _quiet(waiter: asyncio.Future[AudioStreamFactory]) -> None:
+    """A waiter whose callers all gave up must not warn when it settles."""
+    if not waiter.cancelled():
+        waiter.exception()
+
+
+_AUDIO_IMPORT = AudioImport()
+
+
 async def load_audio_stream(timeout_s: float = AUDIO_LOAD_TIMEOUT_S) -> AudioStreamFactory:
     """Import afterglow.audio on a daemon thread and return its audio_stream.
 
     Refuses (AudioUnavailable) when stdin_read_pending(): see there. Raises
-    TimeoutError if the import doesn't finish in time.
+    AudioUnavailable if the import doesn't finish in time; the import itself
+    keeps running on its one thread (AudioImport), so a retry waits on it
+    rather than starting another.
     """
     if await asyncio.to_thread(stdin_read_pending):
         raise AudioUnavailable(
             "stdin is a pipe that another thread is blocked reading (electron/backend_guard.py); "
             "loading the audio library now would hang the server")
-    loop = asyncio.get_running_loop()
-    fut: asyncio.Future[AudioStreamFactory] = loop.create_future()
-    fut.add_done_callback(lambda f: f.cancelled() or f.exception())  # late failures: no warning
-
-    def settle(ok: bool, value: Any) -> None:
-        if fut.done():
-            return
-        if ok:
-            fut.set_result(value)
-        else:
-            fut.set_exception(value)
-
-    def work() -> None:
-        try:
-            from .audio import audio_stream
-        except BaseException as e:  # noqa: BLE001 (reported to the awaiting task)
-            ok, value = False, e
-        else:
-            ok, value = True, audio_stream
-        with contextlib.suppress(RuntimeError):  # the loop may be gone by now
-            loop.call_soon_threadsafe(settle, ok, value)
-
-    threading.Thread(target=work, name="afterglow-audio-import", daemon=True).start()
-    try:
-        return await asyncio.wait_for(asyncio.shield(fut), timeout_s)
-    except asyncio.TimeoutError:
-        raise AudioUnavailable(f"loading the audio module took over {timeout_s:.0f} s") from None
+    return await _AUDIO_IMPORT.load(timeout_s)
 
 
 def ws_protocol() -> Any:
@@ -254,23 +339,40 @@ class AudioPump:
     """Runs the audio stream while at least one client is connected and
     audio is enabled, and broadcasts its frames.
 
-    A failure of the stream is logged once; the server then carries on
-    without audio.
+    A failed stream is logged once and retried after a growing wait: a
+    transient failure (a driver restarting, a busy device) used to disable the
+    beat effects until the backend restarted (AG16). While it is failing,
+    `status.audio` is "unavailable" and `status.audio_reason` says why.
     """
 
     def __init__(self, hub: Hub, enabled: Callable[[], bool],
                  stream_factory: AudioStreamFactory | None = None,
-                 active: Callable[[], bool] | None = None) -> None:
+                 active: Callable[[], bool] | None = None,
+                 listener: Callable[[dict[str, Any] | None], None] | None = None,
+                 wanted: Callable[[], bool] | None = None,
+                 tempo_hint: Callable[[], float | None] | None = None) -> None:
         """`stream_factory` None = load afterglow.audio when first needed.
 
         `active` (optional): whether anything needs audio right now. It is
         passed to a stream factory that accepts an `active` argument (the real
-        one does), which then releases the capture while it returns False."""
+        one does), which then releases the capture while it returns False.
+
+        `listener` (optional) gets every frame the screens get (None when the
+        stream stops), and `wanted` says it needs the stream even with no
+        client connected: the lights following the beat.
+
+        `tempo_hint` (optional): the current song's listed tempo (BPM or
+        None), passed to a stream factory that accepts a `tempo_hint` argument."""
         self.hub = hub
         self.enabled = enabled
         self.stream_factory = stream_factory
         self.active = active
-        self.failed = False
+        self.listener = listener
+        self.wanted = wanted
+        self.tempo_hint = tempo_hint
+        self.failed = False  # the last attempt failed
+        self.reason: str | None = None  # why, in the user's words (status.audio_reason)
+        self._retry_delay = AUDIO_RETRY_MIN_S
         self._task: asyncio.Task[None] | None = None
 
     @property
@@ -279,13 +381,14 @@ class AudioPump:
 
     def update(self) -> None:
         """Start or stop to match the clients and the config."""
-        want = bool(self.hub.clients) and self.enabled() and not self.failed
+        want = (bool(self.hub.clients) or bool(self.wanted and self.wanted())) and self.enabled()
         if want and not self.running:
             self._task = asyncio.create_task(self._run(), name="afterglow-audio")
         elif not want and self.running:
             assert self._task is not None
             self._task.cancel()
             self._task = None
+            self._tell(None)
 
     async def stop(self) -> None:
         task, self._task = self._task, None
@@ -293,33 +396,65 @@ class AudioPump:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        self._tell(None)
+
+    def _tell(self, msg: dict[str, Any] | None) -> None:
+        if self.listener is not None:
+            try:
+                self.listener(msg)
+            except Exception:  # the lights must never stop the screens' audio
+                log.exception("audio listener failed")
 
     async def _run(self) -> None:
-        try:
-            if self.stream_factory is None:
-                self.stream_factory = await load_audio_stream()
-            log.info("audio: started")
-            if self.active is not None and _accepts_active(self.stream_factory):
-                stream_gen = self.stream_factory(active=self.active)
-            else:
-                stream_gen = self.stream_factory()
-            async with contextlib.aclosing(stream_gen) as stream:
-                async for msg in stream:
-                    self.hub.send_stream(msg)
-        except asyncio.CancelledError:
-            log.info("audio: stopped")
-            raise
-        except AudioUnavailable as e:
-            self.failed = True
-            log.error("audio unavailable: %s; continuing without audio", e)
-        except Exception:
-            self.failed = True
-            log.exception("audio capture failed; continuing without audio")
+        while True:
+            try:
+                await self._stream()
+                return  # the stream ended on its own; the next update() restarts it
+            except asyncio.CancelledError:
+                log.info("audio: stopped")
+                raise
+            except AudioUnavailable as e:
+                self._fail(f"audio unavailable: {e}",
+                           f"Afterglow can't record system audio ({e}), so the glow can't follow the beat.")
+            except Exception:
+                self._fail("audio capture failed",
+                           "Recording system audio failed, so the glow can't follow the beat.")
+            await asyncio.sleep(self._retry_delay)
+            self._retry_delay = min(AUDIO_RETRY_MAX_S, self._retry_delay * 2)
+
+    def _fail(self, message: str, reason: str) -> None:
+        """One failed attempt: logged the first time in a row (a retry every
+        few seconds must not fill the log), with the reason for the user."""
+        if not self.failed:
+            log.error("%s; retrying (audio stays unavailable until it works)", message, exc_info=True)
+        else:
+            log.debug("%s (retrying)", message)
+        self.failed = True
+        self.reason = reason
+
+    async def _stream(self) -> None:
+        if self.stream_factory is None:
+            self.stream_factory = await load_audio_stream()
+        kwargs: dict[str, Any] = {}
+        if self.active is not None and _accepts(self.stream_factory, "active"):
+            kwargs["active"] = self.active
+        if self.tempo_hint is not None and _accepts(self.stream_factory, "tempo_hint"):
+            kwargs["tempo_hint"] = self.tempo_hint
+        stream_gen = self.stream_factory(**kwargs)
+        async with contextlib.aclosing(stream_gen) as stream:
+            async for msg in stream:
+                if self.failed:
+                    self.failed = False
+                    self.reason = None
+                    self._retry_delay = AUDIO_RETRY_MIN_S
+                    log.info("audio: running again")
+                self.hub.send_stream(msg)
+                self._tell(msg)
 
 
-def _accepts_active(factory: Any) -> bool:
+def _accepts(factory: Any, name: str) -> bool:
     try:
-        return "active" in inspect.signature(factory).parameters
+        return name in inspect.signature(factory).parameters
     except (TypeError, ValueError):
         return False
 
@@ -328,7 +463,8 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
                audio_stream_factory: AudioStreamFactory | None = None,
                audio_feed: AppAudioFeed | None = None,
                audio_from_app: bool | None = None,
-               lights_connector: Connector | None = None) -> FastAPI:
+               lights_connector: Connector | None = None,
+               tempo_hints: Any = None) -> FastAPI:
     """`audio_feed`: where `/audio-in` samples go (default: the process-wide
     afterglow.audiofeed.FEED, which the macOS audio source reads).
     `audio_from_app`: whether this platform's audio comes from that feed
@@ -338,8 +474,18 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     fed_by_app = _platform.audio_from_app() if audio_from_app is None else audio_from_app
     # Audio is captured only while a song is loaded: with nothing playing
     # (track null) the capture is released and no `audio` messages are sent.
+    lights = LightsController(engine.config, engine.art_dir.parent,
+                              lambda msg: hub.broadcast(msg, "lights"), lights_connector)
+    # One beat for the screens and the lights: every frame goes to both, and
+    # the lights keep the audio running while they follow the beat.
+    # The song's listed tempo (Deezer) helps the beat clock find the beat
+    # (afterglow/tempolookup.py); asked only while the audio runs.
+    if tempo_hints is None:
+        from .tempolookup import TempoHints
+        tempo_hints = TempoHints(lambda: engine.track)
     pump = AudioPump(hub, lambda: engine.config.audio_enabled, audio_stream_factory,
-                     active=lambda: engine.track is not None)
+                     active=lambda: engine.track is not None,
+                     listener=lights.set_audio, wanted=lights.wants_audio, tempo_hint=tempo_hints)
     hub.on_clients_changed(pump.update)
     engine.add_config_listener(pump.update)
 
@@ -350,9 +496,27 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
             return "unavailable"
         return "on"
 
+    def audio_reason() -> str | None:
+        """Why `status.audio` is "unavailable", in the user's words (AG20): the
+        log and the docs had the only explanation of a Mac that gives no system
+        audio."""
+        if audio_state() != "unavailable":
+            return None
+        if fed_by_app:
+            if feed.state == "denied":
+                return ("macOS hasn't allowed Afterglow to record system audio, so the glow can't follow the "
+                        'beat. Allow Afterglow under System Settings > Privacy & Security > Screen & System '
+                        'Audio Recording ("System Audio Recording Only"), then reopen Afterglow.')
+            if feed.state == "failed":
+                return ("Recording system audio failed, so the glow can't follow the beat. "
+                        "Reopen Afterglow to try again.")
+            if not feed.connected:
+                return ("System audio comes from the Afterglow app, which isn't connected, so the glow can't "
+                        "follow the beat. Start Afterglow from the app rather than the command line.")
+        return pump.reason or "Afterglow can't record system audio, so the glow can't follow the beat."
+
     engine.audio_state = audio_state
-    lights = LightsController(engine.config, engine.art_dir.parent,
-                              lambda msg: hub.broadcast(msg, "lights"), lights_connector)
+    engine.audio_reason = audio_reason
     hub.lights = lights
     engine.lights_playback = lights.set_playback
     engine.add_config_listener(lambda: hub.config_changed(engine._settings_msg))
@@ -360,21 +524,27 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         lights.start()
+        pump.update()  # the lights may follow the beat before any screen connects
         try:
             yield
         finally:
             await lights.stop()
             await pump.stop()
+            if hasattr(tempo_hints, "aclose"):
+                await tempo_hints.aclose()
 
     app = FastAPI(title="Afterglow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.audio = pump
     app.state.audio_feed = feed
 
+    # An edit on disk does not change the code this process loaded.
+    build_id = _build_id()
+
     @app.get("/health")
     async def health() -> dict[str, Any]:
         # Lets the desktop app tell an Afterglow backend (and its build) from
         # another program or older version that happens to use the port.
-        return {"app": "afterglow", "version": __version__, "build": _build_id()}
+        return {"app": "afterglow", "version": __version__, "build": build_id}
 
     @app.get("/")
     async def root() -> RedirectResponse:

@@ -492,7 +492,8 @@ def test_status_on_connect_and_throttled(tmp_path):
         assert first[-1] == {"v": 1, "type": "status", "source_app": None, "track_title": None,
                              "track_artist": None, "lyrics_status": "not_found", "audio": "on",
                              "version": __version__, "connected": True, "playing": False,
-                             "apple_music_open": None, "apple_music_installed": None}
+                             "apple_music_open": None, "apple_music_installed": None,
+                             "apple_music_permission": None, "audio_reason": None}
         t = 10_000_000
         await engine.maybe_send_status(t)
         assert [m["type"] for m in sent] == ["status"]
@@ -1243,6 +1244,20 @@ def test_status_reports_apple_music_open_installed_and_paused(tmp_path, monkeypa
         engine.check_apple_music_installed = lambda: 1 / 0
         engine._am_installed = None
         assert engine._status_msg()["apple_music_installed"] is None
+        engine._cancel_lyrics()
+
+    run(go())
+
+
+def test_status_says_when_macos_refused_music_control(tmp_path):
+    """The Automation denial was only in the log: Home needs it to explain
+    itself and to say how to allow it (AG03)."""
+    async def go():
+        engine, sent = make(tmp_path, FakeFetcher())
+        engine.reader.permission_denied = True
+        assert engine._status_msg()["apple_music_permission"] == "denied"
+        engine.reader.permission_denied = False  # allowed again: the field turns back
+        assert engine._status_msg()["apple_music_permission"] is None
         engine._cancel_lyrics()
 
     run(go())
@@ -2018,4 +2033,18 @@ def test_switching_motion_off_while_the_online_cover_is_being_sent_sends_it_agai
         await engine.set_settings({"motion_artwork": False})
         await settle()
         assert [t["art_url"] for t in _tracks(sent, "Paper Lanterns")][-1] == _art_of(BLUE)
+    run(go())
+
+
+def test_cover_art_sets_palette_sides_on_track(tmp_path):
+    async def go():
+        engine, sent = make_covers(tmp_path, FakeCovers())
+        engine.reader.art = _png(BLUE)
+        await engine.poll_media()
+        await until(lambda: engine.track.art_url == _art_of(BLUE))
+        last = _tracks(sent, "Paper Lanterns")[-1]
+        sides = last.get("palette_sides")
+        assert sides is not None
+        assert set(sides) == {"top", "right", "bottom", "left"}
+        assert all(len(v) == 6 for v in sides.values())
     run(go())

@@ -1,10 +1,11 @@
 // Settings > Lights: the page's pure logic (no DOM). The backend's `lights` message
-// (README.md, "Message format v1") says what the Hue connection and the Govee lights are doing; this turns it into
+// (README.md, "Message format v1") says what the Hue connection, the Govee lights and the Bluetooth strips are doing; this turns it into
 // what the page shows: which screen, the plain words for each state and error, the pairing
 // countdown, the targets in groups, and the check of a hand-typed bridge address.
 
 export const LIGHTS_SOURCES = ["album", "accent", "fixed"];
 export const LIGHTS_SPEEDS = ["slow", "medium", "fast"];
+export const LIGHTS_BEATS = ["off", "pulse", "shift"];
 export const LIGHTS_BRIGHTNESS = { min: 0.1, max: 1, step: 0.05 };
 export const LIGHTS_MAX_TARGETS = 50;
 export const BUTTON_SECONDS = 30; // how long the backend waits for the bridge's button
@@ -18,10 +19,20 @@ export const LIGHTS_DEFAULTS = Object.freeze({
   lights_speed: "medium",
   lights_dim_on_pause: true,
   lights_targets: Object.freeze([]),
+  lights_beat: "off",
 });
 
 export const SOURCE_OPTIONS = [["album", "Album"], ["accent", "Accent"], ["fixed", "Fixed"]];
 export const SPEED_OPTIONS = [["slow", "Slow"], ["medium", "Medium"], ["fast", "Fast"]];
+export const BEAT_OPTIONS = [["off", "Off"], ["pulse", "Pulse"], ["shift", "Color shift"]];
+
+// The note under "Follow the beat": what the picked choice does, or why the lights stay still.
+export function beatNote(beat, { reducedMotion = false } = {}) {
+  if ((beat === "pulse" || beat === "shift") && reducedMotion) return "Reduce Motion is on, so your lights stay still";
+  if (beat === "pulse") return "Your lights flash on every beat, together with the screen's glow";
+  if (beat === "shift") return "The colors move from light to light on every bar";
+  return "Your lights hold the song's colors";
+}
 
 const STATES = ["off", "searching", "not_paired", "press_button", "connecting", "connected", "unreachable"];
 const KINDS = ["room", "zone", "light"];
@@ -44,6 +55,42 @@ export function normalizeGovee(g) {
       sku: text(d.sku, 12),
       ip: text(d.ip, 40),
       online: d.online === true ? true : d.online === false ? false : null,
+    }));
+  return {
+    state: src.state === "searching" ? "searching" : "idle",
+    error: typeof src.error === "string" && src.error ? src.error : null,
+    devices,
+  };
+}
+
+const BLUETOOTH_ID = /^ble:([0-9A-F]{2}(:[0-9A-F]{2}){5}|[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12})$/;
+const BLUETOOTH_PROBLEMS = ["unsupported", "no_bluetooth"];
+const BLUETOOTH_SIGNALS = ["strong", "fair", "weak"];
+export const STRIP_ORDERS = ["rgb", "rbg", "grb"];
+export const STRIP_ON_STOP = ["keep", "off"];
+export const ORDER_OPTIONS = [["rgb", "Right"], ["rbg", "Swap green and blue"], ["grb", "Swap red and green"]];
+export const ON_STOP_OPTIONS = [["keep", "Keep its color"], ["off", "Turn off"]];
+export const STRIP_NAME_MAX = 40;
+const unit = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
+
+// The `bluetooth` part of a `lights` message (added; an older backend sends none): { state, error, devices }.
+// `online` as for Govee; `problem` says why a strip isn't answering, when that's known.
+export function normalizeBluetooth(b) {
+  const src = b && typeof b === "object" ? b : {};
+  const devices = (Array.isArray(src.devices) ? src.devices : [])
+    .filter((d) => d && typeof d === "object" && typeof d.id === "string" && BLUETOOTH_ID.test(d.id))
+    .map((d) => ({
+      id: d.id,
+      name: text(d.name, 80) || "Bluetooth strip",
+      online: d.online === true ? true : d.online === false ? false : null,
+      problem: BLUETOOTH_PROBLEMS.includes(d.problem) ? d.problem : null,
+      signal: BLUETOOTH_SIGNALS.includes(d.signal) ? d.signal : null,
+      label: text(d.label, STRIP_NAME_MAX) || null,
+      order: STRIP_ORDERS.includes(d.order) ? d.order : "rgb",
+      on_stop: STRIP_ON_STOP.includes(d.on_stop) ? d.on_stop : "keep",
+      warmth: unit(d.warmth),
+      tint: unit(d.tint),
+      matching: d.matching === true,
     }));
   return {
     state: src.state === "searching" ? "searching" : "idle",
@@ -78,6 +125,7 @@ export function normalizeLights(msg) {
     targets,
     error: typeof msg.error === "string" && msg.error ? msg.error : null,
     govee: normalizeGovee(msg.govee),
+    bluetooth: normalizeBluetooth(msg.bluetooth),
   };
 }
 
@@ -110,9 +158,47 @@ export function goveeDetail(d) {
   return [d.sku, d.ip].filter(Boolean).join(" · ");
 }
 
-// The Sync options show once there is something to sync: a paired Hue Bridge or a found Govee light.
+// -- Bluetooth strips -------------------------------------------------------------------
+
+// Shown until a strip turns up: a strip hides while its phone app is connected to it.
+export const BLUETOOTH_HINT = "For LED strips you control with a phone app over Bluetooth (such as Lotus Lantern, duoCo Strip, HappyLighting or MohuanLED). Turn the strip on, close its app on your phone, and keep it within a few meters of this computer.";
+
+export const BLUETOOTH_ERROR_TEXT = Object.freeze({
+  not_found: "No strips turned up. Close the strip's app on your phone (a strip hides while the app is connected), move closer, and scan again.",
+  no_bluetooth: "Bluetooth is off, or Afterglow isn't allowed to use it. Turn Bluetooth on (on a Mac, also allow Afterglow in System Settings → Privacy & Security → Bluetooth) and scan again.",
+  failed: "Something went wrong looking for Bluetooth strips. Please try again.",
+});
+export const bluetoothErrorText = (code) => (!code ? "" : Object.hasOwn(BLUETOOTH_ERROR_TEXT, code) ? BLUETOOTH_ERROR_TEXT[code] : BLUETOOTH_ERROR_TEXT.failed);
+
+const SIGNAL_TEXT = { strong: "Close by", fair: "In the room", weak: "Far away" };
+
+// The name a strip goes by on the page: the user's own, else the one it advertises.
+export const stripName = (d) => (d && (d.label || d.name)) || "Bluetooth strip";
+
+// The words beside the Warmth and Tint sliders.
+export function matchText(kind, v) {
+  const n = Math.round(Math.abs(unit(v)) * 100);
+  if (!n) return "Neutral";
+  if (kind === "warmth") return `${v > 0 ? "Warmer" : "Cooler"} ${n}`;
+  return `${v > 0 ? "Pinker" : "Greener"} ${n}`;
+}
+
+// The small line under a strip: why it isn't following, or which strip it is. Neighbors' strips
+// turn up too, often with the same name, so it says how close each one is and how its ID ends.
+export function bluetoothDetail(d) {
+  if (!d) return "";
+  if (d.problem === "unsupported") return "Afterglow can't control this strip yet";
+  if (d.problem === "no_bluetooth") return "Bluetooth is off or not allowed";
+  if (d.online === false) return "Not answering. Close its phone app; Afterglow keeps trying";
+  const ends = typeof d.id === "string" ? `ID …${d.id.slice(-5)}` : "";
+  return [d.online === true ? "Connected" : SIGNAL_TEXT[d.signal], ends].filter(Boolean).join(" · ");
+}
+
+// The Sync options show once there is something to sync: a paired Hue Bridge, a found Govee light
+// or a found Bluetooth strip.
 export const showSyncOptions = (screenKind, lights) =>
-  screenKind === "paired" || (screenKind === "setup" && Boolean(lights && lights.govee && lights.govee.devices.length));
+  screenKind === "paired" || (screenKind === "setup" && Boolean(lights && (
+    (lights.govee && lights.govee.devices.length) || (lights.bluetooth && lights.bluetooth.devices.length))));
 
 // The one line about the connection of a paired bridge: { text, tone } (tone: ok, warn, idle).
 export function bridgeStatus(lights) {
@@ -228,4 +314,10 @@ export const lightsActions = Object.freeze({
   forget: () => ({ action: "forget" }),
   identify: (target) => ({ action: "identify", target }),
   goveeScan: () => ({ action: "govee_scan" }),
+  bluetoothScan: () => ({ action: "bluetooth_scan" }),
+  bluetoothIdentify: (target) => ({ action: "bluetooth_identify", target }),
+  bluetoothForget: (target) => ({ action: "bluetooth_forget", target }),
+  bluetoothMatch: (target, on) => ({ action: "bluetooth_match", target, on: Boolean(on) }),
+  // prefs: any of { label, order, on_stop, warmth, tint }
+  bluetoothSet: (target, prefs) => ({ action: "bluetooth_set", target, ...prefs }),
 });

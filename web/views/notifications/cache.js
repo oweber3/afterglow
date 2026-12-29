@@ -1,6 +1,7 @@
 // Notifications, the caches: what a frame is compared by before it is drawn again, the shapes it
-// reuses, and the pile's own shadow, which the canvas draws for itself instead of asking the
-// compositor to filter the whole canvas after every frame.
+// reuses, the pictures it keeps of cards that have stopped changing, and the pile's own shadow,
+// which the canvas draws for itself instead of asking the compositor to filter the whole canvas
+// after every frame.
 //
 // The view is a pure function of the playback position (see notifications.js), so most frames draw
 // the same shapes over and over: a settled stack asks for the same rounded rects sixty times a
@@ -166,6 +167,107 @@ export class BoundedCache {
   clear() {
     this.entries.clear();
   }
+}
+
+// MARK: Pictures
+
+// A card's own painting does not change while the feed slides it about. A settled card's glass, its
+// two hairlines, its glyph and its words are the same picture frame after frame, and drawing them
+// again is where most of a painted frame goes: two gradients over the whole card, two rims round it,
+// a glyph and a row of text, sixty times a second, for a picture that has not moved a pixel.
+//
+// So a card that has stopped changing is drawn once into a canvas of its own and blitted at its
+// place from then on — one card-sized image instead of all of that. The store keeps a lid on how
+// many pictures it holds and on how many pixels they take, oldest first. It never throws out a
+// picture the frame in hand has asked for: a window too small for its own feed then draws those
+// cards directly, rather than rebuilding one picture per card per frame (which would be worse than
+// never caching them at all).
+export function createSpriteStore({ doc = null, limit = 8, pixels = 4_000_000 } = {}) {
+  const entries = new Map();
+  const lid = Math.max(1, Math.trunc(limit) || 1);
+  const budget = Math.max(1, Math.trunc(pixels) || 1);
+  let used = 0;
+  let frame = 0;
+  let drawn = null;
+  // The document pictures are made in: the one this store was given, or the page's. Nothing needs
+  // one until a picture is asked for, and without one (a test, a page that is closing) no picture is
+  // kept and every card is drawn as it always was.
+  const documentFor = () => (typeof doc === "function" ? doc() : doc) || globalThis.document || null;
+
+  function drop(key) {
+    const entry = entries.get(key);
+    if (!entry) return;
+    used -= entry.pixels;
+    entries.delete(key);
+  }
+
+  return {
+    get size() { return entries.size; },
+    get pixels() { return used; },
+    get frame() { return frame; },
+    get revision() { return drawn; },
+    get limit() { return lid; },
+    get budget() { return budget; },
+
+    // A new frame: from here on, a picture asked for is one the frame shows. `revision` stands for
+    // everything outside the feed a picture is drawn with — the canvas and its density, the font,
+    // the song — so a frame carrying a new one throws every picture away before it asks for any:
+    // a window that changed size, a screen of another density, another Quality level, another song.
+    nextFrame(revision = null) {
+      frame += 1;
+      if (revision !== null && revision !== drawn) {
+        drawn = revision;
+        this.clear();
+      }
+    },
+
+    // The picture under `key`, drawn by render(context) at `width` x `height` pixels the first time
+    // it is asked for. Null when there is no room to keep it, or when it would be too big to keep at
+    // all: the caller draws that card directly.
+    sprite(key, width, height, render) {
+      const found = entries.get(key);
+      if (found) {
+        found.frame = frame;
+        // Newest last, so the first key in the map is always the oldest picture.
+        entries.delete(key);
+        entries.set(key, found);
+        return found;
+      }
+      const w = Math.max(1, Math.ceil(Number(width) || 0));
+      const h = Math.max(1, Math.ceil(Number(height) || 0));
+      const taken = w * h;
+      if (taken > budget) return null;
+      // Room first: a picture that cannot be kept is not drawn at all — the card is drawn straight
+      // onto the frame instead. Pictures this frame has not asked for go first.
+      while (entries.size && (entries.size >= lid || used + taken > budget)) {
+        let victim = null;
+        for (const [held, entry] of entries) {
+          if (entry.frame < frame) {
+            victim = held;
+            break;
+          }
+        }
+        if (victim === null) return null;
+        drop(victim);
+      }
+      const target = documentFor();
+      if (!target) return null;
+      const canvas = target.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const context = canvas.getContext("2d");
+      if (!context) return null;
+      render(context);
+      entries.set(key, { canvas, pixels: taken, frame });
+      used += taken;
+      return entries.get(key);
+    },
+
+    clear() {
+      entries.clear();
+      used = 0;
+    },
+  };
 }
 
 // MARK: Geometry

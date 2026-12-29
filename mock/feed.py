@@ -65,7 +65,7 @@ MAX_DISCONNECT_MS = 120_000  # /mock/control disconnect_ms upper bound
 VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "notifications", "liquid", "map", "eclipse", "album_art", "off")
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat", "volume")
 REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat control's cycle
-GLOW_STYLES = ("orbit", "pulse", "drift")
+GLOW_STYLES = ("orbit", "pulse", "drift", "ambient")
 GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 6,
                  "glow_brightness": 1.0, "glow_beat_sensitivity": 0.7}
 # The bubbles view's options (settings window), with their allowed values.
@@ -73,8 +73,8 @@ GLOW_DEFAULTS = {"glow_enabled": True, "glow_style": "orbit", "glow_border_px": 
 FONT_STYLES = ("system", "rounded", "clean", "thin", "serif", "condensed", "heros")
 # (So are the other views' backgrounds, *_background: black, blurred album art, album colours or the
 # sharp album art, "cover", which the Album view does not have.)
-BACKGROUNDS = ("black", "art", "color", "cover")
-ALBUM_BACKGROUNDS = ("black", "art", "color")
+BACKGROUNDS = ("black", "art", "color", "pools", "cover")
+ALBUM_BACKGROUNDS = ("black", "art", "color", "pools")
 VIEW_BACKGROUND_DEFAULTS = {"kinetic_background": "black", "constellation_background": "black",
                             "ribbon_background": "black", "neon_background": "black",
                             "cascade_background": "black", "album_background": "color",
@@ -108,8 +108,14 @@ BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
 # backend (web/shared/data/viewoptions.json, read by afterglow/viewoptions.py).
 # lyrics_text_scale_views: the lyric size per view ({"bubbles": 1.15}); a set_settings patch merges
 # into it (None removes a view), as in the backend.
+# motion_artwork / motion_backgrounds and lyrics_kpoe / lyrics_netease are the backend's four
+# switches for the optional sources (unofficial motion artwork, the extra lyric providers). The
+# mock has no such source, so they are plain settings to look at: the backend sends them in every
+# `settings` message, so the mock does too (tests/test_settings_parity.mjs keeps the lists equal).
 LOOK_DEFAULTS = {"bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
-                 "bubbles_map_moments": True, "lyrics_text_scale_views": {}, **VIEW_OPTION_DEFAULTS}
+                 "bubbles_map_moments": True, "lyrics_text_scale_views": {},
+                 "motion_artwork": True, "motion_backgrounds": True,
+                 "lyrics_kpoe": True, "lyrics_netease": True, **VIEW_OPTION_DEFAULTS}
 TEXT_SCALE_RANGE = (0.75, 1.5)
 HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 # Made-up "motion artwork" (the real backend's optional, unofficial feature):
@@ -133,6 +139,12 @@ TRACKS: list[dict[str, Any]] = [
         "id": "a1c0de000001", "title": "Paper Lanterns", "artist": "The Quiet Engines",
         "album": "Static Gardens", "duration_ms": 64000, "color": "#8a4fff",
         "palette": ["#8a4fff", "#4b2a99", "#d9b8ff"],
+        "palette_sides": {
+            "top": ["#9b62ff", "#8a4fff", "#7942e6", "#6636cc", "#572eb3", "#4b2a99"],
+            "right": ["#4b2a99", "#5c34b0", "#7648cc", "#9666e3", "#b88ef2", "#d9b8ff"],
+            "bottom": ["#d9b8ff", "#c79ef7", "#b07fe8", "#9a63db", "#8a4fff", "#7a44e0"],
+            "left": ["#7a44e0", "#8e59f2", "#a577fa", "#b890ff", "#a775ff", "#9b62ff"],
+        },
         "lines": [
             (6.0, "Paper lanterns on the water tonight"),
             (10.5, "Drifting slowly out of reach"),
@@ -157,6 +169,12 @@ TRACKS: list[dict[str, Any]] = [
         "id": "a1c0de000002", "title": "Neon Weather", "artist": "Marlow Vance",
         "album": "Low Orbit", "duration_ms": 70000, "color": "#ff9f1c",
         "palette": ["#ff9f1c", "#c4470a", "#ffe0a3"],
+        "palette_sides": {
+            "top": ["#ff9f1c", "#ff8d17", "#f27512", "#e05c0d", "#cf4f0b", "#c4470a"],
+            "right": ["#c4470a", "#d65d18", "#e87c32", "#f59d56", "#fcc07e", "#ffe0a3"],
+            "bottom": ["#ffe0a3", "#ffd082", "#ffbf5e", "#ffb03d", "#ff9f1c", "#f58e18"],
+            "left": ["#f58e18", "#ff9f1c", "#ffb245", "#ffc66e", "#ffb347", "#ff9f1c"],
+        },
         "lines": [
             (8.0, "Rain on the signs turns the street electric"),
             (13.0, "Puddles are painting the night in pink"),
@@ -197,6 +215,12 @@ TRACKS: list[dict[str, Any]] = [
         "id": "a1c0de000003", "title": "Slow Cartography", "artist": "Ines Calloway",
         "album": "Fold Lines", "duration_ms": 66000, "color": "#2ec4b6",
         "palette": ["#2ec4b6", "#0b6e6a", "#bff5ee"],
+        "palette_sides": {
+            "top": ["#2ec4b6", "#25b2a6", "#1d9f96", "#168d86", "#107c77", "#0b6e6a"],
+            "right": ["#0b6e6a", "#1f8580", "#42a19b", "#6cc0b9", "#97dcd4", "#bff5ee"],
+            "bottom": ["#bff5ee", "#a1eae0", "#7fded2", "#5ed2c5", "#40c9ba", "#2ec4b6"],
+            "left": ["#2ec4b6", "#44cfc2", "#65dcd0", "#4ecfc2", "#39c8ba", "#2ec4b6"],
+        },
         "lines": [
             (10.0, "I drew a map with a trembling hand"),
             (15.0, "Rivers where the creases bend"),
@@ -232,92 +256,15 @@ TRACKS: list[dict[str, Any]] = [
         },
     },
     {
-        "id": "a1c0de000004", "title": "夜の駅", "artist": "Mina Kuroda",
-        "album": "Midnight Timetable", "duration_ms": 66000, "color": "#e05a9a",
-        "palette": ["#e05a9a", "#7b2654", "#ffd1e6"],
-        "translation_lang": "en",
-        "roman_lang": "ja-Latn",
-        "lines": [
-            (7.0, "白い 息が 空へ 消える"),
-            (12.0, "遠い 時計 静かに 鳴る"),
-            (17.0, "誰も いない ホームの 端"),
-            (22.0, ""),
-            (25.0, "京都 発の 最終 列車"),
-            (30.0, "窓の 灯り 近づく 音"),
-            (35.0, "急げ 急げ 風が 吹く"),
-            (36.4, "走れ 走れ 星の 下"),
-            (37.7, "光 揺れて ベルが 響く"),
-            (39.0, "ドアが 開く 今 乗ろう"),
-            (40.3, "街の 灯が 流れて ゆく"),
-            (44.0, "新しい 朝を 乗せて"),
-            (51.0, "夜の 駅は 遠くなる"),
-            (57.0, "静かな 風の 中へ"),
-        ],
-        "word_times": {
-            7.0: ([7.00, 7.70, 8.40, 9.20], 10.40),
-            12.0: ([12.00, 12.70, 13.50, 14.40], 15.60),
-            17.0: ([17.00, 17.70, 18.40, 19.30], 20.50),
-            25.0: ([25.00, 25.80, 26.60, 27.50], 28.80),
-            30.0: ([30.00, 30.80, 31.60, 32.50], 33.70),
-            35.0: ([35.00, 35.35, 35.70, 36.05], 36.35),
-            36.4: ([36.40, 36.72, 37.04, 37.36], 37.65),
-            37.7: ([37.70, 38.02, 38.34, 38.66], 38.95),
-            39.0: ([39.00, 39.32, 39.64, 39.96], 40.25),
-            40.3: ([40.30, 40.65, 41.00, 41.38], 41.75),
-            44.0: ([44.00, 45.20, 46.50], 48.20),
-            51.0: ([51.00, 52.10, 53.30], 55.20),
-            57.0: ([57.00, 58.30, 59.80], 62.50),
-        },
-        "translations": {
-            7.0: "White breath fades into the sky",
-            12.0: "A distant clock rings quietly",
-            17.0: "At the edge of an empty platform",
-            25.0: "The last train out of Kyoto",
-            30.0: "Window lights and the approaching sound",
-            35.0: "Hurry hurry the wind blows",
-            36.4: "Run run beneath the stars",
-            37.7: "Lights shimmer and the bell rings out",
-            39.0: "The doors open let us board now",
-            40.3: "The city lights drift past",
-            44.0: "Carrying a brand new morning",
-            51.0: "The night station grows far behind",
-            57.0: "Into the quiet wind",
-        },
-        "romans": {
-            7.0: "shiroi iki ga sora e kieru",
-            12.0: "tooi tokei shizuka ni naru",
-            17.0: "dare mo inai hoomu no hashi",
-            25.0: "Kyouto hatsu no saishuu ressha",
-            30.0: "mado no akari chikazuku oto",
-            35.0: "isoge isoge kaze ga fuku",
-            36.4: "hashire hashire hoshi no shita",
-            37.7: "hikari yurete beru ga hibiku",
-            39.0: "doa ga hiraku ima norou",
-            40.3: "machi no hi ga nagarete yuku",
-            44.0: "atarashii asa o nosete",
-            51.0: "yoru no eki wa tooku naru",
-            57.0: "shizuka na kaze no naka e",
-        },
-        "word_romans": {
-            7.0: ["shiroi", "iki ga", "sora e", "kieru"],
-            12.0: ["tooi", "tokei", "shizuka ni", "naru"],
-            17.0: ["dare mo", "inai", "hoomu no", "hashi"],
-            25.0: ["Kyouto", "hatsu no", "saishuu", "ressha"],
-            30.0: ["mado no", "akari", "chikazuku", "oto"],
-            35.0: ["isoge", "isoge", "kaze ga", "fuku"],
-            36.4: ["hashire", "hashire", "hoshi no", "shita"],
-            37.7: ["hikari", "yurete", "beru ga", "hibiku"],
-            39.0: ["doa ga", "hiraku", "ima", "norou"],
-            40.3: ["machi no", "hi ga", "nagarete", "yuku"],
-            44.0: ["atarashii", "asa o", "nosete"],
-            51.0: ["yoru no", "eki wa", "tooku naru"],
-            57.0: ["shizuka na", "kaze no", "naka e"],
-        },
-    },
-    {
         "id": "a1c0de000005", "title": "The Folded Dawn", "artist": "Juniper Vale & Silver Loom",
         "album": "Small Hours", "duration_ms": 42000, "color": "#9368dc",
         "palette": ["#9368dc", "#206c80", "#bce7e8"],
+        "palette_sides": {
+            "top": ["#9368dc", "#7b69c9", "#626ab6", "#4a6aa3", "#336b91", "#206c80"],
+            "right": ["#206c80", "#3a8395", "#589cab", "#78b6c0", "#9acfd5", "#bce7e8"],
+            "bottom": ["#bce7e8", "#b4cde5", "#acb3e2", "#a399e0", "#9b80de", "#9368dc"],
+            "left": ["#9368dc", "#8478d6", "#7487cf", "#7e7ed5", "#8972d9", "#9368dc"],
+        },
         "lines": [
             (6.0, "I stitched a paper sun"),
             (10.0, "Kept it in my sleeve"),
@@ -361,6 +308,12 @@ TRACKS.append({
     "id": "a1c0de000005", "title": "Metronome Heart", "artist": "Fast Lane Choir",
     "album": "Quarter Notes", "duration_ms": 40000, "color": "#ff7a3d",
     "palette": ["#ff7a3d", "#8c3410", "#ffd2b8"],
+    "palette_sides": {
+        "top": ["#ff7a3d", "#e86b33", "#d05d2a", "#b94f21", "#a24118", "#8c3410"],
+        "right": ["#8c3410", "#a44f2c", "#bc6d4c", "#d38e6f", "#eab093", "#ffd2b8"],
+        "bottom": ["#ffd2b8", "#ffc09e", "#ffae85", "#ff9b6c", "#ff8a54", "#ff7a3d"],
+        "left": ["#ff7a3d", "#ff8d57", "#ffa274", "#ff9460", "#ff864e", "#ff7a3d"],
+    },
     "lines": [
         (6.0, "Slow tide under a silver moon"),
         (10.0, "we go go go now on and on"),
@@ -534,8 +487,11 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
     if key == "lyrics_offset_ms":
         n = _number(value)
         return (False, None) if n is None else (True, max(-MAX_OFFSET_MS, min(MAX_OFFSET_MS, int(round(n)))))
+    # The backend's _BOOL_KEYS, the four switches for its optional sources included
+    # (tests/test_settings_parity.mjs keeps the two lists together).
     if key in ("reduced_motion", "glow_enabled", "all_monitors_enabled", "bubbles_place_card",
-               "bubbles_map_moments"):
+               "bubbles_map_moments", "motion_artwork", "motion_backgrounds",
+               "lyrics_kpoe", "lyrics_netease"):
         return isinstance(value, bool), value
     if key == "glow_style":
         return value in GLOW_STYLES, value
@@ -589,6 +545,10 @@ class State:
         self.source_app = MOCK_SOURCE_APP
         self.apple_music_open: bool | None = None
         self.apple_music_installed: bool | None = None
+        # "denied" when macOS refused control of Music (set it to see the home
+        # window's wording), and why audio can't be captured.
+        self.apple_music_permission: str | None = None
+        self.audio_reason: str | None = None
         self.offline_until = 0.0  # time.monotonic(): refuse WebSocket clients until then
         self.dirty: set[str] = set()
         self.set_position(position_ms)
@@ -765,6 +725,8 @@ class State:
             "duration_ms": s["duration_ms"], "art_url": f"/art/{s['id']}.jpg",
             "color": s["color"], "palette": list(s["palette"]), "source_app": self.source_app,
             "song_key": cache_key(s["title"], s["artist"])}
+        if s.get("palette_sides"):
+            track["palette_sides"] = {k: list(v) for k, v in s["palette_sides"].items()}
         if self.motion:
             track["motion"] = {v: f"/motion/{f}" for v, (f, _, _) in MOTION_FILES.items()}
         return {"v": 1, "type": "track", "track": track}
@@ -818,10 +780,15 @@ class State:
         s = self.spec
         return {"v": 1, "type": "status", "source_app": self.source_app if s else None,
                 "track_title": s["title"] if s else None, "track_artist": s["artist"] if s else None,
-                "lyrics_status": self.effective_status(), "audio": "on", "version": VERSION,
+                "lyrics_status": self.effective_status(),
+                # A reason for the user means audio can't be captured: the home
+                # window shows it in the dock.
+                "audio": "unavailable" if self.audio_reason else "on", "version": VERSION,
                 "connected": True, "playing": self.is_playing,
                 "apple_music_open": self.apple_music_open,
-                "apple_music_installed": self.apple_music_installed}
+                "apple_music_installed": self.apple_music_installed,
+                "apple_music_permission": self.apple_music_permission,
+                "audio_reason": self.audio_reason}
 
     def snapshot(self) -> list[dict[str, Any]]:
         """What every client gets on connect, in the order the README promises."""
@@ -837,6 +804,8 @@ class State:
             "motion": self.motion, "source_app": self.source_app,
             "apple_music_open": self.apple_music_open,
             "apple_music_installed": self.apple_music_installed,
+            "apple_music_permission": self.apple_music_permission,
+            "audio_reason": self.audio_reason,
             **self.glow, **self.bubbles, **self.look,
             "tracks": [{"index": i, "id": t["id"], "title": t["title"],
                         "duration_ms": t["duration_ms"], "word_synced": word_synced(t)}
@@ -972,7 +941,7 @@ class Hub:
         and a `spectrum` that moves."""
         if not self.state.is_playing:
             return {"v": 1, "type": "audio", "level": 0.0, "beat": False,
-                    "spectrum": [0.0] * AUDIO_BANDS}
+                    "spectrum": [0.0] * AUDIO_BANDS, "tempo": None, "next_beat_ms": None, "energy": 0.0}
         n = int(elapsed_ms // BEAT_EVERY_MS)
         beat = n != self._beat_n
         if beat:
@@ -980,8 +949,13 @@ class Hub:
             self._last_beat_at = elapsed_ms
         since = elapsed_ms - self._last_beat_at
         level = 0.25 + 0.12 * math.sin(elapsed_ms / 700.0) + 0.55 * math.exp(-since / 140.0)
+        # The beat clock's fields (afterglow/rhythm.py): a steady 120 BPM, and a
+        # song that swells between verse and chorus every 20 s or so.
         return {"v": 1, "type": "audio", "level": round(max(0.0, min(1.0, level)), 3),
-                "beat": beat, "spectrum": fake_spectrum(elapsed_ms, since)}
+                "beat": beat, "spectrum": fake_spectrum(elapsed_ms, since),
+                "tempo": round(60_000 / BEAT_EVERY_MS, 1),
+                "next_beat_ms": round(BEAT_EVERY_MS - elapsed_ms % BEAT_EVERY_MS),
+                "energy": round(0.65 + 0.3 * math.sin(elapsed_ms / 3200.0), 3)}
 
     async def run(self) -> None:
         t0 = time.monotonic()
@@ -1060,6 +1034,16 @@ def parse_control(body: Any) -> tuple[dict[str, Any] | None, str | None]:
             if body[key] is not None and not isinstance(body[key], bool):
                 return None, f"{key} must be true, false or null"
             out[key] = body[key]
+    if "apple_music_permission" in body:
+        v = body["apple_music_permission"]
+        if v not in (None, "denied"):
+            return None, 'apple_music_permission must be "denied" or null'
+        out["apple_music_permission"] = v
+    if "audio_reason" in body:
+        v = body["audio_reason"]
+        if v is not None and (not isinstance(v, str) or len(v) > 500):
+            return None, "audio_reason must be a string or null"
+        out["audio_reason"] = None if v is None else (v.strip() or None)
     if "disconnect_ms" in body:
         v = body["disconnect_ms"]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= MAX_DISCONNECT_MS:
@@ -1170,7 +1154,8 @@ def create_app(state: State, *, lights_fail: bool = False) -> FastAPI:
             state.source_app = changes["source_app"]
             if state.spec is not None:
                 state.dirty.add("track")  # as the backend: the track now comes from another player
-        for key in ("apple_music_open", "apple_music_installed"):
+        for key in ("apple_music_open", "apple_music_installed", "apple_music_permission",
+                    "audio_reason"):
             if key in changes:
                 setattr(state, key, changes[key])  # goes out with the next `status`
         await hub.flush()  # messages are out before the reply

@@ -16,12 +16,14 @@ import {
 import { createArtSwap } from "./artswap.js";
 import { canvasBlurWorks, glowBaker } from "./glowbake.js";
 import { hasLyricText } from "../../shared/timing.js";
+import { STATUS, statusWords } from "../../shared/lyricstatus.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountControlBar, isEditableOrControlTarget } from "../../shared/controlbar.js";
 import { createBackdrop } from "../../shared/backdrop.js";
 import { backgroundMode, ALBUM_BACKGROUNDS, textScale } from "../../shared/prefs.js";
 import { readOptions, lookOf, themePalette, cornerRadiusPx } from "./options.js";
 import { setAlbumText, isCardLayout } from "./card.js";
+import { createVisualizer } from "./visualizer.js";
 
 autoHideCursor({ idleMs: 3000 });
 
@@ -39,7 +41,6 @@ const $ = (id) => document.getElementById(id);
 const rootStyle = document.documentElement.style;
 const body = document.body;
 const qs = new URLSearchParams(location.search);
-const lyricsParam = qs.get("lyrics") === "1";
 // the view's own look options (options.js): settings album_*, overridden by URL parameters
 let opts = readOptions({}, qs);
 let optsKey = "";
@@ -49,7 +50,7 @@ followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/fra
 const els = {
   artA: $("artA"), artB: $("artB"), artPh: $("artPh"),
   title: $("title"), artist: $("artist"), album: $("album"), info: $("info"),
-  lyr: $("lyr"), scroll: $("lyrScroll"), note: $("lyrNote"),
+  lyr: $("lyr"), scroll: $("lyrScroll"), note: $("lyrNote"), idle: $("idle"),
 };
 
 const HEX = /^#[0-9a-f]{3,8}$/i;
@@ -132,6 +133,9 @@ function setText(t) {
 function showTrack(t) {
   if (!t) {
     body.classList.add("idle");
+    // The note is the shared wording, so an idle screen reads the same here as in every look.
+    const nextIdle = statusWords("idle", ag.connected);
+    if (els.idle && els.idle.textContent !== nextIdle) els.idle.textContent = nextIdle;
     body.classList.remove("paused");
     shownId = null;
     setExpanded(false);
@@ -194,45 +198,66 @@ function renderControls() {
 // arrow press after a drag counts on from the drag.
 const requestSeek = (ms) => bar.seek(ms);
 
-// ---- lyrics panel ----
+// ---- lyrics and visualizer panel ----
 const monitorKey = () => {
   const m = qs.get("monitor");
   if (m) return m;
   const s = window.screen || {};
   return `${s.availLeft ?? 0},${s.availTop ?? 0},${s.width}x${s.height}`;
 };
-const LYR_KEY = "afterglow.album.lyrics." + monitorKey();
-let lyricsOpen = lyricsParam || store.get(LYR_KEY) === "1";   // the bar's lyrics button (cover layout)
-// the card layout always shows the lyrics (its button is hidden)
-const lyricsShown = () => lyricsOpen || isCardLayout(opts);
-let lyrShownWas = null;
-// on the player bar, before the settings gear, lit while the lyrics are open
+const PANEL_KEY = "afterglow.album.panel." + monitorKey();
+const savedPanel = store.get(PANEL_KEY);
+const legacyLyrics = savedPanel === null && store.get("afterglow.album.lyrics." + monitorKey()) === "1";
+let panelChoice = savedPanel === "visualizer" ? "visualizer" : "";
+if (savedPanel === "lyrics" || legacyLyrics) panelChoice = "lyrics";
+if (qs.get("visualizer") === "1") panelChoice = "visualizer";
+else if (qs.get("lyrics") === "1") panelChoice = "lyrics";
+const activePanel = () => ag.track ? panelChoice || (isCardLayout(opts) ? "lyrics" : "") : "";
+const lyricsShown = () => activePanel() === "lyrics";
+const panelEl = $("panel"), visualizerEl = $("visualizer");
+const drawVisualizer = createVisualizer(visualizerEl);
+let shownPanel = "";
+
+function togglePanel(panel) {
+  if (panel === "lyrics" && lyricsShown() && isCardLayout(opts)) return;
+  panelChoice = panelChoice === panel ? "" : panel;
+  store.set(PANEL_KEY, panelChoice);
+  syncPanel();
+}
+
+// Keep the two modes together on the player bar, before the settings gear.
 const LYRICS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h10.5M4 17h13"/></g></svg>';
+const VISUALIZER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-6v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 const lyrBtn = bar.addButton({
   id: "lyrics", label: "Show lyrics", icon: LYRICS_ICON, pressed: false,
-  onClick: () => {
-    lyricsOpen = !lyricsOpen;
-    store.set(LYR_KEY, lyricsOpen ? "1" : "0");
-    applyLyricsOpen();
-  },
+  onClick: () => togglePanel("lyrics"),
 });
-function applyLyricsOpen() {
-  const shown = lyricsShown();
-  body.classList.toggle("lyr-open", shown);
-  if (lyrBtn) {
-    const label = lyricsOpen ? "Hide lyrics" : "Show lyrics";
-    // only in the cover layout, and only with a song (no lyrics to show without one)
-    const hide = isCardLayout(opts) || !ag.track;
-    if (lyrBtn.hidden !== hide) {
-      lyrBtn.hidden = hide;
-      bar.refresh();
-    }
-    lyrBtn.setAttribute("aria-pressed", String(lyricsOpen));
-    lyrBtn.title = label;
-    lyrBtn.setAttribute("aria-label", label);
+const visualizerBtn = bar.addButton({
+  id: "visualizer", label: "Show visualizer", icon: VISUALIZER_ICON, pressed: false,
+  onClick: () => togglePanel("visualizer"),
+});
+const panelButtons = [["lyrics", lyrBtn], ["visualizer", visualizerBtn]];
+
+function syncPanel() {
+  const shown = activePanel();
+  panelEl.hidden = !shown;
+  els.lyr.hidden = shown !== "lyrics";
+  visualizerEl.hidden = shown !== "visualizer";
+  body.classList.toggle("panel-open", !!shown);
+  const hideButtons = !ag.track;
+  const refresh = panelButtons.some(([, button]) => button.hidden !== hideButtons);
+  for (const [panel, button] of panelButtons) {
+    const pressed = shown === panel;
+    const canHide = pressed && !(panel === "lyrics" && isCardLayout(opts));
+    const label = `${canHide ? "Hide" : "Show"} ${panel}`;
+    button.hidden = hideButtons;
+    button.setAttribute("aria-pressed", String(pressed));
+    button.title = label;
+    button.setAttribute("aria-label", label);
   }
-  if (shown === lyrShownWas) return;
-  lyrShownWas = shown;
+  if (refresh) bar.refresh();
+  if (shown === shownPanel) return;
+  shownPanel = shown;
   relayoutOverlay();
   lyrKey = "";
   updateLyrics(true);
@@ -258,7 +283,9 @@ function updateLyrics(force) {
   else if (t) {
     mode = "note";
     const st = ok ? l.status : "loading";
-    note = st === "loading" ? "Looking for lyrics" : st === "instrumental" ? "Instrumental" : "No lyrics for this song";
+    // The shared wording (shared/lyricstatus.js), and a plain lyric with no text to show is a
+    // missing lyric, not a note about timing.
+    note = statusWords(st, ag.connected) || STATUS.unavailable;
   }
   const key = (ok ? l.track_id : "") + "|" + mode + "|" + (mode === "synced" ? ls.length : text.length) + "|" + note;
   // A replacement message can have the same length with new text or timings.
@@ -290,8 +317,9 @@ function updateLyrics(force) {
     els.scroll.textContent = text;
     needMeasure = true;
   } else if (mode === "note") {
-    els.note.textContent = note;
+    if (els.note.textContent !== note) els.note.textContent = note;
   }
+  if (mode !== "note" && els.note.textContent) els.note.textContent = "";
 }
 
 els.scroll.addEventListener("click", (e) => {
@@ -324,7 +352,7 @@ function lineAt(pos) {
 }
 
 function lyricsFrame(pos, dt) {
-  // the panel is laid out whenever it is open (body.lyr-open); sizes are measured
+  // the lyrics are laid out whenever their panel is open; sizes are measured
   // only when its content or size changes, not every frame
   if (!lyricsShown()) return;
   if (lyrMode === "plain") {
@@ -881,7 +909,7 @@ function applyOptions() {
     setAlbumText(els.album, ag.track, opts.album);
     setAlbumText($("bigAlbum"), ag.track, opts.album);
   }
-  applyLyricsOpen();
+  syncPanel();
   // the layout or the card's size may have changed: the bar looks again at where it sits under
   // the song card and the room it takes, now rather than at the next pointer move
   bar.refresh();
@@ -918,6 +946,7 @@ syncReduced();
 
 let springStart = -1e9;      // performance.now() of the last track change
 const AUDIO_FRESH_MS = 1000;
+const VISUALIZER_AUDIO_FRESH_MS = 600;
 let lastAudioAt = -1e9, pulse = 0, lastBeatSeen = false;
 let level = 0.35, lastT = performance.now(), ambientAt = -1e9;
 const STILL_PHASE = 0.45;
@@ -977,15 +1006,33 @@ function frame(now) {
   expandFrame(dt, now);
   if (ambient) backLayer.step(now);
   if (ag.track) lyricsFrame(ag.positionMs(), dt);
+  if (shownPanel === "visualizer" && !overlayOn) {
+    const live = ag.playback?.track_id === ag.track.id && ag.playback.playing &&
+      now - lastAudioAt < VISUALIZER_AUDIO_FRESH_MS;
+    drawVisualizer(live ? ag.audio : null, dt, still || reduced);
+  }
 }
 
-ag.on("track", () => { showTrack(ag.track); updatePaused(); applyLyricsOpen(); });
+ag.on("track", () => {
+  if (ag.track?.id !== shownId) lastAudioAt = -Infinity;
+  showTrack(ag.track);
+  updatePaused();
+  syncPanel();
+});
 ag.on("playback", () => {
   updatePaused();
   renderControls();
   motionPlayState();
 });
 ag.on("lyrics", () => updateLyrics(false));
+// A connection change changes the idle note (Waiting for Afterglow…) and a note about a song with
+// no lyric, so both are set again (AG32).
+function syncConnection() {
+  if (!ag.track) showTrack(null);
+  else updateLyrics(false);
+}
+ag.on("status", syncConnection);
+syncConnection();   // nothing played yet: the note says so from the first frame, not a blank album
 
 // idle: the expanded cover's corner button fades out with the cursor (the bar hides itself)
 addEventListener("afterglow:idle", (e) => body.classList.toggle("ui-idle", !!(e.detail && e.detail.idle)));
@@ -1011,7 +1058,7 @@ addEventListener("keydown", (e) => {
 
 applyOptions();
 applyColors({});
-applyLyricsOpen();
+syncPanel();
 syncBarPlace();
 renderControls();
 startVisibleLoop(frame);

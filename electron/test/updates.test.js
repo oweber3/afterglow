@@ -139,7 +139,7 @@ test('Windows, automatic (the default): a new version downloads in the backgroun
   const t = updateText(s);
   assert.equal(t.action, 'install');
   assert.equal(t.actionLabel, 'Restart now');
-  assert.match(t.line, /1\.2\.0 is ready\. It installs when Afterglow quits/);
+  assert.match(t.line, /1\.2\.0 is ready\. It installs the next time Afterglow starts/);
   assert.match(t.banner, /1\.2\.0 is ready/);
   assert.match(t.tray, /Restart to update to 1\.2\.0/);
 
@@ -177,10 +177,10 @@ test('Windows, setting off: says a version is available; downloads only when ask
   assert.equal(u.act(), 'download');
   await u.downloading;
   assert.equal(u.getState().status, 'ready');
-  assert.equal(engine.installOnQuit, true, 'the user asked for it: it installs on quit');
+  assert.equal(engine.installOnQuit, true, 'the user asked for it: it installs next time');
 });
 
-test('turning the setting on downloads a waiting version; off stops install on quit', async () => {
+test('turning the setting on downloads a waiting version; off stops the next-launch install', async () => {
   const engine = fakeEngine({ check: { available: true, version: '2.0.0' } });
   const u = new Updater({ mode: 'install', currentVersion: '1.0.0', engine, autoInstall: false, timers: fakeTimers() });
   await u.check();
@@ -452,7 +452,7 @@ test('package.json: electron-updater ships with the app; the Windows build publi
 
 // -- edge cases (fresh-eyes review) --------------------------------------------------
 
-test('the setting turned off mid-download: install-on-quit stays on until the download ends, then follows the setting', async () => {
+test('the setting turned off mid-download: a partial download is never armed', async () => {
   const engine = fakeEngine({ check: { available: true, version: '2.0.0' } });
   const flags = [];
   engine.setInstallOnQuit = (on) => { engine.installOnQuit = on; flags.push(on); };
@@ -461,15 +461,15 @@ test('the setting turned off mid-download: install-on-quit stays on until the do
   const u = new Updater({ mode: 'install', currentVersion: '1.0.0', engine, timers: fakeTimers() });
   await u.check();
   u.setAutoInstall(false);
-  assert.equal(engine.installOnQuit, true, 'electron-updater only sets up install-on-quit if the flag is on when the download ends');
+  assert.deepEqual(flags, [], 'no marker while downloading');
   finish();
   await u.downloading;
   assert.equal(engine.installOnQuit, false, 'then the setting applies');
   assert.equal(u.getState().installOnQuit, false);
-  assert.equal(updateText(u.getState()).line, 'Version 2.0.0 is ready. Click Restart now to install it.', 'no promise of an install on quit');
+  assert.equal(updateText(u.getState()).line, 'Version 2.0.0 is ready. Click Restart now to install it.', 'no promise of installation');
   u.setAutoInstall(true);
   assert.equal(engine.installOnQuit, true);
-  assert.match(updateText(u.getState()).line, /installs when Afterglow quits/);
+  assert.match(updateText(u.getState()).line, /installs the next time Afterglow starts/);
 });
 
 test('a check that ends after the user clicked "Download update" does not undo the download', async () => {
@@ -598,20 +598,6 @@ test('Mac, a version it can\'t install (no Mac files, signed differently): the d
   assert.equal(u2.getState().manual, null);
 });
 
-test('quitting: the engine is told only when an update is ready', async () => {
-  const engine = fakeEngine({ check: { available: true, version: '1.3.0' } });
-  engine.beforeQuit = () => engine.calls.push('beforeQuit');
-  const u = new Updater({ mode: 'install', currentVersion: '1.2.0', engine, timers: fakeTimers() });
-  u.beforeQuit();
-  await u.check();
-  await u.downloading;
-  u.beforeQuit();
-  assert.deepEqual(engine.calls, ['check', 'download', 'beforeQuit']);
-  // The Windows engine has none: nothing happens.
-  delete engine.beforeQuit;
-  u.beforeQuit();
-});
-
 test('designated requirement: a certificate-signed copy demands the same certificate; ad-hoc can\'t', () => {
   const out = 'Executable=/Applications/Afterglow.app/Contents/MacOS/Afterglow\ndesignated => identifier "com.afterglow.desktop" and certificate root = H"0123abcd"\n';
   const req = parseDesignatedRequirement(out);
@@ -657,11 +643,12 @@ function fakeMac({ latest = '1.4.0', zip = Buffer.from('pretend this is a zipped
     }
     throw new Error(`unexpected ${cmd}`);
   };
-  m.engine = macUpdateEngine({
+  m.restart = () => macUpdateEngine({
     fetchFn: m.fetchFn, currentVersion: '1.3.0', openUrl: (u) => m.opened.push(u), arch, bundle: '/Applications/Afterglow.app',
     workDir, run: m.run, spawn: (cmd, args) => m.spawned.push([cmd, ...args]), quit: () => { m.quits += 1; }, pid: 4242, ...(now ? { now } : {}),
     shPath: (p) => p.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replace(/\\/g, '/'),
   });
+  m.engine = m.restart();
   m.done = () => fs.rmSync(workDir, { recursive: true, force: true });
   return m;
 }
@@ -681,18 +668,19 @@ test('Mac engine: finds the version, downloads it, checks the SHA-512 and signat
       ['codesign', '--verify', '--deep'],
       ['codesign', '-d', '-r-'],
     ], 'ad-hoc copy: no certificate check');
-    assert.ok(!fs.existsSync(path.join(m.workDir, '1.4.0', 'update.zip')), 'the zip is removed once unpacked');
+    assert.ok(fs.existsSync(path.join(m.workDir, '1.4.0', 'update.zip')), 'the zip is kept for verification next launch');
     assert.ok(fs.existsSync(path.join(m.workDir, '1.4.0', 'app', 'Afterglow.app')));
 
-    m.engine.install();
+    await m.engine.install();
+    await tick();
     assert.equal(m.quits, 1);
     assert.deepEqual(m.spawned, [['/bin/sh', path.join(m.workDir, 'install.sh')]]);
     const script = fs.readFileSync(path.join(m.workDir, 'install.sh'), 'utf8');
     assert.match(script, /^PID=4242$/m);
     assert.match(script, /^APP='\/Applications\/Afterglow\.app'$/m);
     assert.match(script, /^RELAUNCH=1$/m);
-    m.engine.beforeQuit();
-    m.engine.install();
+    m.engine.beforeQuit?.();
+    await m.engine.install();
     assert.equal(m.spawned.length, 1, 'started once');
   } finally {
     m.done();
@@ -712,7 +700,7 @@ test('Mac engine: a damaged or wrong-sized download is refused before anything i
       await assert.rejects(m.engine.download(), msg, what);
       assert.deepEqual(m.ran, [], `${what}: nothing unpacked or run`);
       assert.ok(!fs.existsSync(path.join(m.workDir, '1.4.0')), `${what}: the download is removed`);
-      m.engine.install();
+      await m.engine.install();
       assert.deepEqual(m.spawned, [], `${what}: nothing to install`);
     } finally {
       m.done();
@@ -785,19 +773,23 @@ test('Mac engine: releases it can\'t install by itself offer the download page',
   } finally { m.done(); }
 });
 
-test('Mac engine: installing on quit follows the setting; cleanup keeps the log', async () => {
+test('Mac engine: installing at the next launch follows the setting; cleanup keeps the log', async () => {
   const m = fakeMac();
   try {
     await m.engine.check();
     await m.engine.download();
     m.engine.setInstallOnQuit(false);
-    m.engine.beforeQuit();
+    m.engine.beforeQuit?.();
     assert.deepEqual(m.spawned, []);
     m.engine.setInstallOnQuit(true);
-    m.engine.beforeQuit();
+    m.engine.beforeQuit?.();
+    assert.deepEqual(m.spawned, [], 'quit never installs');
+    await m.engine.cleanup();
+    assert.equal(await m.restart().installPending(), true);
     assert.equal(m.spawned.length, 1);
-    assert.equal(m.quits, 0, 'already quitting');
-    assert.match(fs.readFileSync(path.join(m.workDir, 'install.sh'), 'utf8'), /^RELAUNCH=0$/m);
+    assert.equal(m.quits, 0, 'main quits before starting the backend');
+    assert.match(fs.readFileSync(path.join(m.workDir, 'install.sh'), 'utf8'), /^RELAUNCH=1$/m);
+    assert.equal(await m.restart().installPending(), false, 'never repeat a failed launch');
 
     fs.writeFileSync(path.join(m.workDir, 'update.log'), 'log');
     fs.writeFileSync(path.join(m.workDir, 'failed'), '1.4.0 failed');
@@ -821,8 +813,9 @@ test('Mac engine through the Updater: downloads in the background, then "Restart
     assert.equal(t.actionLabel, 'Restart now');
     assert.equal(t.banner, 'Afterglow 1.4.0 is ready to install.');
     assert.equal(u.act(), 'install');
+    await tick();
     assert.equal(m.quits, 1);
-    u.beforeQuit();
+    u.stop();
     assert.equal(m.spawned.length, 1);
   } finally {
     m.done();
@@ -939,14 +932,14 @@ test('swap script, for real: installing on quit does not start the app', { skip:
   }
 });
 
-test('main.js: the Mac updater is wired, and a ready update installs when Afterglow quits', () => {
+test('main.js: the Mac updater is wired, and a ready update never installs on quit', () => {
   const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
   assert.match(main, /updates\.macInstallBlocker\(\{ bundle \}\)/);
   assert.match(main, /updates\.macUpdateEngine\(\{/);
   assert.match(main, /arch: process\.arch/);
   assert.match(main, /reason, log \}\)/, 'the reason reaches the Updater');
   const shutdown = main.slice(main.indexOf('async function shutdown()'));
-  assert.ok(shutdown.indexOf('updater.beforeQuit()') > 0 && shutdown.indexOf('updater.beforeQuit()') < shutdown.indexOf('backend.stop()'));
+  assert.doesNotMatch(shutdown, /updater\.beforeQuit\(/);
 });
 
 // -- AG02: Windows downloaded updates install on NEXT LAUNCH, not on quit ----------
@@ -1030,8 +1023,12 @@ test('AG02: Windows downloads verify and install on next launch before the backe
     });
     const u2 = new Updater({ mode: 'install', currentVersion: '1.4.0', engine: eng2, timers: fakeTimers() });
     assert.equal(await u2.installPending(), true);
-    assert.deepEqual(spawned, [[exePath, ['--updated', '/S', '--force-run']]]);
-    assert.equal(fs.existsSync(marker), false, 'marker cleared after launch');
+    assert.equal(spawned.length, 1);
+    const [copy, flags] = spawned[0];
+    assert.notEqual(path.dirname(copy), pendingDir);
+    assert.deepEqual(fs.readFileSync(copy), exeBytes);
+    assert.deepEqual(flags, ['--updated', '/S', '--force-run']);
+    assert.equal(JSON.parse(fs.readFileSync(marker)).attempts, 1, 'spawn is not proof of a successful install');
 
     // Launch on 1.5.0 (even if marker/cache remained): does not reinstall, cleans pending/.
     fs.writeFileSync(marker, JSON.stringify({ version: '1.5.0', fileName: exeName, sha512: exeSha, channel: 'stable' }));
@@ -1182,7 +1179,14 @@ test('AG02: a cached installer that is not the file the release publishes is nev
     ok.checkResult = releaseCheck(c.fileName, c.sha, '1.6.0');
     const engOk = electronUpdaterEngine({ autoUpdater: ok, cacheDir: c.cacheDir, spawn: async (cmd, args) => { spawned.push([cmd, args]); return true; } });
     assert.equal(await engOk.installPending({ currentVersion: '1.5.0' }), true);
-    assert.deepEqual(spawned, [[path.join(c.pendingDir, c.fileName), ['--updated', '/S', '--force-run']]]);
+    assert.equal(spawned.length, 1);
+    fs.writeFileSync(path.join(c.pendingDir, c.fileName), 'replacement');
+    assert.deepEqual(fs.readFileSync(spawned[0][0]), c.bytes);
+    assert.equal(await engOk.installPending({ currentVersion: '1.5.0' }), false);
+    assert.equal(spawned.length, 1);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(c.cacheDir, updates.FAILED_INSTALL_FILE))).version, '1.6.0');
+    await engOk.installPending({ currentVersion: '1.6.0' });
+    assert.equal(fs.existsSync(path.join(c.cacheDir, updates.FAILED_INSTALL_FILE)), false);
   } finally {
     c.done();
   }
@@ -1389,7 +1393,7 @@ test('AG10: explicit Restart now awaits backend stop and Hue cleanup before hand
   const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
   assert.match(main, /beforeInstall:\s*stopForUpdate/);
   assert.match(main, /async function stopForUpdate\(\)/);
-  assert.match(main, /if \(!installingUpdate\) updater\.beforeQuit\(\)/);
+  assert.doesNotMatch(main, /updater\.beforeQuit\(\)/);
 });
 
 test('swap script, for real: a certificate-signed copy checks the same certificate before swapping', { skip: shSkip }, () => {
@@ -1496,7 +1500,8 @@ test('Mac Dev app: reads dev-mac.json on the dev-build prerelease, never the lat
     // Its own folder: Afterglow's downloads and failure note are never touched.
     assert.ok(fs.existsSync(path.join(`${m.workDir}-dev`, '0.2.1-dev.12', 'app', 'Afterglow Dev.app')));
     assert.ok(!fs.existsSync(m.workDir));
-    m.engine.install();
+    await m.engine.install();
+    await tick();
     assert.equal(m.quits, 1);
     const script = fs.readFileSync(path.join(`${m.workDir}-dev`, 'install.sh'), 'utf8');
     assert.match(script, /^APP='\/Applications\/Afterglow Dev\.app'$/m);
@@ -1574,3 +1579,48 @@ test('swap script, for real: Afterglow Dev.app (a space in its name) and a dev v
     fs.rmSync(r.root, { recursive: true, force: true });
   }
 });
+
+test('AG02: Mac rejects a changed zip at the next start', async (t) => {
+  const m = fakeMac();
+  t.after(m.done);
+  await m.engine.check();
+  await m.engine.download();
+  await m.engine.setInstallOnQuit(true);
+  fs.writeFileSync(path.join(m.workDir, '1.4.0', 'update.zip'), 'changed');
+  assert.equal(await m.restart().installPending(), false);
+  assert.deepEqual(m.spawned, []);
+});
+
+for (const failure of ['missing installer', 'updater error', 'no quit', 'wallpaper still active']) {
+  test('AG10: Restart now handles ' + failure, async (t) => {
+    const c = winCache('restart');
+    t.after(c.done);
+    const au = fakeDownloadingAu(c);
+    const timers = fakeTimers();
+    const engine = electronUpdaterEngine({ autoUpdater: au, cacheDir: c.cacheDir, timers });
+    const events = [];
+    const u = new Updater({ mode: 'install', currentVersion: '1.5.0', engine, timers,
+      beforeInstall: () => { events.push('stop'); return failure !== 'wallpaper still active'; },
+      onInstallFailure: () => events.push('recover'),
+    });
+    await u.check();
+    await u.downloading;
+    if (failure === 'missing installer') fs.unlinkSync(au.downloadedUpdateHelper.file);
+    au.quitAndInstall = () => {
+      events.push('install');
+      if (failure === 'updater error') queueMicrotask(() => au.emit('error', new Error('no installer')));
+    };
+    const listeners = au.listenerCount('error');
+    u.act();
+    if (failure === 'no quit') {
+      await tick();
+      if (events.includes('install')) timers.fire();
+    }
+    await tick();
+    assert.deepEqual(events, failure === 'missing installer' ? []
+      : failure === 'wallpaper still active' ? ['stop'] : ['stop', 'install', 'recover']);
+    assert.equal(u.installing, false);
+    assert.equal(au.listenerCount('error'), listeners);
+    assert.equal(timers.pending.length, 0);
+  });
+}

@@ -184,8 +184,8 @@ function newestPyMtimeMs(dir) {
       }
       if (!entry.name.endsWith('.py')) continue;
       try {
-        const st = fs.statSync(p);
-        if (st.mtimeMs > newest) newest = st.mtimeMs;
+        const ms = Number(fs.statSync(p, { bigint: true }).mtimeNs / 1000000n);
+        if (ms > newest) newest = ms;
       } catch {
         // a file that went away while walking: not this build's business
       }
@@ -214,16 +214,16 @@ function computeBuildId({ root, mock = false, packaged = false, resourcesPath = 
   // backend left running from an older copy of the tree looked like this build.
   // Its newest .py file does change (an editor save, a git checkout): that tells
   // them apart, and a stale one is reported instead of reused. A backend started
-  // by hand (run.ps1) has no id of this kind, so it is only reused while nothing
+  // by hand (run.ps1) records the same stamp, so it is reused only while nothing
   // in afterglow/ changed since.
   return `source:${readBackendVersion(resolved)}:${norm}:${Math.trunc(newestPyMtimeMs(path.join(resolved, 'afterglow')))}`;
 }
 
 function missingPackagedError(command, platform = process.platform) {
   if (platform === 'darwin') {
-    return new Error(`Afterglow's backend is missing (${command}). Reinstall Afterglow, or move Afterglow.app to Applications if macOS blocked it.`);
+    return new Error(`Part of Afterglow is missing (${command}). Reinstall Afterglow, or move Afterglow.app to Applications if macOS blocked it.`);
   }
-  return new Error(`Afterglow's backend is missing (${command}). Reinstall Afterglow, or check Windows Security protection history (or your antivirus quarantine) in case it was quarantined.`);
+  return new Error(`Part of Afterglow is missing (${command}). Reinstall Afterglow, or check Windows Security protection history (or your antivirus quarantine) in case it was quarantined.`);
 }
 
 function quarantineBlockedError(command, platform = process.platform, detail = '') {
@@ -284,24 +284,10 @@ class Backend {
     };
   }
 
-  // An Afterglow on the port is ours only if it is the same kind (mock feed or
-  // backend) and the same build. The mock feed has no build id of its own: its
-  // suffix ("mock") is the identity. A source build the app started answers with
-  // the folder, the version and the newest .py file, so a backend left running
-  // from an older copy of the tree is refused; one started by hand (run.ps1)
-  // answers without that stamp and can't be compared further, so it is reused
-  // (electron/README.md).
+  // A matching source stamp is required even for a manually started backend.
   matchesExpected(found) {
-    if (!found || found.status !== 'afterglow') return false;
-    if (Boolean(found.mock) !== Boolean(this.mock)) return false;
-    if (this.mock || !this.buildId) return true;
-    const own = String(this.buildId);
-    if (found.build === own) return true;
-    if (own.startsWith('source:')) {
-      const plain = own.replace(/:\d+$/, '');
-      if (plain !== own && found.build === plain) return true;
-    }
-    return false;
+    return found?.status === 'afterglow' && Boolean(found.mock) === Boolean(this.mock)
+      && (this.mock || !this.buildId || found.build === this.buildId);
   }
 
   // Start (or reuse a server already answering on the port) and wait until ready.
