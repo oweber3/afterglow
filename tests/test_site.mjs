@@ -19,6 +19,15 @@ test("site has an index page", () => {
   assert.ok(existsSync(join(root, "index.html")));
 });
 
+test("the update and removal FAQ distinguishes Windows cleanup from Mac caches", () => {
+  const html = readFileSync(join(root, "index.html"), "utf8");
+  const removal = html.split("How do I uninstall it?</summary>")[1].split("</details>")[0];
+  assert.match(removal, /Windows[^.]*removes[^.]*update/i);
+  assert.match(removal, /~\/Library\/Caches\/com\.afterglow\.desktop\.update/);
+  assert.match(removal, /~\/Library\/Logs/);
+  assert.match(html, /next time you open Afterglow/i);
+});
+
 for (const file of htmlFiles) {
   const name = relative(root, file);
   const html = readFileSync(file, "utf8");
@@ -287,7 +296,10 @@ test("each provider in the Sends tile is described by what the code really sends
 
   // NetEase: the title and artist go in the search, then lyrics_netease.py asks for the ids it picked.
   const neteasePy = readFileSync(join(repo, "afterglow", "lyrics_netease.py"), "utf8");
-  assert.match(neteasePy, /f"\{query\.title\} \{query\.artist\}"/, "the search is title and artist");
+  assert.match(neteasePy, /title = _CLEAN_MARK\.sub\("", query\.title\)\.strip\(\) or query\.title/,
+    "the search title comes from the track title with the clean label removed");
+  assert.match(neteasePy, /search_params = \{"s": f"\{title\} \{query\.artist\}"\.strip\(\), "type": 1, "limit": 10\}/,
+    "the only song details in the search are title and artist");
   assert.match(neteasePy, /\{"id": song_id/, "the lyric request is the NetEase song id");
   assert.match(neteasePy, /MAX_CANDIDATES = \d+/, "it works through a few candidates");
   const netease = about("NetEase").find((s) => /ID/i.test(s));

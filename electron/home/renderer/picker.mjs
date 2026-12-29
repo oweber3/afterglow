@@ -1,8 +1,8 @@
-import { HOME_LOOKS, galleryLooks, nextLook, primaryLabel, screenLook, screenTitle, toggledScreenView } from "./model.mjs";
+import { HOME_LOOKS, galleryLooks, hasMoreBelow, lookFor, nextLook, primaryLabel, screenLook, screenTitle, toggledScreenView } from "./model.mjs";
 import { previewEl } from "./previews.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 
-const looks = new Map(HOME_LOOKS.map((look) => [look.view, look]));
+const knownViews = new Set(HOME_LOOKS.map((look) => look.view));
 
 export function createLookPicker({ setView, setFavourite, onLook }) {
   const $ = (id) => document.getElementById(id);
@@ -43,12 +43,12 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     tile.append(mini, caption);
     tile.addEventListener("click", () => chooseLook(look.view));
     grid.append(tile);
-    tiles.set(look.view, { tile, mini, marker });
+    tiles.set(look.view, { tile, mini, marker, look });
   }
 
   function chooseLook(view, moveFocus = false) {
     const screen = screens.find((item) => item.id === selectedId);
-    if (!screen || !looks.has(view)) return;
+    if (!screen || !knownViews.has(view)) return;
     const tile = tiles.get(view).tile;
     if (moveFocus) tile.focus({ preventScroll: true });
     revealSelection = true;
@@ -71,6 +71,12 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
   });
   $("look-prev").addEventListener("click", () => stepLook(-1));
   $("look-next").addEventListener("click", () => stepLook(1));
+
+  // A row the grid cuts in half reads as "more below" only when the grid says so: it
+  // fades its bottom edge (room.css .has-more) until the last row is in view.
+  const syncScrollCue = () => grid.classList.toggle("has-more", hasMoreBelow(grid));
+  grid.addEventListener("scroll", syncScrollCue, { passive: true });
+  window.addEventListener("resize", syncScrollCue);
 
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -96,6 +102,7 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
       }
     }
     paintRows();
+    onLook(lookFor(selectedView)); // the main screen's look may have changed (lock screen mode)
   });
 
   function makeRow(id) {
@@ -145,7 +152,7 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
       const title = screenTitle(screen);
       if (!rows.has(id)) rows.set(id, makeRow(id));
       const entry = rows.get(id);
-      const look = looks.get(screenLook(screen, rememberedLooks.get(id), selectedView));
+      const look = lookFor(screenLook(screen, rememberedLooks.get(id), selectedView));
       entry.row.style.setProperty("--look-colour", look.colour);
       entry.select.setAttribute("aria-pressed", String(id === selectedId));
       entry.toggle.setAttribute("aria-checked", String(active));
@@ -161,7 +168,7 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     });
 
     const sameLook = screens.every((screen) => screenLook(screen, rememberedLooks.get(screen.id), selectedView) === selectedView);
-    const name = looks.get(selectedView).name;
+    const name = lookFor(selectedView).name;
     $("apply-look").disabled = sameLook;
     $("apply-look").textContent = sameLook ? `All screens use ${name}` : `Use ${name} on all screens`;
   }
@@ -169,29 +176,32 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
   function paintSelection() {
     const screen = screens.find((item) => item.id === selectedId);
     selectedView = screenLook(screen, rememberedLooks.get(selectedId));
-    const look = looks.get(selectedView);
+    const look = lookFor(selectedView);
     $("screens-sec").hidden = screens.length < 2;
     $("looks-heading").textContent = screen && screens.length > 1 ? `Screen ${screen.number} looks` : "Looks";
     $("look-title").textContent = look.name;
     $("look-description").textContent = look.description;
     const index = HOME_LOOKS.indexOf(look);
-    $("look-count").textContent = `${index + 1} of ${HOME_LOOKS.length}`;
+    // a look Home has no place for (a newer backend's) has none in the count either
+    $("look-count").textContent = index === -1 ? "" : `${index + 1} of ${HOME_LOOKS.length}`;
     document.body.style.setProperty("--look-colour", look.colour);
     document.body.style.setProperty("--look-ember", look.ember);
     document.body.style.setProperty("--look-violet", look.violet);
     onLook(look);
     paintGallery();
     if (revealSelection) {
-      const { tile } = tiles.get(selectedView);
-      if (!tile.hidden) tile.scrollIntoView({ block: "nearest" });
+      const entry = tiles.get(selectedView);
+      if (entry && !entry.tile.hidden) entry.tile.scrollIntoView({ block: "nearest" });
       revealSelection = false;
     }
     paintRows();
   }
 
   function paintGallery() {
-    const look = looks.get(selectedView);
-    const starred = favourites.includes(selectedView);
+    const look = lookFor(selectedView);
+    // a look Home can't draw can't be starred either
+    const starred = !look.unknown && favourites.includes(selectedView);
+    favourite.disabled = Boolean(look.unknown);
     favourite.setAttribute("aria-pressed", String(starred));
     favourite.setAttribute("aria-label", starred ? `Remove ${look.name} from favorites` : `Add ${look.name} to favorites`);
     favourite.title = starred ? "Remove from favorites" : "Add to favorites";
@@ -207,19 +217,20 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     $("favourites-empty").hidden = shown.length !== 0;
     grid.hidden = shown.length === 0;
 
-    for (const [view, { tile, marker }] of tiles) {
+    for (const [view, { tile, marker, look: tileLook }] of tiles) {
       const selected = view === selectedView;
       const isFavourite = favourites.includes(view);
       marker.toggleAttribute("hidden", !isFavourite);
-      tile.hidden = !shown.includes(looks.get(view));
-      tile.setAttribute("aria-label", `${looks.get(view).name}${isFavourite ? ", favorite" : ""}`);
+      tile.hidden = !shown.includes(tileLook);
+      tile.setAttribute("aria-label", `${tileLook.name}${isFavourite ? ", favorite" : ""}`);
       tile.setAttribute("aria-checked", String(selected));
       tile.disabled = !hasScreen;
       tile.tabIndex = view === tabStop ? 0 : -1;
     }
+    syncScrollCue();
   }
 
-  return function render({ screens: nextScreens = [], fullScreen, favourites: nextFavourites = [] }, art) {
+  function render({ screens: nextScreens = [], fullScreen, favourites: nextFavourites = [] }, art) {
     const sorted = sortMonitors(nextScreens);
     const signature = JSON.stringify([
       sorted.map(({ id, number, view, active, displayName, primary }) => [id, number, view, active, displayName, primary]),
@@ -229,7 +240,7 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     screenSignature = signature;
     const previousViews = new Map(screens.map(({ id, view }) => [id, view]));
     for (const screen of sorted) {
-      if (looks.has(screen.view) && (screen.active || screen.view !== previousViews.get(screen.id))) {
+      if (knownViews.has(screen.view) && (screen.active || screen.view !== previousViews.get(screen.id))) {
         rememberedLooks.set(screen.id, screen.view);
       }
     }
@@ -246,7 +257,14 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     primary.setAttribute("aria-pressed", String(Boolean(fullScreen) && !primary.disabled));
     $("live-dot").hidden = primary.getAttribute("aria-pressed") !== "true";
     $("primary-label").textContent = primaryLabel(fullScreen, screens);
+  }
+
+  // The look picked for the main screen (on or off), for lock screen mode: null with no screens.
+  render.mainScreenLook = () => {
+    const screen = screens.find((item) => item.primary) ?? screens[0];
+    return screen ? screenLook(screen, rememberedLooks.get(screen.id)) : null;
   };
+  return render;
 
   function updateArt(art) {
     if (art === lastArt) return;

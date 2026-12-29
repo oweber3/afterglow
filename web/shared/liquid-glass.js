@@ -122,8 +122,6 @@ export function liquidGlass(popover, trigger) {
     popover.classList.toggle("lg-plain", !refract);
   }
 
-  new ResizeObserver(drawMap).observe(content);
-
   // While the panel grows or shrinks it frosts with the plain (compositor) blur; the edge bending
   // re-renders the backdrop through an SVG filter every frame, so it only joins once still.
   let settle = null;
@@ -131,6 +129,25 @@ export function liquidGlass(popover, trigger) {
     popover.classList.add("lg-moving");
     clearTimeout(settle);
     settle = setTimeout(() => popover.classList.remove("lg-moving"), 900);
+  }
+
+  // The contents changing size while open (a section folding out): plain frost while it moves,
+  // and the edge map drawn once, for the size it settles at.
+  let mapTimer = null;
+  new ResizeObserver(() => {
+    if (!popover.matches(":popover-open")) return;
+    moving();
+    clearTimeout(mapTimer);
+    mapTimer = setTimeout(drawMap, 150);
+  }).observe(content);
+
+  // Never taller than the room below its button: past that the contents scroll. Always capped (not
+  // only when it starts too tall), so contents that grow later stay inside the window too.
+  function fit() {
+    const where = placement(trigger.getBoundingClientRect(), { width: content.offsetWidth, height: Infinity }, { width: innerWidth, height: innerHeight });
+    content.style.maxHeight = `${where.maxHeight}px`;
+    content.style.overflowY = "auto";
+    return where;
   }
 
   // Before it shows: start as the button.
@@ -149,15 +166,7 @@ export function liquidGlass(popover, trigger) {
   // panel, pick the side and cap its height to the room below.
   popover.addEventListener("toggle", (e) => {
     if (e.newState !== "open") return;
-    content.style.removeProperty("max-height");
-    content.style.removeProperty("overflow-y");
-    const size = { width: content.offsetWidth, height: content.scrollHeight };
-    const where = placement(trigger.getBoundingClientRect(), size, { width: innerWidth, height: innerHeight });
-    popover.dataset.lgH = where.h;
-    if (where.maxHeight !== null) {
-      content.style.maxHeight = `${where.maxHeight}px`;
-      content.style.overflowY = "auto";
-    }
+    popover.dataset.lgH = fit().h;
     drawMap();
   });
 
@@ -176,8 +185,17 @@ export function liquidGlass(popover, trigger) {
     }, 0);
   });
 
+  // The window resized while open: the room below and to the sides changed.
+  addEventListener("resize", () => {
+    if (popover.matches(":popover-open")) popover.dataset.lgH = fit().h;
+  });
+
   applyRefraction();
   return {
+    // The page changed the contents' height while open: keep them inside the window.
+    refit() {
+      if (popover.matches(":popover-open")) fit();
+    },
     setRefraction(on) {
       if (refract === (on !== false)) return;
       refract = on !== false;

@@ -43,7 +43,7 @@ There is no mock feed in the installed app. To try it against the mock, start th
 
 ```powershell
 .venv\Scripts\python mock\feed.py --port 8913          # in the repo, leave it running
-$env:AFTERGLOW_PORT = "8913"; $env:AFTERGLOW_QUIT_AFTER_MS = "60000"
+$env:AFTERGLOW_MOCK = "1"; $env:AFTERGLOW_PORT = "8913"; $env:AFTERGLOW_QUIT_AFTER_MS = "60000"
 & "$env:LOCALAPPDATA\Programs\Afterglow\Afterglow.exe"
 ```
 
@@ -291,7 +291,7 @@ There is no mock feed in the built app. To try it against the mock, start the mo
 ```
 
 ```bash
-open -n packaging/out/mac-arm64/Afterglow.app --env AFTERGLOW_PORT=8913 --env AFTERGLOW_QUIT_AFTER_MS=60000
+open -n packaging/out/mac-arm64/Afterglow.app --env AFTERGLOW_MOCK=1 --env AFTERGLOW_PORT=8913 --env AFTERGLOW_QUIT_AFTER_MS=60000
 ```
 
 ### Testing a build

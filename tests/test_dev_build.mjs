@@ -7,7 +7,7 @@ import { devBuildConfig, devVersion, DEV_URL, DEV_SETUP, DEV_DMG_BUILT, DEV_MAC_
 
 const pkg = JSON.parse(readFileSync(new URL("../electron/package.json", import.meta.url), "utf8"));
 const normal = pkg.build;
-const dev = devBuildConfig(normal);
+const dev = devBuildConfig(normal, { platform: "win32", arch: "x64" });
 
 test("every name Windows tells apps apart by is different", () => {
   assert.notEqual(dev.appId, normal.appId);
@@ -44,6 +44,17 @@ test("Mac: Afterglow Dev.app with its own bundle id and disk image name", () => 
   assert.equal(dev.dmg.title, "Afterglow Dev ${version}");
   assert.equal(DEV_MAC_DMG, "Afterglow-Dev-Mac.dmg");
   assert.equal(normal.dmg.artifactName, "Afterglow-${version}-${arch}.${ext}", "the normal one is unchanged");
+});
+
+test("Mac Dev on Apple Silicon bundles the signed lock screen wallpaper", () => {
+  const macDev = devBuildConfig(normal, { platform: "darwin", arch: "arm64" });
+  assert.equal(macDev.beforePack, "./mac-wallpaper/before-pack.js");
+  assert.equal(macDev.mac.extraFiles[0].to, "Extensions/AfterglowWallpaper.appex");
+  assert.match("Extensions/AfterglowWallpaper.appex/Contents/MacOS/AfterglowWallpaper", new RegExp(macDev.mac.signIgnore[0]));
+  assert.ok(macDev.mac.extraResources[0].filter.includes("frame-service.node"));
+  assert.ok(macDev.mac.extraResources[0].filter.includes("Phosphene-LICENSE.txt"));
+  assert.equal(devBuildConfig(normal, { platform: "darwin", arch: "x64" }).mac.extraFiles, undefined);
+  assert.equal(normal.mac.extraFiles, undefined);
 });
 
 test("versions: above the latest release, rising with each build", () => {

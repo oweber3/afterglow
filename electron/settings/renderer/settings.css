@@ -302,6 +302,8 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
   grid-template-columns: minmax(42px, 1fr) minmax(0, calc(var(--hero-h) * 16 / 9)) minmax(42px, 1fr);
   align-items: center;
   gap: var(--ag-space-26) var(--ag-space-24);
+  max-width: calc(var(--hero-h) * 16 / 9 + 2 * var(--ag-space-46));
+  margin-inline: auto;
   padding: var(--ag-space-8) var(--ag-space-18);
 }
 .hero-lamp {
@@ -506,8 +508,9 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 }
 
 /* Selected view's settings panel. Its rows keep the one row width (--row-w), like the rows of
-   every other tab, however wide the window is. */
-.view-panel { position: relative; margin-top: var(--ag-space-18); max-width: var(--row-w); }
+   every other tab, however wide the window is, centered under the looks: only a split page
+   pushes its settings to the left, to make room for its preview. */
+.view-panel { position: relative; margin: var(--ag-space-18) auto 0; max-width: var(--row-w); }
 .vp-head, .vp-rows { max-width: var(--col-w); }
 .vp-head {
   display: flex;
@@ -524,7 +527,8 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 
 /* Shared page headers, headings, and liquid-glass groups */
 .page.plain .content { max-width: var(--page-w); padding-top: var(--ag-space-18); }
-.page.plain .content > * { max-width: var(--row-w); }
+/* No preview on a plain page, so its column sits in the middle of the window. */
+.page.plain .content > * { max-width: var(--row-w); margin-inline: auto; }
 /* A split page puts its settings in the one row width (--row-w) and the live preview beside
    them, so its rows are as wide as a plain page's, whatever the window's size. The preview
    takes what is left; below 1000 px (the rule further down) both stack in that column. */
@@ -590,7 +594,9 @@ body.mac .titlebar { padding: 0 var(--ag-space-22) 0 84px; }
 .group > div + .setting::before,
 .group > .setting + div .setting::before,
 #lights-bridges .setting::before,
-#lights-govee-devices .setting::before {
+#lights-govee-devices .setting::before,
+#lights-bluetooth-devices > .setting::before,
+.strip-panel .setting + .setting::before {
   content: "";
   position: absolute;
   top: 0;
@@ -610,6 +616,9 @@ fieldset.setting > legend.text { float: left; padding: 0; }
   font-size: var(--ag-text-12);
   color: var(--room-muted);
 }
+/* Credits (General): the notice that did not open, under the row whose button asked for it. */
+.setting .text .notices-error { color: var(--ag-error); }
+.setting .text .notices-error:empty { display: none; }
 .setting.disabled { opacity: .48; }
 .control { display: flex; flex-direction: column; align-items: flex-end; gap: var(--ag-space-10); min-width: 0; }
 .control.end { flex-direction: row; justify-content: flex-end; align-items: center; gap: var(--ag-space-12); }
@@ -879,7 +888,7 @@ input[type="color"].color-well::-webkit-color-swatch { border: 0; border-radius:
   -webkit-mask-composite: xor;
   mask-composite: exclude;
 }
-.pvscreen .ring:not(.pulse)::before {
+.pvscreen .ring:not(.pulse):not(.ambient)::before {
   content: "";
   position: absolute;
   top: 50%;
@@ -891,6 +900,16 @@ input[type="color"].color-well::-webkit-color-swatch { border: 0; border-radius:
   animation: orbit 4s linear infinite paused;
 }
 .pvscreen .ring.pulse { background: var(--glow, var(--ag-white)); animation: pulse calc(var(--beat, 535) * 1ms) ease-in-out infinite paused; }
+.pvscreen .ring.ambient {
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    var(--glow-top, var(--glow, var(--ag-white))) 0deg 45deg,
+    var(--glow-right, var(--glow, var(--ag-white))) 90deg 135deg,
+    var(--glow-bottom, var(--glow, var(--ag-white))) 180deg 225deg,
+    var(--glow-left, var(--glow, var(--ag-white))) 270deg 315deg,
+    var(--glow-top, var(--glow, var(--ag-white))) 360deg
+  );
+}
 .pvscreen .ring.drift { inset: 3px; border-radius: var(--ag-radius-8); }
 .pvscreen .ring.drift::before {
   background: conic-gradient(
@@ -976,6 +995,18 @@ form.control.end { flex-wrap: wrap; }
 .govee-hint { margin: var(--ag-space-10) var(--ag-space-4) 0; }
 .follow { font-size: var(--ag-text-12-5); color: var(--ag-muted); white-space: nowrap; }
 .govee-off small { color: var(--ag-warning); }
+/* A Bluetooth strip's options, opened under its row (lightspage.mjs, renderStrips) */
+.strip .text { display: flex; flex-direction: column; align-items: flex-start; }
+.strip-more { margin-top: var(--ag-space-4); }
+.strip-panel { margin: 0 var(--ag-space-12) var(--ag-space-12); border-radius: var(--ag-radius-12); background: var(--ag-white-05); }
+.strip-panel[hidden] { display: none; }
+.strip-panel .setting { padding: var(--ag-space-12) var(--ag-space-16); }
+.strip-panel .field { width: 14em; }
+.strip-panel .setting[hidden] { display: none; }
+.strip-panel output { min-width: 11ch; } /* "Warmer 100" and "Neutral" take the same room */
+.strip-match { display: flex; align-items: center; gap: var(--ag-space-12); }
+.strip-white { width: var(--ag-space-28); height: var(--ag-space-28); border-radius: var(--ag-radius-6); background: var(--ag-white); }
+.strip-white[hidden] { display: none; }
 .tgt-pick { display: flex; align-items: center; gap: var(--ag-space-12); cursor: pointer; min-width: 0; }
 input.check {
   -webkit-appearance: none;

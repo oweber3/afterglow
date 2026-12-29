@@ -73,7 +73,8 @@ function updateLook() {
   root.style.setProperty("--hl", highlightFor(options.highlight, color, palette));
   reduced = motionOverride || motionPreference.matches || !!ag.settings?.reduced_motion;
   root.classList.toggle("reduced", reduced);
-  card.classList.toggle("glass", options.surface === "glass");
+  card.classList.toggle("glass", options.surface !== "clear");
+  card.classList.toggle("frosted", options.surface === "frosted");
   updateSong();
   updateDrift();
   remeasure = true;

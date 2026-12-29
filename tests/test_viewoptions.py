@@ -41,8 +41,12 @@ PINNED = {
     "glass_song_card": True, "glass_surface": "glass", "glass_highlight": "accent", "glass_rotation": "gentle",
     "glass_speed": "slow", "glass_tilt": "slight", "lens_text": "glow", "lens_accent_words": True,
     "liquid_background": "black", "liquid_highlight": "accent", "liquid_melt": True,
-    "map_fills_display": False, "map_tilted": True, "eclipse_flow": "auto",
-    "notifications_background": "black",
+    "map_fills_display": False, "map_tilted": True, "map_background": "black", "eclipse_flow": "auto",
+    "notifications_background": "black", "notifications_top": "none",
+    "album_karaoke": False, "bubbles_karaoke": False, "cascade_karaoke": False, "constellation_karaoke": False,
+    "kinetic_karaoke": False, "lens_karaoke": False, "neon_karaoke": False, "ribbon_karaoke": False,
+    "aura_karaoke": False, "glass_karaoke": False, "liquid_karaoke": False, "notifications_karaoke": False,
+    "map_karaoke": False, "eclipse_karaoke": False,
 }
 
 
@@ -52,8 +56,8 @@ def test_the_list_is_pinned():
     per_view: dict[str, int] = {}
     for key in PINNED:
         per_view[key.split("_")[0]] = per_view.get(key.split("_")[0], 0) + 1
-    assert per_view == {"album": 13, "bubbles": 14, "cascade": 11, "constellation": 12, "kinetic": 10,
-                        "neon": 9, "ribbon": 10, "lens": 4, "aura": 5, "glass": 6, "liquid": 3, "map": 2, "eclipse": 1, "notifications": 1}
+    assert per_view == {"album": 14, "bubbles": 15, "cascade": 12, "constellation": 13, "kinetic": 11,
+                        "neon": 10, "ribbon": 11, "lens": 5, "aura": 6, "glass": 7, "liquid": 4, "map": 4, "eclipse": 2, "notifications": 3}
 
 
 def test_every_option_is_sent_settable_and_saved():
@@ -146,6 +150,10 @@ def test_apply_settings_saves_valid_and_rejects_bad(tmp_path):
 def test_readme_documents_every_option():
     readme = (viewoptions.SPEC_PATH.parents[3] / "README.md").read_text(encoding="utf-8")
     rows = {line.split("|")[1].strip(): line for line in readme.splitlines() if line.startswith("| `")}
+    views = json.loads(viewoptions.SPEC_PATH.read_text(encoding="utf-8"))["views"]
+    for view in views.values():
+        assert (view["label"] in rows["`lyrics_font`"]) == ("lyrics_font" in view["lyrics"])
+    assert "Extra line shown" not in rows["`lyrics_extra`"]
     for key, default in PINNED.items():
         shown = str(default).lower() if isinstance(default, bool) else default
         assert f"`{key}`" in rows, key

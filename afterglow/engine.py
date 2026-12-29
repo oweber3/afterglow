@@ -19,10 +19,10 @@ from PIL import Image
 from . import __version__
 from . import protocol as P
 from .clock import PositionClock, WallClockWatch
-from .color import FALLBACK_COLOR, extract_colors
+from .color import FALLBACK_COLOR, extract_cover_details
 from .config import Config
 from .lights.model import Playback
-from .lyrics import DURATION_TOLERANCE_MS, fetch_lyrics
+from .lyrics import DURATION_TOLERANCE_MS, fetch_lyrics, recheck_word_sync
 from . import platform as plat
 from .platform.base import MediaReadError, MediaSnapshot, no_controls
 from .trackinfo import split_artist_album, track_id
@@ -147,7 +147,8 @@ class Engine:
     def __init__(self, config: Config, broadcast: Broadcast, cache_dir: Path | None = None,
                  lyrics_fetcher: LyricsFetcher | None = None,
                  motion_fetcher: MotionFetcher | None = None,
-                 cover_fetcher: CoverFetcher | None = None) -> None:
+                 cover_fetcher: CoverFetcher | None = None,
+                 word_rechecker: LyricsFetcher | None = None) -> None:
         self.config = config
         self._broadcast = broadcast
         base = cache_dir or default_cache_dir()
@@ -160,6 +161,12 @@ class Engine:
             self._art_cache_ok = False
         self.lyrics_dir = base / "lyrics"
         self._fetch_lyrics: LyricsFetcher = lyrics_fetcher or fetch_lyrics
+        # Background look for word timing when the lyrics shown are line-synced
+        # (lyrics.recheck_word_sync). Off when a test injects its own fetcher.
+        self._recheck_words: LyricsFetcher | None = (
+            word_rechecker if word_rechecker is not None or lyrics_fetcher is not None
+            else recheck_word_sync)
+        self._word_task: asyncio.Task[None] | None = None
         self._lyrics_task: asyncio.Task[None] | None = None
         self._lyrics_gen = 0  # bumped whenever a running lookup becomes stale
         self._lyrics_duration_until: int | None = None
@@ -577,27 +584,39 @@ class Engine:
         # newer mtime and reloads again instead of missing that write.
         mtime = self._mtime()
         config_changed = mtime != self._config_mtime
+        old_settings = self._settings_msg()
         if config_changed:
             self._config_mtime = mtime
-            old_settings = self._settings_msg()
             await asyncio.to_thread(self.config.reload)
-            for listener in self._config_listeners:
-                try:
-                    listener()
-                except Exception:
-                    log.exception("config listener failed")
-            if self._settings_msg() != old_settings:
-                await self._broadcast(self._settings_msg(), None)
-        if detected != self.monitors or config_changed:
+            await self._config_adopted(old_settings)
+            old_settings = self._settings_msg()
+        unsaved = bool(self.config.unsaved_monitors)
+        if detected != self.monitors or config_changed or unsaved:
+            before = self._monitors_msg()
             known = set(self.config.data["monitors"])
-            if any(m["id"] not in known for m in detected):
+            if unsaved or any(m["id"] not in known for m in detected):
                 # Our own write; the next pass re-reads it once, harmlessly.
+                old = self.config.data
                 await asyncio.to_thread(self.config.register_monitors, detected)
+                # A file that could not be read until now brings its own settings along.
+                if {**self.config.data, "monitors": None} != {**old, "monitors": None}:
+                    await self._config_adopted(old_settings)
             if detected != self.monitors:
                 log.info("monitors: %s", ", ".join(
                     f"{m['name']} {m['width']}x{m['height']} @{m['x']},{m['y']}" for m in detected))
+            changed = detected != self.monitors or config_changed
             self.monitors = detected
-            await self._broadcast(self._monitors_msg(), None)
+            if changed or self._monitors_msg() != before:  # not on every retry of a save
+                await self._broadcast(self._monitors_msg(), None)
+
+    async def _config_adopted(self, old_settings: dict[str, Any]) -> None:
+        for listener in self._config_listeners:
+            try:
+                listener()
+            except Exception:
+                log.exception("config listener failed")
+        if self._settings_msg() != old_settings:
+            await self._broadcast(self._settings_msg(), None)
 
     def _mtime(self) -> float:
         try:
@@ -841,9 +860,10 @@ class Engine:
         """Clear the duration wait and stop any running lookup."""
         self._lyrics_duration_until = None
         self._lyrics_gen += 1
-        task, self._lyrics_task = self._lyrics_task, None
-        if task is not None and not task.done() and task is not asyncio.current_task():
-            task.cancel()
+        for task in (self._lyrics_task, self._word_task):
+            if task is not None and not task.done() and task is not asyncio.current_task():
+                task.cancel()
+        self._lyrics_task = self._word_task = None
 
     def _should_retry_lyrics(self, duration_ms: int | None) -> bool:
         # If a rematch failed, keep the displayed lyrics and wait for a
@@ -893,12 +913,46 @@ class Engine:
                          ", word-synced" if lyrics.word_synced else "",
                          f", from {lyrics.source}" if lyrics.source else "")
                 await self._broadcast(P.lyrics_msg(lyrics), None)
+            if (lyrics.status == "synced" and not lyrics.word_synced
+                    and self._recheck_words is not None and self._word_task is None
+                    and gen == self._lyrics_gen):
+                self._word_task = asyncio.create_task(
+                    self._word_recheck_job(gen, tid, title, artist, album, duration_ms,
+                                           lyrics_kpoe, lyrics_netease),
+                    name="afterglow-lyrics-words")
         # The duration may have arrived during the lookup or its broadcast.
         if (gen == self._lyrics_gen and self.track is not None and self.track.id == tid
                 and self.track.duration_ms != duration_ms and self._lyrics_task is None
                 and self._should_retry_lyrics(self.track.duration_ms)):
             log.info("duration changed during lookup; looking up lyrics again")
             self._start_lyrics(refresh=True)
+
+    async def _word_recheck_job(self, gen: int, tid: str, title: str, artist: str, album: str,
+                                duration_ms: int | None, lyrics_kpoe: bool,
+                                lyrics_netease: bool) -> None:
+        """Swap line-synced lyrics for word-synced ones if a source has them now."""
+        assert self._recheck_words is not None
+        try:
+            result = await self._recheck_words(title, artist, album, duration_ms,
+                                               cache_dir=self.lyrics_dir,
+                                               lyrics_kpoe=lyrics_kpoe,
+                                               lyrics_netease=lyrics_netease)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # never let the recheck break the engine
+            log.exception("lyrics word recheck failed")
+            result = None
+        if gen != self._lyrics_gen or self.track is None or self.track.id != tid:
+            return
+        self._word_task = None
+        if result is None:
+            return
+        lyrics = _to_lyrics(tid, result)
+        if lyrics.status != "synced" or not lyrics.word_synced or self.lyrics.word_synced:
+            return
+        self.lyrics = lyrics
+        log.info("lyrics: now word-synced (%d lines), from %s", len(lyrics.lines), lyrics.source)
+        await self._broadcast(P.lyrics_msg(lyrics), None)
 
     # -- motion artwork (unofficial, optional) -----------------------------------
     async def _default_motion_fetch(self, title: str, artist: str, album: str,
@@ -1022,7 +1076,8 @@ class Engine:
         if self.lights_playback is not None:
             t = self.track
             self.lights_playback(
-                Playback(t.id, self.clock.playing, t.color, tuple(t.palette)) if t else None)
+                Playback(t.id, self.clock.playing, t.color, tuple(t.palette),
+                         tuple(t.lamp_colors or ())) if t else None)
 
     # -- album art -----------------------------------------------------------
     def _start_art_check(self, snap: MediaSnapshot, now: int, keep_schedule: bool = False) -> None:
@@ -1161,7 +1216,8 @@ class Engine:
             return False
         self._art_held = False
         try:
-            stored, color, palette = await asyncio.to_thread(self._store_art, data, digest)
+            stored, color, palette, palette_sides, lamp_colors = await asyncio.to_thread(
+                self._store_art, data, digest)
         except Exception:
             log.exception("could not process album art")
             return False
@@ -1181,6 +1237,8 @@ class Engine:
         self.track.art_url = f"/art/{digest}.jpg" if stored else None
         self.track.color = color
         self.track.palette = palette
+        self.track.palette_sides = palette_sides
+        self.track.lamp_colors = lamp_colors
         if not first:
             log.info("album art changed; color now %s", color)
         return True
@@ -1267,7 +1325,8 @@ class Engine:
             if digest in self._stale_art and time.monotonic() < self._stale_art_until:
                 log.info("album art: the online cover for %s looks like the previous song's; not used", title)
                 return
-            stored, color, palette = await asyncio.to_thread(self._store_art, data, digest)
+            stored, color, palette, palette_sides, lamp_colors = await asyncio.to_thread(
+                self._store_art, data, digest)
             if not self._online_cover_wanted(tid):  # the song changed, or the player's cover came
                 return
             assert self.track is not None
@@ -1276,6 +1335,8 @@ class Engine:
             self.track.art_url = f"/art/{digest}.jpg" if stored else None
             self.track.color = color
             self.track.palette = palette
+            self.track.palette_sides = palette_sides
+            self.track.lamp_colors = lamp_colors
             log.info("album art: using the online cover for %s — %s", title, artist)
             if self._track_announced:
                 self._notify_lights()
@@ -1289,11 +1350,12 @@ class Engine:
         """Still the same song, and no cover from the player meanwhile."""
         return self.track is not None and self.track.id == tid and self._art_source is None
 
-    def _store_art(self, data: bytes, digest: str) -> tuple[bool, str, list[str]]:
-        """(stored in the art cache, color, palette). Without a usable art
-        cache the colors are still taken from the cover."""
+    def _store_art(self, data: bytes, digest: str) -> tuple[
+            bool, str, list[str], dict[str, list[str]] | None, list[tuple[str, float]] | None]:
+        """(stored in the art cache, color, palette, palette_sides, lamp_colors). Without a
+        usable art cache the colors are still taken from the cover."""
         if not self._art_cache_ok:
-            return (False, *extract_colors(data))
+            return (False, *extract_cover_details(data))
         path = self.art_dir / f"{digest}.jpg"
         try:
             cached = path.stat().st_size > 0
@@ -1329,7 +1391,7 @@ class Engine:
             finally:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp_name)
-        return (True, *extract_colors(data))
+        return (True, *extract_cover_details(data))
 
     def _prune_art(self) -> None:
         files = sorted(self.art_dir.glob("*.jpg"), key=lambda p: p.stat().st_mtime)

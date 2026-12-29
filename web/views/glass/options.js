@@ -9,7 +9,7 @@
 //   glass_tilt        ?tilt=         flat | slight | medium | steep   how far it leans back
 //   glass_highlight   ?highlight=    accent | white | #rrggbb         the sung words' colour
 //                                   (in a URL the "#" may be left out: ?highlight=ff9f1c)
-//   glass_surface     ?surface=      glass | clear                    the card behind the words
+//   glass_surface     ?surface=      glass | clear | frosted          the card behind the words
 //   glass_song_card   ?songcard=     true | false (URL: 1 | 0)        the song and artist on top
 //
 // Text size, the lyric font and the accent colour are the shared lyric options
@@ -18,7 +18,7 @@
 export const ROTATION = Object.freeze({ off: 0, subtle: 4, gentle: 7, strong: 12 }); // degrees each way
 export const SPEED = Object.freeze({ slow: 34000, medium: 21000, fast: 12000 });    // ms per sway, there and back
 export const TILT = Object.freeze({ flat: 0, slight: 6, medium: 12, steep: 18 });    // degrees, top edge away
-export const SURFACES = Object.freeze(["glass", "clear"]);
+export const SURFACES = Object.freeze(["glass", "clear", "frosted"]);
 export const HIGHLIGHTS = Object.freeze(["accent", "white"]);
 
 export const DEFAULTS = Object.freeze({

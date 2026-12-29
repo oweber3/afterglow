@@ -359,3 +359,41 @@ test("aura.css: at Balanced the words' fades are not CSS transitions", () => {
   const still = css.indexOf("html.still .w,"), steps = css.indexOf("html.art-steps .w,");
   assert.ok(still >= 0 && steps > still, "comes after the still/reduced rule of the same weight, so it wins");
 });
+
+test("aura.css: at Balanced a written word opacity is blended on a layer, under the letters", () => {
+  const css = readFileSync(new URL("web/views/aura/aura.css", root), "utf8");
+  // A write onto a span with no layer paints the word again, its blurred glow copy with it; the
+  // layer Full's transitions make on demand is kept under the current line's words instead.
+  assert.match(css, /html\.art-steps \.line\.cur \.w, html\.art-steps \.line\.cur \.w > \.gl \{ will-change: opacity; \}/);
+  // A layer is stacked above the text it covers, so a layered glow would tint the sung word: the two
+  // copies go back to the order they have without one (dark shadow, glow, letters).
+  assert.match(css, /html\.art-steps \.line\.cur \.w > \.sh \{ position: relative; z-index: -2; \}/);
+  assert.match(css, /html\.art-steps \.line\.cur \.w > \.gl \{ position: relative; z-index: -1; \}/);
+  // the glow keeps its blurred shadows at every level: only the way it fades changes
+  assert.match(css, /\.w > \.gl \{[^}]*text-shadow:\s*\n?\s*0 0 0\.12em[^}]*0 0 1em/);
+});
+
+test("fadeWords: a word is written only while its value changes, and never again once it lands", () => {
+  const js = readFileSync(new URL("web/views/aura/aura.js", root), "utf8");
+  // only the element whose value changed is touched (a settled word is left alone: no repaint)
+  assert.match(js, /if \(ws !== w\.ws\) \{ w\.el\.style\.opacity = ws; w\.ws = ws; \}/);
+  assert.match(js, /if \(gs !== w\.gs\) \{ w\.gl\.style\.opacity = gs; w\.gs = gs; \}/);
+  assert.match(js, /if \(w\.done && w\.wo === look\.w && w\.go === look\.g\) continue;/,
+    "a word that reached its target is skipped, not re-faded");
+  // the loop's own maths (aura.js + stack.js): a fade lands on its target exactly, so the written
+  // string stops changing, and at 30 fps a 450 ms fade is a handful of writes, not one a frame
+  let o = 0, last = "", writes = 0;
+  for (let i = 0; i < 40; i++) {
+    o = fadeToward(o, 1, 1000 / 30, WORD_FADE_MS);
+    const s = o.toFixed(3);
+    if (s !== last) { writes++; last = s; }
+  }
+  assert.equal(o, 1, "landed exactly");
+  assert.ok(writes > 5 && writes <= 15, `a 450 ms fade is ${writes} writes, not 40`);
+  const settled = writes;
+  for (let i = 0; i < 40; i++) {
+    o = fadeToward(o, 1, 1000 / 30, WORD_FADE_MS);
+    if (o.toFixed(3) !== last) writes++;
+  }
+  assert.equal(writes, settled, "a settled word is not written again, frame after frame");
+});

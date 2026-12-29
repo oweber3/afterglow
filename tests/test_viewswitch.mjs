@@ -65,14 +65,14 @@ function setup({ monitors = [{ id: "M1", view: "neon" }], monitorId = "M1" } = {
 test("shows only with a monitor entry, titled with the next view", () => {
   const s = setup();
   assert.equal(s.wrap.hidden, false);
-  assert.equal(s.button.title, "Next view: Cascade (right-click for all views)");
-  assert.equal(s.button.getAttribute("aria-label"), "Next view: Cascade");
+  assert.equal(s.button.title, "Next look: Cascade (right-click for all looks)");
+  assert.equal(s.button.getAttribute("aria-label"), "Next look: Cascade");
   assert.equal(s.button.getAttribute("aria-haspopup"), "menu");
   assert.equal(s.button.getAttribute("aria-expanded"), "false");
   // the view changes under it: the title follows
   s.ag.monitors = { monitors: [{ id: "M1", view: "cascade" }] };
   for (const fn of s.monitorListeners) fn();
-  assert.equal(s.button.title, "Next view: Lens (right-click for all views)");
+  assert.equal(s.button.title, "Next look: Lens (right-click for all looks)");
   s.sw.destroy();
   const none = setup({ monitorId: null });
   assert.equal(none.wrap.hidden, true);

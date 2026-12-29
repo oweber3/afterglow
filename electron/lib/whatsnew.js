@@ -23,10 +23,11 @@ const RELEASES_URL = 'https://github.com/oweber3/afterglow/releases/tag/v';
 
 // One version's entry, made safe (strings only, bounded); null if unusable.
 // { version, date, highlights: [lines], more: changes not listed }
-function cleanVersion(v) {
+function cleanVersion(v, { lockScreenMode = false } = {}) {
   if (!v || typeof v !== 'object' || typeof v.version !== 'string' || !parseVersion(v.version)) return null;
   const items = Array.isArray(v.highlights) ? v.highlights : [];
-  const highlights = items.filter((t) => typeof t === 'string' && t.trim()).slice(0, MAX_ITEMS).map((t) => t.trim().slice(0, MAX_TEXT));
+  const intro = lockScreenMode && typeof v.lockScreenModeHighlight === 'string' ? v.lockScreenModeHighlight : '';
+  const highlights = [intro, ...items].filter((t) => typeof t === 'string' && t.trim()).slice(0, MAX_ITEMS).map((t) => t.trim().slice(0, MAX_TEXT));
   if (!highlights.length) return null;
   return {
     version: v.version.trim(),
@@ -44,9 +45,9 @@ function releaseUrl(version) {
   return `${RELEASES_URL}${version}`;
 }
 
-// The file's text -> [{ version, date, new, fixed, faster }], newest first.
+// The file's text -> [{ version, date, highlights, more }], newest first.
 // Missing, corrupt or odd: [] (the app then just has nothing to show).
-function parseNotes(text) {
+function parseNotes(text, options) {
   let data;
   try {
     data = JSON.parse(text);
@@ -57,7 +58,7 @@ function parseNotes(text) {
   const out = [];
   const seen = new Set();
   for (const v of list.slice(0, MAX_VERSIONS)) {
-    const c = cleanVersion(v);
+    const c = cleanVersion(v, options);
     if (c && !seen.has(c.version)) {
       seen.add(c.version);
       out.push(c);
@@ -66,9 +67,9 @@ function parseNotes(text) {
   return out.sort((a, b) => (isNewer(a.version, b.version) ? -1 : isNewer(b.version, a.version) ? 1 : 0));
 }
 
-function loadNotes(file = FILE, log = () => {}) {
+function loadNotes(file = FILE, log = () => {}, options) {
   try {
-    return parseNotes(fs.readFileSync(file, 'utf8'));
+    return parseNotes(fs.readFileSync(file, 'utf8'), options);
   } catch (err) {
     if (err.code !== 'ENOENT') log(`what's new: could not read ${file} (${err.message})`);
     return [];

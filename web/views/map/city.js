@@ -367,12 +367,17 @@ export function groundQuad(camera, rect, reach = 4200) {
   ];
 }
 
-// One face of a block, painted only when the camera is on its side.
-function face(ctx, camera, a, b, height, colour) {
-  const baseA = project(camera, a);
-  const baseB = project(camera, b);
-  const roofA = projectAt(camera, a, height);
-  const roofB = projectAt(camera, b, height);
+// Scratch room for one frame, reused from frame to frame: a frame paints a few hundred blocks and
+// would otherwise leave as many short-lived arrays for the garbage collector every second. Each of
+// them is filled and emptied inside one building() or one paintCity(), never held past it.
+const BASE = [];
+const ROOF = [];
+const SIDES = [];
+const VISIBLE = [];
+
+// One face of a block, painted only when the camera is on its side. Its two ground corners and
+// their roofs were projected once for the building (see building()).
+function face(ctx, baseA, baseB, roofA, roofB) {
   if (!baseA || !baseB || !roofA || !roofB) return;
   ctx.beginPath();
   ctx.moveTo(baseA.x, baseA.y);
@@ -380,14 +385,19 @@ function face(ctx, camera, a, b, height, colour) {
   ctx.lineTo(roofB.x, roofB.y);
   ctx.lineTo(roofA.x, roofA.y);
   ctx.closePath();
-  ctx.fillStyle = colour;
   ctx.fill();
 }
 
 // A building: the two (sometimes three) sides the camera can see, farthest first, then its roof.
-function building(ctx, camera, corners, height, roofColour, distance) {
-  const ground = cameraGround(camera);
-  const sides = [];
+// `eye` is the camera's own ground position, made once for the frame. Its four corners are
+// projected twice - on the ground, and at the roof - and both the sides and the roof are painted
+// from those eight points rather than a fresh projection per face.
+function building(ctx, camera, corners, height, roofColour, distance, eye) {
+  for (let i = 0; i < 4; i++) {
+    BASE[i] = project(camera, corners[i]);
+    ROOF[i] = projectAt(camera, corners[i], height);
+  }
+  SIDES.length = 0;
   for (let i = 0; i < 4; i++) {
     const a = corners[i];
     const b = corners[(i + 1) % 4];
@@ -399,37 +409,78 @@ function building(ctx, camera, corners, height, roofColour, distance) {
     const normY = -dx / length;
     const midX = (a.x + b.x) / 2;
     const midY = (a.y + b.y) / 2;
-    if (normX * (ground.x - midX) + normY * (ground.y - midY) <= 0) continue;
-    sides.push({ a, b, depth: Math.hypot(midX - ground.x, midY - ground.y) });
+    if (normX * (eye.x - midX) + normY * (eye.y - midY) <= 0) continue;
+    SIDES.push({ i, j: (i + 1) % 4, depth: Math.hypot(midX - eye.x, midY - eye.y) });
   }
-  sides.sort((p, q) => q.depth - p.depth);
+  if (SIDES.length > 1) SIDES.sort((p, q) => q.depth - p.depth);
+  // Every side of a building takes one shade, so it is mixed once, not once per face.
   const tone = 1 - Math.min(0.3, Math.max(0, (distance - 900) / 9000));
-  for (const side of sides) face(ctx, camera, side.a, side.b, height, shade(roofColour, 0.66 * tone));
+  ctx.fillStyle = shade(roofColour, 0.66 * tone);
+  for (const side of SIDES) face(ctx, BASE[side.i], BASE[side.j], ROOF[side.i], ROOF[side.j]);
 
-  const roof = corners.map((p) => projectAt(camera, p, height));
-  if (roof.some((p) => !p)) return;
+  if (!ROOF[0] || !ROOF[1] || !ROOF[2] || !ROOF[3]) return;
   ctx.beginPath();
-  ctx.moveTo(roof[0].x, roof[0].y);
-  for (let i = 1; i < 4; i++) ctx.lineTo(roof[i].x, roof[i].y);
+  ctx.moveTo(ROOF[0].x, ROOF[0].y);
+  for (let i = 1; i < 4; i++) ctx.lineTo(ROOF[i].x, ROOF[i].y);
   ctx.closePath();
   ctx.fillStyle = haze(roofColour, Math.min(0.5, Math.max(0, (distance - 1600) / 8000)));
   ctx.fill();
   ctx.stroke();
 }
 
-// One grid cell: a park, or one to three buildings, all seeded from the cell. `forwardU` is how much
-// of the camera's forward direction runs along a row, so a block's lots can be painted far end first.
-function cell(ctx, camera, r, c, unit, distance, forwardU) {
+// A block worked out from its cell alone: its corners, or its park and its trees, or its lots with
+// their spans, heights and roof colours. Nothing here depends on the camera, and the city is seeded
+// rather than random, so a block is made once and kept: a song that walks the same streets no longer
+// re-hashes every cell of it sixty times a second. `corners` is null where the streets are too close
+// together for a block to fit, which is where cell() would draw nothing.
+const BLOCKS = new Map();
+
+function blockAt(r, c) {
+  const cache = `${r}:${c}`;
+  const kept = BLOCKS.get(cache);
+  if (kept) return kept;
   const gv0 = r * ROW_SPACING + rowHalf(r);
   const gv1 = (r + 1) * ROW_SPACING - rowHalf(r + 1);
   const gu0 = c * COL_SPACING + colHalf(c);
   const gu1 = (c + 1) * COL_SPACING - colHalf(c + 1);
-  if (gv1 - gv0 < 8 || gu1 - gu0 < 8) return;
-
-  const far = Math.min(0.45, Math.max(0, (distance - 1600) / 8000));
+  const block = { corners: null, park: false, trees: null, lots: null };
+  BLOCKS.set(cache, block);
+  if (gv1 - gv0 < 8 || gu1 - gu0 < 8) return block;
+  block.corners = [at(gv0, gu0), at(gv0, gu1), at(gv1, gu1), at(gv1, gu0)];
   if (chance(r, c, 3) < 0.035) {
-    // a park: grass, and a few trees at seeded spots
-    const quad = [at(gv0, gu0), at(gv0, gu1), at(gv1, gu1), at(gv1, gu0)].map((p) => project(camera, p));
+    block.park = true;
+    block.trees = [];
+    for (let k = 0; k < 7; k++) {
+      const gv = gv0 + (gv1 - gv0) * (0.15 + 0.7 * chance(r, c, 11 + k));
+      const gu = gu0 + (gu1 - gu0) * (0.15 + 0.7 * chance(r, c, 23 + k));
+      block.trees.push(at(gv, gu));
+    }
+    return block;
+  }
+  const tint = chance(r, c, 5);
+  const palette = tint < 0.12 ? TINTS : tint < 0.2 ? BRICK : ROOFS;
+  const lots = 1 + Math.floor(chance(r, c, 7) * 3);
+  const gap = 4;
+  const span = (gu1 - gu0 - gap * (lots - 1)) / lots;
+  block.lots = [];
+  for (let lot = 0; lot < lots; lot++) {
+    const start = gu0 + lot * (span + gap);
+    block.lots.push({
+      height: 9 + chance(r, c, 31 + lot) * 37,
+      roof: palette[Math.floor(chance(r, c, 41 + lot) * palette.length) % palette.length],
+      corners: [at(gv0, start), at(gv0, start + span), at(gv1, start + span), at(gv1, start)],
+    });
+  }
+  return block;
+}
+
+// One grid cell, painted: a park (grass, and a few trees at seeded spots), or its lots' buildings.
+// `forwardU` is how much of the camera's forward direction runs along a row, so a block's lots can
+// be painted far end first.
+function cell(ctx, camera, block, unit, distance, forwardU, eye) {
+  const far = Math.min(0.45, Math.max(0, (distance - 1600) / 8000));
+  if (block.park) {
+    const quad = block.corners.map((p) => project(camera, p));
     if (quad.some((p) => !p)) return;
     ctx.beginPath();
     ctx.moveTo(quad[0].x, quad[0].y);
@@ -438,10 +489,8 @@ function cell(ctx, camera, r, c, unit, distance, forwardU) {
     ctx.fillStyle = haze(PARK, far);
     ctx.fill();
     ctx.fillStyle = haze(TREE, far);
-    for (let k = 0; k < 7; k++) {
-      const gv = gv0 + (gv1 - gv0) * (0.15 + 0.7 * chance(r, c, 11 + k));
-      const gu = gu0 + (gu1 - gu0) * (0.15 + 0.7 * chance(r, c, 23 + k));
-      const p = project(camera, at(gv, gu));
+    for (const spot of block.trees) {
+      const p = project(camera, spot);
       if (!p) continue;
       ctx.beginPath();
       ctx.arc(p.x, p.y, Math.max(0.7, 2.1 * unit), 0, Math.PI * 2);
@@ -449,23 +498,50 @@ function cell(ctx, camera, r, c, unit, distance, forwardU) {
     }
     return;
   }
-
-  const tint = chance(r, c, 5);
-  const palette = tint < 0.12 ? TINTS : tint < 0.2 ? BRICK : ROOFS;
-  const lots = 1 + Math.floor(chance(r, c, 7) * 3);
-  const gap = 4;
-  const span = (gu1 - gu0 - gap * (lots - 1)) / lots;
-  for (let n = 0; n < lots; n++) {
-    // The lots of a block sit side by side along its row, so one end of the block is further from
-    // the camera: paint from that end back, or a roof can land under the wall of the lot behind it.
-    const lot = forwardU > 0 ? lots - 1 - n : n;
-    const start = gu0 + lot * (span + gap);
-    const height = 9 + chance(r, c, 31 + lot) * 37;
-    const roof = palette[Math.floor(chance(r, c, 41 + lot) * palette.length) % palette.length];
-    building(ctx, camera, [
-      at(gv0, start), at(gv0, start + span), at(gv1, start + span), at(gv1, start),
-    ], height, roof, distance);
+  // The lots of a block sit side by side along its row, so one end of the block is further from
+  // the camera: paint from that end back, or a roof can land under the wall of the lot behind it.
+  const count = block.lots.length;
+  for (let n = 0; n < count; n++) {
+    const lot = block.lots[forwardU > 0 ? count - 1 - n : n];
+    building(ctx, camera, lot.corners, lot.height, lot.roof, distance, eye);
   }
+}
+
+// The tallest lot the city draws (cell(): 9 m, and up to 37 more). How far a block's roofs can stand
+// above its ground corners, in metres, which is what the cull below has to allow for.
+const TALLEST = 46;
+
+// A hair for a roof's own outline and the ground's street lines, in map points.
+const CULL_MARGIN = 2;
+
+// Does any part of this block's picture reach `rect`? Its four corners are projected on the ground
+// and again at TALLEST, and the projection of a lifted point runs one way as it rises - up the
+// screen, and away from the point the camera looks at - so the box round those eight spots holds
+// every wall and roof the block can draw. Whatever falls outside it cannot reach the picture, and a
+// block that is only outside it is a few hundred fills the canvas would have thrown away.
+//
+// False where a corner is behind the camera: that block is left to cell(), which drops the faces it
+// cannot project, as it always has.
+function offscreen(camera, corners, rect) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const corner of corners) {
+    const base = project(camera, corner);
+    const roof = projectAt(camera, corner, TALLEST);
+    if (!base || !roof) return false;
+    if (base.x < x0) x0 = base.x;
+    if (base.x > x1) x1 = base.x;
+    if (base.y < y0) y0 = base.y;
+    if (base.y > y1) y1 = base.y;
+    if (roof.x < x0) x0 = roof.x;
+    if (roof.x > x1) x1 = roof.x;
+    if (roof.y < y0) y0 = roof.y;
+    if (roof.y > y1) y1 = roof.y;
+  }
+  return x1 + CULL_MARGIN < rect.x0 || x0 - CULL_MARGIN > rect.x1
+    || y1 + CULL_MARGIN < rect.y0 || y0 - CULL_MARGIN > rect.y1;
 }
 
 // Paint the city into a canvas 2D context, in map points: ground, buildings, street names.
@@ -487,15 +563,18 @@ export function paintCity(ctx, camera, rect, unit, named = []) {
   const cLo = Math.floor(Math.min(...grid.map((g) => g.c))) - 1;
   const cHi = Math.ceil(Math.max(...grid.map((g) => g.c))) + 1;
 
-  const visible = [];
+  const eye = cameraGround(camera);
+  VISIBLE.length = 0;
   for (let r = Math.max(ROW_FIRST, rLo); r <= rHi; r++) {
     for (let c = cLo; c <= cHi; c++) {
       const centre = at((r + 0.5) * ROW_SPACING, (c + 0.5) * COL_SPACING);
       if (Math.abs(centre.x) > EXTENT || Math.abs(centre.y) > EXTENT) continue;
       if (marketDistance(centre) < MARKET_HALF + 4) continue;
+      const block = blockAt(r, c);
+      if (!block.corners) continue;
       const p = project(camera, centre);
-      if (!p || !inside(rect, p.x, p.y, 260)) continue;
-      visible.push({ r, c, depth: p.depth, distance: Math.hypot(centre.x - camera.point.x, centre.y - camera.point.y) });
+      if (!p || offscreen(camera, block.corners, rect)) continue;
+      VISIBLE.push({ block, depth: p.depth, distance: Math.hypot(centre.x - camera.point.x, centre.y - camera.point.y) });
     }
   }
   // Far to near by the depth the camera sees a block at, which is the order the picture needs - not
@@ -503,12 +582,12 @@ export function paintCity(ctx, camera, rect, unit, named = []) {
   // that point: a block in front of it ranks with one behind it, is painted first, and loses its
   // roof to the other. The ground distance still sets the haze, and settles the ties, where blocks
   // are equally deep: across a row, and under a flat camera, which sees them all at one depth.
-  visible.sort((a, b) => (b.depth - a.depth) || (b.distance - a.distance));
+  VISIBLE.sort((a, b) => (b.depth - a.depth) || (b.distance - a.distance));
   ctx.strokeStyle = EDGE;
   ctx.lineWidth = 0.8;
   // Which way along a row the camera looks, for the order a block's own lots are painted in.
-  const forwardU = ux * Math.sin(camera.heading * DEG) + uy * Math.cos(camera.heading * DEG);
-  for (const item of visible) cell(ctx, camera, item.r, item.c, unit, item.distance, forwardU);
+  const forwardU = ux * camera.sinHeading + uy * camera.cosHeading;
+  for (const item of VISIBLE) cell(ctx, camera, item.block, unit, item.distance, forwardU, eye);
 
   paintStreets(ctx, camera, rect, unit, quad, named);
   ctx.restore();

@@ -1,4 +1,28 @@
 {
+  "1.5.0": [
+    "Turn on Karaoke in any look to see the full lyric line in gray as you sing",
+    "Read the next line underneath, even before the vocals come back in",
+    "Each look remembers its own Karaoke switch, off by default"
+  ],
+  "1.4.0": [
+    "Lyrics on your Windows desktop, behind your icons and windows, and on your Mac's lock screen (experimental)",
+    "Lights pulse on the beat with the screen's glow and take the album cover's own colors",
+    "New Ambient glow and Color pools backgrounds, and a music visualizer in the Album look",
+    "Map gets a background, Notifications can show a clock or the song up top, and Glass gets a Frosted card",
+    "Songs with line-by-line lyrics switch to word-by-word timing once a source adds it",
+    "Lyrics match the right song more often, and the glow and Map look are lighter on your computer"
+  ],
+  "1.3.1": [
+    "Songwriter, producer and musician credits no longer show up as lyrics",
+    "Lists of sampled songs at the start of a song are left out too",
+    "Lyrics-site notices, copyright lines and a leading \"Artist - Title\" line are skipped"
+  ],
+  "1.3.0": [
+    "A redesigned first-time setup that matches the Home window",
+    "Pick your look in setup from every look at once, with a live preview",
+    "An option to keep the Afterglow window open when the lyrics start",
+    "Settings centers the Looks, Lights and General tabs again"
+  ],
   "1.2.1": [
     "The keyboard reaches the player bar and its corner buttons, and the progress bar seeks with the arrow keys",
     "Every look shows the same message when a song has no lyrics, and … during instrumental breaks",
@@ -8,12 +32,12 @@
     "The app and website now use US English spelling"
   ],
   "1.2.0": [
-    "A redesigned Home window: live lyric previews, favourite looks and a Customize panel",
+    "A redesigned Home window: live lyric previews, favorite looks and a Customize panel",
     "Three new looks: Map, a walk across a city; Notifications; and Eclipse, across all your screens",
     "Settings takes on the new Home look, with a Looks page to pick a look and its options",
     "The tray panel matches the new Home look",
     "Lyrics skip songwriter credits and prefer uncensored words",
-    "Lighter on your computer: Cascade, Constellation, Notifications and colour backgrounds draw far less"
+    "Lighter on your computer: Cascade, Constellation, Notifications and color backgrounds draw far less"
   ],
   "1.0.0": [
     "Afterglow 1.0: synced lyrics for Apple Music on every screen, now on Windows and Mac",

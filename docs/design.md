@@ -14,4 +14,16 @@ Use [the shared tokens](../web/shared/tokens.css) for Afterglow's desktop window
 
 **Song colour.** Let the album colour, or the user's fixed accent where supported, tint the ambient glow, playback highlights and view accents. Home and the flyout use an amber fallback. Preserve the white settings controls so their states read consistently across tracks.
 
-**Motion.** Use short fades and small movements to show what changed. Respect the system's reduced-motion preference and the in-view setting. Disable scale, slide and looping effects where the relevant preference applies. A brief opacity change can keep the player bar's visibility clear.
+**Finding a token.** Look in tokens.css by role first, then by name prefix:
+
+| Prefix | Made for | Examples |
+|---|---|---|
+| none | the general UI: Settings and the in-view controls | `--ag-text`, `--ag-muted`, `--ag-faint`, `--ag-error`, `--ag-glass`, `--ag-line` |
+| `home-` | the Home window and the tray flyout (Inter, amber fallback) | `--ag-home-accent`, `--ag-home-faint`, `--ag-home-error` |
+| `room-` | the warm room shared by Home and Settings | `--ag-room-ink`, `--ag-room-screen` |
+| `quick-` | quick settings, and the controls that copy its look elsewhere | `--ag-quick-switch-off`, `--ag-quick-menu-fill` |
+| `settings-` | Settings-only details | `--ag-settings-thumb-shadow` |
+
+A `home-` token and its plain twin (`--ag-home-error` and `--ag-error`) are deliberately different shades: use the one for the window you are in. The numbered tokens (`--ag-white-20`, `--ag-black-45`, `--ag-text-13`, `--ag-radius-8`, `--ag-space-12`) are raw values; reach for them only when no role token fits. When a value you need has no token, add one to tokens.css with a role name rather than writing the value in place. A look's own artwork (the lyric scene inside web/views/<name>/) is not covered by the tokens and keeps its colours in that look's files; its controls and chrome still use the tokens.
+
+**Motion.** Use short fades and small movements to show what changed. Pop-ups and panels open with `--ag-ease-spring`, growing out of the button that opened them. Respect the system's reduced-motion preference and the in-view setting. Disable scale, slide and looping effects where the relevant preference applies. A brief opacity change can keep the player bar's visibility clear.
