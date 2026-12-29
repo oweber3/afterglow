@@ -37,10 +37,10 @@ def lyric_payload(yrc=None, lrc=None):
     return data
 
 
-def fetch(handler):
+def fetch(handler, query=QUERY):
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await NeteaseProvider().fetch(QUERY, client)
+            return await NeteaseProvider().fetch(query, client)
 
     return asyncio.run(run())
 
@@ -162,6 +162,26 @@ def test_lrc_only_returns_line_synced():
     assert not result.word_synced
     assert result.source == SOURCE_NETEASE
     assert [line["text"] for line in result.lines] == ["Harbor lights", "Fade away"]
+
+
+def test_clean_search_omits_edition_tag_and_checks_the_next_match():
+    query = TrackQuery(QUERY.title + " (feat. Moon Finch) [Clean]", QUERY.artist,
+                       QUERY.album, QUERY.duration_ms)
+    requested = []
+
+    def respond(request):
+        if request.url.path == "/api/cloudsearch/pc":
+            assert request.url.params["s"] == "Paper Lanterns (feat. Moon Finch) Cedar Loom"
+            return httpx.Response(200, json=search_payload(song(421), song(422)))
+        requested.append(request.url.params["id"])
+        word = "Shit" if requested[-1] == "421" else "Shoot"
+        return httpx.Response(200, json=lyric_payload(
+            yrc=f"[2000,1000](2000,400,0){word} (2400,600,0)clockwork",
+            lrc="[00:02.00]Shit clockwork"))
+
+    result = fetch(respond, query)
+    assert requested == ["421", "422"]
+    assert result.word_synced and result.lines[0]["text"] == "Shoot clockwork"
 
 
 def test_evenly_filled_yrc_treated_as_line_synced():

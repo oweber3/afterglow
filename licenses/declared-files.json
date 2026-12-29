@@ -41,6 +41,15 @@
         ]
       }
     },
+    "bleak": {
+      "name": "bleak",
+      "version": "3.1.0",
+      "declared": {
+        "licenses/LICENSE": [
+          "f11027824e5803ee9f1c03f26feb4ab338b6ae5e28c6c49cc0e0176b0151a87e"
+        ]
+      }
+    },
     "certifi": {
       "name": "certifi",
       "version": "2026.11.20",
@@ -328,6 +337,15 @@
         ]
       }
     },
+    "pyobjc-framework-corebluetooth": {
+      "name": "pyobjc-framework-CoreBluetooth",
+      "version": "13.1",
+      "declared": {
+        "licenses/LICENSE.txt": [
+          "96b56b39f85adac5f10715c114e986b89982a58a07d5431d874db068150e76f8"
+        ]
+      }
+    },
     "pyobjc-framework-quartz": {
       "name": "pyobjc-framework-Quartz",
       "version": "13.1",
@@ -442,6 +460,51 @@
     "winrt-runtime": {
       "name": "winrt-runtime",
       "version": "4.2.1",
+      "declared": {
+        "licenses/LICENSE": [
+          "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"
+        ]
+      }
+    },
+    "winrt-windows-devices-bluetooth": {
+      "name": "winrt-Windows.Devices.Bluetooth",
+      "version": "4!10.0.28000.2957",
+      "declared": {
+        "licenses/LICENSE": [
+          "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"
+        ]
+      }
+    },
+    "winrt-windows-devices-bluetooth-advertisement": {
+      "name": "winrt-Windows.Devices.Bluetooth.Advertisement",
+      "version": "4!10.0.28000.2957",
+      "declared": {
+        "licenses/LICENSE": [
+          "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"
+        ]
+      }
+    },
+    "winrt-windows-devices-bluetooth-genericattributeprofile": {
+      "name": "winrt-Windows.Devices.Bluetooth.GenericAttributeProfile",
+      "version": "4!10.0.28000.2957",
+      "declared": {
+        "licenses/LICENSE": [
+          "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"
+        ]
+      }
+    },
+    "winrt-windows-devices-enumeration": {
+      "name": "winrt-Windows.Devices.Enumeration",
+      "version": "4!10.0.28000.2957",
+      "declared": {
+        "licenses/LICENSE": [
+          "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"
+        ]
+      }
+    },
+    "winrt-windows-devices-radios": {
+      "name": "winrt-Windows.Devices.Radios",
+      "version": "4!10.0.28000.2957",
       "declared": {
         "licenses/LICENSE": [
           "f21b9852563366657751957ff2e7dbe7098c88475a9da1c0435f04ab044eb90f"

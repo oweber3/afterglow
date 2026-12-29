@@ -35,6 +35,11 @@ hidden = (
 if MAC:
     # afterglow/platform/macos imports PyObjC inside functions; uvicorn uses uvloop there.
     hidden += ["objc", "Foundation", "AppKit", "Quartz", "CoreFoundation", "uvloop"]
+    # bleak picks its backend at run time (afterglow/lights/bluetooth.py imports it lazily).
+    hidden += collect_submodules("bleak.backends.corebluetooth") + ["CoreBluetooth", "libdispatch"]
+else:
+    hidden += collect_submodules("bleak.backends.winrt")
+hidden += ["bleak"]
 
 a = Analysis(
     [str(ROOT / "electron" / "backend_guard.py")],

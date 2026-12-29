@@ -325,7 +325,8 @@ class AudioPump:
                  stream_factory: AudioStreamFactory | None = None,
                  active: Callable[[], bool] | None = None,
                  listener: Callable[[dict[str, Any] | None], None] | None = None,
-                 wanted: Callable[[], bool] | None = None) -> None:
+                 wanted: Callable[[], bool] | None = None,
+                 tempo_hint: Callable[[], float | None] | None = None) -> None:
         """`stream_factory` None = load afterglow.audio when first needed.
 
         `active` (optional): whether anything needs audio right now. It is
@@ -334,13 +335,17 @@ class AudioPump:
 
         `listener` (optional) gets every frame the screens get (None when the
         stream stops), and `wanted` says it needs the stream even with no
-        client connected: the lights following the beat."""
+        client connected: the lights following the beat.
+
+        `tempo_hint` (optional): the current song's listed tempo (BPM or
+        None), passed to a stream factory that accepts a `tempo_hint` argument."""
         self.hub = hub
         self.enabled = enabled
         self.stream_factory = stream_factory
         self.active = active
         self.listener = listener
         self.wanted = wanted
+        self.tempo_hint = tempo_hint
         self.failed = False  # the last attempt failed
         self.reason: str | None = None  # why, in the user's words (status.audio_reason)
         self._retry_delay = AUDIO_RETRY_MIN_S
@@ -406,10 +411,12 @@ class AudioPump:
     async def _stream(self) -> None:
         if self.stream_factory is None:
             self.stream_factory = await load_audio_stream()
-        if self.active is not None and _accepts_active(self.stream_factory):
-            stream_gen = self.stream_factory(active=self.active)
-        else:
-            stream_gen = self.stream_factory()
+        kwargs: dict[str, Any] = {}
+        if self.active is not None and _accepts(self.stream_factory, "active"):
+            kwargs["active"] = self.active
+        if self.tempo_hint is not None and _accepts(self.stream_factory, "tempo_hint"):
+            kwargs["tempo_hint"] = self.tempo_hint
+        stream_gen = self.stream_factory(**kwargs)
         async with contextlib.aclosing(stream_gen) as stream:
             async for msg in stream:
                 if self.failed:
@@ -421,9 +428,9 @@ class AudioPump:
                 self._tell(msg)
 
 
-def _accepts_active(factory: Any) -> bool:
+def _accepts(factory: Any, name: str) -> bool:
     try:
-        return "active" in inspect.signature(factory).parameters
+        return name in inspect.signature(factory).parameters
     except (TypeError, ValueError):
         return False
 
@@ -432,7 +439,8 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
                audio_stream_factory: AudioStreamFactory | None = None,
                audio_feed: AppAudioFeed | None = None,
                audio_from_app: bool | None = None,
-               lights_connector: Connector | None = None) -> FastAPI:
+               lights_connector: Connector | None = None,
+               tempo_hints: Any = None) -> FastAPI:
     """`audio_feed`: where `/audio-in` samples go (default: the process-wide
     afterglow.audiofeed.FEED, which the macOS audio source reads).
     `audio_from_app`: whether this platform's audio comes from that feed
@@ -446,9 +454,14 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
                               lambda msg: hub.broadcast(msg, "lights"), lights_connector)
     # One beat for the screens and the lights: every frame goes to both, and
     # the lights keep the audio running while they follow the beat.
+    # The song's listed tempo (Deezer) helps the beat clock find the beat
+    # (afterglow/tempolookup.py); asked only while the audio runs.
+    if tempo_hints is None:
+        from .tempolookup import TempoHints
+        tempo_hints = TempoHints(lambda: engine.track)
     pump = AudioPump(hub, lambda: engine.config.audio_enabled, audio_stream_factory,
                      active=lambda: engine.track is not None,
-                     listener=lights.set_audio, wanted=lights.wants_audio)
+                     listener=lights.set_audio, wanted=lights.wants_audio, tempo_hint=tempo_hints)
     hub.on_clients_changed(pump.update)
     engine.add_config_listener(pump.update)
 
@@ -493,6 +506,8 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
         finally:
             await lights.stop()
             await pump.stop()
+            if hasattr(tempo_hints, "aclose"):
+                await tempo_hints.aclose()
 
     app = FastAPI(title="Afterglow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.audio = pump

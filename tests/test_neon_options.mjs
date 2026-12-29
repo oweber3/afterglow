@@ -29,7 +29,7 @@ test("every option is a well-formed choice or switch the quick panel can show", 
 test("the quick panel: its size, Look (background and pinned options), its other groups, then all views", () => {
   const groups = viewQuickOptions("neon");
   assert.deepEqual(groups[0].options.map((o) => o.key), ["lyrics_text_scale"]);
-  assert.deepEqual(groups[1].options.map((o) => o.key), ["neon_background", "neon_colours", "neon_glow", "neon_flicker"]);
+  assert.deepEqual(groups[1].options.map((o) => o.key), ["neon_background", "neon_colours", "neon_glow", "neon_flicker", "neon_karaoke"]);
   assert.deepEqual(groups.slice(2, -1).map((g) => g.title), ["Tubes and wall", "Song card"]);
   assert.equal(groups.at(-1).title, "All looks");
 });

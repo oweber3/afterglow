@@ -106,6 +106,14 @@ MIN_CACHEABLE_DURATION_MS = 30_000
 # only have found the plain text. The old answer is kept if the lookup finds
 # nothing (see _cache_read).
 PLAIN_REFRESH_S = 7 * 24 * 60 * 60
+# Line-synced lyrics are looked up again in the background, in case a source
+# has since added word timing (new releases often get it days or weeks later):
+# at most once every WORD_RECHECK_NEW_S during the first WORD_RECHECK_NEW_FOR_S
+# after the lyrics were first found, then once every WORD_RECHECK_OLD_S. The
+# lyrics on screen stay until something better turns up (recheck_word_sync).
+WORD_RECHECK_NEW_S = 24 * 60 * 60
+WORD_RECHECK_NEW_FOR_S = 30 * 24 * 60 * 60
+WORD_RECHECK_OLD_S = 30 * 24 * 60 * 60
 # Cache files nobody has written or read for this long are deleted, and so are
 # leftover temp files. Checked at most once a day per process.
 CACHE_MAX_AGE_S = 90 * 24 * 60 * 60
@@ -136,6 +144,9 @@ DEFAULT_LAST_LINE_MS = 5000
 # line were 4.4 s and longer; elsewhere almost all were under 4 s.
 GAP_MIN_SILENCE_MS = 4000
 GAP_HOLD_MS = 1000
+# A held final syllable may ring briefly into the next line. Only its end
+# can be trimmed. All starts still have to belong to the displayed line.
+FINAL_NOTE_OVERLAP_MS = 500
 # Completeness comparison across matching synced LRCLIB candidates of the same
 # duration. A candidate is an outlier if it misses a large chunk of the song
 # (>15 s later first sung line, >15 s earlier last sung line, or >15 s larger
@@ -182,9 +193,10 @@ SPREAD_MAX_SPAN_MS = 30_000
 # 14: more credit labels ("人声", "混音助理", "Mix assistant") and long credit blocks.
 # 15: clean edits get their own cache entry, symbol-only titles no longer share one,
 #     and a synced entry with no lines counts as a miss.
+# 16: reject explicit text on clean edits and keep short overlapping final notes.
 # Entries written by older versions are looked up again once (and kept if that
 # lookup fails).
-CACHE_VERSION = 15
+CACHE_VERSION = 16
 # The last cache version whose key layout _legacy_cache_key reproduces, for
 # entries written before the album and the clean edit had fields of their own.
 # Versions 14 and before (the released 1.3 app wrote 13) all used it.
@@ -643,8 +655,8 @@ def _ms(value: Any) -> int | None:
     return round(value)
 
 
-def _words_for_line(raw: Any, text: str, start: int,
-                    sung_end: int | None) -> list[dict[str, Any]] | None:
+def _words_for_line(raw: Any, text: str, start: int, sung_end: int | None,
+                    source_end: int | None = None) -> list[dict[str, Any]] | None:
     """Validated words of one line, or None if they can't be trusted.
 
     ``raw``: ``[{text, start_ms, end_ms?}]``. Words must be in order, inside
@@ -673,6 +685,11 @@ def _words_for_line(raw: Any, text: str, start: int,
     ends = []
     for token, token_start, default_end in zip(raw, starts, starts[1:] + [sung_end]):
         end = _ms(token.get("end_ms", default_end))
+        # The line was shortened at the next line's start. Don't discard
+        # every word over one trailing note that fit the original line.
+        if (len(ends) == len(starts) - 1 and end is not None and source_end is not None
+                and token_start < sung_end < end <= min(source_end, sung_end + FINAL_NOTE_OVERLAP_MS)):
+            end = sung_end
         if end is None or not token_start <= end <= sung_end:
             return None
         ends.append(end)
@@ -942,7 +959,7 @@ def assemble_word_lines(rows: list[tuple[int, str, int | None, Any]],
         if text and sung_end is not None:
             sung = min(sung_end, end)
             line["sung_end_ms"] = sung
-            words = _words_for_line(raw_words, text, start, sung)
+            words = _words_for_line(raw_words, text, start, sung, source_end=sung_end)
             if words:
                 line["words"] = words
         if text and extra:
@@ -1021,6 +1038,16 @@ class _CachedLyrics:
     # The cache version that wrote the entry: the legacy path reads only the
     # layout it reproduces.
     version: int
+    # When lyrics were first found for this entry, and when the chain last ran
+    # for it (both fall back to ``saved_at`` for entries written before these).
+    found_at: float = 0.0
+    word_checked_at: float = 0.0
+
+
+def _timestamp(value: Any, fallback: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return fallback
+    return float(value)
 
 
 def _touch(path: Path, now: float) -> None:
@@ -1103,9 +1130,12 @@ def _cache_read(cache_dir: Path, key: str, now: float,
         aged = (status in (STATUS_PLAIN, STATUS_INSTRUMENTAL)
                 and now - float(data["saved_at"]) > PLAIN_REFRESH_S)
         _touch(path, now)
+        saved_at = float(data["saved_at"])
         return _CachedLyrics(result, stored_duration,
                              current and not needs_provider_check and not aged,
-                             needs_provider_check, checked, version)
+                             needs_provider_check, checked, version,
+                             _timestamp(data.get("found_at"), saved_at),
+                             _timestamp(data.get("word_checked_at"), saved_at))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         return None
 
@@ -1113,13 +1143,18 @@ def _cache_read(cache_dir: Path, key: str, now: float,
 def _cache_write(cache_dir: Path, key: str, result: LyricsResult, now: float,
                  duration_ms: int | None = None, *,
                  kpoe_checked: bool = False,
-                 netease_checked: bool = False) -> None:
+                 netease_checked: bool = False,
+                 found_at: float | None = None) -> None:
     """Save a result, unless a synced one has nothing to draw (no lines, or only
     placeholders and zero-width text): that would be stored as an answer and read
-    back as an empty screen, so it is looked up again next time."""
+    back as an empty screen, so it is looked up again next time. ``found_at``:
+    when lyrics were first found for the entry (default ``now``)."""
     if result.status == STATUS_SYNCED and not _has_sung_line(result.lines):
         return
     payload = {"v": CACHE_VERSION, "key": key, "saved_at": now, **result.to_dict()}
+    if result.status != STATUS_NOT_FOUND:
+        payload["found_at"] = found_at if found_at is not None else now
+        payload["word_checked_at"] = now
     if kpoe_checked:
         payload["kpoe_checked"] = True
     if netease_checked:
@@ -1234,6 +1269,8 @@ def _record_to_result(record: Any, duration_ms: int | None,
             log.info("lyrics: skipping LRCLIB record %s: nothing sung in its timed lines",
                      record.get("id"))
             return False
+        if want_clean and _explicit_lines(lines):
+            return False
         problem = timing_problem(lines, duration_ms)
         if problem:
             log.info("lyrics: skipping LRCLIB record %s timing: %s", record.get("id"), problem)
@@ -1269,7 +1306,7 @@ def _record_to_result(record: Any, duration_ms: int | None,
         # The uncensored text had no usable timing: the clean edit beats plain text or nothing.
         return LyricsResult(STATUS_SYNCED, censored_words, None, True, SOURCE_LRCLIB), _KIND_WORD_FILE
     plain = record.get("plainLyrics")
-    if isinstance(plain, str) and plain.strip():
+    if isinstance(plain, str) and plain.strip() and not (want_clean and _EXPLICIT_WORD.search(plain)):
         return (LyricsResult(STATUS_PLAIN, [], plain.replace("\r\n", "\n").strip(),
                              source=SOURCE_LRCLIB), _KIND_PLAIN)
     return None, 0
@@ -1517,9 +1554,44 @@ def wants_clean(wanted: TrackQuery) -> bool:
     return _clean_edition(wanted.title, wanted.album)
 
 
+_EXPLICIT_MARK = re.compile(
+    r"[(\[]explicit(?: (?:version|edit|edition|album|mix))?[)\]]|"
+    r"\s[-–—]\s+explicit(?: version)?$", re.IGNORECASE)
+
+
+def _marked_explicit(query: TrackQuery) -> bool:
+    return bool(_EXPLICIT_MARK.search(query.title) or _EXPLICIT_MARK.search(query.album))
+
+
+# A clean release can use substitutions instead of bleeps, and a partly
+# masked file can still be explicit. Only use strong evidence to rule out a
+# file, and only when the player actually asks for the clean edition.
+_EXPLICIT_WORD = re.compile(
+    r"\b(?:(?:mother)?fuck(?:s|ed|er|ers|in|ing)?|(?:bull)?shit|bitch(?:es)?|nigg(?:a|er)s?)\b",
+    re.IGNORECASE)
+
+
+def _explicit_lines(lines: Iterable[dict[str, Any]]) -> bool:
+    for line in lines:
+        if not isinstance(line, dict):
+            continue
+        bg = line.get("bg")
+        if (_EXPLICIT_WORD.search(str(line.get("text") or ""))
+                or isinstance(bg, dict) and _EXPLICIT_WORD.search(str(bg.get("text") or ""))):
+            return True
+    return False
+
+
 def _fits_edition(result: LyricsResult, want_clean: bool) -> bool:
-    """Bleeped text fits only a clean edit; uncensored text fits any edition."""
-    return want_clean or not is_censored_text(_result_text(result))
+    if want_clean:
+        return not (_explicit_lines(result.lines) or _EXPLICIT_WORD.search(result.plain or ""))
+    return not is_censored_text(_result_text(result))
+
+
+def _edition_conflict(result: LyricsResult, query: TrackQuery) -> bool:
+    """For an unmarked release a masked file is still a last resort."""
+    clean = wants_clean(query)
+    return (clean or _marked_explicit(query)) and not _fits_edition(result, clean)
 
 
 def _chain_rank(result: LyricsResult | None, want_clean: bool) -> tuple[int, bool]:
@@ -1531,15 +1603,33 @@ def _chain_rank(result: LyricsResult | None, want_clean: bool) -> tuple[int, boo
     return (result_rank(result), _fits_edition(result, want_clean))
 
 
+_UPGRADE_TAG = re.compile(
+    r"\s*[(\[](?:feat(?:uring)?\.? [^)\]]+|ft\.? [^)\]]+|clean|explicit|"
+    r"(?:\d{4} )?remaster(?:ed)?(?: \d{4})?)[)\]]", re.IGNORECASE)
+
+
+def _upgrade_key(title: str) -> str:
+    """A narrower equivalence than clean_title when we already have lyrics.
+    A radio edit, named mix or live take must keep its identifying words."""
+    return _key_text(_fold(_UPGRADE_TAG.sub("", title)))
+
+
+def _same_recording_for_upgrade(query: TrackQuery, candidate: TrackQuery) -> bool:
+    return bool(query.artist and query.duration_ms
+                and _upgrade_key(query.title) == _upgrade_key(candidate.title)
+                and _key_text(_fold(query.artist)) == _key_text(_fold(candidate.artist)))
+
+
 def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult | None, int]:
     """Best record as ``(result, kind)`` among those scoring >= MATCH_THRESHOLD.
 
     Only LRCLIB candidates come through here, so the strict title rule applies
-    without a duration (``score_candidate(..., strict_title=True)``). Ranks by
-    ``(kind, score, -order)``, except that synced candidates that are clear
-    completeness outliers (much later first line, much earlier last line, or
-    much larger gap than the other same-duration matching synced candidates) or
-    timing outliers are passed over when another synced candidate remains.
+    without a duration (``score_candidate(..., strict_title=True)``). Among
+    files that fit the edition, prefer better timing, then evidence of a
+    requested explicit cut, match score and original order. Skip clear timing
+    or completeness outliers (much later first line, much earlier last line or
+    much larger gap than the other same-duration matching synced candidates)
+    when another synced candidate remains.
     """
     candidates: list[tuple[int, float, int, dict[str, Any], LyricsResult]] = []
     for i, rec in enumerate(_dedupe_records(records)):
@@ -1567,9 +1657,19 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
     if fitting and len(fitting) < len(candidates):
         candidates = fitting
 
+    # The same substituted text can be filed under both album labels.
+    # Prefer positive evidence of the requested cut at equal timing quality.
+    explicit = not want_clean and _marked_explicit(wanted)
+
+    def preference(candidate):
+        kind, score, order, record, result = candidate
+        uncut = (explicit and _explicit_lines(result.lines)
+                 and _same_recording_for_upgrade(wanted, _record_candidate(record)))
+        return kind, uncut, score, -order
+
     synced = [c for c in candidates if c[4].status == STATUS_SYNCED]
     if len(synced) <= 1:
-        best = max(candidates, key=lambda c: (c[0], c[1], -c[2]))
+        best = max(candidates, key=preference)
         return best[4], best[0]
 
     # When wanted.duration_ms is unknown, only compare synced candidates if
@@ -1622,7 +1722,7 @@ def _pick_best(records: Iterable[Any], wanted: TrackQuery) -> tuple[LyricsResult
 
     if len(outlier_orders) < len(pool):
         candidates = [c for c in candidates if c[2] not in outlier_orders]
-    best = max(candidates, key=lambda c: (c[0], c[1], -c[2]))
+    best = max(candidates, key=preference)
     return best[4], best[0]
 
 
@@ -1719,8 +1819,37 @@ class LrclibProvider:
             # off the event loop so playback updates don't stall at a song change.
             best, _ = await asyncio.to_thread(_pick_best, pool, query)
             if best:
+                cleaned = clean_title(title)
+                if (not best.word_synced and best.status in (STATUS_SYNCED, STATUS_PLAIN)
+                        and query.duration_ms and query.artist and title != cleaned
+                        and _upgrade_key(title) == _upgrade_key(cleaned)):
+                    return await self._upgrade(query, cleaned, best, pool, client)
                 return best
         return found
+
+    async def _upgrade(self, query: TrackQuery, title: str, best: LyricsResult,
+                       pool: list[Any], client: httpx.AsyncClient) -> LyricsResult:
+        """One search without guest/edition tags. Keep the exact result unless
+        the same recording has better timing, including the usual peer checks."""
+        _obtained.set(replace(best, complete=False))
+        try:
+            hits = await _get_json(client, f"{self.base_url}/search",
+                                   {"track_name": title, "artist_name": query.artist})
+        except LookupFailed:
+            return replace(best, complete=False)
+        if not isinstance(hits, list):
+            return best
+        extra = [rec for rec in hits if isinstance(rec, dict)
+                 and _same_recording_for_upgrade(query, _record_candidate(rec))]
+        if extra:
+            upgraded, _ = await asyncio.to_thread(_pick_best, pool + extra, query)
+            if upgraded and _fits_edition(upgraded, wants_clean(query)):
+                if result_rank(upgraded) > result_rank(best):
+                    return upgraded
+                if (_marked_explicit(query) and result_rank(upgraded) == result_rank(best)
+                        and _explicit_lines(upgraded.lines) and not _explicit_lines(best.lines)):
+                    return upgraded
+        return best
 
 
 SOURCES_ENV = "AFTERGLOW_LYRICS_SOURCES"
@@ -2000,6 +2129,135 @@ def _without_non_lyrics(result: LyricsResult | None, query: TrackQuery) -> Lyric
 # Chain runner
 # --------------------------------------------------------------------------
 
+async def _run_chain(chain: Iterable[LyricsProvider], query: TrackQuery,
+                     client: httpx.AsyncClient | None,
+                     checked: set[str]) -> tuple[LyricsResult | None, bool]:
+    """Ask the providers in order: ``(best result, whether any request failed or ran
+    out of time)``. ``checked`` gains each provider that answered completely."""
+    want_clean = wants_clean(query)
+    own_client = client is None
+    http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S), verify=shared_ssl_context())
+    had_error = False
+    result: LyricsResult | None = None
+    # Each provider has its own request timeouts, which can add up to a long
+    # "loading": stop asking once the whole lookup has taken CHAIN_DEADLINE_S,
+    # and keep whatever was found by then.
+    deadline = time.monotonic() + CHAIN_DEADLINE_S
+    try:
+        for provider in chain:
+            name = getattr(provider, "name", "?")
+            remaining = deadline - time.monotonic()
+            if remaining <= CHAIN_MIN_S:
+                log.warning("lyrics: %s not asked: the lookup took its %ss", name,
+                            CHAIN_DEADLINE_S)
+                had_error = True
+                break
+            found: LyricsResult | None = None
+            try:
+                _obtained.set(None)  # a fresh slot for this provider's answer
+                async with asyncio.timeout(remaining):
+                    found = await provider.fetch(query, http)
+            except TimeoutError:
+                # The lookup's own limit, or a provider that let its timeout out.
+                # Whatever it found before the part that ran out is still an
+                # answer: a /api/get hit, with the optional search unfinished.
+                found = _obtained.get()
+                log.warning("lyrics provider %s ran out of the lookup's time", name)
+                had_error = True
+                if found is None:
+                    continue
+            except LookupFailed as exc:
+                log.warning("lyrics provider %s failed: %s", name, exc)
+                had_error = True
+                continue
+            except Exception:  # a broken provider must not break the chain
+                log.exception("lyrics provider %s crashed", name)
+                had_error = True
+                continue
+            found = _without_non_lyrics(found, query)
+            if found is None or found.complete:
+                checked.add(provider.name)
+            else:
+                had_error = True
+            if found is not None and _edition_conflict(found, query):
+                continue
+            if found is not None and _chain_rank(found, want_clean) > _chain_rank(result, want_clean):
+                result = found
+            if result is not None and result.word_synced and _fits_edition(result, want_clean):
+                break  # nothing ranks higher
+    finally:
+        if own_client:
+            try:
+                await http.aclose()
+            except Exception:
+                pass
+    return result, had_error
+
+
+def word_recheck_due(found_at: float, checked_at: float, now: float) -> bool:
+    """Whether line-synced lyrics are due another look for word timing."""
+    interval = (WORD_RECHECK_NEW_S if now - found_at < WORD_RECHECK_NEW_FOR_S
+                else WORD_RECHECK_OLD_S)
+    return now - checked_at >= interval
+
+
+async def recheck_word_sync(title: str, artist: str, album: str = "",
+                            duration_ms: int | None = None, *,
+                            cache_dir: Path | str | None = None,
+                            client: httpx.AsyncClient | None = None,
+                            providers: Iterable[LyricsProvider] | None = None,
+                            lang: str | None = None,
+                            lyrics_kpoe: bool = False,
+                            lyrics_netease: bool = False,
+                            now: float | None = None) -> LyricsResult | None:
+    """Word-synced lyrics for a song whose cached lyrics are only line-synced, or None.
+
+    Meant to run in the background after ``fetch_lyrics`` answered with
+    line-synced lyrics. Makes no request unless the song's cache entry is
+    current, line-synced and due (``word_recheck_due``). Then the chain runs
+    again: a word-synced find that fits the playing edition replaces the
+    cached lyrics and is returned; anything else leaves them and only records
+    the check (unless a request failed, so the next play tries again).
+    Never raises for network or data problems.
+    """
+    title = (title or "").strip()
+    artist = (artist or "").strip()
+    album = (album or "").strip()
+    duration_ms = int(duration_ms) if duration_ms and duration_ms > 0 else None
+    if not title:
+        return None
+    directory = Path(cache_dir) if cache_dir is not None else default_cache_dir()
+    key = cache_key(title, artist, album, with_edition=True)
+    now = time.time() if now is None else now
+    chain = default_providers(lyrics_kpoe=lyrics_kpoe, lyrics_netease=lyrics_netease) if providers is None else tuple(providers)
+    check_kpoe = lyrics_kpoe and any(provider.name == SOURCE_KPOE for provider in chain)
+    check_netease = lyrics_netease and any(provider.name == SOURCE_NETEASE for provider in chain)
+    cached = _cache_read(directory, key, now, duration_ms,
+                         check_kpoe=check_kpoe, check_netease=check_netease)
+    if (cached is None or not cached.current or cached.result.status != STATUS_SYNCED
+            or cached.result.word_synced
+            or not word_recheck_due(cached.found_at, cached.word_checked_at, now)):
+        return None
+
+    query = TrackQuery(title, artist, album, duration_ms, lang=lang)
+    checked = set(cached.checked_sources)
+    result, had_error = await _run_chain(chain, query, client, checked)
+    kpoe_checked = SOURCE_KPOE in checked
+    netease_checked = SOURCE_NETEASE in checked
+    if (result is not None and result.status == STATUS_SYNCED and result.word_synced
+            and _fits_edition(result, wants_clean(query))):
+        if result.complete:
+            _cache_write(directory, key, result, now, duration_ms, kpoe_checked=kpoe_checked,
+                         netease_checked=netease_checked, found_at=cached.found_at)
+        log.info("lyrics recheck: word timing found (%s)", result.source)
+        return result
+    if not had_error:
+        _cache_write(directory, key, cached.result, now, cached.duration_ms or duration_ms,
+                     kpoe_checked=kpoe_checked, netease_checked=netease_checked,
+                     found_at=cached.found_at)
+    return None
+
+
 async def fetch_lyrics(title: str, artist: str, album: str = "",
                        duration_ms: int | None = None, *,
                        cache_dir: Path | str | None = None,
@@ -2049,6 +2307,10 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
     want_clean = wants_clean(query)
     cached = None if refresh else _cache_read(
         directory, key, now, duration_ms, check_kpoe=check_kpoe, check_netease=check_netease)
+    if cached is not None and _edition_conflict(cached.result, query):
+        # A previous lookup could have saved the wrong edit. Don't keep
+        # it as the offline fallback on a failed recheck.
+        cached = None
     if cached is not None and cached.current:
         return cached.result
     # Nothing under this version's key: an entry from before version 15 (an album,
@@ -2069,71 +2331,20 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                 cached, migrated = legacy, True
     stale = cached.result if cached is not None else None
 
-    own_client = client is None
-    http = client or httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_TIMEOUT_S), verify=shared_ssl_context())
-    had_error = False
     checked = set(cached.checked_sources) if cached is not None else set()
-    result: LyricsResult | None = None
-    # Each provider has its own request timeouts, which can add up to a long
-    # "loading": stop asking once the whole lookup has taken CHAIN_DEADLINE_S,
-    # and keep whatever was found by then.
-    deadline = time.monotonic() + CHAIN_DEADLINE_S
-    try:
-        for provider in chain:
-            name = getattr(provider, "name", "?")
-            remaining = deadline - time.monotonic()
-            if remaining <= CHAIN_MIN_S:
-                log.warning("lyrics: %s not asked: the lookup took its %ss", name,
-                            CHAIN_DEADLINE_S)
-                had_error = True
-                break
-            found: LyricsResult | None = None
-            try:
-                _obtained.set(None)  # a fresh slot for this provider's answer
-                async with asyncio.timeout(remaining):
-                    found = await provider.fetch(query, http)
-            except TimeoutError:
-                # The lookup's own limit, or a provider that let its timeout out.
-                # Whatever it found before the part that ran out is still an
-                # answer: a /api/get hit, with the optional search unfinished.
-                found = _obtained.get()
-                log.warning("lyrics provider %s ran out of the lookup's time", name)
-                had_error = True
-                if found is None:
-                    continue
-            except LookupFailed as exc:
-                log.warning("lyrics provider %s failed: %s", name, exc)
-                had_error = True
-                continue
-            except Exception:  # a broken provider must not break the chain
-                log.exception("lyrics provider %s crashed", name)
-                had_error = True
-                continue
-            found = _without_non_lyrics(found, query)
-            if found is None or found.complete:
-                checked.add(provider.name)
-            else:
-                had_error = True
-            if found is not None and _chain_rank(found, want_clean) > _chain_rank(result, want_clean):
-                result = found
-            if result is not None and result.word_synced and _fits_edition(result, want_clean):
-                break  # nothing ranks higher
-    finally:
-        if own_client:
-            try:
-                await http.aclose()
-            except Exception:
-                pass
+    result, had_error = await _run_chain(chain, query, client, checked)
 
     kpoe_checked = SOURCE_KPOE in checked
     netease_checked = SOURCE_NETEASE in checked
+    found_at = (cached.found_at if cached is not None and cached.result.status != STATUS_NOT_FOUND
+                else None)
     # A recheck for a newly enabled source may offer worse timing than the old find.
     if cached is not None and cached.needs_provider_check and result_rank(stale) > result_rank(result):
         result = None
     if result:
         if result.complete:
             _cache_write(directory, key, result, now, duration_ms, kpoe_checked=kpoe_checked,
-                         netease_checked=netease_checked)
+                         netease_checked=netease_checked, found_at=found_at)
         return result
     if cached is not None:
         kept = cached.result
@@ -2153,7 +2364,8 @@ async def fetch_lyrics(title: str, artist: str, album: str = "",
                 # version: a clean (bleeped) file must not become the explicit
                 # edition's answer.
                 _cache_write(directory, key, kept, now, retained_duration,
-                             kpoe_checked=kpoe_checked, netease_checked=netease_checked)
+                             kpoe_checked=kpoe_checked, netease_checked=netease_checked,
+                             found_at=found_at)
         return kept
     # A retry never overwrites an earlier find. Without a plausible duration
     # the miss may just be a placeholder from the player: don't remember it.

@@ -43,6 +43,10 @@ PINNED = {
     "liquid_background": "black", "liquid_highlight": "accent", "liquid_melt": True,
     "map_fills_display": False, "map_tilted": True, "map_background": "black", "eclipse_flow": "auto",
     "notifications_background": "black", "notifications_top": "none",
+    "album_karaoke": False, "bubbles_karaoke": False, "cascade_karaoke": False, "constellation_karaoke": False,
+    "kinetic_karaoke": False, "lens_karaoke": False, "neon_karaoke": False, "ribbon_karaoke": False,
+    "aura_karaoke": False, "glass_karaoke": False, "liquid_karaoke": False, "notifications_karaoke": False,
+    "map_karaoke": False, "eclipse_karaoke": False,
 }
 
 
@@ -52,8 +56,8 @@ def test_the_list_is_pinned():
     per_view: dict[str, int] = {}
     for key in PINNED:
         per_view[key.split("_")[0]] = per_view.get(key.split("_")[0], 0) + 1
-    assert per_view == {"album": 13, "bubbles": 14, "cascade": 11, "constellation": 12, "kinetic": 10,
-                        "neon": 9, "ribbon": 10, "lens": 4, "aura": 5, "glass": 6, "liquid": 3, "map": 3, "eclipse": 1, "notifications": 2}
+    assert per_view == {"album": 14, "bubbles": 15, "cascade": 12, "constellation": 13, "kinetic": 11,
+                        "neon": 10, "ribbon": 11, "lens": 5, "aura": 6, "glass": 7, "liquid": 4, "map": 4, "eclipse": 2, "notifications": 3}
 
 
 def test_every_option_is_sent_settable_and_saved():

@@ -108,6 +108,20 @@ export const VIEW_OPTION_SPECS = Object.freeze({
   "eclipse_flow": {"kind":"choice","label":"Flow across screens","help":"Let the eclipse cross between screens that sit side by side","values":[["auto","Automatic"],["on","On"],["off","Off"]],"default":"auto"},
   "notifications_background": {"kind":"choice","label":"Background","help":"What sits behind the lyrics; Color pools shows bright pools of the album's colors drifting slowly","values":[["black","Black"],["art","Blurred album art"],["color","Album colors"],["pools","Color pools"],["cover","Album cover"]],"default":"black"},
   "notifications_top": {"kind":"choice","label":"Top of screen","help":"Above the notifications: a lock-screen clock and date, or a card with the song, its cover and how far it has played","values":[["none","Nothing"],["clock","Clock"],["song","Now playing"]],"default":"none"},
+  "album_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "bubbles_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "cascade_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "constellation_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "kinetic_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "lens_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "neon_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "ribbon_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "aura_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "glass_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "liquid_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "notifications_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "map_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
+  "eclipse_karaoke": {"kind":"toggle","label":"Karaoke","help":"Show the full line and the next one in gray as you sing","default":false},
 });
 
 // `node electron/settings/renderer/viewoptions.mjs --write`: copy the list again (Node only;

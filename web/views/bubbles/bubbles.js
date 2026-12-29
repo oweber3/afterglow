@@ -16,6 +16,7 @@ import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOption
 import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
+import { mountKaraoke } from "../../shared/karaoke.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor();
@@ -39,6 +40,7 @@ const wallpaperGlow = ag.wallpaperGlow;
 followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("bubbles"); // web/shared/data/viewoptions.json
+if (WALLPAPER) mountKaraoke(ag, "bubbles_karaoke", document, window);
 const quickPanel = WALLPAPER ? null : mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#head"] }) });
 // greyed out and not clickable while the place card is off (the panel itself has no such rule)
 function syncMapMomentsRow() {

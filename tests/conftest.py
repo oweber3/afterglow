@@ -27,3 +27,16 @@ def _no_online_cover_lookups(monkeypatch):
         return None
 
     monkeypatch.setattr(Engine, "_default_cover_fetch", none)
+
+
+@pytest.fixture(autouse=True)
+def _no_online_tempo_lookups(monkeypatch):
+    """The audio stream would ask Deezer for each song's tempo
+    (afterglow/tempolookup.py): in tests it finds nothing, offline. Tests of
+    the lookup use their own transport."""
+    from afterglow.tempolookup import TempoFinder
+
+    async def none(self, title, artist, album, duration_ms):
+        return None, 60.0
+
+    monkeypatch.setattr(TempoFinder, "_lookup", none)

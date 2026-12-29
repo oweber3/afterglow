@@ -121,8 +121,9 @@ def test_album_lamps_follow_the_cover_and_fixed_colours_are_exact():
 def test_beat_follows_the_audio_and_is_lost_when_it_stops():
     clock = Clock()
     beat = Beat(clock)
-    assert not beat.update({"level": 0.5, "beat": False})  # an older backend: no clock
-    assert not beat.locked(clock.t)
+    assert beat.update({"level": 0.5, "beat": False})  # music but no clock: the lamps breathe
+    assert not beat.update({"level": 0.5, "beat": False})  # nothing new
+    assert not beat.locked(clock.t) and beat.hearing(clock.t)
     assert beat.update({"tempo": 120, "next_beat_ms": 200, "energy": 0.5})  # found: look now
     assert beat.locked(clock.t) and beat.period == 0.5
     assert beat.last_beat(100.2) == (0, pytest.approx(100.2))
@@ -145,14 +146,73 @@ def test_pulse_flashes_on_the_beat_then_eases_back():
     up = looks(3, SONG, pulse, beat, 100.25, hold=0.12)
     down = looks(3, SONG, pulse, beat, 100.4, hold=0.12)
     for u, d in zip(up, down):
-        assert u.fade_ms == 0 and d.fade_ms == pytest.approx(0.5 * 0.55 * 1000 - 120)
+        assert u.fade_ms == 0 and d.fade_ms == pytest.approx(0.5 * 0.8 * 1000 - 120)
         assert u.level == pytest.approx(0.7 * u.colour.level)  # full energy: the peak is the brightness
-        assert d.level == pytest.approx(0.7 * d.colour.level * 0.6)
+        assert d.level == pytest.approx(0.7 * d.colour.level * 0.5)
     assert next_change(SONG, pulse, beat, 100.25, hold=0.12) == pytest.approx(100.32)
     assert next_change(SONG, pulse, beat, 100.4, hold=0.12) == pytest.approx(100.7)
+    # A loud part: the bar's first beat flashes the cover's next colour, the others their own.
+    assert [u.colour for u in up] != [d.colour for d in down]
+    fresh(beat, clock, 100.71)
+    assert [u.colour for u in looks(3, SONG, pulse, beat, 100.75)] == [d.colour for d in down]
+    # A quiet part: a gentle flash, its own colour, from a lower rest.
     quiet = locked_beat(Clock(), energy=0.0)
-    assert looks(1, SONG, pulse, quiet, 100.4)[0].level == pytest.approx(0.7 * lamp_colour(
-        COVER[0][0], vivid=True, dim=True).level * 0.35)
+    lamp = lamp_colour(COVER[0][0], vivid=True, dim=True)
+    assert looks(1, SONG, pulse, quiet, 100.4)[0].level == pytest.approx(0.7 * lamp.level * 0.4)
+    flash = looks(1, SONG, pulse, quiet, 100.25)[0]
+    assert flash.colour == lamp and flash.level == pytest.approx(0.7 * lamp.level * 0.7)
+
+
+def test_a_lamp_that_cant_fade_steps_back_down_before_the_next_beat():
+    clock = Clock()
+    beat = locked_beat(clock)  # beats at 100.2, 100.7, ...
+    pulse = SETTINGS | {"lights_beat": "pulse"}
+    hold, step = 0.15, 0.1
+
+    def level(t):
+        return looks(1, SONG, pulse, beat, t, hold=hold, step=step)[0].level
+
+    times = [100.21, 100.36, 100.46, 100.56]  # up, then a step every 0.1 s
+    levels = [level(t) for t in times]
+    assert levels[0] > levels[1] > levels[2] > levels[3]  # eases back, not one jump
+    assert levels[3] == pytest.approx(level(100.69))  # at rest before the next beat
+    changes, t = [], 100.21
+    while (t := next_change(SONG, pulse, beat, t, hold=hold, step=step)) < 100.7:
+        changes.append(round(t, 3))
+    assert changes == [100.35, 100.45, 100.55]
+    assert next_change(SONG, pulse, beat, 100.56, hold=hold, step=step) == pytest.approx(100.7)
+    # Hue fades by itself: up, then one command to ease back.
+    assert next_change(SONG, pulse, beat, 100.36, hold=hold) == pytest.approx(100.7)
+
+
+def test_with_no_clock_the_lamps_flash_on_kicks_and_otherwise_breathe():
+    clock = Clock()
+    beat = Beat(clock)
+    pulse = SETTINGS | {"lights_beat": "pulse"}
+    assert beat.update({"beat": False, "energy": 0.4})
+    lamp = lamp_colour(COVER[0][0], vivid=True, dim=True)
+    breathing = looks(1, SONG, pulse, beat, clock.t)[0]
+    assert breathing.level == pytest.approx(0.7 * lamp.level * (0.5 + 0.5 * 0.4))
+    assert next_change(SONG, pulse, beat, clock.t) == pytest.approx(beat.stale_at() + 1e-3)
+    clock.t += 0.1
+    assert beat.update({"beat": True, "energy": 0.4})  # a kick: look now
+    assert looks(1, SONG, pulse, beat, clock.t + 0.05)[0].fade_ms == 0  # up
+    assert looks(1, SONG, pulse, beat, clock.t + 0.3)[0].level < 0.7 * lamp.level * 0.5
+    clock.t += 0.2
+    assert not beat.update({"beat": True, "energy": 0.4})  # too soon after the last: no flash
+    clock.t += 0.2
+    assert beat.update({"beat": True, "energy": 0.4})
+    # Two seconds with no kick: back to breathing.
+    kick = clock.t
+    clock.t += 1.5
+    beat.update({"beat": False, "energy": 0.4})
+    assert next_change(SONG, pulse, beat, clock.t) == pytest.approx(kick + show.ONSET_RECENT_S)
+    clock.t = kick + show.ONSET_RECENT_S + 0.01
+    beat.update({"beat": False, "energy": 0.4})
+    assert looks(1, SONG, pulse, beat, clock.t)[0] == breathing
+    # No audio at all: the plain colours.
+    clock.t += show.STALE_S + 0.1
+    assert looks(1, SONG, pulse, beat, clock.t) == looks(1, SONG, SETTINGS, None, 0.0)
 
 
 def test_a_bridge_with_a_small_budget_takes_turns_and_govee_lamps_all_flash():
@@ -249,7 +309,7 @@ def test_hue_lamps_flash_on_the_beat_within_the_bridges_budget(rig, bridge):  # 
             # About four beats, both lamps up and back down on each.
             assert 6 <= len(ups) <= 10 and 6 <= len(downs) <= 10
             assert {b["dimming"]["brightness"] for b in ups} == {70.0}
-            assert {b["dimming"]["brightness"] for b in downs} == {42.0}
+            assert {b["dimming"]["brightness"] for b in downs} == {35.0}
             # Under the bridge's limit of ten commands a second.
             assert len(writes) <= 10 * 2.3
             # Turning the beat off settles the lamps on the plain colour.
@@ -279,10 +339,13 @@ def test_govee_lamps_flash_on_the_beat_and_whites_are_colour_temperature(grig): 
             await drum(lights, 2.2)
             levels = [data["value"] for _, packets in fake.sent[start:] for cmd, data in packets
                       if cmd == "brightness"]
-            # Up and down on about four beats, faster than the plain 0.4 s spacing allows.
-            assert 7 <= len(levels) <= 10
-            assert max(levels) == round(70 * (0.35 + 0.65 * 0xd0 / 255))
-            assert min(levels) < max(levels) * 0.7
+            # Up on about four beats, then stepping back down (a Govee lamp can't
+            # fade), faster than the plain 0.4 s spacing allows.
+            peak = round(70 * (0.35 + 0.65 * 0xd0 / 255))
+            assert 3 <= levels.count(peak) <= 5
+            assert 12 <= len(levels) <= 22
+            rest = min(levels)
+            assert rest < peak * 0.6 and any(rest < v < peak for v in levels)
         finally:
             await lights.stop()
 
