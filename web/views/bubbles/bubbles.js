@@ -766,7 +766,7 @@ function drawRings(it, pos, rd) {
 // Per-word arrival: the word starts raised (~0.35 em) and small, slightly blurred, drops
 // past the baseline and bounces back. The word being sung stays a little bigger; the
 // last word of the line lands bigger still.
-const SUNG_OP = 0.92, DIM_OP = 0.24;
+const SUNG_OP = 0.92, DIM_OP = 0.78;
 function wordState(it, i, pos) {
   const w = it.wt[i];
   const e = pos - w.start_ms;

@@ -865,8 +865,16 @@ export function mountQuickPanel(ag, options = {}) {
     }
     panel.style.maxHeight = "none";
     const below = !!button && anchorEl === button && ag.settings?.controlbar_position === "top";
+    // Center on the gear, but leave the gap outside the whole player bar.
+    const anchor = rectOf(anchorEl);
+    const bar = anchorEl === button && button.closest?.(".ag-cb");
+    if (bar) {
+      const bounds = rectOf(bar);
+      anchor.top = bounds.top;
+      anchor.bottom = bounds.bottom;
+    }
     const p = panelPlacement({
-      anchor: rectOf(anchorEl),
+      anchor,
       panel: { width: panel.offsetWidth, height: panel.offsetHeight },
       viewport: { width: win.innerWidth, height: win.innerHeight },
       row,

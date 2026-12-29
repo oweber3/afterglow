@@ -64,6 +64,7 @@ body.panel-open { --cover: min(62vmin, 40vw); }
   opacity: 0; transition: opacity .4s ease; pointer-events: none; }
 #pause i { width: 3vmin; height: 10vmin; border-radius: .8vmin; background: #fff; box-shadow: 0 0 3vmin #0009; }
 body.paused #pause { opacity: .9; }
+body.paused #coverWrap:has(#artPh.on) #pause { opacity: 0; }
 
 #info { position: relative; z-index: 1; width: 100%; margin-top: 3vmin; transition: opacity .3s ease; }
 #info.swap { opacity: 0; }

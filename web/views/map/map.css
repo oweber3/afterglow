@@ -59,7 +59,7 @@ html.ag-bd #map {
   transform: translate(-50%, -50%);
   max-width: min(80vw, 34ch);
   text-align: center;
-  font-size: clamp(13px, 1.5vmin, 19px);
+  font-size: clamp(var(--ag-text-15), 2vmin, var(--ag-text-24));
   font-weight: 500;
   letter-spacing: 0.01em;
   color: rgba(255, 255, 255, 0.55);
