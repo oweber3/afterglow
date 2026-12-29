@@ -245,6 +245,7 @@ export function primaryLabel(fullScreen, screens = []) {
   if (!targets.length) return "Turn on a screen first";
   const verb = fullScreen ? "Stop lyrics" : "Show lyrics";
   if (screens.length === 1) return verb;
+  if (screens.length === 2 && targets.length === 2) return verb + " on both screens";
   if (targets.length === screens.length) return `${verb} on all ${targets.length} screens`;
   if (targets.length === 1) return `${verb} on screen ${targets[0]}`;
   return `${verb} on screens ${screenNumbers.format(targets.map(String))}`;
@@ -375,7 +376,12 @@ export function setupPrefRows(setupPrefs, platform = "win32") {
     rows.push({ key: "keepRunning", title: "Keep running when I close the window", text: `Afterglow stays in ${where}. Turn off to quit on close.`, on: !p.closeQuits });
   }
   if (typeof p.autoUpdate === "boolean") {
-    rows.push({ key: "autoUpdate", title: "Install updates automatically", text: "New versions install when you quit Afterglow.", on: p.autoUpdate });
+    rows.push({
+      key: "autoUpdate",
+      title: "Install updates automatically",
+      text: "New versions install the next time Afterglow starts.",
+      on: p.autoUpdate,
+    });
   }
   return rows;
 }

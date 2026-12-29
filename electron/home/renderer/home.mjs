@@ -11,6 +11,7 @@ import {
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
+import { wireLookRadios } from "./look-radios.mjs";
 import { createLookPicker } from "./picker.mjs";
 import { createLivePreview } from "./live-preview.mjs";
 import { createCustomise } from "./customise.mjs";
@@ -684,7 +685,8 @@ let deskSig = "";
 function renderDesk(screens, art) {
   const sorted = sortMonitors(screens);
   const reported = setupLook(sorted);
-  if (setupChoice && sorted.filter((s) => s.active).every((s) => s.view === setupChoice)) setupChoice = null;
+  const active = sorted.filter(s => s.active);
+  if (active.length && active.every(s => s.view === setupChoice)) setupChoice = null;
   const current = setupChoice || reported;
   const { app, connected, settings } = state;
   const stage = document.querySelector(".setup-stage");
@@ -719,6 +721,7 @@ function renderDesk(screens, art) {
     tile.addEventListener("click", () => chooseSetupLook(o.value));
     looks.append(tile);
   }
+  wireLookRadios(looks);
   if (focused) looks.querySelector(`[data-view="${focused}"]`)?.focus();
 }
 
@@ -815,7 +818,7 @@ function renderKeys(rows, platform) {
   const sig = JSON.stringify([rows, platform]);
   if (sig === keysSig) return;
   keysSig = sig;
-  const table = $("keys");
+  const table = $("keys").tBodies[0];
   table.replaceChildren();
   for (const r of rows) {
     const tr = document.createElement("tr");
@@ -947,7 +950,9 @@ for (const direction of ["earlier", "later", "reset"]) {
   });
 }
 
-$("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
+$("primary").addEventListener("click", event => {
+  if (event.currentTarget.getAttribute("aria-disabled") !== "true") bridge.action("toggleFullScreen");
+});
 $("lock-screen-btn").addEventListener("click", (event) => {
   if (event.currentTarget.getAttribute("aria-pressed") === "true") {
     bridge.action("stopLockScreen");

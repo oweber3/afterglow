@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
@@ -17,7 +18,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import platform as _platform
+from . import __version__, platform as _platform
 from .audiofeed import FEED, AppAudioFeed
 from .platform.base import AudioUnavailable  # noqa: F401  (raised here and by afterglow.audio)
 from .engine import Engine
@@ -30,6 +31,29 @@ log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 ART_NAME = re.compile(r"^[0-9a-f]{12}\.jpg$")
 TOPICS = {"debug", "lights"}
+BUILD_ID_ENV = "AFTERGLOW_BUILD_ID"
+
+
+def _build_id() -> str:
+    env = os.environ.get(BUILD_ID_ENV, "").strip()
+    if env:
+        return env
+    if getattr(sys, "frozen", False):
+        try:
+            st = Path(sys.executable).stat()
+            return f"frozen:{__version__}:{st.st_mtime_ns}:{st.st_size}"
+        except OSError:
+            return f"frozen:{__version__}"
+    package = Path(__file__).resolve().parent
+    root = str(package.parent)
+    newest = 0
+    for source in package.rglob("*.py"):
+        try:
+            newest = max(newest, source.stat().st_mtime_ns // 1_000_000)
+        except OSError:
+            continue
+    return f"source:{__version__}:{root.lower() if os.name == 'nt' else root}:{newest}"
+
 
 AudioStreamFactory = Callable[[], AsyncIterator[dict[str, Any]]]
 # Loading the audio module (numpy, OpenBLAS) normally takes well under a second.
@@ -513,11 +537,14 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     app.state.audio = pump
     app.state.audio_feed = feed
 
+    # An edit on disk does not change the code this process loaded.
+    build_id = _build_id()
+
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        # Lets the desktop app tell an Afterglow backend from another program
-        # that happens to use the port (README.md, HTTP).
-        return {"app": "afterglow"}
+        # Lets the desktop app tell an Afterglow backend (and its build) from
+        # another program or older version that happens to use the port.
+        return {"app": "afterglow", "version": __version__, "build": build_id}
 
     @app.get("/")
     async def root() -> RedirectResponse:

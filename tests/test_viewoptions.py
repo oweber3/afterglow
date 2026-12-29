@@ -150,6 +150,10 @@ def test_apply_settings_saves_valid_and_rejects_bad(tmp_path):
 def test_readme_documents_every_option():
     readme = (viewoptions.SPEC_PATH.parents[3] / "README.md").read_text(encoding="utf-8")
     rows = {line.split("|")[1].strip(): line for line in readme.splitlines() if line.startswith("| `")}
+    views = json.loads(viewoptions.SPEC_PATH.read_text(encoding="utf-8"))["views"]
+    for view in views.values():
+        assert (view["label"] in rows["`lyrics_font`"]) == ("lyrics_font" in view["lyrics"])
+    assert "Extra line shown" not in rows["`lyrics_extra`"]
     for key, default in PINNED.items():
         shown = str(default).lower() if isinstance(default, bool) else default
         assert f"`{key}`" in rows, key

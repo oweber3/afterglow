@@ -8,10 +8,10 @@ html, body { height: 100%; }
 body {
   margin: 0; background: var(--ag-canvas); color: var(--ag-text);
   font: var(--ag-text-14)/1.45 var(--ag-font-home);
-  user-select: none; -webkit-font-smoothing: antialiased;
+  -webkit-font-smoothing: antialiased;
   transition: --ag-home-accent .6s;
 }
-button { font: inherit; color: inherit; cursor: pointer; }
+button { user-select: none; font: inherit; color: inherit; cursor: pointer; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--ag-home-focus); outline-offset: 2px; }
 [hidden] { display: none !important; }

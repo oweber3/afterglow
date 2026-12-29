@@ -117,6 +117,7 @@ test("primary label follows the offered screen numbers and lyric state", () => {
   assert.equal(primaryLabel(false, [off]), "Turn on a screen first");
   assert.equal(primaryLabel(false, screens.slice(0, 1)), "Show lyrics");
   assert.equal(primaryLabel(true, screens.slice(0, 1)), "Stop lyrics");
+  assert.equal(primaryLabel(false, screens.slice(0, 2)), "Show lyrics on both screens");
   assert.equal(primaryLabel(false, screens), "Show lyrics on all 3 screens");
   assert.equal(primaryLabel(false, [screens[0], screens[1], { ...screens[2], active: false }]), "Show lyrics on screens 1 and 2");
   assert.equal(primaryLabel(true, [screens[2], off, screens[0]]), "Stop lyrics on screens 1 and 3");
@@ -324,6 +325,8 @@ test("setup: preference rows follow what the app can change", () => {
   assert.deepEqual(setupPrefRows({ openAtLogin: { on: true } }), [], "login row only when supported");
   assert.match(setupPrefRows({ closeQuits: false }, "darwin")[0].text, /menu bar/);
   assert.match(setupPrefRows({ closeQuits: false }, "win32")[0].text, /tray/);
+  assert.match(setupPrefRows({ autoUpdate: true }, "win32")[0].text, /next time Afterglow starts/);
+  assert.match(setupPrefRows({ autoUpdate: true }, "darwin")[0].text, /the next time Afterglow starts/);
 });
 
 test("setup: screens step wording and choices", () => {
