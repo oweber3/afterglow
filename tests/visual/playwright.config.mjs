@@ -26,6 +26,9 @@ export default defineConfig({
   use: {
     browserName: "chromium",
     deviceScaleFactor: 1,
+    headless: true,
+    timezoneId: "UTC",
+    locale: "en-US",
     // New headless mode with GPU rasterization allowed, vsync-driven rAF (~display rate).
     launchOptions: { args: ["--headless=new", "--enable-gpu-rasterization", "--ignore-gpu-blocklist"] },
   },
