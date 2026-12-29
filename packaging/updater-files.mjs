@@ -16,7 +16,9 @@
 // renames them to Afterglow-Mac.zip / Afterglow-Mac-Intel.zip and writes
 // latest-mac.json with each one's size and SHA-512, checked with the app's own
 // parser. The Apple Silicon zip is required. The Intel build is added after
-// the release is published (release.yml attach-intel):
+// the release is published (release.yml attach-intel, which runs
+// packaging/release-check.mjs attach-intel: replacing a published manifest is
+// not something shell should do, since the asset API deletes it first):
 //
 //   node packaging/updater-files.mjs --mac-intel <folder> <version>
 //

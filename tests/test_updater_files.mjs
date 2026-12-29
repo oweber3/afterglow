@@ -101,10 +101,13 @@ test("release: the Windows job uploads the updater files and the release publish
   const version = wf.slice(wf.indexOf("  version:"), wf.indexOf("  build-windows:"));
   assert.doesNotMatch(version, /needs:/);
   assert.match(publish, /node packaging\/updater-files\.mjs release-files "\$VERSION"/);
-  assert.ok(publish.indexOf("updater-files.mjs") < publish.indexOf("semantic-release |"), "checked before anything is published");
+  assert.ok(publish.indexOf("updater-files.mjs") < publish.indexOf("semantic-release"), "checked before anything is published");
 
+  // The six names CLAUDE.md's, plus SHA256SUMS.txt: the record `release-check.mjs local`
+  // writes and the promote run checks the draft against, which no button and no updater
+  // reads.
   const assets = JSON.parse(read(".releaserc.json")).plugins.find((p) => Array.isArray(p) && p[0] === "@semantic-release/github")[1].assets.map((a) => a.path);
-  assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml", "release-files/latest-mac.json", "release-files/Afterglow-Mac.zip"]);
+  assert.deepEqual(assets, ["release-files/Afterglow-Setup.exe", "release-files/Afterglow-Mac.dmg", "release-files/Afterglow-Setup.exe.blockmap", "release-files/latest.yml", "release-files/latest-mac.json", "release-files/Afterglow-Mac.zip", "release-files/SHA256SUMS.txt"]);
   assert.ok(!assets.some((a) => /Intel/.test(a)), "the Intel files are added by attach-intel, after publishing");
 
   assert.match(read("packaging/build.ps1"), /--publish", "never"/, "electron-builder never uploads by itself");
@@ -126,8 +129,13 @@ test("release: an Intel Mac build, added to the release as Afterglow-Mac-Intel.d
   const attach = wf.slice(wf.indexOf("  attach-intel:"));
   assert.match(attach, /needs: \[version, build-mac-intel, publish\]/);
   assert.match(attach, /needs\.publish\.result == 'success' && needs\.build-mac-intel\.result == 'success'/);
-  assert.match(attach, /mv "release-files\/Afterglow-\$VERSION-x64\.dmg" release-files\/Afterglow-Mac-Intel\.dmg/);
-  assert.match(attach, /gh release upload "v\$VERSION" release-files\/Afterglow-Mac-Intel\.dmg/);
+  // The two files go up under the names a release carries, and the manifest that names
+  // the zip is replaced without ever leaving the release without one: that is
+  // packaging/release-check.mjs attach-intel, not shell (the asset API deletes an asset
+  // before it can upload its replacement, which is what `gh release upload --clobber`
+  // does to a published latest-mac.json).
+  assert.match(attach, /release-check\.mjs attach-intel release-files "\$VERSION"/);
+  assert.doesNotMatch(attach, /(^|\n)\s+gh release upload/, "nothing is uploaded with --clobber inline");
 
   const manual = read(".github/workflows/mac-build.yml");
   assert.match(manual, /^on:\s*\n\s+workflow_dispatch:/m);
@@ -216,11 +224,15 @@ test("attach-intel: the Intel zip is added to the published latest-mac.json", ()
 test("release: attach-intel uploads the Intel zip before the manifest that names it", () => {
   const wf = read(".github/workflows/release.yml").replace(/\r\n/g, "\n");
   const attach = wf.slice(wf.indexOf("  attach-intel:"));
-  const order = ["gh release download", "updater-files.mjs --mac-intel", "release-files/Afterglow-Mac-Intel.zip --clobber", "release-files/latest-mac.json --clobber"];
+  // The order lives in the script, where it can be tested (tests/test_release_check.mjs:
+  // both Intel files, then the manifest that names the zip). The job hands it the folder
+  // and the version, once to attach and once to read the release back.
+  const order = ['run: node packaging/release-check.mjs attach-intel release-files "$VERSION"', 'attach-intel release-files "$VERSION" --check'];
   const at = order.map((s) => attach.indexOf(s));
   assert.ok(at.every((i) => i > 0), at.join(","));
-  assert.deepEqual([...at].sort((a, b) => a - b), at, "download, add, zip up, then manifest");
-  assert.match(attach, /uses: actions\/checkout@v5/, "needs packaging/updater-files.mjs");
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "attached, then read back");
+  assert.match(attach, /uses: actions\/checkout@v5/, "needs packaging/release-check.mjs");
+  assert.doesNotMatch(attach, /(^|\n)\s+gh release upload/, "a --clobber upload of the manifest deletes it before it puts one back");
   const publish = wf.slice(wf.indexOf("  publish:"), wf.indexOf("  attach-intel:"));
   assert.doesNotMatch(publish, /mac-intel/, "publish never has the Intel files");
 });
@@ -276,8 +288,14 @@ test("dev build: a Mac job beside the Windows one, published only after it, neve
   const manifestAt = pub.indexOf("mac-files/dev-mac.json --clobber");
   assert.ok(zipAt > 0 && manifestAt > zipAt, "the zip goes up before the manifest that names it");
   assert.match(pub, /gh release upload dev-build mac-files\/Afterglow-Dev-Mac\.dmg/);
-  const guard = pub.indexOf("isNewer(process.argv[1], process.argv[2])");
+  const guard = pub.indexOf("dev-publish \"$VERSION\" --repo \"$GITHUB_REPOSITORY\" --manifest dev-mac.json");
   assert.ok(guard > 0 && guard < zipAt, "a re-run of an older run never replaces a newer Mac build");
+  // The same comparator as the Windows job, asked of GitHub: a download that failed used
+  // to look like a first publish, and versions were compared as versions instead of runs.
+  assert.doesNotMatch(pub, /isNewer|gh release download dev-build --pattern dev-mac\.json/, "no file left behind by a failed download, and no version-to-version comparison");
+  assert.match(pub, /dev-publish "\$VERSION" --repo "\$GITHUB_REPOSITORY" --manifest dev-mac\.json \|\| decision=\$\?/, "a failed read is retried, not passed over");
+  assert.match(pub, /\[ "\$decision" -eq 3 \]/, "a newer build on the prerelease is not an error");
+  assert.match(pub, /\[ "\$decision" -ne 0 \]/, "and a read that failed is");
   for (const m of wf.matchAll(/gh release (?:upload|create|edit) (\S+)/g)) assert.equal(m[1], "dev-build", "only ever the dev-build prerelease");
   assert.doesNotMatch(wf, /Afterglow-Mac\.(?:zip|dmg)|latest-mac\.json/, "never a release's file names");
 });
