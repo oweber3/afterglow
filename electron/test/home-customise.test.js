@@ -143,6 +143,7 @@ test('the Home popover offers the look\'s controls and opens Settings on it', ()
   assert.match(js, /bridge\.action\("setViewOptions", \{ view: look\.view, patch: control\.patch\(value\) \}\)/);
   assert.match(js, /bridge\.action\("openSettings", \{ view: look\.view \}\)/);
   const html = read('home', 'renderer', 'index.html');
-  assert.match(html, /id="customise-settings" title="More options in Settings">All options</);
+  assert.match(html, /id="customise-settings" title="This look in Settings">Settings</);
+  assert.match(html, /id="customise-expand" aria-expanded="false" aria-controls="customise-more-body"/);
   assert.match(html, /<div id="customise-options" class="customise-options">/);
 });

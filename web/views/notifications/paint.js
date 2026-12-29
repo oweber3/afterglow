@@ -10,8 +10,10 @@
 // SF Symbols are replaced by the shared platform-neutral symbol set (glyphs.js).
 
 import { ATTACK, KIND, METRICS, SALTS, SPRINGS, TABLES, seededUnit, smooth, springValue } from "./plan.js";
-import { drawSymbol } from "./glyphs.js";
-import { addRoundedRect, drawPileShadow, inset, roundedPath } from "./cache.js";
+import { drawSymbol, glyphsRevision } from "./glyphs.js";
+import {
+  addRoundedRect, BoundedCache, createSpriteStore, drawPileShadow, inset, quantise, roundedPath, STEPS,
+} from "./cache.js";
 
 // MARK: Constants (NotificationsStyle.swift: NotifyLook, NotifyReveal, NotifyBanner, ...)
 
@@ -66,7 +68,7 @@ const PANEL = Object.freeze({
   barFalloff: 6.0, barPhase: 0.9, barSpeed: 5.2,
 });
 
-const WIDGET = Object.freeze({
+export const WIDGET = Object.freeze({
   blobSpots: Object.freeze([
     Object.freeze([0.88, 0.16, 0.5]),
     Object.freeze([0.1, 1, 0.48]),
@@ -90,21 +92,34 @@ const WIDGET = Object.freeze({
   progressTail: 0.3, progressMinWord: 0.12,
 });
 
-const GLANCE = Object.freeze({
+export const GLANCE = Object.freeze({
   shadowOpacity: 0.5, shadowRadius: 3, shadowY: 1,
+  // One text column: the note, its divider and the caption on top, then the three rows of the song,
+  // all starting on rowsOrigin.x, and all stopping a clear columnGap short of the countdown's disc.
+  columnGap: 10,
+  // Both the note and the caption are placed by their middles (glyphs.js centres a symbol's box on
+  // the centre it is given), so the little row reads as one line: note, hairline, words.
   noteCentre: Object.freeze({ x: 14, y: 10.5 }),
   divider: Object.freeze({ x: 23, y: 4, width: 1, height: 13 }),
   caption: "NOW PLAYING", captionOrigin: Object.freeze({ x: 27, y: 4 }), captionSize: 13,
   rowsOrigin: Object.freeze({ x: 8, y: 18 }), rowPitch: 16, rowSize: 12,
-  rowsClip: Object.freeze({ x: 8, y: 18, width: 148, height: 50 }),
+  rowsClip: Object.freeze({ y: 18, height: 50 }),
   primary: 0.95, untitled: "Unknown song",
   discSide: 58, discShade: "rgba(38, 38, 38, 0.72)",
   countdownCentre: Object.freeze({ x: 207, y: 36 }), songCentre: Object.freeze({ x: 297, y: 36 }),
   arcRadius: 23.5, arcWidth: 5, trackOpacity: 0.2, arcOpacity: 0.95,
   countdownSize: 20, noteSize: 18, minSpan: 0.01,
   top: -90, turn: 360, sweepStart: 135, sweep: 270,
-  percentSize: 14, percentRise: 1, smallNote: 10, smallNoteDrop: 22.5,
+  // The song gauge's two labels stack in the ring's clear middle: the percentage above the centre
+  // line, the note under it, the pair centred in the ring and both well inside the stroke.
+  percentSize: 14, percentRise: 6, smallNote: 9, smallNoteDrop: 7.5,
 });
+
+// The room a glance row has for its words: from the column's left edge to a clear gap short of the
+// countdown's disc, so a long title is cut with an ellipsis in open space, never under the ring.
+export function glanceRowWidth() {
+  return GLANCE.countdownCentre.x - GLANCE.discSide / 2 - GLANCE.columnGap - GLANCE.rowsOrigin.x;
+}
 
 // MARK: Geometry
 
@@ -207,26 +222,134 @@ export function percentText(progress) {
   return `${Math.trunc(progress * 100)}%`;
 }
 
-// Every label the frame prints, as one short string for the frame key: the clock the widget and the
-// glance show, the seconds a glance counts down, the gauge's percentage and a banner's age stamp.
+// Every label one card prints, as a short string: the clock the widget and the glance show, the
+// seconds a glance counts down, the gauge's percentage and a banner's age stamp. One definition,
+// asked by the frame key (frameLabels) and by the key of the card's own picture (pictureKey).
+export function cardLabels(card, feed, position) {
+  const item = card.item;
+  if (item.kind === KIND.widget) return clockText(position);
+  if (item.kind === KIND.glance) {
+    const length = feed && feed.plan ? feed.plan.length : 0;
+    const progress = length > 0 ? Math.min(Math.max(position / length, 0), 1) : 0;
+    return `${clockText(position)},${countdownText(item, position)},${percentText(progress)}`;
+  }
+  return ageText(position - item.end);
+}
+
+// Every label the frame prints, as one short string for the frame key.
 export function frameLabels(feed, position) {
   if (!feed) return "";
   const labels = [];
   for (const slot of feed.slots) {
-    for (const card of slot.cards) {
-      const item = card.item;
-      if (item.kind === KIND.widget) {
-        labels.push(clockText(position));
-      } else if (item.kind === KIND.glance) {
-        const length = feed.plan.length;
-        const progress = length > 0 ? Math.min(Math.max(position / length, 0), 1) : 0;
-        labels.push(clockText(position), countdownText(item, position), percentText(progress));
-      } else {
-        labels.push(ageText(position - item.end));
-      }
-    }
+    for (const card of slot.cards) labels.push(cardLabels(card, feed, position));
   }
   return labels.join(",");
+}
+
+// MARK: A card that has stopped changing
+
+// A card's picture stops changing long before the card leaves. Its glass, rims, glyph and words are
+// drawn from the item and the plan alone; what moves afterwards is only where the feed puts it, and
+// a blit moves with it. So a card that has settled is painted once into a canvas of its own (see
+// createSpriteStore in cache.js) and drawn from there on every frame after that, which is one
+// card-sized image instead of two gradients, two hairlines, a glyph and a row of words.
+
+// A glyph that arrived with a word still wobbles with it: after this many seconds the wobble is
+// under a twentieth of a degree, and the picture can be kept.
+const GLYPH_SETTLE = 1;
+
+// A card's own transform counts as square, with no lean, below this: a frame that leans a kept card
+// draws it through the transform instead of straight onto the screen's pixels.
+const AXIS = 1e-6;
+
+// The pictures of cards that have stopped changing. Eight of them, four megapixels between them:
+// about the visible pile at the screen's own density and a little over (a banner is 0.37 MPx at 1x
+// and 0.83 at 1.5x, a widget 0.92 and 2.07), and never more than sixteen megabytes of canvas.
+const pictures = createSpriteStore({ limit: 8, pixels: 4_000_000 });
+
+// A card is identified by the item it draws, so the key of its picture does not have to carry the
+// item's layouts: a long song's lyrics are tens of thousands of characters, drawn sixty times a
+// second.
+const ITEM_IDS = new WeakMap();
+let nextItemId = 1;
+
+export function itemId(item) {
+  let id = ITEM_IDS.get(item);
+  if (id === undefined) {
+    id = nextItemId;
+    nextItemId += 1;
+    ITEM_IDS.set(item, id);
+  }
+  return id;
+}
+
+// When nothing in a card moves with the song any more: every word has arrived and stopped wobbling,
+// a widget's blobs have bloomed and its bar has filled, an assistant panel's glow has pulsed for the
+// last time and its rim has stopped turning with the song. A glance is never settled: its rings
+// sweep and its gauge fills for as long as the song plays.
+export function cardSettledAt(item) {
+  const words = Math.max(item.head ? item.head.until : -Infinity, item.body ? item.body.until : -Infinity);
+  switch (item.kind) {
+    case KIND.widget: {
+      // The last blob of the bloom starts blobSpread of a line in and takes blobBloom to land.
+      const duration = Math.max(item.end - item.start, WIDGET.blobMinDuration);
+      const bloomed = item.start + WIDGET.blobDelay + WIDGET.blobSpread * duration + WIDGET.blobBloom;
+      // Its bar fills until a moment after the line.
+      return Math.max(words, bloomed, item.end + WIDGET.progressTail);
+    }
+    case KIND.assistant:
+      return Math.max(words, item.end + PANEL.glowFadeDelay + PANEL.glowFadeLength);
+    case KIND.glance:
+      return Infinity;
+    default:
+      return words;
+  }
+}
+
+// The size a card is drawn at while it rests in its slot, in design units, or null when this frame
+// draws it at another size (an arrival, a card buried in a stack) or never keeps still (a glance).
+export function designBox(card) {
+  const item = card.item;
+  let width;
+  let height;
+  switch (item.kind) {
+    case KIND.banner: width = METRICS.bannerWidth; height = item.size.height; break;
+    case KIND.assistant: width = METRICS.panelWidth; height = item.size.height; break;
+    case KIND.widget: width = METRICS.widgetWidth; height = METRICS.widgetHeight; break;
+    default: return null;
+  }
+  const same = (a, b) => quantise(a, STEPS.geometry) === quantise(b, STEPS.geometry);
+  if (!same(card.rect.width, width) || !same(card.rect.height, height)) return null;
+  return { width, height };
+}
+
+// Whether the frame draws this card exactly the picture it drew last time: it is whole (not part way
+// in, part way out, or buried behind another card), its words have all arrived, and no glyph inside
+// it is still wobbling.
+export function cardStill(card, { position, glyphAt = -Infinity }) {
+  if (!designBox(card)) return false;
+  if (!(card.alpha >= 1)) return false;
+  if (card.blur > LOOK.blurFloor) return false;
+  if (card.handoff > 0) return false;
+  if (!(position >= cardSettledAt(card.item))) return false;
+  return !Number.isFinite(glyphAt) || position >= glyphAt + GLYPH_SETTLE;
+}
+
+// What one picture is: the look it is drawn in (`look` holds the view's own settings and the
+// revision that stands for the canvas, the font and the song), the item, the size and roundness it
+// is drawn at, the words and numbers it prints, and the glyph on it. Two frames that agree on all
+// of that draw the same card.
+export function pictureKey(card, { look, box, labels = "", glyph = "" }) {
+  return [
+    look,
+    itemId(card.item),
+    box.width,
+    box.height,
+    quantise(card.radius, STEPS.geometry),
+    quantise(card.content, STEPS.alpha),
+    labels,
+    glyph,
+  ].join("|");
 }
 
 // MARK: Colour helpers
@@ -259,11 +382,37 @@ export function wordTone(holding = 0) {
   return LOOK.wordRest + (1 - LOOK.wordRest) * lift;
 }
 
+// MARK: A label that has to fit
+
+// A label too wide for the room it is given: cut with an ellipsis, on a word boundary where it can,
+// so a long title ends on a word rather than in the middle of a letter. The measurer is the
+// caller's, so this stays pure and is tested without a canvas.
+export function ellipsize(text, limit, measure, ellipsis = "\u2026") {
+  const full = String(text);
+  if (!(limit > 0) || !full) return "";
+  if (measure(full) <= limit) return full;
+  if (measure(ellipsis) > limit) return "";
+  // The longest run of characters that fits beside the ellipsis, by halving: a title measured on
+  // every frame should not be measured a character at a time.
+  const room = limit - measure(ellipsis);
+  let low = 0;
+  let high = full.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (measure(full.slice(0, middle)) <= room) low = middle;
+    else high = middle - 1;
+  }
+  let cut = full.slice(0, low).trimEnd();
+  const space = cut.lastIndexOf(" ");
+  if (space > 0) cut = cut.slice(0, space).trimEnd();
+  return cut ? cut + ellipsis : ellipsis;
+}
+
 // MARK: Painter
 
 class NotifyPainter {
   constructor(ctx, feed, {
-    position, motion, title, artist, palette, font, fontFor, white, pxScale, device,
+    position, motion, title, artist, palette, font, fontFor, white, pxScale, device, revision,
   }) {
     this.ctx = ctx;
     this.feed = feed;
@@ -282,6 +431,18 @@ class NotifyPainter {
     // Device pixels per design unit: how far a canvas blur spreads once the painter's own scale and
     // the screen's density are in it.
     this.detail = (device && device.dpr ? device.dpr : 1) * this.pxScale;
+    // Everything this painter takes from outside the feed, and the revision that stands for the
+    // canvas, the font and the song, as one short string: a card's own picture is good for as long
+    // as these are (see pictureKey).
+    this.look = [
+      Number(revision) || 0,
+      glyphsRevision(),
+      this.motion,
+      this.whiteHex,
+      this.title,
+      this.artist,
+      this.palette.join("+"),
+    ].join("|");
   }
 
   draw() {
@@ -394,10 +555,16 @@ class NotifyPainter {
     ctx.save();
     if (card.cutouts && card.cutouts.length) {
       // Only drawn outside the cards in front (Path.clip(options: .inverse) in the source).
-      const clip = new Path2D();
-      clip.rect(-4096, -4096, 8192, 8192);
-      for (const cutout of card.cutouts) addRoundedRect(clip, cutout.rect, cutout.radius);
-      ctx.clip(clip, "evenodd");
+      ctx.clip(cutoutClip(card.cutouts), "evenodd");
+    }
+    // A card that has stopped changing, put onto the canvas where the frame puts it: one blit of the
+    // picture this view drew of it, in the screen's own pixels.
+    const picture = this.cardPicture(card);
+    if (picture) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(picture.canvas, picture.x, picture.y);
+      ctx.restore();
+      return;
     }
     ctx.globalAlpha *= Math.min(Math.max(card.alpha, 0), 1);
     const filters = [];
@@ -418,6 +585,79 @@ class NotifyPainter {
     }
     this.paint(card);
     ctx.restore();
+  }
+
+  // Where this frame puts a card's top left corner, in device pixels, and how big it draws the card
+  // there — or null when the frame leans the card (a slot's tilt) or when the canvas cannot say
+  // (no getTransform), in which case the card is drawn as it always was.
+  deviceBox(card) {
+    const { ctx } = this;
+    const matrix = typeof ctx.getTransform === "function" ? ctx.getTransform() : null;
+    if (!matrix || !(matrix.a > 0) || !(matrix.d > 0)) return null;
+    if (Math.abs(matrix.b) > AXIS || Math.abs(matrix.c) > AXIS) return null;
+    return {
+      x: matrix.a * card.rect.x + matrix.e,
+      y: matrix.d * card.rect.y + matrix.f,
+      width: matrix.a * card.rect.width,
+      height: matrix.d * card.rect.height,
+    };
+  }
+
+  // The picture of a card that has stopped changing: the canvas it was drawn into and where it goes,
+  // or null when the card has to be drawn as it is. A picture is the card at the screen's own
+  // density, so it is only worth anything while the frame wants the card at the size it was drawn
+  // at: the feed swells and slides as a line arrives, and a picture stretched to follow it costs
+  // what drawing the card costs, and shows the same thing a shade softer.
+  cardPicture(card) {
+    const box = designBox(card);
+    if (!box) return null;
+    const glyph = this.glyphOf(card.item);
+    if (!cardStill(card, { position: this.position, glyphAt: glyph.at })) return null;
+    // A glowing panel's blurred ring reaches past the card, and a picture is only the card's own
+    // size: it would be cut off. With Reduce Motion the glow never fades, so such a panel is
+    // always drawn as it is.
+    if (card.item.kind === KIND.assistant && this.glowLevel(card.item) > LOOK.drawFloor) return null;
+    const device = this.deviceBox(card);
+    if (!device) return null;
+    const key = pictureKey(card, {
+      look: this.look,
+      box,
+      labels: cardLabels(card, this.feed, this.position),
+      glyph: `${glyph.name}@${glyph.at}`,
+    });
+    const density = this.detail;
+    const picture = pictures.sprite(
+      key,
+      Math.round(box.width * density),
+      Math.round(box.height * density),
+      (context) => this.bake(context, card, density),
+    );
+    if (!picture) return null;
+    if (Math.abs(device.width - picture.canvas.width) > 1) return null;
+    if (Math.abs(device.height - picture.canvas.height) > 1) return null;
+    return { canvas: picture.canvas, x: Math.round(device.x), y: Math.round(device.y) };
+  }
+
+  // A card painted into its own canvas: the card's box at the canvas's origin, at `density` device
+  // pixels per design unit. The card is drawn by the same code the frame draws it with, so the
+  // picture is the painter's own — only once.
+  bake(context, card, density) {
+    const outer = this.ctx;
+    const outerDetail = this.detail;
+    this.ctx = context;
+    this.detail = density;
+    context.setTransform(density, 0, 0, density, 0, 0);
+    context.save();
+    this.paint({
+      ...card,
+      // The card as if it rested at the canvas's origin: the picture is the card's box and nothing
+      // else, so the frame that blits it puts it where the feed says.
+      rect: { x: 0, y: 0, width: card.rect.width, height: card.rect.height },
+      rest: card.rest ? { x: 0, y: 0, width: card.rest.width, height: card.rest.height } : card.rest,
+    });
+    context.restore();
+    this.ctx = outer;
+    this.detail = outerDetail;
   }
 
   paint(card) {
@@ -487,6 +727,12 @@ class NotifyPainter {
     return width;
   }
 
+  // The label `text` in the font `size`/`weight`, cut to the room it has: measured with the same
+  // font it is drawn in, so what fits really fits.
+  fitted(text, size, weight, room) {
+    return ellipsize(text, room, (value) => this.labelWidth(value, size, weight));
+  }
+
   // What the widget's header and the glance's third row print, from the one definition the frame
   // key reads too.
   clock(seconds) {
@@ -509,15 +755,11 @@ class NotifyPainter {
   }
 
   // Stanza resolves word pictures when it builds the plan; here the shared word -> icon table is
-  // asked at draw time, so a picture that arrives late appears without rebuilding the song.
+  // asked at draw time, so a picture that arrives late appears without rebuilding the song. The
+  // table caches the answer itself (glyphs.js), which is what a cache here would have done: the
+  // painter is made afresh on every frame, so its own map only ever held one frame's words.
   pictureFor(text) {
-    if (this.pictures === undefined) this.pictures = new Map();
-    let name = this.pictures.get(text);
-    if (name === undefined) {
-      name = this.pictureLookup(text);
-      this.pictures.set(text, name);
-    }
-    return name;
+    return this.pictureLookup(text);
   }
 
   drawGlyph(card, size, opacity, centre) {
@@ -887,15 +1129,17 @@ class NotifyPainter {
     const time = this.clock(this.position);
     const timeWidth = this.labelWidth(time, WIDGET.headerSize, 500);
     this.label(time, WIDGET.headerSize, 500, WIDGET.timeOpacity, WIDGET.timeCorner.x, WIDGET.timeCorner.y, "right", "top");
-    // The title gives way to the time: it is cut off where the time begins.
+    // The title gives way to the time: it is cut to the room left of it, with an ellipsis, so a
+    // long title never ends in the middle of a letter.
     const room = WIDGET.titleClip;
-    const clip = { x: room.x, y: room.y, width: Math.max(0, room.width - timeWidth), height: room.height };
+    const width = Math.max(0, room.width - timeWidth);
+    const clip = { x: room.x, y: room.y, width, height: room.height };
     ctx.save();
     ctx.beginPath();
     ctx.rect(clip.x, clip.y, clip.width, clip.height);
     ctx.clip();
     this.label(
-      this.title || WIDGET.titleFallback,
+      this.fitted(this.title || WIDGET.titleFallback, WIDGET.headerSize, 600, width),
       WIDGET.headerSize,
       600,
       WIDGET.titleOpacity,
@@ -939,13 +1183,16 @@ class NotifyPainter {
       [this.artist, LOOK.secondary],
       [this.clock(this.position), LOOK.secondary],
     ].filter(([text]) => text);
+    // One column for all three rows, cut to the room beside the rings: a row that does not fit ends
+    // in an ellipsis, in open space, rather than running on under the countdown's disc.
+    const room = glanceRowWidth();
     ctx.save();
     ctx.beginPath();
-    ctx.rect(GLANCE.rowsClip.x, GLANCE.rowsClip.y, GLANCE.rowsClip.width, GLANCE.rowsClip.height);
+    ctx.rect(GLANCE.rowsOrigin.x, GLANCE.rowsClip.y, room, GLANCE.rowsClip.height);
     ctx.clip();
     rows.forEach(([text, opacity], index) => {
       this.label(
-        text,
+        this.fitted(text, GLANCE.rowSize, 500, room),
         GLANCE.rowSize,
         500,
         opacity,
@@ -1016,9 +1263,31 @@ class NotifyPainter {
   }
 }
 
+// The outline a card buried in a stack is drawn through: everything in front of it, cut out. A
+// settled stack asks for the same one every frame, and it is a few dozen line segments per rounded
+// rect.
+const clips = new BoundedCache(8);
+
+function cutoutClip(shapes) {
+  const key = shapes.map((shape) => [
+    quantise(shape.rect.x, STEPS.geometry), quantise(shape.rect.y, STEPS.geometry),
+    quantise(shape.rect.width, STEPS.geometry), quantise(shape.rect.height, STEPS.geometry),
+    quantise(shape.radius, STEPS.geometry),
+  ].join(",")).join(";");
+  return clips.get(key, () => {
+    const clip = new Path2D();
+    clip.rect(-4096, -4096, 8192, 8192);
+    for (const shape of shapes) addRoundedRect(clip, shape.rect, shape.radius);
+    return clip;
+  });
+}
+
 // MARK: Entry
 
 export function paintFeed(ctx, feed, options) {
+  // A new frame, and the revision that stands for the canvas, the font and the song: pictures kept
+  // for another one of those are thrown away here.
+  pictures.nextFrame(Number(options.revision) || 0);
   const painter = new NotifyPainter(ctx, feed, options);
   painter.pictureLookup = options.pictureFor || (() => null);
   painter.draw();

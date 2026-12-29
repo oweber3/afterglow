@@ -156,3 +156,31 @@ def test_the_root_opens_a_look_when_the_debug_page_is_not_shipped(tmp_path, monk
         assert response.headers["location"] == "/views/kinetic/"
         assert client.get("/views/kinetic/").status_code == 200
         assert client.get("/test/").status_code == 404
+
+
+def test_csp_follows_the_served_file_even_when_the_url_is_an_alias(tmp_path, monkeypatch):
+    lookup = server.NoCacheStaticFiles.lookup_path
+
+    def alias(self, path):
+        # A case-insensitive mount and a second URL pointing to the same file.
+        parts = Path(path).parts
+        if parts[0].casefold() in {"views", "alias"}:
+            path = str(Path("views", *parts[1:]))
+        return lookup(self, path)
+
+    monkeypatch.setattr(server.NoCacheStaticFiles, "lookup_path", alias)
+    with TestClient(app_for(tmp_path, port=9123)) as client:
+        for path in ("/Views/kinetic/", "/%56ieWs/kinetic/index.html", "/alias/kinetic/", "/%76iews%2Fkinetic/"):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert response.headers.get(CSP_HEADER) == view_csp("127.0.0.1", 9123), path
+            cached = client.get(path, headers={"If-None-Match": response.headers["etag"]})
+            assert cached.status_code == 304
+            assert cached.headers.get(CSP_HEADER) == response.headers[CSP_HEADER]
+
+
+def test_ipv6_loopback_has_no_invalid_csp_literals():
+    for host in ("::1", "[::1]"):
+        connect = directives(view_csp(host, 9123))["connect-src"]
+        assert "'self'" in connect
+        assert all("[" not in value for value in connect)

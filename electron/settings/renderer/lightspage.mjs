@@ -7,10 +7,14 @@ import {
   LIGHTS_DEFAULTS, normalizeLights, lightsScreen, lightsErrorText, buttonSecondsLeft, countdownText, BUTTON_SECONDS,
   groupTargets, targetDetail, toggleTarget, targetsHint, parseBridgeAddress, lightsActions, cancelStillApplies,
   NOT_AVAILABLE_AFTER_MS, LIGHTS_BRIGHTNESS, goveeErrorText, goveeDetail, showSyncOptions, GOVEE_LAN_HINT,
+  beatNote, bluetoothErrorText, bluetoothDetail, BLUETOOTH_HINT,
+  stripName, matchText, ORDER_OPTIONS, ON_STOP_OPTIONS, STRIP_NAME_MAX,
 } from "./lights.mjs";
 
+const IDENTIFY_MS = 3000; // red, green, blue: about 0.8 s each, plus connecting
+
 const SOURCE_NOTES = {
-  album: "The song's colors, spread across your lights",
+  album: "The cover's colors, each on its share of your lights",
   accent: "One color: your accent color",
   fixed: "One color you pick",
 };
@@ -31,6 +35,7 @@ export function createLightsPage(ctx) {
   let targetsKey = "";
   let bridgesKey = "";
   let goveeKey = "";
+  let bluetoothKey = "";
 
   const screen = () => lightsScreen({
     lights,
@@ -50,6 +55,10 @@ export function createLightsPage(ctx) {
     } else {
       stopTick();
       pressStart = null;
+      // Leaving the page ends Match colors (the backend also gives up after a few minutes).
+      for (const d of (lights && lights.bluetooth.devices) || []) {
+        if (d.matching) act(lightsActions.bluetoothMatch(d.id, false));
+      }
     }
   }
 
@@ -94,9 +103,9 @@ export function createLightsPage(ctx) {
   function render(eff, live) {
     const s = screen();
     const notes = {
-      waiting: "Waiting for the backend. Lights show here once it's running.",
+      waiting: "Waiting for the lyrics service. Lights show here once it's running.",
       loading: "Looking for your lights…",
-      unavailable: "Not available. This version of the Afterglow backend doesn't support lights yet.",
+      unavailable: "Not available in this version of Afterglow. Update Afterglow to use lights.",
     };
     show("lights-note", Object.hasOwn(notes, s.kind));
     $("lights-note").textContent = notes[s.kind] || "";
@@ -117,6 +126,8 @@ export function createLightsPage(ctx) {
     const govee = ["setup", "paired"].includes(s.kind);
     show("lights-govee", govee);
     if (govee) renderGovee(eff, live);
+    show("lights-bluetooth", govee);
+    if (govee) renderBluetooth(eff, live);
     const sync = showSyncOptions(s.kind, lights);
     show("lights-sync", sync);
     if (sync) renderSync(eff, live);
@@ -139,9 +150,228 @@ export function createLightsPage(ctx) {
     const key = JSON.stringify([g.devices, selected, live]);
     if (key === goveeKey) return;
     goveeKey = key;
-    const box = $("lights-govee-devices");
-    const hadFocus = box.contains(document.activeElement) ? document.activeElement.dataset.govee : null;
-    box.replaceChildren(...g.devices.map((d) => {
+    deviceSwitches($("lights-govee-devices"), g.devices, selected, live, goveeDetail);
+  }
+
+  function renderBluetooth(eff, live) {
+    const b = lights.bluetooth;
+    const scanning = b.state === "searching";
+    const scan = $("lights-bluetooth-scan");
+    scan.textContent = scanning ? "Scanning…" : b.devices.length || b.error ? "Scan again" : "Scan";
+    scan.disabled = !live || scanning;
+    $("lights-bluetooth-note").textContent = scanning ? "Looking for strips nearby…" : "Looks for them over Bluetooth";
+    show("lights-bluetooth-error", Boolean(b.error) && !scanning);
+    $("lights-bluetooth-error").textContent = bluetoothErrorText(b.error);
+    show("lights-bluetooth-hint", !b.devices.length && !b.error);
+    $("lights-bluetooth-hint").textContent = BLUETOOTH_HINT;
+
+    const selected = Array.isArray(eff.lights_targets) ? eff.lights_targets : [];
+    const key = JSON.stringify([b.devices, selected, live, [...stripOpen], [...identifying]]);
+    if (key === bluetoothKey) return;
+    bluetoothKey = key;
+    renderStrips(b.devices, selected, live);
+  }
+
+  // -- Bluetooth strips: a row each, with its options underneath when opened -------
+  // The rows are built once per strip and then updated in place, so typing a name or
+  // dragging a slider is never interrupted by the backend's echo of the change.
+  const strips = new Map(); // id -> { row, panel, el: {...} }
+  const stripOpen = new Set();
+  const pending = new Map(); // `${id}:${key}` -> timer, for the sliders and the name
+
+  const el = (tag, cls, txt) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt != null) e.textContent = txt;
+    return e;
+  };
+
+  function chipsRow(id, name, legend, help, options) {
+    const set = el("fieldset", "setting");
+    const lg = el("legend", "text", legend);
+    lg.append(el("small", null, help));
+    const chips = el("div", "control chips");
+    for (const [value, label] of options) {
+      const l = el("label");
+      const input = el("input");
+      input.type = "radio";
+      input.name = `strip-${name}-${id}`;
+      input.value = value;
+      input.dataset.stripPref = name;
+      l.append(input, el("span", null, label));
+      chips.append(l);
+    }
+    set.append(lg, chips);
+    return set;
+  }
+
+  function sliderRow(id, key, label) {
+    const row = el("div", "setting");
+    const inputId = `strip-${key}-${id.replace(/[^\w]/g, "")}`;
+    const l = el("label", "text", label);
+    l.htmlFor = inputId;
+    const control = el("div", "control slider");
+    const input = el("input");
+    input.type = "range";
+    input.id = inputId;
+    input.min = "-1";
+    input.max = "1";
+    input.step = "0.05";
+    input.dataset.stripPref = key;
+    const out = el("output");
+    out.htmlFor = inputId;
+    control.append(input, out);
+    row.append(l, control);
+    return { row, input, out };
+  }
+
+  function buildStrip(id) {
+    const row = el("div", "setting strip");
+    const words = el("span", "text");
+    const name = el("span");
+    const small = el("small");
+    const more = el("button", "lnk strip-more", "Options");
+    more.type = "button";
+    more.dataset.stripOptions = id;
+    words.append(name, small, more);
+    const control = el("label", "control end");
+    const follow = el("span", "follow", "Follow the music");
+    follow.setAttribute("aria-hidden", "true");
+    const sw = el("input", "switch");
+    sw.type = "checkbox";
+    sw.setAttribute("role", "switch");
+    sw.dataset.target = id;
+    control.append(follow, sw);
+    row.append(words, control);
+
+    const panel = el("div", "strip-panel");
+    panel.dataset.strip = id;
+    panel.id = `strip-panel-${id.replace(/[^\w]/g, "")}`;
+    more.setAttribute("aria-controls", panel.id);
+
+    const nameRow = el("div", "setting");
+    const nameId = `strip-name-${id.replace(/[^\w]/g, "")}`;
+    const nameLabel = el("label", "text", "Name");
+    nameLabel.htmlFor = nameId;
+    nameLabel.append(el("small", null, "What this page calls the strip"));
+    const nameField = el("input", "field");
+    nameField.type = "text";
+    nameField.id = nameId;
+    nameField.maxLength = STRIP_NAME_MAX;
+    nameField.autocomplete = "off";
+    nameField.spellcheck = false;
+    nameField.dataset.stripPref = "label";
+    const nameControl = el("div", "control end");
+    nameControl.append(nameField);
+    nameRow.append(nameLabel, nameControl);
+
+    const idRow = el("div", "setting");
+    const idText = el("div", "text", "Identify");
+    idText.append(el("small", null, "Shows red, then green, then blue"));
+    const idBtn = el("button", "btn small");
+    idBtn.type = "button";
+    idBtn.dataset.stripIdentify = id;
+    const idControl = el("span", "control end");
+    idControl.append(idBtn);
+    idRow.append(idText, idControl);
+
+    const order = chipsRow(id, "order", "Colors", "If Identify showed the wrong colors, fix them here", ORDER_OPTIONS);
+
+    const matchRow = el("div", "setting");
+    const matchText1 = el("div", "text", "Match colors");
+    const matchHelp = el("small");
+    matchText1.append(matchHelp);
+    const matchBtn = el("button", "btn small");
+    matchBtn.type = "button";
+    matchBtn.dataset.stripMatch = id;
+    const matchControl = el("span", "control end strip-match");
+    const swatch = el("span", "strip-white");
+    swatch.setAttribute("aria-hidden", "true");
+    matchControl.append(swatch, matchBtn);
+    matchRow.append(matchText1, matchControl);
+    const warmth = sliderRow(id, "warmth", "Warmth");
+    const tint = sliderRow(id, "tint", "Tint");
+
+    const stop = chipsRow(id, "on_stop", "When sync stops", "Strips can't go back to what they showed before", ON_STOP_OPTIONS);
+
+    const forgetRow = el("div", "setting");
+    const forgetText = el("div", "text", "Forget this strip");
+    forgetText.append(el("small", null, "Takes it off this list until you scan again"));
+    const forgetBtn = el("button", "btn small", "Forget");
+    forgetBtn.type = "button";
+    forgetBtn.dataset.stripForget = id;
+    const forgetControl = el("span", "control end");
+    forgetControl.append(forgetBtn);
+    forgetRow.append(forgetText, forgetControl);
+
+    panel.append(nameRow, idRow, order, matchRow, warmth.row, tint.row, stop, forgetRow);
+    return { row, panel, el: { name, small, more, sw, nameField, idBtn, order, matchHelp, matchBtn,
+      swatch, warmth, tint, stop } };
+  }
+
+  function renderStrips(devices, selected, live) {
+    const box = $("lights-bluetooth-devices");
+    const ids = new Set(devices.map((d) => d.id));
+    for (const [id, s] of strips) {
+      if (!ids.has(id)) { s.row.remove(); s.panel.remove(); strips.delete(id); stripOpen.delete(id); }
+    }
+    const order = [];
+    for (const d of devices) {
+      let s = strips.get(d.id);
+      if (!s) { s = buildStrip(d.id); strips.set(d.id, s); }
+      const e = s.el;
+      const shown = stripName(d);
+      const opened = stripOpen.has(d.id);
+      s.row.classList.toggle("govee-off", d.online === false);
+      e.name.textContent = shown;
+      e.small.textContent = d.label ? [d.name, bluetoothDetail(d)].filter(Boolean).join(" · ") : bluetoothDetail(d);
+      e.more.textContent = opened ? "Hide options" : "Options";
+      e.more.setAttribute("aria-expanded", String(opened));
+      e.more.setAttribute("aria-label", `${opened ? "Hide" : "Show"} the options for ${shown}`);
+      e.sw.checked = selected.includes(d.id);
+      e.sw.disabled = !live;
+      e.sw.setAttribute("aria-label", `${shown}: follow the music`);
+      s.panel.hidden = !opened;
+      if (document.activeElement !== e.nameField && !pending.has(`${d.id}:label`)) e.nameField.value = d.label || "";
+      e.nameField.placeholder = d.name;
+      e.nameField.disabled = !live;
+      const busy = identifying.has(d.id);
+      e.idBtn.textContent = busy ? "Showing colors…" : "Identify";
+      e.idBtn.disabled = !live || busy;
+      for (const input of e.order.querySelectorAll("input")) { input.checked = input.value === d.order; input.disabled = !live; }
+      for (const input of e.stop.querySelectorAll("input")) { input.checked = input.value === d.on_stop; input.disabled = !live; }
+      e.matchBtn.textContent = d.matching ? "Done" : "Match colors";
+      e.matchBtn.classList.toggle("primary", d.matching);
+      e.matchBtn.disabled = !live;
+      e.matchHelp.textContent = d.matching
+        ? "The strip is white now. Move the sliders until it looks like the white square"
+        : "Make the strip's white look like your screen's";
+      e.swatch.hidden = !d.matching;
+      for (const [key, slider] of [["warmth", e.warmth], ["tint", e.tint]]) {
+        slider.row.hidden = !d.matching;
+        slider.input.disabled = !live;
+        if (document.activeElement !== slider.input && !pending.has(`${d.id}:${key}`)) slider.input.value = String(d[key]);
+        slider.out.textContent = matchText(key, Number(slider.input.value));
+      }
+      order.push(s.row, s.panel);
+    }
+    // Put the rows in the backend's order without rebuilding (and so without losing focus).
+    order.forEach((node, i) => { if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null); });
+  }
+
+  // A strip option, sent once the user pauses (sliders and the name) or at once (chips).
+  function setStrip(id, key, value, delay = 0) {
+    const tag = `${id}:${key}`;
+    clearTimeout(pending.get(tag));
+    const go = () => { pending.delete(tag); act(lightsActions.bluetoothSet(id, { [key]: value })); };
+    if (delay) pending.set(tag, setTimeout(go, delay));
+    else go();
+  }
+
+  // One row per Govee light or Bluetooth strip, with its "Follow the music" switch (data-target).
+  function deviceSwitches(box, devices, selected, live, detail) {
+    const hadFocus = box.contains(document.activeElement) ? document.activeElement.dataset.target : null;
+    box.replaceChildren(...devices.map((d) => {
       const row = document.createElement("label");
       row.className = "setting";
       row.classList.toggle("govee-off", d.online === false);
@@ -149,7 +379,7 @@ export function createLightsPage(ctx) {
       words.className = "text";
       words.textContent = d.name;
       const small = document.createElement("small");
-      small.textContent = goveeDetail(d);
+      small.textContent = detail(d);
       words.append(small);
       const control = document.createElement("span");
       control.className = "control end";
@@ -163,13 +393,13 @@ export function createLightsPage(ctx) {
       sw.className = "switch";
       sw.checked = selected.includes(d.id);
       sw.disabled = !live;
-      sw.dataset.govee = d.id;
+      sw.dataset.target = d.id;
       sw.setAttribute("aria-label", `${d.name}: follow the music`);
       control.append(follow, sw);
       row.append(words, control);
       return row;
     }));
-    if (hadFocus) box.querySelector(`[data-govee="${CSS.escape(hadFocus)}"]`)?.focus();
+    if (hadFocus) box.querySelector(`[data-target="${CSS.escape(hadFocus)}"]`)?.focus();
   }
 
   function renderSetup(s, live) {
@@ -266,6 +496,12 @@ export function createLightsPage(ctx) {
     const level = eff.lights_brightness ?? LIGHTS_DEFAULTS.lights_brightness;
     if (!range.matches(":active") && String(range.value) !== String(level)) range.value = level;
     $("lights-brightness-value").textContent = `${Math.round(level * 100)}%`;
+    const beat = eff.lights_beat || LIGHTS_DEFAULTS.lights_beat;
+    for (const r of document.querySelectorAll('input[name="lights-beat"]')) {
+      r.checked = r.value === beat;
+      r.disabled = !live;
+    }
+    $("lights-beat-note").textContent = beatNote(beat, { reducedMotion: eff.reduced_motion === true });
     for (const r of document.querySelectorAll('input[name="lights-speed"]')) {
       r.checked = r.value === (eff.lights_speed || LIGHTS_DEFAULTS.lights_speed);
       r.disabled = !live;
@@ -377,10 +613,58 @@ export function createLightsPage(ctx) {
     ctx.scheduleRender();
   });
   $("lights-govee-scan").addEventListener("click", () => act(lightsActions.goveeScan()));
-  $("lights-govee-devices").addEventListener("change", (e) => {
-    const id = e.target.dataset && e.target.dataset.govee;
-    if (!id) return;
-    ctx.send({ lights_targets: toggleTarget(ctx.current().lights_targets, id, e.target.checked) });
+  $("lights-bluetooth-scan").addEventListener("click", () => act(lightsActions.bluetoothScan()));
+  for (const box of ["lights-govee-devices", "lights-bluetooth-devices"]) {
+    $(box).addEventListener("change", (e) => {
+      const id = e.target.dataset && e.target.dataset.target;
+      if (!id) return;
+      ctx.send({ lights_targets: toggleTarget(ctx.current().lights_targets, id, e.target.checked) });
+    });
+  }
+  const stripBox = $("lights-bluetooth-devices");
+  const stripOf = (node) => node.closest("[data-strip]")?.dataset.strip;
+  stripBox.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const d = btn.dataset;
+    if (d.stripOptions) {
+      if (stripOpen.has(d.stripOptions)) stripOpen.delete(d.stripOptions);
+      else stripOpen.add(d.stripOptions);
+      ctx.scheduleRender();
+    } else if (d.stripIdentify) {
+      act(lightsActions.bluetoothIdentify(d.stripIdentify));
+      identifying.add(d.stripIdentify);
+      setTimeout(() => { identifying.delete(d.stripIdentify); ctx.scheduleRender(); }, IDENTIFY_MS);
+      ctx.scheduleRender();
+    } else if (d.stripMatch) {
+      const strip = lights && lights.bluetooth.devices.find((x) => x.id === d.stripMatch);
+      act(lightsActions.bluetoothMatch(d.stripMatch, !(strip && strip.matching)));
+    } else if (d.stripForget) {
+      const id = d.stripForget;
+      const selected = ctx.current().lights_targets;
+      if (Array.isArray(selected) && selected.includes(id)) ctx.send({ lights_targets: toggleTarget(selected, id, false) });
+      act(lightsActions.bluetoothForget(id));
+    }
+  });
+  stripBox.addEventListener("input", (e) => {
+    const t = e.target;
+    const id = stripOf(t);
+    const key = t.dataset && t.dataset.stripPref;
+    if (!id || !key) return;
+    if (key === "warmth" || key === "tint") {
+      const v = Math.round(Number(t.value) * 100) / 100;
+      t.nextElementSibling.textContent = matchText(key, v);
+      setStrip(id, key, v, 120);
+    } else if (key === "label") setStrip(id, "label", t.value.trim(), 600);
+  });
+  stripBox.addEventListener("change", (e) => {
+    const t = e.target;
+    const id = stripOf(t);
+    const key = t.dataset && t.dataset.stripPref;
+    if (!id || !key) return;
+    if (key === "order" || key === "on_stop") setStrip(id, key, t.value);
+    else if (key === "label") setStrip(id, "label", t.value.trim());
+    else if (key === "warmth" || key === "tint") setStrip(id, key, Math.round(Number(t.value) * 100) / 100);
   });
   $("lights-enabled").addEventListener("change", (e) => ctx.send({ lights_enabled: e.target.checked }));
   $("lights-source").addEventListener("change", (e) => {
@@ -406,6 +690,9 @@ export function createLightsPage(ctx) {
   const level = () => Math.round(Number(range.value) * 100) / 100;
   range.addEventListener("input", () => ctx.sendThrottled("lights-brightness", { lights_brightness: level() }));
   range.addEventListener("change", () => ctx.sendThrottled("lights-brightness", { lights_brightness: level() }, true));
+  $("lights-beat").addEventListener("change", (e) => {
+    if (e.target.name === "lights-beat") ctx.send({ lights_beat: e.target.value });
+  });
   $("lights-speed").addEventListener("change", (e) => {
     if (e.target.name === "lights-speed") ctx.send({ lights_speed: e.target.value });
   });

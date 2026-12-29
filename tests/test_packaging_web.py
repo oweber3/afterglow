@@ -135,7 +135,10 @@ def test_every_file_a_look_loads_is_in_the_bundle():
             if path.suffix not in TEXT:
                 continue  # a font or a picture: nothing to follow
             for ref in references(path.read_text(encoding="utf-8"), path.suffix):
-                target = (path.parent / ref).resolve()
+                file = re.split(r"[?#]", ref, maxsplit=1)[0]
+                if not file:
+                    continue
+                target = (path.parent / file).resolve()
                 if not target.is_relative_to(WEB.resolve()):
                     continue  # something outside the web tree (never served)
                 if target.is_dir():
@@ -151,3 +154,22 @@ def test_the_view_preload_page_is_not_served_from_the_web_tree():
     for look in looks():
         text = (WEB / "views" / look / "index.html").read_text(encoding="utf-8")
         assert "viewpreload" not in text
+
+
+def test_electron_logo_copy_excludes_build_icons_but_keeps_the_tray():
+    import json
+    from fnmatch import fnmatch
+
+    config = json.loads((SPEC.parents[1] / "electron/package.json").read_text())
+    logo = next(r for r in config["build"]["extraResources"] if r["to"] == "web/shared/logo")
+    patterns = logo.get("filter", ["*"])
+    copied = {p.name for p in (WEB / "shared/logo").iterdir()
+              if any(fnmatch(p.name, pattern) for pattern in patterns)}
+    assert "logo-32.png" in copied and "mark.svg" in copied
+    assert not {"icon.ico", "icon.icns"} & copied
+
+
+def test_installer_smoke_test_explicitly_requests_the_mock_feed():
+    smoke = (SPEC.parent / "test-install.ps1").read_text(encoding="utf-8")
+    assert 'AFTERGLOW_MOCK = "1"' in smoke
+    assert 'AFTERGLOW_APP_STATE = $userCfg' in smoke

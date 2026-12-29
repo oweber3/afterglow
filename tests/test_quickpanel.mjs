@@ -4,9 +4,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import {
   OPTIONS, VALID, quickOptions, backgroundOption, currentValue, settingsPatch, panelPlacement,
   formatScale, mountQuickPanel, viewQuickOptions, VIEW_OPTIONS, specOption, moreSummary, menuItems,
-  anchorClip, menuPlacement, PLACES, OPEN_MS, CLOSE_MS,
+  anchorClip, menuPlacement, PLACES, OPEN_MS, CLOSE_MS, ACCENT_SWATCHES,
 } from "../web/shared/quickpanel.js";
 import { FONT_STYLES } from "../web/shared/fonts.js";
+import { createOptionStore } from "../web/shared/optionstore.js";
 import { AfterglowClient } from "../web/shared/client.js";
 
 const root = new URL("../", import.meta.url);
@@ -15,7 +16,7 @@ const values = (o) => o.values.map((v) => v.value);
 
 test("choices match the backend's allowed values", () => {
   assert.deepEqual(values(backgroundOption("kinetic")).sort(), [...VALID.BACKGROUNDS].sort());
-  assert.deepEqual(values(backgroundOption("album")).sort(), ["art", "black", "color"]);
+  assert.deepEqual(values(backgroundOption("album")).sort(), ["art", "black", "color", "pools"]);
   const label = (o, v) => o.values.find((x) => x.value === v).label;
   assert.equal(label(backgroundOption("lens"), "cover"), "Album art");
   assert.equal(label(backgroundOption("lens"), "art"), "Blurred album art");
@@ -32,7 +33,7 @@ test("choices match the backend's allowed values", () => {
 
 test("quickOptions: the view's size, its own options under Look, then the options for all views", () => {
   const g = quickOptions("bubbles", ["background", "bubbles_header", "nope"], ["lyrics_text_scale", "accent_color", "glow_enabled"]);
-  assert.deepEqual(g.map((x) => [x.title, x.place]), [["Lyrics", "lyrics"], ["Look", "look"], ["All views", "all"]]);
+  assert.deepEqual(g.map((x) => [x.title, x.place]), [["Lyrics", "lyrics"], ["Look", "look"], ["All looks", "all"]]);
   assert.deepEqual(g[0].options.map((o) => o.key), ["lyrics_text_scale"]);
   assert.equal(g[0].options[0].sizeOf, "bubbles");
   assert.deepEqual(g[1].options.map((o) => o.key), ["bubbles_background", "bubbles_header"]);
@@ -151,7 +152,7 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
   assert.deepEqual(listed.sort(), live.sort(), "every look option sits in exactly one view, a retired one in none");
   assert.deepEqual(Object.keys(VIEW_OPTIONS.options).filter((k) => VIEW_OPTIONS.options[k].retired).sort(), ["album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column", "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing", "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame", "neon_wash", "ribbon_trail", "ribbon_idle"].sort(),
     "the Album screen's own time bar and buttons gave way to the player bar; the owner cut the rest");
-  assert.deepEqual(keys("bubbles"), ["lyrics_text_scale", "bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce",
+  assert.deepEqual(keys("bubbles"), ["lyrics_text_scale", "bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce", "bubbles_karaoke",
     "bubbles_clock_font", "bubbles_song_font", "bubbles_card_style", "bubbles_card_album", "bubbles_place_card", "bubbles_map_moments",
     "bubbles_duet_sides", "bubbles_backing", "bubbles_timestamp", "bubbles_pause_sides",
     "lyrics_font", "accent_color"], "Bubbles keeps its own alignment");
@@ -167,15 +168,15 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
 test("each view's panel: Lyrics, Look, its other groups, then All views", () => {
   const titles = (v) => viewQuickOptions(v).map((g) => g.title);
   assert.deepEqual(titles("album"), ["Lyrics", "Look", "Layout", "Song details", "Lyric lines", "Motion artwork"], "Album follows no shared lyric option but its size");
-  assert.deepEqual(titles("bubbles"), ["Lyrics", "Look", "Header and song card", "Place card", "Chat details", "All views"]);
-  assert.deepEqual(titles("ribbon"), ["Lyrics", "Look", "Words", "Song card", "All views"]);
-  assert.deepEqual(titles("constellation"), ["Lyrics", "Look", "Sky and lines", "Song card", "All views"]);
-  assert.deepEqual(titles("neon"), ["Lyrics", "Look", "Tubes and wall", "Song card", "All views"]);
-  assert.deepEqual(titles("cascade"), ["Lyrics", "Look", "Lines", "Song card", "All views"]);
-  assert.deepEqual(titles("kinetic"), ["Lyrics", "Look", "Words", "Song card", "All views"]);
-  assert.deepEqual(titles("lens"), ["Lyrics", "Look", "Song card", "All views"]);
-  assert.deepEqual(titles("aura"), ["Lyrics", "Look", "Colors", "Song card", "All views"]);
-  assert.deepEqual(titles("glass"), ["Lyrics", "Look", "Lyric card", "Song card", "All views"]);
+  assert.deepEqual(titles("bubbles"), ["Lyrics", "Look", "Header and song card", "Place card", "Chat details", "All looks"]);
+  assert.deepEqual(titles("ribbon"), ["Lyrics", "Look", "Words", "Song card", "All looks"]);
+  assert.deepEqual(titles("constellation"), ["Lyrics", "Look", "Sky and lines", "Song card", "All looks"]);
+  assert.deepEqual(titles("neon"), ["Lyrics", "Look", "Tubes and wall", "Song card", "All looks"]);
+  assert.deepEqual(titles("cascade"), ["Lyrics", "Look", "Lines", "Song card", "All looks"]);
+  assert.deepEqual(titles("kinetic"), ["Lyrics", "Look", "Words", "Song card", "All looks"]);
+  assert.deepEqual(titles("lens"), ["Lyrics", "Look", "Song card", "All looks"]);
+  assert.deepEqual(titles("aura"), ["Lyrics", "Look", "Colors", "Song card", "All looks"]);
+  assert.deepEqual(titles("glass"), ["Lyrics", "Look", "Lyric card", "Song card", "All looks"]);
   assert.deepEqual(titles("map"), ["Lyrics", "Look"], "Map keeps its own Apple Maps colours and type");
   for (const v of Object.keys(VIEW_OPTIONS.views)) {
     const g = viewQuickOptions(v);
@@ -187,7 +188,7 @@ test("each view's panel: Lyrics, Look, its other groups, then All views", () => 
   }
 });
 
-test("pinned and grouped: Look holds the background and three pinned options, the rest sit in groups", () => {
+test("pinned and grouped: Look holds the background and pinned options, the rest sit in groups", () => {
   const PINS = {
     bubbles: ["bubbles_header", "bubbles_theme", "bubbles_bounce"],
     ribbon: ["ribbon_wave", "ribbon_head", "ribbon_sung"],
@@ -199,13 +200,14 @@ test("pinned and grouped: Look holds the background and three pinned options, th
     lens: ["lens_highlight", "lens_text", "lens_accent_words"],
     aura: ["aura_intensity", "aura_softness", "aura_drift"],
     glass: ["glass_surface", "glass_rotation", "glass_tilt"],
-    notifications: ["notifications_background"],
+    notifications: ["notifications_background", "notifications_top"],
     liquid: ["liquid_background", "liquid_highlight", "liquid_melt"],
-    map: ["map_fills_display", "map_tilted"],
+    map: ["map_background", "map_fills_display", "map_tilted"],
     eclipse: ["eclipse_flow"],
   };
   assert.deepEqual(Object.keys(PINS).sort(), Object.keys(VIEW_OPTIONS.views).sort());
   for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {
+    PINS[v].push(v + "_karaoke");
     for (const o of d.own) {
       assert.ok(o.key === "background" || o.pin === true || typeof o.group === "string", `${v} ${o.key}: the background, pinned or in a group`);
       assert.ok(!(o.pin && o.group), `${v} ${o.key}: pinned or grouped, not both`);
@@ -227,7 +229,7 @@ test("pinned and grouped: Look holds the background and three pinned options, th
   assert.deepEqual(viewQuickOptions("neon").find((g) => g.place === "all").options.map((o) => o.key), ["lyrics_font", "lyrics_align", "accent_color"]);
   assert.deepEqual(bubbles.find((g) => g.title === "Chat details").options.map((o) => o.key),
     ["bubbles_duet_sides", "bubbles_backing", "bubbles_timestamp", "bubbles_pause_sides"]);
-  assert.equal(moreSummary(bubbles), "Header and song card, place card, chat details, all views");
+  assert.equal(moreSummary(bubbles), "Header and song card, place card, chat details, all looks");
   assert.equal(moreSummary(viewQuickOptions("album")), "Layout, song details, lyric lines, motion artwork");
   assert.equal(moreSummary([]), "");
 });
@@ -359,7 +361,7 @@ class FakeEl {
   find(pred) { return this.all().filter(pred); }
 }
 function fakePage({ reduced = false, search = "" } = {}) {
-  const doc = { activeElement: null };
+  const doc = Object.assign(new EventTarget(), { activeElement: null });
   let win = null;
   doc.createElement = (t) => new FakeEl(doc, t);
   doc.body = new FakeEl(doc, "body");
@@ -395,7 +397,9 @@ function mountIn(page, view, extra = {}) {
   const sent = [];
   ag.setSettings = (patch) => { sent.push(patch); return true; };
   const bar = { addButton: () => { const b = page.doc.createElement("button"); page.doc.body.append(b); b.rect = { left: 1700, top: 1000, right: 1740, bottom: 1040 }; return b; } };
-  const p = mountQuickPanel(ag, { document: page.doc, window: page.win, title: "Test", groups: viewQuickOptions(view), bar, ...extra });
+  const client = ["kinetic", "neon", "ribbon", "eclipse"].includes(view)
+    ? createOptionStore(ag, [], { view }).panelClient : ag;
+  const p = mountQuickPanel(client, { document: page.doc, window: page.win, title: "Test", groups: viewQuickOptions(view), bar, ...extra });
   return { ag, p, sent, el: p.panel };
 }
 const byClass = (root, c) => root.find((n) => n.classList.contains(c));
@@ -405,7 +409,7 @@ test("the panel in a page: Lyrics, Look, More options folded, All settings; no p
   const page = fakePage();
   const { el, p } = mountIn(page, "bubbles");
   const headings = byClass(el, "ag-qp-heading").map((h) => h.textContent);
-  assert.deepEqual(headings, ["Lyrics", "Look", "Header and song card", "Place card", "Chat details", "All views"]);
+  assert.deepEqual(headings, ["Lyrics", "Look", "Header and song card", "Place card", "Chat details", "All looks"]);
   assert.ok(!el.find((n) => /Player bar|Hide after|Position/.test(n._text || "") && n.classList.contains("ag-qp-label")).length, "the bar's own options live in Settings");
   assert.equal(byClass(el, "ag-qp-note")[0].textContent, "Player bar options are in Settings.");
   // folded: the extra groups are inert until More options is pressed
@@ -454,6 +458,38 @@ test("the panel's timing row shows only with a song; the size row is the view's 
   assert.equal(input.value, "1.3", "shows the size for every view at once");
   assert.deepEqual(settingsPatch(viewQuickOptions("neon")[0].options[0], null), { lyrics_text_scale_views: { neon: null } });
   assert.equal(settingsPatch(OPTIONS.lyrics_text_scale, null), null, "the size for every view has no null");
+  p.destroy();
+});
+
+test("the accent's \"Your color\" swatch follows the setting, and goes with it", () => {
+  const page = fakePage();
+  const { ag, el, p } = mountIn(page, "bubbles");
+  p.open();
+  const row = labelled(el, "Accent");
+  const named = ["album", ...ACCENT_SWATCHES.map(([v]) => v)];
+  const radios = () => row.find((n) => n.type === "radio");
+  const values = () => radios().map((i) => i.value);
+  assert.deepEqual(values(), named, "Auto, then the swatches");
+  // a colour picked in the settings window: one "Your color" swatch, in that colour
+  ag._handle({ type: "settings", accent_color: "#123456" });
+  assert.deepEqual(values(), [...named, "#123456"]);
+  assert.equal(radios().at(-1).checked, true);
+  assert.equal(radios().at(-1).getAttribute("aria-label"), "Your color");
+  assert.equal(radios().at(-1).parentNode.children[1].style["--sw"], "#123456");
+  // a second custom colour: the swatch takes it, leaving no stale one behind
+  ag._handle({ type: "settings", accent_color: "#654321" });
+  assert.deepEqual(values(), [...named, "#654321"]);
+  assert.equal(radios().at(-1).parentNode.children[1].style["--sw"], "#654321");
+  assert.equal(radios().at(-1).checked, true);
+  // a named swatch again: "Your color" goes, none of them left lit
+  ag._handle({ type: "settings", accent_color: "#ff5a5f" });
+  assert.deepEqual(values(), named);
+  assert.deepEqual(radios().filter((i) => i.checked).map((i) => i.value), ["#ff5a5f"]);
+  // and back to following the album through a custom colour: still none
+  ag._handle({ type: "settings", accent_color: "#654321" });
+  ag._handle({ type: "settings", accent_color: "album" });
+  assert.deepEqual(values(), named);
+  assert.deepEqual(radios().filter((i) => i.checked).map((i) => i.value), ["album"]);
   p.destroy();
 });
 
@@ -643,5 +679,98 @@ test("?motion=reduced: the panel fades, like the views", () => {
   const { p } = mountIn(page, "neon");
   p.open();
   assert.deepEqual(page.win.animations.at(-1).keyframes.map((k) => Object.keys(k)), [["opacity"], ["opacity"]]);
+  p.destroy();
+});
+
+test("Karaoke follows each look independently, including seeks, breaks and track changes", () => {
+  for (const view of Object.keys(VIEW_OPTIONS.views)) {
+    const page = fakePage();
+    const { ag, p } = mountIn(page, view);
+    const caption = () => byClass(page.doc.body, "ag-karaoke")[0];
+    let ms = 1000;
+    ag.livePositionMs = () => ms;
+    ag._handle({ type: "track", track: { id: "one" } });
+    ag._handle({ type: "lyrics", track_id: "one", status: "synced", lines: [
+      { start_ms: 2000, end_ms: 4000, text: "Tin roof" },
+      { start_ms: 4000, end_ms: 6000, text: "Copper gate" },
+      { start_ms: 6000, end_ms: 16000, text: "" },
+      { start_ms: 16000, end_ms: 18000, text: "Paint the latch" },
+    ] });
+    const key = view + "_karaoke";
+    assert.equal(VIEW_OPTIONS.options[key].default, false);
+    ag._handle({ type: "settings", [key]: "false" });
+    assert.equal(caption(), undefined);
+    ag._handle({ type: "settings", [view === "album" ? "map_karaoke" : "album_karaoke"]: true });
+    assert.equal(caption(), undefined);
+    ag._handle({ type: "settings", [key]: true });
+    assert.equal(caption().children[1].textContent, "Tin roof");
+    const seek = (pos) => { ms = pos; ag._emit("playback", {}); };
+    seek(3000);
+    assert.deepEqual(caption().children.map((n) => n.textContent), ["Tin roof", "Copper gate"]);
+    seek(6500);
+    assert.ok(caption().hidden);
+    seek(15000);
+    assert.equal(caption().children[1].textContent, "Paint the latch");
+    seek(2500);
+    assert.equal(caption().children[0].textContent, "Tin roof");
+    ag._handle({ type: "settings", [key]: false });
+    assert.equal(caption(), undefined);
+    ag._handle({ type: "settings", [key]: true });
+    ag._handle({ type: "track", track: { id: "two" } });
+    assert.equal(caption(), undefined);
+    p.destroy();
+  }
+});
+
+test("Karaoke advances during playback and stops scheduling updates on pause or teardown", () => {
+  const page = fakePage();
+  const { ag, p } = mountIn(page, "album");
+  let ms = 1000;
+  ag.livePositionMs = () => ms;
+  ag._handle({ type: "track", track: { id: "one", duration_ms: 8000 } });
+  ag._handle({ type: "lyrics", track_id: "one", status: "plain", plain: "Tin roof\nRed door" });
+  ag._handle({ type: "settings", album_karaoke: true });
+  const caption = byClass(page.doc.body, "ag-karaoke")[0];
+  assert.equal(caption.children[0].textContent, "Tin roof");
+  ag.playback = { playing: true, rate: 0 };
+  ag._emit("playback", ag.playback);
+  assert.equal(page.timers.size, 0);
+  ag.playback.rate = 1;
+  ag._emit("playback", ag.playback);
+  ms = 5500;
+  page.runTimers();
+  assert.equal(caption.children[0].textContent, "Red door");
+  ag._handle({ type: "lyrics", track_id: "one", status: "synced", lines: [
+    { start_ms: 5000, end_ms: 8000, text: "Blue door" },
+  ] });
+  assert.equal(caption.children[0].textContent, "Blue door");
+  page.doc.hidden = true;
+  page.doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(page.timers.size, 0);
+  assert.equal(byClass(page.doc.body, "ag-karaoke").length, 0);
+  page.doc.hidden = false;
+  page.doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(byClass(page.doc.body, "ag-karaoke")[0].children[0].textContent, "Blue door");
+  assert.equal(page.timers.size, 1);
+  ag.playback.playing = false;
+  ag._emit("playback", ag.playback);
+  assert.equal(page.timers.size, 0);
+  ag.playback.playing = true;
+  ag._emit("playback", ag.playback);
+  p.destroy();
+  assert.equal(page.timers.size, 0);
+  assert.equal(byClass(page.doc.body, "ag-karaoke").length, 0);
+});
+
+test("Eclipse cover and space screens keep the controls without showing lyrics", () => {
+  const page = fakePage();
+  const { ag, p } = mountIn(page, "eclipse", { lyricsScreen: false });
+  ag.livePositionMs = () => 1000;
+  ag._handle({ type: "track", track: { id: "one" } });
+  ag._handle({ type: "lyrics", track_id: "one", status: "synced", lines: [
+    { start_ms: 0, end_ms: 4000, text: "Blue door" },
+  ] });
+  ag._handle({ type: "settings", eclipse_karaoke: true });
+  assert.equal(byClass(page.doc.body, "ag-karaoke").length, 0);
   p.destroy();
 });

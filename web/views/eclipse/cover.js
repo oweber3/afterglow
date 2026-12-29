@@ -1,28 +1,12 @@
 import { formatTime } from "../../shared/controlbar.js";
 import { dprOf, effectPixels } from "../../shared/quality.js";
+import { resampleSpectrum as sampleBands } from "../../shared/spectrum.js";
 import { createArtSwap } from "../album/artswap.js";
 
 const BARS = 18;
 
-// A fresh `audio` message carries 24 band levels, bass first; the meter has 18
-// bars. Each bar reads the middle of its own stretch of bands, interpolating
-// between neighbours, so a bass note lifts a group of bars and a cymbal only
-// the right end. null when there is no usable spectrum (an older backend), so
-// the caller keeps drawing from `level`. Pure: tested without a canvas in
-// tests/test_eclipse_spectrum.mjs.
 export function resampleSpectrum(spectrum, bars = BARS) {
-  if (!Array.isArray(spectrum) || spectrum.length < 2 || !Number.isInteger(bars) || bars < 1) return null;
-  if (!spectrum.every((v) => Number.isFinite(v))) return null;
-  const last = spectrum.length - 1;
-  const values = new Array(bars);
-  for (let i = 0; i < bars; i++) {
-    // Centres line up: bar 0 reads a little above band 0, the last bar just under the last band.
-    const at = Math.min(last, Math.max(0, (i + .5) / bars * spectrum.length - .5));
-    const low = Math.floor(at), high = Math.min(last, low + 1);
-    const value = spectrum[low] + (spectrum[high] - spectrum[low]) * (at - low);
-    values[i] = Math.max(0, Math.min(1, value));
-  }
-  return values;
+  return sampleBands(spectrum, bars);
 }
 
 export function createCover(doc, wake) {

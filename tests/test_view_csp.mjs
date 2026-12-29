@@ -62,8 +62,23 @@ async function startBackend(python, port) {
   const dir = mkdtempSync(path.join(tmpdir(), "afterglow-csp-"));
   const config = path.join(dir, "config.json");
   writeFileSync(config, JSON.stringify({ audio_enabled: false }));
-  const child = spawn(python, ["-m", "afterglow", "--config", config, "--port", String(port)], {
-    cwd: ROOT,
+  // Exercise the real static and socket routes without a player, discovery,
+  // system audio, online lookups or access to the installed app's settings.
+  const server = `
+import sys, uvicorn
+from pathlib import Path
+from afterglow.config import Config
+from afterglow.engine import Engine
+from afterglow.server import Hub, create_app
+config = Path(sys.argv[1])
+port = int(sys.argv[2])
+hub = Hub()
+engine = Engine(Config(config), hub.broadcast, cache_dir=config.parent / "cache")
+app = create_app(engine, hub, "127.0.0.1", port)
+uvicorn.run(app, host="127.0.0.1", port=port, lifespan="off")
+`;
+  const child = spawn(python, ["-c", server, config, String(port)], {
+    cwd: ROOT, windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";

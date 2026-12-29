@@ -158,7 +158,7 @@ class Backend {
     }
     if (!fs.existsSync(this.command)) {
       throw new Error(this.packaged
-        ? `Afterglow's backend is missing (${this.command}). Reinstall Afterglow.`
+        ? `Part of Afterglow is missing (${this.command}). Reinstall Afterglow.`
         : `Python not found at ${this.command}. Create the environment first (run .\\run.ps1 once from the repo root).`);
     }
     this.child = spawn(this.command, this.args, {

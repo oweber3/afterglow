@@ -65,6 +65,7 @@ def test_real_lights_topic_snapshots_and_keeps_debug(tmp_path):
             "v": 1, "type": "lights", "provider": "hue", "state": "off",
             "bridges": [], "bridge": None, "targets": [], "error": None,
             "govee": {"state": "idle", "error": None, "devices": []},
+            "bluetooth": {"state": "idle", "error": None, "devices": []},
         }
         assert next(iter(hub.clients.values())) == {"debug", "lights"}
         subscribe(ws, "debug")

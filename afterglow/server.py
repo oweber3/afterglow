@@ -45,10 +45,6 @@ AUDIO_RETRY_MIN_S = 2.0
 AUDIO_RETRY_MAX_S = 30.0
 
 
-def _is_html(response: Any) -> bool:
-    return str(response.headers.get("content-type", "")).startswith("text/html")
-
-
 class NoCacheStaticFiles(StaticFiles):
     """web/ with `Cache-Control: no-cache`: the browser revalidates every
     time (cheap: ETag / Last-Modified give a 304), so an updated view is
@@ -64,11 +60,17 @@ class NoCacheStaticFiles(StaticFiles):
     async def get_response(self, path: str, scope: Any) -> Any:
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
-        # Starlette looks the path up with this machine's separators
-        # ("views\\kinetic" on Windows).
-        in_views = path.replace("\\", "/").split("/", 1)[0] == "views"
-        if self.csp and in_views and _is_html(response):
-            response.headers[CSP_HEADER] = self.csp
+        return response
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        # Starlette has resolved aliases and directory indexes. Decide from
+        # that file, including for HEAD and cache revalidation (304).
+        served = Path(full_path)
+        if self.csp and served.suffix.casefold() == ".html":
+            relative = served.relative_to(Path(self.directory).resolve())
+            if relative.parts[0].casefold() == "views":
+                response.headers[CSP_HEADER] = self.csp
         return response
 
 
@@ -340,16 +342,29 @@ class AudioPump:
 
     def __init__(self, hub: Hub, enabled: Callable[[], bool],
                  stream_factory: AudioStreamFactory | None = None,
-                 active: Callable[[], bool] | None = None) -> None:
+                 active: Callable[[], bool] | None = None,
+                 listener: Callable[[dict[str, Any] | None], None] | None = None,
+                 wanted: Callable[[], bool] | None = None,
+                 tempo_hint: Callable[[], float | None] | None = None) -> None:
         """`stream_factory` None = load afterglow.audio when first needed.
 
         `active` (optional): whether anything needs audio right now. It is
         passed to a stream factory that accepts an `active` argument (the real
-        one does), which then releases the capture while it returns False."""
+        one does), which then releases the capture while it returns False.
+
+        `listener` (optional) gets every frame the screens get (None when the
+        stream stops), and `wanted` says it needs the stream even with no
+        client connected: the lights following the beat.
+
+        `tempo_hint` (optional): the current song's listed tempo (BPM or
+        None), passed to a stream factory that accepts a `tempo_hint` argument."""
         self.hub = hub
         self.enabled = enabled
         self.stream_factory = stream_factory
         self.active = active
+        self.listener = listener
+        self.wanted = wanted
+        self.tempo_hint = tempo_hint
         self.failed = False  # the last attempt failed
         self.reason: str | None = None  # why, in the user's words (status.audio_reason)
         self._retry_delay = AUDIO_RETRY_MIN_S
@@ -361,13 +376,14 @@ class AudioPump:
 
     def update(self) -> None:
         """Start or stop to match the clients and the config."""
-        want = bool(self.hub.clients) and self.enabled()
+        want = (bool(self.hub.clients) or bool(self.wanted and self.wanted())) and self.enabled()
         if want and not self.running:
             self._task = asyncio.create_task(self._run(), name="afterglow-audio")
         elif not want and self.running:
             assert self._task is not None
             self._task.cancel()
             self._task = None
+            self._tell(None)
 
     async def stop(self) -> None:
         task, self._task = self._task, None
@@ -375,6 +391,14 @@ class AudioPump:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        self._tell(None)
+
+    def _tell(self, msg: dict[str, Any] | None) -> None:
+        if self.listener is not None:
+            try:
+                self.listener(msg)
+            except Exception:  # the lights must never stop the screens' audio
+                log.exception("audio listener failed")
 
     async def _run(self) -> None:
         while True:
@@ -406,10 +430,12 @@ class AudioPump:
     async def _stream(self) -> None:
         if self.stream_factory is None:
             self.stream_factory = await load_audio_stream()
-        if self.active is not None and _accepts_active(self.stream_factory):
-            stream_gen = self.stream_factory(active=self.active)
-        else:
-            stream_gen = self.stream_factory()
+        kwargs: dict[str, Any] = {}
+        if self.active is not None and _accepts(self.stream_factory, "active"):
+            kwargs["active"] = self.active
+        if self.tempo_hint is not None and _accepts(self.stream_factory, "tempo_hint"):
+            kwargs["tempo_hint"] = self.tempo_hint
+        stream_gen = self.stream_factory(**kwargs)
         async with contextlib.aclosing(stream_gen) as stream:
             async for msg in stream:
                 if self.failed:
@@ -418,11 +444,12 @@ class AudioPump:
                     self._retry_delay = AUDIO_RETRY_MIN_S
                     log.info("audio: running again")
                 self.hub.send_stream(msg)
+                self._tell(msg)
 
 
-def _accepts_active(factory: Any) -> bool:
+def _accepts(factory: Any, name: str) -> bool:
     try:
-        return "active" in inspect.signature(factory).parameters
+        return name in inspect.signature(factory).parameters
     except (TypeError, ValueError):
         return False
 
@@ -431,7 +458,8 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
                audio_stream_factory: AudioStreamFactory | None = None,
                audio_feed: AppAudioFeed | None = None,
                audio_from_app: bool | None = None,
-               lights_connector: Connector | None = None) -> FastAPI:
+               lights_connector: Connector | None = None,
+               tempo_hints: Any = None) -> FastAPI:
     """`audio_feed`: where `/audio-in` samples go (default: the process-wide
     afterglow.audiofeed.FEED, which the macOS audio source reads).
     `audio_from_app`: whether this platform's audio comes from that feed
@@ -441,8 +469,18 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     fed_by_app = _platform.audio_from_app() if audio_from_app is None else audio_from_app
     # Audio is captured only while a song is loaded: with nothing playing
     # (track null) the capture is released and no `audio` messages are sent.
+    lights = LightsController(engine.config, engine.art_dir.parent,
+                              lambda msg: hub.broadcast(msg, "lights"), lights_connector)
+    # One beat for the screens and the lights: every frame goes to both, and
+    # the lights keep the audio running while they follow the beat.
+    # The song's listed tempo (Deezer) helps the beat clock find the beat
+    # (afterglow/tempolookup.py); asked only while the audio runs.
+    if tempo_hints is None:
+        from .tempolookup import TempoHints
+        tempo_hints = TempoHints(lambda: engine.track)
     pump = AudioPump(hub, lambda: engine.config.audio_enabled, audio_stream_factory,
-                     active=lambda: engine.track is not None)
+                     active=lambda: engine.track is not None,
+                     listener=lights.set_audio, wanted=lights.wants_audio, tempo_hint=tempo_hints)
     hub.on_clients_changed(pump.update)
     engine.add_config_listener(pump.update)
 
@@ -474,8 +512,6 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
 
     engine.audio_state = audio_state
     engine.audio_reason = audio_reason
-    lights = LightsController(engine.config, engine.art_dir.parent,
-                              lambda msg: hub.broadcast(msg, "lights"), lights_connector)
     hub.lights = lights
     engine.lights_playback = lights.set_playback
     engine.add_config_listener(lambda: hub.config_changed(engine._settings_msg))
@@ -483,11 +519,14 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         lights.start()
+        pump.update()  # the lights may follow the beat before any screen connects
         try:
             yield
         finally:
             await lights.stop()
             await pump.stop()
+            if hasattr(tempo_hints, "aclose"):
+                await tempo_hints.aclose()
 
     app = FastAPI(title="Afterglow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.audio = pump
@@ -622,7 +661,8 @@ def _websocket_sources(host: str, port: int) -> list[str]:
     """
     sources = []
     for scheme in ("ws", "wss"):
-        sources.append(f"{scheme}://{_host_in_url(host)}:{port}")
+        if ":" not in host:
+            sources.append(f"{scheme}://{host}:{port}")
         for loopback in ("127.0.0.1", "localhost"):
             sources.append(f"{scheme}://{loopback}:*")
     return sources

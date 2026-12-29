@@ -7,6 +7,8 @@
   "scripts": {
     "start": "electron .",
     "mock": "electron . --mock",
+    "build:lockscreen": "node mac-lockscreen/build.js",
+    "build:wallpaper": "node mac-wallpaper/build.js",
     "test": "node --test \"test/*.test.*\" \"overlay/test/*.test.*\""
   },
   "devDependencies": {
@@ -14,6 +16,7 @@
     "electron-builder": "26.18.0"
   },
   "build": {
+    "beforePack": "./mac-lockscreen/build.js",
     "appId": "com.afterglow.desktop",
     "productName": "Afterglow",
     "extraMetadata": {
@@ -28,9 +31,13 @@
       "!test${/*}",
       "!overlay/test${/*}",
       "!build${/*}",
+      "!mac-lockscreen${/*}",
+      "!mac-wallpaper${/*}",
       "!**/*.md",
       "!backend_guard.py",
-      "!**/__pycache__${/*}"
+      "!**/__pycache__${/*}",
+      "**/LICENSE*",
+      "**/license*"
     ],
     "extraResources": [
       {
@@ -38,8 +45,16 @@
         "to": "backend"
       },
       {
+        "from": "../THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
+      },
+      {
         "from": "../web/shared/client.js",
         "to": "web/shared/client.js"
+      },
+      {
+        "from": "../web/shared/overlay",
+        "to": "web/shared/overlay"
       },
       {
         "from": "../web/shared/tokens.css",
@@ -59,7 +74,8 @@
       },
       {
         "from": "../web/shared/logo",
-        "to": "web/shared/logo"
+        "to": "web/shared/logo",
+        "filter": ["*.png", "*.svg"]
       }
     ],
     "electronLanguages": [
@@ -102,6 +118,16 @@
       "deleteAppDataOnUninstall": false
     },
     "mac": {
+      "extraResources": [
+        {
+          "from": "mac-lockscreen/dist/${arch}/afterglow-lockscreen",
+          "to": "afterglow-lockscreen"
+        },
+        {
+          "from": "mac-lockscreen/SkyLightWindow-LICENSE.txt",
+          "to": "SkyLightWindow-LICENSE.txt"
+        }
+      ],
       "target": [
         "dmg"
       ],
@@ -113,7 +139,8 @@
       "minimumSystemVersion": "13.0",
       "extendInfo": {
         "NSAppleEventsUsageDescription": "Afterglow reads what the Music app is playing (song, position, artwork) and passes on the playback buttons you press in Afterglow.",
-        "NSAudioCaptureUsageDescription": "Afterglow listens to what your Mac is playing to make the glow pulse with the beat. Nothing is recorded or sent anywhere."
+        "NSAudioCaptureUsageDescription": "Afterglow listens to what your Mac is playing to make the glow pulse with the beat. Nothing is recorded or sent anywhere.",
+        "NSBluetoothAlwaysUsageDescription": "Afterglow uses Bluetooth to find and color the LED strips you choose in Settings → Lights."
       }
     },
     "dmg": {
@@ -122,6 +149,7 @@
     }
   },
   "dependencies": {
-    "electron-updater": "6.8.11"
+    "electron-updater": "6.8.11",
+    "koffi": "3.3.8"
   }
 }

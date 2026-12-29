@@ -57,7 +57,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid transparent; border-radius: var(--ag-radius-circle);
   background: none; color: var(--ag-muted); transition: background .2s, color .2s, border-color .2s;
 }
-.icon-btn:hover { background: var(--ag-glass-hover); border-color: var(--ag-line); color: var(--ag-white); }
+.icon-btn:not(:disabled):hover { background: var(--ag-glass-hover); border-color: var(--ag-line); color: var(--ag-white); }
 .link { background: none; border: 0; padding: var(--ag-space-4) 0; color: var(--ag-muted); font-size: var(--ag-text-12-5); text-decoration: underline; text-underline-offset: 3px; }
 .link:hover { color: var(--ag-white); }
 
@@ -154,9 +154,25 @@ img[data-logo]:not([src]) { visibility: hidden; }
 /* ribbon: a band across the screen */
 .pv-ribbon .band { width: 140%; height: max(6px, 18cqmin); background: var(--ag-white-14); transform: rotate(-9deg); display: grid; place-items: center; }
 .pv-ribbon .band::after { content: ""; width: 50%; height: max(2px, 4cqmin); border-radius: var(--ag-radius-9); background: var(--ag-white); }
+/* notifications: a stack of cards, the newest at the bottom, each one a line of the song */
+.pv-notifications .in { align-items: flex-end; gap: 4cqmin; padding: 0 12%; }
+.pv-notifications .note {
+  width: 92%; height: max(5px, 14cqmin); border-radius: var(--ag-radius-5);
+  background: var(--ag-white-12); box-shadow: inset 0 0 0 1px var(--ag-white-15);
+}
+.pv-notifications .note:nth-child(1) { width: 74%; opacity: .5; }
+.pv-notifications .note:nth-child(2) { width: 84%; opacity: .75; }
+.pv-notifications .note:nth-child(3) { background: var(--ag-white-20); }
 /* off */
 .pv-off { background: transparent; box-shadow: none; border: 1px dashed var(--ag-line-strong); }
 .pv-off .off { font-style: normal; font-size: var(--ag-text-thumbnail); color: var(--ag-home-faint); }
+/* a look Home has no drawing of (a newer backend's look): one quiet mark, so it never
+   passes for another look's picture */
+.pv-unknown { background: transparent; box-shadow: none; border: 1px dashed var(--ag-line-strong); }
+.pv-unknown .unknown {
+  width: max(4px, 9cqmin); aspect-ratio: 1; border-radius: var(--ag-radius-circle);
+  background: var(--ag-home-faint); opacity: .8;
+}
 
 /* -- the view picker (a popover listing every view) ---------------------------------- */
 .picker {
