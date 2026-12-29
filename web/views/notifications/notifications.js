@@ -14,7 +14,6 @@
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
 import { autoHideCursor } from "../../shared/cursor.js";
 import { followQuality, startLoop } from "../../shared/framecap.js";
-import { renderQuality } from "../../shared/quality.js";
 import { wordTimings } from "../../shared/timing.js";
 import {
   GAP, plainLineWords, plainLines, STATUS, statusLine as joinStatus, statusOf,
@@ -74,7 +73,6 @@ loadWordPictures();
 let width = 1;      // CSS pixels of the band
 let height = 1;
 let dpr = 1;
-let quality = renderQuality(ag.settings);
 
 // The picture on the canvas, by the key of the frame that drew it: a frame whose key is already
 // there is not drawn again. Assigning canvas.width or canvas.height takes that picture away, so
@@ -89,16 +87,16 @@ const painted = createPaintedKey();
 // second.
 let revision = 0;
 
-function capFor(level) {
-  return Math.min(window.devicePixelRatio || 1, level === "balanced" ? 1.5 : 2);
+// This band carries text as well as effects. Keep both quality levels equally sharp.
+function textDensity() {
+  return Math.min(window.devicePixelRatio || 1, 2);
 }
 
 function resize() {
   const rect = canvas.getBoundingClientRect();
   width = Math.max(1, rect.width);
   height = Math.max(1, rect.height);
-  quality = renderQuality(ag.settings);
-  dpr = capFor(quality);
+  dpr = textDensity();
   const backingWidth = Math.max(1, Math.round(width * dpr));
   const backingHeight = Math.max(1, Math.round(height * dpr));
   if (canvas.width !== backingWidth) canvas.width = backingWidth;
@@ -181,7 +179,6 @@ ag.on("lyrics", () => { sourceDirty = true; });
 // one as last time: cache.js says so from the values the painter would draw (and the labels it
 // prints, which change at their own boundaries), and the loop spends nothing on it.
 let opacityWritten = "";  // the canvas's own style: touched only when a value really changes
-let filterWritten = "";
 
 // The little line this view has to say. It is announced, and while there is no feed on the canvas
 // it is shown too: a look never goes blank, and what is on screen is what a screen reader hears.
@@ -233,15 +230,6 @@ function setOpacity(presence) {
   canvas.style.opacity = amount;
 }
 
-// A fast push gets a light blur in place of the source's Metal motion blur. It is on for a moment
-// per arrival and off the rest of the time, so there is no filter left running over the window.
-function setMotionBlur(pixels) {
-  const filter = pixels > 0.05 ? `blur(${pixels.toFixed(2)}px)` : "";
-  if (filter === filterWritten) return;
-  filterWritten = filter;
-  canvas.style.filter = filter;
-}
-
 // A symbol or a word picture that arrives after the frame was drawn needs it drawn again.
 onGlyphsChanged(() => { painted.forget(); });
 
@@ -263,7 +251,6 @@ function glanceText(item, position) {
 // Nothing on the canvas: cleared once, then left alone.
 function drawNothing() {
   setOpacity(0);
-  setMotionBlur(0);
   glanceItem = null;
   speak(nothingText(), true);   // shown as well as announced: the canvas is empty here
   if (painted.holds(NO_FRAME)) return;
@@ -317,7 +304,7 @@ startLoop((now) => {
   if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backdrop.step(now); }
   lock.update();
   // Moved to a screen of another density? The cap follows Quality, so compare against it.
-  if (Math.min(window.devicePixelRatio || 1, capFor(quality)) !== dpr) resize();
+  if (textDensity() !== dpr) resize();
 
   if (sourceDirty) {
     source = readSource();
@@ -354,7 +341,6 @@ startLoop((now) => {
   }
 
   setOpacity(feed.presence);
-  setMotionBlur(feed.blur * feed.scale);
 
   const frame = frameKey(feed, { position, revision, labels: frameLabels(feed, position) });
   if (painted.holds(frame)) return;

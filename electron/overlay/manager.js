@@ -48,6 +48,8 @@ class OverlayWindows {
   constructor({ BrowserWindow, query = {}, log = () => {} } = {}) {
     this.BrowserWindow = BrowserWindow || require('electron').BrowserWindow;
     this.query = query;
+    this.audioEnabled = query.motion !== 'reduced';
+    this.lastLevelAt = -Infinity;
     this.log = log;
     this.wins = new Map(); // monitorId -> {win, bounds, ready, name}
     this.onReady = null;   // (entry) => void, set by index.js
@@ -141,6 +143,7 @@ class OverlayWindows {
     for (const entry of this.wins.values()) {
       if (!entry.win.isDestroyed() && entry.win.webContents === webContents) {
         entry.ready = true;
+        this.lastLevelAt = -Infinity; // the snapshot carries no audio
         return entry;
       }
     }
@@ -156,7 +159,19 @@ class OverlayWindows {
     }
   }
 
-  broadcast(msg) {
+  broadcast(msg, now = performance.now()) {
+    if (msg.type === 'settings') {
+      this.audioEnabled = this.query.motion !== 'reduced' && !msg.reduced_motion && msg.glow_enabled !== false;
+      this.lastLevelAt = -Infinity;
+    } else if (msg.type === 'audio') {
+      // Glow reads only level and beat. A heartbeat every 250 ms keeps an
+      // unchanged level fresh (the renderer goes stale at 750 ms). Always
+      // forward beats and level changes, even on consecutive samples.
+      if (!this.audioEnabled) return;
+      if (!msg.beat && msg.level === this.lastLevel && now - this.lastLevelAt < 250) return;
+      this.lastLevel = msg.level;
+      this.lastLevelAt = now;
+    }
     for (const entry of this.wins.values()) this.send(entry, msg);
   }
 

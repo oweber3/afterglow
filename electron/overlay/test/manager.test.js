@@ -115,3 +115,29 @@ for (const file of sources) {
     assert.equal(r.status, 0, r.stderr);
   });
 }
+
+test('two screens share one check for unchanged levels without losing a beat or a heartbeat', () => {
+  let time = 0;
+  const m = make();
+  m.reconcile([D1, D2]);
+  for (const win of FakeWindow.all) m.markReady(win.webContents);
+  for (let frame = 0; frame < 30; frame++) {
+    time = frame * 1000 / 30;
+    m.broadcast({ type: 'audio', level: 0.4, beat: frame === 2 }, time);
+  }
+  for (const win of FakeWindow.all) {
+    assert.equal(win.sent.filter(([, msg]) => msg.beat).length, 1);
+    assert.ok(win.sent.length >= 4 && win.sent.length <= 6, win.sent.length + ' updates per screen');
+    win.sent = [];
+  }
+  m.broadcast({ type: 'audio', level: 0.5 }, 1000);
+  m.broadcast({ type: 'settings', glow_enabled: false });
+  m.broadcast({ type: 'audio', level: 0.7, beat: true }, 1100);
+  m.broadcast({ type: 'settings', glow_enabled: true, reduced_motion: true });
+  m.broadcast({ type: 'audio', level: 0.8 }, 1200);
+  m.broadcast({ type: 'settings', glow_enabled: true, reduced_motion: false });
+  m.broadcast({ type: 'audio', level: 0.6 }, 1300);
+  for (const win of FakeWindow.all) {
+    assert.deepEqual(win.sent.map(([, msg]) => msg.level).filter(Number.isFinite), [0.5, 0.6]);
+  }
+});

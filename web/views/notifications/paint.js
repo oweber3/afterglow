@@ -12,7 +12,7 @@
 import { ATTACK, KIND, METRICS, RULES, SALTS, SPRINGS, TABLES, seededUnit, smooth, springValue, windowRows } from "./plan.js";
 import { drawSymbol, glyphsRevision } from "./glyphs.js";
 import {
-  addRoundedRect, BoundedCache, createSpriteStore, drawPileShadow, inset, quantise, roundedPath, STEPS,
+  addRoundedRect, BoundedCache, createSpriteStore, drawPileShadow, inset, quantise, roundedPath, settledAt, STEPS, WIDGET_TIMING,
 } from "./cache.js";
 
 // MARK: Constants (NotificationsStyle.swift: NotifyLook, NotifyReveal, NotifyBanner, ...)
@@ -77,7 +77,7 @@ export const WIDGET = Object.freeze({
     Object.freeze([1, 0.95, 0.3]),
   ]),
   fallbackSteps: Object.freeze([0, 3, 6, 9]), fallbackLighten: 0.2,
-  blobDelay: 0.05, blobSpread: 0.7, blobBloom: 0.7, blobMinDuration: 0.4,
+  ...WIDGET_TIMING,
   blobSmall: 0.6, blobCore: 0.6, blobMid: 0.32, blobMidStop: 0.45,
   glossTop: 0.13, glossBottom: 0.03,
   glyphCentre: Object.freeze({ x: 26, y: 26 }), glyphSize: 14, glyphOpacity: 0.9,
@@ -92,7 +92,7 @@ export const WIDGET = Object.freeze({
   // A line taller than the text block scrolls through it: the row at a cut edge is drawn this faint,
   // so the eye reads a line that goes on rather than one that ends there.
   edgeFade: 0.38,
-  progressTail: 0.3, progressMinWord: 0.12,
+  progressMinWord: 0.12,
 });
 
 export const GLANCE = Object.freeze({
@@ -291,15 +291,8 @@ export function itemId(item) {
 // last time and its rim has stopped turning with the song. A glance is never settled: its rings
 // sweep and its gauge fills for as long as the song plays.
 export function cardSettledAt(item) {
-  const words = Math.max(item.head ? item.head.until : -Infinity, item.body ? item.body.until : -Infinity);
+  const words = settledAt(item);
   switch (item.kind) {
-    case KIND.widget: {
-      // The last blob of the bloom starts blobSpread of a line in and takes blobBloom to land.
-      const duration = Math.max(item.end - item.start, WIDGET.blobMinDuration);
-      const bloomed = item.start + WIDGET.blobDelay + WIDGET.blobSpread * duration + WIDGET.blobBloom;
-      // Its bar fills until a moment after the line.
-      return Math.max(words, bloomed, item.end + WIDGET.progressTail);
-    }
     case KIND.assistant:
       return Math.max(words, item.end + PANEL.glowFadeDelay + PANEL.glowFadeLength);
     case KIND.glance:
