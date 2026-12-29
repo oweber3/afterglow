@@ -660,12 +660,10 @@ function renderGeneral(eff, live) {
   $("startup").closest(".setting").classList.toggle("disabled", !li.supported);
   if (li.label) $("startup-label").textContent = li.label;
   $("startup-note").textContent = li.note || "Starts Afterglow when you sign in to Windows";
-  if (li.platform === "darwin") {
-    $("close-quits-note").textContent = "Otherwise it keeps running in the menu bar";
-  }
+  if (li.platform === "darwin") $("close-quits-note").textContent = "Afterglow stays in the menu bar. Turn off to quit on close.";
   const ap = server.appPrefs;
   setChecked($("start-full-screen"), ap && ap.start_full_screen, !ap);
-  setChecked($("close-quits"), ap && ap.close_quits, !ap);
+  setChecked($("close-quits"), ap && !ap.close_quits, !ap);
   setChecked($("keep-home-open"), ap && ap.keep_home_open, !ap);
   $("lock-screen-lyrics-row").hidden = !server.lockScreenAvailable;
   setChecked($("lock-screen-lyrics"), ap && ap.lock_screen_lyrics, !ap || !server.lockScreenAvailable);
@@ -1468,7 +1466,7 @@ async function setAppPref(key, value) {
   render();
 }
 $("start-full-screen").addEventListener("change", (e) => setAppPref("start_full_screen", e.target.checked));
-$("close-quits").addEventListener("change", (e) => setAppPref("close_quits", e.target.checked));
+$("close-quits").addEventListener("change", (e) => setAppPref("close_quits", !e.target.checked));
 $("keep-home-open").addEventListener("change", (e) => setAppPref("keep_home_open", e.target.checked));
 $("lock-screen-lyrics").addEventListener("change", (e) => setAppPref("lock_screen_lyrics", e.target.checked));
 $("auto-update").addEventListener("change", (e) => setAppPref("auto_update", e.target.checked));

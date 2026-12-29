@@ -483,3 +483,13 @@ test("the download tiles share their rows, so the buttons line up", () => {
   assert.ok(css.indexOf("@supports not (grid-template-rows: subgrid)") > css.indexOf(".platform .pill { margin-top: 22px"),
     "the fallback comes after the margin it overrides");
 });
+
+test("both guides use the same keep-running option as setup and Settings", () => {
+  const label = "Keep running when I close the window";
+  for (const file of ["electron/home/renderer/model.mjs", "electron/settings/renderer/index.html",
+    "README.md", "electron/README.md"]) {
+    const content = readFileSync(join(root, "..", file), "utf8");
+    assert.ok(content.includes(label), file + " must use the current close preference");
+    assert.doesNotMatch(content, /closing the afterglow window quits/i, file);
+  }
+});
