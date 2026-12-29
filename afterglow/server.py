@@ -29,8 +29,8 @@ log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 ART_NAME = re.compile(r"^[0-9a-f]{12}\.jpg$")
-TOPICS = {"debug", "lights"}
 CSP_HEADER = "Content-Security-Policy"
+TOPICS = {"debug", "lights"}
 
 AudioStreamFactory = Callable[[], AsyncIterator[dict[str, Any]]]
 # Loading the audio module (numpy, OpenBLAS) normally takes well under a second.

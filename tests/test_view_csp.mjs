@@ -5,10 +5,8 @@
 //
 // The policy comes from the real backend (afterglow/server.py), started from
 // .venv on a port the system picks (never 8765, which belongs to the app), and
-// the browser from the visual tests' own Playwright (tests/visual: `npm
-// install`, then `npx playwright install chromium`). Where either is missing
-// (a plain CI run) this file skips and the Python tests in
-// tests/test_server_csp.py still cover the header itself.
+// the browser from tests/visual (npm ci, then npx playwright install chromium
+// --only-shell). Local runs can omit the browser. CI requires all five checks.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -159,8 +157,9 @@ async function start() {
 const env = await start();
 after(async () => { if (env.close) await env.close(); });
 if (env.skip) {
+  if (process.env.AFTERGLOW_REQUIRE_BROWSER) throw new Error(env.skip);
   console.warn(`test_view_csp.mjs: the browser tests did not run.\n  ${env.skip}\n` +
-    "  To run them: cd tests/visual && npm install && npx playwright install chromium");
+    "  To run them: cd tests/visual && npm ci && npx playwright install chromium --only-shell");
 }
 if (env.failure) {
   // Not a skip: the backend is what serves the policy, and it did not start.
