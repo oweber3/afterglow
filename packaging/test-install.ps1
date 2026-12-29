@@ -143,7 +143,7 @@ try {
     # Runs the installed app (start: fullscreen | home) until it quits by itself; returns its log.
     function RunApp($start, $quitMs, $name) {
         $saveEnv = @{}
-        $envs = @{ AFTERGLOW_PORT = "$MockPort"; AFTERGLOW_QUIT_AFTER_MS = "$quitMs"; AFTERGLOW_START = $start; APPDATA = $fakeRoaming; LOCALAPPDATA = $fakeLocal; AFTERGLOW_MOCK = $null; AFTERGLOW_CONFIG = $null }
+        $envs = @{ AFTERGLOW_PORT = "$MockPort"; AFTERGLOW_QUIT_AFTER_MS = "$quitMs"; AFTERGLOW_START = $start; APPDATA = $fakeRoaming; LOCALAPPDATA = $fakeLocal; AFTERGLOW_MOCK = "1"; AFTERGLOW_APP_STATE = $userCfg; AFTERGLOW_CONFIG = $null }
         foreach ($k in $envs.Keys) { $saveEnv[$k] = [Environment]::GetEnvironmentVariable($k, "Process"); [Environment]::SetEnvironmentVariable($k, $envs[$k], "Process") }
         $appLog = Join-Path $tmp "$name.log"
         try {

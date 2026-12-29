@@ -74,7 +74,8 @@
       },
       {
         "from": "../web/shared/logo",
-        "to": "web/shared/logo"
+        "to": "web/shared/logo",
+        "filter": ["*.png", "*.svg"]
       }
     ],
     "electronLanguages": [

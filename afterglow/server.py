@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 ART_NAME = re.compile(r"^[0-9a-f]{12}\.jpg$")
+CSP_HEADER = "Content-Security-Policy"
 TOPICS = {"debug", "lights"}
 BUILD_ID_ENV = "AFTERGLOW_BUILD_ID"
 
@@ -71,11 +72,29 @@ AUDIO_RETRY_MAX_S = 30.0
 class NoCacheStaticFiles(StaticFiles):
     """web/ with `Cache-Control: no-cache`: the browser revalidates every
     time (cheap: ETag / Last-Modified give a 304), so an updated view is
-    picked up at once instead of after Chromium's heuristic cache expires."""
+    picked up at once instead of after Chromium's heuristic cache expires.
+
+    `csp` (view_csp) goes with a look's page. The debug page at /test/ keeps
+    none: it is a developer's tool with its own inline script."""
+
+    def __init__(self, *, csp: str | None = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.csp = csp
 
     async def get_response(self, path: str, scope: Any) -> Any:
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        # Starlette has resolved aliases and directory indexes. Decide from
+        # that file, including for HEAD and cache revalidation (304).
+        served = Path(full_path)
+        if self.csp and served.suffix.casefold() == ".html":
+            relative = served.relative_to(Path(self.directory).resolve())
+            if relative.parts[0].casefold() == "views":
+                response.headers[CSP_HEADER] = self.csp
         return response
 
 
@@ -548,7 +567,11 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
 
     @app.get("/")
     async def root() -> RedirectResponse:
-        return RedirectResponse("/test/")
+        # The development test page; the installed app ships without it
+        # (packaging/webdata.py), and then a look is what is there to show.
+        if (WEB_DIR / "test" / "index.html").is_file():
+            return RedirectResponse("/test/")
+        return RedirectResponse("/views/kinetic/")
 
     @app.get("/art/{name}")
     async def art(name: str) -> FileResponse:
@@ -640,7 +663,8 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await teller
 
-    app.mount("/", NoCacheStaticFiles(directory=WEB_DIR, html=True), name="web")
+    app.mount("/", NoCacheStaticFiles(directory=WEB_DIR, html=True,
+                                      csp=view_csp(host, port)), name="web")
     return app
 
 
@@ -652,6 +676,54 @@ DEV_ORIGINS_ENV = "AFTERGLOW_DEV_ORIGINS"
 
 def _host_in_url(host: str) -> str:
     return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def _websocket_sources(host: str, port: int) -> list[str]:
+    """The WebSocket origins a view may connect to: this server's, and the
+    loopback ones (any port) that client.js follows from a ?ws= value.
+
+    No IPv6 literal here: Chromium refuses `[::1]` in a source ("contains an
+    invalid source", the browser logs it), and 'self' already covers a page
+    served on an IPv6 address.
+    """
+    sources = []
+    for scheme in ("ws", "wss"):
+        if ":" not in host:
+            sources.append(f"{scheme}://{host}:{port}")
+        for loopback in ("127.0.0.1", "localhost"):
+            sources.append(f"{scheme}://{loopback}:*")
+    return sources
+
+
+def view_csp(host: str, port: int) -> str:
+    """The Content-Security-Policy served with a look's page (AG82).
+
+    Built from what the views in web/ actually load, because a policy that
+    blocks a look is worse than none: no page asks for another origin. The
+    scripts, styles, fonts and the word/place tables are this server's own
+    files; a cover is /art/<file>.jpg and motion artwork /motion/<file>.mp4;
+    the pictures a look draws come from a data: URL (web/shared/tokens.css,
+    web/views/aura/card.js) or, art from a canvas, a blob: one. The only
+    connection that is not a plain fetch is the backend's WebSocket
+    (web/shared/client.js).
+
+    `frame-ancestors`: the desktop app's windows are file:// pages and show a
+    look inside one (electron/settings/renderer/settings.mjs, the home window's
+    live preview), so those stay allowed and no website can frame a look.
+    """
+    connect = " ".join(["'self'", *_websocket_sources(host, port)])
+    return "; ".join((
+        "default-src 'none'",
+        "script-src 'self'",  # module scripts from this server; no look has an inline script
+        "style-src 'self' 'unsafe-inline'",  # views add <style> and style attributes at run time
+        "img-src 'self' data: blob:",
+        "font-src 'self'",  # web/shared/fonts/
+        "media-src 'self' blob:",  # motion artwork's mp4
+        f"connect-src {connect}",
+        "frame-ancestors 'self' file:",
+        "base-uri 'none'",
+        "form-action 'none'",
+    ))
 
 
 def origin_allowed(origin: str | None, host: str, port: int,
