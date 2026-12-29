@@ -56,10 +56,9 @@ body {
   overflow: hidden;
   font: var(--ag-text-13-5)/1.45 "Afterglow Clean", var(--ag-font-settings);
   transition: --look-colour 700ms var(--room-ease), --look-ember 700ms var(--room-ease), --look-violet 700ms var(--room-ease);
-  user-select: none;
   -webkit-font-smoothing: antialiased;
 }
-button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+button { user-select: none; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 button:disabled { cursor: default; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--ag-white); outline-offset: 2px; }

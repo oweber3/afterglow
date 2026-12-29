@@ -236,7 +236,7 @@
   box-shadow: 0 8px 26px -4px color-mix(in oklab, var(--room-lamp) calc(var(--room-glow) * 52%), transparent);
 }
 .lyrics-primary:hover { background: var(--ag-white); }
-.lyrics-primary:disabled { background: var(--ag-glass-hover); color: var(--room-muted); box-shadow: var(--ag-quick-glass-ring); }
+.lyrics-primary[aria-disabled="true"] { cursor: default; background: var(--ag-glass-hover); color: var(--room-muted); box-shadow: var(--ag-quick-glass-ring); }
 .lyrics-secondary { background: var(--ag-glass-hover); color: var(--room-paper); box-shadow: var(--ag-glass-rim); white-space: nowrap; }
 .lyrics-secondary:hover, .lyrics-primary[aria-pressed="true"]:hover { background: var(--ag-white-17); }
 .lyrics-actions button[aria-pressed="true"] {

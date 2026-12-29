@@ -38,7 +38,7 @@ const choice = (key, label, values, def) => ({ key, label, kind: "choice", value
 // Every shared option a view may list, by setting key. `<view>_background` is made by backgroundOption.
 export const OPTIONS = Object.freeze({
   motion_artwork: { key: "motion_artwork", label: "Motion artwork", kind: "toggle", default: true },
-  motion_backgrounds: { key: "motion_backgrounds", label: "Live art in backgrounds", kind: "toggle", default: true },
+  motion_backgrounds: { key: "motion_backgrounds", label: "Play live album art in backgrounds", kind: "toggle", default: true },
   bubbles_header: choice("bubbles_header", "Header", [["song", "Song"], ["clock", "Clock"], ["both", "Both"], ["none", "None"]], "song"),
   bubbles_place_card: { key: "bubbles_place_card", label: "Place card", kind: "toggle", default: true },
   bubbles_map_moments: { key: "bubbles_map_moments", label: "Journey and mood maps", kind: "toggle", default: true },
@@ -267,12 +267,12 @@ const ICONS = {
   check: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
-// Closed, the panel is display:none (hidden): no layer, nothing running. Open, it is the player
-// bar's glass with a rim and a sheen; its window grows out of the gear (animatePanel, a Web
+// Closed, the panel is display:none (hidden): no layer, nothing running. Open, its darker
+// glass keeps small labels readable over bright art. It grows out of the gear (animatePanel, a Web
 // Animation of clip-path and opacity that is cancelled once done, so no compositor hint stays).
 const CSS = `
 .ag-qp, .ag-menu {
-  background: var(--ag-glass-sheen), var(--ag-floating-bar-fill);
+  background: var(--ag-glass-sheen), var(--ag-quick-panel-fill);
   -webkit-backdrop-filter: var(--ag-floating-bar-backdrop); backdrop-filter: var(--ag-floating-bar-backdrop);
   box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-player-bar-shadow);
   color: var(--ag-white); text-align: left;
@@ -312,7 +312,7 @@ const CSS = `
 .ag-qp .ag-qp-select:focus-visible { outline: 2px solid var(--ag-white-85); outline-offset: 2px; }
 
 /* the dropdown's list: the same glass, growing out of its button */
-.ag-menu { position: fixed; z-index: 1002; box-sizing: border-box; padding: .4em; border-radius: 1.6em; }
+.ag-menu { background-color: var(--ag-quick-menu-fill); position: fixed; z-index: 1002; box-sizing: border-box; padding: .4em; border-radius: 1.6em; }
 .ag-menu button { appearance: none; display: flex; align-items: center; gap: .4em; width: 100%; height: 2.1em; margin: 0; padding: 0 1em 0 .5em; border: 0; border-radius: var(--ag-radius-pill);
   background: none; font-size: .95em; text-align: left; white-space: nowrap; cursor: pointer; transition: background-color .15s ease; }
 .ag-menu button:hover, .ag-menu button:focus-visible { background: var(--ag-white-12); outline: none; }

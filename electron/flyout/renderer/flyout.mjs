@@ -6,6 +6,7 @@ import {
   connectionView, trackLine, artUrl, viewLabel, primaryLabel, uiAccent, livePosition, HOME_LOOKS, screenTitle,
   hasMoreBelow,
 } from "../../home/renderer/model.mjs";
+import { wireLookRadios } from "../../home/renderer/look-radios.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "../../home/renderer/previews.mjs";
 
@@ -130,7 +131,7 @@ function renderRows(screens, art) {
   if (!sorted.length) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = "Looking for your monitors…";
+    p.textContent = "Looking for your screens…";
     box.append(p);
     syncScrollCue();
     return;
@@ -188,10 +189,18 @@ function renderRows(screens, art) {
         label.textContent = o.label;
         b.append(mini, label);
         b.addEventListener("click", () => {
-          if (o.value !== current) bridge.action("setView", { number: s.number, view: o.value });
+          if (b.getAttribute("aria-checked") === "true") return;
+          // Keep focus, tab order and selection in step even before the app replies.
+          for (const choice of looks.children) {
+            choice.tabIndex = choice === b ? 0 : -1;
+            choice.setAttribute("aria-checked", String(choice === b));
+          }
+          rowsSig = "";
+          bridge.action("setView", { number: s.number, view: o.value });
         });
         looks.append(b);
       }
+      wireLookRadios(looks);
       screen.append(looks);
     }
     box.append(screen);
