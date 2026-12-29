@@ -83,7 +83,7 @@ py -3.12 -m venv .venv
 
 The desktop app starts the lyrics service for you. On the first run, choose a starting look and your startup preferences. You can **Skip setup** and come back through **How it works → Run the first-time setup again**.
 
-On **Home**, pick a screen and choose a look. Star a look to save it under **Favorites**. With the gallery focused, use the arrow keys to choose a look or **Home** and **End** to jump to the first and last choices. The same keys work in setup and the Windows tray panel.
+On **Home**, pick a screen and choose a look. Star a look to save it under **Favorites**. With the gallery focused, use the arrow keys to choose a look or **Home** and **End** to jump to the first and last choices. The same keys work in setup and the Windows tray panel. In the tray, moving to **Off** leaves lyrics running until you press **Enter** or **Space**.
 
 Choose **Show lyrics** or press **Ctrl+Alt+F** to start full screen. Press **Esc** on a lyric screen to return, or move the mouse and choose **Exit full screen** in the top left. **Floating lyrics** (**Ctrl+Alt+L**) stays above your other windows. **Ctrl+Alt+T** switches click-through on and off.
 

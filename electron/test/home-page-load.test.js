@@ -34,6 +34,7 @@ for (const [name, platform, lockActive] of [
     await t.test('a lone disabled screen has a working switch', () => {
       assert.equal(controls.canEnable, true);
       assert.deepEqual(actions[0], ['setView', { number: 1, view: 'kinetic' }]);
+      assert.equal(controls.enabledFocus, true, 'focus moves to Show lyrics when the switch disappears');
     });
     await t.test('Favorites counts just its looks and restores the selected tile in view', () => {
       assert.equal(controls.filteredCount, '2 of 2');
@@ -56,6 +57,7 @@ for (const [name, platform, lockActive] of [
       assert.equal(controls.actionsClear, true, 'secondary buttons clear the dock');
       assert.equal(controls.galleryRow, true, 'at least one row fits');
       assert.equal(controls.selectionAfterResize, true, 'the current look remains visible as the gallery shrinks');
+      assert.equal(controls.stillBrowsing, true, 'resizing respects a user who scrolled away');
     });
     await t.test('the final setup action stays inside a narrow window', () => {
       assert.equal(controls.setupFits, true);
@@ -76,8 +78,13 @@ for (const [name, platform, lockActive] of [
       assert.equal(controls.stableTiming, true);
       assert.equal(controls.timingClosed, true);
     });
-    await t.test('a new song or connection never borrows controls from the previous one', () => {
-      assert.equal(controls.staleControls, false);
+    await t.test('skip keeps focus but ignores input until fresh playback arrives', () => {
+      assert.equal(controls.skipPending, true);
+      assert.equal(controls.skipReady, true);
+      assert.deepEqual(actions.filter(([action]) => action === 'control'), [['control', { command: 'next' }]]);
+    });
+    await t.test('disconnection clears playback and timing controls', () => {
+      assert.equal(controls.controlsCleared, true);
       assert.equal(controls.staleTiming, false);
     });
   });

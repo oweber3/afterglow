@@ -18,7 +18,13 @@ async function checkHome() {
   const result = {};
   const toggle = document.querySelector('.screen-switch');
   result.canEnable = Boolean(toggle?.getClientRects().length && !toggle.disabled);
-  if (result.canEnable) toggle.click();
+  if (result.canEnable) {
+    toggle.focus();
+    toggle.click();
+  }
+  const screen = { id: 'm1', number: 1, primary: true, active: true, x: 0, y: 0, view: 'kinetic' };
+  app({ screens: [screen] });
+  result.enabledFocus = document.activeElement === $('primary');
 
   const versions = Array.from({ length: 12 }, (_, i) => ({ version: `1.${12 - i}.0`, highlights: ['New looks'] }));
   app({ whatsNew: { id: 'history', mode: 'history', versions } });
@@ -31,8 +37,7 @@ async function checkHome() {
   done.click();
   app({ whatsNew: null });
 
-  const screen = { id: 'm1', number: 1, primary: true, active: true, x: 0, y: 0, view: 'ribbon' };
-  app({ screens: [screen], favourites: ['ribbon', 'aura'] });
+  app({ screens: [{ ...screen, view: 'ribbon' }], favourites: ['ribbon', 'aura'] });
   $('favourites-filter').click();
   result.filteredCount = $('look-count').textContent;
   $('favourites-filter').click();
@@ -77,20 +82,36 @@ async function checkHome() {
     return button.height > 0 && button.bottom < dockTop;
   });
   result.galleryRow = gallery.clientHeight >= gallery.querySelector('.look-tile').offsetHeight;
-  await new Promise((resolve) => {
-    const observer = new ResizeObserver(() => { observer.disconnect(); resolve(); });
+  const afterLayout = () => new Promise((resolve) => {
+    // Run the next change outside ResizeObserver's delivery loop.
+    const observer = new ResizeObserver(() => { observer.disconnect(); setTimeout(resolve, 0); });
     observer.observe(gallery);
   });
+  await afterLayout();
   result.selectionAfterResize = selectionVisible();
+  gallery.scrollTop = gallery.scrollHeight;
+  await afterLayout();
+  app({ update: null, screens: [{ ...screen, view: 'constellation' }] });
+  await afterLayout();
+  result.stillBrowsing = gallery.scrollTop > 0 && !selectionVisible();
   $('timing-trigger').click();
   const timingTop = () => $('timing-earlier').getBoundingClientRect().top;
   const before = timingTop();
   window.sendHomeMessage({ type: 'settings', reduced_motion: true, song_offsets_ms: { one: 100 } });
   result.stableTiming = before > 0 && before === timingTop() && !$('timing-reset').disabled;
+  const next = $('ctrl-next');
+  next.focus();
   window.sendHomeMessage({ type: 'track', track: { ...track, id: 'two', song_key: 'two' } });
   result.timingClosed = !$('song-timing').matches(':popover-open');
-  result.staleControls = !$('controls').hidden;
+  next.click(); // blocked until the new track reports its capabilities
+  await afterLayout();
+  result.skipPending = next.getAttribute('aria-disabled') === 'true' && document.activeElement === next;
+  window.sendHomeMessage({ type: 'playback', track_id: 'two', controls: { next: true } });
+  result.skipReady = document.activeElement === next && next.getAttribute('aria-disabled') !== 'true' &&
+    $('ctrl-prev').hidden && $('ctrl-play').hidden;
+  next.click();
   window.sendHomeMessage({ type: 'connection', connected: false });
+  result.controlsCleared = $('controls').hidden;
   window.sendHomeMessage({ type: 'connection', connected: true });
   window.sendHomeMessage({ type: 'settings', reduced_motion: true });
   window.sendHomeMessage(status);

@@ -480,6 +480,7 @@
   box-shadow: var(--ag-quick-glass-ring), var(--ag-glass-rim);
 }
 .ctrl-btn.ctrl-play:hover { background: var(--ag-white-22); }
+.transport .ctrl-btn[aria-disabled="true"] { opacity: .55; cursor: default; }
 .ctrl-play svg { position: absolute; transition: opacity 160ms var(--room-ease); }
 .ctrl-play .icon-pause, .ctrl-play.is-playing .icon-play { opacity: 0; }
 .ctrl-play.is-playing .icon-pause { opacity: 1; }

@@ -45,6 +45,7 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
   };
   let onMessage = null;
   let ready = 0;
+  const actions = [];
   const errors = [];
   globalThis.document = {
     getElementById: byId,
@@ -58,7 +59,7 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
     afterglowFlyout: {
       onMessage: (fn) => { onMessage = fn; },
       ready: () => { ready += 1; },
-      action() {},
+      action(...args) { actions.push(args); },
       size() {},
     },
   };
@@ -112,6 +113,17 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
   byId("rows").children[0].children[0].click();
   const choices = byId("rows").children[0].children[1].children;
   assert.deepEqual(choices.filter((el) => el.tabIndex === 0).map((el) => el.dataset.key), ["look-1-aura"]);
+  const group = byId("rows").children[0].children[1];
+  group.querySelectorAll = () => choices;
+  let focused;
+  for (const choice of choices) choice.focus = () => { focused = choice; };
+  for (const key of ["ArrowLeft", "End"]) {
+    group.listeners.keydown({ target: choices[0], key, preventDefault() {} });
+    assert.equal(focused.dataset.key, "look-1-off");
+    assert.deepEqual(actions, [], "browsing to Off must not close a lyric window");
+  }
+  focused.click();
+  assert.deepEqual(actions, [["setView", { number: 1, view: "off" }]]);
 
   onMessage({ type: "app", screens: [{ id: 1, number: 1, active: false, view: "off" }] });
   assert.equal(byId("go").disabled, true, "an unavailable start action stays in the panel");

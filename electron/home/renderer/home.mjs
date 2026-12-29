@@ -466,8 +466,10 @@ function sendControl(command, ms) {
 let lastTiming = null;
 function renderControls() {
   const f = controlsFlagsNow();
+  const showTrack = currentConnectionView().showTrack;
+  const waiting = Boolean(showTrack && state.track && state.playback && state.playback.track_id !== state.track.id);
   const key = state.track?.song_key;
-  const showTiming = Boolean(currentConnectionView().showTrack && key && state.settings);
+  const showTiming = Boolean(showTrack && key && state.settings);
   const ms = state.settings?.song_offsets_ms?.[key] || 0;
   $("timing-trigger").hidden = !showTiming;
   if (!showTiming || lastTiming?.key !== key) $("song-timing").hidePopover();
@@ -488,10 +490,13 @@ function renderControls() {
   $("timing-earlier").disabled = ms >= 5000;
   $("timing-later").disabled = ms <= -5000;
   $("timing-reset").disabled = !ms;
-  $("ctrl-prev").hidden = !f.previous;
-  $("ctrl-play").hidden = !f.play_pause;
-  $("ctrl-next").hidden = !f.next;
-  $("controls").hidden = !f.previous && !f.play_pause && !f.next;
+  // A track can arrive one message before its playback capabilities. Keep the
+  // focused button in place, but accept commands only for matching playback.
+  for (const button of $("controls").querySelectorAll("button[data-control]")) {
+    if (!waiting) button.hidden = !f[button.dataset.control];
+    button.setAttribute("aria-disabled", String(waiting));
+  }
+  if (!waiting) $("controls").hidden = !f.previous && !f.play_pause && !f.next;
 
   const playing = Boolean(state.playback && state.playback.playing);
   if (playing !== lastPlaying) {
@@ -871,7 +876,8 @@ $("controls").addEventListener("click", (e) => {
   const btn = e.target?.closest?.("button[data-control]");
   if (!btn || btn.hidden) return;
   const cmd = btn.dataset.control;
-  if (controlsFlagsNow()[cmd]) sendControl(cmd);
+  if (!controlsFlagsNow()[cmd]) return;
+  sendControl(cmd);
   if (e.detail > 0) btn.blur();
 });
 

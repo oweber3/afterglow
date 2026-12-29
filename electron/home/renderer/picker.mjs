@@ -31,8 +31,11 @@ export function bindLookKeys(grid) {
     }
     event.preventDefault();
     if (at === next) return;
-    tiles[next].focus();
-    tiles[next].click();
+    const tile = tiles[next];
+    tile.focus();
+    // The tray's Off option closes a window. Leave its activation to Enter,
+    // Space or a click instead of applying it while browsing the looks.
+    if (!tile.dataset.explicitActivation) tile.click();
   });
 }
 
@@ -56,6 +59,7 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
   let favouritesOnly = false;
   let screenSignature;
   let revealSelection = false;
+  let followSelection = true;
 
   for (const look of HOME_LOOKS) {
     const tile = document.createElement("button");
@@ -108,12 +112,25 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
   // A row the grid cuts in half reads as "more below" only when the grid says so: it
   // fades its bottom edge (room.css .has-more) until the last row is in view.
   const syncScrollCue = () => grid.classList.toggle("has-more", hasMoreBelow(grid));
-  grid.addEventListener("scroll", syncScrollCue, { passive: true });
+  let lastWidth, lastHeight;
+  grid.addEventListener("scroll", () => {
+    syncScrollCue();
+    // Reflow can itself cause a scroll event before ResizeObserver runs.
+    // Only record a browsing position for the already measured layout.
+    if (grid.clientWidth !== lastWidth || grid.clientHeight !== lastHeight) return;
+    const tile = tiles.get(selectedView)?.tile;
+    if (!tile || tile.hidden || !grid.clientHeight) return;
+    const bounds = grid.getBoundingClientRect();
+    const rect = tile.getBoundingClientRect();
+    followSelection = rect.bottom > bounds.top && rect.top < bounds.bottom;
+  }, { passive: true });
   new ResizeObserver(() => {
+    lastWidth = grid.clientWidth;
+    lastHeight = grid.clientHeight;
     // The dock, notices or a change in column count can move the selected
     // tile out of view without changing the selected look.
     const tile = tiles.get(selectedView)?.tile;
-    if (tile && !tile.hidden && grid.clientHeight) {
+    if (followSelection && tile && !tile.hidden && grid.clientHeight) {
       tile.scrollIntoView({ block: "nearest", container: "nearest" });
     }
     syncScrollCue();
@@ -268,6 +285,7 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
       tile.tabIndex = view === tabStop ? 0 : -1;
     }
     if (revealSelection && !grid.hidden && index >= 0) {
+      followSelection = true;
       tiles.get(selectedView).tile.scrollIntoView({ block: "nearest" });
     }
     revealSelection = false;
@@ -295,12 +313,14 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
       revealSelection = true;
     }
     updateArt(art);
+    const leavingSwitch = screens.length === 1 && screens[0].active && screenRows.contains(document.activeElement);
     paintSelection();
     const primary = $("primary");
     primary.disabled = !fullScreen && !screens.some((screen) => screen.active);
     primary.setAttribute("aria-pressed", String(Boolean(fullScreen)));
     $("live-dot").hidden = primary.getAttribute("aria-pressed") !== "true";
     $("primary-label").textContent = primaryLabel(fullScreen, screens);
+    if (leavingSwitch) primary.focus();
   }
 
   // The look picked for the main screen (on or off), for lock screen mode: null with no screens.

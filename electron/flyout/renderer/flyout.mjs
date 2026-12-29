@@ -191,6 +191,10 @@ function renderRows(screens, art) {
         b.setAttribute("role", "radio");
         b.setAttribute("aria-checked", String(o.value === current));
         b.tabIndex = o === tabStop ? 0 : -1;
+        if (o.value === "off") {
+          b.dataset.explicitActivation = "true";
+          b.setAttribute("aria-description", "Press Enter or Space to turn off lyrics on this screen.");
+        }
         if (o.colour) b.style.setProperty("--look-colour", o.colour);
         const mini = document.createElement("span");
         mini.className = "mini";
