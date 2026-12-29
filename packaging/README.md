@@ -23,7 +23,7 @@ Needs Python 3.12 (`py -3.12`), Node 24, no admin rights and no code-signing cer
 3. **Icon**: `make-icon.js` draws `electron\build\icon.ico` from the logo in `electron\lib\logo.js` (an arc of light on a dark rounded square), on every build, `-SkipBackend` included. It is the icon of `Afterglow.exe`, the installer, the uninstaller, the Start menu and desktop shortcuts and the backend. It also writes `electron\build\icon.png` (1024 px), the source for a future macOS app icon.
 4. **Backend**: PyInstaller freezes `electron\backend_guard.py` with the `afterglow` package, its libraries and the web files into `packaging\out\backend\afterglow-backend\` (one folder, starts faster than one file); recipe in `afterglow-backend.spec`. A quick `--help` run checks that it starts.
 5. **What's new**: `whatsnew.mjs <version>` writes `electron\whatsnew.json` (git-ignored): for every `v*` tag, and for the version being built, the hand-written lines in `packaging\highlights.json`, or without them the first 4 `feat:` subjects since the tag before (1 `fix:` when there is no feat), plus how many other feat / fix / perf changes the release page lists (docs/VERSIONING.md). A version with features but no highlights gets a `::warning::` line, never a failed build. It needs the tags and history, so every workflow that builds checks out with `fetch-depth: 0`; with no tags it stops the build. Build scripts run it on every build (Mac too); outside a git checkout it is skipped and the app has no notes.
-6. **App and installer**: electron-builder (settings in the `build` section of `electron\package.json`) packages the Electron app with the frozen backend in `resources\backend\` and writes the NSIS installer. `electron\build\installer.nsh` removes the "Launch at Windows startup" entry on uninstall.
+6. **App and installer**: electron-builder (settings in the `build` section of `electron\package.json`) packages the Electron app with the frozen backend in `resources\backend\` and writes the NSIS installer. `electron\build\installer.nsh` removes the "Launch at Windows startup" entry on uninstall, and the updater's folder with the update that was waiting to install (`%LOCALAPPDATA%\afterglow-electron-updater`); settings, caches and logs are kept.
 
 ### The installed app
 
@@ -149,8 +149,8 @@ GitHub), see an update arrive on a Windows PC:
    x.y.z".
 4. Click **Restart now**. Afterglow closes, installs silently and opens again
    (give it about 20 seconds). Settings > General now shows the release's
-   version. (Or quit it instead: it installs then, and the next start is the new
-   version.)
+   version. (Or quit it instead: it installs the next time Afterglow starts,
+   before the window opens.)
 5. Also try: untick **Install updates automatically** and repeat from step 2:
    it only says "Version x.y.z is available", with **Download update**. And
    with the network off, **Check for updates** says "Couldn't check for

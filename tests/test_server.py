@@ -641,12 +641,26 @@ def test_audio_capture_is_active_only_while_a_track_is_loaded(tmp_path):
     assert captured["active"]() is True
 
 
-def test_health_identifies_afterglow(tmp_path):
-    # The desktop app reuses a server on its port only if it answers this.
+def test_health_identifies_afterglow(tmp_path, monkeypatch):
+    from afterglow import __version__
+
+    # The desktop app reuses a server on its port only if its app and build match.
+    monkeypatch.delenv("AFTERGLOW_BUILD_ID", raising=False)
     app, _ = make_app(tmp_path, FakeAudio(), audio_enabled=False)
     with TestClient(app) as client:
         r = client.get("/health")
-        assert r.status_code == 200 and r.json() == {"app": "afterglow"}
+        body = r.json()
+        assert r.status_code == 200
+        assert body["app"] == "afterglow"
+        assert body["version"] == __version__
+        assert isinstance(body["build"], str) and body["build"].startswith(f"source:{__version__}:")
+
+    monkeypatch.setenv("AFTERGLOW_BUILD_ID", "packaged:0.9.0:123")
+    app, _ = make_app(tmp_path, FakeAudio(), audio_enabled=False)
+    with TestClient(app) as client:
+        r = client.get("/health")
+        assert r.status_code == 200
+        assert r.json() == {"app": "afterglow", "version": __version__, "build": "packaged:0.9.0:123"}
 
 
 # -- origin check: only this backend's own pages (plus clients with no Origin) --
@@ -723,3 +737,12 @@ def test_the_audio_stream_is_given_the_songs_tempo_hint(tmp_path):
 
     asyncio.run(run())
     assert got["hint"]() == 123.0
+
+def test_manual_launch_reports_the_same_source_stamp_as_electron(monkeypatch):
+    from pathlib import Path
+    from afterglow import server
+
+    monkeypatch.delenv(server.BUILD_ID_ENV, raising=False)
+    directory = Path(server.__file__).resolve().parent
+    latest = max(p.stat().st_mtime_ns for p in directory.rglob("*.py")) // 1_000_000
+    assert server._build_id().endswith(f":{latest}")
