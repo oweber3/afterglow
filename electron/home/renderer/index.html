@@ -172,7 +172,7 @@
     </section>
     <p class="look-description" id="look-description"></p>
     <div class="lyrics-actions">
-      <button type="button" id="primary" class="lyrics-primary" aria-pressed="false" disabled>
+      <button type="button" id="primary" class="lyrics-primary" aria-label="Show lyrics" aria-pressed="false" aria-disabled="true" aria-describedby="primary-label">
         <span class="live-dot" id="live-dot" aria-hidden="true" hidden></span>
         <span id="primary-label">Turn on a screen first</span>
       </button>
@@ -285,7 +285,11 @@
     <li>To come back, press <kbd>Esc</kbd> on a lyric screen, or move the mouse and click <b>Exit full screen</b> in the top-left corner (<b>Settings</b> is right next to it).</li>
   </ol>
   <p class="hint" id="keys-hint">These keys work from anywhere in Windows:</p>
-  <table class="keys" id="keys"></table>
+  <table class="keys" id="keys">
+    <caption>Keyboard shortcuts</caption>
+    <thead><tr><th scope="col">Shortcut</th><th scope="col">Action</th></tr></thead>
+    <tbody></tbody>
+  </table>
   <p class="hint" id="tray-hint"></p>
   <p class="hint" id="close-note"></p>
   <div class="help-foot">

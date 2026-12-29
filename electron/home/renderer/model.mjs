@@ -245,6 +245,7 @@ export function primaryLabel(fullScreen, screens = []) {
   if (!targets.length) return "Turn on a screen first";
   const verb = fullScreen ? "Stop lyrics" : "Show lyrics";
   if (screens.length === 1) return verb;
+  if (screens.length === 2 && targets.length === 2) return verb + " on both screens";
   if (targets.length === screens.length) return `${verb} on all ${targets.length} screens`;
   if (targets.length === 1) return `${verb} on screen ${targets[0]}`;
   return `${verb} on screens ${screenNumbers.format(targets.map(String))}`;

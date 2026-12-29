@@ -269,7 +269,10 @@ test("a long line shrinks the widget's text and stays inside its text column", (
   // A line too tall for even the smallest size keeps the smallest size, and every word with it.
   const long_ = fitLine(scriptLyrics([[1, VERSE.concat(VERSE, VERSE)]])[0], KIND.widget, measure);
   assert.equal(long_.body.type.size, RULES.widgetSizes[RULES.widgetSizes.length - 1]);
-  assert.equal(long_.body.words.length, 24);
+  assert.ok(long_.body.rows.length > Math.floor(RULES.widgetMaxTextHeight / long_.body.type.lineHeight),
+    "more rows than the block holds, all kept");
+  assert.deepEqual(long_.body.words.map((word) => word.text), VERSE.concat(VERSE, VERSE), "the whole line");
+  assert.equal(long_.body.rows.some((row) => row.text.endsWith("…")), false, "and no ellipsis in it");
 });
 
 test("a lyric word too wide for the widget's column is drawn smaller, never off the card", () => {

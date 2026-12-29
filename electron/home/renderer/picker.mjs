@@ -253,10 +253,13 @@ export function createLookPicker({ setView, setFavourite, onLook }) {
     updateArt(art);
     paintSelection();
     const primary = $("primary");
-    primary.disabled = !screens.some((screen) => screen.active);
-    primary.setAttribute("aria-pressed", String(Boolean(fullScreen) && !primary.disabled));
+    const available = screens.some(screen => screen.active);
+    primary.setAttribute("aria-disabled", String(!available));
+    primary.setAttribute("aria-pressed", String(Boolean(fullScreen) && available));
+    if (available && screens.length === 1) primary.removeAttribute("aria-describedby");
+    else primary.setAttribute("aria-describedby", "primary-label");
     $("live-dot").hidden = primary.getAttribute("aria-pressed") !== "true";
-    $("primary-label").textContent = primaryLabel(fullScreen, screens);
+    $("primary-label").textContent = primaryLabel(false, screens);
   }
 
   // The look picked for the main screen (on or off), for lock screen mode: null with no screens.
