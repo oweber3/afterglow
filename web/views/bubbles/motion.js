@@ -130,6 +130,21 @@ export function wordArrive(e) {
   };
 }
 
+// Where recent beats and level jumps landed, oldest dropped first. `count` goes up with
+// every one, so it still says "a new one was heard" once the list is full.
+export function accentLog(max = 64) {
+  const times = [];
+  return {
+    count: 0,
+    add(ms) {
+      times.push(ms);
+      if (times.length > max) times.shift();
+      this.count++;
+    },
+    near: (ms) => times.some((t) => Math.abs(t - ms) <= 120),
+  };
+}
+
 // Which words send a ring off the bubble: only the stressed landings of a phrase.
 // wt: [{text, start_ms, end_ms}]; real: the line has real per-word times (else estimated).
 // accentAt(ms) -> true when an audio beat or level jump lands near that time (boost only).

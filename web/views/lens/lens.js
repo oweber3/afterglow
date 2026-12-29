@@ -18,6 +18,7 @@ import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountBackdrop } from "../../shared/backdrop.js";
 import { lineIndexAt, wordTimings } from "../../shared/timing.js";
+import { statusWords } from "../../shared/lyricstatus.js";
 import {
   LINE_ROLL_MS, fitScale, focusedLine, lineRoll, projectWord, ROLL_LEAD_MS, rollSpring, stepRoll, wheelMetrics, wordAngle, wordPose, wordWindow,
 } from "./geometry.js";
@@ -46,12 +47,6 @@ const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 const motionOverride = params.get("motion") === "reduced";
 autoHideCursor();
 
-const STATUS_TEXT = {
-  idle: "Nothing playing",
-  loading: "Loading lyrics…",
-  instrumental: "Instrumental",
-  not_found: "Lyrics unavailable",
-};
 
 let iconsReady = false;
 loadIconData().then(() => { iconsReady = true; }).catch(() => {}); // Icons are optional.
@@ -163,6 +158,9 @@ ag.on("track", () => {
   updateLook();
 });
 ag.on("lyrics", () => { sourceDirty = true; });
+// A connection change changes what there is to say when no song is playing (Waiting for
+// Afterglow…), and the card is built with the source (AG32).
+ag.on("status", () => { sourceDirty = true; });
 ag.on("settings", updateLook);
 // lyrics_font: load the font first, then switch and fit the words again (alignment does not
 // apply: every word is centred on the wheel).
@@ -236,7 +234,7 @@ function removeScene(old) {
 }
 
 function fillCard(element, src) {
-  const status = STATUS_TEXT[src.status];
+  const status = statusWords(src.status, ag.connected);
   const { title, artist } = src.track || {};
   // The song card at the top already names the song; without it, the card in the middle does.
   const named = !song.hidden;

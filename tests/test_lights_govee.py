@@ -16,9 +16,6 @@ from test_lights_hue import BASE, BRIDGE_ID, HOST, ORIGINAL_A, ORIGINAL_B, FakeB
 LAMP_ID = "1F:80:C5:32:32:36:72:4E"
 LAMP_IP = "192.168.1.23"
 TARGET = "govee:" + LAMP_ID
-# Ports 8900 and up only (CLAUDE.md): never Govee's real 4001-4003 in tests.
-DEVICE_PORT = 8931
-LISTEN_PORT = 8932
 SCAN_REPLY = {"msg": {"cmd": "scan", "data": {
     "ip": LAMP_IP, "device": LAMP_ID, "sku": "H6076", "bleVersionHard": "3.01.01",
     "bleVersionSoft": "1.03.01", "wifiVersionHard": "1.00.10", "wifiVersionSoft": "1.02.03"}}}
@@ -87,22 +84,34 @@ def test_status_reply_becomes_a_restorable_snapshot():
     assert [decode(p) for p in govee.restore_packets({"on": False})] == [("turn", {"value": 0})]
 
 
+def test_purple_matches_a_bluetooth_strip():
+    from afterglow.lights import bluetooth, show
+    look = show.LampLook(show.lamp_colour("#8040ff"), 1.0, 0)
+    sent = govee.lamp_state(look)["color"]
+    assert sent == list(bluetooth.strip_rgb(bluetooth.lamp_rgb(look), bluetooth.BleLight("AA:BB:CC:DD:EE:FF", "strip")))
+    assert sent[0] < 128 and sent[1] < 64 and sent[2] == 255  # deep purple, not lilac
+
+
 def test_one_colour_picked_like_hue_and_only_changes_are_sent():
     settings = dict(LIGHTS_DEFAULTS, accent_color="album")
     dark = Playback("song", True, "#402000", ("#ffffff",))
     want = govee.desired_state(dark, settings)
-    # The main (accent) colour at full saturation; a dark colour is dimmer but stays lit.
-    assert want["color"] == [255, 128, 0]
+    # The main (accent) colour at full saturation, made linear (128 -> 56) like a
+    # Bluetooth strip's; a dark colour is dimmer but stays lit.
+    assert want["color"] == [255, 56, 0]
     assert 70 * 0.25 <= want["brightness"] < 70
+    # A white is sent as a colour temperature, a neutral one at 4000 K.
     paused = govee.desired_state(Playback("song", False, "#ffffff", ()), settings)
-    assert paused == {"on": True, "brightness": 21, "color": [255, 255, 255]}
+    assert paused == {"on": True, "brightness": 21, "color": [255, 255, 255], "kelvin": 4000}
     fixed = govee.desired_state(dark, settings | {"lights_source": "fixed", "lights_color": "#0000ff"})
     assert fixed == {"on": True, "brightness": 70, "color": [0, 0, 255]}
 
     first = [decode(p)[0] for p in govee.update_packets(want, None)]
     assert first == ["turn", "colorwc", "brightness"]
     assert govee.update_packets(want, want) == []
-    assert [decode(p) for p in govee.update_packets(paused | {"color": want["color"]}, want)] == [
+    assert [decode(p) for p in govee.update_packets(paused, want)] == [
+        ("colorwc", {"color": {"r": 0, "g": 0, "b": 0}, "colorTemInKelvin": 4000}), ("brightness", {"value": 21})]
+    assert [decode(p) for p in govee.update_packets(want | {"brightness": 21}, want)] == [
         ("brightness", {"value": 21})]
 
 
@@ -116,8 +125,12 @@ def test_remembered_devices_are_validated():
 # -- real UDP against a fake lamp on loopback ---------------------------------------
 
 class FakeLamp(asyncio.DatagramProtocol):
+    """A Govee lamp on loopback: it answers the port that asked, as a real one does (the
+    connector sends from the very socket it waits on for the answer)."""
+
     def __init__(self):
         self.commands = []
+        self.replied_to = set()  # the reply ports the connector sent from
         self.transport = None
 
     def connection_made(self, transport):
@@ -126,7 +139,8 @@ class FakeLamp(asyncio.DatagramProtocol):
     def datagram_received(self, data, addr):
         cmd, payload = decode(data)
         self.commands.append((cmd, payload))
-        reply_to = ("127.0.0.1", LISTEN_PORT)
+        self.replied_to.add(addr[1])
+        reply_to = addr
         if cmd == "scan":
             reply = json.loads(json.dumps(SCAN_REPLY))
             reply["msg"]["data"]["ip"] = "127.0.0.1"
@@ -138,9 +152,24 @@ class FakeLamp(asyncio.DatagramProtocol):
                 "colorTemInKelvin": 0}}}).encode(), reply_to)
 
 
-def loopback_lan():
-    return govee.GoveeLan(scan_to=("127.0.0.1", DEVICE_PORT), listen_host="127.0.0.1",
-                          listen_port=LISTEN_PORT, command_port=DEVICE_PORT,
+async def start_lamp(loop):
+    """The fake lamp, on a port the kernel picks and the transport reports.
+
+    Neither port is guessed here and bound later, so nothing else can take one in between. (These
+    were the fixed 8931/8932, so a second copy of the suite, or another run of the app's tests at
+    the same time, got "Only one usage of each socket address" instead of a lamp. The kernel's
+    ephemeral range is far above 4001, so Govee's real ports are never used: CLAUDE.md.)"""
+    transport, lamp = await loop.create_datagram_endpoint(FakeLamp, local_addr=("127.0.0.1", 0))
+    return transport, lamp, transport.get_extra_info("sockname")[1]
+
+
+def loopback_lan(device_port: int, listen_port: int = 0):
+    """The real connector, talking to the fake lamp on loopback.
+
+    listen_port 0: the connector picks its own reply port when it binds it (as it binds the real
+    4002), so no reply port is picked here and then left free for it to claim."""
+    return govee.GoveeLan(scan_to=("127.0.0.1", device_port), listen_host="127.0.0.1",
+                          listen_port=listen_port, command_port=device_port,
                           accept=lambda ip: ip == "127.0.0.1", scan_seconds=0.3, status_seconds=0.3)
 
 
@@ -157,8 +186,8 @@ def port_is_free(port):
 def test_udp_scan_status_and_commands_with_a_fake_lamp():
     async def run():
         loop = asyncio.get_running_loop()
-        transport, lamp = await loop.create_datagram_endpoint(FakeLamp, local_addr=("127.0.0.1", DEVICE_PORT))
-        lan = loopback_lan()
+        transport, lamp, device_port = await start_lamp(loop)
+        lan = loopback_lan(device_port)
         try:
             found = await lan.scan()
             assert found == [govee.GoveeDevice(LAMP_ID, "127.0.0.1", "H6076")]
@@ -174,7 +203,8 @@ def test_udp_scan_status_and_commands_with_a_fake_lamp():
             transport.close()
         # The lamp is gone: no reply, no exception (Windows reports an ICMP reset on read).
         assert await lan.status("127.0.0.1") is None
-        assert port_is_free(LISTEN_PORT)
+        # Every reply port the connector bound is closed again.
+        assert lamp.replied_to and all(port_is_free(port) for port in lamp.replied_to)
 
     asyncio.run(run())
 
@@ -182,9 +212,11 @@ def test_udp_scan_status_and_commands_with_a_fake_lamp():
 def test_a_busy_reply_port_is_reported():
     async def run():
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as holder:
-            holder.bind(("127.0.0.1", LISTEN_PORT))
+            holder.bind(("127.0.0.1", 0))  # taken for as long as the holder is open
+            busy = holder.getsockname()[1]
+            lan = loopback_lan(busy, busy)  # never sends: the reply port fails to bind first
             with pytest.raises(govee.ConnectorError, match="port_busy"):
-                await loopback_lan().scan()
+                await lan.scan()
 
     asyncio.run(run())
 
@@ -299,7 +331,7 @@ def test_followed_lamp_syncs_coalesces_and_restores(grig, tmp_path):
                 await asyncio.sleep(0.01)
             await asyncio.sleep(0.4)
             assert 2 <= len(fake.sent) <= 4
-            assert fake.colours()[-1] == {"r": 0, "g": 29, "b": 255}  # #001dff, the last track
+            assert fake.colours()[-1] == {"r": 0, "g": 2, "b": 255}  # #001dff (the last track), made linear
 
             # Nothing playing: the lamp keeps its last colour.
             count = len(fake.sent)

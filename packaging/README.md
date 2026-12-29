@@ -128,12 +128,11 @@ that changed; without it the updater downloads the whole installer).
   **`latest-mac.json`** (version, and each zip's CPU, name, size and SHA-512,
   checked with the app's own parser). Publishing carries the Apple Silicon zip
   (required) and a `latest-mac.json` listing only it; release.yml's
-  attach-intel job then uploads `Afterglow-Mac-Intel.dmg` and
-  `Afterglow-Mac-Intel.zip`, and only after that replaces `latest-mac.json` with
-  one that lists the Intel zip too — `release-check.mjs attach-intel`, which uploads
-  the new manifest under another name first, keeps the published one as the way
-  back, and puts it back if the swap fails, so the release is never left without a
-  manifest. An Intel Mac that finds no Intel entry waits for it for three
+  attach-intel job stages the Intel disk image, zip and updated manifest
+  as `*.incoming`. It keeps the previous assets under `*.previous` until it
+  verifies the replacements. Downloads can fail between renames. If a run
+  stops during a swap, rerun the job with the same artifact to repair names
+  and verify the release. An Intel Mac that finds no Intel entry waits for it for three
   hours after publishing, then (the Intel build failed) offers "Open download
   page" for that version. The Mac app asks GitHub's API for the latest release,
   then reads `latest-mac.json` from it; missing for a moment (being replaced)

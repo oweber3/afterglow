@@ -293,19 +293,36 @@ test("aura: the sung word's glow fades by opacity, never by a text-shadow transi
   assert.match(src, /setAttribute\("aria-hidden", "true"\)/, "screen readers read each word once");
 });
 
-test("posterNote: why there are no timed lyrics, under the song (as the other views say it)", async () => {
+test("posterNote: the shared wording, and an empty screen names itself (AG33, AG34)", async () => {
   const { posterNote } = await import("../web/views/aura/card.js");
-  const track = { id: "a" };
+  const { STATUS } = await import("../web/shared/lyricstatus.js");
+  const track = { id: "a", duration_ms: 60000 };
   const lines = [{ start_ms: 0, text: "Paper boats at noon" }];
-  assert.equal(posterNote(track, null, null), "Loading lyrics");
-  assert.equal(posterNote(track, { track_id: "b", status: "synced" }, lines), "Loading lyrics", "lyrics of the last song");
-  assert.equal(posterNote(track, { track_id: "a", status: "loading" }, null), "Loading lyrics");
-  assert.equal(posterNote(track, { track_id: "a", status: "instrumental" }, null), "Instrumental");
-  assert.equal(posterNote(track, { track_id: "a", status: "not_found" }, null), "Lyrics unavailable");
-  assert.equal(posterNote(track, { track_id: "a", status: "plain" }, null), "Lyrics aren't synced for this song");
-  assert.equal(posterNote(track, { track_id: "a", status: "synced" }, [{ start_ms: 0, text: " " }]), "Lyrics unavailable");
+  assert.equal(posterNote(track, null, null), STATUS.loading);
+  assert.equal(posterNote(track, { track_id: "b", status: "synced" }, lines), STATUS.loading, "lyrics of the last song");
+  assert.equal(posterNote(track, { track_id: "a", status: "loading" }, null), STATUS.loading);
+  assert.equal(posterNote(track, { track_id: "a", status: "instrumental" }, null), STATUS.instrumental);
+  assert.ok(!/lyrics/i.test(posterNote(track, { track_id: "a", status: "instrumental" }, null)),
+    "an instrumental is not missing lyrics");
+  assert.equal(posterNote(track, { track_id: "a", status: "not_found" }, null), STATUS.unavailable);
+  assert.equal(posterNote(track, { track_id: "a", status: "synced" }, [{ start_ms: 0, text: " " }]), STATUS.unavailable);
   assert.equal(posterNote(track, { track_id: "a", status: "synced" }, lines), "", "timed lyrics: no note");
-  assert.equal(posterNote(null, null, null), "");
+  // Untimed lyrics are read as text, so there is nothing to explain either (AG34).
+  assert.equal(posterNote(track, { track_id: "a", status: "plain", plain: "Paper boats at noon" }, null), "");
+  // Nothing playing at all: the poster is the only thing on screen, so it says so (AG33).
+  assert.equal(posterNote(null, null, null), STATUS.idle);
+  assert.equal(posterNote(null, null, null, false), STATUS.waiting, "the app is not there");
+});
+
+test("a screen with no lyric shows the poster, and the poster without a song shows only its note", () => {
+  const js = readFileSync(new URL("../web/views/aura/aura.js", import.meta.url), "utf8");
+  // Untimed lyrics go through the same rows as timed ones.
+  assert.match(js, /const lines = timedLines\(track, lyr, ag\.syncedLines\)/);
+  assert.match(js, /drawStack\(track, lines, /);
+  // The poster is up whenever there is no lyric to read, including with nothing playing.
+  assert.match(js, /setPoster\(track, !reading, reading \? "" : posterNote/);
+  assert.match(js, /posterTitle\.textContent = track \? track\.title \|\| "" : ""/,
+    "no song: no title, just the note");
 });
 
 test("the poster has a line for the note", () => {
@@ -341,4 +358,42 @@ test("aura.css: at Balanced the words' fades are not CSS transitions", () => {
   assert.match(css, /html\.art-steps \.w, html\.art-steps \.w > \.gl \{ transition: none; \}/);
   const still = css.indexOf("html.still .w,"), steps = css.indexOf("html.art-steps .w,");
   assert.ok(still >= 0 && steps > still, "comes after the still/reduced rule of the same weight, so it wins");
+});
+
+test("aura.css: at Balanced a written word opacity is blended on a layer, under the letters", () => {
+  const css = readFileSync(new URL("web/views/aura/aura.css", root), "utf8");
+  // A write onto a span with no layer paints the word again, its blurred glow copy with it; the
+  // layer Full's transitions make on demand is kept under the current line's words instead.
+  assert.match(css, /html\.art-steps \.line\.cur \.w, html\.art-steps \.line\.cur \.w > \.gl \{ will-change: opacity; \}/);
+  // A layer is stacked above the text it covers, so a layered glow would tint the sung word: the two
+  // copies go back to the order they have without one (dark shadow, glow, letters).
+  assert.match(css, /html\.art-steps \.line\.cur \.w > \.sh \{ position: relative; z-index: -2; \}/);
+  assert.match(css, /html\.art-steps \.line\.cur \.w > \.gl \{ position: relative; z-index: -1; \}/);
+  // the glow keeps its blurred shadows at every level: only the way it fades changes
+  assert.match(css, /\.w > \.gl \{[^}]*text-shadow:\s*\n?\s*0 0 0\.12em[^}]*0 0 1em/);
+});
+
+test("fadeWords: a word is written only while its value changes, and never again once it lands", () => {
+  const js = readFileSync(new URL("web/views/aura/aura.js", root), "utf8");
+  // only the element whose value changed is touched (a settled word is left alone: no repaint)
+  assert.match(js, /if \(ws !== w\.ws\) \{ w\.el\.style\.opacity = ws; w\.ws = ws; \}/);
+  assert.match(js, /if \(gs !== w\.gs\) \{ w\.gl\.style\.opacity = gs; w\.gs = gs; \}/);
+  assert.match(js, /if \(w\.done && w\.wo === look\.w && w\.go === look\.g\) continue;/,
+    "a word that reached its target is skipped, not re-faded");
+  // the loop's own maths (aura.js + stack.js): a fade lands on its target exactly, so the written
+  // string stops changing, and at 30 fps a 450 ms fade is a handful of writes, not one a frame
+  let o = 0, last = "", writes = 0;
+  for (let i = 0; i < 40; i++) {
+    o = fadeToward(o, 1, 1000 / 30, WORD_FADE_MS);
+    const s = o.toFixed(3);
+    if (s !== last) { writes++; last = s; }
+  }
+  assert.equal(o, 1, "landed exactly");
+  assert.ok(writes > 5 && writes <= 15, `a 450 ms fade is ${writes} writes, not 40`);
+  const settled = writes;
+  for (let i = 0; i < 40; i++) {
+    o = fadeToward(o, 1, 1000 / 30, WORD_FADE_MS);
+    if (o.toFixed(3) !== last) writes++;
+  }
+  assert.equal(writes, settled, "a settled word is not written again, frame after frame");
 });

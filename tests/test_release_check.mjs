@@ -1060,13 +1060,13 @@ function intelStub(dir, {
   manifest = null, // the latest-mac.json the release carries, when the folder's has moved on
   failUpload = [], // asset names whose upload answers 500
   failDelete = [], // asset names whose delete answers 500
-  failRename = false, // the rename that gives the new manifest its name answers 500
+  rejectRename = null, loseResponse = false,
   draft = false,
 } = {}) {
   // The published release's files, as they are before this runs: the manifest on it is
   // the Apple Silicon one (attach-intel adds the Intel zip to it), and the Intel files are
   // there when an earlier run of this test put them in the folder.
-  const textNames = new Set([MAC_MANIFEST, SUMS_NAME, "latest.yml"]);
+  const textNames = new Set([MAC_MANIFEST, INCOMING, SUMS_NAME, "latest.yml"]);
   let nextId = 500;
   const seeded = [...REQUIRED_ASSETS, SUMS_NAME, INTEL_DMG, INTEL_ZIP];
   const assets = seeded
@@ -1093,10 +1093,11 @@ function intelStub(dir, {
       if (failUpload.includes(name)) return reply(500, {});
       // GitHub answers 422 for a name that is taken: this caller deletes first.
       const taken = byName(name);
-      if (taken) assets.splice(assets.indexOf(taken), 1);
+      if (taken) return reply(422, {});
       nextId += 1;
       const one = { id: nextId, name, url: `${API}/repos/${REPO}/releases/assets/${nextId}`, bytes: Buffer.from(options.body) };
       assets.push(one);
+      if (loseResponse) throw new Error("lost upload response");
       return reply(201, publicAsset(one));
     }
     const found = assets.find((a) => a.url === asked);
@@ -1104,11 +1105,15 @@ function intelStub(dir, {
     if (method === "DELETE") {
       if (failDelete.includes(found.name)) return reply(500, {});
       assets.splice(assets.indexOf(found), 1);
+      if (loseResponse) throw new Error("lost delete response");
       return reply(204, {});
     }
     if (method === "PATCH") {
-      if (failRename) return reply(500, {});
-      found.name = JSON.parse(options.body).name;
+      const name = JSON.parse(options.body).name;
+      if (byName(name)) return reply(422, {});
+      if (rejectRename?.(found.name, name)) return reply(500, {});
+      found.name = name;
+      if (loseResponse) throw new Error("lost rename response");
       return reply(200, publicAsset(found));
     }
     return reply(200, textNames.has(found.name) ? found.bytes.toString("utf8") : found.bytes);
@@ -1137,18 +1142,12 @@ test("attach-intel: the Intel files go up, and latest-mac.json is never deleted 
     const result = await attachIntel({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", dir });
     assert.deepEqual(result, { ok: true, problems: [], problem: null, restored: false });
 
-    // The files first, then the manifest that names the zip: a Mac never reads an entry
-    // for a file that is not on the release yet.
-    const dmg = stub.at(`${UPLOADS}/repos/${REPO}/releases/4242/assets?name=${INTEL_DMG}`, "POST");
-    const zip = stub.at(`${UPLOADS}/repos/${REPO}/releases/4242/assets?name=${INTEL_ZIP}`, "POST");
-    const incoming = stub.at(`${UPLOADS}/repos/${REPO}/releases/4242/assets?name=${INCOMING}`, "POST");
-    const deleted = stub.at(publishedUrl, "DELETE");
-    const renamed = stub.calls.findIndex((c) => c.method === "PATCH" && c.url.startsWith(`${API}/repos/${REPO}/releases/assets/`));
-    assert.ok(dmg > 0 && zip > dmg, "both Intel files are uploaded");
-    assert.ok(incoming > zip, "then the new manifest, before anything is deleted");
-    assert.ok(deleted > incoming, "the published manifest is deleted only once its replacement is on the release");
-    assert.ok(renamed > deleted, "and the replacement is renamed into its place after that");
-    assert.deepEqual(JSON.parse(stub.calls[renamed].opts.body), { name: MAC_MANIFEST });
+    const renameTo = (name) => stub.calls.findIndex((c) => c.method === "PATCH" && JSON.parse(c.opts.body).name === name);
+    const saved = renameTo(MAC_MANIFEST + ".previous");
+    const promoted = renameTo(MAC_MANIFEST);
+    const verified = stub.calls.findIndex((c, i) => i > promoted && c.method === "GET" && c.url === stub.byName(MAC_MANIFEST).url);
+    assert.ok(saved > 0 && promoted > saved && verified > promoted);
+    assert.ok(stub.at(publishedUrl, "DELETE") > verified, "keep the previous asset until verification");
 
     // What a Mac gets: one latest-mac.json, naming both zips at the sizes on the release.
     assert.deepEqual(stub.names(), [...REQUIRED_ASSETS, SUMS_NAME, INTEL_DMG, INTEL_ZIP].sort());
@@ -1176,67 +1175,71 @@ test("attach-intel: the Intel files go up, and latest-mac.json is never deleted 
   }
 });
 
-test("attach-intel: a swap that failed puts the old manifest back, and the release is read back either way", async () => {
-  const dir = releaseFolder();
-  try {
+for (const name of [MAC_MANIFEST, INTEL_ZIP]) {
+  test("attach-intel: restore " + name + " by ID after a failed promotion", async (t) => {
+    const dir = releaseFolder();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
     addIntelFiles(dir);
-    const published = readFileSync(join(dir, MAC_MANIFEST), "utf8");
-
-    // The rename that gives the new manifest its name fails: the published name is empty
-    // at that moment, which is exactly the state that must never be left behind.
-    const stub = intelStub(dir, { manifest: published, failRename: true });
+    writeFileSync(join(dir, INTEL_ZIP), Buffer.alloc(10, 1));
+    const stub = intelStub(dir, { rejectRename: (from, to) => from === name + ".incoming" && to === name });
+    const old = stub.byName(name);
     const result = await attachIntel({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", dir });
     assert.equal(result.ok, false);
-    assert.equal(result.restored, true, "the old bytes are uploaded again");
-    assert.equal(stub.byName(MAC_MANIFEST).bytes.toString("utf8"), published, "byte for byte what the release had");
-    assert.equal(stub.names().includes(INCOMING), false, "and nothing is left waiting under another name");
-    // The read-back ran on the state that resulted, not on what was meant to happen.
-    assert.ok(result.problems.some((p) => /the release's latest-mac\.json is not the one this run made/.test(p)), result.problems.join(" / "));
-    assert.ok(result.problems.some((p) => /latest-mac\.json names no Intel zip/.test(p)), result.problems.join(" / "));
-    assert.match(result.problems.join(" / "), /run this job again/);
+    assert.equal(stub.byName(name), old);
+    assert.equal(stub.at(old.url, "DELETE"), -1);
+  });
 
-    // When even that fails, the run says where the bytes are and how to put them back.
-    const worse = intelStub(dir, { manifest: published, failRename: true, failUpload: [MAC_MANIFEST] });
-    const lost = await attachIntel({ fetchFn: worse.fetchFn, repo: REPO, version: "1.2.3", dir });
-    assert.equal(lost.ok, false);
-    assert.equal(lost.restored, false);
-    assert.equal(worse.byName(MAC_MANIFEST), null, "nothing there to read");
-    assert.ok(lost.problems.some((p) => /upload .*latest-mac\.json\.backup as latest-mac\.json by hand/.test(p)), lost.problems.join(" / "));
-    assert.ok(lost.problems.some((p) => /the release has no latest-mac\.json: installed Apple Silicon apps have nothing/.test(p)), lost.problems.join(" / "));
+  for (const suffix of [".previous", ".incoming"]) {
+    test("attach-intel: repair a missing " + name + " from " + suffix, async (t) => {
+      const dir = releaseFolder();
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      addIntelFiles(dir);
+      writeFileSync(join(dir, INTEL_ZIP), Buffer.alloc(4321, 5));
+      const stub = intelStub(dir);
+      stub.byName(name).name += suffix;
+      const result = await attachIntel({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", dir });
+      assert.ok(result.ok, JSON.stringify(result));
+      assert.ok(stub.byName(name));
+      assert.equal(stub.byName(name + suffix), null);
+    });
+  }
+}
 
-    // A failed upload of the new manifest costs nothing: nothing was deleted, so the
-    // release still has the manifest it had, and the read-back says so.
-    const clean = intelStub(dir, { manifest: published, failUpload: [INCOMING] });
-    const keptUrl = clean.byName(MAC_MANIFEST).url;
-    const pull = await attachIntel({ fetchFn: clean.fetchFn, repo: REPO, version: "1.2.3", dir });
-    assert.equal(pull.ok, false);
-    assert.equal(pull.restored, false);
-    assert.equal(clean.at(keptUrl, "DELETE"), -1, "the published manifest is never deleted for an upload that did not happen");
-    assert.equal(clean.byName(MAC_MANIFEST).bytes.toString("utf8"), published);
-    assert.ok(pull.problems.some((p) => /is not the one this run made/.test(p)), pull.problems.join(" / "));
+test("attach-intel: a mutation can succeed even if its response is lost", async (t) => {
+  const dir = releaseFolder();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  addIntelFiles(dir);
+  const stub = intelStub(dir, { loseResponse: true });
+  const result = await attachIntel({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", dir });
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(stub.names(), [...REQUIRED_ASSETS, SUMS_NAME, INTEL_DMG, INTEL_ZIP].sort());
+});
 
-    // The Intel files went up before any of that, since the manifest can name them.
-    assert.equal(clean.names().includes(INTEL_DMG), true);
+test("attach-intel: keep the old assets when promotion and rollback both fail, then recover", async (t) => {
+  const dir = releaseFolder();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  addIntelFiles(dir);
+  let blocked = true;
+  const stub = intelStub(dir, { rejectRename: (_, to) => blocked && to === MAC_MANIFEST });
+  const old = stub.byName(MAC_MANIFEST);
+  const run = () => attachIntel({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", dir });
+  assert.equal((await run()).ok, false);
+  assert.equal(stub.byName(MAC_MANIFEST + ".previous"), old);
+  blocked = false;
+  assert.equal((await run()).ok, true);
+  assert.deepEqual(stub.names(), [...REQUIRED_ASSETS, SUMS_NAME, INTEL_DMG, INTEL_ZIP].sort());
+});
 
-    // A failed upload of the Intel zip leaves half of it on the release, and the read-back
-    // says which half rather than the run guessing.
-    const half = intelStub(dir, { manifest: published, failUpload: [INTEL_ZIP] });
-    const partial = await attachIntel({ fetchFn: half.fetchFn, repo: REPO, version: "1.2.3", dir });
-    assert.equal(partial.ok, false);
-    assert.match(partial.problem, /could not upload Afterglow-Mac-Intel\.zip/);
-    assert.ok(partial.problems.some((p) => /the release has no Afterglow-Mac-Intel\.zip/.test(p)), partial.problems.join(" / "));
-    assert.equal(half.byName(INTEL_DMG) !== null, true, "the disk image is there, the zip is not");
-    assert.equal(half.byName(MAC_MANIFEST).bytes.toString("utf8"), published, "and the manifest still names only the Apple Silicon zip");
-
-    // A draft has no Apple Silicon apps reading it: the Intel files wait for it to be
-    // published, and nothing is touched.
-    const draft = intelStub(dir, { manifest: published, draft: true });
-    const early = await attachIntel({ fetchFn: draft.fetchFn, repo: REPO, version: "1.2.3", dir });
-    assert.equal(early.ok, false);
-    assert.ok(early.problems.some((p) => /is a draft/.test(p)), early.problems.join(" / "));
-    assert.equal(draft.calls.some((c) => c.method !== "GET"), false, "nothing is uploaded to a draft");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+test("attach-intel: a draft or a failed upload leaves the published manifest alone", async (t) => {
+  for (const options of [{ draft: true }, { failUpload: [INCOMING] }, { failUpload: [INTEL_ZIP + ".incoming"] }]) {
+    const dir = releaseFolder();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    addIntelFiles(dir);
+    const stub = intelStub(dir, options);
+    const original = stub.byName(MAC_MANIFEST);
+    assert.equal((await attachIntel({ fetchFn: stub.fetchFn, repo: REPO, version: "1.2.3", dir })).ok, false);
+    assert.equal(stub.byName(MAC_MANIFEST), original);
+    if (options.draft) assert.equal(stub.calls.some((c) => c.method !== "GET"), false);
   }
 });
 
@@ -1643,7 +1646,7 @@ test("dev-build.yml: the Windows job compares with the build on the prerelease t
 test("tests.yml: the frozen set and pytest are installed in one pip call", () => {
   const wf = read(".github/workflows/tests.yml");
   const job = wf.slice(wf.indexOf("  python-frozen:"), wf.indexOf("  javascript:"));
-  assert.match(job, /python -m pip install -r packaging\/requirements-build\.txt pytest\b/, "one invocation: the first failure is not masked");
+  assert.match(job, /python -m pip install -r \$\{\{ matrix\.pins \}\} pytest\b/, "one invocation: the first failure is not masked");
   assert.equal((job.match(/-m pip install/g) || []).length, 1);
 });
 
@@ -1656,9 +1659,11 @@ test("windows-build.yml: no pytest flags for folders that hold no Python tests",
 test("tests.yml: the ordinary run exercises the pinned set the builds bundle", () => {
   const wf = read(".github/workflows/tests.yml");
   const job = wf.slice(wf.indexOf("  python-frozen:"), wf.indexOf("  javascript:"));
-  assert.match(job, /runs-on: windows-latest/, "the set has Windows-only packages");
-  assert.match(job, /pip install -r packaging\/requirements-build\.txt/);
-  assert.match(job, /cache-dependency-path: packaging\/requirements-build\.txt/);
+  for (const runner of ["windows-latest", "macos-latest"]) assert.ok(job.includes(runner), runner);
+  assert.ok(job.includes("requirements-build-mac.txt"));
+  assert.ok(job.includes("3.12.10"));
+  assert.match(job, /pip install -r /);
+  assert.ok(job.includes("packaging/requirements-build.txt"));
   assert.match(job, /python -m pytest/);
   const pinned = read("packaging/requirements-build.txt");
   for (const name of ["fastapi==", "starlette==", "numpy==", "pyinstaller=="]) assert.ok(pinned.includes(name), name);
@@ -1670,4 +1675,29 @@ test("the bug form asks for the version the app shows, not one in the file names
   assert.match(form, /id: version/);
   assert.match(form, /Settings/);
   assert.match(form, /Updates/);
+});
+
+test("AG74: a newer site build waits for a deployment in progress", () => {
+  assert.match(read(".github/workflows/pages.yml"), /cancel-in-progress: false/);
+});
+
+test("attach-intel: a bad read-back restores the previous manifest and zip together", async (t) => {
+  const dir = releaseFolder();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  addIntelFiles(dir);
+  writeFileSync(join(dir, INTEL_ZIP), Buffer.alloc(4321, 2));
+  const stub = intelStub(dir);
+  const manifest = stub.byName(MAC_MANIFEST);
+  const zip = stub.byName(INTEL_ZIP);
+  const fetchFn = async (url, opts) => {
+    const response = await stub.fetchFn(url, opts);
+    if (opts?.method === "PATCH" && JSON.parse(opts.body).name === MAC_MANIFEST && stub.byName(MAC_MANIFEST) !== manifest) {
+      stub.byName(INTEL_ZIP).bytes.fill(9);
+    }
+    return response;
+  };
+  const result = await attachIntel({ fetchFn, repo: REPO, version: "1.2.3", dir });
+  assert.equal(result.ok, false);
+  assert.equal(stub.byName(MAC_MANIFEST), manifest);
+  assert.equal(stub.byName(INTEL_ZIP), zip);
 });

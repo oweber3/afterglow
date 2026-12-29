@@ -10,6 +10,9 @@ class Playback:
     playing: bool
     accent: str
     palette: tuple[str, ...]
+    # The cover's true colours with their share of it, strongest first
+    # (afterglow/color.py, extract_cover_details). Empty: use accent + palette.
+    cover: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)

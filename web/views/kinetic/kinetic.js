@@ -1,7 +1,8 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { timingAt, wordTimings, hasLyricText } from "../../shared/timing.js";
+import { timingAt, wordTimings } from "../../shared/timing.js";
+import { lyricsId, mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
 import { loadIconData, iconFor } from "../../shared/icons.js";
 import { spring } from "./spring.js";
 import { frameGate, followQuality } from "../../shared/framecap.js";
@@ -44,6 +45,10 @@ const card = document.getElementById("card");
 const cardTitle = document.getElementById("card-title");
 const cardArtist = document.getElementById("card-artist");
 const songCard = mountSongCard(document.body);
+// The status line: one short message whenever there is no word to show, so the screen is never
+// blank - no lyrics, loading, an instrumental, nothing playing, or a long gap between two lines
+// (three dots), as in every look (shared/lyricstatus.js) (AG33).
+const status = mountStatus(document);
 
 const ENTER_DAMPING = 16;     // a bit springier than the default: peak scale about 1.08
 const ICON_DAMPING = 14;
@@ -58,6 +63,7 @@ const FADE_MS = 120;          // reduced motion
 const SETTLED = 1e6;
 // Slot 0 = current word, 1..3 = earlier words. y in vmin, scale relative to the 24vmin current word.
 let BASE_Y = POSITION_Y.middle;
+let drawn = 0;   // how much of a word of this song is on screen this frame (0 = nothing drawn)
 const SLOTS = [
   { y: 0, s: 1, o: 1 },
   { y: -18, s: 7 / 24, o: 0.62 },
@@ -217,6 +223,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
   let y = (BASE_Y + p.y) * vmin * ts;
   let op = p.o * historyFade(slot, O.kinetic_history);
   let blur = moveBlur * blurPx;
+  let enter = 0;   // the word's own share of that: 0 until it starts entering
 
   if (row.letters) {
     // Letters carry the enter animation, staggered.
@@ -227,6 +234,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
         : `translate(${(en.x * driftPx).toFixed(2)}px,${(en.y * driftPx).toFixed(2)}px) scale(${en.sc.toFixed(4)})`;
       const o = en.op >= 1 ? "" : en.op.toFixed(3);
       const f = en.blur > 0.01 ? `blur(${(en.blur * blurPx).toFixed(2)}px)` : "";
+      enter = Math.max(enter, en.op);
       if (st !== L.st) { L.el.style.transform = st; L.st = st; }
       if (o !== L.op) { L.el.style.opacity = o; L.op = o; }
       if (f !== L.fl) { L.el.style.filter = f; L.fl = f; }
@@ -237,6 +245,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
     x += en.x * driftPx;
     y += en.y * driftPx;
     op *= en.op;
+    enter = en.op;
     blur += en.blur * blurPx;
   }
 
@@ -247,6 +256,7 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
       y += Math.pow(u, 1.5) * 14 * vmin;
       op *= 1 - u;
     }
+    enter *= 1 - clamp01(fall / (red ? FADE_MS : FALL_MS));
   }
   // Lighten the tint toward white once the word is no longer the current one.
   const tn = (0.5 * clamp01(slot)).toFixed(3);
@@ -283,6 +293,10 @@ function drawRow(row, slot, e, fall, red, moveBlur = 0) {
     if (ist !== row.ist) { row.icon.style.transform = ist; row.ist = ist; }
     if (ios !== row.iop) { row.icon.style.opacity = ios; row.iop = ios; }
   }
+  // How much of this word is on screen: the slot's brightness, the word's entrance and its fall,
+  // all multiplied together. The status line asks this, because a row that exists with nothing
+  // drawn in it (a song paused on the very timestamp its word starts at) is not a word on screen.
+  return enter * op;
 }
 
 function getRow(key, text) {
@@ -293,16 +307,19 @@ function getRow(key, text) {
 }
 
 // Draw word w of a line plus up to three earlier words. settled: the line is
-// over (all words at rest in their final slots), only falling away.
-function drawLine(trackId, lineIdx, words, w, pos, red, fall, settled) {
+// over (all words at rest in their final slots), only falling away. `song` identifies the words
+// themselves (shared/lyricstatus.js lyricsId), so a plain lyric upgraded to a synced one for the
+// same song never draws a word the other message estimated.
+function drawLine(song, lineIdx, words, w, pos, red, fall, settled) {
   const sp = red || settled ? 1 : spring(pos - words[w].start_ms, slotSpring.stiffness, slotSpring.damping);
   const mb = red || settled || sp >= 1 ? 0 : 0.5 * 4 * sp * (1 - sp); // motion blur while moving
   for (let i = Math.max(0, w - 3); i <= w; i++) {
-    const row = getRow(`${trackId}|${lineIdx}|${i}`, words[i].text);
+    const row = getRow(`${song}|${lineIdx}|${i}`, words[i].text);
     const moving = !(red || i === w);
     const slot = moving ? w - i - 1 + sp : w - i;
     const e = settled ? SETTLED : pos - words[i].start_ms;
-    drawRow(row, slot, e, fall, red, moving ? mb : 0);
+    const visible = drawRow(row, slot, e, fall, red, moving ? mb : 0);
+    if (visible > drawn) drawn = visible;
   }
 }
 
@@ -316,6 +333,23 @@ function showCard(track, on) {
     }
   }
   if (on !== cardOn) { cardOn = on; card.classList.toggle("on", on); }
+}
+
+// What there is to read, and what to say when there is nothing: worked out when the song, its
+// lyrics or the connection change, not once a frame.
+let seenTrack = null, seenLyrics = null, seenConnected = null;
+let linesNow = null;
+let linesId = "";   // which words these are, for the row cache (shared/lyricstatus.js lyricsId)
+let statusNow = { kind: "", text: "" };
+function readSource() {
+  if (seenTrack === ag.track && seenLyrics === ag.lyrics && seenConnected === ag.connected) return;
+  seenTrack = ag.track;
+  seenLyrics = ag.lyrics;
+  seenConnected = ag.connected;
+  // Timed lines, or plain lyrics on an even share of the song: untimed lyrics are read as text.
+  linesNow = timedLines(ag.track, ag.lyrics, ag.syncedLines);
+  linesId = lyricsId(ag.track, ag.lyrics);
+  statusNow = statusOf({ connected: ag.connected, track: ag.track, lyrics: ag.lyrics, syncedLines: ag.syncedLines });
 }
 
 const gate = frameGate();
@@ -342,12 +376,13 @@ function frame(now) {
   driftPx = minDim * (20 / 1440); // about 20 px at 1440p
   blurPx = O.kinetic_blur ? minDim * (8 / 1440) : 0;   // Motion blur off: no blur filters at all
 
-  const lyr = ag.lyrics;
-  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
+  readSource();
+  const reading = !!linesNow;
+  drawn = 0;   // a word of this song's lyrics is on screen
   for (const r of rows.values()) r.used = false;
 
-  if (synced) {
-    const lines = ag.syncedLines;
+  if (reading) {
+    const lines = linesNow;
     const pos = ag.livePositionMs();
     const red = reduced();
     const t = timingAt(lines, pos);
@@ -367,31 +402,38 @@ function frame(now) {
       const f = pos - fallStart(k);
       if (f < 0 || f >= dur) continue;
       if (active && k === t.lineIndex) {
-        drawLine(track.id, k, t.words, t.wordIndex, pos, red, f, false);
+        drawLine(linesId, k, t.words, t.wordIndex, pos, red, f, false);
         activeDrawn = true;
       } else if (!active || k !== t.lineIndex) {
         const ws = wordTimings(lines[k]);
-        if (ws.length) drawLine(track.id, k, ws, ws.length - 1, pos, red, f, true);
+        if (ws.length) drawLine(linesId, k, ws, ws.length - 1, pos, red, f, true);
       }
     }
-    if (active && !activeDrawn) drawLine(track.id, t.lineIndex, t.words, t.wordIndex, pos, red, -1, false);
+    if (active && !activeDrawn) drawLine(linesId, t.lineIndex, t.words, t.wordIndex, pos, red, -1, false);
+    // A gap between two lines has no word on screen: the status line shows the dots instead (below).
   }
   for (const [key, r] of rows) {
     if (!r.used) { r.el.remove(); rows.delete(key); }
   }
 
-  // Anything without timed words (loading, plain, instrumental, not_found)
-  // shows a dim title card instead.
-  showCard(track, !!track && !synced);
+  // Anything without words to show (loading, an instrumental, a missing lyric, plain lyrics with
+  // no text at all) shows a dim title card instead.
+  showCard(track, !!track && !reading);
+  // The status line, so the screen is never blank: what there is to say, or the dots of a gap
+  // between two lines. Before the song's first line, and between its calls, no word is on screen:
+  // the dots stand there too (with the song card off, they are the only thing that does). What
+  // counts is a word actually drawn, not a row that exists: paused on the timestamp a word starts
+  // at, its row is there with an opacity of 0, and the screen would be empty with nothing said.
+  status.set(statusAt(statusNow, { reading, blank: !(drawn > 0.01) }));
 
   // The song card at the top (Song card option), timed from when this song appeared.
   // "At start" counts from when timed lyrics first show for this song (they may come late).
-  const tid = track && synced ? track.id : null;
+  const tid = track && reading ? track.id : null;
   if (tid) cardSince = cardClock.at(tid, ag.positionMs(), now);  // a new song, or this one again
   const red = reduced();
   if (red !== redShown) { redShown = red; document.documentElement.classList.toggle("reduced", red); }
   songCard.update(track, {
-    shown: cardShown(O.kinetic_card, STILL ? 0 : now - cardSince, synced, !!track),
+    shown: cardShown(O.kinetic_card, STILL ? 0 : now - cardSince, reading, !!track),
     place: O.kinetic_card_place, art: O.kinetic_card_art, accent: color,
   });
 }

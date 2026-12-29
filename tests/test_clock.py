@@ -409,6 +409,23 @@ def test_old_call_shapes_still_work():
     assert clock_mod.POST_RESUME_MS > 0  # constants other code refers to
 
 
+def test_seeking_back_to_the_start_does_not_leave_the_clock_without_windows():
+    """A seek back to "0 s" looked like a late track start: the clock switched
+    readings with nothing to rebuild the estimate from, and then threw
+    ValueError on every report until playback changed (AG01)."""
+    c = PositionClock(25, 400)
+    c.forget_player()  # an unnamed player: which reading it gives is still being learned
+    c.reset(0, T0, True, T0)  # a track start at "0 s"
+    c.update(60_000, T0 + 2000, True, T0 + 2000)  # a seek far ahead
+    assert c.update(0, T0 + 3000, True, T0 + 3000).new_sample  # and back to the start
+    assert c.position(T0 + 3000) == 500  # the middle of the "0 s" report's window
+    c.update(1_000, T0 + 4025, True, T0 + 4025)  # every later report used to throw
+    assert 1_000 <= c.position(T0 + 4025) <= 2_000
+    assert not c.stale_reports  # no reading was adopted on no evidence
+    c.update(2_000, T0 + 5050, True, T0 + 5050)
+    assert 2_000 <= c.position(T0 + 5050) <= 3_000
+
+
 # -- review findings and live-session symptoms --------------------------------------
 def test_same_track_seen_again_while_paused_keeps_its_position():
     c = PositionClock(25, 400)

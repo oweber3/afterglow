@@ -7,6 +7,10 @@
 
 const FALLBACK_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
+// How many measured words are kept: a song is a few hundred, so this holds the last several songs
+// and never grows with the session.
+const WIDTHS_KEPT = 4096;
+
 // The system font stack from the shared tokens (web/shared/tokens.css), read once: canvas fonts
 // take a plain family list, not a CSS variable.
 export function systemFamily(root = document.documentElement) {
@@ -30,6 +34,10 @@ export function createTextMetrics({ root = document.documentElement, family = sy
     if (width === undefined) {
       context.font = fontFor(type);
       width = context.measureText(text).width;
+      // Every word of every song measured once, and nothing ever asked for most of them again: the
+      // map grew with the session. It keeps the words of the last song or two and measures the
+      // rest again, which costs one measureText per word.
+      if (widths.size >= WIDTHS_KEPT) widths.delete(widths.keys().next().value);
       widths.set(key, width);
     }
     return width;

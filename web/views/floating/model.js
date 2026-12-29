@@ -1,5 +1,6 @@
 // Floating lyrics: what to show at a moment. Pure, no DOM (tests/test_floating_view.mjs).
-import { currentLine, currentWord, hasLyricText, splitWords } from "../../shared/timing.js";
+import { currentLine, currentWord, splitWords } from "../../shared/timing.js";
+import { statusOf, timedLines } from "../../shared/lyricstatus.js";
 
 // A line with words to show (skips instrumental gaps), from index i on.
 export function nextTextLine(lines, i) {
@@ -9,18 +10,28 @@ export function nextTextLine(lines, i) {
   return -1;
 }
 
-// {mode, current, next, wordIndex, wordProgress, status}
-//   mode "lines":  synced lyrics. current/next are line indexes (-1: none).
+// {mode, current, next, wordIndex, wordProgress, status, lines, note}
+//   mode "lines":  lyrics to read. current/next are line indexes (-1: none).
 //                  Before the first line, and in a gap, current is -1 and
 //                  next is the coming line (the page shows it in the main
-//                  place, not yet lit, with the one after it below).
-//   mode "title":  no synced lyrics (or none with text): the song's title.
-//   mode "empty":  nothing playing.
+//                  place, not yet lit, with the one after it below). `lines`
+//                  is what the page draws: the song's timed lines, or its
+//                  plain lyrics laid out on an even share of it (untimed
+//                  lyrics are read as text, as in every look).
+//   mode "title":  no lyrics to read: the song's title, and `note` says why
+//                  ("Loading lyrics…", "Instrumental", "Lyrics unavailable").
+//   mode "empty":  nothing playing ("Nothing playing", or "Waiting for
+//                  Afterglow…" while the backend is not there).
 export function frameAt(track, lyrics, posMs) {
   if (!track) return { mode: "empty", current: -1, next: -1, wordIndex: -1, wordProgress: 0 };
-  const lines = lyrics && lyrics.status === "synced" && lyrics.track_id === track.id ? lyrics.lines : null;
-  if (!lines || !hasLyricText(lines)) {
-    return { mode: "title", current: -1, next: -1, wordIndex: -1, wordProgress: 0, status: lyrics && lyrics.track_id === track.id ? lyrics.status : "loading" };
+  const synced = lyrics && lyrics.status === "synced" && lyrics.track_id === track.id ? lyrics.lines : null;
+  const lines = timedLines(track, lyrics, synced);
+  if (!lines) {
+    const status = lyrics && lyrics.track_id === track.id ? lyrics.status : "loading";
+    return {
+      mode: "title", current: -1, next: -1, wordIndex: -1, wordProgress: 0, status, lines: null,
+      note: statusOf({ track, lyrics, syncedLines: synced }).text,
+    };
   }
   const l = currentLine(lines, posMs);
   let current = l.index;
@@ -36,7 +47,15 @@ export function frameAt(track, lyrics, posMs) {
     // After the last word is sung the whole line stays lit.
     if (w.words.length && wordIndex === w.words.length - 1 && posMs >= w.words[wordIndex].end_ms) wordProgress = 1;
   }
-  return { mode: "lines", current, next, wordIndex, wordProgress };
+  return { mode: "lines", current, next, wordIndex, wordProgress, lines };
+}
+
+// The key of the frame the page is showing: a new key means the page is written again. The
+// connection is part of it: with no song at all, "Waiting for Afterglow…" and "Nothing playing" are
+// the same empty frame with two different words, so a reconnect has to redraw it (AG32).
+export function renderKey(frame, track, connected) {
+  return [frame.mode, track ? track.id : "", frame.current, frame.next, frame.status || "",
+    connected ? "on" : "off"].join("|");
 }
 
 // The page's settings from the desktop app, or from the URL when the page is

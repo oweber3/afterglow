@@ -55,7 +55,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"
 
       - uses: actions/setup-node@v4
         with:
@@ -87,6 +87,8 @@ jobs:
         working-directory: electron
         run: |
           npm ci --no-audit --no-fund
+          # Electron downloads its program on first use; do it once here, not in parallel tests
+          node node_modules/electron/install.js
           npm test
 
       - name: Build Afterglow Dev
@@ -167,7 +169,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"
       - uses: actions/setup-node@v6
         with:
           node-version: "24"

@@ -5,12 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Afterglow - Notifications</title>
   <link rel="stylesheet" href="../../shared/tokens.css">
+  <link rel="stylesheet" href="../../shared/fonts.css">
   <link rel="stylesheet" href="notifications.css">
 </head>
 <body>
   <main id="notifications" aria-label="Lyrics">
     <canvas id="feed" aria-hidden="true"></canvas>
-    <p id="current-text" class="visually-hidden">Nothing playing</p>
+    <!-- The one line this look says: a live region, so what it shows is what a screen reader is
+         told. Its text changes once a line, never once a frame (notifications.js speak()). -->
+    <p id="current-text" class="visually-hidden" role="status" aria-live="polite">Nothing playing</p>
   </main>
   <script type="module" src="notifications.js"></script>
 </body>

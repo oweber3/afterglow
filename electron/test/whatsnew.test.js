@@ -77,6 +77,18 @@ test('notes: a missing, empty or corrupt file means no notes', () => {
   assert.equal(path.dirname(wn.FILE), path.join(__dirname, '..'));
 });
 
+test('lock screen mode instructions appear only when the wallpaper control is available', () => {
+  const note = 'Introducing Lock Screen Mode. Click Start lock screen mode in Home, then lock your Mac.';
+  const data = JSON.stringify({ versions: [
+    v('1.1.0', { lockScreenModeHighlight: note }),
+    v('1.0.0', { highlights: [], lockScreenModeHighlight: note }),
+  ] });
+  assert.deepEqual(wn.parseNotes(data), [v('1.1.0')]);
+  assert.deepEqual(wn.parseNotes(data, { lockScreenMode: true }).map((entry) => entry.highlights), [
+    [note, 'New in 1.1.0'], [note],
+  ]);
+});
+
 test('fresh install: nothing shows, the version is recorded', () => {
   const d = wn.startupDecision({ current: '0.6.0', lastSeen: null, setupDone: false, notes: NOTES });
   assert.deepEqual(d, { versions: [], record: '0.6.0' });

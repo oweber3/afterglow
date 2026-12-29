@@ -10,8 +10,8 @@
 // "screens") shows one look at a time and its own options.
 
 import {
-  OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
-  viewLabel, formatOffset, percent, accentColor, monitorOn,
+  offsetSliderRange, offsetStep, offsetMs, paintOffsetLabel, OFFSET_SLIDER, DEFAULTS, PendingEdits, flattenState, sortMonitors,
+  viewLabel, percent, accentColor, monitorOn, hasScreens, handleEscapeKey, freshEscape,
   FONT_OPTIONS, TEXT_SCALE, ACCENT_ALBUM, ACCENT_SWATCHES, GLOW_PRESETS, glowPresetOf, isHexColor, updatesView,
   alignRow, screensShowing, onScreensLabel, VIEW_INFO, FAMILIES, viewInfo, previewUrl, previewSettings,
   displayName, viewGroupsFrom, followsLabel, rowControl, rowSections, viewTextScale, TEXT_SCALE_VIEWS_KEY,
@@ -84,7 +84,7 @@ function showSaved(state) {
     el.classList.add("ok");
     savedTimer = setTimeout(() => el.classList.add("fade"), 1500);
   } else if (state === "err") {
-    el.textContent = server.connected ? "Not saved (the backend didn't accept it)" : "Not saved (backend not connected)";
+    el.textContent = server.connected ? "Not saved (the lyrics service didn't accept it)" : "Not saved (the lyrics service isn't connected)";
     el.classList.add("err");
     savedTimer = setTimeout(() => el.classList.add("fade"), 4000);
   }
@@ -118,6 +118,7 @@ bridge.onMessage((msg) => {
         settings: msg.settings, monitors: msg.monitors,
         track: msg.track, connected: msg.connected, loginItem: msg.loginItem,
         appPrefs: msg.appPrefs || null, updates: msg.updates || null, previewOrigin: msg.previewOrigin || null,
+        lockScreenAvailable: msg.platform === "darwin" && msg.lockScreenAvailable === true,
       });
       previewActive = msg.previewActive === true;
       previewVisible = msg.previewVisible === true;
@@ -158,6 +159,9 @@ bridge.onMessage((msg) => {
     case "login_item": server.loginItem = msg; if (page === "general") scheduleRender(); return;
     case "open_view": openOnView(msg.view); return;
     case "updates": server.updates = msg; if (page === "general") scheduleRender(); return;
+    // The app's own prefs, changed somewhere else (the home window's setup switches): the
+    // General page's switches follow, without waiting for a reload.
+    case "app_prefs": server.appPrefs = msg.prefs || null; if (page === "general") scheduleRender(); return;
     case "preview_activity":
       previewActive = msg.active === true;
       previewVisible = msg.visible === true;
@@ -570,11 +574,18 @@ function renderTheme(eff) {
 }
 
 function renderAppearance(eff, live) {
-  // Lyrics offset
+  // Lyrics timing. The slider's range grows to hold the stored value, and its step is "any", so
+  // the thumb sits exactly where the seconds say (4.02 s, not the 4.00 the 50 ms steps would
+  // snap it to): the keys move it in those steps from there (offset.addEventListener keydown).
+  // The label and the value a screen reader announces are the same string, so what is heard is
+  // "+4.02 s", not the slider's own 4020: both follow every change, drags included.
   const off = $("offset");
-  setRange(off, Math.max(OFFSET_SLIDER.min, Math.min(OFFSET_SLIDER.max, eff.lyrics_offset_ms)), !live);
-  $("offset-value").textContent = formatOffset(eff.lyrics_offset_ms);
-  $("offset-reset").disabled = !live || eff.lyrics_offset_ms === 0;
+  const ms = offsetMs(eff.lyrics_offset_ms);
+  const range = offsetSliderRange(ms);
+  setRangeAttrs(off, range);
+  setRange(off, Math.max(range.min, Math.min(range.max, ms)), !live);
+  paintOffsetLabel(off, $("offset-value"), ms);
+  $("offset-reset").disabled = !live || ms === 0;
 
   // Accent colour
   const fixed = isHexColor(eff.accent_color);
@@ -653,6 +664,9 @@ function renderGeneral(eff, live) {
   const ap = server.appPrefs;
   setChecked($("start-full-screen"), ap && ap.start_full_screen, !ap);
   setChecked($("close-quits"), ap && ap.close_quits, !ap);
+  setChecked($("keep-home-open"), ap && ap.keep_home_open, !ap);
+  $("lock-screen-lyrics-row").hidden = !server.lockScreenAvailable;
+  setChecked($("lock-screen-lyrics"), ap && ap.lock_screen_lyrics, !ap || !server.lockScreenAvailable);
   renderUpdates(ap);
 }
 
@@ -691,6 +705,15 @@ function setRange(el, value, disabled) {
   if (disabled !== undefined) el.disabled = disabled;
   if (dragging === el) return;
   if (String(el.value) !== String(value)) el.value = value;
+}
+// A slider's range (min, max, step), written only when it changes, and never under a thumb
+// the user is holding: a slider that grows while dragged jumps. The step is compared as text:
+// the timing slider's is "any", which no number equals.
+function setRangeAttrs(el, { min, max, step }) {
+  if (dragging === el) return;
+  if (Number(el.min) !== min) el.min = String(min);
+  if (Number(el.max) !== max) el.max = String(max);
+  if (String(el.step) !== String(step)) el.step = String(step);
 }
 let dragging = null;
 const lightsPage = createLightsPage({
@@ -790,7 +813,7 @@ function scrollViewPanel(waiting = false) {
 $("hero-prev").addEventListener("click", () => stepView(-1));
 $("hero-next").addEventListener("click", () => stepView(1));
 $("hero").addEventListener("keydown", (e) => {
-  if (e.target.matches("input, textarea")) return;
+  if (e.target.matches("input, textarea") || $("hero-prev").disabled) return; // no screen: nothing to step to
   if (e.key === "ArrowLeft") { e.preventDefault(); stepView(-1); }
   else if (e.key === "ArrowRight") { e.preventDefault(); stepView(1); }
 });
@@ -798,6 +821,16 @@ $("hero").addEventListener("keydown", (e) => {
 let lastHeroView = null;
 function renderHero(eff) {
   const mons = monitorsList();
+  // No screen (with the monitors known: before they arrive nothing is, and the page is inert):
+  // the looks' screen and caption give way to one note, the rail and the panel go with them,
+  // and the arrows stay where they are, dimmed: there is nothing to point at.
+  const none = server.monitors ? !hasScreens(mons) : false;
+  $("hero-empty").hidden = !none;
+  $("hero").classList.toggle("empty", none);
+  $("rail").hidden = none;
+  $("view-panel").hidden = none;
+  $("hero-prev").disabled = none;
+  $("hero-next").disabled = none;
   const sel = mons.find((m) => m.id === selectedId);
   if (!heroViewChosen && sel) {
     const v = monView(eff, sel);
@@ -1252,12 +1285,12 @@ function renderPreviewColumn(c, eff) {
   }
   c.slot.setView(view);
   const off = m && !monActive(eff, m);
-  c.cap.textContent = m ? `${viewLabel(view)} · ${m.width} × ${m.height}${off ? " (this monitor is off)" : ""}` : viewLabel(view);
+  c.cap.textContent = m ? `${viewLabel(view)} · ${m.width} × ${m.height}${off ? " (this screen is off)" : ""}` : viewLabel(view);
   // the monitor's shape, as big as the column allows
   const colW = c.frame.parentElement.clientWidth;
   if (colW > 0) {
     const ar = m ? m.width / m.height : 16 / 9;
-    const maxH = Math.max(160, window.innerHeight * (window.innerWidth <= 1000 ? 0.34 : 0.62));
+    const maxH = Math.max(160, window.innerHeight * (window.innerWidth < 1000 ? 0.34 : 0.62));
     const w = Math.min(colW, maxH * ar);
     c.frame.style.width = `${Math.round(w)}px`;
     c.frame.style.height = `${Math.round(w / ar)}px`;
@@ -1270,7 +1303,7 @@ const glowRing = $("pv-glow-ring");
 let glowAnimation = null;
 let glowTimer = null;
 function syncGlowMotion(wanted) {
-  if (!wanted || glowRing.classList.contains("off")) {
+  if (!wanted || glowRing.classList.contains("off") || glowRing.classList.contains("ambient")) {
     clearInterval(glowTimer);
     glowTimer = null;
     return;
@@ -1291,6 +1324,7 @@ function renderGlowRing(eff) {
   ring.classList.toggle("off", !eff.glow_enabled);
   ring.classList.toggle("pulse", eff.glow_style === "pulse");
   ring.classList.toggle("drift", eff.glow_style === "drift");
+  ring.classList.toggle("ambient", eff.glow_style === "ambient");
   ring.style.setProperty("--th", `${Math.round(eff.glow_border_px * 0.75)}px`);
   ring.style.setProperty("--br", String(0.25 + 0.75 * eff.glow_brightness));
   ring.style.setProperty("--amp", String(0.8 * eff.glow_beat_sensitivity));
@@ -1298,17 +1332,53 @@ function renderGlowRing(eff) {
   renderGlowColor(eff);
 }
 
+function sidePreviewColor(track, side, fallback) {
+  const arr = track && track.palette_sides && Array.isArray(track.palette_sides[side]) ? track.palette_sides[side] : null;
+  const pick = arr && arr.length ? arr[Math.floor(arr.length / 2)] : null;
+  return isHexColor(pick) ? pick : fallback;
+}
+
 function renderGlowColor(eff) {
-  const color = isHexColor(eff.accent_color) ? eff.accent_color : accentColor(server.track, "#f08a5d");
+  const fixed = isHexColor(eff.accent_color) ? eff.accent_color : null;
+  const color = fixed || accentColor(server.track, "#f08a5d");
   if (glowRing.style.getPropertyValue("--glow") !== color) glowRing.style.setProperty("--glow", color);
+  const pal = !fixed && server.track && Array.isArray(server.track.palette) ? server.track.palette : [];
+  const sides = {
+    top: fixed || sidePreviewColor(server.track, "top", isHexColor(pal[0]) ? pal[0] : color),
+    right: fixed || sidePreviewColor(server.track, "right", isHexColor(pal[1]) ? pal[1] : color),
+    bottom: fixed || sidePreviewColor(server.track, "bottom", isHexColor(pal[2]) ? pal[2] : color),
+    left: fixed || sidePreviewColor(server.track, "left", isHexColor(pal[1]) ? pal[1] : color),
+  };
+  for (const [side, value] of Object.entries(sides)) {
+    const prop = `--glow-${side}`;
+    if (glowRing.style.getPropertyValue(prop) !== value) glowRing.style.setProperty(prop, value);
+  }
 }
 
 // -- controls ----------------------------------------------------------------------
 
 
 const offset = $("offset");
-offset.addEventListener("input", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }));
-offset.addEventListener("change", () => sendThrottled("offset", { lyrics_offset_ms: Number(offset.value) }, true));
+// Whole milliseconds: a pointer between the 50 ms steps lands on a fraction (4017.6), and the
+// value saved is the number the seconds beside the slider name.
+offset.addEventListener("input", () => sendThrottled("offset", { lyrics_offset_ms: offsetMs(offset.value) }));
+offset.addEventListener("change", () => sendThrottled("offset", { lyrics_offset_ms: offsetMs(offset.value) }, true));
+// The slider's step is "any" (renderAppearance), so a stored value between the 50 ms steps keeps
+// its thumb where the seconds say; the keys move it in those steps, from the value on show:
+// 4020 goes to 4000 on Left and 4050 on Right, never to a value the text did not name.
+offset.addEventListener("keydown", (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const step = e.key === "ArrowLeft" || e.key === "ArrowDown" ? -OFFSET_SLIDER.step
+    : e.key === "ArrowRight" || e.key === "ArrowUp" ? OFFSET_SLIDER.step : 0;
+  if (!step) return;
+  const range = { min: Number(offset.min), max: Number(offset.max), step: OFFSET_SLIDER.step };
+  const next = offsetStep(Number(offset.value), step, range);
+  if (next === null) return; // already at that end of the range
+  e.preventDefault();
+  offset.value = String(next);
+  paintRange(offset);
+  sendThrottled("offset", { lyrics_offset_ms: next }, true);
+});
 $("offset-reset").addEventListener("click", () => send({ lyrics_offset_ms: 0 }));
 
 $("glow-on").addEventListener("change", (e) => send({ glow_enabled: e.target.checked }));
@@ -1323,7 +1393,7 @@ for (const [id, key] of [["glow-border", "glow_border_px"], ["glow-brightness", 
 }
 
 selects.bind($("lyrics-font-select"), {
-  options: [["view", "Each view's own"], ...FONT_OPTIONS],
+  options: [["view", "Each look's own"], ...FONT_OPTIONS],
   value: DEFAULTS.lyrics_font,
   font: true,
   label: "Font",
@@ -1397,6 +1467,8 @@ async function setAppPref(key, value) {
 }
 $("start-full-screen").addEventListener("change", (e) => setAppPref("start_full_screen", e.target.checked));
 $("close-quits").addEventListener("change", (e) => setAppPref("close_quits", e.target.checked));
+$("keep-home-open").addEventListener("change", (e) => setAppPref("keep_home_open", e.target.checked));
+$("lock-screen-lyrics").addEventListener("change", (e) => setAppPref("lock_screen_lyrics", e.target.checked));
 $("auto-update").addEventListener("change", (e) => setAppPref("auto_update", e.target.checked));
 async function updatesAction(action) {
   try {
@@ -1407,6 +1479,33 @@ async function updatesAction(action) {
 }
 $("update-check").addEventListener("click", () => updatesAction("check"));
 $("update-action").addEventListener("click", () => updatesAction("act"));
+
+// Credits (General): the notices file that ships with the app, opened in the user's viewer. The
+// page names no path wherever it is clicked from: the main process opens its own file
+// (settings/index.js, lib/notices.js) and answers with what went wrong, or ''.
+const noticesError = $("notices-error");
+$("open-notices").addEventListener("click", async () => {
+  noticesError.textContent = "";
+  let error = true;
+  try {
+    error = await bridge.openNotices();
+  } catch { /* no bridge to the main process: the note below says so */ }
+  if (error) noticesError.textContent = "Could not open the notices file. Try again, or open THIRD-PARTY-NOTICES.txt in the resources folder inside Afterglow’s install folder (on a Mac, inside the Afterglow app).";
+});
+
+// -- Esc -----------------------------------------------------------------------------------
+// While the page is ready and responsive it owns Esc: an open dropdown closes first, and only
+// a fresh Esc with nothing open asks the main process to close the window. Every fresh Esc the
+// page sees is answered, whichever handler used it, so main knows the page is not stuck on it.
+document.addEventListener("keydown", (e) => {
+  const fresh = freshEscape(e);
+  handleEscapeKey(e, {
+    isOpen: () => selects.isOpen(),
+    close: () => selects.close({ focus: true }),
+    requestClose: () => bridge.escape(),
+  });
+  if (fresh) bridge.escapeHandled();
+});
 
 // -- tab bar: one page at a time (the last one shown is remembered) ----------------
 const PAGE_KEY = "afterglow.settings.page";

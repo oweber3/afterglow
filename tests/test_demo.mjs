@@ -185,7 +185,8 @@ test("every view gets its client from demo.js (one line), so ?demo=1 works in al
   for (const v of readdirSync(new URL("web/views/", root))) {
     const src = readFileSync(new URL(`web/views/${v}/${v}.js`, root), "utf8");
     assert.match(src, /import \{ createClient \} from "\.\.\/\.\.\/shared\/demo\.js";/, v);
-    assert.match(src, /const ag = createClient\(\);/, v);
+    // Bubbles asks to draw the lock screen glow in its own frames (wallpaper-glow.js).
+    assert.match(src, v === "bubbles" ? /const ag = createClient\(\{ wallpaperGlow: "manual" \}\);/ : /const ag = createClient\(\);/, v);
     assert.ok(!src.includes("new AfterglowClient("), v);
   }
 });
@@ -231,4 +232,29 @@ test("?embed=1 marks the home window's live preview of the real song", () => {
   assert.equal(isEmbed("?embed=1"), true);
   assert.equal(isEmbed("?embed=0"), false);
   assert.equal(isEmbed(""), false);
+});
+
+test("an embedded preview says it is settled once its song's lyrics are known, not while loading", async () => {
+  const { previewSettled, tellWhenSettled } = await import("../web/shared/demo.js");
+  const client = new AfterglowClient({ autoConnect: false });
+  let told = 0;
+  tellWhenSettled(client, () => told++);
+  const track = { id: "t1", title: "Paper Lanterns", artist: "The Tidepools", duration_ms: 180000 };
+  client._handle({ v: 1, type: "track", track });
+  assert.equal(previewSettled(client), false, "a song with no lyrics message yet");
+  client._handle({ v: 1, type: "lyrics", track_id: "t1", status: "loading" });
+  assert.equal(told, 0, "still loading");
+  client._handle({ v: 1, type: "lyrics", track_id: "old", status: "synced", lines: [] });
+  assert.equal(told, 0, "the last song's lyrics");
+  client._handle({ v: 1, type: "lyrics", track_id: "t1", status: "plain", plain: "Made-up words here" });
+  assert.equal(told, 1);
+  client._handle({ v: 1, type: "track", track: null });
+  assert.equal(told, 1, "told once");
+  const idle = new AfterglowClient({ autoConnect: false });
+  assert.equal(previewSettled(idle), true, "nothing playing is settled");
+  for (const status of ["synced", "instrumental", "not_found"]) {
+    idle.track = track;
+    idle.lyrics = { track_id: "t1", status };
+    assert.equal(previewSettled(idle), true, status);
+  }
 });

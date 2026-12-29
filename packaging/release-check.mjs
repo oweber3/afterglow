@@ -52,16 +52,9 @@
 // uses the same command without --local. Publishing a draft that already went through
 // is a pass, not an error.
 //
-// attach-intel is release.yml's last job: the Intel Mac files are added to the published
-// release, then latest-mac.json is replaced with one that also lists the Intel zip. The
-// asset API cannot change an asset's bytes, only delete it and upload another, and a
-// delete whose upload then failed would leave installed Apple Silicon apps with no
-// manifest to look for updates in — so the new manifest goes up as
-// latest-mac.json.incoming first, the published one is read back as the way to return,
-// the old one is deleted, and the new one is renamed into its place. A swap that still
-// fails uploads the old bytes again (they are also left as latest-mac.json.backup).
-// Whatever happened, the release is read back and the result says what it has; --check
-// only reads it back, which is the job's last step, run whether the upload did or not.
+// attach-intel stages the Intel files and Mac manifest under temporary names.
+// Preserve each previous asset on GitHub until read-back succeeds. The public
+// names can be missing between renames. A rerun repairs interrupted swaps.
 //
 // release checks the published release GitHub calls the newest: `gh release view
 // --json ...` or the REST list, and the release for this version must carry every
@@ -863,16 +856,13 @@ export async function publishDraftRelease({
 
 // -- The Intel Mac files, added after the release is published --------------------
 
-// The published manifest is replaced by deleting it and uploading another: the asset API
-// has no way to change an asset's bytes. Deleting first is what makes a failed upload
-// leave the release with no manifest at all, which leaves installed Apple Silicon apps
-// unable to look for updates. So the new manifest goes up under this name first — one
-// nothing reads — and only then is the old one deleted and this one renamed into place.
-const INCOMING = `${MAC_MANIFEST}.incoming`;
-
+// The release API replaces bytes by uploading a separate asset.
+const incoming = (name) => name + ".incoming";
+const previous = (name) => name + ".previous";
 // The Intel disk image. No manifest names it (the site links to it), so it is uploaded
 // on its own and checked against the file this run built.
 const INTEL_DMG = "Afterglow-Mac-Intel.dmg";
+const swapNames = [INTEL_DMG, MAC_ZIPS.x64, MAC_MANIFEST];
 
 // The file a release carries, renamed here from the name the build gave it when that is
 // what the folder has (`Afterglow-<version>-x64.dmg` from the mac-intel artifact).
@@ -960,7 +950,7 @@ async function renameAsset({ fetchFn, asset, name, token = null, timeoutMs = 200
 // INCOMING. `verifyBytes` also downloads the two Intel files and compares their bytes
 // with the files here (no manifest hashes the disk image, so nothing else can).
 //   { problems, problem }: a problem is a read that failed, never a pass.
-async function readBackIntel({ fetchFn, repo, version, dir, verifyBytes = false, token = null, timeoutMs = 20000, downloadTimeoutMs = 5 * 60 * 1000 } = {}) {
+async function readBackIntel({ fetchFn, repo, version, dir, verifyBytes = false, duringSwap = false, token = null, timeoutMs = 20000, downloadTimeoutMs = 5 * 60 * 1000 } = {}) {
   const tag = `v${version}`;
   const listing = await apiGetJson(fetchFn, `${API}/repos/${repo}/releases/tags/${tag}`, token, timeoutMs, `${tag} back from GitHub`);
   if (listing.problem) return { problems: [], problem: listing.problem };
@@ -1005,7 +995,11 @@ async function readBackIntel({ fetchFn, repo, version, dir, verifyBytes = false,
     const read = parseMacManifest(json, version, MAC_ZIPS);
     if (read && !read.files.some((f) => f.arch === "x64")) problems.push(`${MAC_MANIFEST} names no Intel zip`);
   }
-  if (assets.some((a) => a && a.name === INCOMING)) problems.push(`the release still has ${INCOMING} on it: the new ${MAC_MANIFEST} never took the old one's place`);
+  if (!duringSwap) {
+    for (const name of swapNames.flatMap((n) => [previous(n), incoming(n)])) {
+      if (assets.some((a) => a.name === name)) problems.push("Unfinished asset swap: " + name);
+    }
+  }
   for (const name of [INTEL_DMG, MAC_ZIPS.x64]) {
     const asset = assets.find((a) => a && a.name === name);
     const file = join(dir, name);
@@ -1028,14 +1022,99 @@ async function readBackIntel({ fetchFn, repo, version, dir, verifyBytes = false,
   return { problems, problem: null };
 }
 
-// release.yml's attach-intel job, and the way back to when it fails. The Intel files go
-// up first, then latest-mac.json is replaced by a swap that never leaves the release
-// without one: the new manifest is uploaded as INCOMING, the published one is read and
-// kept as the way back, the old one is deleted, and INCOMING is renamed into its place.
-// Whatever fails, the release is read back and the result says what it has — and if the
-// swap failed after the old manifest was deleted, the old bytes are uploaded again.
-//   { ok, problems, problem, restored }: restored is "the old manifest is back on the
-//   release", which leaves the release as it was before this ran.
+// A failed response can mean the operation succeeded. Read the named release
+// after each mutation and check asset identity before the next operation.
+function assetSwap({ fetchFn, repo, version, token, timeoutMs, uploadTimeoutMs, release }) {
+  const common = { fetchFn, token, timeoutMs };
+  let assets = release.assets;
+  const find = (name) => assets.find((a) => a.name === name);
+  async function refresh() {
+    const result = await apiGetJson(fetchFn, API + "/repos/" + repo + "/releases/tags/v" + version, token, timeoutMs, "the published release");
+    if (result.problem) throw new Error(result.problem);
+    const read = readRelease(result.json, version);
+    const r = read.release;
+    if (!r || r.id !== release.id || r.tagName !== release.tagName || r.isDraft !== false ||
+        r.isPrerelease !== false || !Array.isArray(r.assets)) throw new Error("Published release changed during attachment");
+    assets = r.assets;
+  }
+  async function move(asset, name) {
+    if (!asset?.url || find(name)) throw new Error("Cannot rename asset to " + name);
+    const result = await renameAsset({ ...common, asset, name });
+    await refresh();
+    if (find(name)?.url !== asset.url) throw new Error(result.problem || "Rename not confirmed for " + name);
+  }
+  async function remove(name) {
+    const asset = find(name);
+    if (!asset) return;
+    const result = await deleteAsset({ ...common, asset });
+    await refresh();
+    if (find(name)) throw new Error(result.problem || "Could not remove " + name);
+  }
+  async function matches(asset, file) {
+    if (!asset || asset.size !== statSync(file).size) return false;
+    const got = await fetchAssetHashes({ ...common, asset, timeoutMs: uploadTimeoutMs });
+    if (got.problem) throw new Error(got.problem);
+    return got.sha256 === sha256Hex(file);
+  }
+  async function repair(name, file) {
+    if (find(name)) return;
+    const old = find(previous(name));
+    if (old) return move(old, name);
+    const waiting = find(incoming(name));
+    if (!waiting) return;
+    if (name === MAC_MANIFEST) {
+      const read = await fetchAssetText({ ...common, asset: waiting, name });
+      if (read.problem) throw new Error(read.problem);
+      const json = JSON.parse(read.text);
+      const problems = checkManifest({ assets }, version, json);
+      if (problems.length) throw new Error(problems.join(", "));
+    } else if (!file || !existsSync(file) || !await matches(waiting, file)) {
+      // A partial upload can be replaced once we have the new local file.
+      return;
+    }
+    await move(waiting, name);
+  }
+  async function replace(name, file) {
+    const old = find(name);
+    if (await matches(old, file)) return;
+    const temp = incoming(name);
+    if (!await matches(find(temp), file)) {
+      await remove(temp);
+      const result = await uploadAssetBytes({ ...common, repo, releaseId: release.id, name: temp,
+        bytes: readFileSync(file), timeoutMs: uploadTimeoutMs });
+      await refresh();
+      if (!await matches(find(temp), file)) throw new Error(result.problem || "Upload not verified for " + name);
+    }
+    if (old) {
+      if (find(name)?.url !== old.url) throw new Error("Asset changed during upload: " + name);
+      // A prior swap with different bytes must be rolled back first. Do
+      // not delete the file under its public name or overwrite its backup.
+      if (find(previous(name))) throw new Error("An earlier swap needs rollback for " + name);
+      await move(old, previous(name));
+    }
+    await move(find(temp), name);
+  }
+  async function rollback() {
+    await refresh();
+    for (const name of [...swapNames].reverse()) {
+      const old = find(previous(name));
+      if (!old) continue;
+      if (find(name)) {
+        await remove(incoming(name));
+        await move(find(name), incoming(name));
+      }
+      await move(old, name);
+    }
+  }
+  async function finish() {
+    for (const name of swapNames) {
+      await remove(previous(name));
+      await remove(incoming(name));
+    }
+  }
+  return { find, repair, replace, rollback, finish };
+}
+
 export async function attachIntel({ fetchFn, repo, version, dir, token = null, timeoutMs = 20000, uploadTimeoutMs = 5 * 60 * 1000 } = {}) {
   const tag = `v${version}`;
   const stop = (problems, problem = null) => ({ ok: false, problems, problem, restored: false });
@@ -1045,8 +1124,20 @@ export async function attachIntel({ fetchFn, repo, version, dir, token = null, t
   if (readProblem) return stop([], readProblem);
   if (release.isDraft !== false) return stop([`${tag} on GitHub is a draft: the Intel files are added to the release once it is published`]);
   if (!release.id) return stop([], `GitHub did not say which release ${tag} is, so the Intel files cannot be added to it`);
-  const assets = release.assets;
-  const manifestAsset = assets.find((a) => a && a.name === MAC_MANIFEST);
+  if (release.tagName !== tag || release.isPrerelease !== false || !Array.isArray(release.assets)) {
+    return stop(["Expected the published release " + tag]);
+  }
+  const swap = assetSwap({ fetchFn, repo, version, token, timeoutMs, uploadTimeoutMs, release });
+  const dmg = releaseName(dir, INTEL_DMG, "Afterglow-" + version + "-x64.dmg");
+  const built = join(dir, builtMacZip(version, "x64"));
+  try {
+    await swap.repair(INTEL_DMG, dmg);
+    await swap.repair(MAC_ZIPS.x64, existsSync(built) ? built : join(dir, MAC_ZIPS.x64));
+    await swap.repair(MAC_MANIFEST);
+  } catch (err) {
+    return stop([], "Could not repair the previous attachment. " + err.message);
+  }
+  const manifestAsset = swap.find(MAC_MANIFEST);
   if (!manifestAsset) return stop([`the release has no ${MAC_MANIFEST} to add the Intel zip to`]);
   // The way back, read before anything is touched: the bytes the release carries now.
   const published = await fetchAssetText({ fetchFn, asset: manifestAsset, name: MAC_MANIFEST, token, timeoutMs });
@@ -1061,7 +1152,6 @@ export async function attachIntel({ fetchFn, repo, version, dir, token = null, t
   } catch (err) {
     return stop([], `could not write ${MAC_MANIFEST} in ${dir} (${err && err.message ? err.message : err})`);
   }
-  const dmg = releaseName(dir, INTEL_DMG, `Afterglow-${version}-x64.dmg`);
   if (!dmg) return stop([`${INTEL_DMG} is not in ${dir} (the mac-intel artifact has it as Afterglow-${version}-x64.dmg), so there is nothing to add`]);
   // addIntelToManifest reads the zip under the name the build gave it and renames it.
   if (!existsSync(join(dir, builtMacZip(version, "x64"))) && existsSync(join(dir, MAC_ZIPS.x64))) {
@@ -1073,73 +1163,31 @@ export async function attachIntel({ fetchFn, repo, version, dir, token = null, t
   }
   const manifestProblems = addIntelToManifest(dir, version);
   if (manifestProblems.length) return stop(manifestProblems.map((p) => `could not add the Intel zip to ${MAC_MANIFEST}: ${p}`));
-  const next = readFileSync(manifestPath);
-
-  const problems = [];
-  let restored = false;
-  // The two Intel files, before the manifest that names the zip: a Mac never reads an
-  // entry for a file that is not there yet. An earlier run's copy of either is replaced.
-  for (const [name, file] of [[INTEL_DMG, dmg], [MAC_ZIPS.x64, join(dir, MAC_ZIPS.x64)]]) {
-    let bytes;
+  const common = { fetchFn, repo, version, dir, token, timeoutMs };
+  try {
+    for (const name of swapNames) await swap.replace(name, join(dir, name));
+    const check = await readBackIntel({ ...common, verifyBytes: true, duringSwap: true, downloadTimeoutMs: uploadTimeoutMs });
+    if (check.problem || check.problems.length) throw new Error(check.problem || check.problems.join(", "));
+  } catch (err) {
+    const problems = [err.message];
+    let restored = false;
     try {
-      bytes = readFileSync(file);
-    } catch (err) {
-      return stop([], `could not read ${file} (${err && err.message ? err.message : err})`);
+      await swap.rollback();
+      restored = swap.find(MAC_MANIFEST)?.url === manifestAsset.url;
+    } catch (failure) {
+      problems.push("Rollback incomplete. Retry the attachment to recover the saved assets. " + failure.message);
     }
-    const existing = assets.find((a) => a && a.name === name);
-    if (existing) {
-      const gone = await deleteAsset({ fetchFn, asset: existing, token, timeoutMs });
-      if (gone.problem) return stop([], `${gone.problem}: the release keeps the copy it has`);
-    }
-    const put = await uploadAssetBytes({ fetchFn, repo, releaseId: release.id, name, bytes, token, timeoutMs: uploadTimeoutMs });
-    if (put.problem) {
-      // Half of an Intel update on the release (the manifest still names only the Apple
-      // Silicon one): read back what is actually there rather than guess.
-      const state = await readBackIntel({ fetchFn, repo, version, dir, token, timeoutMs });
-      return { ok: false, problems: state.problems, problem: put.problem || state.problem, restored };
-    }
+    const state = await readBackIntel(common);
+    return { ok: false, problems: [...problems, ...state.problems], problem: state.problem, restored };
   }
-
-  // The swap. Nothing is deleted before the new manifest is on the release: from there on
-  // the bytes exist twice, and the published name is out of service for a rename, not for
-  // an upload.
-  const waiting = assets.find((a) => a && a.name === INCOMING);
-  if (waiting) {
-    const gone = await deleteAsset({ fetchFn, asset: waiting, token, timeoutMs });
-    if (gone.problem) return stop([], gone.problem);
+  // Once the new files are confirmed a cleanup failure must never roll them back.
+  try {
+    await swap.finish();
+  } catch (err) {
+    return stop(["Files verified. Retry cleanup. " + err.message]);
   }
-  const uploaded = await uploadAssetBytes({ fetchFn, repo, releaseId: release.id, name: INCOMING, bytes: next, token, timeoutMs: uploadTimeoutMs });
-  if (uploaded.problem) {
-    // Nothing deleted: the release still has the manifest it had.
-    const state = await readBackIntel({ fetchFn, repo, version, dir, token, timeoutMs });
-    return { ok: false, problems: [...problems, ...state.problems], problem: uploaded.problem || state.problem, restored };
-  }
-  const deleted = await deleteAsset({ fetchFn, asset: manifestAsset, token, timeoutMs });
-  if (deleted.problem) {
-    // The published manifest is still there (or GitHub could not say): the old bytes
-    // stand, and the copy waiting as INCOMING is cleaned up.
-    await deleteAsset({ fetchFn, asset: uploaded.asset, token, timeoutMs });
-    const state = await readBackIntel({ fetchFn, repo, version, dir, token, timeoutMs });
-    return { ok: false, problems: [...problems, ...state.problems], problem: deleted.problem, restored };
-  }
-  const named = await renameAsset({ fetchFn, asset: uploaded.asset, name: MAC_MANIFEST, token, timeoutMs });
-  if (named.problem) {
-    // The published name is out of service: put the bytes that were there back under it.
-    problems.push(named.problem);
-    const back = await uploadAssetBytes({ fetchFn, repo, releaseId: release.id, name: MAC_MANIFEST, bytes: backup, token, timeoutMs: uploadTimeoutMs });
-    restored = !back.problem;
-    if (back.problem) {
-      problems.push(`${back.problem} — so the release has no ${MAC_MANIFEST}: upload ${manifestPath}.backup as ${MAC_MANIFEST} by hand (gh release upload ${tag} ${manifestPath}.backup --clobber), or run this job again`);
-    } else {
-      problems.push(`the ${MAC_MANIFEST} the release had is back on it, so nothing was lost: run this job again (a re-run attaches the Intel files to the release it finds)`);
-      // The new manifest is still waiting under another name. Nothing reads it, and it
-      // is not a file that release should carry: gone once the old one is back.
-      const tidied = await deleteAsset({ fetchFn, asset: uploaded.asset, token, timeoutMs });
-      if (tidied.problem) problems.push(tidied.problem);
-    }
-  }
-  const state = await readBackIntel({ fetchFn, repo, version, dir, token, timeoutMs });
-  return { ok: !named.problem && state.problems.length === 0 && !state.problem, problems: [...problems, ...state.problems], problem: state.problem, restored };
+  const state = await readBackIntel(common);
+  return { ok: !state.problem && !state.problems.length, ...state, restored: false };
 }
 
 // The published release as the attach-intel job's last step reads it: everything
@@ -1557,11 +1605,7 @@ async function attachIntelCommand(args) {
   for (const p of result.problems) console.error(`::error::v${version} is not carrying the Intel files yet: ${p}`);
   if (result.problem) console.error(`::error::could not add the Intel files to v${version}: ${result.problem}`);
   if (!result.ok) {
-    if (result.restored) {
-      console.error(`::error::v${version} is as it was before this ran (its ${MAC_MANIFEST} is back): nothing Apple Silicon needs is missing. Run this job again to attach the Intel files; a re-run replaces what it finds.`);
-    } else if (result.problems.some((p) => /no latest-mac\.json/.test(p))) {
-      console.error(`::error::v${version} has no ${MAC_MANIFEST}: upload ${join(dir, `${MAC_MANIFEST}.backup`)} as ${MAC_MANIFEST} (gh release upload v${version} "${join(dir, `${MAC_MANIFEST}.backup`)}" --clobber) to put installed Apple Silicon apps back, or run this job again.`);
-    }
+    console.error("Inspect the release and rerun attach-intel with the same artifact to repair temporary names.");
     return 1;
   }
   console.log(`v${version} has ${INTEL_DMG} and ${MAC_ZIPS.x64}, and its ${MAC_MANIFEST} lists the zip`);

@@ -19,12 +19,12 @@ from PIL import Image
 from . import __version__
 from . import protocol as P
 from .clock import PositionClock, WallClockWatch
-from .color import FALLBACK_COLOR, extract_colors
+from .color import FALLBACK_COLOR, extract_cover_details
 from .config import Config
 from .lights.model import Playback
-from .lyrics import DURATION_TOLERANCE_MS, fetch_lyrics
+from .lyrics import DURATION_TOLERANCE_MS, fetch_lyrics, recheck_word_sync
 from . import platform as plat
-from .platform.base import MediaSnapshot, no_controls
+from .platform.base import MediaReadError, MediaSnapshot, no_controls
 from .trackinfo import split_artist_album, track_id
 
 log = logging.getLogger(__name__)
@@ -70,6 +70,10 @@ ART_FALLBACK_WAIT_MS = 2000
 # so logged once per lookup, not on every art check or revisit). Not less than
 # coverlookup's MISS_TTL_S and ERROR_TTL_S, so each ask is a real lookup.
 ART_ONLINE_RETRY_MS = 120_000
+# A confirmed "the player has no cover" stops the five-second retries, but a
+# streaming cover can turn up later: one more read is made this long after it
+# was confirmed (AG56).
+ART_LATE_RETRY_S = 30.0
 
 # A report that disagrees with recent reports by more than this means the
 # position really moved. Measured on Apple Music: reports every ~1026 ms with
@@ -80,6 +84,11 @@ SEEK_THRESHOLD_MS = 25
 SEEK_REPORT_MS = 400
 # Players briefly report nothing between tracks; only clear after this long.
 NOTHING_PLAYING_GRACE_MS = 2000
+# A read that failed (Music busy, its AppleScript helper restarted) keeps the
+# song that is shown. A player that keeps failing is not playing: after this
+# long of nothing but failed reads the song is cleared, so a stale track can't
+# stay "playing" for the rest of the session (AG19).
+READ_FAILURE_GRACE_MS = 10_000
 # The same song back within this long after "nothing playing" (Apple Music now
 # and then gives no timeline for a few seconds mid-song) keeps the playback
 # clock's estimate instead of placing the position again from scratch.
@@ -97,6 +106,14 @@ FAST_POLL_WINDOW_MS = 1500
 # A control call the player hasn't answered by then is given up (logged at debug).
 CONTROL_TIMEOUT_S = 5.0
 VOLUME_POLL_INTERVAL_S = 1.0
+# A drag the player couldn't take (its audio service was stuck) is sent again on
+# the next poll, for this long. Sent later it would undo a change made in the
+# Windows mixer meanwhile (AG17).
+VOLUME_PENDING_TTL_S = 2.0
+# A volume read that differs from the level shown by more than this means
+# someone else changed it (the Windows mixer, the player's own slider): a drag
+# still waiting to be sent must not overwrite that (AG17).
+VOLUME_CHANGED_EPS = 0.02
 # `status` goes out at most this often.
 STATUS_MIN_INTERVAL_MS = 1000
 # How often `status.apple_music_installed` is looked up again (a folder listing).
@@ -130,7 +147,8 @@ class Engine:
     def __init__(self, config: Config, broadcast: Broadcast, cache_dir: Path | None = None,
                  lyrics_fetcher: LyricsFetcher | None = None,
                  motion_fetcher: MotionFetcher | None = None,
-                 cover_fetcher: CoverFetcher | None = None) -> None:
+                 cover_fetcher: CoverFetcher | None = None,
+                 word_rechecker: LyricsFetcher | None = None) -> None:
         self.config = config
         self._broadcast = broadcast
         base = cache_dir or default_cache_dir()
@@ -143,6 +161,12 @@ class Engine:
             self._art_cache_ok = False
         self.lyrics_dir = base / "lyrics"
         self._fetch_lyrics: LyricsFetcher = lyrics_fetcher or fetch_lyrics
+        # Background look for word timing when the lyrics shown are line-synced
+        # (lyrics.recheck_word_sync). Off when a test injects its own fetcher.
+        self._recheck_words: LyricsFetcher | None = (
+            word_rechecker if word_rechecker is not None or lyrics_fetcher is not None
+            else recheck_word_sync)
+        self._word_task: asyncio.Task[None] | None = None
         self._lyrics_task: asyncio.Task[None] | None = None
         self._lyrics_gen = 0  # bumped whenever a running lookup becomes stale
         self._lyrics_duration_until: int | None = None
@@ -186,6 +210,18 @@ class Engine:
         self._art_source: str | None = None
         self._player_art_hash: str | None = None  # the current track's cover from the player
         self._art_none_logged = False  # "the player has no cover" logged for this track
+        # The current song the player has no cover for at all (the reader says
+        # a missing one is final): asking again every few seconds is pointless,
+        # except for the one late retry (ART_LATE_RETRY_S) after a confirmed miss.
+        self._art_final_for: str | None = None
+        # The song whose one late cover retry is scheduled, and when it is due
+        # (time.monotonic()).
+        self._art_late_for: str | None = None
+        self._art_late_at = 0.0
+        # When the current run of failed media reads began (clock, now_ms), or
+        # None: a read that failed is not "nothing playing", but a player that
+        # keeps failing is cleared after READ_FAILURE_GRACE_MS (AG19).
+        self._read_failed_since: int | None = None
         # Lookup key (track id|duration) -> time.monotonic() before which it isn't
         # looked up again (it found nothing); survives track changes, like the
         # finder's own memory of the miss.
@@ -212,6 +248,14 @@ class Engine:
         self._volume_source = ""
         self._volume_at = float("-inf")
         self._volume_pending: float | None = None
+        # When that drag arrived (time.monotonic()) and whether sending it failed:
+        # a failed one is retried while it is fresh (VOLUME_PENDING_TTL_S), and a
+        # fresh read first says whether the level changed elsewhere (AG17).
+        self._volume_pending_at = 0.0
+        self._volume_pending_failed = False
+        # Which drag is pending: a newer one replaces an older one, so a retry
+        # tells whether the drag it holds is still the one the user asked for.
+        self._volume_seq = 0
         self._volume_task: asyncio.Task[None] | None = None
         self._control_tasks: set[asyncio.Task[None]] = set()
         self._wake = asyncio.Event()  # interrupts the media loop's sleep
@@ -220,6 +264,9 @@ class Engine:
         self._jump_reason = ""  # reason for the next reasonless playback message after a clock jump
         # "on" | "off" | "unavailable"; server.create_app wires in the audio pump.
         self.audio_state: Callable[[], str] = lambda: "on" if self.config.audio_enabled else "off"
+        # Why `audio_state()` is "unavailable", in words for the user (None when
+        # audio works). server.create_app wires it to the pump and the app feed.
+        self.audio_reason: Callable[[], str | None] = lambda: None
         self._last_status: dict[str, Any] | None = None
         self._last_status_sent_ms = 0
         # status.apple_music_installed: (value, when it was looked up)
@@ -253,6 +300,8 @@ class Engine:
             playing=bool(t) and bool(self.clock.playing),
             apple_music_open=getattr(self.reader, "apple_music_open", None),
             apple_music_installed=self._apple_music_installed(),
+            apple_music_permission="denied" if getattr(self.reader, "permission_denied", False) else None,
+            audio_reason=self.audio_reason(),
         )
 
     def _apple_music_installed(self) -> bool | None:
@@ -334,7 +383,10 @@ class Engine:
             volume = P.clamp_volume(level)
             if volume is None or self._volume is None:
                 return None
+            self._volume_seq += 1
             self._volume_pending = volume
+            self._volume_pending_at = time.monotonic()
+            self._volume_pending_failed = False
             return self._start_volume_job()
         if action not in P.CONTROL_ACTIONS:
             return None
@@ -364,6 +416,7 @@ class Engine:
             self._volume_task.cancel()
         self._volume_task = None
         self._volume_pending = None
+        self._volume_pending_failed = False
         self._volume_source = source
         self._volume_at = float("-inf")
         changed = self._volume is not None
@@ -371,13 +424,50 @@ class Engine:
         return changed
 
     async def _update_volume(self, source: str) -> None:
+        # A drag the last pass couldn't send: read the level before sending it
+        # again, so a change made elsewhere (the Windows mixer) wins (AG17).
+        retry = self._volume_pending_failed
         while True:
-            level, self._volume_pending = self._volume_pending, None
+            # The drag's level and its arrival time are taken together: a newer
+            # slider event arriving during the retry replaces both, and the old
+            # level must not look fresh because of it (AG17).
+            level, at = self._volume_pending, self._volume_pending_at
+            seq = self._volume_seq
+            self._volume_pending = None
+            self._volume_pending_failed = False
+            if level is not None and self._drag_expired(at):
+                level = None
+            if level is not None and retry:
+                wanted = await self._drag_still_wanted(source)
+                if wanted is False:
+                    return  # a change made in the mixer wins: the drag is dropped
+                if wanted is None:
+                    # The level couldn't be read (still stuck): writing it now
+                    # would overwrite whatever the user did in the mixer
+                    # meanwhile, so the drag waits, unless it is too old.
+                    if not self._drag_expired(at):
+                        self._hold_drag(level)
+                    return
+                if self._volume_seq != seq:
+                    # A newer drag arrived while the level was read: it is what the
+                    # user wants now, so the old level is dropped unsent.
+                    retry = False
+                    continue
+                if self._drag_expired(at):
+                    # Reading the level took time too: the drag can go stale
+                    # while it runs (AG17).
+                    return
+            retry = False
             try:
                 result = await self.reader.volume(source, level)
             except Exception as exc:
+                # A timeout or a failed operation says nothing about whether the
+                # player has a volume: keep the slider (and the level it shows),
+                # and try the requested level again on the next poll instead of
+                # dropping the drag.
                 log.debug("volume operation failed: %r", exc)
-                result = None
+                self._hold_drag(level)
+                return
             volume = P.clamp_volume(result)
             if volume is not None:
                 volume = round(volume, 2)
@@ -388,6 +478,43 @@ class Engine:
             # Drag events received during an operation collapse to the latest level.
             if self._volume_pending is None:
                 return
+
+    def _drag_expired(self, at: float) -> bool:
+        """Whether the drag that arrived at `at` is too old to send any more: sent
+        later it would undo a change the user made in the Windows mixer meanwhile
+        (AG17). The drag's own arrival time counts, so a newer drag can't make an
+        older level look fresh."""
+        age = time.monotonic() - at
+        if age <= VOLUME_PENDING_TTL_S:
+            return False
+        log.debug("dropping a volume drag %.0f s old: the player never took it", age)
+        return True
+
+    def _hold_drag(self, level: float | None) -> None:
+        """Keep a drag the player couldn't take for the next poll."""
+        if level is not None and self._volume_pending is None:
+            self._volume_pending = level
+            self._volume_pending_failed = True
+
+    async def _drag_still_wanted(self, source: str) -> bool | None:
+        """Whether a drag the last pass couldn't send should still be sent: False
+        if the player's volume changed meanwhile, None when it couldn't be read
+        (a failed read is no reason to write) (AG17)."""
+        try:
+            seen = P.clamp_volume(await self.reader.volume(source, None))
+        except Exception as exc:  # still stuck: the drag waits for the next poll
+            log.debug("could not read the volume before retrying a drag: %r", exc)
+            return None
+        if seen is None or self._volume is None:
+            return True  # nothing to compare: send it
+        seen = round(seen, 2)
+        if abs(seen - self._volume) <= VOLUME_CHANGED_EPS:
+            return True  # unchanged since the drag: it is still what the user wants
+        log.info("the volume changed outside Afterglow (%.2f); dropping the waiting drag", seen)
+        self._volume = seen
+        self._force_playback = True
+        self._wake.set()
+        return False
 
     async def _control(self, action: str, pos: int | None) -> None:
         try:
@@ -457,27 +584,39 @@ class Engine:
         # newer mtime and reloads again instead of missing that write.
         mtime = self._mtime()
         config_changed = mtime != self._config_mtime
+        old_settings = self._settings_msg()
         if config_changed:
             self._config_mtime = mtime
-            old_settings = self._settings_msg()
             await asyncio.to_thread(self.config.reload)
-            for listener in self._config_listeners:
-                try:
-                    listener()
-                except Exception:
-                    log.exception("config listener failed")
-            if self._settings_msg() != old_settings:
-                await self._broadcast(self._settings_msg(), None)
-        if detected != self.monitors or config_changed:
+            await self._config_adopted(old_settings)
+            old_settings = self._settings_msg()
+        unsaved = bool(self.config.unsaved_monitors)
+        if detected != self.monitors or config_changed or unsaved:
+            before = self._monitors_msg()
             known = set(self.config.data["monitors"])
-            if any(m["id"] not in known for m in detected):
+            if unsaved or any(m["id"] not in known for m in detected):
                 # Our own write; the next pass re-reads it once, harmlessly.
+                old = self.config.data
                 await asyncio.to_thread(self.config.register_monitors, detected)
+                # A file that could not be read until now brings its own settings along.
+                if {**self.config.data, "monitors": None} != {**old, "monitors": None}:
+                    await self._config_adopted(old_settings)
             if detected != self.monitors:
                 log.info("monitors: %s", ", ".join(
                     f"{m['name']} {m['width']}x{m['height']} @{m['x']},{m['y']}" for m in detected))
+            changed = detected != self.monitors or config_changed
             self.monitors = detected
-            await self._broadcast(self._monitors_msg(), None)
+            if changed or self._monitors_msg() != before:  # not on every retry of a save
+                await self._broadcast(self._monitors_msg(), None)
+
+    async def _config_adopted(self, old_settings: dict[str, Any]) -> None:
+        for listener in self._config_listeners:
+            try:
+                listener()
+            except Exception:
+                log.exception("config listener failed")
+        if self._settings_msg() != old_settings:
+            await self._broadcast(self._settings_msg(), None)
 
     def _mtime(self) -> float:
         try:
@@ -499,7 +638,23 @@ class Engine:
 
     # -- media ---------------------------------------------------------------
     async def poll_media(self) -> None:
-        snap = await self.reader.read()
+        try:
+            snap = await self.reader.read()
+        except MediaReadError as e:
+            # The player couldn't be read this time (its AppleScript timed out,
+            # say): that is not "nothing playing", so keep what is shown. A
+            # player that keeps failing is cleared after a while instead of
+            # showing the same song as playing forever (AG19).
+            now = now_ms()
+            if self._read_failed_since is None:
+                self._read_failed_since = now
+            log.debug("media read failed: %s", e)
+            if self.track is not None and now - self._read_failed_since >= READ_FAILURE_GRACE_MS:
+                log.warning("the player hasn't answered for %.0f s; clearing the song",
+                            (now - self._read_failed_since) / 1000)
+                await self._clear_track(now)
+            return
+        self._read_failed_since = None
         now = now_ms()
         jump = self.wall_watch.check()
         if jump:
@@ -517,20 +672,7 @@ class Engine:
                 self._nothing_since = now
             if self.track is not None and now - self._nothing_since >= NOTHING_PLAYING_GRACE_MS:
                 log.info("nothing playing")
-                self._gone = (self.track.id, now)
-                self.track = None
-                self._art_hash = None
-                self._stale_art, self._art_held = {}, False
-                self._cancel_art()
-                self._cancel_lyrics()
-                self._cancel_motion()
-                self.lyrics = P.Lyrics(track_id=None, status="not_found")
-                self._held_duration = None
-                self._lyrics_waiting = False
-                self._controls, self._shuffle, self._repeat = no_controls(), None, None
-                # The clock is left as it is (views see no track): if the same
-                # song comes back soon, it carries on from its estimate.
-                await self._send_track_change(now)
+                await self._clear_track(now)
             elif volume_changed and self._track_announced and self.track is not None:
                 await self._send_playback(now)
             return
@@ -608,6 +750,25 @@ class Engine:
                 or now - self._last_playback_sent_ms >= HEARTBEAT_MS):
             # Heartbeats and control-forced sends carry no reason.
             await self._send_playback(now, upd.reason if upd.changed else "")
+
+    async def _clear_track(self, now: int) -> None:
+        """Nothing is playing any more (or the player stopped answering): drop
+        the song and tell the clients."""
+        assert self.track is not None
+        self._gone = (self.track.id, now)
+        self.track = None
+        self._art_hash = None
+        self._stale_art, self._art_held = {}, False
+        self._cancel_art()
+        self._cancel_lyrics()
+        self._cancel_motion()
+        self.lyrics = P.Lyrics(track_id=None, status="not_found")
+        self._held_duration = None
+        self._lyrics_waiting = False
+        self._controls, self._shuffle, self._repeat = no_controls(), None, None
+        # The clock is left as it is (views see no track): if the same song
+        # comes back soon, it carries on from its estimate.
+        await self._send_track_change(now)
 
     def _accept_duration(self, reported: int | None, now: int) -> tuple[bool, int | None]:
         """(accepted, duration) for the current track's reported duration.
@@ -699,9 +860,10 @@ class Engine:
         """Clear the duration wait and stop any running lookup."""
         self._lyrics_duration_until = None
         self._lyrics_gen += 1
-        task, self._lyrics_task = self._lyrics_task, None
-        if task is not None and not task.done() and task is not asyncio.current_task():
-            task.cancel()
+        for task in (self._lyrics_task, self._word_task):
+            if task is not None and not task.done() and task is not asyncio.current_task():
+                task.cancel()
+        self._lyrics_task = self._word_task = None
 
     def _should_retry_lyrics(self, duration_ms: int | None) -> bool:
         # If a rematch failed, keep the displayed lyrics and wait for a
@@ -751,12 +913,46 @@ class Engine:
                          ", word-synced" if lyrics.word_synced else "",
                          f", from {lyrics.source}" if lyrics.source else "")
                 await self._broadcast(P.lyrics_msg(lyrics), None)
+            if (lyrics.status == "synced" and not lyrics.word_synced
+                    and self._recheck_words is not None and self._word_task is None
+                    and gen == self._lyrics_gen):
+                self._word_task = asyncio.create_task(
+                    self._word_recheck_job(gen, tid, title, artist, album, duration_ms,
+                                           lyrics_kpoe, lyrics_netease),
+                    name="afterglow-lyrics-words")
         # The duration may have arrived during the lookup or its broadcast.
         if (gen == self._lyrics_gen and self.track is not None and self.track.id == tid
                 and self.track.duration_ms != duration_ms and self._lyrics_task is None
                 and self._should_retry_lyrics(self.track.duration_ms)):
             log.info("duration changed during lookup; looking up lyrics again")
             self._start_lyrics(refresh=True)
+
+    async def _word_recheck_job(self, gen: int, tid: str, title: str, artist: str, album: str,
+                                duration_ms: int | None, lyrics_kpoe: bool,
+                                lyrics_netease: bool) -> None:
+        """Swap line-synced lyrics for word-synced ones if a source has them now."""
+        assert self._recheck_words is not None
+        try:
+            result = await self._recheck_words(title, artist, album, duration_ms,
+                                               cache_dir=self.lyrics_dir,
+                                               lyrics_kpoe=lyrics_kpoe,
+                                               lyrics_netease=lyrics_netease)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # never let the recheck break the engine
+            log.exception("lyrics word recheck failed")
+            result = None
+        if gen != self._lyrics_gen or self.track is None or self.track.id != tid:
+            return
+        self._word_task = None
+        if result is None:
+            return
+        lyrics = _to_lyrics(tid, result)
+        if lyrics.status != "synced" or not lyrics.word_synced or self.lyrics.word_synced:
+            return
+        self.lyrics = lyrics
+        log.info("lyrics: now word-synced (%d lines), from %s", len(lyrics.lines), lyrics.source)
+        await self._broadcast(P.lyrics_msg(lyrics), None)
 
     # -- motion artwork (unofficial, optional) -----------------------------------
     async def _default_motion_fetch(self, title: str, artist: str, album: str,
@@ -880,17 +1076,28 @@ class Engine:
         if self.lights_playback is not None:
             t = self.track
             self.lights_playback(
-                Playback(t.id, self.clock.playing, t.color, tuple(t.palette)) if t else None)
+                Playback(t.id, self.clock.playing, t.color, tuple(t.palette),
+                         tuple(t.lamp_colors or ())) if t else None)
 
     # -- album art -----------------------------------------------------------
     def _start_art_check(self, snap: MediaSnapshot, now: int, keep_schedule: bool = False) -> None:
         """Check the cover in the background (one check at a time)."""
         if self.track is None or (self._art_task is not None and not self._art_task.done()):
             return
+        if self._art_final_for == self.track.id and not self._late_retry_due():
+            return  # the player has no cover for this song, and won't add one
         if not keep_schedule:
             fast = now - self._track_started_ms < ART_FAST_WINDOW_MS
             self._next_art_check_ms = now + (ART_FAST_INTERVAL_MS if fast else ART_SLOW_INTERVAL_MS)
         self._art_task = asyncio.get_running_loop().create_task(self._art_job(snap, self.track.id))
+
+    def _late_retry_due(self) -> bool:
+        """Whether the one late cover read after a confirmed miss is due now
+        (streaming covers turn up late). Taken once (AG56)."""
+        if self._art_late_for is None or time.monotonic() < self._art_late_at:
+            return False
+        self._art_late_at = float("inf")  # used: one late retry per song
+        return True
 
     def _note_stale_art(self, album: str) -> None:
         """At a track change to `album`: remember the player's covers that may
@@ -935,6 +1142,8 @@ class Engine:
                 fresh = await asyncio.wait_for(self.reader.read(), deadline - time.monotonic())
             except asyncio.TimeoutError:
                 return
+            except MediaReadError:
+                return
             if fresh is None or self.track is None or self.track.id != tid:
                 return
             artist, album = split_artist_album(fresh.artist, fresh.album)
@@ -954,6 +1163,9 @@ class Engine:
         self._art_source = None
         self._player_art_hash = None
         self._art_none_logged = False
+        self._art_final_for = None
+        self._art_late_for = None
+        self._art_late_at = 0.0
 
     async def _art_job(self, snap: MediaSnapshot, tid: str) -> None:
         try:
@@ -973,10 +1185,22 @@ class Engine:
             data = await asyncio.wait_for(self.reader.read_thumbnail(snap.thumbnail), ART_READ_TIMEOUT_S)
         except asyncio.TimeoutError:
             log.debug("album art read timed out after %.1f s", ART_READ_TIMEOUT_S)
-            return False
+            return False  # not a miss: the next check reads again
+        except MediaReadError as e:
+            log.debug("album art read failed: %s", e)
+            return False  # not a miss either (the song changed, or the read failed)
         if self.track is None or self.track.id != tid:
             return False
         if not data:
+            if getattr(self.reader, "art_missing_is_final", False):
+                # This reader never has a cover for this song (Music's "no
+                # artwork" for a streamed song lasts): ask it on the usual
+                # checks no more (AG56) — but a streaming cover can turn up
+                # later, so one late read is still made.
+                self._art_final_for = tid
+                if self._art_late_for != tid:
+                    self._art_late_for = tid
+                    self._art_late_at = time.monotonic() + ART_LATE_RETRY_S
             self._player_gave_no_art(tid)
             return False
         digest = hashlib.sha1(data).hexdigest()[:12]
@@ -992,7 +1216,8 @@ class Engine:
             return False
         self._art_held = False
         try:
-            stored, color, palette = await asyncio.to_thread(self._store_art, data, digest)
+            stored, color, palette, palette_sides, lamp_colors = await asyncio.to_thread(
+                self._store_art, data, digest)
         except Exception:
             log.exception("could not process album art")
             return False
@@ -1012,6 +1237,8 @@ class Engine:
         self.track.art_url = f"/art/{digest}.jpg" if stored else None
         self.track.color = color
         self.track.palette = palette
+        self.track.palette_sides = palette_sides
+        self.track.lamp_colors = lamp_colors
         if not first:
             log.info("album art changed; color now %s", color)
         return True
@@ -1098,7 +1325,8 @@ class Engine:
             if digest in self._stale_art and time.monotonic() < self._stale_art_until:
                 log.info("album art: the online cover for %s looks like the previous song's; not used", title)
                 return
-            stored, color, palette = await asyncio.to_thread(self._store_art, data, digest)
+            stored, color, palette, palette_sides, lamp_colors = await asyncio.to_thread(
+                self._store_art, data, digest)
             if not self._online_cover_wanted(tid):  # the song changed, or the player's cover came
                 return
             assert self.track is not None
@@ -1107,6 +1335,8 @@ class Engine:
             self.track.art_url = f"/art/{digest}.jpg" if stored else None
             self.track.color = color
             self.track.palette = palette
+            self.track.palette_sides = palette_sides
+            self.track.lamp_colors = lamp_colors
             log.info("album art: using the online cover for %s — %s", title, artist)
             if self._track_announced:
                 self._notify_lights()
@@ -1120,11 +1350,12 @@ class Engine:
         """Still the same song, and no cover from the player meanwhile."""
         return self.track is not None and self.track.id == tid and self._art_source is None
 
-    def _store_art(self, data: bytes, digest: str) -> tuple[bool, str, list[str]]:
-        """(stored in the art cache, color, palette). Without a usable art
-        cache the colors are still taken from the cover."""
+    def _store_art(self, data: bytes, digest: str) -> tuple[
+            bool, str, list[str], dict[str, list[str]] | None, list[tuple[str, float]] | None]:
+        """(stored in the art cache, color, palette, palette_sides, lamp_colors). Without a
+        usable art cache the colors are still taken from the cover."""
         if not self._art_cache_ok:
-            return (False, *extract_colors(data))
+            return (False, *extract_cover_details(data))
         path = self.art_dir / f"{digest}.jpg"
         try:
             cached = path.stat().st_size > 0
@@ -1160,7 +1391,7 @@ class Engine:
             finally:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp_name)
-        return (True, *extract_colors(data))
+        return (True, *extract_cover_details(data))
 
     def _prune_art(self) -> None:
         files = sorted(self.art_dir.glob("*.jpg"), key=lambda p: p.stat().st_mtime)

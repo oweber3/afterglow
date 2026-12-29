@@ -54,9 +54,8 @@
 #                 the release cannot afford to lose: the asset API has no update in
 #                 place, so release-check.mjs attach-intel uploads the new one under
 #                 another name, keeps the published one as the way back, and swaps them
-#                 by name — a swap that still fails puts the old bytes back, rather than
-#                 leaving installed Apple Silicon apps with no manifest to look for
-#                 updates in. It then reads the release back with that manifest and
+#                 by name. A failed rename can require a rerun for recovery.
+#                 It then reads the release back with that manifest and
 #                 compares both Intel files with the ones it built, in a step that runs
 #                 whether the upload did or not. If the Intel build fails, the release
 #                 stays without those files, Intel Macs offer the download page, and the
@@ -156,7 +155,7 @@ jobs:
           fetch-depth: 0 # the tags and history: packaging/whatsnew.mjs (What's new)
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -200,7 +199,7 @@ jobs:
           fetch-depth: 0 # the tags and history: packaging/whatsnew.mjs (What's new)
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -239,7 +238,7 @@ jobs:
           fetch-depth: 0 # the tags and history: packaging/whatsnew.mjs (What's new)
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -448,14 +447,8 @@ jobs:
           name: mac-intel
           path: release-files
       - name: Add the Intel Mac files, and the manifest that names them
-        # release-check.mjs attach-intel, not a `gh release upload --clobber` of the
-        # manifest: replacing that file means deleting it first, and a delete whose
-        # upload then failed would leave the published release with no Mac manifest at
-        # all, which is no updates for every installed Apple Silicon app. The command
-        # uploads the two Intel files first (so no Mac reads an entry for a file that is
-        # not there yet), then puts the new manifest up under another name, keeps the
-        # published one as the way back, swaps them by name, and uploads the old bytes
-        # again if the swap fails. It reads the release back either way.
+        # Stage under temporary names. A rerun can repair an interrupted
+        # rename while the previous files are still on the release.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}

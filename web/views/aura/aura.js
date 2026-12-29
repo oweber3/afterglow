@@ -4,7 +4,8 @@
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startVisibleLoop } from "../../shared/visibility.js";
 import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the demo song with ?demo=1
-import { wordTimings, hasLyricText } from "../../shared/timing.js";
+import { wordTimings } from "../../shared/timing.js";
+import { timedLines } from "../../shared/lyricstatus.js";
 import { frameGate, createGate, quietCap, frameCap, followQuality } from "../../shared/framecap.js";
 import { effectScale, renderQuality } from "../../shared/quality.js";
 import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
@@ -166,7 +167,7 @@ function makeRow(key, line) {
     s.appendChild(document.createTextNode(w.text));
     el.appendChild(s);
     if (i < words.length - 1) el.appendChild(document.createTextNode(" "));
-    return { el: s, gl: s.children[1], state: "", wo: 1, go: 0, ws: "", gs: "" };
+    return { el: s, gl: s.children[1], state: "", wo: 1, go: 0, ws: "", gs: "", done: false };
   });
   stackEl.appendChild(el);
   return { key, el, timings: words, words: spans, y: 0, s: 1, o: 0, h: 0, slot: null, st: "", op: "", cur: false };
@@ -224,23 +225,29 @@ function drawStack(track, lines, pos, dt, red, still) {
 }
 // Quality: Balanced. The words' fades are CSS transitions, which run at the screen's rate whatever
 // the frame cap says; with a word lit every moment of a song they kept the page drawing about 50
-// times a second. So at Balanced (html.art-steps turns the transitions off) the loop fades them,
-// at its 30 fps, by the same targets and lengths. At Full the inline values are cleared once.
+// times a second. So at Balanced (html.art-steps turns the transitions off) the loop fades them, at
+// its 30 fps, by the same targets and lengths, writing a word's opacity (and its glow's) only when
+// the value it would draw changes, and not at all once it has landed: a settled word costs nothing.
+// aura.css keeps a layer under the current line's words for those writes, so they are blended by
+// the compositor instead of painting the word's blurred shadows again every frame. At Full the
+// inline values are cleared once and the transitions take over.
 function fadeWords(r, dt, quick) {
   for (const w of r.words) {
+    const look = wordLook(w.state, r.cur);
     if (!artSteps) {
       if (w.ws) { w.el.style.opacity = ""; w.ws = ""; }
       if (w.gs) { w.gl.style.opacity = ""; w.gs = ""; }
-      const look = wordLook(w.state, r.cur);
       w.wo = look.w; w.go = look.g;   // where a switch to Balanced starts from
+      w.done = false;
       continue;
     }
-    const look = wordLook(w.state, r.cur);
+    if (w.done && w.wo === look.w && w.go === look.g) continue;   // landed on its target: nothing to draw
     w.wo = fadeToward(w.wo, look.w, dt, quick ? QUICK_FADE_MS : WORD_FADE_MS);
     w.go = fadeToward(w.go, look.g, dt, quick ? QUICK_FADE_MS : GLOW_FADE_MS);
     const ws = w.wo.toFixed(3), gs = w.go.toFixed(3);
     if (ws !== w.ws) { w.el.style.opacity = ws; w.ws = ws; }
     if (gs !== w.gs) { w.gl.style.opacity = gs; w.gs = gs; }
+    w.done = w.wo === look.w && w.go === look.g;
   }
 }
 function clearStack() {
@@ -250,12 +257,16 @@ function clearStack() {
 
 let restOn = false, posterOn = false, posterKey = "", posterNoteText = "";
 function setRest(on) { if (on !== restOn) { restOn = on; restEl.classList.toggle("on", on); } }
+// The poster: the song when it has no lyric to read, and with nothing playing just its note, so the
+// screen is never blank ("Nothing playing", "Waiting for Afterglow…").
 function setPoster(track, on, note = "") {
-  if (on && track) {
-    const k = (track.title || "") + "\n" + (track.artist || "");
-    if (k !== posterKey) { posterKey = k; posterTitle.textContent = track.title || ""; posterArtist.textContent = track.artist || ""; }
-    if (note !== posterNoteText) { posterNoteText = note; posterNoteEl.textContent = note; }
+  const k = track ? (track.title || "") + "\n" + (track.artist || "") : "";
+  if (on && k !== posterKey) {
+    posterKey = k;
+    posterTitle.textContent = track ? track.title || "" : "";
+    posterArtist.textContent = track ? track.artist || "" : "";
   }
+  if (note !== posterNoteText) { posterNoteText = note; posterNoteEl.textContent = note; }
   if (on !== posterOn) { posterOn = on; poster.classList.toggle("on", on); }
 }
 
@@ -302,16 +313,19 @@ function frame(now) {
   // lyrics
   if (track && track.id !== lastTrackId) { lastTrackId = track.id; clearStack(); }
   const lyr = ag.lyrics;
-  const synced = !!track && !!lyr && lyr.track_id === track.id && lyr.status === "synced" && hasLyricText(ag.syncedLines);
-  if (synced) {
-    const st = drawStack(track, ag.syncedLines, ag.livePositionMs(), dt, red || STILL, STILL);
+  // Timed lines, or plain lyrics laid out on an even share of the song: untimed lyrics are read as
+  // text, as in every look (shared/lyricstatus.js).
+  const lines = timedLines(track, lyr, ag.syncedLines);
+  const reading = !!lines;
+  if (reading) {
+    const st = drawStack(track, lines, ag.livePositionMs(), dt, red || STILL, STILL);
     setRest(st.rest && st.current < 0);
   } else {
     if (rows.size) clearStack();
     setRest(false);
   }
-  setPoster(track, !!track && !synced, synced ? "" : posterNote(track, lyr, ag.syncedLines));
-  card.update(track, opt.card && synced, songFraction(ag.positionMs(), track && track.duration_ms));
+  setPoster(track, !reading, reading ? "" : posterNote(track, lyr, ag.syncedLines, ag.connected));
+  card.update(track, opt.card && reading, songFraction(ag.positionMs(), track && track.duration_ms));
   grainHole.tick(now);
 }
 applySettings();

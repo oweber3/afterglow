@@ -124,7 +124,7 @@ class Controller extends EventEmitter {
     const entry = this.layout.entries.find((e) => e.number === number);
     if (!entry || !VIEWS.includes(view)) return;
     const on = view !== 'off';
-    await this.apply({ id: entry.id, view }, (data) => {
+    await this.apply({ id: entry.id, view, enabled: on }, (data) => {
       setMonitorView(data, entry.id, view, entry.name);
       if (on) {
         data.monitors[entry.id].enabled = true;
@@ -141,14 +141,19 @@ class Controller extends EventEmitter {
   // at once (it replaces an earlier hotkey change for the same thing, which in
   // mock mode would otherwise stick forever) until the backend's `monitors`
   // message confirms it, or `confirmMs` passes.
-  // change: { allEnabled?: bool, views: [[monitorId, view], ...] }
+  // change: { allEnabled?: bool, views: [[monitorId, view], ...], enabled?: [[monitorId, bool], ...] }
   noteSent(change) {
     if (!change) return;
     const until = this.now() + this.confirmMs;
     const ov = { allEnabled: this.overrides.allEnabled, views: new Map(this.overrides.views) };
     if (typeof change.allEnabled === 'boolean') ov.allEnabled = { value: change.allEnabled, until };
     for (const [id, view] of change.views || []) {
-      if (VIEWS.includes(view)) ov.views.set(id, { value: view, until });
+      if (VIEWS.includes(view)) ov.views.set(id, this.viewOverride(id, view, until));
+    }
+    // A screen switched off in Settings wins over a look picked just before.
+    for (const [id, enabled] of change.enabled || []) {
+      const o = ov.views.get(id);
+      if (o && o.enabledBy && !enabled) ov.views.set(id, { value: o.value, until: o.until });
     }
     this.overrides = ov;
     this.recompute();
@@ -156,11 +161,23 @@ class Controller extends EventEmitter {
     if (timer.unref) timer.unref();
   }
 
+  // enabledBy: the change that switches the screen on. Another look picked while that is
+  // pending keeps it, so if that change can't be saved the screen goes back to off.
+  viewOverride(id, view, until, enabled = false) {
+    const record = { value: view, until };
+    const before = this.overrides.views.get(id);
+    if (enabled) record.enabledBy = record;
+    else if (before && before.enabledBy && before.until > this.now()) record.enabledBy = before.enabledBy;
+    return record;
+  }
+
   async apply(change, editConfig) {
     const toFile = this.persist === 'config' && this.layout.source === 'backend';
     const until = toFile ? this.now() + this.confirmMs : Infinity;
     const ov = { allEnabled: this.overrides.allEnabled, views: new Map(this.overrides.views) };
-    const record = { value: 'allEnabled' in change ? change.allEnabled : change.view, until };
+    const record = 'allEnabled' in change
+      ? { value: change.allEnabled, until }
+      : this.viewOverride(change.id, change.view, until, change.enabled);
     if ('allEnabled' in change) ov.allEnabled = record;
     else ov.views.set(change.id, record);
     this.overrides = ov;
@@ -182,6 +199,9 @@ class Controller extends EventEmitter {
         if (back.allEnabled === record) back.allEnabled = null;
       } else if (back.views.get(change.id) === record) {
         back.views.delete(change.id);
+      } else {
+        const later = back.views.get(change.id);
+        if (later && later.enabledBy === record) back.views.set(change.id, { value: later.value, until: later.until });
       }
       this.overrides = back;
       this.recompute();
