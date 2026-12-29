@@ -16,7 +16,7 @@ import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { createBackdrop } from "../../shared/backdrop.js";
 import { readOptions, themeColors, STAR_SIZE, SKY_COUNT, SKY_MAX, LINGER_MS, STAR_POINTS } from "./options.js";
 import { mountCard, cardReserve } from "./card.js";
-import { layoutPages, rng } from "./walk.js";
+import { layoutPages, pageAt, rng } from "./walk.js";
 
 autoHideCursor();
 
@@ -284,19 +284,6 @@ function pagesFor(lineKey, words) {
   return pages;
 }
 
-// The page of stars a word of the line is in, and where in that page it sits. A line the sky holds
-// in one go has a single page, which is every line that fits.
-function pageOf(pages, index) {
-  let at = 0;
-  for (let p = pages.length - 1; p >= 0; p--) {
-    if (index >= pages[p].start) { at = p; break; }
-  }
-  const page = pages[at];
-  // A word past the last star the sky had room for rests on that star (walk.js pages them, so this
-  // only happens for a line the view could not lay out at all).
-  return { page, at, index: Math.max(0, Math.min(index - page.start, page.items.length - 1)) };
-}
-
 // What the walk needs from the view: a star's radius, the labels' size, and each word's width at it.
 // The canvas measures in the font the labels are drawn in, so the walk knows how wide they are.
 function walkFrame() {
@@ -402,13 +389,13 @@ function frame(now) {
       if (cw.index < 0) continue;
       const lineKey = `${track.id}|${line.start_ms}|${line.text}`;
       const pages = pagesFor(lineKey, cw.words);
-      const nowPage = pageOf(pages, cw.index);
-      const age = pos - cw.word.start_ms;
+      const nowPage = pageAt(pages, cw.words, pos, line.end_ms);
+      const age = nowPage.age;
       // A line longer than a skyful is drawn a page of stars at a time (walk.js), so the words being
       // sung always have stars: the page before gives way as the song reaches this page's first word.
       const before = nowPage.at > 0 ? pages[nowPage.at - 1] : null;
       if (before) {
-        const handover = 1 - clamp01((pos - cw.words[nowPage.page.start].start_ms) / FADE_MS);
+        const handover = 1 - clamp01(nowPage.elapsed / FADE_MS);
         if (handover > 0.003) {
           drawConstellation(before.items, before.items.length - 1, SETTLED_MS, colors,
             starA * handover, (lineAlpha / starA) * handover, idleT, reduced, false);

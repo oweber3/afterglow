@@ -41,7 +41,7 @@ contextBridge.exposeInMainWorld('afterglowSettings', {
     return ipcRenderer.invoke('settings:app-prefs', patch);
   },
   // Lights page (settings/lights.js): true while it is open turns the feed's `lights` topic on;
-  // `lights` messages then arrive through onMessage. An action is {action: 'discover' | 'pair' | 'cancel' | 'forget' | 'identify' | 'govee_scan', ...}.
+  // `lights` messages then arrive through onMessage. An action is {action: 'discover' | 'pair' | 'cancel' | 'forget' | 'identify' | 'govee_scan' | 'bluetooth_scan', ...}.
   lightsSubscribe(on) {
     ipcRenderer.send('settings:lights-subscribe', Boolean(on));
   },
@@ -51,5 +51,11 @@ contextBridge.exposeInMainWorld('afterglowSettings', {
   // 'check' (Check for updates) or 'act' (Restart now / Download update / Open download page).
   updates(action) {
     return ipcRenderer.invoke('settings:updates', { action: String(action) });
+  },
+  // Credits (General): the third-party notices that ship with the app, opened by the main
+  // process in the user's own viewer. The page names no path: the app's one file is all it can
+  // open. Resolves to '' when it opened, or to what went wrong.
+  openNotices() {
+    return ipcRenderer.invoke('settings:open-notices');
   },
 });

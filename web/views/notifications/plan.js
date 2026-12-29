@@ -1,3 +1,5 @@
+import { timedIndex } from "../../shared/lineprogress.js";
+
 // Notifications, the model half: a browser port of Stanza's Sources/NotificationsPlan.swift.
 //
 // Stanza is a macOS lyric overlay by Harvey Rayhanson (Rayhanson-Git), MIT licensed, revision
@@ -144,7 +146,7 @@ export const RULES = Object.freeze({
   headBreakPause: 0.28,
   headBreakMarks: Object.freeze([",", ".", ";", ":", "!", "?", "\u2026"]),
   // Widget text fit
-  widgetSizes: Object.freeze([30, 26, 22, 19, 16]),
+  widgetSizes: Object.freeze([30, 26, 22, 19, 16]), widgetMinSize: 10,
   widgetLineHeight: 34, widgetLineHeightRatio: 1.12,
   widgetMaxTextHeight: 86,
   rebalanceWidest: 294.8498, rebalanceStep: 18.8202, rebalanceNarrowest: 156.835,
@@ -334,16 +336,27 @@ function balanced(measured, long) {
   return best;
 }
 
-// The widget's big lyric: the largest size whose rows fit, with rows evened out.
+// The widget's big lyric: the largest size whose rows fit, with rows evened out. A row has to fit
+// the text column in both directions: a lyric word with no space in it (a hyphenated run, say) gets
+// a row of its own and cannot be wrapped, so the height alone would let it run off the card's edge.
 function widgetText(line, long, measure) {
   const attempt = (size) => balanced(measuredLine(line, widgetType(size), measure), long);
+  const fits = (layout) => layout.size.height <= RULES.widgetMaxTextHeight
+    && layout.size.width <= METRICS.widgetTextWidth;
+  let layout = null;
   for (const size of RULES.widgetSizes) {
-    const layout = attempt(size);
-    // A row holds whatever the wrap puts in it, so a line that fits the block's height can still be
-    // wider than its column: one unbroken word wider than a row, which the wrap never breaks.
-    if (layout.size.height <= RULES.widgetMaxTextHeight && layout.size.width <= METRICS.widgetTextWidth) return layout;
+    layout = attempt(size);
+    if (fits(layout)) return layout;
   }
-  return wholeLine(widgetType(RULES.widgetSizes[RULES.widgetSizes.length - 1]), line, long, measure);
+  // Wider than the column even at the smallest size in the table: step down from it until the word
+  // is inside the card, so a line is shrunk rather than cut off at the edge.
+  let size = RULES.widgetSizes[RULES.widgetSizes.length - 1];
+  while (layout.size.width > METRICS.widgetTextWidth && size > RULES.widgetMinSize) {
+    size -= 1;
+    layout = attempt(size);
+  }
+  if (fits(layout)) return layout;
+  return wholeLine(widgetType(RULES.widgetSizes.at(-1)), line, long, measure);
 }
 
 // MARK: A line taller than the widget's text block
@@ -378,16 +391,10 @@ function wholeLine(type, line, long, measure) {
   return layoutLine(measured, limit, long);
 }
 
-// The row of a layout the song has reached: the row of its newest word, or the first row before any
-// of them is sung.
+// A split word has one timestamp but its pieces can cover many rows.
 function sungRow(layout, position) {
-  const lineHeight = layout.type.lineHeight;
-  let row = 0;
-  for (const word of layout.words) {
-    if (word.start > position) continue;
-    row = Math.round(word.y / lineHeight);
-  }
-  return row;
+  const word = layout.words[timedIndex(layout.words, position)];
+  return word ? Math.round(word.y / layout.type.lineHeight) : 0;
 }
 
 // The window of rows a text block of `blockHeight` shows at `position`: the rows that hold the word

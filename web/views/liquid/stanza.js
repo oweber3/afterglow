@@ -1,3 +1,5 @@
+import { timedIndex } from "../../shared/lineprogress.js";
+
 // Liquid, ported from Stanza: the layout, the timing and the seeded maths, with no DOM.
 //
 // Source: Stanza @ a98885b (MIT, Copyright (c) 2026 Harvey Rayhanson / Rayhanson-Git).
@@ -365,28 +367,6 @@ export function buildScene({
   };
 }
 
-// The row the song has reached: the last row whose first word has been sung, or the first row before
-// any of them is.
-function sungRow(scene, position) {
-  const starts = scene.rowStarts;
-  const last = starts.length - 1;
-  if (last < 1) return 0;
-  // Every row is first sung at the same moment — one word holding the whole line, or lyrics without
-  // word timing — so the rows cannot follow the words: they follow the line's own time instead.
-  if (starts[0] === starts[last]) {
-    const from = scene.words[0].start;
-    const to = scene.words[scene.words.length - 1].end;
-    if (!(to > from)) return 0;
-    return Math.min(last, Math.max(0, Math.floor(((position - from) / (to - from)) * (last + 1))));
-  }
-  let row = 0;
-  for (let index = 0; index <= last; index += 1) {
-    if (starts[index] > position) break;
-    row = index;
-  }
-  return row;
-}
-
 // How far the block is moved so the band shows the rows that hold the word being sung, in px: 0 for
 // a line the band holds whole, and otherwise the shift that brings the sung row's middle to the
 // band's, stopped where the block would leave a gap at either end of the band. The view adds it to
@@ -395,7 +375,7 @@ export function scrollAt(scene, position) {
   const { blockHeight, band, lineHeight, rows } = scene;
   if (blockHeight <= band) return 0;
   const limit = (blockHeight - band) / 2;
-  const wanted = -lineHeight * (sungRow(scene, position) + 0.5 - rows.length / 2);
+  const wanted = -lineHeight * (timedIndex(scene.rowStarts, position, scene.words.at(-1).end) + 0.5 - rows.length / 2);
   return Math.min(limit, Math.max(-limit, wanted));
 }
 

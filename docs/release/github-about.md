@@ -1,8 +1,8 @@
-# GitHub "About" draft (for the owner to approve; not applied)
+# GitHub "About" text (applied to the repository 2026-12-09)
 
 **Description** (about 270 characters):
 
-Synced lyrics for Apple Music on every screen. Ten animated lyric views, live album art, a glow around your displays and a player bar. Philips Hue and Govee lights follow the album colours. Free desktop app for Windows 11 and Mac, no account needed.
+Synced lyrics for Apple Music on every screen. Fourteen animated lyric looks, live album art, a glow around your displays and a player bar. Philips Hue and Govee lights follow the album colors. Free desktop app for Windows 11 and Mac, no account needed.
 
 **Website:** https://oweber3.github.io/afterglow/
 

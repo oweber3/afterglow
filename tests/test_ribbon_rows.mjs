@@ -65,7 +65,12 @@ test("the view spaces its rows and fits its type by these numbers, and lifts by 
   assert.match(js, /const fsH = \(0\.86 \* \(H - reserve\) - 2 \* A\) \/ rowFit\(cnt\)/,
     "the vertical fit uses the room a row takes");
   assert.match(js, /rowGap\(n, plan\.fs, \{ portrait, H, reserve, A \}\)/, "and the rows are spaced by it");
-  assert.match(js, /const px = rowLift\(lf \* LIFT, w\.row\.fs\)/, "and the lift is held to the air between rows");
+  assert.match(js, /const px = rowLift\(lf \* LIFT, w\.row\.fs, w\.row\.idx\)/, "and the lift is held to the air between rows");
   assert.doesNotMatch(js, /function rowGap/, "the view keeps no spacing of its own");
   assert.doesNotMatch(js, /\* 1\.75/, "nor the old widened spacing");
+});
+
+test("AG31: the top row keeps Ribbon's full lift", () => {
+  assert.equal(rowLift(0.17, 100, 0), 17);
+  assert.ok(rowLift(0.17, 100, 1) < 11);
 });

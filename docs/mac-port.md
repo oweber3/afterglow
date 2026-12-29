@@ -1,6 +1,6 @@
 # Afterglow on a Mac: what works, what doesn't, what to do
 
-> **Status (2026-12-03, on the Mac): the Mac backend is written and checked against Music playing.** `afterglow/platform/macos/` has the Apple Music reader (AppleScript, option A of 2.1), monitors through CoreGraphics (2.4, points x each display's own scale, so `electron/lib/match.js`'s non-Windows rule matches), `cache_dir` = `~/Library/Caches/Afterglow`, `stdin_read_pending` = `False`. System audio: 2.3 option C, done and checked live the same day (see the audio note below). `requirements.txt` has the `pyobjc` lines, `run.sh` exists, the Electron home/settings windows recognise `com.apple.Music` as Apple Music, and the Windows-only tests skip on a Mac. Tests: `tests/test_platform_macos.py`.
+> **Status (2026-12-03, on the Mac): the Mac backend is written and checked against Music playing.** `afterglow/platform/macos/` has the Apple Music reader (AppleScript, option A of 2.1), monitors through CoreGraphics (2.4, points x each display's own scale, so `electron/lib/match.js`'s non-Windows rule matches), `cache_dir` = `~/Library/Caches/Afterglow`, `stdin_read_pending` = `False`. System audio: 2.3 option C, done and checked live the same day (see the audio note below). `requirements.txt` has the `pyobjc` lines, `run.sh` exists, the Electron home/settings windows recognize `com.apple.Music` as Apple Music, and the Windows-only tests skip on a Mac. Tests: `tests/test_platform_macos.py`.
 >
 > What the live check found (a streamed Apple Music song, macOS 27.2):
 > - **Music answers about one Apple event per screen frame (16.7 ms)**, the same from `osascript`. So a read is three events (position, state, the track's whole property record): about 47 ms. Shuffle/repeat are read every 2 s and after their controls.
@@ -11,7 +11,7 @@
 > - **Lyrics** came through (LRCLIB, synced), art served, status correct.
 >
 > - **Controls, sent to Music live:** play/pause, next, previous, seek, shuffle and repeat all work (each 16-34 ms). "Previous" is Music's "back track": within the first seconds of a song it goes to the previous song, later it restarts the song. Through the backend's websocket, pause/resume/seek show up as a playback change 130-260 ms after the request.
-> - **Seeking a streamed song:** Music reports the new position at once, then about 0.7 s later reports it about 0.63 s earlier (seen on both a forward and a backward seek), presumably while the stream buffers. The clock follows that as a second small "seek", so the lyrics step back once by about 0.6 s. Music's own behaviour, not the reader's; worth a look in the clock (e.g. treat a small backward re-report within a second of our own seek as part of it) if it shows in the views.
+> - **Seeking a streamed song:** Music reports the new position at once, then about 0.7 s later reports it about 0.63 s earlier (seen on both a forward and a backward seek), presumably while the stream buffers. The clock follows that as a second small "seek", so the lyrics step back once by about 0.6 s. Music's own behavior, not the reader's; worth a look in the clock (e.g. treat a small backward re-report within a second of our own seek as part of it) if it shows in the views.
 >
 > **Electron (2.7), done the same day:** lyric windows use simple full screen (no Spaces), the glow is allowed over the menu bar, a menu bar template icon, a Mac app menu (⌘, ⌘Q), Dock click opens the home window, a notification instead of the tray balloon, Mac wording and ⌃⌥ key symbols in the home and settings windows, "Open at login" for a packaged app only. Checked live on one built-in display with the real backend: home window, start full screen, kinetic view with live lyrics, glow at the right place, settings, Esc and the View menu out of full screen. Details: electron/README.md "Mac".
 >
@@ -36,7 +36,7 @@ Status: investigation only (read from the code on the PC, nothing run on a Mac).
 - Most of Afterglow (the seven views, the lyric lookup, the timing clock, the server, the mock feed, most tests) is plain Python and plain web code and runs on any computer. You can see all of it working on a Mac, against the mock, on day one.
 - Four things are Windows-only and need a Mac equivalent: **reading what Apple Music is playing**, **listening to system audio** (for the beat), **detecting monitors**, and a handful of **Electron window/hotkey/startup details**.
 - Today the real backend does not even start on a Mac: it imports Windows-only code at start-up (`afterglow/engine.py` imports `afterglow/smtc.py`, which imports `winrt`; `afterglow/__main__.py` imports `afterglow/monitors.py`, which raises an error on anything but Windows). The mock feed does not import the backend, so it starts fine.
-- Roughly 60% of the porting work can be done now on this PC (a clean "platform boundary", about a day, no behaviour change). The Mac-specific parts (Apple Music reader, monitors, audio, window behaviour, signing) can only be written and tested on a Mac.
+- Roughly 60% of the porting work can be done now on this PC (a clean "platform boundary", about a day, no behavior change). The Mac-specific parts (Apple Music reader, monitors, audio, window behavior, signing) can only be written and tested on a Mac.
 
 ---
 
@@ -51,7 +51,7 @@ Evidence is "no Windows-only imports or APIs in the file". I searched every file
 | Lyric lookup (AMLL + LRCLIB) | `afterglow/lyrics.py`, `lyrics_amll.py` | Only `httpx`, `yaml`. One Windows habit: the cache folder (see section 2.5). |
 | Motion artwork lookup | `afterglow/motion_art.py` | `httpx` only; same cache-folder habit. |
 | Position clock | `afterglow/clock.py` | Pure maths, no imports beyond `collections`/`dataclasses`. |
-| Protocol, colour, track IDs | `afterglow/protocol.py`, `color.py`, `trackinfo.py` | Pure Python (+ Pillow). |
+| Protocol, color, track IDs | `afterglow/protocol.py`, `color.py`, `trackinfo.py` | Pure Python (+ Pillow). |
 | Config file | `afterglow/config.py` | Plain JSON next to the repo; `os.replace` works everywhere. |
 | Server | `afterglow/server.py` | FastAPI/uvicorn. Its one Windows function, `stdin_read_pending`, returns `False` immediately when `os.name != "nt"`, which is harmless. |
 | The mock feed | `mock/feed.py` | Does not import the backend. Already has a non-Windows keyboard path (`termios`) beside the Windows one (`msvcrt`). Needs `ffmpeg` only for `--motion`. |
@@ -79,7 +79,7 @@ What it does on Windows: `MediaReader` (class) uses Windows' System Media Transp
 - `start()` / `pick_session()`: gets the session list, prefers the one whose app id contains "applemusic", else the current one.
 - `read()`: title, artist, album, duration, position, `last_updated_time` (a timestamp saying how fresh the position is), playing/paused, which controls the player allows, shuffle, repeat.
 - `control()`: play/pause, next, previous, seek, shuffle, repeat.
-- `read_thumbnail()`: the album art bytes (`engine.py` `_refresh_art` turns them into a cached JPEG and picks colours).
+- `read_thumbnail()`: the album art bytes (`engine.py` `_refresh_art` turns them into a cached JPEG and picks colors).
 - The engine only touches the reader through `read()`, `control()`, `read_thumbnail()` and the `MediaSnapshot` fields (`engine.py` lines about 247, 354, 636), so a Mac reader needs to provide exactly those.
 
 Mac options for Apple Music (the Music app):
@@ -121,7 +121,7 @@ What it does: `detect_monitors()` uses Win32 `QueryDisplayConfig`, `GetMonitorIn
 
 Mac equivalent: CoreGraphics via PyObjC (`CGGetActiveDisplayList`, `CGDisplayVendorNumber`, `CGDisplayModelNumber`, `CGDisplaySerialNumber`, `CGDisplayBounds`, `CGDisplayRotation`) and `NSScreen.localizedName` for the name. That gives a stable ID without parsing EDID. Alternatively, let Electron's `screen` API be the source of truth (it already lists displays with bounds and scale), which avoids PyObjC but means the backend gets the list from the app, a protocol detour. Recommendation: PyObjC in Python, keep one source.
 
-Catch, in the Electron side: `electron/lib/match.js` matches backend monitors to Electron displays by position and size. On Windows it uses `screen.dipToScreenRect` (`electron/main.js` `refreshDisplays`, Windows only); elsewhere it falls back to "DIP x scale factor", which the code comment says is only exact when all displays have the same scale. On a Mac the simplest consistent rule is that the Mac monitor provider reports the same numbers (points x scale) so the existing fallback matches; mixed Retina/non-Retina setups need testing. Needs: no permission. **Unsure** about `NSScreen.localizedName` behaviour on external monitors (usually fine).
+Catch, in the Electron side: `electron/lib/match.js` matches backend monitors to Electron displays by position and size. On Windows it uses `screen.dipToScreenRect` (`electron/main.js` `refreshDisplays`, Windows only); elsewhere it falls back to "DIP x scale factor", which the code comment says is only exact when all displays have the same scale. On a Mac the simplest consistent rule is that the Mac monitor provider reports the same numbers (points x scale) so the existing fallback matches; mixed Retina/non-Retina setups need testing. Needs: no permission. **Unsure** about `NSScreen.localizedName` behavior on external monitors (usually fine).
 
 ### 2.5 Config and cache paths (easy)
 
@@ -137,12 +137,12 @@ Catch, in the Electron side: `electron/lib/match.js` matches backend monitors to
 
 ### 2.7 Electron specifics (medium; needs a Mac to get right)
 
-| Where | Windows behaviour | Mac issue / fix |
+| Where | Windows behavior | Mac issue / fix |
 |---|---|---|
-| `electron/lib/windows.js` `open`/`place` | Borderless window, `setBounds` then `setFullScreen(true)`, `skipTaskbar`. Comment says it must stay `resizable` with the thick frame for Windows quirks. | `skipTaskbar` does nothing on a Mac. `setFullScreen(true)` on a Mac uses native full-screen: each window gets its own Space with a slide animation, and the menu bar/Dock behaviour differs. Likely better: `simpleFullscreen` or a high window level, plus hiding the Dock icon with `app.dock.hide()`. Needs trial on real monitors. **Unsure** how native full-screen behaves with 3 screens when "Displays have separate Spaces" is on (default). |
+| `electron/lib/windows.js` `open`/`place` | Borderless window, `setBounds` then `setFullScreen(true)`, `skipTaskbar`. Comment says it must stay `resizable` with the thick frame for Windows quirks. | `skipTaskbar` does nothing on a Mac. `setFullScreen(true)` on a Mac uses native full-screen: each window gets its own Space with a slide animation, and the menu bar/Dock behavior differs. Likely better: `simpleFullscreen` or a high window level, plus hiding the Dock icon with `app.dock.hide()`. Needs trial on real monitors. **Unsure** how native full-screen behaves with 3 screens when "Displays have separate Spaces" is on (default). |
 | `electron/overlay/manager.js` (glow) | Transparent, click-through, `alwaysOnTop` at `'screen-saver'` level, `focusable: false`, `thickFrame: false`. | Transparent click-through windows work on a Mac. To appear above full-screen apps it needs `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })` (**unsure** if enough). `thickFrame` is Windows-only (ignored). |
 | `electron/main.js` `registerHotkeys` | Ctrl+Alt+S/A/1/2/3/Q via `globalShortcut`. | Works in principle (**unsure** whether Ctrl+Option combos clash with typing characters; Option+letter types symbols in text fields, but global shortcuts intercept first). Mac convention is Cmd+Option. The tray menu shows these as accelerators text only (`registerAccelerator: false`). Suggested: `CommandOrControl+Alt+...` or Cmd+Option. |
-| `electron/main.js` tray + `lib/trayicon.js` | Tray icon drawn in code; click opens the menu. | Mac menu-bar icons should be small "template" images (monochrome, 16x16/22x22 pt); the drawn colour icon would look out of place but works. |
+| `electron/main.js` tray + `lib/trayicon.js` | Tray icon drawn in code; click opens the menu. | Mac menu-bar icons should be small "template" images (monochrome, 16x16/22x22 pt); the drawn color icon would look out of place but works. |
 | `electron/main.js` `refreshDisplays` | `screen.dipToScreenRect` (Windows only). | Falls back automatically; see 2.4. |
 | `electron/lib/settingsbridge.js` `loginItemSpec` and settings page text | "Launch at Windows startup"; returns `supported: false` unless `platform === 'win32'`. | Electron's `app.setLoginItemSettings` also works on a Mac (`openAtLogin`). Change the platform check and the label ("Launch at login"). Easy. |
 | `app.on('window-all-closed')` | Keeps running in the tray. | Fine. A Mac also needs `activate`/Cmd+Q handling (small). |
@@ -168,7 +168,7 @@ Does not exist yet (the `installer` task has only been specified, `docs/agents/i
 
 ## 3. What can be prepared on this PC now, and what needs a Mac
 
-### Can be done on the PC (no behaviour change, fully testable here)
+### Can be done on the PC (no behavior change, fully testable here)
 
 A "platform boundary": the rest of the backend imports only an interface; Windows code moves behind it unchanged.
 
@@ -205,7 +205,7 @@ Size estimate: about 700 lines move without changes (`smtc.py` 219, `monitors.py
 - The Apple Music reader (permissions, real timing accuracy, artwork for streamed tracks).
 - Monitor detection and its matching to Electron displays on Retina/mixed setups.
 - System audio capture, whichever option.
-- Window behaviour: full-screen Spaces, Dock/menu bar, glow overlay above full-screen apps, hotkeys, tray icon.
+- Window behavior: full-screen Spaces, Dock/menu bar, glow overlay above full-screen apps, hotkeys, tray icon.
 - Building, signing, notarizing the app. Fonts and screenshot baselines.
 
 Rough Mac-side effort once the boundary exists (guesses): reader 2 to 3 days, monitors 1 day, window/hotkey/tray polish 2 to 3 days, audio 0 (skip) to 3+ days, packaging and signing 2 days.
@@ -234,7 +234,7 @@ If steps 4 and 5 work, the shared parts are confirmed.
 1. Do the platform refactor (section 3) on the PC first; pull it on the Mac.
 2. Write `platform/macos/media.py` (AppleScript reader). Check, in this order: permission prompt appears and is accepted; title/artist/album/duration; position while playing and after a seek (measure drift); play/pause/next/previous/seek/shuffle/repeat; artwork for a library track and for a streamed track.
 3. Write `platform/macos/monitors.py`; check IDs are stable across reboots and replugging, and match Electron displays.
-4. Electron: window behaviour, hotkeys, tray, login item.
+4. Electron: window behavior, hotkeys, tray, login item.
 5. Audio (decide A/B/C/D from 2.3).
 6. Add `run.sh`, README Mac section.
 

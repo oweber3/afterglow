@@ -5,6 +5,11 @@
 //   m.setTrack(track, now); m.setPlayback(playing, now); m.setAudio(msg, now);
 //   m.setConnected(bool, now); m.setReducedMotion(bool, now);
 //   const out = m.step(now);   // {visibility, brightness, flare, weights, palettes, ...}
+//   const look = frameLook(out);   // the numbers one frame writes, rounded
+//
+// frameLook + OutputPacer are what keeps a glow page cheap: an update at the rate
+// the beat and the palette move at, and no DOM writes at all for a frame whose
+// picture is the one already on screen.
 
 export const DEFAULT_PALETTE = Object.freeze(["#e0457b", "#7b2cbf", "#3a86ff"]);
 
@@ -24,13 +29,24 @@ export const DEFAULTS = Object.freeze({
   waveSpring: Object.freeze({ stiffness: 600, damping: 34, mass: 1 }),
   waveDelayMs: 40,
   waveHoldMs: 110,
+  // The beat is timed, not sampled: its flare is held for 80 ms and its wave runs
+  // from 40 to 150 ms after it, so a page that only looked every 200 ms would step
+  // over both and show next to nothing. For this long after a beat the page takes
+  // every screen frame instead of its cap, so the flare and the wave are the ones the
+  // screen's own rate shows. The burst ends at a fixed time, not when the beat's
+  // springs settle: at 120 BPM the beats are 500 ms apart and orbit's push outlives
+  // them, so waiting for rest would leave the page uncapped for good. Orbit's push is
+  // usually still easing when the burst ends; the cap draws the rest of it, and the
+  // values are still exact ones, because every beat is integrated from its own
+  // arrival time rather than from the frame that noticed it (GlowModel.step).
+  beatShowMs: 300,          // every screen frame for this long after a beat
   reducedEaseMs: 150,       // reduced motion: plain exponential approach, no overshoot
   crossfadeMs: 800,         // palette change on track change
   pauseFadeAfterMs: 5000,   // fade out after being paused this long
   fadeOutMs: 1500,
   fadeInMs: 600,
   maxStepMs: 250,           // longer frame gaps (sleep, hidden) are clamped
-  // Styles ("orbit" | "pulse" | "drift") and settings
+  // Styles ("orbit" | "pulse" | "drift" | "ambient") and settings
   style: "orbit",
   styleFadeMs: 700,         // switching style cross-fades over this long
   beatSensitivity: 0.7,     // default; gain = sensitivity / 0.7 (1 = the pulse flare as designed)
@@ -48,9 +64,9 @@ export const DEFAULTS = Object.freeze({
   seed: 0,                  // deterministic starting phases (0 = reference prototype phases)
 });
 
-export const STYLES = Object.freeze(["orbit", "pulse", "drift"]);
+export const STYLES = Object.freeze(["orbit", "pulse", "drift", "ambient"]);
 
-// "orbit" | "pulse" | "drift", or null for anything else.
+// "orbit" | "pulse" | "drift" | "ambient", or null for anything else.
 export function normStyle(s) {
   if (typeof s !== "string") return null;
   const v = s.trim().toLowerCase();
@@ -106,6 +122,151 @@ export function driftSample(u, pos, tMs, phases = DRIFT_WAVES.map((w) => w.phase
     alpha: 0.015 + 0.985 * Math.pow(level, 1.5),
     halfWidth: 0.35 + 2.85 * Math.pow(level, 1.15),
   };
+}
+
+// The offsets that turn driftSample's waves into sin(TAU * freq * u + offset): one per
+// wave, for this frame. The shader (and driftField) evaluate the waves per pixel from these.
+export function driftWaveOffsets(pos, tMs, phases = DRIFT_WAVES.map((w) => w.phase)) {
+  const tSec = tMs * 0.001;
+  return DRIFT_WAVES.map((wv, k) => phases[k] + tSec * wv.drift - TAU * wv.freq * pos);
+}
+
+// Where the drift colours sit along the line: the palette runs once round the edge,
+// carried along by the travel and slowly turning on its own.
+export const driftColorShift = (pos, tMs) => pos * 0.65 - tMs * 0.001 * 0.02;
+
+// -- drift geometry and shading ---------------------------------------------------------
+// The line runs on a rounded rectangle `margin` px in from the screen edge (corner radius
+// `radius`). Every pixel near the edge is given two numbers: u, how far round the line it
+// is (0..1, clockwise from the middle of the right edge), and d, its distance from the line
+// (positive inward). Its brightness and colour follow from those alone (driftShade), so
+// the glow is one smooth field: no polygon edges, no scaled-up low-resolution copies.
+// Round each corner, inside a `turn` px square, u follows the angle round the square's
+// inner corner point, so it runs on without a crease from one edge to the next.
+// overlay.mjs draws this per pixel in a shader; the copy here is the reference the tests
+// check, and the fallback when there is no WebGL.
+export const DRIFT = Object.freeze({
+  margin: 6,     // the line's distance from the screen edge, px
+  radius: 14,    // the line's corner radius, px
+  turn: 40,      // corner squares in which u follows the angle, px
+  depth: 32,     // how far in from the screen edge anything is drawn (the strips), px
+  outRate: 60,   // updates a second while drift moves (it is all motion), at most the screen's
+});
+
+// The line's rounded rectangle for a w x h screen, with the arc length at the start of
+// each piece, clockwise from the middle of the right edge. Null when the screen is too small.
+export function driftPath(w, h, o = DRIFT) {
+  const W = w - 2 * o.margin, H = h - 2 * o.margin;
+  if (!(W > 40 && H > 40)) return null;
+  const r = Math.min(o.radius, W * 0.45, H * 0.45);
+  const turn = Math.max(r, Math.min(o.turn, W * 0.5, H * 0.5));
+  const arc = Math.PI * 0.5 * r;
+  const L = o.margin, T = o.margin, R = w - o.margin, B = h - o.margin;
+  const sB = H / 2 - r + arc;         // bottom edge, from x = R - r going left
+  const sL = sB + W - 2 * r + arc;    // left edge, from y = B - r going up
+  const sT = sL + H - 2 * r + arc;    // top edge, from x = L + r going right
+  const sR = sT + W - 2 * r + arc;    // right edge, from y = T + r going down
+  const perim = sR + H / 2 - r;
+  return { w, h, L, T, R, B, W, H, r, turn, cx: w / 2, cy: h / 2, sB, sL, sT, sR, perim };
+}
+
+// Arc length round the line of the straight edges' nearest point (p: driftPath).
+function edgeS(p, edge, x, y) {
+  if (edge === "r") return y >= p.cy ? y - p.cy : p.sR + (y - p.T - p.r);
+  if (edge === "b") return p.sB + (p.R - p.r - x);
+  if (edge === "l") return p.sL + (p.B - p.r - y);
+  return p.sT + (x - p.L - p.r);
+}
+
+// The corner squares: inner corner point, the direction the line comes in from (e),
+// the one it leaves towards (x), and the edges before and after.
+const DRIFT_CORNERS = [
+  { k: "br", at: (p) => [p.R - p.turn, p.B - p.turn], e: [1, 0], x: [0, 1], from: "r", to: "b" },
+  { k: "bl", at: (p) => [p.L + p.turn, p.B - p.turn], e: [0, 1], x: [-1, 0], from: "b", to: "l" },
+  { k: "tl", at: (p) => [p.L + p.turn, p.T + p.turn], e: [-1, 0], x: [0, -1], from: "l", to: "t" },
+  { k: "tr", at: (p) => [p.R - p.turn, p.T + p.turn], e: [0, -1], x: [1, 0], from: "t", to: "r" },
+];
+
+// { u, d } for the point (x, y): see DRIFT above.
+export function driftLocate(p, x, y) {
+  // d: the rounded rectangle's signed distance, turned to positive inward.
+  const qx = Math.abs(x - p.cx) - (p.W / 2 - p.r), qy = Math.abs(y - p.cy) - (p.H / 2 - p.r);
+  const sdf = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - p.r;
+  const d = -sdf;
+  let s;
+  const inR = x > p.R - p.turn, inL = x < p.L + p.turn, inB = y > p.B - p.turn, inT = y < p.T + p.turn;
+  const corner = inB && inR ? 0 : inB && inL ? 1 : inT && inL ? 2 : inT && inR ? 3 : -1;
+  if (corner >= 0) {
+    const c = DRIFT_CORNERS[corner];
+    const [ax, ay] = c.at(p);
+    const vx = x - ax, vy = y - ay;
+    const t = clamp(Math.atan2(vx * c.x[0] + vy * c.x[1], vx * c.e[0] + vy * c.e[1]) / (Math.PI / 2), 0, 1);
+    // Where the square meets the edge before it and the edge after it.
+    const s0 = edgeS(p, c.from, ax + c.e[0] * p.turn, ay + c.e[1] * p.turn);
+    let s1 = edgeS(p, c.to, ax + c.x[0] * p.turn, ay + c.x[1] * p.turn);
+    if (s1 < s0) s1 += p.perim; // a screen so short the top-right square reaches the lap's start
+    s = s0 + (s1 - s0) * t;
+  } else {
+    const dr = p.R - x, dl = x - p.L, db = p.B - y, dt = y - p.T;
+    const m = Math.min(dr, dl, db, dt);
+    s = edgeS(p, m === dr ? "r" : m === db ? "b" : m === dl ? "l" : "t", x, y);
+  }
+  return { u: mod(s / p.perim, 1), d };
+}
+
+// The waves' level at u (driftSample's, from driftWaveOffsets).
+export function driftLevel(u, offsets) {
+  let wave = 0;
+  for (let k = 0; k < DRIFT_WAVES.length; k++) wave += DRIFT_WAVES[k].amp * Math.sin(TAU * DRIFT_WAVES[k].freq * u + offsets[k]);
+  return clamp((wave + 0.62) / 1.32, 0, 1);
+}
+
+const DRIFT_INNER = DRIFT.depth - DRIFT.margin; // the strips' inner edge, from the line
+const smoothstep = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+// One pixel's light at distance d from the line (positive inward) where the waves' level
+// is `level`. `bw`: the border setting over 6 (thickness scale); `px`: one device pixel in
+// px (the line's anti-aliasing). Returns the opacities of the bright line (core) and the
+// soft glow round it (glow), and how far the line's colour runs to white (hot, 0..0.5):
+// the middle of a wide stretch burns white-hot.
+export function driftShade(d, level, bw = 1, px = 1, out = {}) {
+  const alpha = 0.015 + 0.985 * Math.pow(level, 1.5);
+  const hw = (0.35 + 2.85 * Math.pow(level, 1.15)) * bw;
+  const ad = Math.abs(d);
+  const beyond = Math.max(0, ad - hw);         // distance past the line's own edge
+  const sigma = 2.0 + 1.6 * hw, reach = 3.0 + 1.6 * hw; // a close halo and a longer, fainter tail
+  let glow = alpha * (0.7 * Math.exp(-((beyond / sigma) ** 2)) + 0.3 * Math.exp(-beyond / reach));
+  // Inward, the glow is gone before the strips end (depth), so they have no visible edge.
+  if (d > 0) glow *= 1 - smoothstep(DRIFT_INNER - 12, DRIFT_INNER, d);
+  out.core = clamp((hw - ad) / px + 0.5, 0, 1) * alpha;
+  out.hot = clamp(1 - ad / Math.max(hw * 0.7, px), 0, 1) * level * 0.5;
+  out.glow = glow;
+  return out;
+}
+
+// Colours along the line: 256 steps round the palette (c0 -> c1 -> c2 -> c0), blended in
+// OKLab, as r, g, b bytes; `tone` is vivid (the line) or glowTone (the glow). The shader and
+// the CPU copy blend linearly between neighbouring steps.
+export function driftColorTable(palette, tone) {
+  const pal = palette.map(tone);
+  const rgb = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const seg = (i / 256) * 3;
+    const j = Math.min(2, Math.floor(seg));
+    const v = parseInt(mixOklab(pal[j], pal[(j + 1) % 3], seg - j).slice(1), 16);
+    rgb[i * 3] = v >> 16; rgb[i * 3 + 1] = (v >> 8) & 255; rgb[i * 3 + 2] = v & 255;
+  }
+  return rgb;
+}
+
+// The whole of it for one pixel: { u, d, level, core, hot, glow }.
+export function driftField(p, x, y, offsets, bw = 1, px = 1) {
+  const { u, d } = driftLocate(p, x, y);
+  const level = driftLevel(u, offsets);
+  return driftShade(d, level, bw, px, { u, d, level });
 }
 
 const mod = (a, n) => ((a % n) + n) % n;
@@ -225,6 +386,22 @@ export function isColor(c) {
   return typeof c === "string" && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
 }
 
+export const SIDES = Object.freeze(["top", "right", "bottom", "left"]);
+
+// track.palette_sides ({top, right, bottom, left} of #rgb/#rrggbb lists, clockwise)
+// or null when missing/invalid (ambient then falls back to paletteOf(track)).
+export function sidesOf(track) {
+  if (!track || !track.palette_sides || typeof track.palette_sides !== "object") return null;
+  const out = {};
+  for (const side of SIDES) {
+    const raw = track.palette_sides[side];
+    if (!Array.isArray(raw) || raw.length === 0) return null;
+    const colors = raw.filter(isColor);
+    if (colors.length !== raw.length) return null;
+    out[side] = colors;
+  }
+  return out;
+}
 // track.palette (3 colors), else track.color, else the default palette.
 export function paletteOf(track) {
   if (!track) return null;
@@ -289,24 +466,32 @@ export function fixedAccent(settings) {
 }
 
 const samePalette = (a, b) => !!a && !!b && a.length === b.length && a.every((c, i) => c.toLowerCase() === b[i].toLowerCase());
+const sameSides = (a, b) => {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return SIDES.every((s) => samePalette(a[s], b[s]));
+};
 
 // Two palette slots cross-faded linearly (eased on output) over `durationMs`.
 export class Crossfade {
   constructor(durationMs = DEFAULTS.crossfadeMs) {
     this.durationMs = durationMs;
     this.palettes = [null, null];
+    this.sides = [null, null];
     this.target = 0;      // slot fading in (or fully shown)
     this.w = 1;           // linear weight of the target slot, 0..1
     this.lastMs = null;
   }
 
-  // Show `palette`. `instant` skips the fade (first palette, glow invisible).
-  set(palette, nowMs, instant = false) {
+  // Show `palette` (and optional `sides`). `instant` skips the fade (first palette, glow invisible).
+  set(palette, nowMs, instant = false, sides = null) {
     this.advance(nowMs);
-    if (samePalette(palette, this.palettes[this.target])) return false;
+    if (samePalette(palette, this.palettes[this.target]) && sameSides(sides, this.sides[this.target])) return false;
     if (instant || !this.palettes[this.target]) {
       this.palettes[this.target] = palette;
+      this.sides[this.target] = sides;
       this.palettes[1 - this.target] = null;
+      this.sides[1 - this.target] = null;
       this.w = 1;
       return true;
     }
@@ -317,6 +502,7 @@ export class Crossfade {
       this.w = 1 - this.w;
     }
     this.palettes[this.target] = palette;
+    this.sides[this.target] = sides;
     return true;
   }
 
@@ -325,7 +511,10 @@ export class Crossfade {
       this.w = Math.min(1, this.w + (nowMs - this.lastMs) / this.durationMs);
     }
     this.lastMs = nowMs;
-    if (this.w >= 1) this.palettes[1 - this.target] = null;
+    if (this.w >= 1) {
+      this.palettes[1 - this.target] = null;
+      this.sides[1 - this.target] = null;
+    }
   }
 
   // Eased weights per slot; they always add up to 1.
@@ -368,6 +557,28 @@ export function pulseLayers({ brightness, flare = 0, wave = 0 }, o = DEFAULTS) {
   };
 }
 
+// Ambient look: fuller glow than pulse's quiet rest (a strong halo and a bloom
+// reaching ~10 % inward). CSS drives the slow edge shimmer and per-edge breathing;
+// smoothed audio level (`out.brightness`) nudges halo and bloom gently when loud,
+// with zero beat flashes. No audio / reduced motion keeps { core: 1, halo: 0.95, bloom: 0.8 }.
+export function ambientLayers(out = null, o = DEFAULTS) {
+  const base = { core: 1, halo: 0.95, bloom: 0.8 };
+  if (!out || out.reduced || typeof out.brightness !== "number") return base;
+  const span = o.floor + o.range - o.steady;
+  if (!(span > 0)) return base;
+  const d = clamp((out.brightness - o.steady) / span, -0.75, 1);
+  if (Math.abs(d) < 1e-6) return base;
+  return {
+    core: 1,
+    halo: clamp(base.halo + (d >= 0 ? 0.05 : 0.06) * d, 0.88, 1),
+    bloom: clamp(base.bloom + (d >= 0 ? 0.14 : 0.10) * d, 0.70, 0.94),
+  };
+}
+
+// Beats held for the next step: at most one per minBeatGapMs inside a step of at most
+// maxStepMs, so two or three; a page that was not stepping at all keeps the newest.
+const MAX_QUEUED_BEATS = 4;
+
 export class GlowModel {
   constructor(options = {}) {
     this.o = { ...DEFAULTS, ...options };
@@ -381,6 +592,8 @@ export class GlowModel {
     this.level = 0;                   // smoothed
     this.lastAudioMs = -Infinity;
     this.lastBeatMs = -Infinity;
+    this.beatQueue = [];              // beats that arrived since the last step (their own times)
+    this.beatAtMs = -Infinity;        // the beat the model has integrated up to
     this.bright = { x: this.o.steady, v: 0 };
     this.flare = { x: 0, v: 0 };
     this.wave = { x: 0, v: 0 };
@@ -402,6 +615,8 @@ export class GlowModel {
     this.driftPos = 0;
     this.driftTimeMs = 0;
     this.driftPhases = driftPhases(this.o.seed);
+    // ambient
+    this.ambient = new Ramp(this.o.styleFadeMs, this.style === "ambient" ? 1 : 0);
   }
 
   // -- settings ---------------------------------------------------------------
@@ -416,6 +631,7 @@ export class GlowModel {
     if (this.vis > 0) return;
     if (this.orbit) this.orbit.v = this.orbit.target = this.orbitTarget();
     if (this.drift) this.drift.v = this.drift.target = this.driftTarget();
+    if (this.ambient) this.ambient.v = this.ambient.target = this.ambientTarget();
   }
 
   setEnabled(enabled) {
@@ -443,6 +659,46 @@ export class GlowModel {
 
   driftTarget() {
     return this.style === "drift" && !this.reduced ? 1 : 0;
+  }
+
+  ambientTarget() {
+    return this.style === "ambient" ? 1 : 0;
+  }
+
+  ignoresAudio() {
+    return this.reduced;
+  }
+
+  // Do beats move this look? Pulse and orbit flare and push; ambient has no beat
+  // flashes, and reduced motion has nothing.
+  beatsOn() {
+    return !this.reduced && this.style !== "ambient";
+  }
+
+  // A beat is on screen: the page takes every screen frame while this is true, so the
+  // beat's flare and wave are the ones the screen's own rate shows, whatever its cap.
+  // The burst is a fixed beatShowMs rather than "until the beat has settled": at
+  // 120 BPM orbit's push is still easing when the next beat arrives, so waiting for
+  // rest would take every frame, which is the cost the cap exists to avoid. What the
+  // push still has to ease after the burst is drawn at the cap's rate, and its values
+  // are the exact ones at those instants: the interval a beat landed in is cut at the
+  // beat's own time (step), so the curve never depends on when the page last looked.
+  beatLive(nowMs) {
+    return this.beatsOn() && nowMs - this.lastBeatMs < this.o.beatShowMs;
+  }
+
+  isAudioSettled(nowMs) {
+    if (this.reduced) return true;
+    if (this.style !== "ambient" || !this.ambient.done || !this.orbit.done || !this.drift.done ||
+        this.orbit.v !== 0 || this.drift.v !== 0) {
+      return false;
+    }
+    const bt = this.brightnessTarget(nowMs);
+    return (
+      Math.abs(this.level - this.rawLevel) < 1e-3 &&
+      Math.abs(this.bright.x - bt) < 1e-3 &&
+      Math.abs(this.bright.v) < 1e-3
+    );
   }
 
   // -- inputs -----------------------------------------------------------------
@@ -473,7 +729,8 @@ export class GlowModel {
 
   _showPalette(nowMs) {
     const pal = this.accent || paletteOf(this.track);
-    this.fade.set(pal, nowMs, this.vis <= 0);
+    const sides = this.accent ? null : sidesOf(this.track);
+    this.fade.set(pal, nowMs, this.vis <= 0, sides);
   }
 
   setPlayback(playing, nowMs) {
@@ -497,9 +754,13 @@ export class GlowModel {
       this.level = this.rawLevel; // first message after a gap: no slow ramp from 0
     }
     this.lastAudioMs = nowMs;
-    if (msg.beat === true && this.playing && !this.reduced && this.beatGain > 0 &&
-        nowMs - this.lastBeatMs >= this.o.minBeatGapMs) {
+    if (msg.beat === true && this.playing && !this.reduced && this.style !== "ambient" &&
+        this.beatGain > 0 && nowMs - this.lastBeatMs >= this.o.minBeatGapMs) {
       this.lastBeatMs = nowMs;
+      // The beat's own time, for the frame that steps over it: its flare, wave and push
+      // start there, not where that frame happens to land.
+      if (this.beatQueue.length >= MAX_QUEUED_BEATS) this.beatQueue.shift();
+      this.beatQueue.push(nowMs);
     }
   }
 
@@ -509,6 +770,7 @@ export class GlowModel {
       this.flare = { x: 0, v: 0 };
       this.wave = { x: 0, v: 0 };
       this.lastBeatMs = -Infinity;
+      this.beatQueue.length = 0;
     }
     this._snapIfHidden();
   }
@@ -535,9 +797,12 @@ export class GlowModel {
 
   // -- per frame --------------------------------------------------------------
   step(nowMs) {
-    const dt = this.lastMs === null ? 0 : clamp(nowMs - this.lastMs, 0, this.o.maxStepMs);
+    const prevMs = this.lastMs;
+    const dt = prevMs === null ? 0 : clamp(nowMs - prevMs, 0, this.o.maxStepMs);
     this.lastMs = nowMs;
     const o = this.o;
+    const beatsOn = this.beatsOn();
+    const levelOn = !this.reduced;
 
     if (this.audioLive(nowMs)) this.level = smoothLevel(this.level, this.rawLevel, dt, o.attackMs, o.releaseMs);
 
@@ -545,17 +810,9 @@ export class GlowModel {
     if (this.reduced) {
       const k = dt > 0 ? 1 - Math.exp(-dt / o.reducedEaseMs) : 0;
       this.bright = { x: this.bright.x + (bt - this.bright.x) * k, v: 0 };
-      this.flare = { x: 0, v: 0 };
-      this.wave = { x: 0, v: 0 };
     } else {
       this.bright = springStep(this.bright, bt, dt, o.spring);
-      const since = nowMs - this.lastBeatMs;
-      this.flare = springStep(this.flare, since < o.flareHoldMs ? this.beatGain : 0, dt, o.flareSpring);
-      const waveOn = since >= o.waveDelayMs && since < o.waveDelayMs + o.waveHoldMs;
-      this.wave = springStep(this.wave, waveOn ? this.beatGain : 0, dt, o.waveSpring);
     }
-    const pushOn = !this.reduced && nowMs - this.lastBeatMs < o.pushHoldMs;
-    this.push = this.reduced ? { x: 0, v: 0 } : springStep(this.push, pushOn ? o.pushAmount * this.beatGain : 0, dt, o.pushSpring);
 
     const show = this.shown(nowMs);
     if (show) this.vis = Math.min(1, this.vis + dt / o.fadeInMs);
@@ -564,9 +821,35 @@ export class GlowModel {
     this.fade.advance(nowMs);
     const orbitW = this.orbit.advance(nowMs, this.orbitTarget());
     const driftW = this.drift.advance(nowMs, this.driftTarget());
+    const ambientW = this.ambient.advance(nowMs, this.ambientTarget());
     const hidden = !show && this.vis <= 0;
-    const speed = Math.max(o.minSpeed, 1 + this.push.x);
-    if (orbitW > 0 && !hidden) this.phase = mod(this.phase + (dt / o.lapMs) * speed, 1);
+
+    // A beat that landed inside this interval starts its flare, its wave and the push at
+    // its own time, never at the interval's start: a page that last looked 50 ms (or 200)
+    // ago would otherwise hand all of that time to a beat it has only just heard, and the
+    // first value after a beat would depend on the update rate. So the interval is cut
+    // where each beat landed, and every piece runs with the beat that is in force during
+    // it: before the first cut the one from the last step, after it the new one.
+    // After a long gap (a hidden window, a stalled frame) dt is capped: the interval
+    // integrated is the last dt of the gap, ending now, so a beat heard just before this
+    // frame still starts here. A beat earlier in the gap counts as the one in force.
+    const endMs = prevMs === null ? nowMs : Math.max(nowMs, prevMs + dt);
+    const startMs = endMs - dt;
+    const orbitOn = orbitW > 0 && !hidden;
+    let atMs = startMs;
+    let beatMs = this.beatAtMs;
+    for (const cutMs of this.beatQueue) {
+      if (cutMs <= startMs && (prevMs === null || cutMs > prevMs)) { beatMs = cutMs; continue; }
+      if (!(cutMs > startMs && cutMs <= endMs)) continue;
+      this._beatStep(cutMs - atMs, cutMs, beatMs, orbitOn);
+      atMs = cutMs;
+      beatMs = cutMs;
+    }
+    const speed = this._beatStep(endMs - atMs, endMs, beatMs, orbitOn);
+    this.beatQueue.length = 0;
+    // The beat the model has integrated up to, for the next frame's first piece. A beat
+    // stamped ahead of the clock (a dev harness holding the flare at its peak) counts as now.
+    this.beatAtMs = Math.min(this.lastBeatMs, nowMs);
 
     let driftSpeed = 0;
     if (driftW > 0 && !hidden && !this.reduced) {
@@ -579,11 +862,12 @@ export class GlowModel {
       Math.abs(this.bright.x - bt) < 1e-3 && Math.abs(this.bright.v) < 1e-3 &&
       Math.abs(this.flare.x) < 1e-3 && Math.abs(this.flare.v) < 1e-3 &&
       Math.abs(this.wave.x) < 1e-3 && Math.abs(this.wave.v) < 1e-3 &&
-      nowMs - this.lastBeatMs >= Math.max(o.flareHoldMs, o.pushHoldMs, o.waveDelayMs + o.waveHoldMs) &&
+      (!beatsOn || nowMs - this.lastBeatMs >= Math.max(o.flareHoldMs, o.pushHoldMs, o.waveDelayMs + o.waveHoldMs)) &&
       this.fade.done && this.vis >= 1 &&
       orbitW <= 0 && this.orbit.done &&   // comets always move
       driftW <= 0 && this.drift.done &&   // drift always moves unless reduced/hidden
-      (this.reduced || !this.audioLive(nowMs) || Math.abs(this.level - this.rawLevel) < 1e-3));
+      this.ambient.done &&
+      (!levelOn || !this.audioLive(nowMs) || Math.abs(this.level - this.rawLevel) < 1e-3));
 
     return {
       visibility: easeInOut(this.vis),
@@ -593,8 +877,10 @@ export class GlowModel {
       wave: this.wave.x,           // the slower beat wave (pulse's wide layers), peaks ~0.95 * beatGain
       weights: this.fade.weights(),
       palettes: this.fade.palettes.slice(),
+      sides: this.fade.sides.slice(),
       orbit: orbitW,               // 0..1 orbit style weight (cross-fades)
       drift: driftW,               // 0..1 drift style weight (cross-fades)
+      ambient: ambientW,           // 0..1 ambient style weight (cross-fades)
       phase: this.phase,           // comet head position, 0..1 around the perimeter
       speed,                       // current lap speed multiplier (1 = base)
       driftPos: this.driftPos,     // drift pattern position, 0..1 around the perimeter
@@ -603,6 +889,9 @@ export class GlowModel {
       driftPhases: this.driftPhases,
       reduced: this.reduced,
       shown: show,
+      // A beat is on screen (beatLive): the page takes every screen frame, whatever its
+      // update rate, for beatShowMs after the beat.
+      beatLive: this.beatLive(nowMs),
       // Nothing will change until the next input or `wakeAtMs` (the pause
       // timer, or audio going stale): the renderer may stop its frame loop.
       settled,
@@ -610,10 +899,35 @@ export class GlowModel {
     };
   }
 
+  // One piece of a frame: the beat's three springs advanced by `pieceMs` and ending at
+  // `atMs`, with `beatMs` the beat in force during it (whose flare, wave and push
+  // windows apply). The comets move on by the speed the push leaves behind. Returns that
+  // speed, which is the frame's speed once the last piece has run.
+  _beatStep(pieceMs, atMs, beatMs, orbitOn) {
+    const o = this.o;
+    if (this.reduced) {
+      this.flare = { x: 0, v: 0 };
+      this.wave = { x: 0, v: 0 };
+      this.push = { x: 0, v: 0 };
+    } else {
+      const beatsOn = this.beatsOn();
+      const since = atMs - beatMs;
+      const flareOn = beatsOn && since < o.flareHoldMs;
+      this.flare = springStep(this.flare, flareOn ? this.beatGain : 0, pieceMs, o.flareSpring);
+      const waveOn = beatsOn && since >= o.waveDelayMs && since < o.waveDelayMs + o.waveHoldMs;
+      this.wave = springStep(this.wave, waveOn ? this.beatGain : 0, pieceMs, o.waveSpring);
+      const pushOn = beatsOn && since < o.pushHoldMs;
+      this.push = springStep(this.push, pushOn ? o.pushAmount * this.beatGain : 0, pieceMs, o.pushSpring);
+    }
+    const speed = Math.max(o.minSpeed, 1 + this.push.x);
+    if (orbitOn) this.phase = mod(this.phase + (pieceMs / o.lapMs) * speed, 1);
+    return speed;
+  }
+
   _nextTimer(nowMs, show) {
     const t = [];
     if (show && !this.playing && this.pausedSinceMs > -Infinity) t.push(this.pausedSinceMs + this.o.pauseFadeAfterMs);
-    if (this.audioLive(nowMs)) t.push(this.lastAudioMs + this.o.audioStaleMs + 1);
+    if (this.audioLive(nowMs) && !this.reduced) t.push(this.lastAudioMs + this.o.audioStaleMs + 1);
     return t.length ? Math.min(...t) : null;
   }
 
@@ -709,15 +1023,7 @@ export function mixOklab(hexA, hexB, t) {
   return oklabToHex(A.map((v, i) => v + (B[i] - v) * t));
 }
 
-// Colour stops for the border's conic gradient: the (vivid) palette runs
-// evenly along the perimeter, c0 -> c1 -> c2 -> c0, starting at the edge
-// point in direction `fromDeg` (CSS angle: 0 = up, clockwise). Stops are
-// placed by perimeter length, not by angle, so the colours flow at the same
-// pace along long and short edges. Returns {fromDeg, stops: [[hex, deg]]}
-// with degrees from fromDeg, 0..360, the last stop equal to the first (no seam).
-// `tone` maps each palette colour first (vivid for the line, glowTone for the glow).
-export function ringStops(palette, w, h, fromDeg = 200, n = 48, tone = vivid) {
-  const pal = palette.map(tone);
+function perimeterStopAngles(w, h, fromDeg, n, colorAt) {
   const cx = w / 2;
   const cy = h / 2;
   const P = 2 * (w + h);
@@ -734,19 +1040,118 @@ export function ringStops(palette, w, h, fromDeg = 200, n = 48, tone = vivid) {
   else if (sx >= w - 1e-6) s0 = w + sy;
   else if (sy >= h - 1e-6) s0 = w + h + (w - sx);
   else s0 = 2 * w + h + (h - sy);
+  s0 = mod(s0, P);
   const stops = [];
   for (let i = 0; i <= n; i++) {
     const f = i / n;
-    const { x, y } = perimeterPoint((s0 + f * P) / P, w, h);
+    const s = i === n ? s0 : mod(s0 + f * P, P);
+    const { x, y } = perimeterPoint(s / P, w, h);
     // Stop 0 is the start direction itself (0); computed, float error can put it at 359.99..
     let deg = i === 0 ? 0 : i === n ? 360 : mod(angleOf(x, y) - fromDeg, 360);
     if (i > 0 && i < n && deg > 350 && i < n / 2) deg = 0; // same float wrap just after the start
     if (i > 0 && deg < stops[i - 1][1]) deg = stops[i - 1][1];
-    const seg = f * 3;
-    const j = Math.min(2, Math.floor(seg));
-    stops.push([mixOklab(pal[j], pal[(j + 1) % 3], seg - j), deg]);
+    stops.push([colorAt(f, s), deg]);
   }
   return { fromDeg, stops };
+}
+
+// Colour stops for the border's conic gradient: the (vivid) palette runs
+// evenly along the perimeter, c0 -> c1 -> c2 -> c0, starting at the edge
+// point in direction `fromDeg` (CSS angle: 0 = up, clockwise). Stops are
+// placed by perimeter length, not by angle, so the colours flow at the same
+// pace along long and short edges. Returns {fromDeg, stops: [[hex, deg]]}
+// with degrees from fromDeg, 0..360, the last stop equal to the first (no seam).
+// `tone` maps each palette colour first (vivid for the line, glowTone for the glow).
+export function ringColorAt(palette, s, w, h, tone = vivid) {
+  const pal = tone ? palette.map(tone) : palette;
+  const P = 2 * (w + h);
+  const seg = (mod(s, P) / P) * 3;
+  const j = Math.min(2, Math.floor(seg));
+  return mixOklab(pal[j], pal[(j + 1) % 3], seg - j);
+}
+
+export function ringStops(palette, w, h, fromDeg = 200, n = 48, tone = vivid) {
+  const pal = palette.map(tone);
+  return perimeterStopAngles(w, h, fromDeg, n, (f) => {
+    const seg = f * 3;
+    const j = Math.min(2, Math.floor(seg));
+    return mixOklab(pal[j], pal[(j + 1) % 3], seg - j);
+  });
+}
+
+function sampleSideArray(arr, prevArr, nextArr, u) {
+  const k = arr.length;
+  const x = u * k - 0.5;
+  if (x < 0) return mixOklab(prevArr[prevArr.length - 1], arr[0], x + 1);
+  if (x >= k - 1) return mixOklab(arr[k - 1], nextArr[0], x - (k - 1));
+  const idx = Math.floor(x);
+  return mixOklab(arr[idx], arr[idx + 1], x - idx);
+}
+
+// Color at perimeter distance `s` (clockwise from top-left) for the ambient
+// style, blending smoothly along each edge and around corners in OKLab.
+export function ambientColorAt(sides, s, w, h, tone = vivid) {
+  const pal = tone ? {
+    top: sides.top.map(tone),
+    right: sides.right.map(tone),
+    bottom: sides.bottom.map(tone),
+    left: sides.left.map(tone),
+  } : sides;
+  const P = 2 * (w + h);
+  let d = mod(s, P);
+  if (d < w) return sampleSideArray(pal.top, pal.left, pal.right, d / w);
+  d -= w;
+  if (d < h) return sampleSideArray(pal.right, pal.top, pal.bottom, d / h);
+  d -= h;
+  if (d < w) return sampleSideArray(pal.bottom, pal.right, pal.left, d / w);
+  d -= w;
+  return sampleSideArray(pal.left, pal.bottom, pal.top, d / h);
+}
+
+// Colour stops for the ambient border's conic gradient: each screen edge gets
+// the colors sampled from the matching side of the album cover, blended in OKLab.
+export function ambientRingStops(sides, w, h, fromDeg = 200, n = 96, tone = vivid) {
+  const toned = tone ? {
+    top: sides.top.map(tone),
+    right: sides.right.map(tone),
+    bottom: sides.bottom.map(tone),
+    left: sides.left.map(tone),
+  } : sides;
+  return perimeterStopAngles(w, h, fromDeg, n, (_f, s) => ambientColorAt(toned, s, w, h, null));
+}
+
+const EDGE_DIRS = Object.freeze({ t: "to right", r: "to bottom", b: "to left", l: "to top" });
+
+// Linear-gradient stops for an oversized, gently drifting ambient edge strip.
+// Endpoints are padded inside [padPct, 100 - padPct] so CSS translate3d drift
+// never creates a seam against the fixed corner squares at `inset`.
+export function ambientEdgeStops(source, edge, w, h, inset = 0, n = 32, tone = vivid, padPct = 21) {
+  const dir = EDGE_DIRS[edge];
+  if (!dir) throw new Error(`unknown edge ${edge}`);
+  const isHoriz = edge === "t" || edge === "b";
+  const span = Math.max(1, (isHoriz ? w : h) - 2 * inset);
+  const startS = edge === "t" ? inset
+    : edge === "r" ? w + inset
+    : edge === "b" ? w + h + inset
+    : 2 * w + h + inset;
+  const isPal = Array.isArray(source);
+  const toned = isPal
+    ? (tone ? source.map(tone) : source)
+    : (tone ? {
+      top: source.top.map(tone),
+      right: source.right.map(tone),
+      bottom: source.bottom.map(tone),
+      left: source.left.map(tone),
+    } : source);
+  const stops = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const pct = padPct + (100 - 2 * padPct) * t;
+    const s = startS + t * span;
+    const hex = isPal ? ringColorAt(toned, s, w, h, null) : ambientColorAt(toned, s, w, h, null);
+    stops.push([hex, pct]);
+  }
+  return { dir, stops };
 }
 
 // Inward falloff of the soft glow layers: 1 at the edge, 0 at the layer's
@@ -830,4 +1235,135 @@ export function layerDepths(w, h, borderPx = 6) {
     bloom: Math.round(Math.max(100, 0.1 * vmin) * k),
     flare: Math.round(Math.max(160, 0.17 * vmin) * k),
   };
+}
+
+// -- one picture at a time ------------------------------------------------------------
+// The glow follows the beat (springs of 100-300 ms) and the palette, not the screen:
+// nothing it shows needs a new value 60 times a second. Two pure pieces keep the page
+// from paying for the screen's refresh rate anyway:
+//
+//   OutputPacer  how often a frame may be written (default OUT_RATE a second). The page
+//                steps the model by the real time between updates, and every spring it
+//                uses is solved exactly (springStep), so fewer updates take the same
+//                curve at the same speed: only the values in between are missing. A beat
+//                is the exception: its flare and wave are timed windows (40-150 ms), so
+//                the page takes every screen frame for beatShowMs after it
+//                (GlowModel.beatLive) and the cap is back at once afterwards. The beat's
+//                own time cuts the interval it landed in, so no beat is late or early at
+//                any rate, and the values the cap draws after the burst are the exact
+//                ones at those instants too.
+//   frameLook    the numbers one frame writes, already rounded to what the screen can
+//                tell apart (opacity in 1/255 steps). Two frames with the same key are
+//                the same picture, so the page writes no look values at all.
+
+export const OUT_RATE = 20;      // updates a second (a third of the 60 on the screen)
+export const MIN_OUT_RATE = 5;   // slower than this and the level and the fades step visibly
+export const MAX_OUT_RATE = 60;  // more than one update per screen frame is waste
+
+// ?rate= from a URL, or OUT_RATE for anything missing or nonsensical.
+export function outRate(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? clamp(n, MIN_OUT_RATE, MAX_OUT_RATE) : OUT_RATE;
+}
+
+// The update rate for this frame: drift drawn by the GPU glides at DRIFT.outRate (it is all
+// motion, and a GPU frame of it costs the main thread a few uniforms); everything else, and
+// drift without WebGL or holding still, keeps `base`. A ?rate= given on the page (`fixed`) wins.
+export function frameRate(out, { gpu = true, base = OUT_RATE, fixed = false } = {}) {
+  const glide = !fixed && gpu && out.drift > 0 && !out.reduced && !out.settled;
+  return glide ? Math.max(base, outRate(DRIFT.outRate)) : base;
+}
+
+// When the next update is due. `lastMs` is the time of the last one written.
+export class OutputPacer {
+  constructor(rateHz = OUT_RATE) {
+    this.rateHz = outRate(rateHz);
+    this.lastMs = -Infinity;
+  }
+
+  get intervalMs() {
+    return 1000 / this.rateHz;
+  }
+
+  setRate(rateHz) {
+    this.rateHz = outRate(rateHz);
+    return this.rateHz;
+  }
+
+  mark(nowMs) {
+    this.lastMs = nowMs;
+  }
+
+  // Milliseconds to wait (0: now). One ms of slack, or a frame landing a hair early
+  // would push the next one out by a whole interval.
+  waitMs(nowMs) {
+    return Math.max(0, this.lastMs + this.intervalMs - nowMs - 1);
+  }
+
+  due(nowMs) {
+    return this.waitMs(nowMs) <= 0;
+  }
+}
+
+// An opacity as the byte the compositor can tell apart (0..255, clamped).
+export const opacityByte = (x) => Math.round(clamp(x, 0, 1) * 255);
+
+// The byte as the CSS opacity string.
+export const opacityCss = (q) => (q / 255).toFixed(4);
+
+// Every number one frame writes (overlay.mjs, render), from the model's output: the
+// layer opacities as bytes, the flags, the fades. The look's formulas live here, once.
+//
+// Pulse (pulseLayers): the level drives intensity and reach (how much of the wide
+// bloom lights), beats kick the near layers first and the wide ones a little later.
+// Orbit: the border stays softly lit and the comets carry the music (brightness, beat
+// flare). Drift: its own continuous edge line in .de. Ambient: a steady pulse-like
+// rest level with per-side album cover colours. Springs overshoot a little; only the
+// final opacity is clamped (opacityByte).
+export function frameLook(out) {
+  const b = out.brightness;
+  const f = Math.max(out.flare, -0.2);
+  const o = out.orbit;                  // 0..1 orbit look
+  const d = out.drift;                  // 0..1 drift look
+  const a = out.ambient;                // 0..1 ambient look
+  const p = Math.max(0, 1 - o - d - a); // pulse look
+  const pl = pulseLayers(out);
+  const al = ambientLayers(out);
+  const comet = o * clamp(0.35 + 0.75 * b + 0.35 * f, 0, 1.2);
+  const w0 = out.weights[0];
+  const w1 = out.weights[1];
+  const dark = p + o + a <= 0.001;      // no look is on screen
+  return {
+    off: out.visibility <= 0.001,
+    reduced: !!out.reduced,
+    vis: opacityByte(out.visibility * out.gain),
+    core: opacityByte(p * pl.core + o * (0.4 + 0.15 * b)),
+    halo: opacityByte(p * pl.halo + o * (0.12 + 0.2 * b)),
+    bloom: opacityByte(p * pl.bloom + o * (0.04 + 0.06 * b)),
+    flare: opacityByte(pl.flare * p),
+    acore: opacityByte(a * al.core),
+    ahalo: opacityByte(a * al.halo),
+    abloom: opacityByte(a * al.bloom),
+    ccore: opacityByte(comet),
+    cglow: opacityByte(comet * 0.9),
+    drift: opacityByte(d),
+    w0: opacityByte(w0),
+    w1: opacityByte(w1),
+    xfade: !!(out.palettes[0] && out.palettes[1]) && w0 > 0.001 && w1 > 0.001,
+    empty0: !out.palettes[0] || w0 <= 0.001 || dark,
+    empty1: !out.palettes[1] || w1 <= 0.001 || dark,
+  };
+}
+
+// The fields of a look, in a fixed order, for frameKey.
+export const LOOK_FIELDS = Object.freeze([
+  "off", "reduced", "vis", "core", "halo", "bloom", "flare", "acore", "ahalo", "abloom",
+  "ccore", "cglow", "drift", "w0", "w1", "xfade", "empty0", "empty1",
+]);
+
+// One string per picture: two looks with the same key would write the same values.
+export function frameKey(look) {
+  let key = "";
+  for (const name of LOOK_FIELDS) key += (look[name] === true ? "1" : look[name] === false ? "0" : look[name]) + ",";
+  return key;
 }

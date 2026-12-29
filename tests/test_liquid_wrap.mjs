@@ -139,3 +139,9 @@ test("a line the band holds keeps every word and its own melt", () => {
   assert.ok(scene.frame.width > 0 && scene.frame.height > 0, "its canvas covers the block");
   assert.ok(scene.meltStart > scene.words[0].start, "still a whole line of singing to do");
 });
+
+test("AG29: each repeated start inside a longer Liquid line reaches the band", () => {
+  const scene = { rowStarts: [0, 1, 1, 1, 4, 4], words: [{ start: 0, end: 6 }],
+    blockHeight: 120, band: 20, lineHeight: 20, rows: Array(6) };
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 2].map(t => scrollAt(scene, t)), [50, 30, 10, -10, -30, -50, 10]);
+});

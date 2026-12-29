@@ -143,9 +143,9 @@ test("a crossing costs more than a pass, so the walk can still choose", () => {
   assert.ok(linkCost(items, 1, frame.R, frame.fs * 1.5) >= 0);
   // The view lays its lines out with this module, and keeps nothing of the old walk.
   const js = readFileSync(new URL("../web/views/constellation/constellation.js", import.meta.url), "utf8");
-  assert.match(js, /import \{ layoutPages, rng \} from "\.\/walk\.js"/);
+  assert.match(js, /import \{ layoutPages, pageAt, rng \} from "\.\/walk\.js"/);
   assert.match(js, /layoutPages\(lineKey, words, walkFrame\(\)\)/, "the view draws the pages the walk lays out");
-  assert.match(js, /pageOf\(pages, cw\.index\)/, "and draws the page the word being sung is in");
+  assert.match(js, /pageAt\(pages, cw\.words, pos, line\.end_ms\)/, "and draws the page the word being sung is in");
   assert.match(js, /drawConstellation\(nowPage\.page\.items, nowPage\.index/, "with that word's own star");
   assert.doesNotMatch(js, /if \(!pos\) pos = \{ x: b\.x0/, "no word is dropped in without a look");
 });
@@ -155,4 +155,15 @@ test("the generator the walk draws its candidates from is the seeded one", () =>
   assert.ok(values.every((value) => value >= 0 && value < 1));
   assert.deepEqual(values, Array.from({ length: 4 }, ((next) => () => next())(rng(1234))), "the same seed, the same sky");
   assert.notDeepEqual(values, Array.from({ length: 4 }, ((next) => () => next())(rng(1235))));
+});
+
+test("AG31: tied words hand over to each page on its own clock", async () => {
+  const { pageAt } = await import("../web/views/constellation/walk.js");
+  const pages = [0, 2, 4].map(start => ({ start, items: [1, 2] }));
+  const words = Array(6).fill({ start_ms: 500, end_ms: 3500 });
+  for (const [time, at, elapsed] of [[500, 0, 0], [1700, 1, 200], [3000, 2, 500], [1500, 1, 0]]) {
+    const page = pageAt(pages, words, time, 3500);
+    assert.equal(page.at, at);
+    assert.equal(page.elapsed, elapsed);
+  }
 });

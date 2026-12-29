@@ -38,7 +38,7 @@ export function rowGap(n, fs, { portrait, H, reserve, A }) {
 
 // How far a word being sung rises off its curve, in px: the lift the view asks for, held to the air
 // between two rows, so a word sung in one row cannot reach into the row above it.
-export function rowLift(em, fs) {
+export function rowLift(em, fs, row) {
   if (!(em > 0)) return 0;
-  return Math.min(em, ROW_LIFT) * fs;
+  return (row === 0 ? em : Math.min(em, ROW_LIFT)) * fs;
 }

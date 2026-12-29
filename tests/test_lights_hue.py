@@ -15,6 +15,7 @@ from afterglow.lights import controller, hue
 from afterglow.lights.colour import GAMUTS, clamp_gamut, srgb_to_xy
 from afterglow.lights.discovery import lan_host, parse_mdns
 from afterglow.lights.model import Bridge, ConnectorError, Playback
+from afterglow.lights.show import kelvin_xy
 from afterglow.lights.sync import RateLimit, fades
 from afterglow.protocol import LIGHTS_DEFAULTS
 
@@ -363,10 +364,14 @@ def test_album_assigns_palette_in_stable_order_and_keeps_dark_colours_lit():
     commands = fades(inventory, playback, settings, inventory.coloured)
     assert [command.rid for command in commands] == list("abcd")
     assert commands[0].body["dimming"]["brightness"] > 0
+    # Black and white become white light (4000 K for a neutral grey); colours keep their xy.
+    white = dict(zip(("x", "y"), clamp_gamut(kelvin_xy(4000), GAMUTS["C"])))
     assert [command.body["color"]["xy"] for command in commands] == [
-        dict(zip(("x", "y"), clamp_gamut(srgb_to_xy(colour)[0], GAMUTS["C"])))
-        for colour in (playback.accent, *playback.palette)
+        white, dict(zip(("x", "y"), clamp_gamut(srgb_to_xy("#ff0000")[0], GAMUTS["C"]))),
+        white, dict(zip(("x", "y"), clamp_gamut(srgb_to_xy("#00ff00")[0], GAMUTS["C"]))),
     ]
+    # The black accent dims its lamp but keeps it lit.
+    assert commands[0].body["dimming"]["brightness"] == pytest.approx(70 * 0.35, abs=0.1)
     assert all(command.body["dynamics"] == {"duration": 2000} for command in commands)
 
 

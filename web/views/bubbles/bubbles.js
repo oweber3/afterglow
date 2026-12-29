@@ -16,6 +16,7 @@ import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOption
 import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
+import { mountKaraoke } from "../../shared/karaoke.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor();
@@ -31,14 +32,19 @@ const stack = $("stack");
 const caption = $("caption");
 const toast = $("toast");
 
-const ag = createClient();
+// Lock screen mode (?wallpaper=1): Bubbles draws the glow itself, in its own frame loop below.
+const ag = createClient({ wallpaperGlow: "manual" });
+const qs = new URLSearchParams(location.search);
+const WALLPAPER = qs.get("wallpaper") === "1";
+const wallpaperGlow = ag.wallpaperGlow;
 followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("bubbles"); // web/shared/data/viewoptions.json
-const quickPanel = mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#head"] }) });
+if (WALLPAPER) mountKaraoke(ag, "bubbles_karaoke", document, window);
+const quickPanel = WALLPAPER ? null : mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#head"] }) });
 // greyed out and not clickable while the place card is off (the panel itself has no such rule)
 function syncMapMomentsRow() {
-  const input = quickPanel.panel && quickPanel.panel.querySelector('input[id$="-bubbles_map_moments"]');
+  const input = quickPanel?.panel?.querySelector('input[id$="-bubbles_map_moments"]');
   if (!input) return;
   const off = !placeCardOn(ag.settings);
   input.disabled = off;
@@ -49,7 +55,6 @@ syncMapMomentsRow();
 ag.on("settings", syncMapMomentsRow);
 
 // ---- motion settings -----------------------------------------------------------
-const qs = new URLSearchParams(location.search);
 const STILL = qs.has("still") && qs.get("still") !== "0";
 if (STILL) document.documentElement.classList.add("still");
 const mq = matchMedia("(prefers-reduced-motion: reduce)");
@@ -65,9 +70,10 @@ const REDUCED_CSS = () => document.documentElement.classList.toggle("reduced", r
 let headerClicked = null;
 let urlHeader = qs.get("header");
 const headerOpt = {
-  get: () => pickOption(HEADER_VALUES, headerClicked ? null : urlHeader, headerClicked || (ag.settings && ag.settings.bubbles_header)),
+  get: () => WALLPAPER ? "none" : pickOption(HEADER_VALUES, headerClicked ? null : urlHeader, headerClicked || (ag.settings && ag.settings.bubbles_header)),
 };
-$("head").addEventListener("click", () => {
+if (WALLPAPER) $("head").style.display = "none";
+else $("head").addEventListener("click", () => {
   const next = nextHeader(headerOpt.get());
   headerClicked = next;
   urlHeader = null;
@@ -207,7 +213,7 @@ syncBackgroundScale();
 let bgShown = "";
 let beatT = -1e9;
 // lyric positions of recent beats and level jumps: they boost a ring, never start one
-const accents = [];
+const accents = M.accentLog();
 let prevLevel = 0;
 ag.on("audio", () => {
   const a = ag.audio;
@@ -216,11 +222,9 @@ ag.on("audio", () => {
   prevLevel = a.level || 0;
   if (a.beat) beatT = performance.now();
   if ((a.beat || jump) && ag.playback && ag.playback.playing) {
-    accents.push(ag.positionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
-    if (accents.length > 64) accents.shift();
+    accents.add(ag.positionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
   }
 });
-const onAccent = (t) => accents.some((b) => Math.abs(b - t) <= 120);
 
 // ---- lyric metadata (cached per lines array and side rule) -------------------
 let metaFor = null;
@@ -738,9 +742,9 @@ function drawRings(it, pos, rd) {
     for (const r of it.rings) if (r.last !== "off") { r.el.style.opacity = "0"; r.last = "off"; }
     return;
   }
-  if (it.ringFor !== accents.length) {   // recompute when a new beat was heard
-    it.ringFor = accents.length;
-    it.ringEv = M.emphasisEvents(wt, it.real, onAccent);
+  if (it.ringFor !== accents.count) {   // recompute when a new beat was heard
+    it.ringFor = accents.count;
+    it.ringEv = M.emphasisEvents(wt, it.real, accents.near);
   }
   const live = M.ringsAt(pos, wt, it.ringEv);
   const bw0 = unit * 0.4;
@@ -1075,6 +1079,7 @@ const DRIFT_STEP_MS = 1000 / 30;
 let driftAt = -Infinity;
 function frame(now) {
   if (!gate(now)) return;
+  wallpaperGlow?.draw();
   if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backLayer.step(now); }
   const dt = lastNow ? Math.min(100, now - lastNow) : 16;
   lastNow = now;
@@ -1085,7 +1090,7 @@ function frame(now) {
   if (bgMode !== bgShown) {
     bgShown = bgMode;
     body.classList.toggle("bg-art", bgMode === "art");
-    body.classList.toggle("bg-color", bgMode === "color");
+    body.classList.toggle("bg-color", bgMode === "color" || bgMode === "pools");
     body.classList.toggle("bg-cover", bgMode === "cover");
   }
   if (bgMode === "art") {
@@ -1148,4 +1153,4 @@ placesReady.then(() => startVisibleLoop(frame));
 // ---- "color" and "cover" backgrounds: the shared backdrop (album colours, or the sharp art) ----
 // ("art" stays this view's own background.js: it breathes with the music.)
 import { mountBackdrop } from "../../shared/backdrop.js";
-const backLayer = mountBackdrop(ag, "bubbles", { reduced, modeFor: () => { const m = bgOpt.get(); return m === "color" || m === "cover" ? m : "black"; }, stepped: true });
+const backLayer = mountBackdrop(ag, "bubbles", { reduced, modeFor: () => { const m = bgOpt.get(); return m === "color" || m === "pools" || m === "cover" ? m : "black"; }, stepped: true });

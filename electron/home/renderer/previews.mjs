@@ -13,7 +13,7 @@ const PARTS = {
   lens: [["l", 1], ["w", 1]],
   aura: [["glow", 2], ["l hi", 1]],
   glass: [["gc", 1]],
-  notifications: [["b", 3]],
+  notifications: [["note", 3]],
   liquid: [["l", 4]],
   map: [["route", 1]],
   eclipse: [["esc", 1], ["l hi", 1], ["l", 1]],
@@ -24,17 +24,30 @@ const PARTS = {
 
 export const PREVIEW_VIEWS = Object.keys(PARTS);
 
+// Looks that draw on another look's wireframe (their parts are their own).
+const SHARED_SHAPE = { liquid: "cascade" };
+
+// The drawing (a .pv-* shape in look.css) a look shows: its own, or the plain mark for a
+// look Home has no drawing of. Never another look's picture.
+export function previewShape(view) {
+  if (!Object.hasOwn(PARTS, view)) return "unknown";
+  return SHARED_SHAPE[view] || view;
+}
+
+// A look with no drawing of its own (a newer backend's look): one plain mark.
+const UNKNOWN_PARTS = [["unknown", 1]];
+
 // A <div class="pv pv-<view>"> drawing of `view`. art: the cover's URL, shown in the
 // Album drawing when there is one.
 export function previewEl(view, { art = null } = {}) {
-  const v = Object.hasOwn(PARTS, view) ? view : "off";
+  const known = Object.hasOwn(PARTS, view);
+  const v = known ? view : "unknown";
   const el = document.createElement("div");
-  const base = { notifications: "bubbles", liquid: "cascade" }[v] || v;
-  el.className = `pv pv-${base}`;
+  el.className = `pv pv-${previewShape(v)}`;
   el.setAttribute("aria-hidden", "true");
   const inner = document.createElement("div");
   inner.className = "in";
-  for (const [cls, n] of PARTS[v]) {
+  for (const [cls, n] of known ? PARTS[v] : UNKNOWN_PARTS) {
     for (let i = 0; i < n; i++) {
       const part = document.createElement(cls === "art" && art ? "img" : "i");
       part.className = cls;

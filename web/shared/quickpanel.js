@@ -12,6 +12,7 @@ import {
 } from "./prefs.js";
 // Which options each view has, in order: the same list the settings window shows.
 import VIEW_OPTIONS from "./data/viewoptions.json" with { type: "json" };
+import { mountKaraoke } from "./karaoke.js";
 import { loadUITokens } from "./tokens.js";
 
 const STYLE_ID = "afterglow-quickpanel-style";
@@ -25,7 +26,7 @@ const FADE_MS = 150; // reduced motion: a plain fade
 const SPRING = "cubic-bezier(.16, 1, .3, 1)";
 
 // Labels as the settings window words them (electron/settings/renderer/index.html).
-const BACKGROUND_VALUES = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colors"]];
+const BACKGROUND_VALUES = [["black", "Black"], ["cover", "Album art"], ["art", "Blurred album art"], ["color", "Album colors"], ["pools", "Color pools"]];
 const FONT_VALUES = [["system", "System"], ["rounded", "Rounded"], ["clean", "Clean"], ["thin", "Thin"], ["serif", "Serif"], ["condensed", "Condensed"], ["heros", "Helvetica-like"]];
 export const ACCENT_SWATCHES = [
   ["#ff5a5f", "Coral"], ["#ff9f1c", "Amber"], ["#f4d35e", "Gold"], ["#4ade80", "Green"],
@@ -87,14 +88,14 @@ function optionFor(view, key) {
 //   "lyrics" the Lyrics card (under this song's timing): the view's lyric size
 //   "look"   the Look card: the background and the pinned options
 //   "more"   a group behind "More options", in the list's order
-//   "all"    "All views", also behind "More options": the lyric font, alignment and accent colour
+//   "all"    "All looks", also behind "More options": the lyric font, alignment and accent colour
 export const PLACES = Object.freeze(["lyrics", "look", "more", "all"]);
 const isShared = (k) => k.startsWith("lyrics_") || k === "accent_color";
 function lyricGroups(view, lyrics) {
   const keys = (lyrics || []).filter(isShared);
   const size = keys.includes("lyrics_text_scale") ? [optionFor(view, "lyrics_text_scale")] : [];
   const all = keys.filter((k) => k !== "lyrics_text_scale").map((k) => optionFor(view, k)).filter(Boolean);
-  return [{ title: "Lyrics", place: "lyrics", options: size }, { title: "All views", place: "all", options: all }];
+  return [{ title: "Lyrics", place: "lyrics", options: size }, { title: "All looks", place: "all", options: all }];
 }
 const ordered = (groups) => PLACES.flatMap((p) => groups.filter((g) => g.place === p)).filter((g) => g.options.length);
 
@@ -126,7 +127,7 @@ export function viewQuickOptions(view) {
   return ordered([size, look, ...more, all]);
 }
 
-// The quiet line on the "More options" row: what it holds ("Words, song card, all views").
+// The quiet line on the "More options" row: what it holds ("Words, song card, all looks").
 export function moreSummary(groups) {
   const titles = (groups || []).filter((g) => g.place === "more" || g.place === "all").map((g) => g.title);
   const s = titles.join(", ").toLowerCase();
@@ -576,7 +577,7 @@ export function mountQuickPanel(ag, options = {}) {
       const box = el("div", "ag-qp-range");
       const input = el("input");
       Object.assign(input, { type: "range", id: name, min: option.min, max: option.max, step: option.step });
-      input.title = option.sizeOf ? "Double-click to follow the size for every view" : "Double-click for 100%";
+      input.title = option.sizeOf ? "Double-click to follow the size for every look" : "Double-click for 100%";
       const out = el("output");
       out.htmlFor = name;
       let dragging = false;
@@ -659,13 +660,18 @@ export function mountQuickPanel(ag, options = {}) {
       controls.push({
         option, row,
         sync: (value) => {
-          if (value !== "album" && !inputs.some((i) => i.value === value)) {
-            if (custom) {
-              custom.remove();
-              inputs.splice(inputs.indexOf(custom.firstChild), 1);
-            }
-            custom = addChoice(value, "Your color");
+          // "Your color" stands for a fixed colour set elsewhere (the settings window's picker) that
+          // is not one of the swatches, so it follows the setting: it takes the new colour, and it
+          // goes as soon as the value is a named one again (AG65: no swatch of a colour no longer set).
+          const own = custom ? custom.firstChild : null;
+          const named = value === "album" || inputs.some((i) => i !== own && i.value === value);
+          if (custom && (named || own.value !== value)) {
+            const at = inputs.indexOf(own);
+            if (at >= 0) inputs.splice(at, 1);
+            custom.remove();
+            custom = null;
           }
+          if (!named && !custom) custom = addChoice(value, "Your color");
           for (const i of inputs) i.checked = i.value === value;
         },
       });
@@ -1041,6 +1047,9 @@ export function mountQuickPanel(ag, options = {}) {
       place();
     }
   }));
+
+  const karaoke = groups.flatMap((g) => g.options).find((o) => o.key.endsWith("_karaoke"));
+  if (karaoke && options.lyricsScreen !== false) unsubs.push(mountKaraoke(ag, karaoke.key, doc, win));
 
   return {
     open, close, toggle, button, panel,

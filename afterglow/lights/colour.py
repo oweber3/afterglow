@@ -4,6 +4,18 @@ import math
 
 from .model import Gamut, Point
 
+# Screen colours are gamma-encoded; an LED's light is linear in the value sent. Without
+# this, mid-tones come out too light (purple turns lilac) and oranges turn yellow.
+GAMMA = 2.2
+
+
+def led_value(value: float, gain: float = 1.0) -> int:
+    """A screen channel (0-255) as the value to send an RGB LED. A channel that is
+    on never rounds down to off, so a dim colour keeps its hue."""
+    v = max(0.0, min(255.0, float(value)))
+    sent = round(255 * (v / 255) ** GAMMA * gain)
+    return max(1, sent) if v and gain > 0 else sent
+
 GAMUTS: dict[str, Gamut] = {
     "A": ((0.704, 0.296), (0.2151, 0.7106), (0.138, 0.08)),
     "B": ((0.675, 0.322), (0.409, 0.518), (0.167, 0.04)),

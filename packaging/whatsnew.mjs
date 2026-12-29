@@ -20,6 +20,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SECTIONS = { feat: "new", fix: "fixed", perf: "faster" };
+const LOCK_SCREEN_CHANGE = /\block[ -]screen\b/i;
+const LOCK_SCREEN_INTRO = "Introducing Lock Screen Mode. In Home, click Start lock screen mode and lock your Mac while music plays. Click Stop lock screen mode to restore your wallpaper.";
 // Every type the release understands (.releaserc.json); the others give no release.
 export const TYPES = ["release", "feat", "fix", "perf", "revert", "refactor", "docs", "style", "test", "build", "ci", "chore"];
 const SUBJECT = /^([a-z]+)(?:\(([^()\r\n]*)\))?(!)?: (\S.*)$/;
@@ -161,9 +163,18 @@ export function collect({ cwd, version = null, allowNoTags = false, today = new 
   let prev = null;
   let uncurated = null;
   const add = (v, date, subjects) => {
-    const curated = curatedFor(highlights, v);
-    const s = summarize(subjects, curated);
-    if (s.highlights.length) out.push({ version: v, date, highlights: s.highlights, more: s.more });
+    const curated = curatedFor(highlights, v)?.filter((line) => !LOCK_SCREEN_CHANGE.test(line));
+    const s = summarize(subjects.filter((subject) => !LOCK_SCREEN_CHANGE.test(subject)), curated);
+    // Keep the first-time instructions with the version that introduced the mode.
+    const introducesMode = subjects.some((subject) => {
+      const change = parseSubject(subject);
+      return change?.type === "feat" && /^(?:add|introduce) (?:Retina )?lock screen mode\b/i.test(change.text);
+    });
+    if (s.highlights.length || introducesMode) {
+      const entry = { version: v, date, highlights: s.highlights, more: s.more };
+      if (introducesMode) entry.lockScreenModeHighlight = LOCK_SCREEN_INTRO;
+      out.push(entry);
+    }
     return { curated, s };
   };
   for (const tag of tags) {
@@ -174,7 +185,7 @@ export function collect({ cwd, version = null, allowNoTags = false, today = new 
   if (version && parseVersion(version) && (!last || compareVersions(version, last) > 0)) {
     const v = String(version).replace(/^v/, "");
     const { curated, s } = add(v, today.toISOString().slice(0, 10), subjectsBetween(cwd, prev, "HEAD"));
-    if (!curated && s.features > 0) uncurated = v;
+    if (!curated?.length && s.features > 0) uncurated = v;
   }
   return { versions: out.reverse(), uncurated };
 }

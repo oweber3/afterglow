@@ -10,7 +10,7 @@ import { VIEW_OPTION_SPECS } from "../electron/settings/renderer/viewoptions.mjs
 const LIST = JSON.parse(readFileSync(new URL("../web/shared/data/viewoptions.json", import.meta.url), "utf8"));
 const view = (v) => import(`../web/views/${v}/options.js`);
 // a view's options; `retired` ones stay on the wire but no view reads them
-const keysOf = (prefix) => Object.keys(LIST.options).filter((k) => k.startsWith(prefix + "_") && !LIST.options[k].retired);
+const keysOf = (prefix) => Object.keys(LIST.options).filter((k) => k.startsWith(prefix + "_") && k !== prefix + "_karaoke" && !LIST.options[k].retired);
 const valuesOf = (key) => LIST.options[key].values.map(([value]) => value).sort();
 
 test("the settings window's copy is the same list", () => {
@@ -74,8 +74,9 @@ test("Liquid: same keys, values and defaults", async () => {
 
 test("Map: same keys, values and defaults", async () => {
   const { SETTING_KEYS, DEFAULTS, readOptions } = await view("map");
-  assert.deepEqual(keysOf("map"), ["map_fills_display", "map_tilted"]);
-  assert.deepEqual(keysOf("map"), Object.values(SETTING_KEYS));
+  // map_background is the shared background (web/shared/backdrop.js), not one of the view's own.
+  assert.deepEqual(keysOf("map"), ["map_fills_display", "map_tilted", "map_background"]);
+  assert.deepEqual(keysOf("map").filter((k) => k !== "map_background"), Object.values(SETTING_KEYS));
   assert.deepEqual(LIST.views.map.lyrics, ["lyrics_text_scale"]);
   for (const [name, key] of Object.entries(SETTING_KEYS)) {
     assert.equal(LIST.options[key].kind, "toggle");

@@ -3,10 +3,11 @@
 
 import {
   connectionView, closeNote, trackLine, artUrl, viewLabel, howHints, trayPlace, audioNotice,
-  uiAccent, homeRoomMode, livePosition, formatTime, tileSize,
+  uiAccent, homeRoomMode, livePosition, formatTime,
   visibleControls, playPauseMeta, seekMsFromFraction, progressFraction, barPositionMs, shouldClearPendingSeek,
   isKeyboardSeekKey, stepKeyboardSeek, finishKeyboardSeek,
-  setupSteps, setupStep, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips,
+  setupSteps, setupStep, setupTracePath, setupBar, setupMusicCopy, setupScreensLead, setupViewOptions, setupPrefRows, setupTips, setupLook, HOME_LOOKS,
+  previewNote,
 } from "./model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "./previews.mjs";
@@ -22,7 +23,8 @@ import { qualitySetting, resolveQuality } from "../../../web/shared/quality.js";
 const bridge = window.afterglowHome;
 const $ = (id) => document.getElementById(id);
 const renderLivePreview = createLivePreview($("hero-preview"), () => bridge.ready());
-const renderCustomise = createCustomise(bridge);
+// More options folding open or shut: the glass keeps its height inside the window (liquid-glass.js).
+const renderCustomise = createCustomise(bridge, { onResize: () => customiseGlass.refit() });
 let selectedLook;
 const renderLookPicker = createLookPicker({
   setView: (number, view) => bridge.action("setView", { number, view }),
@@ -30,8 +32,25 @@ const renderLookPicker = createLookPicker({
   onLook: (look) => {
     selectedLook = look;
     renderHero();
+    syncLockScreenLook();
   },
 });
+// Lock screen mode shows the main screen's look. While it is on, picking another look there
+// sends it (setLockScreenLook), and main restarts lock screen mode with that look; main ignores
+// it once lock screen mode is off, so a Stop clicked first always wins.
+let lockScreen = null; // app.lockScreenMode on a Mac: { active, busy, error }
+let lockScreenLookSent = null;
+function syncLockScreenLook() {
+  if (!lockScreen?.active || lockScreen.busy) return;
+  const view = renderLookPicker.mainScreenLook();
+  if (!view || view === lockScreenLookSent) return;
+  // A Home window opened while lock screen mode is already on only learns the look here: it
+  // sends nothing until a look is picked (it can't tell which look the lock screen shows).
+  const first = lockScreenLookSent === null;
+  lockScreenLookSent = view;
+  if (first) return;
+  bridge.action("setLockScreenLook", { view });
+}
 let introTimer = null;
 let launch = null;
 const motion = createHomeMotion(matchMedia("(prefers-reduced-motion: reduce)"), (reduced) => {
@@ -213,6 +232,26 @@ function render(deferDialogs = false) {
     $("floating-label").textContent = fl.open ? "Close floating lyrics" : "Floating lyrics";
     $("floating-btn").setAttribute("aria-pressed", String(Boolean(fl.open)));
   }
+  // Desktop mode (Windows): the looks behind the desktop icons; null where it isn't available.
+  const desk = app.desktop && typeof app.desktop === "object" ? app.desktop : null;
+  $("desktop-btn").hidden = !desk || app.setup === true;
+  if (desk) {
+    $("desktop-label").textContent = desk.on ? "Stop desktop lyrics" : "Desktop lyrics";
+    $("desktop-btn").setAttribute("aria-pressed", String(Boolean(desk.on)));
+  }
+  $("desktop-status").textContent = desk?.on ? desk.error || "" : "";
+  $("desktop-status").hidden = $("desktop-btn").hidden || !desk?.on || !desk.error;
+  const lock = app.platform === "darwin" ? app.lockScreenMode : null;
+  lockScreen = lock;
+  const lockButton = $("lock-screen-btn");
+  lockButton.hidden = !lock || app.setup === true;
+  lockButton.disabled = lockButton.hidden || lock.busy || (!lock.active && app.backend !== "running");
+  lockButton.setAttribute("aria-pressed", String(Boolean(lock?.active)));
+  lockButton.textContent = lock?.busy ? "Updating lock screen…" :
+    lock?.active ? "Stop lock screen mode" : "Start lock screen mode";
+  $("lock-screen-status").textContent = lock?.error || "";
+  $("lock-screen-status").hidden = lockButton.hidden || !lock?.error;
+  syncLockScreenLook();
 
   renderKeys(app.hotkeys || [], app.platform);
   const hints = howHints(app.platform);
@@ -309,8 +348,24 @@ function renderHero(reduced = motion.reduced) {
   renderLivePreview(selectedLook.view, app.httpOrigin, {
     visible: connected && !document.hidden && !app.setup, playing, settings, reduced,
   });
+  renderPreviewWait(app, connected);
   renderCustomise(selectedLook, settings, app.httpOrigin);
   renderGlassQuality(settings);
+}
+
+// Until the lyrics service answers, the preview has no view to show: it says what Home
+// is waiting for (the dock says the same) over the drawing of the look being picked.
+function renderPreviewWait(app, connected) {
+  const box = $("preview-wait");
+  const note = previewNote({ backend: app.backend || "starting", connected, setup: app.setup === true });
+  box.hidden = !note;
+  if (!note) return;
+  $("preview-wait-text").textContent = note;
+  const draw = $("preview-wait-draw");
+  if (draw.dataset.view !== selectedLook.view) {
+    draw.dataset.view = selectedLook.view;
+    draw.replaceChildren(previewEl(selectedLook.view, { art: null }));
+  }
 }
 
 let ambientAccent;
@@ -488,29 +543,6 @@ function renderProgress(now = Date.now()) {
   ticker = { reduced, id: reduced ? setTimeout(frame, 500) : requestAnimationFrame(frame) };
 }
 
-// -- previews for the setup desk -------------------------------------------------------
-
-const previewState = new WeakMap();
-
-function renderPreview(slot, view, art, animate = true) {
-  const sig = JSON.stringify([view, view === "album_art" ? art : null]);
-  if (previewState.get(slot) === sig) return;
-  previewState.set(slot, sig);
-  const previous = slot.lastElementChild;
-  const next = previewEl(view, { art });
-  if (!previous || !animate) {
-    slot.replaceChildren(next);
-    return;
-  }
-  slot.replaceChildren(previous, next);
-  for (const animation of previous.getAnimations()) animation.cancel();
-  motion.animate(previous, [{ opacity: 1 }, { opacity: 0 }], 140, { easing: "ease-in" }).onfinish = () => previous.remove();
-  motion.animate(next, [
-    { opacity: 0, transform: "scale(.96) translateY(3px)" },
-    { opacity: 1, transform: "scale(1) translateY(0)" },
-  ], 420, { fill: "backwards" });
-}
-
 // -- first-time setup ---------------------------------------------------------------
 
 function renderSetup(art) {
@@ -528,6 +560,7 @@ function renderSetup(art) {
   box.hidden = !on;
   if (!on) {
     if (introTimer !== null) finishSetupIntro();
+    renderSetupPreview(null, state.app.httpOrigin, { visible: false }); // stop the look step's live preview
     return;
   }
 
@@ -551,6 +584,8 @@ function renderSetup(art) {
     if (motion.reduced) focusSetupMain();
     else {
       void box.offsetWidth; // restart the animation if setup reopened before the next paint
+      fitSetupTrace();
+      addEventListener("resize", fitSetupTrace);
       box.classList.add("intro");
       introTimer = setTimeout(finishSetupIntro, 3700);
     }
@@ -561,9 +596,19 @@ function renderSetup(art) {
   }
 }
 
+// Size the line of light to the window, so it always closes the full lap.
+function fitSetupTrace() {
+  const { innerWidth: w, innerHeight: h } = window;
+  const trace = document.querySelector("#setup .setup-trace");
+  trace.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const d = setupTracePath(w, h);
+  for (const path of trace.querySelectorAll("path")) path.setAttribute("d", d);
+}
+
 function finishSetupIntro() {
   clearTimeout(introTimer);
   introTimer = null;
+  removeEventListener("resize", fitSetupTrace);
   $("setup").classList.remove("intro");
   focusSetupMain();
 }
@@ -630,62 +675,59 @@ function renderMusicStep(platform) {
   note.hidden = !copy.note;
 }
 
-// The screens step: each monitor drawn to scale with its look; click one, then pick its look.
-let deskPick = null; // the monitor number being changed
+// The look step: a live preview of the chosen look over every look as a tile. The choice
+// goes on every screen (Home sets screens one by one later).
+const LOOK_COLOURS = new Map(HOME_LOOKS.map((look) => [look.view, look.colour]));
+const renderSetupPreview = createLivePreview($("setup-preview"), () => bridge.ready());
+let setupChoice = null; // the look just clicked, shown before the screens report it
 let deskSig = "";
 function renderDesk(screens, art) {
   const sorted = sortMonitors(screens);
-  if (!sorted.some((s) => s.number === deskPick)) deskPick = sorted.length ? sorted[0].number : null;
-  const sig = JSON.stringify([sorted.map((s) => [s.number, s.name, s.view, s.active, s.width, s.height]), art, deskPick]);
+  const reported = setupLook(sorted);
+  if (setupChoice && sorted.filter((s) => s.active).every((s) => s.view === setupChoice)) setupChoice = null;
+  const current = setupChoice || reported;
+  const { app, connected, settings } = state;
+  const stage = document.querySelector(".setup-stage");
+  stage.style.setProperty("--look-colour", LOOK_COLOURS.get(current) || "var(--eclipse-gold)");
+  $("setup-preview-name").textContent = viewLabel(current);
+  renderSetupPreview(current, app.httpOrigin, {
+    visible: connected && !document.hidden && stepName === "screens", playing: false, settings, reduced: motion.reduced,
+  });
+
+  const sig = JSON.stringify([current, art]);
   if (sig === deskSig) return;
   deskSig = sig;
-  const desk = $("setup-desk");
-  const previews = new Map([...desk.children].map((b) => [b.dataset.number, b.firstElementChild]));
-  const focused = desk.contains(document.activeElement) ? document.activeElement.dataset.number
-    : $("setup-looks").contains(document.activeElement) ? document.activeElement.dataset.view : null;
-  desk.replaceChildren();
   const looks = $("setup-looks");
+  const focused = looks.contains(document.activeElement) ? document.activeElement.dataset.view : null;
   looks.replaceChildren();
-  if (!sorted.length) return;
-  const height = sorted.length > 2 ? 96 : 140;
-  for (const s of sorted) {
-    const view = s.active ? s.view : "off";
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = `mon${s.number === deskPick ? " on" : ""}`;
-    b.dataset.number = String(s.number);
-    b.setAttribute("aria-pressed", String(s.number === deskPick));
-    b.setAttribute("aria-label", `Screen ${s.number}${s.name ? `, ${s.name}` : ""}: ${s.active ? viewLabel(s.view) : "off"}`);
-    const pv = previews.get(b.dataset.number) || document.createElement("div");
-    pv.className = "preview-slot";
-    const size = tileSize(s, height);
-    pv.style.width = `${size.width}px`;
-    pv.style.height = `${size.height}px`;
-    renderPreview(pv, view, art, stepName === "screens");
-    const label = document.createElement("span");
-    label.className = "lbl";
-    label.textContent = sorted.length > 1 ? `${s.number} · ${s.active ? viewLabel(s.view) : "Off"}` : (s.active ? viewLabel(s.view) : "Off");
-    b.append(pv, label);
-    b.addEventListener("click", () => { deskPick = s.number; deskSig = ""; render(); });
-    desk.append(b);
-  }
-  const picked = sorted.find((s) => s.number === deskPick);
-  const current = picked && picked.active ? picked.view : "off";
-  looks.setAttribute("aria-label", `Look for screen ${deskPick}`);
   for (const o of setupViewOptions()) {
-    const c = document.createElement("button");
-    c.type = "button";
-    c.className = "chip";
-    c.dataset.view = o.value;
-    c.setAttribute("aria-pressed", String(o.value === current));
-    c.textContent = o.label;
-    c.addEventListener("click", () => bridge.action("setView", { number: deskPick, view: o.value }));
-    looks.append(c);
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "look-tile";
+    tile.dataset.view = o.value;
+    tile.setAttribute("role", "radio");
+    tile.setAttribute("aria-checked", String(o.value === current));
+    const colour = LOOK_COLOURS.get(o.value);
+    if (colour) tile.style.setProperty("--look-colour", colour);
+    const mini = document.createElement("span");
+    mini.className = "look-mini";
+    mini.append(previewEl(o.value, { art: o.value === "album_art" ? art : null }));
+    const caption = document.createElement("span");
+    caption.className = "look-caption";
+    caption.textContent = o.label;
+    tile.append(mini, caption);
+    tile.addEventListener("click", () => chooseSetupLook(o.value));
+    looks.append(tile);
   }
-  if (focused) {
-    const again = desk.querySelector(`[data-number="${focused}"]`) || looks.querySelector(`[data-view="${focused}"]`);
-    if (again) again.focus();
-  }
+  if (focused) looks.querySelector(`[data-view="${focused}"]`)?.focus();
+}
+
+function chooseSetupLook(view) {
+  setupChoice = view;
+  const screens = state.app.screens || [];
+  const on = screens.filter((s) => s.active);
+  for (const s of on.length ? on : screens) bridge.action("setView", { number: s.number, view });
+  render();
 }
 
 let prefsSig = "";
@@ -906,7 +948,16 @@ for (const direction of ["earlier", "later", "reset"]) {
 }
 
 $("primary").addEventListener("click", () => bridge.action("toggleFullScreen"));
+$("lock-screen-btn").addEventListener("click", (event) => {
+  if (event.currentTarget.getAttribute("aria-pressed") === "true") {
+    bridge.action("stopLockScreen");
+    return;
+  }
+  lockScreenLookSent = renderLookPicker.mainScreenLook();
+  bridge.action("startLockScreen", lockScreenLookSent ? { view: lockScreenLookSent } : undefined);
+});
 $("floating-btn").addEventListener("click", () => bridge.action("toggleFloating"));
+$("desktop-btn").addEventListener("click", () => bridge.action("toggleDesktop"));
 $("open-settings").addEventListener("click", () => bridge.action("openSettings"));
 $("open-player").addEventListener("click", () => bridge.action("openPlayer"));
 $("open-help").addEventListener("click", () => $("help").showModal());

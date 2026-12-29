@@ -40,6 +40,7 @@ import { autoHideCursor } from "../../shared/cursor.js";
 import { startLoop, followQuality } from "../../shared/framecap.js";
 import { textScale } from "../../shared/prefs.js";
 import { mountControlBar } from "../../shared/controlbar.js";
+import { mountBackdrop } from "../../shared/backdrop.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 import { wordTimings } from "../../shared/timing.js";
 import { plainLines, plainLineWords, GAP, STATUS, statusOf } from "../../shared/lyricstatus.js";
@@ -324,5 +325,14 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") render();
 });
 
+// Background around the map window (settings.map_background: black, art, colours, pools or cover).
+// Its drift is stepped from the loop below on a 30 Hz clock, never on an animation loop of its own.
+const backdrop = mountBackdrop(ag, "map", { reduced: () => reduced, stepped: true });
+const DRIFT_STEP_MS = 1000 / 30;
+let driftAt = -Infinity;
+
 resize();
-startLoop(render);
+startLoop((now) => {
+  if (now - driftAt >= DRIFT_STEP_MS - 4) { driftAt = now; backdrop.step(now); }
+  render();
+});

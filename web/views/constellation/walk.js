@@ -4,6 +4,8 @@
 // The walk is a pure function of the line, the viewport and the fonts, so the same moment of a song
 // always draws the same sky. It is built on a text measurer the view supplies (canvas, in the app).
 
+import { timedIndex, timedStart } from "../../shared/lineprogress.js";
+
 export function hash(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -215,4 +217,21 @@ export function layoutPages(seedStr, words, frame) {
     if (!items.length) return pages;   // a page always seats its first word; never spin
     pages.push({ start, items });
   }
+}
+
+// The page of stars a word of the line is in, and where in that page it sits. A line the sky holds
+// in one go has a single page, which is every line that fits.
+export function pageAt(pages, words, pos, end) {
+  const index = timedIndex(words, pos, end);
+  let at = 0;
+  for (let p = pages.length - 1; p >= 0; p--) {
+    if (index >= pages[p].start) { at = p; break; }
+  }
+  const page = pages[at];
+  // A word past the last star the sky had room for rests on that star (walk.js pages them, so this
+  // only happens for a line the view could not lay out at all).
+  return { page, at,
+    elapsed: pos - timedStart(words, page.start, end),
+    age: pos - timedStart(words, index, end),
+    index: Math.max(0, Math.min(index - page.start, page.items.length - 1)) };
 }

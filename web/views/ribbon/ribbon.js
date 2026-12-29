@@ -364,7 +364,7 @@ function updateWords(L, pos, red) {
       lf = lf < 0 ? 0 : lf > 1.4 ? 1.4 : lf;
     }
     // rows.js holds the lift to the air between two rows: a sung word never reaches the row above it.
-    const px = rowLift(lf * LIFT, w.row.fs);
+    const px = rowLift(lf * LIFT, w.row.fs, w.row.idx);
     const tf = lf > 0.001 ? `translate3d(${(w.ux * px).toFixed(2)}px,${(w.uy * px).toFixed(2)}px,0)` : "";
     if (tf !== w.tf) { w.el.style.transform = tf; w.tf = tf; }
   }

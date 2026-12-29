@@ -18,7 +18,11 @@ export function demoPreviewSettings(settings, reduced) {
   return { ...previewSettings(flattenState(settings)), reduced_motion: reduced };
 }
 
-export function createLivePreview(host, readyHome) {
+// The longest a playing preview stays hidden waiting for its song's lyrics (the view's
+// "afterglow-preview-settled"): past this it shows whatever the view has, "Loading lyrics…" included.
+export const SETTLE_WAIT_MS = 4000;
+
+export function createLivePreview(host, readyHome, { settleWaitMs = SETTLE_WAIT_MS } = {}) {
   let frame = null;
   let loaded = false;
   let demoReady = false;
@@ -27,6 +31,7 @@ export function createLivePreview(host, readyHome) {
   let previousSettings;
   let previousReduced;
   let sentSettings = "";
+  let settleTimer = null;
 
   function sendSettings() {
     if (!demoReady || sentSettings === demoSettings) return;
@@ -37,6 +42,11 @@ export function createLivePreview(host, readyHome) {
   }
 
   window.addEventListener("message", (event) => {
+    if (frame && event.source === frame.contentWindow && event.data?.type === "afterglow-preview-settled") {
+      clearTimeout(settleTimer);
+      frame.classList.add("ready");
+      return;
+    }
     if (!demoOrigin || event.origin !== demoOrigin || event.source !== frame?.contentWindow
         || event.data?.type !== "afterglow-demo-ready") return;
     demoReady = true;
@@ -58,6 +68,7 @@ export function createLivePreview(host, readyHome) {
 
     // Removing the only iframe stops its clock, frames and socket even if Chromium
     // continues running background tasks in the rest of the window.
+    clearTimeout(settleTimer);
     if (frame) {
       frame.remove();
       if (!loaded) readyHome();
@@ -80,7 +91,11 @@ export function createLivePreview(host, readyHome) {
     next.addEventListener("load", () => {
       if (frame !== next) return;
       loaded = true;
-      if (playing) next.classList.add("ready");
+      // A playing preview waits for the view to have its song's lyrics (or a few seconds),
+      // so starting the app doesn't flash "Loading lyrics…" during the launch animation.
+      if (playing && !next.classList.contains("ready")) {
+        settleTimer = setTimeout(() => { if (frame === next) next.classList.add("ready"); }, settleWaitMs);
+      }
       // Home currently resets IPC readiness on subframe loads. Reannounce and
       // recover the latest state after the local view loads.
       readyHome();

@@ -137,3 +137,15 @@ test("every row the plan keeps is a row of the line, drawn when its words are su
   assert.ok(drawn.every((text) => text.length > 0));
   assert.equal(drawn.join(" ").split(/\s+/).join(" "), MANY.join(" "), "and together they are the whole line");
 });
+
+test("AG30: a single tall word visits every widget row before the next word starts", () => {
+  const layout = fitLine([{ text: UNSHATTERED.repeat(4), start: 1, end: 5 },
+    { text: "done", start: 5, end: 6 }], KIND.widget, measure).body;
+  const seen = new Set();
+  for (let i = 0; i <= 400; i++) {
+    const win = windowRows(layout, RULES.widgetMaxTextHeight, 1 + i / 100);
+    for (let j = 0; j < win.count; j++) seen.add(win.first + j);
+  }
+  assert.ok(layout.rows.length > 8);
+  assert.equal(seen.size, layout.rows.length);
+});

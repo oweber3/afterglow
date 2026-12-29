@@ -20,6 +20,9 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 WEB = Path(os.environ.get("AFTERGLOW_WEB_DIR") or ROOT / "web")
+# Every license the backend ships with, full texts included (tools/build_notices.py writes it).
+# It lands at the root of the frozen folder, _internal\THIRD-PARTY-NOTICES.txt.
+NOTICES = ROOT / "THIRD-PARTY-NOTICES.txt"
 MAC = sys.platform == "darwin"
 ICON = ROOT / "electron" / "build" / "icon.ico"
 
@@ -32,11 +35,16 @@ hidden = (
 if MAC:
     # afterglow/platform/macos imports PyObjC inside functions; uvicorn uses uvloop there.
     hidden += ["objc", "Foundation", "AppKit", "Quartz", "CoreFoundation", "uvloop"]
+    # bleak picks its backend at run time (afterglow/lights/bluetooth.py imports it lazily).
+    hidden += collect_submodules("bleak.backends.corebluetooth") + ["CoreBluetooth", "libdispatch"]
+else:
+    hidden += collect_submodules("bleak.backends.winrt")
+hidden += ["bleak"]
 
 a = Analysis(
     [str(ROOT / "electron" / "backend_guard.py")],
     pathex=[str(ROOT)],
-    datas=[(str(WEB), "web")] + collect_data_files("soundcard"),
+    datas=[(str(WEB), "web"), (str(NOTICES), ".")] + collect_data_files("soundcard"),
     hiddenimports=hidden,
     excludes=["tkinter", "pytest", "IPython", "matplotlib", "test", "unittest.test"]
     + (["winrt"] if MAC else []),

@@ -1,0 +1,5 @@
+# Standalone Python 3.12 demo. Neither the backend nor Windows tools are needed.
+numpy==2.5.5
+soundfile==0.14.0
+sounddevice==0.5.6
+soxr==1.2.0

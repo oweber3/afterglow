@@ -119,6 +119,7 @@ function layoutChanges(settings) {
   if ('all_monitors_enabled' in settings) out.allEnabled = settings.all_monitors_enabled;
   for (const [id, m] of Object.entries(settings.monitors || {})) {
     if ('view' in m) out.views.push([id, m.view]);
+    if ('enabled' in m) (out.enabled ??= []).push([id, m.enabled]);
   }
   return out;
 }
@@ -136,7 +137,7 @@ function monitorsForWindow(monitorsMsg, layout) {
     all_enabled: layout.allEnabled,
     monitors: monitorsMsg.monitors.map((m) => {
       const e = m && byId.get(m.id);
-      return e ? { ...m, view: e.view, active: e.active } : m;
+      return e ? { ...m, view: e.view, enabled: e.enabled, active: e.active } : m;
     }),
   };
 }
@@ -151,6 +152,13 @@ function settingsSize(workArea) {
   const w = Number(workArea && workArea.width) || 0;
   const h = Number(workArea && workArea.height) || 0;
   return { width: clamp(w * 0.64, 1120, 1680), height: clamp(h * 0.8, 820, 1120) };
+}
+
+// The Home window's opening size: 1200x880 fits three columns of looks, the
+// big preview and the Customize panel without feeling tall. centredBounds
+// clamps it to smaller work areas.
+function homeSize() {
+  return { width: 1200, height: 880 };
 }
 
 // Window bounds: size (clamped to the work area) centred on the work area.
@@ -221,6 +229,7 @@ module.exports = {
   monitorsForWindow,
   centredBounds,
   settingsSize,
+  homeSize,
   loginItemSpec,
   senderAllowed,
 };
