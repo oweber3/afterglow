@@ -278,7 +278,7 @@ function updateLyrics(force) {
   const ok = !!(l && t && l.track_id === t.id);
   let mode = "", text = "", note = "";
   let ls = [];
-  if (ok && l.status === "synced" && hasLyricText(l.lines)) { mode = "synced"; ls = l.lines; }
+  if (ok && l.status === "synced" && hasLyricText(ag.syncedLines)) { mode = "synced"; ls = ag.syncedLines; }
   else if (ok && l.status === "plain" && l.plain) { mode = "plain"; text = l.plain; }
   else if (t) {
     mode = "note";

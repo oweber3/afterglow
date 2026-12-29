@@ -147,7 +147,7 @@ function makeRow(key, text) {
   el.className = "row";
   const row = {
     key, el, icon: null, letters: null, natural: 0, nw: 0, used: true,
-    st: "", op: "", fl: "", ist: "", iop: "", wc: "", long: countLetters(text) >= LONG_WORD,
+    st: "", op: "", fl: "", ist: "", iop: "", wc: "", long: !text.includes(" ") && countLetters(text) >= LONG_WORD,
     index: Number(String(key).split("|").pop()) || 0,
   };
   const src = iconFor(text);
@@ -348,6 +348,13 @@ function readSource() {
   seenConnected = ag.connected;
   // Timed lines, or plain lyrics on an even share of the song: untimed lyrics are read as text.
   linesNow = timedLines(ag.track, ag.lyrics, ag.syncedLines);
+  // Kinetic reveals one word at a time. Give simultaneous phrases a single
+  // slot so neither singer has to wait for the other to finish.
+  if (linesNow?.some(line => line.simultaneous)) {
+    linesNow = linesNow.map(line => line.simultaneous
+      ? { ...line, words: [{ text: line.text, start_ms: line.start_ms, end_ms: line.end_ms }] }
+      : line);
+  }
   linesId = lyricsId(ag.track, ag.lyrics);
   statusNow = statusOf({ connected: ag.connected, track: ag.track, lyrics: ag.lyrics, syncedLines: ag.syncedLines });
 }

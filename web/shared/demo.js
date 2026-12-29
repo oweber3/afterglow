@@ -18,6 +18,7 @@
 // rather than flash "Loading lyrics…" while the app starts.
 
 import { AfterglowClient } from "./client.js";
+import { displayLines } from "./timing.js";
 import { attachWallpaperGlow, isWallpaper } from "./wallpaper-glow.js";
 import { DEMO_TRACK, DEMO_DURATION_MS, DEMO_LINES, demoLyrics } from "./demosong.js";
 
@@ -68,6 +69,11 @@ export function tellWhenSettled(client, done) {
   });
 }
 
+// Keep the client and its events faithful to v1. Only the display timeline groups voices.
+class LookClient extends AfterglowClient {
+  get syncedLines() { return displayLines(super.syncedLines); }
+}
+
 // ?wallpaper=1 (Mac lock screen mode): the client also carries the glow (wallpaper-glow.js) as
 // `client.wallpaperGlow`. It draws on its own frame loop, or with { wallpaperGlow: "manual" } only
 // when the look calls client.wallpaperGlow.draw() in its own frame.
@@ -75,7 +81,7 @@ export function createClient({ wallpaperGlow, ...options } = {}) {
   if (isDemo()) return new DemoClient(options);
   // The lock screen is a picture with nothing to click: no player bar there either.
   if ((isEmbed() || isWallpaper()) && typeof document !== "undefined") hidePlayerChrome(document);
-  const client = new AfterglowClient(options);
+  const client = new LookClient(options);
   if (isEmbed() && typeof window !== "undefined" && window.parent && window.parent !== window) {
     tellWhenSettled(client, () => {
       try { window.parent.postMessage({ type: PREVIEW_SETTLED }, "*"); } catch { /* ignore */ }
@@ -215,7 +221,7 @@ function suspendFrames(win) {
   };
 }
 
-export class DemoClient extends AfterglowClient {
+export class DemoClient extends LookClient {
   // now: the clock (tests pass a fake one). autoStart: start on the next task, after the view
   // has attached its handlers (the real client's first messages also come later).
   // listen: follow postMessage from the embedding page.
