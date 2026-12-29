@@ -805,6 +805,7 @@ function frame(now) {
   const trackKey = (track ? track.id : "") + "|" + (lyr ? `${lyr.track_id}:${lyr.status}` : "");
   if (trackKey !== lastTrackKey) {
     lastTrackKey = trackKey;
+    widthCache.clear();
     for (const ln of lineCache.values()) ln.el.remove();
     lineCache.clear();
   }

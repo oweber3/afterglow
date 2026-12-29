@@ -213,9 +213,19 @@ syncBackgroundScale();
 let bgShown = "";
 let beatT = -1e9;
 // lyric positions of recent beats and level jumps: they boost a ring, never start one
-const accents = M.accentLog();
+let accents = M.accentLog();
+let accentTrack = null;
 let prevLevel = 0;
+ag.on("track", () => {
+  const id = ag.track?.id ?? null;
+  if (id === accentTrack) return; // art refresh
+  accentTrack = id;
+  accents = M.accentLog();
+  prevLevel = 0;
+  beatT = -1e9;
+});
 ag.on("audio", () => {
+  if (accentTrack == null || ag.playback?.track_id !== accentTrack) return;
   const a = ag.audio;
   if (!a) return;
   const jump = (a.level || 0) - prevLevel > 0.18;
