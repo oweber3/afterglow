@@ -10,7 +10,7 @@ The lead session on the owner's laptop picks up from here. The list to fix is in
 - Read CLAUDE.md first. Every rule there applies.
 - Fix one branch group at a time on `fix/<group>` (for example `fix/media`, `fix/player-keyboard`), each cut from `origin/develop`. Highs first: AG01-AG07, then mediums, then lows.
 - Groups that share files run one after another, never at the same time. See "Branches that share files" in the ranked list. Groups with no shared files can run in parallel.
-- The fixer agents are DeepSeek V4.1 Flash with thinking max. Reviews use Codex GPT-6.2 Sol at **medium** effort, never high. Don't use Fable, Astra or Opus agents unless the owner asks.
+- No fixer or reviewer agents any more (owner, 2026-12-09): a session fixes a group itself, and starts helper agents only if the owner asks or approves, on a model the owner picks. The earlier fixer runs used DeepSeek V4.1 Flash with Codex Sol reviews; that is history.
 - Each fix includes a test that fails before the fix and passes after it. The lead re-runs all three suites before merging:
   - `.venv\Scripts\python -m pytest`
   - `node --test "tests/*.mjs"`

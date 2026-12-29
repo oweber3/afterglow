@@ -59,7 +59,7 @@ test('one window per enabled display; ignores the mouse and shows without focus'
   m.reconcile([D1, D2]);
   assert.equal(m.count, 2);
   const [w1] = FakeWindow.all;
-  assert.deepEqual(w1.calls.find((c) => c[0] === 'setIgnoreMouseEvents'), ['setIgnoreMouseEvents', true, { forward: true }]);
+  assert.deepEqual(w1.calls.find((c) => c[0] === 'setIgnoreMouseEvents'), ['setIgnoreMouseEvents', true], 'no mouse forwarding: it made the pointer flicker over the view');
   assert.deepEqual(w1.calls.find((c) => c[0] === 'setAlwaysOnTop'), ['setAlwaysOnTop', true, 'screen-saver']);
   assert.deepEqual(w1.calls.find((c) => c[0] === 'loadFile'), ['loadFile', PAGE, { query: { border: '6' } }]);
   w1.emit('ready-to-show');
@@ -107,9 +107,11 @@ test('closeAll destroys everything', () => {
   assert.equal(m.count, 0);
 });
 
-for (const file of ['index.js', 'manager.js', 'preload.js', 'launch.js', path.join('renderer', 'overlay.mjs')]) {
-  test(`${file} parses`, () => {
-    const r = spawnSync(process.execPath, ['--check', path.join(__dirname, '..', file)], { encoding: 'utf8' });
+const sources = ['index.js', 'manager.js', 'preload.js', 'launch.js'].map((file) => path.join(__dirname, '..', file));
+sources.push(path.join(path.dirname(PAGE), 'overlay.mjs'));
+for (const file of sources) {
+  test(`${path.basename(file)} parses`, () => {
+    const r = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
   });
 }

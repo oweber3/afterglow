@@ -396,7 +396,7 @@ def test_a_monitor_entry_that_is_not_an_object_is_dropped(tmp_path, bad):
 def test_view_backgrounds_defaults_validation_and_hand_edits(tmp_path):
     from afterglow.config import BACKGROUNDS, VIEW_BACKGROUND_KEYS, validate_setting as v
 
-    assert BACKGROUNDS == ("black", "art", "color", "cover")
+    assert BACKGROUNDS == ("black", "art", "color", "pools", "cover")
     path = tmp_path / "config.json"
     cfg = Config(path)
     expected = {"kinetic_background": "black", "constellation_background": "black",
@@ -607,6 +607,68 @@ def test_motion_switch_on_survives_a_failed_startup_write(tmp_path, monkeypatch)
     monkeypatch.setattr(C.Config, "_write", real_write)
     cfg.update(lambda d: None)  # the next save re-reads the old file
     assert cfg.data["motion_artwork"] is True
+
+
+@pytest.mark.parametrize("fails", ["lock", "write"])
+def test_first_start_runs_on_defaults_when_the_file_cannot_be_saved(tmp_path, monkeypatch, fails):
+    path = tmp_path / "config.json"
+
+    def full(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        if fails == "lock":
+            m.setattr(config_mod, "_config_write_lock", full)
+        else:
+            m.setattr(Config, "_write", full)
+        cfg = Config(path)
+        assert cfg.data["port"] == 8765
+        assert cfg.reload()["port"] == 8765
+        with pytest.raises(OSError):  # a change still says that it was not saved
+            cfg.set_lyrics_offset(100)
+        assert cfg.lyrics_offset_ms == 0
+    assert not path.exists()
+    assert cfg.set_lyrics_offset(100) == 100  # the disk has room again
+    assert json.loads(path.read_text())["lyrics_offset_ms"] == 100
+
+
+def test_a_folder_that_cannot_be_looked_at_starts_on_defaults_and_is_never_written(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"lyrics_offset_ms": 40}))
+    real = type(path).stat
+
+    def denied(self, **kwargs):
+        if self.name.startswith("config.json"):
+            raise PermissionError(13, "denied")
+        return real(self, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(type(path), "stat", denied)
+        m.setattr(type(path), "exists", lambda self: bool(self.stat()))  # as Python 3.12 does
+        m.setattr(Config, "_read_file", lambda self: self.path.stat())
+        cfg = Config(path)
+        assert cfg.lyrics_offset_ms == 0
+        with pytest.raises(OSError):
+            cfg.set_lyrics_offset(100)
+    assert json.loads(path.read_text()) == {"lyrics_offset_ms": 40}
+    assert cfg.reload()["lyrics_offset_ms"] == 40
+
+
+def test_reload_keeps_screens_that_are_not_saved_yet(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    mon = {"id": "m", "name": "Screen", "primary": True, "orientation": "landscape", "x": 0, "y": 0,
+           "width": 1920, "height": 1080}
+
+    def full(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr(Config, "_write", full)
+        view = cfg.register_monitors([mon])["monitors"]["m"]["view"]
+    assert cfg.reload()["monitors"]["m"]["view"] == view
+    path.write_text(json.dumps({"monitors": {"m": {"name": "Screen", "view": "neon", "enabled": True}}}))
+    assert cfg.reload()["monitors"]["m"]["view"] == "neon"  # the file's own choice wins
 
 
 def test_lyric_size_per_view(tmp_path):

@@ -732,3 +732,8 @@ test("a line that fits is drawn as before: full size, every word", () => {
   assert.equal(scene.banner.words.length, texts.length);
   assert.ok(scene.banner.rows <= 2);
 });
+
+test("AG27: Map shows the whole run sharing a word time, even between distinct words", () => {
+  const words = [{ start: 0, end: 2 }, ...Array(4).fill({ start: 2, end: 8 }), { start: 6, end: 8 }];
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 3].map(t => sungWordIndex(words, t)), [0, 1, 2, 3, 4, 5, 2]);
+});

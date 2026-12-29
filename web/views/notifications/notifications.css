@@ -41,6 +41,105 @@ body {
   will-change: opacity;
 }
 
+/* ---- the lock-screen header (lockscreen.js): a clock, and a now-playing card in the feed's glass.
+   Every size is in --u, the feed's unit (set by lockscreen.js), so it scales with the cards. */
+.lock {
+  position: absolute;
+  top: 4.5vh;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 18);
+  pointer-events: none;
+  text-shadow: 0 1px 3px var(--ag-black-25);
+}
+.lock[hidden], .lock [hidden] { display: none; }
+.lock p { margin: 0; }
+.lock-clock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: var(--ag-white);
+}
+.lock-date {
+  font-size: calc(var(--u) * 17);
+  font-weight: 600;
+  opacity: 0.86;
+}
+.lock-time {
+  font-family: "Afterglow Rounded", var(--ag-font-system);
+  font-size: calc(var(--u) * 84);
+  font-weight: 640;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.94;
+}
+/* the card: the feed's faked glass (paint.js drawGlass), a notification wide */
+.np {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: "art text" "bar bar" "times times";
+  align-items: center;
+  column-gap: calc(var(--u) * 12);
+  width: var(--card-w);
+  padding: calc(var(--u) * 14) calc(var(--u) * 16) calc(var(--u) * 12);
+  border-radius: calc(var(--u) * 24);
+  background:
+    var(--ag-glass-sheen),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.49), rgba(0, 0, 0, 0.59));
+  box-shadow:
+    inset 0 0.5px 0 0.5px var(--ag-white-22),
+    inset 0 0 0 1px var(--ag-white-08),
+    0 calc(var(--u) * 8) calc(var(--u) * 24) var(--ag-black-25);
+  color: var(--ag-white);
+}
+.np-art {
+  grid-area: art;
+  width: calc(var(--u) * 50);
+  aspect-ratio: 1;
+  border-radius: calc(var(--u) * 10);
+  background: var(--ag-white-12) center / cover no-repeat;
+  box-shadow: inset 0 0 0 0.5px var(--ag-white-15), 0 calc(var(--u) * 2) calc(var(--u) * 6) var(--ag-black-25);
+}
+.np-text {
+  grid-area: text;
+  min-width: 0;
+  font-size: calc(var(--u) * 16);
+  line-height: 1.25;
+}
+.np-title, .np-artist { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.np-title { font-weight: 600; }
+.np-artist { opacity: 0.58; }
+.np-bar {
+  grid-area: bar;
+  height: calc(var(--u) * 5);
+  margin-top: calc(var(--u) * 14);
+  border-radius: var(--ag-radius-pill);
+  background: var(--ag-white-20);
+  overflow: hidden;
+}
+.np-fill {
+  display: block;
+  height: 100%;
+  background: var(--ag-white-85);
+  border-radius: inherit;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+}
+.np-times {
+  grid-area: times;
+  display: flex;
+  justify-content: space-between;
+  margin-top: calc(var(--u) * 5);
+  font-size: calc(var(--u) * 11.5);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.5;
+}
+
 /* A view's own background layer (shared/backdrop.js) owns the page; keep the band transparent. */
 html.ag-bd #notifications {
   background: transparent;

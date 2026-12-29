@@ -124,6 +124,24 @@ test("setOffset while disconnected does not throw or change state", () => {
   const ag = new AfterglowClient({ WebSocketImpl: FakeWS });
   assert.doesNotThrow(() => ag.setOffset(100));
   assert.equal(ag.lyricsOffsetMs, 0);
+  assert.equal(ag.setOffset(100), 0, "nothing was sent: the unchanged offset, not the one asked for");
+  ag.close();
+});
+
+test("setOffset reports the offset in effect: the new one when sent, the old one when not", () => {
+  // the offset already in the app comes back, not the one that went nowhere (AG65)
+  FakeWS.all = [];
+  const off = new AfterglowClient({ WebSocketImpl: FakeWS });
+  off.settings = { lyrics_offset_ms: 250 };
+  assert.equal(off.setOffset(-50), 250);
+  assert.equal(off.lyricsOffsetMs, 250);
+  assert.equal(off.setOffset(99999), 250, "clamped or not, unsent is unsent");
+  off.close();
+  // open again: the value asked for, applied and returned
+  const { ag, ws } = make();
+  assert.equal(ag.setOffset(-50), -50);
+  assert.equal(ag.lyricsOffsetMs, -50);
+  assert.deepEqual(ws.sent.at(-1), { v: 1, type: "set_offset", lyrics_offset_ms: -50 });
   ag.close();
 });
 

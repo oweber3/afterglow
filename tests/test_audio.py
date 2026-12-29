@@ -1,9 +1,10 @@
 import asyncio
 
 import numpy as np
+import pytest
 
 from afterglow import audio
-from afterglow.audio import Analyzer, BeatDetector, audio_msg, audio_stream
+from afterglow.audio import Analyzer, BeatDetector, OnsetStrength, audio_msg, audio_stream
 
 SR = 48_000
 HOP = SR // 30  # one 30 Hz tick
@@ -145,6 +146,55 @@ def test_beat_detector_band_bins():
     assert freqs[d._lo] >= 40 and freqs[d._hi - 1] <= 150
 
 
+# -- onset strength (the beat clock's input) ---------------------------------
+def onsets_of(signal, sr=SR, hop=HOP):
+    o = OnsetStrength(sr)
+    per_tick = [o.process(block) for block in frames(signal, hop)]
+    return o, per_tick, np.concatenate(per_tick)
+
+
+def test_onset_strength_is_100_frames_a_second_from_every_sample():
+    o, per_tick, odf = onsets_of(np.zeros(SR * 2, dtype=np.float32))
+    assert o.hop == 480 and o.fps == 100 and o.n == 2048
+    # A 30 Hz tick completes 3 or 4 frames; none are lost between ticks.
+    assert {len(f) for f in per_tick[2:]} <= {3, 4}
+    # The first frame is due one hop in (the window starts out padded with silence).
+    assert o.frames == odf.size == SR * 2 // o.hop
+    assert not odf.any()  # silence: no rise anywhere
+    # Uneven blocks give the same frames as even ones.
+    sig, _ = click_track(120, 3.0)
+    _, _, even = onsets_of(sig)
+    o2, pos, uneven = OnsetStrength(SR), 0, []
+    rng = np.random.default_rng(3)
+    while pos < sig.size:
+        n = int(rng.choice([1440, 1600, 1920]))
+        uneven.append(o2.process(sig[pos:pos + n]))
+        pos += n
+    uneven = np.concatenate(uneven)[:even.size]
+    assert np.allclose(uneven, even, atol=1e-5)
+
+
+@pytest.mark.parametrize("gain", [1.0, 0.05])  # and 26 dB quieter: the clock reads only the shape
+def test_onset_strength_peaks_on_each_kick_after_its_delay(gain):
+    sig, step = click_track(120, 6.0, noise=0.002)
+    o, _, odf = onsets_of(sig * gain)
+    ends = (np.arange(odf.size) + 1) * o.hop / SR  # frame k covers samples up to (k + 1) * hop
+    for start in range(step, sig.size - step, step):
+        attack = start / SR
+        near = (ends > attack - 0.1) & (ends < attack + 0.15)
+        peak = ends[near][np.argmax(odf[near])] - o.delay
+        assert abs(peak - attack) <= 0.012
+        # Between kicks it is quiet: the peak stands far above the hiss.
+        between = (ends > attack + 0.15) & (ends < attack + 0.4)
+        assert odf[near].max() > 10 * odf[between].max()
+
+
+def test_onset_strength_at_44_1_khz():
+    o = OnsetStrength(44_100)
+    assert o.hop == 441 and o.fps == pytest.approx(100) and o.n == 2048
+    assert o.process(np.zeros(44_100, dtype=np.float32)).size == 44_100 // o.hop
+
+
 # -- message + stream --------------------------------------------------------
 def test_audio_msg_shape():
     m = audio_msg(0.123456, True)
@@ -190,7 +240,7 @@ def test_stream_yields_messages_from_source():
     src = FakeSource(list(frames(sine(440, 1.0))))
     msgs = collect(src, 20)
     assert len(msgs) == 20
-    assert all(set(m) == {"v", "type", "level", "beat", "spectrum"} for m in msgs)
+    assert all(set(m) == {"v", "type", "level", "beat", "spectrum", "tempo", "next_beat_ms", "energy"} for m in msgs)
     assert all(m["type"] == "audio" and m["v"] == 1 for m in msgs)
     assert msgs[-1]["level"] > 0.9
     assert src.started and src.stopped

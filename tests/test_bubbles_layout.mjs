@@ -270,3 +270,31 @@ test("blendStack: the fit springs into place with the rest of the bubble", () =>
   assert.ok(moved > 0.005, `and it does move: ${moved}`);
   assert.ok(Math.abs(prev - 0.4) < 1e-6, `settled on the layout's own fit: ${prev}`);
 });
+
+test("a long song's beats keep counting after the accent list is full", () => {
+  const log = M.accentLog(64);
+  for (let i = 0; i < 64; i++) log.add(i * 500);
+  const full = log.count;
+  assert.equal(log.near(0), true);
+  log.add(40000);
+  assert.notEqual(log.count, full, "bubbles redo their rings when this changes");
+  assert.equal(log.near(40120), true);
+  assert.equal(log.near(40121), false);
+  assert.equal(log.near(0), false, "the oldest beat is dropped");
+});
+
+test("AG25: one timestamp can fill multiple rows", () => {
+  const wt = Array.from({ length: 8 }, () => ({ start_ms: 1000, end_ms: 5000 }));
+  assert.deepEqual([1000, 1500, 3000, 4999, 1000].map(t => M.sungIndexOf(wt, t)), [0, 1, 4, 7, 0]);
+});
+
+test("AG25: cap the backing bubble so the main line stays visible", () => {
+  const room = 360;
+  const backing = M.backingHeight(room, 4000);
+  assert.ok(backing >= 48 && backing <= 120);
+  const line = longLine();
+  const h = line.h + backing + 10;
+  const [placement] = M.threadLayout(["lead"], [h], room, 0);
+  const { scroll } = M.bubbleWindow({ ...line, h, sung: 0, room, fit: placement.fit });
+  assert.ok((h - line.rows[0] - scroll) * placement.fit <= room + 1);
+});

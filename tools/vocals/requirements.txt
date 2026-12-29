@@ -1,0 +1,11 @@
+# Optional standalone lab, installed after the root requirements-dev.txt.
+soundfile==0.14.0
+psutil==7.2.2
+# Only needed for neural separation experiments
+onnx==1.24.0
+onnxruntime==1.32.0
+harmochrono==1.2.0
+# Only needed to regenerate the benchmark fixtures (+ ffmpeg with flite)
+scipy==1.18.1
+pyworld==0.3.5
+setuptools==80.9.0

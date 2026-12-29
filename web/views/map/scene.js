@@ -12,6 +12,7 @@
 // arrival card, and every other value comes from the song, the roads and the settings. Pure: no
 // DOM, so tests/test_stanza_map.mjs runs it in Node with a stand-in text measurer.
 
+import { timedIndex } from "../../shared/lineprogress.js";
 import { smoothstep, spring } from "./mapmath.js";
 import { project, distanceFrom, createCamera } from "./camera.js";
 
@@ -178,13 +179,7 @@ export function firstRow(total, rows, sung) {
   return Math.min(Math.max(sung - 1, latest), earliest);
 }
 
-// The word being sung: the last one that has started, or the first of the line before it begins.
-// The whole line is drawn from this one word's row (Banner.window).
-export function sungWordIndex(words, position) {
-  let at = 0;
-  for (let index = 0; index < words.length; index++) if (words[index].start <= position) at = index;
-  return at;
-}
+export const sungWordIndex = timedIndex;
 
 // Banner.rows in the room there is: a lyric row per `rowHeight`, the padding and the detail line
 // taken out of `room` by the caller. A line that wraps into more rows than fit has its text shrunk

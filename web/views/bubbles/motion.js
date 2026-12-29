@@ -1,6 +1,7 @@
 // Pure motion maths for the bubbles view (no DOM): springs for the thread, the entrance,
 // exit and dots morph of a bubble, the "delivered" settle, word arrival and ripple rings.
 // Everything is a function of lyric time, so paused frames freeze mid-animation.
+import { timedIndex } from "../../shared/lineprogress.js";
 import { spring, clamp01 } from "./spring.js";
 
 // One lively spring family (visible overshoot, quick settle), shared by every movement.
@@ -35,6 +36,12 @@ export function stepsOf(times) {
 // (never below MIN_FIT), and it is the older bubbles that leave first. Past MIN_FIT the bubble keeps
 // that size and shows a window of its content (bubbleWindow). `rank` is the bubble's place in keys.
 // `room` is the thread's usable height: what is left of it under the fade at its top (bubbles.css).
+// Leave at least two thirds of the thread for the lead, even if a backing
+// part spans dozens of wrapped rows. The backing words scroll independently.
+export function backingHeight(room, height) {
+  return Math.min(height, Math.max(0, Math.floor(room / 3)));
+}
+
 export const MIN_FIT = 0.3;
 export function threadLayout(keys, heights, room, gap) {
   const out = [];
@@ -69,14 +76,7 @@ export function bubbleWindow({ h, bh, rows, sung, room, fit = 1 }) {
   return { clip, scroll: Math.min(clip, Math.max(0, clip - Math.max(0, row || 0))) };
 }
 
-// Which word of a line is being sung, as an index into its timings: the last one that has started,
-// or the first before the line begins (wt is wordTimings' [{text, start_ms, end_ms}]).
-export function sungIndexOf(wt, pos) {
-  let at = 0;
-  if (!wt) return at;
-  for (let index = 0; index < wt.length; index++) if (wt[index].start_ms <= pos) at = index;
-  return at;
-}
+export const sungIndexOf = timedIndex;
 
 // The thread at `pos`. base: Map key -> {y, op, rank, kind} (layout before the first active
 // step). steps: [{T, s, L}] (L: layout once that step is reached), every s <= pos.
@@ -179,6 +179,21 @@ export function wordArrive(e) {
     sc: 0.6 + 0.4 * s,
     blur: 0.07 * (1 - clamp01(e / 180)),
     op: clamp01(e / 90),
+  };
+}
+
+// Where recent beats and level jumps landed, oldest dropped first. `count` goes up with
+// every one, so it still says "a new one was heard" once the list is full.
+export function accentLog(max = 64) {
+  const times = [];
+  return {
+    count: 0,
+    add(ms) {
+      times.push(ms);
+      if (times.length > max) times.shift();
+      this.count++;
+    },
+    near: (ms) => times.some((t) => Math.abs(t - ms) <= 120),
   };
 }
 

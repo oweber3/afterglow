@@ -287,7 +287,10 @@ test("each provider in the Sends tile is described by what the code really sends
 
   // NetEase: the title and artist go in the search, then lyrics_netease.py asks for the ids it picked.
   const neteasePy = readFileSync(join(repo, "afterglow", "lyrics_netease.py"), "utf8");
-  assert.match(neteasePy, /f"\{query\.title\} \{query\.artist\}"/, "the search is title and artist");
+  assert.match(neteasePy, /title = _CLEAN_MARK\.sub\("", query\.title\)\.strip\(\) or query\.title/,
+    "the search title comes from the track title with the clean label removed");
+  assert.match(neteasePy, /search_params = \{"s": f"\{title\} \{query\.artist\}"\.strip\(\), "type": 1, "limit": 10\}/,
+    "the only song details in the search are title and artist");
   assert.match(neteasePy, /\{"id": song_id/, "the lyric request is the NetEase song id");
   assert.match(neteasePy, /MAX_CANDIDATES = \d+/, "it works through a few candidates");
   const netease = about("NetEase").find((s) => /ID/i.test(s));
