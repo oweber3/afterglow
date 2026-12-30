@@ -23,7 +23,10 @@ def wait_for_music(tap, running):
 def run(session, method, level, running, notify, stats=None):
     """Callbacks are nonblocking. The audio thread never touches the window."""
     model = processor(method)
-    peaks = deque(maxlen=5)  # cover the mask's delay, including packet boundaries
+    # WASAPI packets can vary in length. Keep each input peak until its
+    # delayed audio has played, even if the next packets are very short.
+    peaks = deque()
+    frames = 0
     bridge = Bridge()
     if not running():
         return
@@ -71,8 +74,11 @@ def run(session, method, level, running, notify, stats=None):
                     raise RuntimeError("Audio processing stalled.")
                 # The session gain was already applied by Windows. Keep extra
                 # headroom and never let an estimate boost a quiet block.
-                peaks.append(np.max(np.abs(mix)))
-                ceiling = min(PEAK_LIMIT, master.GetMasterVolume(), max(peaks)*1.5)
+                while peaks and peaks[0][0] <= frames - model.delay:
+                    peaks.popleft()
+                frames += len(mix)
+                peaks.append((frames, np.max(np.abs(mix))))
+                ceiling = min(PEAK_LIMIT, master.GetMasterVolume(), max(p for _, p in peaks)*1.5)
                 padding = bridge.write(np.clip(y, -ceiling, ceiling))
                 if stats is not None:
                     stats(bridge.dll.captureGaps()-gaps, bridge.dll.renderGaps(), padding)

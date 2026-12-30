@@ -205,6 +205,38 @@ def test_silence_never_arms_the_guard(monkeypatch):
         live.wait_for_music(SimpleNamespace(read=lambda: np.zeros((441, 2))), lambda: True)
 
 
+def test_windows_render_keeps_delayed_audio_across_short_packets(monkeypatch):
+    method, level = "mask", 1.
+    # A transient followed by silence must still pass the safety ceiling
+    # when its delayed output arrives, even dozens of packets later.
+    x = np.zeros((441 * 20, 2), "f")
+    x[:70] = [.12, -.12]
+    blocks = np.split(x, 126)
+    written = []
+    clock = iter(i * .001 for i in range(500))
+    monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+    @contextmanager
+    def opened(_):
+        yield
+
+    @contextmanager
+    def guarded(_):
+        yield SimpleNamespace(poll=lambda: None, stdin=SimpleNamespace(write=len)), 7
+
+    reads = iter([blocks[0]])  # initial untrimmed signal check
+    bridge = SimpleNamespace(capture=opened, output=opened, write=written.append,
+                             read=lambda: next(reads, blocks[len(written)] * TRIM),
+                             dll=SimpleNamespace(captureGaps=lambda: 0))
+    monkeypatch.setattr(live, "Bridge", lambda: bridge)
+    monkeypatch.setattr(live, "protected", guarded)
+    master = SimpleNamespace(GetMute=lambda: False, GetMasterVolume=lambda: 1.)
+    session = SimpleNamespace(pid=1, device="lab", check=lambda: None, master=lambda: master)
+    live.run(session, method, lambda: level, lambda: len(written) < len(blocks), lambda _: None)
+    expected = processor(method).process(x, level)
+    np.testing.assert_allclose(np.concatenate(written), expected, atol=1e-6)
+
+
 def test_presentation_delay_applies_once_to_lyrics_and_predicted_lights():
     """Timing rehearsal only. No backend, user offsets, network or real lights."""
     from afterglow.audio import Analyzer
