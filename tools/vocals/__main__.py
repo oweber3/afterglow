@@ -20,7 +20,7 @@ MAC = sys.platform == "darwin"
 PLATFORM = "macOS" if MAC else "Windows"
 PLAYERS = ("Apple Music", "Spotify")
 SAMPLES = {"Glass · centered lead": "glass", "Paper · wide lead": "paper"}
-METHODS = {"Center mask": "mask", "Center cancellation": "center",
+METHODS = {"Adaptive stereo": "adaptive", "Center mask": "mask", "Center cancellation": "center",
            "StemgenRT · vocal specialist (optional)": "specialist"}
 if MAC:
     METHODS = {"Apple voice isolation (built in)": "apple", **METHODS}

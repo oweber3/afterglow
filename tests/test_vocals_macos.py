@@ -94,6 +94,26 @@ def test_48k_stream_is_continuously_resampled(played):
     assert peer.sent == b"G" + b"+"*100
 
 
+@pytest.mark.parametrize("tag, rate", [(b"D", 44100), (b"H", 48000)])
+def test_adaptive_live_output_matches_offline_processing(played, tag, rate):
+    # Exercise the real packet decoder, resampler, separator and preroll.
+    # Only the socket and speaker are stand-ins.
+    frames = rate // 100
+    count = 40
+    x = np.random.default_rng(5).normal(0, .05, (frames * count, 2)).astype("<f4")
+    peer = Peer(b"R" + b"".join(tag + part.tobytes() for part in np.split(x, count)))
+    if rate == 48000:
+        soxr = pytest.importorskip("soxr")
+        resampler = soxr.ResampleStream(rate, 44100, 2, quality="HQ")
+        x = resampler.resample_chunk(x)
+    expected = processor("adaptive").process(x, 0.)
+    macos.process(peer, processor("adaptive"), lambda: 0., lambda: len(peer.sent) <= count,
+                  lambda _: None)
+    assert peer.sent == b"G" + b"+" * count
+    actual = np.concatenate(played[1:-1])
+    np.testing.assert_allclose(actual, expected, atol=1e-6)
+
+
 @pytest.mark.parametrize("failure", [b"C", b"L", b"D" + bytes(10), block(level=np.nan), block(b"H")])
 def test_loss_of_capture_or_format_aborts_output(played, failure):
     peer = Peer(b"R" + block()*4 + failure)

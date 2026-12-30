@@ -205,8 +205,8 @@ def test_silence_never_arms_the_guard(monkeypatch):
         live.wait_for_music(SimpleNamespace(read=lambda: np.zeros((441, 2))), lambda: True)
 
 
-def test_windows_render_keeps_delayed_audio_across_short_packets(monkeypatch):
-    method, level = "mask", 1.
+@pytest.mark.parametrize("method,level", [("mask", 1.), ("adaptive", 1.), ("adaptive", 0.)])
+def test_windows_render_keeps_delayed_audio_across_short_packets(monkeypatch, method, level):
     # A transient followed by silence must still pass the safety ceiling
     # when its delayed output arrives, even dozens of packets later.
     x = np.zeros((441 * 20, 2), "f")

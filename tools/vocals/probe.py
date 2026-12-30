@@ -162,7 +162,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--speaker")
-    parser.add_argument("--method", default="center", choices=["center", "mask", "specialist"])
+    parser.add_argument("--method", default="center", choices=["center", "mask", "adaptive", "specialist"])
     parser.add_argument("--failure", default="worker", choices=["worker", "guard", "both"])
     parser.add_argument("--level", type=float, default=0., choices=[0., .5, 1.])
     parser.add_argument("--tone", help=argparse.SUPPRESS)

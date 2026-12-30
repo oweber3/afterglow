@@ -121,3 +121,14 @@ def test_cli_matches_reference_scores_and_exports(tmp_path):
 def test_apple_reference_requires_macos():
     with pytest.raises(RuntimeError, match="requires macOS"):
         compare.compare("mask", "apple")
+
+
+def test_adaptive_vocal_reduction_preserves_the_backing():
+    pytest.importorskip("soundfile")
+    report = compare.compare("adaptive")
+    for name, result in report["songs"].items():
+        before, after = result["reference"], result["candidate"]
+        assert result["coherent_residual_ratio"] >= 4, name
+        assert result["differential_residual_ratio"] > 1, name
+        assert after["backing_sdr_db"] >= before["backing_sdr_db"], name
+        assert after["band_retained_pct"] >= 80, name
