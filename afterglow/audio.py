@@ -494,6 +494,7 @@ async def audio_stream(fps: float = FPS, source: Source | None = None,
     silence = np.zeros(max(1, round(src.sample_rate * period)), dtype=np.float32)
     loop = asyncio.get_running_loop()
     running = False
+    timeline = getattr(src, "timeline", 0)
     try:
         next_t = loop.time()
         while True:
@@ -516,6 +517,10 @@ async def audio_stream(fps: float = FPS, source: Source | None = None,
                 next_t = loop.time()
                 delay = 0.0
             await asyncio.sleep(max(0.0, delay))
+            current_timeline = getattr(src, "timeline", 0)
+            if current_timeline != timeline:
+                analyzer.reset()
+                timeline = current_timeline
             block = src.read()
             if block is None:  # no device: level 0, start fresh when it returns
                 analyzer.reset()

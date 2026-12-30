@@ -48,7 +48,7 @@ export function devBuildConfig(build, { platform = process.platform, arch = proc
       to: "wallpaper",
       filter: ["wallpaper-store", "frame-service.node", "placeholder.mp4", "Phosphene-LICENSE.txt"],
     }];
-    c.mac.extraFiles = [{
+    c.mac.extraFiles = [...(build.mac.extraFiles || []), {
       from: "mac-wallpaper/dist/${arch}/AfterglowWallpaper.appex",
       to: "Extensions/AfterglowWallpaper.appex",
     }];

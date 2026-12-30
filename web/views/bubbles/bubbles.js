@@ -16,7 +16,6 @@ import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOption
 import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
-import { mountKaraoke } from "../../shared/karaoke.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor();
@@ -40,7 +39,6 @@ const wallpaperGlow = ag.wallpaperGlow;
 followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("bubbles"); // web/shared/data/viewoptions.json
-if (WALLPAPER) mountKaraoke(ag, "bubbles_karaoke", document, window);
 const quickPanel = WALLPAPER ? null : mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#head"] }) });
 // greyed out and not clickable while the place card is off (the panel itself has no such rule)
 function syncMapMomentsRow() {
@@ -224,6 +222,7 @@ ag.on("track", () => {
   prevLevel = 0;
   beatT = -1e9;
 });
+ag.on("karaoke", () => { accents.clear(); });
 ag.on("audio", () => {
   if (accentTrack == null || ag.playback?.track_id !== accentTrack) return;
   const a = ag.audio;
@@ -232,7 +231,7 @@ ag.on("audio", () => {
   prevLevel = a.level || 0;
   if (a.beat) beatT = performance.now();
   if ((a.beat || jump) && ag.playback && ag.playback.playing) {
-    accents.add(ag.positionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
+    accents.add(ag.audiblePositionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
   }
 });
 

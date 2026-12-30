@@ -193,6 +193,10 @@ export function accentLog(max = 64) {
       if (times.length > max) times.shift();
       this.count++;
     },
+    clear() {
+      times.length = 0;
+      this.count++;
+    },
     near: (ms) => times.some((t) => Math.abs(t - ms) <= 120),
   };
 }

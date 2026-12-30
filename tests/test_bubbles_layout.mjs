@@ -281,6 +281,10 @@ test("a long song's beats keep counting after the accent list is full", () => {
   assert.equal(log.near(40120), true);
   assert.equal(log.near(40121), false);
   assert.equal(log.near(0), false, "the oldest beat is dropped");
+  const before = log.count;
+  log.clear();
+  assert.equal(log.near(40000), false);
+  assert.notEqual(log.count, before, "cleared: rings are redone too");
 });
 
 test("AG25: one timestamp can fill multiple rows", () => {

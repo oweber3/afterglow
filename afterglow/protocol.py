@@ -196,6 +196,12 @@ def duet_fields(singers: Iterable[int | None]) -> dict[str, bool]:
     return {"duet": assigned.count(2) >= 2} if assigned else {}
 
 
+def karaoke_msg(available: bool, enabled: bool, state: str, reason: str | None,
+                track_id: str | None, delay_ms: int) -> dict[str, Any]:
+    return _msg("karaoke", available=available, enabled=enabled, state=state,
+                reason=reason, track_id=track_id, delay_ms=delay_ms)
+
+
 def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:
     """`word_synced` is sent with `synced` lyrics only; `source` only with a
     found result (`synced`, `plain`, `instrumental`), never with `loading` /

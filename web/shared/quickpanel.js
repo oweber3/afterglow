@@ -12,7 +12,6 @@ import {
 } from "./prefs.js";
 // Which options each view has, in order: the same list the settings window shows.
 import VIEW_OPTIONS from "./data/viewoptions.json" with { type: "json" };
-import { mountKaraoke } from "./karaoke.js";
 import { loadUITokens } from "./tokens.js";
 
 const STYLE_ID = "afterglow-quickpanel-style";
@@ -739,10 +738,43 @@ export function mountQuickPanel(ag, options = {}) {
 
   // Look: the background and the pinned options.
   const look = byPlace("look").flatMap((g) => g.options);
-  if (look.length) {
-    const card = el("div", "ag-qp-card");
-    for (const o of look) addControl(card, o);
-    panel.append(heading("Look"), card);
+  const lookCard = look.length ? el("div", "ag-qp-card") : null;
+  if (lookCard) {
+    for (const o of look) addControl(lookCard, o);
+    panel.append(heading("Look"), lookCard);
+  }
+
+  let karaokeRow, karaokeInput, karaokeNote;
+  function addKaraoke() {
+    karaokeRow = makeRow("karaoke", "Karaoke", `${id}-karaoke`);
+    karaokeRow.hidden = true;
+    karaokeRow.title = "Lower the singer so you can sing along";
+    karaokeInput = el("input", "ag-qp-switch");
+    karaokeInput.type = "checkbox";
+    karaokeInput.id = `${id}-karaoke`;
+    karaokeInput.setAttribute("role", "switch");
+    karaokeInput.setAttribute("aria-description", karaokeRow.title);
+    karaokeInput.addEventListener("change", () => {
+      if (!ag.setKaraoke(karaokeInput.checked)) syncKaraoke();
+    });
+    karaokeNote = el("p", "ag-qp-note");
+    karaokeNote.setAttribute("role", "status");
+    karaokeNote.hidden = true;
+    karaokeRow.append(karaokeInput);
+    lookCard.append(karaokeRow, karaokeNote);
+  }
+
+  function syncKaraoke() {
+    const k = ag.karaoke;
+    const visible = !!lookCard && k?.available === true && ag.connected !== false;
+    if (visible && !karaokeRow) addKaraoke();
+    if (!karaokeRow) return;
+    karaokeRow.hidden = !visible;
+    karaokeInput.checked = k?.enabled === true;
+    const note = k?.reason || (k?.state === "starting" ? "Starting Karaoke…"
+      : k?.state === "waiting" ? "Waiting for Apple Music playback." : "");
+    karaokeNote.textContent = note;
+    karaokeNote.hidden = karaokeRow.hidden || !note;
   }
 
   // More options: the view's other groups and the options for all views, folded by default.
@@ -818,6 +850,7 @@ export function mountQuickPanel(ag, options = {}) {
   panel.addEventListener("scroll", () => closeMenu(false, true), { passive: true });
 
   function syncAll() {
+    syncKaraoke();
     const hasSong = !!ag.track?.song_key && ag.connected !== false;
     songRow.hidden = !hasSong;
     lyricsHead.hidden = lyricsCard.hidden = !hasSong && !hasSize;
@@ -1049,15 +1082,12 @@ export function mountQuickPanel(ag, options = {}) {
     options.anchor.addEventListener("click", onAnchorClick);
   }
 
-  const unsubs = ["settings", "track", "status"].map((event) => ag.on(event, () => {
+  const unsubs = ["settings", "track", "status", "karaoke"].map((event) => ag.on(event, () => {
     if (openNow) {
       syncAll();
       place();
     }
   }));
-
-  const karaoke = groups.flatMap((g) => g.options).find((o) => o.key.endsWith("_karaoke"));
-  if (karaoke && options.lyricsScreen !== false) unsubs.push(mountKaraoke(ag, karaoke.key, doc, win));
 
   return {
     open, close, toggle, button, panel,

@@ -258,6 +258,7 @@ class Backend {
     this.mock = mock;
     this.packaged = packaged;
     this.platform = platform;
+    this.resourcesPath = resourcesPath;
     this.command = command || cmd.command;
     this.args = args || cmd.args;
     this.cwd = command ? root : cmd.cwd;
@@ -275,13 +276,15 @@ class Backend {
 
   // The backend's environment: this process's, plus the log file and build id when set.
   spawnEnv(base = process.env) {
-    return {
-      ...base,
-      PYTHONUNBUFFERED: '1',
-      PYTHONIOENCODING: 'utf-8',
-      ...(this.logFile ? { AFTERGLOW_LOG_FILE: this.logFile } : {}),
-      ...(this.buildId ? { AFTERGLOW_BUILD_ID: this.buildId } : {}),
-    };
+    const env = { ...base, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' };
+    if (this.logFile) env.AFTERGLOW_LOG_FILE = this.logFile;
+    if (this.buildId) env.AFTERGLOW_BUILD_ID = this.buildId;
+    if (process.platform === 'darwin' && !this.mock && !env.AFTERGLOW_KARAOKE_HELPER) {
+      const folder = this.packaged && this.resourcesPath ? path.join(this.resourcesPath, '..', 'Helpers')
+        : path.join(this.root, 'packaging', 'out', 'karaoke', process.arch);
+      env.AFTERGLOW_KARAOKE_HELPER = path.join(folder, 'Afterglow Karaoke.app');
+    }
+    return env;
   }
 
   // A matching source stamp is required even for a manually started backend.
