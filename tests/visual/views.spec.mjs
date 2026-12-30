@@ -345,3 +345,17 @@ test("Karaoke switch stays in the look panel and resets after a failed start", a
   expect(requests).toEqual([{ v: 1, type: "set_karaoke", enabled: true }]);
   await expect(page.locator(".ag-karaoke")).toHaveCount(0);
 });
+
+// "Show full line" (lyrics_full_line): the whole line is there, gray, from its first word.
+for (const view of ["bubbles", "cascade", "constellation", "eclipse", "liquid", "neon", "notifications", "ribbon"]) {
+  test(`${view} shows the full line in gray ahead of the song`, async ({ page, mock }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await mock.control({ lyrics_full_line: true });
+    try {
+      await showScenario(mock, page, view, "motion-word-150");
+      await expect(page).toHaveScreenshot(`${view}-full-line.png`);
+    } finally {
+      await mock.control({ lyrics_full_line: false });
+    }
+  });
+}

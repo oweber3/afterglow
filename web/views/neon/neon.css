@@ -86,6 +86,9 @@ html[data-glow="intense"] .w .lit .b { -webkit-text-stroke-width: 0.15em; filter
 /* Unlit tubes option off: words not lit yet are not drawn at all */
 html[data-outline="off"] .sign .w .t { -webkit-text-stroke-color: transparent; }
 
+/* lyrics_full_line: a word still to come is a solid gray, to read ahead of the song */
+html[data-full-line] .sign .w.waiting .t { color: var(--ag-white-40); -webkit-text-stroke-color: transparent; }
+
 /* Small steady sign for anything without timed words. */
 #card {
   position: fixed; left: 50%; top: 50%;

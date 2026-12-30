@@ -7,7 +7,7 @@ import { spring } from "./spring.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
 import { effectScale, renderQuality } from "../../shared/quality.js";
 import { createRibbonGlow } from "./glows.js";
-import { textScale, accentFor, lyricsFont, lyricsAlign, backgroundMode, backgroundsFor } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont, lyricsAlign, backgroundMode, backgroundsFor, fullLine } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
@@ -211,6 +211,7 @@ function relayout() {
   layouts.clear();
 }
 ag.on("settings", () => {
+  document.documentElement.toggleAttribute("data-full-line", fullLine(ag.settings));
   const left = lyricsAlign(ag.settings) === "left";
   if (left !== alignLeft) { alignLeft = left; relayout(); }
   const f = lyricsFont(ag.settings);

@@ -43,6 +43,7 @@ export const OPTIONS = Object.freeze({
   bubbles_map_moments: { key: "bubbles_map_moments", label: "Journey and mood maps", kind: "toggle", default: true },
   bubbles_clock_font: choice("bubbles_clock_font", "Clock font", FONT_VALUES, "rounded"),
   bubbles_song_font: choice("bubbles_song_font", "Song font", FONT_VALUES, "system"),
+  lyrics_full_line: { key: "lyrics_full_line", label: "Show full line", kind: "toggle", default: false },
   lyrics_text_scale: { key: "lyrics_text_scale", label: "Size", kind: "range", min: TEXT_SCALE_MIN, max: TEXT_SCALE_MAX, step: 0.05, default: 1 },
   lyrics_font: choice("lyrics_font", "Lyric font", [["view", "View's own"], ...FONT_VALUES], "view"),
   lyrics_align: choice("lyrics_align", "Alignment", [["view", "View's own"], ["left", "Left"], ["center", "Center"]], "view"),

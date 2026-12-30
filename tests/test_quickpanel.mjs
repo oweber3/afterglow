@@ -153,7 +153,7 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
   assert.deepEqual(listed.sort(), live.sort(), "every look option sits in exactly one view, a retired one in none");
   assert.deepEqual(Object.keys(VIEW_OPTIONS.options).filter((k) => VIEW_OPTIONS.options[k].retired).sort(), ["album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column", "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing", "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame", "neon_wash", "ribbon_trail", "ribbon_idle", ...retiredKaraoke].sort(),
     "the Album screen's own time bar and buttons gave way to the player bar; the owner cut the rest");
-  assert.deepEqual(keys("bubbles"), ["lyrics_text_scale", "bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce",
+  assert.deepEqual(keys("bubbles"), ["lyrics_text_scale", "bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce", "lyrics_full_line",
     "bubbles_clock_font", "bubbles_song_font", "bubbles_card_style", "bubbles_card_album", "bubbles_place_card", "bubbles_map_moments",
     "bubbles_duet_sides", "bubbles_backing", "bubbles_timestamp", "bubbles_pause_sides",
     "lyrics_font", "accent_color"], "Bubbles keeps its own alignment");
@@ -206,6 +206,8 @@ test("pinned and grouped: Look holds the background and pinned options, the rest
     map: ["map_background", "map_fills_display", "map_tilted"],
     eclipse: ["eclipse_flow"],
   };
+  // the shared "Show full line" switch, in the looks that otherwise hide the words still to come
+  for (const v of ["bubbles", "cascade", "constellation", "neon", "ribbon", "liquid", "notifications", "eclipse"]) PINS[v].push("lyrics_full_line");
   assert.deepEqual(Object.keys(PINS).sort(), Object.keys(VIEW_OPTIONS.views).sort());
   for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {
     for (const o of d.own) {
@@ -738,4 +740,26 @@ test("Karaoke offsets the audible lyric clock only while the current song is pro
 test("the wallpaper and looks do not mount the retired lyric caption", () => {
   assert.ok(!readFileSync(new URL("web/views/bubbles/bubbles.js", root), "utf8").includes("mountKaraoke"));
   assert.ok(!readFileSync(new URL("web/shared/quickpanel.js", root), "utf8").includes("mountKaraoke"));
+});
+
+test("Show full line is one setting for every look that has it, and separate from Karaoke", () => {
+  for (const view of ["cascade", "liquid"]) {
+    const page = fakePage();
+    const { ag, p, el, sent } = mountIn(page, view);
+    p.open();
+    const input = labelled(el, "Show full line").children[1];
+    assert.equal(input.checked, false, "off unless asked for");
+    input.checked = true;
+    input.fire("change");
+    assert.deepEqual(sent, [{ lyrics_full_line: true }]);
+    ag._handle({ type: "karaoke", available: true, enabled: false, state: "off" });
+    ag._handle({ type: "settings", lyrics_full_line: true });
+    assert.equal(input.checked, true);
+    assert.equal(labelled(el, "Karaoke").children[1].checked, false);
+    p.destroy();
+  }
+  const page = fakePage();
+  const { p, el } = mountIn(page, "kinetic");
+  assert.equal(labelled(el, "Show full line"), undefined, "a word at a time: nothing to show ahead");
+  p.destroy();
 });

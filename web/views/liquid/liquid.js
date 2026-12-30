@@ -24,7 +24,7 @@ import { createClient } from "../../shared/demo.js";
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startLoop, followQuality } from "../../shared/framecap.js";
 import { renderQuality } from "../../shared/quality.js";
-import { accentFor, lyricsFont, textScale } from "../../shared/prefs.js";
+import { accentFor, lyricsFont, textScale, fullLine, AHEAD_OPACITY } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont, lyricsFamily, lyricsWeight } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
@@ -437,6 +437,22 @@ function drawLiquid(position) {
 
   const melt = meltAt(scene, position);
   const size = scene.fontSize;
+
+  // lyrics_full_line: the words still to come wait in gray, and each hands over to its own letters
+  // as they firm up.
+  if (fullLine(ag.settings)) {
+    ctx.fillStyle = `rgb(${colours.text[0]}, ${colours.text[1]}, ${colours.text[2]})`;
+    setText(ctx, size);
+    shadowed(ctx, true);
+    for (const drop of scene.words) {
+      const waiting = 1 - smooth((2 * (position - drop.firmStart)) / M.firmTime);
+      if (waiting <= 0.002) continue;
+      ctx.globalAlpha = AHEAD_OPACITY * waiting;
+      ctx.fillText(drop.text, drop.rect.x, drop.rect.y + drop.rect.height / 2 + baselineFor(size));
+    }
+    ctx.globalAlpha = 1;
+    shadowed(ctx, false);
+  }
 
   const flowing = flowingAt(scene, position);
   if (flowing.length) {

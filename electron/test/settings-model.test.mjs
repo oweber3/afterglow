@@ -5,6 +5,7 @@ import {
   sanitizePatch, flattenState, flattenPatch, PendingEdits, diagramLayout, sortMonitors, viewLabel,
   formatOffset, percent, prettySourceApp, statusParts, accentColor, monitorOn, monitorSwitchPatch,
   monitorViewPatch, VIEW_CHOICES, VIEWS, SETTING_KEYS, isMonitorId, DEFAULTS, GLOW_PRESETS, glowPresetOf,
+  FULL_LINE_VIEWS,
 } from "../settings/renderer/model.mjs";
 import { VIEW_OPTION_SPECS } from "../settings/renderer/viewoptions.mjs";
 import fixtures from "./fixtures.js";
@@ -75,7 +76,7 @@ test("every settings key in the README is handled", () => {
     "bubbles_place_card", "bubbles_map_moments", "bubbles_song_font", "glow_beat_sensitivity", "glow_border_px", "glow_brightness", "glow_enabled", "glow_style", "lyrics_offset_ms",
     "lyrics_text_scale", "lyrics_text_scale_views", "motion_artwork", "motion_backgrounds", "reduced_motion",
     "album_background", "cascade_background", "constellation_background", "kinetic_background",
-    "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lyrics_kpoe", "lyrics_netease", "lens_background", "glass_background",
+    "neon_background", "ribbon_background", "lyrics_font", "lyrics_align", "lyrics_kpoe", "lyrics_netease", "lyrics_full_line", "lens_background", "glass_background",
     "controlbar_hide", "controlbar_position", "controlbar_size", "render_quality",
     "lights_enabled", "lights_source", "lights_color", "lights_brightness", "lights_speed", "lights_dim_on_pause", "lights_targets", "lights_beat",
     ...Object.keys(VIEW_OPTION_SPECS),
@@ -467,8 +468,8 @@ test("rowSections: ungrouped rows first, then one section per group", async () =
   assert.deepEqual(rowSections(rows("lens")).map((s) => [s.title, s.rows.length]), [["", 4], ["Song card", 1]]);
   assert.deepEqual(rowSections(rows("glass")).map((s) => [s.title, s.rows.length]), [["", 4], ["Lyric card", 2], ["Song card", 1]]);
   assert.deepEqual(rowSections(rows("bubbles")).map((s) => [s.title, s.rows.length]),
-    [["", 4], ["Header and song card", 4], ["Place card", 2], ["Chat details", 4]]);
-  assert.deepEqual(rows("bubbles").filter((r) => r.pin).map((r) => r.key), ["bubbles_header", "bubbles_theme", "bubbles_bounce"]);
+    [["", 5], ["Header and song card", 4], ["Place card", 2], ["Chat details", 4]]);
+  assert.deepEqual(rows("bubbles").filter((r) => r.pin).map((r) => r.key), ["bubbles_header", "bubbles_theme", "bubbles_bounce", "lyrics_full_line"]);
   assert.deepEqual(rowSections([{ key: "a", group: "G" }, { key: "b" }, { key: "c", group: "G" }]).map((s) => [s.title, s.rows.map((r) => r.key)]),
     [["", ["b"]], ["G", ["a", "c"]]]);
   assert.deepEqual(rowSections(null), []);
@@ -485,7 +486,11 @@ test("onScreensLabel: one, two, three screens; none", () => {
 test("each view's options: one group per view, each with its own options and nothing else (from the shared list)", () => {
   assert.deepEqual(VIEW_GROUPS.map((g) => g.view), VIEW_INFO.map((v) => v.value));
   assert.deepEqual(VIEW_GROUPS.map((g) => g.view).sort(), VIEW_CHOICES.map((c) => c.value).sort(), "every view in the picker");
-  const keys = VIEW_GROUPS.flatMap((g) => g.rows.map((r) => r.key));
+  // "Show full line" is one setting that several looks share, so it is checked on its own
+  const withFullLine = VIEW_GROUPS.filter((g) => g.rows.some((r) => r.key === "lyrics_full_line"));
+  assert.deepEqual(withFullLine.map((g) => g.folder).sort(), [...FULL_LINE_VIEWS].sort());
+  assert.equal(DEFAULTS.lyrics_full_line, false);
+  const keys = VIEW_GROUPS.flatMap((g) => g.rows.map((r) => r.key)).filter((k) => k !== "lyrics_full_line");
   assert.equal(new Set(keys).size, keys.length, "no option twice");
   // a retired option (no view reads it) stays on the wire but has no row
   const live = Object.keys(VIEW_OPTION_SPECS).filter((k) => !VIEW_OPTION_SPECS[k].retired);
@@ -497,14 +502,14 @@ test("each view's options: one group per view, each with its own options and not
   assert.deepEqual([...keys].sort(), want.sort());
   const of = (view) => VIEW_GROUPS.find((g) => g.view === view).rows.map((r) => r.key);
   assert.deepEqual(of("album_art").slice(0, 4), ["album_background", "album_layout", "album_colors", "album_glow"]);
-  assert.deepEqual(of("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce", "bubbles_clock_font", "bubbles_song_font"]);
+  assert.deepEqual(of("bubbles").slice(0, 6), ["bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce", "lyrics_full_line", "bubbles_clock_font"]);
   for (const g of VIEW_GROUPS) {
     const prefix = g.view === "album_art" ? "album" : g.view;
     const own = live.filter((k) => k.startsWith(`${prefix}_`));
     assert.deepEqual(g.rows.filter((r) => own.includes(r.key)).map((r) => r.key).sort(), own.sort(), `${g.label}: every look option`);
     for (const r of g.rows) if (own.includes(r.key)) assert.ok(r.group || r.pin, `${r.key}: pinned up front or under a heading`);
     const main = { eclipse: 1, notifications: 2 }[g.view] || 3; // Eclipse has one choice; Notifications its background and the top
-    assert.equal(g.rows.filter((r) => r.pin).length, main, `${g.label}: main options up front`);
+    assert.equal(g.rows.filter((r) => r.pin && r.key !== "lyrics_full_line").length, main, `${g.label}: main options up front`);
   }
   const mm = VIEW_GROUPS.find((g) => g.view === "bubbles").rows.find((r) => r.key === "bubbles_map_moments");
   assert.equal(mm.needs, "bubbles_place_card", "journey and mood maps depend on the place card");
@@ -514,7 +519,7 @@ test("each view's options: one group per view, each with its own options and not
   }
   assert.deepEqual(of("map"), ["map_background", "map_fills_display", "map_tilted"]);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "map").follows, []);
-  assert.deepEqual(of("eclipse"), ["eclipse_flow"], "the one look option the contract gives it");
+  assert.deepEqual(of("eclipse"), ["eclipse_flow", "lyrics_full_line"], "its one look option and the shared switch");
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "eclipse").follows, ["lyrics_font", "accent_color"]);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "album_art").follows, []);
   assert.deepEqual(VIEW_GROUPS.find((g) => g.view === "neon").follows, ["lyrics_font", "lyrics_align", "accent_color"]);

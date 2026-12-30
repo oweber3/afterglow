@@ -8,7 +8,7 @@ import { spring, bloom } from "./spring.js";
 import { createStarGlows } from "./glows.js";
 import { frameGate, quietCap, followQuality } from "../../shared/framecap.js";
 import { effectScale, renderQuality } from "../../shared/quality.js";
-import { textScale, accentFor, lyricsFont, backgroundMode, backgroundsFor } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont, backgroundMode, backgroundsFor, fullLine, AHEAD_OPACITY } from "../../shared/prefs.js";
 import { ambientDue } from "./ambient.js";
 import { loadLyricsFont, lyricsCanvasFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -105,6 +105,8 @@ function drawBackground(idleT, still) {
 // ---------- layout: seeded random walk, crossing-averse ----------
 const baseR = () => VMIN * 0.04 * (STAR_SIZE[opt.starsize] || 1);
 let ts = 1;   // lyrics_text_scale, read when the settings change
+let wholeLine = fullLine(ag.settings);   // lyrics_full_line: words still to come wait in gray
+ag.on("settings", () => { wholeLine = fullLine(ag.settings); });
 const baseFont = () => VMIN * 0.052 * ts;   // the view's lyric size sets the words' size
 // Top edge of the sky the stars may use: below the song card (when it shows), at least 10%.
 let cardTop = 0;   // px the card keeps free, set by applyLook()
@@ -171,7 +173,8 @@ function drawStar(x, y, size, alpha, col, cur, scale, flash, idleT, idx, pulse) 
 // Earlier words step down on a spring; the newest node blooms, its link draws
 // itself; its label fades in with the star (about 60 ms). alphaMul: the stars and links;
 // labelMul (0..1, on top of alphaMul): the words (a ghost line keeps its stars, not its words).
-function drawConstellation(items, wordIndex, age, col, alphaMul, labelMul, idleT, reduced, pulse) {
+// ahead: how clearly the words after it show (lyrics_full_line; 0 = not at all).
+function drawConstellation(items, wordIndex, age, col, alphaMul, labelMul, idleT, reduced, pulse, ahead = 0) {
   const n = Math.min(wordIndex, items.length - 1);
   if (n < 0) return;
   const fadeT = clamp01(age / 120);
@@ -214,9 +217,10 @@ function drawConstellation(items, wordIndex, age, col, alphaMul, labelMul, idleT
     const size = sizeOf(d);
     let al = alphaOf(d), scale = 1, flash = 0, labelA = labelMul;
     if (isNew) {
-      labelA *= labelT;
-      if (reduced) al *= fadeT;
-      else { scale = bloom(age); al *= clamp01(age / 60); flash = Math.pow(1 - clamp01(age / 450), 2); }
+      // A word that was waiting in gray comes up from there, not from nothing.
+      labelA *= ahead ? 1 : labelT;
+      if (reduced) al *= Math.max(ahead, fadeT);
+      else { scale = ahead ? Math.max(1, bloom(age)) : bloom(age); al *= Math.max(ahead, clamp01(age / 60)); flash = Math.pow(1 - clamp01(age / 450), 2); }
     }
     al *= alphaMul;
     if (al <= 0.003) continue;
@@ -234,7 +238,22 @@ function drawConstellation(items, wordIndex, age, col, alphaMul, labelMul, idleT
     ctx.fillText(it.text, it.x, it.y + starR * 1.3 + VMIN * 0.01);
     ctx.restore();
   }
+  // The words still to come: a small star each, its word in gray, with no links to them yet.
+  const waiting = ahead * alphaMul * labelMul;
+  if (waiting <= 0.003) return;
+  ctx.save();
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  ctx.font = font(600, baseFont() * AHEAD_SIZE);
+  for (let i = n + 1; i < items.length; i++) {
+    const it = items[i];
+    drawStar(it.x, it.y, 0.42, waiting, col, 0, 1, 0, idleT, i, false);
+    ctx.globalAlpha = waiting;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(it.text, it.x, it.y + starRadius(0.42, 0) * 1.3 + VMIN * 0.01);
+  }
+  ctx.restore();
 }
+const AHEAD_SIZE = 0.9;   // a waiting word's size, between a sung one's and the one being sung
 
 function drawMessage(main, sub) {
   ctx.save();
@@ -401,7 +420,7 @@ function frame(now) {
             starA * handover, (lineAlpha / starA) * handover, idleT, reduced, false);
         }
       }
-      drawConstellation(nowPage.page.items, nowPage.index, age, colors, starA, lineAlpha / starA, idleT, reduced, !still && !STILL);
+      drawConstellation(nowPage.page.items, nowPage.index, age, colors, starA, lineAlpha / starA, idleT, reduced, !still && !STILL, wholeLine && li === ci ? AHEAD_OPACITY : 0);
       if (lineAlpha > 0.003) {
         hasLine = true;
         spokenLine = line.text.trim();

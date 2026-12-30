@@ -18,11 +18,13 @@ function makeLayer(template, host) {
   };
 }
 
-function putLine(layer, line) {
+// wholeLine (lyrics_full_line): a line without word timing gets the estimated ones, as in the other
+// looks, so its words can light up one by one.
+function putLine(layer, line, wholeLine) {
   const text = line?.text?.trim() || "";
   layer.current.textContent = text;
   layer.words = [];
-  if (!text || !line.words?.length) return;
+  if (!text || !(line.words?.length || wholeLine)) return;
 
   // Fit and render the actual line, even when a source splits syllables or
   // punctuation into timed tokens. Leave unaligned text intact.
@@ -60,6 +62,7 @@ export function createLyrics(host, template, status) {
   const layers = [makeLayer(template, host), makeLayer(template, host)];
   let active = null;
   let lastLines = null, lastLine = null, lastIndex = null;
+  let wholeLine = false;
   let width = innerWidth, height = innerHeight, scale = 1;
 
   // The width a line wants on one row. A span that may wrap reports the width of the row it was
@@ -111,6 +114,11 @@ export function createLyrics(host, template, status) {
       width = w; height = h; scale = textScale;
       if (active) fitLayer(active);
     },
+    setWholeLine(on) {
+      if (on === wholeLine) return;
+      wholeLine = on;
+      if (active && lastLine) putLine(active, lastLine, on);
+    },
     reduceMotion() {
       for (const layer of layers) layer.animation?.cancel();
     },
@@ -126,7 +134,7 @@ export function createLyrics(host, template, status) {
         lastLines = lines; lastIndex = index; lastLine = line;
         if (line || next) {
           active = previous === layers[0] ? layers[1] : layers[0];
-          putLine(active, line);
+          putLine(active, line, wholeLine);
           active.next.textContent = next;
           fitLayer(active);
           setActive(active, true, reduced);

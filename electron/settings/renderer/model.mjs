@@ -231,6 +231,7 @@ export const DEFAULTS = Object.freeze({
   album_background: "color", // the Album view shows album colours unless told otherwise
   lyrics_font: "view", // each lyric view's own font
   lyrics_align: "view", // each lyric view's own layout
+  lyrics_full_line: false, // the whole line in gray until each word is sung
   accent_color: "album", // "album" follows the album; or a fixed "#rrggbb"
   controlbar_hide: "normal", // the hover player bar: how long it stays
   controlbar_position: "bottom",
@@ -348,6 +349,11 @@ export const OPTION_ROWS = Object.freeze({
     type: "switch",
     label: "NetEase word timing (unofficial)",
     help: "Word-by-word lyrics from NetEase Cloud Music for songs other sources only have line by line. Falls back if it's down.",
+  },
+  lyrics_full_line: {
+    type: "switch",
+    label: "Show full line",
+    help: "See the whole line in gray before it's sung, in every look with this switch",
   },
   bubbles_header: { type: "choice", label: "Header", options: HEADER_OPTIONS },
   bubbles_clock_font: { type: "choice", font: true, label: "Clock font", options: FONT_OPTIONS },
@@ -493,6 +499,7 @@ const RULES = {
   motion_backgrounds: bool,
   lyrics_kpoe: bool,
   lyrics_netease: bool,
+  lyrics_full_line: bool,
   bubbles_header: (v) => (BUBBLES_HEADERS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_background: (v) => (BUBBLES_BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_place_card: bool,
@@ -574,12 +581,16 @@ const RETIRED_OPTIONS = new Set(Object.entries(VIEW_OPTION_SPECS).filter(([, spe
 // Album's list also carries these two motion switches (they belong to no view's folder; Settings
 // shows them in Album's panel, so its options are what may set them).
 const MOTION_OPTIONS = ["motion_artwork", "motion_backgrounds"];
+// The looks with the shared "Show full line" switch (the shared list names it in each of them): the
+// ones that otherwise hide, or barely mark, the words still to come.
+export const FULL_LINE_VIEWS = ["bubbles", "constellation", "ribbon", "neon", "cascade", "notifications", "liquid", "eclipse"];
 const FOLLOWED_OPTIONS = [...Object.keys(LYRIC_OPTION_NAMES), TEXT_SCALE_VIEWS_KEY];
 export function viewOptionKeys(view) {
   const info = viewInfo(view);
   if (!info) return [];
   const own = Object.keys(OPTION_ROWS).filter((key) => key.startsWith(`${info.folder}_`) && !RETIRED_OPTIONS.has(key));
-  return [...own, ...(info.folder === "album" ? MOTION_OPTIONS : []), ...FOLLOWED_OPTIONS];
+  return [...own, ...(info.folder === "album" ? MOTION_OPTIONS : []),
+    ...(FULL_LINE_VIEWS.includes(info.folder) ? ["lyrics_full_line"] : []), ...FOLLOWED_OPTIONS];
 }
 
 // Check one look's option change (the home window's Customise popover sends it, so it is not

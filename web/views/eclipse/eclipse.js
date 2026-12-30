@@ -1,7 +1,7 @@
 import { createClient } from "../../shared/demo.js";
 import { lineIndexAt } from "../../shared/timing.js";
 import { GAP, statusOf, timedLines } from "../../shared/lyricstatus.js";
-import { textScale, lyricsFont } from "../../shared/prefs.js";
+import { textScale, lyricsFont, fullLine } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { dprOf, effectPixels, effectScale, renderQuality } from "../../shared/quality.js";
 import { followQuality, frameGate } from "../../shared/framecap.js";
@@ -120,6 +120,8 @@ function settings() {
     scale = nextScale;
     layout();
   }
+  root.toggleAttribute("data-full-line", fullLine(ag.settings));
+  lyrics?.setWholeLine(fullLine(ag.settings));
   const font = lyricsFont(ag.settings);
   if (lyrics && font !== fontWanted) {
     fontWanted = font;
