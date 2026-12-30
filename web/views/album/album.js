@@ -1007,7 +1007,7 @@ function frame(now) {
   motionFrame(now, dt, ambient);
   expandFrame(dt, now);
   if (ambient) backLayer.step(now);
-  if (ag.track) lyricsFrame(ag.positionMs(), dt);
+  if (ag.track) lyricsFrame(ag.audiblePositionMs(), dt);
   if (shownPanel === "visualizer" && !overlayOn) {
     const live = ag.playback?.track_id === ag.track.id && ag.playback.playing &&
       now - lastAudioAt < VISUALIZER_AUDIO_FRESH_MS;

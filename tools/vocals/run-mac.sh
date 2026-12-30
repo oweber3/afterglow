@@ -28,7 +28,9 @@ helper=".venv/Vocal Level Tap.app/Contents/MacOS/VocalLevelTap"
 isolation=.venv/vocal-isolation.dylib
 if [[ ! -x "$helper" || tools/vocals/mac/tap.mm -nt "$helper" ||
       tools/vocals/mac/stereo.h -nt "$helper" || tools/vocals/mac_build.py -nt "$helper" ||
+      native/macos/tap.h -nt "$helper" || native/macos/stereo.h -nt "$helper" ||
       ! -f "$isolation" || tools/vocals/mac/isolation.mm -nt "$isolation" ||
+      native/macos/isolation.mm -nt "$isolation" ||
       tools/vocals/mac_build.py -nt "$isolation" ]]; then
     "$py" -m tools.vocals.mac_build
 fi

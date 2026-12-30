@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { textScale, fixedAccent, placeCardOn, accentFor, paletteFromAccent, lyricsFont, lyricsAlign, LYRICS_FONTS, LYRICS_ALIGNS } from "../web/shared/prefs.js";
+import { textScale, fixedAccent, placeCardOn, accentFor, paletteFromAccent, lyricsFont, lyricsAlign, fullLine, LYRICS_FONTS, LYRICS_ALIGNS } from "../web/shared/prefs.js";
 import { FONT_STYLES } from "../web/shared/fonts.js";
 
 test("textScale: default, clamp, invalid", () => {
@@ -136,4 +136,10 @@ test("controlBarPrefs: the bar's options with their defaults", async () => {
   assert.deepEqual(CONTROLBAR_POSITIONS, ["bottom", "top"]);
   assert.deepEqual(CONTROLBAR_SIZES, ["normal", "compact"]);
   assert.deepEqual(CONTROLBAR_HIDE_MS, { fast: 1500, slow: 6000 });
+});
+
+test("lyrics_full_line: on only when it is really true", () => {
+  assert.equal(fullLine({ lyrics_full_line: true }), true);
+  for (const bad of [false, "true", 1, null, undefined]) assert.equal(fullLine({ lyrics_full_line: bad }), false);
+  assert.equal(fullLine(null), false);
 });

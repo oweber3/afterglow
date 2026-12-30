@@ -62,7 +62,13 @@ class AppAudioFeed:
         self._pending = b""  # a trailing partial sample from the last push
         self.received = 0  # samples received in total (for logs and tests)
         self.last_push = 0.0  # time.monotonic() of the last samples
+        self.timeline = 0
         self._reset_stats()
+
+    def discontinuity(self) -> None:
+        """Drop buffered samples and let the analyzer start a fresh beat clock."""
+        self._clear()
+        self.timeline += 1
 
     # -- the Source protocol (called by afterglow.audio.audio_stream) --------
     def start(self) -> None:

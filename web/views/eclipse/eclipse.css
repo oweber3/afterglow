@@ -74,6 +74,8 @@ p, h1 { margin: 0; }
 .lyric-word.done { color: var(--ag-room-ink); }
 .lyric-word.current { color: color-mix(in srgb, var(--eclipse-accent) 72%, var(--ag-room-ink)); }
 .lyric-word { color: color-mix(in srgb, var(--ag-room-ink), var(--ag-room-ash) 25%); }
+/* lyrics_full_line: a word still to come is clearly gray, not only a shade off the sung ones */
+[data-full-line] .lyric-word:not(.current, .done) { color: var(--ag-white-40); }
 
 #album {
   position: absolute;

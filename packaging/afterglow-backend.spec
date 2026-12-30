@@ -55,7 +55,7 @@ a = Analysis(
     datas=webdata.datas(WEB) + [(str(NOTICES), ".")] + collect_data_files("soundcard"),
     hiddenimports=hidden,
     excludes=["tkinter", "pytest", "IPython", "matplotlib", "test", "unittest.test"]
-    + (["winrt"] if MAC else []),
+    + (["winrt"] if MAC else ["afterglow.karaoke"]),
     noarchive=False,
 )
 pyz = PYZ(a.pure)

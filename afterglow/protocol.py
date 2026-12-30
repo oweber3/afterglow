@@ -196,6 +196,12 @@ def duet_fields(singers: Iterable[int | None]) -> dict[str, bool]:
     return {"duet": assigned.count(2) >= 2} if assigned else {}
 
 
+def karaoke_msg(available: bool, enabled: bool, state: str, reason: str | None,
+                track_id: str | None, delay_ms: int) -> dict[str, Any]:
+    return _msg("karaoke", available=available, enabled=enabled, state=state,
+                reason=reason, track_id=track_id, delay_ms=delay_ms)
+
+
 def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:
     """`word_synced` is sent with `synced` lyrics only; `source` only with a
     found result (`synced`, `plain`, `instrumental`), never with `loading` /
@@ -240,6 +246,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  song_offsets_ms: dict[str, int] | None = None,
                  lyrics_kpoe: bool = True,
                  lyrics_netease: bool = True,
+                 lyrics_full_line: bool = False,
                  **view_options: Any) -> dict[str, Any]:
     """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
     that); the order here is the order on the wire. view_options: each view's own look
@@ -286,6 +293,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         render_quality=render_quality,
         lyrics_kpoe=bool(lyrics_kpoe),
         lyrics_netease=bool(lyrics_netease),
+        lyrics_full_line=bool(lyrics_full_line),
         **{key: view_options.get(key, default) for key, default in VIEW_OPTION_DEFAULTS.items()},
     )
 

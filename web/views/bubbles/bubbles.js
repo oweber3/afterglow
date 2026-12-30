@@ -13,10 +13,9 @@ import { createArtGate } from "./artgate.js";
 import * as P from "./placecard.js";
 import { planMoments, momentLabels } from "./mapwords.js";
 import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOptions, visibleCount, bounceScale, tint, themeColors, sidePlan, stampPlan, songSeed, appearsEarly, backingBubble, READ_MS } from "./options.js";
-import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont } from "../../shared/prefs.js";
+import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont, fullLine, AHEAD_OPACITY } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
-import { mountKaraoke } from "../../shared/karaoke.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
 
 autoHideCursor();
@@ -40,7 +39,6 @@ const wallpaperGlow = ag.wallpaperGlow;
 followQuality(ag);   // Settings > Quality: Balanced draws at 30 fps (shared/framecap.js)
 // ---- the Settings button on the player bar: a small panel with this view's look ----
 export const QUICK_SETTINGS = viewQuickOptions("bubbles"); // web/shared/data/viewoptions.json
-if (WALLPAPER) mountKaraoke(ag, "bubbles_karaoke", document, window);
 const quickPanel = WALLPAPER ? null : mountQuickPanel(ag, { title: "Bubbles", groups: QUICK_SETTINGS, bar: mountControlBar(ag, { avoidTop: ["#head"] }) });
 // greyed out and not clickable while the place card is off (the panel itself has no such rule)
 function syncMapMomentsRow() {
@@ -224,6 +222,7 @@ ag.on("track", () => {
   prevLevel = 0;
   beatT = -1e9;
 });
+ag.on("karaoke", () => { accents.clear(); });
 ag.on("audio", () => {
   if (accentTrack == null || ag.playback?.track_id !== accentTrack) return;
   const a = ag.audio;
@@ -232,7 +231,7 @@ ag.on("audio", () => {
   prevLevel = a.level || 0;
   if (a.beat) beatT = performance.now();
   if ((a.beat || jump) && ag.playback && ag.playback.playing) {
-    accents.add(ag.positionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
+    accents.add(ag.audiblePositionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
   }
 });
 
@@ -817,15 +816,16 @@ function drawRings(it, pos, rd) {
 // Per-word arrival: the word starts raised (~0.35 em) and small, slightly blurred, drops
 // past the baseline and bounces back. The word being sung stays a little bigger; the
 // last word of the line lands bigger still.
-const SUNG_OP = 0.92, DIM_OP = 0.78;
+const SUNG_OP = 0.92;
+let dimOp = 0.78;   // a word still to come; clearly gray with lyrics_full_line
 function wordState(it, i, pos) {
   const w = it.wt[i];
   const e = pos - w.start_ms;
-  if (e <= 0) return { op: DIM_OP, sc: 1, hop: 0, bl: 0 };
+  if (e <= 0) return { op: dimOp, sc: 1, hop: 0, bl: 0 };
   const a = M.wordArrive(e);
   const settle = clamp01((pos - w.end_ms) / 160);        // 0 while being sung, 1 once passed
   const emph = (i === it.wt.length - 1 ? 0.09 : 0.04) * (1 - settle) * clamp01(e / 120);
-  const o = DIM_OP + (1 - DIM_OP) * a.op;
+  const o = dimOp + (1 - dimOp) * a.op;
   return {
     op: o - (1 - SUNG_OP) * settle * (o > 0.99 ? 1 : 0),
     sc: 1 + (a.sc - 1 + emph) * bounceK,
@@ -878,7 +878,11 @@ function drawWords(it, pos, rd, win = null) {
     const o = clamp01((pos - it.start) / FADE_MS);
     const at = scroll ? `translate3d(0,${scroll.toFixed(2)}px,0)` : "";
     sig = o.toFixed(3) + at;
-    for (let i = 0; i < n; i++) st.push([past(i) ? 0 : o, at, ""]);
+    for (let i = 0; i < n; i++) {
+      const op = past(i) ? 0 : fullLine(ag.settings) && pos < it.wt[i].start_ms ? o * dimOp : o;
+      st.push([op, at, ""]);
+      sig += op.toFixed(3) + "|";
+    }
   } else {
     const S = [];
     for (let i = 0; i < n; i++) S.push(wordState(it, i, pos));
@@ -1119,6 +1123,7 @@ function applyOptions() {
   root.dataset.card = opts.card;
   root.dataset.cardAlbum = opts.album ? "1" : "0";
   bounceK = bounceScale(opts.bounce);
+  dimOp = fullLine(ag.settings) ? AHEAD_OPACITY : 0.78;
   applyTheme();
   // a side rule, the stamps or backing vocals changed: the thread is built again
   const key = [opts.duet, opts.backing, opts.stamp, opts.pause].join("|");
