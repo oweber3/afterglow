@@ -2,7 +2,7 @@
 
 Playwright screenshots of every view in `web/views/*/` (discovered automatically; a view folder without `index.html` is skipped), against baselines in `baselines/` (mock data only).
 
-Generate and compare baselines on Windows using the pinned Chromium build and Windows fonts. From the repository root, run `py -3.12 -m venv .venv` and `.venv\Scripts\python -m pip install -r requirements-dev.txt`. In `tests/visual`, run `npm ci` and `npx playwright install chromium --only-shell`. For the optional frame-rate test, install the full browser with `npm run setup`.
+Generate and compare baselines on Windows using the pinned Chromium build and Windows fonts. The tests hide an installed SF Pro, which some looks prefer, so every computer draws the same pictures. From the repository root, run `py -3.12 -m venv .venv` and `.venv\Scripts\python -m pip install -r requirements-dev.txt`. In `tests/visual`, run `npm ci` and `npx playwright install chromium --only-shell`. For the optional frame-rate test, install the full browser with `npm run setup`.
 
 The Windows CI job runs `npm run check` and saves failed comparisons for seven days. Both Windows and macOS run the headless browser checks in the shared JavaScript suite. Review any differences before updating baselines. The mock uses invented songs and solid-color covers.
 

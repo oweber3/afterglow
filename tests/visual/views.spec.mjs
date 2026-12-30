@@ -93,6 +93,18 @@ const test = base.extend({
     finally { await m.stop(); }
   }, { scope: "worker" }],
 
+  // Some looks prefer Apple's SF Pro. Most Windows computers (and GitHub's) don't have it, but one
+  // that does would draw other pictures. Take its name out of the files that ask for it, so every
+  // computer draws with the Windows fonts next in the list.
+  windowsFonts: [async ({ page }, use) => {
+    await page.route(/\/(liquid\.js|bubbles\.css|fonts\.js|tokens\.css)(\?|$)/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace(/SF Pro (Display|Text)/g, "No Such Font") });
+    });
+    await use();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }, { auto: true }],
+
   // Every test fails on console errors / uncaught page errors.
   errors: [async ({ page }, use) => {
     const errors = [];

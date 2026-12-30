@@ -143,7 +143,7 @@ def test_stuck_volume_workers_are_bounded(monkeypatch):
             assert len(started) == volume.MAX_STUCK_WORKERS
             release.set()  # the audio service answers again
             for _ in range(200):
-                if backend._stuck_count() < volume.MAX_STUCK_WORKERS:
+                if backend._stuck_count() == 0:  # both, not just the first to end
                     break
                 await asyncio.sleep(0.01)
             assert backend._stuck_count() == 0  # the abandoned workers ended
