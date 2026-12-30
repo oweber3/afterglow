@@ -1,10 +1,47 @@
 # Vocal Level · Windows and macOS feasibility lab
 
-**Hold for release.** The Windows demo captured Apple Music, reduced the vocal mix in real time and returned playback to the player on this PC. Windows output was checked electronically on the existing VB-Cable route. A separate generated-audio test worked directly on Realtek. Spotify remains unverified. The best separator missed the live deadline, and on Windows a double crash can leave a player effectively silent until the demo starts again. The [Mac demo](#try-it-on-a-mac) is implemented but still needs hardware verification. The name **Vocal Level** describes the slider and keeps **Karaoke** for the existing lyrics look.
+**Experimental.** Start with the two bundled samples. Spotify playback and [Mac live capture](#try-it-on-a-mac) still need verification. On Windows a double crash can leave a player effectively silent until the demo starts again. See [recovery instructions](#try-it-on-windows).
 
-This is a standalone tool. It leaves the shipped backend, player controls, settings, lyrics views, lights, dependencies and v1 protocol alone. There is no microphone, server, driver installation or cloud inference.
+Vocal Level is a standalone tool. Changing the method here leaves the desktop app’s Karaoke feature alone. There is no microphone, server, driver installation or cloud inference.
 
-## Listen first
+## Compare vocal removal
+
+Choose **Glass** (centered lead) or **Paper** (off-center lead and echoes), set **Vocal volume** to **0%**, select **Adaptive stereo** and press **Listen**. Press **Stop** to switch methods. Compare with **Center mask** on Windows or **Apple voice isolation (built in)** on Mac. The samples leave player settings alone. At **100%** the separator returns the original mix after its processing delay.
+
+To measure both songs without playing sound, run these commands from the checkout using Python 3.12 with NumPy and SoundFile. The optional WAV folder must have room for new files. Existing recordings are never overwritten.
+
+```sh
+# Windows
+.venv/Scripts/python -m tools.vocals.compare --method adaptive --wav-dir .venv/listen
+# macOS after running the Mac launcher
+.venv/bin/python -m tools.vocals.compare --method adaptive --reference apple --wav-dir .venv/listen
+```
+
+Open `glass-listen.wav` or `paper-listen.wav` in that folder. Each plays the mix, the previous method, Adaptive stereo and the true backing, with half a second between takes and no volume matching. The shorter candidate and reference files have the processing delay removed for direct comparison.
+
+The [comparison](compare.py) regenerates only the original instruments, checks them against the instrumental intro and subtracts them from each bundled mix to recover the voice. It sends the full mix to each processor in 10 ms packets. The JSON includes two separate checks.
+
+- **Coherent residual ratio** compares how much of the original vocal waveform remains after accounting for the backing. A ratio of 4 means one quarter of the fitted vocal amplitude, a 12.04 dB improvement. A change in phase can make this look too good.
+- **Differential residual ratio** compares how much the output changes when the voice is added to the backing. This includes shifted vocals and damage to instruments caused by the voice. Check backing retention and backing SDR alongside both ratios. Silencing everything would remove the voice and score 0 dB backing SDR.
+
+### Adaptive stereo results
+
+On 2026-12-30, [Windows](results/windows.json) and an [M2 MacBook Air](results/macos.json) produced the same rounded scores for Adaptive stereo at 0% vocal volume. Windows used Python 3.12.10 and NumPy 2.5.5. The Mac ran macOS 27.3.1 with Python 3.12.10 and Apple's High Quality Voice model. Higher ratios mean less vocal leakage. Retention and SDR columns show the previous method followed by Adaptive stereo.
+
+| Previous method | Song | Coherent ratio | Differential ratio | Backing retained | Backing SDR |
+|---|---|---:|---:|---:|---:|
+| Windows Center mask | Glass | 4.69× | 1.10× | 89.07 → 89.84% | 10.62 → 11.04 dB |
+| Windows Center mask | Paper | 10.05× | 2.68× | 84.06 → 80.54% | 4.68 → 7.33 dB |
+| Mac Apple HQ | Glass | 7.19× | 2.17× | 96.10 → 89.84% | 9.25 → 11.04 dB |
+| Mac Apple HQ | Paper | 4.69× | 2.01× | 95.51 → 80.54% | 8.76 → 7.33 dB |
+
+The fourfold target holds for the fitted lead on these two synthetic mixes. We used both while developing the filter. The broader differential check improved by 1.10–2.68×. Apple preserved more backing on both and had better backing SDR on Paper. Listen for quieter centered instruments, especially with mono input. These results cannot predict performance on real singers.
+
+[Adaptive stereo](adaptive.py) tracks the width of strong vocal frequencies and suppresses some stereo reflections when the lead spreads out. It uses NumPy and needs no model files. Its 6,144-frame window adds **139 ms** before device buffering, compared with 23 ms for Center mask and 143 ms for Apple HQ. Across the two clips the slower 95th-percentile time per 10 ms packet was 0.73 ms on Windows and 0.31 ms on Mac. Adaptive stereo is first in the Windows method list. Apple voice isolation remains first on Mac.
+
+The Windows live test sent 1,600 ten-millisecond packets of quiet generated audio over VB-Cable with zero capture gaps or render underruns. Player channel gains returned to unity. The separate generated-tone probe (`python -m tools.vocals.probe --method adaptive`) estimated 212 ms of added delay versus 95 ms with Center mask. The observation recorder warned of discontinuities, so treat those estimates as approximate. Mac tests exercised the actual Audio Unit offline and simulated 44.1 and 48 kHz tap packets. They did not test a live Mac player.
+
+## Earlier listening comparisons
 
 Both comparisons play the same passage six times, separated by half a second. The files are [Glass](clips/glass-compare.mp3) and [Paper](clips/paper-compare.mp3). Start at low volume. No per-take loudness normalization was applied.
 
