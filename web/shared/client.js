@@ -107,6 +107,7 @@ export class AfterglowClient {
 
     this.track = null;      // Track object or null (nothing playing)
     this.playback = null;   // {track_id, playing, position_ms, sampled_at_ms, rate, reason, ...}
+    this.karaoke = null;
     this.lyrics = null;     // {track_id, status, lines, plain}
     this.settings = { lyrics_offset_ms: 0 };
     this.audio = null;      // {level, beat}
@@ -172,6 +173,7 @@ export class AfterglowClient {
       this._ws = null;
       const was = this.connected;
       this.connected = false;
+      this.karaoke = null;
       if (was) this._emit("status", { connected: false });
       this._scheduleReconnect();
     };
@@ -190,6 +192,7 @@ export class AfterglowClient {
     clearTimeout(this._timer);
     const ws = this._ws;
     this._ws = null;
+    this.karaoke = null;
     if (ws) { try { ws.close(); } catch { /* ignore */ } }
     if (this.connected) {
       this.connected = false;
@@ -201,6 +204,7 @@ export class AfterglowClient {
     switch (msg.type) {
       case "track": this.track = msg.track || null; break;
       case "playback": this._notePlayback(msg); this._anchorClock(); this.playback = msg; break;
+      case "karaoke": this.karaoke = msg; break;
       case "lyrics": this.lyrics = msg; break;
       case "settings": this.settings = { ...this.settings, ...msg }; break;
       case "audio": this.audio = msg; break;
@@ -264,6 +268,10 @@ export class AfterglowClient {
     return this._send({ type: "set_settings", settings: partial });
   }
 
+  setKaraoke(enabled) {
+    return this.karaoke?.available === true && this._send({ type: "set_karaoke", enabled: !!enabled });
+  }
+
   get lyricsOffsetMs() { return this.settings.lyrics_offset_ms || 0; }
 
   get songOffsetMs() {
@@ -321,6 +329,15 @@ export class AfterglowClient {
     return Math.max(pos, 0);
   }
 
+  get presentationDelayMs() {
+    const k = this.karaoke;
+    return k?.state === "on" && this.playback?.playing && k.track_id === this.playback.track_id
+      && Number.isFinite(k.delay_ms) ? k.delay_ms : 0;
+  }
+
+  // Position at the speakers. The player bar and seek actions use positionMs().
+  audiblePositionMs(now = this.nowMs()) { return this.positionMs(now - this.presentationDelayMs); }
+
   _notePlayback(msg) {
     if ("reason" in msg) this._hasReason = true;
     const g = this._g;
@@ -335,12 +352,13 @@ export class AfterglowClient {
   // or timing adjustment.
   livePositionMs(now = this.nowMs()) {
     const offset = this.lyricsShiftMs;
-    const raw = this.positionMs(now) + offset;
+    const delay = this.presentationDelayMs;
+    const raw = this.audiblePositionMs(now) + offset;
     if (!this.guardPosition || !this.playback) return raw;
     const tid = this.playback.track_id ?? (this.track && this.track.id) ?? null;
     let g = this._g;
-    const reset = () => { this._g = { tid, offset, high: raw, holdStart: null, now }; return raw; };
-    if (!g || g.tid !== tid || g.offset !== offset) return reset();
+    const reset = () => { this._g = { tid, offset, delay, high: raw, holdStart: null, now }; return raw; };
+    if (!g || g.tid !== tid || g.offset !== offset || g.delay !== delay) return reset();
     if (now < g.now) return raw;                                   // out-of-order query time: not a live clock
     g.now = now;
     if (raw >= g.high) { g.high = raw; g.holdStart = null; return raw; }

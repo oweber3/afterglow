@@ -10,6 +10,7 @@
 // SF Symbols are replaced by the shared platform-neutral symbol set (glyphs.js).
 
 import { ATTACK, KIND, METRICS, RULES, SALTS, SPRINGS, TABLES, seededUnit, smooth, springValue, windowRows } from "./plan.js";
+import { AHEAD_OPACITY } from "../../shared/prefs.js";
 import { drawSymbol, glyphsRevision } from "./glyphs.js";
 import {
   addRoundedRect, BoundedCache, createSpriteStore, drawPileShadow, inset, quantise, roundedPath, settledAt, STEPS, WIDGET_TIMING,
@@ -804,11 +805,25 @@ class NotifyPainter {
     const rise = REVEAL.riseShare * lineHeight;
     const shown = { x: origin.x, y: top };   // the window's first row where the block's first row goes
     for (const word of layout.words) {
-      if (word.start > this.position) continue;
+      if (word.start > this.position && !this.ahead) continue;
       const row = Math.round(word.y / lineHeight);
       if (row < window.first || row > last) continue;
-      this.drawWord(word, layout.type, shown, rise, fadeOf(row, false));
+      if (word.start > this.position) this.drawWaiting(word, layout.type, shown, fadeOf(row, true));
+      else this.drawWord(word, layout.type, shown, rise, fadeOf(row, false));
     }
+  }
+
+  // lyrics_full_line: a word still to come, gray and still in the place it will be sung in.
+  drawWaiting(word, type, origin, edge) {
+    const { ctx } = this;
+    ctx.save();
+    ctx.globalAlpha *= AHEAD_OPACITY * edge;
+    ctx.font = this.fontFor(type);
+    ctx.fillStyle = this.white(1);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(word.text, origin.x + word.x + word.width / 2, origin.y + word.y + type.lineHeight / 2);
+    ctx.restore();
   }
 
   drawWord(word, type, origin, rise, edge = 1) {
@@ -826,7 +841,7 @@ class NotifyPainter {
       ? Math.min(age / REVEAL.liftAttack, 1) * (1 - smooth((this.position - word.end) * REVEAL.liftRelease))
       : (this.position <= word.end ? 1 : 0);
     const active = moving ? holding * this.motion : 0;
-    const drop = moving ? rise * (1 - springValue(SPRINGS.word, age)) - REVEAL.lift * active : 0;
+    const drop = moving ? (this.ahead ? 0 : rise) * (1 - springValue(SPRINGS.word, age)) - REVEAL.lift * active : 0;
     const scale = moving
       ? (1 + REVEAL.pop * gain * active) * Math.max(REVEAL.minScale, 1 - REVEAL.wobbleDip * gain * wobble)
       : 1;
@@ -838,7 +853,9 @@ class NotifyPainter {
     ctx.save();
     // A row at a cut edge fades into the card, so the line reads as continuing past it.
     if (edge < 1) ctx.globalAlpha *= edge;
-    const fading = moving && age < REVEAL.fadeWindow;
+    // A word that waited in gray brightens where it is; it does not drop in out of a blur.
+    if (this.ahead && moving) ctx.globalAlpha *= Math.min(1, AHEAD_OPACITY + (1 - AHEAD_OPACITY) * age / REVEAL.fadeIn);
+    const fading = moving && !this.ahead && age < REVEAL.fadeWindow;
     if (fading) {
       ctx.globalAlpha *= Math.min(age / REVEAL.fadeIn, 1);
       ctx.filter = `blur(${REVEAL.blur * (1 - age / REVEAL.fadeWindow) * this.pxScale}px)`;
@@ -1315,6 +1332,7 @@ export function paintFeed(ctx, feed, options) {
   // for another one of those are thrown away here.
   pictures.nextFrame(Number(options.revision) || 0);
   const painter = new NotifyPainter(ctx, feed, options);
+  painter.ahead = options.ahead === true;
   painter.pictureLookup = options.pictureFor || (() => null);
   painter.draw();
 }

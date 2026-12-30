@@ -18,7 +18,7 @@ import { wordTimings } from "../../shared/timing.js";
 import {
   GAP, plainLineWords, plainLines, STATUS, statusLine as joinStatus, statusOf,
 } from "../../shared/lyricstatus.js";
-import { textScale } from "../../shared/prefs.js";
+import { textScale, fullLine } from "../../shared/prefs.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, quickOptions, viewQuickOptions } from "../../shared/quickpanel.js";
 import { mountBackdrop } from "../../shared/backdrop.js";
@@ -113,6 +113,13 @@ resize();
 if (typeof ResizeObserver === "function") new ResizeObserver(resize).observe(canvas);
 window.addEventListener("resize", resize);
 ag.on("settings", resize);
+// lyrics_full_line changes the words of a frame that may be standing still: draw it again.
+let wholeLine = fullLine(ag.settings);
+ag.on("settings", () => {
+  if (wholeLine === fullLine(ag.settings)) return;
+  wholeLine = !wholeLine;
+  revision += 1;
+});
 
 // ---- what there is to show -----------------------------------------------------------------
 
@@ -352,6 +359,7 @@ startLoop((now) => {
   paintFeed(ctx, feed, {
     position,
     motion: feed.motion,
+    ahead: wholeLine,
     title: ag.track?.title || "",
     artist: ag.track?.artist || "",
     palette: ag.track?.palette,

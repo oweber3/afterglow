@@ -12,6 +12,8 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 - **Real album art, live when available.** Use the cover as any look's background and drag it to frame it. Where Apple Music has motion artwork, it moves. Songs with no cover in the player get one from Apple's catalog.
 - **A glow around each screen.** Orbit, Pulse, Drift or Ambient, in Calm, Normal or Lively, following the beat.
 - **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next look. Choose where it sits, how big it is and when it hides.
+- **Sing along.** Turn on **Show full line** in a look's gear menu to read the whole line in gray, with each word lighting up as it's sung.
+- **Karaoke on a Mac.** Open a look's gear menu and turn on **Karaoke** to lower the singer in Apple Music. It starts off each time you open Afterglow and needs macOS 14.2 or later and Apple's built-in voice isolation.
 - **Lights that follow the album colors and the beat.** Philips Hue lights, Govee lamps (over your home network, no account) and Bluetooth LED strips take the cover's colors, each color on its share of your lights, and can pulse on the beat with the screen's glow. Off until you set it up: see [Lights](#lights-philips-hue-govee-and-bluetooth-strips).
 - **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
 - **Out of the way.** It lives in the tray or menu bar, can start with your computer, and updates itself.
@@ -268,6 +270,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `controlbar_size` | `normal`, or `compact` (smaller, without the time text). Default `normal`. |
 | `render_quality` | How much the views draw: `full` (everything as designed), `balanced` (soft effect layers such as glows and blurs at half resolution, background motion capped at 30 fps; smoother on laptops) or `auto` (`full` while the computer is plugged in and cool; `balanced` on battery, or when the system reports serious or critical thermal pressure and for a minute after it stops; with no power information, `balanced` on a high-density Mac screen and `full` elsewhere). Default `auto`. |
 | `lyrics_align` | How lyric lines are aligned in the views that have lines to align (Ribbon, Neon, Cascade, Aura): `view` (each view's own layout), `left` or `center`. Bubbles, Kinetic, Constellation, Lens, Glass, Notifications, Liquid, Map, Eclipse and Album keep their own layout. Default `view`. |
+| `lyrics_full_line` | `true` to show the line being sung whole, its words gray until each is sung (for singing along). Used by Bubbles, Cascade, Constellation, Neon, Ribbon, Liquid, Notifications and Eclipse. Aura, Glass and Map always do; Kinetic and Lens show a word at a time and ignore it. Default `false`. |
 | `lyrics_extra` | `off`, `translation` or `roman`. Kept for protocol compatibility. This setting has no visible effect. Default `off`. |
 | `album_layout`, `kinetic_card`, `lens_highlight`, ... | Each view's own look options (named `<view>_<option>`): see [Each view's look options](#each-views-look-options) for every key, its values and its default. Choose a look in Settings → Looks to see its options, or open Quick Settings on that screen. |
 | `monitors.<id>.view` | `kinetic`, `bubbles`, `constellation`, `ribbon`, `neon`, `cascade`, `lens`, `aura`, `glass`, `notifications`, `liquid`, `map`, `eclipse`, `album_art`, or `off` (the hotkey cycle uses this order) |
@@ -386,20 +389,20 @@ Every lyric view has its own look options. They are listed once, in `web/shared/
 | `eclipse_flow` | Eclipse | `auto`, `on`, `off` | `auto` | Flow across screens: let the eclipse cross between screens that sit side by side (`off`: each screen keeps its own eclipse) |
 | `notifications_background` | Notifications | `black`, `art`, `color`, `cover` | `black` | Background: what sits behind the lyrics |
 | `notifications_top` | Notifications | `none`, `clock`, `song` | `none` | Top of screen: above the notifications, a lock-screen clock and date (`clock`) or a card with the song, its cover and how far it has played (`song`) |
-| `album_karaoke` | Album | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `bubbles_karaoke` | Bubbles | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `cascade_karaoke` | Cascade | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `constellation_karaoke` | Constellation | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `kinetic_karaoke` | Kinetic | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `lens_karaoke` | Lens | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `neon_karaoke` | Neon | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `ribbon_karaoke` | Ribbon | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `aura_karaoke` | Aura | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `glass_karaoke` | Glass | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `liquid_karaoke` | Liquid | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `notifications_karaoke` | Notifications | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `map_karaoke` | Map | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
-| `eclipse_karaoke` | Eclipse | `true`, `false` | `false` | Show the current and upcoming lyric lines in gray |
+| `album_karaoke` | Album | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `bubbles_karaoke` | Bubbles | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `cascade_karaoke` | Cascade | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `constellation_karaoke` | Constellation | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `kinetic_karaoke` | Kinetic | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `lens_karaoke` | Lens | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `neon_karaoke` | Neon | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `ribbon_karaoke` | Ribbon | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `aura_karaoke` | Aura | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `glass_karaoke` | Glass | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `liquid_karaoke` | Liquid | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `notifications_karaoke` | Notifications | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `map_karaoke` | Map | `true`, `false` | `false` | Retired, kept for message format v1 |
+| `eclipse_karaoke` | Eclipse | `true`, `false` | `false` | Retired, kept for message format v1 |
 
 A monitor shows Afterglow only when `all_monitors_enabled` is true, its `enabled` is true, and its `view` is not `off`.
 
@@ -536,6 +539,19 @@ All windows run on the same PC with the same clock, so every screen computes the
 
 `sampled_at_ms` is the PC's wall clock (`Date.now()` terms). If that clock jumps (time sync, a manual change), the backend notices within a poll and sends a fresh `playback` on the new clock (`reason` `seek` after a jump ahead). `web/shared/client.js` also reads `Date.now()` only when a `playback` message arrives and moves on with `performance.now()` in between, so a jump can't move its position even for that moment.
 
+### `karaoke` (server → client)
+
+This session state is shared across looks. A backend without Karaoke support can omit the message. A supported backend sends it in the connection snapshot and whenever the state changes.
+
+```json
+{ "v": 1, "type": "karaoke", "available": true, "enabled": true,
+  "state": "on", "reason": null, "track_id": "a1b2c3d4e5f6", "delay_ms": 174 }
+```
+
+- `available` means the Mac helper can host Apple voice isolation. Show the switch only when available. `enabled` is the user's current request, which always starts false.
+- `state` is `off`, `waiting` for playable Apple Music audio, `starting`, `on` when the helper is rendering, or `error` with a user-facing `reason`. An error clears `enabled`.
+- While `on`, `track_id` identifies the processed song and `delay_ms` estimates its extra playback delay. Use the raw `playback` position at `now - delay_ms` for lyrics on that song, with the usual lyric offsets. The player bar and seek requests keep the raw position. The audio feed analyzes the output, so beat events get no added shift. When the helper releases the tap, `track_id` is null and `delay_ms` is zero.
+
 ### `lyrics` (server → client)
 
 Sent once per song (and again when its status changes, e.g. `loading` → `synced`), and to every newly connected client.
@@ -594,6 +610,7 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
   "bubbles_map_moments": true, "glass_background": "black",
   "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
   "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": true, "lyrics_netease": true,
+  "lyrics_full_line": false,
   "album_layout": "cover", "album_card_style": "glass", "...": "every view look option",
   "lights_enabled": false, "lights_source": "album", "lights_color": "#ff8a3d",
   "lights_brightness": 0.7, "lights_speed": "medium", "lights_dim_on_pause": true,
@@ -618,7 +635,8 @@ Sent on connect and whenever a setting changes (including hand edits of `config.
 - `lyrics_extra` (added, `off` | `translation` | `roman`, default `off`): travels with the value so a later version can use it. No view shows a translation or romanization yet, so it changes nothing on screen.
 - `controlbar_hide` (added, `fast` | `normal` | `slow` | `never`, default `normal`), `controlbar_position` (added, `bottom` | `top`, default `bottom`) and `controlbar_size` (added, `normal` | `compact`, default `normal`): the hover player bar's hide delay, place and size, same meaning as in `config.json`. A missing or unknown value means the default. Sent after `glass_background`, before the views' own look options.
 - `render_quality` (added, `auto` | `full` | `balanced`, default `auto`): how much the views draw, same meaning as in `config.json`. Sent after `controlbar_size`, before the views' own look options. A missing or unknown value means `auto`. The backend does not resolve `auto`: each view does, with `renderQuality(settings)` from `web/shared/quality.js` (in the desktop app: `full` while plugged in and cool, `balanced` on battery or while hot; with no power information, `balanced` when `devicePixelRatio >= 2` on macOS, else `full`).
-- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `lens_text` / `lens_accent_words`, `liquid_background` / `liquid_highlight` / `liquid_melt`, `map_fills_display` / `map_tilted` / `map_background`, `eclipse_flow`, `notifications_background` / `notifications_top`, then the per-view `_karaoke` switch, 117 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
+- `lyrics_full_line` (added, default `false`): whether lyric views show the words still to come in gray, same meaning as in `config.json`. Sent after `lyrics_netease`, before the views' own look options. Only a real `true` turns it on.
+- Each view's own look options (added): every key of [Each view's look options](#each-views-look-options) (`album_layout` ... `lens_text` / `lens_accent_words`, `liquid_background` / `liquid_highlight` / `liquid_melt`, `map_fills_display` / `map_tilted` / `map_background`, `eclipse_flow`, `notifications_background` / `notifications_top`, then the retired per-view `_karaoke` keys, 117 keys), after `glass_background` in that table's order, with the same values and defaults as in `config.json`. A missing or unknown value means the default. Used by that view.
 - `motion_artwork` (added): `true` when the unofficial motion artwork lookup is on (the default). A view that plays `track.motion` should stop when this turns `false` (the backend also re-sends the track without `motion`).
 - `motion_backgrounds` (added, default `true`): `true` when a view may play `track.motion` behind its lyrics (the "Album art" background); only a real `false` turns it off, and a missing one means `true`. Has no effect while `motion_artwork` is `false`.
 - The seven `lights_*` settings use the values and defaults in [config.json](#configjson). The backend saves the Hue pairing separately under `hue`, the Govee lights it found under `govee` (`{"devices": [{"id", "ip", "sku"}]}`), and the Bluetooth strips it found under `bluetooth` (`{"devices": [{"id", "name"}]}`, plus a strip's options when they differ from the defaults: `label`, `order`, `on_stop`, `warmth`, `tint`), in the config file and keeps them out of the WebSocket settings.
@@ -713,6 +731,12 @@ Clients subscribed to `lights` get the current state on subscribe and subsequent
 { "v": 1, "type": "set_offset", "lyrics_offset_ms": -250 }
 ```
 Changes the shared lyrics offset for every screen and saves it to `config.json`. Clamped to ±10000.
+
+```json
+{ "v": 1, "type": "set_karaoke", "enabled": true }
+```
+
+Changes the shared Karaoke switch for this app session. On failure, the backend publishes the off switch and a reason in the `karaoke` message. The legacy per-look `*_karaoke` settings remain accepted and sent for v1 compatibility.
 
 ```json
 { "v": 1, "type": "subscribe", "topics": ["debug", "lights"] }

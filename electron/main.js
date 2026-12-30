@@ -226,6 +226,10 @@ async function start() {
     logFile: app.isPackaged && !MOCK ? backendLogPath({ appDir: CHANNEL.appDir }) : null,
   });
   feed = new FeedClient(WS_URL);
+  if (IS_MAC && !MOCK) {
+    feed.once('open', stopKaraoke);
+    powerMonitor.on('suspend', stopKaraoke);
+  }
   controller = new Controller({
     persist: MOCK ? 'memory' : 'config',
     writeConfig: (change) => editConfigFile(CONFIG_PATH, change),
@@ -1083,8 +1087,13 @@ function restartAfterFailedUpdate(err) {
   app.exit(0);
 }
 
+function stopKaraoke() {
+  if (feed) feed.send({ v: 1, type: 'set_karaoke', enabled: false });
+}
+
 async function shutdown() {
   log('quitting');
+  if (IS_MAC && !MOCK) stopKaraoke();
   if (wallpaperMode) {
     await wallpaperMode.stop();
     if (wallpaperMode.state().active) await wallpaperMode.stop();
@@ -1104,6 +1113,9 @@ async function shutdown() {
   if (home) home.stop();
   if (flyout) flyout.stop();
   if (floating) floating.stop();
+  if (IS_MAC && !MOCK) {
+    powerMonitor.removeListener('suspend', stopKaraoke);
+  }
   if (feed) feed.stop();
   audioCapture.stop();
   if (audioHelperRun) audioHelperRun.stop();

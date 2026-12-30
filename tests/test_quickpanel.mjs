@@ -149,10 +149,11 @@ test("the shared list (data/viewoptions.json): every view, known keys only", () 
   for (const [k, s] of Object.entries(VIEW_OPTIONS.options)) assert.ok(s.help && !/\.$/.test(s.help), `${k}: one line of help, no full stop`);
   const listed = Object.values(VIEW_OPTIONS.views).flatMap((d) => d.own.map((o) => o.key)).filter((k) => k in VIEW_OPTIONS.options);
   const live = Object.keys(VIEW_OPTIONS.options).filter((k) => !VIEW_OPTIONS.options[k].retired);
+  const retiredKaraoke = Object.keys(VIEW_OPTIONS.views).map((view) => view + "_karaoke");
   assert.deepEqual(listed.sort(), live.sort(), "every look option sits in exactly one view, a retired one in none");
-  assert.deepEqual(Object.keys(VIEW_OPTIONS.options).filter((k) => VIEW_OPTIONS.options[k].retired).sort(), ["album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column", "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing", "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame", "neon_wash", "ribbon_trail", "ribbon_idle"].sort(),
+  assert.deepEqual(Object.keys(VIEW_OPTIONS.options).filter((k) => VIEW_OPTIONS.options[k].retired).sort(), ["album_progress", "album_controls", "album_lyrics_size", "bubbles_shape", "bubbles_tail", "bubbles_column", "bubbles_history", "bubbles_ripples", "bubbles_typing", "cascade_size", "cascade_spacing", "constellation_label_size", "constellation_link_brightness", "constellation_drift", "neon_card_frame", "neon_wash", "ribbon_trail", "ribbon_idle", ...retiredKaraoke].sort(),
     "the Album screen's own time bar and buttons gave way to the player bar; the owner cut the rest");
-  assert.deepEqual(keys("bubbles"), ["lyrics_text_scale", "bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce", "bubbles_karaoke",
+  assert.deepEqual(keys("bubbles"), ["lyrics_text_scale", "bubbles_background", "bubbles_header", "bubbles_theme", "bubbles_bounce", "lyrics_full_line",
     "bubbles_clock_font", "bubbles_song_font", "bubbles_card_style", "bubbles_card_album", "bubbles_place_card", "bubbles_map_moments",
     "bubbles_duet_sides", "bubbles_backing", "bubbles_timestamp", "bubbles_pause_sides",
     "lyrics_font", "accent_color"], "Bubbles keeps its own alignment");
@@ -205,9 +206,10 @@ test("pinned and grouped: Look holds the background and pinned options, the rest
     map: ["map_background", "map_fills_display", "map_tilted"],
     eclipse: ["eclipse_flow"],
   };
+  // the shared "Show full line" switch, in the looks that otherwise hide the words still to come
+  for (const v of ["bubbles", "cascade", "constellation", "neon", "ribbon", "liquid", "notifications", "eclipse"]) PINS[v].push("lyrics_full_line");
   assert.deepEqual(Object.keys(PINS).sort(), Object.keys(VIEW_OPTIONS.views).sort());
   for (const [v, d] of Object.entries(VIEW_OPTIONS.views)) {
-    PINS[v].push(v + "_karaoke");
     for (const o of d.own) {
       assert.ok(o.key === "background" || o.pin === true || typeof o.group === "string", `${v} ${o.key}: the background, pinned or in a group`);
       assert.ok(!(o.pin && o.group), `${v} ${o.key}: pinned or grouped, not both`);
@@ -682,95 +684,82 @@ test("?motion=reduced: the panel fades, like the views", () => {
   p.destroy();
 });
 
-test("Karaoke follows each look independently, including seeks, breaks and track changes", () => {
+
+test("only the shared Karaoke switch is shown, and only when available", () => {
   for (const view of Object.keys(VIEW_OPTIONS.views)) {
     const page = fakePage();
-    const { ag, p } = mountIn(page, view);
-    const caption = () => byClass(page.doc.body, "ag-karaoke")[0];
-    let ms = 1000;
-    ag.livePositionMs = () => ms;
-    ag._handle({ type: "track", track: { id: "one" } });
-    ag._handle({ type: "lyrics", track_id: "one", status: "synced", lines: [
-      { start_ms: 2000, end_ms: 4000, text: "Tin roof" },
-      { start_ms: 4000, end_ms: 6000, text: "Copper gate" },
-      { start_ms: 6000, end_ms: 16000, text: "" },
-      { start_ms: 16000, end_ms: 18000, text: "Paint the latch" },
-    ] });
-    const key = view + "_karaoke";
-    assert.equal(VIEW_OPTIONS.options[key].default, false);
-    ag._handle({ type: "settings", [key]: "false" });
-    assert.equal(caption(), undefined);
-    ag._handle({ type: "settings", [view === "album" ? "map_karaoke" : "album_karaoke"]: true });
-    assert.equal(caption(), undefined);
-    ag._handle({ type: "settings", [key]: true });
-    assert.equal(caption().children[1].textContent, "Tin roof");
-    const seek = (pos) => { ms = pos; ag._emit("playback", {}); };
-    seek(3000);
-    assert.deepEqual(caption().children.map((n) => n.textContent), ["Tin roof", "Copper gate"]);
-    seek(6500);
-    assert.ok(caption().hidden);
-    seek(15000);
-    assert.equal(caption().children[1].textContent, "Paint the latch");
-    seek(2500);
-    assert.equal(caption().children[0].textContent, "Tin roof");
-    ag._handle({ type: "settings", [key]: false });
-    assert.equal(caption(), undefined);
-    ag._handle({ type: "settings", [key]: true });
-    ag._handle({ type: "track", track: { id: "two" } });
-    assert.equal(caption(), undefined);
+    const { ag, p, el, sent } = mountIn(page, view);
+    const cmd = [];
+    ag._send = (msg) => { cmd.push(msg); return true; };
+    p.open();
+    ag._handle({ type: "settings", [view + "_karaoke"]: true });
+    assert.equal(labelled(el, "Karaoke"), undefined);
+    assert.equal(byClass(page.doc.body, "ag-karaoke").length, 0);
+    assert.equal(cmd.length, 0);
+    ag._handle({ type: "karaoke", available: false, enabled: false, state: "off" });
+    assert.equal(labelled(el, "Karaoke"), undefined);
+    ag._handle({ type: "karaoke", available: true, enabled: false, state: "off" });
+    const row = labelled(el, "Karaoke");
+    assert.equal(row.hidden, false, view);
+    const input = row.children[1];
+    assert.equal(input.checked, false);
+    input.checked = true;
+    input.fire("change");
+    assert.deepEqual(cmd, [{ type: "set_karaoke", enabled: true }]);
+    assert.deepEqual(sent, []);
+    ag._handle({ type: "karaoke", available: true, enabled: true, state: "on" });
+    assert.equal(input.checked, true);
+    ag._handle({ type: "karaoke", available: true, enabled: false, state: "error", reason: "Allow Afterglow Karaoke." });
+    assert.equal(input.checked, false);
+    assert.ok(byClass(el, "ag-qp-note").some((note) => !note.hidden && note.textContent === "Allow Afterglow Karaoke."));
+    ag.connected = false;
+    ag._emit("status", { connected: false });
+    assert.equal(row.hidden, true);
     p.destroy();
   }
 });
 
-test("Karaoke advances during playback and stops scheduling updates on pause or teardown", () => {
-  const page = fakePage();
-  const { ag, p } = mountIn(page, "album");
-  let ms = 1000;
-  ag.livePositionMs = () => ms;
-  ag._handle({ type: "track", track: { id: "one", duration_ms: 8000 } });
-  ag._handle({ type: "lyrics", track_id: "one", status: "plain", plain: "Tin roof\nRed door" });
-  ag._handle({ type: "settings", album_karaoke: true });
-  const caption = byClass(page.doc.body, "ag-karaoke")[0];
-  assert.equal(caption.children[0].textContent, "Tin roof");
-  ag.playback = { playing: true, rate: 0 };
-  ag._emit("playback", ag.playback);
-  assert.equal(page.timers.size, 0);
-  ag.playback.rate = 1;
-  ag._emit("playback", ag.playback);
-  ms = 5500;
-  page.runTimers();
-  assert.equal(caption.children[0].textContent, "Red door");
-  ag._handle({ type: "lyrics", track_id: "one", status: "synced", lines: [
-    { start_ms: 5000, end_ms: 8000, text: "Blue door" },
-  ] });
-  assert.equal(caption.children[0].textContent, "Blue door");
-  page.doc.hidden = true;
-  page.doc.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(page.timers.size, 0);
-  assert.equal(byClass(page.doc.body, "ag-karaoke").length, 0);
-  page.doc.hidden = false;
-  page.doc.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(byClass(page.doc.body, "ag-karaoke")[0].children[0].textContent, "Blue door");
-  assert.equal(page.timers.size, 1);
-  ag.playback.playing = false;
-  ag._emit("playback", ag.playback);
-  assert.equal(page.timers.size, 0);
-  ag.playback.playing = true;
-  ag._emit("playback", ag.playback);
-  p.destroy();
-  assert.equal(page.timers.size, 0);
-  assert.equal(byClass(page.doc.body, "ag-karaoke").length, 0);
+test("Karaoke offsets the audible lyric clock only while the current song is processed", () => {
+  const ag = new AfterglowClient({ autoConnect: false });
+  ag._handle({ type: "track", track: { id: "one" } });
+  ag._handle({ type: "settings", lyrics_offset_ms: 25 });
+  ag._handle({ type: "playback", playing: true, track_id: "one", position_ms: 5000, sampled_at_ms: 1000, rate: 1 });
+  assert.equal(ag.livePositionMs(1100), 5125);
+  ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", track_id: "one", delay_ms: 173 });
+  assert.equal(ag.positionMs(1100), 5100, "the source clock is untouched");
+  assert.equal(ag.audiblePositionMs(1100), 4927);
+  assert.equal(ag.livePositionMs(1100), 4952, "adds the offset and subtracts the output delay once");
+  ag._handle({ type: "audio", next_beat_ms: 140 });
+  assert.equal(ag.audio.next_beat_ms, 140, "the loopback already hears the output");
+  ag._handle({ type: "karaoke", available: true, enabled: false, state: "off", delay_ms: 0 });
+  assert.equal(ag.livePositionMs(1100), 5125);
+  ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", track_id: "old track", delay_ms: 173 });
+  assert.equal(ag.livePositionMs(1100), 5125);
 });
 
-test("Eclipse cover and space screens keep the controls without showing lyrics", () => {
+test("the wallpaper and looks do not mount the retired lyric caption", () => {
+  assert.ok(!readFileSync(new URL("web/views/bubbles/bubbles.js", root), "utf8").includes("mountKaraoke"));
+  assert.ok(!readFileSync(new URL("web/shared/quickpanel.js", root), "utf8").includes("mountKaraoke"));
+});
+
+test("Show full line is one setting for every look that has it, and separate from Karaoke", () => {
+  for (const view of ["cascade", "liquid"]) {
+    const page = fakePage();
+    const { ag, p, el, sent } = mountIn(page, view);
+    p.open();
+    const input = labelled(el, "Show full line").children[1];
+    assert.equal(input.checked, false, "off unless asked for");
+    input.checked = true;
+    input.fire("change");
+    assert.deepEqual(sent, [{ lyrics_full_line: true }]);
+    ag._handle({ type: "karaoke", available: true, enabled: false, state: "off" });
+    ag._handle({ type: "settings", lyrics_full_line: true });
+    assert.equal(input.checked, true);
+    assert.equal(labelled(el, "Karaoke").children[1].checked, false);
+    p.destroy();
+  }
   const page = fakePage();
-  const { ag, p } = mountIn(page, "eclipse", { lyricsScreen: false });
-  ag.livePositionMs = () => 1000;
-  ag._handle({ type: "track", track: { id: "one" } });
-  ag._handle({ type: "lyrics", track_id: "one", status: "synced", lines: [
-    { start_ms: 0, end_ms: 4000, text: "Blue door" },
-  ] });
-  ag._handle({ type: "settings", eclipse_karaoke: true });
-  assert.equal(byClass(page.doc.body, "ag-karaoke").length, 0);
+  const { p, el } = mountIn(page, "kinetic");
+  assert.equal(labelled(el, "Show full line"), undefined, "a word at a time: nothing to show ahead");
   p.destroy();
 });

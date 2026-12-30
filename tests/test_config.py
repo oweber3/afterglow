@@ -728,3 +728,18 @@ def test_lyric_size_odd_values_never_stop_the_backend(tmp_path):
     big = int(huge)
     for key, value in (("lyrics_text_scale", big), ("lyrics_text_scale_views", {"album": big})):
         assert validate_setting(key, value)[0] is False, f"{key}: a huge number is rejected"
+
+
+def test_lyrics_full_line_default_validation_and_hand_edits(tmp_path):
+    from afterglow.config import SETTABLE_KEYS, validate_setting as v
+
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert cfg.settings["lyrics_full_line"] is False and "lyrics_full_line" in SETTABLE_KEYS
+    assert v("lyrics_full_line", True) == (True, True)
+    for bad in ("true", 1, None):
+        assert v("lyrics_full_line", bad)[0] is False, bad
+    assert cfg.apply_settings({"lyrics_full_line": True}) == []
+    assert json.loads(path.read_text())["lyrics_full_line"] is True
+    path.write_text(json.dumps({"lyrics_full_line": "yes"}))
+    assert cfg.reload()["lyrics_full_line"] is False

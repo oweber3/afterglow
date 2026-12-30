@@ -118,6 +118,8 @@ DEFAULTS: dict[str, Any] = {
     "lyrics_font": "view",
     "lyrics_align": "view",
     "lyrics_extra": "off",
+    # Show the line being sung whole, its words gray until each is sung (for singing along).
+    "lyrics_full_line": False,
     # The hover player bar (web/shared/controlbar.js): how long it stays after the mouse stops
     # (CONTROLBAR_HIDE), at the bottom or top of the screen, and its size.
     "controlbar_hide": "normal",
@@ -155,12 +157,13 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
                  "lyrics_font", "lyrics_align", "lens_background") + (
                  "bubbles_map_moments", "glass_background", "lyrics_extra") + (
                  "controlbar_hide", "controlbar_position", "controlbar_size") + (
-                 "lyrics_text_scale_views", "render_quality", "lyrics_kpoe", "lyrics_netease") + tuple(VIEW_OPTIONS)
+                 "lyrics_text_scale_views", "render_quality", "lyrics_kpoe", "lyrics_netease",
+                 "lyrics_full_line") + tuple(VIEW_OPTIONS)
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + tuple(LIGHTS_DEFAULTS) + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork", "lyrics_kpoe",
               "lyrics_netease", "motion_backgrounds", "bubbles_place_card", "bubbles_map_moments",
-              "lights_enabled", "lights_dim_on_pause")
+              "lyrics_full_line", "lights_enabled", "lights_dim_on_pause")
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Font styles for bubbles_clock_font / bubbles_song_font: "system" is the OS font (SF Pro on a Mac, Segoe
 # on Windows); the others are fonts bundled with the views (web/shared/fonts).
@@ -377,7 +380,7 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
                 "render_quality"):  # anything else: the default
         if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
             out[key] = DEFAULTS[key]
-    for key in ("bubbles_place_card", "bubbles_map_moments"):
+    for key in ("bubbles_place_card", "bubbles_map_moments", "lyrics_full_line"):
         if not isinstance(out[key], bool):
             out[key] = DEFAULTS[key]
     n = _number(out["lyrics_text_scale"])  # a number is clamped, anything else: the default
