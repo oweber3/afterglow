@@ -21,7 +21,9 @@ function fakeElement(id = "") {
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
     removeAttribute(k) { delete this.attrs[k]; },
-    addEventListener() {},
+    listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    click() { this.listeners.click?.(); },
     append(...kids) { this.children.push(...kids); },
     replaceChildren(...kids) { this.children = kids; },
     insertAdjacentHTML() {},
@@ -43,6 +45,7 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
   };
   let onMessage = null;
   let ready = 0;
+  const actions = [];
   const errors = [];
   let visibility;
   globalThis.document = {
@@ -59,7 +62,7 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
     afterglowFlyout: {
       onMessage: (fn) => { onMessage = fn; },
       ready: () => { ready += 1; },
-      action() {},
+      action(...args) { actions.push(args); },
       size() {},
     },
   };
@@ -110,6 +113,41 @@ test("flyout page draws, says it is ready, and shows the screens it is sent", as
   globalThis.setInterval = () => 0;
   try { visibility(); } finally { globalThis.setInterval = realSetInterval; }
   assert.equal(bar.hidden, true, "refresh immediately on return");
+
+  onMessage({ type: "track", track: { id: "one", duration_ms: 100000, art_url: "http://127.0.0.1:8873/art/one.jpg" } });
+  onMessage({ type: "playback", track_id: "one", position_ms: 14000, playing: true });
+  onMessage({ type: "status", track_title: "Night Flight" });
+  assert.equal(byId("art-img").hidden, false);
+  assert.equal(byId("bar").hidden, false);
+  onMessage({ type: "connection", connected: false });
+  onMessage({ type: "connection", connected: true });
+  onMessage({ type: "status", track_title: "Silver River" });
+  assert.equal(byId("art-img").hidden, true, "an old cover never appears on a new connection");
+  assert.equal(byId("bar").hidden, true, "wait for a fresh position");
+
+  byId("rows").children[0].children[0].click();
+  const choices = byId("rows").children[0].children[1].children;
+  assert.deepEqual(choices.filter((el) => el.tabIndex === 0).map((el) => el.dataset.key), ["look-1-aura"]);
+  const group = byId("rows").children[0].children[1];
+  group.querySelectorAll = () => choices;
+  let focused;
+  for (const choice of choices) choice.focus = () => { focused = choice; };
+  for (const key of ["ArrowLeft", "End"]) {
+    group.listeners.keydown({ target: choices[0], key, preventDefault() {} });
+    assert.equal(focused.dataset.key, "look-1-off");
+    assert.deepEqual(actions, [], "browsing to Off must not close a lyric window");
+  }
+  focused.click();
+  assert.deepEqual(actions, [["setView", { number: 1, view: "off" }]]);
+
+  onMessage({ type: "app", screens: [{ id: 1, number: 1, active: false, view: "off" }] });
+  assert.equal(byId("go").disabled, true, "an unavailable start action stays in the panel");
+  onMessage({ type: "app", screens: [], hotkeys: [{ ok: true, keys: "Ctrl+Alt+F", label: "Full screen" }] });
+  assert.equal(byId("go").disabled, true);
+  assert.equal(byId("go-sub").textContent, "", "no start shortcut while looking for screens");
+  onMessage({ type: "app", fullScreen: true });
+  assert.equal(byId("go").disabled, false);
+  assert.equal(byId("go-title").textContent, "Stop lyrics");
 });
 
 test("the screens list fades its bottom edge while a look row is cut off below", () => {

@@ -36,7 +36,7 @@ Afterglow isn't code-signed, so your computer warns you once. Only continue with
 - **Windows:** open the setup file. When "Windows protected your PC" appears, click **More info**, then **Run anyway**.
 - **Mac:** open the disk image and drag Afterglow to Applications. Open it, then close the warning. In System Settings > Privacy & Security, scroll down and click **Open Anyway**. When asked whether Afterglow may control Music, click **Allow**. Optionally allow System Audio Recording so the glow follows the beat.
 
-A short first-time setup then checks that Apple Music is playing and helps you pick a view per screen.
+First-time setup explains how Afterglow follows Apple Music and lets you preview a look with sample lyrics. You can get started without playing a song.
 
 ## Install
 
@@ -83,11 +83,13 @@ py -3.12 -m venv .venv
 
 ### Desktop app
 
-When you first open Afterglow, **first-time setup** checks Apple Music, lets you pick a look for all screens and walks you through preferences and controls. Finishing it or choosing **Skip setup** saves `desktop_app.setup_done`. To repeat it, open **How it works** and choose **Run the first-time setup again**.
+The desktop app starts the lyrics service for you. On the first run, choose a starting look and your startup preferences. You can **Skip setup** and come back through **How it works → Run the first-time setup again**.
 
-The desktop app starts the backend and shows the current song, connection and screens in the home window. You can choose a different look for each screen here. Use **Show lyrics**, **Ctrl+Alt+F** or the tray menu to show lyrics full screen. **Esc** or **Ctrl+Alt+F** takes you back. Moving the mouse reveals **Exit full screen** and **Settings** at the top left. **Floating lyrics** opens a small see-through window that stays on top while you work. Toggle it with **Ctrl+Alt+L** and toggle click-through with **Ctrl+Alt+T**.
+On **Home**, pick a screen and choose a look. Star a look to save it under **Favorites**. With the gallery focused, use the arrow keys to choose a look or **Home** and **End** to jump to the first and last choices. The same keys work in setup and the Windows tray panel. In the tray, moving to **Off** leaves lyrics running until you press **Enter** or **Space**.
 
-By default, closing the home window leaves Afterglow running in the Windows tray or the Mac menu bar. Turn off **Keep running when I close the window** in Settings to quit on close. The **"Start in full screen when Afterglow opens"** setting skips the home window. A development copy started with `npm start` against the real backend starts in full screen until that setting is changed once in Settings; after that the saved choice wins (the installed app and the mock start with the home window). Needs Node 24 and the Python environment above.
+Choose **Show lyrics** or press **Ctrl+Alt+F** to start full screen. Press **Esc** on a lyric screen to return, or move the mouse and choose **Exit full screen** in the top left. **Floating lyrics** (**Ctrl+Alt+L**) stays above your other windows. **Ctrl+Alt+T** switches click-through on and off.
+
+By default, closing Home leaves Afterglow running in the tray or menu bar. Turn off **Keep running when I close the window** in Settings to quit on close. A development copy started with `npm start` against the real backend defaults to full screen after setup until you change that preference. The installed app and the mock default to Home. Development requires Node 24 and the Python environment above.
 
 ```powershell
 cd electron

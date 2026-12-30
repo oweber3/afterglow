@@ -87,6 +87,10 @@ body.has-track {
 }
 .go:hover { background: var(--ag-white); }
 .go:active { transform: scale(.98); }
+.go:disabled {
+  background: var(--ag-glass-hover); color: var(--room-muted); box-shadow: var(--ag-quick-glass-ring);
+  cursor: default; transform: none;
+}
 .go svg { flex: none; }
 .go-title { min-width: 0; font-size: var(--ag-text-14); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .go-sub {

@@ -11,7 +11,6 @@ const home = read("home.css");
 const room = read("room.css");
 const look = read("look.css");
 const page = read("index.html");
-const script = read("home.mjs");
 const picker = read("picker.mjs");
 
 // Every selector that brightens an icon button on hover without saying it can be used.
@@ -56,7 +55,6 @@ test("a short window keeps the setup bar and its tip cards whole", () => {
   assert.ok(short, "@media (max-height: 680px)");
   assert.match(short[1], /ul\.tips \{[^}]*margin-top/);
   assert.match(short[1], /ul\.tips li \{[^}]*padding: var\(--ag-space-12\)/);
-  assert.match(short[1], /\.setup-bar \{[^}]*height: 48px/);
   // The step scrolls its last card clear of the bar, and a centred welcome step never
   // overflows out of reach.
   assert.match(home, /\.step \{[^}]*scroll-padding-block-end: var\(--ag-space-16\)/);
@@ -92,16 +90,13 @@ test("the preview says what it is waiting for, and nothing once a look can load"
   assert.equal(previewNote({ backend: "failed" }), "The lyrics service stopped");
   assert.equal(previewNote({ backend: "running" }), "Reconnecting to the lyrics service…");
   assert.equal(previewNote({ backend: "starting", connected: true }), "", "a look can load: no stand-in");
-  assert.equal(previewNote({ backend: "starting", setup: true }), "", "first-time setup has no preview");
+  assert.match(previewNote({ connected: true, unknown: true }), /unavailable/i);
 });
 
 test("the waiting preview is drawn, announced by the dock instead, and stands still when asked", () => {
   assert.match(page, /<div class="preview-wait" id="preview-wait" aria-hidden="true" hidden>/);
   assert.match(page, /id="preview-wait-draw"/);
   assert.match(page, /id="preview-wait-text"/);
-  assert.match(script, /function renderPreviewWait\(app, connected\)/);
-  assert.match(script, /previewNote\(\{ backend: app\.backend \|\| "starting", connected, setup: app\.setup === true \}\)/);
-  assert.match(script, /renderPreviewWait\(app, connected\);/);
   assert.match(room, /\.preview-wait \{[^}]*border-radius: var\(--ag-radius-10\)/);
   assert.match(room, /keyframes preview-wait \{/);
   assert.match(room, /\.is-reduced \.preview-wait-draw > \.pv \{ animation: none/);

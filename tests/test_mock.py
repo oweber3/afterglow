@@ -636,8 +636,9 @@ def test_motion_field_and_video(mock):
     with open_ws(mock) as ws:
         assert "motion" not in recv(ws)["track"]  # off by default
         r = HTTP.post(f"{base}/mock/control", json={"motion": True})
-        if shutil.which("ffmpeg") is None:
-            assert r.status_code == 400 and "ffmpeg" in r.json()["error"]
+        # Previously generated videos can be served without ffmpeg.
+        if r.status_code == 400 and shutil.which("ffmpeg") is None:
+            assert "ffmpeg" in r.json()["error"]
             pytest.skip("ffmpeg not on PATH")
         assert r.status_code == 200 and r.json()["motion"] is True
         t = recv_until(ws, lambda m: m["type"] == "track")["track"]

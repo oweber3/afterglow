@@ -113,8 +113,10 @@ test("playerName", () => {
 test("primary label follows the offered screen numbers and lyric state", () => {
   const screens = [1, 2, 3].map((number) => ({ number, active: true }));
   const off = { ...screens[1], active: false };
-  assert.equal(primaryLabel(false), "Turn on a screen first");
+  assert.equal(primaryLabel(false), "Looking for screens…");
   assert.equal(primaryLabel(false, [off]), "Turn on a screen first");
+  assert.equal(primaryLabel(true, [off]), "Stop lyrics");
+  assert.equal(primaryLabel(true, []), "Stop lyrics");
   assert.equal(primaryLabel(false, screens.slice(0, 1)), "Show lyrics");
   assert.equal(primaryLabel(true, screens.slice(0, 1)), "Stop lyrics");
   assert.equal(primaryLabel(false, screens.slice(0, 2)), "Show lyrics on both screens");
