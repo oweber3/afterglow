@@ -127,6 +127,10 @@ def compare(method, reference="mask", wav_dir: Path | None = None):
         if wav_dir is not None:
             exports[wav_dir / f"{name}-candidate.wav"] = candidate_audio
             exports[wav_dir / f"{name}-reference.wav"] = reference_audio
+            mix, backing, _ = stems
+            gap = np.zeros((RATE // 2, 2), "f")
+            exports[wav_dir / f"{name}-listen.wav"] = np.concatenate(
+                [mix, gap, reference_audio, gap, candidate_audio, gap, backing])
     if wav_dir is not None:
         for path in exports:
             if path.exists():
@@ -149,7 +153,7 @@ def main():
     parser.add_argument("--reference", default="mask",
                         help="Reference method (default: mask; use apple on macOS)")
     parser.add_argument("--wav-dir", type=Path,
-                        help="Export lag-aligned candidate and reference WAVs here")
+                        help="Export aligned WAVs and a listening copy (mix, reference, candidate, backing)")
     args = parser.parse_args()
     try:
         result = compare(args.method, args.reference, args.wav_dir)

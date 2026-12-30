@@ -102,10 +102,17 @@ def test_cli_matches_reference_scores_and_exports(tmp_path):
         assert result["candidate"]["delay_samples"] == 0
         assert result["candidate"]["backing_only_mono_pct"] < .01
         assert result["candidate"]["backing_only_side_pct"] == pytest.approx(100)
-        mix, _, _ = compare.fixture(name)
+        mix, backing, _ = compare.fixture(name)
+        listen, rate = sf.read(tmp_path / f"{name}-listen.wav", dtype="float32")
+        assert rate == compare.RATE
+        stride = len(mix) + rate // 2
+        np.testing.assert_array_equal(listen[:len(mix)], mix)
+        np.testing.assert_array_equal(listen[stride * 3:], backing)
         for role in ("candidate", "reference"):
             output, rate = sf.read(tmp_path / f"{name}-{role}.wav", dtype="float32")
             assert rate == compare.RATE and output.shape == mix.shape
+            start = stride * (2 if role == "candidate" else 1)
+            np.testing.assert_array_equal(listen[start:start + len(mix)], output)
             if role == "candidate":
                 np.testing.assert_array_equal(output, mix - mix.mean(axis=1, keepdims=True))
 
