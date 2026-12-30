@@ -64,10 +64,8 @@ def rms(x):
     return np.sqrt(np.mean(x*x) + 1e-18)
 
 
-def song(name):
-    """Dry centered solo vs. off-center lead, wide reflections and double."""
-    from scipy.signal import butter, sosfilt
-
+def song(name, *, with_vocals=True):
+    """Return backing and voice stems. With vocals disabled, the voice is silent."""
     voice, tempo, roots, verse = SONGS[name]
     beat = round(RATE * 60 / tempo)
     frames = beat * 20
@@ -100,12 +98,20 @@ def song(name):
             if busy:
                 riff = hz(root + [12, 19, 12+third, 19][step])
                 segment[span] += .22*(np.tanh(3*np.sin(TAU*riff*s))*np.exp(-s*7))[:, None]
-        if bar:
+        if bar and with_vocals:
             words, notes = verse[bar-1]
             for word, note, offset, duration in zip(words.split(), notes, [0, 1, 1.75, 2.5], [.92, .69, .68, 1.36]):
                 i = start + round(offset*beat)
                 vocal = sing(word, note, round(duration*beat), voice)
                 lead[i:i+len(vocal)] += vocal
+
+    music *= .085/rms(music)
+    fade = np.clip(np.arange(frames)[::-1]/(.12*RATE), 0, 1)[:, None]
+    backing = (music*fade).astype("f")
+    if not with_vocals:
+        return backing, np.zeros_like(backing)
+
+    from scipy.signal import butter, sosfilt
 
     lead = sosfilt(butter(2, 85, "highpass", fs=RATE, output="sos"), lead)
     vocals = np.column_stack([lead, lead])
@@ -115,7 +121,5 @@ def song(name):
             for tap, gain in enumerate([.35, .19, .11], 1):
                 delay = round(RATE*ms*tap/1000)
                 vocals[delay:, channel] += gain * lead[:-delay]
-    music *= .085/rms(music)
     vocals *= .07/rms(vocals)
-    fade = np.clip(np.arange(frames)[::-1]/(.12*RATE), 0, 1)[:, None]
-    return (music*fade).astype("f"), (vocals*fade).astype("f")
+    return backing, (vocals*fade).astype("f")
