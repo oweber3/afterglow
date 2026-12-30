@@ -99,6 +99,10 @@ def processor(name):
         return Center()
     if name == "mask":
         return Stream(Mask())
+    if name == "adaptive":
+        from .adaptive import Adaptive
+
+        return Stream(Adaptive(RATE))
     if name in ("specialist", "balanced", "independent"):
         return Stream(Neural(name))
     if name == "apple":
