@@ -74,6 +74,9 @@ DEFAULTS: dict[str, Any] = {
     "all_monitors_enabled": True,
     "reduced_motion": False,
     "audio_enabled": True,
+    # Karaoke (Mac): how loud the singer stays, 0 (removed as far as possible) to 100 (the
+    # normal song). Sent in the `karaoke` message, not in `settings`.
+    "karaoke_singer_level": 0,
     "glow_enabled": True,
     "glow_style": "drift",
     "glow_border_px": 6,
@@ -365,6 +368,8 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
     }) if isinstance(stored, dict) else {}
     for key in ("all_monitors_enabled", "reduced_motion", "audio_enabled", "glow_enabled"):
         out[key] = bool(out[key])
+    level = out["karaoke_singer_level"]  # a whole number is clamped, anything else: the default
+    out["karaoke_singer_level"] = max(0, min(100, level)) if type(level) is int else 0
     # Unofficial feature: a missing key means the default (on), but a hand-edited oddity ("false",
     # 0, ...) is not a real `true`, so it stays off. motion_backgrounds: an oddity means the default.
     out["motion_artwork"] = out["motion_artwork"] is True
@@ -699,6 +704,12 @@ class Config:
             d["lyrics_offset_ms"] = int(ms)
 
         return self.update(change)["lyrics_offset_ms"]
+
+    def set_karaoke_singer_level(self, level: int) -> None:
+        def change(d: dict[str, Any]) -> None:
+            d["karaoke_singer_level"] = int(level)
+
+        self.update(change)
 
     def register_monitors(self, monitors: list[dict[str, Any]]) -> dict[str, Any]:
         """Add newly seen monitors with a default view; refresh stored names. If the file

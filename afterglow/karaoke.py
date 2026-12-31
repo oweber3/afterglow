@@ -1,4 +1,7 @@
-"""Session-only Karaoke state. The native Mac app owns all audio and muting."""
+"""Karaoke state. The native Mac app owns all audio and muting.
+
+The on/off switch lasts for one app session; how loud the singer is (0..100) is
+remembered in config.json."""
 
 import asyncio
 from contextlib import suppress
@@ -29,6 +32,32 @@ RETRY = {"P", "S", "C"}
 # that plays but was silent this many times in a row (4 s each), and never heard since the
 # switch was turned on, means that.
 SILENT_TRIES = 3
+SINGER_LEVEL_MAX = 100
+# A dragged slider sends many levels a second: config.json is written this long
+# after the first of them, with the latest.
+SAVE_DELAY_S = .5
+
+
+class SingerLevel:
+    """How loud the singer is, kept across helper restarts. `on_change` is the
+    running helper's writer, called with the byte for each new level."""
+
+    def __init__(self, value=0):
+        self.value = value
+        self.on_change = None
+
+    @property
+    def byte(self):
+        # One byte, so there is nothing to frame: 0x80 | level (128..228).
+        return bytes((0x80 | self.value,))
+
+    def set(self, value):
+        if value == self.value:
+            return False
+        self.value = value
+        if self.on_change is not None:
+            self.on_change()
+        return True
 
 
 async def probe(bundle):
@@ -45,8 +74,9 @@ async def probe(bundle):
             await proc.wait()
 
 
-async def run_helper(bundle, playing):
+async def run_helper(bundle, playing, level=None):
     """A private socket grants permission to keep the tap alive. EOF releases it."""
+    level = SingerLevel() if level is None else level
     with TemporaryDirectory(prefix="ag-karaoke-", dir="/tmp") as directory:
         path = str(Path(directory) / "tap")
         accepted = asyncio.get_running_loop().create_future()
@@ -73,7 +103,14 @@ async def run_helper(bundle, playing):
                 ready = await asyncio.wait_for(reader.readline(), 35)
                 if ready != b"R\n":
                     return ready.decode("ascii").strip() or "error"
-                writer.write(b"G")
+                # The level goes out with the go-ahead, so it applies from the first sample.
+                writer.write(b"G" + level.byte)
+
+                def send_level():
+                    if not writer.is_closing():
+                        writer.write(level.byte)
+
+                level.on_change = send_level
                 await writer.drain()
 
                 async def keep_alive():
@@ -92,6 +129,7 @@ async def run_helper(bundle, playing):
                     line = await reader.readline()
                 return line.decode("ascii").strip() or "error"
             finally:
+                level.on_change = None
                 if heartbeat is not None:
                     heartbeat.cancel()
                     with suppress(asyncio.CancelledError, OSError):
@@ -113,7 +151,14 @@ async def run_helper(bundle, playing):
 
 
 class Karaoke:
-    def __init__(self, send, availability, render, *, retry=1.):
+    def __init__(self, send, availability, render, *, retry=1., level=None, save=None,
+                 save_delay=SAVE_DELAY_S):
+        self._level = SingerLevel() if level is None else level
+        self._save = save
+        self._save_delay = save_delay
+        self._saved = self._level.value
+        self._saver = None
+        self._flush = asyncio.Event()
         self._send = send
         self._probe = availability
         self._render = render
@@ -144,7 +189,7 @@ class Karaoke:
         else:
             state = "waiting"
         return karaoke_msg(self.available, self.enabled, state, self.error,
-                           self._track if self.delay else None, self.delay)
+                           self._track if self.delay else None, self.delay, self._level.value)
 
     async def _publish(self):
         msg = self.message
@@ -158,8 +203,48 @@ class Karaoke:
             self._job.cancel()
         self._changed.set()
 
-    async def request(self, enabled):
-        if not self.available or type(enabled) is not bool or self._closed:
+    @property
+    def singer_level(self):
+        return self._level.value
+
+    def _set_singer_level(self, level):
+        """A whole number, clamped to 0..100; anything else is ignored. The
+        audio keeps running: only the running helper is told."""
+        if type(level) is not int:
+            return False
+        if not self._level.set(max(0, min(SINGER_LEVEL_MAX, level))):
+            return False
+        self._save_soon()
+        return True
+
+    def _save_soon(self):
+        if self._save is not None and self._saver is None:
+            self._saver = asyncio.create_task(self._save_level(), name="afterglow-karaoke-save")
+
+    async def _save_level(self):
+        try:
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._flush.wait(), self._save_delay)
+            while self._saved != self._level.value:
+                value = self._level.value
+                try:
+                    await asyncio.to_thread(self._save, value)
+                except OSError as e:  # the live level still works
+                    log.error("could not save the singer level: %s", e)
+                    return
+                self._saved = value
+        finally:
+            self._saver = None
+
+    async def request(self, enabled=None, singer_level=None):
+        """A client's set_karaoke: either part may be left out, and each is checked
+        on its own. A level on its own never changes the switch."""
+        if self._closed:
+            return
+        changed = self._set_singer_level(singer_level)
+        if not self.available or type(enabled) is not bool:
+            if changed:
+                await self._publish()
             return
         if enabled and self._music_denied:
             await self._automation_error()
@@ -170,6 +255,8 @@ class Karaoke:
             self._heard = False
             self._silent = 0
             self._interrupt()
+            await self._publish()
+        elif changed:
             await self._publish()
 
     async def _automation_error(self):
@@ -203,6 +290,12 @@ class Karaoke:
         self._interrupt()
         if self._worker is not None:
             await self._worker
+        # Don't lose a level still waiting to be saved (or one that failed to save).
+        self._flush.set()
+        if self._saved != self._level.value:
+            self._save_soon()
+        if self._saver is not None:
+            await self._saver
 
     async def _work(self):
         try:
@@ -242,7 +335,7 @@ class Karaoke:
                     await asyncio.wait_for(self._changed.wait(), self._retry)
 
 
-def desktop_karaoke(send):
+def desktop_karaoke(send, singer_level=0, save_singer_level=None):
     """The app passes a bundle path. Terminal-only backends can opt in explicitly."""
     folder = os.environ.get("AFTERGLOW_KARAOKE_HELPER")
     version = platform.mac_ver()[0].split(".")
@@ -251,4 +344,6 @@ def desktop_karaoke(send):
     bundle = Path(folder)
     if not (bundle / "Contents/MacOS/AfterglowKaraoke").is_file():
         return None
-    return Karaoke(send, lambda: probe(bundle), lambda on_audio: run_helper(bundle, on_audio))
+    level = SingerLevel(singer_level)
+    return Karaoke(send, lambda: probe(bundle), lambda on_audio: run_helper(bundle, on_audio, level),
+                   level=level, save=save_singer_level)

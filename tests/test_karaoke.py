@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from afterglow.karaoke import AUTOMATION, Karaoke, PERMISSION
+from afterglow.karaoke import AUTOMATION, Karaoke, PERMISSION, SingerLevel
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -207,6 +207,7 @@ def test_helper_cancellation_revokes_its_socket_lease(monkeypatch, tmp_path):
                 writer.write(b"R\n")
                 await writer.drain()
                 assert await reader.readexactly(1) == b"G"
+                assert await reader.readexactly(1) == bytes((0x80,))  # the level, before any audio
                 writer.write(b"D 174\n")
                 await writer.drain()
                 assert await reader.readexactly(1) == b"+"
@@ -267,5 +268,242 @@ def test_saved_legacy_view_key_is_published_without_enabling_karaoke(lab, tmp_pa
         await handle_client_message(engine, hub, None, '{"type":"set_karaoke","enabled":true}')
         await eventually(lambda: app.message["state"] == "on")
         await app.close()
+
+    asyncio.run(scenario())
+
+
+def test_level_defaults_to_zero_and_is_always_in_the_message(lab):
+    app, _, _, _ = lab
+    assert app.message["singer_level"] == 0
+    assert app.message["enabled"] is False
+
+
+@pytest.mark.parametrize("sent, kept", [
+    (0, 0), (37, 37), (100, 100), (-5, 0), (101, 100), (10 ** 30, 100),
+    (True, 40), (False, 40), (50.0, 40), (12.5, 40), ("60", 40), (None, 40), ([60], 40),
+])
+def test_level_takes_whole_numbers_only_and_clamps(sent, kept):
+    async def scenario():
+        async def send(_):
+            pass
+
+        app = Karaoke(send, None, None, level=SingerLevel(40))
+        await app.request(singer_level=sent)
+        assert app.message["singer_level"] == kept
+
+    asyncio.run(scenario())
+
+
+def test_a_level_on_its_own_never_touches_the_switch_or_the_audio(lab):
+    async def scenario():
+        app, messages, sessions, result = lab
+        app.start()
+        await eventually(lambda: app.available)
+        await app.media("one")
+        await app.request(singer_level=20)  # while off
+        assert not app.enabled and not sessions and messages[-1]["singer_level"] == 20
+
+        await app.request(True)
+        await eventually(lambda: app.delay == 174)
+        await app.request(singer_level=70)
+        assert app.enabled and app.delay == 174 and messages[-1]["singer_level"] == 70
+        assert len(sessions) == 1 and not sessions[0]["released"]
+        count = len(messages)
+        await app.request(singer_level=70)  # unchanged: nothing to publish
+        await app.request({"not": "a bool"}, "loud")
+        assert len(messages) == count and app.enabled
+
+        # Kept over a track change, a helper restart and off and on again.
+        await app.media("two")
+        await eventually(lambda: len(sessions) == 2 and app.delay == 174)
+        result.put_nowait("C")
+        await eventually(lambda: len(sessions) == 3 and app.delay == 174)
+        await app.request(False)
+        await eventually(lambda: sessions[2]["released"])
+        await app.request(True, 30)  # both at once
+        await eventually(lambda: len(sessions) == 4 and app.delay == 174)
+        assert app.message["singer_level"] == 30
+        assert all(m["singer_level"] in (0, 20, 70, 30) for m in messages)
+        await app.close()
+
+    asyncio.run(scenario())
+
+
+def test_a_level_does_not_reset_an_error(lab):
+    async def scenario():
+        app, _, sessions, result = lab
+        app.start()
+        await eventually(lambda: app.available)
+        await app.media("one")
+        await app.request(True)
+        await eventually(lambda: app.delay > 0)
+        result.put_nowait("L")
+        await eventually(lambda: app.message["state"] == "error")
+        await app.request(singer_level=55)
+        assert app.message["state"] == "error" and app.message["singer_level"] == 55
+        assert not app.enabled and len(sessions) == 1
+        await app.close()
+
+    asyncio.run(scenario())
+
+
+def saving_app(save, delay, level=0):
+    async def send(_):
+        pass
+
+    return Karaoke(send, None, None, level=SingerLevel(level), save=save, save_delay=delay)
+
+
+def test_a_dragged_slider_is_saved_once(lab):
+    async def scenario():
+        saved = []
+        app = saving_app(saved.append, .05)
+        for level in range(1, 41):
+            await app.request(singer_level=level)
+        assert not saved
+        await eventually(lambda: saved == [40] and app._saver is None)
+        await app.request(singer_level=12)
+        await eventually(lambda: saved == [40, 12])
+        await app.close()
+        assert saved == [40, 12]
+
+    asyncio.run(scenario())
+
+
+def test_shutdown_saves_a_level_still_waiting():
+    async def scenario():
+        saved = []
+        app = saving_app(saved.append, 60)
+        await app.request(singer_level=65)
+        async with asyncio.timeout(2):
+            await app.close()
+        assert saved == [65]
+
+    asyncio.run(scenario())
+
+
+def test_the_live_level_works_when_it_cannot_be_saved():
+    async def scenario():
+        tries = []
+
+        def save(level):
+            tries.append(level)
+            raise OSError("read-only")
+
+        app = saving_app(save, .001)
+        await app.request(singer_level=80)
+        await eventually(lambda: tries == [80] and app._saver is None)
+        assert app.message["singer_level"] == 80
+        await app.close()  # one more try, and no crash
+        assert tries == [80, 80]
+
+    asyncio.run(scenario())
+
+
+def test_level_is_saved_in_config_and_not_in_settings(tmp_path):
+    import json
+
+    from afterglow.config import SETTABLE_KEYS, Config
+
+    path = tmp_path / "config.json"
+    config = Config(path)
+    assert config.data["karaoke_singer_level"] == 0
+    config.set_karaoke_singer_level(45)
+    assert Config(path).data["karaoke_singer_level"] == 45
+    assert "karaoke_singer_level" not in config.settings and "karaoke_singer_level" not in SETTABLE_KEYS
+    for stored, read in ((250, 100), (-1, 0), ("50", 0), (True, 0), (1.5, 0), (None, 0)):
+        path.write_text(json.dumps({"karaoke_singer_level": stored}))
+        assert Config(path).data["karaoke_singer_level"] == read
+
+
+def test_set_karaoke_messages_reach_the_level(lab, tmp_path):
+    from afterglow.config import Config
+    from afterglow.engine import Engine
+    from afterglow.server import Hub, handle_client_message
+
+    async def scenario():
+        app, messages, sessions, _ = lab
+        hub = Hub()
+        engine = Engine(Config(tmp_path / "config.json"), hub.broadcast, cache_dir=tmp_path)
+        engine.karaoke = app
+
+        async def client(body):
+            await handle_client_message(engine, hub, None, '{"type":"set_karaoke",%s}' % body)
+
+        app.start()
+        await eventually(lambda: app.available)
+        await app.media("one")
+        await client('"singer_level":15')
+        assert not app.enabled and not sessions and app.singer_level == 15
+        await client('"enabled":true,"singer_level":60')
+        await eventually(lambda: app.message["state"] == "on")
+        await client('"singer_level":true')
+        assert app.singer_level == 60 and app.enabled
+        assert engine.snapshot()[-1]["singer_level"] == 60
+        await client('"enabled":false')
+        assert not app.enabled and messages[-1]["singer_level"] == 60
+        await app.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="private Unix socket")
+def test_helper_gets_level_changes_at_once_and_after_a_restart(monkeypatch, tmp_path):
+    from afterglow.karaoke import run_helper
+
+    level = SingerLevel(25)
+
+    async def session(first, changes):
+        heard = []
+        ready = asyncio.Event()
+        done = asyncio.Event()
+
+        async def fake_helper(path):
+            reader, writer = await asyncio.open_unix_connection(path)
+            try:
+                writer.write(b"R\n")
+                await writer.drain()
+                assert await reader.readexactly(2) == b"G" + bytes((0x80 | first,))
+                writer.write(b"D 174\n")
+                await writer.drain()
+                ready.set()
+                while len(heard) < len(changes):
+                    byte = await reader.readexactly(1)
+                    if byte != b"+":
+                        heard.append(byte[0] - 0x80)
+                        done.set()
+                writer.write(b"S\n")
+                await writer.drain()
+                await reader.read()
+            finally:
+                writer.close()
+
+        async def launch(*args, **options):
+            task = asyncio.create_task(fake_helper(args[-1]))
+
+            class Process:
+                async def wait(self):
+                    return await task
+
+                def terminate(self):
+                    task.cancel()
+            return Process()
+
+        async def playing(delay):
+            pass
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+        task = asyncio.create_task(run_helper(tmp_path, playing, level))
+        await asyncio.wait_for(ready.wait(), 2)
+        for value in changes:
+            done.clear()
+            level.set(value)
+            await asyncio.wait_for(done.wait(), 2)
+        assert await asyncio.wait_for(task, 2) == "S"
+        assert heard == changes and level.on_change is None
+
+    async def scenario():
+        await session(25, [0, 100, 60])
+        await session(60, [61])
 
     asyncio.run(scenario())
