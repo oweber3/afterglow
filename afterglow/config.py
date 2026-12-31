@@ -119,6 +119,8 @@ DEFAULTS: dict[str, Any] = {
     "lyrics_font": "view",
     "lyrics_align": "view",
     "lyrics_extra": "off",
+    # Show the line being sung whole, its words gray until each is sung (for singing along).
+    "lyrics_full_line": False,
     # The hover player bar (web/shared/controlbar.js): how long it stays after the mouse stops
     # (CONTROLBAR_HIDE), at the bottom or top of the screen, and its size.
     "controlbar_hide": "normal",
@@ -156,12 +158,13 @@ SETTINGS_KEYS = ("lyrics_offset_ms", "song_offsets_ms", "reduced_motion", "glow_
                  "lyrics_font", "lyrics_align", "lens_background") + (
                  "bubbles_map_moments", "glass_background", "lyrics_extra") + (
                  "controlbar_hide", "controlbar_position", "controlbar_size") + (
-                 "lyrics_text_scale_views", "render_quality", "lyrics_kpoe", "lyrics_netease") + tuple(VIEW_OPTIONS)
+                 "lyrics_text_scale_views", "render_quality", "lyrics_kpoe", "lyrics_netease",
+                 "lyrics_full_line") + tuple(VIEW_OPTIONS)
 # What a client may change with set_settings (plus "monitors").
 SETTABLE_KEYS = SETTINGS_KEYS + tuple(LIGHTS_DEFAULTS) + ("all_monitors_enabled",)
 _BOOL_KEYS = ("reduced_motion", "glow_enabled", "all_monitors_enabled", "motion_artwork", "lyrics_kpoe",
               "lyrics_netease", "motion_backgrounds", "bubbles_place_card", "bubbles_map_moments",
-              "lights_enabled", "lights_dim_on_pause")
+              "lyrics_full_line", "lights_enabled", "lights_dim_on_pause")
 _UNIT_KEYS = ("glow_brightness", "glow_beat_sensitivity")  # 0..1
 # Font styles for bubbles_clock_font / bubbles_song_font: "system" is the OS font (SF Pro on a Mac, Segoe
 # on Windows); the others are fonts bundled with the views (web/shared/fonts).
@@ -378,7 +381,7 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
                 "render_quality"):  # anything else: the default
         if not (isinstance(out[key], str) and out[key] in CHOICES[key]):
             out[key] = DEFAULTS[key]
-    for key in ("bubbles_place_card", "bubbles_map_moments"):
+    for key in ("bubbles_place_card", "bubbles_map_moments", "lyrics_full_line"):
         if not isinstance(out[key], bool):
             out[key] = DEFAULTS[key]
     n = _number(out["lyrics_text_scale"])  # a number is clamped, anything else: the default
@@ -439,24 +442,44 @@ def _config_write_lock(path: Path):
         conn.close()
 
 
+def _add_monitors(data: dict[str, Any], monitors: list[dict[str, Any]]) -> None:
+    entries = data.setdefault("monitors", {})
+    for m in monitors:
+        entry = entries.get(m["id"])
+        if entry is None:
+            entries[m["id"]] = {"name": m["name"], "view": default_view(m), "enabled": True}
+        else:
+            entry["name"] = m["name"]
+
+
 class Config:
     def __init__(self, path: Path = DEFAULT_PATH) -> None:
         self.path = path
         self._lock = threading.Lock()
-        existed = self.path.exists()
+        # Screens known in memory only, because saving them failed (register_monitors).
+        self.unsaved_monitors: list[dict[str, Any]] = []
+        existed = self._exists()
         self.data = self._read()
         if existed and not self._migrate_motion_default():
             return
         try:
             with _config_write_lock(self.path):
-                existed_now = self.path.exists()
-                self.data = self._read()
+                existed_now = self._exists()
+                self.data = self._read_strict()  # never write over a file that cannot be read
                 if not existed_now or self._migrate_motion_default():
                     self._write(self.data)
         except OSError:
-            if not existed:
-                raise
-            log.exception("could not save the live album art default")
+            # A full disk or a read-only folder must not stop the app: run on what is in
+            # memory (defaults on a first start). The next change tries to save again.
+            log.exception("could not save %s", "the live album art default" if existed else "the first config.json")
+
+    def _exists(self) -> bool:
+        """A path that may not even be looked at counts as there: reads then use what is in
+        memory and writes refuse, instead of taking it for a first start."""
+        try:
+            return self.path.exists()
+        except OSError:
+            return True
 
     def _migrate_motion_default(self) -> bool:
         """Once: a file from before `motion_backgrounds` existed has `motion_artwork: false` only
@@ -488,7 +511,7 @@ class Config:
         """Lenient read for startup and reload. An unreadable file is backed
         up (the first backup is kept) and the last good settings are used
         (defaults if there are none yet). The file itself is left alone."""
-        if not self.path.exists():
+        if not self._exists():
             return _normalize({})
         try:
             return self._read_file()
@@ -530,7 +553,7 @@ class Config:
         """Read for a write. A missing file means defaults; one that exists
         but cannot be read or parsed (empty or locked mid-save, a bad edit)
         raises OSError so nothing is written over it."""
-        if not self.path.exists():
+        if not self._exists():
             return _normalize({})
         err: Exception | None = None
         for attempt in range(READ_RETRIES):
@@ -547,11 +570,13 @@ class Config:
         with self._lock, _config_write_lock(self.path):
             data = self._read_strict()
             previous = deepcopy(data)
+            _add_monitors(data, self.unsaved_monitors)  # or this save would drop them
             change(data)
             data = _normalize(data)
-            if data != previous or not self.path.exists():
+            if data != previous or not self._exists():
                 self._write(data)
             self.data = data
+            self.unsaved_monitors = []
             return data
 
     # -- convenience ---------------------------------------------------------
@@ -605,6 +630,16 @@ class Config:
                 data["govee"] = {"devices": devices}
             else:
                 data.pop("govee", None)
+
+        self.update(change)
+
+    def save_bluetooth_devices(self, devices: list[dict[str, str]]) -> None:
+        """Only the backend's Bluetooth scan sets the remembered Bluetooth strips."""
+        def change(data: dict[str, Any]) -> None:
+            if devices:
+                data["bluetooth"] = {"devices": devices}
+            else:
+                data.pop("bluetooth", None)
 
         self.update(change)
 
@@ -666,24 +701,24 @@ class Config:
         return self.update(change)["lyrics_offset_ms"]
 
     def register_monitors(self, monitors: list[dict[str, Any]]) -> dict[str, Any]:
-        """Add newly seen monitors with a default view; refresh stored names."""
-
-        def change(d: dict[str, Any]) -> None:
-            entries = d.setdefault("monitors", {})
-            for m in monitors:
-                entry = entries.get(m["id"])
-                if entry is None:
-                    entries[m["id"]] = {
-                        "name": m["name"],
-                        "view": default_view(m),
-                        "enabled": True,
-                    }
-                else:
-                    entry["name"] = m["name"]
-
-        return self.update(change)
+        """Add newly seen monitors with a default view; refresh stored names. If the file
+        cannot be saved they are kept in memory, so the screens still show, and stay in
+        `unsaved_monitors` for the next save."""
+        try:
+            return self.update(lambda d: _add_monitors(d, monitors))
+        except OSError as e:
+            with self._lock:
+                if not self.unsaved_monitors:  # said once, not on every retry
+                    log.error("could not save the screens (%s); using them unsaved", e)
+                data = deepcopy(self.data)
+                _add_monitors(data, monitors)
+                self.data = _normalize(data)
+                self.unsaved_monitors = monitors
+                return self.data
 
     def reload(self) -> dict[str, Any]:
         with self._lock:
-            self.data = self._read()
+            data = deepcopy(self._read())
+            _add_monitors(data, self.unsaved_monitors)  # the file does not have them yet
+            self.data = data
             return self.data

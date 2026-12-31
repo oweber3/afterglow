@@ -113,10 +113,13 @@ test("playerName", () => {
 test("primary label follows the offered screen numbers and lyric state", () => {
   const screens = [1, 2, 3].map((number) => ({ number, active: true }));
   const off = { ...screens[1], active: false };
-  assert.equal(primaryLabel(false), "Turn on a screen first");
+  assert.equal(primaryLabel(false), "Looking for screens…");
   assert.equal(primaryLabel(false, [off]), "Turn on a screen first");
+  assert.equal(primaryLabel(true, [off]), "Stop lyrics");
+  assert.equal(primaryLabel(true, []), "Stop lyrics");
   assert.equal(primaryLabel(false, screens.slice(0, 1)), "Show lyrics");
   assert.equal(primaryLabel(true, screens.slice(0, 1)), "Stop lyrics");
+  assert.equal(primaryLabel(false, screens.slice(0, 2)), "Show lyrics on both screens");
   assert.equal(primaryLabel(false, screens), "Show lyrics on all 3 screens");
   assert.equal(primaryLabel(false, [screens[0], screens[1], { ...screens[2], active: false }]), "Show lyrics on screens 1 and 2");
   assert.equal(primaryLabel(true, [screens[2], off, screens[0]]), "Stop lyrics on screens 1 and 3");
@@ -157,7 +160,7 @@ test("the gallery has every look the backend accepts, once, by name", () => {
   const { view, name } = HOME_LOOKS.find((look) => look.view === "notifications");
   assert.equal(view, "notifications");
   assert.equal(name, "Notifications");
-  assert.equal(HOME_LOOKS.length, 14);
+  assert.equal(HOME_LOOKS.length, 15);
 });
 
 test("a look Home doesn't know keeps its own name, never another look's", () => {
@@ -176,13 +179,13 @@ test("a look Home doesn't know keeps its own name, never another look's", () => 
 });
 
 test("gallery navigation wraps in the approved order", () => {
-  assert.equal(HOME_LOOKS.length, 14);
+  assert.equal(HOME_LOOKS.length, 15);
   for (const look of HOME_LOOKS) {
     assert.ok(PREVIEW_VIEWS.includes(look.view), look.view);
     assert.ok(VIEWS.includes(look.view), look.view);
   }
-  assert.equal(nextLook("ribbon", 1), "album_art");
-  assert.equal(nextLook("album_art", -1), "ribbon");
+  assert.equal(nextLook("vinyl", 1), "album_art");
+  assert.equal(nextLook("album_art", -1), "vinyl");
   assert.equal(nextLook("constellation", 1), "eclipse");
   assert.equal(nextLook("eclipse", -1), "constellation");
   assert.equal(nextLook("eclipse", 1), "glass");
@@ -191,6 +194,7 @@ test("gallery navigation wraps in the approved order", () => {
   assert.equal(nextLook("neon", 1), "notifications");
   assert.equal(nextLook("notifications", -1), "neon");
   assert.equal(nextLook("notifications", 1), "ribbon");
+  assert.equal(nextLook("ribbon", 1), "vinyl");
 });
 
 test("favourites use gallery order and navigation stays within the visible looks", () => {
@@ -324,6 +328,8 @@ test("setup: preference rows follow what the app can change", () => {
   assert.deepEqual(setupPrefRows({ openAtLogin: { on: true } }), [], "login row only when supported");
   assert.match(setupPrefRows({ closeQuits: false }, "darwin")[0].text, /menu bar/);
   assert.match(setupPrefRows({ closeQuits: false }, "win32")[0].text, /tray/);
+  assert.match(setupPrefRows({ autoUpdate: true }, "win32")[0].text, /next time Afterglow starts/);
+  assert.match(setupPrefRows({ autoUpdate: true }, "darwin")[0].text, /the next time Afterglow starts/);
 });
 
 test("setup: screens step wording and choices", () => {

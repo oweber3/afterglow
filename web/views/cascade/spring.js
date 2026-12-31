@@ -1,5 +1,7 @@
 // Physics & pure animation curves for the Cascade view. No DOM dependencies.
 
+import { AHEAD_OPACITY } from "../../shared/prefs.js";
+
 export const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const smoothstep = (x) => {
@@ -61,7 +63,15 @@ export function squashImpulse(tMs) {
 
 // Word arrival animation as a pure function of elapsed ms since word.start_ms.
 // Returns { visible, yEm, sx, sy, op, blurNorm }.
-export function wordEntryState(elapsedMs, reduced = false) {
+// waited: the word stood in its place in gray (lyrics_full_line), so it brightens and squashes there
+// instead of dropping in out of a blur.
+export function wordEntryState(elapsedMs, reduced = false, waited = false) {
+  if (waited && elapsedMs > 0) {
+    const st = wordEntryState(elapsedMs, reduced);
+    const landing = elapsedMs < DROP_MS;
+    return { ...st, op: Math.max(AHEAD_OPACITY, st.op), blurNorm: 0,
+      ...(landing ? { yEm: 0, sx: 1, sy: 1 } : {}) };
+  }
   if (elapsedMs <= 0) {
     return { visible: false, yEm: 0, sx: 1, sy: 1, op: 0, blurNorm: 0 };
   }

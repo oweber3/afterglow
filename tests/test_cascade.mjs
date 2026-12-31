@@ -336,3 +336,15 @@ test("cascade: paused, the view draws at the quiet cap like its siblings", async
   const js = readFileSync(new URL("../web/views/cascade/cascade.js", import.meta.url), "utf8");
   assert.match(js, /gate\.setFps\(quietCap\(!!\(ag\.playback && ag\.playback\.playing\)\)\)/);
 });
+
+test("a word that waited in gray brightens in its place: no drop, no blur, never fainter than it was", () => {
+  assert.equal(wordEntryState(-20, false, true).visible, false);
+  for (const reduced of [false, true]) {
+    for (const ms of [1, 20, 40, 62, 90, 130, 640]) {
+      const st = wordEntryState(ms, reduced, true);
+      assert.equal(st.blurNorm, 0);
+      assert.ok(st.yEm > -0.1, `no drop at ${ms} ms`);
+      assert.ok(st.op >= 0.4, `opacity ${st.op} at ${ms} ms`);
+    }
+  }
+});

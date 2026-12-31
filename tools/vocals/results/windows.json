@@ -1,0 +1,69 @@
+{
+  "method": "adaptive",
+  "reference": "mask",
+  "sample_rate": 44100,
+  "packet_frames": 441,
+  "vocal_level_pct": 0,
+  "songs": {
+    "glass": {
+      "candidate": {
+        "delay_samples": 6144,
+        "delay_ms": 139.31972789115648,
+        "p95_ms": 0.7178999949246645,
+        "realtime_factor": 0.03515612338300843,
+        "voice_drop_db": 31.17,
+        "band_retained_pct": 89.84,
+        "backing_sdr_db": 11.04,
+        "differential_residual": 0.2039586555833522,
+        "backing_only_mono_pct": 94.56233245704543,
+        "backing_only_side_pct": 92.01525081543322
+      },
+      "reference": {
+        "delay_samples": 1024,
+        "delay_ms": 23.219954648526077,
+        "p95_ms": 0.13123502722010014,
+        "realtime_factor": 0.008941890125109136,
+        "voice_drop_db": 17.75,
+        "band_retained_pct": 89.07,
+        "backing_sdr_db": 10.62,
+        "differential_residual": 0.22508459471095038,
+        "backing_only_mono_pct": 90.93433718448951,
+        "backing_only_side_pct": 100.00000000573695
+      },
+      "coherent_residual_ratio": 4.688133821452653,
+      "coherent_improvement_db": 13.420000000000002,
+      "differential_residual_ratio": 1.1035795174623741,
+      "differential_improvement_db": 0.8560726267262121
+    },
+    "paper": {
+      "candidate": {
+        "delay_samples": 6144,
+        "delay_ms": 139.31972789115648,
+        "p95_ms": 0.7299149699974804,
+        "realtime_factor": 0.035717590499724096,
+        "voice_drop_db": 25.49,
+        "band_retained_pct": 80.54,
+        "backing_sdr_db": 7.33,
+        "differential_residual": 0.2263801401744617,
+        "backing_only_mono_pct": 89.91042196719499,
+        "backing_only_side_pct": 88.39849968073914
+      },
+      "reference": {
+        "delay_samples": 1024,
+        "delay_ms": 23.219954648526077,
+        "p95_ms": 0.1278999261558056,
+        "realtime_factor": 0.00847118118737286,
+        "voice_drop_db": 5.45,
+        "band_retained_pct": 84.06,
+        "backing_sdr_db": 4.68,
+        "differential_residual": 0.6067138404530487,
+        "backing_only_mono_pct": 86.74242646458184,
+        "backing_only_side_pct": 100.00000000691303
+      },
+      "coherent_residual_ratio": 10.046157902783952,
+      "coherent_improvement_db": 20.04,
+      "differential_residual_ratio": 2.680066546409414,
+      "differential_improvement_db": 8.56291155505034
+    }
+  }
+}

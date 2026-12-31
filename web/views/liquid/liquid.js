@@ -24,7 +24,7 @@ import { createClient } from "../../shared/demo.js";
 import { autoHideCursor } from "../../shared/cursor.js";
 import { startLoop, followQuality } from "../../shared/framecap.js";
 import { renderQuality } from "../../shared/quality.js";
-import { accentFor, lyricsFont, textScale } from "../../shared/prefs.js";
+import { accentFor, lyricsFont, textScale, fullLine, AHEAD_OPACITY } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont, lyricsCanvasFont, lyricsFamily, lyricsWeight } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
@@ -33,7 +33,7 @@ import { lineIndexAt, wordTimings } from "../../shared/timing.js";
 import { GAP, statusWords } from "../../shared/lyricstatus.js";
 import {
   BAND_HEIGHT, BAND_TOP, FOOTPRINT, LINGER_MS, METRICS,
-  buildScene, crispAt, dripsOf, flowAt, flowingAt, meltAt, rgbOf, smooth,
+  buildScene, crispAt, dripsOf, flowAt, flowingAt, meltAt, rgbOf, scrollAt, smooth,
 } from "./stanza.js";
 import { plainLineAt, plainLineWords, plainLines } from "./lines.js";
 import { createWidthCache } from "./cache.js";
@@ -429,8 +429,30 @@ function drawLiquid(position) {
   ctx.rect(0, height * BAND_TOP, width, height * BAND_HEIGHT);
   ctx.clip();
 
+  // The row the song has reached is the one in the middle of the band: a line taller than the band
+  // pours through it a window of rows at a time as it is sung (stanza.js scrollAt), rather than
+  // stopping after the rows that happen to fit.
+  const scroll = scrollAt(scene, position);
+  if (scroll) ctx.translate(0, scroll);
+
   const melt = meltAt(scene, position);
   const size = scene.fontSize;
+
+  // lyrics_full_line: the words still to come wait in gray, and each hands over to its own letters
+  // as they firm up.
+  if (fullLine(ag.settings)) {
+    ctx.fillStyle = `rgb(${colours.text[0]}, ${colours.text[1]}, ${colours.text[2]})`;
+    setText(ctx, size);
+    shadowed(ctx, true);
+    for (const drop of scene.words) {
+      const waiting = 1 - smooth((2 * (position - drop.firmStart)) / M.firmTime);
+      if (waiting <= 0.002) continue;
+      ctx.globalAlpha = AHEAD_OPACITY * waiting;
+      ctx.fillText(drop.text, drop.rect.x, drop.rect.y + drop.rect.height / 2 + baselineFor(size));
+    }
+    ctx.globalAlpha = 1;
+    shadowed(ctx, false);
+  }
 
   const flowing = flowingAt(scene, position);
   if (flowing.length) {

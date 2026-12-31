@@ -16,6 +16,15 @@
 # A prerelease is never "latest", so the website's download buttons and the normal
 # app's updater (which read the latest release) never see it, and release.yml only
 # looks at v* tags. Nothing is committed back.
+#
+# Neither job goes back over a newer build: a re-run of an older run's job reads the
+# manifest the prerelease has (Windows: dev.yml, Mac: dev-mac.json) through GitHub's
+# asset API — packaging/release-check.mjs dev-publish, the same command for both, so a
+# read that failed is a failure and not "nothing there", and so is a manifest that is
+# gone while the build's own files (installer, zip, dmg) are there: that is a newer run
+# mid upload, or one whose manifest upload failed — and compares the run numbers.
+# The Mac build compares by run number only, like Windows: 0.2.1-dev.100 is newer than
+# 0.2.2-dev.99, whichever release the dev build sits above.
 name: Dev build
 
 on:
@@ -106,6 +115,32 @@ jobs:
         run: |
           $v = "${{ steps.version.outputs.version }}"
           $notes = "Afterglow Dev $v, built from develop at ${{ github.sha }}. Installs next to Afterglow and updates itself from this page. Not a release."
+          # Never over a newer build (a re-run of an older run's job). It is asked
+          # of GitHub, not of a file a failed download left behind: a dev.yml that
+          # cannot be read is a failure here, never "there is nothing there". A page
+          # with the installer but no dev.yml is not a first publish either — it is a
+          # build mid upload (--clobber removes dev.yml before putting it back) or one
+          # whose manifest upload failed — so that fails here too. Exit
+          # 3: the page already has a newer Afterglow Dev, so this run's files stay
+          # out. Builds are compared by run number (0.2.1-dev.100 is newer than
+          # 0.2.2-dev.99: the release the dev build sits above can change beneath
+          # it, the run number only climbs).
+          $decision = 1
+          for ($i = 1; $i -le 3; $i++) {
+            if ($i -gt 1) { Start-Sleep -Seconds 5 }
+            node packaging/release-check.mjs dev-publish "$v" --repo $env:GITHUB_REPOSITORY
+            $decision = $LASTEXITCODE
+            if ($decision -ne 1) { break }
+            Write-Host "attempt $i of 3: the dev-build prerelease could not be read"
+          }
+          if ($decision -eq 3) {
+            Write-Host "The dev-build prerelease already has a newer Afterglow Dev build: $v is not published"
+            exit 0
+          }
+          if ($decision -ne 0) {
+            Write-Host "::error::Could not read the dev-build prerelease, or its dev.yml is missing while its installer is there, so $v is not published: publishing over a newer build is worse than not publishing."
+            exit 1
+          }
           gh release view dev-build *> $null
           if ($LASTEXITCODE -ne 0) {
             gh release create dev-build --prerelease --target ${{ github.sha }} --title "Afterglow Dev (latest develop build)" --notes $notes
@@ -190,20 +225,40 @@ jobs:
           name: mac-dev
           path: mac-files
       - name: Add the Mac files to the dev-build prerelease
+        # Never over a newer build (a re-run of an older run's job), and asked of
+        # GitHub the way the Windows job asks it: dev-mac.json is read through the
+        # asset API by packaging/release-check.mjs, and a read that failed (network, a
+        # 500) is a failure here, never "there is nothing there" — a download that
+        # merely failed used to look like a first publish. The zip or dmg being there
+        # without dev-mac.json is the same failure: that is a build mid upload, or one
+        # whose manifest upload failed, not a first publish. Exit 3: the page already has
+        # a newer Mac build, so this run's files stay out. Builds are compared by run
+        # number (0.2.1-dev.100 is newer than 0.2.2-dev.99), the same comparator the
+        # Windows job uses (--manifest dev-mac.json is the only difference).
         # The disk image and the zip first, dev-mac.json last, so the window where
         # dev-mac.json describes a different zip than the one there is as short
-        # as it can be (the Mac app then just checks again later). Never over a
-        # newer build (a re-run of an older run's job).
+        # as it can be (the Mac app then just checks again later).
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.build-mac.outputs.version }}
         run: |
-          if gh release download dev-build --pattern dev-mac.json --dir live --repo "$GITHUB_REPOSITORY"; then
-            live=$(node -p "require('./live/dev-mac.json').version")
-            if node -e "process.exit(require('./electron/lib/updates.js').isNewer(process.argv[1], process.argv[2]) ? 0 : 1)" "$live" "$VERSION"; then
-              echo "The dev-build prerelease already has the newer Mac build $live: $VERSION not published"
-              exit 0
-            fi
+          decision=1
+          for i in 1 2 3; do
+            if [ "$i" -gt 1 ]; then sleep 5; fi
+            # `|| decision=$?`: with the runner's `bash -e` a bare failing command
+            # would end the step before the decision is read.
+            decision=0
+            node packaging/release-check.mjs dev-publish "$VERSION" --repo "$GITHUB_REPOSITORY" --manifest dev-mac.json || decision=$?
+            if [ "$decision" -ne 1 ]; then break; fi
+            echo "attempt $i of 3: the dev-build prerelease could not be read"
+          done
+          if [ "$decision" -eq 3 ]; then
+            echo "The dev-build prerelease already has a newer Afterglow Dev Mac build: $VERSION is not published"
+            exit 0
+          fi
+          if [ "$decision" -ne 0 ]; then
+            echo "::error::Could not read the dev-build prerelease, or its dev-mac.json is missing while the Mac files are there, so the Mac files of $VERSION are not published: publishing over a newer build is worse than not publishing."
+            exit 1
           fi
           gh release upload dev-build mac-files/Afterglow-Dev-Mac.dmg mac-files/Afterglow-Dev-Mac.zip --clobber --repo "$GITHUB_REPOSITORY"
           gh release upload dev-build mac-files/dev-mac.json --clobber --repo "$GITHUB_REPOSITORY"

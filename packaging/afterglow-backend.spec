@@ -12,11 +12,19 @@
 #
 # AFTERGLOW_WEB_DIR: the web folder to bundle (build.ps1 passes a copy holding only the
 # files tracked by git); default: the repo's web\.
+#
+# Only the files the app serves are bundled: webdata.py next to this spec lists
+# them (it leaves out the development test page and the two app icons that no
+# page loads), so web\ can hold a debug page a developer runs from the repo
+# without it shipping.
 import os
 import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+sys.path.insert(0, str(SPECPATH))  # webdata.py, beside this spec
+import webdata  # noqa: E402
 
 ROOT = Path(SPECPATH).resolve().parent
 WEB = Path(os.environ.get("AFTERGLOW_WEB_DIR") or ROOT / "web")
@@ -35,14 +43,19 @@ hidden = (
 if MAC:
     # afterglow/platform/macos imports PyObjC inside functions; uvicorn uses uvloop there.
     hidden += ["objc", "Foundation", "AppKit", "Quartz", "CoreFoundation", "uvloop"]
+    # bleak picks its backend at run time (afterglow/lights/bluetooth.py imports it lazily).
+    hidden += collect_submodules("bleak.backends.corebluetooth") + ["CoreBluetooth", "libdispatch"]
+else:
+    hidden += collect_submodules("bleak.backends.winrt")
+hidden += ["bleak"]
 
 a = Analysis(
     [str(ROOT / "electron" / "backend_guard.py")],
     pathex=[str(ROOT)],
-    datas=[(str(WEB), "web"), (str(NOTICES), ".")] + collect_data_files("soundcard"),
+    datas=webdata.datas(WEB) + [(str(NOTICES), ".")] + collect_data_files("soundcard"),
     hiddenimports=hidden,
     excludes=["tkinter", "pytest", "IPython", "matplotlib", "test", "unittest.test"]
-    + (["winrt"] if MAC else []),
+    + (["winrt"] if MAC else ["afterglow.karaoke"]),
     noarchive=False,
 )
 pyz = PYZ(a.pure)

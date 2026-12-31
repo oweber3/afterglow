@@ -32,11 +32,11 @@ test('cycling the same display repeatedly walks every view', async () => {
   c.setDisplays(displays());
   c.setMonitors(monitorsMsg());
   const seen = [];
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 16; i++) {
     await c.cycleView(3);
     seen.push(views(c)['AUS2489-401af5']);
   }
-  assert.deepEqual(seen, ['constellation', 'ribbon', 'neon', 'cascade', 'lens', 'aura', 'glass', 'notifications', 'liquid', 'map', 'eclipse', 'album_art', 'off', 'kinetic', 'bubbles']);
+  assert.deepEqual(seen, ['constellation', 'ribbon', 'neon', 'cascade', 'lens', 'aura', 'glass', 'notifications', 'liquid', 'map', 'eclipse', 'vinyl', 'album_art', 'off', 'kinetic', 'bubbles']);
   assert.equal(c.getEnabledDisplays().length, 3);
 });
 
@@ -68,6 +68,58 @@ test('picking a look in the home window switches the screen and all monitors bac
   assert.equal(c.getLayout().allEnabled, true); // shown at once, before the backend confirms
   assert.equal(views(c)['AUS2489-401af5'], 'cascade');
   assert.ok(c.getEnabledDisplays().some((d) => d.monitorId === 'AUS2489-401af5'));
+});
+
+test('picking a look for a switched-off screen shows it at once, until the backend or Settings says otherwise', async () => {
+  const id = 'AUS2489-401af5';
+  const report = (view, enabled) => {
+    const msg = monitorsMsg();
+    Object.assign(msg.monitors.find((m) => m.id === id), { view, enabled, active: enabled });
+    return msg;
+  };
+  const setup = async (writeConfig = async () => {}) => {
+    const clock = { now: 1000 };
+    const c = new Controller({ persist: 'config', confirmMs: 5000, now: () => clock.now, writeConfig });
+    c.setDisplays(displays());
+    c.setMonitors(report('lens', false));
+    const shown = () => c.getEnabledDisplays().find((d) => d.monitorId === id)?.view;
+    assert.equal(shown(), undefined);
+    await c.showView(3, 'cascade');
+    return { c, clock, shown };
+  };
+
+  let { c, clock, shown } = await setup();
+  assert.equal(shown(), 'cascade');
+  c.setMonitors(report('cascade', false)); // the look alone does not confirm it
+  assert.equal(shown(), 'cascade');
+  await c.setView(3, 'neon'); // a hotkey straight after keeps the screen on
+  assert.equal(shown(), 'neon');
+  c.setMonitors(report('neon', true));
+  assert.equal(c.overrides.views.size, 0);
+  assert.equal(shown(), 'neon');
+
+  ({ c, shown } = await setup());
+  c.noteSent({ views: [], enabled: [[id, false]] }); // switched off again in Settings
+  assert.equal(shown(), undefined);
+
+  ({ c, clock, shown } = await setup());
+  clock.now += 6000; // never confirmed
+  c.recompute();
+  assert.equal(shown(), undefined);
+
+  ({ shown } = await setup(async () => { throw new Error('disk full'); }));
+  assert.equal(shown(), undefined);
+
+  // Switching on fails, the look picked right after is saved: the screen is still off.
+  let writes = 0;
+  ({ c } = await setup());
+  c.setMonitors(report('lens', false));
+  c.overrides.views.clear();
+  c.writeConfig = async () => { if (++writes === 1) throw new Error('disk full'); };
+  await Promise.all([c.showView(3, 'cascade'), c.setView(3, 'neon')]);
+  assert.equal(writes, 2);
+  const entry = c.getLayout().entries.find((e) => e.id === id);
+  assert.deepEqual([entry.view, entry.enabled, entry.active], ['neon', false, false]);
 });
 
 test('picking "off" in the home window only turns that screen off', async () => {

@@ -795,6 +795,33 @@ def test_parse_lyricsfile_words_out_of_order_or_outside_drop_that_line_only():
         assert "words" in lines[0] and "words" not in lines[1]
 
 
+def test_short_final_note_overlap_keeps_word_starts_and_stops_at_next_line():
+    # One singer holds the last syllable while the next line starts.
+    first = wline("Marble comets", 12000, 15320, [12000, 13600, 14200],
+                  tokens=["Marble ", "com", "ets"])
+    first["words"][-1]["end_ms"] = 15320
+    lines = lyrics.parse_lyricsfile(lyricsfile([first, WORD_LINES[1]]), 20000)
+    assert lines[0]["sung_end_ms"] == lines[0]["end_ms"] == 15000
+    assert lines[0]["words"] == [
+        {"text": "Marble", "start_ms": 12000, "end_ms": 13600},
+        {"text": "comets", "start_ms": 13600, "end_ms": 15000},
+    ]
+    assert lines[1]["words"][0]["start_ms"] == 15000
+
+
+@pytest.mark.parametrize("start,end,line_end", [
+    (15020, 15320, 15320),  # token belongs to the next line
+    (14600, 15320, 14900),  # beyond the source's own declared end
+    (14600, 17900, 17900),  # suspiciously long overlap
+])
+def test_overlap_repair_does_not_rescue_out_of_bounds_tokens(start, end, line_end):
+    first = wline("Marble comets", 12000, line_end, [12000, start])
+    first["words"][-1]["end_ms"] = end
+    lines = lyrics.parse_lyricsfile(lyricsfile([first, WORD_LINES[1]]), 20000)
+    assert "words" not in lines[0]
+    assert "words" in lines[1]
+
+
 def test_parse_lyricsfile_words_must_join_to_the_line():
     wrong = wline("Hold the flame", 15000, 16200, [15000, 15400, 15700],
                   tokens=["Hold ", "a ", "flame"])
@@ -1177,6 +1204,64 @@ def test_get_word_synced_checks_search_once(tmp_path):
     assert msg["lines"][0]["words"][0]["text"] == "Lanterns"
     assert "words" not in msg["lines"][2]  # gap line
     json.dumps(msg)
+
+
+def test_feature_tag_does_not_hide_word_timing_on_the_base_title(tmp_path):
+    title = "Paper Lanterns (feat. Velvet Kite)"
+    paths = []
+
+    def handle(request):
+        name = request.url.params.get("track_name")
+        paths.append((request.url.path, name))
+        if request.url.path.endswith("/get"):
+            return httpx.Response(200, json=record(trackName=title))
+        return httpx.Response(200, json=[word_record()] if name == "Paper Lanterns" else [])
+
+    assert run_fetch(handle, tmp_path, title=title).word_synced
+    assert paths == [("/api/get", title), ("/api/search", title), ("/api/search", "Paper Lanterns")]
+
+
+@pytest.mark.parametrize("different", [
+    {"trackName": "Paper Lanterns (Live)"}, {"trackName": "Paper Lanterns II"},
+    {"artistName": "Made Up Band Tribute"}, {"duration": 218},
+])
+def test_cleaned_upgrade_does_not_trade_the_song_for_word_timing(tmp_path, different):
+    title = "Paper Lanterns [Explicit]"
+
+    def handle(request):
+        if request.url.path.endswith("/get"):
+            return httpx.Response(200, json=record(trackName=title))
+        hits = [word_record(**different)] if request.url.params.get("track_name") != title else []
+        return httpx.Response(200, json=hits)
+
+    result = run_fetch(handle, tmp_path, title=title)
+    assert result.status == STATUS_SYNCED and not result.word_synced
+
+
+def test_cleaned_upgrade_failure_keeps_line_timing_for_this_play_only(tmp_path):
+    title = "Paper Lanterns [Explicit]"
+
+    def handle(request):
+        if request.url.path.endswith("/get"):
+            return httpx.Response(200, json=record(trackName=title))
+        if request.url.params.get("track_name") == title:
+            return httpx.Response(200, json=[])
+        return httpx.Response(503)
+
+    assert run_fetch(handle, tmp_path, title=title).status == STATUS_SYNCED
+    assert not list(tmp_path.glob("*.json"))
+
+
+def test_explicit_tag_prefers_the_uncut_base_record_over_a_substituted_edit(tmp_path):
+    title = "Paper Lanterns [Explicit]"
+
+    def handle(request):
+        if request.url.path.endswith("/get"):
+            return httpx.Response(200, json=record(trackName=title, syncedLyrics=_lrc("Clockwork nonsense")))
+        hits = [record(id=3, syncedLyrics=_lrc("Clockwork bullshit"))]
+        return httpx.Response(200, json=hits if request.url.params["track_name"] != title else [])
+
+    assert run_fetch(handle, tmp_path, title=title).lines[0]["text"] == "Clockwork bullshit"
 
 
 def test_get_line_synced_upgrades_to_matching_word_synced_search_hit(tmp_path):
@@ -1659,6 +1744,22 @@ def test_chain_keeps_bleeped_find_when_nothing_better(tmp_path):
     assert run_chain([a, b], tmp_path).source == "a"
 
 
+def test_explicit_label_rejects_masked_word_timing_even_when_cached(tmp_path):
+    a = FakeProvider("a", bleeped("a"))
+    b = FakeProvider("b", synced("b"))
+    album = "Imaginary [Explicit]"
+    key = lyrics.cache_key("Paper Lanterns", "Made Up Band", album, with_edition=True)
+    lyrics._cache_write(tmp_path, key, a.result, time.time(), 215000)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(FakeLrclib())) as client:
+            return await fetch_lyrics("Paper Lanterns", "Made Up Band", album, 215000,
+                                      cache_dir=tmp_path, client=client, providers=[a, b])
+
+    assert asyncio.run(go()).source == "b"
+    assert a.calls == b.calls == 1
+
+
 def test_chain_clean_edit_stops_at_bleeped_word_sync(tmp_path):
     a, b = FakeProvider("a", bleeped("a")), FakeProvider("b", synced("b", word=True))
 
@@ -1667,6 +1768,36 @@ def test_chain_clean_edit_stops_at_bleeped_word_sync(tmp_path):
             return await fetch_lyrics("Paper Lanterns", "Made Up Band", "Imaginary (Clean)", 215000,
                                       cache_dir=tmp_path, client=client, providers=[a, b])
     assert asyncio.run(go()).source == "a" and b.calls == 0
+
+
+@pytest.mark.parametrize("backing", [False, True])
+def test_clean_edit_skips_partly_masked_explicit_word_timing(tmp_path, backing):
+    mixed = bleeped("a")
+    if backing:
+        mixed.lines[0]["bg"] = {"text": "That fucking sundial"}
+    else:
+        mixed.lines[0]["text"] += " and that fucking sundial"
+    a, b = FakeProvider("a", mixed), FakeProvider("b", bleeped("b", word=False))
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(FakeLrclib())) as client:
+            return await fetch_lyrics("Paper Lanterns", "Made Up Band", "Imaginary (Clean)", 215000,
+                                      cache_dir=tmp_path, client=client, providers=[a, b])
+
+    assert asyncio.run(go()).source == "b"
+    assert b.calls == 1
+
+
+def test_wrong_clean_edition_cannot_resurface_from_the_cache_offline(tmp_path):
+    album = "Imaginary [Clean]"
+    key = lyrics.cache_key("Paper Lanterns", "Made Up Band", album, with_edition=True)
+    lyrics._cache_path(tmp_path, key).write_text(json.dumps({
+        "v": 15, "key": key, "status": "plain", "plain": "Shit, the clock grew wings",
+        "duration_ms": 215000, "saved_at": time.time(),
+    }))
+    offline = FakeLrclib(fail=httpx.ConnectError("offline"))
+    assert run_fetch(offline, tmp_path, album=album).status == STATUS_NOT_FOUND
+    assert offline.requests
 
 
 def test_chain_failed_provider_means_not_found_is_not_cached(tmp_path):
@@ -2361,10 +2492,38 @@ def test_explicit_track_gets_uncensored_lyrics_either_order():
         assert "d***" not in _pick(recs).lines[0]["text"]
 
 
+@pytest.mark.parametrize("other", [
+    {"trackName": "Paper Lanterns II"},
+    {"trackName": "Paper Lanterns (Live)"},
+    {"artistName": "Made Up Band Tribute"},
+])
+def test_explicit_words_cannot_promote_a_different_recording(other):
+    title = "Paper Lanterns [Explicit]"
+    exact = record(trackName=title, syncedLyrics=_lrc("Clockwork nonsense"))
+    near = record(id=2, syncedLyrics=_lrc("Clockwork bullshit"), **other)
+    for pair in ([near, exact], [exact, near]):
+        assert _pick(pair, title=title).lines[0]["text"] == "Clockwork nonsense"
+
+
 def test_clean_track_gets_censored_lyrics():
     for recs in (_pair(), _pair()[::-1]):
         assert "d***" in _pick(recs, title="Paper Lanterns (Clean)").lines[0]["text"]
         assert "d***" in _pick(recs, album="Imaginary (Clean Version)").lines[0]["text"]
+
+
+def test_clean_edit_uses_the_same_records_clean_line_timing():
+    rec = word_record([wline("Shit the clock", 1000, 2200, [1000, 1400, 1700])],
+                      syncedLyrics=_lrc("S*** the clock"))
+    assert _pick([rec]).word_synced
+    clean = _pick([rec], title="Paper Lanterns [Clean]")
+    assert not clean.word_synced and clean.lines[0]["text"] == "S*** the clock"
+
+
+def test_clean_edit_prefers_a_miss_to_an_explicit_file():
+    rec = record(syncedLyrics=_lrc("Clockwork bullshit"), plainLyrics="Clockwork bullshit")
+    assert _pick([rec], title="Paper Lanterns [Clean]") is None
+    assert _pick([rec], title="Paper Lanterns [Explicit]").status == STATUS_SYNCED
+    assert _pick([rec], album="Clean").status == STATUS_SYNCED
 
 
 def test_only_censored_file_is_still_used():

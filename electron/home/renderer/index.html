@@ -86,6 +86,10 @@
       <div class="setup-stage">
         <div class="preview-corona" aria-hidden="true"><i></i><i></i><i></i></div>
         <div class="preview-screen" id="setup-preview"></div>
+        <div class="preview-wait" id="setup-wait" hidden>
+          <span class="preview-wait-draw" id="setup-wait-draw"></span>
+          <p id="setup-wait-text" role="status"></p>
+        </div>
         <span class="sample-tag" id="setup-preview-name"></span>
       </div>
     </div>
@@ -125,12 +129,10 @@
     <div class="lamp">
       <div class="preview-corona" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="preview-screen" id="hero-preview"></div>
-      <!-- While no look can load yet (the service is starting), the preview shows its
-           drawing and one line instead of an empty screen. Decorative: the dock says
-           the same words, and it is the one that is announced. -->
+      <!-- The dock announces service status. Only announce a preview-specific message here. -->
       <div class="preview-wait" id="preview-wait" aria-hidden="true" hidden>
         <span class="preview-wait-draw" id="preview-wait-draw"></span>
-        <p id="preview-wait-text"></p>
+        <p id="preview-wait-text" role="status"></p>
       </div>
       <span class="sample-tag" id="sample-tag" hidden>Sample lyrics</span>
     </div>
@@ -172,7 +174,7 @@
     </section>
     <p class="look-description" id="look-description"></p>
     <div class="lyrics-actions">
-      <button type="button" id="primary" class="lyrics-primary" aria-pressed="false" disabled>
+      <button type="button" id="primary" class="lyrics-primary" aria-label="Show lyrics" aria-pressed="false" aria-disabled="true" aria-describedby="primary-label">
         <span class="live-dot" id="live-dot" aria-hidden="true" hidden></span>
         <span id="primary-label">Turn on a screen first</span>
       </button>
@@ -202,11 +204,12 @@
       <div class="gallery-heading">
         <h2 id="looks-heading">Looks</h2>
         <button type="button" class="quiet-pill" id="favourites-filter" aria-pressed="false">
-          Favorites <span id="favourites-count"></span>
+          <span class="filter-label">Favorites</span> <span id="favourites-count"></span>
         </button>
       </div>
       <div id="look-grid" class="look-grid" role="radiogroup" aria-labelledby="looks-heading"></div>
-      <p id="favourites-empty" class="favourites-empty" role="status" hidden>Nothing starred yet. Star a look and it will wait for you here.</p>
+      <p id="favourites-empty" class="favourites-empty" role="status" hidden>Star a look to see it here, or turn off Favorites to browse all looks.</p>
+      <p id="screens-empty" class="favourites-empty" role="status" hidden>Looks will appear when Afterglow detects a screen.</p>
     </section>
   </aside>
 </main>
@@ -260,15 +263,15 @@
 </footer>
 
 <section class="timing-popover" id="song-timing" popover aria-labelledby="timing-title">
-  <h2 id="timing-title">Lyrics timing</h2>
-  <p>Nudge the lyrics earlier or later for this song.</p>
+  <div class="timing-head">
+    <h2 id="timing-title">Lyrics timing</h2>
+    <button type="button" class="ctrl-btn" id="timing-reset" disabled>Reset</button>
+  </div>
+  <p>Adjust this song in steps of 0.1 seconds.</p>
   <div class="timing-nudge">
     <button type="button" class="ctrl-btn" id="timing-earlier">Earlier</button>
     <span class="timing-readout"><output id="timing-value">0.0 s</output></span>
     <button type="button" class="ctrl-btn" id="timing-later">Later</button>
-  </div>
-  <div class="timing-foot">
-    <button type="button" class="ctrl-btn" id="timing-reset" hidden>Reset</button>
   </div>
 </section>
 
@@ -285,7 +288,11 @@
     <li>To come back, press <kbd>Esc</kbd> on a lyric screen, or move the mouse and click <b>Exit full screen</b> in the top-left corner (<b>Settings</b> is right next to it).</li>
   </ol>
   <p class="hint" id="keys-hint">These keys work from anywhere in Windows:</p>
-  <table class="keys" id="keys"></table>
+  <table class="keys" id="keys">
+    <caption>Keyboard shortcuts</caption>
+    <thead><tr><th scope="col">Shortcut</th><th scope="col">Action</th></tr></thead>
+    <tbody></tbody>
+  </table>
   <p class="hint" id="tray-hint"></p>
   <p class="hint" id="close-note"></p>
   <div class="help-foot">
@@ -308,7 +315,7 @@
     </button>
   </div>
   <p class="hint wn-lead" id="whatsnew-lead"></p>
-  <div class="wn-body" id="whatsnew-body"></div>
+  <div class="wn-body" id="whatsnew-body" role="region" aria-label="Version history" tabindex="0"></div>
   <div class="help-foot wn-foot">
     <span></span>
     <button type="button" class="btn" id="whatsnew-done">Got it</button>

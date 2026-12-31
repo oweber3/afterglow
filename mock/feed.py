@@ -62,7 +62,7 @@ STATUS_MIN_INTERVAL_MS = 1000
 VERSION = "mock"
 MOCK_SOURCE_APP = "Mock Feed"  # status/track source_app until /mock/control sets another
 MAX_DISCONNECT_MS = 120_000  # /mock/control disconnect_ms upper bound
-VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "notifications", "liquid", "map", "eclipse", "album_art", "off")
+VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass", "notifications", "liquid", "map", "eclipse", "vinyl", "album_art", "off")
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat", "volume")
 REPEAT_NEXT = {"none": "list", "list": "track", "track": "none"}  # the repeat control's cycle
 GLOW_STYLES = ("orbit", "pulse", "drift", "ambient")
@@ -115,7 +115,8 @@ BUBBLES_CHOICES = {"bubbles_header": ("song", "clock", "both", "none"),
 LOOK_DEFAULTS = {"bubbles_place_card": True, "lyrics_text_scale": 1.0, "accent_color": "album",
                  "bubbles_map_moments": True, "lyrics_text_scale_views": {},
                  "motion_artwork": True, "motion_backgrounds": True,
-                 "lyrics_kpoe": True, "lyrics_netease": True, **VIEW_OPTION_DEFAULTS}
+                 "lyrics_kpoe": True, "lyrics_netease": True,
+                 "lyrics_full_line": False, **VIEW_OPTION_DEFAULTS}
 TEXT_SCALE_RANGE = (0.75, 1.5)
 HEX_COLOR = re.compile(r"^#[0-9a-f]{6}$")
 # Made-up "motion artwork" (the real backend's optional, unofficial feature):
@@ -491,7 +492,7 @@ def validate_setting(key: str, value: Any) -> tuple[bool, Any]:
     # (tests/test_settings_parity.mjs keeps the two lists together).
     if key in ("reduced_motion", "glow_enabled", "all_monitors_enabled", "bubbles_place_card",
                "bubbles_map_moments", "motion_artwork", "motion_backgrounds",
-               "lyrics_kpoe", "lyrics_netease"):
+               "lyrics_kpoe", "lyrics_netease", "lyrics_full_line"):
         return isinstance(value, bool), value
     if key == "glow_style":
         return value in GLOW_STYLES, value

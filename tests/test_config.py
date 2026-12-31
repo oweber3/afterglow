@@ -613,6 +613,68 @@ def test_motion_switch_on_survives_a_failed_startup_write(tmp_path, monkeypatch)
     assert cfg.data["motion_artwork"] is True
 
 
+@pytest.mark.parametrize("fails", ["lock", "write"])
+def test_first_start_runs_on_defaults_when_the_file_cannot_be_saved(tmp_path, monkeypatch, fails):
+    path = tmp_path / "config.json"
+
+    def full(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        if fails == "lock":
+            m.setattr(config_mod, "_config_write_lock", full)
+        else:
+            m.setattr(Config, "_write", full)
+        cfg = Config(path)
+        assert cfg.data["port"] == 8765
+        assert cfg.reload()["port"] == 8765
+        with pytest.raises(OSError):  # a change still says that it was not saved
+            cfg.set_lyrics_offset(100)
+        assert cfg.lyrics_offset_ms == 0
+    assert not path.exists()
+    assert cfg.set_lyrics_offset(100) == 100  # the disk has room again
+    assert json.loads(path.read_text())["lyrics_offset_ms"] == 100
+
+
+def test_a_folder_that_cannot_be_looked_at_starts_on_defaults_and_is_never_written(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"lyrics_offset_ms": 40}))
+    real = type(path).stat
+
+    def denied(self, **kwargs):
+        if self.name.startswith("config.json"):
+            raise PermissionError(13, "denied")
+        return real(self, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(type(path), "stat", denied)
+        m.setattr(type(path), "exists", lambda self: bool(self.stat()))  # as Python 3.12 does
+        m.setattr(Config, "_read_file", lambda self: self.path.stat())
+        cfg = Config(path)
+        assert cfg.lyrics_offset_ms == 0
+        with pytest.raises(OSError):
+            cfg.set_lyrics_offset(100)
+    assert json.loads(path.read_text()) == {"lyrics_offset_ms": 40}
+    assert cfg.reload()["lyrics_offset_ms"] == 40
+
+
+def test_reload_keeps_screens_that_are_not_saved_yet(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    mon = {"id": "m", "name": "Screen", "primary": True, "orientation": "landscape", "x": 0, "y": 0,
+           "width": 1920, "height": 1080}
+
+    def full(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr(Config, "_write", full)
+        view = cfg.register_monitors([mon])["monitors"]["m"]["view"]
+    assert cfg.reload()["monitors"]["m"]["view"] == view
+    path.write_text(json.dumps({"monitors": {"m": {"name": "Screen", "view": "neon", "enabled": True}}}))
+    assert cfg.reload()["monitors"]["m"]["view"] == "neon"  # the file's own choice wins
+
+
 def test_lyric_size_per_view(tmp_path):
     """lyrics_text_scale_views: a size per view, merged by set_settings, checked like lyrics_text_scale."""
     from afterglow.config import VIEW_NAMES, merge_text_scale_views, validate_setting
@@ -625,7 +687,7 @@ def test_lyric_size_per_view(tmp_path):
     for bad in ({}, [], "1.2", None, {"bubbles": 1.6}, {"bubbles": 0.7}, {"bubbles": "1"}, {"bubbles": True},
                 {"album_art": 1.0}, {"floating": 1.0}, {"__proto__": 1.0}, {"bubbles": 1.1, "nope": 1.0}):
         assert v("lyrics_text_scale_views", bad)[0] is False, bad
-    assert set(VIEW_NAMES) == {"album", "bubbles", "cascade", "constellation", "kinetic", "lens", "neon", "ribbon", "aura", "glass", "notifications", "liquid", "map", "eclipse"}
+    assert set(VIEW_NAMES) == {"album", "bubbles", "cascade", "constellation", "kinetic", "lens", "neon", "ribbon", "aura", "glass", "notifications", "liquid", "map", "eclipse", "vinyl"}
     # set_settings merges: other views keep their size, null removes one (it then follows lyrics_text_scale)
     assert cfg.apply_settings({"lyrics_text_scale_views": {"bubbles": 1.15, "neon": 0.9}}) == []
     assert cfg.apply_settings({"lyrics_text_scale_views": {"neon": None, "album": 1.25}}) == []
@@ -670,3 +732,18 @@ def test_lyric_size_odd_values_never_stop_the_backend(tmp_path):
     big = int(huge)
     for key, value in (("lyrics_text_scale", big), ("lyrics_text_scale_views", {"album": big})):
         assert validate_setting(key, value)[0] is False, f"{key}: a huge number is rejected"
+
+
+def test_lyrics_full_line_default_validation_and_hand_edits(tmp_path):
+    from afterglow.config import SETTABLE_KEYS, validate_setting as v
+
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    assert cfg.settings["lyrics_full_line"] is False and "lyrics_full_line" in SETTABLE_KEYS
+    assert v("lyrics_full_line", True) == (True, True)
+    for bad in ("true", 1, None):
+        assert v("lyrics_full_line", bad)[0] is False, bad
+    assert cfg.apply_settings({"lyrics_full_line": True}) == []
+    assert json.loads(path.read_text())["lyrics_full_line"] is True
+    path.write_text(json.dumps({"lyrics_full_line": "yes"}))
+    assert cfg.reload()["lyrics_full_line"] is False

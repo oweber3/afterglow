@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
+from .colour import led_value
 from .discovery import lan_address
 from .model import ConnectorError, Playback
 from .show import Beat, LampLook, looks, mode, next_change
@@ -36,7 +37,7 @@ STATUS_SECONDS = 1.0
 MIN_INTERVAL = 0.4      # between updates to one device: at most 2.5 a second
 BEAT_INTERVAL = 0.1     # ... while following the beat: up to 10 a second
 LEAD_S = 0.05           # a LAN command takes about this long to show
-HOLD_S = 0.15           # a pulse stays up this long (a Govee lamp can't fade back)
+HOLD_S = 0.15           # a pulse stays up this long, then steps back down (a Govee lamp can't fade)
 CHECK_INTERVAL = 30.0   # how often a followed device is asked whether it's still there
 FRESH_SECONDS = 2.0     # a status this recent still counts as the lamp's own state
 RETRY_MIN = 1.0
@@ -175,9 +176,10 @@ def load_devices(raw: object) -> list[GoveeDevice]:
 def lamp_state(look: LampLook) -> dict[str, Any]:
     """A lamp's look as a Govee state. Like Hue's xy colour, the colour is at
     full value and the brightness sets the level, so dark colours aren't muddy.
+    The colour is made linear like a Bluetooth strip's, or a purple shows as lilac.
     A white is sent as a colour temperature (``kelvin``)."""
     hex_colour = look.colour.hex
-    rgb = [int(hex_colour[i:i + 2], 16) for i in (1, 3, 5)]
+    rgb = [led_value(int(hex_colour[i:i + 2], 16)) for i in (1, 3, 5)]
     state = {"on": True, "brightness": max(1, min(100, round(look.level * 100))), "color": rgb}
     if look.colour.kelvin:
         state["kelvin"] = max(2000, min(9000, look.colour.kelvin))
@@ -337,12 +339,15 @@ class GoveeLights:
     def __init__(self, config, cache_dir: Path, changed: Callable[[], Awaitable[None]],
                  transport: Transport | None = None, *, min_interval: float = MIN_INTERVAL,
                  check_interval: float = CHECK_INTERVAL, clock: Callable[[], float] = time.monotonic,
-                 beat: Beat | None = None, hue_lamps: Callable[[], int] = lambda: 0):
+                 beat: Beat | None = None, hue_lamps: Callable[[], int] = lambda: 0,
+                 after: Callable[[], int] = lambda: 0):
         """`beat`: the shared beat (show.py). `hue_lamps`: how many Hue lamps
-        come before these in the row the colours are spread across."""
+        come before these in the row the colours are spread across; `after`:
+        how many lamps (Bluetooth strips) come after them."""
         self.config = config
         self.beat = beat
         self.hue_lamps = hue_lamps
+        self.after = after
         self.cache_dir = cache_dir
         self.changed = changed
         self.transport = transport or GoveeLan()
@@ -564,11 +569,11 @@ class GoveeLights:
             at = self.clock() + LEAD_S
             offset = self.hue_lamps()
             order = sorted(keep)
-            shown = looks(offset + len(order), self.playback, settings, self.beat, at,
-                          hold=HOLD_S, limited=offset)
+            shown = looks(offset + len(order) + self.after(), self.playback, settings, self.beat, at,
+                          hold=HOLD_S, limited=offset, step=interval)
             wants = {did: lamp_state(look) for did, look in zip(order, shown[offset:])}
             if moving:
-                when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S)
+                when = next_change(self.playback, settings, self.beat, at, hold=HOLD_S, step=interval)
                 if when is not None:
                     delays.append(when - at)
         # With no track the lights keep their last colour, as Hue's do.

@@ -32,6 +32,13 @@ body { margin: 0; }
   overflow: hidden;
 }
 
+/* A bright part of a sharp cover can still show behind clear glass. Keep the
+   word tile and the sung text readable even when the card has no fill. */
+html.ag-bd:has(.ag-bd-cover) #glass {
+  background-color: var(--ag-black-55);
+  --glass-highlight: color-mix(in srgb, var(--hl) 50%, var(--ag-white));
+}
+
 /* A soft vignette over everything, so the card's edges sink into the dark. */
 #glass::after {
   position: absolute;
@@ -197,7 +204,7 @@ body { margin: 0; }
   inset: 0.02em -0.12em -0.01em;
   z-index: -1;
   border-radius: 0.16em;
-  background: var(--hl);
+  background: var(--glass-highlight, var(--hl));
   content: "";
   visibility: hidden;
 }
@@ -206,7 +213,7 @@ body { margin: 0; }
    (they keep that look while they roll up and away). Colour changes are instant, so a word is
    never caught halfway between two looks. */
 .line.now .w.lit,
-.line.sung .w.lit { color: var(--hl); }
+.line.sung .w.lit { color: var(--glass-highlight, var(--hl)); }
 
 /* Waiting lines are never lit, and sit clearly below the line being sung. */
 .line.next .w { color: var(--ag-white-30); }

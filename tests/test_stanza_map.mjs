@@ -14,7 +14,9 @@ import { createPlan } from "../web/views/map/plan.js";
 import { createTour, TOUR_RULES } from "../web/views/map/tour.js";
 import { routeBetween } from "../web/views/map/city.js";
 import { createCamera, createLayout, project, unproject } from "../web/views/map/camera.js";
-import { BANNER, ETA, buildScene, formatDistance, placeWords, symbolFor } from "../web/views/map/scene.js";
+import {
+  BANNER, ETA, buildScene, firstRow, fitBannerRows, formatDistance, placeWords, sungWordIndex, symbolFor,
+} from "../web/views/map/scene.js";
 import { FOOTPRINT, paintStage, stageLayout, stageRect } from "../web/views/map/stage.js";
 import { distanceIsMetric, localeIsMetric, readOptions } from "../web/views/map/options.js";
 import { GRID, paintCity } from "../web/views/map/city.js";
@@ -652,4 +654,86 @@ test("the city is Stanza's, with the box its walk turns back toward", () => {
   assert.deepEqual(CITY.centre, { latitude: 37.7749, longitude: -122.4194 });
   assert.equal(CITY.starts.length, 10);
   assert.ok(CITY.box.minX < 0 && CITY.box.maxX > 0);
+});
+
+// AG27: a lyric line long enough to wrap many times opens the turn banner taller until it covers the
+// arrival card at the bottom of the map. The rows have the room between the two cards, and no more.
+function sceneForLine(texts, position = 1.5, size = { width: 1600, height: 900 }) {
+  const plan = createPlan([words(0, 1000, texts, 300, 200)]);
+  assert.ok(plan);
+  const tour = createTour(plan);
+  tour.ensure(plan.legAt(position));
+  const layout = stageLayout({ width: size.width, height: size.height, fillsDisplay: false, tilted: true, scale: FOOTPRINT });
+  return buildScene({
+    plan, roads: tour.roads, position, nowMs: 0, metric: true, layout,
+    heading: tour.heading, textScale: 1, reduceMotion: false, measure,
+  });
+}
+
+test("fitBannerRows: the rows it keeps are the rows there is room for", () => {
+  assert.equal(fitBannerRows({ widths: [], fontSize: 20, space: 4, limit: 300, room: 400 }).rows, 1);
+  const cramped = fitBannerRows({ widths: Array.from({ length: 40 }, () => 60), fontSize: 20, space: 4, limit: 300, room: 100 });
+  assert.ok(cramped.rows >= 1);
+  assert.ok(cramped.rows * cramped.rowHeight <= 100, `the rows fit the room: ${cramped.rows * cramped.rowHeight}`);
+  assert.ok(cramped.fontSize < 20, "the text shrinks first");
+  assert.ok(cramped.fontSize >= 20 * BANNER.rowFloor - 1e-9, "and never past the floor");
+});
+
+test("a long line keeps the turn banner above the arrival card", () => {
+  const scene = sceneForLine(Array.from({ length: 240 }, (_, i) => `made${i}up`));
+  const card = scene.banner.card;
+  const arrival = scene.arrival.card;
+  assert.ok(arrival.y > 0 && card.h > 0);
+  assert.ok(card.y + card.h <= arrival.y, `the card ends at ${card.y + card.h}; the arrival card starts at ${arrival.y}`);
+  assert.ok(scene.banner.words.length > 0, "the line is still read in the banner");
+  for (const word of scene.banner.words) {
+    assert.ok(word.y > card.y && word.y < card.y + card.h, `"${word.text}" is inside the card, at ${word.y}`);
+  }
+});
+
+// AG27: the rows the card has are a window on a long line, and the window pages with the singing, so
+// the end of a line that wraps many times is read too (it used to be cut off at the rows that fit).
+test("firstRow: the window follows the row being sung and stops at the card's last rows", () => {
+  assert.equal(firstRow(3, 5, 2), 0, "a line that fits is never scrolled");
+  assert.equal(firstRow(20, 5, 0), 0, "the line starts at its first row");
+  assert.equal(firstRow(20, 5, 3), 2, "one row of what was just sung above the row being sung");
+  assert.equal(firstRow(20, 5, 19), 15, "never scrolled past the last rows the card holds");
+  for (let total = 1; total < 40; total++) {
+    for (let rows = 1; rows <= total; rows++) {
+      for (let sung = 0; sung < total; sung++) {
+        const first = firstRow(total, rows, sung);
+        assert.ok(first >= 0 && first + rows <= total, `${total} rows of ${rows}, sung ${sung}: window ${first}`);
+        assert.ok(sung >= first && sung < first + rows, `${total} rows of ${rows}: sung ${sung} is off ${first}`);
+      }
+    }
+  }
+  assert.equal(sungWordIndex([{ start: 5 }, { start: 9 }], 2), 0, "before the line: its first word");
+  assert.equal(sungWordIndex([{ start: 5 }, { start: 9 }], 9.5), 1);
+});
+
+test("a long line keeps the word being sung drawn at any point in it", () => {
+  const texts = Array.from({ length: 240 }, (_, index) => `made${index}up`);
+  const fits = sceneForLine(texts).banner;   // the whole line, laid out once
+  assert.ok(fits.rows < texts.length, "the line is far longer than the card: it pages");
+  for (const index of [0, 1, 40, 130, 200, 239]) {
+    const position = 1 + 0.3 * index + 0.1;   // that word is being sung
+    const { banner, arrival } = sceneForLine(texts, position);
+    const word = banner.words.find((each) => each.text === texts[index]);
+    assert.ok(word, `"${texts[index]}" is drawn while it is sung (row window ${banner.first}..${banner.first + banner.rows - 1})`);
+    assert.ok(word.y > banner.card.y && word.y < banner.card.y + banner.card.h, `and inside the card, at ${word.y}`);
+    assert.ok(banner.card.y + banner.card.h <= arrival.card.y, "the card stays above the arrival card");
+  }
+});
+
+test("a line that fits is drawn as before: full size, every word", () => {
+  const texts = ["Wake", "me", "when", "the", "trains", "begin"];
+  const scene = sceneForLine(texts);
+  assert.equal(scene.banner.fontSize, BANNER.lyricSize * scene.layout.unit, "the line's own size");
+  assert.equal(scene.banner.words.length, texts.length);
+  assert.ok(scene.banner.rows <= 2);
+});
+
+test("AG27: Map shows the whole run sharing a word time, even between distinct words", () => {
+  const words = [{ start: 0, end: 2 }, ...Array(4).fill({ start: 2, end: 8 }), { start: 6, end: 8 }];
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 3].map(t => sungWordIndex(words, t)), [0, 1, 2, 3, 4, 5, 2]);
 });

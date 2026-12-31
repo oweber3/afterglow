@@ -112,6 +112,8 @@ const setArt = (url) => art.set(url);
 function fillTitle(titleEl, artistEl, t) {
   const s = splitTitle(t.title, t.artist);
   titleEl.textContent = s.title;
+  // A long title is clamped to two lines (album.css): the tooltip carries the rest of it.
+  if (titleEl.title !== s.title) titleEl.title = s.title;
   artistEl.textContent = s.artist;
   if (s.featured) {
     const f = document.createElement("span");
@@ -278,7 +280,7 @@ function updateLyrics(force) {
   const ok = !!(l && t && l.track_id === t.id);
   let mode = "", text = "", note = "";
   let ls = [];
-  if (ok && l.status === "synced" && hasLyricText(l.lines)) { mode = "synced"; ls = l.lines; }
+  if (ok && l.status === "synced" && hasLyricText(ag.syncedLines)) { mode = "synced"; ls = ag.syncedLines; }
   else if (ok && l.status === "plain" && l.plain) { mode = "plain"; text = l.plain; }
   else if (t) {
     mode = "note";
@@ -1005,7 +1007,7 @@ function frame(now) {
   motionFrame(now, dt, ambient);
   expandFrame(dt, now);
   if (ambient) backLayer.step(now);
-  if (ag.track) lyricsFrame(ag.positionMs(), dt);
+  if (ag.track) lyricsFrame(ag.audiblePositionMs(), dt);
   if (shownPanel === "visualizer" && !overlayOn) {
     const live = ag.playback?.track_id === ag.track.id && ag.playback.playing &&
       now - lastAudioAt < VISUALIZER_AUDIO_FRESH_MS;

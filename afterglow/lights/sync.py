@@ -67,7 +67,7 @@ def fades(inventory: Inventory, playback: Playback, settings: dict[str, Any],
     across the whole room; these lamps are the first slots."""
     lamps = sorted(selected)
     count = max(len(lamps), slots or 0)
-    period = beat.period if beat is not None and beat.locked(at) else None
+    period = beat.flash_period(at) if beat is not None else None
     shown = looks(count, playback, settings, beat, at, hold=HUE_HOLD_S,
                   limited=len(lamps), per_beat=hue_per_beat(period))
     bodies = {}

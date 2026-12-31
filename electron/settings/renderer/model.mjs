@@ -19,6 +19,7 @@ export const VIEW_CHOICES = [
   { value: "liquid", label: "Liquid" },
   { value: "map", label: "Map" },
   { value: "eclipse", label: "Eclipse" },
+  { value: "vinyl", label: "Vinyl" },
 ];
 // Every view the backend accepts (the picker offers all but "off").
 export const VIEWS = [...VIEW_CHOICES.map((v) => v.value), "off"];
@@ -55,6 +56,8 @@ export const VIEW_INFO = [
     description: "The song as a walk across a night-time city: each line is one leg, and the dot moves on as it's sung." },
   { value: "eclipse", folder: "eclipse", label: "Eclipse", family: "song",
     description: "Album-colored space with an eclipse that can cross between your screens." },
+  { value: "vinyl", folder: "vinyl", label: "Vinyl", family: "song",
+    description: "A record player on a desk in the evening: the album stands beside it, and finished ones go on the pile." },
   { value: "bubbles", folder: "bubbles", label: "Bubbles", family: "song",
     description: "Lines arrive as chat bubbles under a song or clock header, with a map card when a lyric names a place." },
   { value: "album_art", folder: "album", label: "Album", family: "song",
@@ -231,6 +234,7 @@ export const DEFAULTS = Object.freeze({
   album_background: "color", // the Album view shows album colours unless told otherwise
   lyrics_font: "view", // each lyric view's own font
   lyrics_align: "view", // each lyric view's own layout
+  lyrics_full_line: false, // the whole line in gray until each word is sung
   accent_color: "album", // "album" follows the album; or a fixed "#rrggbb"
   controlbar_hide: "normal", // the hover player bar: how long it stays
   controlbar_position: "bottom",
@@ -307,11 +311,11 @@ export const CONTROLBAR_SIZES = ["normal", "compact"];
 // is hot, full while it is plugged in and cool.
 export const RENDER_QUALITIES = ["auto", "full", "balanced"];
 // The lyric views that ignore lyrics_align (their layout is their design).
-export const ALIGN_FIXED_VIEWS = ["kinetic", "bubbles", "constellation", "lens", "glass", "notifications", "liquid", "map", "eclipse", "album_art"];
+export const ALIGN_FIXED_VIEWS = ["kinetic", "bubbles", "constellation", "lens", "glass", "notifications", "liquid", "map", "eclipse", "vinyl", "album_art"];
 
 // The Alignment row: off (with a note) when every screen showing lyrics shows a view that keeps
 // its own layout, so the choice would change nothing anyone sees. eff: the flat state.
-export const ALIGN_NOTE = "Bubbles, Kinetic, Constellation, Lens, Glass, Liquid, Map, Eclipse and Album always keep their own";
+export const ALIGN_NOTE = "Bubbles, Kinetic, Constellation, Lens, Glass, Notifications, Liquid, Map, Eclipse, Vinyl and Album always keep their own";
 export function alignRow(eff) {
   const shown = [];
   for (const [k, v] of Object.entries(eff || {})) {
@@ -320,7 +324,7 @@ export function alignRow(eff) {
     shown.push(v);
   }
   if (eff && eff.all_monitors_enabled !== false && shown.length && shown.every((v) => ALIGN_FIXED_VIEWS.includes(v))) {
-    return { disabled: true, note: "Your screens show Bubbles, Kinetic, Constellation, Lens, Glass, Liquid, Map, Eclipse or Album, which keep their own layout" };
+    return { disabled: true, note: "Your screens show Bubbles, Kinetic, Constellation, Lens, Glass, Notifications, Liquid, Map, Eclipse, Vinyl or Album, which keep their own layout" };
   }
   return { disabled: false, note: ALIGN_NOTE };
 }
@@ -348,6 +352,11 @@ export const OPTION_ROWS = Object.freeze({
     type: "switch",
     label: "NetEase word timing (unofficial)",
     help: "Word-by-word lyrics from NetEase Cloud Music for songs other sources only have line by line. Falls back if it's down.",
+  },
+  lyrics_full_line: {
+    type: "switch",
+    label: "Show full line",
+    help: "See the whole line in gray before it's sung, in every look with this switch",
   },
   bubbles_header: { type: "choice", label: "Header", options: HEADER_OPTIONS },
   bubbles_clock_font: { type: "choice", font: true, label: "Clock font", options: FONT_OPTIONS },
@@ -493,6 +502,7 @@ const RULES = {
   motion_backgrounds: bool,
   lyrics_kpoe: bool,
   lyrics_netease: bool,
+  lyrics_full_line: bool,
   bubbles_header: (v) => (BUBBLES_HEADERS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_background: (v) => (BUBBLES_BACKGROUNDS.includes(v) ? { ok: true, value: v } : BAD),
   bubbles_place_card: bool,
@@ -574,12 +584,16 @@ const RETIRED_OPTIONS = new Set(Object.entries(VIEW_OPTION_SPECS).filter(([, spe
 // Album's list also carries these two motion switches (they belong to no view's folder; Settings
 // shows them in Album's panel, so its options are what may set them).
 const MOTION_OPTIONS = ["motion_artwork", "motion_backgrounds"];
+// The looks with the shared "Show full line" switch (the shared list names it in each of them): the
+// ones that otherwise hide, or barely mark, the words still to come.
+export const FULL_LINE_VIEWS = ["bubbles", "constellation", "ribbon", "neon", "cascade", "notifications", "liquid", "eclipse"];
 const FOLLOWED_OPTIONS = [...Object.keys(LYRIC_OPTION_NAMES), TEXT_SCALE_VIEWS_KEY];
 export function viewOptionKeys(view) {
   const info = viewInfo(view);
   if (!info) return [];
   const own = Object.keys(OPTION_ROWS).filter((key) => key.startsWith(`${info.folder}_`) && !RETIRED_OPTIONS.has(key));
-  return [...own, ...(info.folder === "album" ? MOTION_OPTIONS : []), ...FOLLOWED_OPTIONS];
+  return [...own, ...(info.folder === "album" ? MOTION_OPTIONS : []),
+    ...(FULL_LINE_VIEWS.includes(info.folder) ? ["lyrics_full_line"] : []), ...FOLLOWED_OPTIONS];
 }
 
 // Check one look's option change (the home window's Customise popover sends it, so it is not

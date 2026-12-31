@@ -22,6 +22,8 @@ html, body {
   color: transparent;
   -webkit-text-stroke: max(1.5px, 0.022em) rgba(255, 255, 255, 0.34);
 }
+/* lyrics_full_line: letters still to come are a solid gray, to read ahead of the song */
+html[data-full-line] .l:not(.d, .c) { color: var(--ag-white-40); -webkit-text-stroke: 0; }
 .l.d { color: #fff; -webkit-text-stroke: 0; }
 .l.c {
   color: var(--accent); -webkit-text-stroke: 0;

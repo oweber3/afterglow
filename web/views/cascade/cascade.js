@@ -4,7 +4,7 @@ import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the 
 import { wordTimings } from "../../shared/timing.js";
 import { mountStatus, statusOf, timedLines } from "../../shared/lyricstatus.js";
 import { frameGate, followQuality, quietCap } from "../../shared/framecap.js";
-import { textScale, accentFor, lyricsFont, lyricsAlign, backgroundMode, backgroundsFor } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont, lyricsAlign, backgroundMode, backgroundsFor, fullLine, AHEAD_OPACITY } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
@@ -105,6 +105,8 @@ function invalidateMeasurements() {
 }
 
 let ts = 1;   // lyrics_text_scale, read when the settings change
+let wholeLine = fullLine(ag.settings);   // lyrics_full_line: words still to come wait in gray
+ag.on("settings", () => { wholeLine = fullLine(ag.settings); });
 ag.on("settings", () => {
   const v = textScale(ag.settings, "cascade");
   if (v === ts) return;
@@ -519,9 +521,16 @@ function drawLineInstance(ln, item, lines, trackId, pos, now, red, audioLevel, b
     for (const tok of r.tokens) {
       const t = tok.timing;
       const e = pos - t.start_ms;
-      const st = wordEntryState(e, red);
+      const st = wordEntryState(e, red, wholeLine);
       if (!st.visible) {
-        setStyle(tok, "op", tok.el, "opacity", "0");
+        if (wholeLine) {   // still to come: gray, in the place it is sung in
+          setStyle(tok, "tf", tok.el, "transform", "");
+          setStyle(tok, "fl", tok.el, "filter", "");
+          setStyle(tok, "bOp", tok.base, "opacity", "1");
+          setStyle(tok, "lOp", tok.lit, "opacity", "0");
+          setFade(tok, "gOp", tok.glow, "0");
+        }
+        setStyle(tok, "op", tok.el, "opacity", wholeLine ? String(AHEAD_OPACITY) : "0");
         setFade(tok, "rOp", tok.ripple, "0");
         continue;
       }
@@ -805,6 +814,7 @@ function frame(now) {
   const trackKey = (track ? track.id : "") + "|" + (lyr ? `${lyr.track_id}:${lyr.status}` : "");
   if (trackKey !== lastTrackKey) {
     lastTrackKey = trackKey;
+    widthCache.clear();
     for (const ln of lineCache.values()) ln.el.remove();
     lineCache.clear();
   }

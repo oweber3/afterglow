@@ -269,7 +269,10 @@ test("a long line shrinks the widget's text and stays inside its text column", (
   // A line too tall for even the smallest size keeps the smallest size, and every word with it.
   const long_ = fitLine(scriptLyrics([[1, VERSE.concat(VERSE, VERSE)]])[0], KIND.widget, measure);
   assert.equal(long_.body.type.size, RULES.widgetSizes[RULES.widgetSizes.length - 1]);
-  assert.equal(long_.body.words.length, 24);
+  assert.ok(long_.body.rows.length > Math.floor(RULES.widgetMaxTextHeight / long_.body.type.lineHeight),
+    "more rows than the block holds, all kept");
+  assert.deepEqual(long_.body.words.map((word) => word.text), VERSE.concat(VERSE, VERSE), "the whole line");
+  assert.equal(long_.body.rows.some((row) => row.text.endsWith("…")), false, "and no ellipsis in it");
 });
 
 test("a lyric word too wide for the widget's column is drawn smaller, never off the card", () => {
@@ -576,8 +579,8 @@ test("a card that moves, fades or blinks is a new frame; a hair of movement is n
   const barely = settledBanner({ card: { alpha: 1 - STEPS.alpha / 3 } });
   assert.equal(frameKey(barely, { position: 5 }), frameKey(base, { position: 5 }), "a shade nobody can see is not");
 
-  const blurred = settledBanner({ feed: { blur: 0.4 } });
-  assert.notEqual(frameKey(blurred, { position: 5 }), frameKey(base, { position: 5 }), "the smear counts");
+  const blurred = settledBanner({ card: { blur: 0.4 } });
+  assert.notEqual(frameKey(blurred, { position: 5 }), frameKey(base, { position: 5 }), "an individual card blur counts");
   const pill = settledBanner({ feed: { pill: { top: 20, age: 0.2, seed: 1 } } });
   assert.notEqual(frameKey(pill, { position: 5 }), frameKey(base, { position: 5 }), "the pill counts");
 });
@@ -586,7 +589,9 @@ test("a frame is still only when nothing on it is still arriving", async () => {
   const { stillFrame, settledAt } = await import("../web/views/notifications/cache.js");
   const feed = settledBanner();
   const item = feed.slots[0].cards[0].item;
-  assert.ok(settledAt(item) > item.end, "a widget's colour blobs outlast its line");
+  assert.equal(settledAt(item), 2, "a banner settles with its words");
+  const widget = { ...item, kind: KIND.widget, end: 3 };
+  assert.ok(settledAt(widget) > widget.end, "a widget's progress bar outlasts its line");
   assert.equal(stillFrame(feed, settledAt(item) - 0.1), false, "words still arriving move");
   assert.equal(stillFrame(feed, settledAt(item) + 0.1), true);
 
@@ -776,4 +781,13 @@ test("an arriving panel's clip holds its halo, not just the blur it still has", 
   assert.equal(paint.cardClipReach({ blur: 0, item: { kind: KIND.banner } }, 2, 2), 0);
   assert.equal(paint.cardClipReach({ blur: 0.01, item: { kind: KIND.widget } }, 2, 2), 0,
     "under the blur floor a card draws no filter at all");
+});
+
+test("a banner skips frames when its words have settled, without waiting for a widget bloom", async t => {
+  const { frameKey } = await import("../web/views/notifications/cache.js");
+  const sample = feed => new Set(Array.from({ length: 30 }, (_, i) => frameKey(feed, { position: 2 + i / 60 }))).size;
+  const banner = sample(settledBanner());
+  const panel = sample(settledBanner({ item: { kind: KIND.assistant }, feed: { motion: 0 } }));
+  t.diagnostic(JSON.stringify({ banner, panel }));
+  assert.deepEqual([banner, panel], [1, 1]);
 });

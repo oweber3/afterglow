@@ -19,6 +19,7 @@ const PARTS = {
   eclipse: [["esc", 1], ["l hi", 1], ["l", 1]],
   neon: [["n", 1], ["l", 1]],
   ribbon: [["band", 1]],
+  vinyl: [["l hi", 1], ["sleeve", 1], ["disc", 1]],
   off: [["off", 1]],
 };
 

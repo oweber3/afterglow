@@ -49,12 +49,13 @@ test("Mac: Afterglow Dev.app with its own bundle id and disk image name", () => 
 test("Mac Dev on Apple Silicon bundles the signed lock screen wallpaper", () => {
   const macDev = devBuildConfig(normal, { platform: "darwin", arch: "arm64" });
   assert.equal(macDev.beforePack, "./mac-wallpaper/before-pack.js");
-  assert.equal(macDev.mac.extraFiles[0].to, "Extensions/AfterglowWallpaper.appex");
+  assert.deepEqual(macDev.mac.extraFiles.map((f) => f.to),
+    ["Helpers/Afterglow Karaoke.app", "Extensions/AfterglowWallpaper.appex"]);
   assert.match("Extensions/AfterglowWallpaper.appex/Contents/MacOS/AfterglowWallpaper", new RegExp(macDev.mac.signIgnore[0]));
   assert.ok(macDev.mac.extraResources[0].filter.includes("frame-service.node"));
   assert.ok(macDev.mac.extraResources[0].filter.includes("Phosphene-LICENSE.txt"));
-  assert.equal(devBuildConfig(normal, { platform: "darwin", arch: "x64" }).mac.extraFiles, undefined);
-  assert.equal(normal.mac.extraFiles, undefined);
+  assert.deepEqual(devBuildConfig(normal, { platform: "darwin", arch: "x64" }).mac.extraFiles, normal.mac.extraFiles);
+  assert.deepEqual(normal.mac.extraFiles.map((f) => f.to), ["Helpers/Afterglow Karaoke.app"]);
 });
 
 test("versions: above the latest release, rising with each build", () => {

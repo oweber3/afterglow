@@ -418,7 +418,7 @@ ADDED_DEFAULTS = {"motion_artwork": True, "motion_backgrounds": True, "bubbles_h
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
-                                 "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": True,
+                                 "lyrics_full_line": False, "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": True,
                                  "lyrics_netease": True, **VIEW_OPTION_DEFAULTS}
 
 
@@ -1164,7 +1164,7 @@ def test_settings_message_is_pinned(tmp_path):
             "album_background", "lyrics_font", "lyrics_align", "lens_background", "bubbles_map_moments", "glass_background",
             "lyrics_extra",
             "controlbar_hide", "controlbar_position", "controlbar_size", "lyrics_text_scale_views", "render_quality",
-            "lyrics_kpoe", "lyrics_netease", *VIEW_OPTION_DEFAULTS]
+            "lyrics_kpoe", "lyrics_netease", "lyrics_full_line", *VIEW_OPTION_DEFAULTS]
         assert msg == {
             "v": 1, "type": "settings", "lyrics_offset_ms": 0, "song_offsets_ms": {}, "reduced_motion": False,
             "glow_enabled": True, "glow_style": "drift", "glow_border_px": 6,
@@ -1178,7 +1178,7 @@ def test_settings_message_is_pinned(tmp_path):
                                  "bubbles_map_moments": True, "glass_background": "black",
                                  "lyrics_extra": "off",
                                  "controlbar_hide": "normal", "controlbar_position": "bottom", "controlbar_size": "normal",
-                                 "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": True,
+                                 "lyrics_full_line": False, "lyrics_text_scale_views": {}, "render_quality": "auto", "lyrics_kpoe": True,
                                  "lyrics_netease": True, **VIEW_OPTION_DEFAULTS}
 
     run(go())

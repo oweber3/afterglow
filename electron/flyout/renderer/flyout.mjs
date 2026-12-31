@@ -8,6 +8,7 @@ import {
 } from "../../home/renderer/model.mjs";
 import { sortMonitors } from "../../settings/renderer/model.mjs";
 import { previewEl } from "../../home/renderer/previews.mjs";
+import { bindLookKeys } from "../../home/renderer/picker.mjs";
 
 const bridge = window.afterglowFlyout;
 // Home's gallery of looks, in its order, then Off; each with its light (home/renderer/model.mjs).
@@ -39,7 +40,11 @@ bridge.onMessage((msg) => {
     case "playback": state.playback = msg; renderBar(); return;
     case "connection":
       state.connected = Boolean(msg.connected);
-      if (!state.connected) state.status = null;
+      if (!state.connected) {
+        state.status = null;
+        state.track = null;
+        state.playback = null;
+      }
       break;
     default: return;
   }
@@ -70,6 +75,8 @@ function render() {
 
   $("title").textContent = showTrack ? title : v.title;
   $("sub").textContent = showTrack ? artist : v.detail;
+  $("title").title = $("title").textContent;
+  $("sub").title = $("sub").textContent;
   $("state").textContent = showTrack ? v.title : "";
   $("dot").className = `dot ${v.tone}`;
   $("dot").hidden = !showTrack;
@@ -87,6 +94,7 @@ function render() {
   const screens = app.screens || [];
   const active = screens.filter((s) => s.active).length;
   const full = Boolean(app.fullScreen);
+  $("go").disabled = !full && !active;
   $("go").classList.toggle("stop", full);
   $("go-title").textContent = primaryLabel(full, screens);
   // The shortcut goes in the hint line, so the button's label keeps the whole width.
@@ -94,7 +102,7 @@ function render() {
   const shortcut = key && key.ok ? key.keys : "";
   $("go-sub").textContent = full
     ? `${shortcut ? `${shortcut} or ` : ""}Esc on any lyric screen stops it too`
-    : active === 0 && screens.length ? "Every screen is off. Pick a look below."
+    : !active ? (screens.length ? "Every screen is off. Pick a look below." : "")
     : shortcut ? `Shortcut: ${shortcut}` : "";
 
   renderRows(screens, art);
@@ -108,13 +116,22 @@ function render() {
 }
 
 function renderBar() {
+  if (document.hidden) return;
   const { track, playback } = state;
   const dur = track && Number.isFinite(track.duration_ms) && track.duration_ms > 0 ? track.duration_ms : null;
   const pos = view().showTrack && dur ? livePosition(playback, track) : null;
   $("bar").hidden = pos === null;
   if (pos !== null) $("bar-fill").style.width = `${Math.min(100, (pos / dur) * 100).toFixed(2)}%`;
 }
-setInterval(() => { if (state.playback && state.playback.playing) renderBar(); }, 1000);
+let progressTimer = null;
+function syncVisibility() {
+  clearInterval(progressTimer);
+  if (document.hidden) return;
+  renderBar();
+  progressTimer = setInterval(() => { if (state.playback?.playing) renderBar(); }, 1000);
+}
+document.addEventListener("visibilitychange", syncVisibility);
+syncVisibility();
 
 const CHEVRON = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 
@@ -130,7 +147,7 @@ function renderRows(screens, art) {
   if (!sorted.length) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = "Looking for your monitors…";
+    p.textContent = "Looks will appear when Afterglow detects a screen.";
     box.append(p);
     syncScrollCue();
     return;
@@ -155,6 +172,7 @@ function renderRows(screens, art) {
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = title;
+    name.title = title;
     const look = document.createElement("span");
     look.className = "look";
     look.textContent = s.active ? viewLabel(s.view) : colour ? `${viewLabel(s.view)}, off` : "Off";
@@ -173,12 +191,19 @@ function renderRows(screens, art) {
       looks.className = "looks";
       looks.setAttribute("role", "radiogroup");
       looks.setAttribute("aria-label", `Look for ${title}`);
+      bindLookKeys(looks);
+      const tabStop = CHOICES.find((choice) => choice.value === current) ?? CHOICES[0];
       for (const o of CHOICES) {
         const b = document.createElement("button");
         b.type = "button";
         b.dataset.key = `look-${s.number}-${o.value}`;
         b.setAttribute("role", "radio");
         b.setAttribute("aria-checked", String(o.value === current));
+        b.tabIndex = o === tabStop ? 0 : -1;
+        if (o.value === "off") {
+          b.dataset.explicitActivation = "true";
+          b.setAttribute("aria-description", "Press Enter or Space to turn off lyrics on this screen.");
+        }
         if (o.colour) b.style.setProperty("--look-colour", o.colour);
         const mini = document.createElement("span");
         mini.className = "mini";
@@ -188,7 +213,14 @@ function renderRows(screens, art) {
         label.textContent = o.label;
         b.append(mini, label);
         b.addEventListener("click", () => {
-          if (o.value !== current) bridge.action("setView", { number: s.number, view: o.value });
+          if (b.getAttribute("aria-checked") === "true") return;
+          // Keep focus, tab order and selection in step even before the app replies.
+          for (const choice of looks.children) {
+            choice.tabIndex = choice === b ? 0 : -1;
+            choice.setAttribute("aria-checked", String(choice === b));
+          }
+          rowsSig = "";
+          bridge.action("setView", { number: s.number, view: o.value });
         });
         looks.append(b);
       }

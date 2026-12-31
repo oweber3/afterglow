@@ -38,7 +38,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv\Scripts\python -m pip install --quiet --disable-pip-version-check -r requirements-dev.txt
-          .venv\Scripts\python -m pytest -q --ignore=tests/visual --ignore=tests/perf --ignore=tests/latency
+          .venv\Scripts\python -m pytest -q
 
       - name: JavaScript tests
         shell: pwsh

@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
@@ -17,7 +18,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import platform as _platform
+from . import __version__, platform as _platform
 from .audiofeed import FEED, AppAudioFeed
 from .platform.base import AudioUnavailable  # noqa: F401  (raised here and by afterglow.audio)
 from .engine import Engine
@@ -29,7 +30,31 @@ log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 ART_NAME = re.compile(r"^[0-9a-f]{12}\.jpg$")
+CSP_HEADER = "Content-Security-Policy"
 TOPICS = {"debug", "lights"}
+BUILD_ID_ENV = "AFTERGLOW_BUILD_ID"
+
+
+def _build_id() -> str:
+    env = os.environ.get(BUILD_ID_ENV, "").strip()
+    if env:
+        return env
+    if getattr(sys, "frozen", False):
+        try:
+            st = Path(sys.executable).stat()
+            return f"frozen:{__version__}:{st.st_mtime_ns}:{st.st_size}"
+        except OSError:
+            return f"frozen:{__version__}"
+    package = Path(__file__).resolve().parent
+    root = str(package.parent)
+    newest = 0
+    for source in package.rglob("*.py"):
+        try:
+            newest = max(newest, source.stat().st_mtime_ns // 1_000_000)
+        except OSError:
+            continue
+    return f"source:{__version__}:{root.lower() if os.name == 'nt' else root}:{newest}"
+
 
 AudioStreamFactory = Callable[[], AsyncIterator[dict[str, Any]]]
 # Loading the audio module (numpy, OpenBLAS) normally takes well under a second.
@@ -47,11 +72,29 @@ AUDIO_RETRY_MAX_S = 30.0
 class NoCacheStaticFiles(StaticFiles):
     """web/ with `Cache-Control: no-cache`: the browser revalidates every
     time (cheap: ETag / Last-Modified give a 304), so an updated view is
-    picked up at once instead of after Chromium's heuristic cache expires."""
+    picked up at once instead of after Chromium's heuristic cache expires.
+
+    `csp` (view_csp) goes with a look's page. The debug page at /test/ keeps
+    none: it is a developer's tool with its own inline script."""
+
+    def __init__(self, *, csp: str | None = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.csp = csp
 
     async def get_response(self, path: str, scope: Any) -> Any:
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        # Starlette has resolved aliases and directory indexes. Decide from
+        # that file, including for HEAD and cache revalidation (304).
+        served = Path(full_path)
+        if self.csp and served.suffix.casefold() == ".html":
+            relative = served.relative_to(Path(self.directory).resolve())
+            if relative.parts[0].casefold() == "views":
+                response.headers[CSP_HEADER] = self.csp
         return response
 
 
@@ -325,7 +368,8 @@ class AudioPump:
                  stream_factory: AudioStreamFactory | None = None,
                  active: Callable[[], bool] | None = None,
                  listener: Callable[[dict[str, Any] | None], None] | None = None,
-                 wanted: Callable[[], bool] | None = None) -> None:
+                 wanted: Callable[[], bool] | None = None,
+                 tempo_hint: Callable[[], float | None] | None = None) -> None:
         """`stream_factory` None = load afterglow.audio when first needed.
 
         `active` (optional): whether anything needs audio right now. It is
@@ -334,13 +378,17 @@ class AudioPump:
 
         `listener` (optional) gets every frame the screens get (None when the
         stream stops), and `wanted` says it needs the stream even with no
-        client connected: the lights following the beat."""
+        client connected: the lights following the beat.
+
+        `tempo_hint` (optional): the current song's listed tempo (BPM or
+        None), passed to a stream factory that accepts a `tempo_hint` argument."""
         self.hub = hub
         self.enabled = enabled
         self.stream_factory = stream_factory
         self.active = active
         self.listener = listener
         self.wanted = wanted
+        self.tempo_hint = tempo_hint
         self.failed = False  # the last attempt failed
         self.reason: str | None = None  # why, in the user's words (status.audio_reason)
         self._retry_delay = AUDIO_RETRY_MIN_S
@@ -406,10 +454,12 @@ class AudioPump:
     async def _stream(self) -> None:
         if self.stream_factory is None:
             self.stream_factory = await load_audio_stream()
-        if self.active is not None and _accepts_active(self.stream_factory):
-            stream_gen = self.stream_factory(active=self.active)
-        else:
-            stream_gen = self.stream_factory()
+        kwargs: dict[str, Any] = {}
+        if self.active is not None and _accepts(self.stream_factory, "active"):
+            kwargs["active"] = self.active
+        if self.tempo_hint is not None and _accepts(self.stream_factory, "tempo_hint"):
+            kwargs["tempo_hint"] = self.tempo_hint
+        stream_gen = self.stream_factory(**kwargs)
         async with contextlib.aclosing(stream_gen) as stream:
             async for msg in stream:
                 if self.failed:
@@ -421,9 +471,9 @@ class AudioPump:
                 self._tell(msg)
 
 
-def _accepts_active(factory: Any) -> bool:
+def _accepts(factory: Any, name: str) -> bool:
     try:
-        return "active" in inspect.signature(factory).parameters
+        return name in inspect.signature(factory).parameters
     except (TypeError, ValueError):
         return False
 
@@ -432,7 +482,8 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
                audio_stream_factory: AudioStreamFactory | None = None,
                audio_feed: AppAudioFeed | None = None,
                audio_from_app: bool | None = None,
-               lights_connector: Connector | None = None) -> FastAPI:
+               lights_connector: Connector | None = None,
+               tempo_hints: Any = None) -> FastAPI:
     """`audio_feed`: where `/audio-in` samples go (default: the process-wide
     afterglow.audiofeed.FEED, which the macOS audio source reads).
     `audio_from_app`: whether this platform's audio comes from that feed
@@ -446,9 +497,14 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
                               lambda msg: hub.broadcast(msg, "lights"), lights_connector)
     # One beat for the screens and the lights: every frame goes to both, and
     # the lights keep the audio running while they follow the beat.
+    # The song's listed tempo (Deezer) helps the beat clock find the beat
+    # (afterglow/tempolookup.py); asked only while the audio runs.
+    if tempo_hints is None:
+        from .tempolookup import TempoHints
+        tempo_hints = TempoHints(lambda: engine.track)
     pump = AudioPump(hub, lambda: engine.config.audio_enabled, audio_stream_factory,
                      active=lambda: engine.track is not None,
-                     listener=lights.set_audio, wanted=lights.wants_audio)
+                     listener=lights.set_audio, wanted=lights.wants_audio, tempo_hint=tempo_hints)
     hub.on_clients_changed(pump.update)
     engine.add_config_listener(pump.update)
 
@@ -483,30 +539,60 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
     hub.lights = lights
     engine.lights_playback = lights.set_playback
     engine.add_config_listener(lambda: hub.config_changed(engine._settings_msg))
+    if sys.platform == "darwin" and os.environ.get("AFTERGLOW_KARAOKE_HELPER"):
+        from .karaoke import desktop_karaoke
+
+        processed = False
+
+        async def show_karaoke(msg):
+            nonlocal processed
+            on = msg["state"] == "on"
+            if on != processed:
+                processed = on
+                # The existing loopback hears the output. Flush old samples
+                # and predictions at handoff, and never shift the beat twice.
+                feed.discontinuity()
+                lights.set_audio(None)
+            await hub.broadcast(msg, None)
+
+        engine.karaoke = desktop_karaoke(show_karaoke)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if engine.karaoke is not None:
+            engine.karaoke.start()
         lights.start()
         pump.update()  # the lights may follow the beat before any screen connects
         try:
             yield
         finally:
+            if engine.karaoke is not None:
+                await engine.karaoke.close()
             await lights.stop()
             await pump.stop()
+            if hasattr(tempo_hints, "aclose"):
+                await tempo_hints.aclose()
 
     app = FastAPI(title="Afterglow", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.audio = pump
     app.state.audio_feed = feed
 
+    # An edit on disk does not change the code this process loaded.
+    build_id = _build_id()
+
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        # Lets the desktop app tell an Afterglow backend from another program
-        # that happens to use the port (README.md, HTTP).
-        return {"app": "afterglow"}
+        # Lets the desktop app tell an Afterglow backend (and its build) from
+        # another program or older version that happens to use the port.
+        return {"app": "afterglow", "version": __version__, "build": build_id}
 
     @app.get("/")
     async def root() -> RedirectResponse:
-        return RedirectResponse("/test/")
+        # The development test page; the installed app ships without it
+        # (packaging/webdata.py), and then a look is what is there to show.
+        if (WEB_DIR / "test" / "index.html").is_file():
+            return RedirectResponse("/test/")
+        return RedirectResponse("/views/kinetic/")
 
     @app.get("/art/{name}")
     async def art(name: str) -> FileResponse:
@@ -598,7 +684,8 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await teller
 
-    app.mount("/", NoCacheStaticFiles(directory=WEB_DIR, html=True), name="web")
+    app.mount("/", NoCacheStaticFiles(directory=WEB_DIR, html=True,
+                                      csp=view_csp(host, port)), name="web")
     return app
 
 
@@ -610,6 +697,54 @@ DEV_ORIGINS_ENV = "AFTERGLOW_DEV_ORIGINS"
 
 def _host_in_url(host: str) -> str:
     return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def _websocket_sources(host: str, port: int) -> list[str]:
+    """The WebSocket origins a view may connect to: this server's, and the
+    loopback ones (any port) that client.js follows from a ?ws= value.
+
+    No IPv6 literal here: Chromium refuses `[::1]` in a source ("contains an
+    invalid source", the browser logs it), and 'self' already covers a page
+    served on an IPv6 address.
+    """
+    sources = []
+    for scheme in ("ws", "wss"):
+        if ":" not in host:
+            sources.append(f"{scheme}://{host}:{port}")
+        for loopback in ("127.0.0.1", "localhost"):
+            sources.append(f"{scheme}://{loopback}:*")
+    return sources
+
+
+def view_csp(host: str, port: int) -> str:
+    """The Content-Security-Policy served with a look's page (AG82).
+
+    Built from what the views in web/ actually load, because a policy that
+    blocks a look is worse than none: no page asks for another origin. The
+    scripts, styles, fonts and the word/place tables are this server's own
+    files; a cover is /art/<file>.jpg and motion artwork /motion/<file>.mp4;
+    the pictures a look draws come from a data: URL (web/shared/tokens.css,
+    web/views/aura/card.js) or, art from a canvas, a blob: one. The only
+    connection that is not a plain fetch is the backend's WebSocket
+    (web/shared/client.js).
+
+    `frame-ancestors`: the desktop app's windows are file:// pages and show a
+    look inside one (electron/settings/renderer/settings.mjs, the home window's
+    live preview), so those stay allowed and no website can frame a look.
+    """
+    connect = " ".join(["'self'", *_websocket_sources(host, port)])
+    return "; ".join((
+        "default-src 'none'",
+        "script-src 'self'",  # module scripts from this server; no look has an inline script
+        "style-src 'self' 'unsafe-inline'",  # views add <style> and style attributes at run time
+        "img-src 'self' data: blob:",
+        "font-src 'self'",  # web/shared/fonts/
+        "media-src 'self' blob:",  # motion artwork's mp4
+        f"connect-src {connect}",
+        "frame-ancestors 'self' file:",
+        "base-uri 'none'",
+        "form-action 'none'",
+    ))
 
 
 def origin_allowed(origin: str | None, host: str, port: int,
@@ -657,6 +792,8 @@ async def handle_client_message(engine: Engine, hub: Hub, ws: WebSocket, raw: st
         engine.request_control(msg.get("action"), msg.get("position_ms"), level=msg.get("level"))
     elif kind == "set_settings":
         await engine.set_settings(msg.get("settings"))
+    elif kind == "set_karaoke" and engine.karaoke is not None:
+        await engine.karaoke.request(msg.get("enabled"))
     elif kind == "set_offset":
         try:
             value = int(msg["lyrics_offset_ms"])

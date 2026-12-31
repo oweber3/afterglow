@@ -4,7 +4,7 @@ import { createClient } from "../../shared/demo.js"; // AfterglowClient, or the 
 import { frameGate, followQuality } from "../../shared/framecap.js";
 import { timingAt, wordTimings, splitWords } from "../../shared/timing.js";
 import { lyricsId, mountStatus, statusAt, statusOf, timedLines } from "../../shared/lyricstatus.js";
-import { textScale, accentFor, lyricsFont, lyricsAlign } from "../../shared/prefs.js";
+import { textScale, accentFor, lyricsFont, lyricsAlign, fullLine } from "../../shared/prefs.js";
 import { applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { cardFontSize, splitLongWord, MIN_SCALE } from "./cardfit.js";
 import { mountControlBar } from "../../shared/controlbar.js";
@@ -142,6 +142,7 @@ let fontWanted = "view";
 const relayout = () => { for (const l of lines.values()) l.layoutW = 0; cardW = 0; songCard.refit(); };
 ag.on("settings", () => {
   document.documentElement.dataset.lyricsAlign = lyricsAlign(ag.settings);
+  document.documentElement.toggleAttribute("data-full-line", fullLine(ag.settings));
   const f = lyricsFont(ag.settings);
   if (f === fontWanted) return;
   fontWanted = f;
@@ -213,6 +214,7 @@ function layoutLine(ln) {
     rowEl.className = "row";
     for (const i of r) {
       ln.words[i].el.className = "w r" + (ri % 3);
+      ln.words[i].waiting = undefined;   // the class went with the old name
       rowEl.appendChild(ln.words[i].el);
     }
     ln.el.appendChild(rowEl);
@@ -245,6 +247,8 @@ function drawLine(ln, timings, pos, env, red) {
     if (!red && !STILL && O.neon_flicker === "lively" && pos > t.end_ms) level *= buzzLevel(pos, ln.index * 31 + i);
     const w = ln.words[i];
     if (setOpacity(w, "op", level)) w.lit.style.opacity = w.op;
+    const waiting = e < (red || O.neon_flicker === "off" ? FADE_MS / 2 : 0);   // a fade hands over halfway
+    if (w.waiting !== waiting) { w.waiting = waiting; w.el.classList.toggle("waiting", waiting); }
     sum += level;
   }
   return timings.length ? (sum / timings.length) * env : 0;

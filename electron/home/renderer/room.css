@@ -93,6 +93,7 @@
 .home-window #home .icon-btn:not(:disabled):hover { background: var(--ag-glass-hover); color: var(--room-paper); }
 
 #home {
+  container: room / size;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--look-side);
   grid-template-rows: minmax(0, 1fr);
@@ -161,7 +162,9 @@
   text-align: center;
   pointer-events: none;
 }
-.preview-wait[hidden] { display: none; }
+.preview-screen:has(iframe.ready) + .preview-wait,
+.preview-screen:not(:has(iframe.ready)) ~ .sample-tag,
+.preview-wait p:empty { display: none; }
 .preview-wait-draw { display: block; width: min(46%, 320px); }
 .preview-wait-draw > .pv { aspect-ratio: 16 / 9; opacity: .45; animation: preview-wait 2.4s ease-in-out infinite alternate; }
 .preview-wait p { margin: 0; }
@@ -236,8 +239,9 @@
   box-shadow: 0 8px 26px -4px color-mix(in oklab, var(--room-lamp) calc(var(--room-glow) * 52%), transparent);
 }
 .lyrics-primary:hover { background: var(--ag-white); }
-.lyrics-primary:disabled { background: var(--ag-glass-hover); color: var(--room-muted); box-shadow: var(--ag-quick-glass-ring); }
+.lyrics-primary[aria-disabled="true"] { cursor: default; background: var(--ag-glass-hover); color: var(--room-muted); box-shadow: var(--ag-quick-glass-ring); }
 .lyrics-secondary { background: var(--ag-glass-hover); color: var(--room-paper); box-shadow: var(--ag-glass-rim); white-space: nowrap; }
+.lyrics-secondary svg, .live-dot { flex: none; }
 .lyrics-secondary:hover, .lyrics-primary[aria-pressed="true"]:hover { background: var(--ag-white-17); }
 .lyrics-actions button[aria-pressed="true"] {
   color: var(--room-paper);
@@ -261,7 +265,10 @@
 .screens-sec { flex: none; }
 .screens-sec h2 { margin-bottom: var(--ag-space-4); }
 .screens-sec:not([hidden]) + .looks-sec { padding-top: var(--ag-space-16); border-top: 1px solid var(--ag-white-08); }
-.screen-rows { display: grid; gap: var(--ag-space-2); max-height: clamp(92px, 24vh, 172px); overflow-y: auto; }
+.screen-rows {
+  display: grid; gap: var(--ag-space-2); max-height: clamp(86px, 100cqh - 222px, 172px);
+  overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--ag-white-30) transparent;
+}
 .screen-row { display: flex; align-items: center; border-radius: var(--ag-radius-14); }
 .screen-row:hover { background: var(--ag-glass); }
 .screen-row:has(.screen-select[aria-pressed="true"]) {
@@ -350,6 +357,7 @@
   background: radial-gradient(ellipse at 50% 30%, color-mix(in oklab, var(--look-colour) 26%, var(--room-screen)), var(--room-screen));
 }
 .look-caption { display: flex; align-items: baseline; gap: var(--ag-space-4); margin-top: var(--ag-space-8); font: 500 var(--ag-text-12)/1.2 var(--ag-font-home); color: var(--room-muted); }
+.look-caption > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile-star { flex: none; width: 10px; height: 10px; }
 .look-tile:not([aria-checked="true"]) { opacity: .92; }
 .look-tile:hover, .look-tile:focus-visible { opacity: 1; }
@@ -472,6 +480,7 @@
   box-shadow: var(--ag-quick-glass-ring), var(--ag-glass-rim);
 }
 .ctrl-btn.ctrl-play:hover { background: var(--ag-white-22); }
+.transport .ctrl-btn[aria-disabled="true"] { opacity: .55; cursor: default; }
 .ctrl-play svg { position: absolute; transition: opacity 160ms var(--room-ease); }
 .ctrl-play .icon-pause, .ctrl-play.is-playing .icon-play { opacity: 0; }
 .ctrl-play.is-playing .icon-pause { opacity: 1; }
@@ -752,10 +761,11 @@ body:has(#customise-popover:popover-open) #look-customise { outline: none; }
 .timing-nudge { display: flex; gap: var(--ag-space-8); align-items: center; }
 .timing-popover .ctrl-btn { width: auto; }
 .timing-popover .ctrl-btn:disabled { opacity: .45; }
+.timing-head { display: flex; align-items: center; justify-content: space-between; }
+.timing-head .ctrl-btn { height: 28px; }
+.timing-head .ctrl-btn:disabled { background: transparent; box-shadow: none; }
 .timing-readout { flex: 1; display: grid; place-items: center; overflow: hidden; font: 480 26px/1.25 var(--room-serif); font-variant-numeric: tabular-nums; }
 .timing-readout .outgoing { position: absolute; pointer-events: none; }
-.timing-foot { display: flex; justify-content: flex-end; min-height: 32px; margin-top: var(--ag-space-8); }
-.timing-foot:has(> [hidden]) { display: none; }
 
 .home-window.is-reduced:not(.in-setup),
 .is-reduced :is(#home, .dock, .timing-popover) *,
@@ -802,4 +812,47 @@ body:has(#customise-popover:popover-open) #look-customise { outline: none; }
   #look-customise { padding-inline: var(--ag-space-8); }
   .lyrics-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ag-space-8); }
   .lyrics-primary, .lyrics-secondary { width: 100%; min-width: 0; }
+  .screen-chip { display: none; }
+  .home-side:has(.screens-sec:not([hidden])) .filter-label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .look-caption { font-size: var(--ag-text-11); }
+  .apply-look { padding-inline: var(--ag-space-2); margin-left: 0; }
+}
+
+/* The preview column can get narrower when the gallery gains its third column.
+   Keep the actions in two even rows before the labels start squeezing the icons. */
+@container (max-width: 620px) {
+  .lyrics-actions:has(#lock-screen-btn:not([hidden]), #desktop-btn:not([hidden])) {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ag-space-8);
+  }
+  .lyrics-secondary { flex: 1; padding-inline: var(--ag-space-8); font-size: var(--ag-text-13); line-height: 1.25; }
+}
+
+/* Use the room left by the dock and update banner, including any audio notice. */
+@container room (max-height: 420px) {
+  .lamp { min-height: 80px; }
+  .look-heading { margin-top: var(--ag-space-12); row-gap: var(--ag-space-2); }
+  .look-description { margin-top: 0; font-size: var(--ag-text-13); line-height: 1.35; }
+  .lyrics-actions { margin-top: var(--ag-space-10); }
+  .lyrics-primary, .lyrics-secondary { min-height: 38px; }
+  .home-side { gap: var(--ag-space-8); }
+  .screens-sec:not([hidden]) + .looks-sec { padding-top: var(--ag-space-8); }
+  .screens-sec h2 { padding-block: var(--ag-space-2); }
+  .gallery-heading { margin-bottom: var(--ag-space-4); }
+  .preview-wait { gap: var(--ag-space-4); padding: var(--ag-space-6); }
+  .preview-wait-draw { width: min(40%, 20cqh); }
+}
+
+/* Long status messages can still need more room at the minimum window height. */
+@media (max-height: 640px) {
+  .dock { row-gap: var(--ag-space-4); }
+  #home {
+    overflow-y: auto;
+    scrollbar-width: thin;
+    /* Fade the preview's halo into the padding at each edge of the scroll area. */
+    mask-image: linear-gradient(transparent, var(--ag-black) var(--ag-space-16),
+      var(--ag-black) calc(100% - var(--ag-space-16)), transparent);
+  }
+  .looks-sec { min-height: 124px; }
 }

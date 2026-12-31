@@ -150,10 +150,10 @@ test('message shapes', async () => {
   assert.equal(setSettingsMessage('junk', sanitizePatch), null);
 });
 
-test('layoutChanges picks out the master switch and views', () => {
+test('layoutChanges picks out the master switch, views and screens switched on or off', () => {
   assert.deepEqual(layoutChanges({ glow_enabled: true }), { views: [] });
   assert.deepEqual(layoutChanges({ all_monitors_enabled: false, monitors: { A: { view: 'neon', enabled: true }, B: { enabled: false } } }),
-    { allEnabled: false, views: [['A', 'neon']] });
+    { allEnabled: false, views: [['A', 'neon']], enabled: [['A', true], ['B', false]] });
   assert.deepEqual(layoutChanges(null), { views: [] });
 });
 
@@ -172,6 +172,18 @@ test('monitorsForWindow shows the app\'s own layout (in-memory hotkey changes)',
   assert.equal(msg.monitors.find((m) => m.id === 'AUS2489-401af5').view, 'bubbles', 'input not changed');
   assert.equal(monitorsForWindow(null, c.getLayout()), null);
   assert.equal(monitorsForWindow(msg, { source: 'defaults', entries: [] }), msg);
+});
+
+test('monitorsForWindow shows a screen on while a picked look is switching it on', async () => {
+  const c = new Controller({ persist: 'memory' });
+  c.setDisplays(displays());
+  const msg = monitorsMsg();
+  const id = 'AUS2489-401af5';
+  Object.assign(msg.monitors.find((m) => m.id === id), { enabled: false, active: false });
+  c.setMonitors(msg);
+  await c.showView(3, 'neon');
+  const shown = monitorsForWindow(msg, c.getLayout()).monitors.find((m) => m.id === id);
+  assert.deepEqual([shown.view, shown.enabled, shown.active], ['neon', true, true]);
 });
 
 test('Controller.noteSent: shows the change at once and replaces an in-memory hotkey change', async () => {

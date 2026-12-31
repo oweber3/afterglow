@@ -18,12 +18,12 @@ if (workerArg >= 0 && process.env.AFTERGLOW_WALLPAPER_PEER_REQUIREMENT) {
   return;
 }
 
-const { Backend, backendLogPath } = require('./lib/backend');
+const { Backend, backendLogPath, computeBuildId } = require('./lib/backend');
 const { FeedClient } = require('./lib/feed');
 const { Controller } = require('./lib/controller');
 const { WindowManager } = require('./lib/windows');
 const { physicalRect } = require('./lib/match');
-const { resolvePort, editConfigFile, configPathFor, ensureConfigDir, claimPort } = require('./lib/config');
+const { resolvePort, editConfigFile, configPathFor, ensureConfigDir, checkConfigDirWritable, claimPort } = require('./lib/config');
 const { VIEWS, viewLabel, lookView } = require('./lib/views');
 const { createTrayIcon, createMenuBarIcon, createAppIcon, logoDataUrl } = require('./lib/trayicon');
 const { CHANNELS, senderAllowed, controlMessage } = require('./lib/settingsbridge');
@@ -55,7 +55,12 @@ const IS_MAC = process.platform === 'darwin';
 // config.json: the repo root in development; the per-user file (APPDATA) in the installed app. See lib/config.js.
 const CHANNEL = require('./lib/channel').channelOf(require('./package.json')); // Afterglow or Afterglow Dev
 const CONFIG_PATH = configPathFor({ root: ROOT, packaged: app.isPackaged, appDir: CHANNEL.appDir });
-if (app.isPackaged) ensureConfigDir(CONFIG_PATH); // first run: the app may save its preferences before the backend creates the file
+let appDataWarning = null;
+if (app.isPackaged) {
+  ensureConfigDir(CONFIG_PATH); // first run: the app may save its preferences before the backend creates the file
+  const writable = checkConfigDirWritable(CONFIG_PATH);
+  if (!writable.ok) appDataWarning = writable.message;
+}
 // Afterglow Dev: its config.json keeps its own port, not the backend's default 8765 (lib/config.js).
 if (app.isPackaged && CHANNEL.id === 'dev' && !process.env.AFTERGLOW_CONFIG) claimPort(CONFIG_PATH, CHANNEL.defaultPort);
 const FALLBACK_AFTER_MS = 3000; // connected but no `monitors` message: use defaults
@@ -103,6 +108,7 @@ let desktop = null; // Windows desktop mode (lib/desktop.js): the looks behind t
 let lockScreenLook = null;
 let shuttingDown = false;
 let backendStopped = false;
+let appDataWarned = false;
 
 // Full screen: the lyric windows and the glow are showing (else: home window or tray only).
 let fullScreen = false;
@@ -162,11 +168,41 @@ async function start() {
   // reuse old copies of view scripts for a while after an update. Start from a clean cache.
   try { await session.defaultSession.clearCache(); } catch (_err) { /* not fatal */ }
 
+  if (appDataWarning) {
+    // The settings file can't be written (permissions, Windows Security
+    // Controlled Folder Access, disk full, a removed folder): say how to fix it
+    // and carry on, so the lyrics still show while it is broken.
+    log(`settings cannot be saved: ${appDataWarning}`);
+    dialog.showMessageBox({
+      type: 'warning',
+      title: 'Afterglow cannot save settings',
+      message: 'Afterglow cannot save its settings.',
+      detail: `${appDataWarning}\n\nAfterglow still works, but changes you make will not be remembered until this is fixed.`,
+      buttons: ['OK'],
+    }).catch(() => {});
+  }
+
   // A development copy with the real backend starts in full screen until the
   // setting is changed (the owner's `npm start` stays as it was); a fresh
   // install and the mock open the home window first.
-  prefs = new PrefsStore({ path: PREFS_PATH, defaults: defaultPrefs({ startFullScreenDefault: !MOCK && !app.isPackaged }), log });
+  prefs = new PrefsStore({
+    path: PREFS_PATH,
+    defaults: defaultPrefs({ startFullScreenDefault: !MOCK && !app.isPackaged }),
+    log,
+    onSaveError: (msg) => {
+      if (appDataWarned || shuttingDown) return;
+      appDataWarned = true;
+      notify('Afterglow could not save settings', msg);
+    },
+  });
   const p = prefs.load();
+  updater = createUpdater(p);
+  if (await updater.installPending()) {
+    log('updates: installing pending update before starting');
+    app.quit();
+    return;
+  }
+
   const atLogin = appstate.launchedAtLogin(process.argv, {
     wasOpenedAtLogin: IS_MAC && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin,
   });
@@ -180,16 +216,20 @@ async function start() {
     setup: setupOpen,
   });
   introOpen = appstate.introOpen({ introSeen: p.intro_seen });
-  updater = createUpdater(p);
   fullScreen = mode.fullScreen;
   log(`starting ${fullScreen ? 'in full screen' : 'with the home window'}${atLogin ? ' (launched at sign-in)' : ''}`);
 
   backend = new Backend({
     root: ROOT, mock: MOCK, port: PORT, configPath: CONFIG_PATH, log, onUnexpectedExit: restartBackend,
+    buildId: computeBuildId({ root: ROOT, mock: MOCK, packaged: app.isPackaged, resourcesPath: process.resourcesPath, appVersion: app.getVersion() }),
     // The installed app's backend output otherwise goes nowhere (opened from Finder or Start).
     logFile: app.isPackaged && !MOCK ? backendLogPath({ appDir: CHANNEL.appDir }) : null,
   });
   feed = new FeedClient(WS_URL);
+  if (IS_MAC && !MOCK) {
+    feed.once('open', stopKaraoke);
+    powerMonitor.on('suspend', stopKaraoke);
+  }
   controller = new Controller({
     persist: MOCK ? 'memory' : 'config',
     writeConfig: (change) => editConfigFile(CONFIG_PATH, change),
@@ -651,7 +691,6 @@ function createUpdater(p) {
           workDir: path.join(os.homedir(), 'Library', 'Caches', 'com.afterglow.desktop.update'),
           quit: () => app.quit(), log,
         });
-        engine.cleanup().catch(() => {});
       }
     } else if (mode === 'install') {
       engine = updates.electronUpdaterEngine({ autoUpdater: require('electron-updater').autoUpdater, log, prerelease: CHANNEL.id === 'dev' });
@@ -660,7 +699,7 @@ function createUpdater(p) {
   } catch (err) {
     log(`updates: could not start the updater (${err.message})`);
   }
-  return new updates.Updater({ mode: engine ? mode : 'off', currentVersion, engine, autoInstall: p.auto_update, reason, log });
+  return new updates.Updater({ mode: engine ? mode : 'off', currentVersion, engine, autoInstall: p.auto_update, beforeInstall: stopForUpdate, onInstallFailure: restartAfterFailedUpdate, reason, log });
 }
 
 // The home window's note: only when there is something to do.
@@ -1022,8 +1061,39 @@ function startAudioCapture() {
 
 // -- shutdown --------------------------------------------------------------------
 
+async function stopForUpdate() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (await shutdown() === false) {
+    shuttingDown = false;
+    showHome();
+    return false;
+  }
+  backendStopped = true;
+}
+
+// Restart now stopped the windows, the tray and the backend, and then the
+// installer handoff failed: the app would sit there with nothing open. Start a
+// fresh copy (which checks for updates as usual) and say what happened.
+function restartAfterFailedUpdate(err) {
+  log(`updates: the update did not install (${err && err.message ? err.message : err}); starting Afterglow again`);
+  shuttingDown = false;
+  notify('Afterglow updates', `Afterglow couldn't install the update. It is still on version ${app.getVersion()}.`);
+  try {
+    app.relaunch();
+  } catch (relaunchErr) {
+    log(`could not start Afterglow again: ${relaunchErr.message}`);
+  }
+  app.exit(0);
+}
+
+function stopKaraoke() {
+  if (feed) feed.send({ v: 1, type: 'set_karaoke', enabled: false });
+}
+
 async function shutdown() {
   log('quitting');
+  if (IS_MAC && !MOCK) stopKaraoke();
   if (wallpaperMode) {
     await wallpaperMode.stop();
     if (wallpaperMode.state().active) await wallpaperMode.stop();
@@ -1034,7 +1104,6 @@ async function shutdown() {
   }
   globalShortcut.unregisterAll();
   if (updater) {
-    updater.beforeQuit(); // Mac: install a downloaded version once Afterglow has quit
     updater.stop();
   }
   if (powerWatch) powerWatch.stop();
@@ -1044,6 +1113,9 @@ async function shutdown() {
   if (home) home.stop();
   if (flyout) flyout.stop();
   if (floating) floating.stop();
+  if (IS_MAC && !MOCK) {
+    powerMonitor.removeListener('suspend', stopKaraoke);
+  }
   if (feed) feed.stop();
   audioCapture.stop();
   if (audioHelperRun) audioHelperRun.stop();

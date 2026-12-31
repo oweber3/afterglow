@@ -20,7 +20,7 @@ PROTOCOL_VERSION = 1
 
 LyricsStatus = Literal["loading", "synced", "plain", "instrumental", "not_found"]
 VIEWS = ("kinetic", "bubbles", "constellation", "ribbon", "neon", "cascade", "lens", "aura", "glass",
-         "notifications", "liquid", "map", "eclipse", "album_art", "off")
+         "notifications", "liquid", "map", "eclipse", "vinyl", "album_art", "off")
 # Transport actions exposed by the platform media readers.
 CONTROL_ACTIONS = ("play_pause", "next", "previous", "seek", "shuffle", "repeat")
 REPEAT_MODES = ("none", "track", "list")
@@ -28,6 +28,8 @@ GLOW_STYLES = ("orbit", "pulse", "drift", "ambient")
 AUDIO_STATES = ("on", "off", "unavailable")
 LIGHTS_ACTIONS = ("discover", "pair", "cancel", "forget", "identify")
 GOVEE_ACTIONS = ("govee_scan",)
+BLUETOOTH_ACTIONS = ("bluetooth_scan", "bluetooth_identify", "bluetooth_set", "bluetooth_forget",
+                     "bluetooth_match")
 LIGHTS_DEFAULTS: dict[str, Any] = {
     "lights_enabled": False,
     "lights_source": "album",
@@ -194,6 +196,12 @@ def duet_fields(singers: Iterable[int | None]) -> dict[str, bool]:
     return {"duet": assigned.count(2) >= 2} if assigned else {}
 
 
+def karaoke_msg(available: bool, enabled: bool, state: str, reason: str | None,
+                track_id: str | None, delay_ms: int) -> dict[str, Any]:
+    return _msg("karaoke", available=available, enabled=enabled, state=state,
+                reason=reason, track_id=track_id, delay_ms=delay_ms)
+
+
 def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:
     """`word_synced` is sent with `synced` lyrics only; `source` only with a
     found result (`synced`, `plain`, `instrumental`), never with `loading` /
@@ -238,6 +246,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
                  song_offsets_ms: dict[str, int] | None = None,
                  lyrics_kpoe: bool = True,
                  lyrics_netease: bool = True,
+                 lyrics_full_line: bool = False,
                  **view_options: Any) -> dict[str, Any]:
     """The settings message. Fields after glow_beat_sensitivity were added later (v1 allows
     that); the order here is the order on the wire. view_options: each view's own look
@@ -284,6 +293,7 @@ def settings_msg(lyrics_offset_ms: int, reduced_motion: bool = False, *,
         render_quality=render_quality,
         lyrics_kpoe=bool(lyrics_kpoe),
         lyrics_netease=bool(lyrics_netease),
+        lyrics_full_line=bool(lyrics_full_line),
         **{key: view_options.get(key, default) for key, default in VIEW_OPTION_DEFAULTS.items()},
     )
 
@@ -297,10 +307,12 @@ def lights_settings_fields(settings: dict[str, Any]) -> dict[str, Any]:
 
 def lights_msg(state: str, *, provider: str = "hue", bridges: list[dict[str, Any]] | None = None,
                bridge: dict[str, str] | None = None, targets: list[dict[str, Any]] | None = None,
-               error: str | None = None, govee: dict[str, Any] | None = None) -> dict[str, Any]:
+               error: str | None = None, govee: dict[str, Any] | None = None,
+               bluetooth: dict[str, Any] | None = None) -> dict[str, Any]:
     return _msg("lights", provider=provider, state=state, bridges=bridges or [], bridge=bridge,
                 targets=(targets or []) if state == "connected" else [], error=error,
-                govee=govee or {"state": "idle", "error": None, "devices": []})
+                govee=govee or {"state": "idle", "error": None, "devices": []},
+                bluetooth=bluetooth or {"state": "idle", "error": None, "devices": []})
 
 
 _OMIT: Any = object()  # status_msg: an added field that was not passed is left out
@@ -315,8 +327,9 @@ def status_msg(source_app: str | None, track_title: str | None, track_artist: st
     """For the settings and home windows. `audio`: "on" | "off" (config) | "unavailable" (failed).
 
     Carries `connected: true` as well: web/shared/client.js reports its own
-    connection changes as a "status" event shaped {connected}, and this
-    message arrives through the same event, so its listeners stay correct.
+    connection changes as a "status" event shaped {connected}, and keeps this
+    message apart from it (it arrives as a "backendStatus" event, and as
+    "message"), so code that reads `connected` off either one stays correct.
 
     Added fields: `playing` (the followed track is playing), `apple_music_open`
     (Apple Music has a media session: it is open with a song loaded; None =

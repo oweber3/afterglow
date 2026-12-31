@@ -59,6 +59,13 @@ export function lyricsAlign(settings) {
   return LYRICS_ALIGNS.includes(v) ? v : "view";
 }
 
+// lyrics_full_line: a look that hides the words still to come shows the whole line instead, those
+// words gray until each is sung (for singing along). Off unless it is really true.
+export const AHEAD_OPACITY = 0.45;   // a word still to come, where a look draws it itself
+export function fullLine(settings) {
+  return !!settings && settings.lyrics_full_line === true;
+}
+
 // The hover player bar: controlbar_hide ("fast", "normal", "slow", "never": how long it stays after
 // the mouse stops), controlbar_position ("bottom" or "top") and controlbar_size ("normal" or
 // "compact"). Anything else (or a backend without them): normal, bottom, normal. "normal" follows the

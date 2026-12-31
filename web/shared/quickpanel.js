@@ -37,12 +37,13 @@ const choice = (key, label, values, def) => ({ key, label, kind: "choice", value
 // Every shared option a view may list, by setting key. `<view>_background` is made by backgroundOption.
 export const OPTIONS = Object.freeze({
   motion_artwork: { key: "motion_artwork", label: "Motion artwork", kind: "toggle", default: true },
-  motion_backgrounds: { key: "motion_backgrounds", label: "Live art in backgrounds", kind: "toggle", default: true },
+  motion_backgrounds: { key: "motion_backgrounds", label: "Play live album art in backgrounds", kind: "toggle", default: true },
   bubbles_header: choice("bubbles_header", "Header", [["song", "Song"], ["clock", "Clock"], ["both", "Both"], ["none", "None"]], "song"),
   bubbles_place_card: { key: "bubbles_place_card", label: "Place card", kind: "toggle", default: true },
   bubbles_map_moments: { key: "bubbles_map_moments", label: "Journey and mood maps", kind: "toggle", default: true },
   bubbles_clock_font: choice("bubbles_clock_font", "Clock font", FONT_VALUES, "rounded"),
   bubbles_song_font: choice("bubbles_song_font", "Song font", FONT_VALUES, "system"),
+  lyrics_full_line: { key: "lyrics_full_line", label: "Show full line", kind: "toggle", default: false },
   lyrics_text_scale: { key: "lyrics_text_scale", label: "Size", kind: "range", min: TEXT_SCALE_MIN, max: TEXT_SCALE_MAX, step: 0.05, default: 1 },
   lyrics_font: choice("lyrics_font", "Lyric font", [["view", "View's own"], ...FONT_VALUES], "view"),
   lyrics_align: choice("lyrics_align", "Alignment", [["view", "View's own"], ["left", "Left"], ["center", "Center"]], "view"),
@@ -266,12 +267,12 @@ const ICONS = {
   check: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.3 5 8.8l4.5-5.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
-// Closed, the panel is display:none (hidden): no layer, nothing running. Open, it is the player
-// bar's glass with a rim and a sheen; its window grows out of the gear (animatePanel, a Web
+// Closed, the panel is display:none (hidden): no layer, nothing running. Open, its darker
+// glass keeps small labels readable over bright art. It grows out of the gear (animatePanel, a Web
 // Animation of clip-path and opacity that is cancelled once done, so no compositor hint stays).
 const CSS = `
 .ag-qp, .ag-menu {
-  background: var(--ag-glass-sheen), var(--ag-floating-bar-fill);
+  background: var(--ag-glass-sheen), var(--ag-quick-panel-fill);
   -webkit-backdrop-filter: var(--ag-floating-bar-backdrop); backdrop-filter: var(--ag-floating-bar-backdrop);
   box-shadow: var(--ag-floating-bar-ring), var(--ag-glass-rim), var(--ag-player-bar-shadow);
   color: var(--ag-white); text-align: left;
@@ -311,7 +312,7 @@ const CSS = `
 .ag-qp .ag-qp-select:focus-visible { outline: 2px solid var(--ag-white-85); outline-offset: 2px; }
 
 /* the dropdown's list: the same glass, growing out of its button */
-.ag-menu { position: fixed; z-index: 1002; box-sizing: border-box; padding: .4em; border-radius: 1.6em; }
+.ag-menu { background-color: var(--ag-quick-menu-fill); position: fixed; z-index: 1002; box-sizing: border-box; padding: .4em; border-radius: 1.6em; }
 .ag-menu button { appearance: none; display: flex; align-items: center; gap: .4em; width: 100%; height: 2.1em; margin: 0; padding: 0 1em 0 .5em; border: 0; border-radius: var(--ag-radius-pill);
   background: none; font-size: .95em; text-align: left; white-space: nowrap; cursor: pointer; transition: background-color .15s ease; }
 .ag-menu button:hover, .ag-menu button:focus-visible { background: var(--ag-white-12); outline: none; }
@@ -738,10 +739,44 @@ export function mountQuickPanel(ag, options = {}) {
 
   // Look: the background and the pinned options.
   const look = byPlace("look").flatMap((g) => g.options);
-  if (look.length) {
-    const card = el("div", "ag-qp-card");
-    for (const o of look) addControl(card, o);
-    panel.append(heading("Look"), card);
+  const lookCard = look.length ? el("div", "ag-qp-card") : null;
+  if (lookCard) {
+    for (const o of look) addControl(lookCard, o);
+    panel.append(heading("Look"), lookCard);
+  }
+
+  let karaokeRow, karaokeInput, karaokeNote;
+  function addKaraoke() {
+    karaokeRow = makeRow("karaoke", "Karaoke", `${id}-karaoke`);
+    karaokeRow.hidden = true;
+    karaokeRow.title = "Lower the singer so you can sing along";
+    karaokeInput = el("input", "ag-qp-switch");
+    karaokeInput.type = "checkbox";
+    karaokeInput.id = `${id}-karaoke`;
+    karaokeInput.setAttribute("role", "switch");
+    karaokeInput.setAttribute("aria-description", karaokeRow.title);
+    karaokeInput.addEventListener("change", () => {
+      if (!ag.setKaraoke(karaokeInput.checked)) syncKaraoke();
+    });
+    karaokeNote = el("p", "ag-qp-note");
+    karaokeNote.setAttribute("role", "status");
+    karaokeNote.hidden = true;
+    karaokeRow.append(karaokeInput);
+    // A look with no options of its own (Vinyl) has no Look card: the switch sits with the lyrics.
+    (lookCard || lyricsCard).append(karaokeRow, karaokeNote);
+  }
+
+  function syncKaraoke() {
+    const k = ag.karaoke;
+    const visible = groups.length > 0 && k?.available === true && ag.connected !== false;
+    if (visible && !karaokeRow) addKaraoke();
+    if (!karaokeRow) return;
+    karaokeRow.hidden = !visible;
+    karaokeInput.checked = k?.enabled === true;
+    const note = k?.reason || (k?.state === "starting" ? "Starting Karaoke…"
+      : k?.state === "waiting" ? "Waiting for Apple Music playback." : "");
+    karaokeNote.textContent = note;
+    karaokeNote.hidden = karaokeRow.hidden || !note;
   }
 
   // More options: the view's other groups and the options for all views, folded by default.
@@ -817,6 +852,7 @@ export function mountQuickPanel(ag, options = {}) {
   panel.addEventListener("scroll", () => closeMenu(false, true), { passive: true });
 
   function syncAll() {
+    syncKaraoke();
     const hasSong = !!ag.track?.song_key && ag.connected !== false;
     songRow.hidden = !hasSong;
     lyricsHead.hidden = lyricsCard.hidden = !hasSong && !hasSize;
@@ -864,8 +900,16 @@ export function mountQuickPanel(ag, options = {}) {
     }
     panel.style.maxHeight = "none";
     const below = !!button && anchorEl === button && ag.settings?.controlbar_position === "top";
+    // Center on the gear, but leave the gap outside the whole player bar.
+    const anchor = rectOf(anchorEl);
+    const bar = anchorEl === button && button.closest?.(".ag-cb");
+    if (bar) {
+      const bounds = rectOf(bar);
+      anchor.top = bounds.top;
+      anchor.bottom = bounds.bottom;
+    }
     const p = panelPlacement({
-      anchor: rectOf(anchorEl),
+      anchor,
       panel: { width: panel.offsetWidth, height: panel.offsetHeight },
       viewport: { width: win.innerWidth, height: win.innerHeight },
       row,
@@ -1040,7 +1084,7 @@ export function mountQuickPanel(ag, options = {}) {
     options.anchor.addEventListener("click", onAnchorClick);
   }
 
-  const unsubs = ["settings", "track", "status"].map((event) => ag.on(event, () => {
+  const unsubs = ["settings", "track", "status", "karaoke"].map((event) => ag.on(event, () => {
     if (openNow) {
       syncAll();
       place();

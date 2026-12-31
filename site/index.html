@@ -66,7 +66,7 @@
     <!-- Views -->
     <section class="band dark views" id="views" aria-labelledby="views-title">
       <div class="wrap">
-        <h2 id="views-title">Fourteen ways to see a song.</h2>
+        <h2 id="views-title">Fifteen ways to see a song.</h2>
         <p class="sub">Give each screen its own. Switch any time with a shortcut.</p>
 
         <div class="stage" id="stage" data-view="kinetic" role="tabpanel" aria-labelledby="tab-kinetic">
@@ -111,7 +111,7 @@
                   data-alt="Album look: a large cover with the song title, a progress bar and playback buttons, lit by an orange glow.">Album</button>
         </div>
         <p class="what" id="view-what" aria-live="off">One word at a time, big, with the line stacking up above it.</p>
-        <p class="note">Ten of the fourteen are pictured here, in real screenshots of the app's made-up test songs. The other four — Notifications, Liquid, Map and Eclipse — are in the app too: Settings → Looks shows all fourteen, each with a live preview.</p>
+        <p class="note">Ten of the fifteen are pictured here, in real screenshots of the app's made-up test songs. The other five — Notifications, Liquid, Map, Eclipse and Vinyl — are in the app too: Settings → Looks shows all fourteen, each with a live preview.</p>
       </div>
     </section>
 
@@ -280,7 +280,7 @@
           </article>
           <article class="tile">
             <p class="label">Keeps</p>
-            <p>Your settings, and a cache of lyrics and covers so songs load instantly next time. All of it stays on your computer.</p>
+            <p>Your settings, a cache of lyrics and covers so songs load instantly next time, and a log for bug reports, which names the songs that played. All of it stays on your computer.</p>
           </article>
         </div>
       </div>
@@ -331,11 +331,12 @@
         </details>
         <details>
           <summary>Does it update itself?</summary>
-          <p>Yes, on Windows and on a Mac. It checks shortly after it starts and every few hours, downloads a new version in the background and installs it when you quit or click Restart now. Afterwards it shows you what's new. To choose when, turn off Install updates automatically in Settings → General. A Mac copy run straight from the disk image or a read-only folder points you to the download page instead.</p>
+          <p>Yes, on Windows and on a Mac. It checks shortly after it starts and every few hours, downloads a new version in the background, and installs it the next time you open Afterglow or at once when you click Restart now. Afterwards it shows you what's new. To choose when, turn off Install updates automatically in Settings → General. A Mac copy run straight from the disk image or a read-only folder points you to the download page instead.</p>
         </details>
         <details>
           <summary>How do I uninstall it?</summary>
-          <p>Windows: Settings → Apps → Installed apps → Afterglow → Uninstall. Mac: quit Afterglow and drag it from Applications to the Trash. Your settings and cache stay behind; to remove them, delete the Afterglow folders in <code>%APPDATA%</code> and <code>%LOCALAPPDATA%</code> on Windows, or in <code>~/Library/Application Support</code> and <code>~/Library/Caches</code> on a Mac.</p>
+          <p>On Windows, open Settings and choose Apps → Installed apps → Afterglow → Uninstall. Windows removes any pending update. To remove your settings, cache and logs too, delete the Afterglow folders in <code>%APPDATA%</code> and <code>%LOCALAPPDATA%</code>.</p>
+          <p>On a Mac, quit Afterglow and drag it from Applications to the Trash. To remove your settings, cache and logs, delete the Afterglow folders in <code>~/Library/Application Support</code>, <code>~/Library/Caches</code> and <code>~/Library/Logs</code>. Delete <code>~/Library/Caches/com.afterglow.desktop.update</code> to remove any pending update.</p>
         </details>
         <details>
           <summary>Found a bug, or have an idea?</summary>

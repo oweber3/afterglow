@@ -9,10 +9,11 @@
 // widget blooms with the album's colours. Words rise, pop, sharpen and lean as they are sung.
 // SF Symbols are replaced by the shared platform-neutral symbol set (glyphs.js).
 
-import { ATTACK, KIND, METRICS, SALTS, SPRINGS, TABLES, seededUnit, smooth, springValue } from "./plan.js";
+import { ATTACK, KIND, METRICS, RULES, SALTS, SPRINGS, TABLES, seededUnit, smooth, springValue, windowRows } from "./plan.js";
+import { AHEAD_OPACITY } from "../../shared/prefs.js";
 import { drawSymbol, glyphsRevision } from "./glyphs.js";
 import {
-  addRoundedRect, BoundedCache, createSpriteStore, drawPileShadow, inset, quantise, roundedPath, STEPS,
+  addRoundedRect, BoundedCache, createSpriteStore, drawPileShadow, inset, quantise, roundedPath, settledAt, STEPS, WIDGET_TIMING,
 } from "./cache.js";
 
 // MARK: Constants (NotificationsStyle.swift: NotifyLook, NotifyReveal, NotifyBanner, ...)
@@ -77,7 +78,7 @@ export const WIDGET = Object.freeze({
     Object.freeze([1, 0.95, 0.3]),
   ]),
   fallbackSteps: Object.freeze([0, 3, 6, 9]), fallbackLighten: 0.2,
-  blobDelay: 0.05, blobSpread: 0.7, blobBloom: 0.7, blobMinDuration: 0.4,
+  ...WIDGET_TIMING,
   blobSmall: 0.6, blobCore: 0.6, blobMid: 0.32, blobMidStop: 0.45,
   glossTop: 0.13, glossBottom: 0.03,
   glyphCentre: Object.freeze({ x: 26, y: 26 }), glyphSize: 14, glyphOpacity: 0.9,
@@ -89,7 +90,10 @@ export const WIDGET = Object.freeze({
   track: Object.freeze({ x: 18, y: 142.33, width: 313.67, height: 4 }),
   trackOpacity: 0.16, fillOpacity: 0.95,
   textBottom: 130.33,
-  progressTail: 0.3, progressMinWord: 0.12,
+  // A line taller than the text block scrolls through it: the row at a cut edge is drawn this faint,
+  // so the eye reads a line that goes on rather than one that ends there.
+  edgeFade: 0.38,
+  progressMinWord: 0.12,
 });
 
 export const GLANCE = Object.freeze({
@@ -288,15 +292,8 @@ export function itemId(item) {
 // last time and its rim has stopped turning with the song. A glance is never settled: its rings
 // sweep and its gauge fills for as long as the song plays.
 export function cardSettledAt(item) {
-  const words = Math.max(item.head ? item.head.until : -Infinity, item.body ? item.body.until : -Infinity);
+  const words = settledAt(item);
   switch (item.kind) {
-    case KIND.widget: {
-      // The last blob of the bloom starts blobSpread of a line in and takes blobBloom to land.
-      const duration = Math.max(item.end - item.start, WIDGET.blobMinDuration);
-      const bloomed = item.start + WIDGET.blobDelay + WIDGET.blobSpread * duration + WIDGET.blobBloom;
-      // Its bar fills until a moment after the line.
-      return Math.max(words, bloomed, item.end + WIDGET.progressTail);
-    }
     case KIND.assistant:
       return Math.max(words, item.end + PANEL.glowFadeDelay + PANEL.glowFadeLength);
     case KIND.glance:
@@ -771,27 +768,65 @@ class NotifyPainter {
   // MARK: Words
 
   // Sung words only: each rises into place, pops, leans and sharpens; words not yet sung are not
-  // drawn. Once nothing in a layout moves any more, whole rows are drawn as plain text.
-  drawWords(layout, origin) {
+  // drawn. Once nothing in a layout moves any more, whole rows are drawn as plain text. `view` is
+  // the window of rows a block shows (plan.js windowRows): a line taller than the block keeps every
+  // row and scrolls through it, and a row the window cuts away fades into the card rather than
+  // ending the line at a hard edge.
+  drawWords(layout, origin, view = null) {
     const { ctx } = this;
     const middle = layout.type.lineHeight / 2;
+    const lineHeight = layout.type.lineHeight;
+    const window = view || { first: 0, count: layout.rows.length, above: false, below: false };
+    const last = window.first + window.count - 1;
+    // The window's first row is drawn where the block's first row goes: the rows above it are gone.
+    const top = origin.y - window.first * lineHeight;
+    // While the line is being sung only the rows above the window can hide words: those below it
+    // have not been sung yet, so the row being sung is never the one that fades.
+    const fadeOf = (row, settled) => {
+      if (window.count < 2) return 1;
+      if (window.above && row === window.first) return WIDGET.edgeFade;
+      if (settled && window.below && row === last) return WIDGET.edgeFade;
+      return 1;
+    };
     if (!(this.position < layout.until)) {
       ctx.save();
       ctx.font = this.fontFor(layout.type);
       ctx.fillStyle = this.white(wordTone(0));
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      for (const row of layout.rows) ctx.fillText(row.text, origin.x, origin.y + row.y + middle);
+      const alpha = ctx.globalAlpha;
+      for (let row = window.first; row <= last && row < layout.rows.length; row += 1) {
+        ctx.globalAlpha = alpha * fadeOf(row, true);
+        ctx.fillText(layout.rows[row].text, origin.x, top + layout.rows[row].y + middle);
+      }
       ctx.restore();
       return;
     }
-    const rise = REVEAL.riseShare * layout.type.lineHeight;
+    const rise = REVEAL.riseShare * lineHeight;
+    const shown = { x: origin.x, y: top };   // the window's first row where the block's first row goes
     for (const word of layout.words) {
-      if (word.start <= this.position) this.drawWord(word, layout.type, origin, rise);
+      if (word.start > this.position && !this.ahead) continue;
+      const row = Math.round(word.y / lineHeight);
+      if (row < window.first || row > last) continue;
+      if (word.start > this.position) this.drawWaiting(word, layout.type, shown, fadeOf(row, true));
+      else this.drawWord(word, layout.type, shown, rise, fadeOf(row, false));
     }
   }
 
-  drawWord(word, type, origin, rise) {
+  // lyrics_full_line: a word still to come, gray and still in the place it will be sung in.
+  drawWaiting(word, type, origin, edge) {
+    const { ctx } = this;
+    ctx.save();
+    ctx.globalAlpha *= AHEAD_OPACITY * edge;
+    ctx.font = this.fontFor(type);
+    ctx.fillStyle = this.white(1);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(word.text, origin.x + word.x + word.width / 2, origin.y + word.y + type.lineHeight / 2);
+    ctx.restore();
+  }
+
+  drawWord(word, type, origin, rise, edge = 1) {
     const { ctx } = this;
     const age = this.position - word.start;
     const gain = word.isLong ? REVEAL.longGain : 1;
@@ -806,7 +841,7 @@ class NotifyPainter {
       ? Math.min(age / REVEAL.liftAttack, 1) * (1 - smooth((this.position - word.end) * REVEAL.liftRelease))
       : (this.position <= word.end ? 1 : 0);
     const active = moving ? holding * this.motion : 0;
-    const drop = moving ? rise * (1 - springValue(SPRINGS.word, age)) - REVEAL.lift * active : 0;
+    const drop = moving ? (this.ahead ? 0 : rise) * (1 - springValue(SPRINGS.word, age)) - REVEAL.lift * active : 0;
     const scale = moving
       ? (1 + REVEAL.pop * gain * active) * Math.max(REVEAL.minScale, 1 - REVEAL.wobbleDip * gain * wobble)
       : 1;
@@ -816,7 +851,11 @@ class NotifyPainter {
         * (word.isLong ? REVEAL.longLean : 1)
       : 0;
     ctx.save();
-    const fading = moving && age < REVEAL.fadeWindow;
+    // A row at a cut edge fades into the card, so the line reads as continuing past it.
+    if (edge < 1) ctx.globalAlpha *= edge;
+    // A word that waited in gray brightens where it is; it does not drop in out of a blur.
+    if (this.ahead && moving) ctx.globalAlpha *= Math.min(1, AHEAD_OPACITY + (1 - AHEAD_OPACITY) * age / REVEAL.fadeIn);
+    const fading = moving && !this.ahead && age < REVEAL.fadeWindow;
     if (fading) {
       ctx.globalAlpha *= Math.min(age / REVEAL.fadeIn, 1);
       ctx.filter = `blur(${REVEAL.blur * (1 - age / REVEAL.fadeWindow) * this.pxScale}px)`;
@@ -1083,7 +1122,11 @@ class NotifyPainter {
     const filled = { ...track, width: track.width * this.lineProgress(item) };
     ctx.fillStyle = this.white(WIDGET.fillOpacity);
     ctx.fill(roundedPath(filled, filled.height / 2));
-    this.drawWords(item.body, { x: METRICS.widgetTextX, y: WIDGET.textBottom - item.body.size.height });
+    // The rows of the line this moment shows: the block only holds so many, so a longer line scrolls
+    // through it as it is sung instead of ending in an ellipsis.
+    const view = windowRows(item.body, RULES.widgetMaxTextHeight, this.position);
+    const top = WIDGET.textBottom - view.count * item.body.type.lineHeight;
+    this.drawWords(item.body, { x: METRICS.widgetTextX, y: top }, view);
     ctx.restore();
     this.drawRim(card.rect, card.radius);
   }
@@ -1289,6 +1332,7 @@ export function paintFeed(ctx, feed, options) {
   // for another one of those are thrown away here.
   pictures.nextFrame(Number(options.revision) || 0);
   const painter = new NotifyPainter(ctx, feed, options);
+  painter.ahead = options.ahead === true;
   painter.pictureLookup = options.pictureFor || (() => null);
   painter.draw();
 }

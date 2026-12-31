@@ -27,6 +27,7 @@
         { "key": "bubbles_header", "help": "Clicking the top of the screen switches it too", "pin": true },
         { "key": "bubbles_theme", "pin": true },
         { "key": "bubbles_bounce", "pin": true },
+        { "key": "lyrics_full_line", "pin": true },
         { "key": "bubbles_clock_font", "help": "System: Segoe UI on Windows, SF Pro on a Mac", "group": "Header and song card" },
         { "key": "bubbles_song_font", "help": "The song title and artist in the header", "group": "Header and song card" },
         { "key": "bubbles_card_style", "group": "Header and song card" },
@@ -47,6 +48,7 @@
         { "key": "cascade_theme", "pin": true },
         { "key": "cascade_highlight", "pin": true },
         { "key": "cascade_underline", "pin": true },
+        { "key": "lyrics_full_line", "pin": true },
         { "key": "cascade_echo", "group": "Lines" },
         { "key": "cascade_case", "group": "Lines" },
         { "key": "cascade_glow", "group": "Lines" },
@@ -63,6 +65,7 @@
         { "key": "constellation_colors", "pin": true },
         { "key": "constellation_star_shape", "pin": true },
         { "key": "constellation_star_size", "pin": true },
+        { "key": "lyrics_full_line", "pin": true },
         { "key": "constellation_links", "group": "Sky and lines" },
         { "key": "constellation_sky", "group": "Sky and lines" },
         { "key": "constellation_linger", "group": "Sky and lines" },
@@ -107,6 +110,7 @@
         { "key": "neon_colours", "pin": true },
         { "key": "neon_glow", "pin": true },
         { "key": "neon_flicker", "pin": true },
+        { "key": "lyrics_full_line", "pin": true },
         { "key": "neon_outline", "group": "Tubes and wall" },
         { "key": "neon_wall", "group": "Tubes and wall" },
         { "key": "neon_card", "group": "Song card" },
@@ -121,6 +125,7 @@
         { "key": "ribbon_wave", "pin": true },
         { "key": "ribbon_head", "pin": true },
         { "key": "ribbon_sung", "pin": true },
+        { "key": "lyrics_full_line", "pin": true },
         { "key": "ribbon_speed", "group": "Words" },
         { "key": "ribbon_lift", "group": "Words" },
         { "key": "ribbon_card", "group": "Song card" },
@@ -158,7 +163,8 @@
       "own": [
         { "key": "liquid_background", "pin": true },
         { "key": "liquid_highlight", "pin": true },
-        { "key": "liquid_melt", "pin": true }
+        { "key": "liquid_melt", "pin": true },
+        { "key": "lyrics_full_line", "pin": true }
       ],
       "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
     },
@@ -166,7 +172,8 @@
       "label": "Notifications",
       "own": [
         { "key": "notifications_background", "pin": true },
-        { "key": "notifications_top", "pin": true }
+        { "key": "notifications_top", "pin": true },
+        { "key": "lyrics_full_line", "pin": true }
       ],
       "lyrics": ["lyrics_text_scale"]
     },
@@ -182,9 +189,15 @@
     "eclipse": {
       "label": "Eclipse",
       "own": [
-        { "key": "eclipse_flow", "pin": true }
+        { "key": "eclipse_flow", "pin": true },
+        { "key": "lyrics_full_line", "pin": true }
       ],
       "lyrics": ["lyrics_text_scale", "lyrics_font", "accent_color"]
+    },
+    "vinyl": {
+      "label": "Vinyl",
+      "own": [],
+      "lyrics": ["lyrics_text_scale", "lyrics_font"]
     }
   },
   "options": {
@@ -290,6 +303,20 @@
     "map_background": {"kind": "choice", "label": "Background", "help": "What sits around the map when it doesn't fill the display; Color pools shows bright pools of the album's colors drifting slowly", "values": [["black", "Black"], ["art", "Blurred album art"], ["color", "Album colors"], ["pools", "Color pools"], ["cover", "Album cover"]], "default": "pools"},
     "eclipse_flow": {"kind": "choice", "label": "Flow across screens", "help": "Let the eclipse cross between screens that sit side by side", "values": [["auto", "Automatic"], ["on", "On"], ["off", "Off"]], "default": "auto"},
     "notifications_background": {"kind": "choice", "label": "Background", "help": "What sits behind the lyrics; Color pools shows bright pools of the album's colors drifting slowly", "values": [["black", "Black"], ["art", "Blurred album art"], ["color", "Album colors"], ["pools", "Color pools"], ["cover", "Album cover"]], "default": "black"},
-    "notifications_top": {"kind": "choice", "label": "Top of screen", "help": "Above the notifications: a lock-screen clock and date, or a card with the song, its cover and how far it has played", "values": [["none", "Nothing"], ["clock", "Clock"], ["song", "Now playing"]], "default": "none"}
+    "notifications_top": {"kind": "choice", "label": "Top of screen", "help": "Above the notifications: a lock-screen clock and date, or a card with the song, its cover and how far it has played", "values": [["none", "Nothing"], ["clock", "Clock"], ["song", "Now playing"]], "default": "none"},
+    "album_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "bubbles_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "cascade_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "constellation_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "kinetic_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "lens_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "neon_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "ribbon_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "aura_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "glass_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "liquid_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "notifications_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "map_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true},
+    "eclipse_karaoke": {"kind": "toggle", "label": "Karaoke", "help": "Retired: use the shared Karaoke switch", "default": false, "retired": true}
   }
 }

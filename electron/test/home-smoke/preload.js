@@ -17,6 +17,8 @@ window.addEventListener('error', (e) => ipcRenderer.send('smoke:error', `${e.mes
 window.addEventListener('unhandledrejection', (e) => ipcRenderer.send('smoke:error', `rejection: ${e.reason?.stack || e.reason}`));
 
 let handler;
+// Let the hidden-window checks deliver the same updates as the desktop bridge.
+contextBridge.exposeInMainWorld('sendHomeMessage', (msg) => handler(msg));
 contextBridge.exposeInMainWorld('afterglowHome', {
   onMessage(fn) { handler = fn; },
   ready() {

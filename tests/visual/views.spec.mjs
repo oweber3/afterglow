@@ -4,10 +4,13 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { VIEWPORTS, SCENARIOS } from "./scenarios.mjs";
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
 const VIEWS_DIR = path.join(ROOT, "web", "views");
 const PORT = Number(process.env.AFTERGLOW_MOCK_PORT || 8806);
+if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65535 || PORT === 8765) throw new Error("Choose a free mock port other than 8765");
 const BASE = `http://127.0.0.1:${PORT}`;
 const PY = process.env.AFTERGLOW_PYTHON ||
   path.join(ROOT, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
@@ -18,30 +21,6 @@ const views = readdirSync(VIEWS_DIR, { withFileTypes: true })
   .filter((d) => d.isDirectory() && existsSync(path.join(VIEWS_DIR, d.name, "index.html")))
   .map((d) => d.name)
   .sort();
-
-const VIEWPORTS = {
-  landscape: { width: 2560, height: 1440 },
-  portrait: { width: 1080, height: 1920 },
-};
-
-// Mock tracks (made-up): 0 Paper Lanterns, 1 Neon Weather, 2 Slow Cartography.
-// Track 0: intro until 6 s, line 6-10.5 s, gap line at 24 s, Lisbon line 27-32 s.
-const SCENARIOS = {
-  "instrumental-intro": { track: 0, position_ms: 3000 },
-  "mid-line": { track: 0, position_ms: 12500 },
-  "gap": { track: 0, position_ms: 25500 },
-  "place-line": { track: 0, position_ms: 29000 },
-  "track-change": { track: 1, position_ms: 15000 }, // played after track 0 was shown
-  "status-loading": { track: 0, position_ms: 12500, lyrics_status: "loading" },
-  "status-plain": { track: 0, position_ms: 12500, lyrics_status: "plain" },
-  "status-instrumental": { track: 0, position_ms: 12500, lyrics_status: "instrumental" },
-  "status-not-found": { track: 0, position_ms: 12500, lyrics_status: "not_found" },
-  "nothing-playing": { track: null },
-  // positions filled in at run time (see loadMotionPoints)
-  "motion-word-60": { track: 0 },
-  "motion-word-150": { track: 0 },
-  "motion-line-80": { track: 0 },
-};
 
 // Word/line timings for motion captures, computed with the app's own timing.js
 // from the mock's lyrics message (track 0). Lyric-driven animation is a pure
@@ -84,7 +63,7 @@ class Mock {
     try { busy = (await fetch(`${BASE}/mock/state`)).ok; } catch { /* free */ }
     if (busy) throw new Error(`port ${PORT} already serves a mock (another run, or an orphan): stop it first`);
     this.proc = spawn(PY, ["mock/feed.py", "--port", String(PORT), "--paused"], {
-      cwd: ROOT, stdio: "ignore",
+      cwd: ROOT, stdio: "ignore", windowsHide: true,
     });
     await waitForHttp(`${BASE}/mock/state`);
   }
@@ -92,9 +71,10 @@ class Mock {
     if (!this.proc) return;
     const p = this.proc;
     this.proc = null;
+    if (!p.pid || p.exitCode !== null || p.signalCode !== null) return;
     const exited = new Promise((r) => p.once("exit", r));
     // The venv python on Windows is a launcher with a child: kill the whole tree.
-    if (process.platform === "win32") spawn("taskkill", ["/PID", String(p.pid), "/T", "/F"], { stdio: "ignore" });
+    if (process.platform === "win32") spawn("taskkill", ["/PID", String(p.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
     else p.kill();
     await Promise.race([exited, new Promise((r) => setTimeout(r, 3000))]);
   }
@@ -109,10 +89,21 @@ class Mock {
 const test = base.extend({
   mock: [async ({}, use) => {
     const m = new Mock();
-    await m.start();
-    await use(m);
-    await m.stop();
+    try { await m.start(); await use(m); }
+    finally { await m.stop(); }
   }, { scope: "worker" }],
+
+  // Some looks prefer Apple's SF Pro. Most Windows computers (and GitHub's) don't have it, but one
+  // that does would draw other pictures. Take its name out of the files that ask for it, so every
+  // computer draws with the Windows fonts next in the list.
+  windowsFonts: [async ({ page }, use) => {
+    await page.route(/\/(liquid\.js|bubbles\.css|fonts\.js|tokens\.css)(\?|$)/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace(/SF Pro (Display|Text)/g, "No Such Font") });
+    });
+    await use();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }, { auto: true }],
 
   // Every test fails on console errors / uncaught page errors.
   errors: [async ({ page }, use) => {
@@ -134,6 +125,22 @@ async function settle(page, ms = 3000) {
 }
 
 async function showScenario(mock, page, view, scenario) {
+  // Hold the song and wall clocks at reproducible times. Wait for actual
+  // messages and font loads before advancing the cursor and entrance timers.
+  await page.clock.install({ time: new Date("2026-01-05T12:00:00Z") });
+  await page.addInitScript(() => {
+    const Native = window.WebSocket;
+    window.received = {};
+    window.WebSocket = class extends Native {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          const { type } = JSON.parse(event.data);
+          window.received[type] = true;
+        });
+      }
+    };
+  });
   let s = SCENARIOS[scenario];
   if (scenario.startsWith("motion-")) s = { track: 0, position_ms: (await loadMotionPoints(mock))[scenario] };
   const url = `${BASE}/views/${view}/?still=1`;
@@ -141,14 +148,26 @@ async function showScenario(mock, page, view, scenario) {
     // Show track 0 first, then switch while the page is open.
     await mock.control({ track: 0, position_ms: 12500, playing: false, lyrics_status: "auto" });
     await page.goto(url);
-    await settle(page, 1200);
+    await settleShot(page);
+    await page.evaluate(() => { window.received = {}; });
     await mock.control({ ...s, playing: false });
   } else {
     await mock.control({ lyrics_status: "auto" });
     await mock.control({ ...s, playing: false });
     await page.goto(url);
   }
-  await settle(page);
+  await settleShot(page);
+}
+
+async function settleShot(page) {
+  await page.waitForFunction(() => received.track && received.lyrics && received.playback);
+  await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await document.fonts.ready;
+    await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
+  });
+  await page.clock.fastForward(3200);
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 }
 
 function sanityText(text) {
@@ -305,3 +324,50 @@ for (const view of views) {
 test("at least one view exists", () => {
   expect(views.length).toBeGreaterThan(0);
 });
+
+test("Karaoke switch stays in the look panel and resets after a failed start", async ({ page, mock }) => {
+  await mock.control({ track: 0, playing: false, position_ms: 12500 });
+  let route;
+  const requests = [];
+  await page.routeWebSocket((url) => url.pathname === "/ws", (ws) => {
+    route = ws;
+    const server = ws.connectToServer();
+    ws.onMessage((data) => {
+      const msg = JSON.parse(data);
+      if (msg.type === "set_karaoke") {
+        requests.push(msg);
+        ws.send(JSON.stringify({ v: 1, type: "karaoke", available: true, enabled: false,
+          state: "error", reason: "Allow Afterglow Karaoke in System Settings." }));
+      } else server.send(data);
+    });
+  });
+  await page.setViewportSize({ width: 840, height: 680 });
+  await page.goto(`${BASE}/views/album/?still=1`);
+  await page.mouse.move(420, 600);
+  await page.locator(".ag-qp-gear").click();
+  const karaoke = page.getByRole("switch", { name: "Karaoke" });
+  await expect(karaoke).toHaveCount(0);
+  await expect.poll(() => !!route).toBe(true);
+  route.send(JSON.stringify({ v: 1, type: "karaoke", available: true, enabled: false, state: "off" }));
+  await expect(karaoke).toBeVisible();
+  await expect(karaoke).not.toBeChecked();
+  await karaoke.click();
+  await expect(page.getByText("Allow Afterglow Karaoke in System Settings.")).toBeVisible();
+  await expect(karaoke).not.toBeChecked();
+  expect(requests).toEqual([{ v: 1, type: "set_karaoke", enabled: true }]);
+  await expect(page.locator(".ag-karaoke")).toHaveCount(0);
+});
+
+// "Show full line" (lyrics_full_line): the whole line is there, gray, from its first word.
+for (const view of ["bubbles", "cascade", "constellation", "eclipse", "liquid", "neon", "notifications", "ribbon"]) {
+  test(`${view} shows the full line in gray ahead of the song`, async ({ page, mock }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await mock.control({ lyrics_full_line: true });
+    try {
+      await showScenario(mock, page, view, "motion-word-150");
+      await expect(page).toHaveScreenshot(`${view}-full-line.png`);
+    } finally {
+      await mock.control({ lyrics_full_line: false });
+    }
+  });
+}

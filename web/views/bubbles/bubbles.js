@@ -13,7 +13,7 @@ import { createArtGate } from "./artgate.js";
 import * as P from "./placecard.js";
 import { planMoments, momentLabels } from "./mapwords.js";
 import { pickOption, staleKeys, nextHeader, HEADER_VALUES, BG_VALUES, readOptions, visibleCount, bounceScale, tint, themeColors, sidePlan, stampPlan, songSeed, appearsEarly, backingBubble, READ_MS } from "./options.js";
-import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont } from "../../shared/prefs.js";
+import { textScale, accentFor, placeCardOn, mapMomentsOn, lyricsFont, fullLine, AHEAD_OPACITY } from "../../shared/prefs.js";
 import { fontStyle, CLOCK_FONT_DEFAULT, SONG_FONT_DEFAULT, applyLyricsFontVars, loadLyricsFont } from "../../shared/fonts.js";
 import { mountControlBar } from "../../shared/controlbar.js";
 import { mountQuickPanel, viewQuickOptions } from "../../shared/quickpanel.js";
@@ -211,20 +211,29 @@ syncBackgroundScale();
 let bgShown = "";
 let beatT = -1e9;
 // lyric positions of recent beats and level jumps: they boost a ring, never start one
-const accents = [];
+let accents = M.accentLog();
+let accentTrack = null;
 let prevLevel = 0;
+ag.on("track", () => {
+  const id = ag.track?.id ?? null;
+  if (id === accentTrack) return; // art refresh
+  accentTrack = id;
+  accents = M.accentLog();
+  prevLevel = 0;
+  beatT = -1e9;
+});
+ag.on("karaoke", () => { accents.clear(); });
 ag.on("audio", () => {
+  if (accentTrack == null || ag.playback?.track_id !== accentTrack) return;
   const a = ag.audio;
   if (!a) return;
   const jump = (a.level || 0) - prevLevel > 0.18;
   prevLevel = a.level || 0;
   if (a.beat) beatT = performance.now();
   if ((a.beat || jump) && ag.playback && ag.playback.playing) {
-    accents.push(ag.positionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
-    if (accents.length > 64) accents.shift();
+    accents.add(ag.audiblePositionMs() + ag.lyricsOffsetMs); // where the music is (no built-in lead)
   }
 });
-const onAccent = (t) => accents.some((b) => Math.abs(b - t) <= 120);
 
 // ---- lyric metadata (cached per lines array and side rule) -------------------
 let metaFor = null;
@@ -399,8 +408,8 @@ function makeItem(w, lines) {
     key: w.key, kind: w.kind, idx: w.idx, side: w.side, duet: w.duet,
     el, h: 0, bw: 0, bh: 0, born: performance.now(),
     bubEl: null, wordEls: [], wt: null, cardEl: null, rings: [], hl: null,
-    stamp: null, receipt: null,
-    lastT: "", lastO: "", lastS: "", lastW: "", lastC: "", lastF: "", lastB: "", lastH: "", lastRec: "", lastStamp: "",
+    stamp: null, receipt: null, winOn: false,
+    lastT: "", lastO: "", lastS: "", lastW: "", lastC: "", lastF: "", lastB: "", lastH: "", lastRec: "", lastStamp: "", lastClip: "",
   };
   if (w.kind === "dots") {
     const b = document.createElement("div");
@@ -514,6 +523,17 @@ function appendWords(bubble, text, timings) {
 }
 
 function measure(it) {
+  const bg = it.background;
+  if (bg) {
+    bg.el.style.maxHeight = "";
+    const full = bg.el.offsetHeight;
+    const height = M.backingHeight(threadRoom(), full);
+    bg.el.style.maxHeight = height + "px";
+    bg.rows = full > height ? bg.wordEls.map(x => x.offsetTop) : null;
+    bg.height = height;
+    bg.scroll = 0;
+    bg.el.scrollTop = 0;
+  }
   it.h = it.el.offsetHeight;
   it.bw = it.bubEl.offsetWidth;
   it.bh = it.bubEl.offsetHeight;
@@ -543,21 +563,26 @@ function rankOpacity(rank, n) {
   return 1 - (0.78 * rank) / (n - 1); // newest 1 -> oldest 0.22
 }
 
-// Resting layout of the items that fit: key -> {y (px, negative = up), op, rank, kind}
-function layoutOf(wanted) {
+// The thread's own top fade is `--u` * FADE_VMIN tall (bubbles.css, .chat's mask-image): a lyric
+// drawn into it is dimmed and then gone. So the thread's usable room stops below it, and a bubble
+// taller than that shows a window of itself (motion.js bubbleWindow) rather than losing its first
+// rows. Half the thread at most, so the fade can never leave a thread with no room at all.
+const FADE_VMIN = 5.4;
+function threadRoom() {
+  return Math.max(0, stack.clientHeight - Math.min(FADE_VMIN * unit, stack.clientHeight * 0.5));
+}
+
+// Resting layout of the items that fit: key -> {y (px, negative = up), op, rank, kind, fit}
+function layoutOf(wanted, room) {
   const gap = unit * 1.2;
   const nMax = maxVisible();
-  const H = stack.clientHeight;
   const out = new Map();
-  let off = 0;
-  for (let rank = 0; rank < wanted.length; rank++) {
-    const w = wanted[rank];
-    const it = items.get(w.key);
-    if (off + it.h > H + 1) break;   // never into the header
+  const keys = wanted.map((w) => w.key);
+  const heights = wanted.map((w) => (items.get(w.key) || { h: 0 }).h);
+  for (const { key, rank, y, fit } of M.threadLayout(keys, heights, room, gap)) {
     const op = rankOpacity(rank, nMax);
     // over album art, see-through bubbles lose their contrast: fade older ones less
-    out.set(w.key, { y: -off, op: bgShown !== "black" ? 0.5 + 0.5 * op : op, rank, kind: w.kind });
-    off += it.h + gap;
+    out.set(key, { y, op: bgShown !== "black" ? 0.5 + 0.5 * op : op, rank, kind: wanted[rank].kind, fit });
   }
   return out;
 }
@@ -567,6 +592,7 @@ function drawStack(S, pos, lines, now, rd) {
   // the thread: base layout plus the springs of every change still settling
   let tr;
   const keep = new Set();
+  const room = threadRoom();
   if (S.synced) {
     const st = stepsOfLines(lines);
     let K = -1;
@@ -581,15 +607,15 @@ function drawStack(S, pos, lines, now, rd) {
     for (const w of baseW) keep.add(w.key);
     for (const ws of stepW) for (const w of ws) keep.add(w.key);
     const active = [];
-    for (let k = j; k <= K; k++) active.push({ T: st[k].T, s: st[k].s, L: layoutOf(stepW[k - j]) });
-    tr = M.blendStack(pos, layoutOf(baseW), active, rd);
+    for (let k = j; k <= K; k++) active.push({ T: st[k].T, s: st[k].s, L: layoutOf(stepW[k - j], room) });
+    tr = M.blendStack(pos, layoutOf(baseW, room), active, rd);
   } else {
     // loading dots: no lyric time, they rise in by wall clock
     ensure(S.wanted, lines);
     tr = new Map();
-    for (const [k, v] of layoutOf(S.wanted)) {
+    for (const [k, v] of layoutOf(S.wanted, room)) {
       keep.add(k);
-      tr.set(k, { y: v.y, op: v.op, enterT: null, wall: true, gone: false });
+      tr.set(k, { y: v.y, op: v.op, fit: v.fit, enterT: null, wall: true, gone: false });
     }
   }
 
@@ -634,6 +660,25 @@ function drawStack(S, pos, lines, now, rd) {
         blur += ex.blur * unit * 0.35;
       }
     }
+    // A line taller than the thread shrinks to fit it (motion.js threadLayout): the whole bubble
+    // scales, words and all, about the bottom anchor it sits on, so it is never drawn into the
+    // header instead of on the thread.
+    sx *= t.fit || 1; sy *= t.fit || 1;
+    // And one too tall even for that shows a window of itself, the room under the thread's fade,
+    // slid to the word being sung (motion.js bubbleWindow).
+    const win = M.bubbleWindow({
+      h: it.h, bh: it.bh, rows: it.rows, sung: M.sungIndexOf(it.wt, pos, it.end), room, fit: t.fit || 1,
+    });
+    if (win.clip > 0) {
+      if (!it.winOn) { it.winOn = true; it.bubEl.classList.add("win"); }
+      const top = `${win.clip.toFixed(1)}px`;
+      if (top !== it.lastClip) { it.bubEl.style.setProperty("--win-top", top); it.lastClip = top; }
+    } else if (it.winOn) {
+      it.winOn = false;
+      it.bubEl.classList.remove("win");
+      it.bubEl.style.removeProperty("--win-top");
+      it.lastClip = "";
+    }
     const tf = `translate3d(0,${y.toFixed(1)}px,0)` + (sx !== 1 || sy !== 1 ? ` scale(${sx.toFixed(4)},${sy.toFixed(4)})` : "");
     if (tf !== it.lastT) { it.el.style.transform = tf; it.lastT = tf; }
     const o = Math.max(0, op).toFixed(3);
@@ -653,7 +698,7 @@ function drawStack(S, pos, lines, now, rd) {
     if (it.kind === "line") {
       if (it.background) drawBackgroundVocal(it, pos);
       drawBubble(it, pos, key === activeKey && !rd, rd);
-      drawWords(it, pos, rd);
+      drawWords(it, pos, rd, win);
       drawCard(it, cardE, rd, pos, now);
       drawRings(it, pos, rd);
       drawStamp(it, cardE);
@@ -706,6 +751,11 @@ function drawBackgroundVocal(it, pos) {
   const bg = it.background;
   it.el.classList.toggle("backing-first", pos < it.start);
   bg.el.classList.toggle("on", pos >= bg.start_ms);
+  if (bg.rows) {
+    const y = bg.rows[M.sungIndexOf(bg.words, pos, bg.end_ms)] || 0;
+    const scroll = Math.max(0, y - bg.height / 4);
+    if (scroll !== bg.scroll) bg.el.scrollTop = bg.scroll = scroll;
+  }
   for (let i = 0; i < bg.words.length && i < bg.wordEls.length; i++) {
     const word = bg.words[i];
     bg.wordEls[i].classList.toggle("past", pos >= word.end_ms);
@@ -742,9 +792,9 @@ function drawRings(it, pos, rd) {
     for (const r of it.rings) if (r.last !== "off") { r.el.style.opacity = "0"; r.last = "off"; }
     return;
   }
-  if (it.ringFor !== accents.length) {   // recompute when a new beat was heard
-    it.ringFor = accents.length;
-    it.ringEv = M.emphasisEvents(wt, it.real, onAccent);
+  if (it.ringFor !== accents.count) {   // recompute when a new beat was heard
+    it.ringFor = accents.count;
+    it.ringEv = M.emphasisEvents(wt, it.real, accents.near);
   }
   const live = M.ringsAt(pos, wt, it.ringEv);
   const bw0 = unit * 0.4;
@@ -766,15 +816,16 @@ function drawRings(it, pos, rd) {
 // Per-word arrival: the word starts raised (~0.35 em) and small, slightly blurred, drops
 // past the baseline and bounces back. The word being sung stays a little bigger; the
 // last word of the line lands bigger still.
-const SUNG_OP = 0.92, DIM_OP = 0.24;
+const SUNG_OP = 0.92;
+let dimOp = 0.78;   // a word still to come; clearly gray with lyrics_full_line
 function wordState(it, i, pos) {
   const w = it.wt[i];
   const e = pos - w.start_ms;
-  if (e <= 0) return { op: DIM_OP, sc: 1, hop: 0, bl: 0 };
+  if (e <= 0) return { op: dimOp, sc: 1, hop: 0, bl: 0 };
   const a = M.wordArrive(e);
   const settle = clamp01((pos - w.end_ms) / 160);        // 0 while being sung, 1 once passed
   const emph = (i === it.wt.length - 1 ? 0.09 : 0.04) * (1 - settle) * clamp01(e / 120);
-  const o = DIM_OP + (1 - DIM_OP) * a.op;
+  const o = dimOp + (1 - dimOp) * a.op;
   return {
     op: o - (1 - SUNG_OP) * settle * (o > 0.99 ? 1 : 0),
     sc: 1 + (a.sc - 1 + emph) * bounceK,
@@ -810,16 +861,28 @@ function bubbleBump(it, pos) {
   return [Math.max(-0.8, Math.min(1.6, B)), Math.max(-1.6, Math.min(1.6, T))];
 }
 
-function drawWords(it, pos, rd) {
+// win: a windowed bubble's window (motion.js bubbleWindow) - the px cut off its top and the px its
+// words are slid down by so the word being sung is one of the rows it shows. A line that fits shows
+// every row, and no window is passed at all.
+function drawWords(it, pos, rd, win = null) {
   if (it.lastW === "done" && pos > it.end) return;
   const w = it.wordEls;
   const n = w.length;
   const st = [];
+  const scroll = win ? win.scroll : 0;
+  // The window keeps the bubble's own box: a row slid past its bottom is not drawn, whatever the
+  // tail's room below the box leaves visible.
+  const past = (i) => (win && win.clip > 0 ? it.rows[i] + scroll >= it.bh - 0.5 : false);
   let sig = "";
   if (rd) {
     const o = clamp01((pos - it.start) / FADE_MS);
-    sig = o.toFixed(3);
-    for (let i = 0; i < n; i++) st.push([o, "", ""]);
+    const at = scroll ? `translate3d(0,${scroll.toFixed(2)}px,0)` : "";
+    sig = o.toFixed(3) + at;
+    for (let i = 0; i < n; i++) {
+      const op = past(i) ? 0 : fullLine(ag.settings) && pos < it.wt[i].start_ms ? o * dimOp : o;
+      st.push([op, at, ""]);
+      sig += op.toFixed(3) + "|";
+    }
   } else {
     const S = [];
     for (let i = 0; i < n; i++) S.push(wordState(it, i, pos));
@@ -832,9 +895,10 @@ function drawWords(it, pos, rd) {
         dx += (i < j ? 0.5 : -0.5) * extra;
       }
       const v = S[j];
-      const tf = `translate3d(${dx.toFixed(1)}px,${v.hop.toFixed(2)}px,0) scale(${v.sc.toFixed(3)})`;
-      st.push([v.op, tf, v.bl > 0.05 ? `blur(${v.bl.toFixed(2)}px)` : ""]);
-      sig += v.op.toFixed(3) + tf + st[j][2] + "|";
+      const tf = `translate3d(${dx.toFixed(1)}px,${(v.hop + scroll).toFixed(2)}px,0) scale(${v.sc.toFixed(3)})`;
+      const op = past(j) ? 0 : v.op;
+      st.push([op, tf, v.bl > 0.05 ? `blur(${v.bl.toFixed(2)}px)` : ""]);
+      sig += op.toFixed(3) + tf + st[j][2] + "|";
     }
   }
   const last = it.wt[n - 1];
@@ -1059,6 +1123,7 @@ function applyOptions() {
   root.dataset.card = opts.card;
   root.dataset.cardAlbum = opts.album ? "1" : "0";
   bounceK = bounceScale(opts.bounce);
+  dimOp = fullLine(ag.settings) ? AHEAD_OPACITY : 0.78;
   applyTheme();
   // a side rule, the stamps or backing vocals changed: the thread is built again
   const key = [opts.duet, opts.backing, opts.stamp, opts.pause].join("|");

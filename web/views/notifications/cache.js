@@ -38,32 +38,31 @@ export function quantise(value, step) {
 
 // MARK: A frame
 
-// The moment nothing about an item moves with the song any more: every word has arrived (and the
-// glyph that word brought has stopped wobbling with it), and a widget's colour blobs have finished
-// blooming. A widget's bar is settled by then too (it fills until a moment after the line).
-export function settledAt(item) {
-  const words = Math.max(
-    item.head ? item.head.until : -Infinity,
-    item.body ? item.body.until : -Infinity,
-  );
-  const bloom = item.end + 0.75 + 0.7 * Math.max(item.end - item.start, 0.4);
-  return Math.max(words, bloom);
+// The painter and the frame cache must agree on when the last blob arrives.
+export const WIDGET_TIMING = Object.freeze({
+  blobDelay: 0.05, blobSpread: 0.7, blobBloom: 0.7, blobMinDuration: 0.4, progressTail: 0.3,
+});
+
+export function settledAt(item, motion = true) {
+  const words = Math.max(item.head ? item.head.until : -Infinity, item.body ? item.body.until : -Infinity);
+  if (!motion || item.kind !== KIND.widget) return words;
+  const w = WIDGET_TIMING;
+  const duration = Math.max(item.end - item.start, w.blobMinDuration);
+  const bloom = item.start + w.blobDelay + w.blobSpread * duration + w.blobBloom;
+  return Math.max(words, bloom, item.end + w.progressTail);
 }
 
-// Whether a frame can be skipped for up to a second: every card on it is a banner or a box whose
-// words have all arrived. An assistant panel's rim turns with the song, a pill spins, a glance's
-// rings sweep and a widget's bar fills, so a frame with one of those on it always draws. The widget
-// header's clock still ticks: the key carries the whole second, so a still feed draws once a second
-// rather than sixty times.
+// Keep continuous animation for spinning rims and gauges. With Reduce Motion
+// the clock, countdown and progress labels in the frame key describe their steps.
 export function stillFrame(feed, position) {
   if (!feed) return true;
-  if (feed.blur > 0 || feed.pill) return false;
+  if (feed.pill) return false;
   for (const slot of feed.slots) {
     if (slot.echoes.length) return false;
     for (const card of slot.cards) {
-      if (card.item.kind !== KIND.banner && card.item.kind !== KIND.widget) return false;
-      if (card.handoff > 0) return false;
-      if (position < settledAt(card.item)) return false;
+      if (feed.motion && card.item.kind !== KIND.banner && card.item.kind !== KIND.widget) return false;
+      if (card.blur > 0 || card.handoff > 0) return false;
+      if (position < settledAt(card.item, feed.motion)) return false;
     }
   }
   return true;
@@ -92,7 +91,7 @@ export function frameKey(feed, { position = 0, revision = 0, labels = "", still 
   const parts = [revision, labels];
   parts.push(quantise(feed.presence, STEPS.alpha), quantise(feed.scale, STEPS.unit));
   parts.push(quantise(feed.origin.x, STEPS.geometry), quantise(feed.origin.y, STEPS.geometry));
-  parts.push(quantise(feed.blur, STEPS.alpha), quantise(feed.motion, STEPS.unit));
+  parts.push(quantise(feed.motion, STEPS.unit));
   // A frame that moves with the song carries its position to a fifth of a frame; a still one only
   // has to carry the second its clock shows.
   parts.push(still ? `s${Math.floor(position)}` : `p${quantise(position, STEPS.position)}`);
