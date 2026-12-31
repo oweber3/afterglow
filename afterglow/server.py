@@ -555,7 +555,8 @@ def create_app(engine: Engine, hub: Hub, host: str, port: int,
                 lights.set_audio(None)
             await hub.broadcast(msg, None)
 
-        engine.karaoke = desktop_karaoke(show_karaoke)
+        engine.karaoke = desktop_karaoke(show_karaoke, engine.config.data["karaoke_singer_level"],
+                                         engine.config.set_karaoke_singer_level)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -793,7 +794,7 @@ async def handle_client_message(engine: Engine, hub: Hub, ws: WebSocket, raw: st
     elif kind == "set_settings":
         await engine.set_settings(msg.get("settings"))
     elif kind == "set_karaoke" and engine.karaoke is not None:
-        await engine.karaoke.request(msg.get("enabled"))
+        await engine.karaoke.request(msg.get("enabled"), msg.get("singer_level"))
     elif kind == "set_offset":
         try:
             value = int(msg["lyrics_offset_ms"])

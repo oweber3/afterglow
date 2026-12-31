@@ -14,6 +14,10 @@ namespace {
 constexpr unsigned maxPacket = 480;
 constexpr auto heartbeatLimit = 650ms;
 constexpr auto music = @"com.apple.Music";
+// How loud the singer is arrives as one byte, 0x80 | level (0..100).
+constexpr unsigned char levelFlag = 0x80, levelMax = 100;
+// A level change is faded over this long, so it does not click.
+constexpr double levelRampSeconds = .03;
 
 int sessionLock() {
     char path[PATH_MAX];
@@ -103,6 +107,10 @@ struct Separator {
     double latency = 0;
     UInt32 delay = 0, next = 0;
     std::vector<Stereo> dry;
+    // The share of the voice taken out: 1 - level / 100.
+    float removal = 1, target = 1, step = 0;
+    float rampSamples = 1;
+    bool processed = false;
     ~Separator() { vocal_isolation_close(unit); }
 
     bool open(double rate) {
@@ -112,8 +120,19 @@ struct Separator {
             return false;
         if (latency <= 0 || latency > 1) return false;
         delay = std::lround(rate * latency);
+        rampSamples = std::max(1.f, static_cast<float>(rate * levelRampSeconds));
         dry.resize(delay);
         return delay > 0;
+    }
+
+    // Before the first block the level applies at once; after that it is faded in.
+    // It only scales what is subtracted, so the delay never changes.
+    void setLevel(unsigned level) {
+        const float next = 1.f - static_cast<float>(level) / levelMax;
+        if (next == target) return;
+        target = next;
+        if (!processed) removal = target;
+        step = (target - removal) / rampSamples;
     }
 
     bool process(Stereo* block, UInt32 frames) {
@@ -129,9 +148,14 @@ struct Separator {
             const Stereo sample = dry[next];
             dry[next] = block[i];
             next = (next + 1) % delay;
-            block[i] = {std::clamp(sample.left - voice[i], -1.f, 1.f),
-                        std::clamp(sample.right - voice[frames + i], -1.f, 1.f)};
+            if (removal != target) {
+                removal += step;
+                if (step > 0 ? removal >= target : removal <= target) removal = target;
+            }
+            block[i] = {std::clamp(sample.left - removal * voice[i], -1.f, 1.f),
+                        std::clamp(sample.right - removal * voice[frames + i], -1.f, 1.f)};
         }
+        processed = true;
         return true;
     }
 };
@@ -156,10 +180,17 @@ char stream(int fd, Tap& tap, Output& out, Separator& separator, AudioObjectID s
     auto nextCheck = now + 100ms;
     for (;;) {
         now = Clock::now();
-        // A heartbeat is needed even if the helper has plenty of audio.
-        char beat;
-        ssize_t count = recv(fd, &beat, 1, MSG_DONTWAIT);
-        if (count == 0 || (count > 0 && beat != '+')) return 'C';
+        // A heartbeat is needed even if the helper has plenty of audio. A level
+        // byte counts as one. Read all that is waiting so a moving slider cannot
+        // queue up behind the audio.
+        unsigned char input[64];
+        const ssize_t count = recv(fd, input, sizeof(input), MSG_DONTWAIT);
+        if (count == 0) return 'C';
+        for (ssize_t i = 0; i < count; ++i) {
+            if (input[i] >= levelFlag && input[i] <= levelFlag + levelMax)
+                separator.setLevel(input[i] - levelFlag);
+            else if (input[i] != '+') return 'C';
+        }
         if (count > 0) lastBeat = now;
         else if (errno != EAGAIN && errno != EWOULDBLOCK) return 'C';
         if (now - lastBeat > heartbeatLimit) return 'L';

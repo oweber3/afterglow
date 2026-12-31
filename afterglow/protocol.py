@@ -197,9 +197,11 @@ def duet_fields(singers: Iterable[int | None]) -> dict[str, bool]:
 
 
 def karaoke_msg(available: bool, enabled: bool, state: str, reason: str | None,
-                track_id: str | None, delay_ms: int) -> dict[str, Any]:
+                track_id: str | None, delay_ms: int, singer_level: int = 0) -> dict[str, Any]:
+    """`singer_level` (added): how loud the singer is, 0 (removed as far as
+    possible) to 100 (the normal song)."""
     return _msg("karaoke", available=available, enabled=enabled, state=state,
-                reason=reason, track_id=track_id, delay_ms=delay_ms)
+                reason=reason, track_id=track_id, delay_ms=delay_ms, singer_level=singer_level)
 
 
 def lyrics_msg(lyrics: Lyrics) -> dict[str, Any]:

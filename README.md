@@ -13,7 +13,7 @@ Synced lyrics for Apple Music, on every screen. Afterglow follows the song you'r
 - **A glow around each screen.** Orbit, Pulse, Drift or Ambient, in Calm, Normal or Lively, following the beat.
 - **A player bar.** Move the mouse and a glass bar appears: play, pause, skip, seek, shuffle, repeat, volume and a button for the next look. Choose where it sits, how big it is and when it hides.
 - **Sing along.** Turn on **Show full line** in a look's gear menu to read the whole line in gray, with each word lighting up as it's sung.
-- **Karaoke on a Mac.** Open a look's gear menu and turn on **Karaoke** to lower the singer in Apple Music. It starts off each time you open Afterglow and needs macOS 14.2 or later and Apple's built-in voice isolation.
+- **Karaoke on a Mac.** Open a look's gear menu and turn on **Karaoke** to lower the singer in Apple Music. You can set how loud the singer stays, from 0 (removed as much as possible, the default) to 100 (the normal song), while the music plays. Afterglow remembers that level. The switch itself starts off each time you open Afterglow. Karaoke needs macOS 14.2 or later and Apple's built-in voice isolation.
 - **Lights that follow the album colors and the beat.** Philips Hue lights, Govee lamps (over your home network, no account) and Bluetooth LED strips take the cover's colors, each color on its share of your lights, and can pulse on the beat with the screen's glow. Off until you set it up: see [Lights](#lights-philips-hue-govee-and-bluetooth-strips).
 - **Apple Music and other players.** On Windows it follows Apple Music for Windows; other players that show up in Windows' media controls work as a fallback, though the timing is tuned for Apple Music. On a Mac it follows the Music app.
 - **Out of the way.** It lives in the tray or menu bar, can start with your computer, and updates itself.
@@ -181,6 +181,7 @@ Created on first run: at the repo root for a development copy (it is not committ
   "all_monitors_enabled": true,
   "reduced_motion": false,
   "audio_enabled": true,
+  "karaoke_singer_level": 0,
   "lights_enabled": false,
   "lights_source": "album",
   "lights_color": "#ff8a3d",
@@ -239,6 +240,7 @@ Created on first run: at the repo root for a development copy (it is not committ
 | `all_monitors_enabled` | Master on/off for every monitor. |
 | `reduced_motion` | `true` asks every view for calmer motion (sent as `settings.reduced_motion`). Default `false`. |
 | `audio_enabled` | `false` turns off system audio capture and the `audio` messages. Default `true`. |
+| `karaoke_singer_level` | How loud the singer is while Karaoke is on (Mac), a whole number from `0` (removed as much as possible) to `100` (the normal song). Default `0`. Saved shortly after you change it, and read when Afterglow starts, so a hand edit made while it runs has no effect until the next start. |
 | `lights_enabled` | Turns light sync (Hue, Govee and Bluetooth strips) on. Default `false`. |
 | `lights_source` | `album` gives the selected lights the cover's colors, each on its share of them. `accent` uses `accent_color` or the album accent. `fixed` uses `lights_color`. Default `album`. |
 | `lights_color` | Lower-case `#rrggbb` used by the fixed source. Default `#ff8a3d`. |
@@ -547,12 +549,14 @@ This session state is shared across looks. A backend without Karaoke support can
 
 ```json
 { "v": 1, "type": "karaoke", "available": true, "enabled": true,
-  "state": "on", "reason": null, "track_id": "a1b2c3d4e5f6", "delay_ms": 174 }
+  "state": "on", "reason": null, "track_id": "a1b2c3d4e5f6", "delay_ms": 174,
+  "singer_level": 0 }
 ```
 
 - `available` means the Mac helper can host Apple voice isolation. Show the switch only when available. `enabled` is the user's current request, which always starts false.
 - `state` is `off`, `waiting` for playable Apple Music audio, `starting`, `on` when the helper is rendering, or `error` with a user-facing `reason`. An error clears `enabled`.
 - While `on`, `track_id` identifies the processed song and `delay_ms` estimates its extra playback delay. Use the raw `playback` position at `now - delay_ms` for lyrics on that song, with the usual lyric offsets. The player bar and seek requests keep the raw position. The audio feed analyzes the output, so beat events get no added shift. When the helper releases the tap, `track_id` is null and `delay_ms` is zero.
+- `singer_level` (added): how loud the singer is, a whole number from 0 (removed as much as possible) to 100 (the normal song). Always sent, also while Karaoke is off. Every client gets the message when it changes. It does not change `delay_ms`.
 
 ### `lyrics` (server → client)
 
@@ -738,7 +742,11 @@ Changes the shared lyrics offset for every screen and saves it to `config.json`.
 { "v": 1, "type": "set_karaoke", "enabled": true }
 ```
 
-Changes the shared Karaoke switch for this app session. On failure, the backend publishes the off switch and a reason in the `karaoke` message. The legacy per-look `*_karaoke` settings remain accepted and sent for v1 compatibility.
+```json
+{ "v": 1, "type": "set_karaoke", "singer_level": 25 }
+```
+
+Changes the shared Karaoke switch for this app session, how loud the singer is, or both. Send `enabled`, `singer_level` (added), or both together; each is checked on its own, and a message without `enabled` never turns Karaoke on or off. `singer_level` is a whole number from 0 to 100: numbers outside that range are clamped to it, and anything else (a fraction, text, `true`) is ignored. It can be set while Karaoke is off, takes effect without restarting the audio, and is saved as `karaoke_singer_level` in `config.json`. On failure, the backend publishes the off switch and a reason in the `karaoke` message. The legacy per-look `*_karaoke` settings remain accepted and sent for v1 compatibility.
 
 ```json
 { "v": 1, "type": "subscribe", "topics": ["debug", "lights"] }
