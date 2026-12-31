@@ -48,7 +48,8 @@ uniform vec3 share; uniform float grow, blend, alpha;
 void main() {
   vec2 p = (uv - .5) * (1. + grow) + .5;
   vec2 edge = min(p, 1. - p) / max(fwidth(p), 1e-5);
-  float cover = clamp(min(edge.x, edge.y) + .5, 0., 1.);
+  // A pixel over the edge, so none of the blank sleeve in the picture shows round the cover.
+  float cover = clamp(min(edge.x, edge.y) + 1.5, 0., 1.);
   vec2 q = clamp(p, 0., 1.);
   vec2 at = roomUv();
   vec3 light = texture(room, at).rgb * share.x + pileAt() * share.y + vec3(.62, .52, .43) * share.z;
@@ -71,13 +72,17 @@ void main() {
 // turns with the record. The tonearm is brighter than the vinyl, which keeps that off it.
 const RECORD = HEAD + `in vec2 uv;
 uniform sampler2D room, art, before;
-uniform float turn, blend, label, spindle;
+uniform float turn, blend, label, spindle, tip;
 void main() {
   vec2 p = (uv - .5) * 2.;
   float r = length(p), w = fwidth(r);
   vec3 light = texture(room, roomUv()).rgb;
   float a = atan(p.y, p.x) - turn;
-  float inside = clamp((label - r) / w + .5, 0., 1.) * clamp((r - spindle) / w + .5, 0., 1.);
+  float inside = clamp((label - r) / w + 1., 0., 1.);
+  // The spindle stands up through the label, so the room's own picture of it stays: a short bar
+  // from the middle back to where its tip hides the label.
+  float bar = length(p - vec2(0, clamp(p.y, -tip, 0.)));
+  inside *= clamp((bar - spindle) / w + .5, 0., 1.);
   vec2 q = vec2(cos(a), sin(a)) * r / label * .5 + .5;
   vec3 ink = mix(texture(before, q).rgb, texture(art, q).rgb, blend);
   vec3 lit = mix(light, vec3(dot(light, vec3(.2126, .7152, .0722))), .3) * 1.06;
@@ -215,13 +220,15 @@ export function createStage(canvas, { onRestore = () => {} } = {}) {
   }
 
   function record(state) {
-    const { center, radius, labelRadius, spindleRadius } = scene.record;
+    const { center, radius, labelRadius, spindleRadius, spindleHeight = 0 } = scene.record;
+    const c = scene.camera, over = c.cz - center[2] - spindleHeight;
     const flat = { center, right: [1, 0, 0], up: [0, 1, 0] };
     const at = use("record", corners(flat, radius * 2), { room, art: state.art, before: state.before });
     gl.uniform1f(at.turn, state.turn);
     gl.uniform1f(at.blend, state.blend);
     gl.uniform1f(at.label, labelRadius / radius);
-    gl.uniform1f(at.spindle, (spindleRadius || .0036) / radius);
+    gl.uniform1f(at.spindle, spindleRadius * 1.15 / radius);
+    gl.uniform1f(at.tip, spindleHeight * (center[1] - c.cy) / over / radius);
     draw();
   }
 
