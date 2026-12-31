@@ -764,3 +764,187 @@ test("Show full line is one setting for every look that has it, and separate fro
   assert.equal(labelled(el, "Show full line"), undefined, "a word at a time: nothing to show ahead");
   p.destroy();
 });
+
+test("Singer volume slider: visibility, attributes, order in card, and Vinyl support", () => {
+  for (const view of ["bubbles", "kinetic", "vinyl"]) {
+    const page = fakePage();
+    const { ag, p, el } = mountIn(page, view);
+    p.open();
+    ag._handle({ type: "karaoke", available: false, enabled: false, state: "off", singer_level: 40 });
+    assert.equal(labelled(el, "Singer volume"), undefined, `${view}: hidden when unavailable`);
+    // available but off
+    ag._handle({ type: "karaoke", available: true, enabled: false, state: "off", singer_level: 40 });
+    const kRow = labelled(el, "Karaoke");
+    const sRow = labelled(el, "Singer volume");
+    assert.equal(kRow.hidden, false, view);
+    assert.equal(sRow.hidden, true, `${view}: hidden when off`);
+    // on, but older backend omits singer_level
+    ag._handle({ type: "karaoke", available: true, enabled: true, state: "on" });
+    assert.equal(sRow.hidden, true, `${view}: hidden when singer_level omitted`);
+    // on with singer_level = 40
+    ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", singer_level: 40, state_detail: "", reason: "Sample note." });
+    assert.equal(sRow.hidden, false, view);
+    const input = sRow.find((n) => n.type === "range")[0];
+    const out = sRow.find((n) => n.tagName === "OUTPUT")[0];
+    assert.equal(input.min, 0);
+    assert.equal(input.max, 100);
+    assert.equal(input.step, 5);
+    assert.equal(input.value, "40");
+    assert.equal(out.textContent, "40%");
+    assert.equal(input.style["--fill"], "40%");
+    assert.equal(input.getAttribute("aria-valuetext"), "40%");
+    const desc = "How loud the singer is while Karaoke is on";
+    assert.equal(sRow.title, desc);
+    assert.equal(input.title, desc);
+    assert.equal(input.getAttribute("aria-description"), desc);
+    // order in the card: Karaoke switch, Singer volume row, then status note
+    const card = kRow.parentNode;
+    const note = card.find((n) => n.classList.contains("ag-qp-note"))[0];
+    const ki = card.children.indexOf(kRow);
+    const si = card.children.indexOf(sRow);
+    const ni = card.children.indexOf(note);
+    assert.ok(ki >= 0 && si === ki + 1 && ni === si + 1, `${view}: order is switch, slider, note`);
+    // singer_level = 0 is valid and visible
+    ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", singer_level: 0 });
+    assert.equal(sRow.hidden, false);
+    assert.equal(input.value, "0");
+    assert.equal(out.textContent, "0%");
+    assert.equal(input.style["--fill"], "0%");
+    // disconnected hides it
+    ag.connected = false;
+    ag._emit("status", { connected: false });
+    assert.equal(sRow.hidden, true);
+    p.destroy();
+  }
+});
+
+test("Singer volume slider: message format, throttling, final value, no jump during drag, server sync, and failed send", () => {
+  const page = fakePage();
+  const scheduled = [];
+  const origSet = page.win.setTimeout.bind(page.win);
+  const origClear = page.win.clearTimeout.bind(page.win);
+  page.win.setTimeout = (fn, ms) => {
+    const id = origSet(fn, ms);
+    scheduled.push({ id, fn, ms, cleared: false });
+    return id;
+  };
+  page.win.clearTimeout = (id) => {
+    const entry = scheduled.find((t) => t.id === id);
+    if (entry) entry.cleared = true;
+    return origClear(id);
+  };
+  const runSingerTimers = () => {
+    for (const t of [...scheduled]) {
+      if (!t.cleared && t.ms === 50) {
+        t.cleared = true;
+        origClear(t.id);
+        t.fn();
+      }
+    }
+  };
+  const { ag, p, el } = mountIn(page, "bubbles");
+  const cmd = [];
+  ag._send = (msg) => { cmd.push(msg); return true; };
+  p.open();
+  ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", singer_level: 70 });
+  const sRow = labelled(el, "Singer volume");
+  const input = sRow.find((n) => n.type === "range")[0];
+  const out = sRow.find((n) => n.tagName === "OUTPUT")[0];
+
+  // drag: first input sends immediately, subsequent inputs within 50 ms throttle window are queued
+  input.fire("pointerdown");
+  input.value = "40";
+  input.fire("input");
+  assert.deepEqual(cmd, [{ type: "set_karaoke", singer_level: 40 }]);
+  assert.equal("enabled" in cmd[0], false);
+  assert.equal(out.textContent, "40%");
+  assert.equal(input.style["--fill"], "40%");
+  assert.ok(scheduled.some((t) => !t.cleared && t.ms === 50), "uses a 50 ms throttle timer");
+
+  input.value = "35";
+  input.fire("input");
+  input.value = "30";
+  input.fire("input");
+  assert.equal(cmd.length, 1, "throttled while dragging");
+  assert.equal(out.textContent, "30%");
+
+  // incoming server update during drag must NOT make the thumb jump back
+  ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", singer_level: 70 });
+  assert.equal(input.value, "30");
+  assert.equal(out.textContent, "30%");
+
+  // throttle timer fires -> sends latest pending value
+  runSingerTimers();
+  assert.deepEqual(cmd, [
+    { type: "set_karaoke", singer_level: 40 },
+    { type: "set_karaoke", singer_level: 30 },
+  ]);
+
+  // queue another throttled change, then release/change -> final value sent immediately, no duplicate
+  input.value = "25";
+  input.fire("input");
+  assert.equal(cmd.length, 2, "throttled before timer");
+  // server update while send is pending must NOT jump back
+  ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", singer_level: 70 });
+  assert.equal(input.value, "25");
+  input.value = "20";
+  input.fire("change");
+  assert.deepEqual(cmd.at(-1), { type: "set_karaoke", singer_level: 20 });
+  assert.equal(cmd.length, 3);
+  runSingerTimers();
+  assert.equal(cmd.length, 3, "no stale timer send after change");
+
+  // otherwise follows server changes (another screen changed it)
+  ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", singer_level: 85 });
+  assert.equal(input.value, "85");
+  assert.equal(out.textContent, "85%");
+  assert.equal(input.getAttribute("aria-valuetext"), "85%");
+
+  // failed send returns to the server's level
+  ag._send = () => false;
+  input.value = "10";
+  input.fire("change");
+  assert.equal(input.value, "85");
+  assert.equal(out.textContent, "85%");
+  assert.equal(input.getAttribute("aria-valuetext"), "85%");
+  assert.equal(input.style["--fill"], "85%");
+
+  p.destroy();
+});
+
+test("Singer volume slider: focus moves sensibly when hidden, and destroy clears pending timer", () => {
+  const page = fakePage();
+  const { ag, p, el } = mountIn(page, "bubbles");
+  const cmd = [];
+  ag._send = (msg) => { cmd.push(msg); return true; };
+  p.open();
+  ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", singer_level: 50 });
+  const kInput = labelled(el, "Karaoke").children[1];
+  const sRow = labelled(el, "Singer volume");
+  const sInput = sRow.find((n) => n.type === "range")[0];
+
+  // turning Karaoke off while slider is focused moves focus to the Karaoke switch
+  sInput.focus();
+  ag._handle({ type: "karaoke", available: true, enabled: false, state: "off", singer_level: 50 });
+  assert.equal(sRow.hidden, true);
+  assert.equal(page.doc.activeElement, kInput);
+
+  // becoming unavailable while slider is focused moves focus to the panel
+  ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", singer_level: 50 });
+  sInput.focus();
+  ag._handle({ type: "karaoke", available: false, enabled: false, state: "off" });
+  assert.equal(sRow.hidden, true);
+  assert.equal(page.doc.activeElement, p.panel);
+
+  // destroy clears pending throttle timer so nothing fires afterwards
+  ag._handle({ type: "karaoke", available: true, enabled: true, state: "on", singer_level: 50 });
+  sInput.fire("pointerdown");
+  sInput.value = "40";
+  sInput.fire("input");
+  sInput.value = "25";
+  sInput.fire("input");
+  const sentBeforeDestroy = cmd.length;
+  p.destroy();
+  page.runTimers();
+  assert.equal(cmd.length, sentBeforeDestroy);
+});
