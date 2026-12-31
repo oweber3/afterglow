@@ -17,6 +17,7 @@ import { loadUITokens } from "./tokens.js";
 const STYLE_ID = "afterglow-quickpanel-style";
 export const IDLE_CLOSE_MS = 4000;
 const RANGE_SEND_MS = 90;
+const SINGER_SEND_MS = 50;
 const TIMING_LIMIT_MS = 5000;
 // The open and close: a rounded window growing out of the gear, and shrinking back into it.
 export const OPEN_MS = 560;
@@ -746,6 +747,52 @@ export function mountQuickPanel(ag, options = {}) {
   }
 
   let karaokeRow, karaokeInput, karaokeNote;
+  let singerRow, singerInput, singerOut;
+  let singerTimer = null;
+  let singerPending = null;
+  let singerDragging = false;
+  let singerLastSent = null;
+  const SINGER_DRAG_END = ["pointerup", "pointercancel", "blur"];
+  const clearSingerTimer = () => {
+    if (singerTimer !== null) { win.clearTimeout(singerTimer); singerTimer = null; }
+  };
+  const showSingerLevel = (v) => {
+    const pct = Math.round(Math.min(100, Math.max(0, v)));
+    const s = `${pct}%`;
+    singerOut.textContent = s;
+    singerInput.setAttribute("aria-valuetext", s);
+    singerInput.style.setProperty("--fill", `${pct}%`);
+  };
+  const sendSinger = (raw) => {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return false;
+    const clamped = Math.round(Math.min(100, Math.max(0, n)));
+    if (!ag.setSingerLevel(clamped)) {
+      singerPending = null;
+      singerLastSent = null;
+      clearSingerTimer();
+      endSingerDrag(false);
+      syncKaraoke(true);
+      return false;
+    }
+    singerLastSent = clamped;
+    return true;
+  };
+  const endSingerDrag = (flush = true) => {
+    if (singerDragging) {
+      singerDragging = false;
+      for (const t of SINGER_DRAG_END) win.removeEventListener(t, onSingerDragEnd, true);
+    }
+    if (flush && singerPending !== null) {
+      const next = singerPending;
+      singerPending = null;
+      clearSingerTimer();
+      sendSinger(next);
+    }
+  };
+  const onSingerDragEnd = () => endSingerDrag(true);
+  const singerBusy = () => singerDragging || singerPending !== null || singerTimer !== null;
+
   function addKaraoke() {
     karaokeRow = makeRow("karaoke", "Karaoke", `${id}-karaoke`);
     karaokeRow.hidden = true;
@@ -758,25 +805,96 @@ export function mountQuickPanel(ag, options = {}) {
     karaokeInput.addEventListener("change", () => {
       if (!ag.setKaraoke(karaokeInput.checked)) syncKaraoke();
     });
+
+    const singerName = `${id}-singer-level`;
+    const singerDesc = "How loud the singer is while Karaoke is on";
+    singerRow = makeRow("singer-level", "Singer volume", singerName);
+    singerRow.hidden = true;
+    singerRow.title = singerDesc;
+    const box = el("div", "ag-qp-range");
+    singerInput = el("input");
+    Object.assign(singerInput, { type: "range", id: singerName, min: 0, max: 100, step: 5 });
+    singerInput.title = singerDesc;
+    singerInput.setAttribute("aria-description", singerDesc);
+    singerOut = el("output");
+    singerOut.htmlFor = singerName;
+    singerInput.addEventListener("pointerdown", () => {
+      if (!singerDragging) {
+        singerDragging = true;
+        for (const t of SINGER_DRAG_END) win.addEventListener(t, onSingerDragEnd, true);
+      }
+    });
+    singerInput.addEventListener("lostpointercapture", onSingerDragEnd);
+    singerInput.addEventListener("input", () => {
+      const v = Number(singerInput.value);
+      showSingerLevel(v);
+      singerPending = v;
+      if (singerTimer === null) {
+        singerPending = null;
+        if (sendSinger(v)) {
+          singerTimer = win.setTimeout(function tick() {
+            singerTimer = null;
+            if (singerPending !== null) {
+              const next = singerPending;
+              singerPending = null;
+              if (sendSinger(next)) singerTimer = win.setTimeout(tick, SINGER_SEND_MS);
+            }
+          }, SINGER_SEND_MS);
+        }
+      }
+    });
+    singerInput.addEventListener("change", () => {
+      endSingerDrag(false);
+      singerPending = null;
+      clearSingerTimer();
+      const v = Math.round(Math.min(100, Math.max(0, Number(singerInput.value))));
+      if (!Number.isFinite(v)) return;
+      showSingerLevel(v);
+      if (v !== singerLastSent) sendSinger(v);
+    });
+    box.append(singerInput, singerOut);
+    singerRow.append(box);
+
     karaokeNote = el("p", "ag-qp-note");
     karaokeNote.setAttribute("role", "status");
     karaokeNote.hidden = true;
     karaokeRow.append(karaokeInput);
     // A look with no options of its own (Vinyl) has no Look card: the switch sits with the lyrics.
-    (lookCard || lyricsCard).append(karaokeRow, karaokeNote);
+    (lookCard || lyricsCard).append(karaokeRow, singerRow, karaokeNote);
   }
 
-  function syncKaraoke() {
+  function syncKaraoke(forceSinger = false) {
     const k = ag.karaoke;
     const visible = groups.length > 0 && k?.available === true && ag.connected !== false;
+    const hasSingerLevel = Number.isFinite(k?.singer_level);
+    const singerVisible = visible && k?.enabled === true && hasSingerLevel;
     if (visible && !karaokeRow) addKaraoke();
     if (!karaokeRow) return;
+    const wasSingerFocused = doc.activeElement === singerInput;
+    const wasKaraokeFocused = doc.activeElement === karaokeInput;
     karaokeRow.hidden = !visible;
     karaokeInput.checked = k?.enabled === true;
+    singerRow.hidden = !singerVisible;
+    if (!singerVisible) {
+      endSingerDrag(false);
+      clearSingerTimer();
+      singerPending = null;
+      singerLastSent = null;
+    } else if (forceSinger || !singerBusy()) {
+      const level = Math.round(Math.min(100, Math.max(0, k.singer_level)));
+      singerInput.value = String(level);
+      showSingerLevel(level);
+      singerLastSent = null;
+    }
     const note = k?.reason || (k?.state === "starting" ? "Starting Karaoke…"
       : k?.state === "waiting" ? "Waiting for Apple Music playback." : "");
     karaokeNote.textContent = note;
     karaokeNote.hidden = karaokeRow.hidden || !note;
+    if (openNow && wasSingerFocused && !singerVisible) {
+      (visible ? karaokeInput : panel).focus({ preventScroll: true });
+    } else if (openNow && wasKaraokeFocused && !visible) {
+      panel.focus({ preventScroll: true });
+    }
   }
 
   // More options: the view's other groups and the options for all views, folded by default.
@@ -1103,6 +1221,9 @@ export function mountQuickPanel(ag, options = {}) {
       for (const u of unsubs) { try { u(); } catch { /* ignore */ } }
       if (options.anchor) options.anchor.removeEventListener("click", onAnchorClick);
       if (rangeTimer !== null) { win.clearTimeout(rangeTimer); rangeTimer = null; }
+      clearSingerTimer();
+      endSingerDrag(false);
+      singerPending = null;
       if (enterTimer !== null) { win.clearTimeout(enterTimer); enterTimer = null; }
       panel.remove();
     },

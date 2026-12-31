@@ -535,3 +535,31 @@ test("song timing changes the lyric position for that track only", () => {
   ag._handle({ type: "track", track: { id: "another", song_key: "paper band\nwindow lights" } });
   assert.equal(ag.livePositionMs(), ag.builtInLeadMs + 200);
 });
+
+test("setSingerLevel sends rounded, clamped singer_level with no enabled field when karaoke is available", () => {
+  const { ag, ws } = make();
+  assert.equal(ag.setSingerLevel(40), false, "not available yet");
+  assert.equal(ws.sent.length, 0);
+  ws.recv({ v: 1, type: "karaoke", available: false, enabled: false, state: "off", singer_level: 50 });
+  assert.equal(ag.setSingerLevel(40), false, "still unavailable");
+  ws.recv({ v: 1, type: "karaoke", available: true, enabled: true, state: "on", singer_level: 50 });
+  assert.equal(ag.setSingerLevel(40), true);
+  assert.deepEqual(ws.sent.at(-1), { v: 1, type: "set_karaoke", singer_level: 40 });
+  assert.equal("enabled" in ws.sent.at(-1), false);
+  assert.equal(ag.setSingerLevel(42.6), true);
+  assert.equal(ws.sent.at(-1).singer_level, 43);
+  assert.equal(ag.setSingerLevel(-15), true);
+  assert.equal(ws.sent.at(-1).singer_level, 0);
+  assert.equal(ag.setSingerLevel(150), true);
+  assert.equal(ws.sent.at(-1).singer_level, 100);
+  assert.equal(ag.setSingerLevel("35"), true);
+  assert.equal(ws.sent.at(-1).singer_level, 35);
+  const n = ws.sent.length;
+  for (const bad of [NaN, Infinity, -Infinity, null, undefined, true, false, "", "   ", "loud"]) {
+    assert.equal(ag.setSingerLevel(bad), false, `rejects ${String(bad)}`);
+  }
+  assert.equal(ws.sent.length, n);
+  ws.drop();
+  assert.equal(ag.setSingerLevel(20), false, "disconnected");
+  ag.close();
+});

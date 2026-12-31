@@ -272,6 +272,14 @@ export class AfterglowClient {
     return this.karaoke?.available === true && this._send({ type: "set_karaoke", enabled: !!enabled });
   }
 
+  setSingerLevel(level) {
+    if (level === null || level === undefined || typeof level === "boolean") return false;
+    if (typeof level === "string" && !level.trim()) return false;
+    const n = Number(level);
+    if (!Number.isFinite(n)) return false;
+    return this.karaoke?.available === true && this._send({ type: "set_karaoke", singer_level: Math.round(clamp(n, 0, 100)) });
+  }
+
   get lyricsOffsetMs() { return this.settings.lyrics_offset_ms || 0; }
 
   get songOffsetMs() {
